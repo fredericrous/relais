@@ -1072,8 +1072,8 @@ fn a_candidate_setup_step_cut_off_by_the_total_ends_on_the_total() {
     assert!(sha.is_some(), "the candidate is kept: {endings:?}");
 }
 
-/// An engine for a run already on record and `running`, to end on a budget.
-fn ended_on(fixture: &Fixture, exhausted: Exhausted) -> RunOutcome {
+/// An engine for a run already on record and `running`, handed to `then`.
+fn with_running_engine<R>(fixture: &Fixture, then: impl FnOnce(&mut RunEngine<'_>) -> R) -> R {
     let repo = fixture.repo_policy(vec![main_gone_check()], 3);
     let machine = fixture.machine_for(&repo);
     let contract = fixture.contract(Review::Off);
@@ -1131,19 +1131,51 @@ fn ended_on(fixture: &Fixture, exhausted: Exhausted) -> RunOutcome {
             serde_json::json!({}),
         )
         .expect("running");
-    let budget = Budget {
-        attempts_used: 1,
-        max_attempts: 3,
-        repairs_used: 0,
-        max_repairs: 1,
-        review_repairs_used: 0,
-        tier: Tier::Implementation,
-        rung: RungIndex::INITIAL,
-        escalation_tier: None,
+    then(&mut engine)
+}
+
+/// An engine for a run already on record and `running`, to end on a budget.
+fn ended_on(fixture: &Fixture, exhausted: Exhausted) -> RunOutcome {
+    with_running_engine(fixture, |engine| {
+        let budget = Budget {
+            attempts_used: 1,
+            max_attempts: 3,
+            repairs_used: 0,
+            max_repairs: 1,
+            review_repairs_used: 0,
+            tier: Tier::Implementation,
+            rung: RungIndex::INITIAL,
+            escalation_tier: None,
+        };
+        engine
+            .end_on_exhausted(exhausted, &budget, None)
+            .expect("the run ends")
+    })
+}
+
+/// ADR-0015, amended 2026-11-28 (t33): the engine hands a run's host-slot
+/// wait the run's `admission_wait_seconds` as its stall window (at least
+/// 300 s), not the crate's 300 s. Reads the real environment, which the
+/// rollback and the pilot set, so it stands aside when the variable is set;
+/// it never sets one (tests share the process).
+#[test]
+fn a_runs_host_slot_stall_window_is_its_admission_budget() {
+    if std::env::var_os(greenharness_slots::STALL_ENV).is_some() {
+        eprintln!("skipped: GREENHARNESS_SLOT_STALL_S is set in this environment");
+        return;
+    }
+    let fixture = Fixture::new();
+    let window = |admission_wait_seconds: u64| {
+        with_running_engine(&fixture, |engine| {
+            let budgets = Budgets::start(
+                Arc::new(crate::policy::WallClock),
+                BudgetLimits::resolve(600, admission_wait_seconds, 60, Some(7200), 0),
+            );
+            engine.heavy_with(&budgets).stall_window
+        })
     };
-    engine
-        .end_on_exhausted(exhausted, &budget, None)
-        .expect("the run ends")
+    assert_eq!(window(1800), Duration::from_secs(1800));
+    assert_eq!(window(60), Duration::from_secs(300));
 }
 
 #[test]
