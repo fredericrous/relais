@@ -87,7 +87,7 @@ host-slot wait ends blocked once its line has made no progress for
 
 ## Phases
 
-- [ ] Phase 1 — the default window: a pure resolver
+- [x] Phase 1 — the default window: a pure resolver
   `stall_window_for(setting: Option<&str>, admission_wait: Duration) ->
   (Duration, Option<String>)` in `crates/relais/src/verify/heavy.rs` (beside
   `HeavyAdmission`, re-exported through `verify` as needed), used by
@@ -98,7 +98,7 @@ host-slot wait ends blocked once its line has made no progress for
   otherwise.
   The field doc (`heavy.rs:640`) and the `WaitBounds` comment
   (`heavy.rs:1587`) say the new default.
-- [ ] Phase 2 — tests in `crates/relais/src/verify/heavy/tests.rs`:
+- [x] Phase 2 — tests in `crates/relais/src/verify/heavy/tests.rs`:
   1. `stall_window_for`: unset with 1800 s → 1800 s; unset with 60 s → 300 s
      (the floor); `Some("1")` → 1 s with no complaint; `Some("x")` and
      `Some("0")` → the budget default with a complaint naming it; unset with
@@ -122,7 +122,7 @@ host-slot wait ends blocked once its line has made no progress for
      rollback and the pilot set it) and never calls `set_var`/`remove_var`.
   4. The existing `a_stalled_line_ends_the_wait_and_the_row_says_so` (1 s
      window set on the field) and the promote test (5 s) pass unchanged.
-- [ ] Phase 3 — the record: amend relais ADR-0015
+- [x] Phase 3 — the record: amend relais ADR-0015
   (`.adr/records/0015-a-moving-host-slot-line-outlives-the-admission-budget.md`):
   the front-matter `choice` text ("ends blocked after 300 s"), Decision items
   1 and 3, and the "sooner than the 1800 s budget" sentence, each marked
@@ -175,6 +175,8 @@ host-slot wait ends blocked once its line has made no progress for
   `admission_queue_ended` decision. If a pilot run is
   not possible without the plugin (`relais run` refuses outside it), the
   focused tests stand as the check, and that is said here.
+  Observed 2026-11-29: the pilot was not run (`relais run` refuses outside the
+  plugin and the host was loaded); the focused tests stand as the check.
 - `greentopo check` (or the repo's ADR lint) passes on the amended ADR, and
   `relais programme check docs/programmes/host-slot-admission` exits 0 in
   amont.
@@ -189,5 +191,20 @@ neither writes data.
 - One workday of the ledger after the install: no run blocked `host slot line
   made no progress` at position 0 with another job admitted within the next
   10 minutes (t33's Answer looks like).
+
+## Observed (2026-11-29)
+
+- `cargo test -p relais --lib -- stall_window a_line_with_no_admission a_stalled_line a_runs_host_slot` → 4 passed (resolver cases; 301/900/1799 s not stalled and 1800 s stalled; the 1 s stall-row test unchanged; the engine wiring test).
+- Full `cargo test -p relais --lib` → 2814 passed, 5 ignored; `install::` pinned tests → 87 passed; `cargo clippy -p relais --all-targets -- -D warnings` clean.
+- Mutation: with `stall_window` put back to `Stall::window_from`, the wiring test failed (left 300 s, right 1800 s); restored.
+- Runner tests with `admission_wait_seconds` of 1/2/60 passed in the full run.
+- `relais programme check docs/programmes/host-slot-admission` (amont worktree) exited 0.
+
+## Implementation review
+
+- implementation-review: approve-with-changes; ticking phases and recording Verification fixed here; unbounded-message wording `deliberate: unreachable in a run, said once, and the ticket text names the 300 s floor`.
+- backend: approve-with-changes; non-UTF-8 env value reads as unset `deliberate: unchanged from before this change (the old code also used .ok())`; unbounded-message source `deliberate: same as above`; test skip when the variable is set `deliberate: the plan asks for it; the PR body says so`.
+- lang:rust: approve-with-changes; magic `unbounded()` comparison `deliberate: one source (BudgetLimits::unbounded), reviewed at plan round 2`; twin parse rule with `Stall::window_from` `deliberate: crate unchanged by plan`; skip-when-set as above.
+- Phase 4 (amont docs PR) is the next phase; status stays `active` until it merges.
 
 <!-- panel: repos=relais,amont reviewers=backend,lang:rust,tui,unix body-sha=64af890fc521 -->
