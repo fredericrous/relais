@@ -157,10 +157,19 @@ ticket here until it is resolved or moved into a programme of its own.
   relais warned on 7 of 16 runs, greenbelay 23 times in about 6 days. Nearly
   all match the known writers f33 names. relais recounts with causes
   (f47); greenbelay gets the same known writers (greenbelay t10).
+- [f35](f35-land-collects-cluster-gate.md) (2026-11-25, closed 2026-11-28):
+  land does not collect, and does not wait for a Workflow. Its pre-stage
+  never goes detached: with `greengate.rehearse.cluster true`, or a
+  Workflow still running on the tree, it handed the gate to Argo, and its
+  own push found no pass (`evidence-missing`). The pre-stage now runs a
+  cluster gate on the Job lane, which waits (greengate #561, unreleased).
+  The greenrack live land is f49.
 
 ## Handoff
 
-2026-11-28, boundary 5 (v0.93.0 released): f33 shipped (#637). v0.93.0 also
+2026-11-28, boundary 3 (f35 closed): f35 merged in greengate as #561
+(5e67b7e2). It is unreleased, so the greenrack live land waits on f49.
+Earlier, at boundary 5 (v0.93.0 released): f33 shipped (#637). v0.93.0 also
 carries an-t35 (`relais counter`), #636 (a first settle answered unknown is
 logged) and #638 (`learn cycle --json`). It is installed here through brew;
 the plugin runs the installed binary, so f33 is live. Filed f46 (a Windows
@@ -170,8 +179,10 @@ f29 shipped in v0.87.0, f24 and f25 in v0.84.0, f27 in v0.85.0, and f26 in
 v0.86.0. The plugin was reinstalled at 0.86.0 on 2026-11-25 at 22:19, so f24
 to f27 are live.
 
-- Done: f12, f13, f14, f15, f17, f18, f19, f20, f21, f24, f25, f26, f27, f29, f30, f31, f32, f33, f34.
+- Done: f12, f13, f14, f15, f17, f18, f19, f20, f21, f24, f25, f26, f27, f29, f30, f31, f32, f33, f34, f35.
 - Next:
+  - A greenrack land with a cluster gate lands green (f49), due
+    2026-12-02, once a greengate release carrying #561 is installed.
   - Recount home drifts by cause over a week of v0.93.0 rows (f47), due
     2026-12-05. f08 closed 2026-11-28.
   - Check the plugin's other `tool.call` `.catch` answers (f28), ready.
