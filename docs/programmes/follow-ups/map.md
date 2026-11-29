@@ -164,10 +164,16 @@ ticket here until it is resolved or moved into a programme of its own.
   own push found no pass (`evidence-missing`). The pre-stage now runs a
   cluster gate on the Job lane, which waits (greengate #561, unreleased).
   The greenrack live land is f49.
+- [f36](f36-greentopo-ci-pin.md) (2026-11-27, closed 2026-11-29):
+  the CI pin follows the machine. amont pins greentopo 3.0.1 (greengate
+  #564), the version the Mac runs, and greentopo's `hook install --check`
+  names a pin that differs from the running binary.
 
 ## Handoff
 
-2026-11-28, boundary 3 (f35 closed): f35 merged in greengate as #561
+2026-11-29, boundary 3 (f36 closed): greengate #564 (23296b1b) pins
+greentopo 3.0.1 and refreshes the pack; its CI passed on the first push.
+Earlier, 2026-11-28, boundary 3 (f35 closed): f35 merged in greengate as #561
 (5e67b7e2). It is unreleased, so the greenrack live land waits on f49.
 Earlier, at boundary 5 (v0.93.0 released): f33 shipped (#637). v0.93.0 also
 carries an-t35 (`relais counter`), #636 (a first settle answered unknown is
@@ -179,7 +185,7 @@ f29 shipped in v0.87.0, f24 and f25 in v0.84.0, f27 in v0.85.0, and f26 in
 v0.86.0. The plugin was reinstalled at 0.86.0 on 2026-11-25 at 22:19, so f24
 to f27 are live.
 
-- Done: f12, f13, f14, f15, f17, f18, f19, f20, f21, f24, f25, f26, f27, f29, f30, f31, f32, f33, f34, f35.
+- Done: f12, f13, f14, f15, f17, f18, f19, f20, f21, f24, f25, f26, f27, f29, f30, f31, f32, f33, f34, f35, f36.
 - Next:
   - A greenrack land with a cluster gate lands green (f49), due
     2026-12-02, once a greengate release carrying #561 is installed.
