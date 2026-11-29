@@ -1656,6 +1656,68 @@ mod host_slots {
         std::fs::remove_dir_all(&dir).ok(); // best-effort: a scratch dir
     }
 
+    /// ADR-0015, amended 2026-11-28: the default stall window is the run's
+    /// `admission_wait_seconds`, never under 300 s; the override wins as
+    /// given; a wait outside a run keeps the crate's 300 s.
+    #[test]
+    fn the_stall_window_defaults_to_the_admission_budget_with_a_300_s_floor() {
+        let s = Duration::from_secs;
+        assert_eq!(stall_window_for(None, s(1800)), (s(1800), None));
+        assert_eq!(stall_window_for(None, s(60)), (s(300), None));
+        assert_eq!(stall_window_for(None, s(300)), (s(300), None));
+        assert_eq!(
+            stall_window_for(None, BudgetLimits::unbounded().admission_wait),
+            (greenharness_slots::STALL, None),
+            "no run around the wait: the crate's window"
+        );
+        // The override wins as given, with no floor.
+        assert_eq!(stall_window_for(Some("1"), s(1800)), (s(1), None));
+        assert_eq!(stall_window_for(Some(" 45 "), s(60)), (s(45), None));
+        for bad in ["x", "0", "", "-3"] {
+            let (window, complaint) = stall_window_for(Some(bad), s(1800));
+            assert_eq!(window, s(1800), "{bad:?} falls back to the budget default");
+            let complaint = complaint.unwrap_or_else(|| panic!("{bad:?} is said"));
+            assert!(
+                complaint.contains("using 1800 s")
+                    && complaint.contains("GREENHARNESS_SLOT_STALL_S"),
+                "{complaint}"
+            );
+        }
+    }
+
+    /// ADR-0015, amended 2026-11-28 (t33): with the default window of an
+    /// 1800 s budget, a line at the head with no admission for more than
+    /// 300 s has not stalled; it has at the budget. Driven through the
+    /// crate's own `Stall::observe_at`: `wait_in_line_paced` reads the real
+    /// `Instant` and the `admitted-at` stamp, so 300 s through `admit` would
+    /// cost 300 s of real time.
+    #[test]
+    fn a_line_with_no_admission_past_300_s_stalls_only_at_the_budget() {
+        let (window, _) = stall_window_for(None, Duration::from_secs(1800));
+        let mut stall = greenharness_slots::Stall::new(window);
+        let queue = greenharness_slots::Queue {
+            position: 0,
+            waiting: 1,
+            holders: Vec::new(),
+            unknown: 0,
+            reason: Some(greenharness_slots::WaitReason::SlotsFull { held: 1, cap: 1 }),
+        };
+        let now_ms: u128 = 10_000_000_000;
+        // The last admission was `idle` before now, and the waiter joined then.
+        let mut observe = |idle: u64| {
+            stall.observe_at(
+                &queue,
+                Duration::from_secs(idle),
+                now_ms,
+                now_ms - u128::from(idle) * 1000,
+            )
+        };
+        assert!(!observe(301), "past the old 300 s window, still waiting");
+        assert!(!observe(900));
+        assert!(!observe(1799));
+        assert!(observe(1800), "the budget ends it");
+    }
+
     /// ADR-0015: a host-slot line that is still moving outlives
     /// `admission_wait_seconds`; the run is granted and not blocked after.
     #[test]

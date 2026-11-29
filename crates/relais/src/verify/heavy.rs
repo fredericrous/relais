@@ -54,7 +54,7 @@ use crate::admission::{
     ResourceClass, RunRegistration, ADMISSION_POLL,
 };
 use crate::disk::{DiskCheck, Shortfall};
-use crate::policy::{Bound, Budgets, Exhausted, WaitKind};
+use crate::policy::{Bound, BudgetLimits, Budgets, Exhausted, WaitKind};
 use crate::procs::Ended;
 use crate::protocol::{Event, Events};
 
@@ -638,7 +638,9 @@ pub struct HeavyAdmission<'a> {
     pub ancestor_marker: Option<String>,
     pub poll: Duration,
     /// A host-slot line that made no progress for this long ends the wait
-    /// (ADR-0015): read from `GREENHARNESS_SLOT_STALL_S` at the edge.
+    /// (ADR-0015, amended 2026-11-28): `GREENHARNESS_SLOT_STALL_S` when set,
+    /// else the run's `admission_wait_seconds`, at least 300 s
+    /// ([`stall_window_for`]).
     pub stall_window: Duration,
     pub announce_every: Duration,
     /// How often a lease that is not tied to a group says it is alive.
@@ -713,6 +715,41 @@ impl Drop for KeptSlot<'_> {
 /// The default `exhausted`: nothing shows exhaustion.
 fn never_exhausted(_: Ended, _: &str) -> bool {
     false
+}
+
+/// The window a host-slot line may make no progress for before the wait ends
+/// (ADR-0015, amended 2026-11-28). `setting` is the text of
+/// `GREENHARNESS_SLOT_STALL_S`, read by the caller at relais's edge: a whole
+/// number of seconds from 1 wins as given (the test seam and the pilot's
+/// knob). Without one the window is the run's `admission_wait`, never under
+/// the crate's 300 s [`greenharness_slots::STALL`]; a wait with no run
+/// around it (an unbounded budget) keeps `STALL`, so a dead line still ends
+/// it. The second value is a complaint about a bad `setting`, for the caller
+/// to say once.
+pub fn stall_window_for(
+    setting: Option<&str>,
+    admission_wait: Duration,
+) -> (Duration, Option<String>) {
+    let default = if admission_wait >= BudgetLimits::unbounded().admission_wait {
+        greenharness_slots::STALL
+    } else {
+        admission_wait.max(greenharness_slots::STALL)
+    };
+    let Some(text) = setting else {
+        return (default, None);
+    };
+    match text.trim().parse::<u64>() {
+        Ok(secs) if secs >= 1 => (Duration::from_secs(secs), None),
+        _ => (
+            default,
+            Some(format!(
+                "{}={text:?} is not a whole number of seconds from 1; using {} s \
+                 (admission_wait_seconds, at least 300 s)",
+                greenharness_slots::STALL_ENV,
+                default.as_secs()
+            )),
+        ),
+    }
 }
 
 impl<'a> HeavyAdmission<'a> {
@@ -1585,7 +1622,9 @@ mod slots {
             }
         };
         // A line that moved inside the window keeps the wait going past
-        // `admission_wait_seconds`; one that did not ends it (ADR-0015). The
+        // `admission_wait_seconds`; one that did not for that long (by
+        // default `admission_wait_seconds` itself, at least 300 s) ends it
+        // (ADR-0015, amended 2026-11-28). The
         // crate's one loop (amont ADR-0022) owns the stall rule and the
         // failure count, relais the pause; its budgets end a wait, not a ceiling.
         let bounds = WaitBounds {

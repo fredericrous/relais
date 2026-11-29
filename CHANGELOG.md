@@ -8,6 +8,14 @@ missing here.
 
 ## Unreleased
 
+A relais command waiting for a host slot now ends on a stalled line only after
+`admission_wait_seconds` without an admission or a change of place (1800 s by
+default, never under 300 s), where it ended after 300 s. A run behind a long
+holder keeps its place instead of ending `blocked (admission_wait_exhausted)`
+and rejoining the back of the line; a dead line still ends it. The stall
+reason names the longer window. `GREENHARNESS_SLOT_STALL_S` still overrides
+the window as given; to get the old window back, set it to `300`.
+
 ## v0.96.1
 
 A relais command waiting for a host slot now belongs to the Claude session

@@ -1067,7 +1067,10 @@ impl<'a> RunEngine<'a> {
             sizing: queue_sizing,
             ancestor_marker,
             poll: ADMISSION_POLL,
-            stall_window: self.stall_window(),
+            stall_window: self.stall_window(
+                std::env::var(greenharness_slots::STALL_ENV).ok().as_deref(),
+                budgets.limits().admission_wait,
+            ),
             announce_every: verify::ANNOUNCE_EVERY,
             heartbeat_every: verify::LEASE_HEARTBEAT_EVERY,
             sleeper: Arc::new(verify::ThreadSleeper),
@@ -1088,14 +1091,14 @@ impl<'a> RunEngine<'a> {
     }
 
     /// How long a host-slot line may make no progress before a wait ends
-    /// (ADR-0015): `GREENHARNESS_SLOT_STALL_S`, read here at relais's edge. A
-    /// bad value falls back to the crate's 300 s and is said once per process,
-    /// to the event stream of the first run that reads it (the variable is
-    /// process-wide).
-    fn stall_window(&self) -> Duration {
+    /// (ADR-0015, amended 2026-11-28): `GREENHARNESS_SLOT_STALL_S` (`setting`,
+    /// read once by the caller at relais's edge) else the run's
+    /// `admission_wait_seconds`, at least 300 s. A bad value falls back to
+    /// that and is said once per process, to the event stream of the first run
+    /// that reads it (the variable is process-wide).
+    fn stall_window(&self, setting: Option<&str>, admission_wait: Duration) -> Duration {
         static SAID: std::sync::Once = std::sync::Once::new();
-        let setting = std::env::var(greenharness_slots::STALL_ENV).ok();
-        let (window, complaint) = greenharness_slots::Stall::window_from(setting.as_deref());
+        let (window, complaint) = verify::stall_window_for(setting, admission_wait);
         if let Some(reason) = complaint {
             SAID.call_once(|| {
                 self.events.emit(Event::Decision {
