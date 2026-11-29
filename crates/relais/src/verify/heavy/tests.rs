@@ -1670,11 +1670,12 @@ mod host_slots {
             (greenharness_slots::STALL, None),
             "no run around the wait: the crate's window"
         );
+        let os = |text: &'static str| Some(std::ffi::OsStr::new(text));
         // The override wins as given, with no floor.
-        assert_eq!(stall_window_for(Some("1"), s(1800)), (s(1), None));
-        assert_eq!(stall_window_for(Some(" 45 "), s(60)), (s(45), None));
+        assert_eq!(stall_window_for(os("1"), s(1800)), (s(1), None));
+        assert_eq!(stall_window_for(os(" 45 "), s(60)), (s(45), None));
         for bad in ["x", "0", "", "-3"] {
-            let (window, complaint) = stall_window_for(Some(bad), s(1800));
+            let (window, complaint) = stall_window_for(os(bad), s(1800));
             assert_eq!(window, s(1800), "{bad:?} falls back to the budget default");
             let complaint = complaint.unwrap_or_else(|| panic!("{bad:?} is said"));
             assert!(
@@ -1683,6 +1684,30 @@ mod host_slots {
                 "{complaint}"
             );
         }
+        let (_, complaint) = stall_window_for(os("x"), s(1800));
+        assert!(
+            complaint
+                .as_deref()
+                .is_some_and(|c| c.starts_with("GREENHARNESS_SLOT_STALL_S=\"x\" is not")),
+            "a bad text keeps its quoted form: {complaint:?}"
+        );
+    }
+
+    /// t36: a value that is not UTF-8 is a bad value, said with its bytes,
+    /// never read as unset.
+    #[cfg(unix)]
+    #[test]
+    fn a_stall_setting_that_is_not_utf8_is_said_not_dropped() {
+        use std::os::unix::ffi::OsStrExt;
+        let raw = std::ffi::OsStr::from_bytes(b"\xff");
+        let (window, complaint) = stall_window_for(Some(raw), Duration::from_secs(1800));
+        assert_eq!(window, Duration::from_secs(1800), "the budget default");
+        let complaint = complaint.expect("a non-UTF-8 value is said");
+        assert!(
+            complaint.contains("GREENHARNESS_SLOT_STALL_S=\"\\xFF\"")
+                && complaint.contains("using 1800 s"),
+            "{complaint}"
+        );
     }
 
     /// ADR-0015, amended 2026-11-28 (t33): with the default window of an
@@ -1802,6 +1827,14 @@ mod host_slots {
         let written = std::fs::read_to_string(dir.join("events.jsonl")).expect("events");
         assert!(
             written.contains("the host slot line made no progress for 1 s at position"),
+            "{written}"
+        );
+        // t36: the reason names what to do next, in relais's own settings.
+        assert!(
+            written.contains(
+                "raise `[resources] admission_wait_seconds` above 1 s to wait longer \
+                 (`GREENHARNESS_SLOT_STALL_S`, when set, wins over the setting)"
+            ),
             "{written}"
         );
         std::fs::remove_dir_all(&slots_dir).ok(); // best-effort: a scratch dir

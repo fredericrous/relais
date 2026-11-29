@@ -526,7 +526,11 @@ impl std::fmt::Display for SlotLineEnd {
         match self {
             Self::Stalled { window_s, position } => write!(
                 f,
-                "the host slot line made no progress for {window_s} s at position {position}"
+                "the host slot line made no progress for {window_s} s at position {position}; \
+                 run the task again once the line moves, or raise \
+                 `[resources] admission_wait_seconds` above {window_s} s to wait longer \
+                 (`{}`, when set, wins over the setting)",
+                greenharness_slots::STALL_ENV
             ),
             Self::Unreadable { failures, cause } => write!(
                 f,
@@ -725,9 +729,9 @@ fn never_exhausted(_: Ended, _: &str) -> bool {
 /// the crate's 300 s [`greenharness_slots::STALL`]; a wait with no run
 /// around it (an unbounded budget) keeps `STALL`, so a dead line still ends
 /// it. The second value is a complaint about a bad `setting`, for the caller
-/// to say once.
+/// to say once; a value that is not UTF-8 is a bad value too, never unset.
 pub fn stall_window_for(
-    setting: Option<&str>,
+    setting: Option<&std::ffi::OsStr>,
     admission_wait: Duration,
 ) -> (Duration, Option<String>) {
     let default = if admission_wait >= BudgetLimits::unbounded().admission_wait {
@@ -735,17 +739,21 @@ pub fn stall_window_for(
     } else {
         admission_wait.max(greenharness_slots::STALL)
     };
-    let Some(text) = setting else {
+    let Some(raw) = setting else {
         return (default, None);
     };
-    match text.trim().parse::<u64>() {
-        Ok(secs) if secs >= 1 => (Duration::from_secs(secs), None),
+    match raw
+        .to_str()
+        .and_then(|text| text.trim().parse::<u64>().ok())
+    {
+        Some(secs) if secs >= 1 => (Duration::from_secs(secs), None),
         _ => (
             default,
             Some(format!(
-                "{}={text:?} is not a whole number of seconds from 1; using {} s \
+                "{}={:?} is not a whole number of seconds from 1; using {} s \
                  (admission_wait_seconds, at least 300 s)",
                 greenharness_slots::STALL_ENV,
+                raw,
                 default.as_secs()
             )),
         ),

@@ -1025,6 +1025,22 @@ impl<'a> RunEngine<'a> {
     /// [`RunEngine::heavy`] drawing on `budgets`: an on-demand base run's
     /// commands draw on the total only (ADR-0013).
     pub(crate) fn heavy_with(&self, budgets: &Budgets) -> verify::HeavyAdmission<'_> {
+        // `var_os`, not `var`: a value that is not UTF-8 is reported as bad,
+        // never read as unset.
+        self.heavy_with_stall(
+            budgets,
+            std::env::var_os(greenharness_slots::STALL_ENV).as_deref(),
+        )
+    }
+
+    /// [`RunEngine::heavy_with`] with the `GREENHARNESS_SLOT_STALL_S` text
+    /// given, not read: the seam that keeps a test off the process
+    /// environment.
+    pub(crate) fn heavy_with_stall(
+        &self,
+        budgets: &Budgets,
+        stall_setting: Option<&std::ffi::OsStr>,
+    ) -> verify::HeavyAdmission<'_> {
         // The coordinator's cap reads the logical cores (relais ADR-0010);
         // the host queue reads the sizing greengate reads: the physical
         // cores and its two host keys, resolved once by the slots crate.
@@ -1067,10 +1083,7 @@ impl<'a> RunEngine<'a> {
             sizing: queue_sizing,
             ancestor_marker,
             poll: ADMISSION_POLL,
-            stall_window: self.stall_window(
-                std::env::var(greenharness_slots::STALL_ENV).ok().as_deref(),
-                budgets.limits().admission_wait,
-            ),
+            stall_window: self.stall_window(stall_setting, budgets.limits().admission_wait),
             announce_every: verify::ANNOUNCE_EVERY,
             heartbeat_every: verify::LEASE_HEARTBEAT_EVERY,
             sleeper: Arc::new(verify::ThreadSleeper),
@@ -1096,7 +1109,11 @@ impl<'a> RunEngine<'a> {
     /// `admission_wait_seconds`, at least 300 s. A bad value falls back to
     /// that and is said once per process, to the event stream of the first run
     /// that reads it (the variable is process-wide).
-    fn stall_window(&self, setting: Option<&str>, admission_wait: Duration) -> Duration {
+    fn stall_window(
+        &self,
+        setting: Option<&std::ffi::OsStr>,
+        admission_wait: Duration,
+    ) -> Duration {
         static SAID: std::sync::Once = std::sync::Once::new();
         let (window, complaint) = verify::stall_window_for(setting, admission_wait);
         if let Some(reason) = complaint {
