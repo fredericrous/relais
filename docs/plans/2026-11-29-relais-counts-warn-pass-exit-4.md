@@ -200,6 +200,7 @@ a warn line whose id is not a gate named in argv).
 - backend: approve (delta); fixed: log-read error keeps the real exit, the pane reads the field only beside exit 4, no `pre-commit-` ids. 95k, 79 s.
 - lang:rust: approve (delta); fixed: `failed()` needs `Exited(4)` (forged-receipt test), `strip_ansi` peeks, `CheckEnd` imported; deliberate: no prefix helper shared with `states_of` (the sets differ on purpose). 80k, 70 s.
 - unix: approve (delta); fixed: real exit on read error, `pre-commit-` dropped. 89k, 63 s. tui: approve; fixed: the FAIL text goes through `checkFailed`. 89k, 51 s.
+- CI fix after the close: Windows could not compile the end-to-end test's unix fake; `#[cfg(unix)]` on it and its helper (117a4bf80). implementation-review delta: approve. 51k, 24 s.
 - Next: Phase 2, release relais and install it here.
 
 ## Rollback
