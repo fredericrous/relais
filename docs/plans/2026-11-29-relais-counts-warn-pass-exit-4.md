@@ -90,7 +90,7 @@ first breaks no present run.
 
 ## Phases
 
-- [ ] Phase 1 — detect and count the warn pass: `crates/relais/src/verify/stamps.rs`,
+- [x] Phase 1 — detect and count the warn pass: `crates/relais/src/verify/stamps.rs`,
   `crates/relais/src/verify/mod.rs`, `crates/relais/src/runner/verification.rs`,
   the other `CheckOutcome` literals (`crates/relais/src/ledger/check_timings.rs`,
   `crates/relais/src/runner/carry.rs`, `crates/relais/src/verify/holdout_run.rs`),
@@ -153,11 +153,62 @@ a warn line whose id is not a gate named in argv).
   integration test's asserted text (`passed under warn`, exit 4) and the
   `report()` format stand as the source, and that is said here.
 
+## Observed (2026-11-29)
+
+- `cargo test -p relais --lib -- warn stamps::` (after the review fixes,
+  rebased on origin/main f7b869d2e) → 37 passed, among them
+  `a_warn_pass_is_read_from_the_report_and_nothing_else_is` (lone, beside
+  stamped/covered/gate output, both `; …` suffixes, ANSI; negatives `warned`,
+  `failed, set to warn`, `judged nothing`, deferred `— not stamped`, an id the
+  argv does not name, a `pre-commit-` id, exit 1/0, a non-stamp argv; only the
+  gate's own and `pre-push-` ids are read),
+  `a_warn_passed_id_is_no_gap_but_its_sibling_is` (with the forged-receipt
+  loop: the ids beside `Exited(1)`, `TimedOut`, `Signalled` still fail), and
+  end to end
+  `a_stamp_that_passed_under_warn_exits_4_and_counts_as_passed` (fake `amont`
+  found through the check's own `PATH`: exit 4 → `failed()` false, ids
+  recorded, `retry: Some(1)` runs once, the event carries the field; exit 1,
+  `warned` and deferred fail with no field).
+- Mutation: `failed()` put back to `!ended.succeeded()` → the gap test and
+  the end-to-end test fail; restored.
+- Plugin: `claude plugin test` → 607 pass, 0 fail, among them the four
+  `tests/warn-pass.test.ts` cases (warn pass; absent/empty/malformed field;
+  the field beside exit 1 stays `FAIL`; warn pass before a real failure). Mutation: `pane.ts`'s `outputRowsOfFailed`
+  put back to `exit !== 0` → the two-check pane case fails; restored.
+- Pilot: greengate built from amont `origin/main` 0238bfd3 (with #566), a
+  scratch repo with `pre-push advice *.txt warn node gate.js`, sandboxed
+  config. `amont run --stamp pre-push-advice` → exit 4, `  ! pre-push-advice
+  not stamped: passed under warn` (indented, after a `! testing the WORKING
+  TREE …` line), completion note `passed-under-warn:…`. The same command run
+  through relais's `run_observed_within` (a throwaway ignored test, not
+  committed) → `Exited(4)`, `failed=false`, ids `["pre-push-advice"]`, event
+  `"passed_under_warn":["pre-push-advice"]`. A first run without `node` on the
+  check's PATH printed `not stamped: could not run` and relais counted it
+  failed, as it must.
+- Older relais reading a receipt with the field: `CheckOutcome` has no
+  `deny_unknown_fields`, so serde ignores it.
+- Carried from review, done in code: the id filter applies to every
+  `not stamped` line; only the gate's own and `pre-push-` ids are read (the
+  unix round-2 low suggested `pre-commit-` too; the implementation review
+  dropped it, since #566 is push gates only); `pane.ts:485` goes through
+  `checkFailed`; the
+  local `checkFailed` in `closeStep` is renamed `anyFailed`.
+
+## Implementation review
+
+- implementation-review: approve on c5b39a75 (round 1 + 2 deltas, opus): `value`, `c`, test `m` renamed; Observed committed here; Phase 1 list deliberate: actual files are `claude-plugin/tests/warn-pass.test.ts` (not relais-pane.test.ts), `check_timings.rs` untouched. 166k, 130 s.
+- backend: approve (delta); fixed: log-read error keeps the real exit, the pane reads the field only beside exit 4, no `pre-commit-` ids. 95k, 79 s.
+- lang:rust: approve (delta); fixed: `failed()` needs `Exited(4)` (forged-receipt test), `strip_ansi` peeks, `CheckEnd` imported; deliberate: no prefix helper shared with `states_of` (the sets differ on purpose). 80k, 70 s.
+- unix: approve (delta); fixed: real exit on read error, `pre-commit-` dropped. 89k, 63 s. tui: approve; fixed: the FAIL text goes through `checkFailed`. 89k, 51 s.
+- Next: Phase 2, release relais and install it here.
+
 ## Rollback
 
 Revert the relais PR before greengate with #566 is installed. The receipt
 field is `serde(default)` and omitted when empty; whether an older relais
 reads a receipt carrying it (no `deny_unknown_fields` on `CheckOutcome`) is
-checked once in the implementation and recorded here.
+checked once in the implementation and recorded here. Until the
+person reinstalls the plugin, the pane shows `FAIL … exit 4` for a warn pass
+the binary counts; no present profile hits it.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,lang:typescript,tui,unix body-sha=de978e6d0539 -->
