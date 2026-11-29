@@ -1167,7 +1167,7 @@ pub(crate) fn adopt_command(previous: &str, session: Option<&str>) -> Result<Cli
         };
         if !state.open.contains_key(id) {
             let why = if state.closed.contains(id) {
-                "skipped: the ticket is closed"
+                "not adopted: the ticket is closed"
             } else {
                 "not adopted: no such ticket"
             };
