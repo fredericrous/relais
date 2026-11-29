@@ -10,7 +10,7 @@ plan-id: p-01M8JC3QX6SD7N2AYEB5QETSE5
 ## Review panel
 
 none — approve if naming relais's own setting (not `greengate slots`) is the right next step.
-📍 relais, amont · 2 phases · next: Phase 1. Panel: backend, lang:rust, tui, unix (all opus); codex: not run (programme ticket agent).
+📍 relais, amont · Phase 1 done · next: Phase 2 (amont close-out). Panel: backend, lang:rust, tui, unix (all opus); codex: not run (programme ticket agent).
 **Changed by review:** check 2 runs with the variable set in the shell; the hint states the variable's precedence and "above {window_s} s"; `unix` code review kept.
 **Verdicts:** round 2: 3 approve, 1 approve-with-changes (tui, two lows rejected); 3 carried into implementation; words 646 → 747 (×1.16); remove 0, merge 0.
 📄 Full reviews: [2026-11-29-relais-stall-window-edges.reviews.md](2026-11-29-relais-stall-window-edges.reviews.md)
@@ -75,7 +75,7 @@ The programme's approval covers this plan (ADR-0080).
 
 ## Phases
 
-- [ ] Phase 1 — the three items in relais, in
+- [x] Phase 1 — the three items in relais, in
   `crates/relais/src/verify/heavy.rs` (the `Stalled` `Display` clause;
   `stall_window_for(setting: Option<&OsStr>, …)`),
   `crates/relais/src/runner/engine.rs` (`heavy_with` reads `var_os` and calls
@@ -98,6 +98,15 @@ The programme's approval covers this plan (ADR-0080).
 | 3 | `the_stall_window_defaults_to_the_admission_budget_with_a_300_s_floor` (extended, unix) | `OsStr::from_bytes(b"\xff")` | window = default, complaint names the variable, `\xFF` and `using 1800 s`; `"x"` keeps its quoted text |
 | 4 | `cargo test -p relais --lib` through `greengate run --stamp cargo-test` | the tree | exit 0, `0 failed`, a stamp recorded for HEAD; checks 1-3 named among the passed tests |
 
+## Observed (2026-11-29)
+
+| # | Actual |
+|---|---|
+| 1 | `a_stalled_line_ends_the_wait_and_the_row_says_so` passed in the focused run below; it asserts the old prefix and the whole new clause (`raise … above 1 s to wait longer (… wins over the setting)`). |
+| 2 | `GREENHARNESS_SLOT_STALL_S=5 greengate slot run … cargo test -q -p relais --lib -- --nocapture a_runs_host_slot_stall_window_is_its_admission_budget`: `1 passed; 0 failed`, no `skipped:` line (with the `Some("5")` → 5 s case). The origin/main `skipped:` line was read from the code (`budgets.rs:1163-1165` before), not run. |
+| 3 | Lives in a separate test, `a_stall_setting_that_is_not_utf8_is_said_not_dropped` (unix), not in the floor test; the floor test carries the `"x"` quoted-form case. Both passed in the focused run: `GREENHARNESS_SLOT_STALL_S=5 … cargo test -q -p relais --lib -- --nocapture a_runs_host_slot_stall_window_is_its_admission_budget stall_window a_stalled_line_ends_the_wait_and_the_row_says_so a_stall_setting_that_is_not_utf8`: `4 passed; 0 failed`, on the pinned 1.94.1 (`"\xFF"` as asserted). |
+| 4 | The pre-commit gate of 7242ec76f ran `cargo-test` (whole `-p relais` suite) and clippy: `31 check(s) passed`, exit 0. The `-q` output names no test, so checks 1-3 stand on the focused runs above. |
+
 ## Rollback
 
 Revert the PR: the message loses a clause, the test regains its skip, and a
@@ -107,6 +116,18 @@ non-UTF-8 value is dropped silently again.
 
 - 2026-11-29: next step names relais's setting, not `greengate slots`
   (the ticket's example), by the optional-parts rule.
+- 2026-11-29: t35 closed evidence-only with no relais code, so Phase 1's
+  rebase-on-t35 note did not apply; main had not moved at review time.
+- 2026-11-29: plan review lows carried and not done: "once the line moves"
+  (relais cannot show the line) and no test pinning the whole composed
+  `blocked` detail (tui); implementation review lows kept deliberate below.
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes; 3 plan-record findings (tick Phase 1, actual results, check 3's test name) fixed here; 45k, 28 s.
+- backend (opus): approve; lows deliberate: the fixed hint over a `from_env` flag (the plan's choice), no test of the `var_os` wrapper (would need `set_var`); 50k, 26 s.
+- lang:rust (opus): approve; low deliberate: full `std::ffi::OsStr` paths kept, a style nit not worth a code round; 46k, 29 s.
+- unix (opus): approve, no findings; 44k, 19 s.
 
 
 
