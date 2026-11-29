@@ -30,3 +30,9 @@ match was the closed-ticket one, `skipped: the ticket is closed`, so the relay
 read it as `ok`. It now says `not adopted: the ticket is closed`
 (crates/relais/src/cli/programme.rs), and
 adopt_takes_the_open_handoff_and_skips_the_one_on_a_closed_ticket pins it.
+
+A ticket that another session holds when adopt takes it (a race: the handoff
+is gone by the time the ticket is read) now prints
+`not adopted: held by <holder> (<age> old)` and is recorded as
+`not-adopted`. It is not pinned by a test, since the test harness cannot reach
+that race without a seam.
