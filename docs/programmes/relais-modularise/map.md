@@ -68,6 +68,13 @@ met: the build time after a one-line edit, and the size of the largest file.
   pause between polls. `load_average` gives way to `load1`. About 12
   production lines net came out: one loop, little code saved
   ([t05](t05-wait-loop-cancel-seam.md)).
+- Split stories charted 2026-11-30: [t08](t08-crate-core.md) `core`,
+  [t09](t09-crate-policy.md) `policy`, [t10](t10-adr-0014-cap-amendment.md)
+  and [t11](t11-heavy-local-cap-removed.md) then [t12](t12-unsafe-slot-dir-loud.md)
+  for the cap, then `admission` [t13](t13-crate-admission.md), `ledger`
+  [t14](t14-crate-ledger.md), `routing` [t15](t15-crate-routing.md),
+  `verify` [t16](t16-crate-verify.md), `report` [t17](t17-crate-report.md).
+  The `programme` crate (row 8) and the file splits are not yet tickets.
 - Names and window (t04): crates are `greenlift-*`, named once at their cut;
   the tool rename ships in one window with epic-vocabulary's migration, after
   its t01. `greenguide` stays rejected (brand clash)
@@ -96,14 +103,11 @@ met: the build time after a one-line edit, and the size of the largest file.
   closed.
 - Live state: nothing in flight. epic-vocabulary's t01 is still open, and
   its rename must land before the `programme` crate is cut.
-- Next, in order: the split stories are unblocked. File them (the
-  `ready` ones first), one per crate in t02's order, rows 1-7 named
-  `greenlift-*`: `core`, `policy`, then the `HeavyLocal` cap removal story
-  (t06, with the ADR-0014 amendment in greengate's corpus), then
-  `admission`, `ledger`, `routing`, `verify`, `report`. The `programme`
-  crate waits for epic-vocabulary's rename, and so does the tool rename
-  window (t04). t07 (a week of slot waits through greengate's loop) is due
-  2026-12-08.
+- Next, in order: t08 (`core`, first cut, adds the workspace layout) and
+  t10 (the ADR-0014 amendment in amont) are ready and independent; t09
+  follows t08, t11 follows t10 and lands before t13 (`admission`), t12
+  follows t11, then t14-t17 in t02's order. t07 (a week of slot waits
+  through greengate's loop) is due 2026-12-08.
 - Accepted gaps:
   - t05's 360 s live pilot was not run. A heartbeat-per-pause test stands in
     for it.
@@ -122,8 +126,11 @@ met: the build time after a one-line edit, and the size of the largest file.
 
 ## Not yet specified
 
-- Workspace-split implementation stories, one per crate in t02's order
-  (names settled by t04). The baseline re-measure and the pre-cut cleanup
+- The `programme` crate (t02 row 8): after epic-vocabulary's rename lands,
+  named for the new word (t04), one story then.
+- The tool rename window (t04): the binary, plugin, `relais.toml` key and
+  `mcp__relais__*` ids move once, with epic-vocabulary's migration, after
+  its t01. The baseline re-measure and the pre-cut cleanup
   (rustdoc links, `git_command`) are done.
 - File-split stories for the 56 production files over 700 lines, each after
   the crate it sits in is cut; t01's job sections for `verify`, `admission`,
