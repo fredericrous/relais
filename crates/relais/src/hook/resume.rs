@@ -1021,7 +1021,7 @@ mod tests {
 
         let repo = crate::test_support::short_temp_dir("gather-empty");
         let git = |args: &[&str]| {
-            let out = crate::workspace::git_command(&repo)
+            let out = crate::git::git_command(&repo)
                 .args(args)
                 .output()
                 .expect("git runs");

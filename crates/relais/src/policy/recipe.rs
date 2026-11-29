@@ -63,7 +63,7 @@ pub struct RecipeSpec {
     pub revision: u32,
     /// Whether this revision is eligible for selection. A disabled
     /// revision stays in the file — for history, or to re-enable later —
-    /// but [`crate::route::route`] never selects it, whatever its
+    /// but `route::route` never selects it, whatever its
     /// revision.
     #[serde(
         default = "default_recipe_enabled",

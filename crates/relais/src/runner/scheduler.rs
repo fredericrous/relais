@@ -18,6 +18,7 @@
 //! but this executor is sequential: an integrated candidate is built by
 //! fast-forward, and every package sees the packages before it.
 
+use crate::git;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -967,10 +968,10 @@ fn mirror(
 /// its head. A non-fast-forward means the package was built on a stale
 /// input: a decision, not a silent merge.
 fn fast_forward(integration_path: &Path, candidate_sha: &str) -> Result<String, WorkspaceError> {
-    // `workspace::git_command` and not `Command::new("git")`: an
+    // `git::git_command` and not `Command::new("git")`: an
     // inherited GIT_DIR or GIT_INDEX_FILE would merge into a different
     // repository than the one this path names (audit B15).
-    let merge = workspace::git_command(integration_path)
+    let merge = git::git_command(integration_path)
         .args(["merge", "--ff-only", candidate_sha])
         .output()
         .map_err(|e| WorkspaceError::Git(format!("merge --ff-only: {e}")))?;
@@ -983,7 +984,7 @@ fn fast_forward(integration_path: &Path, candidate_sha: &str) -> Result<String, 
     // The new head is the answer this function exists to give: a
     // `rev-parse` whose status went unread returned `Ok("")`, and the
     // empty string then travelled on as the integrated revision (R5).
-    let head = workspace::git_command(integration_path)
+    let head = git::git_command(integration_path)
         .args(["rev-parse", "HEAD"])
         .output()
         .map_err(|e| WorkspaceError::Git(format!("rev-parse HEAD: {e}")))?;

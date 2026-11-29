@@ -770,7 +770,7 @@ impl Fingerprinted {
 /// tree itself (`git ls-tree`), so what the worker was pointed at is
 /// recorded exactly as it was — whatever the working tree does later.
 /// Git is the injected port, which is also what keeps the `GIT_*`
-/// scrubbing `workspace::git_command` does on this path (audit V7).
+/// scrubbing `git::git_command` does on this path (audit V7).
 pub fn fingerprint_hints(
     git: &dyn Git,
     repo_dir: &Path,

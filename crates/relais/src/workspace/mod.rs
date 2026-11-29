@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::contract::TaskContract;
+use crate::git::git_command;
 use crate::ids::sha256_hex;
 
 pub mod inplace;
@@ -86,38 +87,6 @@ impl From<std::io::Error> for WorkspaceError {
 }
 
 type Result<T> = std::result::Result<T, WorkspaceError>;
-
-/// Every git process relais spawns, with the ambient repository
-/// environment removed. `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`,
-/// `GIT_OBJECT_DIRECTORY` and `GIT_ALTERNATE_OBJECT_DIRECTORIES` override
-/// `current_dir`: inherited from a hook, a rebase or a parent `git` they
-/// silently point the snapshot, the scope check or the worktree at
-/// another repository's objects — the run would then verify one tree and
-/// record another. Relais always means the directory it names.
-///
-/// `GIT_OPTIONAL_LOCKS=0` applies to every relais git child, not only the
-/// hook's: a read-only command such as `git status` never needs the
-/// optional index refresh, and without it none of them takes `index.lock`
-/// against the person's own git. A command that writes the index asks for
-/// its lock regardless.
-pub fn git_command(dir: &Path) -> Command {
-    let mut command = Command::new("git");
-    command.current_dir(dir);
-    for variable in [
-        "GIT_DIR",
-        "GIT_WORK_TREE",
-        "GIT_INDEX_FILE",
-        "GIT_OBJECT_DIRECTORY",
-        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-    ] {
-        command.env_remove(variable);
-    }
-    // Read-only commands such as `git status` would otherwise refresh the
-    // index and take `index.lock`, so a hook reading a repository could
-    // collide with the person's own git.
-    command.env("GIT_OPTIONAL_LOCKS", "0");
-    command
-}
 
 /// The pathspec that stages a worktree without relais's own `.relais/`
 /// scratch directory. When `.relais` is already ignored, `add -A` never
@@ -1243,7 +1212,7 @@ pub fn name_candidate(repo_dir: &Path, run_id: &str, attempt: u32, sha: &str) ->
 }
 
 /// The `(run, attempt)` candidates a run that has not ended still needs
-/// ([`crate::ledger::Ledger::pinned_candidates`]): their ref and patch
+/// (`ledger::Ledger::pinned_candidates`): their ref and patch
 /// file are not released.
 pub type Pins = std::collections::BTreeSet<(String, u32)>;
 

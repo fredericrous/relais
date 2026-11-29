@@ -18,6 +18,7 @@ pub mod doctor;
 pub mod exhaustion;
 pub mod fsclone;
 pub mod fsutil;
+pub mod git;
 pub mod holdout;
 pub mod homeprint;
 pub mod hook;

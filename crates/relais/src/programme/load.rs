@@ -387,7 +387,7 @@ pub fn added_since_merge_base(
 
 /// What `git <args>` prints in `repo`.
 fn git_stdout(repo: &Path, args: &[&str]) -> Result<String, ProgrammeError> {
-    let mut command = crate::workspace::git_command(repo);
+    let mut command = crate::git::git_command(repo);
     command.args(args);
     let git_failed = |detail: String| ProgrammeError::Git {
         repo: repo.to_path_buf(),
@@ -617,7 +617,7 @@ fn git_stdout_with_input(
     args: &[&str],
     input: String,
 ) -> Result<String, ProgrammeError> {
-    let mut command = crate::workspace::git_command(repo);
+    let mut command = crate::git::git_command(repo);
     command.args(args);
     let git_failed = |detail: String| ProgrammeError::Git {
         repo: repo.to_path_buf(),
@@ -1431,7 +1431,7 @@ pub fn fetch_origin(repo: &Path, backstop: Duration) -> Result<(), FetchFailure>
         locks.retain(|lock| !locks_before.contains(lock));
         FetchFailure { kind, locks }
     };
-    let mut command = crate::workspace::git_command(repo);
+    let mut command = crate::git::git_command(repo);
     command
         .args([
             "-c",
@@ -1549,7 +1549,7 @@ mod tests {
     }
 
     fn git(dir: &Path, args: &[&str]) {
-        let out = crate::workspace::git_command(dir)
+        let out = crate::git::git_command(dir)
             .args([
                 "-c",
                 "user.name=test",

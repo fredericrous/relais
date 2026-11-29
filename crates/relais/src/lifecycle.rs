@@ -385,7 +385,7 @@ impl std::fmt::Display for Reason {
 /// person's answer to `relais decide` can also assign exactly two —
 /// `Accepted` for `approve`, `Cancelled` for every other answer — and
 /// what was answered lives on the decision row (SPEC's decision spine:
-/// [`crate::ledger::DecisionRecord`]), not on the transition detail a
+/// `ledger::DecisionRecord`), not on the transition detail a
 /// runner-driven terminal state carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -546,7 +546,7 @@ impl std::fmt::Display for State {
 /// What phase of a run a usage event's cost belongs to: a worker attempt
 /// at one of its three kinds, the reviewer, the planner, or a package's
 /// integration. Stored on `usage_events` (and, for attempts, on
-/// `attempts.phase` via [`crate::ledger::Ledger::insert_attempt`]) so an
+/// `attempts.phase` via `ledger::Ledger::insert_attempt`) so an
 /// attempt's phase and a usage event's phase are the same typed value,
 /// never two strings that can drift apart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
