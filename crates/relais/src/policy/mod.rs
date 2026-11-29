@@ -408,7 +408,7 @@ impl VerificationProfile {
     /// anything in the policy moves — another profile, a model, a recipe
     /// promotion — even when none of it touches verification. This hash
     /// answers "was this run judged by the same checks", which the
-    /// whole-policy hash cannot, and is what [`crate::verify::Receipt`]
+    /// whole-policy hash cannot, and is what `verify::Receipt`
     /// binds as `verification_profile_hash`.
     pub fn hash(&self) -> String {
         canonical_json_hash(&serde_json::to_value(self).expect("VerificationProfile serializes"))

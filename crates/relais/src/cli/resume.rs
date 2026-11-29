@@ -834,7 +834,7 @@ pub(crate) fn retire_in_place_saying(
         }
     };
     let tree_of = |rev: &str| -> Result<String, CliError> {
-        let output = workspace::git_command(&root)
+        let output = relais::git::git_command(&root)
             .args(["rev-parse", &format!("{rev}^{{tree}}")])
             .output()
             .map_err(|e| CliError::Usage {

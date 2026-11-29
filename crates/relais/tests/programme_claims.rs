@@ -10,10 +10,10 @@ use std::process::{Command, Output};
 use std::sync::{Arc, Barrier};
 
 use chrono::NaiveDate;
+use relais::git::git_command;
 use relais::programme::claim::{self, ClaimKey, Intent, Next, ProgrammeState, ReadyTicket, Store};
 use relais::programme::model::Mode;
 use relais::test_support::{short_temp_dir, TempDir};
-use relais::workspace::git_command;
 
 const BIN: &str = env!("CARGO_BIN_EXE_relais");
 

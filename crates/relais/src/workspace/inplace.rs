@@ -23,8 +23,9 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::git::git_command;
 use crate::procs::LockFile;
-use crate::workspace::{dirty_paths, git_command, SNAPSHOT_DATE};
+use crate::workspace::{dirty_paths, SNAPSHOT_DATE};
 
 fn io_other(error: impl ToString) -> io::Error {
     io::Error::other(error.to_string())

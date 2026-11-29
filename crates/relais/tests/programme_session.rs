@@ -8,8 +8,8 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use relais::git::git_command;
 use relais::test_support::{short_temp_dir, TempDir};
-use relais::workspace::git_command;
 use serde_json::{json, Value};
 
 const BIN: &str = env!("CARGO_BIN_EXE_relais");

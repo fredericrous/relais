@@ -134,10 +134,7 @@ pub fn is_linked_worktree(root: &Path) -> Option<bool> {
 /// the run blocks on the missing grant rather than running under someone
 /// else's review.
 fn git_answer(root: &Path, args: &[&str]) -> Option<String> {
-    let output = crate::workspace::git_command(root)
-        .args(args)
-        .output()
-        .ok()?;
+    let output = crate::git::git_command(root).args(args).output().ok()?;
     if !output.status.success() {
         return None;
     }
@@ -404,7 +401,7 @@ mod tests {
     }
 
     fn git(dir: &Path, args: &[&str]) {
-        let output = crate::workspace::git_command(dir)
+        let output = crate::git::git_command(dir)
             .args(args)
             .output()
             .expect("git runs");

@@ -21,10 +21,10 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::fsclone::{self, CloneError, CloneStats};
+use crate::git::git_command;
 use crate::ids::{canonical_json_hash, sha256_hex};
 use crate::policy::{CommandSpec, ReuseSpec, WorkspaceMode, NEVER_SEEDED_DIRS};
 use crate::procs::{run_with_timeout, Ended};
-use crate::workspace::git_command;
 
 // ---------------------------------------------------------------- mode
 

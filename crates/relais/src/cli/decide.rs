@@ -353,7 +353,7 @@ fn tree_equals_start(root: &Path, git_dir: &Path, run: &RunId, start: &str) -> b
     let now = inplace::working_tree(root, &index);
     let _ = std::fs::remove_file(&index); // scratch index; `working_tree` deletes a stale one before it rebuilds
     let Ok(now) = now else { return false };
-    let start_tree = relais::workspace::git_command(root)
+    let start_tree = relais::git::git_command(root)
         .args(["rev-parse", &format!("{start}^{{tree}}")])
         .output();
     match start_tree {
@@ -2032,7 +2032,7 @@ mod tests {
     }
 
     fn git(dir: &Path, args: &[&str]) -> String {
-        let output = relais::workspace::git_command(dir)
+        let output = relais::git::git_command(dir)
             .args(args)
             .output()
             .expect("git runs");

@@ -872,7 +872,7 @@ fn ls_remote(store: &str, git_ref: &str, bound: Duration) -> Result<String, Stri
 /// A `git` command that cannot prompt: no terminal prompt, ssh in batch
 /// mode. [`crate::procs::run_with_timeout`] gives it stdin from /dev/null.
 fn unattended_git(dir: &Path) -> Command {
-    let mut command = crate::workspace::git_command(dir);
+    let mut command = crate::git::git_command(dir);
     command
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes");
