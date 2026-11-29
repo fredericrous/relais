@@ -428,6 +428,7 @@ pub fn amont_stamps_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::verify::CheckEnd;
 
     fn answer(gates: &[(&str, State)]) -> Result<Answer, StampsError> {
         Ok(Answer {
@@ -609,7 +610,7 @@ mod tests {
         // other end is still a failure.
         for other in [Ended::Exited(1), Ended::TimedOut, Ended::Signalled] {
             let mut forged = check.clone();
-            forged.ended = super::super::CheckEnd::new(other);
+            forged.ended = CheckEnd::new(other);
             assert!(forged.failed(), "{other:?}");
         }
         let checks = [check];

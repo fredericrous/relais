@@ -50,8 +50,9 @@ export type Check = {
 // Whether a check ended as a failure: a non-zero or missing status, unless
 // relais counted it a pass because its only unstamped gates passed under
 // `warn` (f167). A check still running has no verdict.
-export function checkFailed(c: Pick<Check, 'exit' | 'passedUnderWarn'>): boolean {
-  return c.exit !== 0 && c.exit !== undefined && !(c.exit === 4 && c.passedUnderWarn && c.passedUnderWarn.length > 0)
+export function checkFailed(check: Pick<Check, 'exit' | 'passedUnderWarn'>): boolean {
+  const warnPass = check.exit === 4 && check.passedUnderWarn !== undefined && check.passedUnderWarn.length > 0
+  return check.exit !== 0 && check.exit !== undefined && !warnPass
 }
 
 // A `check_ended` event's `passed_under_warn`, only beside exit 4 and as a
