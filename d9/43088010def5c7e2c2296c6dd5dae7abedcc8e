@@ -39,3 +39,17 @@ F0veynb1B9mEPADfwAAAALZ3JlZW5zdW1taXQAAAAAAAAABnNoYTUxMgAAAFMAAAALc3No
 LWVkMjU1MTkAAABAa0dnmZc80CksrxDuIe8x/6Y9bF43phdjUuXu/m7gvGYTSfmdiyFQQP
 Cb5NyRU01I9HGKYnyLPnAx18L/Py8nAg==
 -----END SSH SIGNATURE-----
+
+greensummit-v2
+tree d943088010def5c7e2c2296c6dd5dae7abedcc8e
+gates pre-push-cargo-test
+platform x86_64-windows
+canon bb014bc0a9ecafe5bf6e55f4d34050776eeedb5a
+greengate attest-sign-windows-latest
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgwe+FHUie+0YKuEzx3YjiV6jyIC
+F0veynb1B9mEPADfwAAAALZ3JlZW5zdW1taXQAAAAAAAAABnNoYTUxMgAAAFMAAAALc3No
+LWVkMjU1MTkAAABAnsf9JNRTutdFFzn5ADzvkzMLDuNMnrSzxfP+qgTCT8YoreHHf0yZNK
+WVVXe3cHyIu7gPxbd/hgSCFx8L68ePBQ==
+-----END SSH SIGNATURE-----
