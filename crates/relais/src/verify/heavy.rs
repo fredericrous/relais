@@ -527,7 +527,7 @@ impl std::fmt::Display for SlotLineEnd {
             Self::Stalled { window_s, position } => write!(
                 f,
                 "the host slot line made no progress for {window_s} s at position {position}; \
-                 run the task again once the line moves, or raise \
+                 run the task again later, or raise \
                  `[resources] admission_wait_seconds` above {window_s} s to wait longer \
                  (`{}`, when set, wins over the setting)",
                 greenharness_slots::STALL_ENV

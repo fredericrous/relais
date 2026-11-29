@@ -3116,3 +3116,24 @@ mod setup_keeps_one_slot {
         std::fs::remove_dir_all(&slots).ok(); // best-effort: a scratch dir
     }
 }
+
+/// t38: the stall reason is one sentence a person reads in the run's
+/// `blocked (admission_wait_exhausted)` detail and the pane's latest decision.
+/// It is pinned whole so a reword or a lengthening is a visible edit. Its
+/// start is what the counts match on, and `position` stays 0-based, as the
+/// pane's `still queued … at position` is.
+#[test]
+fn the_stall_reason_reads_whole() {
+    let reason = SlotLineEnd::Stalled {
+        window_s: 1800,
+        position: 3,
+    }
+    .to_string();
+    assert_eq!(
+        reason,
+        "the host slot line made no progress for 1800 s at position 3; \
+         run the task again later, or raise `[resources] admission_wait_seconds` \
+         above 1800 s to wait longer \
+         (`GREENHARNESS_SLOT_STALL_S`, when set, wins over the setting)"
+    );
+}
