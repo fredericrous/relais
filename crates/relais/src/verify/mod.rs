@@ -4131,6 +4131,7 @@ mod tests {
     /// A spec running `amont run --stamp advice` where `amont` is a fake in
     /// `dir/bin` that prints `report` and exits `code`. The fake is found
     /// through the check's own `PATH`, never the process's.
+    #[cfg(unix)]
     fn fake_stamp(dir: &Path, report: &str, code: i32, retry: Option<u32>) -> CommandSpec {
         let bin = dir.join("bin");
         std::fs::create_dir_all(&bin).expect("bin");
@@ -4152,6 +4153,7 @@ mod tests {
     /// f167: greengate#566 exits 4 for a push gate that passed under `warn`.
     /// relais counts that check a pass, names the gate, and runs it once even
     /// under a declared retry; anything else that exits 4 still fails.
+    #[cfg(unix)]
     #[test]
     fn a_stamp_that_passed_under_warn_exits_4_and_counts_as_passed() {
         let warn = "! pre-push-advice not stamped: passed under warn";
