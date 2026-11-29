@@ -8,6 +8,8 @@ missing here.
 
 ## Unreleased
 
+## v0.97.0
+
 A verification check `amont run --stamp <gate>` that exits 4 only because its
 gates passed under `warn` (greengate's `not stamped: passed under warn`, from
 greengate with greengate#566) now counts as a pass: it is not repaired or
