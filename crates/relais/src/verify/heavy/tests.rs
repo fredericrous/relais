@@ -261,7 +261,7 @@ impl Gate for Recording {
     fn admit(&self, request: &DispatchRequest) -> Result<Decision, GateError> {
         let down = self
             .down
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
         if down.is_ok() {
             return Err(GateError::Unavailable {
                 operation: "admit",
