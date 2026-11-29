@@ -999,7 +999,7 @@ fn adopt_takes_the_open_handoff_and_skips_the_one_on_a_closed_ticket() {
     assert_eq!(adopted.status.code(), Some(0), "{}", text(&adopted.stderr));
     let stderr = text(&adopted.stderr);
     assert!(
-        stderr.contains("relais: alpha p t1 skipped: the ticket is closed\n"),
+        stderr.contains("relais: alpha p t1 not adopted: the ticket is closed\n"),
         "{stderr}"
     );
     assert!(

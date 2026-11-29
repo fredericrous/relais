@@ -259,9 +259,22 @@ impl Gate for Recording {
         self.inner.register_run(registration)
     }
     fn admit(&self, request: &DispatchRequest) -> Result<Decision, GateError> {
-        let down = self
-            .down
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
+        // Decrement while above zero: Ok(previous) when it took one, Err(0) otherwise.
+        let down = {
+            let mut current = self.down.load(Ordering::SeqCst);
+            loop {
+                let Some(next) = current.checked_sub(1) else {
+                    break Err(current);
+                };
+                match self
+                    .down
+                    .compare_exchange(current, next, Ordering::SeqCst, Ordering::SeqCst)
+                {
+                    Ok(_) => break Ok(current),
+                    Err(actual) => current = actual,
+                }
+            }
+        };
         if down.is_ok() {
             return Err(GateError::Unavailable {
                 operation: "admit",

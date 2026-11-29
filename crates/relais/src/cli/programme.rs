@@ -1167,7 +1167,7 @@ pub(crate) fn adopt_command(previous: &str, session: Option<&str>) -> Result<Cli
         };
         if !state.open.contains_key(id) {
             let why = if state.closed.contains(id) {
-                "skipped: the ticket is closed"
+                "not adopted: the ticket is closed"
             } else {
                 "not adopted: no such ticket"
             };
@@ -1197,7 +1197,14 @@ pub(crate) fn adopt_command(previous: &str, session: Option<&str>) -> Result<Cli
                 eprintln!("relais: {}", claimed_line(&state, slug, id, how, from));
             }
             Ok(Ok(claim::Taken::Refused { holder, age_secs })) => {
-                eprintln!("relais: {}", held_line(&state, slug, id, &holder, age_secs));
+                // Said as a skip, so the relay reads it as one (f37): the
+                // ticket is held by another session, not adopted here.
+                eprintln!(
+                    "relais: {} {slug} {id} not adopted: held by {} ({} old)",
+                    state.repo,
+                    holder.short(),
+                    format_age(age_secs)
+                );
             }
             // A store failure and an operational one read alike to a person:
             // the ticket was not adopted, and a retry may take it.
