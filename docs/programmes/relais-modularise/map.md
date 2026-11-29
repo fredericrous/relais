@@ -68,13 +68,21 @@ met: the build time after a one-line edit, and the size of the largest file.
   pause between polls. `load_average` gives way to `load1`. About 12
   production lines net came out: one loop, little code saved
   ([t05](t05-wait-loop-cancel-seam.md)).
+- Names and window (t04): crates are `greenlift-*`, named once at their cut;
+  the tool rename ships in one window with epic-vocabulary's migration, after
+  its t01. `greenguide` stays rejected (brand clash)
+  ([t04](t04-names.md)).
+- Slots off (t06): the `HeavyLocal` count cap is removed and slots off means
+  no queue, as in greengate; this amends ADR-0014 lines 77-78 and lands
+  before the `admission` cut. The unsafe-slot-directory case needs a loud
+  failure ([t06](t06-slots-off-meaning.md)).
 - Pre-cut cleanup done (t02 row 0, #664): `git_command` lives in `git`, and
   the upward rustdoc links are plain code spans. Quiet-host rebuild baseline:
   about 19 s for a one-line edit (17.8-21.1 s), against the 10 s target.
 
 ## Handoff
 
-2026-11-29, boundary: t02 row 0 done (pre-cut cleanup, #664).
+2026-11-29, boundary: t04 and t06 closed with the person (after #664/#665, t02 row 0).
 
 - Done: t01, t03, t02, t05, and row 0 of t02's table: `git_command` moved
   from `workspace` into the new `git` module (11 callers, 3 integration
@@ -88,10 +96,14 @@ met: the build time after a one-line edit, and the size of the largest file.
   closed.
 - Live state: nothing in flight. epic-vocabulary's t01 is still open, and
   its rename must land before the `programme` crate is cut.
-- Next, in order: t04 (names, `hitl`: needs the person) and t06 (what
-  slots-off means, `hitl`); both are ready now and both block the split
-  stories (t06 blocks the `admission` cut, row 3). t07 (a week of slot
-  waits through greengate's loop) is due 2026-12-08.
+- Next, in order: the split stories are unblocked. File them (the
+  `ready` ones first), one per crate in t02's order, rows 1-7 named
+  `greenlift-*`: `core`, `policy`, then the `HeavyLocal` cap removal story
+  (t06, with the ADR-0014 amendment in greengate's corpus), then
+  `admission`, `ledger`, `routing`, `verify`, `report`. The `programme`
+  crate waits for epic-vocabulary's rename, and so does the tool rename
+  window (t04). t07 (a week of slot waits through greengate's loop) is due
+  2026-12-08.
 - Accepted gaps:
   - t05's 360 s live pilot was not run. A heartbeat-per-pause test stands in
     for it.
@@ -110,8 +122,8 @@ met: the build time after a one-line edit, and the size of the largest file.
 
 ## Not yet specified
 
-- Workspace-split implementation stories, one per crate in t02's order,
-  after t04 names them. The baseline re-measure and the pre-cut cleanup
+- Workspace-split implementation stories, one per crate in t02's order
+  (names settled by t04). The baseline re-measure and the pre-cut cleanup
   (rustdoc links, `git_command`) are done.
 - File-split stories for the 56 production files over 700 lines, each after
   the crate it sits in is cut; t01's job sections for `verify`, `admission`,

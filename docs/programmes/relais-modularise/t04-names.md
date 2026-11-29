@@ -1,7 +1,7 @@
 +++
 type = "grilling"
 mode = "hitl"
-status = "open"
+status = "closed"
 blocked_by = ["t02-seams"]
 repos = ["relais"]
 +++
@@ -30,3 +30,25 @@ another programme, so read that programme's t01 answer by hand.
 A table: each piece with its name, what reads the old name (crates, the
 plugin, `relais.toml`, MCP ids, homelab) and the order of the rename. One line
 on the window: with the vocabulary migration or apart from it, and why.
+
+## Resolution
+
+Closed 2026-11-29 with the person.
+
+- **Crate names: `greenlift-*`** (ADR-0076, `harness.bundle-names`):
+  `greenlift-core`, `greenlift-policy`, `greenlift-admission`,
+  `greenlift-ledger`, `greenlift-routing`, `greenlift-verify`,
+  `greenlift-report`, and the programme crate under the epic word once
+  epic-vocabulary's rename has landed. Each is named once, at its cut.
+  The person first said `greenguide-*`; t11-family-names of gate-guardrails
+  rejected `greenguide` for a brand clash (Michelin Green Guide), so the
+  person kept `greenlift`.
+- **No crate becomes its own tool** (t02), so no other piece is named.
+- **Window: one.** The tool rename (the 37 repositories' `relais.toml`, the
+  `mcp__relais__*` ids, homelab) ships in one window with epic-vocabulary's
+  programme-to-epic migration, so the hook text and the branch prefix change
+  once. That window waits for epic-vocabulary's t01, still open. Until then
+  the binary, the repository and the MCP ids keep the name `relais`; the
+  crate cuts (t02 rows 1-7) do not wait for it.
+- **Order of the rename:** crates are `greenlift-*` from their cut; the
+  binary, plugin, `relais.toml` key and MCP ids follow in the window.
