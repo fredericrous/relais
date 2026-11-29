@@ -133,6 +133,11 @@ pub enum Event {
         label: String,
         exit: Option<i32>,
         duration_ms: u64,
+        /// The gate ids an `amont run --stamp` passed under `warn` when that
+        /// is why it exited 4: the check is a pass (f167). Omitted when
+        /// empty, so a reader that predates it sees the stream unchanged.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        passed_under_warn: Vec<String>,
     },
     /// A check this verification did not run: its pass is carried over from
     /// attempt `from` (its log prefix), which ran it on the same candidate.

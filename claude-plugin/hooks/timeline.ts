@@ -42,6 +42,24 @@ export type Check = {
   // The attempt that ran this check when its pass was carried over to this
   // verification instead of run again (`attempt1`).
   carried?: string
+  // The gate ids an `amont run --stamp` passed under `warn`, when that is
+  // why it exited 4: a pass despite the status (f167).
+  passedUnderWarn?: string[]
+}
+
+// Whether a check ended as a failure: a non-zero or missing status, unless
+// relais counted it a pass because its only unstamped gates passed under
+// `warn` (f167). A check still running has no verdict.
+export function checkFailed(check: Pick<Check, 'exit' | 'passedUnderWarn'>): boolean {
+  const warnPass = check.exit === 4 && check.passedUnderWarn !== undefined && check.passedUnderWarn.length > 0
+  return check.exit !== 0 && check.exit !== undefined && !warnPass
+}
+
+// A `check_ended` event's `passed_under_warn`, only beside exit 4 and as a
+// non-empty array of strings; anything else reads as absent.
+function passedUnderWarnOf(exit: unknown, field: unknown): string[] | undefined {
+  if (exit !== 4 || !Array.isArray(field) || field.length === 0) return undefined
+  return field.every(id => typeof id === 'string') ? (field as string[]) : undefined
 }
 
 export type NumberedLine = { no: number; text: string }
@@ -289,8 +307,8 @@ function closeStep(m: RunModel, at: number, state: 'done' | 'fail'): RunModel {
   if (!step || step.state !== 'active') return m
   // A verification whose check failed is a failed step, whatever comes
   // next (a repair, an escalation); a red baseline is expected and is not.
-  const checkFailed = step.phase === 'verifying' && step.checks.some(c => c.exit !== 0 && c.exit !== undefined)
-  return { ...m, steps: replaceLast(m.steps, { ...step, state: checkFailed ? 'fail' : state, endedAt: at }) }
+  const anyFailed = step.phase === 'verifying' && step.checks.some(checkFailed)
+  return { ...m, steps: replaceLast(m.steps, { ...step, state: anyFailed ? 'fail' : state, endedAt: at }) }
 }
 
 function openStep(m: RunModel, title: string, phase: string, at: number): RunModel {
@@ -481,14 +499,17 @@ export function applyEvent(model: RunModel, event: any, at: number): RunModel {
     }
     case 'check_ended': {
       m = { ...m, wait: undefined }
+      const passedUnderWarn = passedUnderWarnOf(event.exit, event.passed_under_warn)
       m = mapCheck(m, event.label, c => ({
         ...c,
         running: false,
         exit: event.exit,
         durationMs: event.duration_ms,
+        ...(passedUnderWarn ? { passedUnderWarn } : {}),
       }))
-      const failed = event.exit !== 0
-      return withEntry(m, at, 'check', `${failed ? 'FAIL ' : ''}${event.label} · exit ${event.exit ?? 'none'}`)
+      const warned = passedUnderWarn ? ` · passed under warn: ${passedUnderWarn.join(', ')}` : ''
+      const failed = checkFailed({ exit: event.exit, passedUnderWarn })
+      return withEntry(m, at, 'check', `${failed ? 'FAIL ' : ''}${event.label} · exit ${event.exit ?? 'none'}${warned}`)
     }
     case 'decision': {
       // The rules a prompt gave as one line each (ADR-0066) are a record for

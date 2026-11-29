@@ -1148,7 +1148,7 @@ Nothing a run does is out of sight. Every step is an **event**, appended as one 
 | `cost` | `booked` (micro-USD, `null` when unknown), `completeness` | after each usage event is recorded |
 | `check_started` | `label`, `argv` | before a verification or setup command |
 | `output` | `label`, `text`, `elided_bytes` | while it runs |
-| `check_ended` | `label`, `exit` (`null` when it timed out or was killed), `duration_ms` | after it |
+| `check_ended` | `label`, `exit` (`null` when it timed out or was killed), `duration_ms`, and `passed_under_warn` (the gate ids an `amont run --stamp` passed under `warn` when that is why it exited 4, so the check is a pass; omitted when empty) | after it |
 | `flaky` | `label`, `attempts`, `reason`? | a check that failed and then passed on a retry (`retry = 1`), or ended on its own time limit and passed on the extra run (`reason: timed_out_then_passed`, omitted otherwise); a pass marked flaky |
 | `heartbeat` | `alive_at`, `progress_at`, `signal` (`log_bytes`, `worker_event`, `cpu` or `null`) | every 60 s while the runner waits on a check, from a timer thread joined when the wait ends; seq'd like any event |
 | `decision` | `what` (`repair`, `escalate`, `accept`, `stop`, …), `reason` | where the machine picks the next step; the `phase` of the same decision follows |

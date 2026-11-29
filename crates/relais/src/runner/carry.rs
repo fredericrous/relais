@@ -210,6 +210,7 @@ mod tests {
             clipped: false,
             timing: None,
             carried_from: None,
+            passed_under_warn: Vec::new(),
         }
     }
 

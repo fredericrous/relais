@@ -8,6 +8,15 @@ missing here.
 
 ## Unreleased
 
+A verification check `amont run --stamp <gate>` that exits 4 only because its
+gates passed under `warn` (greengate's `not stamped: passed under warn`, from
+greengate with greengate#566) now counts as a pass: it is not repaired or
+retried, and amont answering `absent` for that gate is no stamp gap. Any other
+exit 4 (deferred, `warned`, failed under warn, judged nothing) still fails.
+The `check_ended` event carries the gate ids in `passed_under_warn`, and the
+pane draws such a check as `<label> · exit 4 · passed under warn: <ids>`, not
+`FAIL`, once the plugin is reinstalled. (decisions follow-ups f167)
+
 A relais command waiting for a host slot now ends on a stalled line only after
 `admission_wait_seconds` without an admission or a change of place (1800 s by
 default, never under 300 s), where it ended after 300 s. A run behind a long

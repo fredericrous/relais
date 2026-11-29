@@ -1025,7 +1025,11 @@ impl<'a> RunEngine<'a> {
         );
         if let (true, false, Some(holder)) = (amont_on, stamp_gates.is_empty(), holder.as_ref()) {
             let answer = self.config.hooks.stamps(holder.path(), None, &stamp_gates);
-            gaps.extend(verify::stamps::stamp_gaps(&stamp_gates, &answer));
+            gaps.extend(verify::stamps::stamp_gaps(
+                &stamp_gates,
+                &answer,
+                &verify::stamps::warn_passed_ids(&checks),
+            ));
         }
         // amont was asked and would not answer, and the profile names no
         // check for `amont_gaps` to hang the reason on. Reported anyway:
