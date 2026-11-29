@@ -1155,27 +1155,30 @@ fn ended_on(fixture: &Fixture, exhausted: Exhausted) -> RunOutcome {
 
 /// ADR-0015, amended 2026-11-28 (t33): the engine hands a run's host-slot
 /// wait the run's `admission_wait_seconds` as its stall window (at least
-/// 300 s), not the crate's 300 s. Reads the real environment, which the
-/// rollback and the pilot set, so it stands aside when the variable is set;
-/// it never sets one (tests share the process).
+/// 300 s), not the crate's 300 s. Through `heavy_with_stall` with no
+/// `GREENHARNESS_SLOT_STALL_S` text, so a variable set in the environment
+/// (the rollback, the pilot) cannot make it pass without checking (t36).
 #[test]
 fn a_runs_host_slot_stall_window_is_its_admission_budget() {
-    if std::env::var_os(greenharness_slots::STALL_ENV).is_some() {
-        eprintln!("skipped: GREENHARNESS_SLOT_STALL_S is set in this environment");
-        return;
-    }
     let fixture = Fixture::new();
-    let window = |admission_wait_seconds: u64| {
+    let window = |admission_wait_seconds: u64, setting: Option<&str>| {
         with_running_engine(&fixture, |engine| {
             let budgets = Budgets::start(
                 Arc::new(crate::policy::WallClock),
                 BudgetLimits::resolve(600, admission_wait_seconds, 60, Some(7200), 0),
             );
-            engine.heavy_with(&budgets).stall_window
+            engine
+                .heavy_with_stall(&budgets, setting.map(std::ffi::OsStr::new))
+                .stall_window
         })
     };
-    assert_eq!(window(1800), Duration::from_secs(1800));
-    assert_eq!(window(60), Duration::from_secs(300));
+    assert_eq!(window(1800, None), Duration::from_secs(1800));
+    assert_eq!(window(60, None), Duration::from_secs(300));
+    assert_eq!(
+        window(1800, Some("5")),
+        Duration::from_secs(5),
+        "the setting given reaches the wait"
+    );
 }
 
 #[test]
