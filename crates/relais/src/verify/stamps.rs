@@ -147,6 +147,91 @@ fn stamped_by(argv: &[String]) -> &[String] {
     }
 }
 
+/// The status `amont run --stamp` exits with when a gate was not stamped and
+/// none failed (greengate `EXIT_UNSTAMPED`).
+pub const EXIT_UNSTAMPED: i32 = 4;
+
+/// The reason greengate gives for a push gate that passed while its severity
+/// is `warn` (greengate#566, decisions f129): a warn verdict is not stamped,
+/// so the command exits [`EXIT_UNSTAMPED`] although the gate passed. The
+/// reason may carry a `; …` suffix (the completion could not be recorded),
+/// which changes nothing about the pass.
+// holds-until: greengate's `amont stamps --json` or `run --stamp` reports a
+// warn pass as a machine state. Until then this matches the human report
+// line of greengate `run_stamp.rs` `report()`, pinned on greengate's side by
+// `a_warn_pass_is_not_stamped_but_completed` (greengate#566).
+const PASSED_UNDER_WARN: &str = "passed under warn";
+
+/// The gate ids an `amont run --stamp` command passed under `warn`, when
+/// that is the whole of why it exited [`EXIT_UNSTAMPED`] (f167). Empty for
+/// anything else: another command, another status, or a log in which any
+/// gate is not stamped for another reason (deferred, warned, failed under
+/// warn, could not run, judged nothing). A non-empty answer is a pass.
+///
+/// The log is greengate's own report, one line per gate, `<sign> <id>
+/// <what>`, colour codes aside: `not stamped: <reason>`, or `deferred, no
+/// host slot freed — not stamped`. Only a line whose `<id>` is a gate the
+/// argv names (or its `pre-commit-`/`pre-push-` id) is read, so output the
+/// gate itself printed into the same log neither adds nor hides one.
+pub fn passed_under_warn(argv: &[String], ended: Ended, log: &str) -> Vec<String> {
+    let gates = stamped_by(argv);
+    if gates.is_empty() || ended != Ended::Exited(EXIT_UNSTAMPED) {
+        return Vec::new();
+    }
+    let named = |id: &str| {
+        gates.iter().any(|gate| {
+            id == gate
+                || id.strip_prefix("pre-commit-") == Some(gate)
+                || id.strip_prefix("pre-push-") == Some(gate)
+        })
+    };
+    let mut ids = Vec::new();
+    for line in log.lines() {
+        let line = strip_ansi(line);
+        let mut words = line.trim().splitn(3, ' ');
+        let (Some(_sign), Some(id), Some(what)) = (words.next(), words.next(), words.next()) else {
+            continue;
+        };
+        if !named(id) || !what.contains("not stamped") {
+            continue;
+        }
+        let warn_pass = what.strip_prefix("not stamped: ").is_some_and(|reason| {
+            reason == PASSED_UNDER_WARN
+                || reason
+                    .strip_prefix(PASSED_UNDER_WARN)
+                    .is_some_and(|rest| rest.starts_with("; "))
+        });
+        if !warn_pass {
+            // Any other unstamped gate keeps the exit a failure.
+            return Vec::new();
+        }
+        if !ids.iter().any(|known| known == id) {
+            ids.push(id.to_string());
+        }
+    }
+    ids
+}
+
+/// `line` without ANSI CSI sequences (`ESC [ … final byte`).
+fn strip_ansi(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            if chars.next() == Some('[') {
+                for c in chars.by_ref() {
+                    if ('\u{40}'..='\u{7e}').contains(&c) {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// The stamp gates whose verdict amont is to be asked about: `gates` less
 /// those named by a check that did not pass (#397). A failed `amont run
 /// --stamp` is a failed check, repaired like any other; amont records no
@@ -159,9 +244,21 @@ pub fn gates_to_ask(gates: Vec<String>, checks: &[super::CheckOutcome]) -> Vec<S
         .filter(|gate| {
             !checks
                 .iter()
-                .any(|check| !check.ended.succeeded() && stamped_by(&check.argv).contains(gate))
+                .any(|check| check.failed() && stamped_by(&check.argv).contains(gate))
         })
         .collect()
+}
+
+/// Every gate id the checks passed under `warn` (f167): amont records no
+/// stamp for them, by design, so their `absent` is not a gap.
+pub fn warn_passed_ids(checks: &[super::CheckOutcome]) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    for id in checks.iter().flat_map(|check| &check.passed_under_warn) {
+        if !ids.contains(id) {
+            ids.push(id.clone());
+        }
+    }
+    ids
 }
 
 /// Parse `amont stamps --json`. Pure, and tested: it is the whole of what
@@ -218,7 +315,13 @@ fn states_of<'a>(answer: &'a Answer, name: &str) -> Vec<(&'a str, State)> {
 /// must be answered, and every id the answer holds for it vouched for: a
 /// name the answer says nothing about is a gap, because a partial answer
 /// proves nothing about the gate it left out. No answer is a gap naming why.
-pub fn stamp_gaps(asked: &[String], answer: &Result<Answer, StampsError>) -> Vec<String> {
+/// An id in `warn_passed` that amont answers `absent` is no gap: its
+/// command passed it under `warn`, which amont never stamps (f167).
+pub fn stamp_gaps(
+    asked: &[String],
+    answer: &Result<Answer, StampsError>,
+    warn_passed: &[String],
+) -> Vec<String> {
     if asked.is_empty() {
         return Vec::new();
     }
@@ -238,6 +341,9 @@ pub fn stamp_gaps(asked: &[String], answer: &Result<Answer, StampsError>) -> Vec
                 states
                     .into_iter()
                     .filter(|(_, state)| !state.vouched())
+                    .filter(|(id, state)| {
+                        !(*state == State::Absent && warn_passed.iter().any(|w| w == id))
+                    })
                     .map(|(id, state)| {
                         format!(
                             "amont gate `{id}` is {} on the verified tree: its verdict was not \
@@ -336,6 +442,7 @@ mod tests {
     fn stamp_check(gate: &str, ended: Ended) -> super::super::CheckOutcome {
         super::super::CheckOutcome {
             carried_from: None,
+            passed_under_warn: Vec::new(),
             label: format!("amont@{gate}"),
             argv: names(&["amont", "run", "--stamp", gate]),
             ended: super::super::CheckEnd::new(ended),
@@ -378,7 +485,12 @@ mod tests {
         // The passing gate with no recorded verdict is still a gap.
         let asked = gates_to_ask(names(&["clippy"]), &checks);
         assert_eq!(
-            stamp_gaps(&asked, &answer(&[("pre-commit-clippy", State::Absent)])).len(),
+            stamp_gaps(
+                &asked,
+                &answer(&[("pre-commit-clippy", State::Absent)]),
+                &[]
+            )
+            .len(),
             1
         );
     }
@@ -429,30 +541,127 @@ mod tests {
         assert_eq!(profile_gates(&profile), names(&["cargo-test", "clippy"]));
     }
 
+    /// greengate#566's report, as `report()` prints it (run_stamp.rs).
+    const WARN_PASS: &str = "! pre-push-advice not stamped: passed under warn";
+
+    /// f167: exit 4 is a pass only when every unstamped gate the argv names
+    /// passed under `warn`; any other reason keeps it a failure.
+    #[test]
+    fn a_warn_pass_is_read_from_the_report_and_nothing_else_is() {
+        let argv = names(&["amont", "run", "--stamp", "advice", "clippy"]);
+        let four = Ended::Exited(EXIT_UNSTAMPED);
+        let warn = |log: &str| passed_under_warn(&argv, four, log);
+        let ids = names(&["pre-push-advice"]);
+        assert_eq!(warn(WARN_PASS), ids);
+        // Beside stamped and covered gates, and the gate's own output.
+        assert_eq!(
+            warn(&format!(
+                "running advice\nsome line that says not stamped: x\n\
+                 ✓ stamped pre-commit-clippy on tree abcdef012345\n\
+                 ✓ pre-push-clippy covered by its commit-time twin pre-commit-clippy\n{WARN_PASS}\n"
+            )),
+            ids
+        );
+        // The suffixes greengate adds when the completion was not written.
+        for suffix in [
+            "; completion not recorded",
+            "; its identity cannot be worked out",
+        ] {
+            assert_eq!(warn(&format!("{WARN_PASS}{suffix}")), ids, "{suffix}");
+        }
+        assert!(warn(&format!("{WARN_PASS}ish")).is_empty());
+        // Coloured, as at a terminal.
+        assert_eq!(
+            warn("\u{1b}[33m!\u{1b}[0m \u{1b}[33mpre-push-advice\u{1b}[0m not stamped: passed under warn"),
+            ids
+        );
+        // Any other unstamped gate of the argv keeps exit 4 a failure.
+        for other in [
+            "! pre-push-clippy not stamped: warned",
+            "! pre-push-clippy not stamped: failed, set to warn",
+            "! pre-push-clippy not stamped: judged nothing",
+            "! pre-push-clippy deferred, no host slot freed — not stamped",
+        ] {
+            assert!(warn(&format!("{WARN_PASS}\n{other}")).is_empty(), "{other}");
+            assert!(warn(other).is_empty(), "{other}");
+        }
+        // No warn line, or one for a gate the argv does not name.
+        assert!(warn("✓ stamped pre-commit-clippy on tree abc").is_empty());
+        assert!(warn("! pre-push-other not stamped: passed under warn").is_empty());
+        // Another status, or a command that is not a stamp.
+        assert!(passed_under_warn(&argv, Ended::Exited(1), WARN_PASS).is_empty());
+        assert!(passed_under_warn(&argv, Ended::Exited(0), WARN_PASS).is_empty());
+        assert!(passed_under_warn(&names(&["sh", "-c", "x"]), four, WARN_PASS).is_empty());
+    }
+
+    /// f167: a warn-passed id that amont answers `absent` is no gap, and it
+    /// is still asked about; its sibling id must still be vouched.
+    #[test]
+    fn a_warn_passed_id_is_no_gap_but_its_sibling_is() {
+        let mut check = stamp_check("advice", Ended::Exited(EXIT_UNSTAMPED));
+        check.passed_under_warn = names(&["pre-push-advice"]);
+        assert!(!check.failed());
+        let checks = [check];
+        let asked = gates_to_ask(names(&["advice"]), &checks);
+        assert_eq!(asked, names(&["advice"]));
+        let warned = warn_passed_ids(&checks);
+        assert!(stamp_gaps(
+            &asked,
+            &answer(&[("pre-push-advice", State::Absent)]),
+            &warned
+        )
+        .is_empty());
+        let gaps = stamp_gaps(
+            &asked,
+            &answer(&[
+                ("pre-commit-advice", State::Absent),
+                ("pre-push-advice", State::Absent),
+            ]),
+            &warned,
+        );
+        assert_eq!(gaps.len(), 1, "{gaps:?}");
+        assert!(gaps[0].contains("pre-commit-advice"), "{gaps:?}");
+        // A deferred warn gate is still a gap: only `absent` is excused.
+        assert_eq!(
+            stamp_gaps(
+                &asked,
+                &answer(&[("pre-push-advice", State::Deferred)]),
+                &warned
+            )
+            .len(),
+            1
+        );
+    }
+
     /// Absent and deferred gates are gaps; vouched ones are not.
     #[test]
     fn an_unrecorded_verdict_is_a_gap() {
         let asked = names(&["cargo-test"]);
         assert!(stamp_gaps(
             &asked,
-            &answer(&[("pre-commit-cargo-test", State::Stamped)])
+            &answer(&[("pre-commit-cargo-test", State::Stamped)]),
+            &[]
         )
         .is_empty());
-        assert!(
-            stamp_gaps(&asked, &answer(&[("pre-push-cargo-test", State::Attested)])).is_empty()
-        );
+        assert!(stamp_gaps(
+            &asked,
+            &answer(&[("pre-push-cargo-test", State::Attested)]),
+            &[]
+        )
+        .is_empty());
         let gaps = stamp_gaps(
             &asked,
             &answer(&[
                 ("pre-commit-cargo-test", State::Absent),
                 ("pre-push-cargo-test", State::Deferred),
             ]),
+            &[],
         );
         assert_eq!(gaps.len(), 2, "{gaps:?}");
         assert!(gaps[0].contains("pre-commit-cargo-test") && gaps[0].contains("absent"));
         assert!(gaps[1].contains("pre-push-cargo-test") && gaps[1].contains("deferred"));
         // An answer naming no gate is no proof either.
-        assert_eq!(stamp_gaps(&asked, &answer(&[])).len(), 1);
+        assert_eq!(stamp_gaps(&asked, &answer(&[]), &[]).len(), 1);
     }
 
     /// A partial answer proves nothing about the gate it leaves out: every
@@ -462,7 +671,7 @@ mod tests {
     fn a_partial_answer_is_a_gap_for_the_name_it_leaves_out() {
         let asked = names(&["cargo-test", "clippy"]);
         let only_one = answer(&[("pre-commit-cargo-test", State::Stamped)]);
-        let gaps = stamp_gaps(&asked, &only_one);
+        let gaps = stamp_gaps(&asked, &only_one, &[]);
         assert_eq!(gaps.len(), 1, "{gaps:?}");
         assert!(gaps[0].contains("no answer for gate `clippy`"), "{gaps:?}");
         assert!(!base_is_proven(&asked, &only_one));
@@ -472,7 +681,7 @@ mod tests {
             ("pre-push-cargo-test", State::Stamped),
             ("pre-commit-clippy", State::Stamped),
         ]);
-        assert!(stamp_gaps(&asked, &both).is_empty());
+        assert!(stamp_gaps(&asked, &both, &[]).is_empty());
         assert!(base_is_proven(&asked, &both));
         // One id of a name unvouched is enough to block it.
         let mixed = answer(&[
@@ -480,7 +689,7 @@ mod tests {
             ("pre-push-cargo-test", State::Absent),
             ("pre-commit-clippy", State::Stamped),
         ]);
-        assert_eq!(stamp_gaps(&asked, &mixed).len(), 1);
+        assert_eq!(stamp_gaps(&asked, &mixed, &[]).len(), 1);
         assert!(!base_is_proven(&asked, &mixed));
         // A name is matched whole, never by prefix.
         let near = answer(&[("pre-commit-cargo-test-extra", State::Stamped)]);
@@ -495,11 +704,11 @@ mod tests {
         let old = Err(StampsError::Refused {
             ended: "exit 2".into(),
         });
-        let gaps = stamp_gaps(&asked, &old);
+        let gaps = stamp_gaps(&asked, &old, &[]);
         assert_eq!(gaps.len(), 1);
         assert!(gaps[0].contains("1.66"), "{gaps:?}");
-        assert!(stamp_gaps(&asked, &Err(StampsError::NotAsked)).is_empty());
-        assert!(stamp_gaps(&[], &old).is_empty());
+        assert!(stamp_gaps(&asked, &Err(StampsError::NotAsked), &[]).is_empty());
+        assert!(stamp_gaps(&[], &old, &[]).is_empty());
     }
 
     /// A base is proven only when every asked gate is answered and vouched
@@ -628,6 +837,6 @@ mod tests {
         let bin = fake_amont(&dir, "amont: unknown command \"stamps\"", 2);
         let got = amont_stamps_with(&bin, &dir, None, &names(&["cargo-test"]), None);
         assert!(matches!(got, Err(StampsError::Refused { .. })), "{got:?}");
-        assert_eq!(stamp_gaps(&names(&["cargo-test"]), &got).len(), 1);
+        assert_eq!(stamp_gaps(&names(&["cargo-test"]), &got, &[]).len(), 1);
     }
 }

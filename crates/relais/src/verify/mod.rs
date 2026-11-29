@@ -169,6 +169,12 @@ pub struct CheckOutcome {
     /// before carrying existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub carried_from: Option<String>,
+    /// The gate ids an `amont run --stamp` command passed under `warn`,
+    /// when that is why it exited 4 (greengate#566, f167): such a check is a
+    /// pass although its status is not zero. Empty for every other check,
+    /// and in a receipt written before this field existed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub passed_under_warn: Vec<String>,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -265,8 +271,10 @@ impl CheckOutcome {
         carried
     }
 
+    /// A check fails unless its process exited 0, or it is an `amont run
+    /// --stamp` whose only unstamped gates passed under `warn` (f167).
     pub fn failed(&self) -> bool {
-        !self.ended.succeeded()
+        !self.ended.succeeded() && self.passed_under_warn.is_empty()
     }
 
     /// The failing tests of this check's COMPLETE JUnit report, else
@@ -1378,6 +1386,9 @@ pub const TIMED_OUT_THEN_PASSED: &str = "timed_out_then_passed";
 /// Does a failed check earn another run? Not a pass, not a cancellation,
 /// and not a failure that shows the machine ran out of a resource.
 fn retryable(outcome: &CheckOutcome, admission: &HeavyAdmission<'_>) -> bool {
+    if !outcome.failed() {
+        return false;
+    }
     match outcome.ended.recorded() {
         None | Some(Ended::Cancelled) => false,
         Some(ended) if ended.succeeded() => false,
@@ -1477,11 +1488,12 @@ fn run_attempt(run: ObservedRun<'_>) -> Result<CheckOutcome, VerifyError> {
     let started = std::time::Instant::now();
     // Every way out after `check_started` says the check ended: an
     // error is reported with no exit status, never left open.
-    let ended_with = |exit: Option<i32>| {
+    let ended_with = |exit: Option<i32>, passed_under_warn: Vec<String>| {
         events.emit(Event::CheckEnded {
             label: label.to_string(),
             exit,
             duration_ms: started.elapsed().as_millis() as u64,
+            passed_under_warn,
         });
     };
     let ended = match admitted.as_ref().map(|_| command.spawn()) {
@@ -1518,7 +1530,7 @@ fn run_attempt(run: ObservedRun<'_>) -> Result<CheckOutcome, VerifyError> {
             match waited {
                 Ok(ended) => ended,
                 Err(e) => {
-                    ended_with(None);
+                    ended_with(None, Vec::new());
                     return Err(e);
                 }
             }
@@ -1546,7 +1558,7 @@ fn run_attempt(run: ObservedRun<'_>) -> Result<CheckOutcome, VerifyError> {
             Ended::Exited(COMMAND_NOT_FOUND)
         }
         Some(Err(e)) => {
-            ended_with(None);
+            ended_with(None, Vec::new());
             return Err(VerifyError::Io(e));
         }
     };
@@ -1572,11 +1584,24 @@ fn run_attempt(run: ObservedRun<'_>) -> Result<CheckOutcome, VerifyError> {
         slot_wait_ms,
         cached: false,
     };
-    ended_with(match ended {
-        Ended::Exited(code) => Some(code),
-        Ended::TimedOut | Ended::Cancelled | Ended::Signalled => None,
-    });
-    let log_bytes = std::fs::read(&log_path)?;
+    let log_bytes = match std::fs::read(&log_path) {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            ended_with(None, Vec::new());
+            return Err(e.into());
+        }
+    };
+    // The whole log, not the classifier's 64 KiB tail: a long gate output
+    // must not push greengate's per-gate report lines out of reach.
+    let passed_under_warn =
+        stamps::passed_under_warn(&spec.argv, ended, &String::from_utf8_lossy(&log_bytes));
+    ended_with(
+        match ended {
+            Ended::Exited(code) => Some(code),
+            Ended::TimedOut | Ended::Cancelled | Ended::Signalled => None,
+        },
+        passed_under_warn.clone(),
+    );
     let junit = match spec.junit {
         Some(_) => Some(read_junit(
             junit_file.as_deref(),
@@ -1598,6 +1623,7 @@ fn run_attempt(run: ObservedRun<'_>) -> Result<CheckOutcome, VerifyError> {
         applied_limit_ms: timeout.as_millis() as u64,
         clipped,
         timing: Some(timing),
+        passed_under_warn,
     })
 }
 
@@ -4100,6 +4126,64 @@ mod tests {
         .expect("runs")
     }
 
+    /// A spec running `amont run --stamp advice` where `amont` is a fake in
+    /// `dir/bin` that prints `report` and exits `code`. The fake is found
+    /// through the check's own `PATH`, never the process's.
+    fn fake_stamp(dir: &Path, report: &str, code: i32, retry: Option<u32>) -> CommandSpec {
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(&bin).expect("bin");
+        let fake = bin.join("amont");
+        std::fs::write(
+            &fake,
+            format!("#!/bin/sh\necho 'running advice'\nprintf '%s\\n' '{report}'\nexit {code}\n"),
+        )
+        .expect("fake");
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        let mut spec = command(&["amont", "run", "--stamp", "advice"], 30);
+        spec.retry = retry;
+        spec.env
+            .insert("PATH".into(), format!("{}:/usr/bin:/bin", bin.display()));
+        spec
+    }
+
+    /// f167: greengate#566 exits 4 for a push gate that passed under `warn`.
+    /// relais counts that check a pass, names the gate, and runs it once even
+    /// under a declared retry; anything else that exits 4 still fails.
+    #[test]
+    fn a_stamp_that_passed_under_warn_exits_4_and_counts_as_passed() {
+        let warn = "! pre-push-advice not stamped: passed under warn";
+        let dir = temp_dir("warn-pass");
+        let outcome = observed(&dir, &fake_stamp(&dir, warn, 4, Some(1)));
+        assert_eq!(outcome.ended, Ended::Exited(4));
+        assert!(!outcome.failed(), "{outcome:?}");
+        assert_eq!(
+            outcome.passed_under_warn,
+            vec!["pre-push-advice".to_string()]
+        );
+        assert!(outcome.attempts.is_empty(), "a pass is not retried");
+        assert!(!outcome.flaky);
+        let events = logged_events(&dir);
+        assert!(
+            events.contains(r#""passed_under_warn":["pre-push-advice"]"#),
+            "{events}"
+        );
+        for (report, code) in [
+            (warn, 1),
+            ("! pre-push-advice not stamped: warned", 4),
+            (
+                "! pre-push-advice deferred, no host slot freed — not stamped",
+                4,
+            ),
+        ] {
+            let dir = temp_dir("warn-pass-not");
+            let outcome = observed(&dir, &fake_stamp(&dir, report, code, None));
+            assert!(outcome.failed(), "{report} / {code}");
+            assert!(outcome.passed_under_warn.is_empty());
+            assert!(!logged_events(&dir).contains("passed_under_warn"));
+        }
+    }
+
     #[test]
     fn a_check_that_times_out_then_passes_is_flaky_timed_out_then_passed() {
         let dir = temp_dir("timeout-then-pass");
@@ -4508,6 +4592,7 @@ mod tests {
         std::fs::write(&path, bytes).expect("log");
         CheckOutcome {
             carried_from: None,
+            passed_under_warn: Vec::new(),
             label: format!("check@{name}"),
             argv: vec!["true".into()],
             ended: CheckEnd::new(Ended::Exited(0)),
@@ -5511,6 +5596,7 @@ mod tests {
             policy_hash: "ph".into(),
             checks: vec![CheckOutcome {
                 carried_from: None,
+                passed_under_warn: Vec::new(),
                 label: "cmd0".into(),
                 argv: vec!["make".into(), "check".into()],
                 ended: Ended::Exited(0).into(),
@@ -5609,6 +5695,7 @@ mod tests {
         // is simply not among them.
         let checks = vec![CheckOutcome {
             carried_from: None,
+            passed_under_warn: Vec::new(),
             label: check_label(&profile.commands[0]),
             argv: profile.commands[0].argv.clone(),
             ended: Ended::Exited(0).into(),
@@ -5681,6 +5768,7 @@ mod tests {
         };
         let checks = vec![CheckOutcome {
             carried_from: None,
+            passed_under_warn: Vec::new(),
             label: check_label(&profile.commands[0]),
             argv: profile.commands[0].argv.clone(),
             ended: Ended::Exited(0).into(),
@@ -5831,6 +5919,7 @@ mod tests {
     fn ran_ok(spec: &CommandSpec, junit: Option<JunitReport>) -> CheckOutcome {
         CheckOutcome {
             carried_from: None,
+            passed_under_warn: Vec::new(),
             label: check_label(spec),
             argv: spec.argv.clone(),
             ended: Ended::Exited(0).into(),
@@ -6177,6 +6266,7 @@ mod tests {
         };
         let checks = vec![CheckOutcome {
             carried_from: None,
+            passed_under_warn: Vec::new(),
             label: check_label(&profile.commands[0]),
             argv: profile.commands[0].argv.clone(),
             ended: Ended::Exited(0).into(),
@@ -6272,6 +6362,7 @@ mod tests {
         };
         let checks = vec![CheckOutcome {
             carried_from: None,
+            passed_under_warn: Vec::new(),
             label: check_label(&profile.commands[0]),
             argv: profile.commands[0].argv.clone(),
             ended: Ended::Exited(0).into(),
@@ -6391,6 +6482,7 @@ mod tests {
         };
         let checks = vec![CheckOutcome {
             carried_from: None,
+            passed_under_warn: Vec::new(),
             label: check_label(&profile.commands[0]),
             argv: profile.commands[0].argv.clone(),
             ended: Ended::Exited(0).into(),
@@ -6487,6 +6579,7 @@ mod tests {
         };
         let checks = vec![CheckOutcome {
             carried_from: None,
+            passed_under_warn: Vec::new(),
             label: check_label(&profile.commands[0]),
             argv: profile.commands[0].argv.clone(),
             ended: Ended::Exited(0).into(),
@@ -6695,6 +6788,7 @@ mod tests {
         };
         let red = CheckOutcome {
             carried_from: None,
+            passed_under_warn: Vec::new(),
             label: check_label(&profile.commands[0]),
             argv: profile.commands[0].argv.clone(),
             ended: Ended::Exited(1).into(),
@@ -6962,6 +7056,7 @@ mod tests {
     fn baseline_failures_are_visible_but_not_waived() {
         let failing_check = CheckOutcome {
             carried_from: None,
+            passed_under_warn: Vec::new(),
             label: "flaky".into(),
             argv: vec![],
             ended: Ended::Exited(1).into(),
@@ -7155,6 +7250,7 @@ mod tests {
             policy_hash: "ph".into(),
             checks: vec![CheckOutcome {
                 carried_from: None,
+                passed_under_warn: Vec::new(),
                 label: check_label(&profile.commands[0]),
                 argv: profile.commands[0].argv.clone(),
                 ended: Ended::Exited(0).into(),

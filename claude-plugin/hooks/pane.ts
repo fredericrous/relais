@@ -13,6 +13,7 @@ import {
   type Step,
   attemptText,
   awaitsAPerson,
+  checkFailed,
   elapsedOf,
   formatCost,
   isLive,
@@ -481,8 +482,8 @@ function minimalFrame(f: Frame & { m: RunModel; now: number }): Row[] {
 function wantedLines(m: RunModel): number {
   const current = m.steps.find(s => s.state === 'active')
   const active = current ? paneStepLines(current).length : 0
-  const failed = m.steps.find(s => s.state === 'fail' && s.checks.some(c => c.exit !== 0 && c.exit !== undefined))
-  const failedLines = !isLive(m) && failed ? (failed.checks.filter(c => c.exit !== 0)[0]?.output.length ?? 0) : 0
+  const failed = m.steps.find(s => s.state === 'fail' && s.checks.some(checkFailed))
+  const failedLines = !isLive(m) && failed ? (failed.checks.filter(checkFailed)[0]?.output.length ?? 0) : 0
   return Math.max(isLive(m) && current ? 1 : 0, active, failedLines)
 }
 
@@ -595,9 +596,9 @@ function quietRows(runs: QuietRun[], room: Room, spare: number): Row[] {
 // failed step, which is no longer "active".
 function outputRowsOfFailed(m: RunModel, cap: number): Row[] {
   if (cap <= 0) return []
-  const failed = m.steps.find(s => s.state === 'fail' && s.checks.some(c => c.exit !== 0 && c.exit !== undefined))
+  const failed = m.steps.find(s => s.state === 'fail' && s.checks.some(checkFailed))
   if (!failed) return []
-  const check = failed.checks.filter(c => c.exit !== 0)[0]
+  const check = failed.checks.filter(checkFailed)[0]
   return check ? check.output.slice(-cap).map(text => ({ text: `  │ ${text}`, color: 'error' as const })) : []
 }
 
