@@ -462,6 +462,32 @@ test('a failed adopt records its cause and first stderr line', async () => {
   expect(store.programme.adopt?.state).toBe('failed')
 })
 
+test('an adoption that skips a ticket with exit 0 records it as not-adopted, not ok (f37)', async () => {
+  const store = createStore()
+  store.programme.adopt = { state: 'unbound', previous: 'session-1', session: undefined }
+  const kv = new Map<string, unknown>()
+  const fx: any = {
+    kv: { get: async (key: string) => kv.get(key), set: async (key: string, value: unknown) => void kv.set(key, value) },
+    clock: { now: async () => 1000, after: () => ({ cancel: () => undefined }) },
+    session: { id: async () => 'session-2' },
+    process: {
+      run: async (argv: string[]) =>
+        argv[2] === 'adopt'
+          ? { exitCode: 0, stdout: '', stderr: 'relais: alpha p t1 not adopted: the ticket is closed\n' }
+          : { exitCode: 0, stdout: JSON.stringify({ programme: null }), stderr: '' },
+    },
+    ui: { open: async () => undefined },
+  }
+  await readProgramme(fx, store, 'clear')
+  expect(kv.get('relais.programmeEvents')).toContainEqual({
+    at: 1000,
+    kind: 'adopt',
+    result: 'not-adopted',
+    detail: 'relais: alpha p t1 not adopted: the ticket is closed',
+  })
+  expect(store.programme.adopt).toBeUndefined()
+})
+
 test('an adoption whose effect throws before its bind is retried, not given up', async () => {
   const store = createStore()
   store.programme.adopt = { state: 'unbound', previous: 'session-1', session: undefined }
