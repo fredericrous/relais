@@ -16,8 +16,7 @@ and rejoining the back of the line; a dead line still ends it. The stall
 reason names the longer window. `GREENHARNESS_SLOT_STALL_S` still overrides
 the window as given; to get the old window back, set it to `300`.
 
-That stall reason now says what to do next: run the task again once the line
-moves, or raise `[resources] admission_wait_seconds` above the window
+That stall reason now says what to do next: run the task again later, or raise `[resources] admission_wait_seconds` above the window
 (`GREENHARNESS_SLOT_STALL_S`, when set, wins over it). A
 `GREENHARNESS_SLOT_STALL_S` that is not UTF-8 is reported as a bad value
 (`stall_window_ignored`), with its bytes, where it was read as unset. (amont
