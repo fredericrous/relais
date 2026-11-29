@@ -178,12 +178,13 @@ pub fn passed_under_warn(argv: &[String], ended: Ended, log: &str) -> Vec<String
     if gates.is_empty() || ended != Ended::Exited(EXIT_UNSTAMPED) {
         return Vec::new();
     }
+    // A warn pass is a push gate's alone (greengate#566), so only the gate's
+    // own id and its `pre-push-` id are read: a `pre-commit-` id never
+    // excuses a stamp gap.
     let named = |id: &str| {
-        gates.iter().any(|gate| {
-            id == gate
-                || id.strip_prefix("pre-commit-") == Some(gate)
-                || id.strip_prefix("pre-push-") == Some(gate)
-        })
+        gates
+            .iter()
+            .any(|gate| id == gate || id.strip_prefix("pre-push-") == Some(gate))
     };
     let mut ids = Vec::new();
     for line in log.lines() {
@@ -212,17 +213,18 @@ pub fn passed_under_warn(argv: &[String], ended: Ended, log: &str) -> Vec<String
     ids
 }
 
-/// `line` without ANSI CSI sequences (`ESC [ … final byte`).
+/// `line` without ANSI CSI sequences (`ESC [ … final byte`), the colour
+/// greengate paints with. Any other escape is left as it is, so a line that
+/// carries one does not read as a report line.
 fn strip_ansi(line: &str) -> String {
     let mut out = String::with_capacity(line.len());
-    let mut chars = line.chars();
+    let mut chars = line.chars().peekable();
     while let Some(c) = chars.next() {
-        if c == '\u{1b}' {
-            if chars.next() == Some('[') {
-                for c in chars.by_ref() {
-                    if ('\u{40}'..='\u{7e}').contains(&c) {
-                        break;
-                    }
+        if c == '\u{1b}' && chars.peek() == Some(&'[') {
+            chars.next();
+            for c in chars.by_ref() {
+                if ('\u{40}'..='\u{7e}').contains(&c) {
+                    break;
                 }
             }
             continue;
@@ -588,6 +590,8 @@ mod tests {
         // No warn line, or one for a gate the argv does not name.
         assert!(warn("✓ stamped pre-commit-clippy on tree abc").is_empty());
         assert!(warn("! pre-push-other not stamped: passed under warn").is_empty());
+        // A commit-time id never passes under warn (#566 is push gates only).
+        assert!(warn("! pre-commit-advice not stamped: passed under warn").is_empty());
         // Another status, or a command that is not a stamp.
         assert!(passed_under_warn(&argv, Ended::Exited(1), WARN_PASS).is_empty());
         assert!(passed_under_warn(&argv, Ended::Exited(0), WARN_PASS).is_empty());
@@ -601,6 +605,13 @@ mod tests {
         let mut check = stamp_check("advice", Ended::Exited(EXIT_UNSTAMPED));
         check.passed_under_warn = names(&["pre-push-advice"]);
         assert!(!check.failed());
+        // The ids excuse exit 4 alone: a receipt pairing them with any
+        // other end is still a failure.
+        for other in [Ended::Exited(1), Ended::TimedOut, Ended::Signalled] {
+            let mut forged = check.clone();
+            forged.ended = super::super::CheckEnd::new(other);
+            assert!(forged.failed(), "{other:?}");
+        }
         let checks = [check];
         let asked = gates_to_ask(names(&["advice"]), &checks);
         assert_eq!(asked, names(&["advice"]));

@@ -274,7 +274,9 @@ impl CheckOutcome {
     /// A check fails unless its process exited 0, or it is an `amont run
     /// --stamp` whose only unstamped gates passed under `warn` (f167).
     pub fn failed(&self) -> bool {
-        !self.ended.succeeded() && self.passed_under_warn.is_empty()
+        let warn_pass = self.ended.recorded() == Some(Ended::Exited(stamps::EXIT_UNSTAMPED))
+            && !self.passed_under_warn.is_empty();
+        !self.ended.succeeded() && !warn_pass
     }
 
     /// The failing tests of this check's COMPLETE JUnit report, else
@@ -1584,10 +1586,16 @@ fn run_attempt(run: ObservedRun<'_>) -> Result<CheckOutcome, VerifyError> {
         slot_wait_ms,
         cached: false,
     };
+    let exit = match ended {
+        Ended::Exited(code) => Some(code),
+        Ended::TimedOut | Ended::Cancelled | Ended::Signalled => None,
+    };
     let log_bytes = match std::fs::read(&log_path) {
         Ok(bytes) => bytes,
         Err(e) => {
-            ended_with(None, Vec::new());
+            // The status is still the process's own; only the warn-pass
+            // reading is lost with the log.
+            ended_with(exit, Vec::new());
             return Err(e.into());
         }
     };
@@ -1595,13 +1603,7 @@ fn run_attempt(run: ObservedRun<'_>) -> Result<CheckOutcome, VerifyError> {
     // must not push greengate's per-gate report lines out of reach.
     let passed_under_warn =
         stamps::passed_under_warn(&spec.argv, ended, &String::from_utf8_lossy(&log_bytes));
-    ended_with(
-        match ended {
-            Ended::Exited(code) => Some(code),
-            Ended::TimedOut | Ended::Cancelled | Ended::Signalled => None,
-        },
-        passed_under_warn.clone(),
-    );
+    ended_with(exit, passed_under_warn.clone());
     let junit = match spec.junit {
         Some(_) => Some(read_junit(
             junit_file.as_deref(),

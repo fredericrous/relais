@@ -50,15 +50,15 @@ export type Check = {
 // Whether a check ended as a failure: a non-zero or missing status, unless
 // relais counted it a pass because its only unstamped gates passed under
 // `warn` (f167). A check still running has no verdict.
-export function checkFailed(c: Check): boolean {
-  return c.exit !== 0 && c.exit !== undefined && !(c.passedUnderWarn && c.passedUnderWarn.length > 0)
+export function checkFailed(c: Pick<Check, 'exit' | 'passedUnderWarn'>): boolean {
+  return c.exit !== 0 && c.exit !== undefined && !(c.exit === 4 && c.passedUnderWarn && c.passedUnderWarn.length > 0)
 }
 
-// The event's `passed_under_warn`, only when it is a non-empty array of
-// strings; anything else reads as absent.
-function passedUnderWarnOf(value: unknown): string[] | undefined {
-  if (!Array.isArray(value) || value.length === 0) return undefined
-  return value.every(id => typeof id === 'string') ? (value as string[]) : undefined
+// A `check_ended` event's `passed_under_warn`, only beside exit 4 and as a
+// non-empty array of strings; anything else reads as absent.
+function passedUnderWarnOf(exit: unknown, field: unknown): string[] | undefined {
+  if (exit !== 4 || !Array.isArray(field) || field.length === 0) return undefined
+  return field.every(id => typeof id === 'string') ? (field as string[]) : undefined
 }
 
 export type NumberedLine = { no: number; text: string }
@@ -498,7 +498,7 @@ export function applyEvent(model: RunModel, event: any, at: number): RunModel {
     }
     case 'check_ended': {
       m = { ...m, wait: undefined }
-      const passedUnderWarn = passedUnderWarnOf(event.passed_under_warn)
+      const passedUnderWarn = passedUnderWarnOf(event.exit, event.passed_under_warn)
       m = mapCheck(m, event.label, c => ({
         ...c,
         running: false,
@@ -507,7 +507,7 @@ export function applyEvent(model: RunModel, event: any, at: number): RunModel {
         ...(passedUnderWarn ? { passedUnderWarn } : {}),
       }))
       const warned = passedUnderWarn ? ` · passed under warn: ${passedUnderWarn.join(', ')}` : ''
-      const failed = event.exit !== 0 && !passedUnderWarn
+      const failed = checkFailed({ exit: event.exit, passedUnderWarn })
       return withEntry(m, at, 'check', `${failed ? 'FAIL ' : ''}${event.label} · exit ${event.exit ?? 'none'}${warned}`)
     }
     case 'decision': {

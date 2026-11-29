@@ -52,6 +52,14 @@ test('exit 4 without the field, with an empty one, or a malformed one is a FAIL 
   }
 })
 
+test('the field beside any exit but 4 is ignored: exit 1 stays a FAIL', () => {
+  const m = fold([verifying, started('advice'), ended('advice', 1, ['pre-push-advice'])])
+  const check = lastStep(m).checks[0]
+  expect(check.passedUnderWarn).toBeUndefined()
+  expect(checkFailed(check)).toBe(true)
+  expect(entryTexts(m)).toContain('FAIL advice · exit 1')
+})
+
 test('a warn pass before a real failure: the pane shows the failing check, not the warn pass', () => {
   const m = fold([
     verifying,
