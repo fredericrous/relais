@@ -375,6 +375,16 @@ pub fn host_plan(
     }
 }
 
+/// Why host slots that are on by setting cannot be used here: a platform
+/// without flock, or a slot directory the crate refuses as unsafe. `None`
+/// when they can. `relais doctor` asks the same two questions of the crate.
+fn slot_dir_problem(dir: &Path) -> Option<String> {
+    if !greenharness_slots::SUPPORTED {
+        return Some("host slots need flock, which this platform does not have".to_string());
+    }
+    greenharness_slots::safe_dir(dir).err()
+}
+
 /// The first command of a profile whose weight no machine setting can
 /// grant (none, or above `cap`), as the sentence that refuses the profile.
 /// Asked when the profile is loaded for a run, with or without a
@@ -1237,6 +1247,25 @@ impl<'a> HeavyAdmission<'a> {
         }
     }
 
+    /// Say once, on stderr and as a decision event (not a warning), that the
+    /// host slots are on by setting but this machine cannot use them: the run
+    /// goes unqueued without anyone having chosen it. `relais doctor` reports
+    /// the same condition ([`slot_dir_problem`]).
+    fn host_slots_unavailable(&self, why: &str) {
+        if self.tries.slots_off_said.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let reason = format!(
+            "shared host slots are unavailable, so heavy work on this run is not queued behind \
+             other jobs on the machine: {why}"
+        );
+        eprintln!("relais: host_slots_off: {reason}");
+        self.events.emit(Event::Decision {
+            what: "host_slots_off".into(),
+            reason,
+        });
+    }
+
     /// Say once, on stderr and as an event, that the shared host slots are
     /// not in use.
     fn host_slots_off(&self, why: &str) {
@@ -1538,18 +1567,14 @@ mod slots {
         weight: u32,
         admission: &HeavyAdmission<'_>,
     ) -> Result<Option<PathBuf>, LeaseStop> {
-        if !greenharness_slots::SUPPORTED {
-            admission.host_slots_off("host slots need flock, which this platform does not have");
-            return Ok(None);
-        }
-        if let Err(why) = greenharness_slots::safe_dir(dir) {
-            admission.host_slots_off(&why);
-            return Ok(None);
-        }
         let Some(sizing) = admission.sizing else {
-            // A directory with the host slots off: queued nowhere.
+            // Off by a setting someone chose: queued nowhere, and silent.
             return Ok(None);
         };
+        if let Some(why) = super::slot_dir_problem(dir) {
+            admission.host_slots_unavailable(&why);
+            return Ok(None);
+        }
         let cap = sizing.cap_for(admission.machine.cores);
         if weight > cap {
             return Err(LeaseStop::HostSlots {
