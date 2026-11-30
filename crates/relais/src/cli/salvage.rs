@@ -8,7 +8,7 @@ use super::decision_record::NextStep;
 use super::outcome::operational;
 use super::outcome::CliError;
 use super::outcome::CliOutcome;
-use relais::ids::RunId;
+use greenlift_core::ids::RunId;
 use relais::learn::salvage::Containment;
 use relais::ledger::Ledger;
 use relais::runner::Reason;

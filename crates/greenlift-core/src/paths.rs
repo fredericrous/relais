@@ -14,6 +14,16 @@
 //! relocated authority — but it is also invisible, so `doctor` names the
 //! directories in effect and flags the ones the environment supplied.
 
+/// The one prefix every scratch directory a test can strand carries.
+/// `test_support`'s helpers, the integration suites' own world types and
+/// `doctor`'s stray scan all read this constant rather than each naming the
+/// prefix itself: the drift between a helper's prefix and the suites'
+/// hand-rolled ones is what let 1057 stray directories accumulate while the
+/// scan, counting only one of them, reported none. Kept short: these
+/// directories hold Unix sockets, and a socket path is capped near 104 bytes
+/// on macOS.
+pub const SCRATCH_PREFIX: &str = "rl-";
+
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -45,7 +55,7 @@ impl std::error::Error for HomeUnset {}
 /// Resolve the home directory from a variable lookup. Taking the lookup
 /// as an argument keeps the unset case testable: `std::env::set_var` is
 /// process-global and racy under a threaded test runner.
-pub(crate) fn resolve_home(var: impl Fn(&str) -> Option<OsString>) -> Result<PathBuf, HomeUnset> {
+pub fn resolve_home(var: impl Fn(&str) -> Option<OsString>) -> Result<PathBuf, HomeUnset> {
     var("HOME")
         .or_else(|| var("USERPROFILE"))
         .filter(|value| !value.is_empty())

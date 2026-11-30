@@ -15,8 +15,8 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use crate::backend::{BackendError, Capabilities, Harness, PermissionEnforcement};
-use crate::procs::{run_with_timeout, Ended};
 use crate::tooling::PROBE_TIMEOUT;
+use greenlift_core::procs::{run_with_timeout, Ended};
 
 /// Why a capability probe produced no capabilities.
 ///
@@ -75,7 +75,7 @@ pub enum Support {
 /// `claude --version` printed; `failure` is why the probe could not say.
 /// Only a probe that timed out is `Unchecked`: an answer outside the range,
 /// an unparsable one, a non-zero exit, silence or a missing binary mean
-/// nothing says it works (`crate::native::unsupported_claude_code_because`).
+/// nothing says it works (`greenlift_core::native::unsupported_claude_code_because`).
 pub fn claude_code_support(printed: Option<&str>, failure: Option<&ProbeFailure>) -> Support {
     let answered = printed.is_some_and(|text| !text.trim().is_empty());
     if !answered {
@@ -84,7 +84,7 @@ pub fn claude_code_support(printed: Option<&str>, failure: Option<&ProbeFailure>
         }
     }
     let shown = failure.map(ToString::to_string);
-    match crate::native::unsupported_claude_code_because(printed, shown.as_deref()) {
+    match greenlift_core::native::unsupported_claude_code_because(printed, shown.as_deref()) {
         Some(refusal) => Support::Unsupported(refusal),
         None => Support::Supported,
     }
@@ -470,7 +470,7 @@ mod tests {
         std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).expect("chmod");
         // The first exec of a fresh script can take longer than the
         // probe timeout (Gatekeeper); run it once before the probe.
-        crate::test_support::prime_script(&binary);
+        greenlift_core::test_support::prime_script(&binary);
         ClaudeBackend::with_binary(binary)
             .expect("backend")
             .with_probe_timeout(ANSWER_BUDGET)
@@ -504,7 +504,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_probe_that_times_out_is_typed_and_stands_until_the_retry() {
-        let dir = crate::test_support::temp_dir("claude-slow");
+        let dir = greenlift_core::test_support::temp_dir("claude-slow");
         let count = dir.join("count");
         let backend = slow_claude(&dir, &count);
         let first = backend.probe_report().expect_err("timed out");
@@ -525,7 +525,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_probe_that_timed_out_is_asked_again_after_the_retry() {
-        let dir = crate::test_support::temp_dir("claude-slow-retry");
+        let dir = greenlift_core::test_support::temp_dir("claude-slow-retry");
         let count = dir.join("count");
         let backend = slow_claude(&dir, &count).with_timeout_retry(Duration::ZERO);
         backend.probe_report().expect_err("timed out");
@@ -538,7 +538,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_probe_that_fails_otherwise_is_cached() {
-        let dir = crate::test_support::temp_dir("claude-exit1");
+        let dir = greenlift_core::test_support::temp_dir("claude-exit1");
         let count = dir.join("count");
         let backend = fake_claude(
             &dir,
@@ -567,7 +567,7 @@ mod tests {
             "{error}: {error:?}"
         );
 
-        let dir = crate::test_support::temp_dir("claude-bin");
+        let dir = greenlift_core::test_support::temp_dir("claude-bin");
         std::fs::create_dir_all(dir.join("bin")).expect("mkdir");
         let binary = dir.join("bin/claude");
         std::fs::write(&binary, "#!/bin/sh\nexit 0\n").expect("write");

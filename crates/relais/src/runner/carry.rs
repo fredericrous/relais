@@ -5,9 +5,9 @@
 //! may read what an earlier one built), and the passes after it are carried.
 //! Everything here is a calculation over values; the runner owns the I/O.
 
-use crate::ids::sha256_hex;
 use crate::policy::VerificationProfile;
 use crate::verify::CheckOutcome;
+use greenlift_core::ids::sha256_hex;
 
 /// What the last verification that ran the profile's commands left behind:
 /// the candidate it ran on and the inputs it ran under.
@@ -181,8 +181,8 @@ pub(super) fn carried_reason(from: &str, carried: &[&str], rerun: &[&str]) -> St
 mod tests {
     use super::*;
     use crate::policy::CommandSpec;
-    use crate::procs::Ended;
     use crate::verify::CheckEnd;
+    use greenlift_core::procs::Ended;
 
     fn spec(program: &str) -> CommandSpec {
         serde_json::from_value(serde_json::json!({ "argv": [program] })).expect("a command")

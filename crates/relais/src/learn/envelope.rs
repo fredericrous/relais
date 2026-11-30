@@ -155,7 +155,7 @@ mod tests {
 
     #[test]
     fn the_install_grant_never_replaces_a_grant_or_a_tombstone() {
-        let dir = crate::test_support::short_temp_dir("learning-envelope");
+        let dir = greenlift_core::test_support::short_temp_dir("learning-envelope");
         let path = dir.join("machine.toml");
         assert!(write_auto_promote_if_absent(&path, &grant()).unwrap());
         assert!(

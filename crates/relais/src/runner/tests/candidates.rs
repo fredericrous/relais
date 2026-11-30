@@ -220,7 +220,7 @@ fn the_reviewer_lists_the_candidates_and_the_receipt_counts_the_rulings() {
         assert_eq!(line["format"], "greenspotter.ruling/1");
         assert_eq!(line["tool"], "relais");
         assert!(is_hex64(line["candidate"].as_str().expect("candidate")));
-        assert_eq!(line["tree"], crate::ids::sha256_hex(&patch));
+        assert_eq!(line["tree"], greenlift_core::ids::sha256_hex(&patch));
         assert!(is_hex64(line["tree"].as_str().expect("tree")));
         assert_eq!(line["rule"], "names.reveal-intent");
         assert_eq!(
@@ -305,7 +305,7 @@ fn fake_greenspotter(fixture: &Fixture, body: &str) -> String {
     std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("write the script");
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
     // The adapter's 5 s guidance timeout must not pay a fresh script's first exec.
-    crate::test_support::prime_script(&path);
+    greenlift_core::test_support::prime_script(&path);
     path.to_string_lossy().into_owned()
 }
 
@@ -541,13 +541,13 @@ fn sample_receipt() -> crate::verify::Receipt {
             baseline_proven: false,
             baseline_deferred: false,
         },
-        kind: crate::contract::Kind::Change,
+        kind: greenlift_core::contract::Kind::Change,
         candidate: None,
         predecessor: None,
         models_used: vec![],
         attempts: 1,
-        cost_completeness: crate::money::CostCompleteness::Actual,
-        cost: crate::money::MicroUsd::from_micros(1),
+        cost_completeness: greenlift_core::money::CostCompleteness::Actual,
+        cost: greenlift_core::money::MicroUsd::from_micros(1),
         criteria: Vec::new(),
         mandatory_evidence_independence: None,
         recipe: crate::policy::RecipeRecord::NotRecorded,

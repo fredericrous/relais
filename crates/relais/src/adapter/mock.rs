@@ -13,7 +13,7 @@ use crate::backend::{
 };
 use crate::catalog::{EffortSet, Fact};
 use crate::policy::EffortId;
-use crate::procs::Ended;
+use greenlift_core::procs::Ended;
 
 #[derive(Debug, Clone, Default)]
 pub struct MockOutcome {

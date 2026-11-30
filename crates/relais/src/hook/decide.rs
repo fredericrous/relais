@@ -454,8 +454,8 @@ mod tests {
     use crate::hook::event::{
         AgentToolCall, SessionEnd, SessionSource, SubagentStart, SubagentStop,
     };
-    use crate::ids::{AgentId, AgentType, PromptId, SessionId, ToolUseId};
-    use crate::money::MicroUsd;
+    use greenlift_core::ids::{AgentId, AgentType, PromptId, SessionId, ToolUseId};
+    use greenlift_core::money::MicroUsd;
 
     /// The rule the whole module exists to keep true: the production code
     /// in this file never spells out the word for saying yes on a

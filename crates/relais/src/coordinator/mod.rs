@@ -34,11 +34,11 @@ use crate::admission::{
 use crate::ipc::{Listener, Stream};
 use crate::ledger::{GroupBindingRow, Ledger};
 use crate::policy::ConcurrencyLimits;
+use crate::shared_state::{Principal, SharedState};
 /// Liveness without a signal that could terminate anything (SPEC §23:
 /// lease expiry never proves a worker died). Re-exported for `resume`.
-pub use crate::procs::alive as process_alive;
-use crate::procs::{kill, terminate, LockFile};
-use crate::shared_state::{Principal, SharedState};
+pub use greenlift_core::procs::alive as process_alive;
+use greenlift_core::procs::{kill, terminate, LockFile};
 
 mod seats;
 pub use seats::{settles_path, waiting_settles, WaitingSettle, WaitingSettlesError};
@@ -1267,7 +1267,8 @@ pub(crate) fn group_tick(
     now: Instant,
     kill_after: Duration,
 ) {
-    let report = lock_state(state).reconcile_groups(now, kill_after, &crate::procs::same_process);
+    let report =
+        lock_state(state).reconcile_groups(now, kill_after, &greenlift_core::procs::same_process);
     store.flush(state);
     for warning in &report.warnings {
         coordinator_log!("{warning}");
@@ -1276,10 +1277,10 @@ pub(crate) fn group_tick(
         // The group is identified again at the moment of sending: a leader
         // pid that now belongs to another process is not signalled.
         let kind = match pending.signal {
-            Signal::Terminate => crate::procs::SignalKind::Terminate,
-            Signal::Kill => crate::procs::SignalKind::Kill,
+            Signal::Terminate => greenlift_core::procs::SignalKind::Terminate,
+            Signal::Kill => greenlift_core::procs::SignalKind::Kill,
         };
-        crate::procs::stop_group(pending.pgid, pending.leader_started.as_deref(), kind);
+        greenlift_core::procs::stop_group(pending.pgid, pending.leader_started.as_deref(), kind);
     }
 }
 
@@ -1306,7 +1307,7 @@ fn sweep_and_log(ledger: &Ledger) {
         .path()
         .parent()
         .unwrap_or_else(|| Path::new("."))
-        .join(crate::paths::RUNS_DIR);
+        .join(greenlift_core::paths::RUNS_DIR);
     match crate::reap::sweep(ledger, &runs_dir) {
         Ok(done) => {
             for line in &done.reaped {
@@ -1326,11 +1327,11 @@ fn sweep_and_log(ledger: &Ledger) {
 /// previous file is kept once as `coordinator.log.1`. A log that cannot
 /// be opened costs the log, never the daemon.
 fn daemon_log() -> std::process::Stdio {
-    let Ok(dir) = crate::paths::state_dir() else {
+    let Ok(dir) = greenlift_core::paths::state_dir() else {
         return std::process::Stdio::null();
     };
     let path = dir.join(DAEMON_LOG);
-    if let Err(e) = crate::fsutil::rotate_if_over(&path, DAEMON_LOG_MAX) {
+    if let Err(e) = greenlift_core::fsutil::rotate_if_over(&path, DAEMON_LOG_MAX) {
         eprintln!("relais coordinator: {} not rotated: {e}", path.display());
     }
     let mut options = std::fs::OpenOptions::new();
@@ -1840,7 +1841,7 @@ pub fn handle(
             pgid,
             now,
             &process_alive,
-            &crate::procs::start_time,
+            &greenlift_core::procs::start_time,
         ) {
             BindOutcome::Bound => Response::Ack,
             BindOutcome::UnknownDispatch => Response::Unknown {
@@ -2918,8 +2919,8 @@ impl RemoteGate {
 /// The endpoint this user's coordinator serves on. Fallible for the same
 /// reason the state directory is: without a home directory and without
 /// `RELAIS_STATE_DIR` there is nowhere to put it (C10).
-pub fn socket_path() -> Result<PathBuf, crate::paths::HomeUnset> {
-    Ok(crate::paths::state_dir()?.join("relais.sock"))
+pub fn socket_path() -> Result<PathBuf, greenlift_core::paths::HomeUnset> {
+    Ok(greenlift_core::paths::state_dir()?.join("relais.sock"))
 }
 
 /// Where a resolved session id came from, so a fallback can say so
@@ -2977,7 +2978,7 @@ pub struct ResolvedSessionId {
 pub fn resolve_session() -> ResolvedSessionId {
     resolve_session_id(
         |name| std::env::var_os(name),
-        crate::procs::parent_pid(),
+        greenlift_core::procs::parent_pid(),
         std::process::id(),
     )
 }
@@ -3052,7 +3053,7 @@ pub fn ensure_running(socket_path: &Path) -> Result<Client, CoordinatorError> {
         .stderr(daemon_log());
     // Detached from this CLI's group (Unix) or console group (Windows),
     // so the CLI exiting cannot take the coordinator down.
-    crate::procs::own_process_group(&mut command);
+    greenlift_core::procs::own_process_group(&mut command);
     command.spawn().map_err(|cause| CoordinatorError::Io {
         operation: "starting the coordinator",
         cause,
@@ -3131,7 +3132,7 @@ pub fn run_daemon(
         .state
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .set_disk(disk_floor, Arc::new(crate::disk::StatvfsProbe));
+        .set_disk(disk_floor, Arc::new(greenlift_core::disk::StatvfsProbe));
     coordinator.serve(listener)
 }
 
@@ -3163,11 +3164,11 @@ pub fn effective_limits(configured: &ConcurrencyLimits) -> ConcurrencyLimits {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ids::{DispatchId, Pid, RunId};
     use crate::route::RoutedBy;
+    use greenlift_core::ids::{DispatchId, Pid, RunId};
 
-    fn temp_dir(tag: &str) -> crate::test_support::TempDir {
-        crate::test_support::short_temp_dir(tag)
+    fn temp_dir(tag: &str) -> greenlift_core::test_support::TempDir {
+        greenlift_core::test_support::short_temp_dir(tag)
     }
 
     /// A single node's shared state: every seat granted, as before an-t17.
@@ -3288,7 +3289,7 @@ mod tests {
             pgid,
             Instant::now(),
             &process_alive,
-            &crate::procs::start_time,
+            &greenlift_core::procs::start_time,
         );
         assert_eq!(bound, BindOutcome::Bound);
         // Whoever spawned the check reaps it once it dies; here, a thread.
@@ -3297,7 +3298,7 @@ mod tests {
         // While the runner lives nothing is signalled.
         let grace = Duration::from_millis(800);
         group_tick(&state, &no_store, Instant::now(), grace);
-        assert!(crate::procs::group_alive(pgid, None));
+        assert!(greenlift_core::procs::group_alive(pgid, None));
 
         runner.kill().expect("kill the runner");
         runner.wait().expect("reap the runner");
@@ -3306,7 +3307,10 @@ mod tests {
         group_tick(&state, &no_store, Instant::now(), grace);
         std::thread::sleep(Duration::from_millis(300));
         group_tick(&state, &no_store, Instant::now(), grace);
-        assert!(crate::procs::group_alive(pgid, None), "SIGTERM is ignored");
+        assert!(
+            greenlift_core::procs::group_alive(pgid, None),
+            "SIGTERM is ignored"
+        );
         assert_eq!(
             ask("second"),
             Decision::Queued { position: 1 },
@@ -3327,7 +3331,7 @@ mod tests {
         };
         assert_eq!(granted, Decision::Granted);
         assert!(
-            !crate::procs::group_alive(pgid, None),
+            !greenlift_core::procs::group_alive(pgid, None),
             "the next command was admitted while the old group still ran"
         );
         reaper.join().expect("reaper").expect("waited");
@@ -3387,7 +3391,7 @@ mod tests {
             &|pid| {
                 (pid == pgid)
                     .then(|| "a start time this process never had".to_string())
-                    .or_else(|| crate::procs::start_time(pid))
+                    .or_else(|| greenlift_core::procs::start_time(pid))
             },
         );
         assert_eq!(bound, BindOutcome::Bound);
@@ -3438,7 +3442,7 @@ mod tests {
             pgid,
             Instant::now(),
             &process_alive,
-            &crate::procs::start_time,
+            &greenlift_core::procs::start_time,
         );
         assert_eq!(bound, BindOutcome::Bound);
         check.wait().expect("the check exits");
@@ -3465,7 +3469,7 @@ mod tests {
     #[test]
     fn a_binding_waiting_on_a_busy_ledger_does_not_delay_other_replies() {
         use std::os::unix::process::CommandExt;
-        let dir = crate::test_support::short_temp_dir("busy-flush");
+        let dir = greenlift_core::test_support::short_temp_dir("busy-flush");
         let ledger = Ledger::open(&dir.join("ledger.db")).expect("ledger");
         let socket = dir.join("c.sock");
         let (coordinator, listener) = Coordinator::start(
@@ -3549,7 +3553,7 @@ mod tests {
     #[test]
     fn a_hold_bound_before_a_restart_is_still_held_and_reconciled_after_it() {
         use std::os::unix::process::CommandExt;
-        let dir = crate::test_support::short_temp_dir("restart-hold");
+        let dir = greenlift_core::test_support::short_temp_dir("restart-hold");
         let ledger = Ledger::open(&dir.join("ledger.db")).expect("ledger");
         let store = GroupStore::new(Some(ledger.path().to_path_buf()));
         let before = one_token_state("run-p");
@@ -3635,7 +3639,10 @@ mod tests {
             assert!(Instant::now() < deadline, "the orphan was never reconciled");
             std::thread::sleep(Duration::from_millis(100));
         }
-        assert!(!crate::procs::group_alive(pgid, None), "the group is gone");
+        assert!(
+            !greenlift_core::procs::group_alive(pgid, None),
+            "the group is gone"
+        );
         assert!(
             ledger.group_bindings().expect("rows").is_empty(),
             "the binding was removed once the tokens returned"
@@ -3678,7 +3685,7 @@ mod tests {
             pgid,
             Instant::now(),
             &process_alive,
-            &crate::procs::start_time,
+            &greenlift_core::procs::start_time,
         );
         assert_eq!(bound, BindOutcome::Bound);
 
@@ -3701,7 +3708,7 @@ mod tests {
 
         // The descendants end (the runner is this process, still alive, so
         // nothing was signalled for them).
-        crate::procs::stop_group(pgid, None, crate::procs::SignalKind::Kill);
+        greenlift_core::procs::stop_group(pgid, None, greenlift_core::procs::SignalKind::Kill);
         leader.wait().expect("reaped");
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
@@ -3994,7 +4001,7 @@ mod tests {
     #[test]
     fn a_lost_worker_reported_before_a_restart_is_freed_by_a_stop_after_it() {
         use crate::workspace::inplace::{Marker, OrphanedWorker, Stage};
-        let dir = crate::test_support::short_temp_dir("orphan-restart-wire");
+        let dir = greenlift_core::test_support::short_temp_dir("orphan-restart-wire");
         let git_dir = dir.join("git");
         std::fs::create_dir_all(git_dir.join("relais-inplace")).expect("markers dir");
         std::fs::write(git_dir.join("HEAD"), "ref: refs/heads/main\n").expect("HEAD");
@@ -4293,7 +4300,7 @@ mod tests {
                 &RunId::from_stored("run-x"),
                 "/repo",
                 None,
-                &crate::ids::TaskId::from_stored("task-run-x"),
+                &greenlift_core::ids::TaskId::from_stored("task-run-x"),
                 "rk",
             )
             .expect("run");
@@ -4404,7 +4411,7 @@ mod tests {
                 &RunId::from_stored("run-cap-1"),
                 "/repo",
                 None,
-                &crate::ids::TaskId::from_stored("task-run-cap-1"),
+                &greenlift_core::ids::TaskId::from_stored("task-run-cap-1"),
                 "rk",
             )
             .expect("run");
@@ -4875,7 +4882,7 @@ mod tests {
     fn a_slow_bind_group_is_reported_even_when_the_client_gave_up() {
         use std::io::Read as _;
         use std::os::unix::process::CommandExt;
-        let dir = crate::test_support::short_temp_dir("slow-flush");
+        let dir = greenlift_core::test_support::short_temp_dir("slow-flush");
         let ledger = Ledger::open(&dir.join("ledger.db")).expect("ledger");
         let socket = dir.join("c.sock");
         let listener = Listener::bind(&socket).expect("bind");
@@ -4995,7 +5002,7 @@ mod tests {
                 &RunId::from_stored("run-x"),
                 "/repo",
                 None,
-                &crate::ids::TaskId::from_stored("task-run-x"),
+                &greenlift_core::ids::TaskId::from_stored("task-run-x"),
                 "rk",
             )
             .expect("run");
@@ -5057,7 +5064,7 @@ mod tests {
                 &run,
                 "/repo",
                 None,
-                &crate::ids::TaskId::from_stored("task-orphan"),
+                &greenlift_core::ids::TaskId::from_stored("task-orphan"),
                 "rk",
             )
             .expect("run");
@@ -5065,8 +5072,8 @@ mod tests {
             .record_transition(&crate::ledger::Transition {
                 run_id: run.clone(),
                 attempt_id: None,
-                from_state: Some(crate::lifecycle::State::Prepared),
-                to_state: crate::lifecycle::State::Running,
+                from_state: Some(greenlift_core::lifecycle::State::Prepared),
+                to_state: greenlift_core::lifecycle::State::Running,
                 reason: "start".into(),
                 detail: None,
                 at: crate::ledger::now_rfc3339(),
@@ -5108,11 +5115,12 @@ mod tests {
         // the start.
         assert_eq!(
             ledger.run_status(&run).expect("status"),
-            Some(crate::lifecycle::State::Running)
+            Some(greenlift_core::lifecycle::State::Running)
         );
         let server = std::thread::spawn(move || coordinator.serve(listener));
         let deadline = Instant::now() + Duration::from_secs(10);
-        while ledger.run_status(&run).expect("status") != Some(crate::lifecycle::State::Interrupted)
+        while ledger.run_status(&run).expect("status")
+            != Some(greenlift_core::lifecycle::State::Interrupted)
         {
             assert!(Instant::now() < deadline, "the first sweep did not reap");
             std::thread::sleep(Duration::from_millis(50));
@@ -5135,13 +5143,13 @@ mod tests {
         let dir = temp_dir("reapal");
         let ledger_path = dir.join("ledger.sqlite");
         let me = std::process::id();
-        let run = running_run_with_driver(&ledger_path, me, crate::procs::start_time(me));
+        let run = running_run_with_driver(&ledger_path, me, greenlift_core::procs::start_time(me));
         let ledger = Ledger::open(&ledger_path).expect("ledger");
         let done = crate::reap::sweep(&ledger, &dir.join("runs")).expect("sweep");
         assert!(done.reaped.is_empty(), "{:?}", done.reaped);
         assert_eq!(
             ledger.run_status(&run).expect("status"),
-            Some(crate::lifecycle::State::Running)
+            Some(greenlift_core::lifecycle::State::Running)
         );
     }
 

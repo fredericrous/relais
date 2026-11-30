@@ -9,9 +9,9 @@ use super::outcome::CliError;
 use super::outcome::CliOutcome;
 use super::CoordinatorCommand;
 use super::QuietCommand;
-use relais::ids::RunId;
+use greenlift_core::ids::RunId;
+use greenlift_core::paths;
 use relais::ledger::Ledger;
-use relais::paths;
 use relais::policy::HookAdmissionSettings;
 use relais::policy::MachineSettings;
 use std::path::Path;
@@ -171,10 +171,10 @@ pub(crate) fn coordinator_status_command(
             run.queued,
             run.admitted_total,
             run.budget_micros
-                .map(|micros| relais::money::MicroUsd::from_micros(micros).to_string())
+                .map(|micros| greenlift_core::money::MicroUsd::from_micros(micros).to_string())
                 .unwrap_or_else(|| "none".into()),
-            relais::money::MicroUsd::from_micros(run.reserved_micros),
-            relais::money::MicroUsd::from_micros(run.settled_micros),
+            greenlift_core::money::MicroUsd::from_micros(run.reserved_micros),
+            greenlift_core::money::MicroUsd::from_micros(run.settled_micros),
             if run.uncertain_settlements > 0 {
                 format!(" ({} uncertain: lower bound)", run.uncertain_settlements)
             } else {
@@ -222,7 +222,7 @@ pub(crate) fn coordinator_command(cmd: CoordinatorCommand) -> Result<CliOutcome,
             let shared = super::ctx::shared_state()?;
             let Some(holder) = relais::shared_state::node::seat_holder(
                 shared.selection(),
-                relais::procs::host_name(),
+                greenlift_core::procs::host_name(),
             ) else {
                 coordinator::log_line(
                     "set this machine's host name (`scutil --set HostName <name>` on macOS, \
@@ -248,7 +248,7 @@ pub(crate) fn coordinator_command(cmd: CoordinatorCommand) -> Result<CliOutcome,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => (
                     coordinator::effective_limits(&Default::default()),
                     Duration::from_secs(HookAdmissionSettings::default().binding_lease_secs),
-                    relais::disk::DEFAULT_MIN_FREE_BYTES,
+                    greenlift_core::disk::DEFAULT_MIN_FREE_BYTES,
                 ),
                 Err(cause) => {
                     return Err(CliError::Read {

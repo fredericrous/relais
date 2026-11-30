@@ -14,11 +14,11 @@ use super::outcome::CliError;
 use super::outcome::CliOutcome;
 use super::programme::Format;
 use super::JudgeVerdict;
+use greenlift_core::contract::TaskContract;
+use greenlift_core::ids::RunId;
+use greenlift_core::paths;
 use relais::backend::Harness;
-use relais::contract::TaskContract;
-use relais::ids::RunId;
 use relais::ledger::Ledger;
-use relais::paths;
 use relais::policy::MachineSettings;
 use relais::shared_state::node::NodeError;
 use std::path::Path;
@@ -924,7 +924,7 @@ pub(crate) fn export_classifier_command(
             eprintln!("relais router export-classifier: stdout: {e}");
             return Ok(CliOutcome::OperationalFailure);
         }
-    } else if let Err(e) = relais::fsutil::write_atomic_with_mode(out, &text, Some(0o600)) {
+    } else if let Err(e) = greenlift_core::fsutil::write_atomic_with_mode(out, &text, Some(0o600)) {
         eprintln!("relais router export-classifier: {}: {e}", out.display());
         return Ok(CliOutcome::OperationalFailure);
     }
@@ -960,7 +960,7 @@ pub(crate) fn export_tasks_command(out: &Path) -> Result<CliOutcome, CliError> {
                 return Ok(CliOutcome::OperationalFailure);
             }
         }
-    } else if let Err(e) = relais::fsutil::write_atomic_with_mode(out, &text, Some(0o600)) {
+    } else if let Err(e) = greenlift_core::fsutil::write_atomic_with_mode(out, &text, Some(0o600)) {
         eprintln!("relais dataset export-tasks: {}: {e}", out.display());
         return Ok(CliOutcome::OperationalFailure);
     }
@@ -989,7 +989,7 @@ pub(crate) fn import_task_types_command(file: &Path) -> Result<CliOutcome, CliEr
     };
     let ledger = open_ledger()?;
     let known = operational(ledger.task_id_set(), "import-task-types")?;
-    let labels = match relais::task_labels::parse_labels(&text, &known) {
+    let labels = match greenlift_core::task_labels::parse_labels(&text, &known) {
         Ok(labels) => labels,
         Err(problems) => {
             for problem in &problems {
@@ -1190,7 +1190,7 @@ pub(crate) fn judge_trial_command(
         JudgeVerdict::Fail => GroundTruthVerdict::Fail,
     };
     let ledger = open_ledger()?;
-    let id = relais::ids::TrialId::from_stored(trial_id);
+    let id = greenlift_core::ids::TrialId::from_stored(trial_id);
     let judged = operational(ledger.judge_trial(&id, verdict, note), "judge-trial")?;
     let refuse = |detail: String| CliError::Usage {
         detail: format!("relais dataset judge-trial: trial {trial_id}: {detail}"),

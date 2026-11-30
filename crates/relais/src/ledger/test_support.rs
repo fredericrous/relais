@@ -3,12 +3,12 @@
 
 use super::schema::migrations::MIGRATIONS;
 use super::*;
-use crate::ids::{DispatchId, PackageId, RunId, TaskId, TrialId};
-use crate::money::{CostCompleteness, CostKind, MicroUsd};
-use crate::orchestration::{Speed, TranscriptSource};
 use crate::outcome::OutcomeKind;
 use crate::outcome::{Outcome, OutcomeDetail};
 use crate::policy::Tier;
+use greenlift_core::ids::{DispatchId, PackageId, RunId, TaskId, TrialId};
+use greenlift_core::money::{CostCompleteness, CostKind, MicroUsd};
+use greenlift_core::orchestration::{Speed, TranscriptSource};
 use rusqlite::params;
 
 pub(super) fn run(id: &str) -> RunId {
@@ -30,11 +30,11 @@ pub(super) fn task(id: &str) -> TaskId {
 /// Pid AND an in-process counter, pre-cleaned: the test binary runs
 /// these in parallel threads of one process, so a pid-only name is
 /// one directory two tests share (P12).
-pub(super) fn temp_dir(label: &str) -> crate::test_support::TempDir {
-    crate::test_support::temp_dir(&format!("ledger-{label}"))
+pub(super) fn temp_dir(label: &str) -> greenlift_core::test_support::TempDir {
+    greenlift_core::test_support::temp_dir(&format!("ledger-{label}"))
 }
 
-pub(super) fn temp_ledger() -> (Ledger, crate::test_support::TempDir) {
+pub(super) fn temp_ledger() -> (Ledger, greenlift_core::test_support::TempDir) {
     let dir = temp_dir("open");
     let path = dir.join("ledger.sqlite");
     let ledger = Ledger::open(&path).expect("ledger opens");

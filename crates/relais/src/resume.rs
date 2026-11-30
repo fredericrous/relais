@@ -21,8 +21,8 @@
 use std::time::Duration;
 
 use crate::admission::RunStatus;
-use crate::ids::{DispatchId, Pid};
 use crate::ledger::LiveDispatch;
+use greenlift_core::ids::{DispatchId, Pid};
 
 /// An attempt's wall time when neither the contract nor the policy names one.
 pub const DEFAULT_WALL_SECONDS: u64 = 2700;
@@ -421,7 +421,7 @@ mod tests {
     }
 
     use super::*;
-    use crate::ids::RunId;
+    use greenlift_core::ids::RunId;
 
     fn live(dispatch: &str, pid: Option<u32>) -> LiveDispatch {
         LiveDispatch {

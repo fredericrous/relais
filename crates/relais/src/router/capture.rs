@@ -290,11 +290,11 @@ pub fn write_inputs(
     if inputs.is_empty() {
         return Ok(0);
     }
-    crate::fsutil::ensure_private_dir(dir)?;
+    greenlift_core::fsutil::ensure_private_dir(dir)?;
     let path = dir.join(day_file_name(now.date_naive()));
     for input in inputs {
         let line = serde_json::to_string(&day_line(input)).expect("a day line serializes");
-        crate::fsutil::append_private_line(&path, &line)?;
+        greenlift_core::fsutil::append_private_line(&path, &line)?;
     }
     purge_expired(dir, now)
 }
@@ -430,7 +430,7 @@ mod tests {
 
     #[test]
     fn files_past_ninety_days_are_deleted_and_the_rest_kept() {
-        let dir = crate::test_support::short_temp_dir("cap-ttl");
+        let dir = greenlift_core::test_support::short_temp_dir("cap-ttl");
         let dir = dir.to_path_buf();
         let now = at("2026-10-11T12:00:00Z");
         for name in [
@@ -456,7 +456,7 @@ mod tests {
     #[test]
     fn an_existing_directory_is_forced_to_0700_and_the_file_is_0600() {
         use std::os::unix::fs::PermissionsExt;
-        let scratch = crate::test_support::short_temp_dir("cap-mode");
+        let scratch = greenlift_core::test_support::short_temp_dir("cap-mode");
         let dir = scratch.to_path_buf().join("classifier");
         // The directory exists already, world readable.
         std::fs::create_dir(&dir).unwrap();

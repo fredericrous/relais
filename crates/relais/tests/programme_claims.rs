@@ -10,10 +10,10 @@ use std::process::{Command, Output};
 use std::sync::{Arc, Barrier};
 
 use chrono::NaiveDate;
-use relais::git::git_command;
+use greenlift_core::git::git_command;
+use greenlift_core::test_support::{short_temp_dir, TempDir};
 use relais::programme::claim::{self, ClaimKey, Intent, Next, ProgrammeState, ReadyTicket, Store};
 use relais::programme::model::Mode;
-use relais::test_support::{short_temp_dir, TempDir};
 
 const BIN: &str = env!("CARGO_BIN_EXE_relais");
 
@@ -240,7 +240,7 @@ fn a_busy_from_lock_exits_1_with_the_retry_and_claims_nothing_elsewhere() {
     let first = world.claim("alpha", "p", "t1", "someone-else");
     assert_eq!(first.status.code(), Some(0), "{}", text(&first.stderr));
     let before = claim_files(&world);
-    let _held = relais::procs::LockFile::try_acquire(&slug_lock_path(&world, "p"))
+    let _held = greenlift_core::procs::LockFile::try_acquire(&slug_lock_path(&world, "p"))
         .expect("opens")
         .expect("free");
     let out = world.next("me", &["--from", "alpha:p", "--claim"]);
@@ -368,7 +368,7 @@ fn a_lock_that_stays_held_exits_1_naming_the_lock_and_the_retry() {
         .map(|path| path.join("p/.lock"))
         .find(|path| path.is_file())
         .expect("the slug lock file");
-    let _held = relais::procs::LockFile::try_acquire(&lock_path)
+    let _held = greenlift_core::procs::LockFile::try_acquire(&lock_path)
         .expect("opens")
         .expect("free");
     let out = world.claim("alpha", "p", "t1", "s2");
@@ -736,7 +736,7 @@ fn a_busy_lock_in_another_programme_leaves_next_claim_at_exit_0_with_its_pick() 
     world.programme("beta", "q", &[("b1", "afk", None)]);
     let own = world.claim("beta", "q", "b1", "me");
     assert_eq!(own.status.code(), Some(0), "{}", text(&own.stderr));
-    let _held = relais::procs::LockFile::try_acquire(&slug_lock_path(&world, "q"))
+    let _held = greenlift_core::procs::LockFile::try_acquire(&slug_lock_path(&world, "q"))
         .expect("opens")
         .expect("free");
     let out = world.next("me", &["--from", "alpha:p", "--claim"]);

@@ -17,9 +17,9 @@ use std::collections::BTreeSet;
 
 use rusqlite::{params, OptionalExtension};
 
-use crate::contract::ResolvedCandidate;
-use crate::ids::{sha256_hex, RunId};
-use crate::lifecycle::State;
+use greenlift_core::contract::ResolvedCandidate;
+use greenlift_core::ids::{sha256_hex, RunId};
+use greenlift_core::lifecycle::State;
 
 use super::{parse_state, DecisionAnswer, Ledger, LedgerError, Result};
 
@@ -595,7 +595,7 @@ mod tests {
     use super::*;
     use crate::ledger::failpoint;
     use crate::ledger::{Actor, Clock, RecordedVia};
-    use crate::lifecycle::Reason;
+    use greenlift_core::lifecycle::Reason;
     use std::sync::atomic::{AtomicI64, Ordering};
     use std::sync::Arc;
 
@@ -661,8 +661,14 @@ mod tests {
     }
 
     /// A ledger on a clock the test moves, and a run waiting on a decision.
-    fn waiting(label: &str) -> (Ledger, Arc<AtomicI64>, crate::test_support::TempDir) {
-        let dir = crate::test_support::temp_dir(&format!("ledger-successor-{label}"));
+    fn waiting(
+        label: &str,
+    ) -> (
+        Ledger,
+        Arc<AtomicI64>,
+        greenlift_core::test_support::TempDir,
+    ) {
+        let dir = greenlift_core::test_support::temp_dir(&format!("ledger-successor-{label}"));
         let seconds = Arc::new(AtomicI64::new(0));
         let ledger = Ledger::open_with_clock(
             &dir.join("ledger.sqlite"),
@@ -674,7 +680,7 @@ mod tests {
                 &run("run-a"),
                 "/r",
                 None,
-                &crate::ids::TaskId::from_stored("task-a"),
+                &greenlift_core::ids::TaskId::from_stored("task-a"),
                 "rk",
             )
             .expect("run");
@@ -826,7 +832,7 @@ mod tests {
                 &run("run-1"),
                 "/r",
                 None,
-                &crate::ids::TaskId::from_stored("task-a"),
+                &greenlift_core::ids::TaskId::from_stored("task-a"),
                 "rk",
             )
             .expect("run");
@@ -900,14 +906,19 @@ mod tests {
         label: &str,
         pid: Option<i64>,
         started: Option<&str>,
-    ) -> (Ledger, Arc<AtomicI64>, crate::test_support::TempDir, String) {
+    ) -> (
+        Ledger,
+        Arc<AtomicI64>,
+        greenlift_core::test_support::TempDir,
+        String,
+    ) {
         let (ledger, seconds, dir) = waiting(label);
         ledger
             .insert_run(
                 &run("run-1"),
                 "/r",
                 None,
-                &crate::ids::TaskId::from_stored("task-a"),
+                &greenlift_core::ids::TaskId::from_stored("task-a"),
                 "rk",
             )
             .expect("run");
@@ -1064,7 +1075,7 @@ mod tests {
                         &new_run,
                         "/r",
                         None,
-                        &crate::ids::TaskId::from_stored("task-a"),
+                        &greenlift_core::ids::TaskId::from_stored("task-a"),
                         "rk",
                     )
                     .expect("launch");

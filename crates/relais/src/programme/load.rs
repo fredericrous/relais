@@ -387,13 +387,13 @@ pub fn added_since_merge_base(
 
 /// What `git <args>` prints in `repo`.
 fn git_stdout(repo: &Path, args: &[&str]) -> Result<String, ProgrammeError> {
-    let mut command = crate::git::git_command(repo);
+    let mut command = greenlift_core::git::git_command(repo);
     command.args(args);
     let git_failed = |detail: String| ProgrammeError::Git {
         repo: repo.to_path_buf(),
         detail,
     };
-    let output = crate::procs::run_with_timeout(command, GIT_TIMEOUT, None, None)
+    let output = greenlift_core::procs::run_with_timeout(command, GIT_TIMEOUT, None, None)
         .map_err(|e| git_failed(e.to_string()))?;
     if !output.ended.succeeded() {
         return Err(git_failed(format!(
@@ -617,15 +617,19 @@ fn git_stdout_with_input(
     args: &[&str],
     input: String,
 ) -> Result<String, ProgrammeError> {
-    let mut command = crate::git::git_command(repo);
+    let mut command = greenlift_core::git::git_command(repo);
     command.args(args);
     let git_failed = |detail: String| ProgrammeError::Git {
         repo: repo.to_path_buf(),
         detail,
     };
-    let output =
-        crate::procs::run_with_timeout(command, GIT_TIMEOUT, Some(input.into_bytes()), None)
-            .map_err(|e| git_failed(e.to_string()))?;
+    let output = greenlift_core::procs::run_with_timeout(
+        command,
+        GIT_TIMEOUT,
+        Some(input.into_bytes()),
+        None,
+    )
+    .map_err(|e| git_failed(e.to_string()))?;
     if !output.ended.succeeded() {
         return Err(git_failed(format!(
             "{}: {}",
@@ -1431,7 +1435,7 @@ pub fn fetch_origin(repo: &Path, backstop: Duration) -> Result<(), FetchFailure>
         locks.retain(|lock| !locks_before.contains(lock));
         FetchFailure { kind, locks }
     };
-    let mut command = crate::git::git_command(repo);
+    let mut command = greenlift_core::git::git_command(repo);
     command
         .args([
             "-c",
@@ -1480,7 +1484,7 @@ pub fn fetch_origin(repo: &Path, backstop: Duration) -> Result<(), FetchFailure>
         }
         match asked {
             None if started.elapsed() >= backstop => {
-                drop(crate::procs::terminate(child.id())); // already gone: the next try_wait says so
+                drop(greenlift_core::procs::terminate(child.id())); // already gone: the next try_wait says so
                 asked = Some(std::time::Instant::now());
             }
             Some(at) if !killed && at.elapsed() >= FETCH_GRACE => {
@@ -1549,7 +1553,7 @@ mod tests {
     }
 
     fn git(dir: &Path, args: &[&str]) {
-        let out = crate::git::git_command(dir)
+        let out = greenlift_core::git::git_command(dir)
             .args([
                 "-c",
                 "user.name=test",
@@ -1597,7 +1601,7 @@ mod tests {
 
     #[test]
     fn a_load_records_the_handoff_from_either_source_and_ready_collects_it() {
-        let scratch = crate::test_support::short_temp_dir("load-handoff");
+        let scratch = greenlift_core::test_support::short_temp_dir("load-handoff");
         let repo = scratch.to_path_buf();
         git(&repo, &["init", "-q"]);
         for (slug, map) in [
@@ -1675,7 +1679,7 @@ mod tests {
 
     #[test]
     fn a_fetch_past_the_backstop_is_stopped_and_leaves_no_lock() {
-        let scratch = crate::test_support::short_temp_dir("fetch-backstop");
+        let scratch = greenlift_core::test_support::short_temp_dir("fetch-backstop");
         let upstream = scratch.join("upstream");
         let local = scratch.join("local");
         for repo in [&upstream, &local] {

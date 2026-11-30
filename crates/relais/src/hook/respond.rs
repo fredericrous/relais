@@ -19,12 +19,12 @@ use crate::admission::{
     Decision, DispatchRequest, DispatchSource, Gate, Provenance, Refusal, ResourceClass,
     RunRegistration,
 };
-use crate::ids;
 use crate::policy::{HookAdmissionSettings, QueueBehaviour};
 use crate::programme::claim;
 use crate::runner::ADMISSION_POLL;
 use crate::shared_state::node::{self, SessionPass};
 use crate::shared_state::SharedState;
+use greenlift_core::ids;
 
 /// What one hook firing did, end to end: the event a payload classified
 /// as, whatever the coordinator answered (only ever `Some` for a
@@ -804,7 +804,7 @@ fn append_journal_capped(
         .metadata()
         .is_ok_and(|metadata| metadata.len() > max_bytes)
     {
-        let _ = crate::fsutil::rotate_if_over(path, max_bytes); // best effort, retried on the next append
+        let _ = greenlift_core::fsutil::rotate_if_over(path, max_bytes); // best effort, retried on the next append
     }
     Ok(())
 }
@@ -867,8 +867,8 @@ mod tests {
         super::handle(payload, settings, gate, &local_claims())
     }
     use crate::admission::{LocalGate, RunRegistration};
-    use crate::ids::{SessionId, ToolUseId};
     use crate::policy::{ConcurrencyLimits, CoordinatorUnreachableBehavior};
+    use greenlift_core::ids::{SessionId, ToolUseId};
 
     /// Set in the child run of [`a_panicking_programme_worker_writes_nothing_to_stderr`]:
     /// `worker` panics on a programme worker, `unnamed` on a plain scoped
@@ -958,7 +958,7 @@ mod tests {
     fn settings() -> HookAdmissionSettings {
         HookAdmissionSettings {
             binding_lease_secs: 120,
-            dispatch_reserve_micros: crate::money::MicroUsd::ZERO,
+            dispatch_reserve_micros: greenlift_core::money::MicroUsd::ZERO,
             on_coordinator_unreachable: CoordinatorUnreachableBehavior::CarryOn,
             queue_wait_secs: 0,
         }
@@ -1301,7 +1301,7 @@ mod tests {
             registrations: std::sync::atomic::AtomicUsize::new(0),
         };
         let settings = HookAdmissionSettings {
-            dispatch_reserve_micros: crate::money::MicroUsd::from_micros(500),
+            dispatch_reserve_micros: greenlift_core::money::MicroUsd::from_micros(500),
             ..settings()
         };
         let payload = spawn_payload("session-unmetered", "tool-1");
@@ -2158,7 +2158,7 @@ mod tests {
     #[test]
     fn append_journal_creates_an_owner_only_file() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = crate::test_support::temp_dir("hook-journal");
+        let dir = greenlift_core::test_support::temp_dir("hook-journal");
         let path = dir.join("hook_journal.jsonl");
         let entry = serde_json::json!({"a": 1});
         append_journal(&path, &entry).expect("append");
@@ -2205,7 +2205,7 @@ mod tests {
     // permission-mode test above.
     #[test]
     fn append_journal_survives_concurrent_writers() {
-        let dir = crate::test_support::temp_dir("hook-journal-concurrent");
+        let dir = greenlift_core::test_support::temp_dir("hook-journal-concurrent");
         let path = dir.join("hook_journal.jsonl");
         const THREADS: usize = 8;
         const PER_THREAD: usize = 50;
@@ -2250,7 +2250,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_journal_past_its_cap_is_renamed_and_both_files_are_owner_only() {
-        let dir = crate::test_support::temp_dir("journal-rotate");
+        let dir = greenlift_core::test_support::temp_dir("journal-rotate");
         let path = dir.join("hook_journal.jsonl");
         let rotated = dir.join("hook_journal.jsonl.1");
         for i in 0..20 {
@@ -2270,7 +2270,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn eight_threads_across_one_rotation_lose_no_line() {
-        let dir = crate::test_support::temp_dir("journal-rotate-threads");
+        let dir = greenlift_core::test_support::temp_dir("journal-rotate-threads");
         let path = dir.join("hook_journal.jsonl");
         std::thread::scope(|scope| {
             for thread_id in 0..8 {
@@ -2298,11 +2298,12 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_held_rotation_lock_skips_the_rotation_and_the_append_lands() {
-        let dir = crate::test_support::temp_dir("journal-rotate-held");
+        let dir = greenlift_core::test_support::temp_dir("journal-rotate-held");
         let path = dir.join("hook_journal.jsonl");
-        let _held = crate::procs::LockFile::try_acquire(&dir.join("hook_journal.jsonl.lock"))
-            .expect("acquire")
-            .expect("free");
+        let _held =
+            greenlift_core::procs::LockFile::try_acquire(&dir.join("hook_journal.jsonl.lock"))
+                .expect("acquire")
+                .expect("free");
         for i in 0..10 {
             append_journal_capped(&path, &journal_entry_of(0, i), 50).expect("append");
         }
@@ -2321,7 +2322,7 @@ mod tests {
     #[test]
     fn a_writer_that_opened_before_a_rename_lands_its_line_in_the_rotated_file() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = crate::test_support::temp_dir("journal-stale-fd");
+        let dir = greenlift_core::test_support::temp_dir("journal-stale-fd");
         let path = dir.join("hook_journal.jsonl");
         std::fs::write(&path, b"old\n").expect("write");
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("mode");
@@ -2340,7 +2341,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn an_oversized_journal_is_rotated_twice_and_stays_under_twice_the_cap() {
-        let dir = crate::test_support::temp_dir("journal-rotate-twice");
+        let dir = greenlift_core::test_support::temp_dir("journal-rotate-twice");
         let path = dir.join("hook_journal.jsonl");
         let rotated = dir.join("hook_journal.jsonl.1");
         let cap = 200;
@@ -2719,8 +2720,8 @@ mod tests {
         fn store_with_claims(
             tag: &str,
             refreshed_ago: i64,
-        ) -> (crate::test_support::TempDir, Store) {
-            let scratch = crate::test_support::short_temp_dir(tag);
+        ) -> (greenlift_core::test_support::TempDir, Store) {
+            let scratch = greenlift_core::test_support::short_temp_dir(tag);
             let store = Store::in_state_dir(&scratch);
             let then = claim::now_unix() - refreshed_ago;
             let lock = store.lock(&key(), LOCK_WAIT, claim::now_unix()).unwrap();

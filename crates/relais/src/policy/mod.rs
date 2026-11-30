@@ -22,9 +22,9 @@ pub use budgets::{
     DEFAULT_ADMISSION_WAIT_SECONDS, DEFAULT_DISK_WAIT_SECONDS,
 };
 
-use crate::contract::{Review, TaskContract};
-use crate::ids::canonical_json_hash;
-use crate::money::MicroUsd;
+use greenlift_core::contract::{Review, TaskContract};
+use greenlift_core::ids::canonical_json_hash;
+use greenlift_core::money::MicroUsd;
 
 mod recipe;
 pub use recipe::{
@@ -1128,7 +1128,7 @@ impl ResourceSettings {
 
     pub fn min_free_bytes(&self) -> u64 {
         self.min_free_bytes
-            .unwrap_or(crate::disk::DEFAULT_MIN_FREE_BYTES)
+            .unwrap_or(greenlift_core::disk::DEFAULT_MIN_FREE_BYTES)
     }
 }
 
@@ -1183,7 +1183,7 @@ pub struct MachineSettings {
     /// [`RepoPolicy::authority_hash`] and never invalidates a trust
     /// grant.
     #[serde(default)]
-    pub pricing: Option<crate::orchestration::PriceTable>,
+    pub pricing: Option<greenlift_core::orchestration::PriceTable>,
     /// What efforts a model supports, and in what order. Machine-owned
     /// like `[pricing]`: it feeds no authority hash. Every key is optional
     /// and `doctor` reports what is missing.
@@ -1406,7 +1406,7 @@ pub struct HoldoutDecl {
 #[serde(deny_unknown_fields)]
 pub struct HoldoutAttach {
     /// Contract task types; never `unclassified`.
-    pub task_types: Vec<crate::contract::TaskType>,
+    pub task_types: Vec<greenlift_core::contract::TaskType>,
     /// Repo-relative globs.
     pub paths: Vec<String>,
 }
@@ -1418,7 +1418,7 @@ impl HoldoutAttach {
         if task_types.is_empty() {
             return Err(format!(
                 "{key}.task_types must not be empty; allowed: {}",
-                crate::contract::TaskType::declarable_list()
+                greenlift_core::contract::TaskType::declarable_list()
             ));
         }
         if paths.is_empty() {
@@ -1427,10 +1427,10 @@ impl HoldoutAttach {
         let task_types = task_types
             .iter()
             .map(|text| {
-                crate::contract::TaskType::parse_declared(text).ok_or_else(|| {
+                greenlift_core::contract::TaskType::parse_declared(text).ok_or_else(|| {
                     format!(
                         "{key}.task_types: `{text}` is not a task type; allowed: {}",
-                        crate::contract::TaskType::declarable_list()
+                        greenlift_core::contract::TaskType::declarable_list()
                     )
                 })
             })
@@ -1450,7 +1450,7 @@ impl HoldoutAttach {
         }
         if self
             .task_types
-            .contains(&crate::contract::TaskType::Unclassified)
+            .contains(&greenlift_core::contract::TaskType::Unclassified)
         {
             return Err("attach.task_types lists `unclassified`".to_string());
         }
@@ -2262,7 +2262,7 @@ pub struct TrialEnvelope {
     /// signed 64-bit, so the largest seed a file can spell is `i64::MAX`.
     pub seed: Option<u64>,
     /// Task kinds that may be drawn into a trial. Empty: none.
-    pub eligible_kinds: Vec<crate::contract::Kind>,
+    pub eligible_kinds: Vec<greenlift_core::contract::Kind>,
     /// Trials that may be created per UTC day. 0: none.
     pub max_daily_trials: u32,
     /// Ceiling on the day's recorded trial cost, in micro-USD; a trial
@@ -2431,7 +2431,7 @@ impl MachineSettings {
         self.session_routing.validate()?;
         self.learning.validate()?;
         for entry in &self.fingerprint.extra_paths {
-            if !crate::homeprint::is_valid_extra_path(entry) {
+            if !greenlift_core::homeprint::is_valid_extra_path(entry) {
                 return Err(PolicyError::InvalidFingerprintPath(
                     entry.display().to_string(),
                 ));
@@ -2772,7 +2772,7 @@ pub fn effective_authority(
     // define would settle nothing, ever: refused here, before any
     // dispatch, naming both the criterion and the check (SPEC §10).
     for criterion in &contract.acceptance {
-        if let Some(crate::acceptance::Evidence::Check { name }) = criterion.evidence() {
+        if let Some(greenlift_core::acceptance::Evidence::Check { name }) = criterion.evidence() {
             if named_command(&profile, name).is_none() {
                 blockers.push(Blocker {
                     code: BlockCode::AcceptanceCheckUnknown,
@@ -2827,7 +2827,7 @@ pub fn effective_authority(
             .iter()
             .filter(|rule| {
                 rule.paths.iter().any(|pattern| {
-                    crate::contract::scope::write_scope_could_touch(contract, pattern)
+                    greenlift_core::contract::scope::write_scope_could_touch(contract, pattern)
                 })
             })
             .map(|rule| rule.review.unwrap_or(Review::Off))
@@ -3460,15 +3460,16 @@ keys = ["output.contract"]
         let machine =
             MachineSettings::from_toml_str(&machine_toml(&grant_for(&repo))).expect("parses");
         let mut c = contract();
-        let entry =
-            crate::acceptance::AcceptanceEntry::Declared(crate::acceptance::DeclaredCriterion {
+        let entry = greenlift_core::acceptance::AcceptanceEntry::Declared(
+            greenlift_core::acceptance::DeclaredCriterion {
                 statement: "the api rejects malformed input".into(),
                 id: None,
                 mandatory: true,
-                evidence: crate::acceptance::Evidence::Check {
+                evidence: greenlift_core::acceptance::Evidence::Check {
                     name: "no-such-check".into(),
                 },
-            });
+            },
+        );
         let entry_id = entry.id();
         c.acceptance = vec![entry];
         let a = effective_authority(&repo, &machine, &c, &identity());
@@ -3492,12 +3493,12 @@ keys = ["output.contract"]
         let machine =
             MachineSettings::from_toml_str(&machine_toml(&grant_for(&named))).expect("parses");
         let mut c = contract();
-        c.acceptance = vec![crate::acceptance::AcceptanceEntry::Declared(
-            crate::acceptance::DeclaredCriterion {
+        c.acceptance = vec![greenlift_core::acceptance::AcceptanceEntry::Declared(
+            greenlift_core::acceptance::DeclaredCriterion {
                 statement: "it builds".into(),
                 id: None,
                 mandatory: true,
-                evidence: crate::acceptance::Evidence::Check {
+                evidence: greenlift_core::acceptance::Evidence::Check {
                     name: "make check".into(),
                 },
             },
@@ -4349,7 +4350,7 @@ amont = { mode = "optional", bin = "/opt/amont/bin/amont" }
             .expect("machine parses");
 
         let mut contract = contract();
-        contract.limits = crate::contract::Limits::default();
+        contract.limits = greenlift_core::contract::Limits::default();
         let a = effective_authority(&repo, &machine, &contract, &identity());
         assert_eq!(
             a.max_wall_seconds, 2700,
@@ -4399,7 +4400,7 @@ amont = { mode = "optional", bin = "/opt/amont/bin/amont" }
         let machine = MachineSettings::from_toml_str(&machine_toml(&grant_for(&repo)))
             .expect("machine parses");
         let mut contract = contract();
-        contract.limits = crate::contract::Limits::default();
+        contract.limits = greenlift_core::contract::Limits::default();
         let authority = effective_authority(&repo, &machine, &contract, &identity());
         assert_eq!(
             (
@@ -4524,7 +4525,7 @@ amont = { mode = "optional", bin = "/opt/amont/bin/amont" }
             .expect("serializes")
             .contains("disk"));
         let asked = crate::admission::DispatchRequest {
-            disk: Some(crate::disk::DiskAsk {
+            disk: Some(greenlift_core::disk::DiskAsk {
                 estimate_bytes: 7,
                 paths: vec!["/p".into()],
             }),
@@ -4783,7 +4784,7 @@ command = { argv = ["true"], junit = "j.xml" }
         let written = toml::to_string(&floored).expect("serializes");
         assert!(written.contains("min_free_bytes = 1000"), "{written}");
 
-        let contract = crate::contract::TaskContract::from_json_str(
+        let contract = greenlift_core::contract::TaskContract::from_json_str(
             r#"{"schema_version":1,"kind":"change","objective":"o","base_ref":"HEAD",
                 "write_scope":["src/**"],"acceptance":["a"],"verification_profile":"p",
                 "limits":{"attempts":2,"wall_seconds":600}}"#,
@@ -4793,14 +4794,14 @@ command = { argv = ["true"], junit = "j.xml" }
         let written = serde_json::to_string(&contract.limits).expect("serializes");
         assert!(!written.contains("total_seconds"), "{written}");
         assert_eq!(written, r#"{"attempts":2,"wall_seconds":600}"#);
-        let capped = crate::contract::TaskContract::from_json_str(
+        let capped = greenlift_core::contract::TaskContract::from_json_str(
             r#"{"schema_version":1,"kind":"change","objective":"o","base_ref":"HEAD",
                 "write_scope":["src/**"],"acceptance":["a"],"verification_profile":"p",
                 "limits":{"total_seconds":900}}"#,
         )
         .expect("a total parses");
         assert_eq!(capped.limits.total_seconds, Some(900));
-        let zero = crate::contract::TaskContract::from_json_str(
+        let zero = greenlift_core::contract::TaskContract::from_json_str(
             r#"{"schema_version":1,"kind":"change","objective":"o","base_ref":"HEAD",
                 "write_scope":["src/**"],"acceptance":["a"],"verification_profile":"p",
                 "limits":{"total_seconds":0}}"#,

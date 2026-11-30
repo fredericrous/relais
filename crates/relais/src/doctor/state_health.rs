@@ -4,7 +4,7 @@
 
 use super::{Finding, Level};
 use crate::prune::{self, AutoPruneSetting, SettingSource};
-use crate::units::human_bytes;
+use greenlift_core::units::human_bytes;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 

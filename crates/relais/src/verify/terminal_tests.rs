@@ -29,10 +29,10 @@ const CHECK_TIMEOUT_SECONDS: u64 = 5;
 /// as its controlling terminal (and stdin), and fails with its output when
 /// the helper fails.
 fn run_under_a_terminal(case: &str) {
-    let (master, slave) = crate::procs::open_test_pty();
+    let (master, slave) = greenlift_core::procs::open_test_pty();
     // Files, not pipes: a helper that writes more than a pipe holds would
     // block on it and read as a hang.
-    let dir = crate::test_support::temp_dir(&format!("verify-terminal-outer-{case}"));
+    let dir = greenlift_core::test_support::temp_dir(&format!("verify-terminal-outer-{case}"));
     let out_path = dir.join("helper.out");
     let err_path = dir.join("helper.err");
     let mut helper = Command::new(std::env::current_exe().expect("test binary"));
@@ -48,7 +48,7 @@ fn run_under_a_terminal(case: &str) {
         .stdin(Stdio::from(slave))
         .stdout(std::fs::File::create(&out_path).expect("helper stdout file"))
         .stderr(std::fs::File::create(&err_path).expect("helper stderr file"));
-    let mut helper = crate::procs::take_terminal_on_spawn(helper);
+    let mut helper = greenlift_core::procs::take_terminal_on_spawn(helper);
     let mut child = helper.spawn().expect("spawn the helper");
     // The check's own timeout (run_observed) ends and kills the check's
     // group long before this deadline; reaching it means the helper hung.
@@ -122,7 +122,7 @@ fn helper_runs_a_check() {
         other => panic!("unknown case {other}"),
     };
     let script = format!("{identity}; {body}");
-    let dir = crate::test_support::temp_dir(&format!("verify-terminal-{case}"));
+    let dir = greenlift_core::test_support::temp_dir(&format!("verify-terminal-{case}"));
     let events = Events::for_run("run-terminal", &dir.join("art"));
     let spec = CommandSpec {
         name: None,
@@ -168,7 +168,7 @@ fn helper_runs_a_check() {
 /// terminal to stop it.
 fn run_a_real_command(identity: &str) {
     let line = std::env::var(COMMAND_ENV).expect("the command line");
-    let dir = crate::test_support::temp_dir("verify-terminal-command");
+    let dir = greenlift_core::test_support::temp_dir("verify-terminal-command");
     let events = Events::for_run("run-terminal", &dir.join("art"));
     let spec = CommandSpec {
         name: None,

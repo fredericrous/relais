@@ -1,9 +1,9 @@
-//! Helpers the in-file test modules share, and — because an integration
-//! suite under `tests/` builds against this crate as an ordinary
-//! dependency and cannot see `pub(crate)` — the three integration
-//! suites too. Nothing here runs on a production path; it is `pub`
-//! rather than `#[cfg(test)]` only because that is the one visibility
-//! an external test crate can reach.
+//! Helpers the in-file test modules share, and — because a crate above this
+//! one and its integration suites build against this crate as an ordinary
+//! dependency and cannot see `#[cfg(test)]` items — those suites too. The
+//! module compiles under `cfg(test)` or the `testing` feature only, so a
+//! normal build carries none of it; `SCRATCH_PREFIX`, which `doctor` reads in
+//! production, lives in `paths`.
 //!
 //! It exists for one rule that was written out seventeen times and got
 //! wrong in six of them. A test's scratch directory must be unique per
@@ -16,21 +16,13 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// The one prefix every scratch directory a test can strand carries.
-/// `short_temp_dir`, the three integration suites' own world types, and
-/// `doctor`'s stray scan all read this constant rather than each naming
-/// the prefix itself — the drift between `short_temp_dir`'s `relais-`
-/// and the suites' hand-rolled `rl-hook-`/`rl-pt-`/`rl-it-` is exactly
-/// what let 1057 stray directories accumulate while the scan, counting
-/// only the former, reported none. Kept short: these directories hold
-/// Unix sockets, and a socket path is capped near 104 bytes on macOS.
-pub const SCRATCH_PREFIX: &str = "rl-";
+pub use crate::paths::SCRATCH_PREFIX;
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
 /// The part of a fixture name that makes it this call's and no other's:
 /// this process, and a monotonic counter within it.
-pub(crate) fn unique_suffix() -> String {
+pub fn unique_suffix() -> String {
     format!(
         "{}-{}",
         std::process::id(),
@@ -50,12 +42,10 @@ pub(crate) fn unique_suffix() -> String {
 /// a root `doctor`'s stray scan has to know about, since anything
 /// stranded here is invisible under `/tmp`.
 /// `pub` for the same reason `short_temp_dir` is: this module is test
-/// scaffolding a test crate has to be able to see, and nothing in the
-/// library build calls it, so `pub(crate)` alone reads as dead code to
-/// `clippy -D warnings`. It cannot be `#[cfg(test)]` instead —
-/// `scripts/check-module-cycles.py` allows one top-level `#[cfg(test)]`
-/// item per file, the trailing `mod tests`, so that it knows where test
-/// code starts.
+/// scaffolding a test crate has to be able to see, so it is gated at the
+/// module (`lib.rs`) rather than per item: `scripts/check-module-cycles.py`
+/// allows one top-level `#[cfg(test)]` item per file, the trailing
+/// `mod tests`, so that it knows where test code starts.
 pub fn temp_dir(tag: &str) -> TempDir {
     TempDir(make(std::env::temp_dir(), tag))
 }
@@ -275,28 +265,5 @@ mod tests {
         let long = PathBuf::from("/var/folders/zz/0123456789abcdefghijklmnopqrstuv/T");
         assert!(long.as_os_str().len() > SHORT_ROOT_MAX);
         assert_eq!(short_root(long), PathBuf::from("/tmp"));
-    }
-
-    /// The assertion that would have caught the present hole: a
-    /// directory this helper creates carries `SCRATCH_PREFIX`, so
-    /// `doctor::count_strays` — reading the same constant — counts it.
-    /// Proved against an isolated root rather than the real `/tmp`,
-    /// which already carries whatever else this machine's test runs
-    /// have stranded.
-    #[test]
-    fn a_directory_short_temp_dir_makes_is_countable_by_doctors_scan() {
-        let isolated_root = temp_dir("scan-isolation");
-        // `to_path_buf`, not `clone`: a guard has no `Clone` on purpose —
-        // two owners would each remove the tree on drop.
-        let world = make(isolated_root.to_path_buf(), "scan-proof");
-        let (count, _) = crate::doctor::count_strays(&isolated_root).expect("scan");
-        assert_eq!(
-            count, 1,
-            "the directory `make` just created must be counted"
-        );
-        // Best effort: this test asserted the count it came for already,
-        // and a failed cleanup here only costs disk.
-        std::fs::remove_dir_all(&world).ok();
-        std::fs::remove_dir_all(&isolated_root).ok();
     }
 }

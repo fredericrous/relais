@@ -18,8 +18,8 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 
 use crate::ledger::{Ledger, LedgerError, ReviewOutcomeRow};
-use crate::paths;
 use crate::router::outcome::TaskOutcome;
+use greenlift_core::paths;
 
 /// The `schema` values an outcome row may carry.
 const ROW_SCHEMA: &str = "greenbelay-review-outcome-v1";
@@ -532,7 +532,7 @@ fn file_state(path: &Path) -> std::io::Result<FileState> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        if meta.uid() != crate::procs::uid() {
+        if meta.uid() != greenlift_core::procs::uid() {
             return Ok(FileState::Refused(
                 "is not owned by the running user".into(),
             ));
@@ -1092,7 +1092,7 @@ mod tests {
 
     #[test]
     fn every_shape_greenbelay_writes_is_read_with_no_invalid_row() {
-        let base = crate::test_support::temp_dir("ledger-shapes");
+        let base = greenlift_core::test_support::temp_dir("ledger-shapes");
         let path = base.join("outcomes.jsonl");
         let mut today = row("today", "rust", 1, "b1");
         today["findings_unparsed"] = serde_json::json!(0);
@@ -1151,7 +1151,7 @@ mod tests {
 
     #[test]
     fn a_body_sha_that_is_not_hex_is_never_a_path() {
-        let dir = crate::test_support::temp_dir("review-body");
+        let dir = greenlift_core::test_support::temp_dir("review-body");
         assert_eq!(read_body(&dir, "../x"), None);
         assert_eq!(read_body(&dir, ""), None);
     }
@@ -1179,7 +1179,7 @@ mod tests {
 
     #[test]
     fn the_new_ledger_path_wins_and_the_old_is_the_fallback() {
-        let base = crate::test_support::temp_dir("ledger-paths");
+        let base = greenlift_core::test_support::temp_dir("ledger-paths");
         let new = base.join("greenbelay/plan-review/outcomes.jsonl");
         let old = base.join("amont-agent/plan-review/outcomes.jsonl");
         write_ledger(&old, &[]);
@@ -1192,7 +1192,7 @@ mod tests {
 
     #[test]
     fn both_row_and_merge_schemas_are_read() {
-        let base = crate::test_support::temp_dir("ledger-schemas");
+        let base = greenlift_core::test_support::temp_dir("ledger-schemas");
         let path = base.join("outcomes.jsonl");
         let mut old_row = row("old-agent", "rust", 1, "b1");
         old_row["schema"] = serde_json::json!("amont-agent-review-outcome-v1");

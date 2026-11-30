@@ -1,0 +1,63 @@
+[package]
+name = "greenlift-core"
+description = "The lowest layer of relais: ids, contract, acceptance, money, host process facts, the coordinator wire protocol and the lifecycle"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[features]
+# Failure injection and PTY helpers for the tests of crates above this one;
+# never enabled in a release build.
+testing = []
+
+# Every dependency below is one `crates/relais` already argues in its own
+# manifest and already compiles (same version, same features), so nothing new
+# enters the resolved tree by this cut; each line says what the moved modules
+# use it for.
+[dependencies]
+# Contract, ids, acceptance and protocol types derive Serialize/Deserialize;
+# contracts reject unknown fields, so `deny_unknown_fields` is load-bearing.
+serde = { version = "1", features = ["derive"] }
+# The coordinator wire protocol and canonical hashing go through
+# `serde_json::Value`, whose sorted-key output is byte-stable.
+serde_json = "1"
+# Content hashes of contracts and patches (`ids`).
+sha2 = "0.10"
+# `write_scope` patterns and the scope-containment checks (`contract::scope`).
+globset = "0.4"
+# Timestamps in the lifecycle and protocol types, stored as RFC3339 or unix seconds.
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+# Only the error type, so `storage_full` can tell a full disk from any other
+# SQLite failure. Bundled, as in relais, so a standalone build needs no system SQLite.
+rusqlite = { version = "0.41", features = ["bundled"] }
+
+# `procs`: kill(pid, 0) liveness checks, process groups and the terminal helpers.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+# Process handles and the Toolhelp snapshot. Microsoft's own raw bindings,
+# no build script, feature-gated to the modules `procs` touches.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Threading",
+    "Win32_System_Diagnostics_ToolHelp",
+    # LockFileEx: the coordinator's election lock, which the kernel
+    # releases however the daemon dies (C7).
+    "Win32_Storage_FileSystem",
+    # BCryptGenRandom: the decide nonce's OS random bytes (ADR-0004), the
+    # counterpart of /dev/urandom on unix.
+    "Win32_Security_Cryptography",
+] }
+
+[dev-dependencies]
+# Property tests for the pure invariants of ids, money, rng, lifecycle and
+# contract scope: examples prove a case, these prove the rule over generated inputs.
+proptest = "1.11"
+
+[lints]
+workspace = true

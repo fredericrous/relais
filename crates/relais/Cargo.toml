@@ -66,29 +66,17 @@ amont-quiet = "1.60"
 # version: the queue is a small directory protocol, vendorable.
 greenharness-slots = "5.5"
 
-# Process facts and signals live in `procs`; the endpoint in `ipc`. Each
-# platform gets the one binding crate it needs and nothing else.
-# kill(pid, 0) for coordinator lease reconciliation — checking liveness
-# without sending a signal that could terminate anything.
-[target.'cfg(unix)'.dependencies]
+# The lowest layer (ids, contract, acceptance, money, procs, protocol, ...), cut
+# out of this crate by relais-modularise t08.
+greenlift-core = { path = "../greenlift-core" }
+
+
+[target.'cfg(unix)'.dev-dependencies]
+# One integration test signals a process directly; `procs` lives in greenlift-core.
 libc = "0.2"
 
-# Process handles and the Toolhelp snapshot. Microsoft's own raw bindings,
-# no build script, feature-gated to the modules `procs` touches.
-[target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = [
-    "Win32_Foundation",
-    "Win32_System_Threading",
-    "Win32_System_Diagnostics_ToolHelp",
-    # LockFileEx: the coordinator's election lock, which the kernel
-    # releases however the daemon dies (C7).
-    "Win32_Storage_FileSystem",
-    # BCryptGenRandom: the decide nonce's OS random bytes (ADR-0004), the
-    # counterpart of /dev/urandom on unix.
-    "Win32_Security_Cryptography",
-] }
-
 [dev-dependencies]
+greenlift-core = { path = "../greenlift-core", features = ["testing"] }
 # Property tests for the pure invariants the learner rests on: the
 # feature transform is a function of the record SET, standardization is
 # invertible on the data it was fitted to, and selection never returns a

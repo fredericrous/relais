@@ -12,8 +12,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::contract::{Kind, Review, TaskType};
-use crate::ids::canonical_json_hash;
+use greenlift_core::contract::{Kind, Review, TaskType};
+use greenlift_core::ids::canonical_json_hash;
 
 use super::{ContextPolicy, ExecutionPolicy, ModelProfile, Tier};
 

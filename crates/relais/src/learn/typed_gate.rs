@@ -27,14 +27,14 @@
 //! review-rejected replay a person judged `pass` against the source work
 //! (`relais dataset judge-trial`, plan D9) counts as a success.
 
-use crate::contract::TaskType;
-use crate::ids::{TaskId, TrialId};
 use crate::ledger::{GroundTruthVerdict, Ledger, LedgerError, TrialOutcome, TrialRow};
 use crate::policy::{RecipeSpec, RepoPolicy};
 use crate::route::{
     is_typed_research_change, validity_floor_rule, FloorRule, TypedGateCount, TypedGateEvidence,
     ValidityFloor, TYPED_GATE_TRIALS,
 };
+use greenlift_core::contract::TaskType;
+use greenlift_core::ids::{TaskId, TrialId};
 
 /// The gate's name, as the ledger records it beside the trials it counted.
 pub const GATE_NAME: &str = "typed-research";
@@ -345,13 +345,13 @@ pub fn record(ledger: &Ledger, assessment: &Assessment) -> Result<(), LedgerErro
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ids::RunId;
     use crate::ledger::{NewReplayTrial, TrialCost};
     use crate::route::{
         validate_candidate, CandidateAdmission, CandidateRejection, TypedGateCount,
         TYPED_GATE_ACCEPTED,
     };
     use crate::router::stats::{wilson, Z95};
+    use greenlift_core::ids::RunId;
 
     const INCUMBENT: &str = r#"schema_version = 1
 [models.research]
@@ -404,7 +404,7 @@ tier = "research"
         ledger: Ledger,
         incumbent: RepoPolicy,
         candidate: RepoPolicy,
-        _dir: crate::test_support::TempDir,
+        _dir: greenlift_core::test_support::TempDir,
     }
 
     /// A clock one second further on at every read, from `start`: trials
@@ -428,7 +428,7 @@ tier = "research"
     }
 
     fn world_from(start: &str) -> World {
-        let dir = crate::test_support::short_temp_dir("typed-gate");
+        let dir = greenlift_core::test_support::short_temp_dir("typed-gate");
         let clock = Ticking {
             start: chrono::DateTime::parse_from_rfc3339(start).expect("a start"),
             reads: std::sync::atomic::AtomicI64::new(0),
@@ -517,7 +517,7 @@ tier = "research"
                 .expect("trial");
             self.ledger
                 .record_dispatch_intent(
-                    &crate::ids::DispatchId::from_stored(format!("d-{id}")),
+                    &greenlift_core::ids::DispatchId::from_stored(format!("d-{id}")),
                     &arm_run,
                     None,
                     &serde_json::json!({ "model": spec.model }),
@@ -1085,7 +1085,7 @@ tier = "research"
         world
             .ledger
             .record_dispatch_intent(
-                &crate::ids::DispatchId::from_stored(format!("d-{task:03}")),
+                &greenlift_core::ids::DispatchId::from_stored(format!("d-{task:03}")),
                 &RunId::from_stored(format!("arm-{task:03}")),
                 None,
                 &serde_json::json!({ "model": Spec::tweaked(|_| {}).model }),

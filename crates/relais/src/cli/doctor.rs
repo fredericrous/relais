@@ -6,9 +6,9 @@ use super::ctx::print_document;
 use super::ctx::project_dir;
 use super::outcome::CliError;
 use super::outcome::CliOutcome;
+use greenlift_core::paths;
 use relais::backend::Harness;
 use relais::doctor;
-use relais::paths;
 use relais::route;
 use relais::shared_state::SharedState;
 use std::path::Path;
@@ -285,7 +285,7 @@ pub(crate) fn doctor_command(json: bool) -> Result<CliOutcome, CliError> {
     report.findings.extend(holdouts_finding(shared.as_deref()));
     report.findings.extend(purge_finding());
     report.findings.extend(backups_finding());
-    if let Ok(machine_toml) = relais::paths::machine_settings_path() {
+    if let Ok(machine_toml) = greenlift_core::paths::machine_settings_path() {
         report.findings.extend(doctor::shared_state_finding(
             &machine_toml,
             super::ctx::EXTERNAL_CLIENT.is_some(),

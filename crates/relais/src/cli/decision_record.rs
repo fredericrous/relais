@@ -11,7 +11,7 @@ use super::outcome::exit_code;
 use super::outcome::CliError;
 use super::outcome::CliOutcome;
 use super::programme::Format;
-use relais::ids::RunId;
+use greenlift_core::ids::RunId;
 use relais::runner::Reason;
 use relais::runner::State;
 use relais::shared_state::node;

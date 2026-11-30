@@ -6,9 +6,9 @@
 
 use rusqlite::params;
 
-use crate::acceptance::AcceptanceEntry;
 use crate::holdout::{HoldoutSource, ResolvedHoldout};
-use crate::ids::RunId;
+use greenlift_core::acceptance::AcceptanceEntry;
+use greenlift_core::ids::RunId;
 
 use super::{Ledger, LedgerError, Result};
 
@@ -73,7 +73,7 @@ impl Ledger {
     pub fn effective_acceptance(
         &self,
         run_id: &RunId,
-        contract: &crate::contract::TaskContract,
+        contract: &greenlift_core::contract::TaskContract,
     ) -> Result<Vec<AcceptanceEntry>> {
         let skipped = self.skipped_attached_holdouts(run_id)?;
         let mut entries = contract.acceptance.clone();

@@ -11,11 +11,11 @@
 
 use std::path::Path;
 
-use crate::contract::{CandidateRef, ResolvedCandidate};
-use crate::ids::{sha256_hex, RunId};
 use crate::ledger::Ledger;
-use crate::lifecycle::Reason;
 use crate::workspace;
+use greenlift_core::contract::{CandidateRef, ResolvedCandidate};
+use greenlift_core::ids::{sha256_hex, RunId};
+use greenlift_core::lifecycle::Reason;
 
 use super::RunError;
 
@@ -249,7 +249,7 @@ mod tests {
 
     #[test]
     fn a_pruned_source_run_blocks_candidate_missing() {
-        let dir = crate::test_support::short_temp_dir("candidate-pruned");
+        let dir = greenlift_core::test_support::short_temp_dir("candidate-pruned");
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
         let artifacts = dir.join("runs");
         std::fs::create_dir_all(&artifacts).unwrap();

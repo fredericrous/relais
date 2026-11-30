@@ -10,13 +10,13 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 
+use greenlift_core::test_support::short_temp_dir;
 use relais::ledger::{Ledger, RouterProvenance};
-use relais::test_support::short_temp_dir;
 
 const BIN: &str = env!("CARGO_BIN_EXE_relais");
 
 struct World {
-    _scratch: relais::test_support::TempDir,
+    _scratch: greenlift_core::test_support::TempDir,
     root: PathBuf,
     repo: PathBuf,
     state: PathBuf,
@@ -915,7 +915,7 @@ fn a_classification_writes_a_private_redacted_day_file_and_a_ledger_row_without_
     let rows = ledger.router_classifications_parsed(None).unwrap();
     assert_eq!(
         rows[0].1.input_sha256,
-        relais::ids::sha256_hex(text.as_bytes())
+        greenlift_core::ids::sha256_hex(text.as_bytes())
     );
     drop(ledger);
     let bytes = ledger_bytes(&world);

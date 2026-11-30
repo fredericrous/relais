@@ -4,9 +4,9 @@
 
 use crate::common;
 
-use relais::ids::{RunId, TaskId};
+use greenlift_core::ids::{RunId, TaskId};
+use greenlift_core::test_support::short_temp_dir;
 use relais::ledger::{HoldoutOutcomeRow, Ledger};
-use relais::test_support::short_temp_dir;
 use serde_json::Value;
 
 const BIN: &str = env!("CARGO_BIN_EXE_relais");

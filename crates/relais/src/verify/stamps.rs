@@ -26,7 +26,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use crate::policy::VerificationProfile;
-use crate::procs::Ended;
+use greenlift_core::procs::Ended;
 
 /// How long `amont stamps` may take: it reads notes, and for a tree other
 /// than HEAD's it checks one out to read the attestation, so it is bounded
@@ -411,11 +411,9 @@ pub fn amont_stamps_with(
         command.arg("--tree").arg(tree);
     }
     command.args(gates);
-    let end =
-        crate::procs::run_with_timeout(command, STAMPS_TIMEOUT, None, cancel).map_err(|e| {
-            StampsError::NotRun {
-                detail: e.to_string(),
-            }
+    let end = greenlift_core::procs::run_with_timeout(command, STAMPS_TIMEOUT, None, cancel)
+        .map_err(|e| StampsError::NotRun {
+            detail: e.to_string(),
         })?;
     if end.ended != Ended::Exited(0) {
         return Err(StampsError::Refused {
@@ -817,7 +815,7 @@ mod tests {
         )
         .expect("fake amont");
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-        crate::test_support::prime_script(&bin);
+        greenlift_core::test_support::prime_script(&bin);
         bin
     }
 
@@ -825,7 +823,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_probe_asks_for_the_tree_and_gates() {
-        let dir = crate::test_support::temp_dir("stamps-probe");
+        let dir = greenlift_core::test_support::temp_dir("stamps-probe");
         let bin = fake_amont(
             &dir,
             r#"{"tree":"t1","platform":"p","gates":{"pre-commit-cargo-test":"stamped"}}"#,
@@ -845,7 +843,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn an_old_amont_is_refused() {
-        let dir = crate::test_support::temp_dir("stamps-old");
+        let dir = greenlift_core::test_support::temp_dir("stamps-old");
         let bin = fake_amont(&dir, "amont: unknown command \"stamps\"", 2);
         let got = amont_stamps_with(&bin, &dir, None, &names(&["cargo-test"]), None);
         assert!(matches!(got, Err(StampsError::Refused { .. })), "{got:?}");

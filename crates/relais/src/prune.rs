@@ -10,7 +10,7 @@
 //!   is `accepted` (the only state that stores one), and
 //!   untouched for longer than the asked age. Pruning previews by default.
 
-use crate::lifecycle::State;
+use greenlift_core::lifecycle::State;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -130,7 +130,7 @@ pub fn sweep_ended_verify_dirs(root: &Path, ledger: &crate::ledger::Ledger) -> V
     sweep_empty_verify_dirs(
         root,
         &|name| {
-            let run = crate::ids::RunId::from_stored(name);
+            let run = greenlift_core::ids::RunId::from_stored(name);
             match ledger.run_status(&run) {
                 Ok(Some(state)) if state.is_terminal() => Ok(RunRecord::Ended),
                 Ok(Some(_)) => Ok(RunRecord::Live),
@@ -535,7 +535,7 @@ impl<'a> RunJudge<'a> {
     /// is safe to delete, baseline-cache citation; then the evidence rows
     /// left dangling.
     pub fn judge(&self, run: &str, path: &Path) -> RunVerdict {
-        let id = crate::ids::RunId::from_stored(run);
+        let id = greenlift_core::ids::RunId::from_stored(run);
         let state = match self.ledger.run_status(&id) {
             Ok(None) => return RunVerdict::Kept(KeepReason::NotInLedger),
             Ok(Some(state)) => {
@@ -610,8 +610,9 @@ impl<'a> RunJudge<'a> {
             Ok(pinned) => pinned,
             Err(e) => return Some(KeepReason::unreadable("pinned candidates", e)),
         };
-        pin_keeps(&pinned, run)
-            .or_else(|| self.subtree_keeps(&pinned, &crate::ids::RunId::from_stored(run), path))
+        pin_keeps(&pinned, run).or_else(|| {
+            self.subtree_keeps(&pinned, &greenlift_core::ids::RunId::from_stored(run), path)
+        })
     }
 
     /// Delete a plan, re-checking each run first.
@@ -624,7 +625,7 @@ impl<'a> RunJudge<'a> {
     fn subtree_keeps(
         &self,
         pinned: &std::collections::BTreeSet<(String, u32)>,
-        root: &crate::ids::RunId,
+        root: &greenlift_core::ids::RunId,
         path: &Path,
     ) -> Option<KeepReason> {
         let mut pending = vec![root.clone()];
@@ -688,7 +689,10 @@ fn pin_keeps(pinned: &std::collections::BTreeSet<(String, u32)>, run: &str) -> O
 /// `worktree`), which is the run's work and never pruned with it. A
 /// directory that cannot be read keeps the run.
 fn checkout_beneath(dir: &Path) -> Option<KeepReason> {
-    if dir.join(crate::paths::LEGACY_WORKTREE_DIR).exists() {
+    if dir
+        .join(greenlift_core::paths::LEGACY_WORKTREE_DIR)
+        .exists()
+    {
         return Some(KeepReason::CheckoutBeneath { at: None });
     }
     let mut pending = vec![dir.to_path_buf()];
@@ -909,9 +913,11 @@ fn stamp_is_fresh(stamp: &Path, now: SystemTime) -> bool {
 }
 
 /// Take `runs-prune.lock` without waiting: `None` when another prune holds it.
-pub fn try_lock_prune(state_dir: &Path) -> Result<Option<crate::procs::LockFile>, PruneFailure> {
+pub fn try_lock_prune(
+    state_dir: &Path,
+) -> Result<Option<greenlift_core::procs::LockFile>, PruneFailure> {
     let path = state_dir.join(LOCK_FILE);
-    crate::procs::LockFile::try_acquire(&path)
+    greenlift_core::procs::LockFile::try_acquire(&path)
         .map_err(|error| PruneFailure::new(PruneStep::Lock, &path, error))
 }
 
@@ -938,7 +944,7 @@ pub fn auto_prune(
     }
     std::fs::write(&stamp, format!("{}\n", crate::ledger::now_rfc3339()))
         .map_err(|error| PruneFailure::new(PruneStep::Stamp, &stamp, error))?;
-    let runs = state_dir.join(crate::paths::RUNS_DIR);
+    let runs = state_dir.join(greenlift_core::paths::RUNS_DIR);
     let mut failed: Vec<PruneFailure> = finish_interrupted(&runs)
         .into_iter()
         .map(|failed| {
@@ -949,7 +955,10 @@ pub fn auto_prune(
             )
         })
         .collect();
-    let judge = RunJudge::load(ledger, &state_dir.join(crate::paths::BASELINE_CACHE_DIR));
+    let judge = RunJudge::load(
+        ledger,
+        &state_dir.join(greenlift_core::paths::BASELINE_CACHE_DIR),
+    );
     let plan = plan_run_prune(&runs, age, now, &|run, path| judge.judge(run, path))
         .map_err(|error| PruneFailure::new(PruneStep::ReadingRuns, &runs, error))?;
     let applied = apply(&judge, &plan);
@@ -1234,7 +1243,7 @@ mod tests {
     fn a_held_lock_skips_the_prune() {
         let state = scratch("held");
         let ledger = ledger_in(&state);
-        let _held = crate::procs::LockFile::try_acquire(&state.join(LOCK_FILE))
+        let _held = greenlift_core::procs::LockFile::try_acquire(&state.join(LOCK_FILE))
             .unwrap()
             .expect("lock");
         let outcome = auto_prune(&ledger, &state, 30 * DAY, SystemTime::now(), &|_, _| {

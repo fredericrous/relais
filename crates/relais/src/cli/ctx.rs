@@ -4,15 +4,16 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use greenlift_core::contract::TaskContract;
+use greenlift_core::ids::{IdSource, RunId, TaskId};
+use greenlift_core::orchestration::PriceTable;
+use greenlift_core::paths;
 use relais::backend::Harness;
-use relais::contract::TaskContract;
-use relais::ids::{IdSource, RunId, TaskId};
 use relais::ledger::Ledger;
-use relais::orchestration::PriceTable;
 use relais::policy::{MachineSettings, RepoPolicy};
+use relais::route;
 use relais::shared_state::node::NodeError;
 use relais::shared_state::{SharedState, SharedStateError};
-use relais::{paths, route};
 
 use super::outcome::{operational, CliError, CliOutcome};
 
@@ -249,11 +250,13 @@ pub(crate) fn resolve_task_override(
     revise: Option<&str>,
 ) -> Result<Option<TaskId>, String> {
     let revise = revise.map(TaskId::from_stored);
-    let link = relais::contract::resolve_task_link(contract.task_id.as_ref(), revise.as_ref())
-        .map_err(|e| e.to_string())?;
+    let link =
+        greenlift_core::contract::resolve_task_link(contract.task_id.as_ref(), revise.as_ref())
+            .map_err(|e| e.to_string())?;
     match link {
-        relais::contract::TaskLink::Fresh => Ok(None),
-        relais::contract::TaskLink::Declared(id) | relais::contract::TaskLink::Revises(id) => {
+        greenlift_core::contract::TaskLink::Fresh => Ok(None),
+        greenlift_core::contract::TaskLink::Declared(id)
+        | greenlift_core::contract::TaskLink::Revises(id) => {
             let known = ledger
                 .runs_of_task(&id)
                 .map_err(|e| format!("ledger: {e}"))?;
@@ -386,7 +389,7 @@ pub(crate) fn hook_admission_settings_from(
 pub(crate) fn pricing_preflight(
     who: &str,
     policy: &relais::policy::RepoPolicy,
-    prices: &relais::orchestration::PriceTable,
+    prices: &greenlift_core::orchestration::PriceTable,
     ledger: &relais::ledger::Ledger,
 ) -> Result<Option<CliOutcome>, CliError> {
     let refusals = pricing_refusals(policy, prices, ledger)?;
@@ -403,7 +406,7 @@ pub(crate) fn pricing_preflight(
 /// may proceed.
 pub(crate) fn pricing_refusals(
     policy: &relais::policy::RepoPolicy,
-    prices: &relais::orchestration::PriceTable,
+    prices: &greenlift_core::orchestration::PriceTable,
     ledger: &relais::ledger::Ledger,
 ) -> Result<Vec<String>, CliError> {
     let mut aliases: Vec<String> = policy.models.values().map(|m| m.id.clone()).collect();
@@ -437,21 +440,21 @@ pub(crate) fn refusal<T>(outcome: CliOutcome, message: impl Into<String>) -> Res
 /// active (SPEC §8), for `status` and `explain` (stdout); empty when none
 /// did. A record that cannot be read is named, not skipped.
 pub(crate) fn home_drift_lines(ledger: &Ledger, run: &RunId) -> Vec<String> {
-    home_drift_report(ledger, run, relais::homeprint::STATUS_HEADING)
+    home_drift_report(ledger, run, greenlift_core::homeprint::STATUS_HEADING)
 }
 
 /// The same lines for the end of `relais run` (stderr), under a heading
 /// that names the command and the run.
 pub(crate) fn home_drift_warning_lines(ledger: &Ledger, run: &RunId) -> Vec<String> {
     let (drifts, problems) = relais::runner::drifts_of_run(ledger, run);
-    let home = relais::homeprint::print_home();
+    let home = greenlift_core::homeprint::print_home();
     home_drift_warning_report(&drifts, problems, run, home.as_deref())
 }
 
 /// What `relais run` prints on stderr: every line, a record it could not
 /// read included, starts with `relais run: warning: `.
 fn home_drift_warning_report(
-    drifts: &[relais::homeprint::Drift],
+    drifts: &[greenlift_core::homeprint::Drift],
     problems: Vec<String>,
     run: &RunId,
     home: Option<&std::path::Path>,
@@ -461,7 +464,7 @@ fn home_drift_warning_report(
         .into_iter()
         .map(|problem| format!("{PREFIX}{problem}"))
         .collect();
-    lines.extend(relais::homeprint::report(
+    lines.extend(greenlift_core::homeprint::report(
         drifts,
         &format!(
             "{PREFIX}home files changed while {run} was active:",
@@ -474,7 +477,7 @@ fn home_drift_warning_report(
 
 fn home_drift_report(ledger: &Ledger, run: &RunId, heading: &str) -> Vec<String> {
     let (drifts, problems) = relais::runner::drifts_of_run(ledger, run);
-    let home = relais::homeprint::print_home();
+    let home = greenlift_core::homeprint::print_home();
     home_drift_status_report(&drifts, problems, heading, home.as_deref())
 }
 
@@ -482,12 +485,12 @@ fn home_drift_report(ledger: &Ledger, run: &RunId, heading: &str) -> Vec<String>
 /// report, whose order is unexplained, worker-named, then one count line
 /// per known writer.
 fn home_drift_status_report(
-    drifts: &[relais::homeprint::Drift],
+    drifts: &[greenlift_core::homeprint::Drift],
     mut problems: Vec<String>,
     heading: &str,
     home: Option<&std::path::Path>,
 ) -> Vec<String> {
-    problems.extend(relais::homeprint::report(drifts, heading, home));
+    problems.extend(greenlift_core::homeprint::report(drifts, heading, home));
     problems
 }
 
@@ -512,7 +515,7 @@ mod home_drift_warning_tests {
 
     #[test]
     fn status_lists_unexplained_then_worker_named_then_the_count_line() {
-        use relais::homeprint::{Cause, Change, Drift};
+        use greenlift_core::homeprint::{Cause, Change, Drift};
         let drift = |path: &str, cause: Cause| Drift {
             path: path.to_string(),
             change: Change::Modified,
@@ -544,9 +547,9 @@ mod home_drift_warning_tests {
                 "  ~/.netrc (modified)",
                 "    by Write in agent a30abb7e1234567ab",
                 "  1 by known writer: claude code plugin refresh",
-                relais::homeprint::FOLLOW_UP[0],
-                relais::homeprint::FOLLOW_UP[1],
-                relais::homeprint::FOLLOW_UP[2],
+                greenlift_core::homeprint::FOLLOW_UP[0],
+                greenlift_core::homeprint::FOLLOW_UP[1],
+                greenlift_core::homeprint::FOLLOW_UP[2],
             ]
         );
     }
@@ -555,9 +558,9 @@ mod home_drift_warning_tests {
     #[test]
     fn a_stored_absolute_path_under_home_prints_with_a_tilde_at_run_end() {
         let run = RunId::from_stored("run_x");
-        let drifts = [relais::homeprint::Drift {
+        let drifts = [greenlift_core::homeprint::Drift {
             path: "/home/u/.gitconfig".to_string(),
-            change: relais::homeprint::Change::Modified,
+            change: greenlift_core::homeprint::Change::Modified,
             cause: None,
         }];
         let lines = home_drift_warning_report(
@@ -596,8 +599,8 @@ mod home_drift_warning_tests {
                 CliOutcome::Blocked,
             ),
             (
-                NodeError::Shared(S::Home(relais::paths::HomeUnset)),
-                relais::paths::HomeUnset.to_string(),
+                NodeError::Shared(S::Home(greenlift_core::paths::HomeUnset)),
+                greenlift_core::paths::HomeUnset.to_string(),
                 CliOutcome::Blocked,
             ),
             (
@@ -705,7 +708,7 @@ mod home_drift_warning_tests {
         assert!(matches!(
             node_error(
                 "claiming",
-                NodeError::Shared(S::Home(relais::paths::HomeUnset))
+                NodeError::Shared(S::Home(greenlift_core::paths::HomeUnset))
             ),
             CliError::Home(_)
         ));

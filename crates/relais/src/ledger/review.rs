@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use rusqlite::{params, OptionalExtension};
 
 use super::{Ledger, LedgerError, Result};
-use crate::ids::RunId;
+use greenlift_core::ids::RunId;
 
 /// One labelled review, keyed by the reviewer's agent id.
 #[derive(Debug, Clone, PartialEq)]
@@ -389,8 +389,8 @@ mod tests {
         }
     }
 
-    fn ledger() -> (Ledger, crate::test_support::TempDir) {
-        let dir = crate::test_support::temp_dir("review-ledger");
+    fn ledger() -> (Ledger, greenlift_core::test_support::TempDir) {
+        let dir = greenlift_core::test_support::temp_dir("review-ledger");
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
         (ledger, dir)
     }

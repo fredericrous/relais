@@ -683,9 +683,9 @@ fn inspect_candidate(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ids::{RunId, TaskId};
     use crate::ledger::{EvidenceKind, Transition};
-    use crate::lifecycle::{Reason, State, UsagePhase};
+    use greenlift_core::ids::{RunId, TaskId};
+    use greenlift_core::lifecycle::{Reason, State, UsagePhase};
     use std::path::PathBuf;
 
     fn inspect(repo: &Path, patch: &Path, ended_at: DateTime<Utc>, meter: &mut Meter) -> Finding {
@@ -733,14 +733,14 @@ mod tests {
     /// A repository at base (day 1) with a candidate patch from base to a
     /// change of line three and a new file `new.txt`; nothing landed yet.
     struct World {
-        dir: crate::test_support::TempDir,
+        dir: greenlift_core::test_support::TempDir,
         ledger: Ledger,
         patch: PathBuf,
         root: PathBuf,
     }
 
     fn world(name: &str, ended: &str) -> World {
-        let dir = crate::test_support::temp_dir(name);
+        let dir = greenlift_core::test_support::temp_dir(name);
         let root: PathBuf = dir.join("repo");
         std::fs::create_dir_all(&root).unwrap();
         run_git_at(&root, &day(1), &["init", "-q", "-b", "main"]);
@@ -781,7 +781,7 @@ mod tests {
                     "rk",
                 )
                 .expect("run");
-            let contract = crate::contract::TaskContract::from_json_str(
+            let contract = greenlift_core::contract::TaskContract::from_json_str(
                 r#"{"schema_version":1,"kind":"change","objective":"Fix the escaping",
                     "base_ref":"HEAD","write_scope":["crates/**"],"acceptance":["parses"],
                     "verification_profile":"p"}"#,

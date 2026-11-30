@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use super::types::ResourceId;
-use crate::money::MicroUsd;
+use greenlift_core::money::MicroUsd;
 
 /// Why a shared-state call did not do what it was asked.
 ///
@@ -36,7 +36,7 @@ pub enum SharedStateError {
     /// client (an-t06): relais refuses rather than split the cap.
     ExternalAbsent { machine_toml: PathBuf },
     /// No home directory, so no machine path resolves.
-    Home(crate::paths::HomeUnset),
+    Home(greenlift_core::paths::HomeUnset),
     /// A local file could not be read.
     Read {
         path: PathBuf,

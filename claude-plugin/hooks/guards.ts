@@ -47,7 +47,7 @@ export const MACHINE_SETTINGS_MESSAGE =
   "machine.toml holds relais's trust grants, and only the person grants them. Call mcp__relais__trust with the repository's cwd: it shows them the exact commands and asks."
 
 // Where relais keeps machine.toml: `$RELAIS_CONFIG_DIR`, else
-// `~/.config/relais` (crates/relais/src/paths.rs).
+// `~/.config/relais` (crates/greenlift-core/src/paths.rs).
 export function machineSettingsPath(env: { home?: string; configDir?: string }): string | undefined {
   if (env.configDir) return `${env.configDir.replace(/\/+$/, '')}/machine.toml`
   if (env.home) return `${env.home.replace(/\/+$/, '')}/.config/relais/machine.toml`

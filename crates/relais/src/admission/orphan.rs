@@ -172,7 +172,7 @@ impl OrphanEffects {
             *newest = generation;
             let written = serde_json::to_string(&held)
                 .map_err(std::io::Error::other)
-                .and_then(|text| crate::fsutil::write_atomic(&path, &text));
+                .and_then(|text| greenlift_core::fsutil::write_atomic(&path, &text));
             if let Err(e) = written {
                 eprintln!(
                     "relais: the lost workers were not journalled to {}: {e}",
@@ -459,7 +459,7 @@ mod tests {
 
     #[test]
     fn an_older_snapshot_applied_late_does_not_overwrite_a_newer_one() {
-        let dir = crate::test_support::temp_dir("orphan-journal");
+        let dir = greenlift_core::test_support::temp_dir("orphan-journal");
         let path = dir.join("journal.json");
         let mut table = OrphanTable::default();
         table.register(report("d1", Some("a1")), PriorStop::Unseen);
@@ -473,7 +473,7 @@ mod tests {
 
     #[test]
     fn a_journal_that_does_not_parse_is_kept_aside_not_overwritten() {
-        let dir = crate::test_support::temp_dir("orphan-journal-corrupt");
+        let dir = greenlift_core::test_support::temp_dir("orphan-journal-corrupt");
         let path = dir.join("inplace-orphans.json");
         std::fs::write(&path, "{ not json").expect("journal");
         assert!(read_journal(&path).is_empty());

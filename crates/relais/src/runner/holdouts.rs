@@ -18,9 +18,9 @@ use super::{AttemptLabel, HoldoutStop, RunEngine, RunError, VerifyFailure};
 use crate::holdout::{self, ResolvedHoldout};
 use crate::ledger::HoldoutOutcomeRow;
 use crate::policy::{CommandSpec, EffectiveAuthority};
-use crate::protocol::Event;
-use crate::protocol::Events;
 use crate::verify::{self, HoldoutRun, JunitReport};
+use greenlift_core::protocol::Event;
+use greenlift_core::protocol::Events;
 
 impl<'a> RunEngine<'a> {
     /// The run's holdout directory: the store is fetched into it once and
@@ -47,7 +47,7 @@ impl<'a> RunEngine<'a> {
     /// attached holdout, read from the ledger the run froze them in.
     pub(super) fn effective_acceptance(
         &self,
-    ) -> Result<Vec<crate::acceptance::AcceptanceEntry>, crate::ledger::LedgerError> {
+    ) -> Result<Vec<greenlift_core::acceptance::AcceptanceEntry>, crate::ledger::LedgerError> {
         self.config
             .ledger
             .effective_acceptance(&self.run_id, self.config.contract)
@@ -724,7 +724,7 @@ pub(super) fn split_holdout_gaps(
 /// Remove the holdout directory of every run the ledger records as ended.
 pub fn sweep_ended_holdouts(root: &Path, ledger: &crate::ledger::Ledger) {
     holdout::sweep_ended(root, &|name| {
-        let run = crate::ids::RunId::from_stored(name);
+        let run = greenlift_core::ids::RunId::from_stored(name);
         match ledger.run_status(&run) {
             Ok(status) => Ok(matches!(status, Some(state) if state.is_terminal())),
             Err(e) => Err(e.to_string()),

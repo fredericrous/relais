@@ -18,9 +18,9 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
+use greenlift_core::test_support::short_temp_dir;
 use relais::coordinator::{Coordinator, Request};
 use relais::policy::ConcurrencyLimits;
-use relais::test_support::short_temp_dir;
 
 const BIN: &str = env!("CARGO_BIN_EXE_relais");
 
@@ -34,7 +34,7 @@ const BIN: &str = env!("CARGO_BIN_EXE_relais");
 /// suite is a separate crate from `relais`'s `src/`, so it cannot reach
 /// a `pub(crate)` helper; `test_support` is `pub` for exactly this.
 struct World {
-    _scratch: relais::test_support::TempDir,
+    _scratch: greenlift_core::test_support::TempDir,
     state: PathBuf,
     config: PathBuf,
     /// Released only after the scratch directory is gone, so the cap bounds
@@ -331,8 +331,8 @@ fn a_granting_coordinator_produces_empty_stdout() {
     let world = World::new("grant");
     let coordinator = RunningCoordinator::start(&world.socket());
 
-    let session = relais::ids::SessionId::new("session-grant");
-    let run_id = relais::ids::derive_run_id(&session);
+    let session = greenlift_core::ids::SessionId::new("session-grant");
+    let run_id = greenlift_core::ids::derive_run_id(&session);
     coordinator.register_run(run_id.as_str(), session.as_str());
 
     let payload = spawn_payload(session.as_str(), "tool-grant");

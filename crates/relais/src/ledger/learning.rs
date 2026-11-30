@@ -3,8 +3,8 @@
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 
-use crate::ids::RunId;
-use crate::lifecycle::{RunPurpose, State};
+use greenlift_core::ids::RunId;
+use greenlift_core::lifecycle::{RunPurpose, State};
 
 use super::transitions::PROJECTED_STATUS;
 use super::{Ledger, LedgerError, Result};

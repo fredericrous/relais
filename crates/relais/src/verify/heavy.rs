@@ -53,10 +53,10 @@ use crate::admission::{
     BindOutcome, Decision, DispatchRequest, DispatchSource, Gate, GateError, Refusal,
     ResourceClass, RunRegistration, ADMISSION_POLL,
 };
-use crate::disk::{DiskCheck, Shortfall};
 use crate::policy::{Bound, BudgetLimits, Budgets, Exhausted, WaitKind};
-use crate::procs::Ended;
-use crate::protocol::{Event, Events};
+use greenlift_core::disk::{DiskCheck, Shortfall};
+use greenlift_core::procs::Ended;
+use greenlift_core::protocol::{Event, Events};
 
 /// How often a queued command says it is still queued.
 pub const ANNOUNCE_EVERY: Duration = Duration::from_secs(30);
@@ -1351,8 +1351,8 @@ impl<'q> Queue<'q> {
                 Holding::Disk(short) => format!(
                     "still waiting for {} to rise above the floor ({} available, floor {})",
                     short.volume,
-                    crate::disk::gib(short.available),
-                    crate::disk::gib(short.floor)
+                    greenlift_core::disk::gib(short.available),
+                    greenlift_core::disk::gib(short.floor)
                 ),
             };
             self.admission.events.emit(Event::Decision {

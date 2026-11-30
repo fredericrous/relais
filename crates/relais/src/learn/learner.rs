@@ -9,7 +9,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::features::{dot, SparseVec};
-use crate::rng::SplitMix64;
+use greenlift_core::rng::SplitMix64;
 
 pub const LEARNER_SCHEMA_VERSION: u32 = 1;
 

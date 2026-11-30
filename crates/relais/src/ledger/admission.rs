@@ -68,7 +68,7 @@ impl LedgerGrowth {
     }
 }
 
-impl crate::disk::Growth for LedgerGrowth {
+impl greenlift_core::disk::Growth for LedgerGrowth {
     fn last(&self, label: &str) -> Option<u64> {
         match self.with_connection(|ledger| ledger.check_disk_growth(label)) {
             Ok(bytes) => bytes,

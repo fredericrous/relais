@@ -33,12 +33,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use super::drift::{model_caveats, ModelCaveat};
-use crate::ids::TaskId;
 use crate::ledger::{Ledger, LedgerError, TrialCost, TrialOutcome, TrialRow, LIVE_WORKTREE};
-use crate::lifecycle::State;
-use crate::money::MicroUsd;
 use crate::policy::{RecipeSpec, RepoPolicy};
-use crate::rng::SplitMix64;
+use greenlift_core::ids::TaskId;
+use greenlift_core::lifecycle::State;
+use greenlift_core::money::MicroUsd;
+use greenlift_core::rng::SplitMix64;
 
 /// Below this many paired tasks, a comparison is a proof of mechanism,
 /// not evidence about a recipe (SPEC §25).
@@ -830,11 +830,11 @@ fn arm_model_caveats(
 /// as free.
 fn trial_cost_from_run(
     ledger: &Ledger,
-    run_id: &crate::ids::RunId,
+    run_id: &greenlift_core::ids::RunId,
 ) -> Result<TrialCost, LedgerError> {
     let completeness = ledger.run_cost_completeness(run_id)?;
     let cost = match completeness {
-        crate::money::CostCompleteness::Unknown => None,
+        greenlift_core::money::CostCompleteness::Unknown => None,
         _ => Some(ledger.run_cost(run_id)?),
     };
     Ok(TrialCost::new(cost, completeness)
@@ -1223,10 +1223,10 @@ fn bootstrap_paired_interval(pairs: &[PairedTask], seed: u64, resamples: usize) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ids::{PackageId, RunId, TrialId};
     use crate::ledger::{ChildOf, NewReplayTrial, UsageEvent};
-    use crate::lifecycle::RunPurpose;
-    use crate::money::{CostCompleteness, CostKind};
+    use greenlift_core::ids::{PackageId, RunId, TrialId};
+    use greenlift_core::lifecycle::RunPurpose;
+    use greenlift_core::money::{CostCompleteness, CostKind};
 
     /// A settled trial row for one task, with only the fields the pairing
     /// logic reads left variable.
@@ -1430,7 +1430,7 @@ mod tests {
                     cost: Some(
                         TrialCost::new(
                             Some(MicroUsd::from_micros(1_000_000)),
-                            crate::money::CostCompleteness::Actual,
+                            greenlift_core::money::CostCompleteness::Actual,
                         )
                         .unwrap(),
                     ),
@@ -1440,7 +1440,7 @@ mod tests {
                     cost: Some(
                         TrialCost::new(
                             Some(MicroUsd::from_micros(900_000)),
-                            crate::money::CostCompleteness::Actual,
+                            greenlift_core::money::CostCompleteness::Actual,
                         )
                         .unwrap(),
                     ),
@@ -1524,7 +1524,7 @@ mod tests {
             cost: Some(
                 TrialCost::new(
                     Some(MicroUsd::from_micros(1_000_000)),
-                    crate::money::CostCompleteness::Actual,
+                    greenlift_core::money::CostCompleteness::Actual,
                 )
                 .unwrap(),
             ),
@@ -1620,7 +1620,7 @@ mod tests {
     /// ledger.
     fn ledger_with_replays(arm: &str, replays: usize) -> (Ledger, std::path::PathBuf) {
         use crate::ledger::NewReplayTrial;
-        let dir = crate::test_support::short_temp_dir("cmp-live").to_path_buf();
+        let dir = greenlift_core::test_support::short_temp_dir("cmp-live").to_path_buf();
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger opens");
         for n in 0..replays {
             let trial_id = TrialId::from_stored(format!("replay-{n}"));
@@ -1722,7 +1722,7 @@ mod tests {
     /// `per_arm` accepted control rows and `per_arm` accepted candidate rows,
     /// every one drawn at p = 0.5 among `["incumbent", arm]`.
     fn ledger_with_draws(arm: &str, per_arm: usize) -> (Ledger, std::path::PathBuf) {
-        let dir = crate::test_support::short_temp_dir("cmp-rand").to_path_buf();
+        let dir = greenlift_core::test_support::short_temp_dir("cmp-rand").to_path_buf();
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger opens");
         for n in 0..per_arm {
             for (side, arm_index, recipe) in [("c", 0, "incumbent"), ("a", 1, arm)] {
@@ -1801,7 +1801,7 @@ mod tests {
     /// its recipe. The alone arm accepts 4 of 5, the designed arm 2 of 5.
     fn two_arm_ledger(tag: &str, designed_first: bool) -> (Ledger, std::path::PathBuf) {
         let (_, alone, designed) = candidate_with_two_arms();
-        let dir = crate::test_support::short_temp_dir(tag).to_path_buf();
+        let dir = greenlift_core::test_support::short_temp_dir(tag).to_path_buf();
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger opens");
         let outcome = |accepted: bool| {
             if accepted {
@@ -1907,7 +1907,7 @@ mod tests {
     #[test]
     fn an_invalid_trial_is_set_aside_and_never_paired() {
         let (candidate, arm) = candidate_with_one_recipe();
-        let dir = crate::test_support::short_temp_dir("cmp-invalid").to_path_buf();
+        let dir = greenlift_core::test_support::short_temp_dir("cmp-invalid").to_path_buf();
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger opens");
         insert_replay(&ledger, "t-1", "task-1", &arm, None, TrialOutcome::Invalid);
         insert_replay(&ledger, "t-2", "task-2", &arm, None, TrialOutcome::Accepted);
@@ -2030,7 +2030,7 @@ mod tests {
         let (candidate, arm) = candidate_with_one_recipe();
         let base = base_recipe_id();
         let other = unrelated_recipe_id();
-        let dir = crate::test_support::short_temp_dir("cmp-rand-a").to_path_buf();
+        let dir = greenlift_core::test_support::short_temp_dir("cmp-rand-a").to_path_buf();
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger opens");
         let outcome = TrialOutcome::Accepted;
         insert_live(
@@ -2086,7 +2086,7 @@ mod tests {
     #[test]
     fn the_hajek_estimate_weights_rows_by_inverse_probability() {
         let (candidate, arm) = candidate_with_one_recipe();
-        let dir = crate::test_support::short_temp_dir("cmp-rand-b").to_path_buf();
+        let dir = greenlift_core::test_support::short_temp_dir("cmp-rand-b").to_path_buf();
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger opens");
         let arms: &[&str] = &["incumbent", &arm];
         for (name, arm_index, recipe, probability, outcome) in [
@@ -2173,7 +2173,7 @@ mod tests {
     #[test]
     fn an_arm_with_no_usable_weight_abstains_and_fails_the_probability_gate() {
         let (candidate, arm) = candidate_with_one_recipe();
-        let dir = crate::test_support::short_temp_dir("cmp-rand-abstain").to_path_buf();
+        let dir = greenlift_core::test_support::short_temp_dir("cmp-rand-abstain").to_path_buf();
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger opens");
         let arms: &[&str] = &["incumbent", &arm];
         for (name, arm_index, recipe, probability) in
@@ -2226,7 +2226,7 @@ mod tests {
     #[test]
     fn errored_live_trials_are_set_aside_and_counted() {
         let (candidate, arm) = candidate_with_one_recipe();
-        let dir = crate::test_support::short_temp_dir("cmp-rand-err").to_path_buf();
+        let dir = greenlift_core::test_support::short_temp_dir("cmp-rand-err").to_path_buf();
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger opens");
         insert_live(
             &ledger,
@@ -2284,7 +2284,7 @@ mod tests {
     #[test]
     fn a_pair_whose_alias_moved_between_the_runs_is_a_caveat_not_a_gate() {
         let (candidate, arm) = candidate_with_one_recipe();
-        let dir = crate::test_support::short_temp_dir("cmp-drift").to_path_buf();
+        let dir = greenlift_core::test_support::short_temp_dir("cmp-drift").to_path_buf();
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger opens");
         let task = TaskId::from_stored("task-drift");
         let source = RunId::from_stored("run-source");
@@ -2409,7 +2409,7 @@ mod tests {
     #[test]
     fn each_trial_reads_the_replay_run_it_recorded_not_the_newest() {
         let (candidate, arm) = candidate_with_one_recipe();
-        let dir = crate::test_support::short_temp_dir("cmp-own-run").to_path_buf();
+        let dir = greenlift_core::test_support::short_temp_dir("cmp-own-run").to_path_buf();
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger opens");
         let task = TaskId::from_stored("task-overlap");
         let source = RunId::from_stored("run-source");
@@ -2455,7 +2455,7 @@ mod tests {
     #[test]
     fn models_are_read_over_the_whole_run_tree() {
         let (candidate, arm) = candidate_with_one_recipe();
-        let dir = crate::test_support::short_temp_dir("cmp-tree").to_path_buf();
+        let dir = greenlift_core::test_support::short_temp_dir("cmp-tree").to_path_buf();
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger opens");
         let task = TaskId::from_stored("task-tree");
         let source = RunId::from_stored("run-source");
@@ -2499,7 +2499,7 @@ mod tests {
     #[test]
     fn a_trial_without_an_arm_run_is_counted_not_guessed() {
         let (candidate, arm) = candidate_with_one_recipe();
-        let dir = crate::test_support::short_temp_dir("cmp-legacy").to_path_buf();
+        let dir = greenlift_core::test_support::short_temp_dir("cmp-legacy").to_path_buf();
         let path = dir.join("ledger.sqlite");
         let ledger = Ledger::open(&path).expect("ledger opens");
         let task = TaskId::from_stored("task-legacy");

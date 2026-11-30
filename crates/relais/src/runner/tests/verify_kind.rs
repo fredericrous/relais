@@ -152,7 +152,10 @@ fn a_clean_verify_dispatches_no_worker_and_persists_the_resolved_candidate() {
     assert_eq!(resolved.source_run, source.as_str());
     assert_eq!(resolved.index, 1);
     assert_eq!(resolved.candidate_commit, source_receipt.candidate_sha);
-    assert_eq!(resolved.patch_sha256, crate::ids::sha256_hex(&patch));
+    assert_eq!(
+        resolved.patch_sha256,
+        greenlift_core::ids::sha256_hex(&patch)
+    );
     assert_eq!(resolved.source_base_sha, source_base);
     assert_eq!(resolved.target_base_sha, target_base);
     // ... persisted in `candidate_inputs` ...
@@ -427,7 +430,7 @@ fn a_pinned_candidate_survives_release_while_its_consumer_is_running() {
         .ledger
         .record_candidate_input(
             &consumer,
-            &crate::contract::ResolvedCandidate {
+            &greenlift_core::contract::ResolvedCandidate {
                 source_run: source.as_str().to_string(),
                 index: 1,
                 candidate_commit: receipt.candidate_sha.clone(),
@@ -1061,7 +1064,7 @@ fn a_stored_row_resolved_against_another_base_is_refused_in_preflight() {
         .ledger
         .record_candidate_input(
             &run,
-            &crate::contract::ResolvedCandidate {
+            &greenlift_core::contract::ResolvedCandidate {
                 source_run: source.as_str().to_string(),
                 index: 1,
                 candidate_commit: "1".repeat(40),
@@ -1127,7 +1130,12 @@ impl crate::route::RoutePredictor for CountingPredictor {
             acceptance: arms.iter().map(|arm| (arm.clone(), 0.9)).collect(),
             cost: arms
                 .iter()
-                .map(|arm| (arm.clone(), crate::money::MicroUsd::from_micros(10)))
+                .map(|arm| {
+                    (
+                        arm.clone(),
+                        greenlift_core::money::MicroUsd::from_micros(10),
+                    )
+                })
                 .collect(),
             raw: serde_json::Value::Null,
         })
@@ -2005,7 +2013,7 @@ fn successor_run(
                 &crate::workspace::candidate_ref(source.run_id.as_str(), 1),
             )
             .expect("the source candidate's tree"),
-            &crate::ids::sha256_hex(b""),
+            &greenlift_core::ids::sha256_hex(b""),
         )
         .ok()
         .flatten();

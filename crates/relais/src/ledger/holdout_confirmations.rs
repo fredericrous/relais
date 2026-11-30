@@ -97,7 +97,7 @@ mod tests {
 
     #[test]
     fn a_confirmation_is_keyed_by_store_repository_and_name() {
-        let dir = crate::test_support::short_temp_dir("ho-confirm");
+        let dir = greenlift_core::test_support::short_temp_dir("ho-confirm");
         let ledger = Ledger::open(&dir.to_path_buf().join("ledger.sqlite")).expect("ledger");
         ledger
             .confirm_holdout(&record("ssh://store-a", "alpha", "report", "v1:aaa"))
@@ -139,7 +139,7 @@ mod tests {
 
     #[test]
     fn a_confirmation_records_who_asked_the_person() {
-        let dir = crate::test_support::short_temp_dir("ho-via");
+        let dir = greenlift_core::test_support::short_temp_dir("ho-via");
         let ledger = Ledger::open(&dir.to_path_buf().join("ledger.sqlite")).expect("ledger");
         ledger
             .confirm_holdout(&ConfirmationRecord {

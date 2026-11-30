@@ -10,8 +10,8 @@ use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::PathBuf;
 use std::process::Output;
 
+use greenlift_core::test_support::short_temp_dir;
 use relais::ledger::Ledger;
-use relais::test_support::short_temp_dir;
 use serde_json::{json, Value};
 
 const BIN: &str = env!("CARGO_BIN_EXE_relais");
@@ -22,7 +22,7 @@ const SHA1: &str = "111111111111111111111111111111111111111111111111111111111111
 const SHA2: &str = "2222222222222222222222222222222222222222222222222222222222222222";
 
 struct World {
-    _scratch: relais::test_support::TempDir,
+    _scratch: greenlift_core::test_support::TempDir,
     root: PathBuf,
     state: PathBuf,
     /// amont-agent's `plan-review` directory: the ledger and `bodies/`.

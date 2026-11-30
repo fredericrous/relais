@@ -12,11 +12,11 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::contract::Kind;
-use crate::ids::{sha256_hex, RunId};
 use crate::ledger::{DecisionAnswer, Ledger, LedgerError, ReceiptResolution};
-use crate::lifecycle::{Reason, State};
 use crate::verify::{Receipt, SettledVia};
+use greenlift_core::contract::Kind;
+use greenlift_core::ids::{sha256_hex, RunId};
+use greenlift_core::lifecycle::{Reason, State};
 
 /// The reasons whose approval is sealed from a snapshot.
 pub fn seals_from_snapshot(raised_reason: &str) -> bool {

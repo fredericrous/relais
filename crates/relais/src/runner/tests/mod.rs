@@ -4,13 +4,13 @@ use super::*;
 use crate::adapter::{MockBackend, MockOutcome};
 use crate::backend::{BackendError, Harness};
 use crate::context::GreentopoVerdict;
-use crate::contract::Review;
-use crate::ids::derive_task_id;
 use crate::policy::repo_key;
 use crate::policy::{
     CommandSpec, ConcurrencyLimits, Dependency, DependencyMode, ExecutionPolicy, ModelProfile,
     RecipeSpec, RiskRule, TrialEnvelope, VerificationPolicy, VerificationProfile,
 };
+use greenlift_core::contract::Review;
+use greenlift_core::ids::derive_task_id;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -56,16 +56,16 @@ struct Shared<'a> {
 }
 
 struct Fixture {
-    dir: crate::test_support::TempDir,
+    dir: greenlift_core::test_support::TempDir,
     repo: PathBuf,
     artifacts: PathBuf,
     ledger: Ledger,
     /// The identifiers this fixture's runs mint: the real clock and
     /// this process, one source per fixture so two fixtures never
     /// share a sequence.
-    ids: crate::ids::IdSource,
+    ids: greenlift_core::ids::IdSource,
     /// A scratch home, `dir/home`: no test run reads the real one.
-    home: crate::homeprint::HomeWatch,
+    home: greenlift_core::homeprint::HomeWatch,
     /// Where `execute_presented` runs; `Isolated` unless a test says so.
     workspace: crate::workspace::reuse::Workspace,
 }
@@ -79,7 +79,7 @@ impl Fixture {
     /// ceiling measured over "today" is assertable rather than
     /// whenever the suite happened to run.
     fn with_clock(clock: Box<dyn crate::ledger::Clock>) -> Self {
-        let dir = crate::test_support::temp_dir("run");
+        let dir = greenlift_core::test_support::temp_dir("run");
         let repo = dir.join("repo");
         std::fs::create_dir_all(&repo).expect("mkdir");
         let no_hooks = dir.join("no-hooks");
@@ -99,12 +99,12 @@ impl Fixture {
         std::fs::create_dir_all(&artifacts).expect("mkdir");
         let ledger = Ledger::open_with_clock(&dir.join("ledger.sqlite"), clock).expect("ledger");
         Self {
-            home: crate::homeprint::HomeWatch::fixed(dir.join("home")),
+            home: greenlift_core::homeprint::HomeWatch::fixed(dir.join("home")),
             dir,
             repo,
             artifacts,
             ledger,
-            ids: crate::ids::IdSource::new(std::time::SystemTime::now, std::process::id()),
+            ids: greenlift_core::ids::IdSource::new(std::time::SystemTime::now, std::process::id()),
             workspace: crate::workspace::reuse::Workspace::Isolated,
         }
     }
@@ -589,7 +589,7 @@ impl Fixture {
     /// the repository last ran under chosen by the test.
     fn execute_declared(
         &self,
-        purpose: Option<crate::lifecycle::RunPurpose>,
+        purpose: Option<greenlift_core::lifecycle::RunPurpose>,
         declarations: &dyn crate::trust::DeclarationStore,
         contract: &TaskContract,
         repo: &RepoPolicy,
@@ -752,7 +752,7 @@ impl Backend for TranscriptBackend {
         let ledger = crate::ledger::Ledger::open(&self.ledger_path).expect("ledger");
         ledger
             .record_native_dispatch(
-                &crate::ids::DispatchId::from_stored(spec.dispatch_id.clone()),
+                &greenlift_core::ids::DispatchId::from_stored(spec.dispatch_id.clone()),
                 Some("agent-1"),
             )
             .expect("the dispatch is recorded as an agent");
@@ -1003,7 +1003,7 @@ fn a_replay_neither_says_nor_records_a_pending_command_change() {
 
     for _ in 0..2 {
         let replay = fixture.execute_declared(
-            Some(crate::lifecycle::RunPurpose::Replay),
+            Some(greenlift_core::lifecycle::RunPurpose::Replay),
             &store,
             &contract,
             &after,
@@ -1077,7 +1077,7 @@ fn a_driver_whose_run_was_ended_elsewhere_stops_without_writing() {
             &run_id,
             "/repo",
             None,
-            &crate::ids::TaskId::from_stored("t"),
+            &greenlift_core::ids::TaskId::from_stored("t"),
             "rk",
         )
         .expect("insert");
@@ -2550,7 +2550,7 @@ fn a_recipe_that_puts_the_escalation_model_on_the_worker_is_a_same_model_review(
 fn a_legacy_spelled_same_model_transition_is_a_same_model_review() {
     let fixture = Fixture::new();
     let run = RunId::from_stored("legacy-run");
-    let task = crate::ids::TaskId::from_stored("legacy-task");
+    let task = greenlift_core::ids::TaskId::from_stored("legacy-task");
     fixture
         .ledger
         .insert_run(&run, "/repo", None, &task, "rk")
@@ -3145,7 +3145,7 @@ fn an_inspection_on_a_red_base_is_accepted_without_a_repair() {
         "the worker and the report review"
     );
     assert_eq!(receipt.attempts, 1);
-    assert_eq!(receipt.kind, crate::contract::Kind::Inspect);
+    assert_eq!(receipt.kind, greenlift_core::contract::Kind::Inspect);
     assert_eq!(receipt.verification.baseline_failures.len(), 1);
     assert_eq!(
         receipt.criteria[0].settled_via,
@@ -4369,7 +4369,7 @@ fn a_cache_hit_keeps_the_bases_outcomes_for_an_identical_candidate() {
         "the log is the one the first run recorded"
     );
     assert_eq!(
-        crate::ids::sha256_hex(&std::fs::read(&check.log_path).expect("the copy exists")),
+        greenlift_core::ids::sha256_hex(&std::fs::read(&check.log_path).expect("the copy exists")),
         check.log_sha256
     );
     let evidence = fixture.ledger.evidence(&second_id).expect("evidence");
@@ -4829,7 +4829,9 @@ fn a_run_cancelled_while_its_check_runs_stops_the_check_and_ends_cancelled() {
         scope.spawn(move || {
             // The run registers, then its candidate's check starts and
             // hangs (the base is deferred, ADR-0013): cancel once it has.
-            crate::test_support::wait_until(Duration::from_secs(60), || started_marker.exists());
+            greenlift_core::test_support::wait_until(Duration::from_secs(60), || {
+                started_marker.exists()
+            });
             for run_id in canceller.status().runs.keys() {
                 canceller.cancel_run(run_id);
             }
@@ -4901,7 +4903,9 @@ fn a_run_cancelled_while_the_base_runs_on_demand_keeps_the_candidate() {
     let outcome = std::thread::scope(|scope| {
         scope.spawn(move || {
             // Cancel once the base's check has started.
-            crate::test_support::wait_until(Duration::from_secs(60), || started_marker.exists());
+            greenlift_core::test_support::wait_until(Duration::from_secs(60), || {
+                started_marker.exists()
+            });
             for run_id in canceller.status().runs.keys() {
                 canceller.cancel_run(run_id);
             }
@@ -5331,7 +5335,7 @@ fn a_junit_report_that_was_read_is_kept_as_evidence_with_its_hash() {
     assert_eq!(rows.len(), 1, "{rows:?}");
     let (path, sha256) = &rows[0];
     let kept = std::fs::read(path).expect("the copy exists");
-    assert_eq!(*sha256, crate::ids::sha256_hex(&kept));
+    assert_eq!(*sha256, greenlift_core::ids::sha256_hex(&kept));
     assert!(kept.starts_with(b"<testsuite>"));
 }
 
@@ -5775,7 +5779,7 @@ fn a_baseline_whose_commands_cannot_run_blocks_at_the_first_red_candidate() {
     );
     for (path, sha) in &check_logs {
         let bytes = std::fs::read(path).expect("the log exists");
-        assert_eq!(sha, &crate::ids::sha256_hex(&bytes), "{path}");
+        assert_eq!(sha, &greenlift_core::ids::sha256_hex(&bytes), "{path}");
     }
     let cache_dir = fixture.artifacts.parent().unwrap().join("baseline-cache");
     let cached = std::fs::read_dir(&cache_dir)
@@ -5909,7 +5913,7 @@ fn a_failing_setup_at_the_base_blocks_at_the_first_red_candidate() {
     let (path, sha) = &setup_logs[0];
     assert!(path.ends_with("base-setup0.log"), "{path}");
     let bytes = std::fs::read(path).expect("the failing setup's log exists");
-    assert_eq!(sha, &crate::ids::sha256_hex(&bytes));
+    assert_eq!(sha, &greenlift_core::ids::sha256_hex(&bytes));
     assert!(String::from_utf8_lossy(&bytes).contains("boom"));
     let logs = fixture.artifacts.join(run_id.as_str()).join("logs");
     assert!(
@@ -6399,7 +6403,7 @@ impl Backend for LostWorker {
     ) -> Result<crate::backend::LaunchResult, crate::backend::BackendError> {
         let mut lost = self.inner.launch(spec)?;
         (self.before_return)();
-        lost.ended = crate::procs::Ended::Exited(1);
+        lost.ended = greenlift_core::procs::Ended::Exited(1);
         lost.result_text = None;
         // Worded unlike the adapter's text: the fence follows the typed
         // `lost_worker`, never the message.
@@ -6720,7 +6724,7 @@ fn bash_step(script: &str) -> CommandSpec {
 /// fallback instead, which is today's full setup.
 fn cow_here(fixture: &Fixture) -> bool {
     let sample = fixture.repo.join(".gitignore");
-    crate::fsclone::probe(&sample, &fixture.dir).is_ok()
+    greenlift_core::fsclone::probe(&sample, &fixture.dir).is_ok()
 }
 
 /// The setup needs the caller's installed dependency: a fork has it
@@ -8370,7 +8374,9 @@ fn the_objective_and_criteria_are_quoted_as_data() {
 
 #[test]
 fn a_package_objective_with_a_newline_is_rejected() {
-    use crate::contract::{PlanLimits, WorkPackage, WorkPlan, MAX_PACKAGE_OBJECTIVE_CHARS};
+    use greenlift_core::contract::{
+        PlanLimits, WorkPackage, WorkPlan, MAX_PACKAGE_OBJECTIVE_CHARS,
+    };
     let plan = |objective: &str| WorkPlan {
         packages: vec![
             WorkPackage {
@@ -8399,14 +8405,14 @@ fn a_package_objective_with_a_newline_is_rejected() {
     ] {
         assert_eq!(
             plan(hostile).validate().unwrap_err(),
-            crate::contract::ContractError::PlanBadPackageObjective("api".into()),
+            greenlift_core::contract::ContractError::PlanBadPackageObjective("api".into()),
             "a multi-line package objective must be refused"
         );
     }
     let too_long = "x".repeat(MAX_PACKAGE_OBJECTIVE_CHARS + 1);
     assert_eq!(
         plan(&too_long).validate().unwrap_err(),
-        crate::contract::ContractError::PlanBadPackageObjective("api".into())
+        greenlift_core::contract::ContractError::PlanBadPackageObjective("api".into())
     );
 }
 
@@ -8453,7 +8459,7 @@ fn the_daily_ceiling_counts_the_whole_machine_and_stops_dispatch() {
             &RunId::from_stored("earlier-today"),
             "/elsewhere",
             None,
-            &crate::ids::TaskId::from_stored("task-earlier-today"),
+            &greenlift_core::ids::TaskId::from_stored("task-earlier-today"),
             "rk",
         )
         .expect("run");
@@ -10222,7 +10228,7 @@ mod verify_kind;
 /// nothing would remove it, since no review ends for it.
 #[test]
 fn a_patch_copy_that_cannot_be_written_leaves_no_directory() {
-    let dir = crate::test_support::temp_dir("stage-patch-write");
+    let dir = greenlift_core::test_support::temp_dir("stage-patch-write");
     let patch = dir.join("candidate.patch");
     std::fs::write(&patch, "diff --git a/x b/x\n").expect("write the patch");
     let worktree = dir.join("worktree");
@@ -10896,10 +10902,10 @@ fn seeding_from_a_fresh_source_waits_through_the_injected_sleep() {
     let dest = fixture.dir.join("fresh-dest");
     std::fs::create_dir_all(&dest).expect("mkdir");
     let artifacts = fixture.dir.join("seed-events");
-    let events = crate::protocol::Events::for_run_on(
+    let events = greenlift_core::protocol::Events::for_run_on(
         "run-seed",
         &artifacts,
-        crate::protocol::Wire::to(std::io::sink()),
+        greenlift_core::protocol::Wire::to(std::io::sink()),
     );
     let mut slept = Vec::new();
     setup_gate::seed_tree(

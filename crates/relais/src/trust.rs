@@ -155,7 +155,7 @@ pub fn commands_of(policy: &RepoPolicy) -> Commands {
 /// The hash of [`Commands`]: equal exactly when no command or integration
 /// changed.
 pub fn declaration_hash(commands: &Commands) -> String {
-    crate::ids::canonical_json_hash(&serde_json::json!({
+    greenlift_core::ids::canonical_json_hash(&serde_json::json!({
         "steps": commands.steps,
         "integrations": commands.integrations,
     }))
@@ -635,7 +635,7 @@ pub(crate) fn edit_machine(
     ));
     let started = Instant::now();
     let _lock = loop {
-        match crate::procs::LockFile::try_acquire(&lock_path)
+        match greenlift_core::procs::LockFile::try_acquire(&lock_path)
             .map_err(io("cannot lock", &lock_path))?
         {
             Some(lock) => break lock,
@@ -660,7 +660,7 @@ pub(crate) fn edit_machine(
     };
     MachineSettings::from_toml_str(&edited)
         .map_err(|cause| GrantError::Unwritable(cause.to_string()))?;
-    crate::fsutil::write_atomic_with_mode(path, &edited, Some(mode))
+    greenlift_core::fsutil::write_atomic_with_mode(path, &edited, Some(mode))
         .map_err(io("cannot write", path))?;
     Ok(true)
 }
@@ -792,8 +792,8 @@ mod tests {
         }
     }
 
-    fn dir() -> crate::test_support::TempDir {
-        crate::test_support::temp_dir("trust")
+    fn dir() -> greenlift_core::test_support::TempDir {
+        greenlift_core::test_support::temp_dir("trust")
     }
 
     #[test]

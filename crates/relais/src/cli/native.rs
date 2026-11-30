@@ -14,16 +14,16 @@ use super::outcome::CliOutcome;
 use super::router_source;
 use super::status::{intent_json, listed_intents};
 use super::NativeCommand;
+use greenlift_core::contract::TaskContract;
+use greenlift_core::ids::RunId;
+use greenlift_core::paths;
 use relais::admission::BoundOutcome;
 use relais::admission::Gate;
 use relais::admission::GateError;
 use relais::admission::StoppedOutcome;
 use relais::admission::StoppedReport;
 use relais::context;
-use relais::contract::TaskContract;
-use relais::ids::RunId;
 use relais::ledger::Ledger;
-use relais::paths;
 use relais::resume;
 use relais::runner::State;
 use relais::workspace;
@@ -763,14 +763,16 @@ pub(crate) fn native_usage_command(dispatch: &str) -> Result<CliOutcome, CliErro
             let artifacts = paths::runs_dir()
                 .map_err(CliError::Home)?
                 .join(run_id.as_str());
-            let event = relais::protocol::Event::Cost {
+            let event = greenlift_core::protocol::Event::Cost {
                 booked: cost,
                 completeness,
                 unpriced_reason,
             };
             // The ledger holds the booking; a run that cannot be told of it
             // is said, not undone.
-            if let Err(e) = relais::protocol::append_event(run_id.as_str(), &artifacts, &event) {
+            if let Err(e) =
+                greenlift_core::protocol::append_event(run_id.as_str(), &artifacts, &event)
+            {
                 eprintln!("relais native usage: booked, but the run's events are not written: {e}");
             }
             Ok(CliOutcome::Accepted)
@@ -829,7 +831,7 @@ pub(crate) fn native_status_command(
     }
     let Some(run) = run
         .map(str::to_string)
-        .or_else(|| relais::protocol::latest_run(&artifacts))
+        .or_else(|| greenlift_core::protocol::latest_run(&artifacts))
     else {
         eprintln!("relais native status: no run has written events yet");
         return Ok(CliOutcome::UnknownRun);
@@ -843,7 +845,7 @@ pub(crate) fn native_status_command(
     let path = artifacts.join(&run).join("events.jsonl");
     match std::fs::read_to_string(&path) {
         Ok(events) => {
-            let mut timeline = relais::protocol::timeline(&run, &events);
+            let mut timeline = greenlift_core::protocol::timeline(&run, &events);
             match current {
                 Ok(Some(current)) => timeline["current"] = current,
                 // A run the ledger never recorded: one refused before it
@@ -904,7 +906,7 @@ pub(crate) fn native_status_of_session(
                         String::new()
                     }
                 };
-                let mut timeline = relais::protocol::timeline(run.as_str(), &events);
+                let mut timeline = greenlift_core::protocol::timeline(run.as_str(), &events);
                 match current {
                     Ok(Some(current)) => timeline["current"] = current,
                     Ok(None) => {}

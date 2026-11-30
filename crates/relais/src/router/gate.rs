@@ -206,14 +206,14 @@ mod tests {
     }
 
     /// A one-commit repository with `note` on its tree under amont's ref.
-    fn repo_with_note(note: Option<&str>) -> (crate::test_support::TempDir, String) {
+    fn repo_with_note(note: Option<&str>) -> (greenlift_core::test_support::TempDir, String) {
         let notes: Vec<(&str, &str)> = note.map(|n| (LEGACY.notes_ref, n)).into_iter().collect();
         repo_with_notes(&notes)
     }
 
     /// A one-commit repository with each `(ref, note)` on its tree.
-    fn repo_with_notes(notes: &[(&str, &str)]) -> (crate::test_support::TempDir, String) {
-        let dir = crate::test_support::temp_dir("gate-stamp");
+    fn repo_with_notes(notes: &[(&str, &str)]) -> (greenlift_core::test_support::TempDir, String) {
+        let dir = greenlift_core::test_support::temp_dir("gate-stamp");
         run_git(&dir, &["init", "-q", "--template="]);
         std::fs::write(dir.join("a.txt"), "a").unwrap();
         run_git(&dir, &["add", "a.txt"]);
@@ -384,7 +384,7 @@ mod tests {
 
     #[test]
     fn a_directory_that_is_not_a_repository_is_an_error() {
-        let dir = crate::test_support::temp_dir("gate-stamp-none");
+        let dir = greenlift_core::test_support::temp_dir("gate-stamp-none");
         assert!(read(&dir).is_err());
         assert!(read(&dir.join("missing")).is_err());
     }

@@ -30,16 +30,18 @@ use crate::backend::{
     claims_blockage, Backend, BackendError, Capabilities, Cost, Harness, LaunchResult, LaunchSpec,
     UsageReport,
 };
-use crate::money::MicroUsd;
-use crate::native::{agent_type, has_definition, kind_word, plugin_agent_type, HELLO_FRESH};
-use crate::orchestration::transcript::parse_tool_events;
-use crate::orchestration::{
+use crate::policy::{EffortId, LoopGuardMode};
+use greenlift_core::money::MicroUsd;
+use greenlift_core::native::{
+    agent_type, has_definition, kind_word, plugin_agent_type, HELLO_FRESH,
+};
+use greenlift_core::orchestration::transcript::parse_tool_events;
+use greenlift_core::orchestration::{
     parse_transcript, price, unpriced_reason, CacheWrites, PriceTable, Speed, UsageRecord,
     UsageSource,
 };
-use crate::policy::{EffortId, LoopGuardMode};
-use crate::procs::Ended;
-use crate::protocol::{AgentKind, Request, Wire};
+use greenlift_core::procs::Ended;
+use greenlift_core::protocol::{AgentKind, Request, Wire};
 
 /// The label a worker that was never spawned ends with.
 const SPAWN_MISSING: &str = "native_spawn_missing";
@@ -631,9 +633,9 @@ pub enum TurnBooked {
     Nothing,
     /// The delta was booked; `unpriced` names why it could not be priced.
     Booked {
-        run_id: crate::ids::RunId,
+        run_id: greenlift_core::ids::RunId,
         cost: Option<i64>,
-        completeness: crate::money::CostCompleteness,
+        completeness: greenlift_core::money::CostCompleteness,
         unpriced_reason: Option<String>,
     },
 }
@@ -663,7 +665,7 @@ pub fn book_turn_usage(
         cache_read_tokens: usage.cache_read_tokens,
         cache_write_tokens: usage.cache_write_tokens,
         cost: usage.cost.micros(),
-        cost_kind: crate::money::CostKind::EstimatedApiEquivalent,
+        cost_kind: greenlift_core::money::CostKind::EstimatedApiEquivalent,
         completeness: usage.cost.completeness(),
         inclusive: usage.cost.inclusive(),
         at: ledger.now(),
@@ -760,7 +762,7 @@ pub fn book_advisor_usage(
             cache_read_tokens: usage.cache_read_tokens,
             cache_write_tokens: usage.cache_write_tokens,
             cost: cost.micros(),
-            cost_kind: crate::money::CostKind::EstimatedApiEquivalent,
+            cost_kind: greenlift_core::money::CostKind::EstimatedApiEquivalent,
             completeness: cost.completeness(),
             inclusive: cost.inclusive(),
             at: ledger.now(),
@@ -896,7 +898,7 @@ impl<'a> NativeBackend<'a> {
             Route::Continue { .. } => TranscriptStart::End,
             Route::Spawn => TranscriptStart::Beginning,
         };
-        let is_worker = matches!(spec.agent, crate::protocol::AgentKind::Worker);
+        let is_worker = matches!(spec.agent, greenlift_core::protocol::AgentKind::Worker);
         let attempt = spec.attempt;
         // With the key unset a worker's transcript is still followed, with the
         // default threshold, only to record what the guard would have stopped.
@@ -1645,7 +1647,7 @@ mod tests {
     use std::path::Path;
 
     use super::*;
-    use crate::orchestration::ModelPrice;
+    use greenlift_core::orchestration::ModelPrice;
 
     fn effort(name: &str) -> EffortId {
         EffortId::parse(name).expect("a valid effort identifier")
@@ -1813,8 +1815,8 @@ mod tests {
     #[test]
     fn every_name_a_shipped_pair_can_print_has_a_plugin_file() {
         let files = crate::install::plugin::embedded_paths();
-        for (model, effort) in crate::native::worker_agent_types() {
-            let agent_type = crate::native::worker_agent_type(&model, effort.as_deref());
+        for (model, effort) in greenlift_core::native::worker_agent_types() {
+            let agent_type = greenlift_core::native::worker_agent_type(&model, effort.as_deref());
             assert!(
                 files.contains(&format!("agents/{agent_type}.md").as_str()),
                 "{agent_type}"
@@ -2077,7 +2079,7 @@ mod tests {
             crate::policy::ConcurrencyLimits::default(),
             crate::ledger::now_rfc3339,
         );
-        let dir = crate::test_support::short_temp_dir("native-ids");
+        let dir = greenlift_core::test_support::short_temp_dir("native-ids");
         let subagents = dir.join("-slug").join("s1").join("subagents");
         std::fs::create_dir_all(&subagents).expect("dirs");
         let line = |id: &str| {
@@ -2107,13 +2109,13 @@ mod tests {
         tag: &str,
         transcript: Option<&str>,
     ) -> (
-        crate::test_support::TempDir,
+        greenlift_core::test_support::TempDir,
         crate::ledger::Ledger,
         PathBuf,
         Option<PathBuf>,
     ) {
-        use crate::ids::{DispatchId, RunId, TaskId};
-        let dir = crate::test_support::short_temp_dir(tag);
+        use greenlift_core::ids::{DispatchId, RunId, TaskId};
+        let dir = greenlift_core::test_support::short_temp_dir(tag);
         let db = dir.join("ledger.sqlite");
         let ledger = crate::ledger::Ledger::open(&db).expect("ledger");
         let run = RunId::from_stored("run-n");
@@ -2214,7 +2216,7 @@ mod tests {
             .is_empty());
         assert_eq!(
             ledger
-                .models_used(&crate::ids::RunId::from_stored("run-n"))
+                .models_used(&greenlift_core::ids::RunId::from_stored("run-n"))
                 .expect("models"),
             Vec::<String>::new()
         );
@@ -2222,8 +2224,8 @@ mod tests {
 
     #[test]
     fn a_planners_advisor_rows_take_the_phase_its_final_booking_repairs() {
-        use crate::ids::{DispatchId, RunId};
-        use crate::lifecycle::UsagePhase;
+        use greenlift_core::ids::{DispatchId, RunId};
+        use greenlift_core::lifecycle::UsagePhase;
         let (_dir, ledger, _db, _projects) = advisor_world("native-adv5", None);
         let run = RunId::from_stored("run-n");
         ledger
@@ -2257,9 +2259,9 @@ mod tests {
             output_tokens: Some(10),
             cache_read_tokens: None,
             cache_write_tokens: None,
-            cost: Some(crate::money::MicroUsd::from_micros(2_000)),
-            cost_kind: crate::money::CostKind::EstimatedApiEquivalent,
-            completeness: crate::money::CostCompleteness::Actual,
+            cost: Some(greenlift_core::money::MicroUsd::from_micros(2_000)),
+            cost_kind: greenlift_core::money::CostKind::EstimatedApiEquivalent,
+            completeness: greenlift_core::money::CostCompleteness::Actual,
             inclusive: false,
             at: ledger.now(),
             phase: Some(UsagePhase::Planning),
@@ -2288,8 +2290,8 @@ mod tests {
         let (_dir, ledger, db, projects) = advisor_world("native-adv2", Some(WORKER_LINE));
         ledger
             .record_dispatch_intent(
-                &crate::ids::DispatchId::from_stored("d2"),
-                &crate::ids::RunId::from_stored("run-n"),
+                &greenlift_core::ids::DispatchId::from_stored("d2"),
+                &greenlift_core::ids::RunId::from_stored("run-n"),
                 None,
                 &serde_json::json!({ "kind": "initial", "model": "sonnet-x" }),
                 0,

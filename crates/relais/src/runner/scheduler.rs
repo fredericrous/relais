@@ -18,23 +18,23 @@
 //! but this executor is sequential: an integrated candidate is built by
 //! fast-forward, and every package sees the packages before it.
 
-use crate::git;
+use greenlift_core::git;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::backend::LaunchSpec;
 use crate::context::ContextManifest;
-use crate::contract::WorkPackage;
-use crate::contract::{Decomposition, DecompositionMode, Kind, TaskContract, WorkPlan};
 use crate::ledger::UsageEvent;
-use crate::lifecycle::UsagePhase;
-use crate::money::MicroUsd;
 use crate::policy::{BlockCode, EffectiveAuthority, MachineSettings, Tier};
-use crate::procs::Ended;
-use crate::protocol::AgentKind;
 use crate::route::{Recipe, Route, RungIndex};
 use crate::verify::{self, Receipt, VerificationReport};
 use crate::workspace::{self, WorkspaceError};
+use greenlift_core::contract::WorkPackage;
+use greenlift_core::contract::{Decomposition, DecompositionMode, Kind, TaskContract, WorkPlan};
+use greenlift_core::lifecycle::UsagePhase;
+use greenlift_core::money::MicroUsd;
+use greenlift_core::procs::Ended;
+use greenlift_core::protocol::AgentKind;
 
 use super::carry::CheckReuse;
 use super::{
@@ -734,7 +734,7 @@ fn run_package(
         schema_version: contract.schema_version,
         // Through the constructor: the package scope is compiled and
         // judged here, before a worker is launched against it (P5).
-        task: crate::contract::Task::change(package.write_scope.clone()).map_err(|e| {
+        task: greenlift_core::contract::Task::change(package.write_scope.clone()).map_err(|e| {
             RunError::Other(format!(
                 "work package `{}` declares a scope that cannot bound anything: {e}",
                 package.id
@@ -750,7 +750,7 @@ fn run_package(
         verification_profile: contract.verification_profile.clone(),
         architecture: contract.architecture.clone(),
         risk_hints: contract.risk_hints.clone(),
-        limits: crate::contract::Limits {
+        limits: greenlift_core::contract::Limits {
             // A package's contract DOES narrow, deliberately: the plan
             // says how many attempts a package gets, and the wall clock
             // it inherits is what the root run has left.
@@ -830,7 +830,7 @@ fn run_package(
     let outcome = execute_child(
         &child_config,
         &engine.run_id,
-        &crate::ids::PackageId::from_stored(package.id.clone()),
+        &greenlift_core::ids::PackageId::from_stored(package.id.clone()),
         run.role,
         match (engine.work_bound, binding) {
             (WorkBound::RootTotal, _) | (_, Exhausted::Total) => WorkBound::RootTotal,
@@ -1525,7 +1525,7 @@ pub fn package_dir(root_artifacts: &Path, package_id: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::contract::Review;
+    use greenlift_core::contract::Review;
 
     #[test]
     fn coverage_is_prefix_based_and_conservative() {
@@ -1552,7 +1552,7 @@ mod tests {
     /// travels on as a revision.
     #[test]
     fn a_failing_fast_forward_is_a_typed_git_error() {
-        let dir = crate::test_support::temp_dir("ff");
+        let dir = greenlift_core::test_support::temp_dir("ff");
         let err = fast_forward(&dir, "0000000000000000000000000000000000000000")
             .expect_err("a directory that is not a repository");
         let WorkspaceError::Git(detail) = &err else {
@@ -1576,7 +1576,7 @@ mod tests {
         let plan = WorkPlan {
             packages: vec![package("a"), package("b")],
             integration_acceptance: vec!["it all builds".into()],
-            limits: crate::contract::PlanLimits {
+            limits: greenlift_core::contract::PlanLimits {
                 max_packages: 4,
                 attempts_per_package: u32::MAX,
             },

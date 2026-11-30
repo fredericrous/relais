@@ -405,8 +405,8 @@ mod tests {
 
     #[test]
     fn a_typed_research_change_is_added_only_on_a_passing_gate_count() {
-        use crate::contract::TaskType;
         use crate::route::TypedGateCount;
+        use greenlift_core::contract::TaskType;
         let added = vec![RecipeSpec {
             revision: 2,
             task_type: vec![TaskType::Ui],
@@ -457,7 +457,7 @@ mod tests {
 
     #[test]
     fn rolling_back_one_typed_recipe_returns_only_that_type() {
-        use crate::contract::TaskType;
+        use greenlift_core::contract::TaskType;
         let typed = |name: &str, revision: u32, tier: Tier, task_type: TaskType| RecipeSpec {
             revision,
             task_type: vec![task_type],

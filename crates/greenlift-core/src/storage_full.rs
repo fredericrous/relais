@@ -148,7 +148,7 @@ pub fn free_ballast(path: &Path, probe: &dyn DiskProbe) -> Freed {
 
 /// The probe the runner reads space through: `statvfs`, or a test's stub.
 pub fn probe() -> Arc<dyn DiskProbe> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     if let Some(stub) = failpoint::stub_probe() {
         return stub;
     }
@@ -160,15 +160,16 @@ pub fn probe() -> Arc<dyn DiskProbe> {
 /// release build it is nothing.
 #[inline]
 pub fn at(site: Site) -> io::Result<()> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     return failpoint::hit(site);
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "testing")))]
     {
         let _ = site;
         Ok(())
     }
 }
 
+#[cfg(any(test, feature = "testing"))]
 pub mod failpoint;
 
 #[cfg(test)]

@@ -3,7 +3,7 @@
 //! literal to the same spellings; this one reads the plugin source, which
 //! the plugin's sandbox cannot do for itself.
 
-use relais::contract::TaskType;
+use greenlift_core::contract::TaskType;
 
 fn plugin_task_types() -> Vec<String> {
     let source = std::fs::read_to_string(

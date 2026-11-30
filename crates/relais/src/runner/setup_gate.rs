@@ -10,12 +10,12 @@ use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::policy::{CommandSpec, RepoPolicy};
-use crate::protocol::{Event, Events};
 use crate::verify::SetupGate;
 use crate::workspace::inplace;
 use crate::workspace::reuse::{
     self, decide_skip, step_key, RunReason, SkipDecision, StampStore, StepKey,
 };
+use greenlift_core::protocol::{Event, Events};
 
 /// How long a source's dependency tree must have been still before it is
 /// cloned, how often to look, and how long to wait for that at most. A
@@ -276,7 +276,7 @@ impl<'a> ReuseGate<'a> {
     /// A step with no `reuse` still shapes what later steps build on, so its
     /// argv joins their keys.
     fn plain_key(step: &CommandSpec) -> StepKey {
-        StepKey(crate::ids::canonical_json_hash(
+        StepKey(greenlift_core::ids::canonical_json_hash(
             &serde_json::json!({ "argv": step.argv }),
         ))
     }

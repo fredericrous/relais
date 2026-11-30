@@ -6,14 +6,14 @@ use super::ctx::print_document;
 use super::outcome::operational;
 use super::outcome::CliError;
 use super::outcome::CliOutcome;
+use greenlift_core::money::CostCompleteness;
+use greenlift_core::money::MicroUsd;
+use greenlift_core::orchestration;
+use greenlift_core::orchestration::PriceTable;
+use greenlift_core::orchestration::TranscriptSource;
+use greenlift_core::paths;
 use relais::ledger::Ledger;
 use relais::ledger::OrchestrationUsageRow;
-use relais::money::CostCompleteness;
-use relais::money::MicroUsd;
-use relais::orchestration;
-use relais::orchestration::PriceTable;
-use relais::orchestration::TranscriptSource;
-use relais::paths;
 use relais::report;
 use std::io::Write;
 use std::path::Path;
@@ -393,13 +393,13 @@ mod tests {
     fn usage_import_skips_the_agent_file_of_a_relais_dispatch() {
         let (ledger, dir) = temp_ledger("import-agent-file");
         let projects = session_with_two_subagents(&dir);
-        let run = relais::ids::RunId::from_stored("run-r");
+        let run = greenlift_core::ids::RunId::from_stored("run-r");
         ledger
             .insert_run(
                 &run,
                 "/repo",
                 Some("sess-r"),
-                &relais::ids::TaskId::from_stored("task-r"),
+                &greenlift_core::ids::TaskId::from_stored("task-r"),
                 "rk",
             )
             .expect("run");
@@ -422,7 +422,7 @@ mod tests {
         assert_eq!(imported(&fresh).messages, 3);
         drop(fresh_dir);
 
-        let dispatch = relais::ids::DispatchId::from_stored("d-r");
+        let dispatch = greenlift_core::ids::DispatchId::from_stored("d-r");
         ledger
             .record_dispatch_intent(
                 &dispatch,
@@ -459,7 +459,7 @@ mod tests {
     /// cost read back as $0 and this test failed; restored.
     #[test]
     fn report_imports_in_window_spend_of_a_session_whose_run_predates_the_window() {
-        let dir = relais::test_support::short_temp_dir("main-orch-window");
+        let dir = greenlift_core::test_support::short_temp_dir("main-orch-window");
         let ledger = Ledger::open_with_clock(
             &dir.join("ledger.sqlite"),
             Box::new(relais::ledger::FixedClock::new([
@@ -469,10 +469,10 @@ mod tests {
         .expect("ledger opens");
         ledger
             .insert_run(
-                &relais::ids::RunId::from_stored("run-s"),
+                &greenlift_core::ids::RunId::from_stored("run-s"),
                 "/repo",
                 Some("sess-s"),
-                &relais::ids::TaskId::from_stored("task-s"),
+                &greenlift_core::ids::TaskId::from_stored("task-s"),
                 "rk",
             )
             .expect("run before the window");
@@ -485,7 +485,7 @@ mod tests {
         .expect("transcript");
         let table = PriceTable {
             version: "test".into(),
-            models: vec![relais::orchestration::ModelPrice {
+            models: vec![greenlift_core::orchestration::ModelPrice {
                 ids: vec!["claude-opus-5".into()],
                 input: 5_000_000,
                 output: 25_000_000,
@@ -511,9 +511,9 @@ mod tests {
     /// session's own messages only and reports what it left to the run.
     #[test]
     fn import_leaves_a_native_workers_messages_to_the_run_that_booked_them() {
-        use relais::ids::{RunId, TaskId};
+        use greenlift_core::ids::{RunId, TaskId};
+        use greenlift_core::money::CostKind;
         use relais::ledger::UsageEvent;
-        use relais::money::CostKind;
         let (ledger, dir) = temp_ledger("import-native");
         let run = RunId::from_stored("run-n");
         ledger
@@ -537,7 +537,7 @@ mod tests {
         std::fs::write(subagents.join("agent-a1.jsonl"), line("msg-worker")).expect("agent");
         let table = PriceTable {
             version: "test".into(),
-            models: vec![relais::orchestration::ModelPrice {
+            models: vec![greenlift_core::orchestration::ModelPrice {
                 ids: vec!["claude-opus-5".into()],
                 input: 5_000_000,
                 output: 25_000_000,

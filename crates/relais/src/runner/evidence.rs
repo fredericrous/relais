@@ -30,7 +30,7 @@ impl<'a> RunEngine<'a> {
         let session_live = |session: &str| -> Option<bool> {
             let gate = self.config.gate?;
             match gate.native_hello_age(session) {
-                Ok(Some(age)) => Some(age < crate::native::HELLO_FRESH),
+                Ok(Some(age)) => Some(age < greenlift_core::native::HELLO_FRESH),
                 Ok(None) | Err(_) => None,
             }
         };

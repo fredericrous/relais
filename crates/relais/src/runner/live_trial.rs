@@ -16,15 +16,15 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::contract::TaskContract;
-use crate::ids::{IdError, IdSource, RunId, TaskId, TrialId};
 use crate::ledger::{
     Ledger, LedgerError, NewTrial, TrialCost, TrialOutcome, TrialUsage, LIVE_WORKTREE,
 };
-use crate::money::CostCompleteness;
 use crate::policy::{grant_key, MachineSettings, RepoIdentity, RepoPolicy, TrialEnvelope};
 use crate::route::trial::{assign_trial, CandidateArm, DailyUsage, TrialAssignment, TrialInputs};
 use crate::route::{self, budget_rule, BudgetRule, CandidateRecipe};
+use greenlift_core::contract::TaskContract;
+use greenlift_core::ids::{IdError, IdSource, RunId, TaskId, TrialId};
+use greenlift_core::money::CostCompleteness;
 
 use super::machine::{BudgetCause, Terminal, SUSPEND_THRESHOLD_MS};
 use super::{utc_day_start, RunOutcome};
@@ -652,7 +652,7 @@ pub fn status(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{short_temp_dir, TempDir};
+    use greenlift_core::test_support::{short_temp_dir, TempDir};
 
     fn budget_stop(cause: BudgetCause) -> Terminal {
         Terminal::BudgetExhausted {
@@ -1041,7 +1041,7 @@ mod tests {
                 assert_eq!(row.assignment_probability, 0.5);
                 assert_eq!(row.outcome, None, "unsettled until the run ends");
                 let cost = TrialCost::new(
-                    Some(crate::money::MicroUsd::from_micros(100)),
+                    Some(greenlift_core::money::MicroUsd::from_micros(100)),
                     CostCompleteness::Actual,
                 )
                 .expect("a figure with a completeness");
@@ -1120,7 +1120,7 @@ mod tests {
             base_sha: "base".into(),
             contract_hash: "ch".into(),
             policy_hash: "ph".into(),
-            outcome: crate::lifecycle::State::Accepted.as_str().into(),
+            outcome: greenlift_core::lifecycle::State::Accepted.as_str().into(),
             verification: VerificationReport {
                 candidate_sha: "cand".into(),
                 base_sha: "base".into(),
@@ -1140,13 +1140,13 @@ mod tests {
                 baseline_proven: false,
                 baseline_deferred: false,
             },
-            kind: crate::contract::Kind::Change,
+            kind: greenlift_core::contract::Kind::Change,
             candidate: None,
             predecessor: None,
             models_used: Vec::new(),
             attempts,
             cost_completeness: CostCompleteness::Actual,
-            cost: crate::money::MicroUsd::from_micros(1),
+            cost: greenlift_core::money::MicroUsd::from_micros(1),
             criteria: Vec::new(),
             mandatory_evidence_independence: None,
             recipe: crate::policy::RecipeRecord::NotRecorded,
@@ -1169,8 +1169,11 @@ mod tests {
 
     /// Settle, through `settle` itself, a trial whose arm run made a second
     /// attempt in `second_phase`; returns the recorded flag.
-    fn settled_flag(name: &str, second_phase: crate::lifecycle::UsagePhase) -> Option<bool> {
-        use crate::lifecycle::UsagePhase;
+    fn settled_flag(
+        name: &str,
+        second_phase: greenlift_core::lifecycle::UsagePhase,
+    ) -> Option<bool> {
+        use greenlift_core::lifecycle::UsagePhase;
         let dir = short_temp_dir(name);
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
         let task = TaskId::from_stored("task-t");
@@ -1216,7 +1219,7 @@ mod tests {
 
     #[test]
     fn settle_scores_a_same_tier_repair_as_accepted_without_escalation() {
-        use crate::lifecycle::UsagePhase;
+        use greenlift_core::lifecycle::UsagePhase;
         assert_eq!(
             settled_flag("lt-settle-repair", UsagePhase::Repair),
             Some(true)
@@ -1225,7 +1228,7 @@ mod tests {
 
     #[test]
     fn settle_scores_an_escalation_as_not_accepted_without_escalation() {
-        use crate::lifecycle::UsagePhase;
+        use greenlift_core::lifecycle::UsagePhase;
         assert_eq!(
             settled_flag("lt-settle-escalation", UsagePhase::Escalation),
             Some(false)

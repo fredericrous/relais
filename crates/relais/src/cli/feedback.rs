@@ -11,8 +11,8 @@ use super::outcome::CliError;
 use super::outcome::CliOutcome;
 use super::programme::Format;
 use super::FeedbackOutcome;
-use relais::ids::RunId;
-use relais::ids::TaskId;
+use greenlift_core::ids::RunId;
+use greenlift_core::ids::TaskId;
 use relais::ledger::Ledger;
 use relais::runner::State;
 /// The run a `relais feedback` invocation is about: the one named
@@ -355,7 +355,7 @@ mod tests {
     fn open_verification_gaps_reads_the_transition_that_raised_the_decision() {
         let (ledger, dir) = temp_ledger("gaps");
         let run = RunId::from_stored("run-gaps");
-        let task = relais::ids::TaskId::from_stored("task-gaps");
+        let task = greenlift_core::ids::TaskId::from_stored("task-gaps");
         ledger
             .insert_run(&run, "/repo", None, &task, "rk")
             .expect("run");
@@ -407,7 +407,7 @@ mod tests {
     fn open_verification_gaps_is_empty_when_the_raising_transition_names_none() {
         let (ledger, dir) = temp_ledger("nogaps");
         let run = RunId::from_stored("run-nogaps");
-        let task = relais::ids::TaskId::from_stored("task-nogaps");
+        let task = greenlift_core::ids::TaskId::from_stored("task-nogaps");
         ledger
             .insert_run(&run, "/repo", None, &task, "rk")
             .expect("run");
@@ -445,7 +445,7 @@ mod tests {
     #[test]
     fn feedback_task_finds_a_run_the_only_acceptance_was_a_persons_salvage() {
         let (ledger, dir) = temp_ledger("salvage-task");
-        let task = relais::ids::TaskId::from_stored("task-salvaged");
+        let task = greenlift_core::ids::TaskId::from_stored("task-salvaged");
 
         let revised = RunId::from_stored("run-revised");
         ledger

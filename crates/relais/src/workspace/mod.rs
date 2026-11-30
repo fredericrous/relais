@@ -14,9 +14,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::contract::TaskContract;
-use crate::git::git_command;
-use crate::ids::sha256_hex;
+use greenlift_core::contract::TaskContract;
+use greenlift_core::git::git_command;
+use greenlift_core::ids::sha256_hex;
 
 pub mod inplace;
 pub mod reuse;
@@ -47,7 +47,7 @@ impl WorkspaceError {
     /// Does this error say the disk is full? git reports it as text.
     pub fn is_storage_full(&self) -> bool {
         match self {
-            WorkspaceError::Io(e) => crate::storage_full::is_full(e),
+            WorkspaceError::Io(e) => greenlift_core::storage_full::is_full(e),
             WorkspaceError::Git(text) => text.contains("No space left on device"),
             _ => false,
         }
@@ -577,7 +577,7 @@ impl TaskWorktree {
         if let Some(parent) = out_path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        crate::storage_full::at(crate::storage_full::Site::Patch)?;
+        greenlift_core::storage_full::at(greenlift_core::storage_full::Site::Patch)?;
         std::fs::write(out_path, diff.as_bytes())?;
         Ok(())
     }
@@ -1039,14 +1039,17 @@ pub struct RetainedWorktree {
 /// since a sweep that could not look is not a sweep that found nothing.
 pub fn retained_worktrees(state_dir: &Path) -> Result<Vec<RetainedWorktree>> {
     let mut found = Vec::new();
-    collect_worktree_runs(&mut found, &state_dir.join(crate::paths::WORKTREES_DIR))?;
-    let runs = state_dir.join(crate::paths::RUNS_DIR);
+    collect_worktree_runs(
+        &mut found,
+        &state_dir.join(greenlift_core::paths::WORKTREES_DIR),
+    )?;
+    let runs = state_dir.join(greenlift_core::paths::RUNS_DIR);
     let mut pending = subdirectories(&runs)?;
     while let Some(dir) = pending.pop() {
         let name = dir.file_name().map(|n| n.to_string_lossy().into_owned());
         match name.as_deref() {
-            Some(crate::paths::WORKTREES_DIR) => collect_worktree_runs(&mut found, &dir)?,
-            Some(crate::paths::LEGACY_WORKTREE_DIR) => {
+            Some(greenlift_core::paths::WORKTREES_DIR) => collect_worktree_runs(&mut found, &dir)?,
+            Some(greenlift_core::paths::LEGACY_WORKTREE_DIR) => {
                 let run_dir = dir.parent().unwrap_or(&runs).to_path_buf();
                 push_if_worktree(&mut found, &run_dir, dir)?;
             }
@@ -1076,7 +1079,7 @@ const VERIFY_DIR: &str = "verify";
 pub fn retained_verify_worktrees(state_dir: &Path) -> Result<Vec<RetainedWorktree>> {
     let mut found = Vec::new();
     collect_worktree_runs(&mut found, &state_dir.join(VERIFY_DIR))?;
-    let runs = state_dir.join(crate::paths::RUNS_DIR);
+    let runs = state_dir.join(greenlift_core::paths::RUNS_DIR);
     let mut pending = subdirectories(&runs)?;
     while let Some(dir) = pending.pop() {
         if dir.file_name().is_some_and(|n| n == VERIFY_DIR) {
@@ -1582,7 +1585,7 @@ mod tests {
 
     #[test]
     fn a_marker_check_on_an_absent_file_passes_and_on_an_unreadable_one_fails() {
-        let dir = crate::test_support::temp_dir("marker-read");
+        let dir = greenlift_core::test_support::temp_dir("marker-read");
         assert!(!has_conflict_marker(&dir.join("deleted.rs")).expect("absent is no marker"));
         let marked = dir.join("marked.rs");
         std::fs::write(&marked, "a\n<<<<<<< ours\nb\n").expect("write");
@@ -1607,8 +1610,8 @@ mod tests {
         }
     }
 
-    fn temp_repo() -> (crate::test_support::TempDir, PathBuf) {
-        let dir = crate::test_support::temp_dir("ws");
+    fn temp_repo() -> (greenlift_core::test_support::TempDir, PathBuf) {
+        let dir = greenlift_core::test_support::temp_dir("ws");
         let repo = dir.join("repo");
         std::fs::create_dir_all(&repo).expect("mkdir");
         // The machine's global hooksPath is amont's; test repos point at

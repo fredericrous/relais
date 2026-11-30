@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use crate::ids::{AgentId, AgentType, PromptId, SessionId, ToolUseId};
+use greenlift_core::ids::{AgentId, AgentType, PromptId, SessionId, ToolUseId};
 
 /// A payload past this size parses into [`HookEvent::NotOurs`] rather
 /// than being attempted at all. A hook cannot refuse to answer, so an

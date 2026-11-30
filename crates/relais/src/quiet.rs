@@ -18,7 +18,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::procs;
+use greenlift_core::procs;
 
 /// How often the directory and the logs are read.
 const POLL: Duration = Duration::from_millis(250);

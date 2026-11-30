@@ -20,11 +20,11 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::fsclone::{self, CloneError, CloneStats};
-use crate::git::git_command;
-use crate::ids::{canonical_json_hash, sha256_hex};
 use crate::policy::{CommandSpec, ReuseSpec, WorkspaceMode, NEVER_SEEDED_DIRS};
-use crate::procs::{run_with_timeout, Ended};
+use greenlift_core::fsclone::{self, CloneError, CloneStats};
+use greenlift_core::git::git_command;
+use greenlift_core::ids::{canonical_json_hash, sha256_hex};
+use greenlift_core::procs::{run_with_timeout, Ended};
 
 // ---------------------------------------------------------------- mode
 
@@ -475,7 +475,7 @@ impl StampStore {
         let mut all = self.read(workspace);
         all.insert(step, Stamp { key, at_unix });
         let text = serde_json::to_string(&all).map_err(io::Error::other)?;
-        crate::fsutil::write_atomic(&self.file(workspace), &text)
+        greenlift_core::fsutil::write_atomic(&self.file(workspace), &text)
     }
 }
 
@@ -556,7 +556,7 @@ pub fn decide_skip(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{temp_dir, TempDir};
+    use greenlift_core::test_support::{temp_dir, TempDir};
 
     fn inputs(flag: Option<Requested>) -> ModeInputs<'static> {
         ModeInputs {
@@ -932,7 +932,7 @@ mod tests {
             .expect("a directory below a repository root")
             .to_path_buf();
         let started = std::time::Instant::now();
-        let stats = crate::fsclone::survey(&root, &dir).expect("survey");
+        let stats = greenlift_core::fsclone::survey(&root, &dir).expect("survey");
         println!("survey: {:?} in {:?}", stats, started.elapsed());
         let started = std::time::Instant::now();
         let fingerprint = tree_fingerprint(&dir).expect("fingerprint");

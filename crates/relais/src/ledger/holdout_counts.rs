@@ -7,7 +7,7 @@
 
 use rusqlite::params;
 
-use crate::ids::RunId;
+use greenlift_core::ids::RunId;
 
 use super::{Ledger, Result};
 
@@ -212,11 +212,11 @@ impl Ledger {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ids::TaskId;
+    use greenlift_core::ids::TaskId;
 
     #[test]
     fn a_timed_out_holdout_on_green_checks_is_not_a_catch() {
-        let dir = crate::test_support::short_temp_dir("ho-timeout");
+        let dir = greenlift_core::test_support::short_temp_dir("ho-timeout");
         let ledger = Ledger::open(&dir.to_path_buf().join("ledger.sqlite")).expect("ledger");
         let run = RunId::from_stored("run-timeout");
         ledger

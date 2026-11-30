@@ -29,11 +29,11 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
 use crate::admission::{AdmissionState, Decision, Refusal};
-use crate::money::MicroUsd;
 use crate::shared_state::{
     LeaseToken, Principal, PrincipalKind, Reservation, ResourceId, Selection, SharedState,
     SharedStateError, PRIMARY_UNREAD,
 };
+use greenlift_core::money::MicroUsd;
 
 /// Where the book's lines go: the coordinator's stderr, or a test's buffer.
 pub type LogSink = Arc<dyn Fn(&str) + Send + Sync>;
@@ -391,7 +391,9 @@ impl Book {
             let file = SettleFile { settles: rows };
             serde_json::to_string(&file)
                 .map_err(std::io::Error::other)
-                .and_then(|json| crate::fsutil::write_atomic_with_mode(&path, &json, Some(0o600)))
+                .and_then(|json| {
+                    greenlift_core::fsutil::write_atomic_with_mode(&path, &json, Some(0o600))
+                })
         };
         match written {
             Ok(()) => {

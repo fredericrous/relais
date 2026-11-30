@@ -215,7 +215,7 @@ pub(super) fn answer_review_parts(
 }
 
 fn sha_of_file(path: &str) -> String {
-    crate::ids::sha256_hex(&std::fs::read(path).expect("the artifact exists"))
+    greenlift_core::ids::sha256_hex(&std::fs::read(path).expect("the artifact exists"))
 }
 
 /// Reopen the ledger and check every recorded artifact against its hash.
@@ -524,7 +524,7 @@ fn seed_interrupted_review(fixture: &Fixture, run: &RunId, new_run: &RunId) {
                 PlannedPart {
                     index,
                     patch_path: path.to_string_lossy().into_owned(),
-                    patch_sha256: crate::ids::sha256_hex(bytes),
+                    patch_sha256: greenlift_core::ids::sha256_hex(bytes),
                 }
             })
             .collect();
@@ -532,7 +532,7 @@ fn seed_interrupted_review(fixture: &Fixture, run: &RunId, new_run: &RunId) {
     let ledger = &fixture.ledger;
     // The manifest names a run that must exist while it is written; the
     // run row goes again afterwards, because the run starts as its own.
-    let task = crate::ids::TaskId::from_stored("task-seed".to_string());
+    let task = greenlift_core::ids::TaskId::from_stored("task-seed".to_string());
     ledger
         .insert_run(new_run, "/repo", None, &task, "rk")
         .expect("a run row");
@@ -570,7 +570,9 @@ fn seed_interrupted_review(fixture: &Fixture, run: &RunId, new_run: &RunId) {
             None,
             EvidenceKind::ReviewResult,
             &old_answer,
-            Some(&crate::ids::sha256_hex(b"an earlier attempt's answer")),
+            Some(&greenlift_core::ids::sha256_hex(
+                b"an earlier attempt's answer",
+            )),
         )
         .expect("old evidence row");
     let raw = rusqlite::Connection::open(fixture.dir.join("ledger.sqlite")).expect("open");
@@ -611,7 +613,8 @@ fn a_retried_part_keeps_the_answer_an_earlier_attempt_left() {
         "the earlier attempt's row stays: {results:?}"
     );
     for row in &results {
-        let on_disk = crate::ids::sha256_hex(&std::fs::read(&row.path).expect("answer on disk"));
+        let on_disk =
+            greenlift_core::ids::sha256_hex(&std::fs::read(&row.path).expect("answer on disk"));
         assert_eq!(
             row.sha256.as_deref(),
             Some(on_disk.as_str()),
@@ -779,7 +782,7 @@ fn approving_a_failed_parts_successor_seals_a_receipt_listing_every_part() {
 #[test]
 fn a_part_artifact_is_created_once_synced_and_never_overwritten_with_other_bytes() {
     use crate::runner::review::write_immutable;
-    let dir = crate::test_support::temp_dir("review-parts-immutable");
+    let dir = greenlift_core::test_support::temp_dir("review-parts-immutable");
     let path = dir.join("1.txt");
 
     write_immutable(&path, b"FINDINGS: none").expect("created");

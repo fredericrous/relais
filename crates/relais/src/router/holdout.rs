@@ -5,7 +5,7 @@
 
 use sha2::{Digest, Sha256};
 
-use crate::rng::SplitMix64;
+use greenlift_core::rng::SplitMix64;
 
 /// What [`draw`] decided for one session.
 #[derive(Debug, Clone, PartialEq)]

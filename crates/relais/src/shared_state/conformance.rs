@@ -22,16 +22,16 @@ use super::types::{
     DECISION_GRANT_TTL_SECS,
 };
 use super::{SharedState, SharedStateError, TicketClaim};
-use crate::ids::{RunId, TaskId};
 use crate::learn::fixtures::{artifact, evaluation};
 use crate::learn::registry::Registry;
 use crate::ledger::{
     Actor, Claim, DecisionAnswer, Ledger, NewIntent, RecordedVia, SuccessorProcess, Transition,
 };
-use crate::lifecycle::{Reason, State};
-use crate::money::MicroUsd;
 use crate::programme::claim::{ClaimKey, Contest, Store, Taken};
-use crate::test_support::TempDir;
+use greenlift_core::ids::{RunId, TaskId};
+use greenlift_core::lifecycle::{Reason, State};
+use greenlift_core::money::MicroUsd;
+use greenlift_core::test_support::TempDir;
 
 /// The node-local handles a check passes: a ledger, a claim store and a
 /// registry under one scratch directory, and a name unique in the process
@@ -52,7 +52,7 @@ impl Fixture {
             std::process::id(),
             NEXT.fetch_add(1, Ordering::SeqCst)
         );
-        let dir = crate::test_support::temp_dir(&name);
+        let dir = greenlift_core::test_support::temp_dir(&name);
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("a scratch ledger opens");
         let store = Store::in_state_dir(&dir);
         let registry = Registry::open(&dir.join("registry")).expect("a scratch registry opens");
@@ -897,7 +897,7 @@ pub fn run_settings_writes<S: SharedState>(make: impl Fn(&std::path::Path) -> S)
         ("a_settings_write_reads_back", a_settings_write_reads_back),
     ];
     for (name, check) in checks {
-        let dir = crate::test_support::temp_dir(&format!("conf-settings-{name}"));
+        let dir = greenlift_core::test_support::temp_dir(&format!("conf-settings-{name}"));
         let state = make(&dir.join("machine.toml"));
         check(&state);
     }
@@ -1094,7 +1094,7 @@ mod tests {
     /// thread opens its own lock file description, as two processes would.
     #[test]
     fn concurrent_local_swaps_land_exactly_once() {
-        let dir = crate::test_support::temp_dir("conf-race");
+        let dir = greenlift_core::test_support::temp_dir("conf-race");
         let registry_dir = dir.join("registry");
         let registry = Registry::open(&registry_dir).expect("registry");
         for id in ["art-x", "art-y"] {

@@ -538,7 +538,7 @@ fn classification(
         return Err("parse_ok is false but there is an answer".into());
     }
     let row = RouterClassificationRow {
-        input_sha256: crate::ids::sha256_hex(c.input.as_bytes()),
+        input_sha256: greenlift_core::ids::sha256_hex(c.input.as_bytes()),
         call_id: c.call_id.clone(),
         purpose: c.purpose,
         model: c.model,
@@ -1044,7 +1044,9 @@ mod tests {
         };
         assert_eq!(
             row.input_sha256,
-            crate::ids::sha256_hex("ACTIVE TASK: none\n\nREQUEST:\nrename foo to bar".as_bytes())
+            greenlift_core::ids::sha256_hex(
+                "ACTIVE TASK: none\n\nREQUEST:\nrename foo to bar".as_bytes()
+            )
         );
         assert!(row.parse_ok && row.latency_ms == Some(420));
         let answer = row.answer_json.as_deref().unwrap();

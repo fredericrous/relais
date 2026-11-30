@@ -13,12 +13,12 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::ids::{RunId, TaskId};
 use crate::ledger::{FixedClock, HoldoutOutcomeRow, Ledger, LedgerError, Transition, UsageEvent};
-use crate::lifecycle::{Reason, State, UsagePhase};
-use crate::money::{CostCompleteness, CostKind, MicroUsd};
+use greenlift_core::ids::{RunId, TaskId};
+use greenlift_core::lifecycle::{Reason, State, UsagePhase};
+use greenlift_core::money::{CostCompleteness, CostKind, MicroUsd};
 
-use crate::paths::{LEDGER_FILE, SHM_SUFFIX, WAL_SUFFIX};
+use greenlift_core::paths::{LEDGER_FILE, SHM_SUFFIX, WAL_SUFFIX};
 
 /// The repository path and key every seeded run carries.
 const SEED_REPO_PATH: &str = "/seed";
@@ -734,7 +734,7 @@ fn guard_destination_inspecting(
             return Err(GuardError::DefaultStateDir { dir });
         }
     }
-    for name in crate::paths::ledger_file_names() {
+    for name in greenlift_core::paths::ledger_file_names() {
         let existing = resolved.join(name);
         match inspect(&existing) {
             Ok(_) => return Err(GuardError::LedgerExists { path: existing }),
@@ -786,9 +786,9 @@ mod tests {
     }
 
     use super::*;
-    use crate::storage_full::failpoint::{arm, Armed, Fire, Script};
-    use crate::storage_full::Site;
-    use crate::test_support::short_temp_dir;
+    use greenlift_core::storage_full::failpoint::{arm, Armed, Fire, Script};
+    use greenlift_core::storage_full::Site;
+    use greenlift_core::test_support::short_temp_dir;
     use rusqlite::Connection;
     use std::cell::RefCell;
     use std::rc::Rc;

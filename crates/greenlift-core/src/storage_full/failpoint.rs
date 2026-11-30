@@ -1,8 +1,6 @@
 //! The failpoint's state: a script armed for the current thread by a test.
-//! Compiled only under `cfg(test)`: no failure can be injected into a
+//! Compiled only under `cfg(test)` or the `testing` feature: no failure can be injected into a
 //! release binary, where `at` and `probe` do nothing but their real work.
-
-#![cfg(test)]
 
 use super::*;
 use std::cell::RefCell;

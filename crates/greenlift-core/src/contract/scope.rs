@@ -26,7 +26,7 @@ use super::{TaskContract, WriteScope};
 /// which made the init template's `**/trust/**` rule floor a contract
 /// scoped to `docs/README.md`. A directory scope such as `src/**` still
 /// takes that floor, correctly: `src/trust/x` matches both.
-pub(crate) fn scope_could_touch(scope: &str, pattern: &str) -> bool {
+pub fn scope_could_touch(scope: &str, pattern: &str) -> bool {
     let segments = |glob: &str| -> Vec<String> {
         glob.trim_start_matches("./")
             .split('/')
@@ -118,7 +118,7 @@ pub fn write_scope_could_touch(contract: &TaskContract, pattern: &str) -> bool {
 /// (`**/trust/**`, `docs/*/**`), a cover with no trailing `**`, a scope
 /// shorter than the cover's prefix — is undecidable here and answers
 /// false, which costs a recipe and never grants one.
-pub(crate) fn scope_contained_in(scope: &str, cover: &str) -> bool {
+pub fn scope_contained_in(scope: &str, cover: &str) -> bool {
     let segments = |glob: &str| -> Vec<String> {
         glob.trim_start_matches("./")
             .split('/')

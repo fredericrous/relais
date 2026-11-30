@@ -11,8 +11,8 @@ use rusqlite::{params, OptionalExtension};
 use serde::Serialize;
 
 use super::{Ledger, LedgerError, Result};
-use crate::contract::{TaskContract, TaskType, TASK_TYPE_TAXONOMY_VERSION};
-use crate::ids::{RunId, TaskId};
+use greenlift_core::contract::{TaskContract, TaskType, TASK_TYPE_TAXONOMY_VERSION};
+use greenlift_core::ids::{RunId, TaskId};
 
 /// How a task came by its type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -197,8 +197,8 @@ impl Ledger {
                     repo,
                     kind: contract.as_ref().map(|c| {
                         match c.kind() {
-                            crate::contract::Kind::Change => "change",
-                            crate::contract::Kind::Inspect => "inspect",
+                            greenlift_core::contract::Kind::Change => "change",
+                            greenlift_core::contract::Kind::Inspect => "inspect",
                         }
                         .to_string()
                     }),
@@ -283,8 +283,8 @@ impl Ledger {
 mod tests {
     use super::*;
 
-    fn ledger(tag: &str) -> (crate::test_support::TempDir, Ledger) {
-        let dir = crate::test_support::temp_dir(&format!("task-types-{tag}"));
+    fn ledger(tag: &str) -> (greenlift_core::test_support::TempDir, Ledger) {
+        let dir = greenlift_core::test_support::temp_dir(&format!("task-types-{tag}"));
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
         (dir, ledger)
     }

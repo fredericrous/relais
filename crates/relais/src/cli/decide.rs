@@ -21,10 +21,10 @@ use super::salvage::salvage_command;
 use super::salvage::SalvageAnswer;
 use super::status::intent_json;
 use super::DecideAnswer;
-use relais::acceptance::Evidence;
-use relais::ids::RunId;
+use greenlift_core::acceptance::Evidence;
+use greenlift_core::ids::RunId;
+use greenlift_core::paths;
 use relais::ledger::Ledger;
-use relais::paths;
 use relais::runner::approval;
 use relais::runner::approval::seals_on_approve;
 use relais::runner::Reason;
@@ -353,7 +353,7 @@ fn tree_equals_start(root: &Path, git_dir: &Path, run: &RunId, start: &str) -> b
     let now = inplace::working_tree(root, &index);
     let _ = std::fs::remove_file(&index); // scratch index; `working_tree` deletes a stale one before it rebuilds
     let Ok(now) = now else { return false };
-    let start_tree = relais::git::git_command(root)
+    let start_tree = greenlift_core::git::git_command(root)
         .args(["rev-parse", &format!("{start}^{{tree}}")])
         .output();
     match start_tree {
@@ -883,9 +883,9 @@ pub(crate) fn successor_decide(
 mod tests {
     use super::*;
     use crate::cli::outcome::exit_code;
-    use relais::ids::TaskId;
+    use greenlift_core::ids::TaskId;
+    use greenlift_core::money::{CostCompleteness, MicroUsd};
     use relais::ledger::{Transition, VerificationSnapshot};
-    use relais::money::{CostCompleteness, MicroUsd};
     use relais::shared_state::node::NodeError;
     use relais::shared_state::SharedStateError;
     use relais::verify::{LadderRecord, Receipt, ReviewNotRun, ReviewRecord, VerificationReport};
@@ -917,7 +917,7 @@ mod tests {
                 baseline_proven: false,
                 baseline_deferred: false,
             },
-            kind: relais::contract::Kind::Change,
+            kind: greenlift_core::contract::Kind::Change,
             candidate: None,
             predecessor: None,
             models_used: Vec::new(),
@@ -964,7 +964,7 @@ mod tests {
                 revision,
                 1,
                 "implementation",
-                relais::lifecycle::UsagePhase::Initial,
+                greenlift_core::lifecycle::UsagePhase::Initial,
             )
             .expect("attempt");
         ledger
@@ -1101,14 +1101,14 @@ mod tests {
         fn daily_spent(
             &self,
             day_start: &str,
-        ) -> Result<Option<relais::money::MicroUsd>, SharedStateError> {
+        ) -> Result<Option<greenlift_core::money::MicroUsd>, SharedStateError> {
             self.local.daily_spent(day_start)
         }
         fn spent_between(
             &self,
             from: &str,
             to: &str,
-        ) -> Result<Option<relais::money::MicroUsd>, SharedStateError> {
+        ) -> Result<Option<greenlift_core::money::MicroUsd>, SharedStateError> {
             self.local.spent_between(from, to)
         }
         fn slice(&self) -> Result<relais::shared_state::Slice, SharedStateError> {
@@ -1117,14 +1117,14 @@ mod tests {
         fn reserve_spend(
             &self,
             seat: &relais::shared_state::LeaseToken,
-            amount: relais::money::MicroUsd,
+            amount: greenlift_core::money::MicroUsd,
         ) -> Result<relais::shared_state::Reservation, SharedStateError> {
             self.local.reserve_spend(seat, amount)
         }
         fn settle_spend(
             &self,
             reservation: &relais::shared_state::Reservation,
-            actual: relais::money::MicroUsd,
+            actual: greenlift_core::money::MicroUsd,
         ) -> Result<relais::shared_state::Settlement, SharedStateError> {
             self.local.settle_spend(reservation, actual)
         }
@@ -1292,7 +1292,7 @@ mod tests {
 
     #[test]
     fn an_answer_held_elsewhere_is_refused_with_exit_3_and_leaves_the_decision_open() {
-        let dir = relais::test_support::short_temp_dir("decide-held");
+        let dir = greenlift_core::test_support::short_temp_dir("decide-held");
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
         for name in ["run-approve", "run-reject"] {
             waiting_run(
@@ -1348,7 +1348,7 @@ mod tests {
 
     #[test]
     fn a_salvage_held_elsewhere_is_refused_with_exit_3_and_writes_nothing() {
-        let dir = relais::test_support::short_temp_dir("decide-salvage-held");
+        let dir = greenlift_core::test_support::short_temp_dir("decide-salvage-held");
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
         waiting_run(
             &ledger,
@@ -1383,7 +1383,7 @@ mod tests {
 
     #[test]
     fn a_granted_salvage_closes_the_open_decision_and_keeps_the_grant() {
-        let dir = relais::test_support::short_temp_dir("decide-salvage-granted");
+        let dir = greenlift_core::test_support::short_temp_dir("decide-salvage-granted");
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
         waiting_run(
             &ledger,
@@ -1424,7 +1424,7 @@ mod tests {
 
     #[test]
     fn a_salvage_of_an_already_answered_decision_gives_its_grant_back() {
-        let dir = relais::test_support::short_temp_dir("decide-salvage-answered");
+        let dir = greenlift_core::test_support::short_temp_dir("decide-salvage-answered");
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
         waiting_run(
             &ledger,
@@ -1457,7 +1457,7 @@ mod tests {
 
     #[test]
     fn a_salvage_of_an_ended_run_held_elsewhere_is_refused_and_writes_nothing() {
-        let dir = relais::test_support::short_temp_dir("decide-salvage-ended-held");
+        let dir = greenlift_core::test_support::short_temp_dir("decide-salvage-ended-held");
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
         waiting_run(
             &ledger,
@@ -1492,7 +1492,7 @@ mod tests {
 
     #[test]
     fn a_salvage_refused_for_its_arguments_asks_no_grant_and_builds_no_state() {
-        let dir = relais::test_support::short_temp_dir("decide-salvage-args");
+        let dir = greenlift_core::test_support::short_temp_dir("decide-salvage-args");
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
         waiting_run(
             &ledger,
@@ -1543,7 +1543,7 @@ mod tests {
 
     #[test]
     fn a_salvage_under_a_failing_shared_state_is_refused_before_any_write() {
-        let dir = relais::test_support::short_temp_dir("decide-salvage-external");
+        let dir = greenlift_core::test_support::short_temp_dir("decide-salvage-external");
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
         waiting_run(
             &ledger,
@@ -1591,7 +1591,7 @@ mod tests {
 
     #[test]
     fn a_stopped_review_approval_held_elsewhere_writes_no_artifact_and_a_repeat_asks_nothing() {
-        let dir = relais::test_support::short_temp_dir("decide-held-review");
+        let dir = greenlift_core::test_support::short_temp_dir("decide-held-review");
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
         waiting_run(
             &ledger,
@@ -1625,7 +1625,7 @@ mod tests {
 
     #[test]
     fn a_successor_revise_held_elsewhere_is_refused_with_exit_3_and_writes_no_intent() {
-        let dir = relais::test_support::short_temp_dir("decide-held-revise");
+        let dir = greenlift_core::test_support::short_temp_dir("decide-held-revise");
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
         waiting_run(
             &ledger,
@@ -1704,7 +1704,7 @@ mod tests {
 
     #[test]
     fn a_failure_after_the_ledger_commit_keeps_the_grant() {
-        let dir = relais::test_support::short_temp_dir("decide-held-after-commit");
+        let dir = greenlift_core::test_support::short_temp_dir("decide-held-after-commit");
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
         waiting_run(
             &ledger,
@@ -1769,7 +1769,7 @@ mod tests {
 
     #[test]
     fn approving_a_review_stop_seals_once_and_refuses_what_it_must() {
-        let dir = relais::test_support::short_temp_dir("decide-review");
+        let dir = greenlift_core::test_support::short_temp_dir("decide-review");
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
         let gaps = serde_json::json!({"gaps": ["declared-check: status `inert`"]});
         waiting_run(
@@ -1887,7 +1887,7 @@ mod tests {
 
     #[test]
     fn approving_a_review_findings_stop_seals_its_findings_or_says_none_was_written() {
-        let dir = relais::test_support::short_temp_dir("decide-findings");
+        let dir = greenlift_core::test_support::short_temp_dir("decide-findings");
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
         let findings = "FINDINGS:\n1. [high] src/lib.rs:1 wrong result. Fix.";
         waiting_run(
@@ -1994,7 +1994,7 @@ mod tests {
 
     #[test]
     fn approving_a_holdout_failed_stop_is_refused_naming_the_holdout_gap() {
-        let dir = relais::test_support::short_temp_dir("decide-holdout");
+        let dir = greenlift_core::test_support::short_temp_dir("decide-holdout");
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
         // The runner's real gap format (verify::MissingEvidence::HoldoutFailed),
         // pinned by the runner's holdout_failed test.
@@ -2032,7 +2032,7 @@ mod tests {
     }
 
     fn git(dir: &Path, args: &[&str]) -> String {
-        let output = relais::git::git_command(dir)
+        let output = greenlift_core::git::git_command(dir)
             .args(args)
             .output()
             .expect("git runs");
@@ -2194,7 +2194,7 @@ mod tests {
 
     #[test]
     fn abandoning_a_run_whose_lost_worker_may_still_write_is_refused() {
-        let dir = relais::test_support::short_temp_dir("decide-inplace-orphan-abandon");
+        let dir = greenlift_core::test_support::short_temp_dir("decide-inplace-orphan-abandon");
         let (ledger, worktree) = interrupted_in_place(&dir, "run-lost");
         lose_worker(&worktree, "run-lost");
         move_head(&worktree);
@@ -2236,7 +2236,7 @@ mod tests {
 
     #[test]
     fn salvaging_a_run_whose_lost_worker_may_still_write_keeps_the_marker_and_says_why() {
-        let dir = relais::test_support::short_temp_dir("decide-inplace-orphan-salvage");
+        let dir = greenlift_core::test_support::short_temp_dir("decide-inplace-orphan-salvage");
         let (_ledger, worktree) = interrupted_in_place(&dir, "run-lost");
         lose_worker(&worktree, "run-lost");
         move_head(&worktree);
@@ -2252,7 +2252,7 @@ mod tests {
     #[test]
     fn the_persons_word_frees_a_lost_worker_and_the_abandon_goes_through() {
         use relais::workspace::inplace::{self, StoppedBy};
-        let dir = relais::test_support::short_temp_dir("decide-inplace-orphan-word");
+        let dir = greenlift_core::test_support::short_temp_dir("decide-inplace-orphan-word");
         let (_ledger, worktree) = interrupted_in_place(&dir, "run-lost");
         lose_worker(&worktree, "run-lost");
         move_head(&worktree);
@@ -2270,7 +2270,7 @@ mod tests {
 
     #[test]
     fn salvaging_an_interrupted_run_whose_head_moved_frees_its_worktree() {
-        let dir = relais::test_support::short_temp_dir("decide-inplace-salvage");
+        let dir = greenlift_core::test_support::short_temp_dir("decide-inplace-salvage");
         let (_ledger, worktree) = interrupted_in_place(&dir, "run-moved");
         move_head(&worktree);
         let decided = answer_with(&dir, "run-moved", DecideAnswer::Salvaged);
@@ -2282,7 +2282,7 @@ mod tests {
 
     #[test]
     fn abandoning_an_interrupted_run_whose_head_moved_frees_its_worktree() {
-        let dir = relais::test_support::short_temp_dir("decide-inplace-abandon");
+        let dir = greenlift_core::test_support::short_temp_dir("decide-inplace-abandon");
         let (_ledger, worktree) = interrupted_in_place(&dir, "run-moved");
         move_head(&worktree);
         answer_with(&dir, "run-moved", DecideAnswer::Abandon);
@@ -2294,7 +2294,7 @@ mod tests {
     #[test]
     fn answering_an_interrupted_run_whose_head_did_not_move_keeps_the_marker_and_names_the_retire()
     {
-        let dir = relais::test_support::short_temp_dir("decide-inplace-unmoved");
+        let dir = greenlift_core::test_support::short_temp_dir("decide-inplace-unmoved");
         let (_ledger, worktree) = interrupted_in_place(&dir, "run-still");
         let decided = answer_with(&dir, "run-still", DecideAnswer::Decided);
         assert!(marker_exists(&worktree, "run-still"));
@@ -2309,7 +2309,7 @@ mod tests {
 
     #[test]
     fn abandoning_an_unmoved_clean_run_retires_the_marker() {
-        let dir = relais::test_support::short_temp_dir("decide-inplace-clean");
+        let dir = greenlift_core::test_support::short_temp_dir("decide-inplace-clean");
         let (_ledger, worktree) = interrupted_in_place(&dir, "run-clean");
         answer_with(&dir, "run-clean", DecideAnswer::Abandon);
         assert!(!marker_exists(&worktree, "run-clean"));
@@ -2317,7 +2317,7 @@ mod tests {
 
     #[test]
     fn abandoning_an_unmoved_run_with_a_tracked_edit_keeps_the_marker() {
-        let dir = relais::test_support::short_temp_dir("decide-inplace-edit");
+        let dir = greenlift_core::test_support::short_temp_dir("decide-inplace-edit");
         let (_ledger, worktree) = interrupted_in_place(&dir, "run-edit");
         std::fs::write(worktree.join("a.txt"), "edited\n").expect("edit");
         let decided = answer_with(&dir, "run-edit", DecideAnswer::Abandon);
@@ -2331,7 +2331,7 @@ mod tests {
 
     #[test]
     fn abandoning_an_unmoved_run_with_an_untracked_file_keeps_the_marker() {
-        let dir = relais::test_support::short_temp_dir("decide-inplace-untracked");
+        let dir = greenlift_core::test_support::short_temp_dir("decide-inplace-untracked");
         let (_ledger, worktree) = interrupted_in_place(&dir, "run-new");
         std::fs::write(worktree.join("new.txt"), "x\n").expect("new");
         let decided = answer_with(&dir, "run-new", DecideAnswer::Abandon);
@@ -2345,7 +2345,7 @@ mod tests {
 
     #[test]
     fn a_corrupt_marker_is_reported_and_the_answer_still_recorded() {
-        let dir = relais::test_support::short_temp_dir("decide-inplace-corrupt");
+        let dir = greenlift_core::test_support::short_temp_dir("decide-inplace-corrupt");
         let (ledger, worktree) = interrupted_in_place(&dir, "run-corrupt");
         let git_dir = relais::workspace::inplace::git_dir(&worktree).expect("git dir");
         std::fs::write(
@@ -2372,7 +2372,7 @@ mod tests {
 
     #[test]
     fn an_unreadable_head_is_reported_instead_of_claiming_it_did_not_move() {
-        let dir = relais::test_support::short_temp_dir("decide-inplace-head");
+        let dir = greenlift_core::test_support::short_temp_dir("decide-inplace-head");
         let (_ledger, worktree) = interrupted_in_place(&dir, "run-head");
         let git_dir = relais::workspace::inplace::git_dir(&worktree).expect("git dir");
         let branch = git(&worktree, &["symbolic-ref", "HEAD"]);
@@ -2397,7 +2397,7 @@ mod tests {
 
     #[test]
     fn answering_a_run_that_is_not_in_place_says_nothing_about_a_worktree() {
-        let dir = relais::test_support::short_temp_dir("decide-not-in-place");
+        let dir = greenlift_core::test_support::short_temp_dir("decide-not-in-place");
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
         waiting_run(
             &ledger,

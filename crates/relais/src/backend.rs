@@ -23,9 +23,9 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::{Admission, EffortSet};
-use crate::money::{CostCompleteness, CostKind, MicroUsd};
 use crate::policy::EffortId;
-use crate::procs::{Ended, RunError};
+use greenlift_core::money::{CostCompleteness, CostKind, MicroUsd};
+use greenlift_core::procs::{Ended, RunError};
 
 #[derive(Debug)]
 pub enum BackendError {
@@ -239,7 +239,7 @@ pub struct LaunchSpec {
     pub cancel: Option<Arc<AtomicBool>>,
     /// What kind of agent this dispatch is: the native agent definition it
     /// runs as, and the kind its run events name.
-    pub agent: crate::protocol::AgentKind,
+    pub agent: greenlift_core::protocol::AgentKind,
     /// What the loop guard does for this dispatch.
     pub loop_guard: crate::policy::LoopGuardMode,
     /// The run's attempt number this dispatch belongs to, from the runner's

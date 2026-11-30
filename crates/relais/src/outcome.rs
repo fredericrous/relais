@@ -36,7 +36,7 @@ impl OutcomeKind {
     ///
     /// The length is fixed, so a variant added to the enum without being
     /// added here does not compile the `match` that walks it. Same shape
-    /// as [`crate::lifecycle::State::ALL`].
+    /// as [`greenlift_core::lifecycle::State::ALL`].
     pub const ALL: [Self; 5] = [
         Self::AcceptedUnchanged,
         Self::Corrected,

@@ -11,10 +11,10 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-use crate::ids::RunId;
 use crate::ledger::{Ledger, LedgerError, Transition, UnitUsage};
-use crate::lifecycle::{Reason, State, UsagePhase};
-use crate::money::MicroUsd;
+use greenlift_core::ids::RunId;
+use greenlift_core::lifecycle::{Reason, State, UsagePhase};
+use greenlift_core::money::MicroUsd;
 
 /// Why a repair's own verification has no verdict.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -375,8 +375,8 @@ impl EffortRepairs {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ids::{DispatchId, TaskId};
     use crate::route::RoutedBy;
+    use greenlift_core::ids::{DispatchId, TaskId};
 
     fn go(ledger: &Ledger, run: &RunId, to_state: State, reason: &str) {
         ledger
@@ -396,7 +396,7 @@ mod tests {
     /// review repair itself is no verification repair.
     #[test]
     fn a_review_repair_closes_the_repair_before_it_as_passed_and_is_not_tallied() {
-        let dir = crate::test_support::temp_dir("report-review-repair");
+        let dir = greenlift_core::test_support::temp_dir("report-review-repair");
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
         let run = RunId::from_stored("run-r");
         ledger

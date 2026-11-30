@@ -55,7 +55,7 @@ impl Source {
 /// Why `router-state` could not answer at all.
 #[derive(Debug)]
 pub enum StateError {
-    Home(crate::paths::HomeUnset),
+    Home(greenlift_core::paths::HomeUnset),
     /// machine.toml exists and cannot be read or is invalid.
     Machine(String),
 }
@@ -101,9 +101,9 @@ fn repo_context(cwd: &Path) -> (PathBuf, Option<RepoPolicy>) {
 /// The user-scope agent directory: `$CLAUDE_CONFIG_DIR/agents`, else
 /// `$HOME/.claude/agents`.
 fn user_agents_dir() -> Option<PathBuf> {
-    match crate::paths::dir_override(crate::paths::CLAUDE_CONFIG_DIR_ENV) {
+    match greenlift_core::paths::dir_override(greenlift_core::paths::CLAUDE_CONFIG_DIR_ENV) {
         Some(dir) => Some(dir.join("agents")),
-        None => crate::paths::home_dir()
+        None => greenlift_core::paths::home_dir()
             .ok()
             .map(|home| home.join(".claude").join("agents")),
     }
@@ -222,7 +222,7 @@ pub fn router_state(
 ) -> Result<state::RouterState, StateError> {
     let machine = machine.map_err(StateError::Machine)?;
     let (root, repo) = repo_context(cwd);
-    let ledger_path = crate::paths::ledger_path().map_err(StateError::Home)?;
+    let ledger_path = greenlift_core::paths::ledger_path().map_err(StateError::Home)?;
     let completed_task_tokens = completed_task_tokens(&ledger_path);
     let mut dirs: Vec<PathBuf> = user_agents_dir().into_iter().collect();
     dirs.push(root.join(".claude").join("agents"));
@@ -434,7 +434,7 @@ pub(crate) fn write_off(machine_path: &Path, off: &RoutingOff) -> Result<bool, G
 pub fn report_section(
     ledger: &Ledger,
     since: &str,
-    pricing: &crate::orchestration::PriceTable,
+    pricing: &greenlift_core::orchestration::PriceTable,
 ) -> Result<Option<report::SessionRoutingReport>, LedgerError> {
     let window = ledger.router_window(since)?;
     if window.tasks.is_empty() {
@@ -505,7 +505,7 @@ mod tests {
 
     #[test]
     fn write_envelope_keeps_comments_and_mode() {
-        let dir = crate::test_support::temp_dir("router-envelope");
+        let dir = greenlift_core::test_support::temp_dir("router-envelope");
         let path = dir.join("machine.toml");
         let before = "# my machine\nschema_version = 1\n";
         std::fs::write(&path, before).unwrap();
@@ -527,7 +527,7 @@ mod tests {
 
     #[test]
     fn a_malformed_definition_is_skipped_and_the_rest_read() {
-        let dir = crate::test_support::temp_dir("router-pins");
+        let dir = greenlift_core::test_support::temp_dir("router-pins");
         let agents = dir.join("agents");
         std::fs::create_dir_all(&agents).unwrap();
         std::fs::write(
@@ -549,7 +549,7 @@ mod tests {
 
     #[test]
     fn a_preference_only_definition_is_served_as_a_pin() {
-        let dir = crate::test_support::temp_dir("router-pins-preferred");
+        let dir = greenlift_core::test_support::temp_dir("router-pins-preferred");
         let agents = dir.join("agents");
         std::fs::create_dir_all(&agents).unwrap();
         std::fs::write(

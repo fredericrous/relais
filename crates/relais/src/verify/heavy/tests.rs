@@ -72,8 +72,8 @@ fn budgets_on(clock: &Arc<ManualClock>, admission_wait: u64) -> Budgets {
     )
 }
 
-fn temp_dir(tag: &str) -> crate::test_support::TempDir {
-    crate::test_support::temp_dir(&format!("heavy-{tag}"))
+fn temp_dir(tag: &str) -> greenlift_core::test_support::TempDir {
+    greenlift_core::test_support::temp_dir(&format!("heavy-{tag}"))
 }
 
 fn sh(script: &str) -> CommandSpec {
@@ -176,7 +176,7 @@ fn admission<'a>(
         registration: None,
         tries: Tries::default(),
         exhausted: |_, _| false,
-        disk: crate::disk::DiskCheck::off(),
+        disk: greenlift_core::disk::DiskCheck::off(),
         setup_slot: SetupSlot::default(),
     }
 }
@@ -782,7 +782,11 @@ fn a_queued_command_says_it_is_waiting_every_announce_period() {
     );
     let clock = ManualClock::new();
     let mut queued = admission(&gate, "run-n", 1, 4);
-    queued.events = Events::for_run_on("run-n", &dir, crate::protocol::Wire::to(std::io::sink()));
+    queued.events = Events::for_run_on(
+        "run-n",
+        &dir,
+        greenlift_core::protocol::Wire::to(std::io::sink()),
+    );
     queued.announce_every = Duration::from_millis(100);
     queued.poll = Duration::from_millis(50);
     queued.budgets = budgets_on(&clock, 1);
@@ -1030,8 +1034,11 @@ fn a_lease_the_coordinator_could_not_tie_to_the_group_is_kept_alive_while_the_ch
     register(&gate.inner, "run-u");
     let admission = admission(&gate, "run-u", 1, 4);
     let mut with_events = admission;
-    with_events.events =
-        Events::for_run_on("run-u", &dir, crate::protocol::Wire::to(std::io::sink()));
+    with_events.events = Events::for_run_on(
+        "run-u",
+        &dir,
+        greenlift_core::protocol::Wire::to(std::io::sink()),
+    );
     run_observed_within(ObservedRun {
         dir: &dir,
         spec: &sh("sleep 0.04"),
@@ -1326,7 +1333,7 @@ mod host_slots {
         off.events = Events::for_run_on(
             "run-o",
             &scratch,
-            crate::protocol::Wire::to(std::io::sink()),
+            greenlift_core::protocol::Wire::to(std::io::sink()),
         );
         off.slots = Some(open.clone());
         for _ in 0..3 {
@@ -1432,8 +1439,11 @@ mod host_slots {
         with_slots.slots = Some(slots_dir.clone());
         with_slots.sizing = Some(greenharness_slots::Sizing::Fixed(1));
         with_slots.budgets = budgets_on(&clock, 60);
-        with_slots.events =
-            Events::for_run_on("run-s", &dir, crate::protocol::Wire::to(std::io::sink()));
+        with_slots.events = Events::for_run_on(
+            "run-s",
+            &dir,
+            greenlift_core::protocol::Wire::to(std::io::sink()),
+        );
         with_slots.announce_every = Duration::from_millis(1);
         with_slots.poll = Duration::from_millis(5);
         // The other holder lets go once a wait has named it (or after 200
@@ -1554,8 +1564,11 @@ mod host_slots {
         with_slots.slots = Some(slots_dir.clone());
         with_slots.sizing = Some(greenharness_slots::Sizing::Fixed(1));
         with_slots.budgets = budgets_on(&clock, 600);
-        with_slots.events =
-            Events::for_run_on("run-p", &dir, crate::protocol::Wire::to(std::io::sink()));
+        with_slots.events = Events::for_run_on(
+            "run-p",
+            &dir,
+            greenlift_core::protocol::Wire::to(std::io::sink()),
+        );
         with_slots.announce_every = Duration::from_millis(1);
         with_slots.poll = Duration::from_millis(5);
         // A wait announces its place before it sleeps, once the clock has
@@ -1814,8 +1827,11 @@ mod host_slots {
         with_slots.budgets = budgets_on(&clock, 600);
         with_slots.poll = Duration::from_millis(5);
         with_slots.stall_window = Duration::from_secs(1);
-        with_slots.events =
-            Events::for_run_on("run-st", &dir, crate::protocol::Wire::to(std::io::sink()));
+        with_slots.events = Events::for_run_on(
+            "run-st",
+            &dir,
+            greenlift_core::protocol::Wire::to(std::io::sink()),
+        );
         // deliberate: the crate's `Stall` reads the real clock (5.0.0 has no
         // seam for its admitted-at term), so the 1 s window passes in real time.
         // holds-until: greenharness-slots exposes admitted_at; then drive
@@ -1869,8 +1885,11 @@ mod host_slots {
         with_slots.sizing = Some(greenharness_slots::Sizing::Fixed(1));
         with_slots.budgets = budgets_on(&clock, 600);
         with_slots.poll = Duration::from_millis(5);
-        with_slots.events =
-            Events::for_run_on("run-u", &dir, crate::protocol::Wire::to(std::io::sink()));
+        with_slots.events = Events::for_run_on(
+            "run-u",
+            &dir,
+            greenlift_core::protocol::Wire::to(std::io::sink()),
+        );
         let gone = slots_dir.clone();
         with_slots.sleeper = Advancing::then(&clock, move |number| {
             if number == 1 {
@@ -1966,8 +1985,11 @@ mod host_slots {
         with_slots.budgets = budgets_on(&clock, 600);
         with_slots.poll = Duration::from_millis(5);
         with_slots.sleeper = Advancing::new(&clock);
-        with_slots.events =
-            Events::for_run_on("run-pj", &dir, crate::protocol::Wire::to(std::io::sink()));
+        with_slots.events = Events::for_run_on(
+            "run-pj",
+            &dir,
+            greenlift_core::protocol::Wire::to(std::io::sink()),
+        );
         let lease = with_slots
             .admit(&ask(&BTreeMap::new(), 1))
             .expect("the command runs without a host slot");
@@ -2052,9 +2074,9 @@ impl StubDisk {
     }
 }
 
-impl crate::disk::DiskProbe for StubDisk {
-    fn volume_of(&self, _path: &Path) -> Option<crate::disk::Volume> {
-        Some(crate::disk::Volume {
+impl greenlift_core::disk::DiskProbe for StubDisk {
+    fn volume_of(&self, _path: &Path) -> Option<greenlift_core::disk::Volume> {
+        Some(greenlift_core::disk::Volume {
             id: 7,
             mount: "/stub".into(),
             available: self.available.load(Ordering::SeqCst),
@@ -2063,7 +2085,10 @@ impl crate::disk::DiskProbe for StubDisk {
 }
 
 fn disk_gate(heavy: u32, floor: u64, disk: &Arc<StubDisk>) -> LocalGate {
-    gate_with(heavy).with_disk(floor, Arc::clone(disk) as Arc<dyn crate::disk::DiskProbe>)
+    gate_with(heavy).with_disk(
+        floor,
+        Arc::clone(disk) as Arc<dyn greenlift_core::disk::DiskProbe>,
+    )
 }
 
 fn checking<'a>(
@@ -2071,18 +2096,18 @@ fn checking<'a>(
     floor: u64,
     disk: &Arc<StubDisk>,
 ) -> HeavyAdmission<'a> {
-    admission.disk = crate::disk::DiskCheck {
+    admission.disk = greenlift_core::disk::DiskCheck {
         floor,
-        probe: Arc::clone(disk) as Arc<dyn crate::disk::DiskProbe>,
+        probe: Arc::clone(disk) as Arc<dyn greenlift_core::disk::DiskProbe>,
         paths: vec![PathBuf::from("/stub/work")],
-        growth: &crate::disk::NoGrowth,
+        growth: &greenlift_core::disk::NoGrowth,
     };
     admission
 }
 
 fn disk_request(id: &str, run: &str, estimate: u64) -> DispatchRequest {
     DispatchRequest {
-        disk: Some(crate::disk::DiskAsk {
+        disk: Some(greenlift_core::disk::DiskAsk {
             estimate_bytes: estimate,
             paths: vec!["/stub/work".into()],
         }),
@@ -2104,7 +2129,11 @@ fn a_disk_below_the_floor_is_waited_out_under_the_disk_budget_and_ends_disk_low(
     held.budgets = budgets.clone();
     held.sleeper = Advancing::new(&clock);
     held.poll = Duration::from_secs(10);
-    held.events = Events::for_run_on("run-d", &dir, crate::protocol::Wire::to(std::io::sink()));
+    held.events = Events::for_run_on(
+        "run-d",
+        &dir,
+        greenlift_core::protocol::Wire::to(std::io::sink()),
+    );
     let stopped = held.admit(&ask(&BTreeMap::new(), 1));
     assert!(
         matches!(stopped, Err(LeaseStop::Exhausted(Exhausted::DiskWait))),
@@ -2223,7 +2252,7 @@ fn the_floor_is_checked_again_after_the_grant_and_the_command_queues_instead_of_
 #[derive(Default)]
 struct Remembered(Mutex<BTreeMap<String, u64>>);
 
-impl crate::disk::Growth for Remembered {
+impl greenlift_core::disk::Growth for Remembered {
     fn last(&self, label: &str) -> Option<u64> {
         self.0.lock().expect("growth").get(label).copied()
     }
@@ -2239,9 +2268,9 @@ fn a_checks_growth_is_recorded_and_is_its_next_estimate_with_two_gib_before() {
     register(&gate, "run-g");
     let growth = Remembered::default();
     let mut measured = admission(&gate, "run-g", 1, 4);
-    measured.disk = crate::disk::DiskCheck {
+    measured.disk = greenlift_core::disk::DiskCheck {
         floor: 0,
-        probe: Arc::new(crate::disk::StatvfsProbe),
+        probe: Arc::new(greenlift_core::disk::StatvfsProbe),
         paths: Vec::new(),
         growth: &growth,
     };
@@ -2263,7 +2292,7 @@ fn a_checks_growth_is_recorded_and_is_its_next_estimate_with_two_gib_before() {
     .expect("run");
     assert!(outcome.ended.succeeded());
     assert_eq!(
-        crate::disk::Growth::last(&growth, "cmd0"),
+        greenlift_core::disk::Growth::last(&growth, "cmd0"),
         Some(1_048_576),
         "the tree grew by the file the check wrote"
     );
@@ -2399,7 +2428,11 @@ fn an_unreachable_coordinator_is_retried_with_backoff_and_the_lease_is_granted()
     let mut heavy = admission(&gate, "run-r", 1, 4);
     heavy.budgets = budgets_on(&clock, 1800);
     heavy.poll = Duration::from_secs(60);
-    heavy.events = Events::for_run_on("run-r", &dir, crate::protocol::Wire::to(std::io::sink()));
+    heavy.events = Events::for_run_on(
+        "run-r",
+        &dir,
+        greenlift_core::protocol::Wire::to(std::io::sink()),
+    );
     heavy.sleeper = sleeper.clone();
     heavy.jitter = jitter.clone();
     let env = BTreeMap::new();
@@ -2714,8 +2747,11 @@ mod setup_keeps_one_slot {
         let mut kept = admission(gate, run, 1, 4);
         kept.slots = Some(slots.to_path_buf());
         kept.sizing = Some(greenharness_slots::Sizing::Fixed(1));
-        kept.events =
-            Events::for_run_on(run, events_dir, crate::protocol::Wire::to(std::io::sink()));
+        kept.events = Events::for_run_on(
+            run,
+            events_dir,
+            greenlift_core::protocol::Wire::to(std::io::sink()),
+        );
         kept
     }
 
@@ -3084,8 +3120,11 @@ mod setup_keeps_one_slot {
         let mut kept = admission(&gate, "run-w", 2, 4);
         kept.slots = Some(slots.clone());
         kept.sizing = Some(greenharness_slots::Sizing::Fixed(2));
-        kept.events =
-            Events::for_run_on("run-w", &work, crate::protocol::Wire::to(std::io::sink()));
+        kept.events = Events::for_run_on(
+            "run-w",
+            &work,
+            greenlift_core::protocol::Wire::to(std::io::sink()),
+        );
         let none = BTreeMap::new();
         let open = kept.keep_slot();
         drop(kept.admit(&labelled("step-1", &none, 1)).expect("first"));

@@ -22,7 +22,7 @@ pub enum RunError {
     /// that will not compile, a command with no time to run in.
     Verify(verify::VerifyError),
     /// No identifier could be minted for a run or a dispatch.
-    Id(crate::ids::IdError),
+    Id(greenlift_core::ids::IdError),
     /// Another process ended the run (reaped, cancelled) while this one
     /// drove it: the transition was not written and the driver stops.
     Superseded(RunId),
@@ -62,7 +62,7 @@ impl RunError {
     /// Does this error say relais's own write met a full disk?
     pub fn is_storage_full(&self) -> bool {
         match self {
-            Self::Io(e) => crate::storage_full::is_full(e),
+            Self::Io(e) => greenlift_core::storage_full::is_full(e),
             Self::Ledger(e) => e.is_storage_full(),
             Self::Workspace(e) => e.is_storage_full(),
             Self::Verify(e) => e.is_storage_full(),
@@ -97,8 +97,8 @@ impl From<WorkspaceError> for RunError {
     }
 }
 
-impl From<crate::ids::IdError> for RunError {
-    fn from(e: crate::ids::IdError) -> Self {
+impl From<greenlift_core::ids::IdError> for RunError {
+    fn from(e: greenlift_core::ids::IdError) -> Self {
         Self::Id(e)
     }
 }

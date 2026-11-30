@@ -127,7 +127,7 @@ pub(super) fn build_prompt(
         contract.verification_profile
     ));
     prompt.push_str(&worker_rules());
-    if contract.kind() == crate::contract::Kind::Inspect {
+    if contract.kind() == greenlift_core::contract::Kind::Inspect {
         prompt.push_str(
             "your final message is the deliverable: do not create files, install dependencies \
              or change the tree.\n",
@@ -135,7 +135,7 @@ pub(super) fn build_prompt(
     }
     if let Some(failures) = previous_failures {
         match kind {
-            AttemptKind::Repair if contract.kind() == crate::contract::Kind::Inspect => {
+            AttemptKind::Repair if contract.kind() == greenlift_core::contract::Kind::Inspect => {
                 prompt.push_str("\n[repair addendum]\n");
                 prompt.push_str("the previous report was not accepted:\n");
                 // Labelled by what caused the repair: a report criterion

@@ -64,7 +64,7 @@ impl<'a> RunEngine<'a> {
                 // is replaced by the block.
                 Step::Again => {
                     if let Some(model) = progress.unpriced_model.take() {
-                        let machine_toml = crate::paths::machine_settings_path()
+                        let machine_toml = greenlift_core::paths::machine_settings_path()
                             .unwrap_or_else(|_| PathBuf::from("machine.toml")); // detail only names the file
                         return self.block(
                             Reason::BlockedPreflight,
@@ -835,7 +835,7 @@ impl<'a> RunEngine<'a> {
         // itself when no ref holds it, so nothing is lost either way.
         // A full disk is the one failure of it that is not shrugged off:
         // relais's own write failing stops the run (SPEC §10).
-        let named = crate::storage_full::at(crate::storage_full::Site::Ref)
+        let named = greenlift_core::storage_full::at(greenlift_core::storage_full::Site::Ref)
             .map_err(WorkspaceError::Io)
             .and_then(|()| {
                 workspace::name_candidate(self.config.repo_dir, self.run_id.as_str(), index, sha)
@@ -848,7 +848,7 @@ impl<'a> RunEngine<'a> {
                 return Err(e.into());
             }
         }
-        crate::storage_full::at(crate::storage_full::Site::Snapshot)?;
+        greenlift_core::storage_full::at(greenlift_core::storage_full::Site::Snapshot)?;
         let sha_path = self.artifacts.join(format!("candidate-{index}.sha"));
         write_whole(&sha_path, sha.as_bytes())?;
         let patch_path = self.artifacts.join(format!("candidate-{index}.patch"));
@@ -1129,7 +1129,7 @@ impl<'a> RunEngine<'a> {
         //
         // An inspection's tree is always unchanged: what it produces is
         // its final message, and only an empty one is nothing.
-        let inspecting = self.config.contract.kind() == crate::contract::Kind::Inspect;
+        let inspecting = self.config.contract.kind() == greenlift_core::contract::Kind::Inspect;
         let unchanged = match progress.last_candidate.as_deref() {
             Some(previous) => previous == candidate.sha,
             None => identical,
@@ -1176,7 +1176,7 @@ impl<'a> RunEngine<'a> {
             ) {
                 Carry::Plan(plan) => CheckReuse::Carry(plan),
                 Carry::Refused(why) => {
-                    self.events.emit(crate::protocol::Event::Decision {
+                    self.events.emit(greenlift_core::protocol::Event::Decision {
                         what: "checks_not_carried".to_string(),
                         reason: why.reason(),
                     });
@@ -1401,7 +1401,7 @@ impl<'a> RunEngine<'a> {
         // its objective, whatever the baseline says: a behavioural
         // failure the worker can repair, never an acceptance.
         if identical
-            && self.config.contract.kind() == crate::contract::Kind::Change
+            && self.config.contract.kind() == greenlift_core::contract::Kind::Change
             && !self.config.contract.is_verify()
         {
             failures.push("empty_candidate".into());

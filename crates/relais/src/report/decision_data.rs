@@ -11,7 +11,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use chrono::{DateTime, Duration, Utc};
 use serde::Serialize;
 
-use crate::ids::TaskId;
 use crate::learn::decision_label::{
     label_decisions, DecisionLabel, DecisionLabelSource, LabelledDecision,
     DECISION_LABEL_POLICY_VERSION,
@@ -19,6 +18,7 @@ use crate::learn::decision_label::{
 use crate::learn::revert;
 use crate::ledger::{Ledger, LedgerError, RevertedReport};
 use crate::outcome::SOURCE_ORCHESTRATOR;
+use greenlift_core::ids::TaskId;
 
 /// Yes and no rows the test split must hold, each (plan 4c).
 pub const FLOOR_PER_CLASS: usize = 30;
@@ -335,7 +335,7 @@ impl DecisionLabels {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ids::RunId;
+    use greenlift_core::ids::RunId;
     use DecisionLabelSource as S;
 
     fn row(label: DecisionLabel, raised_at: &str) -> LabelledDecision {
@@ -526,7 +526,7 @@ mod tests {
     /// by the orchestrator only, task c by a bare `cli` call.
     #[test]
     fn the_ledger_fixture_prints_agreement_one_of_two_and_coverage_one_of_one() {
-        let dir = crate::test_support::temp_dir("report-decision-agreement");
+        let dir = greenlift_core::test_support::temp_dir("report-decision-agreement");
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
         let record = |run: &str, task: &str, source: &str| {
             let (run, task) = (RunId::from_stored(run), TaskId::from_stored(task));

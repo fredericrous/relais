@@ -363,8 +363,8 @@ pub fn own_session(command: Command) -> Command {
 /// A fresh pseudo-terminal for the verification terminal tests: its master
 /// and its slave, neither made the caller's controlling terminal. Panics
 /// when the machine has none, so a test fails rather than skips.
-#[cfg(all(test, unix))]
-pub(crate) fn open_test_pty() -> (std::os::fd::OwnedFd, std::os::fd::OwnedFd) {
+#[cfg(all(any(test, feature = "testing"), unix))]
+pub fn open_test_pty() -> (std::os::fd::OwnedFd, std::os::fd::OwnedFd) {
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
     // ptsname returns a static buffer shared by every thread, and tests run
     // in parallel: one call at a time.
@@ -391,8 +391,8 @@ pub(crate) fn open_test_pty() -> (std::os::fd::OwnedFd, std::os::fd::OwnedFd) {
 /// session and takes its stdin, a pseudo-terminal slave, as its controlling
 /// terminal, the way an interactive shell holds one; its group is then the
 /// terminal's foreground group.
-#[cfg(all(test, unix))]
-pub(crate) fn take_terminal_on_spawn(mut command: Command) -> Command {
+#[cfg(all(any(test, feature = "testing"), unix))]
+pub fn take_terminal_on_spawn(mut command: Command) -> Command {
     use std::os::unix::process::CommandExt;
     // SAFETY: setsid and ioctl are async-signal-safe; stdin is already the
     // slave when this runs.
@@ -738,7 +738,7 @@ impl LockFile {
 
     /// [`LockFile::try_acquire`], with the file created 0600 on Unix. A lock
     /// file that already exists keeps its mode: only creation sets it.
-    pub(crate) fn try_acquire_private(path: &Path) -> io::Result<Option<Self>> {
+    pub fn try_acquire_private(path: &Path) -> io::Result<Option<Self>> {
         #[cfg(unix)]
         let options = {
             use std::os::unix::fs::OpenOptionsExt;

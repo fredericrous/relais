@@ -11,11 +11,11 @@ use super::outcome::operational;
 use super::outcome::CliError;
 use super::outcome::CliOutcome;
 use super::recipe::missing_grant_text;
-use relais::contract::TaskContract;
-use relais::ids::TaskId;
+use greenlift_core::contract::TaskContract;
+use greenlift_core::ids::TaskId;
+use greenlift_core::paths;
 use relais::learn::predict::RegistryPredictor;
 use relais::ledger::Ledger;
-use relais::paths;
 use relais::policy::effective_authority;
 use relais::policy::EffectiveAuthority;
 use relais::policy::MachineSettings;
@@ -489,7 +489,10 @@ pub(crate) fn task_identity(
     contract: &TaskContract,
 ) -> TaskId {
     task_override.unwrap_or_else(|| {
-        relais::ids::derive_task_id(&relais::policy::repo_key(repo_identity), &contract.hash())
+        greenlift_core::ids::derive_task_id(
+            &relais::policy::repo_key(repo_identity),
+            &contract.hash(),
+        )
     })
 }
 

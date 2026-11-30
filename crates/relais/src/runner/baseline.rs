@@ -92,7 +92,7 @@ impl<'a> RunEngine<'a> {
                 .artifacts_dir
                 .parent()
                 .unwrap_or(&self.config.artifacts_dir)
-                .join(crate::paths::BASELINE_CACHE_DIR),
+                .join(greenlift_core::paths::BASELINE_CACHE_DIR),
         );
         // The key names the toolchain the checks actually run on: a
         // `rustup update` changes the verdict, and the old key would
@@ -540,12 +540,12 @@ impl<'a> RunEngine<'a> {
         fields.remove("from_candidate");
         fields.remove("decomposition");
         let text = serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?;
-        crate::contract::TaskContract::from_json_str(&text)
+        greenlift_core::contract::TaskContract::from_json_str(&text)
             .map_err(|e| format!("the verify contract does not validate: {e}"))?;
         let path = self
             .artifacts
             .join(format!("verify-candidate-{}.json", kept.index));
-        crate::fsutil::write_atomic(&path, &text)
+        greenlift_core::fsutil::write_atomic(&path, &text)
             .map_err(|e| format!("{}: {e}", path.display()))?;
         Ok(path)
     }

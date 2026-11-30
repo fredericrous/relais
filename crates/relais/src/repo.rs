@@ -134,7 +134,10 @@ pub fn is_linked_worktree(root: &Path) -> Option<bool> {
 /// the run blocks on the missing grant rather than running under someone
 /// else's review.
 fn git_answer(root: &Path, args: &[&str]) -> Option<String> {
-    let output = crate::git::git_command(root).args(args).output().ok()?;
+    let output = greenlift_core::git::git_command(root)
+        .args(args)
+        .output()
+        .ok()?;
     if !output.status.success() {
         return None;
     }
@@ -320,8 +323,8 @@ mod tests {
     /// Pid AND an in-process counter, pre-cleaned: two tests of this
     /// file run in parallel threads of one process, and a pid-only name
     /// makes them share a directory (P12).
-    fn temp_dir(label: &str) -> crate::test_support::TempDir {
-        crate::test_support::temp_dir(label)
+    fn temp_dir(label: &str) -> greenlift_core::test_support::TempDir {
+        greenlift_core::test_support::temp_dir(label)
     }
 
     #[test]
@@ -401,7 +404,7 @@ mod tests {
     }
 
     fn git(dir: &Path, args: &[&str]) {
-        let output = crate::git::git_command(dir)
+        let output = greenlift_core::git::git_command(dir)
             .args(args)
             .output()
             .expect("git runs");

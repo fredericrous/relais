@@ -17,7 +17,7 @@ export const ANSWERS = ['approve', 'revise', 'review-parts', 'reject', 'salvaged
 
 // The eight task types a contract may declare (relais TaskType, taxonomy
 // version 1), in the order the Rust list has them. A plugin test pins this
-// to `TaskType::DECLARABLE` in crates/relais/src/contract/mod.rs; relais
+// to `TaskType::DECLARABLE` in crates/greenlift-core/src/contract/mod.rs; relais
 // refuses any other spelling.
 export const TASK_TYPES = ['report', 'mechanical', 'pattern', 'review-fix', 'feature', 'refactor', 'ui', 'infra'] as const
 

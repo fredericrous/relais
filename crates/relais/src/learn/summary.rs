@@ -487,7 +487,9 @@ mod tests {
         let mut report = report();
         report.counterfactual_gap = Some(CounterfactualGap {
             tasks: 99_999,
-            estimate: Some(crate::money::MicroUsd::from_micros(123_456_789_012)),
+            estimate: Some(greenlift_core::money::MicroUsd::from_micros(
+                123_456_789_012,
+            )),
             basis: "priced".into(),
         });
         let text = report.render();

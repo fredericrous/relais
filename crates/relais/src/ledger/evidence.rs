@@ -4,7 +4,7 @@ use std::path::Path;
 
 use rusqlite::{params, OptionalExtension};
 
-use crate::ids::RunId;
+use greenlift_core::ids::RunId;
 
 use super::{parse_state, Ledger, LedgerError, Result, Transition};
 

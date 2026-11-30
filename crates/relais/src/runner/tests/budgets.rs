@@ -856,7 +856,7 @@ fn a_spent_admission_wait_blocks_the_repair_even_though_the_total_covers_its_flo
     // timed-out check ends the run on the budget before any repair is asked.
     // Real time: only the queue loop's own poll sleep.
     let skew = Arc::new(std::sync::atomic::AtomicI64::new(0));
-    let marker = crate::test_support::temp_dir("floor-marker").join("check-ran");
+    let marker = greenlift_core::test_support::temp_dir("floor-marker").join("check-ran");
     let fixture = Fixture::with_clock(Box::new(SkewClock {
         skew: Arc::clone(&skew),
         after_marker: Some((marker.clone(), 120)),
@@ -1120,7 +1120,7 @@ fn with_running_engine<R>(fixture: &Fixture, then: impl FnOnce(&mut RunEngine<'_
             &engine.run_id,
             "/repo",
             None,
-            &crate::ids::TaskId::from_stored("t"),
+            &greenlift_core::ids::TaskId::from_stored("t"),
             "rk",
         )
         .expect("insert");

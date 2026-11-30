@@ -8,15 +8,15 @@ use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Output, Stdio};
 
-use relais::contract::{TaskContract, TaskType};
-use relais::ids::{RunId, TaskId};
+use greenlift_core::contract::{TaskContract, TaskType};
+use greenlift_core::ids::{RunId, TaskId};
+use greenlift_core::test_support::short_temp_dir;
 use relais::ledger::{Ledger, TaskTypeSource};
-use relais::test_support::short_temp_dir;
 
 const BIN: &str = env!("CARGO_BIN_EXE_relais");
 
 struct World {
-    _scratch: relais::test_support::TempDir,
+    _scratch: greenlift_core::test_support::TempDir,
     root: PathBuf,
     state: PathBuf,
     /// Released only after the scratch directory is gone, so the cap bounds
@@ -341,8 +341,8 @@ fn settled_replay(
     world: &World,
     name: &str,
     outcome: relais::ledger::TrialOutcome,
-) -> relais::ids::TrialId {
-    use relais::ids::TrialId;
+) -> greenlift_core::ids::TrialId {
+    use greenlift_core::ids::TrialId;
     let ledger = world.ledger();
     world.add_task(&ledger, name, "o", None);
     let trial_id = TrialId::from_stored(format!("trial-{name}"));
@@ -376,7 +376,7 @@ fn settled_replay(
 
 fn stored_truth(
     world: &World,
-    trial: &relais::ids::TrialId,
+    trial: &greenlift_core::ids::TrialId,
 ) -> Option<relais::ledger::GroundTruth> {
     world
         .ledger()

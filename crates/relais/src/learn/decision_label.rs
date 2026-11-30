@@ -8,10 +8,10 @@
 //! decision rule changes without re-fingerprinting the run dataset.
 //! [`label_decisions`] is the thin reader that feeds it from the ledger.
 
-use crate::ids::{RunId, TaskId};
 use crate::ledger::{IntentReview, Ledger, LedgerError};
-use crate::lifecycle::{Reason, State};
 use crate::outcome::{OutcomeKind, SOURCE_ORCHESTRATOR};
+use greenlift_core::ids::{RunId, TaskId};
+use greenlift_core::lifecycle::{Reason, State};
 
 use super::dataset::outcome_stands;
 use super::revert;

@@ -5,11 +5,11 @@ use std::path::PathBuf;
 
 use rusqlite::{params, OptionalExtension, Transaction};
 
-use crate::contract::TaskContract;
-use crate::ids::{PackageId, RunId, TaskId, TrialId};
-use crate::lifecycle::{RunPurpose, State, UsagePhase};
 use crate::policy::Tier;
 use crate::route::RoutedBy;
+use greenlift_core::contract::TaskContract;
+use greenlift_core::ids::{PackageId, RunId, TaskId, TrialId};
+use greenlift_core::lifecycle::{RunPurpose, State, UsagePhase};
 
 use super::error::{parse_routed_by, parse_run_purpose, parse_state, parse_tier};
 use super::task_types;
@@ -20,7 +20,7 @@ use super::{Ledger, LedgerError, Result};
 /// reconstructed for a run that predates the task spine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TaskOrigin {
-    /// Minted by [`crate::ids::derive_task_id`] when a run dispatched.
+    /// Minted by [`greenlift_core::ids::derive_task_id`] when a run dispatched.
     Created,
     /// Reconstructed by the v4 migration for a run written before tasks
     /// existed: `task-legacy-<root run id>`, one per pre-existing tree.
@@ -196,7 +196,7 @@ impl Ledger {
     pub fn record_candidate_input(
         &self,
         run: &RunId,
-        candidate: &crate::contract::ResolvedCandidate,
+        candidate: &greenlift_core::contract::ResolvedCandidate,
     ) -> Result<()> {
         self.conn.execute(
             "INSERT OR IGNORE INTO candidate_inputs
@@ -221,7 +221,7 @@ impl Ledger {
     pub fn candidate_input(
         &self,
         run: &RunId,
-    ) -> Result<Option<crate::contract::ResolvedCandidate>> {
+    ) -> Result<Option<greenlift_core::contract::ResolvedCandidate>> {
         Ok(self
             .conn
             .query_row(
@@ -230,7 +230,7 @@ impl Ledger {
                    FROM candidate_inputs WHERE run_id = ?1",
                 [run.as_str()],
                 |row| {
-                    Ok(crate::contract::ResolvedCandidate {
+                    Ok(greenlift_core::contract::ResolvedCandidate {
                         source_run: row.get(0)?,
                         index: row.get::<_, i64>(1)? as u32,
                         candidate_commit: row.get(2)?,
@@ -702,7 +702,7 @@ impl Ledger {
         root_session: Option<&str>,
         task: &TaskId,
         repo_key: &str,
-        declared: Option<crate::contract::TaskType>,
+        declared: Option<greenlift_core::contract::TaskType>,
     ) -> Result<()> {
         let now = self.now();
         let tx = self.write_tx()?;
@@ -715,7 +715,7 @@ impl Ledger {
                     task.as_str(),
                     task_type.as_str(),
                     task_types::TaskTypeSource::Declared.as_str(),
-                    crate::contract::TASK_TYPE_TAXONOMY_VERSION
+                    greenlift_core::contract::TASK_TYPE_TAXONOMY_VERSION
                 ],
             )?;
         }

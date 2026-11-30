@@ -324,7 +324,7 @@ fn next_anywhere<R: Reservations + ?Sized>(
 mod tests {
     use super::*;
     use crate::programme::model::Mode;
-    use crate::test_support::short_temp_dir;
+    use greenlift_core::test_support::short_temp_dir;
     use std::path::Path;
 
     const NOW: i64 = 1_800_000_000;
@@ -377,7 +377,7 @@ mod tests {
     }
 
     struct Fixture {
-        scratch: crate::test_support::TempDir,
+        scratch: greenlift_core::test_support::TempDir,
         store: Store,
     }
 

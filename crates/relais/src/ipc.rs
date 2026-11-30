@@ -79,7 +79,7 @@ impl Listener {
 /// The errno spellings belong to `procs`, the one module that names a
 /// platform API (`boundaries.own-the-interface`).
 pub fn out_of_descriptors(error: &io::Error) -> bool {
-    crate::procs::out_of_descriptors(error)
+    greenlift_core::procs::out_of_descriptors(error)
 }
 
 /// Make a directory owner-only, and prove it. A 0600 endpoint inside a
@@ -126,7 +126,7 @@ impl Stream {
     /// coordinator's own uid; this is for reporting who that was.
     #[cfg(unix)]
     pub fn peer_uid(&self) -> io::Result<u32> {
-        crate::procs::peer_uid(&self.inner)
+        greenlift_core::procs::peer_uid(&self.inner)
     }
 }
 
@@ -175,7 +175,7 @@ mod imp {
             // group and other entirely is what the socket needs — its
             // base mode is 0666, so the inode is 0600 either way.
             let listener = {
-                let _mask = crate::procs::narrow_umask(0o077);
+                let _mask = greenlift_core::procs::narrow_umask(0o077);
                 std::os::unix::net::UnixListener::bind(path)?
             };
             // Permission-restricted local socket (SPEC §23): the owner only.
@@ -206,7 +206,10 @@ mod imp {
             // from another uid is never this coordinator's business —
             // and the protocol it would be speaking includes `shutdown`
             // and `cancel_run` (A8). Checked before a byte is read.
-            check_peer(crate::procs::peer_uid(&stream)?, crate::procs::uid())?;
+            check_peer(
+                greenlift_core::procs::peer_uid(&stream)?,
+                greenlift_core::procs::uid(),
+            )?;
             Ok(stream)
         }
     }
@@ -391,8 +394,8 @@ mod tests {
     use super::*;
     use std::io::{BufRead, BufReader};
 
-    fn endpoint(tag: &str) -> (crate::test_support::TempDir, std::path::PathBuf) {
-        let dir = crate::test_support::short_temp_dir(&format!("ipc-{tag}"));
+    fn endpoint(tag: &str) -> (greenlift_core::test_support::TempDir, std::path::PathBuf) {
+        let dir = greenlift_core::test_support::short_temp_dir(&format!("ipc-{tag}"));
         let path = dir.join("endpoint");
         (dir, path)
     }
@@ -472,7 +475,7 @@ mod tests {
             move || Stream::connect(&path).expect("connect")
         });
         let accepted = listener.accept().expect("accept").expect("a connection");
-        assert!(accepted.peer_uid().expect("peer uid") == crate::procs::uid());
+        assert!(accepted.peer_uid().expect("peer uid") == greenlift_core::procs::uid());
         drop(connecting.join().expect("client"));
         // And the rule itself: our own uid passes, anything else does
         // not — root included, which is somebody else's session.

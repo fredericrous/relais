@@ -51,12 +51,12 @@ pub(super) fn mandatory_holdout_contract(fixture: &Fixture) -> TaskContract {
 
 pub(super) fn holdout_contract(fixture: &Fixture, mandatory: bool) -> TaskContract {
     let mut contract = fixture.contract(Review::Off);
-    contract.acceptance = vec![crate::acceptance::AcceptanceEntry::Declared(
-        crate::acceptance::DeclaredCriterion {
+    contract.acceptance = vec![greenlift_core::acceptance::AcceptanceEntry::Declared(
+        greenlift_core::acceptance::DeclaredCriterion {
             statement: STATEMENT.into(),
             id: None,
             mandatory,
-            evidence: crate::acceptance::Evidence::Holdout {
+            evidence: greenlift_core::acceptance::Evidence::Holdout {
                 name: "escaping".into(),
             },
         },
@@ -1013,12 +1013,12 @@ fn a_failed_holdout_beside_another_gap_is_named_in_the_gap_stop() {
     let mut contract = holdout_contract(&fixture, true);
     contract
         .acceptance
-        .push(crate::acceptance::AcceptanceEntry::Declared(
-            crate::acceptance::DeclaredCriterion {
+        .push(greenlift_core::acceptance::AcceptanceEntry::Declared(
+            greenlift_core::acceptance::DeclaredCriterion {
                 statement: "a person signs off".into(),
                 id: None,
                 mandatory: true,
-                evidence: crate::acceptance::Evidence::HumanSignOff,
+                evidence: greenlift_core::acceptance::Evidence::HumanSignOff,
             },
         ));
     let backend = counting_worker(Arc::default(), Arc::default());
@@ -2037,7 +2037,7 @@ fn a_successor_of_a_successor_is_judged_by_the_first_runs_frozen_definition() {
 fn attaching(declared: HoldoutDecl) -> HoldoutDecl {
     HoldoutDecl {
         attach: Some(crate::policy::HoldoutAttach {
-            task_types: vec![crate::contract::TaskType::Feature],
+            task_types: vec![greenlift_core::contract::TaskType::Feature],
             paths: vec!["src/**".into()],
         }),
         ..declared
@@ -2047,15 +2047,15 @@ fn attaching(declared: HoldoutDecl) -> HoldoutDecl {
 /// A feature contract scoped to `src/**` whose criteria are `acceptance`.
 fn feature_contract(
     fixture: &Fixture,
-    acceptance: Vec<crate::acceptance::AcceptanceEntry>,
+    acceptance: Vec<greenlift_core::acceptance::AcceptanceEntry>,
 ) -> TaskContract {
     let mut contract = fixture.contract(Review::Off);
-    contract.task_type = Some(crate::contract::TaskType::Feature);
+    contract.task_type = Some(greenlift_core::contract::TaskType::Feature);
     contract.acceptance = acceptance;
     contract
 }
 
-fn bare_acceptance() -> Vec<crate::acceptance::AcceptanceEntry> {
+fn bare_acceptance() -> Vec<greenlift_core::acceptance::AcceptanceEntry> {
     vec!["src/main.rs no longer exists".into()]
 }
 
@@ -2243,12 +2243,12 @@ fn a_contract_criterion_with_the_attached_id_is_refused_before_any_worker() {
     let repo = fixture.repo_policy(vec![passing_check()], 3);
     let settings = attach_settings(&fixture, &writes(PASSING));
     let mut acceptance = bare_acceptance();
-    acceptance.push(crate::acceptance::AcceptanceEntry::Declared(
-        crate::acceptance::DeclaredCriterion {
+    acceptance.push(greenlift_core::acceptance::AcceptanceEntry::Declared(
+        greenlift_core::acceptance::DeclaredCriterion {
             statement: "the contract's own criterion".into(),
             id: Some("attached:escaping".into()),
             mandatory: true,
-            evidence: crate::acceptance::Evidence::LlmReview,
+            evidence: greenlift_core::acceptance::Evidence::LlmReview,
         },
     ));
     let contract = feature_contract(&fixture, acceptance);
@@ -2326,13 +2326,15 @@ fn settings_with(
     settings
 }
 
-fn named_criterion(name: &str) -> crate::acceptance::AcceptanceEntry {
-    crate::acceptance::AcceptanceEntry::Declared(crate::acceptance::DeclaredCriterion {
-        statement: format!("the {name} holdout passes"),
-        id: None,
-        mandatory: true,
-        evidence: crate::acceptance::Evidence::Holdout { name: name.into() },
-    })
+fn named_criterion(name: &str) -> greenlift_core::acceptance::AcceptanceEntry {
+    greenlift_core::acceptance::AcceptanceEntry::Declared(
+        greenlift_core::acceptance::DeclaredCriterion {
+            statement: format!("the {name} holdout passes"),
+            id: None,
+            mandatory: true,
+            evidence: greenlift_core::acceptance::Evidence::Holdout { name: name.into() },
+        },
+    )
 }
 
 fn store_vanishing_worker(store_dir: std::path::PathBuf) -> MockBackend {
@@ -2831,11 +2833,14 @@ fn a_holdout_that_times_out_then_passes_is_flaky_and_keeps_both_attempts() {
     let [first, second] = run.attempts.as_slice() else {
         panic!("{:?}", run.attempts);
     };
-    assert_eq!(first.ended.recorded(), Some(crate::procs::Ended::TimedOut));
+    assert_eq!(
+        first.ended.recorded(),
+        Some(greenlift_core::procs::Ended::TimedOut)
+    );
     assert!(!first.clipped, "{first:?}");
     assert_eq!(
         second.ended.recorded(),
-        Some(crate::procs::Ended::Exited(0))
+        Some(greenlift_core::procs::Ended::Exited(0))
     );
     let first_log = first.log.as_deref().expect("the first attempt's kept log");
     assert!(first_log.ends_with("log-attempt1.txt"), "{first_log}");
@@ -3064,7 +3069,7 @@ fn one_preflight_asks_the_store_once_and_freezes_every_holdout_at_that_commit() 
     let (store, store_sha) = store_with(&fixture, &borrowed);
     confirm_store_holdout(&fixture, &store_settings(&store), "one");
     confirm_store_holdout(&fixture, &store_settings(&store), "two");
-    let asked_before = crate::test_support::fetch_count::asks_of(&store);
+    let asked_before = greenlift_core::test_support::fetch_count::asks_of(&store);
     let backend = counting_worker(Arc::default(), Arc::default());
     let outcome = fixture.execute_with_holdouts(
         store_settings(&store),
@@ -3077,7 +3082,7 @@ fn one_preflight_asks_the_store_once_and_freezes_every_holdout_at_that_commit() 
         "{outcome:?}"
     );
     assert_eq!(
-        crate::test_support::fetch_count::asks_of(&store) - asked_before,
+        greenlift_core::test_support::fetch_count::asks_of(&store) - asked_before,
         1
     );
     let frozen = fixture
@@ -3099,7 +3104,10 @@ fn preflights_at_one_commit_fetch_the_store_once_and_concurrent_ones_leave_one_t
     for run in ["first", "second"] {
         crate::holdout::discover(&settings, &repo, &cache, run).expect("discovered");
     }
-    assert_eq!(crate::test_support::fetch_count::of(&cache.join(&sha)), 1);
+    assert_eq!(
+        greenlift_core::test_support::fetch_count::of(&cache.join(&sha)),
+        1
+    );
 
     let concurrent_cache = fixture.dir.join("concurrent-cache");
     std::thread::scope(|scope| {

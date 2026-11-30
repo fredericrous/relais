@@ -19,9 +19,9 @@ use super::types::{
     TicketAnswer, TicketRequest, DECISION_GRANT_TTL_SECS,
 };
 use super::{Selection, SharedState, SharedStateError};
-use crate::ids::RunId;
-use crate::money::MicroUsd;
 use crate::policy::MachineSettings;
+use greenlift_core::ids::RunId;
+use greenlift_core::money::MicroUsd;
 
 /// A fresh machine's settings: the schema line and nothing else.
 fn bare_settings() -> String {
@@ -816,7 +816,7 @@ mod tests {
         Actor, Claim, Clock, DecisionAnswer, Ledger, NewIntent, RecordedVia, SuccessorProcess,
         Transition, CLAIM_GRACE_SECONDS,
     };
-    use crate::lifecycle::{Reason, State};
+    use greenlift_core::lifecycle::{Reason, State};
     use std::sync::atomic::AtomicI64;
 
     /// A ledger clock a test moves by hand.
@@ -835,8 +835,14 @@ mod tests {
     }
 
     /// A ledger on a hand clock with `run-a` waiting on a decision.
-    fn waiting(label: &str) -> (Ledger, Arc<AtomicI64>, crate::test_support::TempDir) {
-        let dir = crate::test_support::temp_dir(&format!("fake-node-{label}"));
+    fn waiting(
+        label: &str,
+    ) -> (
+        Ledger,
+        Arc<AtomicI64>,
+        greenlift_core::test_support::TempDir,
+    ) {
+        let dir = greenlift_core::test_support::temp_dir(&format!("fake-node-{label}"));
         let seconds = Arc::new(AtomicI64::new(0));
         let ledger = Ledger::open_with_clock(
             &dir.join("ledger.sqlite"),
@@ -848,7 +854,7 @@ mod tests {
                 &run("run-a"),
                 "/r",
                 None,
-                &crate::ids::TaskId::from_stored("task-a"),
+                &greenlift_core::ids::TaskId::from_stored("task-a"),
                 "rk",
             )
             .expect("run");
@@ -1131,7 +1137,7 @@ mod tests {
     #[test]
     fn a_claim_file_refusal_after_a_shared_grant_gives_the_ticket_back() {
         use crate::programme::claim::{ClaimKey, Contest, Store, Taken, LOCK_WAIT};
-        let dir = crate::test_support::temp_dir("fake-node-ticket");
+        let dir = greenlift_core::test_support::temp_dir("fake-node-ticket");
         let store = Store::in_state_dir(&dir);
         let key = ClaimKey {
             repo_key: "rk".into(),
@@ -1183,7 +1189,7 @@ mod tests {
     fn a_failed_local_promote_puts_the_shared_pointer_back() {
         use crate::learn::fixtures::{artifact, evaluation};
         use crate::learn::registry::Registry;
-        let dir = crate::test_support::temp_dir("fake-node-promote");
+        let dir = greenlift_core::test_support::temp_dir("fake-node-promote");
         let registry_dir = dir.join("registry");
         let registry = Registry::open(&registry_dir).expect("registry");
         registry
@@ -1200,7 +1206,8 @@ mod tests {
         // The lock file exists before the directory turns read-only: only
         // the pointer writes fail, after the shared swap.
         drop(
-            crate::procs::LockFile::try_acquire(&registry_dir.join(".pointer.lock")).expect("lock"),
+            greenlift_core::procs::LockFile::try_acquire(&registry_dir.join(".pointer.lock"))
+                .expect("lock"),
         );
         read_only(0o555);
         let swap = node::swap_registry_pointer(&state, &registry, None, &evaluated);
@@ -1217,9 +1224,9 @@ mod tests {
 
     /// A registry with `art-z` promoted then `art-a` (so `art-a` is active
     /// and `art-z` previous) and `art-b` stored, all with passing evidence.
-    fn three_artifacts(label: &str) -> (Registry, crate::test_support::TempDir) {
+    fn three_artifacts(label: &str) -> (Registry, greenlift_core::test_support::TempDir) {
         use crate::learn::fixtures::{artifact, evaluation};
-        let dir = crate::test_support::temp_dir(label);
+        let dir = greenlift_core::test_support::temp_dir(label);
         let registry = Registry::open(&dir.join("registry")).expect("registry");
         for id in ["art-z", "art-a", "art-b"] {
             registry
@@ -1288,10 +1295,11 @@ mod tests {
     #[test]
     fn a_held_pointer_lock_refuses_both_paths_and_moves_nothing() {
         let (registry, dir) = three_artifacts("pointer-lock");
-        let _held =
-            crate::procs::LockFile::try_acquire(&dir.join("registry").join(".pointer.lock"))
-                .expect("lock")
-                .expect("free");
+        let _held = greenlift_core::procs::LockFile::try_acquire(
+            &dir.join("registry").join(".pointer.lock"),
+        )
+        .expect("lock")
+        .expect("free");
         let b = registry.evaluated("art-b").expect("evidence");
         let fake = FakeState::new();
         fake.swap_registry_pointer(None, Some("art-a"))
@@ -1428,7 +1436,7 @@ mod tests {
     #[test]
     fn a_session_end_gives_back_the_shared_work_and_keeps_the_handoff() {
         use crate::programme::claim::{ClaimKey, Contest, Store, LOCK_WAIT};
-        let dir = crate::test_support::temp_dir("fake-node-session");
+        let dir = greenlift_core::test_support::temp_dir("fake-node-session");
         let store = Store::in_state_dir(&dir);
         let key = ClaimKey {
             repo_key: "rk".into(),
@@ -1484,7 +1492,7 @@ mod tests {
     #[test]
     fn a_shared_handoff_hold_skips_the_ticket_and_the_claim_file_is_untouched() {
         use crate::programme::claim::{ClaimKey, Store, LOCK_WAIT};
-        let dir = crate::test_support::temp_dir("fake-node-handoff");
+        let dir = greenlift_core::test_support::temp_dir("fake-node-handoff");
         let store = Store::in_state_dir(&dir);
         let key = ClaimKey {
             repo_key: "rk".into(),
@@ -1508,7 +1516,7 @@ mod tests {
     #[test]
     fn a_kept_handoff_moves_the_claim_files_end_to_the_retrys_lease() {
         use crate::programme::claim::{ClaimKey, Store, HANDOFF_HOLD_SECS as HOLD, LOCK_WAIT};
-        let dir = crate::test_support::temp_dir("fake-node-kept-handoff");
+        let dir = greenlift_core::test_support::temp_dir("fake-node-kept-handoff");
         let store = Store::in_state_dir(&dir);
         let key = ClaimKey {
             repo_key: "rk".into(),
@@ -1544,7 +1552,7 @@ mod tests {
     #[test]
     fn an_empty_programmes_kept_handoff_keeps_its_shared_hold() {
         use crate::programme::claim::{ClaimKey, EmptyProgramme, Store};
-        let dir = crate::test_support::temp_dir("fake-node-empty-kept");
+        let dir = greenlift_core::test_support::temp_dir("fake-node-empty-kept");
         let store = Store::in_state_dir(&dir);
         let key = ClaimKey {
             repo_key: "rk".into(),
@@ -1630,7 +1638,7 @@ mod tests {
     }
 
     /// The store-wide claims log becomes a directory, so its append fails.
-    fn break_the_claims_log(dir: &crate::test_support::TempDir) {
+    fn break_the_claims_log(dir: &greenlift_core::test_support::TempDir) {
         let log = dir.join("claims").join("log.jsonl");
         std::fs::remove_file(&log).expect("log exists");
         std::fs::create_dir(&log).expect("directory in its place");
@@ -1641,13 +1649,13 @@ mod tests {
     fn a_reserved_handoff_to_retry(
         name: &str,
     ) -> (
-        crate::test_support::TempDir,
+        greenlift_core::test_support::TempDir,
         crate::programme::claim::Store,
         crate::programme::claim::ClaimKey,
         FakeState,
     ) {
         use crate::programme::claim::{ClaimKey, Store, HANDOFF_HOLD_SECS as HOLD, LOCK_WAIT};
-        let dir = crate::test_support::temp_dir(name);
+        let dir = greenlift_core::test_support::temp_dir(name);
         let store = Store::in_state_dir(&dir);
         let key = ClaimKey {
             repo_key: "rk".into(),
@@ -1749,7 +1757,7 @@ mod tests {
     #[test]
     fn a_file_that_is_not_my_handoff_gives_the_shared_grant_back() {
         use crate::programme::claim::{ClaimKey, Contest, Store, LOCK_WAIT};
-        let dir = crate::test_support::temp_dir("fake-node-not-mine");
+        let dir = greenlift_core::test_support::temp_dir("fake-node-not-mine");
         let store = Store::in_state_dir(&dir);
         let key = ClaimKey {
             repo_key: "rk".into(),

@@ -11,12 +11,12 @@ use super::{
     PatchBasis, PendingEvidence, Progress, Reason, RepairFailure, ReviewOutcome, ReviewRequest,
     RunEngine, RunError, RunOutcome, State, Step, Terminal, Verified, VerifyFailure,
 };
-use crate::acceptance::Evidence;
-use crate::contract::Kind;
 use crate::ledger::{EvidenceKind, EvidenceOrigin, IntentReview, VerificationSnapshot};
 use crate::policy::EffectiveAuthority;
 use crate::route::Recipe;
 use crate::verify::{self, amont_gaps, Receipt, VerificationReport};
+use greenlift_core::acceptance::Evidence;
+use greenlift_core::contract::Kind;
 
 /// What `candidate_receipt` builds a receipt from.
 struct CandidateReceiptInput<'a> {
@@ -368,7 +368,7 @@ impl<'a> RunEngine<'a> {
             Ok(None) => Ok(inherited(inherited_files)),
             Err(e) => {
                 self.events
-                    .emit(crate::protocol::Event::EnvironmentWarning {
+                    .emit(greenlift_core::protocol::Event::EnvironmentWarning {
                         what: "review_successor_patch_unavailable".to_string(),
                         detail: format!(
                             "the successor's own patch could not be prepared, so the full patch \
@@ -400,7 +400,7 @@ impl<'a> RunEngine<'a> {
             return Ok(None);
         }
         let Some(cleared_by) = self.config.ledger.review_cleared(
-            &crate::ids::RunId::from_stored(prepared.resolved.source_run.clone()),
+            &greenlift_core::ids::RunId::from_stored(prepared.resolved.source_run.clone()),
             &tree,
             &super::review::rules_sha256(&preflight.manifest.guidance),
         )?
@@ -412,7 +412,7 @@ impl<'a> RunEngine<'a> {
         if own.trim().is_empty() {
             return Ok(None);
         }
-        crate::storage_full::at(crate::storage_full::Site::Patch)?;
+        greenlift_core::storage_full::at(greenlift_core::storage_full::Site::Patch)?;
         let path = self
             .artifacts
             .join(format!("candidate-{}.successor.patch", candidate.index));
@@ -749,13 +749,14 @@ impl<'a> RunEngine<'a> {
             .map(|outcome| outcome.carried(plan.from))
             .collect();
         for outcome in &carried {
-            self.events.emit(crate::protocol::Event::CheckCarried {
-                label: outcome.label.clone(),
-                from: outcome
-                    .carried_from
-                    .clone()
-                    .unwrap_or_else(|| plan.from.to_owned()),
-            });
+            self.events
+                .emit(greenlift_core::protocol::Event::CheckCarried {
+                    label: outcome.label.clone(),
+                    from: outcome
+                        .carried_from
+                        .clone()
+                        .unwrap_or_else(|| plan.from.to_owned()),
+                });
         }
         if let Some(origin) = carried
             .first()
@@ -767,7 +768,7 @@ impl<'a> RunEngine<'a> {
                 .collect();
             let rerun_labels: Vec<&str> =
                 fresh.iter().map(|outcome| outcome.label.as_str()).collect();
-            self.events.emit(crate::protocol::Event::Decision {
+            self.events.emit(greenlift_core::protocol::Event::Decision {
                 what: "checks_carried".to_string(),
                 reason: carried_reason(origin, &carried_labels, &rerun_labels),
             });
@@ -888,9 +889,10 @@ impl<'a> RunEngine<'a> {
                     // `setup_cut_by_budget` first to end on the budget with
                     // the candidate kept.
                     Some(failed) => {
-                        setup_cut = failed.ended.recorded() == Some(crate::procs::Ended::TimedOut)
+                        setup_cut = failed.ended.recorded()
+                            == Some(greenlift_core::procs::Ended::TimedOut)
                             && self.budgets.exhausted().is_some();
-                        self.events.emit(crate::protocol::Event::Decision {
+                        self.events.emit(greenlift_core::protocol::Event::Decision {
                             what: "verification_setup_gap".to_string(),
                             reason: format!(
                                 "setup step {} did not complete ({})",
@@ -1089,7 +1091,8 @@ impl<'a> RunEngine<'a> {
         // and `relais explain` show what settled it and where it came
         // from (SPEC §10, §12).
         for entry in &acceptance {
-            if let Some(crate::acceptance::Evidence::AmontGate { gate }) = entry.evidence() {
+            if let Some(greenlift_core::acceptance::Evidence::AmontGate { gate }) = entry.evidence()
+            {
                 if matches!(gate_coverage.get(gate), Some(Ok(true))) {
                     let criterion_id = entry.id();
                     self.config
@@ -1117,7 +1120,7 @@ impl<'a> RunEngine<'a> {
         // An attached holdout skipped just now has left the ledger.
         let acceptance = self.effective_acceptance().map_err(|e| e.to_string())?;
         for entry in &acceptance {
-            if let Some(crate::acceptance::Evidence::Holdout { name }) = entry.evidence() {
+            if let Some(greenlift_core::acceptance::Evidence::Holdout { name }) = entry.evidence() {
                 let passed = holdouts
                     .iter()
                     .find(|run| run.name == *name && run.outcome == verify::HoldoutVerdict::Passed);

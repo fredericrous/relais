@@ -321,7 +321,7 @@ fn gate_manifest(root: &Path) -> Option<&'static str> {
 fn amont_list(bin: &Path, root: &Path, manifest: &str) -> Result<Vec<Skipped>, String> {
     let mut command = std::process::Command::new(bin);
     command.args(["list", "--json"]).current_dir(root);
-    let end = crate::procs::run_with_timeout(command, AMONT_LIST_TIMEOUT, None, None)
+    let end = greenlift_core::procs::run_with_timeout(command, AMONT_LIST_TIMEOUT, None, None)
         .map_err(|e| format!("amont list --json could not run: {e}"))?;
     if !end.ended.succeeded() {
         return Err(format!(
@@ -604,8 +604,8 @@ mod tests {
     use super::*;
     use crate::policy::RepoPolicy;
 
-    fn repo(label: &str, files: &[(&str, &str)]) -> crate::test_support::TempDir {
-        let dir = crate::test_support::temp_dir(label);
+    fn repo(label: &str, files: &[(&str, &str)]) -> greenlift_core::test_support::TempDir {
+        let dir = greenlift_core::test_support::temp_dir(label);
         std::fs::create_dir_all(&dir).expect("mkdir");
         for (name, text) in files {
             std::fs::write(dir.join(name), text).expect("fixture");
@@ -773,7 +773,7 @@ mod tests {
 
     const AMONT_CONF: &str = "# a comment block cargo test\npre-commit  cargo-test  *.rs  block  cargo test\npre-push  lint  *  warn  make lint\n";
 
-    fn amont_repo(label: &str) -> crate::test_support::TempDir {
+    fn amont_repo(label: &str) -> greenlift_core::test_support::TempDir {
         repo(
             label,
             &[
@@ -798,7 +798,7 @@ mod tests {
         // Exec it once, untimed: macOS assesses a freshly written script on
         // its first direct exec (seconds under load), which would otherwise
         // be charged to AMONT_LIST_TIMEOUT.
-        crate::test_support::prime_script(&bin);
+        greenlift_core::test_support::prime_script(&bin);
         bin
     }
 

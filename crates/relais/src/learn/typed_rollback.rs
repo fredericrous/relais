@@ -27,12 +27,12 @@
 
 use chrono::{DateTime, Utc};
 
-use crate::contract::TaskType;
-use crate::ids::RunId;
 use crate::ledger::{Ledger, LedgerError, LiveRun};
 use crate::policy::{select_highest_enabled_revision, RecipeSpec, RepoPolicy, Tier};
 use crate::route::is_typed_research_change;
 use crate::router::stats::{median, wilson, Z95};
+use greenlift_core::contract::TaskType;
+use greenlift_core::ids::RunId;
 
 /// Fewer live runs than this are no evidence of anything.
 pub const MIN_RUNS: usize = 10;
@@ -332,9 +332,9 @@ pub fn due_rollbacks(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ids::{DispatchId, TaskId};
     use crate::ledger::UsageEvent;
-    use crate::money::{CostCompleteness, CostKind, MicroUsd};
+    use greenlift_core::ids::{DispatchId, TaskId};
+    use greenlift_core::money::{CostCompleteness, CostKind, MicroUsd};
 
     fn runs(accepted: usize, failed: usize, cost: i64) -> Vec<Observed> {
         let one = |accepted| Observed {
@@ -456,7 +456,7 @@ tier = "research"
         ledger: Ledger,
         repo: RepoPolicy,
         count: usize,
-        _dir: crate::test_support::TempDir,
+        _dir: greenlift_core::test_support::TempDir,
     }
 
     /// How a fixture run ended, by the prefix of its id.
@@ -478,7 +478,7 @@ tier = "research"
 
         /// A world whose ledger stamps every row from `clock`.
         fn on_clock(clock: Box<dyn crate::ledger::Clock>) -> Self {
-            let dir = crate::test_support::short_temp_dir("typed-rollback");
+            let dir = greenlift_core::test_support::short_temp_dir("typed-rollback");
             Self {
                 ledger: Ledger::open_with_clock(&dir.join("ledger.sqlite"), clock).expect("ledger"),
                 repo: RepoPolicy::from_toml_str(POLICY).expect("policy parses"),

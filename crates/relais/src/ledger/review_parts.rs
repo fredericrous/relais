@@ -9,7 +9,7 @@
 
 use rusqlite::params;
 
-use crate::ids::RunId;
+use greenlift_core::ids::RunId;
 
 use super::{Ledger, LedgerError, Result};
 

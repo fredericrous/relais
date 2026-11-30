@@ -3,10 +3,10 @@
 //! the shared half's answers, and the spend and publish records an
 //! external primary keeps. None of them is a handle or borrows one.
 
-use crate::ids::RunId;
-use crate::money::MicroUsd;
 use crate::policy::{AutoPromote, AutoPromoteOff, RoutingEnvelope, RoutingOff, TrustGrant};
 use crate::programme::claim::Contest;
+use greenlift_core::ids::RunId;
+use greenlift_core::money::MicroUsd;
 
 /// What kind of caller a [`Principal`] is (an-t12): the person's own
 /// machine, a long-lived node with its own certificate, or one task's pod.

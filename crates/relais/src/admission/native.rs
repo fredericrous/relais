@@ -1242,7 +1242,7 @@ mod tests {
     #[test]
     fn an_agent_the_coordinator_supplies_is_written_to_the_marker_and_its_stop_frees_it() {
         let now = Instant::now();
-        let dir = crate::test_support::temp_dir("orphan-agent-fill");
+        let dir = greenlift_core::test_support::temp_dir("orphan-agent-fill");
         let marker = orphan_marker(&dir);
         let mut state = state();
         admitted(&mut state, "d1", "s1", now);
@@ -1275,7 +1275,7 @@ mod tests {
     #[test]
     fn a_report_naming_a_marker_outside_the_runs_marker_path_is_refused() {
         let now = Instant::now();
-        let dir = crate::test_support::temp_dir("orphan-foreign-marker");
+        let dir = greenlift_core::test_support::temp_dir("orphan-foreign-marker");
         let marker = orphan_marker(&dir);
         let foreign = dir.join("elsewhere.json");
         std::fs::copy(&marker, &foreign).expect("copy");
@@ -1304,7 +1304,7 @@ mod tests {
     fn a_confirmed_marker_drops_the_held_orphan_from_the_table_and_journal() {
         use crate::admission::{Gate, LocalGate};
         let now = Instant::now();
-        let dir = crate::test_support::temp_dir("orphan-release");
+        let dir = greenlift_core::test_support::temp_dir("orphan-release");
         let marker = orphan_marker(&dir);
         let journal = dir.join("inplace-orphans.json");
         let gate = LocalGate::new(ConcurrencyLimits::default(), crate::ledger::now_rfc3339)
@@ -1562,7 +1562,7 @@ mod tests {
         /// the tree.
         #[test]
         fn a_stop_before_the_settle_frees_the_tree() {
-            let dir = crate::test_support::short_temp_dir("orphan-native");
+            let dir = greenlift_core::test_support::short_temp_dir("orphan-native");
             let marker = marker_with_orphan(&dir, Some("a1"));
             let now = Instant::now();
             let mut state = state();
@@ -1588,7 +1588,7 @@ mod tests {
         /// the same.
         #[test]
         fn a_stop_after_the_settle_frees_the_tree() {
-            let dir = crate::test_support::short_temp_dir("orphan-settled");
+            let dir = greenlift_core::test_support::short_temp_dir("orphan-settled");
             let marker = marker_with_orphan(&dir, Some("a1"));
             let now = Instant::now();
             let mut state = state();
@@ -1609,7 +1609,7 @@ mod tests {
 
         #[test]
         fn a_stop_for_another_agent_frees_nothing() {
-            let dir = crate::test_support::short_temp_dir("orphan-other");
+            let dir = greenlift_core::test_support::short_temp_dir("orphan-other");
             let marker = marker_with_orphan(&dir, Some("a1"));
             let now = Instant::now();
             let mut state = state();
@@ -1623,7 +1623,7 @@ mod tests {
 
         #[test]
         fn a_stop_remembered_at_registration_frees_the_tree_at_once() {
-            let dir = crate::test_support::short_temp_dir("orphan-remembered");
+            let dir = greenlift_core::test_support::short_temp_dir("orphan-remembered");
             let marker = marker_with_orphan(&dir, Some("a1"));
             let now = Instant::now();
             let mut state = state();
@@ -1639,7 +1639,7 @@ mod tests {
 
         #[test]
         fn a_dispatch_already_stopped_natively_frees_the_tree_at_registration() {
-            let dir = crate::test_support::short_temp_dir("orphan-native-stopped");
+            let dir = greenlift_core::test_support::short_temp_dir("orphan-native-stopped");
             let marker = marker_with_orphan(&dir, None);
             let now = Instant::now();
             let mut state = state();
@@ -1660,7 +1660,7 @@ mod tests {
 
         #[test]
         fn a_journalled_orphan_survives_a_coordinator_restart() {
-            let dir = crate::test_support::short_temp_dir("orphan-restart");
+            let dir = greenlift_core::test_support::short_temp_dir("orphan-restart");
             let marker = marker_with_orphan(&dir, Some("a1"));
             let journal = dir.join("inplace-orphans.json");
             let now = Instant::now();
@@ -1735,7 +1735,7 @@ mod tests {
         /// stays held and the next sweep owes the write again.
         #[test]
         fn a_confirmation_that_could_not_be_written_is_retried_by_the_next_sweep() {
-            let dir = crate::test_support::short_temp_dir("orphan-retry");
+            let dir = greenlift_core::test_support::short_temp_dir("orphan-retry");
             let marker = marker_with_orphan(&dir, Some("a1"));
             let now = Instant::now();
             let mut state = state();
@@ -1759,7 +1759,7 @@ mod tests {
         /// coordinator still owes the marker its confirmation.
         #[test]
         fn a_stop_seen_before_a_restart_is_still_owed_after_it() {
-            let dir = crate::test_support::short_temp_dir("orphan-restart-owed");
+            let dir = greenlift_core::test_support::short_temp_dir("orphan-restart-owed");
             let marker = marker_with_orphan(&dir, Some("a1"));
             let journal = dir.join("inplace-orphans.json");
             let now = Instant::now();
@@ -1794,7 +1794,7 @@ mod tests {
         /// person's word frees it.
         #[test]
         fn an_orphan_with_no_agent_is_freed_only_by_the_persons_word() {
-            let dir = crate::test_support::short_temp_dir("orphan-no-agent");
+            let dir = greenlift_core::test_support::short_temp_dir("orphan-no-agent");
             let marker = marker_with_orphan(&dir, None);
             let now = Instant::now();
             let mut state = state();
@@ -1829,7 +1829,7 @@ mod tests {
         /// stands and its text says what is still required.
         #[test]
         fn past_the_escalation_point_the_fence_stands_and_says_what_frees_it() {
-            let dir = crate::test_support::short_temp_dir("orphan-escalate");
+            let dir = greenlift_core::test_support::short_temp_dir("orphan-escalate");
             let marker = marker_with_orphan(&dir, Some("a1"));
             let marker_value: Marker =
                 serde_json::from_str(&std::fs::read_to_string(&marker).expect("read"))

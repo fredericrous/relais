@@ -25,18 +25,18 @@ use super::types::{
     DecisionGrant, IntentAnswer, LeaseToken, Pointer, Principal, Swap, TicketAnswer, TicketRequest,
 };
 use super::{SharedState, SharedStateError};
-use crate::ids::RunId;
 use crate::learn::cycle::{PointerRefusal, PointerWrites};
 use crate::learn::registry::{ArtifactError, EvaluatedArtifact, Registry};
 use crate::ledger::{
     Claim, DecisionAnswer, IntentState, Ledger, NewIntent, SuccessorIntent, SuccessorProcess,
 };
-use crate::money::MicroUsd;
-use crate::procs::LockFile;
 use crate::programme::claim::{
     ClaimError, ClaimKey, Contest, EmptyProgramme, Holder, Kind, Pass, Reservations, SlugLock,
     Store, Taken, LOCK_WAIT,
 };
+use greenlift_core::ids::RunId;
+use greenlift_core::money::MicroUsd;
+use greenlift_core::procs::LockFile;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
@@ -981,7 +981,7 @@ mod daily_spent_tests {
 
     #[test]
     fn the_global_counter_alone_is_the_day_when_there_is_one() {
-        let dir = crate::test_support::temp_dir("daily-spent-max");
+        let dir = greenlift_core::test_support::temp_dir("daily-spent-max");
         let ledger = Ledger::open(&dir.join("ledger.db")).expect("ledger");
         let state = FakeState::new();
         let day = "2026-01-01T00:00:00+00:00";
@@ -1001,7 +1001,7 @@ mod daily_spent_tests {
                 &RunId::from_stored("earlier-today"),
                 "/elsewhere",
                 None,
-                &crate::ids::TaskId::from_stored("task-earlier-today"),
+                &greenlift_core::ids::TaskId::from_stored("task-earlier-today"),
                 "rk",
             )
             .expect("run");
@@ -1017,8 +1017,8 @@ mod daily_spent_tests {
                 cache_read_tokens: None,
                 cache_write_tokens: None,
                 cost: Some(MicroUsd::from_micros(50)),
-                cost_kind: crate::money::CostKind::ApiSpend,
-                completeness: crate::money::CostCompleteness::Actual,
+                cost_kind: greenlift_core::money::CostKind::ApiSpend,
+                completeness: greenlift_core::money::CostCompleteness::Actual,
                 inclusive: false,
                 at: "2026-01-01T08:00:00+00:00".into(),
                 phase: None,

@@ -2,7 +2,7 @@
 //! score bounds, the exact (Clopper–Pearson) upper bound a zero-miss gate
 //! needs, a median, and a seeded cluster bootstrap. Pure.
 
-use crate::rng::SplitMix64;
+use greenlift_core::rng::SplitMix64;
 
 /// The two-sided 95% normal quantile.
 pub const Z95: f64 = 1.959_963_984_540_054;

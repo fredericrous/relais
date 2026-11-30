@@ -99,7 +99,11 @@ fn low_findings_are_repaired_once_and_the_run_is_accepted() {
     assert_ne!(rows[0].path, rows[1].path);
     for row in &rows {
         let bytes = std::fs::read(&row.path).expect("the review file");
-        assert_eq!(Some(crate::ids::sha256_hex(&bytes)), row.sha256, "{row:?}");
+        assert_eq!(
+            Some(greenlift_core::ids::sha256_hex(&bytes)),
+            row.sha256,
+            "{row:?}"
+        );
     }
     assert_eq!(
         std::fs::read_to_string(&rows[0].path).expect("first review"),
