@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "done"
 blocked_by = ["t11-heavy-local-cap-removed"]
 repos = ["relais"]
 +++

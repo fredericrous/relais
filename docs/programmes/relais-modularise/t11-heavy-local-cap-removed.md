@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "done"
 blocked_by = ["t10-adr-0014-cap-amendment"]
 repos = ["relais"]
 +++

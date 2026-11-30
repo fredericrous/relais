@@ -98,41 +98,30 @@ met: the build time after a one-line edit, and the size of the largest file.
 
 ## Handoff
 
-2026-11-30, boundary: t10 closed (ADR-0014 amended in greengate, greenharness/greengate#586).
+2026-11-30, boundary: t11 and t12 merged; t13 is next.
 
-- t10: ADR-0014 now says relais keeps no coordinator count cap and names
-  the loud-failure consequence t12 owes. Done by hand: a docs edit is not
-  worth a worker run (the relais skill says so from #675). ADR-0021 lines 26
-  and 35 still mention the cap; t11 updates them with the code.
-- Done: t01-t06, t08, t09, t10. t08 merged as #669. t09 moved `policy`,
-  `catalog`, `outcome`, `tooling` and `backend` into
-  `crates/greenlift-policy` in one commit (the deviation is recorded),
-  widened four items to `pub`, moved two `DispatchRequest` tests into
-  `admission`, and made `check-module-cycles.py` scan three roots and parse
-  every member manifest with `tomllib`.
-- Live state: the PR's Windows leg runs, because `tooling.rs` is platform
-  code, and the merge waits for it. The rebuild after a one-line edit was
-  measured only on a saturated host (load 11 to 13, 3 of 3 slots held), so
-  t18 now covers the post-t09 tree.
-- Next, in order: [t18](t18-quiet-rebuild-remeasure.md) (due 2026-12-02),
-  [t19](t19-fetch-count-to-relais.md) (before t13), then
-  [t11](t11-heavy-local-cap-removed.md) (now unblocked), t12 after t11, and
-  t13-t17 in t02's order. t07 is due 2026-12-08.
-- Filed from relais's inbox: follow-ups f50-f60, 11 tickets covering
-  settle logging, spend ceiling, four flakes, chrono advisory, doctor
-  wording, clap boxing, closed pipe and a repos key. `relais programme
-  check docs/programmes/follow-ups` still reports 4 problems from before,
-  in f30-f32 and f37.
-- Accepted gaps: t05's 360 s live pilot was not run; the five rustdoc links
-  stay unresolved (5 before and after t09); the 10 s rebuild target waits
-  for t16.
-- Lessons:
-  - A test that names a crate above it moves to that crate whole, under its
-    name, rather than being split.
-  - The pre-commit gate prints no `test result:` counts, so a pass-count
-    check needs its own `cargo test` run inside the slot queue.
-  - Timing samples on a full host measure the host, not the cut. Wait for
-    `greengate slots` to show no holder.
+- Done: t11 (relais#678, merge 564e94fa). The `HeavyLocal` count cap is gone;
+  the request stays. The candidate changed `Cargo.lock` only for the
+  greenlift-policy 0.98.0 refresh, which needed the person's sign-off because
+  it is a verification input. The coordinator test kept `HeavyLocal`; the
+  host-slots-off heavy test now asserts both runs start with no wait. ADR-0021's
+  two history lines were updated in greengate (greenharness/greengate#587,
+  merge 5933a3d2).
+- Done: t12 (relais#679, merge 07d8591eb). An involuntary slot off is loud: a
+  stderr line and a `host_slots_off` event on the run, and a doctor finding. A
+  deliberate `0` stays silent. The ticket's Resolution records report-not-refuse.
+- Live state: none in flight. Relais's plugin test suite times out at 5000 ms
+  under host load (1-minute load above about 12); two verify runs of t12 failed
+  for that reason, not on the candidate's code. The timeout decision belongs to
+  the plugin test owner.
+- Next, in order: t13 (`greenlift-admission` cut, blocked_by t09 and t11, both
+  now done), then t14 to t17 in t02's order.
+- Lessons: a green-check poll must treat an empty `gh pr checks` as "not yet",
+  and its grep must match `pending` as a word, not `\t`. `amont land` runs
+  alone in its command, or after one `cd <dir> &&`; a foreground land that a
+  tool timeout cuts off is left half-done, so use `--detach` and `--wait`.
+- Accepted gaps: t12's feedback record is not filed with relais; no
+  `mcp__relais__feedback` yet.
 
 ## Not yet specified
 
