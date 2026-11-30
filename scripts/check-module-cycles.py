@@ -254,10 +254,10 @@ def production_lines(path: Path) -> list[str]:
         (line for line in code_lines[first + 1 :] if line.strip()),
         "",
     )
-    if not follows.startswith("mod "):
+    if not re.match(r"(pub(\([a-z]+\))? )?mod ", follows):
         raise LayoutProblem(
             f"{path.name}: the top-level `#[cfg(test)]` is on `{follows.strip()}`, "
-            "not on the trailing `mod tests`; this script would read the rest of "
+            "not on the trailing `mod tests` (`pub(crate) mod tests` is fine); this script would read the rest of "
             "the file as test code"
         )
     return code_lines[:first]

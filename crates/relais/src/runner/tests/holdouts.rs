@@ -3069,7 +3069,7 @@ fn one_preflight_asks_the_store_once_and_freezes_every_holdout_at_that_commit() 
     let (store, store_sha) = store_with(&fixture, &borrowed);
     confirm_store_holdout(&fixture, &store_settings(&store), "one");
     confirm_store_holdout(&fixture, &store_settings(&store), "two");
-    let asked_before = greenlift_core::test_support::fetch_count::asks_of(&store);
+    let asked_before = crate::holdout::tests::fetch_count::asks_of(&store);
     let backend = counting_worker(Arc::default(), Arc::default());
     let outcome = fixture.execute_with_holdouts(
         store_settings(&store),
@@ -3082,7 +3082,7 @@ fn one_preflight_asks_the_store_once_and_freezes_every_holdout_at_that_commit() 
         "{outcome:?}"
     );
     assert_eq!(
-        greenlift_core::test_support::fetch_count::asks_of(&store) - asked_before,
+        crate::holdout::tests::fetch_count::asks_of(&store) - asked_before,
         1
     );
     let frozen = fixture
@@ -3104,10 +3104,7 @@ fn preflights_at_one_commit_fetch_the_store_once_and_concurrent_ones_leave_one_t
     for run in ["first", "second"] {
         crate::holdout::discover(&settings, &repo, &cache, run).expect("discovered");
     }
-    assert_eq!(
-        greenlift_core::test_support::fetch_count::of(&cache.join(&sha)),
-        1
-    );
+    assert_eq!(crate::holdout::tests::fetch_count::of(&cache.join(&sha)), 1);
 
     let concurrent_cache = fixture.dir.join("concurrent-cache");
     std::thread::scope(|scope| {

@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "done"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -22,3 +22,10 @@ repos = ["relais"]
 `fetch_count` is gone from core, `cargo test -p relais --lib holdout` passes, `python3 scripts/check-module-cycles.py` exits 0, and the ticket names where it went.
 
 ## Resolution
+
+`fetch_count` now lives in `crates/relais/src/holdout.rs` as
+`pub(crate) mod fetch_count` inside the trailing `pub(crate) mod tests`, and
+is gone from `greenlift-core`. The runner's holdout tests read it as
+`crate::holdout::tests::fetch_count`. `scripts/check-module-cycles.py` now
+accepts a visibility prefix on the trailing test module (it required a bare
+`mod`); it exits 0. `cargo test -p relais --lib holdout`: 110 passed.
