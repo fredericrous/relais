@@ -18,6 +18,10 @@ on stderr, and leaves a `marker_refused` row with reason `bare`. Only
 greengate 6.0 and relais 0.96 exports that form. Install greengate 6.2.0 with
 this release.
 
+When `greentopo resolve` prints something relais cannot parse, the
+`greentopo_tool_failure` block now reads `greentopo resolve exited <n>:
+unparseable output: …`, naming the program and its exit code.
+
 ## v0.97.0
 
 A verification check `amont run --stamp <gate>` that exits 4 only because its

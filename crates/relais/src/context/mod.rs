@@ -88,7 +88,9 @@ pub fn parse_greentopo_output(exit_code: i32, stdout: &str) -> GreentopoVerdict 
         Err(_) => {
             return GreentopoVerdict::ToolFailure {
                 exit: exit_code,
-                detail: format!("unparseable greentopo output: {stdout:?}"),
+                detail: format!(
+                    "greentopo resolve exited {exit_code}: unparseable output: {stdout:?}"
+                ),
             }
         }
     };
@@ -1483,10 +1485,14 @@ mod tests {
                 detail: "unreadable corpus".into()
             }
         );
-        assert!(matches!(
+        assert_eq!(
             parse_greentopo_output(1, "not json at all"),
-            GreentopoVerdict::ToolFailure { .. }
-        ));
+            GreentopoVerdict::ToolFailure {
+                exit: 1,
+                detail: "greentopo resolve exited 1: unparseable output: \"not json at all\""
+                    .into()
+            }
+        );
         let verdict = parse_greentopo_output(0, r#"{"state":"weird"}"#);
         assert!(
             matches!(verdict, GreentopoVerdict::ToolFailure { .. }),
