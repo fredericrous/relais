@@ -331,6 +331,45 @@ pub(crate) fn permissions_finding(settings: &MachineSettings) -> Option<Finding>
         })
 }
 
+/// Why a slot directory cannot be used: the two questions the run asks of
+/// the slots crate before it queues (`verify::heavy`).
+fn unusable_slot_dir(dir: &std::path::Path) -> Option<String> {
+    if !greenharness_slots::SUPPORTED {
+        return Some("host slots need flock, which this platform does not have".to_string());
+    }
+    greenharness_slots::safe_dir(dir).err()
+}
+
+/// The finding for host slots that are on by setting and cannot be used: an
+/// unsupported platform or an unsafe slot directory, where heavy work runs
+/// unqueued without anyone having chosen it. `problem` judges the directory
+/// ([`unusable_slot_dir`]). A deliberate off (an environment
+/// variable, git config, machine.toml `0`, or `shared_host_slots = "off"`)
+/// gives none.
+pub(crate) fn slots_unavailable_finding(
+    settings: &MachineSettings,
+    host: &greenharness_slots::host::HostSizing,
+    problem: impl Fn(&std::path::Path) -> Option<String>,
+) -> Option<Finding> {
+    let plan = crate::verify::host_plan(host, settings.resources.host_slots);
+    plan.slots.sizing()?;
+    let dir = match settings.resources.shared_host_slots.as_deref() {
+        Some("off") => return None,
+        Some(dir) => std::path::PathBuf::from(dir),
+        None => greenharness_slots::dir(),
+    };
+    problem(&dir).map(|why| Finding {
+        component: "heavy",
+        level: Level::Warn,
+        detail: format!(
+            "host slots are on but cannot be used ({why}); heavy work runs unqueued behind \
+             other jobs on this machine. Fix: make {} private to your user (mode 0700), or \
+             set `shared_host_slots = \"off\"` to choose no host queue",
+            dir.display()
+        ),
+    })
+}
+
 /// The `heavy` findings:
 /// - how many heavy-command tokens the machine hands out
 ///   (`max_heavy_commands`, else a quarter of the logical cores, at least
@@ -1500,11 +1539,18 @@ pub fn doctor(
                     max_effort = settings.routing.max_effort.clone();
                     findings.extend(sandbox_finding(&settings));
                     findings.extend(permissions_finding(&settings));
+                    let host =
+                        greenharness_slots::host::from_host(greenharness_slots::detect_cores());
                     findings.extend(heavy_findings(
                         &settings,
                         crate::verify::logical_cores(),
-                        &greenharness_slots::host::from_host(greenharness_slots::detect_cores()),
+                        &host,
                         &legacy_host_rows(),
+                    ));
+                    findings.extend(slots_unavailable_finding(
+                        &settings,
+                        &host,
+                        unusable_slot_dir,
                     ));
                     let mut written = vec![repo_dir.to_path_buf(), std::env::temp_dir()];
                     written.extend(paths::state_dir().ok());
@@ -4011,6 +4057,33 @@ mod tests {
             "{}",
             set[2].detail
         );
+    }
+
+    #[test]
+    fn an_unusable_slot_directory_is_a_doctor_finding_and_a_deliberate_zero_is_not() {
+        let unsafe_dir = |_: &std::path::Path| Some("mode 0755".to_string());
+        let found = slots_unavailable_finding(&machine_with(""), &host(8), unsafe_dir)
+            .expect("an unsafe directory is reported");
+        assert_eq!(found.level, Level::Warn);
+        assert!(found.detail.contains("mode 0755"), "{}", found.detail);
+        let env = |name: &str| (name == greenharness_slots::host::SLOTS_ENV).then(|| "0".into());
+        let by_env = host_with(env, &[], 8);
+        let by_git = host_with(|_| None, &[global_row("greengate.hostSlots", "0")], 8);
+        assert!(slots_unavailable_finding(&machine_with(""), &by_env, unsafe_dir).is_none());
+        assert!(slots_unavailable_finding(&machine_with(""), &by_git, unsafe_dir).is_none());
+        assert!(slots_unavailable_finding(
+            &machine_with("[resources]\nhost_slots = 0\n"),
+            &host(8),
+            unsafe_dir
+        )
+        .is_none());
+        assert!(slots_unavailable_finding(
+            &machine_with("[resources]\nshared_host_slots = \"off\"\n"),
+            &host(8),
+            unsafe_dir
+        )
+        .is_none());
+        assert!(slots_unavailable_finding(&machine_with(""), &host(8), |_| None).is_none());
     }
 
     #[test]

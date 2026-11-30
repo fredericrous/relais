@@ -1349,6 +1349,59 @@ mod host_slots {
         std::fs::remove_dir_all(&open).ok(); // best-effort: a scratch dir
     }
 
+    /// An unsafe directory is said once as a decision, not a warning event.
+    #[test]
+    fn an_unsafe_directory_is_said_as_a_decision_not_a_warning() {
+        let scratch = temp_dir("slots-loud");
+        let open = slot_dir("open-loud");
+        std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        assert!(slot_dir_problem(&open).is_some());
+        let gate = gate_with(1);
+        register(&gate, "run-l");
+        let mut off = admission(&gate, "run-l", 1, 4);
+        off.events = Events::for_run_on(
+            "run-l",
+            &scratch,
+            greenlift_core::protocol::Wire::to(std::io::sink()),
+        );
+        off.slots = Some(open.clone());
+        drop(off.admit(&ask(&BTreeMap::new(), 1)).expect("admitted"));
+        let written = std::fs::read_to_string(scratch.join("events.jsonl")).expect("events");
+        let said: Vec<&str> = written
+            .lines()
+            .filter(|line| line.contains("host_slots_off"))
+            .collect();
+        assert_eq!(said.len(), 1, "{written}");
+        assert!(said[0].contains("decision"), "{}", said[0]);
+        assert!(!said[0].contains("environment_warning"), "{}", said[0]);
+        std::fs::remove_dir_all(&open).ok(); // best-effort: a scratch dir
+    }
+
+    /// A deliberate off (no sizing) says nothing and queues nowhere, even
+    /// over a directory that would be refused.
+    #[test]
+    fn a_deliberate_zero_is_silent_and_takes_no_queue() {
+        let scratch = temp_dir("slots-zero");
+        let open = slot_dir("open-zero");
+        std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        let gate = gate_with(1);
+        register(&gate, "run-z");
+        let mut off = admission(&gate, "run-z", 1, 4);
+        off.events = Events::for_run_on(
+            "run-z",
+            &scratch,
+            greenlift_core::protocol::Wire::to(std::io::sink()),
+        );
+        off.slots = Some(open.clone());
+        off.sizing = None;
+        let lease = off.admit(&ask(&BTreeMap::new(), 1)).expect("admitted");
+        assert_eq!(lease.host_slots(), 0);
+        drop(lease);
+        let written = std::fs::read_to_string(scratch.join("events.jsonl")).unwrap_or_default();
+        assert!(!written.contains("host_slots_off"), "{written}");
+        std::fs::remove_dir_all(&open).ok(); // best-effort: a scratch dir
+    }
+
     /// A refused directory leaves the command outside any host queue: it
     /// gets the coordinator's share of the cores, never the narrower slots'
     /// share it would have had under a host slot.

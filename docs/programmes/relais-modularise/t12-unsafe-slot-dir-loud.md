@@ -31,3 +31,22 @@ change that cannot go unnoticed, and build it.
   deliberate `0` produces neither. Tests for both.
 - Windows: say what happens there (relais may not ship on Windows; the
   Resolution states the answer).
+
+## Resolution
+
+Chosen: report, do not refuse. The smaller change that cannot go unnoticed.
+
+- An involuntary off (host slots on by setting, but the platform has no
+  flock or the slot directory is unsafe) says so once on the run: a line on
+  stderr and a `host_slots_off` decision event, not an environment warning,
+  and the run goes on unqueued. `relais doctor` carries a `heavy` finding
+  (warn, never a blocker) naming the cause and the fix.
+- A deliberate `0` (`GREENGATE_HOST_SLOTS=0`, git config, machine.toml
+  `host_slots = 0`, or `shared_host_slots = "off"`) is silent: no finding, no
+  message, no slot directory and no queue. The check is made on the sizing
+  first, so an unsafe directory under a deliberate off says nothing.
+- Windows: the slots crate is unsupported there (`SUPPORTED` is false), so
+  host slots are involuntarily off on Windows. relais runs heavy work
+  unqueued, says so once per run as above, and `relais doctor` reports it.
+  Whether relais ships on Windows is not verified. The person accepted
+  (t06) that the unqueued case gets no relais count cap, only this report.
