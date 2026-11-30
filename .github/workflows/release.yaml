@@ -91,10 +91,11 @@ jobs:
           - target: x86_64-unknown-linux-musl
             os: ubuntu-latest
             packages: musl-tools
+          # Builds natively on GitHub's arm runner: no cross gcc, no linker
+          # override, no apt. The release path lost attempts to an apt mirror
+          # that could not be reached (greengate#575).
           - target: aarch64-unknown-linux-gnu
-            os: ubuntu-latest
-            packages: gcc-aarch64-linux-gnu
-            linker: aarch64-linux-gnu-gcc
+            os: ubuntu-24.04-arm
           - target: aarch64-apple-darwin
             os: macos-latest
           - target: x86_64-apple-darwin
@@ -111,54 +112,18 @@ jobs:
         run: rustup target add ${{ matrix.target }}
       - name: Install cross-compilation packages
         if: matrix.packages != ''
-        # An apt mirror hanging `apt-get update` has cost releases on both
-        # sides now. amont pinned the canonical archive because the Azure
-        # mirror stalled; relais's first release then failed because
-        # archive.ubuntu.com was the one stalling — two targets timed out
-        # after five minutes of `Ign:` lines.
-        #
-        # So do not pick a winner. Try the runner's own mirror first, and only
-        # rewrite to the canonical archive if that fails. Whichever one is
-        # healthy gets used, and the step says which.
-        timeout-minutes: 12
+        # musl links C through `cc` (libsqlite3-sys), so it keeps musl-tools.
+        # The runner's own mirror list stays first; two fallbacks are appended
+        # rather than replacing it, so one unreachable host cannot fail the
+        # release. Per-fetch timeouts and retries bound a hang.
+        timeout-minutes: 8
         run: |
-          set -uo pipefail
-          APT_OPTS="-o Acquire::Retries=3 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15"
-
-          attempt() {
-            # shellcheck disable=SC2086
-            sudo apt-get $APT_OPTS update && \
-            sudo apt-get $APT_OPTS install -y ${{ matrix.packages }}
-          }
-
-          if timeout 300 bash -c "$(declare -f attempt); attempt"; then
-            echo "installed via the runner's default mirror"
-            exit 0
-          fi
-
-          echo "::warning::the default apt mirror did not answer — falling back to archive.ubuntu.com"
-          # The runner routes apt through `mirror+file:/etc/apt/apt-mirrors.txt`,
-          # so rewriting the sources files alone still leaves every fetch
-          # starting at the default mirror. Rewrite the mirror LIST, which is
-          # the knob the image actually reads.
+          set -euo pipefail
           if [ -f /etc/apt/apt-mirrors.txt ]; then
-            printf 'http://archive.ubuntu.com/ubuntu\tpriority:1\n' | sudo tee /etc/apt/apt-mirrors.txt
+            printf 'http://archive.ubuntu.com/ubuntu\tpriority:2\nhttp://mirrors.edge.kernel.org/ubuntu\tpriority:3\n' | sudo tee -a /etc/apt/apt-mirrors.txt
           fi
-          sudo sed -i 's|azure.archive.ubuntu.com|archive.ubuntu.com|g' \
-            /etc/apt/sources.list /etc/apt/sources.list.d/*.sources 2>/dev/null || true
-
-          if timeout 300 bash -c "$(declare -f attempt); attempt"; then
-            echo "installed via archive.ubuntu.com"
-            exit 0
-          fi
-
-          echo "::error::both apt mirrors failed to serve ${{ matrix.packages }}"
-          exit 1
-      - name: Point cargo at the cross linker
-        if: matrix.linker != ''
-        run: |
-          target_upper=$(echo "${{ matrix.target }}" | tr 'a-z-' 'A-Z_')
-          echo "CARGO_TARGET_${target_upper}_LINKER=${{ matrix.linker }}" >> "$GITHUB_ENV"
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 update
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 install -y ${{ matrix.packages }}
 
       - run: cargo build --release --target ${{ matrix.target }} --bin relais
 
@@ -188,7 +153,7 @@ jobs:
       # asset that cannot execute is the one defect no amount of `cargo test`
       # catches, because tests never touch the packaged artifact.
       - name: The packaged binary runs
-        if: matrix.target == 'x86_64-unknown-linux-gnu' || matrix.target == 'aarch64-apple-darwin' || matrix.target == 'x86_64-pc-windows-msvc'
+        if: matrix.target != 'x86_64-apple-darwin'
         run: |
           set -euo pipefail
           version="${{ needs.guard.outputs.version }}"
