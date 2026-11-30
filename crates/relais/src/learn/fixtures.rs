@@ -8,7 +8,7 @@ use super::evaluate::{Calibration, Coefficients, EvalReport, PromotionGates, EVA
 use super::features::{feature_dim, FeatureSchema, RecipeIdentity, Standardization};
 use super::learner::{CostModel, FitReport, LogisticModel, SolverSettings};
 use super::registry::{Artifact, ARTIFACT_SCHEMA_VERSION};
-use crate::policy::Tier;
+use greenlift_policy::policy::Tier;
 
 pub fn artifact(id: &str, evaluation: Option<serde_json::Value>) -> Artifact {
     // Every array is the schema's dimension, as a real artifact's is.

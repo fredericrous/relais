@@ -34,11 +34,11 @@ use serde::{Deserialize, Serialize};
 
 use super::drift::{model_caveats, ModelCaveat};
 use crate::ledger::{Ledger, LedgerError, TrialCost, TrialOutcome, TrialRow, LIVE_WORKTREE};
-use crate::policy::{RecipeSpec, RepoPolicy};
 use greenlift_core::ids::TaskId;
 use greenlift_core::lifecycle::State;
 use greenlift_core::money::MicroUsd;
 use greenlift_core::rng::SplitMix64;
+use greenlift_policy::policy::{RecipeSpec, RepoPolicy};
 
 /// Below this many paired tasks, a comparison is a proof of mechanism,
 /// not evidence about a recipe (SPEC §25).

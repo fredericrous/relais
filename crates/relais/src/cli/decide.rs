@@ -926,7 +926,7 @@ mod tests {
             cost: MicroUsd::from_micros(1),
             criteria: Vec::new(),
             mandatory_evidence_independence: None,
-            recipe: relais::policy::RecipeRecord::NotRecorded,
+            recipe: greenlift_policy::policy::RecipeRecord::NotRecorded,
             verification_profile_hash: "vph".into(),
             review_level: None,
             review: ReviewRecord::NotRun(ReviewNotRun::OverBudget {
@@ -1088,7 +1088,9 @@ mod tests {
         fn selection(&self) -> relais::shared_state::Selection {
             self.local.selection()
         }
-        fn machine_settings(&self) -> Result<relais::policy::MachineSettings, SharedStateError> {
+        fn machine_settings(
+            &self,
+        ) -> Result<greenlift_policy::policy::MachineSettings, SharedStateError> {
             self.local.machine_settings()
         }
         fn write_settings(

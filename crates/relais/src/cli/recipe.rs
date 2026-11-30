@@ -7,16 +7,16 @@ use super::outcome::operational;
 use super::outcome::CliError;
 use super::outcome::CliOutcome;
 use greenlift_core::paths;
+use greenlift_policy::policy::grant_key;
+use greenlift_policy::policy::RecipeSpec;
+use greenlift_policy::policy::RepoIdentity;
+use greenlift_policy::policy::RepoPolicy;
 use relais::learn::comparison::evaluate_candidate;
 use relais::learn::comparison::DEFAULT_BOOTSTRAP_RESAMPLES;
 use relais::learn::comparison::MIN_PAIRED_TASKS;
 use relais::learn::promote::admit;
 use relais::learn::promote::Amendment;
 use relais::learn::typed_gate;
-use relais::policy::grant_key;
-use relais::policy::RecipeSpec;
-use relais::policy::RepoIdentity;
-use relais::policy::RepoPolicy;
 use relais::route;
 use serde::Serialize;
 use std::path::Path;
@@ -154,12 +154,17 @@ pub(crate) struct RecipeSpecFull {
     name: String,
     kind: Option<greenlift_core::contract::Kind>,
     scope_within: Vec<String>,
-    tier: relais::policy::Tier,
+    tier: greenlift_policy::policy::Tier,
     revision: u32,
     enabled: bool,
-    models: Option<std::collections::BTreeMap<relais::policy::Tier, relais::policy::ModelProfile>>,
-    execution: Option<relais::policy::ExecutionPolicy>,
-    context: Option<relais::policy::ContextPolicy>,
+    models: Option<
+        std::collections::BTreeMap<
+            greenlift_policy::policy::Tier,
+            greenlift_policy::policy::ModelProfile,
+        >,
+    >,
+    execution: Option<greenlift_policy::policy::ExecutionPolicy>,
+    context: Option<greenlift_policy::policy::ContextPolicy>,
     review: Option<greenlift_core::contract::Review>,
     task_type: Vec<greenlift_core::contract::TaskType>,
     requires_design: bool,
@@ -911,7 +916,7 @@ tier = "research"
             name: "probe".to_string(),
             kind: None,
             scope_within: Vec::new(),
-            tier: relais::policy::Tier::Implementation,
+            tier: greenlift_policy::policy::Tier::Implementation,
             revision: 0,
             enabled: true,
             models: None,
@@ -973,7 +978,7 @@ tier = "research"
             (
                 "tier",
                 RecipeSpec {
-                    tier: relais::policy::Tier::Escalation,
+                    tier: greenlift_policy::policy::Tier::Escalation,
                     ..base.clone()
                 },
             ),
@@ -988,8 +993,8 @@ tier = "research"
                 "models",
                 RecipeSpec {
                     models: Some(std::collections::BTreeMap::from([(
-                        relais::policy::Tier::Implementation,
-                        relais::policy::ModelProfile {
+                        greenlift_policy::policy::Tier::Implementation,
+                        greenlift_policy::policy::ModelProfile {
                             id: "sonnet".to_string(),
                             effort: None,
                             max_effort: None,
@@ -1001,14 +1006,14 @@ tier = "research"
             (
                 "execution",
                 RecipeSpec {
-                    execution: Some(relais::policy::ExecutionPolicy::default()),
+                    execution: Some(greenlift_policy::policy::ExecutionPolicy::default()),
                     ..base.clone()
                 },
             ),
             (
                 "context",
                 RecipeSpec {
-                    context: Some(relais::policy::ContextPolicy::default()),
+                    context: Some(greenlift_policy::policy::ContextPolicy::default()),
                     ..base.clone()
                 },
             ),
@@ -1038,7 +1043,7 @@ tier = "research"
         // against it so the base used in every case really is the base.
         assert_eq!(base_kind, None);
         assert_eq!(base_scope_within, Vec::<String>::new());
-        assert_eq!(base_tier, relais::policy::Tier::Implementation);
+        assert_eq!(base_tier, greenlift_policy::policy::Tier::Implementation);
         assert!(base_enabled);
         assert_eq!(base_models, None);
         assert_eq!(base_execution, None);

@@ -19,8 +19,10 @@
 
 use std::fmt;
 
-use crate::policy::{select_highest_enabled_revision, PolicyError, RecipeSpec, RepoPolicy};
 use crate::route::{is_typed_research_change, TypedGateCount, TypedGateEvidence};
+use greenlift_policy::policy::{
+    select_highest_enabled_revision, PolicyError, RecipeSpec, RepoPolicy,
+};
 
 use super::comparison::{ComparisonReport, GateFailure, Promotable};
 
@@ -385,7 +387,7 @@ impl Amendment {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::policy::Tier;
+    use greenlift_policy::policy::Tier;
 
     const BASE: &str = "schema_version = 1\n\n# keep this comment\n[models.implementation]\nid = \"sonnet\"\n\n[verification.profiles.default]\ncommands = []\n";
 

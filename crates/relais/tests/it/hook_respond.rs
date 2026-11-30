@@ -19,8 +19,8 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use greenlift_core::test_support::short_temp_dir;
+use greenlift_policy::policy::ConcurrencyLimits;
 use relais::coordinator::{Coordinator, Request};
-use relais::policy::ConcurrencyLimits;
 
 const BIN: &str = env!("CARGO_BIN_EXE_relais");
 

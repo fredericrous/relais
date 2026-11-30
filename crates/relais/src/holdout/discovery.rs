@@ -4,7 +4,7 @@
 //! into a cache keyed by its sha, and reads `<repo>/<name>/holdout.toml`
 //! (every key optional) for each holdout directory of the repository. What
 //! it finds is merged with machine.toml's declarations by
-//! [`crate::policy::HoldoutSettings::with_discovered`].
+//! [`greenlift_policy::policy::HoldoutSettings::with_discovered`].
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -13,7 +13,7 @@ use std::time::Instant;
 use serde::Deserialize;
 
 use super::{clean_relative, fetch_tree, ls_remote};
-use crate::policy::{
+use greenlift_policy::policy::{
     CommandSpec, HoldoutAttach, HoldoutDecl, HoldoutSettings, DEFAULT_HOLDOUT_TIMEOUT_SECONDS,
 };
 

@@ -12,14 +12,14 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::catalog::EffortCatalogs;
-use crate::policy::{
-    BlockCode, Blocker, EffectiveAuthority, EffortId, MachineSettings, ModelProfile, RecipeSpec,
-    RepoPolicy, RiskRule, Tier,
-};
 use greenlift_core::contract::scope::{scope_contained_in, write_scope_could_touch};
 use greenlift_core::contract::{Kind, Review, Task, TaskContract, TaskType};
 use greenlift_core::money::MicroUsd;
+use greenlift_policy::catalog::EffortCatalogs;
+use greenlift_policy::policy::{
+    BlockCode, Blocker, EffectiveAuthority, EffortId, MachineSettings, ModelProfile, RecipeSpec,
+    RepoPolicy, RiskRule, Tier,
+};
 
 mod arm;
 mod candidate;
@@ -399,7 +399,7 @@ struct RiskFloor {
 /// prose.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Recipe {
-    /// [`crate::policy::RecipeSpec::recipe_id`]: the recipe's
+    /// [`greenlift_policy::policy::RecipeSpec::recipe_id`]: the recipe's
     /// content-derived identity, named on a run's receipt and dispatch
     /// intent alongside `name` and `revision` (SPEC §12, §17).
     pub recipe_id: String,
@@ -417,8 +417,8 @@ pub struct Recipe {
     pub enabled: bool,
 }
 
-impl From<&crate::policy::RecipeSpec> for Recipe {
-    fn from(spec: &crate::policy::RecipeSpec) -> Self {
+impl From<&greenlift_policy::policy::RecipeSpec> for Recipe {
+    fn from(spec: &greenlift_policy::policy::RecipeSpec) -> Self {
         Recipe {
             recipe_id: spec.recipe_id(),
             name: spec.name.clone(),
@@ -436,8 +436,8 @@ impl Recipe {
     /// intent: id, name and revision, and nothing else — `kind`,
     /// `scope_within`, `tier` and `enabled` decided whether it covered
     /// the task, not what a reader needs to know afterward.
-    pub fn covering_identity(&self) -> crate::policy::CoveringRecipe {
-        crate::policy::CoveringRecipe {
+    pub fn covering_identity(&self) -> greenlift_policy::policy::CoveringRecipe {
+        greenlift_policy::policy::CoveringRecipe {
             id: self.recipe_id.clone(),
             name: self.name.clone(),
             revision: self.revision,
@@ -667,15 +667,17 @@ fn covering_recipe_spec<'a>(
     // one when the task has a design.
     let typed = |spec: &RecipeSpec| !spec.task_type.is_empty() && covers(spec);
     let preferred = if facts.has_design {
-        crate::policy::select_highest_enabled_revision(&repo.recipes, |spec| {
+        greenlift_policy::policy::select_highest_enabled_revision(&repo.recipes, |spec| {
             spec.requires_design && typed(spec)
         })
     } else {
         None
     };
     preferred
-        .or_else(|| crate::policy::select_highest_enabled_revision(&repo.recipes, typed))
-        .or_else(|| crate::policy::select_highest_enabled_revision(&repo.recipes, covers))
+        .or_else(|| greenlift_policy::policy::select_highest_enabled_revision(&repo.recipes, typed))
+        .or_else(|| {
+            greenlift_policy::policy::select_highest_enabled_revision(&repo.recipes, covers)
+        })
 }
 
 /// The [`RecipeSpec::recipe_id`] of the recipe that produced this task's
@@ -1127,11 +1129,11 @@ fn joined(reasons: &[RouteReason]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::policy::{
+    use greenlift_core::contract::ContractError;
+    use greenlift_policy::policy::{
         effective_authority, CommandSpec, ConcurrencyLimits, Dependency, DependencyMode,
         ExecutionPolicy, ModelProfile, RiskRule, VerificationPolicy, VerificationProfile,
     };
-    use greenlift_core::contract::ContractError;
     use std::collections::BTreeMap;
 
     #[test]
@@ -1170,7 +1172,7 @@ mod tests {
                     Tier::Implementation,
                     ModelProfile {
                         id: "sonnet".into(),
-                        effort: crate::policy::EffortId::parse("medium").ok(),
+                        effort: greenlift_policy::policy::EffortId::parse("medium").ok(),
                         max_effort: None,
                     },
                 ),
@@ -1178,7 +1180,7 @@ mod tests {
                     Tier::Escalation,
                     ModelProfile {
                         id: "fable".into(),
-                        effort: crate::policy::EffortId::parse("medium").ok(),
+                        effort: greenlift_policy::policy::EffortId::parse("medium").ok(),
                         max_effort: None,
                     },
                 ),
@@ -1251,8 +1253,8 @@ mod tests {
             learning: Default::default(),
         };
         machine.trust.insert(
-            crate::policy::grant_key(&repo.authority_hash(), &identity()),
-            crate::policy::TrustGrant {
+            greenlift_policy::policy::grant_key(&repo.authority_hash(), &identity()),
+            greenlift_policy::policy::TrustGrant {
                 granted_at: "2026-09-18".into(),
                 reviewed_by: "a reviewer".into(),
                 note: None,
@@ -1294,8 +1296,10 @@ mod tests {
         .expect("contract parses")
     }
 
-    fn identity() -> crate::policy::RepoIdentity {
-        crate::policy::RepoIdentity::common_dir(std::path::Path::new("/repos/relais/.git"))
+    fn identity() -> greenlift_policy::policy::RepoIdentity {
+        greenlift_policy::policy::RepoIdentity::common_dir(std::path::Path::new(
+            "/repos/relais/.git",
+        ))
     }
 
     fn decide(contract: &TaskContract, repo: &RepoPolicy, machine: &MachineSettings) -> Routed {
@@ -1366,8 +1370,8 @@ mod tests {
     /// the routed tier's profile carries it: effort is data to the router.
     #[test]
     fn a_tier_with_an_unfamiliar_effort_routes_and_carries_it() {
-        use crate::catalog::{self, Admissible, Fact};
-        use crate::policy::{EffortId, EffortModelEntry, EffortSettings};
+        use greenlift_policy::catalog::{self, Admissible, Fact};
+        use greenlift_policy::policy::{EffortId, EffortModelEntry, EffortSettings};
         let ultra = EffortId::parse("ultra").expect("valid");
         let mut repo = repo_policy();
         repo.models
@@ -1489,7 +1493,7 @@ mod tests {
                 RepoPolicy::from_toml_str(
                     "schema_version = 1\n[[risk]]\npaths = []\nminimum_tier = \"escalation\"\n"
                 ),
-                Err(crate::policy::PolicyError::EmptyRiskPaths)
+                Err(greenlift_policy::policy::PolicyError::EmptyRiskPaths)
             ),
             "a pathless risk rule is refused at the policy boundary"
         );
@@ -1571,8 +1575,8 @@ mod tests {
         let mut machine = machine;
         machine.allowed_models = None;
         machine.trust.insert(
-            crate::policy::grant_key(&repo.authority_hash(), &identity()),
-            crate::policy::TrustGrant {
+            greenlift_policy::policy::grant_key(&repo.authority_hash(), &identity()),
+            greenlift_policy::policy::TrustGrant {
                 granted_at: "2026-09-18".into(),
                 reviewed_by: "a reviewer".into(),
                 note: None,
@@ -2156,7 +2160,7 @@ mod tests {
     #[test]
     fn deterministic_recipe_preferred_when_it_fully_covers() {
         let mut repo = repo_policy();
-        repo.recipes.push(crate::policy::RecipeSpec {
+        repo.recipes.push(greenlift_policy::policy::RecipeSpec {
             name: "amont-runtime-docs".into(),
             kind: Some(Kind::Change),
             scope_within: vec!["docs/**".into()],
@@ -2185,7 +2189,7 @@ mod tests {
     #[test]
     fn a_whole_repository_scope_is_not_covered_by_a_docs_recipe() {
         let mut repo = repo_policy();
-        repo.recipes.push(crate::policy::RecipeSpec {
+        repo.recipes.push(greenlift_policy::policy::RecipeSpec {
             name: "docs-only".into(),
             kind: Some(Kind::Change),
             scope_within: vec!["docs/**".into()],
@@ -2220,13 +2224,13 @@ mod tests {
         assert_eq!(d.routed_by, RoutedBy::DeterministicRecipe);
     }
 
-    fn docs_recipe(revision: u32, enabled: bool) -> crate::policy::RecipeSpec {
-        crate::policy::RecipeSpec {
+    fn docs_recipe(revision: u32, enabled: bool) -> greenlift_policy::policy::RecipeSpec {
+        greenlift_policy::policy::RecipeSpec {
             kind: Some(Kind::Change),
             scope_within: vec!["docs/**".into()],
             revision,
             enabled,
-            ..crate::policy::RecipeSpec::covering("docs-touchup", Tier::Implementation)
+            ..greenlift_policy::policy::RecipeSpec::covering("docs-touchup", Tier::Implementation)
         }
     }
 
@@ -2236,14 +2240,14 @@ mod tests {
         tier: Tier,
         task_type: TaskType,
         requires_design: bool,
-    ) -> crate::policy::RecipeSpec {
-        crate::policy::RecipeSpec {
+    ) -> greenlift_policy::policy::RecipeSpec {
+        greenlift_policy::policy::RecipeSpec {
             kind: Some(Kind::Change),
             scope_within: vec!["**".into()],
             revision,
             task_type: vec![task_type],
             requires_design,
-            ..crate::policy::RecipeSpec::covering(name, tier)
+            ..greenlift_policy::policy::RecipeSpec::covering(name, tier)
         }
     }
 
@@ -2639,8 +2643,8 @@ mod tests {
         supported: &[&str],
         max: &str,
     ) -> EffortCatalogs {
-        use crate::catalog::Fact;
-        use crate::policy::{EffortModelEntry, EffortSettings};
+        use greenlift_policy::catalog::Fact;
+        use greenlift_policy::policy::{EffortModelEntry, EffortSettings};
         let ids = |list: &[&str]| -> Vec<EffortId> { list.iter().copied().map(eid).collect() };
         let settings = EffortSettings {
             order: Some(ids(order)),
@@ -2793,8 +2797,8 @@ mod tests {
     /// [`levels_catalog`] where each model supports its own set (`&[]` is
     /// no effort control); a model not listed has no catalog at all.
     fn catalogs_supporting(models: &[(&str, &[&str])]) -> EffortCatalogs {
-        use crate::catalog::Fact;
-        use crate::policy::{EffortModelEntry, EffortSettings};
+        use greenlift_policy::catalog::Fact;
+        use greenlift_policy::policy::{EffortModelEntry, EffortSettings};
         let ids = |list: &[&str]| -> Vec<EffortId> { list.iter().copied().map(eid).collect() };
         let settings = EffortSettings {
             order: Some(ids(&LEVELS)),
@@ -3039,7 +3043,7 @@ mod tests {
     #[test]
     fn same_keeps_the_previous_attempts_effort() {
         let mut repo = repo_policy();
-        repo.execution.repair_effort = crate::policy::RepairEffort::Same;
+        repo.execution.repair_effort = greenlift_policy::policy::RepairEffort::Same;
         let machine = machine_for(&repo);
         let catalogs = levels_catalog(&["haiku", "sonnet", "fable"]);
         let d = expect_route(decide_amont(&repo, &machine, &catalogs));
@@ -3485,10 +3489,11 @@ mod tests {
             for declared in [None, Some(repo_attempts - 1), Some(repo_attempts)] {
                 let mut tuned = recipe_setting("sonnet", Some("high"));
                 tuned.revision = 1;
-                tuned.execution = declared.map(|max_attempts| crate::policy::ExecutionPolicy {
-                    max_attempts,
-                    ..incumbent.execution.clone()
-                });
+                tuned.execution =
+                    declared.map(|max_attempts| greenlift_policy::policy::ExecutionPolicy {
+                        max_attempts,
+                        ..incumbent.execution.clone()
+                    });
                 let (admitted, resolves) = admitted_and_routed(&incumbent, tuned, None, &catalogs);
                 let case =
                     format!("repository attempts {repo_attempts}, recipe declares {declared:?}");

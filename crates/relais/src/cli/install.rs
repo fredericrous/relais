@@ -170,7 +170,7 @@ fn write_settings_for_install(
 /// failure here is said and does not fail the install: routing then stays
 /// in shadow.
 pub(crate) fn install_routing_envelope(shared: &InstallState) {
-    let envelope = relais::policy::RoutingEnvelope {
+    let envelope = greenlift_policy::policy::RoutingEnvelope {
         granted_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
         by: "relais install".to_string(),
         epsilon_max: 0.1,
@@ -213,7 +213,7 @@ pub(crate) fn install_routing_envelope(shared: &InstallState) {
 /// tombstone, and say how to turn it off. A failure is said and does not
 /// fail the install: the cycle then stops at `awaiting_promotion`.
 pub(crate) fn install_learning_envelope(shared: &InstallState) {
-    let grant = relais::policy::AutoPromote {
+    let grant = greenlift_policy::policy::AutoPromote {
         granted_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
         by: "relais install".to_string(),
         source: relais::router::Source::Install.as_str().to_string(),
@@ -285,8 +285,8 @@ pub(crate) fn admission_queue_wait(shared: &InstallState) -> std::time::Duration
         }
     };
     match hook_admission_settings_from(state).queue_behaviour() {
-        relais::policy::QueueBehaviour::RefuseImmediately => std::time::Duration::ZERO,
-        relais::policy::QueueBehaviour::WaitUpTo(wait) => wait,
+        greenlift_policy::policy::QueueBehaviour::RefuseImmediately => std::time::Duration::ZERO,
+        greenlift_policy::policy::QueueBehaviour::WaitUpTo(wait) => wait,
     }
 }
 

@@ -22,10 +22,8 @@ use greenlift_core::git;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use crate::backend::LaunchSpec;
 use crate::context::ContextManifest;
 use crate::ledger::UsageEvent;
-use crate::policy::{BlockCode, EffectiveAuthority, MachineSettings, Tier};
 use crate::route::{Recipe, Route, RungIndex};
 use crate::verify::{self, Receipt, VerificationReport};
 use crate::workspace::{self, WorkspaceError};
@@ -35,6 +33,8 @@ use greenlift_core::lifecycle::UsagePhase;
 use greenlift_core::money::MicroUsd;
 use greenlift_core::procs::Ended;
 use greenlift_core::protocol::AgentKind;
+use greenlift_policy::backend::LaunchSpec;
+use greenlift_policy::policy::{BlockCode, EffectiveAuthority, MachineSettings, Tier};
 
 use super::carry::CheckReuse;
 use super::{
@@ -1318,7 +1318,7 @@ fn integrated_receipt(
         cost: spend.total,
         criteria,
         mandatory_evidence_independence,
-        recipe: crate::policy::RecipeRecord::of(
+        recipe: greenlift_policy::policy::RecipeRecord::of(
             root.decision
                 .covering
                 .as_ref()
@@ -1419,7 +1419,7 @@ fn propose_plan(engine: &mut RunEngine<'_>, root: &RootContext<'_>) -> Result<Pr
         wall_timeout: engine.budgets.remaining().max(Duration::from_secs(1)),
         cancel: None,
         agent: AgentKind::Planner,
-        loop_guard: crate::policy::LoopGuardMode::Off,
+        loop_guard: greenlift_policy::policy::LoopGuardMode::Off,
         attempt: 0,
     };
     let budget = Budget {
@@ -1604,13 +1604,13 @@ mod tests {
             allow_nested_agents: false,
             max_agent_depth: 1,
             max_agents_total: 24,
-            loop_guard: crate::policy::LoopGuardMode::Shadow,
-            verification_profile: crate::policy::VerificationProfile::default(),
+            loop_guard: greenlift_policy::policy::LoopGuardMode::Shadow,
+            verification_profile: greenlift_policy::policy::VerificationProfile::default(),
             review_floor: Review::Off,
             disallowed_tools: Vec::new(),
             authority_hash: "hash".into(),
             grant_key: "key".into(),
-            trust_status: crate::policy::TrustStatus::Repository,
+            trust_status: greenlift_policy::policy::TrustStatus::Repository,
             blockers: Vec::new(),
         };
         // The shape check refuses the plan before the multiplication,

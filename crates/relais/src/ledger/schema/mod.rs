@@ -219,11 +219,11 @@ mod tests {
     use super::super::test_support::*;
     use super::super::*;
     use super::*;
-    use crate::outcome::{Outcome, OutcomeDetail, OutcomeKind};
-    use crate::policy::Tier;
     use greenlift_core::ids::{RunId, TaskId, TrialId};
     use greenlift_core::lifecycle::State;
     use greenlift_core::money::MicroUsd;
+    use greenlift_policy::outcome::{Outcome, OutcomeDetail, OutcomeKind};
+    use greenlift_policy::policy::Tier;
     use rusqlite::params;
 
     /// The v6 migration's backfill names a state by its quoted, stored
@@ -687,7 +687,7 @@ mod tests {
             OutcomeKind::AcceptedUnchanged,
             OutcomeDetail {
                 candidate_sha: None,
-                strategy: crate::outcome::Strategy {
+                strategy: greenlift_policy::outcome::Strategy {
                     tier: Tier::Implementation,
                     models: vec!["sonnet".into()],
                     escalated: false,

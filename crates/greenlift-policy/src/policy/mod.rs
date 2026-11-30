@@ -16,7 +16,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 mod budgets;
-pub(crate) use budgets::Bound;
+pub use budgets::Bound;
 pub use budgets::{
     BaseRun, BudgetClock, BudgetLimits, Budgets, Draws, Exhausted, Wait, WaitKind, WallClock,
     DEFAULT_ADMISSION_WAIT_SECONDS, DEFAULT_DISK_WAIT_SECONDS,
@@ -216,7 +216,7 @@ impl Dependency {
 /// The `[integrations]` key of the decision corpus tool (greentopo, which
 /// was aval). Every reader names the key through this constant, so no
 /// copy of the old name can keep selecting the old binary.
-pub(crate) const TOPO_KEY: &str = "greentopo";
+pub const TOPO_KEY: &str = "greentopo";
 
 /// The `[integrations]` key greentopo had before its rename. It is no
 /// longer read: [`RepoPolicy::from_toml_str`] refuses it by name.
@@ -4456,85 +4456,6 @@ amont = { mode = "optional", bin = "/opt/amont/bin/amont" }
         assert!(serde_json::to_string(&retried)
             .unwrap()
             .contains(r#""retry":1"#));
-    }
-
-    /// ADR-0010 added `[resources]` to the machine settings and
-    /// `limits.total_seconds` to the contract. Both are optional, so a file
-    /// written before them parses to the same values and is written back
-    /// without them.
-    #[test]
-    fn the_heavy_lease_fields_are_additive_and_unwritten_when_unset() {
-        // A check that names neither field serializes exactly as before,
-        // so no authority hash moves.
-        let plain: CommandSpec =
-            serde_json::from_str(r#"{"argv":["make","test"]}"#).expect("parses");
-        assert_eq!(plain.heavy_weight(), 1);
-        let written = serde_json::to_string(&plain).expect("serializes");
-        assert!(
-            !written.contains("weight") && !written.contains("env"),
-            "{written}"
-        );
-        let heavy: CommandSpec = serde_json::from_str(
-            r#"{"argv":["make","test"],"weight":2,"env":{"CARGO_BUILD_JOBS":"1"}}"#,
-        )
-        .expect("parses");
-        assert_eq!(heavy.heavy_weight(), 2);
-        assert_eq!(
-            heavy.env.get("CARGO_BUILD_JOBS").map(String::as_str),
-            Some("1")
-        );
-        // The machine's shared slot directory is absent from a file that
-        // never named it, and written back when it did.
-        let machine = MachineSettings::from_toml_str("schema_version = 1\n").expect("parses");
-        assert_eq!(machine.resources.shared_host_slots, None);
-        assert!(!toml::to_string(&machine)
-            .expect("serializes")
-            .contains("shared_host_slots"));
-        let shared = MachineSettings::from_toml_str(
-            "schema_version = 1\n[resources]\nshared_host_slots = \"/run/slots\"\n",
-        )
-        .expect("parses");
-        assert!(toml::to_string(&shared)
-            .expect("serializes")
-            .contains("shared_host_slots = \"/run/slots\""));
-        // A request of weight one carries no key on the wire; an older
-        // request without the key reads as one.
-        let request = serde_json::json!({
-            "dispatch_id": "d", "run_id": "r", "session_id": "s", "parent_dispatch": null,
-            "depth": 0, "resource": "heavy_local", "reserve_micros": 0,
-        });
-        let parsed: crate::admission::DispatchRequest =
-            serde_json::from_value(request).expect("an older request parses");
-        assert_eq!(parsed.weight, 1);
-        assert!(!serde_json::to_string(&parsed)
-            .expect("serializes")
-            .contains("weight"));
-    }
-
-    #[test]
-    fn a_request_without_a_disk_ask_is_written_without_one_and_an_old_one_parses() {
-        let old = serde_json::json!({
-            "dispatch_id": "d", "run_id": "r", "session_id": "s",
-            "parent_dispatch": null, "depth": 0, "resource": "heavy_local",
-            "reserve_micros": 0
-        });
-        let parsed: crate::admission::DispatchRequest =
-            serde_json::from_value(old).expect("an older request parses");
-        assert_eq!(parsed.disk, None);
-        assert!(!serde_json::to_string(&parsed)
-            .expect("serializes")
-            .contains("disk"));
-        let asked = crate::admission::DispatchRequest {
-            disk: Some(greenlift_core::disk::DiskAsk {
-                estimate_bytes: 7,
-                paths: vec!["/p".into()],
-            }),
-            ..parsed
-        };
-        let wire = serde_json::to_string(&asked).expect("serializes");
-        let back: crate::admission::DispatchRequest =
-            serde_json::from_str(&wire).expect("round trip");
-        assert_eq!(back, asked);
     }
 
     #[test]

@@ -29,8 +29,8 @@ pub mod wire;
 use std::path::{Path, PathBuf};
 
 use crate::ledger::{Ledger, LedgerError};
-use crate::policy::{MachineSettings, RepoPolicy, RoutingEnvelope, RoutingOff};
 use crate::trust::GrantError;
+use greenlift_policy::policy::{MachineSettings, RepoPolicy, RoutingEnvelope, RoutingOff};
 
 /// Where a write came from. The CLI cannot tell a person's shell from the
 /// model's Bash call, so anything not the plugin's own question or

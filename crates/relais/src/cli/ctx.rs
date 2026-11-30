@@ -8,9 +8,9 @@ use greenlift_core::contract::TaskContract;
 use greenlift_core::ids::{IdSource, RunId, TaskId};
 use greenlift_core::orchestration::PriceTable;
 use greenlift_core::paths;
-use relais::backend::Harness;
+use greenlift_policy::backend::Harness;
+use greenlift_policy::policy::{MachineSettings, RepoPolicy};
 use relais::ledger::Ledger;
-use relais::policy::{MachineSettings, RepoPolicy};
 use relais::route;
 use relais::shared_state::node::NodeError;
 use relais::shared_state::{SharedState, SharedStateError};
@@ -200,18 +200,18 @@ pub(crate) fn tuning_bounds_of(
         });
     let (efforts, max_effort, allowed_models) = settings.unwrap_or_else(|| {
         (
-            relais::policy::EffortSettings::default(),
-            relais::policy::RoutingSettings::default().max_effort,
+            greenlift_policy::policy::EffortSettings::default(),
+            greenlift_policy::policy::RoutingSettings::default().max_effort,
             None,
         )
     });
     let cli = relais::adapter::claude::ClaudeBackend::discover()
         .ok()
         .and_then(|backend| backend.probe())
-        .map_or(relais::catalog::Fact::Unknown, |capabilities| {
+        .map_or(greenlift_policy::catalog::Fact::Unknown, |capabilities| {
             capabilities.accepted_efforts
         });
-    let catalogs = relais::catalog::EffortCatalogs::resolve_all(
+    let catalogs = greenlift_policy::catalog::EffortCatalogs::resolve_all(
         &cli,
         &efforts,
         &max_effort,
@@ -343,7 +343,7 @@ pub(crate) fn print_document<T: serde::Serialize>(document: &T) -> Result<(), Cl
 pub(crate) fn default_repo_policy() -> Result<RepoPolicy, CliError> {
     RepoPolicy::from_toml_str(&format!(
         "schema_version = {}\n",
-        relais::policy::POLICY_SCHEMA_VERSION
+        greenlift_policy::policy::POLICY_SCHEMA_VERSION
     ))
     .map_err(|cause| CliError::Operational {
         operation: "learn cycle",
@@ -362,7 +362,7 @@ pub(crate) fn default_repo_policy() -> Result<RepoPolicy, CliError> {
 /// primary that does not answer.
 pub(crate) fn hook_admission_settings_from(
     state: &Arc<dyn SharedState>,
-) -> relais::policy::HookAdmissionSettings {
+) -> greenlift_policy::policy::HookAdmissionSettings {
     relais::shared_state::node::within(
         state,
         relais::hook::respond::SHARED_CLAIM_DEADLINE,
@@ -388,7 +388,7 @@ pub(crate) fn hook_admission_settings_from(
 /// go to stderr either way.
 pub(crate) fn pricing_preflight(
     who: &str,
-    policy: &relais::policy::RepoPolicy,
+    policy: &greenlift_policy::policy::RepoPolicy,
     prices: &greenlift_core::orchestration::PriceTable,
     ledger: &relais::ledger::Ledger,
 ) -> Result<Option<CliOutcome>, CliError> {
@@ -405,7 +405,7 @@ pub(crate) fn pricing_preflight(
 /// The pricing preflight's refusals, warnings printed; empty when the run
 /// may proceed.
 pub(crate) fn pricing_refusals(
-    policy: &relais::policy::RepoPolicy,
+    policy: &greenlift_policy::policy::RepoPolicy,
     prices: &greenlift_core::orchestration::PriceTable,
     ledger: &relais::ledger::Ledger,
 ) -> Result<Vec<String>, CliError> {

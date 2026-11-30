@@ -20,9 +20,9 @@ use super::features::{
     Standardization, TrainingExample,
 };
 use super::learner::{CostModel, FitReport, LogisticModel, SolverSettings};
-use crate::policy::{EffortId, Tier};
 use crate::route::{select_learned, tiers_at_or_above, Arm, EffortRequest, Estimates};
 use greenlift_core::money::MicroUsd;
+use greenlift_policy::policy::{EffortId, Tier};
 
 /// Version 2 adds the fit reports, the calibration temperature, the
 /// supported-record count and the thresholds behind every gate, so the

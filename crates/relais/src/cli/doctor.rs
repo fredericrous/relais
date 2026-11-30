@@ -7,7 +7,7 @@ use super::ctx::project_dir;
 use super::outcome::CliError;
 use super::outcome::CliOutcome;
 use greenlift_core::paths;
-use relais::backend::Harness;
+use greenlift_policy::backend::Harness;
 use relais::doctor;
 use relais::route;
 use relais::shared_state::SharedState;
@@ -30,10 +30,10 @@ pub(crate) fn note_held_repair_effort(
     let cli = relais::adapter::claude::ClaudeBackend::discover()
         .ok()
         .and_then(|backend| backend.probe())
-        .map_or(relais::catalog::Fact::Unknown, |capabilities| {
+        .map_or(greenlift_policy::catalog::Fact::Unknown, |capabilities| {
             capabilities.accepted_efforts
         });
-    let catalogs = relais::catalog::EffortCatalogs::resolve_all(
+    let catalogs = greenlift_policy::catalog::EffortCatalogs::resolve_all(
         &cli,
         &machine.efforts,
         &machine.routing.max_effort,
@@ -568,6 +568,6 @@ fn program_exists(root: &std::path::Path, program: &str) -> bool {
     } else {
         root.join(path).is_file()
             || root.join("node_modules/.bin").join(path).is_file()
-            || relais::tooling::which(program).is_some()
+            || greenlift_policy::tooling::which(program).is_some()
     }
 }

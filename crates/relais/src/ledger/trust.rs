@@ -18,7 +18,7 @@ pub struct StoredDeclaration {
 #[derive(Debug, Clone, Copy)]
 pub struct TrustGrantRecord<'a> {
     pub grant_key: &'a str,
-    /// [`crate::policy::repo_key`] of the repository identity.
+    /// [`greenlift_policy::policy::repo_key`] of the repository identity.
     pub repo_key: &'a str,
     /// The identity as a person reads it.
     pub repo: &'a str,

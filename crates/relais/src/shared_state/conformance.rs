@@ -903,8 +903,8 @@ pub fn run_settings_writes<S: SharedState>(make: impl Fn(&std::path::Path) -> S)
     }
 }
 
-fn trust_record() -> crate::policy::TrustGrant {
-    crate::policy::TrustGrant {
+fn trust_record() -> greenlift_policy::policy::TrustGrant {
+    greenlift_policy::policy::TrustGrant {
         granted_at: "2026-11-25T00:00:00Z".into(),
         reviewed_by: "conformance".into(),
         note: None,
@@ -912,8 +912,8 @@ fn trust_record() -> crate::policy::TrustGrant {
     }
 }
 
-fn routing_envelope() -> crate::policy::RoutingEnvelope {
-    crate::policy::RoutingEnvelope {
+fn routing_envelope() -> greenlift_policy::policy::RoutingEnvelope {
+    greenlift_policy::policy::RoutingEnvelope {
         granted_at: "2026-11-25T00:00:00Z".into(),
         by: "conformance".into(),
         epsilon_max: 0.1,
@@ -971,12 +971,12 @@ pub fn a_settings_write_reads_back(state: &dyn SharedState) {
     assert!(read().trust.contains_key("key-a"));
     assert!(!write(exact).written);
 
-    let grant = crate::policy::AutoPromote {
+    let grant = greenlift_policy::policy::AutoPromote {
         granted_at: "2026-11-25T00:00:00Z".into(),
         by: "conformance".into(),
         source: "install".into(),
     };
-    let off = crate::policy::AutoPromoteOff {
+    let off = greenlift_policy::policy::AutoPromoteOff {
         at: "2026-11-25T01:00:00Z".into(),
         by: "conformance".into(),
         source: "plugin-ask".into(),
@@ -999,7 +999,7 @@ pub fn a_settings_write_reads_back(state: &dyn SharedState) {
     assert!(!write(SettingsEdit::AutoPromoteOff(off)).removed);
 
     let envelope = routing_envelope();
-    let routing_off = crate::policy::RoutingOff {
+    let routing_off = greenlift_policy::policy::RoutingOff {
         at: "2026-11-25T01:00:00Z".into(),
         by: "conformance".into(),
         source: "plugin-ask".into(),

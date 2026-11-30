@@ -9,13 +9,13 @@
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::policy::{CommandSpec, RepoPolicy};
 use crate::verify::SetupGate;
 use crate::workspace::inplace;
 use crate::workspace::reuse::{
     self, decide_skip, step_key, RunReason, SkipDecision, StampStore, StepKey,
 };
 use greenlift_core::protocol::{Event, Events};
+use greenlift_policy::policy::{CommandSpec, RepoPolicy};
 
 /// How long a source's dependency tree must have been still before it is
 /// cloned, how often to look, and how long to wait for that at most. A
@@ -254,7 +254,7 @@ impl<'a> ReuseGate<'a> {
     /// versioned: an unidentified toolchain never authorizes a skip.
     fn toolchain(step: &CommandSpec) -> Option<String> {
         let program = step.argv.first()?;
-        let version = crate::tooling::program_version(program, None).ok()?;
+        let version = greenlift_policy::tooling::program_version(program, None).ok()?;
         Some(format!("{} {}", version.program, version.version))
     }
 

@@ -3,7 +3,6 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use crate::backend::{LaunchResult, LaunchSpec};
 use crate::context::candidates::parse_rulings;
 use crate::context::GuidanceGap;
 use crate::ledger::{EvidenceKind, Ledger, UsageEvent};
@@ -13,6 +12,7 @@ use crate::workspace;
 use greenlift_core::money::MicroUsd;
 use greenlift_core::procs::Ended;
 use greenlift_core::protocol::{AgentKind, Event};
+use greenlift_policy::backend::{LaunchResult, LaunchSpec};
 
 use super::candidates::{
     append_rulings, candidates_block, candidates_unavailable_line, utc_seconds, CandidatesRun,
@@ -731,7 +731,7 @@ impl<'a> RunEngine<'a> {
             wall_timeout: wall.unwrap_or_else(|| self.budgets.remaining().max(REVIEW_MIN_WALL)),
             cancel: None,
             agent: AgentKind::Reviewer,
-            loop_guard: crate::policy::LoopGuardMode::Off,
+            loop_guard: greenlift_policy::policy::LoopGuardMode::Off,
             attempt: 0,
         };
         let recorded = self.config.ledger.record_dispatch_intent(

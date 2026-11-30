@@ -5,7 +5,7 @@
 //! adapter ([`claude`]) only probes the installed harness with `--version`
 //! and `--help`. The contract those backends implement — launch,
 //! cancellation, effective profile, permission capability and usage
-//! completeness — is `crate::backend`, which a second provider can
+//! completeness — is `greenlift_policy::backend`, which a second provider can
 //! implement without touching anything here. No adapter may advertise
 //! guarantees its backend cannot enforce.
 

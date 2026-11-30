@@ -37,8 +37,8 @@ pub mod fake;
 use std::path::Path;
 use std::sync::Arc;
 
-pub use crate::policy::SharedStateSelection as Selection;
 pub use error::SharedStateError;
+pub use greenlift_policy::policy::SharedStateSelection as Selection;
 pub use local::LocalState;
 pub use node::{TicketClaim, TicketGrant};
 pub use types::{
@@ -47,9 +47,9 @@ pub use types::{
     Settlement, Slice, Swap, TicketAnswer, TicketRequest, DECISION_GRANT_TTL_SECS,
 };
 
-use crate::policy::MachineSettings;
 use greenlift_core::ids::RunId;
 use greenlift_core::money::MicroUsd;
+use greenlift_policy::policy::MachineSettings;
 
 /// Said where a line would send the person to the shared primary: `relais
 /// counter` shows this node's side of the counter (an-t35), but no relais
@@ -346,7 +346,7 @@ mod tests {
     fn the_strict_settings_parse_accepts_the_key_and_refuses_a_bad_value() {
         let base = format!(
             "schema_version = {}\n",
-            crate::policy::MACHINE_SCHEMA_VERSION
+            greenlift_policy::policy::MACHINE_SCHEMA_VERSION
         );
         let plain = MachineSettings::from_toml_str(&base).expect("no key");
         for value in ["local", "external"] {

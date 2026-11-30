@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::policy::{RepoIdentity, INIT_TEMPLATE};
+use greenlift_policy::policy::{RepoIdentity, INIT_TEMPLATE};
 
 mod detect;
 
@@ -278,7 +278,7 @@ pub fn lockfiles(repo_dir: &Path) -> Vec<&'static Ecosystem> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::policy::grant_key;
+    use greenlift_policy::policy::grant_key;
 
     #[test]
     fn a_lockfile_at_the_root_names_its_installer() {

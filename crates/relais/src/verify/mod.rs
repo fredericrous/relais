@@ -20,10 +20,6 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::policy::{
-    named_command, CommandSpec, DependencyMode, Integrations, VerificationProfile,
-};
-use crate::tooling::{ProgramVersion, VersionUnknown};
 use crate::workspace::{Git, WorkspaceError};
 use greenlift_core::acceptance::{independent, AcceptanceEntry, Evidence};
 use greenlift_core::contract::Kind;
@@ -31,6 +27,10 @@ use greenlift_core::ids::{canonical_json_hash, sha256_hex};
 use greenlift_core::money::{CostCompleteness, MicroUsd};
 use greenlift_core::procs::Ended;
 use greenlift_core::protocol::{Event, Events};
+use greenlift_policy::policy::{
+    named_command, CommandSpec, DependencyMode, Integrations, VerificationProfile,
+};
+use greenlift_policy::tooling::{ProgramVersion, VersionUnknown};
 
 mod end;
 mod follow;
@@ -3257,7 +3257,7 @@ pub struct Receipt {
     /// counting runs a recipe produced would have scored the receipts
     /// already on disk as "no recipe covered" rather than as unknown.
     #[serde(default)]
-    pub recipe: crate::policy::RecipeRecord,
+    pub recipe: greenlift_policy::policy::RecipeRecord,
     /// The hash of the verification PROFILE that actually judged this
     /// candidate (SPEC §12) — not `policy_hash`, which moves whenever
     /// anything in the policy moves, including a recipe promotion that
@@ -3591,7 +3591,7 @@ pub fn integration_gaps(
         };
         let bin = dependency
             .bin()
-            .unwrap_or(crate::tooling::default_bin(name));
+            .unwrap_or(greenlift_policy::tooling::default_bin(name));
         let installed = available(bin);
         match dependency.mode() {
             DependencyMode::Required if !installed => gaps.push(format!(
@@ -3657,7 +3657,7 @@ mod tests {
                 .unwrap_or_else(|e| panic!("stored receipt {n} must still parse: {e}"));
             assert_eq!(
                 receipt.recipe,
-                crate::policy::RecipeRecord::NotRecorded,
+                greenlift_policy::policy::RecipeRecord::NotRecorded,
                 "receipt {n} recorded nothing about a recipe, and must read as such"
             );
             assert!(
@@ -4282,7 +4282,7 @@ mod tests {
 
     #[test]
     fn a_clipped_timeout_is_not_run_again() {
-        use crate::policy::{BudgetLimits, Budgets, WallClock};
+        use greenlift_policy::policy::{BudgetLimits, Budgets, WallClock};
         let dir = temp_dir("clipped-no-rerun");
         let budgets = Budgets::start(
             std::sync::Arc::new(WallClock),
@@ -4335,7 +4335,7 @@ mod tests {
 
     #[test]
     fn a_candidate_command_is_clipped_to_the_remaining_work_budget() {
-        use crate::policy::{BudgetLimits, Budgets, WallClock};
+        use greenlift_policy::policy::{BudgetLimits, Budgets, WallClock};
         let dir = temp_dir("clipped");
         let logs = dir.join("logs");
         // Work has two seconds; the command asks for thirty and sleeps
@@ -4371,7 +4371,7 @@ mod tests {
 
     #[test]
     fn a_baseline_command_draws_on_the_total_alone() {
-        use crate::policy::{BudgetLimits, Budgets, WallClock};
+        use greenlift_policy::policy::{BudgetLimits, Budgets, WallClock};
         let dir = temp_dir("baseline-clip");
         let logs = dir.join("logs");
         // Work would allow 600 s, the total two: work has not begun, so
@@ -7052,7 +7052,10 @@ mod tests {
         // NotRecorded, which is what `serde(default)` must yield — never
         // `NoneCovered`, which would claim the run had no covering recipe
         // when nobody wrote that down.
-        assert_eq!(receipt.recipe, crate::policy::RecipeRecord::NotRecorded);
+        assert_eq!(
+            receipt.recipe,
+            greenlift_policy::policy::RecipeRecord::NotRecorded
+        );
         assert_eq!(receipt.verification_profile_hash, "");
         assert!(receipt.efforts_used.is_empty());
         // Recorded efforts survive a round trip; `models_used` is untouched.
@@ -7166,7 +7169,7 @@ mod tests {
             cost: MicroUsd::from_micros(12_345),
             criteria: Vec::new(),
             mandatory_evidence_independence: None,
-            recipe: crate::policy::RecipeRecord::NotRecorded,
+            recipe: greenlift_policy::policy::RecipeRecord::NotRecorded,
             verification_profile_hash: "vph".into(),
             review_level: None,
             review: ReviewRecord::NotRecorded,
@@ -7187,9 +7190,13 @@ mod tests {
 
     #[test]
     fn optional_integration_gaps_are_reported_not_passed() {
-        let integrations = crate::policy::Integrations {
-            greentopo: Some(crate::policy::Dependency::Mode(DependencyMode::Required)),
-            amont: Some(crate::policy::Dependency::Mode(DependencyMode::Optional)),
+        let integrations = greenlift_policy::policy::Integrations {
+            greentopo: Some(greenlift_policy::policy::Dependency::Mode(
+                DependencyMode::Required,
+            )),
+            amont: Some(greenlift_policy::policy::Dependency::Mode(
+                DependencyMode::Optional,
+            )),
             amont_agent: None,
         };
         let gaps = integration_gaps(&integrations, &|name| name == "greentopo");
@@ -7210,10 +7217,12 @@ mod tests {
     /// `greenbelay` binary and by nothing else (ADR-0071).
     #[test]
     fn the_agent_integration_is_found_by_the_greenbelay_binary() {
-        let integrations = crate::policy::Integrations {
+        let integrations = greenlift_policy::policy::Integrations {
             greentopo: None,
             amont: None,
-            amont_agent: Some(crate::policy::Dependency::Mode(DependencyMode::Required)),
+            amont_agent: Some(greenlift_policy::policy::Dependency::Mode(
+                DependencyMode::Required,
+            )),
         };
         assert!(integration_gaps(&integrations, &|bin| bin == "greenbelay").is_empty());
         let missing = integration_gaps(&integrations, &|bin| bin == "amont-agent");

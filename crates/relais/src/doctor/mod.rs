@@ -17,17 +17,17 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::backend::Capabilities;
-use crate::catalog::{self, Admissible, EffortCatalog, EffortSet, Fact};
 use crate::learn::drift::{alias_switches, AliasSwitch};
 use crate::ledger::Ledger;
-use crate::policy::{
-    Dependency, DependencyMode, EffortId, EffortSettings, MachineSettings, ModelProfile,
-    RepoPolicy, TrialEnvelope,
-};
 use crate::runner::live_trial;
 use greenlift_core::orchestration::PriceTable;
 use greenlift_core::paths;
+use greenlift_policy::backend::Capabilities;
+use greenlift_policy::catalog::{self, Admissible, EffortCatalog, EffortSet, Fact};
+use greenlift_policy::policy::{
+    Dependency, DependencyMode, EffortId, EffortSettings, MachineSettings, ModelProfile,
+    RepoPolicy, TrialEnvelope,
+};
 
 /// How bad one finding is. An enum rather than a string plus a parallel
 /// `ok` flag: the two disagreed (an `ok: true` line at `warn`, an
@@ -114,7 +114,7 @@ impl DoctorReport {
 /// backend's own discovery about what is installed — extension suffixes
 /// on Windows included (audit C2).
 fn binary_on_path(name: &str) -> Option<std::path::PathBuf> {
-    crate::tooling::which(name)
+    greenlift_policy::tooling::which(name)
 }
 
 fn check_command(name: &str, args: &[&str], findings: &mut Vec<Finding>, component: &'static str) {
@@ -176,7 +176,7 @@ pub(crate) fn integration_finding(
     let bin = dependency
         .bin()
         .map(str::to_string)
-        .unwrap_or_else(|| crate::tooling::default_bin(name).to_string());
+        .unwrap_or_else(|| greenlift_policy::tooling::default_bin(name).to_string());
     let mode = dependency.mode();
     let missing_name = format!("`{bin}`");
     // Installed, at whichever mode asked for it.
@@ -686,7 +686,7 @@ impl CliEffortProbe {
 /// Find and probe the installed Claude Code, once, for both `doctor` and
 /// `--effort-template`: a harness that could not be found and one that
 /// did not answer are both named by the reason.
-fn probe_harness() -> Result<crate::backend::Capabilities, String> {
+fn probe_harness() -> Result<greenlift_policy::backend::Capabilities, String> {
     probe_harness_typed().map_err(|e| e.reason())
 }
 
@@ -705,7 +705,7 @@ impl HarnessProbeError {
     }
 }
 
-fn probe_harness_typed() -> Result<crate::backend::Capabilities, HarnessProbeError> {
+fn probe_harness_typed() -> Result<greenlift_policy::backend::Capabilities, HarnessProbeError> {
     let backend = crate::adapter::claude::ClaudeBackend::discover()
         .map_err(|e| HarnessProbeError::Missing(e.to_string()))?;
     backend.probe_report().map_err(HarnessProbeError::Failed)
@@ -934,10 +934,10 @@ pub(crate) fn trust_finding(
         };
     };
     let identity = crate::repo::identity(root);
-    let key = crate::policy::grant_key(&policy.authority_hash(), &identity);
-    match crate::policy::trust_status(settings, &identity, &key) {
-        crate::policy::TrustStatus::Repository => {
-            let grant = &settings.trust_repos[&crate::policy::repo_key(&identity)];
+    let key = greenlift_policy::policy::grant_key(&policy.authority_hash(), &identity);
+    match greenlift_policy::policy::trust_status(settings, &identity, &key) {
+        greenlift_policy::policy::TrustStatus::Repository => {
+            let grant = &settings.trust_repos[&greenlift_policy::policy::repo_key(&identity)];
             Finding {
                 component: "trust",
                 level: Level::Ok,
@@ -947,7 +947,7 @@ pub(crate) fn trust_finding(
                 ),
             }
         }
-        crate::policy::TrustStatus::LegacyExact => {
+        greenlift_policy::policy::TrustStatus::LegacyExact => {
             let grant = &settings.trust[&key];
             Finding {
                 component: "trust",
@@ -960,7 +960,7 @@ pub(crate) fn trust_finding(
                 ),
             }
         }
-        crate::policy::TrustStatus::Missing => {
+        greenlift_policy::policy::TrustStatus::Missing => {
             let others: Vec<String> = settings
                 .trust
                 .values()
@@ -1042,7 +1042,7 @@ pub(crate) fn pending_commands_finding(
     root: &std::path::Path,
     ledger: Option<&Ledger>,
 ) -> Option<Finding> {
-    let key = crate::policy::repo_key(&crate::repo::identity(root));
+    let key = greenlift_policy::policy::repo_key(&crate::repo::identity(root));
     let seen = match ledger {
         Some(ledger) => crate::trust::observe(&crate::trust::Reader(ledger), &key, policy),
         None => crate::trust::observe(&crate::trust::NoHistory, &key, policy),
@@ -1441,10 +1441,10 @@ pub fn doctor(
             for (name, dependency) in policy.integrations.entries() {
                 findings.push(integration_finding(
                     name,
-                    crate::tooling::default_bin(name),
+                    greenlift_policy::tooling::default_bin(name),
                     dependency,
-                    &|bin| crate::tooling::binary_available(bin),
-                    &|bin| crate::tooling::integration_version(bin),
+                    &|bin| greenlift_policy::tooling::binary_available(bin),
+                    &|bin| greenlift_policy::tooling::integration_version(bin),
                 ));
             }
         }
@@ -1464,8 +1464,8 @@ pub fn doctor(
     // What the catalog resolves from; a machine.toml that is absent or
     // invalid states no effort fact, which is how the finding reads it.
     let mut effort_settings = EffortSettings::default();
-    let mut max_effort = crate::policy::RoutingSettings::default().max_effort;
-    let mut machine_workspace = crate::policy::WorkspaceMode::default();
+    let mut max_effort = greenlift_policy::policy::RoutingSettings::default().max_effort;
+    let mut machine_workspace = greenlift_policy::policy::WorkspaceMode::default();
     match paths::machine_settings_path() {
         Err(e) => findings.push(Finding {
             component: "machine.toml",
@@ -1582,7 +1582,7 @@ pub(crate) enum CowProbe {
 /// Everything the workspace finding decides from, gathered by the caller so
 /// the finding itself reads no environment (ADR-0008).
 pub(crate) struct WorkspaceFacts {
-    pub machine: crate::policy::WorkspaceMode,
+    pub machine: greenlift_policy::policy::WorkspaceMode,
     pub env_workspace: Option<String>,
     pub ci: Option<String>,
     pub repo_opts_out_of_in_place: bool,
@@ -1663,7 +1663,7 @@ pub(crate) fn workspace_finding(
         "CI is set".to_string()
     } else if let Some(value) = facts.env_workspace.as_deref() {
         format!("RELAIS_WORKSPACE={value}")
-    } else if facts.machine == crate::policy::WorkspaceMode::Isolated {
+    } else if facts.machine == greenlift_policy::policy::WorkspaceMode::Isolated {
         "machine.toml [workspace] mode".to_string()
     } else if mode == Workspace::InPlace {
         "a linked worktree".to_string()
@@ -1722,7 +1722,7 @@ fn probe_sample(repo_dir: &Path) -> Option<PathBuf> {
 /// Gather the facts from the machine and the repository, then decide.
 fn workspace_finding_on_disk(
     repo_dir: &Path,
-    machine: crate::policy::WorkspaceMode,
+    machine: greenlift_policy::policy::WorkspaceMode,
     policy: Option<&RepoPolicy>,
 ) -> Finding {
     let cow = match paths::state_dir() {
@@ -2026,11 +2026,11 @@ fn describe_hook_locations(hooks: &[RecordedHook]) -> String {
 /// exists to prevent.
 fn hook_timeout_finding(
     roots: crate::install::settings::MergedRoots<'_>,
-    admission: &crate::policy::HookAdmissionSettings,
+    admission: &greenlift_policy::policy::HookAdmissionSettings,
 ) -> Finding {
     let queue_wait = match admission.queue_behaviour() {
-        crate::policy::QueueBehaviour::RefuseImmediately => Duration::ZERO,
-        crate::policy::QueueBehaviour::WaitUpTo(wait) => wait,
+        greenlift_policy::policy::QueueBehaviour::RefuseImmediately => Duration::ZERO,
+        greenlift_policy::policy::QueueBehaviour::WaitUpTo(wait) => wait,
     };
     let required = crate::install::settings::derived_pretooluse_timeout(queue_wait).as_secs();
     let scan = recorded_hooks(roots);
@@ -3160,7 +3160,7 @@ mod tests {
         )
         .expect("write");
 
-        let admission = crate::policy::HookAdmissionSettings {
+        let admission = greenlift_policy::policy::HookAdmissionSettings {
             queue_wait_secs: 30,
             ..Default::default()
         };
@@ -3177,14 +3177,14 @@ mod tests {
         let dir = greenlift_core::test_support::temp_dir("doctor-hook-timeout-ok");
         let claude_dir = dir.join(".claude");
         std::fs::create_dir_all(&claude_dir).expect("mkdir");
-        let admission = crate::policy::HookAdmissionSettings {
+        let admission = greenlift_policy::policy::HookAdmissionSettings {
             queue_wait_secs: 2,
             ..Default::default()
         };
         let required = crate::install::settings::derived_pretooluse_timeout(
             match admission.queue_behaviour() {
-                crate::policy::QueueBehaviour::WaitUpTo(wait) => wait,
-                crate::policy::QueueBehaviour::RefuseImmediately => Duration::ZERO,
+                greenlift_policy::policy::QueueBehaviour::WaitUpTo(wait) => wait,
+                greenlift_policy::policy::QueueBehaviour::RefuseImmediately => Duration::ZERO,
             },
         )
         .as_secs();
@@ -3276,7 +3276,7 @@ mod tests {
         )
         .expect("write");
 
-        let admission = crate::policy::HookAdmissionSettings {
+        let admission = greenlift_policy::policy::HookAdmissionSettings {
             queue_wait_secs: 30,
             ..Default::default()
         };
@@ -3346,7 +3346,7 @@ mod tests {
         std::fs::write(claude_dir.join("settings.json"), &entry).expect("write");
         std::fs::write(claude_dir.join("settings.local.json"), &entry).expect("write");
 
-        let admission = crate::policy::HookAdmissionSettings::default();
+        let admission = greenlift_policy::policy::HookAdmissionSettings::default();
         let finding = hook_timeout_finding(merged_roots(&dir, None), &admission);
         assert_eq!(finding.level, Level::Warn, "{}", finding.detail);
         assert!(
@@ -3578,7 +3578,7 @@ mod tests {
 
     fn cli_2_1_284() -> CliEffortProbe {
         probe(catalog::parse_cli_efforts(include_str!(
-            "../../tests/fixtures/help/claude-2.1.284.txt"
+            "../../../greenlift-policy/tests/fixtures/help/claude-2.1.284.txt"
         )))
     }
 
@@ -3650,7 +3650,7 @@ mod tests {
     fn a_configured_model_prints_its_admissible_set_in_order() {
         let settings = EffortSettings {
             order: Some(vec![effort("low"), effort("medium"), effort("high")]),
-            models: vec![crate::policy::EffortModelEntry {
+            models: vec![greenlift_policy::policy::EffortModelEntry {
                 ids: vec!["sonnet".into()],
                 supported: Some(vec![effort("high"), effort("low")]),
                 order: None,
@@ -3677,7 +3677,7 @@ mod tests {
     fn a_model_without_effort_control_and_a_cli_without_the_flag_are_named() {
         let settings = EffortSettings {
             order: Some(vec![effort("low"), effort("high")]),
-            models: vec![crate::policy::EffortModelEntry {
+            models: vec![greenlift_policy::policy::EffortModelEntry {
                 ids: vec!["haiku".into()],
                 supported: Some(vec![]),
                 order: None,
@@ -3718,7 +3718,7 @@ mod tests {
     fn a_configured_effort_on_a_cli_without_the_flag_is_a_warning() {
         let settings = EffortSettings {
             order: Some(vec![effort("low"), effort("high")]),
-            models: vec![crate::policy::EffortModelEntry {
+            models: vec![greenlift_policy::policy::EffortModelEntry {
                 ids: vec!["sonnet".into()],
                 supported: Some(vec![effort("low"), effort("high")]),
                 order: None,
@@ -3747,7 +3747,7 @@ mod tests {
     fn a_configured_effort_the_cli_does_not_list_is_a_warning() {
         let settings = EffortSettings {
             order: Some(vec![effort("low"), effort("high")]),
-            models: vec![crate::policy::EffortModelEntry {
+            models: vec![greenlift_policy::policy::EffortModelEntry {
                 ids: vec!["sonnet".into()],
                 supported: Some(vec![effort("low"), effort("high")]),
                 order: None,
@@ -3829,7 +3829,7 @@ mod tests {
         ];
         let settings = EffortSettings {
             order: Some(order.clone()),
-            models: vec![crate::policy::EffortModelEntry {
+            models: vec![greenlift_policy::policy::EffortModelEntry {
                 ids: vec!["sonnet".into()],
                 supported: Some(vec![effort("max"), effort("ultra"), effort("low")]),
                 order: None,
@@ -4261,7 +4261,7 @@ mod tests {
 
     fn workspace_facts() -> WorkspaceFacts {
         WorkspaceFacts {
-            machine: crate::policy::WorkspaceMode::Auto,
+            machine: greenlift_policy::policy::WorkspaceMode::Auto,
             env_workspace: None,
             ci: None,
             repo_opts_out_of_in_place: false,
@@ -4324,7 +4324,7 @@ mod tests {
         );
 
         let machine = WorkspaceFacts {
-            machine: crate::policy::WorkspaceMode::Isolated,
+            machine: greenlift_policy::policy::WorkspaceMode::Isolated,
             ..workspace_facts()
         };
         assert_eq!(

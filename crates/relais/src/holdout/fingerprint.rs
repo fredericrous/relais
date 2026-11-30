@@ -9,8 +9,8 @@
 use std::path::Path;
 
 use super::clean_relative;
-use crate::policy::HoldoutDecl;
 use greenlift_core::ids::sha256_hex;
+use greenlift_policy::policy::HoldoutDecl;
 
 /// The formula a fingerprint was computed with; it prefixes the fingerprint.
 pub const FINGERPRINT_VERSION: u32 = 1;
@@ -284,7 +284,7 @@ mod tests {
         variants.push(inputs);
         let mut attach = base.clone();
         attach.attach = Some(
-            crate::policy::HoldoutAttach::parse(
+            greenlift_policy::policy::HoldoutAttach::parse(
                 "attach",
                 vec!["feature".into()],
                 vec!["src/**".into()],

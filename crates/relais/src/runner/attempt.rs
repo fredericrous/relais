@@ -14,7 +14,7 @@ use super::{
     RepairFailure, RunEngine, RunError, RunOutcome, Snapshot, State, Step, Terminal, UsageEvent,
     Verified, VerifyFailure, WorkspaceError,
 };
-use crate::backend::{LoopedWorker, Repeated};
+use greenlift_policy::backend::{LoopedWorker, Repeated};
 
 impl<'a> RunEngine<'a> {
     /// The bounded sequence of attempts the runner — not a model — owns
@@ -537,12 +537,12 @@ impl<'a> RunEngine<'a> {
         // requested model and the effective one that ran, so the money
         // is attributed to the model that actually ran and the route's
         // own request is not lost.
-        match crate::backend::verify_model(
+        match greenlift_policy::backend::verify_model(
             &requested_model,
             result.effective_model.as_deref(),
             &self.config.machine.routing.approved_substitutions,
         ) {
-            crate::backend::ModelVerification::Matches => {}
+            greenlift_policy::backend::ModelVerification::Matches => {}
             // Recorded, not waved through. The usage event above already
             // carries both identities, so the money is attributed
             // correctly either way — but that pair is two columns a
@@ -550,7 +550,7 @@ impl<'a> RunEngine<'a> {
             // the run's own story would say a substitution happened.
             // This is a same-state transition, the idiom this runner
             // already uses for a fact that changes no state.
-            crate::backend::ModelVerification::Approved {
+            greenlift_policy::backend::ModelVerification::Approved {
                 requested,
                 effective,
             } => {
@@ -565,7 +565,7 @@ impl<'a> RunEngine<'a> {
                     }),
                 )?;
             }
-            crate::backend::ModelVerification::Substituted {
+            greenlift_policy::backend::ModelVerification::Substituted {
                 requested,
                 effective,
             } => {
@@ -581,9 +581,9 @@ impl<'a> RunEngine<'a> {
             // the wall clock, cancelled, crashed — could not have
             // reported a model either. The interruption below is the
             // outcome; calling it an unverified model would hide it.
-            crate::backend::ModelVerification::Unverified { .. }
+            greenlift_policy::backend::ModelVerification::Unverified { .. }
                 if result.terminal_result_missing() => {}
-            crate::backend::ModelVerification::Unverified { requested } => {
+            greenlift_policy::backend::ModelVerification::Unverified { requested } => {
                 return Ok(Phase::Ended(self.block(
                     Reason::UnapprovedSubstitution,
                     BlockCode::ModelUnverified,
@@ -1596,7 +1596,7 @@ fn write_whole(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
 /// The wall time an attempt of this kind starts with at least, and the kind
 /// of floor it is; none for an initial attempt or a floor switched off.
 fn wall_floor(
-    authority: &crate::policy::EffectiveAuthority,
+    authority: &greenlift_policy::policy::EffectiveAuthority,
     kind: AttemptKind,
 ) -> Option<(FloorKind, Duration)> {
     let floor_kind = kind.floor_kind()?;

@@ -7,8 +7,6 @@
 
 pub mod adapter;
 pub mod admission;
-pub mod backend;
-pub mod catalog;
 pub mod context;
 pub mod coordinator;
 pub mod doctor;
@@ -20,8 +18,6 @@ pub mod ipc;
 pub mod learn;
 pub mod ledger;
 pub mod native_pricing;
-pub mod outcome;
-pub mod policy;
 pub mod programme;
 pub mod prune;
 pub mod quiet;
@@ -35,7 +31,6 @@ pub mod router;
 pub mod runner;
 pub mod seed;
 pub mod shared_state;
-pub mod tooling;
 pub mod trust;
 pub mod verify;
 pub mod workspace;

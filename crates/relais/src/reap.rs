@@ -12,11 +12,11 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::ledger::{Ledger, LedgerError, Transition};
-use crate::policy::RepoPolicy;
 use crate::resume::{self, DispatchVerdict, OrphanVerdict};
 use greenlift_core::ids::{Pid, RunId};
 use greenlift_core::lifecycle::{Reason, State};
 use greenlift_core::protocol::{self, Event};
+use greenlift_policy::policy::RepoPolicy;
 
 /// How a reaped run ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

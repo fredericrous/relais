@@ -19,12 +19,14 @@ use std::path::{Path, PathBuf};
 use crate::ledger::{
     Ledger, LedgerError, NewTrial, TrialCost, TrialOutcome, TrialUsage, LIVE_WORKTREE,
 };
-use crate::policy::{grant_key, MachineSettings, RepoIdentity, RepoPolicy, TrialEnvelope};
 use crate::route::trial::{assign_trial, CandidateArm, DailyUsage, TrialAssignment, TrialInputs};
 use crate::route::{self, budget_rule, BudgetRule, CandidateRecipe};
 use greenlift_core::contract::TaskContract;
 use greenlift_core::ids::{IdError, IdSource, RunId, TaskId, TrialId};
 use greenlift_core::money::CostCompleteness;
+use greenlift_policy::policy::{
+    grant_key, MachineSettings, RepoIdentity, RepoPolicy, TrialEnvelope,
+};
 
 use super::machine::{BudgetCause, Terminal, SUSPEND_THRESHOLD_MS};
 use super::{utc_day_start, RunOutcome};
@@ -90,8 +92,8 @@ pub fn admit_candidates(
 /// trial: the conservative answer, never a widened one. (`relais recipe
 /// replay` does probe, and judges the same candidate with the real sets.)
 fn trial_bounds(repo: &RepoPolicy, machine: &MachineSettings) -> route::TuningBounds {
-    let catalogs = crate::catalog::EffortCatalogs::resolve_all(
-        &crate::catalog::Fact::Unknown,
+    let catalogs = greenlift_policy::catalog::EffortCatalogs::resolve_all(
+        &greenlift_policy::catalog::Fact::Unknown,
         &machine.efforts,
         &machine.routing.max_effort,
         repo.models.values().map(|profile| profile.id.as_str()),
@@ -116,7 +118,9 @@ fn admit_one(
     // The repository's grant admits any candidate of it; a legacy grant
     // admits only the exact policy it was issued for, so a candidate needs
     // one for its own hash when the repository is not granted (ADR-0007).
-    if crate::policy::trust_status(machine, identity, &key) == crate::policy::TrustStatus::Missing {
+    if greenlift_policy::policy::trust_status(machine, identity, &key)
+        == greenlift_policy::policy::TrustStatus::Missing
+    {
         return Err(format!(
             "no trust grant for its authority hash {authority_hash} (grant key {key}) and \
              none for the repository"
@@ -827,7 +831,7 @@ mod tests {
     /// machine.toml with the given `[trials]` body and ONLY a repository
     /// grant (`[trust_repos]`) for [`identity`]: no legacy grant at all.
     fn machine_trusting_repository(trials: &str) -> MachineSettings {
-        let repo_key = crate::policy::repo_key(&identity());
+        let repo_key = greenlift_policy::policy::repo_key(&identity());
         let text = format!(
             "schema_version = 1\n[trials]\n{trials}\n\
              [trust_repos.\"{repo_key}\"]\ngranted_at = \"2026-10-13\"\nreviewed_by = \"test\"\n"
@@ -1149,7 +1153,7 @@ mod tests {
             cost: greenlift_core::money::MicroUsd::from_micros(1),
             criteria: Vec::new(),
             mandatory_evidence_independence: None,
-            recipe: crate::policy::RecipeRecord::NotRecorded,
+            recipe: greenlift_policy::policy::RecipeRecord::NotRecorded,
             verification_profile_hash: "vph".into(),
             review_level: None,
             review: ReviewRecord::NotRun(ReviewNotRun::OverBudget {

@@ -18,13 +18,13 @@ use greenlift_core::contract::TaskContract;
 use greenlift_core::ids::RunId;
 use greenlift_core::lifecycle::RunPurpose;
 use greenlift_core::paths;
+use greenlift_policy::backend::Harness;
+use greenlift_policy::policy::MachineSettings;
+use greenlift_policy::policy::RepoPolicy;
 use relais::admission::Gate;
 use relais::admission::GateError;
-use relais::backend::Harness;
 use relais::learn::predict::RegistryPredictor;
 use relais::ledger::Ledger;
-use relais::policy::MachineSettings;
-use relais::policy::RepoPolicy;
 use relais::report;
 use relais::route;
 use relais::runner::execute;
@@ -424,7 +424,7 @@ pub(crate) fn run_command(
             native_backend
         }
     };
-    let run_backend: &dyn relais::backend::Backend = &native_backend;
+    let run_backend: &dyn greenlift_policy::backend::Backend = &native_backend;
     // Printed here, before `execute`, so it is visible on every path —
     // including the `Err` arm below that returns early — and only once:
     // a run can take minutes, and deferring this to the end read as

@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use greenlift_core::test_support::short_temp_dir;
-use relais::policy::RepoPolicy;
+use greenlift_policy::policy::RepoPolicy;
 
 const BIN: &str = env!("CARGO_BIN_EXE_relais");
 
@@ -187,7 +187,10 @@ amont_agent = "off"
     /// it was reviewed for, so the key is the pair (P2), and every grant
     /// names its reviewer (P10).
     fn write_machine(&self, authority_hash: &str, extra: &str) {
-        let key = relais::policy::grant_key(authority_hash, &relais::repo::identity(&self.repo));
+        let key = greenlift_policy::policy::grant_key(
+            authority_hash,
+            &relais::repo::identity(&self.repo),
+        );
         std::fs::write(
             self.config.join("machine.toml"),
             format!(
@@ -4787,7 +4790,7 @@ impl TrialWorld {
         let grant = |hash: &str| {
             format!(
                 "[trust.\"{}\"]\ngranted_at = \"2026-09-18\"\nreviewed_by = \"the release suite\"\n",
-                relais::policy::grant_key(hash, &identity)
+                greenlift_policy::policy::grant_key(hash, &identity)
             )
         };
         let mut text = format!(
@@ -5424,7 +5427,7 @@ fn grant_candidate(world: &World, candidate: &str) {
     let hash = RepoPolicy::from_toml_str(candidate)
         .expect("valid candidate")
         .authority_hash();
-    let key = relais::policy::grant_key(&hash, &relais::repo::identity(&world.repo));
+    let key = greenlift_policy::policy::grant_key(&hash, &relais::repo::identity(&world.repo));
     let machine = world.config.join("machine.toml");
     let mut text = std::fs::read_to_string(&machine).expect("machine.toml");
     text.push_str(&format!(

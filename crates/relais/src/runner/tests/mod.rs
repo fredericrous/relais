@@ -2,21 +2,21 @@ use super::review::{report_review_prompt, review_verdict, REVIEW_MIN_WALL};
 use super::review::{CandidateNames, ReviewerGuidance, REVIEW_CONSTRAINTS_BUDGET_BYTES};
 use super::*;
 use crate::adapter::{MockBackend, MockOutcome};
-use crate::backend::{BackendError, Harness};
 use crate::context::GreentopoVerdict;
-use crate::policy::repo_key;
-use crate::policy::{
+use greenlift_core::contract::Review;
+use greenlift_core::ids::derive_task_id;
+use greenlift_policy::backend::{BackendError, Harness};
+use greenlift_policy::policy::repo_key;
+use greenlift_policy::policy::{
     CommandSpec, ConcurrencyLimits, Dependency, DependencyMode, ExecutionPolicy, ModelProfile,
     RecipeSpec, RiskRule, TrialEnvelope, VerificationPolicy, VerificationProfile,
 };
-use greenlift_core::contract::Review;
-use greenlift_core::ids::derive_task_id;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 #[test]
 fn a_probe_that_timed_out_is_recorded_as_unknown_with_one_warning() {
-    use crate::backend::TurnCeiling;
+    use greenlift_policy::backend::TurnCeiling;
     let late = "`claude --version` did not answer within 30s (machine busy?)";
     let (ceiling, warning) = harness_reading(None, Some(late.to_string()));
     assert_eq!(ceiling, TurnCeiling::UnknownTimedOut);
@@ -243,8 +243,11 @@ impl Fixture {
     fn machine_for(&self, repo: &RepoPolicy) -> MachineSettings {
         let mut trust = BTreeMap::new();
         trust.insert(
-            crate::policy::grant_key(&repo.authority_hash(), &crate::repo::identity(&self.repo)),
-            crate::policy::TrustGrant {
+            greenlift_policy::policy::grant_key(
+                &repo.authority_hash(),
+                &crate::repo::identity(&self.repo),
+            ),
+            greenlift_policy::policy::TrustGrant {
                 granted_at: "2026-09-18".into(),
                 reviewed_by: "the test".into(),
                 note: None,
@@ -255,7 +258,7 @@ impl Fixture {
             fingerprint: Default::default(),
             holdouts: Default::default(),
             workspace: Default::default(),
-            resources: crate::policy::ResourceSettings {
+            resources: greenlift_policy::policy::ResourceSettings {
                 min_free_bytes: Some(0),
                 // Off: a test run must not queue on the machine's real amont
                 // host-slot directory, where another job's slots would stall it.
@@ -352,7 +355,7 @@ impl Fixture {
     /// `execute`, on a machine that declares `holdouts` in `[holdouts]`.
     fn execute_with_holdouts(
         &self,
-        holdouts: crate::policy::HoldoutSettings,
+        holdouts: greenlift_policy::policy::HoldoutSettings,
         contract: &TaskContract,
         repo: &RepoPolicy,
         backend: &dyn Backend,
@@ -365,7 +368,7 @@ impl Fixture {
     fn execute_with_holdouts_as(
         &self,
         run_id: Option<RunId>,
-        holdouts: crate::policy::HoldoutSettings,
+        holdouts: greenlift_policy::policy::HoldoutSettings,
         contract: &TaskContract,
         repo: &RepoPolicy,
         backend: &dyn Backend,
@@ -741,7 +744,7 @@ impl Harness for TranscriptBackend {
     fn name(&self) -> &'static str {
         self.inner.name()
     }
-    fn probe(&self) -> Option<crate::backend::Capabilities> {
+    fn probe(&self) -> Option<greenlift_policy::backend::Capabilities> {
         self.inner.probe()
     }
 }
@@ -893,13 +896,13 @@ fn passing_check() -> CommandSpec {
     }
 }
 
-fn usage(cost_micros: i64) -> crate::backend::UsageReport {
-    crate::backend::UsageReport {
+fn usage(cost_micros: i64) -> greenlift_policy::backend::UsageReport {
+    greenlift_policy::backend::UsageReport {
         input_tokens: Some(100),
         output_tokens: Some(10),
         cache_read_tokens: None,
         cache_write_tokens: None,
-        cost: crate::backend::Cost::Estimated {
+        cost: greenlift_policy::backend::Cost::Estimated {
             micros: MicroUsd::from_micros(cost_micros),
         },
     }
@@ -1398,7 +1401,7 @@ fn worker_blockage_is_blocked_not_escalated() {
 /// effort is never dropped and the worker never launched.
 #[test]
 fn an_effort_the_harness_refuses_blocks_the_run_and_launches_nothing() {
-    use crate::catalog::Fact;
+    use greenlift_policy::catalog::Fact;
     let fixture = Fixture::new();
     let mut repo = fixture.repo_policy(vec![main_gone_check()], 3);
     for profile in repo.models.values_mut() {
@@ -1436,7 +1439,7 @@ fn an_effort_the_harness_refuses_blocks_the_run_and_launches_nothing() {
 /// effort the policy configured, exactly as configured.
 #[test]
 fn an_unknown_cli_fact_dispatches_exactly_the_configured_effort() {
-    use crate::catalog::Fact;
+    use greenlift_policy::catalog::Fact;
     let fixture = Fixture::new();
     let mut repo = fixture.repo_policy(vec![main_gone_check()], 3);
     for profile in repo.models.values_mut() {
@@ -1471,7 +1474,7 @@ fn an_unknown_cli_fact_dispatches_exactly_the_configured_effort() {
 /// and reaches the dispatch as data — P1 changes no routing.
 #[test]
 fn an_unfamiliar_effort_the_harness_lists_is_dispatched_as_configured() {
-    use crate::catalog::Fact;
+    use greenlift_policy::catalog::Fact;
     let fixture = Fixture::new();
     let mut repo = fixture.repo_policy(vec![main_gone_check()], 3);
     for profile in repo.models.values_mut() {
@@ -1514,8 +1517,8 @@ fn run_under_recipe_effort(
     effort: &str,
     levels: &[&str],
 ) -> (Vec<Option<EffortId>>, serde_json::Value) {
-    use crate::catalog::Fact;
-    use crate::policy::{EffortModelEntry, EffortSettings, RecipeSpec};
+    use greenlift_policy::catalog::Fact;
+    use greenlift_policy::policy::{EffortModelEntry, EffortSettings, RecipeSpec};
     let fixture = Fixture::new();
     let mut repo = fixture.repo_policy(vec![main_gone_check()], 3);
     repo.recipes.push(RecipeSpec {
@@ -1643,8 +1646,8 @@ fn run_ladder(
     edit_machine: impl FnOnce(&mut MachineSettings),
     catalog: Catalog,
 ) -> LadderRun {
-    use crate::catalog::Fact;
-    use crate::policy::{EffortModelEntry, EffortSettings};
+    use greenlift_policy::catalog::Fact;
+    use greenlift_policy::policy::{EffortModelEntry, EffortSettings};
     use std::sync::atomic::{AtomicUsize, Ordering};
     let fixture = Fixture::new();
     let mut repo = fixture.repo_policy(vec![main_gone_check()], 3);
@@ -1789,7 +1792,7 @@ fn a_repair_is_dispatched_at_the_ladders_next_effort() {
 #[test]
 fn same_dispatches_today_s_sequence() {
     let run = run_ladder(
-        |repo| repo.execution.repair_effort = crate::policy::RepairEffort::Same,
+        |repo| repo.execution.repair_effort = greenlift_policy::policy::RepairEffort::Same,
         |_| {},
         Catalog::Known,
     );
@@ -1854,8 +1857,8 @@ fn two_repairs_at_the_ceiling_are_both_dispatched_at_it() {
     );
 }
 
-fn floor_high_over_src() -> crate::policy::RiskRule {
-    crate::policy::RiskRule {
+fn floor_high_over_src() -> greenlift_policy::policy::RiskRule {
+    greenlift_policy::policy::RiskRule {
         paths: vec!["src/**".into()],
         minimum_tier: Tier::Implementation,
         review: None,
@@ -1956,7 +1959,7 @@ fn a_removed_escalation_model_is_never_dispatched_or_replaced() {
 /// `NeedsDecision/BaselineFailureNotWaived` and this failed; restored.
 #[test]
 fn a_budget_ending_on_the_last_repair_ends_on_the_attempt_limit() {
-    use crate::policy::RepairEffort;
+    use greenlift_policy::policy::RepairEffort;
     for (repair_effort, second) in [
         (RepairEffort::Same, ("sonnet", "medium")),
         (RepairEffort::Raise, ("sonnet", "high")),
@@ -2109,7 +2112,7 @@ fn an_approved_substitution_carries_on_and_is_recorded() {
     let fixture = Fixture::new();
     let repo = fixture.repo_policy(vec![main_gone_check()], 3);
     let mut machine = fixture.machine_for(&repo);
-    machine.routing.approved_substitutions = vec![crate::policy::ApprovedSubstitution {
+    machine.routing.approved_substitutions = vec![greenlift_policy::policy::ApprovedSubstitution {
         requested: "sonnet".into(),
         effective: "claude-opus-5-5".into(),
         note: Some("the provider substitutes under load; reviewed 2026-09-25".into()),
@@ -2460,7 +2463,7 @@ fn a_single_tier_policy_reviews_with_the_same_model_and_says_so() {
 /// model, and the run says so: independence is the model's.
 #[test]
 fn a_recipe_that_puts_the_escalation_model_on_the_worker_is_a_same_model_review() {
-    use crate::policy::RecipeSpec;
+    use greenlift_policy::policy::RecipeSpec;
     let fixture = Fixture::new();
     let mut repo = fixture.repo_policy(vec![main_gone_check()], 3);
     let escalation = repo.models[&Tier::Escalation].clone();
@@ -4053,7 +4056,7 @@ fn unreported_usage_is_unknown_in_the_receipt_not_zero() {
             result_text: Some("DONE".into()),
             exit_code: Some(0),
             // The harness said nothing about cost.
-            usage: Some(crate::backend::UsageReport::unknown()),
+            usage: Some(greenlift_policy::backend::UsageReport::unknown()),
             ..Default::default()
         }
     });
@@ -4120,7 +4123,7 @@ fn a_run_under_no_recipe_records_absence() {
     // an `Option` could not have told the two apart.
     assert_eq!(
         receipt.recipe,
-        crate::policy::RecipeRecord::NoneCovered,
+        greenlift_policy::policy::RecipeRecord::NoneCovered,
         "no recipe covers this task, and the receipt says so rather than staying silent"
     );
     std::fs::remove_dir_all(&fixture.dir).ok(); // best-effort temp cleanup
@@ -4152,7 +4155,7 @@ fn a_run_under_a_covering_recipe_names_it_on_the_receipt() {
     };
     assert_eq!(
         receipt.recipe,
-        crate::policy::RecipeRecord::Covered(crate::policy::CoveringRecipe {
+        greenlift_policy::policy::RecipeRecord::Covered(greenlift_policy::policy::CoveringRecipe {
             id: expected_id,
             name: "src-touchup".into(),
             revision: 0,
@@ -5675,7 +5678,7 @@ fn seed_baseline_cache(
     );
     let profile = repo.verification.profiles.get("profile").expect("profile");
     let toolchain = crate::verify::resolve_toolchain(profile, &|program| {
-        crate::tooling::program_version(program, None)
+        greenlift_policy::tooling::program_version(program, None)
     })
     .expect("a versionable toolchain");
     let key =
@@ -6386,12 +6389,12 @@ struct LostWorker {
     before_return: Box<dyn Fn() + Send + Sync>,
 }
 
-impl crate::backend::Harness for LostWorker {
+impl greenlift_policy::backend::Harness for LostWorker {
     fn name(&self) -> &'static str {
         self.inner.name()
     }
 
-    fn probe(&self) -> Option<crate::backend::Capabilities> {
+    fn probe(&self) -> Option<greenlift_policy::backend::Capabilities> {
         self.inner.probe()
     }
 }
@@ -6399,8 +6402,9 @@ impl crate::backend::Harness for LostWorker {
 impl Backend for LostWorker {
     fn launch(
         &self,
-        spec: &crate::backend::LaunchSpec,
-    ) -> Result<crate::backend::LaunchResult, crate::backend::BackendError> {
+        spec: &greenlift_policy::backend::LaunchSpec,
+    ) -> Result<greenlift_policy::backend::LaunchResult, greenlift_policy::backend::BackendError>
+    {
         let mut lost = self.inner.launch(spec)?;
         (self.before_return)();
         lost.ended = greenlift_core::procs::Ended::Exited(1);
@@ -6411,7 +6415,7 @@ impl Backend for LostWorker {
             "the worker's session went silent while dispatch {} ran",
             spec.dispatch_id
         ));
-        lost.lost_worker = Some(crate::backend::LostWorker {
+        lost.lost_worker = Some(greenlift_policy::backend::LostWorker {
             agent: self.agent.map(str::to_string),
         });
         Ok(lost)
@@ -6446,7 +6450,7 @@ fn a_lost_in_place_worker_fences_the_tree_until_its_stop_is_seen() {
     fixture.workspace = crate::workspace::reuse::Workspace::InPlace;
     let (repo, machine) = in_place_policy(&fixture);
     let gate = LocalGate::new(
-        crate::policy::ConcurrencyLimits::default(),
+        greenlift_policy::policy::ConcurrencyLimits::default(),
         crate::ledger::now_rfc3339,
     )
     .with_orphan_fence(Arc::new(crate::workspace::inplace::MarkerFence));
@@ -6537,7 +6541,7 @@ fn a_stop_seen_before_the_orphan_is_reported_frees_the_tree_at_once() {
     let (repo, machine) = in_place_policy(&fixture);
     let gate = Arc::new(
         LocalGate::new(
-            crate::policy::ConcurrencyLimits::default(),
+            greenlift_policy::policy::ConcurrencyLimits::default(),
             crate::ledger::now_rfc3339,
         )
         .with_orphan_fence(Arc::new(crate::workspace::inplace::MarkerFence)),
@@ -6831,7 +6835,7 @@ fn reusing_step(script: &str) -> CommandSpec {
         weight: None,
         retry: None,
         env: Default::default(),
-        reuse: Some(crate::policy::ReuseSpec {
+        reuse: Some(greenlift_policy::policy::ReuseSpec {
             inputs: vec!["package.json".into()],
             outputs: vec!["node_modules".into()],
             verify: vec!["true".into()],
@@ -6845,7 +6849,7 @@ fn reusing_step(script: &str) -> CommandSpec {
 fn stamp_the_callers_workspace(fixture: &Fixture, step: &CommandSpec) {
     let reuse = step.reuse.as_ref().expect("reuse");
     let shell = if cfg!(windows) { "sh" } else { "bash" };
-    let version = crate::tooling::program_version(shell, None).expect("shell");
+    let version = greenlift_policy::tooling::program_version(shell, None).expect("shell");
     let toolchain = format!("{} {}", version.program, version.version);
     let key = crate::workspace::reuse::step_key(&fixture.repo, step, reuse, &toolchain, &[])
         .expect("key");
@@ -7769,7 +7773,9 @@ fn manifest_with(constraints: Vec<String>) -> ContextManifest {
         constraints,
         budget_bytes: 100_000,
         package_bytes: 0,
-        turn_ceiling: crate::backend::TurnCeiling::Unavailable.as_str().into(),
+        turn_ceiling: greenlift_policy::backend::TurnCeiling::Unavailable
+            .as_str()
+            .into(),
         sandbox: Default::default(),
         confinement: Default::default(),
         env_protection: String::new(),
@@ -8261,13 +8267,13 @@ fn guidance_note_is_empty_without_a_gap_and_names_a_manifest_gap_or_a_reviewer_g
         allow_nested_agents: false,
         max_agent_depth: 1,
         max_agents_total: 1,
-        loop_guard: crate::policy::LoopGuardMode::Shadow,
-        verification_profile: crate::policy::VerificationProfile::default(),
+        loop_guard: greenlift_policy::policy::LoopGuardMode::Shadow,
+        verification_profile: greenlift_policy::policy::VerificationProfile::default(),
         review_floor: Review::Off,
         disallowed_tools: Vec::new(),
         authority_hash: "hash".into(),
         grant_key: "key".into(),
-        trust_status: crate::policy::TrustStatus::Repository,
+        trust_status: greenlift_policy::policy::TrustStatus::Repository,
         blockers: Vec::new(),
     };
     let request = ReviewRequest {
@@ -10010,13 +10016,13 @@ fn the_constraints_budget_fits_a_stated_number_of_statements() {
 /// review_unavailable detail and is in events.jsonl.
 #[test]
 fn a_reviewer_that_could_not_be_launched_says_why() {
-    use crate::backend::{BackendError, Harness};
+    use greenlift_policy::backend::{BackendError, Harness};
     struct Refusing(MockBackend);
     impl Harness for Refusing {
         fn name(&self) -> &'static str {
             self.0.name()
         }
-        fn probe(&self) -> Option<crate::backend::Capabilities> {
+        fn probe(&self) -> Option<greenlift_policy::backend::Capabilities> {
             self.0.probe()
         }
     }
@@ -10072,13 +10078,13 @@ fn a_reviewer_that_could_not_be_launched_says_why() {
 /// sentence, not an invented cause.
 #[test]
 fn a_reviewer_that_ended_with_nothing_to_report_gets_the_generic_sentence() {
-    use crate::backend::{BackendError, Harness};
+    use greenlift_policy::backend::{BackendError, Harness};
     struct Silent(MockBackend);
     impl Harness for Silent {
         fn name(&self) -> &'static str {
             self.0.name()
         }
-        fn probe(&self) -> Option<crate::backend::Capabilities> {
+        fn probe(&self) -> Option<greenlift_policy::backend::Capabilities> {
             self.0.probe()
         }
     }

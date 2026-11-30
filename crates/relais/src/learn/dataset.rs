@@ -18,12 +18,12 @@ use super::features::{
 };
 use super::salvage::{salvage_evidence_of, SalvageEvidence};
 use crate::ledger::{Ledger, LedgerError, TrialOutcome};
-use crate::outcome::OutcomeKind;
-use crate::policy::{RepoPolicy, Tier};
 use crate::route::RoutedBy;
 use greenlift_core::ids::{sha256_hex, RunId, TaskId};
 use greenlift_core::lifecycle::{Reason, RunPurpose, State};
 use greenlift_core::money::MicroUsd;
+use greenlift_policy::outcome::OutcomeKind;
+use greenlift_policy::policy::{RepoPolicy, Tier};
 
 /// The stored contract and first-attempt tier for a run, as dataset
 /// construction consumes them.
@@ -1213,7 +1213,7 @@ mod tests {
             cost: MicroUsd::from_micros(1),
             criteria: Vec::new(),
             mandatory_evidence_independence: None,
-            recipe: crate::policy::RecipeRecord::NotRecorded,
+            recipe: greenlift_policy::policy::RecipeRecord::NotRecorded,
             verification_profile_hash: "vph".into(),
             review_level: None,
             review: ReviewRecord::NotRun(ReviewNotRun::OverBudget {
@@ -1371,11 +1371,11 @@ mod tests {
     fn a_reverted_source_does_not_relabel_its_replay() {
         let fixture = LedgerFixture::open("dataset-replay-reverted-source");
         accepted_then_replayed(&fixture, "task-t", "run-src", "run-rep");
-        let outcome = crate::outcome::Outcome::new(
+        let outcome = greenlift_policy::outcome::Outcome::new(
             OutcomeKind::Reverted,
-            crate::outcome::OutcomeDetail {
+            greenlift_policy::outcome::OutcomeDetail {
                 candidate_sha: Some("abc123".into()),
-                strategy: crate::outcome::Strategy {
+                strategy: greenlift_policy::outcome::Strategy {
                     tier: Tier::Implementation,
                     models: vec!["sonnet".into()],
                     escalated: false,
@@ -2216,11 +2216,11 @@ argv = ["true"]
                 .expect("a record")
                 .accepted_without_escalation
         );
-        let outcome = crate::outcome::Outcome::new(
+        let outcome = greenlift_policy::outcome::Outcome::new(
             OutcomeKind::Reverted,
-            crate::outcome::OutcomeDetail {
+            greenlift_policy::outcome::OutcomeDetail {
                 candidate_sha: None,
-                strategy: crate::outcome::Strategy {
+                strategy: greenlift_policy::outcome::Strategy {
                     tier: Tier::Implementation,
                     models: vec!["sonnet".into()],
                     escalated: false,
@@ -2261,11 +2261,11 @@ argv = ["true"]
             "review_findings",
             Some(true),
         );
-        let outcome = crate::outcome::Outcome::new(
+        let outcome = greenlift_policy::outcome::Outcome::new(
             OutcomeKind::Reverted,
-            crate::outcome::OutcomeDetail {
+            greenlift_policy::outcome::OutcomeDetail {
                 candidate_sha: Some("abc123".into()),
-                strategy: crate::outcome::Strategy {
+                strategy: greenlift_policy::outcome::Strategy {
                     tier: Tier::Implementation,
                     models: vec!["sonnet".into()],
                     escalated: false,

@@ -5,7 +5,7 @@
 
 use serde::Serialize;
 
-use crate::policy::Tier;
+use greenlift_policy::policy::Tier;
 
 /// The table's version on the wire. A change to the rules is a new
 /// version, and a change to both sides (docs/router-protocol.md).

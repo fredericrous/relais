@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use greenlift_core::test_support::short_temp_dir;
-use relais::policy::RepoPolicy;
+use greenlift_policy::policy::RepoPolicy;
 
 const BIN: &str = env!("CARGO_BIN_EXE_relais");
 
@@ -1238,7 +1238,7 @@ fn exit_codes_follow_the_documented_table() {
     // The holder here is this test; the refusal names its pid.
     let (coordinator, listener) = relais::coordinator::Coordinator::start(
         &world.state.join("relais.sock"),
-        relais::policy::ConcurrencyLimits {
+        greenlift_policy::policy::ConcurrencyLimits {
             max_active_agents: Some(8),
             max_active_agents_per_session: Some(8),
             max_heavy_commands: Some(2),
@@ -1921,11 +1921,12 @@ fn rollback_appends_a_revision_equal_to_the_one_below_the_effective() {
     assert!(after.starts_with(&before));
     let policy = RepoPolicy::from_toml_str(&after).expect("the result parses");
     assert_eq!(policy.recipes.len(), 3);
-    let effective = relais::policy::select_highest_enabled_revision(&policy.recipes, |recipe| {
-        recipe.name == "docs-touchup"
-    })
-    .expect("an effective recipe");
-    let restored = relais::policy::RecipeSpec {
+    let effective =
+        greenlift_policy::policy::select_highest_enabled_revision(&policy.recipes, |recipe| {
+            recipe.name == "docs-touchup"
+        })
+        .expect("an effective recipe");
+    let restored = greenlift_policy::policy::RecipeSpec {
         revision: 2,
         ..policy.recipes[0].clone()
     };

@@ -9,9 +9,9 @@
 //! [`label_decisions`] is the thin reader that feeds it from the ledger.
 
 use crate::ledger::{IntentReview, Ledger, LedgerError};
-use crate::outcome::{OutcomeKind, SOURCE_ORCHESTRATOR};
 use greenlift_core::ids::{RunId, TaskId};
 use greenlift_core::lifecycle::{Reason, State};
+use greenlift_policy::outcome::{OutcomeKind, SOURCE_ORCHESTRATOR};
 
 use super::dataset::outcome_stands;
 use super::revert;

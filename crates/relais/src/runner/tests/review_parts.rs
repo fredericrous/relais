@@ -7,7 +7,6 @@
 
 use std::sync::Mutex;
 
-use crate::backend::{BackendError, Harness};
 use crate::ledger::{
     Actor, DecisionAnswer, IntentReview, PartResult, PartStatus, PlannedPart, RecordedVia,
 };
@@ -15,6 +14,7 @@ use crate::runner::approval::approve_from_snapshot;
 use crate::runner::review::REVIEW_PATCH_BUDGET_BYTES;
 use crate::runner::successor;
 use crate::verify::{ReviewPartRecord, ReviewRecord};
+use greenlift_policy::backend::{BackendError, Harness};
 
 use super::*;
 
@@ -38,7 +38,7 @@ impl Harness for Parts {
     fn name(&self) -> &'static str {
         self.inner.name()
     }
-    fn probe(&self) -> Option<crate::backend::Capabilities> {
+    fn probe(&self) -> Option<greenlift_policy::backend::Capabilities> {
         self.inner.probe()
     }
 }
@@ -152,7 +152,7 @@ impl Harness for RefuseAll {
     fn name(&self) -> &'static str {
         self.0.name()
     }
-    fn probe(&self) -> Option<crate::backend::Capabilities> {
+    fn probe(&self) -> Option<greenlift_policy::backend::Capabilities> {
         self.0.probe()
     }
 }

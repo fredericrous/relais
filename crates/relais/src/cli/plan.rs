@@ -14,13 +14,13 @@ use super::recipe::missing_grant_text;
 use greenlift_core::contract::TaskContract;
 use greenlift_core::ids::TaskId;
 use greenlift_core::paths;
+use greenlift_policy::policy::effective_authority;
+use greenlift_policy::policy::EffectiveAuthority;
+use greenlift_policy::policy::MachineSettings;
+use greenlift_policy::policy::RepoIdentity;
+use greenlift_policy::policy::RepoPolicy;
 use relais::learn::predict::RegistryPredictor;
 use relais::ledger::Ledger;
-use relais::policy::effective_authority;
-use relais::policy::EffectiveAuthority;
-use relais::policy::MachineSettings;
-use relais::policy::RepoIdentity;
-use relais::policy::RepoPolicy;
 use relais::route;
 use relais::runner::live_trial;
 use relais::workspace;
@@ -268,7 +268,7 @@ pub(crate) fn plan_command(
         Err(invalid) => {
             eprintln!(
                 "relais plan: blocked ({}): {invalid}",
-                relais::policy::BlockCode::HoldoutDeclarationInvalid
+                greenlift_policy::policy::BlockCode::HoldoutDeclarationInvalid
             );
             return Ok(CliOutcome::Blocked);
         }
@@ -391,16 +391,16 @@ pub(crate) fn plan_command(
         }
     }
     match authority.trust_status {
-        relais::policy::TrustStatus::Repository => {
+        greenlift_policy::policy::TrustStatus::Repository => {
             println!(
                 "trust grant: repository {} (in machine.toml)",
-                relais::policy::repo_key(&repo_identity)
+                greenlift_policy::policy::repo_key(&repo_identity)
             );
         }
-        relais::policy::TrustStatus::LegacyExact => {
+        greenlift_policy::policy::TrustStatus::LegacyExact => {
             println!("trust grant: {} (in machine.toml)", authority.grant_key);
         }
-        relais::policy::TrustStatus::Missing => {
+        greenlift_policy::policy::TrustStatus::Missing => {
             println!(
                 "{}",
                 missing_grant_text(&authority.grant_key, &repo_identity)?
@@ -409,9 +409,11 @@ pub(crate) fn plan_command(
     }
     // A pending change to the commands is reported here and consumed only
     // by `run` (ADR-0007). On stderr: `plan`'s stdout stays what it was.
-    if let Some(change) =
-        pending_command_change("plan", &relais::policy::repo_key(&repo_identity), &repo)
-    {
+    if let Some(change) = pending_command_change(
+        "plan",
+        &greenlift_policy::policy::repo_key(&repo_identity),
+        &repo,
+    ) {
         eprintln!("{}", change.text());
     }
     match &decision {
@@ -451,7 +453,7 @@ fn store_confirmations(
     machine: &MachineSettings,
     repo_name: &str,
     view: &relais::holdout::StoreView,
-    effective: &relais::policy::HoldoutSettings,
+    effective: &greenlift_policy::policy::HoldoutSettings,
     attached: &[relais::holdout::Attachment],
 ) -> BTreeMap<String, relais::holdout::ConfirmationState> {
     let store = machine.holdouts.store.clone().unwrap_or_default();
@@ -462,7 +464,8 @@ fn store_confirmations(
     attached
         .iter()
         .filter(|attachment| {
-            effective.source_of(repo_name, &attachment.name) == relais::policy::DeclSource::Store
+            effective.source_of(repo_name, &attachment.name)
+                == greenlift_policy::policy::DeclSource::Store
         })
         .map(|attachment| {
             let held = ledger.as_ref().and_then(|ledger| {
@@ -490,7 +493,7 @@ pub(crate) fn task_identity(
 ) -> TaskId {
     task_override.unwrap_or_else(|| {
         greenlift_core::ids::derive_task_id(
-            &relais::policy::repo_key(repo_identity),
+            &greenlift_policy::policy::repo_key(repo_identity),
             &contract.hash(),
         )
     })

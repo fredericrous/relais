@@ -21,7 +21,7 @@ pub(in crate::runner) type OnDispatch<'a> = dyn Fn(&str) -> Result<(), String> +
 /// Who a reviewer dispatch is seated as: the model, its tier, where it
 /// reads, and what it is for.
 pub(in crate::runner) struct ReviewSeat<'p> {
-    pub(in crate::runner) profile: &'p crate::policy::ModelProfile,
+    pub(in crate::runner) profile: &'p greenlift_policy::policy::ModelProfile,
     pub(in crate::runner) tier: Tier,
     pub(in crate::runner) dir: PathBuf,
     pub(in crate::runner) purpose: ReviewPurpose,

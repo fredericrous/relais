@@ -18,7 +18,7 @@ use std::time::Duration;
 use serde::Serialize;
 
 use super::{lockfiles, Ecosystem};
-use crate::policy::INIT_TEMPLATE;
+use greenlift_policy::policy::INIT_TEMPLATE;
 
 /// The profile every proposal fills.
 pub const DETECTED_PROFILE: &str = "default";
@@ -87,7 +87,7 @@ impl Proposal {
 /// Read the repository at `root` and propose a policy. Pure text
 /// parsing: no file is written and no program is run.
 pub fn detect_policy(root: &Path) -> Proposal {
-    detect_policy_with(root, crate::tooling::which("amont").as_deref())
+    detect_policy_with(root, greenlift_policy::tooling::which("amont").as_deref())
 }
 
 /// [`detect_policy`], with the `amont` it asks named (`None`: not on PATH).
@@ -602,7 +602,7 @@ pub fn parse_command_text(text: &str) -> Result<Vec<String>, CommandTextError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::policy::RepoPolicy;
+    use greenlift_policy::policy::RepoPolicy;
 
     fn repo(label: &str, files: &[(&str, &str)]) -> greenlift_core::test_support::TempDir {
         let dir = greenlift_core::test_support::temp_dir(label);

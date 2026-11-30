@@ -10,8 +10,8 @@
 
 use std::path::Path;
 
-use crate::policy::{AutoPromote, AutoPromoteOff};
 use crate::trust::GrantError;
+use greenlift_policy::policy::{AutoPromote, AutoPromoteOff};
 
 /// `text` with `[learning]`'s `remove` key gone and `key = { … }` set from
 /// `fields`, everything else as it was.
@@ -112,7 +112,7 @@ pub(crate) fn write_off(machine_path: &Path, off: &AutoPromoteOff) -> Result<boo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::policy::MachineSettings;
+    use greenlift_policy::policy::MachineSettings;
 
     fn grant() -> AutoPromote {
         AutoPromote {

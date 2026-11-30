@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Architecture gates over `crates/relais/src` and `crates/greenlift-core/src`,
-run by `make lint` and CI.
+"""Architecture gates over `crates/relais/src`, `crates/greenlift-policy/src`
+and `crates/greenlift-core/src`, run by `make lint` and CI.
 
 Two properties that a compiler cannot state and a reviewer cannot keep in
 their head:
@@ -37,27 +37,44 @@ import sys
 from pathlib import Path
 
 CRATES = Path(__file__).resolve().parent.parent / "crates"
-# Every member's `src`: a module that moved into `greenlift-core` keeps its
-# purity claim, and a gate that read only `relais/src` would drop it silently.
-SRCS = [CRATES / "relais" / "src", CRATES / "greenlift-core" / "src"]
+# Every member's `src`: a module that moved into `greenlift-policy` or
+# `greenlift-core` keeps its purity claim, and a gate that read only
+# `relais/src` would drop it silently.
+MEMBERS = ["relais", "greenlift-policy", "greenlift-core"]
+SRCS = [CRATES / member / "src" for member in MEMBERS]
 
 
 def feature_failures() -> list[str]:
-    """`greenlift-core`'s `testing` feature turns on failure injection and the
-    test helpers, so only a dev-dependency may enable it: a `features` key on
-    relais's normal `greenlift-core` entry would ship them in every build."""
-    manifest = (CRATES / "relais" / "Cargo.toml").read_text().splitlines()
-    section = ""
+    """A `greenlift-*` crate's `testing` feature turns on failure injection
+    and the test helpers, so only a dev-dependency may enable it: a
+    `features` key on a member's normal or target-specific `greenlift-*`
+    entry would ship them in every build. Each member's manifest is parsed,
+    so the inline form, the `[dependencies.greenlift-core]` table form and
+    `[target.'cfg(..)'.dependencies]` are all seen; `[dev-dependencies]` is
+    where `testing` belongs and is not read."""
+    try:
+        import tomllib
+    except ImportError as missing:
+        raise LayoutProblem(
+            f"python {sys.version.split()[0]} has no `tomllib` (3.11 or later): {missing}"
+        ) from None
     failures = []
-    for number, line in enumerate(manifest, 1):
-        text = line.strip()
-        if text.startswith("["):
-            section = text
-        elif section == "[dependencies]" and text.startswith("greenlift-core") and "features" in text:
-            failures.append(
-                f"relais/Cargo.toml:{number}: `greenlift-core` in [dependencies] "
-                "names `features`; `testing` belongs to [dev-dependencies] only"
-            )
+    for member in MEMBERS:
+        path = CRATES / member / "Cargo.toml"
+        try:
+            manifest = tomllib.loads(path.read_text())
+        except (OSError, tomllib.TOMLDecodeError) as problem:
+            raise LayoutProblem(f"{member}/Cargo.toml: cannot read the manifest: {problem}") from None
+        tables = [("[dependencies]", manifest.get("dependencies", {}))]
+        for target, body in manifest.get("target", {}).items():
+            tables.append((f"[target.{target!r}.dependencies]", body.get("dependencies", {})))
+        for section, dependencies in tables:
+            for name, spec in dependencies.items():
+                if name.startswith("greenlift-") and isinstance(spec, dict) and "features" in spec:
+                    failures.append(
+                        f"{member}/Cargo.toml: `{name}` in {section} names `features`; "
+                        "`testing` belongs to [dev-dependencies] only"
+                    )
     return failures
 
 

@@ -19,12 +19,12 @@ use crate::admission::{
     Decision, DispatchRequest, DispatchSource, Gate, Provenance, Refusal, ResourceClass,
     RunRegistration,
 };
-use crate::policy::{HookAdmissionSettings, QueueBehaviour};
 use crate::programme::claim;
 use crate::runner::ADMISSION_POLL;
 use crate::shared_state::node::{self, SessionPass};
 use crate::shared_state::SharedState;
 use greenlift_core::ids;
+use greenlift_policy::policy::{HookAdmissionSettings, QueueBehaviour};
 
 /// What one hook firing did, end to end: the event a payload classified
 /// as, whatever the coordinator answered (only ever `Some` for a
@@ -867,8 +867,8 @@ mod tests {
         super::handle(payload, settings, gate, &local_claims())
     }
     use crate::admission::{LocalGate, RunRegistration};
-    use crate::policy::{ConcurrencyLimits, CoordinatorUnreachableBehavior};
     use greenlift_core::ids::{SessionId, ToolUseId};
+    use greenlift_policy::policy::{ConcurrencyLimits, CoordinatorUnreachableBehavior};
 
     /// Set in the child run of [`a_panicking_programme_worker_writes_nothing_to_stderr`]:
     /// `worker` panics on a programme worker, `unnamed` on a plain scoped

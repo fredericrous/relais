@@ -11,7 +11,7 @@ use crate::{verify, workspace};
 /// its steps draw on (an on-demand base's draw on the total only).
 pub(super) struct SetupWithin<'w> {
     pub(super) cancel: Option<&'w AtomicBool>,
-    pub(super) budgets: &'w crate::policy::Budgets,
+    pub(super) budgets: &'w greenlift_policy::policy::Budgets,
 }
 
 impl<'a> RunEngine<'a> {
@@ -103,7 +103,7 @@ impl<'a> RunEngine<'a> {
         &self,
         gate: &(dyn crate::admission::Gate + Sync),
         dispatch_id: &str,
-        launched: &crate::backend::LaunchResult,
+        launched: &greenlift_policy::backend::LaunchResult,
     ) {
         use crate::admission::{OrphanRegistration, OrphanReport};
         use crate::workspace::inplace::OrphanedWorker;
@@ -385,7 +385,7 @@ impl<'a> RunEngine<'a> {
         &self,
         dir: &Path,
         seed_from: Option<setup_gate::SeedSource<'_>>,
-        profile: &crate::policy::VerificationProfile,
+        profile: &greenlift_policy::policy::VerificationProfile,
         logs_dir: &Path,
         prefix: &str,
         within: SetupWithin<'_>,

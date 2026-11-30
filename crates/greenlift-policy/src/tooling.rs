@@ -116,7 +116,7 @@ fn missing_integration_detail(name: &str, bin: &str, declared_bin: Option<&str>)
 /// verification ask it too). The key `amont_agent` keeps its name until the
 /// census; its binary is `greenbelay` (ADR-0071: no `amont-agent` copy is
 /// installed). Every other key is its binary's name.
-pub(crate) fn default_bin(name: &str) -> &str {
+pub fn default_bin(name: &str) -> &str {
     match name {
         "amont_agent" => "greenbelay",
         other => other,
@@ -126,7 +126,7 @@ pub(crate) fn default_bin(name: &str) -> &str {
 /// Does anything of this name exist, in any form: a file, a directory, a
 /// dangling link, a file that is not executable? A broken install is
 /// present, so it is chosen and fails loudly instead of being skipped.
-pub(crate) fn exists_in_any_form(candidate: &Path) -> bool {
+pub fn exists_in_any_form(candidate: &Path) -> bool {
     match std::fs::symlink_metadata(candidate) {
         Ok(_) => true,
         Err(e) => e.kind() != std::io::ErrorKind::NotFound,

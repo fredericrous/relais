@@ -10,9 +10,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::policy::{RepoPolicy, Tier};
 use greenlift_core::contract::{Kind, TaskContract};
 use greenlift_core::money::MicroUsd;
+use greenlift_policy::policy::{RepoPolicy, Tier};
 
 /// Version 2 adds the recipe identity to what a profile's tokens hash:
 /// `RecipeIdentity` (formerly `ProfileIdentity`) now carries the
@@ -144,7 +144,7 @@ pub struct RecipeIdentity {
     pub model: String,
     pub effort: Option<String>,
     pub harness: Option<String>,
-    /// The [`crate::policy::RecipeSpec::recipe_id`] of the deterministic
+    /// The [`greenlift_policy::policy::RecipeSpec::recipe_id`] of the deterministic
     /// recipe that covered this task, or `None` when no configured recipe
     /// covered it (SPEC §6, step 3). Pools no two revisions of one recipe
     /// as if they were the same thing.
@@ -492,7 +492,7 @@ mod tests {
     }
 
     fn repo() -> RepoPolicy {
-        RepoPolicy::from_toml_str(crate::policy::INIT_TEMPLATE).expect("policy")
+        RepoPolicy::from_toml_str(greenlift_policy::policy::INIT_TEMPLATE).expect("policy")
     }
 
     #[test]

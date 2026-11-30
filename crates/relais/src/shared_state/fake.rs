@@ -19,15 +19,15 @@ use super::types::{
     TicketAnswer, TicketRequest, DECISION_GRANT_TTL_SECS,
 };
 use super::{Selection, SharedState, SharedStateError};
-use crate::policy::MachineSettings;
 use greenlift_core::ids::RunId;
 use greenlift_core::money::MicroUsd;
+use greenlift_policy::policy::MachineSettings;
 
 /// A fresh machine's settings: the schema line and nothing else.
 fn bare_settings() -> String {
     format!(
         "schema_version = {}\n",
-        crate::policy::MACHINE_SCHEMA_VERSION
+        greenlift_policy::policy::MACHINE_SCHEMA_VERSION
     )
 }
 

@@ -2,9 +2,9 @@
 
 use super::*;
 use crate::ledger::{Actor, DecisionAnswer, RecordedVia};
-use crate::policy::{HoldoutDecl, HoldoutSettings};
 use crate::runner::approval::{approve_from_snapshot, ApprovalError};
 use crate::runner::prompt::RepairFailure;
+use greenlift_policy::policy::{HoldoutDecl, HoldoutSettings};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -1262,7 +1262,7 @@ fn a_successor_is_judged_by_its_predecessors_frozen_holdout_and_resolves_a_new_n
         &store,
         &sha_a,
         &edited_declaration,
-        crate::policy::DeclSource::Machine,
+        greenlift_policy::policy::DeclSource::Machine,
     );
     assert_ne!(current_digest, frozen.digest);
     assert!(
@@ -2036,7 +2036,7 @@ fn a_successor_of_a_successor_is_judged_by_the_first_runs_frozen_definition() {
 
 fn attaching(declared: HoldoutDecl) -> HoldoutDecl {
     HoldoutDecl {
-        attach: Some(crate::policy::HoldoutAttach {
+        attach: Some(greenlift_policy::policy::HoldoutAttach {
             task_types: vec![greenlift_core::contract::TaskType::Feature],
             paths: vec!["src/**".into()],
         }),
@@ -2632,7 +2632,7 @@ fn a_successor_of_a_run_frozen_before_digest_versions_reports_no_definition_chan
         &frozen.store,
         &frozen.sha,
         &frozen.decl,
-        crate::policy::DeclSource::Machine,
+        greenlift_policy::policy::DeclSource::Machine,
     );
     frozen.digest_version = crate::holdout::LEGACY_DIGEST_VERSION;
     fixture

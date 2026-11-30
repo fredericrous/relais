@@ -695,7 +695,7 @@ mod tests {
         let identity = crate::learn::features::RecipeIdentity::default();
         let a = expand(
             &task,
-            crate::policy::Tier::Implementation,
+            greenlift_policy::policy::Tier::Implementation,
             "some objective",
             &identity,
             &schema,
@@ -704,7 +704,7 @@ mod tests {
         let applied = standardization.apply(&a);
         let again = standardization.apply(&expand(
             &task,
-            crate::policy::Tier::Implementation,
+            greenlift_policy::policy::Tier::Implementation,
             "some objective",
             &identity,
             &schema,

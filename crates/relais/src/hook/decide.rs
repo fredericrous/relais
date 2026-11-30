@@ -35,7 +35,7 @@ use std::time::Duration;
 
 use super::event::{HookEvent, SessionStart, ToolCallPhase};
 use crate::admission::{Decision, Refusal as AdmissionRefusal};
-use crate::policy::{CoordinatorUnreachableBehavior, HookAdmissionSettings};
+use greenlift_policy::policy::{CoordinatorUnreachableBehavior, HookAdmissionSettings};
 
 /// Which rule produced a refusal. Spans both this module's own rules — a
 /// queue `respond::wait_for_a_seat` gave up on, a coordinator that could

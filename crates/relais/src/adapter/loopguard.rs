@@ -14,7 +14,7 @@ use crate::router::capture::redact;
 use greenlift_core::orchestration::transcript::{parse_tool_events, ToolEvent, ToolOutcome};
 
 pub const DEFAULT_LOOP_THRESHOLD: u32 = 3;
-pub const MIN_LOOP_THRESHOLD: u32 = crate::policy::MIN_LOOP_THRESHOLD;
+pub const MIN_LOOP_THRESHOLD: u32 = greenlift_policy::policy::MIN_LOOP_THRESHOLD;
 
 /// A threshold below [`MIN_LOOP_THRESHOLD`] was asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

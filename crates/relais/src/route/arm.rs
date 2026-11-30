@@ -8,8 +8,8 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use crate::catalog::{Admissible, EffortCatalog, EffortCatalogs};
-use crate::policy::{EffortId, ModelProfile, Tier};
+use greenlift_policy::catalog::{Admissible, EffortCatalog, EffortCatalogs};
+use greenlift_policy::policy::{EffortId, ModelProfile, Tier};
 
 use super::rung::{resolve_rung, EffortRequest, RungRequest};
 

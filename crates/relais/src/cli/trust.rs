@@ -17,9 +17,9 @@ use super::GrantScope;
 use super::GrantSource;
 use super::TrustCommand;
 use greenlift_core::paths;
+use greenlift_policy::policy::RepoIdentity;
+use greenlift_policy::policy::RepoPolicy;
 use relais::ledger::Ledger;
-use relais::policy::RepoIdentity;
-use relais::policy::RepoPolicy;
 use relais::shared_state::Selection;
 use relais::trust::RecordedOn;
 
@@ -68,7 +68,7 @@ pub(crate) fn trust_command(cmd: TrustCommand) -> Result<CliOutcome, CliError> {
     // machine.toml that an edit between the two could make disagree.
     let place = recorded_on(shared.selection());
     let identity = relais::repo::identity(&root);
-    let repo_key = relais::policy::repo_key(&identity);
+    let repo_key = greenlift_policy::policy::repo_key(&identity);
     match cmd {
         TrustCommand::Show {
             json,
@@ -139,7 +139,7 @@ pub(crate) fn trust_command(cmd: TrustCommand) -> Result<CliOutcome, CliError> {
                 );
                 return Ok(CliOutcome::InvalidInput);
             }
-            let record = relais::policy::TrustGrant {
+            let record = greenlift_policy::policy::TrustGrant {
                 granted_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
                 reviewed_by: reviewed_by.clone(),
                 note,
@@ -270,7 +270,7 @@ pub(crate) fn trust_command(cmd: TrustCommand) -> Result<CliOutcome, CliError> {
 /// repository, or confirm one at the exact commit and fingerprint reviewed.
 fn trust_holdouts(
     root: &std::path::Path,
-    machine: &relais::policy::MachineSettings,
+    machine: &greenlift_policy::policy::MachineSettings,
     accept: Option<((&str, &str), &str)>,
     source: super::GrantSource,
     format: super::programme::Format,
@@ -635,13 +635,15 @@ mod tests {
     /// its `--json` carries the same `recorded_on` as `trust grant`.
     #[test]
     fn show_names_where_settings_live() {
-        let policy = relais::policy::RepoPolicy::from_toml_str(
+        let policy = greenlift_policy::policy::RepoPolicy::from_toml_str(
             "schema_version = 1\n[models.implementation]\nid = \"sonnet\"\n",
         )
         .expect("policy");
-        let identity = relais::policy::RepoIdentity::origin("git@example.invalid:me/r.git");
-        let machine = relais::policy::MachineSettings::from_toml_str("schema_version = 1\n")
-            .expect("machine");
+        let identity =
+            greenlift_policy::policy::RepoIdentity::origin("git@example.invalid:me/r.git");
+        let machine =
+            greenlift_policy::policy::MachineSettings::from_toml_str("schema_version = 1\n")
+                .expect("machine");
         let path = Path::new("/home/p/.config/relais/settings-file");
         let shown = |selection| {
             relais::trust::show(

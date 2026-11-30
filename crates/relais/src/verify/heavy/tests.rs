@@ -3,8 +3,8 @@ use crate::admission::{
     Enforcement, HeartbeatStatus, LifecycleOutcome, LocalGate, ReleaseWriteOutcome, ResumeOutcome,
     RunRegistration, WaitOutcome, WithdrawOutcome, WriteLeaseOutcome,
 };
-use crate::policy::{BudgetClock, BudgetLimits, CommandSpec, ConcurrencyLimits};
 use crate::verify::{run_observed_within, ObservedRun};
+use greenlift_policy::policy::{BudgetClock, BudgetLimits, CommandSpec, ConcurrencyLimits};
 use std::path::Path;
 use std::sync::atomic::AtomicI64;
 
@@ -1798,7 +1798,7 @@ mod host_slots {
         assert!(
             with_slots
                 .budgets
-                .waited(crate::policy::WaitKind::Admission)
+                .waited(greenlift_policy::policy::WaitKind::Admission)
                 < Duration::from_secs(5)
         );
         assert_eq!(
@@ -2044,7 +2044,7 @@ mod host_slots {
             matches!(
                 ended,
                 Err(LeaseStop::Exhausted(
-                    crate::policy::Exhausted::AdmissionWait
+                    greenlift_policy::policy::Exhausted::AdmissionWait
                 ))
             ),
             "{ended:?}"
@@ -2635,8 +2635,8 @@ fn a_cancel_during_a_long_backoff_is_seen_within_one_poll() {
 #[cfg(unix)]
 mod setup_keeps_one_slot {
     use super::*;
-    use crate::policy::VerificationProfile;
     use crate::verify::{run_setup_gated_within, SetupGate, SetupRun};
+    use greenlift_policy::policy::VerificationProfile;
     use std::os::unix::fs::DirBuilderExt;
 
     /// A private slot directory, as `greenharness-slots` requires (0700, ours).
@@ -2843,7 +2843,8 @@ mod setup_keeps_one_slot {
             "no step after the first slept: {journal}"
         );
         assert_eq!(
-            kept.budgets.waited(crate::policy::WaitKind::Admission),
+            kept.budgets
+                .waited(greenlift_policy::policy::WaitKind::Admission),
             Duration::from_secs(u64::try_from(slept).expect("small"))
         );
         assert_eq!(kept.budgets.exhausted(), None);

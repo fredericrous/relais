@@ -32,10 +32,10 @@ pub use reviewers::{reviewer_report, ReviewerClass, ReviewerReport};
 pub use runs::{runs_document, RunSpan, RunsDocument, RUNS_SCHEMA};
 
 use crate::ledger::{DecisionRecord, Ledger, PhaseCost, TaskOrigin};
-use crate::outcome::OutcomeKind;
 use crate::route::RoutedBy;
 use greenlift_core::lifecycle::{Reason, RunPurpose, State};
 use greenlift_core::money::{CostCompleteness, MicroUsd};
+use greenlift_policy::outcome::OutcomeKind;
 
 /// Whether the transition that landed this run in `Accepted` carries a
 /// person's own answer (`relais decide --answer approve`) rather than
@@ -3511,12 +3511,12 @@ mod tests {
                 })
                 .expect("transition");
             if let Some(kind) = kind {
-                let outcome = crate::outcome::Outcome::new(
+                let outcome = greenlift_policy::outcome::Outcome::new(
                     kind,
-                    crate::outcome::OutcomeDetail {
+                    greenlift_policy::outcome::OutcomeDetail {
                         candidate_sha: None,
-                        strategy: crate::outcome::Strategy {
-                            tier: crate::policy::Tier::Implementation,
+                        strategy: greenlift_policy::outcome::Strategy {
+                            tier: greenlift_policy::policy::Tier::Implementation,
                             models: vec!["sonnet".into()],
                             escalated: false,
                         },
@@ -3591,12 +3591,12 @@ mod tests {
                 at: now_rfc3339(),
             })
             .expect("transition");
-        let outcome = crate::outcome::Outcome::new(
+        let outcome = greenlift_policy::outcome::Outcome::new(
             OutcomeKind::NeverShipped,
-            crate::outcome::OutcomeDetail {
+            greenlift_policy::outcome::OutcomeDetail {
                 candidate_sha: None,
-                strategy: crate::outcome::Strategy {
-                    tier: crate::policy::Tier::Implementation,
+                strategy: greenlift_policy::outcome::Strategy {
+                    tier: greenlift_policy::policy::Tier::Implementation,
                     models: vec!["sonnet".into()],
                     escalated: false,
                 },

@@ -14,8 +14,8 @@ use super::{
     Event, EvidenceKind, Exhausted, KeptCandidate, Path, Phase, Preflight, Reason, RunEngine,
     RunError, RunOutcome, State, Terminal, VerificationProfile,
 };
-use crate::policy::Budgets;
 use crate::verify;
+use greenlift_policy::policy::Budgets;
 
 /// What the base checked on demand has established in this run
 /// (ADR-0013). One per engine: the engine is borrowed mutably for the
@@ -100,7 +100,7 @@ impl<'a> RunEngine<'a> {
         // audit V2). A toolchain that cannot be identified refuses the
         // cache and says so in the receipt.
         let toolchain = verify::resolve_toolchain(&authority.verification_profile, &|program| {
-            crate::tooling::program_version(program, None)
+            greenlift_policy::tooling::program_version(program, None)
         });
         // The base's content, not its commit: the same files reached by a
         // different commit (an empty one between, an in-place start
@@ -389,7 +389,7 @@ impl<'a> RunEngine<'a> {
         &mut self,
         preflight: &Preflight,
         profile: &VerificationProfile,
-        selected: &[(usize, &crate::policy::CommandSpec)],
+        selected: &[(usize, &greenlift_policy::policy::CommandSpec)],
         logs_dir: &Path,
         budgets: &Budgets,
     ) -> Result<BaseRan, RunError> {
@@ -640,8 +640,10 @@ impl<'a> RunEngine<'a> {
             .integrations
             .amont
             .as_ref()
-            .is_some_and(|dependency| dependency.mode() != crate::policy::DependencyMode::Off)
-            && crate::tooling::integration_available("amont")
+            .is_some_and(|dependency| {
+                dependency.mode() != greenlift_policy::policy::DependencyMode::Off
+            })
+            && greenlift_policy::tooling::integration_available("amont")
     }
 }
 
