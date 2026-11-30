@@ -79,16 +79,14 @@ pub enum GapCause {
     Unparseable,
     /// greentopo answered, and the decisions pack it read predates `governs`.
     StalePack,
-    /// greentopo answered, and it is too old for `--full`/`governs`.
-    GreentopoTooOld,
     /// The full text of a code rule is not in memory, so it cannot be carried;
     /// this is missing text, never a timeout.
     TextUnavailable,
     /// A bare-string cause this relais does not know, read from a manifest
-    /// written by another version, such as the old program's name for
-    /// `GreentopoTooOld` before the rename (a cause that carries data still
-    /// fails to parse). Nothing here builds it: it only keeps such a manifest
-    /// readable.
+    /// written by another version, such as `greentopo_too_old` (removed once
+    /// every greentopo knew `--full`) or the old program's `aval_too_old` (a
+    /// cause that carries data still fails to parse). Nothing here builds it:
+    /// it only keeps such a manifest readable.
     #[serde(other)]
     Unknown,
 }
@@ -579,9 +577,9 @@ struct RawRules {
     omitted: Omitted,
 }
 
-/// Parse `greentopo rules --level constraint --full --json` (aval 1.10.0), or
-/// the same without `--full` (1.9.0, no `governs`, no `body`): the active
-/// rules, the ones that govern code, and what greentopo omitted. Any other
+/// Parse `greentopo rules --level constraint --full --json`: the active
+/// rules, the ones that govern code, and what greentopo omitted; a rule
+/// without `governs` or `body` is read as not governing code. Any other
 /// shape is a gap.
 pub fn parse_rules_output(stdout: &str) -> Result<Rules, GuidanceGap> {
     let raw: RawRules = serde_json::from_str(stdout.trim()).map_err(|e| {
@@ -631,27 +629,15 @@ pub fn fetch_rules_or_fleet(
     }
 }
 
-/// Fetch the constraints with `run` (one spawn of the given argv). A greentopo
-/// that exits 2 on the new argv is too old for it: the previous argv is
-/// tried, and the gap naming the fix is kept only when that succeeds. Rules
-/// without any `governs: code` mean a stale decisions pack. Other failures
-/// are returned as they are.
+/// Fetch the constraints with `run` (one spawn). Rules without any
+/// `governs: code` mean a stale decisions pack. Failures are returned as they
+/// are, an exit 2 included: every greentopo knows `--full`.
 pub fn fetch_rules(
     run: &dyn Fn(&[String]) -> Result<String, GuidanceGap>,
 ) -> Result<Rules, GuidanceGap> {
-    let (stdout, old_greentopo) = match run(&rules_args()) {
-        Ok(stdout) => (stdout, false),
-        Err(gap) if gap.cause == GapCause::Exited(2) => (run(&legacy_rules_args())?, true),
-        Err(gap) => return Err(gap),
-    };
+    let stdout = run(&rules_args())?;
     let mut rules = parse_rules_output(&stdout)?;
-    if old_greentopo {
-        rules.notes.push(GuidanceGap::new(
-            GuidanceSource::CodeRules,
-            GapCause::GreentopoTooOld,
-            "greentopo is older than 1.10.0 (no --full/governs; exit 2): code rules are not carried; upgrade it, e.g. `brew upgrade greentopo` or greentopo's install/install.sh",
-        ));
-    } else if !rules.rules.is_empty() && rules.code_rules.is_empty() {
+    if !rules.rules.is_empty() && rules.code_rules.is_empty() {
         rules.notes.push(GuidanceGap::new(
             GuidanceSource::CodeRules,
             GapCause::StalePack,
@@ -809,14 +795,6 @@ pub fn fetch_decisions(
 /// The argv of `greentopo rules` for the constraints, full text included.
 pub fn rules_args() -> Vec<String> {
     ["rules", "--level", "constraint", "--full", "--json"]
-        .into_iter()
-        .map(str::to_string)
-        .collect()
-}
-
-/// The previous argv, for a greentopo that does not know `--full`.
-pub fn legacy_rules_args() -> Vec<String> {
-    ["rules", "--level", "constraint", "--json"]
         .into_iter()
         .map(str::to_string)
         .collect()
@@ -1026,41 +1004,11 @@ mod tests {
     }
 
     #[test]
-    fn the_new_argv_is_one_spawn_and_the_old_one_drops_full() {
+    fn the_argv_is_one_spawn_with_full() {
         assert_eq!(
             rules_args(),
             ["rules", "--level", "constraint", "--full", "--json"]
         );
-        assert_eq!(
-            legacy_rules_args(),
-            ["rules", "--level", "constraint", "--json"]
-        );
-    }
-
-    #[test]
-    fn an_old_greentopo_is_retried_with_the_previous_argv_and_names_the_fix() {
-        let script = r#"for a in "$@"; do [ "$a" = --full ] && exit 2; done
-printf '%s' '{"rules":[{"id":"errors.typed-values","level":"constraint","statement":"s"}]}'"#;
-        let rules = fetch_rules(&fake_greentopo(script)).expect("retry succeeds");
-        assert_eq!(rules.rules.len(), 1);
-        assert!(rules.code_rules.is_empty());
-        assert_eq!(rules.notes.len(), 1);
-        let detail = &rules.notes[0].detail;
-        assert!(
-            detail.contains("1.10.0") && detail.contains("--full") && detail.contains("upgrade it"),
-            "{detail}"
-        );
-    }
-
-    #[test]
-    fn a_failed_retry_is_the_retrys_gap_and_no_note() {
-        let gap = fetch_rules(&fake_greentopo("exit 2")).expect_err("both fail");
-        assert_eq!(gap.cause, GapCause::Exited(2));
-        let gap = fetch_rules(&fake_greentopo(
-            r#"for a in "$@"; do [ "$a" = --full ] && exit 2; done; exit 3"#,
-        ))
-        .expect_err("retry fails");
-        assert_eq!(gap.cause, GapCause::Exited(3));
     }
 
     #[test]
@@ -1078,9 +1026,10 @@ printf '%s' '{"rules":[{"id":"errors.typed-values","level":"constraint","stateme
     }
 
     #[test]
-    fn exit_1_exit_3_and_a_timeout_are_a_gap_without_retry() {
+    fn exit_1_exit_2_exit_3_and_a_timeout_are_a_gap_without_retry() {
         for (script, cause) in [
             ("exit 1", GapCause::Exited(1)),
+            ("exit 2", GapCause::Exited(2)),
             ("exit 3", GapCause::Exited(3)),
         ] {
             let gap = fetch_rules(&fake_greentopo(script)).expect_err(script);

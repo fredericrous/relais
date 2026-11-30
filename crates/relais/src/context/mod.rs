@@ -2164,6 +2164,7 @@ mod tests {
             "gaps".into(),
             serde_json::json!([
                 {"source": "code_rules", "cause": "aval_too_old", "detail": "old"},
+                {"source": "code_rules", "cause": "greentopo_too_old", "detail": "old"},
                 {"source": "code_rules", "cause": "unknown_x", "detail": "newer"},
             ]),
         );
@@ -2176,10 +2177,7 @@ mod tests {
             .iter()
             .map(|g| g.cause.clone())
             .collect();
-        assert_eq!(
-            causes,
-            [guidance::GapCause::Unknown, guidance::GapCause::Unknown]
-        );
+        assert_eq!(causes, [const { guidance::GapCause::Unknown }; 3]);
         // The catch-all covers a bare-string cause only: an unknown cause
         // that carries data still fails, and the variant writes `unknown`.
         assert!(serde_json::from_str::<guidance::GapCause>(r#"{"new_cause": 5}"#).is_err());
@@ -2199,7 +2197,7 @@ mod tests {
         written.guidance.gaps = vec![
             guidance::GuidanceGap::new(
                 guidance::GuidanceSource::CodeRules,
-                guidance::GapCause::GreentopoTooOld,
+                guidance::GapCause::StalePack,
                 "old",
             ),
             guidance::GuidanceGap::new(
@@ -2220,7 +2218,7 @@ mod tests {
         assert_eq!(json["tool_versions"]["greentopo"], "3.0.0");
         assert_eq!(json["guidance"]["greentopo_version"], "3.0.0");
         let gaps = &json["guidance"]["gaps"];
-        assert_eq!(gaps[0]["cause"], "greentopo_too_old");
+        assert_eq!(gaps[0]["cause"], "stale_pack");
         assert_eq!(gaps[1]["cause"], serde_json::json!({"exited": 3}));
         assert_eq!(
             gaps[2]["cause"],
@@ -2426,11 +2424,6 @@ mod tests {
         assert_eq!(guidance.rules.len(), 2);
         assert_eq!(guidance.code_rules.len(), 1);
         assert_eq!(guidance.code_rules[0].id, "errors.typed-values");
-    }
-
-    #[test]
-    fn an_old_greentopo_fallback_keeps_every_id_in_the_index() {
-        assert_fallback_keeps_every_id_and_names_the_fix(guidance::GapCause::GreentopoTooOld);
     }
 
     #[test]
