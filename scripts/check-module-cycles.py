@@ -44,6 +44,36 @@ MEMBERS = ["relais", "greenlift-policy", "greenlift-core"]
 SRCS = [CRATES / member / "src" for member in MEMBERS]
 
 
+def read_manifest(path: Path, shown_as: str) -> dict:
+    """A parsed `Cargo.toml`; a missing `tomllib` (Python before 3.11) or an
+    unreadable manifest is a layout problem, never a traceback."""
+    try:
+        import tomllib
+    except ImportError as missing:
+        raise LayoutProblem(
+            f"python {sys.version.split()[0]} has no `tomllib` (3.11 or later): {missing}"
+        ) from None
+    try:
+        return tomllib.loads(path.read_text())
+    except (OSError, tomllib.TOMLDecodeError) as problem:
+        raise LayoutProblem(f"{shown_as}: cannot read the manifest: {problem}") from None
+
+
+def check_members() -> None:
+    """`MEMBERS` is the workspace's own member list. A crate cut out later
+    and left off it would drop its modules from every check below without a
+    word, so a difference either way is a layout problem."""
+    root = read_manifest(CRATES.parent / "Cargo.toml", "Cargo.toml")
+    declared = set(root.get("workspace", {}).get("members", []))
+    expected = {f"crates/{member}" for member in MEMBERS}
+    if declared != expected:
+        raise LayoutProblem(
+            "Cargo.toml [workspace] members and this script's MEMBERS differ: "
+            f"only in the workspace {sorted(declared - expected)}, "
+            f"only in MEMBERS {sorted(expected - declared)}"
+        )
+
+
 def feature_failures() -> list[str]:
     """A `greenlift-*` crate's `testing` feature turns on failure injection
     and the test helpers, so only a dev-dependency may enable it: a
@@ -52,19 +82,9 @@ def feature_failures() -> list[str]:
     so the inline form, the `[dependencies.greenlift-core]` table form and
     `[target.'cfg(..)'.dependencies]` are all seen; `[dev-dependencies]` is
     where `testing` belongs and is not read."""
-    try:
-        import tomllib
-    except ImportError as missing:
-        raise LayoutProblem(
-            f"python {sys.version.split()[0]} has no `tomllib` (3.11 or later): {missing}"
-        ) from None
     failures = []
     for member in MEMBERS:
-        path = CRATES / member / "Cargo.toml"
-        try:
-            manifest = tomllib.loads(path.read_text())
-        except (OSError, tomllib.TOMLDecodeError) as problem:
-            raise LayoutProblem(f"{member}/Cargo.toml: cannot read the manifest: {problem}") from None
+        manifest = read_manifest(CRATES / member / "Cargo.toml", f"{member}/Cargo.toml")
         tables = [("[dependencies]", manifest.get("dependencies", {}))]
         for target, body in manifest.get("target", {}).items():
             tables.append((f"[target.{target!r}.dependencies]", body.get("dependencies", {})))
@@ -385,6 +405,7 @@ def platform_failures() -> list[str]:
 
 def main() -> int:
     try:
+        check_members()
         graph = build_graph()
         impure = purity_failures()
         platform = platform_failures()
