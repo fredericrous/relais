@@ -64,6 +64,20 @@ refuses the bare `held`.
   5 ignored; the real `waits.jsonl` gained 12 rows during the suite, none
   `"tool":"relais"` and none `marker_*`. After the review fixes: clippy
   `-p relais` clean, `verify::` 183 and `runner::` 577 passed.
+- 2026-11-30 (phase 3): the floor is `"6.2"`, not the plan's `"5.5"`.
+  greengate's numbers moved: its lease writer shipped in 6.0.0, and the
+  refusing reader in 6.2.0 (greengate#580, released 2026-11-30 and installed
+  03:25 CET). `Cargo.lock` resolves greenharness-slots 6.2.0. One file beyond
+  the phase's list: `verify/heavy/tests.rs`, where the two marker tests now
+  expect the bare refusal by its `Refusal::Bare` variant, one
+  `marker_refused` row and no pass-through. `heavy.rs` only has a doc fix.
+  No relais path writes a bare `held`: both `HOST_SLOT_ENV` inserts carry
+  phase 2's `held:<lease>`. Known gap, filed in amont's inbox: the crate's
+  hint names `see: relais slots`, and relais has no `slots` command (the
+  `dead_pid`, `io` and `bad_record` hints had this already). Observed: the
+  `verify::` tests passed at the commit gate (30 checks), and `verify::heavy`
+  passed after the review fixes (67 passed, 0 failed). The bare row's
+  `reason` is pinned by the `Refusal::Bare` match, not the journal's text.
 
 ## Implementation review
 
@@ -77,3 +91,8 @@ refuses the bare `held`.
 - phase 2, lang:rust: approve-with-changes (delta); fixed: one read, `Judged`, `Option` marker; deliberate: `absent()`'s empty path, never read (the crate returns `Absent` for no value first). 86k.
 - phase 2, unix: approve (delta); fixed: install order in the CHANGELOG. 78k.
 - phase 2, architect: approve (delta); fixed: one read, private `judged`, no placeholder. 91k.
+- phase 3, implementation-review: approve (delta) after approve-with-changes; fixed: extra file logged, Cargo.toml comment rewrapped. 55k, 57 s.
+- phase 3, backend: approve (delta) after approve-with-changes; fixed: stale docs in `heavy.rs` and the pin test, one-row and outcome asserts. 55k, 20 s.
+- phase 3, lang:rust: approve; fixed: tests match `Refusal::Bare`, not the crate's wording. 46k, 16 s.
+- phase 3, unix: approve; gate reading recorded in the PR. 44k, 16 s.
+- phase 3, architect: approve; fixed: the floor's one-way cost named in Cargo.toml. 42k, 13 s.
