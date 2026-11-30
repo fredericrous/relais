@@ -8,6 +8,8 @@ missing here.
 
 ## Unreleased
 
+## v0.98.0
+
 relais links `greenharness-slots` 6.2 (amont host-slot-admission t15, phase
 3). Its reader refuses a bare `GREENHARNESS_HOST_SLOT=held`: a verification
 command started under it queues for its own host slot, says so in two lines
