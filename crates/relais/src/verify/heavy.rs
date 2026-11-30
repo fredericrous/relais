@@ -155,8 +155,8 @@ impl HostMarker {
 /// Whether an ancestor already holds host slots for this process tree, and
 /// the line to say when it does not: `marker` is relais's own
 /// `GREENHARNESS_HOST_SLOT` as the slots crate's one reader judged it (amont
-/// ADR-0022, amended for t15; the bare `held` is accepted during the
-/// rollout), and `log` the run's ([`HostMarker`]); the runner prints the
+/// ADR-0022, amended for t15; the bare `held` is refused since
+/// greenharness-slots 6.2, t15 phase 3), and `log` the run's ([`HostMarker`]); the runner prints the
 /// line. `queues` is the slot directory this run would
 /// queue on, when the host queue is on there: a refused marker is then
 /// journalled there once per log, and its line returned once. A held marker

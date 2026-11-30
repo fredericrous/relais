@@ -1113,10 +1113,7 @@ fn a_host_marker_passes_an_accepted_value_on_unchanged() {
     };
     let bare = judged(Some("held")).judge(Some(&*dir));
     assert_eq!(bare.ancestor_marker, None, "a bare marker is not passed on");
-    assert!(
-        bare.said.is_some_and(|l| l.contains("(bare); queueing")),
-        "a bare marker is said"
-    );
+    assert!(bare.said.is_some(), "a bare marker is said");
     let refused = judged(Some("1"));
     let first = refused.judge(Some(&*dir));
     assert_eq!(
@@ -1164,11 +1161,25 @@ fn a_refused_marker_is_journalled_once_where_the_run_queues() {
     assert!(!quiet.join("waits.jsonl").exists());
     let bare_dir = temp_dir("marker-bare");
     let bare = held_marker_in(&bare_dir, Some(std::ffi::OsStr::new("held")));
+    assert!(
+        matches!(
+            bare,
+            Marker::Refused {
+                reason: greenharness_slots::Refusal::Bare,
+                ..
+            }
+        ),
+        "{bare:?}"
+    );
     let (held, said) = ancestor_holds_slots(&bare, Some(&*bare_dir), &MarkerLog::new());
     assert!(!held, "a bare marker queues (t15 phase 3)");
-    assert!(said.is_some_and(|l| l.contains("(bare)")));
+    assert!(said.is_some(), "a bare marker is said");
     let journal = std::fs::read_to_string(bare_dir.join("waits.jsonl")).expect("journal");
-    assert!(journal.contains("\"reason\":\"bare\""), "{journal}");
+    assert_eq!(journal.lines().count(), 1, "{journal}");
+    assert!(
+        journal.contains("\"outcome\":\"marker_refused\""),
+        "{journal}"
+    );
     for empty in [None, Some(std::ffi::OsStr::new(""))] {
         let absent = held_marker_in(&quiet, empty);
         assert_eq!(
@@ -1186,7 +1197,7 @@ fn a_refused_marker_is_journalled_once_where_the_run_queues() {
 /// `.cargo/config.toml` reaches the tests: without it, every test that
 /// builds a runner with default settings would queue on the real host slots.
 /// Slots are off, and the marker is forced empty: a bare `held` is refused
-/// once amont's held-marker rollout ends.
+/// (greenharness-slots 6.2).
 #[test]
 fn cargo_pins_the_host_slot_for_tests() {
     assert_eq!(std::env::var(HOST_SLOT_ENV).as_deref(), Ok(""));
