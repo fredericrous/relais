@@ -98,9 +98,13 @@ met: the build time after a one-line edit, and the size of the largest file.
 
 ## Handoff
 
-2026-11-30, boundary: t09 closed (the `greenlift-policy` cut), PR on `prog/relais-modularise/t09-crate-policy`.
+2026-11-30, boundary: t10 closed (ADR-0014 amended in greengate, greenharness/greengate#586).
 
-- Done: t01-t06, t08, t09. t08 merged as #669. t09 moved `policy`,
+- t10: ADR-0014 now says relais keeps no coordinator count cap and names
+  the loud-failure consequence t12 owes. Done by hand: a docs edit is not
+  worth a worker run (the relais skill says so from #675). ADR-0021 lines 26
+  and 35 still mention the cap; t11 updates them with the code.
+- Done: t01-t06, t08, t09, t10. t08 merged as #669. t09 moved `policy`,
   `catalog`, `outcome`, `tooling` and `backend` into
   `crates/greenlift-policy` in one commit (the deviation is recorded),
   widened four items to `pub`, moved two `DispatchRequest` tests into
@@ -111,8 +115,8 @@ met: the build time after a one-line edit, and the size of the largest file.
   measured only on a saturated host (load 11 to 13, 3 of 3 slots held), so
   t18 now covers the post-t09 tree.
 - Next, in order: [t18](t18-quiet-rebuild-remeasure.md) (due 2026-12-02),
-  [t19](t19-fetch-count-to-relais.md) (before t13), t10 (the ADR-0014
-  amendment in amont, independent), then t11 after t10, t12 after t11, and
+  [t19](t19-fetch-count-to-relais.md) (before t13), then
+  [t11](t11-heavy-local-cap-removed.md) (now unblocked), t12 after t11, and
   t13-t17 in t02's order. t07 is due 2026-12-08.
 - Filed from relais's inbox: follow-ups f50-f60, 11 tickets covering
   settle logging, spend ceiling, four flakes, chrono advisory, doctor
