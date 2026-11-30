@@ -1329,6 +1329,26 @@ fn without_from_a_programme_with_a_plan_held_ticket_is_occupied() {
 }
 
 #[test]
+fn without_from_a_plan_held_ticket_the_person_owns_still_occupies_its_programme() {
+    let world = World::new("plan-occupied-person");
+    world.programme("alpha", "p", &[("t1", "hitl", None), ("t2", "afk", None)]);
+    world.programme("beta", "q", &[("u1", "afk", None)]);
+    let fake = world.fake_board(&board_with("/w/other", "feat/x", "alpha:p/t1", Some("p-1")));
+    let mut command = world.command(&[
+        "next",
+        "--root",
+        world.root.to_str().expect("utf8"),
+        "--session",
+        "me",
+        "--claim",
+    ]);
+    fake.on_path(&mut command);
+    let out = command.output().expect("relais runs");
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "beta q u1\tu1\n");
+}
+
+#[test]
 fn a_board_that_cannot_answer_prints_one_line_and_the_claim_goes_on() {
     let world = one_ticket_world("plan-cannot");
     let expected = "relais: could not ask greenbelay board who holds t3: ";

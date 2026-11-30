@@ -29,8 +29,9 @@ Observed 2026-11-30: `cargo test -p relais --test programme_claims` 35 passed (n
 
 ## Implementation review
 
-- implementation-review: approve-with-changes; fixed `let _` reason on its line, `value`/`result` names; deliberate: other candidates fine; `next` holds live in the cli.
+- implementation-review: approve-with-changes, then Delta (a test for a held non-afk ticket added after it); fixed `let _` reason on its line, `value`/`result` names; deliberate: other candidates fine; `next` holds live in the cli.
 - backend: approve-with-changes; fixed ticket id without repos skips the question; deliberate: no expiry for a plan holder, cwd read failure goes on.
 - lang:rust: approve-with-changes; fixed an entry without a path is never own (test added); deliberate: error-type polish.
 - unix: approve-with-changes; deliberate: Ctrl-C during the board question leaves it up to 20 s (read-only), no tty notice.
 - architect: approve-with-changes; deliberate: adapter split and env read at the entry points left for a later change.
+- Delta: implementation-review, backend, lang:rust, unix, architect approved the fixes (round-1 findings fixed or deliberate above).
