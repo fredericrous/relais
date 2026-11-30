@@ -8,6 +8,12 @@ missing here.
 
 ## Unreleased
 
+relais no longer retries `greentopo rules` without `--full` when the first
+call exits 2, and no longer raises the `greentopo_too_old` guidance gap: every
+greentopo since the rename knows `--full`, so an exit 2 is now reported as the
+`exited 2` gap it is. A manifest written by an older relais that carries a
+`greentopo_too_old` gap still parses; its cause reads as `unknown`.
+
 ## v0.98.0
 
 relais links `greenharness-slots` 6.2 (amont host-slot-admission t15, phase
