@@ -126,12 +126,15 @@ impl ResourceClass {
         self == Self::ModelWork
     }
 
-    /// The cap this class is scheduled against.
-    fn cap_group(self) -> CapGroup {
+    /// The cap this class is scheduled against; `None` for a class with no
+    /// count cap. Heavy local work is capped by greengate's slot queue (or
+    /// by nothing with `hostSlots 0`), never here.
+    fn cap_group(self) -> Option<CapGroup> {
         match self {
-            Self::ModelWork => CapGroup::Remote,
-            Self::HeavyLocal | Self::Indexing => CapGroup::Local,
-            Self::Training => CapGroup::Training,
+            Self::ModelWork => Some(CapGroup::Remote),
+            Self::Indexing => Some(CapGroup::Local),
+            Self::HeavyLocal => None,
+            Self::Training => Some(CapGroup::Training),
         }
     }
 }
@@ -1521,13 +1524,13 @@ impl AdmissionState {
     /// What a queued or held request is told: the disk when tokens are
     /// free and the disk is what holds it, else its place in the queue.
     fn waiting(&mut self, request: &DispatchRequest, position: usize, now: Instant) -> Decision {
-        let tokens_free = self
-            .group_cap(request.resource.cap_group())
-            .is_none_or(|cap| {
-                self.active_count(request.resource.cap_group(), None)
+        let tokens_free = request.resource.cap_group().is_none_or(|group| {
+            self.group_cap(group).is_none_or(|cap| {
+                self.active_count(group, None)
                     .saturating_add(request.weight.max(1))
                     <= cap
-            });
+            })
+        });
         match self.disk_hold(request, now) {
             Some(short) if tokens_free => Decision::WaitingForDisk {
                 volume: short.volume,
@@ -1857,7 +1860,7 @@ impl AdmissionState {
         self.dispatches
             .values()
             .filter(|dispatch| {
-                dispatch.class.cap_group() == CapGroup::Remote
+                dispatch.class.cap_group() == Some(CapGroup::Remote)
                     && dispatch.lifecycle.holds_seat()
                     && dispatch.session_id != session
                     && match &dispatch.binding {
@@ -1889,19 +1892,6 @@ impl AdmissionState {
                 code: Refusal::RunCancelled,
                 detail: format!("run {} was cancelled", request.run_id),
             });
-        }
-        if request.resource == ResourceClass::HeavyLocal {
-            let cap = self.limits.max_heavy_commands;
-            if request.weight == 0 || cap.is_some_and(|cap| request.weight > cap) {
-                return Some(Decision::Refused {
-                    code: Refusal::WeightOutOfRange,
-                    detail: format!(
-                        "a weight of {} is outside 1..={} (`max_heavy_commands`); it could never be admitted",
-                        request.weight,
-                        cap.unwrap_or(u32::MAX)
-                    ),
-                });
-            }
         }
         let max_depth = min_opt(run.max_depth, self.limits.max_agent_depth);
         let depth = self.effective_depth(request);
@@ -2039,7 +2029,7 @@ impl AdmissionState {
         self.dispatches
             .values()
             .filter(|dispatch| {
-                dispatch.class.cap_group() == group
+                dispatch.class.cap_group() == Some(group)
                     && dispatch.lifecycle.holds_seat()
                     && session.is_none_or(|session| dispatch.session_id == session)
             })
@@ -2059,17 +2049,19 @@ impl AdmissionState {
     /// Capacity caps only; hard limits were checked before queueing.
     fn admissible(&mut self, request: &DispatchRequest, now: Instant) -> bool {
         let group = request.resource.cap_group();
-        if self.group_cap(group).is_some_and(|cap| {
-            self.active_count(group, None)
-                .saturating_add(request.weight.max(1))
-                > cap
-        }) {
-            return false;
+        if let Some(group) = group {
+            if self.group_cap(group).is_some_and(|cap| {
+                self.active_count(group, None)
+                    .saturating_add(request.weight.max(1))
+                    > cap
+            }) {
+                return false;
+            }
         }
         if self.disk_hold(request, now).is_some() {
             return false;
         }
-        if group == CapGroup::Remote {
+        if let Some(group @ CapGroup::Remote) = group {
             if let Some(per_session) = self.limits.max_active_agents_per_session {
                 if self.active_count(group, Some(&request.session_id)) >= per_session {
                     return false;
@@ -2490,11 +2482,12 @@ impl AdmissionState {
             return ResumeOutcome::UnknownDispatch;
         };
         if dispatch.lifecycle.waiting() {
-            let group = dispatch.class.cap_group();
-            let over = self.group_cap(group).map_or(0, |cap| {
-                self.active_count(group, None)
-                    .saturating_add(1)
-                    .saturating_sub(cap)
+            let over = dispatch.class.cap_group().map_or(0, |group| {
+                self.group_cap(group).map_or(0, |cap| {
+                    self.active_count(group, None)
+                        .saturating_add(1)
+                        .saturating_sub(cap)
+                })
             });
             if let Some(max) = self.max_over_admitted {
                 if over > max {
@@ -6088,11 +6081,10 @@ mod tests {
         assert!(granted(state.request(&heavy, t0)));
         let mut heavy2 = req("h2", "run-b", "tab-b");
         heavy2.resource = ResourceClass::HeavyLocal;
-        assert!(matches!(
-            state.request(&heavy2, t0),
-            Decision::Queued { .. }
-        ));
-        // A model worker is not blocked by the heavy-command cap.
+        // Heavy local work has no count cap here: greengate's slot queue is
+        // the only one.
+        assert!(granted(state.request(&heavy2, t0)));
+        // A model worker is not blocked by heavy local work.
         assert!(granted(state.request(&req("m1", "run-b", "tab-b"), t0)));
         let mut training = req("t1", "run-c", "tab-c");
         training.resource = ResourceClass::Training;
@@ -6100,45 +6092,37 @@ mod tests {
         assert!(!state.is_idle());
     }
 
-    // A3: `heavy_local` and `indexing` come out of ONE cap. Counting
-    // them apart let each fill `max_heavy_commands` on its own, so the
-    // machine ran twice the configured local load and `over_admitted`
-    // never mentioned indexing at all.
+    // Heavy local work is outside the `max_heavy_commands` cap: it neither
+    // fills it nor waits behind it, and indexing is still capped on its own.
     #[test]
-    fn classes_that_share_a_cap_are_counted_against_it_together() {
+    fn heavy_local_does_not_count_against_the_local_cap() {
         let mut state = AdmissionState::new(ConcurrencyLimits {
-            max_heavy_commands: Some(2),
+            max_heavy_commands: Some(1),
             ..limits()
         });
         let t0 = Instant::now();
-        for (run, session) in [("run-a", "tab-a"), ("run-b", "tab-b")] {
-            state.register_run(
-                &RunRegistration {
-                    run_id: run.into(),
-                    session_id: session.into(),
-                    budget_micros: None,
-                    max_agents: None,
-                    max_depth: None,
-                },
-                t0,
-            );
-        }
+        state.register_run(
+            &RunRegistration {
+                run_id: "run-a".into(),
+                session_id: "tab-a".into(),
+                budget_micros: None,
+                max_agents: None,
+                max_depth: None,
+            },
+            t0,
+        );
         let local = |id: &str, class: ResourceClass| DispatchRequest {
             resource: class,
             ..req(id, "run-a", "tab-a")
         };
-        // Two heavy commands fill the cap of two.
         assert!(granted(
             state.request(&local("h1", ResourceClass::HeavyLocal), t0)
         ));
         assert!(granted(
             state.request(&local("h2", ResourceClass::HeavyLocal), t0)
         ));
-        // Indexing shares that cap, so the next two queue — they do not
-        // get a second cap's worth of the same machine.
-        assert!(matches!(
-            state.request(&local("i1", ResourceClass::Indexing), t0),
-            Decision::Queued { .. }
+        assert!(granted(
+            state.request(&local("i1", ResourceClass::Indexing), t0)
         ));
         assert!(matches!(
             state.request(&local("i2", ResourceClass::Indexing), t0),
@@ -6146,43 +6130,9 @@ mod tests {
         ));
         let status = state.status(t0);
         assert_eq!(status.active_by_class["heavy_local"], 2);
-        assert_eq!(status.active_by_class.get("indexing"), None);
-        assert_eq!(status.queued, 2);
-        assert_eq!(status.over_admitted, 0);
-        // One heavy command ends and an indexing job takes its place —
-        // one in, one out, the group total unchanged.
-        state.release("h1", t0);
-        state.settle("h1", Some(0), t0);
-        assert_eq!(
-            state.request(&local("i1", ResourceClass::Indexing), t0),
-            Decision::Granted
-        );
-        let status = state.status(t0);
-        assert_eq!(status.active_by_class["heavy_local"], 1);
         assert_eq!(status.active_by_class["indexing"], 1);
+        assert_eq!(status.queued, 1);
         assert_eq!(status.over_admitted, 0);
-        // And a cap that IS exceeded counts both classes towards the
-        // overshoot, instead of showing half of it.
-        state.set_max_over_admitted(None);
-        bind_live(&mut state, "i1", 6001, t0);
-        assert_eq!(
-            state.mark_waiting("i1", t0, &alive),
-            WaitOutcome::Waiting,
-            "the seat comes back and the queued job takes it"
-        );
-        let status = state.status(t0);
-        assert_eq!(status.active_by_class["heavy_local"], 1);
-        assert_eq!(
-            status.active_by_class["indexing"], 1,
-            "the queued indexing job took the waiting one's seat"
-        );
-        assert_eq!(status.queued, 0);
-        assert_eq!(state.resume("i1", t0), ResumeOutcome::Resumed);
-        assert_eq!(
-            state.status(t0).over_admitted,
-            1,
-            "the resumed indexing job overshoots the group's cap, and it shows"
-        );
     }
 
     // A4: a dispatch drained from the queue holds a seat before anybody

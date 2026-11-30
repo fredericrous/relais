@@ -1053,7 +1053,7 @@ impl<'a> HeavyAdmission<'a> {
     /// unadmitted: it runs with the same environment bounds, but queues for
     /// nothing. A weight no machine setting can grant is refused either way.
     pub fn admit(&self, ask: &Ask<'_>) -> Result<Admitted<'a>, LeaseStop> {
-        if self.manages() && (ask.weight == 0 || ask.weight > self.cap) {
+        if self.manages() && ask.weight == 0 {
             return Err(LeaseStop::Weight {
                 weight: ask.weight,
                 cap: self.cap,
