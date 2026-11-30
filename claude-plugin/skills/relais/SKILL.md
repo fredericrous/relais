@@ -14,7 +14,16 @@ intermediate turns.
 Do not route work that one Edit and one check settle: a single-file docs or
 ADR edit, a fmt pass, a one-line fix, a re-verify of a candidate whose checks
 passed. A worker run costs more than the change. Make it by hand in the task
-worktree, run the check and commit, and say in one line that you did.
+worktree, run the check and commit, and say in one line that you did. The
+same goes for a small finding of a review (a few lines, low or medium) and
+for a `budget_exhausted` candidate that is complete except for fmt: apply it,
+run the checks and commit; launch no paid successor.
+
+When the person says to stop using relais, that holds for the rest of the
+session: no `run`, no `decide`, no `status`, and the work is done by hand,
+whatever this skill says. A run already in flight is theirs to cancel or let
+finish: ask, as options. Its pending decision is left to them, never recorded
+through relais. Say once which path each task took.
 
 ## The contract comes from you, not from the person
 
