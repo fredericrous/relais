@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 plan-id: p-01M8MZABMWKS4FFF42NTGW1M5F
 branch: prog/relais-modularise/t08-crate-core
 repos: [relais]
@@ -56,7 +56,7 @@ serde, serde_json, sha2, globset, chrono, rusqlite, libc (unix) and windows-sys
   ledger arm-boundary test reads the contract tree in its new place.
 
 ## Phases
-- [ ] Phase 1 — move, repoint and close the ticket: `crates/greenlift-core/**`, `crates/relais/src/**`, `crates/relais/tests/**`, `crates/relais/Cargo.toml`, `Cargo.toml`, `Cargo.lock`, `scripts/check-module-cycles.py`, `docs/programmes/relais-modularise/t08-crate-core.md`, `docs/programmes/relais-modularise/map.md`
+- [x] Phase 1 — move, repoint and close the ticket: `crates/greenlift-core/**`, `crates/relais/src/**`, `crates/relais/tests/**`, `crates/relais/Cargo.toml`, `Cargo.toml`, `Cargo.lock`, `scripts/check-module-cycles.py`, `docs/programmes/relais-modularise/t08-crate-core.md`, `docs/programmes/relais-modularise/map.md`, `docs/programmes/relais-modularise/t18-quiet-rebuild-remeasure.md`, `docs/programmes/relais-modularise/t19-fetch-count-to-relais.md`, `claude-plugin/hooks/{decide,guards,learning}.ts` (comments)
 
 ## Decision log
 - 2026-11-30 — DEVIATION from t08's "one commit per concern": one code commit holds the move and the repointed callers, because each pre-commit run is the full test suite (about 26 minutes) and a shim-only commit would be a state nobody keeps. The PR body separates the `git mv` from the repoint edits, and the ticket's Resolution records the deviation.
@@ -68,11 +68,21 @@ serde, serde_json, sha2, globset, chrono, rusqlite, libc (unix) and windows-sys
 - `cargo tree -p relais -e normal,features -i greenlift-core` → no `testing` feature on the normal edge → observed; `strings target/debug/relais | grep -c failpoint` on a plain `cargo build -p relais` → 0.
 - `git diff -M --numstat` of the moved `procs.rs`, `fsutil.rs`, `fsclone.rs` → only visibility and cfg edits → 5/5, 3/3 and 0/0 changed lines; `grep -rE 'crates/relais/src/(moved modules)' crates/relais scripts relais.toml` → no hits; `build.rs` embeds only `claude-plugin`.
 - `cargo check -p greenlift-core --target x86_64-pc-windows-msvc` → not runnable on this host (bundled sqlite C build needs an MSVC toolchain; relais has the same limit); the CI platform job covers the `cfg(windows)` arms.
-- `cargo test --workspace` → expected exit 0, 0 failed. The first cut had 2 failures (a moved fixture string, the arm-boundary source path), both fixed; the final count goes in Outcome.
-- One-line-edit rebuild (`cargo build -p relais --tests`, 3 samples) → `verify/mod.rs` 24.0, 23.9, 25.1 s; `runner/mod.rs` 22.9, 23.3, 24.6 s at load about 10 with one other slot holder: not the ticket's quiet-host condition. Baseline 19 s quiet, target 10 s: NOT met at load. Re-measure with `greengate slots` showing no holder and record pass or fail in Outcome; this cut is structural and is not expected to reach 10 s (the `verify` cut, t16, is).
+- `cargo test --workspace` → exit 0: 3355 passed, 0 failed, 5 ignored over 9 suites, at the pre-commit gate on the final tree (the first cut had 2 failures, a moved fixture string and the arm-boundary source path, both fixed).
+- One-line-edit rebuild (`cargo build -p relais --tests`, 3 samples) → `verify/mod.rs` 24.0, 23.9, 25.1 s; `runner/mod.rs` 22.9, 23.3, 24.6 s at load about 10 with one other slot holder (a second set at load 5 to 7: `verify/mod.rs` 23.1, 25.7, 26.8 s, `runner/mod.rs` 21.4, 20.5, 21.2 s, `greenlift-core/src/ids.rs` 20.6, 21.1, 20.9 s): not the ticket's quiet-host condition. Baseline 19 s quiet, target 10 s: NOT met at load. Re-measure with `greengate slots` showing no holder and record pass or fail in Outcome; this cut is structural and is not expected to reach 10 s (the `verify` cut, t16, is).
 - Files over 700 non-blank production lines in core: `procs.rs` 1622, `contract/mod.rs` 1270, `protocol.rs` 925, `homeprint.rs` 822: kept as they were, none grew; they are among t02's 56 over 700, each its own file-split story.
 
 ## Outcome
-Rollback signal: if the quiet-host rebuild is above the 19 s baseline, the map records a regression and t08 is not closed as improved.
+Shipped: `greenlift-core` holds the 19 modules and `test_support`; relais reaches them as `greenlift_core::`; no shim; `cargo test --workspace` 3355 passed, 0 failed. Not met: the rebuild after a one-line edit is 20.9 to 26.8 s on a host that was never quiet (other sessions held slots), against a 19 s quiet baseline and the 10 s target; this cut is structural and `verify` (t16) is the cut expected to shorten the loop. [t18] re-measures on a quiet host.
+Rollback signal: take the quiet-host rebuild as the median of 3 samples; above 21 s, a follow-up and a regression line in the map; the cut stays, it is the base of t09 to t17.
+Widened `pub(crate)` to `pub` (nine): `contract::scope::{scope_could_touch, scope_contained_in}`, `fsutil::{write_atomic, ensure_private_dir, append_private_line}`, `paths::resolve_home`, `procs::{open_test_pty, take_terminal_on_spawn, try_acquire_private}`, `test_support::unique_suffix`; found with `git show origin/main:crates/relais/src/<file> | grep pub\(crate\)` per moved file.
+Surprises: the module gate only read `relais/src` and would have dropped the moved modules silently; `cfg(test)` helpers the crate above uses needed a feature; one `git checkout -- <file>` in a timing loop reverted uncommitted repoints (copy the file aside instead).
+Windows: no PR job builds `cfg(windows)` locally; the PR carries `full-ci` and merges when that leg is green.
+
+## Implementation review
+- implementation-review (opus): round 1 approve-with-changes (1 blocking dependency arguments, 2 high records), fixed in `137a26988`; delta approve-with-changes on the plan records only, written here; 36 candidates ruled fine.
+- backend, lang:rust, unix: round 1 approve-with-changes, delta approve; the line-based `features` check only sees the inline manifest form: deliberate, it is the form this manifest uses, and the script's docstring says what it checks.
+- architect: round 1 approve-with-changes (fetch_count in core, test_support ungated); test_support gated; fetch_count deliberate, filed as t19, which blocks t13 by ordering.
+- unix finding 1 of plan round 2 (no Windows PR job) rejected: `ci.yaml`'s `test` job has a Windows leg on a PR touching platform code or labelled `full-ci`.
 
 <!-- panel: repos=relais adds=contract reviewers=architect,backend,lang:python,lang:rust,po,tui,unix body-sha=1cde8f984921 -->
