@@ -3,13 +3,13 @@
 use crate::admission::RunRegistration;
 use crate::context::{self, ContextError, ContextManifest, GuidanceGap};
 use crate::ledger::EvidenceKind;
-use crate::policy::{effective_authority, repo_key, BlockCode, EffectiveAuthority};
 use crate::route::{route, RouteInputs, Routed};
 use crate::verify;
 use crate::workspace;
 use greenlift_core::ids::derive_task_id;
 use greenlift_core::money::MicroUsd;
 use greenlift_core::protocol::Event;
+use greenlift_policy::policy::{effective_authority, repo_key, BlockCode, EffectiveAuthority};
 
 use super::{
     admission_block, candidate, effort_str, harness_reading, CandidateConflicts, DesignSource,
@@ -27,7 +27,9 @@ impl<'a> RunEngine<'a> {
             .greentopo
             .as_ref()
             .and_then(|dependency| dependency.bin())
-            .unwrap_or(crate::tooling::default_bin(crate::policy::TOPO_KEY))
+            .unwrap_or(greenlift_policy::tooling::default_bin(
+                greenlift_policy::policy::TOPO_KEY,
+            ))
             .to_string()
     }
 
@@ -184,13 +186,15 @@ impl<'a> RunEngine<'a> {
         }
         // Integrations (SPEC §5): a missing required one blocks execution;
         // optional gaps travel in the receipt and are never passes.
-        if let Some(blocker) = crate::tooling::probe_integrations(self.config.repo_policy).first() {
+        if let Some(blocker) =
+            greenlift_policy::tooling::probe_integrations(self.config.repo_policy).first()
+        {
             let (code, detail) = (blocker.code, blocker.detail.clone());
             return Ok(Phase::Ended(self.fail_preflight(code, detail)?));
         }
         let integration_gaps = verify::integration_gaps(
             &self.config.repo_policy.integrations,
-            &crate::tooling::binary_available,
+            &greenlift_policy::tooling::binary_available,
         );
 
         // A weight no machine setting can grant is a profile that cannot
@@ -528,7 +532,7 @@ impl<'a> RunEngine<'a> {
         contract_hash: &str,
         base_sha: &str,
         hint_tree: &str,
-        capabilities: Option<&crate::backend::Capabilities>,
+        capabilities: Option<&greenlift_policy::backend::Capabilities>,
     ) -> Result<Phase<(ContextManifest, Vec<crate::holdout::ResolvedHoldout>)>, RunError> {
         // Read hints are fingerprinted from `hint_tree`; one that
         // resolves to nothing would point the worker at a path this
@@ -679,7 +683,7 @@ impl<'a> RunEngine<'a> {
         if let Ok(head) = &view.head {
             for holdout in &mut holdouts {
                 let from_store = holdout_settings.source_of(&repo_name, &holdout.name)
-                    == crate::policy::DeclSource::Store;
+                    == greenlift_policy::policy::DeclSource::Store;
                 if from_store && holdout.sha == *head && holdout.fingerprint.is_none() {
                     holdout.fingerprint = view.fingerprints.get(&holdout.name).cloned();
                 }
@@ -693,7 +697,7 @@ impl<'a> RunEngine<'a> {
         let mut confirmed_holdouts = Vec::with_capacity(holdouts.len());
         for holdout in holdouts {
             let from_store = holdout_settings.source_of(&repo_name, &holdout.name)
-                == crate::policy::DeclSource::Store
+                == greenlift_policy::policy::DeclSource::Store
                 || holdout.fingerprint.is_some();
             let confirmation = if from_store {
                 self.config.ledger.holdout_confirmation(
@@ -845,8 +849,10 @@ impl<'a> RunEngine<'a> {
             fingerprints,
             tool_versions: context::ToolVersions {
                 relais: crate::version().to_string(),
-                greentopo: crate::tooling::program_version_text(&self.greentopo_program()),
-                amont: crate::tooling::integration_version("amont"),
+                greentopo: greenlift_policy::tooling::program_version_text(
+                    &self.greentopo_program(),
+                ),
+                amont: greenlift_policy::tooling::integration_version("amont"),
                 claude_code: capabilities.and_then(|capabilities| capabilities.version.clone()),
             },
             // Recorded so a receipt says whether a turn ceiling was

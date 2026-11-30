@@ -104,8 +104,8 @@ pub(crate) fn feedback_command(request: FeedbackRequest) -> Result<CliOutcome, C
 /// plugin's nonce verified, `cli` for every other call.
 pub(crate) fn feedback_source(via: relais::ledger::RecordedVia) -> &'static str {
     match via {
-        relais::ledger::RecordedVia::Plugin => relais::outcome::SOURCE_ORCHESTRATOR,
-        relais::ledger::RecordedVia::Cli => relais::outcome::SOURCE_CLI,
+        relais::ledger::RecordedVia::Plugin => greenlift_policy::outcome::SOURCE_ORCHESTRATOR,
+        relais::ledger::RecordedVia::Cli => greenlift_policy::outcome::SOURCE_CLI,
     }
 }
 
@@ -249,7 +249,7 @@ pub(crate) fn feedback_inner(
     let escalated = operational(ledger.escalation_attempted(&run), "feedback")?;
     let models = operational(ledger.models_used(&run), "feedback")?;
     let magnitude = match magnitude {
-        Some(value) => match relais::outcome::CorrectionMagnitude::new(value) {
+        Some(value) => match greenlift_policy::outcome::CorrectionMagnitude::new(value) {
             Ok(magnitude) => Some(magnitude),
             Err(e) => return Ok(refusal(CliOutcome::InvalidInput, e.to_string())),
         },
@@ -257,9 +257,9 @@ pub(crate) fn feedback_inner(
     };
     let kind = outcome.into();
     let source = feedback_source(via);
-    let detail = relais::outcome::OutcomeDetail {
+    let detail = greenlift_policy::outcome::OutcomeDetail {
         candidate_sha,
-        strategy: relais::outcome::Strategy {
+        strategy: greenlift_policy::outcome::Strategy {
             tier,
             models,
             escalated,
@@ -270,7 +270,7 @@ pub(crate) fn feedback_inner(
         note,
         source: Some(source.to_string()),
     };
-    let recorded = match relais::outcome::Outcome::new(kind, detail) {
+    let recorded = match greenlift_policy::outcome::Outcome::new(kind, detail) {
         Ok(outcome) => outcome,
         Err(e) => return Ok(refusal(CliOutcome::InvalidInput, e.to_string())),
     };

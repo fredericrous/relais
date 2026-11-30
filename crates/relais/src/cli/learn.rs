@@ -17,9 +17,9 @@ use super::JudgeVerdict;
 use greenlift_core::contract::TaskContract;
 use greenlift_core::ids::RunId;
 use greenlift_core::paths;
-use relais::backend::Harness;
+use greenlift_policy::backend::Harness;
+use greenlift_policy::policy::MachineSettings;
 use relais::ledger::Ledger;
-use relais::policy::MachineSettings;
 use relais::shared_state::node::NodeError;
 use std::path::Path;
 /// The registry, when learned routing is on and the registry opens; a
@@ -96,7 +96,7 @@ pub(crate) fn harness_identity() -> HarnessProbe {
 /// its CLI accepts. Both `None` when it could not be probed.
 pub(crate) struct HarnessProbe {
     pub(crate) identity: Option<String>,
-    pub(crate) efforts: Option<relais::catalog::EffortSet>,
+    pub(crate) efforts: Option<greenlift_policy::catalog::EffortSet>,
 }
 
 pub(crate) fn latest_dataset() -> Result<relais::learn::dataset::Dataset, CliError> {
@@ -1309,7 +1309,7 @@ pub(crate) fn learning_envelope_command(
         eprintln!("relais native learning-envelope: --by is empty; name who granted it");
         return Ok(CliOutcome::InvalidInput);
     }
-    let grant = relais::policy::AutoPromote {
+    let grant = greenlift_policy::policy::AutoPromote {
         granted_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
         by: by.to_string(),
         source: source.as_str().to_string(),
@@ -1336,7 +1336,7 @@ pub(crate) fn learning_off_command(
         eprintln!("relais native learning-envelope: --by is empty; name who turned it off");
         return Ok(CliOutcome::InvalidInput);
     }
-    let off = relais::policy::AutoPromoteOff {
+    let off = greenlift_policy::policy::AutoPromoteOff {
         at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
         by: by.to_string(),
         source: source.as_str().to_string(),

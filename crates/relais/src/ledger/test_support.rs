@@ -3,12 +3,12 @@
 
 use super::schema::migrations::MIGRATIONS;
 use super::*;
-use crate::outcome::OutcomeKind;
-use crate::outcome::{Outcome, OutcomeDetail};
-use crate::policy::Tier;
 use greenlift_core::ids::{DispatchId, PackageId, RunId, TaskId, TrialId};
 use greenlift_core::money::{CostCompleteness, CostKind, MicroUsd};
 use greenlift_core::orchestration::{Speed, TranscriptSource};
+use greenlift_policy::outcome::OutcomeKind;
+use greenlift_policy::outcome::{Outcome, OutcomeDetail};
+use greenlift_policy::policy::Tier;
 use rusqlite::params;
 
 pub(super) fn run(id: &str) -> RunId {
@@ -93,7 +93,7 @@ pub(super) fn sample_outcome(kind: OutcomeKind) -> Outcome {
         kind,
         OutcomeDetail {
             candidate_sha: Some("cand123".into()),
-            strategy: crate::outcome::Strategy {
+            strategy: greenlift_policy::outcome::Strategy {
                 tier: Tier::Implementation,
                 models: vec!["sonnet".into()],
                 escalated: false,

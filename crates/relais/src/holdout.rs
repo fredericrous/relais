@@ -14,10 +14,10 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::policy::{BlockCode, DeclSource, HoldoutDecl, HoldoutSettings};
 use crate::workspace::Git;
 use greenlift_core::acceptance::{AcceptanceEntry, Evidence};
 use greenlift_core::ids::sha256_hex;
+use greenlift_policy::policy::{BlockCode, DeclSource, HoldoutDecl, HoldoutSettings};
 
 mod confirmation;
 mod discovery;
@@ -1090,7 +1090,7 @@ pub fn machine_toml_label() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::policy::CommandSpec;
+    use greenlift_policy::policy::CommandSpec;
 
     #[test]
     fn a_fetch_step_is_bounded_by_the_smaller_of_sixty_seconds_and_the_budget_left() {
@@ -1187,7 +1187,7 @@ mod tests {
             digest_of("r", "n", "s", "sha", &with_inputs, DeclSource::Machine)
         );
         let mut attached = plain.clone();
-        attached.attach = Some(crate::policy::HoldoutAttach {
+        attached.attach = Some(greenlift_policy::policy::HoldoutAttach {
             task_types: vec![greenlift_core::contract::TaskType::Feature],
             paths: vec!["src/**".into()],
         });
@@ -1203,7 +1203,7 @@ mod tests {
         let mut changed = plain.clone();
         changed.command.timeout_seconds += 1;
         changed.inputs = vec!["Cargo.toml".into()];
-        changed.attach = Some(crate::policy::HoldoutAttach {
+        changed.attach = Some(greenlift_policy::policy::HoldoutAttach {
             task_types: vec![greenlift_core::contract::TaskType::Feature],
             paths: vec!["src/**".into()],
         });
@@ -1274,7 +1274,7 @@ mod tests {
 
     fn attach_decl(types: &[greenlift_core::contract::TaskType], paths: &[&str]) -> HoldoutDecl {
         let mut declared = decl(Some("j.xml"), "o");
-        declared.attach = Some(crate::policy::HoldoutAttach {
+        declared.attach = Some(greenlift_policy::policy::HoldoutAttach {
             task_types: types.to_vec(),
             paths: paths.iter().map(|path| (*path).to_string()).collect(),
         });

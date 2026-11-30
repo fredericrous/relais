@@ -17,8 +17,8 @@ use crate::learn::decision_label::{
 };
 use crate::learn::revert;
 use crate::ledger::{Ledger, LedgerError, RevertedReport};
-use crate::outcome::SOURCE_ORCHESTRATOR;
 use greenlift_core::ids::TaskId;
+use greenlift_policy::outcome::SOURCE_ORCHESTRATOR;
 
 /// Yes and no rows the test split must hold, each (plan 4c).
 pub const FLOOR_PER_CLASS: usize = 30;
@@ -502,13 +502,16 @@ mod tests {
         assert!(revert_agreement(&reports).is_err());
     }
 
-    fn outcome_from(kind: crate::outcome::OutcomeKind, source: &str) -> crate::outcome::Outcome {
-        crate::outcome::Outcome::new(
+    fn outcome_from(
+        kind: greenlift_policy::outcome::OutcomeKind,
+        source: &str,
+    ) -> greenlift_policy::outcome::Outcome {
+        greenlift_policy::outcome::Outcome::new(
             kind,
-            crate::outcome::OutcomeDetail {
+            greenlift_policy::outcome::OutcomeDetail {
                 candidate_sha: None,
-                strategy: crate::outcome::Strategy {
-                    tier: crate::policy::Tier::Implementation,
+                strategy: greenlift_policy::outcome::Strategy {
+                    tier: greenlift_policy::policy::Tier::Implementation,
                     models: vec![],
                     escalated: false,
                 },
@@ -537,7 +540,7 @@ mod tests {
                 .record_outcome(
                     &run,
                     &task,
-                    &outcome_from(crate::outcome::OutcomeKind::Reverted, source),
+                    &outcome_from(greenlift_policy::outcome::OutcomeKind::Reverted, source),
                 )
                 .expect("record");
         };
@@ -549,7 +552,7 @@ mod tests {
             .record_detected_revert(
                 &RunId::from_stored("run-a"),
                 &TaskId::from_stored("task-a"),
-                &outcome_from(crate::outcome::OutcomeKind::Reverted, "detected"),
+                &outcome_from(greenlift_policy::outcome::OutcomeKind::Reverted, "detected"),
                 "landing",
                 "undo",
                 undo_at,

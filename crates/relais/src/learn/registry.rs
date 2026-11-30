@@ -45,12 +45,15 @@ pub struct Artifact {
     pub standardization: super::features::Standardization,
     pub acceptance: LogisticModel,
     pub cost: CostModel,
-    pub tiers_supported: Vec<crate::policy::Tier>,
+    pub tiers_supported: Vec<greenlift_policy::policy::Tier>,
     /// The profile identities training observed per tier. Inference
     /// abstains for a tier whose CURRENT identity is not in this set:
     /// evidence belongs to the profile that produced it, and a model swap
     /// starts with none.
-    pub observed_identities: Vec<(crate::policy::Tier, Vec<super::features::RecipeIdentity>)>,
+    pub observed_identities: Vec<(
+        greenlift_policy::policy::Tier,
+        Vec<super::features::RecipeIdentity>,
+    )>,
     pub cohorts: Vec<String>,
     /// The [`crate::learn::dataset::LABEL_POLICY_VERSION`] the training
     /// dataset was built under — carried onto the artifact so a dataset

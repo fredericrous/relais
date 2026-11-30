@@ -1260,7 +1260,7 @@ mod tests {
     /// (the manifest such a run stored is `context`'s test).
     #[test]
     fn a_run_with_sandbox_era_rows_still_reads_back() {
-        use crate::policy::BlockCode;
+        use greenlift_policy::policy::BlockCode;
         let (ledger, dir) = temp_ledger();
         let id = run("run-sandbox-era");
         ledger
@@ -1334,7 +1334,7 @@ mod tests {
     /// the API `status` and `explain` use; no alias maps it onto the new code.
     #[test]
     fn a_run_blocked_under_the_old_tool_failure_code_still_reads_back() {
-        use crate::policy::BlockCode;
+        use greenlift_policy::policy::BlockCode;
         let (ledger, dir) = temp_ledger();
         let id = run("run-old-tool-failure");
         ledger

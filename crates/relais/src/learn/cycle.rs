@@ -18,10 +18,10 @@ use serde::Serialize;
 use crate::ledger::{
     LearningAction, LearningCycleFinish, LearningSource, LearningVerdict, Ledger, LedgerError,
 };
-use crate::outcome::OutcomeKind;
-use crate::policy::RepoPolicy;
 use crate::router::stats::clopper_pearson_upper;
 use greenlift_core::ids::RunId;
+use greenlift_policy::outcome::OutcomeKind;
+use greenlift_policy::policy::RepoPolicy;
 
 use super::dataset::{self, Dataset, DatasetError, Labelling};
 use super::evaluate::{self, EvalReport, EvalSettings, TrainError};
@@ -1201,12 +1201,12 @@ mod tests {
     use super::*;
     use crate::learn::dataset::LABEL_POLICY_VERSION;
     use crate::learn::fixtures::{artifact, evaluation};
-    use crate::outcome::{Outcome, OutcomeDetail, Strategy};
-    use crate::policy::Tier;
     use crate::route::RoutedBy;
     use crate::shared_state::SharedState;
     use greenlift_core::ids::{DispatchId, TaskId};
     use greenlift_core::lifecycle::{State, UsagePhase};
+    use greenlift_policy::outcome::{Outcome, OutcomeDetail, Strategy};
+    use greenlift_policy::policy::Tier;
 
     fn at(text: &str) -> DateTime<Utc> {
         DateTime::parse_from_rfc3339(text)

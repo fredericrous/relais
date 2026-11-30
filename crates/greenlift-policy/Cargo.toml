@@ -1,0 +1,39 @@
+[package]
+name = "greenlift-policy"
+description = "The policy layer of relais: repository and machine policy, the model catalog, outcomes, integration-tool probes and worker backends"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+# Every dependency below is one `crates/relais` already argues in its own
+# manifest and already compiles (same version, same features), so nothing new
+# enters the resolved tree by this cut; each line says what the moved modules
+# use it for.
+[dependencies]
+# The layer below: ids, contract, acceptance, money, procs, paths. No
+# features: `testing` belongs to [dev-dependencies] only.
+greenlift-core = { path = "../greenlift-core" }
+# Policy, catalog, outcome and backend types derive Serialize/Deserialize;
+# policy tables reject unknown fields, so `deny_unknown_fields` is load-bearing.
+serde = { version = "1", features = ["derive"] }
+# The policy's authority hash goes through `serde_json::Value`, and `backend`
+# reads its workers' JSON lines.
+serde_json = "1"
+# `relais.toml` and `machine.toml` are parsed and written as TOML.
+toml = "0.8"
+# `policy` strips the top-level `shared_state` key from `relais.toml` before the
+# strict parse, keeping the rest of the document as written.
+toml_edit = "0.22"
+# Grant timestamps (`granted_at`) and the budget clock.
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+
+[dev-dependencies]
+# `test_support::temp_dir` for the `tooling` probe tests.
+greenlift-core = { path = "../greenlift-core", features = ["testing"] }
+
+[lints]
+workspace = true

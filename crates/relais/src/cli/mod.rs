@@ -1280,7 +1280,7 @@ pub(crate) enum FeedbackOutcome {
     NotShipped,
 }
 
-impl From<FeedbackOutcome> for relais::outcome::OutcomeKind {
+impl From<FeedbackOutcome> for greenlift_policy::outcome::OutcomeKind {
     fn from(outcome: FeedbackOutcome) -> Self {
         match outcome {
             FeedbackOutcome::Accepted => Self::AcceptedUnchanged,

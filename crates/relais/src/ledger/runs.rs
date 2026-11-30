@@ -5,11 +5,11 @@ use std::path::PathBuf;
 
 use rusqlite::{params, OptionalExtension, Transaction};
 
-use crate::policy::Tier;
 use crate::route::RoutedBy;
 use greenlift_core::contract::TaskContract;
 use greenlift_core::ids::{PackageId, RunId, TaskId, TrialId};
 use greenlift_core::lifecycle::{RunPurpose, State, UsagePhase};
+use greenlift_policy::policy::Tier;
 
 use super::error::{parse_routed_by, parse_run_purpose, parse_state, parse_tier};
 use super::task_types;
@@ -806,7 +806,7 @@ impl Ledger {
     }
 
     /// The repository identity a run was started under
-    /// ([`crate::policy::repo_key`], kept on its task); `None` when the
+    /// ([`greenlift_policy::policy::repo_key`], kept on its task); `None` when the
     /// run or its task is not on record.
     pub fn run_repo_key(&self, id: &RunId) -> Result<Option<String>> {
         Ok(self

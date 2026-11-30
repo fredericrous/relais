@@ -24,8 +24,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::catalog::{Admissible, EffortCatalog, EffortCatalogs};
-use crate::policy::{Blocker, EffortId, ModelProfile, RecipeSpec, RepairEffort, Tier};
+use greenlift_policy::catalog::{Admissible, EffortCatalog, EffortCatalogs};
+use greenlift_policy::policy::{Blocker, EffortId, ModelProfile, RecipeSpec, RepairEffort, Tier};
 
 use super::rung::{
     authority_ceiling, resolve_rung, validate_rung, EffortRequest, ResolvedRung, RungRequest,

@@ -380,6 +380,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "greenlift-policy"
+version = "0.97.0"
+dependencies = [
+ "chrono",
+ "greenlift-core",
+ "serde",
+ "serde_json",
+ "toml",
+ "toml_edit",
+]
+
+[[package]]
 name = "hashbrown"
 version = "0.17.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -666,6 +678,7 @@ dependencies = [
  "globset",
  "greenharness-slots",
  "greenlift-core",
+ "greenlift-policy",
  "libc",
  "proptest",
  "quick-xml",

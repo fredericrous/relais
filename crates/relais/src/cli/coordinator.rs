@@ -11,9 +11,9 @@ use super::CoordinatorCommand;
 use super::QuietCommand;
 use greenlift_core::ids::RunId;
 use greenlift_core::paths;
+use greenlift_policy::policy::HookAdmissionSettings;
+use greenlift_policy::policy::MachineSettings;
 use relais::ledger::Ledger;
-use relais::policy::HookAdmissionSettings;
-use relais::policy::MachineSettings;
 use std::path::Path;
 use std::time::Duration;
 /// `coordinator status --json`, in every state. A typed document, never a

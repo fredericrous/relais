@@ -91,32 +91,44 @@ met: the build time after a one-line edit, and the size of the largest file.
   helpers, and a gate that scans both crates. One commit for the move and the
   repoint (deviation, recorded). Rebuild not re-measured on a quiet host yet
   ([t08](t08-crate-core.md), [t18](t18-quiet-rebuild-remeasure.md)).
+- Policy cut (t09): `greenlift-policy` holds `policy`, `catalog`, `outcome`,
+  `tooling` and `backend` on top of core, with four items widened to `pub`
+  and no shim; the gate scans three roots and parses every member manifest.
+  The rebuild was measured on a saturated host only ([t09](t09-crate-policy.md)).
 
 ## Handoff
 
-2026-11-30, boundary: t08 closed (the `greenlift-core` cut), PR on `prog/relais-modularise/t08-crate-core`.
+2026-11-30, boundary: t09 closed (the `greenlift-policy` cut), PR on `prog/relais-modularise/t09-crate-policy`.
 
-- Done: t01-t06, t08. Merged before: row 0 of t02's table (#664). t08 moved 19
-  modules and `test_support` into `crates/greenlift-core` in one commit (the
-  ticket asked for two; recorded in its Resolution), widened nine items to
-  `pub`, added the `testing` feature and made `check-module-cycles.py` scan
-  both crates.
-- Live state: the PR carries `full-ci` for the Windows leg (this Mac cannot
-  check `cfg(windows)`); merge waits for it. The rebuild after a one-line edit
-  measured 20.9-25.7 s with other sessions on the host: not the quiet figure.
-- Next, in order: [t18](t18-quiet-rebuild-remeasure.md) (due 2026-12-02), [t19](t19-fetch-count-to-relais.md) (before t13), t09
-  (`policy`, now unblocked), t10 (ADR-0014 amendment in amont, independent),
-  then t11 after t10, t12 after t11, t13-t17 in t02's order; t07 is due
-  2026-12-08.
-- Accepted gaps: t05's 360 s live pilot was not run; five rustdoc links stay
-  unresolved before and after (they close no cycle); the 10 s rebuild target
-  waits for t16.
-- Lessons: a `pub(crate)` item reached across a new crate boundary becomes
-  `pub`, and a `cfg(test)` helper used by the crate above needs a feature
-  (here `testing`, a dev-dependency of relais only); a gate that reads one
-  `src` silently drops the modules that moved, so scan every member and fail
-  on a missing root; `git checkout -- <file>` during a timing loop reverted
-  uncommitted repoints, so copy the file aside and back.
+- Done: t01-t06, t08, t09. t08 merged as #669. t09 moved `policy`,
+  `catalog`, `outcome`, `tooling` and `backend` into
+  `crates/greenlift-policy` in one commit (the deviation is recorded),
+  widened four items to `pub`, moved two `DispatchRequest` tests into
+  `admission`, and made `check-module-cycles.py` scan three roots and parse
+  every member manifest with `tomllib`.
+- Live state: the PR's Windows leg runs, because `tooling.rs` is platform
+  code, and the merge waits for it. The rebuild after a one-line edit was
+  measured only on a saturated host (load 11 to 13, 3 of 3 slots held), so
+  t18 now covers the post-t09 tree.
+- Next, in order: [t18](t18-quiet-rebuild-remeasure.md) (due 2026-12-02),
+  [t19](t19-fetch-count-to-relais.md) (before t13), t10 (the ADR-0014
+  amendment in amont, independent), then t11 after t10, t12 after t11, and
+  t13-t17 in t02's order. t07 is due 2026-12-08.
+- Filed from relais's inbox: follow-ups f50-f60, 11 tickets covering
+  settle logging, spend ceiling, four flakes, chrono advisory, doctor
+  wording, clap boxing, closed pipe and a repos key. `relais programme
+  check docs/programmes/follow-ups` still reports 4 problems from before,
+  in f30-f32 and f37.
+- Accepted gaps: t05's 360 s live pilot was not run; the five rustdoc links
+  stay unresolved (5 before and after t09); the 10 s rebuild target waits
+  for t16.
+- Lessons:
+  - A test that names a crate above it moves to that crate whole, under its
+    name, rather than being split.
+  - The pre-commit gate prints no `test result:` counts, so a pass-count
+    check needs its own `cargo test` run inside the slot queue.
+  - Timing samples on a full host measure the host, not the cut. Wait for
+    `greengate slots` to show no holder.
 
 ## Not yet specified
 

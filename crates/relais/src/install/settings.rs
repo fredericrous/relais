@@ -1304,7 +1304,7 @@ mod tests {
     /// are, not a snapshot of them.
     #[test]
     fn the_derived_pretooluse_timeout_covers_the_shipped_default_wait() {
-        let queue_wait = Duration::from_secs(crate::policy::DEFAULT_QUEUE_WAIT_SECS);
+        let queue_wait = Duration::from_secs(greenlift_policy::policy::DEFAULT_QUEUE_WAIT_SECS);
         let derived = derived_pretooluse_timeout(queue_wait);
         let floor =
             queue_wait + crate::ipc::CONNECT_TIMEOUT + 2 * crate::coordinator::REQUEST_TIMEOUT;

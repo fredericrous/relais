@@ -20,11 +20,11 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::policy::{CommandSpec, ReuseSpec, WorkspaceMode, NEVER_SEEDED_DIRS};
 use greenlift_core::fsclone::{self, CloneError, CloneStats};
 use greenlift_core::git::git_command;
 use greenlift_core::ids::{canonical_json_hash, sha256_hex};
 use greenlift_core::procs::{run_with_timeout, Ended};
+use greenlift_policy::policy::{CommandSpec, ReuseSpec, WorkspaceMode, NEVER_SEEDED_DIRS};
 
 // ---------------------------------------------------------------- mode
 

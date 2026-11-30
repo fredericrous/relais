@@ -629,7 +629,7 @@ fn a_timed_out_worker_that_leaves_a_conflict_unresolved_leaves_no_candidate() {
     let backend = MockBackend::new(|_| MockOutcome {
         exit_code: Some(0),
         timed_out: true,
-        timed_out_stop: Some(crate::backend::TimedOutStop { agent: None }),
+        timed_out_stop: Some(greenlift_policy::backend::TimedOutStop { agent: None }),
         usage: Some(usage(100)),
         ..Default::default()
     });
@@ -1120,7 +1120,7 @@ impl crate::route::RoutePredictor for CountingPredictor {
     fn estimate(
         &self,
         _contract: &TaskContract,
-        _authority: &crate::policy::EffectiveAuthority,
+        _authority: &greenlift_policy::policy::EffectiveAuthority,
         arms: &[crate::route::Arm],
     ) -> Option<crate::route::Estimates> {
         self.0.fetch_add(1, Ordering::SeqCst);
@@ -1863,7 +1863,7 @@ fn two_source_files_a_zero_limit_or_too_many_lines_stop_for_a_decision() {
 #[test]
 fn widenable_counts_lines_and_refuses_unknown_counts() {
     use crate::runner::successor::{widenable, ScopeChange, SmallScopeLimits, WidenRule};
-    let profile = crate::policy::VerificationProfile::default();
+    let profile = greenlift_policy::policy::VerificationProfile::default();
     let limits = SmallScopeLimits {
         max_files: 1,
         max_lines: 10,
@@ -1901,7 +1901,7 @@ fn widenable_counts_lines_and_refuses_unknown_counts() {
         ),
         None
     );
-    let with_input = crate::policy::VerificationProfile {
+    let with_input = greenlift_policy::policy::VerificationProfile {
         inputs: vec!["scripts/check.sh".into()],
         ..Default::default()
     };

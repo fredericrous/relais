@@ -4,9 +4,9 @@ use std::path::PathBuf;
 
 use rusqlite::{params, OptionalExtension};
 
-use crate::outcome::{Outcome, OutcomeDetail, OutcomeKind};
 use greenlift_core::ids::{RunId, TaskId};
 use greenlift_core::lifecycle::{Reason, RunPurpose, State};
+use greenlift_policy::outcome::{Outcome, OutcomeDetail, OutcomeKind};
 
 use super::{Ledger, LedgerError, Result};
 
@@ -330,7 +330,7 @@ impl Ledger {
 mod tests {
     use super::super::test_support::{run, sample_outcome, task, temp_ledger};
     use super::super::*;
-    use crate::outcome::OutcomeKind;
+    use greenlift_policy::outcome::OutcomeKind;
     use rusqlite::params;
 
     #[test]

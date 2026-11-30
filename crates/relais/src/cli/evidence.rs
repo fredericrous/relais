@@ -285,7 +285,7 @@ mod tests {
             mandatory_evidence_independence: Some(
                 relais::verify::IndependenceSummary::PartlyIndependent,
             ),
-            recipe: relais::policy::RecipeRecord::NotRecorded,
+            recipe: greenlift_policy::policy::RecipeRecord::NotRecorded,
             verification_profile_hash: "vph".into(),
             review_level: None,
             review: relais::verify::ReviewRecord::NoReview,

@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::ledger::Ledger;
-use crate::policy::{
+use greenlift_policy::policy::{
     grant_key, repo_key, MachineSettings, PolicyError, RepoIdentity, RepoPolicy, TrustGrant,
     MACHINE_SCHEMA_VERSION,
 };
@@ -115,9 +115,9 @@ pub fn declaration(policy: &RepoPolicy) -> Declaration {
             dependency.map(|dependency| IntegrationLine {
                 name,
                 mode: match dependency.mode() {
-                    crate::policy::DependencyMode::Required => "required",
-                    crate::policy::DependencyMode::Optional => "optional",
-                    crate::policy::DependencyMode::Off => "off",
+                    greenlift_policy::policy::DependencyMode::Required => "required",
+                    greenlift_policy::policy::DependencyMode::Optional => "optional",
+                    greenlift_policy::policy::DependencyMode::Off => "off",
                 },
             })
         })
@@ -490,8 +490,8 @@ pub fn show(
     let changes = previous.map(|previous| compare(&declaration.steps, previous));
     let key_of_repo = repo_key(identity);
     Shown {
-        granted: crate::policy::trust_status(machine, identity, &key)
-            != crate::policy::TrustStatus::Missing,
+        granted: greenlift_policy::policy::trust_status(machine, identity, &key)
+            != greenlift_policy::policy::TrustStatus::Missing,
         repository_grant: machine
             .trust_repos
             .get(&key_of_repo)

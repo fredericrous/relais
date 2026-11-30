@@ -129,7 +129,7 @@ pub fn fetch_candidates(
         &candidates_args(base, head),
         dir,
         GuidanceSource::Candidates,
-        crate::tooling::GUIDANCE_TIMEOUT,
+        greenlift_policy::tooling::GUIDANCE_TIMEOUT,
         cancel,
     )?;
     parse_candidates_output(&stdout)

@@ -25,8 +25,8 @@ use std::process::Command;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use crate::policy::VerificationProfile;
 use greenlift_core::procs::Ended;
+use greenlift_policy::policy::VerificationProfile;
 
 /// How long `amont stamps` may take: it reads notes, and for a tree other
 /// than HEAD's it checks one out to read the attestation, so it is bounded
@@ -750,9 +750,10 @@ mod tests {
     /// saying so, where amont is not installed (CI's runners).
     #[test]
     fn this_repositorys_profile_names_real_amont_gates() {
-        let policy =
-            crate::policy::RepoPolicy::from_toml_str(include_str!("../../../../relais.toml"))
-                .expect("this repository's relais.toml parses");
+        let policy = greenlift_policy::policy::RepoPolicy::from_toml_str(include_str!(
+            "../../../../relais.toml"
+        ))
+        .expect("this repository's relais.toml parses");
         let gates = profile_gates(&policy.verification.profiles["default"]);
         assert!(
             !gates.is_empty(),

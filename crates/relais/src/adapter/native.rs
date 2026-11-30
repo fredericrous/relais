@@ -26,11 +26,6 @@ use crate::admission::{
     AgentStatus, AgentUsage, Gate, GateError, NativeAsk, NativeProgress, NativeState,
     RegisterOutcome, StoppedReport, ADMISSION_POLL,
 };
-use crate::backend::{
-    claims_blockage, Backend, BackendError, Capabilities, Cost, Harness, LaunchResult, LaunchSpec,
-    UsageReport,
-};
-use crate::policy::{EffortId, LoopGuardMode};
 use greenlift_core::money::MicroUsd;
 use greenlift_core::native::{
     agent_type, has_definition, kind_word, plugin_agent_type, HELLO_FRESH,
@@ -42,6 +37,11 @@ use greenlift_core::orchestration::{
 };
 use greenlift_core::procs::Ended;
 use greenlift_core::protocol::{AgentKind, Request, Wire};
+use greenlift_policy::backend::{
+    claims_blockage, Backend, BackendError, Capabilities, Cost, Harness, LaunchResult, LaunchSpec,
+    UsageReport,
+};
+use greenlift_policy::policy::{EffortId, LoopGuardMode};
 
 /// The label a worker that was never spawned ends with.
 const SPAWN_MISSING: &str = "native_spawn_missing";
@@ -284,7 +284,7 @@ enum Awaited {
     Looped {
         agent: String,
         command: String,
-        evidence: crate::backend::Repeated,
+        evidence: greenlift_policy::backend::Repeated,
         count: u32,
     },
 }
@@ -1037,10 +1037,12 @@ impl<'a> NativeBackend<'a> {
                                         StopAck::Confirmed => {
                                             let evidence = match fired.evidence {
                                                 Evidence::ErrorLine(line) => {
-                                                    crate::backend::Repeated::ErrorLine(line)
+                                                    greenlift_policy::backend::Repeated::ErrorLine(
+                                                        line,
+                                                    )
                                                 }
                                                 Evidence::OutputHash(_) => {
-                                                    crate::backend::Repeated::SameOutput
+                                                    greenlift_policy::backend::Repeated::SameOutput
                                                 }
                                             };
                                             return Awaited::Looped {
@@ -1284,7 +1286,7 @@ impl<'a> NativeBackend<'a> {
     fn looped_result(
         &self,
         spec: &LaunchSpec,
-        looped: crate::backend::LoopedWorker,
+        looped: greenlift_policy::backend::LoopedWorker,
         booking_from: u64,
     ) -> LaunchResult {
         let agent = looped.agent.clone();
@@ -1510,13 +1512,13 @@ impl<'a> NativeBackend<'a> {
                 let mut timed_out = ended_result(spec, Ended::TimedOut, detail);
                 if let (Some(agent), StopAck::Confirmed) = (agent, stop) {
                     timed_out.timed_out_stop =
-                        Some(crate::backend::TimedOutStop { agent: Some(agent) });
+                        Some(greenlift_policy::backend::TimedOutStop { agent: Some(agent) });
                 }
                 Ok(timed_out)
             }
             Awaited::Lost { agent, detail } => {
                 let mut lost = ended_result(spec, Ended::Exited(1), detail);
-                lost.lost_worker = Some(crate::backend::LostWorker { agent });
+                lost.lost_worker = Some(greenlift_policy::backend::LostWorker { agent });
                 Ok(lost)
             }
             Awaited::Looped {
@@ -1525,7 +1527,7 @@ impl<'a> NativeBackend<'a> {
                 evidence,
                 count,
             } => {
-                let looped = crate::backend::LoopedWorker {
+                let looped = greenlift_policy::backend::LoopedWorker {
                     agent,
                     command,
                     evidence,
@@ -1666,7 +1668,7 @@ mod tests {
             wall_timeout: Duration::from_secs(60),
             cancel: None,
             agent: AgentKind::Worker,
-            loop_guard: crate::policy::LoopGuardMode::Shadow,
+            loop_guard: greenlift_policy::policy::LoopGuardMode::Shadow,
             attempt: 1,
         }
     }
@@ -1982,7 +1984,7 @@ mod tests {
     fn the_agent_keeps_its_spawn_effort_across_continuations() {
         let harness = crate::adapter::mock::MockBackend::new(|_| panic!("no launch"));
         let gate = crate::admission::LocalGate::new(
-            crate::policy::ConcurrencyLimits::default(),
+            greenlift_policy::policy::ConcurrencyLimits::default(),
             crate::ledger::now_rfc3339,
         );
         let backend = backend_in(&harness, &gate, None);
@@ -2017,7 +2019,7 @@ mod tests {
     fn a_failed_or_killed_agent_has_no_result_and_is_not_continued() {
         let harness = crate::adapter::mock::MockBackend::new(|_| panic!("no launch"));
         let gate = crate::admission::LocalGate::new(
-            crate::policy::ConcurrencyLimits::default(),
+            greenlift_policy::policy::ConcurrencyLimits::default(),
             crate::ledger::now_rfc3339,
         );
         let backend = backend_in(&harness, &gate, None);
@@ -2050,7 +2052,7 @@ mod tests {
     fn a_stopped_agent_is_not_continued() {
         let harness = crate::adapter::mock::MockBackend::new(|_| panic!("no launch"));
         let gate = crate::admission::LocalGate::new(
-            crate::policy::ConcurrencyLimits::default(),
+            greenlift_policy::policy::ConcurrencyLimits::default(),
             crate::ledger::now_rfc3339,
         );
         let backend = backend_in(&harness, &gate, None);
@@ -2076,7 +2078,7 @@ mod tests {
     fn an_agents_transcript_gives_its_message_ids() {
         let harness = crate::adapter::mock::MockBackend::new(|_| panic!("no launch"));
         let gate = crate::admission::LocalGate::new(
-            crate::policy::ConcurrencyLimits::default(),
+            greenlift_policy::policy::ConcurrencyLimits::default(),
             crate::ledger::now_rfc3339,
         );
         let dir = greenlift_core::test_support::short_temp_dir("native-ids");
@@ -2191,7 +2193,7 @@ mod tests {
         );
         let harness = crate::adapter::mock::MockBackend::new(|_| panic!("no launch"));
         let gate = crate::admission::LocalGate::new(
-            crate::policy::ConcurrencyLimits::default(),
+            greenlift_policy::policy::ConcurrencyLimits::default(),
             crate::ledger::now_rfc3339,
         );
         let mut backend = backend_in(&harness, &gate, projects).with_advisor_ledger(db.clone());
@@ -2300,7 +2302,7 @@ mod tests {
             .expect("second dispatch");
         let harness = crate::adapter::mock::MockBackend::new(|_| panic!("no launch"));
         let gate = crate::admission::LocalGate::new(
-            crate::policy::ConcurrencyLimits::default(),
+            greenlift_policy::policy::ConcurrencyLimits::default(),
             crate::ledger::now_rfc3339,
         );
         let mut backend = backend_in(&harness, &gate, projects).with_advisor_ledger(db.clone());
@@ -2320,7 +2322,7 @@ mod tests {
         let (_dir, _ledger, db, projects) = advisor_world("native-adv3", Some(WORKER_LINE));
         let harness = crate::adapter::mock::MockBackend::new(|_| panic!("no launch"));
         let gate = crate::admission::LocalGate::new(
-            crate::policy::ConcurrencyLimits::default(),
+            greenlift_policy::policy::ConcurrencyLimits::default(),
             crate::ledger::now_rfc3339,
         );
         let mut backend = backend_in(&harness, &gate, projects).with_advisor_ledger(db.clone());
@@ -2335,7 +2337,7 @@ mod tests {
         let (_dir, _ledger, db, projects) = advisor_world("native-adv4", Some(WORKER_LINE));
         let harness = crate::adapter::mock::MockBackend::new(|_| panic!("no launch"));
         let gate = crate::admission::LocalGate::new(
-            crate::policy::ConcurrencyLimits::default(),
+            greenlift_policy::policy::ConcurrencyLimits::default(),
             crate::ledger::now_rfc3339,
         );
         let mut backend = backend_in(&harness, &gate, projects).with_advisor_ledger(db.clone());
@@ -2353,7 +2355,7 @@ mod tests {
         let (_dir, _ledger, db, projects) = advisor_world("native-adv4", None);
         let harness = crate::adapter::mock::MockBackend::new(|_| panic!("no launch"));
         let gate = crate::admission::LocalGate::new(
-            crate::policy::ConcurrencyLimits::default(),
+            greenlift_policy::policy::ConcurrencyLimits::default(),
             crate::ledger::now_rfc3339,
         );
         let mut backend = backend_in(&harness, &gate, projects).with_advisor_ledger(db.clone());

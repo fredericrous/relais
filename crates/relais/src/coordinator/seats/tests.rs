@@ -3,9 +3,9 @@ use crate::admission::{
     DispatchRequest, DispatchSource, ResourceClass, RunRegistration, WithdrawOutcome,
 };
 use crate::coordinator::{answer_after_seats, Response};
-use crate::policy::ConcurrencyLimits;
 use crate::shared_state::fake::FakeState;
 use crate::shared_state::{LocalState, Slice};
+use greenlift_policy::policy::ConcurrencyLimits;
 
 fn limits(agents: u32) -> ConcurrencyLimits {
     ConcurrencyLimits {

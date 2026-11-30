@@ -18,10 +18,10 @@ use super::types::{
     Settlement, Slice, Swap, TicketAnswer, TicketRequest,
 };
 use super::{Selection, SharedState, SharedStateError};
-use crate::policy::MachineSettings;
 use crate::trust::Granted;
 use greenlift_core::ids::RunId;
 use greenlift_core::money::MicroUsd;
+use greenlift_policy::policy::MachineSettings;
 
 /// The settings write's principal check, one sentence for every
 /// implementation (an-t20; an-t12: operators only).
@@ -130,7 +130,7 @@ impl SharedState for LocalState {
             Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => {
                 format!(
                     "schema_version = {}\n",
-                    crate::policy::MACHINE_SCHEMA_VERSION
+                    greenlift_policy::policy::MACHINE_SCHEMA_VERSION
                 )
             }
             // Unreadable is not absent: ceilings and grants the file states

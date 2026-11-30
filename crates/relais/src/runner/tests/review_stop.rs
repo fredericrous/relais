@@ -7,10 +7,10 @@
 
 use std::sync::atomic::AtomicBool;
 
-use crate::backend::{BackendError, Harness};
 use crate::ledger::{Actor, DecisionAnswer, EvidenceKind, RecordedVia};
 use crate::runner::approval::{approve_from_snapshot, ApprovalError};
 use crate::verify::{ReviewNotRun, ReviewRecord};
+use greenlift_policy::backend::{BackendError, Harness};
 
 use super::*;
 
@@ -67,7 +67,7 @@ impl Harness for Refusing {
     fn name(&self) -> &'static str {
         self.0.name()
     }
-    fn probe(&self) -> Option<crate::backend::Capabilities> {
+    fn probe(&self) -> Option<greenlift_policy::backend::Capabilities> {
         self.0.probe()
     }
 }
@@ -714,7 +714,7 @@ impl Harness for Findings {
     fn name(&self) -> &'static str {
         self.0.name()
     }
-    fn probe(&self) -> Option<crate::backend::Capabilities> {
+    fn probe(&self) -> Option<greenlift_policy::backend::Capabilities> {
         self.0.probe()
     }
 }

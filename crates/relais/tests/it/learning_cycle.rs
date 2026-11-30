@@ -18,10 +18,10 @@ use std::time::Duration;
 use crate::common;
 
 use greenlift_core::test_support::short_temp_dir;
+use greenlift_policy::policy::ConcurrencyLimits;
 use relais::admission::{DispatchRequest, DispatchSource, ResourceClass, RunRegistration};
 use relais::coordinator::{Client, Coordinator, Request};
 use relais::ledger::{LearningAction, LearningSource, Ledger};
-use relais::policy::ConcurrencyLimits;
 
 const BIN: &str = env!("CARGO_BIN_EXE_relais");
 

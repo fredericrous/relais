@@ -231,7 +231,7 @@ fn a_run_under_a_gate_leaves_the_counter_to_the_coordinator() {
     let machine = fixture.machine_for(&repo);
     let state = FakeState::new();
     let gate = crate::admission::LocalGate::new(
-        crate::policy::ConcurrencyLimits::default(),
+        greenlift_policy::policy::ConcurrencyLimits::default(),
         crate::ledger::now_rfc3339,
     );
     let backend = MockBackend::new(|spec| {

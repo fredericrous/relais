@@ -28,11 +28,11 @@
 use chrono::{DateTime, Utc};
 
 use crate::ledger::{Ledger, LedgerError, LiveRun};
-use crate::policy::{select_highest_enabled_revision, RecipeSpec, RepoPolicy, Tier};
 use crate::route::is_typed_research_change;
 use crate::router::stats::{median, wilson, Z95};
 use greenlift_core::contract::TaskType;
 use greenlift_core::ids::RunId;
+use greenlift_policy::policy::{select_highest_enabled_revision, RecipeSpec, RepoPolicy, Tier};
 
 /// Fewer live runs than this are no evidence of anything.
 pub const MIN_RUNS: usize = 10;
@@ -649,11 +649,11 @@ tier = "research"
         };
         assert_eq!(
             effective("change-ui"),
-            Some(crate::policy::Tier::Implementation)
+            Some(greenlift_policy::policy::Tier::Implementation)
         );
         assert_eq!(
             effective("change-infra"),
-            Some(crate::policy::Tier::Research)
+            Some(greenlift_policy::policy::Tier::Research)
         );
         // Said once: the rolled-back recipe is no longer a research one.
         assert_eq!(promoted(&after).len(), 1);

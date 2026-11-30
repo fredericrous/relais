@@ -53,10 +53,10 @@ use crate::admission::{
     BindOutcome, Decision, DispatchRequest, DispatchSource, Gate, GateError, Refusal,
     ResourceClass, RunRegistration, ADMISSION_POLL,
 };
-use crate::policy::{Bound, BudgetLimits, Budgets, Exhausted, WaitKind};
 use greenlift_core::disk::{DiskCheck, Shortfall};
 use greenlift_core::procs::Ended;
 use greenlift_core::protocol::{Event, Events};
+use greenlift_policy::policy::{Bound, BudgetLimits, Budgets, Exhausted, WaitKind};
 
 /// How often a queued command says it is still queued.
 pub const ANNOUNCE_EVERY: Duration = Duration::from_secs(30);
@@ -381,7 +381,7 @@ pub fn host_plan(
 /// coordinator, so a weight that could never be admitted is not found
 /// halfway through the run.
 pub fn overweight<'c>(
-    commands: impl IntoIterator<Item = &'c crate::policy::CommandSpec>,
+    commands: impl IntoIterator<Item = &'c greenlift_policy::policy::CommandSpec>,
     cap: u32,
 ) -> Option<String> {
     commands
@@ -1295,7 +1295,7 @@ impl Holding<'_> {
 /// both.
 struct Queue<'q> {
     admission: &'q HeavyAdmission<'q>,
-    wait: Option<(WaitKind, Bound, crate::policy::Wait)>,
+    wait: Option<(WaitKind, Bound, greenlift_policy::policy::Wait)>,
     started: i64,
     last_announced: i64,
 }
@@ -1313,7 +1313,7 @@ impl<'q> Queue<'q> {
 
     /// The wait that charges `kind`, started now if another was running
     /// (dropping that one charges it up to now).
-    fn charging(&mut self, kind: WaitKind, bound: Bound) -> &mut crate::policy::Wait {
+    fn charging(&mut self, kind: WaitKind, bound: Bound) -> &mut greenlift_policy::policy::Wait {
         if self
             .wait
             .as_ref()

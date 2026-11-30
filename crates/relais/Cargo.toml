@@ -71,6 +71,9 @@ greenharness-slots = "6.2"
 # The lowest layer (ids, contract, acceptance, money, procs, protocol, ...), cut
 # out of this crate by relais-modularise t08.
 greenlift-core = { path = "../greenlift-core" }
+# The policy layer (policy, catalog, outcome, tooling, backend), cut out of
+# this crate by relais-modularise t09.
+greenlift-policy = { path = "../greenlift-policy" }
 
 
 [target.'cfg(unix)'.dev-dependencies]

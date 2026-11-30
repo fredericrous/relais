@@ -302,7 +302,7 @@ impl<'a> RunEngine<'a> {
             cost: progress.spend.total,
             criteria,
             mandatory_evidence_independence,
-            recipe: crate::policy::RecipeRecord::of(
+            recipe: greenlift_policy::policy::RecipeRecord::of(
                 preflight
                     .decision
                     .covering

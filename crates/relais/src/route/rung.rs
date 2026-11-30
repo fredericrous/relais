@@ -21,8 +21,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::catalog::{Admissible, EffortCatalog, EffortCatalogs, EffortSet, Fact};
-use crate::policy::{
+use greenlift_policy::catalog::{Admissible, EffortCatalog, EffortCatalogs, EffortSet, Fact};
+use greenlift_policy::policy::{
     BlockCode, Blocker, EffectiveAuthority, EffortId, MachineSettings, ModelProfile, RecipeSpec,
     RepoPolicy, Tier,
 };

@@ -28,13 +28,13 @@
 //! (`relais dataset judge-trial`, plan D9) counts as a success.
 
 use crate::ledger::{GroundTruthVerdict, Ledger, LedgerError, TrialOutcome, TrialRow};
-use crate::policy::{RecipeSpec, RepoPolicy};
 use crate::route::{
     is_typed_research_change, validity_floor_rule, FloorRule, TypedGateCount, TypedGateEvidence,
     ValidityFloor, TYPED_GATE_TRIALS,
 };
 use greenlift_core::contract::TaskType;
 use greenlift_core::ids::{TaskId, TrialId};
+use greenlift_policy::policy::{RecipeSpec, RepoPolicy};
 
 /// The gate's name, as the ledger records it beside the trials it counted.
 pub const GATE_NAME: &str = "typed-research";
@@ -566,7 +566,7 @@ tier = "research"
                 &crate::route::default_tuning_bounds(
                     &self.incumbent,
                     None,
-                    &crate::catalog::EffortCatalogs::default(),
+                    &greenlift_policy::catalog::EffortCatalogs::default(),
                 ),
                 CandidateAdmission::PromoteGated(&assessment.evidence),
             )

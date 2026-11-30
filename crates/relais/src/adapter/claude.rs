@@ -14,9 +14,9 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use crate::backend::{BackendError, Capabilities, Harness, PermissionEnforcement};
-use crate::tooling::PROBE_TIMEOUT;
 use greenlift_core::procs::{run_with_timeout, Ended};
+use greenlift_policy::backend::{BackendError, Capabilities, Harness, PermissionEnforcement};
+use greenlift_policy::tooling::PROBE_TIMEOUT;
 
 /// Why a capability probe produced no capabilities.
 ///
@@ -126,7 +126,7 @@ impl ClaudeBackend {
         if let Some(explicit) = std::env::var_os("RELAIS_CLAUDE_BIN") {
             return Self::with_binary(PathBuf::from(explicit));
         }
-        let found = crate::tooling::which("claude")
+        let found = greenlift_policy::tooling::which("claude")
             .ok_or_else(|| BackendError::MissingBinary("claude".into()))?;
         Self::with_binary(found)
     }
@@ -308,7 +308,7 @@ pub fn capabilities_from_help(version: String, help: &str) -> Capabilities {
         backend: "claude-code".into(),
         version: Some(version),
         supports_model: supports("--model"),
-        accepted_efforts: crate::catalog::parse_cli_efforts(help),
+        accepted_efforts: greenlift_policy::catalog::parse_cli_efforts(help),
         supports_max_turns: supports("--max-turns"),
         supports_output_format_json: supports("--output-format"),
         supports_budget: supports("--max-budget-usd"),
@@ -338,7 +338,7 @@ mod tests {
         assert!(caps.supports_model);
         assert_eq!(
             caps.accepted_efforts,
-            crate::catalog::Fact::Unknown,
+            greenlift_policy::catalog::Fact::Unknown,
             "the flag is there and no list of levels is"
         );
         assert!(caps.supports_budget, "--max-budget-usd is the budget flag");
@@ -353,36 +353,49 @@ mod tests {
 
     #[test]
     fn the_effort_catalog_is_read_from_the_help() {
-        let help = include_str!("../../tests/fixtures/help/claude-2.1.284.txt");
+        let help = include_str!("../../../greenlift-policy/tests/fixtures/help/claude-2.1.284.txt");
         let caps = capabilities_from_help("2.1.284".into(), help);
-        let listed = crate::policy::EffortId::parse("medium").expect("an effort id");
-        let unlisted = crate::policy::EffortId::parse("ultra").expect("an effort id");
-        assert!(
-            crate::backend::check_effort(&caps.accepted_efforts, &listed, "sonnet", None).is_ok()
-        );
-        assert!(
-            crate::backend::check_effort(&caps.accepted_efforts, &unlisted, "sonnet", None)
-                .is_err()
-        );
+        let listed = greenlift_policy::policy::EffortId::parse("medium").expect("an effort id");
+        let unlisted = greenlift_policy::policy::EffortId::parse("ultra").expect("an effort id");
+        assert!(greenlift_policy::backend::check_effort(
+            &caps.accepted_efforts,
+            &listed,
+            "sonnet",
+            None
+        )
+        .is_ok());
+        assert!(greenlift_policy::backend::check_effort(
+            &caps.accepted_efforts,
+            &unlisted,
+            "sonnet",
+            None
+        )
+        .is_err());
 
         let none = capabilities_from_help(
             "2.1.0".into(),
-            include_str!("../../tests/fixtures/help/claude-no-effort.txt"),
+            include_str!("../../../greenlift-policy/tests/fixtures/help/claude-no-effort.txt"),
         );
         assert!(
-            crate::backend::check_effort(&none.accepted_efforts, &listed, "sonnet", None).is_err(),
+            greenlift_policy::backend::check_effort(
+                &none.accepted_efforts,
+                &listed,
+                "sonnet",
+                None
+            )
+            .is_err(),
             "a CLI with no --effort flag refuses instead of dropping it"
         );
 
         let unlisted_levels = capabilities_from_help(
             "2.1.0".into(),
-            include_str!("../../tests/fixtures/help/claude-effort-no-list.txt"),
+            include_str!("../../../greenlift-policy/tests/fixtures/help/claude-effort-no-list.txt"),
         );
         assert_eq!(
             unlisted_levels.accepted_efforts,
-            crate::catalog::Fact::Unknown
+            greenlift_policy::catalog::Fact::Unknown
         );
-        assert!(crate::backend::check_effort(
+        assert!(greenlift_policy::backend::check_effort(
             &unlisted_levels.accepted_efforts,
             &listed,
             "sonnet",
@@ -393,7 +406,7 @@ mod tests {
 
     #[test]
     fn the_turn_ceiling_capability_is_reported_not_assumed() {
-        use crate::backend::TurnCeiling;
+        use greenlift_policy::backend::TurnCeiling;
         assert_eq!(
             capabilities_from_help("2.1.278".into(), HELP_2_1).turn_ceiling(),
             TurnCeiling::Unavailable,

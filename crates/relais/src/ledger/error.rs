@@ -1,9 +1,9 @@
 //! The ledger's error type and the parsers that turn stored text into typed values.
 
-use crate::policy::Tier;
 use crate::route::RoutedBy;
 use greenlift_core::lifecycle::{RunPurpose, State};
 use greenlift_core::money::CostCompleteness;
+use greenlift_policy::policy::Tier;
 
 #[derive(Debug)]
 pub enum LedgerError {

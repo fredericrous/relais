@@ -35,7 +35,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 
 use crate::learn::salvage::{self, Containment, Direction};
 use crate::ledger::{Ledger, LedgerError, RevertCandidate};
-use crate::outcome::{Outcome, OutcomeDetail, OutcomeKind, Strategy};
+use greenlift_policy::outcome::{Outcome, OutcomeDetail, OutcomeKind, Strategy};
 
 /// Runs that ended longer ago than this are not looked at.
 pub const WINDOW_DAYS: i64 = 60;
@@ -542,7 +542,7 @@ pub enum RevertDetection {
 
 impl RevertDetection {
     /// From the machine settings' `[learning]` table.
-    pub fn from_settings(learning: &crate::policy::LearningSettings) -> Self {
+    pub fn from_settings(learning: &greenlift_policy::policy::LearningSettings) -> Self {
         if learning.revert_detection_off {
             Self::Off
         } else {
@@ -1083,7 +1083,7 @@ mod tests {
             OutcomeDetail {
                 candidate_sha: None,
                 strategy: Strategy {
-                    tier: crate::policy::Tier::Implementation,
+                    tier: greenlift_policy::policy::Tier::Implementation,
                     models: vec![],
                     escalated: false,
                 },

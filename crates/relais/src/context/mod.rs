@@ -19,10 +19,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, OnceLock};
 
-use crate::policy::{DependencyMode, RepoPolicy};
 use crate::workspace::Git;
 use greenlift_core::contract::TaskContract;
 use greenlift_core::ids::sha256_hex;
+use greenlift_policy::policy::{DependencyMode, RepoPolicy};
 pub use guidance::{
     Guidance, GuidanceGap, GuidanceSource, RankedKey, Relevant, RelevantQuery, RuleRef, Rules,
     GUIDANCE_BUDGET_BYTES,
@@ -250,7 +250,9 @@ impl GreentopoCli {
     fn program(&self) -> &str {
         self.bin
             .as_deref()
-            .unwrap_or(crate::tooling::default_bin(crate::policy::TOPO_KEY))
+            .unwrap_or(greenlift_policy::tooling::default_bin(
+                greenlift_policy::policy::TOPO_KEY,
+            ))
     }
 
     /// Resolve decisions for the corpus rooted at `root`.
@@ -396,7 +398,7 @@ impl DecisionResolver for GreentopoCli {
                             args,
                             &dir,
                             GuidanceSource::Index,
-                            crate::tooling::GUIDANCE_TIMEOUT,
+                            greenlift_policy::tooling::GUIDANCE_TIMEOUT,
                             self.cancel.as_deref(),
                         )
                     }
@@ -443,7 +445,7 @@ impl DecisionResolver for GreentopoCli {
             &guidance::relevant_args(query),
             &self.root,
             GuidanceSource::Relevant,
-            crate::tooling::GUIDANCE_TIMEOUT,
+            greenlift_policy::tooling::GUIDANCE_TIMEOUT,
             self.cancel.as_deref(),
         )
         .and_then(|stdout| guidance::parse_relevant_output(&stdout))
@@ -457,7 +459,7 @@ impl DecisionResolver for GreentopoCli {
                     args,
                     &self.root,
                     GuidanceSource::Decisions,
-                    crate::tooling::GUIDANCE_TIMEOUT,
+                    greenlift_policy::tooling::GUIDANCE_TIMEOUT,
                     self.cancel.as_deref(),
                 )
             },
@@ -554,14 +556,16 @@ pub fn greentopo_resolve_in(
     // or a dangling link is a broken install, which keeps blocking. The
     // directory to run in was checked above.
     let dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
-    let extensions = crate::tooling::path_extensions(std::env::var_os("PATHEXT").as_ref());
-    let default_program = crate::tooling::default_bin(crate::policy::TOPO_KEY);
+    let extensions =
+        greenlift_policy::tooling::path_extensions(std::env::var_os("PATHEXT").as_ref());
+    let default_program =
+        greenlift_policy::tooling::default_bin(greenlift_policy::policy::TOPO_KEY);
     let confirmed_absent = bin.is_none() && {
-        crate::tooling::resolve_in(
+        greenlift_policy::tooling::resolve_in(
             default_program,
             &dirs,
             &extensions,
-            &crate::tooling::exists_in_any_form,
+            &greenlift_policy::tooling::exists_in_any_form,
         )
         .is_none()
     };
@@ -578,7 +582,7 @@ pub fn greentopo_resolve_in(
     }
     match greenlift_core::procs::run_with_timeout(
         command,
-        crate::tooling::PROBE_TIMEOUT,
+        greenlift_policy::tooling::PROBE_TIMEOUT,
         None,
         cancel,
     ) {
@@ -1084,8 +1088,8 @@ pub struct ContextInputs<'a> {
     pub fingerprints: Fingerprinted,
     pub tool_versions: ToolVersions,
     /// Whether the harness this run will dispatch on can take a turn
-    /// ceiling (`crate::backend::TurnCeiling`).
-    pub turn_ceiling: crate::backend::TurnCeiling,
+    /// ceiling (`greenlift_policy::backend::TurnCeiling`).
+    pub turn_ceiling: greenlift_policy::backend::TurnCeiling,
     /// The decision corpus, as a port, so tests supply verdicts without
     /// invoking the real binary.
     pub resolver: &'a dyn DecisionResolver,
@@ -1354,7 +1358,7 @@ pub fn manifest_hash(manifest: &ContextManifest) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::policy::ArchitectureConfig;
+    use greenlift_policy::policy::ArchitectureConfig;
 
     #[test]
     fn the_candidates_program_defaults_to_greenspotter() {
@@ -1383,7 +1387,7 @@ mod tests {
     }
 
     fn repo() -> RepoPolicy {
-        RepoPolicy::from_toml_str(crate::policy::INIT_TEMPLATE).expect("policy parses")
+        RepoPolicy::from_toml_str(greenlift_policy::policy::INIT_TEMPLATE).expect("policy parses")
     }
 
     fn inputs<'a>(
@@ -1413,7 +1417,7 @@ mod tests {
                 amont: Some("1.36.0".into()),
                 claude_code: None,
             },
-            turn_ceiling: crate::backend::TurnCeiling::Unavailable,
+            turn_ceiling: greenlift_policy::backend::TurnCeiling::Unavailable,
             resolver,
             design: None,
             repo_name: Some("relais".into()),
@@ -1585,9 +1589,9 @@ mod tests {
         assert!(matches!(err, ContextError::ToolFailure { .. }), "{err:?}");
     }
 
-    fn repo_with_greentopo(mode: Option<crate::policy::DependencyMode>) -> RepoPolicy {
+    fn repo_with_greentopo(mode: Option<greenlift_policy::policy::DependencyMode>) -> RepoPolicy {
         let mut r = repo();
-        r.integrations.greentopo = mode.map(crate::policy::Dependency::Mode);
+        r.integrations.greentopo = mode.map(greenlift_policy::policy::Dependency::Mode);
         r
     }
 
@@ -1595,7 +1599,10 @@ mod tests {
         GreentopoVerdict::NotInstalled
     }
 
-    fn assert_unchecked(keys: &[&str], mode: Option<crate::policy::DependencyMode>) -> String {
+    fn assert_unchecked(
+        keys: &[&str],
+        mode: Option<greenlift_policy::policy::DependencyMode>,
+    ) -> String {
         let c = contract(keys);
         let r = repo_with_greentopo(mode);
         let manifest = assemble(inputs(&c, &r, &not_installed)).expect("absence does not block");
@@ -1616,7 +1623,10 @@ mod tests {
 
     #[test]
     fn not_installed_with_optional_greentopo_reports_the_key_unchecked() {
-        let described = assert_unchecked(&["k"], Some(crate::policy::DependencyMode::Optional));
+        let described = assert_unchecked(
+            &["k"],
+            Some(greenlift_policy::policy::DependencyMode::Optional),
+        );
         assert_eq!(
             described,
             "greentopo: not installed, decision keys k not checked (reported, not passed)"
@@ -1635,7 +1645,7 @@ mod tests {
     #[test]
     fn not_installed_with_required_greentopo_blocks() {
         let c = contract(&["k"]);
-        let r = repo_with_greentopo(Some(crate::policy::DependencyMode::Required));
+        let r = repo_with_greentopo(Some(greenlift_policy::policy::DependencyMode::Required));
         let err = assemble(inputs(&c, &r, &not_installed)).unwrap_err();
         assert!(matches!(err, ContextError::ToolFailure { .. }), "{err:?}");
     }
@@ -1643,7 +1653,7 @@ mod tests {
     #[test]
     fn not_installed_with_greentopo_off_blocks() {
         let c = contract(&["k"]);
-        let r = repo_with_greentopo(Some(crate::policy::DependencyMode::Off));
+        let r = repo_with_greentopo(Some(greenlift_policy::policy::DependencyMode::Off));
         let err = assemble(inputs(&c, &r, &not_installed)).unwrap_err();
         assert!(matches!(err, ContextError::ToolFailure { .. }), "{err:?}");
     }
@@ -1651,7 +1661,7 @@ mod tests {
     #[test]
     fn tool_failure_blocks_even_with_optional_greentopo() {
         let c = contract(&["k"]);
-        let r = repo_with_greentopo(Some(crate::policy::DependencyMode::Optional));
+        let r = repo_with_greentopo(Some(greenlift_policy::policy::DependencyMode::Optional));
         let broken = |_: &str, _: Option<&str>| GreentopoVerdict::ToolFailure {
             exit: 3,
             detail: "unreadable".into(),
@@ -1664,7 +1674,7 @@ mod tests {
     fn unchecked_keys_beyond_five_are_summarised() {
         let described = assert_unchecked(
             &["k1", "k2", "k3", "k4", "k5", "k6", "k7"],
-            Some(crate::policy::DependencyMode::Optional),
+            Some(greenlift_policy::policy::DependencyMode::Optional),
         );
         assert_eq!(
             described,
@@ -1978,7 +1988,7 @@ mod tests {
     fn repo_mapping_keys_are_pulled_in_when_scope_touches() {
         let mut r = repo();
         r.architecture = ArchitectureConfig {
-            mapping: vec![crate::policy::ArchitectureMapping {
+            mapping: vec![greenlift_policy::policy::ArchitectureMapping {
                 paths: vec!["crates/amont/**".into()],
                 keys: vec!["output.contract".into()],
                 scope: None,
@@ -1998,7 +2008,7 @@ mod tests {
         let c = contract(&[]);
         let mut r = repo();
         r.architecture = ArchitectureConfig {
-            mapping: vec![crate::policy::ArchitectureMapping {
+            mapping: vec![greenlift_policy::policy::ArchitectureMapping {
                 paths: vec!["crates/amont/**".into()],
                 keys,
                 scope: None,

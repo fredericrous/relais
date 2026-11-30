@@ -644,7 +644,7 @@ pub(crate) fn router_envelope_command(
         );
         return Ok(CliOutcome::InvalidInput);
     }
-    let envelope = relais::policy::RoutingEnvelope {
+    let envelope = greenlift_policy::policy::RoutingEnvelope {
         granted_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
         by: by.to_string(),
         epsilon_max,
@@ -689,7 +689,7 @@ pub(crate) fn router_off_command(
         eprintln!("relais native router-envelope: --by is empty; name who turned routing off");
         return Ok(CliOutcome::InvalidInput);
     }
-    let off = relais::policy::RoutingOff {
+    let off = greenlift_policy::policy::RoutingOff {
         at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
         by: by.to_string(),
         source: source.as_str().to_string(),

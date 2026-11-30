@@ -19,12 +19,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::catalog::{Admissible, EffortCatalogs};
-use crate::policy::{
+use greenlift_core::contract::{Kind, Review};
+use greenlift_policy::catalog::{Admissible, EffortCatalogs};
+use greenlift_policy::policy::{
     validate_recipes, ContextPolicy, EffortId, ExecutionPolicy, ModelProfile, RecipeError,
     RecipeSpec, RepoPolicy, RiskRule, Tier,
 };
-use greenlift_core::contract::{Kind, Review};
 
 use super::ladder::{escalation_target, resolve_ladder, LadderBudget, LadderRequest};
 use super::rung::apply_floor;
@@ -84,7 +84,7 @@ mod sealed {
         fixed_fields_match, validate_recipe_history, CandidateAdmission, CandidateRejection,
         TuningBounds,
     };
-    use crate::policy::RepoPolicy;
+    use greenlift_policy::policy::RepoPolicy;
 
     /// A candidate `RepoPolicy` [`validate_candidate`] accepted: the
     /// executable authority is identical to the incumbent's except for
@@ -1002,7 +1002,7 @@ fn check_ladder(
     candidate_risk: &[RiskRule],
     bounds: &TuningBounds,
 ) -> Result<(), CandidateRejection> {
-    let models = crate::policy::allowed_models_of(
+    let models = greenlift_policy::policy::allowed_models_of(
         &incumbent.models,
         bounds.machine_allowed_models.as_deref(),
     );
@@ -1214,14 +1214,15 @@ fn check_cap(
 /// `machine_allowed_models` is machine.toml's `allowed_models` (`None`: any).
 /// The models, the ceilings and the configured pairs are read from the
 /// policy's models narrowed by it, which is what
-/// [`crate::policy::effective_authority`] hands routing — never the
+/// [`greenlift_policy::policy::effective_authority`] hands routing — never the
 /// repository's table alone, which would admit a model routing then blocks.
 pub fn default_tuning_bounds(
     policy: &RepoPolicy,
     machine_allowed_models: Option<&[String]>,
     catalogs: &EffortCatalogs,
 ) -> TuningBounds {
-    let models = crate::policy::allowed_models_of(&policy.models, machine_allowed_models);
+    let models =
+        greenlift_policy::policy::allowed_models_of(&policy.models, machine_allowed_models);
     let allowed_models: BTreeSet<String> =
         models.values().map(|profile| profile.id.clone()).collect();
     let ceilings: BTreeMap<Tier, EffortId> = models
@@ -1587,11 +1588,11 @@ mod tests {
     use proptest::prelude::*;
     use proptest::strategy::ValueTree;
 
-    use crate::policy::{
+    use greenlift_core::contract::Kind;
+    use greenlift_policy::policy::{
         ArchitectureConfig, ContextPolicy, Dependency, DependencyMode, ExecutionPolicy,
         Integrations, ModelProfile, RiskRule, VerificationPolicy,
     };
-    use greenlift_core::contract::Kind;
 
     use super::*;
 
@@ -1621,8 +1622,8 @@ mod tests {
 
     /// [`catalogs`] for several models, each with its own supported set.
     fn catalogs_for(models: &[(&str, &[&str])], max_effort: &str) -> EffortCatalogs {
-        use crate::catalog::Fact;
-        use crate::policy::{EffortModelEntry, EffortSettings};
+        use greenlift_policy::catalog::Fact;
+        use greenlift_policy::policy::{EffortModelEntry, EffortSettings};
         let order: Vec<EffortId> = ["low", "medium", "high", "max"]
             .into_iter()
             .map(effort)
@@ -1679,7 +1680,7 @@ mod tests {
     fn policy_with_recipes(recipes: Vec<RecipeSpec>) -> RepoPolicy {
         RepoPolicy {
             workspace: Default::default(),
-            schema_version: crate::policy::POLICY_SCHEMA_VERSION,
+            schema_version: greenlift_policy::policy::POLICY_SCHEMA_VERSION,
             models: BTreeMap::new(),
             execution: ExecutionPolicy::default(),
             context: ContextPolicy::default(),
@@ -2030,7 +2031,7 @@ mod tests {
         architecture
             .architecture
             .mapping
-            .push(crate::policy::ArchitectureMapping {
+            .push(greenlift_policy::policy::ArchitectureMapping {
                 paths: vec!["docs/**".into()],
                 keys: vec!["decisions:ADR-0001".into()],
                 scope: None,
@@ -2606,11 +2607,11 @@ mod tests {
             }),
             Tamper::DropRiskRules => policy.risk.clear(),
             Tamper::WeakenVerification => {
-                policy.verification = crate::policy::VerificationPolicy::default();
+                policy.verification = greenlift_policy::policy::VerificationPolicy::default();
             }
             Tamper::EditArchitecture => {
-                policy.architecture = crate::policy::ArchitectureConfig {
-                    mapping: vec![crate::policy::ArchitectureMapping {
+                policy.architecture = greenlift_policy::policy::ArchitectureConfig {
+                    mapping: vec![greenlift_policy::policy::ArchitectureMapping {
                         paths: vec!["**".to_string()],
                         keys: vec!["tampered".to_string()],
                         scope: None,
@@ -2618,7 +2619,7 @@ mod tests {
                 };
             }
             Tamper::EditIntegrations => {
-                policy.integrations = crate::policy::Integrations {
+                policy.integrations = greenlift_policy::policy::Integrations {
                     greentopo: None,
                     amont: None,
                     amont_agent: None,

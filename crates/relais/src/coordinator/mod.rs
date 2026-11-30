@@ -33,12 +33,12 @@ use crate::admission::{
 };
 use crate::ipc::{Listener, Stream};
 use crate::ledger::{GroupBindingRow, Ledger};
-use crate::policy::ConcurrencyLimits;
 use crate::shared_state::{Principal, SharedState};
 /// Liveness without a signal that could terminate anything (SPEC §23:
 /// lease expiry never proves a worker died). Re-exported for `resume`.
 pub use greenlift_core::procs::alive as process_alive;
 use greenlift_core::procs::{kill, terminate, LockFile};
+use greenlift_policy::policy::ConcurrencyLimits;
 
 mod seats;
 pub use seats::{settles_path, waiting_settles, WaitingSettle, WaitingSettlesError};

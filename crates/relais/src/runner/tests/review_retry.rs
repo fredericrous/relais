@@ -7,7 +7,7 @@
 
 use std::sync::atomic::{AtomicI64, AtomicUsize};
 
-use crate::backend::{BackendError, Harness};
+use greenlift_policy::backend::{BackendError, Harness};
 
 use super::*;
 
@@ -26,7 +26,7 @@ impl Harness for Reviewers {
     fn name(&self) -> &'static str {
         self.inner.name()
     }
-    fn probe(&self) -> Option<crate::backend::Capabilities> {
+    fn probe(&self) -> Option<greenlift_policy::backend::Capabilities> {
         self.inner.probe()
     }
 }

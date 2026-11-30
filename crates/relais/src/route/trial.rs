@@ -16,9 +16,9 @@
 
 use sha2::{Digest, Sha256};
 
-use crate::policy::TrialEnvelope;
 use greenlift_core::contract::Kind;
 use greenlift_core::rng::SplitMix64;
+use greenlift_policy::policy::TrialEnvelope;
 
 /// What today's trials have already used, as the ledger counts them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

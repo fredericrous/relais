@@ -12,11 +12,11 @@ use super::{
     RunEngine, RunError, RunOutcome, State, Step, Terminal, Verified, VerifyFailure,
 };
 use crate::ledger::{EvidenceKind, EvidenceOrigin, IntentReview, VerificationSnapshot};
-use crate::policy::EffectiveAuthority;
 use crate::route::Recipe;
 use crate::verify::{self, amont_gaps, Receipt, VerificationReport};
 use greenlift_core::acceptance::Evidence;
 use greenlift_core::contract::Kind;
+use greenlift_policy::policy::EffectiveAuthority;
 
 /// What `candidate_receipt` builds a receipt from.
 struct CandidateReceiptInput<'a> {
@@ -294,7 +294,7 @@ impl<'a> RunEngine<'a> {
             cost: progress.spend.total,
             criteria,
             mandatory_evidence_independence,
-            recipe: crate::policy::RecipeRecord::of(
+            recipe: greenlift_policy::policy::RecipeRecord::of(
                 preflight
                     .decision
                     .covering
@@ -798,8 +798,10 @@ impl<'a> RunEngine<'a> {
             .integrations
             .amont
             .as_ref()
-            .is_some_and(|dependency| dependency.mode() != crate::policy::DependencyMode::Off)
-            && crate::tooling::integration_available("amont");
+            .is_some_and(|dependency| {
+                dependency.mode() != greenlift_policy::policy::DependencyMode::Off
+            })
+            && greenlift_policy::tooling::integration_available("amont");
         // Every distinct gate a declared criterion names as its
         // evidence: asked through `amont attest covered`, on the
         // candidate's own tree, whenever there is at least one (SPEC

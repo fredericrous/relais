@@ -550,7 +550,7 @@ fn sample_receipt() -> crate::verify::Receipt {
         cost: greenlift_core::money::MicroUsd::from_micros(1),
         criteria: Vec::new(),
         mandatory_evidence_independence: None,
-        recipe: crate::policy::RecipeRecord::NotRecorded,
+        recipe: greenlift_policy::policy::RecipeRecord::NotRecorded,
         verification_profile_hash: "vph".into(),
         review_level: None,
         review: ReviewRecord::NotRecorded,

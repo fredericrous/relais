@@ -16,10 +16,10 @@ use super::features::{
     expand, feature_dim, FeatureSchema, RecipeIdentity, SparseVec, Standardization, TaskFeatures,
 };
 use super::registry::Registry;
-use crate::policy::{EffectiveAuthority, ModelProfile, RepoPolicy, Tier};
 use crate::route::{Arm, Estimates, RoutePredictor};
 use greenlift_core::contract::TaskContract;
 use greenlift_core::money::MicroUsd;
+use greenlift_policy::policy::{EffectiveAuthority, ModelProfile, RepoPolicy, Tier};
 
 /// What the artifact said about the arms it was offered. Every arm is named
 /// by its label (`implementation@high`, see [`Arm::label`]).
@@ -236,7 +236,7 @@ fn describe(identity: &RecipeIdentity) -> String {
 /// `recipe_id` — the caller folds in the recipe that covers the task, since
 /// that is a property of the task and policy, not of the profile.
 pub fn profile_identity(
-    profile: &crate::policy::ModelProfile,
+    profile: &greenlift_policy::policy::ModelProfile,
     harness: Option<&str>,
 ) -> RecipeIdentity {
     RecipeIdentity {
@@ -358,12 +358,12 @@ pub fn dim_of(schema: &FeatureSchema) -> usize {
 mod tests {
     use super::*;
     use crate::learn::registry::Artifact;
-    use crate::policy::Tier;
     use crate::route::EffortRequest;
+    use greenlift_policy::policy::Tier;
     use std::collections::BTreeMap;
 
     fn repo_policy() -> RepoPolicy {
-        RepoPolicy::from_toml_str(crate::policy::INIT_TEMPLATE).expect("policy")
+        RepoPolicy::from_toml_str(greenlift_policy::policy::INIT_TEMPLATE).expect("policy")
     }
 
     /// A test directory nobody else can collide with, pre-cleaned so a
@@ -456,12 +456,15 @@ mod tests {
     fn authority() -> EffectiveAuthority {
         let repo = repo_policy();
         let machine =
-            crate::policy::MachineSettings::from_toml_str("schema_version = 1").expect("machine");
-        crate::policy::effective_authority(
+            greenlift_policy::policy::MachineSettings::from_toml_str("schema_version = 1")
+                .expect("machine");
+        greenlift_policy::policy::effective_authority(
             &repo,
             &machine,
             &contract(),
-            &crate::policy::RepoIdentity::common_dir(std::path::Path::new("/repos/relais/.git")),
+            &greenlift_policy::policy::RepoIdentity::common_dir(std::path::Path::new(
+                "/repos/relais/.git",
+            )),
         )
     }
 
@@ -608,7 +611,7 @@ mod tests {
         let unseen = Arm {
             tier: Tier::Implementation,
             effort: EffortRequest::Explicit(
-                crate::policy::EffortId::parse("unseen").expect("an effort id"),
+                greenlift_policy::policy::EffortId::parse("unseen").expect("an effort id"),
             ),
         };
         let result = estimate_from_registry(
@@ -680,10 +683,12 @@ mod tests {
         );
 
         let mut repo_with_recipe = repo_policy();
-        repo_with_recipe.recipes.push(crate::policy::RecipeSpec {
-            scope_within: vec!["src/**".into()],
-            ..crate::policy::RecipeSpec::covering("src-recipe", Tier::Implementation)
-        });
+        repo_with_recipe
+            .recipes
+            .push(greenlift_policy::policy::RecipeSpec {
+                scope_within: vec!["src/**".into()],
+                ..greenlift_policy::policy::RecipeSpec::covering("src-recipe", Tier::Implementation)
+            });
         let under_recipe = estimate_from_registry(
             &registry,
             &contract(),

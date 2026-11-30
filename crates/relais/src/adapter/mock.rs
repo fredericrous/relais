@@ -7,13 +7,13 @@
 
 use std::sync::Arc;
 
-use crate::backend::{
+use greenlift_core::procs::Ended;
+use greenlift_policy::backend::{
     check_effort, claims_blockage, Backend, BackendError, Capabilities, Harness, LaunchResult,
     LaunchSpec, PermissionEnforcement, UsageReport,
 };
-use crate::catalog::{EffortSet, Fact};
-use crate::policy::EffortId;
-use greenlift_core::procs::Ended;
+use greenlift_policy::catalog::{EffortSet, Fact};
+use greenlift_policy::policy::EffortId;
 
 #[derive(Debug, Clone, Default)]
 pub struct MockOutcome {
@@ -25,7 +25,7 @@ pub struct MockOutcome {
     pub usage: Option<UsageReport>,
     pub session_id: Option<String>,
     /// Set with `timed_out` when the scripted worker's stop was confirmed.
-    pub timed_out_stop: Option<crate::backend::TimedOutStop>,
+    pub timed_out_stop: Option<greenlift_policy::backend::TimedOutStop>,
 }
 
 pub struct MockBackend {

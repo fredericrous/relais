@@ -726,12 +726,12 @@ struct RefusesTheFirst<'a> {
     refused: std::sync::atomic::AtomicBool,
 }
 
-impl crate::backend::Harness for RefusesTheFirst<'_> {
+impl greenlift_policy::backend::Harness for RefusesTheFirst<'_> {
     fn name(&self) -> &'static str {
         self.inner.name()
     }
 
-    fn probe(&self) -> Option<crate::backend::Capabilities> {
+    fn probe(&self) -> Option<greenlift_policy::backend::Capabilities> {
         self.inner.probe()
     }
 }
@@ -739,11 +739,12 @@ impl crate::backend::Harness for RefusesTheFirst<'_> {
 impl Backend for RefusesTheFirst<'_> {
     fn launch(
         &self,
-        spec: &crate::backend::LaunchSpec,
-    ) -> Result<crate::backend::LaunchResult, crate::backend::BackendError> {
+        spec: &greenlift_policy::backend::LaunchSpec,
+    ) -> Result<greenlift_policy::backend::LaunchResult, greenlift_policy::backend::BackendError>
+    {
         let first = !self.refused.swap(true, std::sync::atomic::Ordering::SeqCst);
         if first && self.refusal == Refusal::TheFirstDispatch {
-            return Ok(crate::backend::LaunchResult {
+            return Ok(greenlift_policy::backend::LaunchResult {
                 dispatch_id: spec.dispatch_id.clone(),
                 ended: greenlift_core::procs::Ended::Exited(0),
                 stdout: String::new(),
@@ -751,7 +752,7 @@ impl Backend for RefusesTheFirst<'_> {
                 result_text: Some("done".into()),
                 session_id: None,
                 effective_model: Some(spec.model.clone()),
-                usage: crate::backend::UsageReport::unknown(),
+                usage: greenlift_policy::backend::UsageReport::unknown(),
                 worker_claims_blockage: false,
                 failure_detail: None,
                 booked_message_ids: Vec::new(),
@@ -1425,7 +1426,7 @@ fn an_attempt_with_no_booked_record_has_no_unpriced_model() {
         result_text: Some("done".into()),
         session_id: None,
         effective_model: Some("claude-sonnet-5".into()),
-        usage: crate::backend::UsageReport::unknown(),
+        usage: greenlift_policy::backend::UsageReport::unknown(),
         worker_claims_blockage: false,
         failure_detail: None,
         booked_message_ids: Vec::new(),
@@ -1749,8 +1750,8 @@ fn a_run_on_the_mock_backend_books_native_rows_and_estimated_usage() {
         MockOutcome {
             result_text: Some("DONE\nFINDINGS: none".into()),
             exit_code: Some(0),
-            usage: Some(crate::backend::UsageReport {
-                cost: crate::backend::Cost::Estimated {
+            usage: Some(greenlift_policy::backend::UsageReport {
+                cost: greenlift_policy::backend::Cost::Estimated {
                     micros: MicroUsd::from_micros(7),
                 },
                 ..Default::default()
@@ -2619,7 +2620,8 @@ fn timed_out_mock(
             result_text: (!timed_out).then(|| "DONE".to_string()),
             exit_code: Some(0),
             timed_out,
-            timed_out_stop: timed_out.then_some(crate::backend::TimedOutStop { agent: None }),
+            timed_out_stop: timed_out
+                .then_some(greenlift_policy::backend::TimedOutStop { agent: None }),
             usage: Some(usage(100)),
             ..Default::default()
         }

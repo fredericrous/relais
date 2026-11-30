@@ -1328,7 +1328,7 @@ impl BudgetClock for LedgerBudgetClock {
 pub(super) fn budget_limits(
     authority: &EffectiveAuthority,
     limits: &greenlift_core::contract::Limits,
-    resources: &crate::policy::ResourceSettings,
+    resources: &greenlift_policy::policy::ResourceSettings,
 ) -> BudgetLimits {
     let profile = &authority.verification_profile;
     let baseline_seconds = profile

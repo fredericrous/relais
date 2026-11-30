@@ -820,7 +820,7 @@ mod tests {
         RunRegistration,
     };
     use crate::admission::{OrphanRegistration, OrphanReport};
-    use crate::policy::ConcurrencyLimits;
+    use greenlift_policy::policy::ConcurrencyLimits;
     use std::time::Duration;
 
     fn state() -> AdmissionState {

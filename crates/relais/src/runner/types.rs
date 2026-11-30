@@ -5,16 +5,16 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use super::{AttemptKind, Budget, KeptCandidate, Launched, RunOutcome};
-use crate::backend::{LaunchResult, LaunchSpec};
 use crate::context::ContextManifest;
 use crate::ledger::UsageEvent;
-use crate::policy::{EffectiveAuthority, Tier};
 use crate::route::Route;
 use crate::verify::{self};
 use crate::workspace::{self, TaskWorktree, WorkspaceError};
 use greenlift_core::lifecycle::UsagePhase;
 use greenlift_core::money::MicroUsd;
 use greenlift_core::protocol::{CostFigure, Event, TokenUsage};
+use greenlift_policy::backend::{LaunchResult, LaunchSpec};
+use greenlift_policy::policy::{EffectiveAuthority, Tier};
 
 /// What a child run IS to its parent: an ordinary work package, or the
 /// repair of an assembled candidate that failed verification. The
@@ -414,18 +414,18 @@ pub(super) fn unpriced_native_model(result: &LaunchResult) -> Option<Vec<String>
 /// for the manifest, and the warning to emit when the probe timed out
 /// (`timed_out`), leaving the version unchecked rather than unsupported.
 pub(super) fn harness_reading(
-    capabilities: Option<&crate::backend::Capabilities>,
+    capabilities: Option<&greenlift_policy::backend::Capabilities>,
     timed_out: Option<String>,
-) -> (crate::backend::TurnCeiling, Option<Event>) {
+) -> (greenlift_policy::backend::TurnCeiling, Option<Event>) {
     match (capabilities, timed_out) {
         (Some(capabilities), _) => (capabilities.turn_ceiling(), None),
         (None, Some(detail)) => (
-            crate::backend::TurnCeiling::UnknownTimedOut,
+            greenlift_policy::backend::TurnCeiling::UnknownTimedOut,
             Some(Event::EnvironmentWarning {
                 what: "claude_code_version_unchecked".to_string(),
                 detail,
             }),
         ),
-        (None, None) => (crate::backend::TurnCeiling::default(), None),
+        (None, None) => (greenlift_policy::backend::TurnCeiling::default(), None),
     }
 }

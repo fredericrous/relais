@@ -4,8 +4,8 @@
 
 use super::*;
 use crate::ledger::EvidenceKind;
-use crate::policy::MachineSettings;
 use greenlift_core::homeprint::{Cause, Change, Drift};
+use greenlift_policy::policy::MachineSettings;
 use std::collections::BTreeMap;
 
 /// A machine whose home directory is a scratch one, with `.gitconfig` in it.

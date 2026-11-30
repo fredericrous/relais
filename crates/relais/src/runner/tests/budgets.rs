@@ -1164,7 +1164,7 @@ fn a_runs_host_slot_stall_window_is_its_admission_budget() {
     let window = |admission_wait_seconds: u64, setting: Option<&str>| {
         with_running_engine(&fixture, |engine| {
             let budgets = Budgets::start(
-                Arc::new(crate::policy::WallClock),
+                Arc::new(greenlift_policy::policy::WallClock),
                 BudgetLimits::resolve(600, admission_wait_seconds, 60, Some(7200), 0),
             );
             engine
@@ -1246,8 +1246,8 @@ fn the_limits_of_a_run_come_from_the_repository_the_machine_and_the_contract() {
         .to_string(),
     )
     .expect("contract");
-    let resources = crate::policy::ResourceSettings::default();
-    let mut authority = crate::policy::EffectiveAuthority {
+    let resources = greenlift_policy::policy::ResourceSettings::default();
+    let mut authority = greenlift_policy::policy::EffectiveAuthority {
         models: BTreeMap::new(),
         max_attempts: 3,
         max_wall_seconds: 2700,
@@ -1257,13 +1257,13 @@ fn the_limits_of_a_run_come_from_the_repository_the_machine_and_the_contract() {
         allow_nested_agents: false,
         max_agent_depth: 1,
         max_agents_total: 24,
-        loop_guard: crate::policy::LoopGuardMode::Shadow,
+        loop_guard: greenlift_policy::policy::LoopGuardMode::Shadow,
         verification_profile: VerificationProfile::default(),
         review_floor: Review::Off,
         disallowed_tools: Vec::new(),
         authority_hash: "hash".into(),
         grant_key: "key".into(),
-        trust_status: crate::policy::TrustStatus::Repository,
+        trust_status: greenlift_policy::policy::TrustStatus::Repository,
         blockers: Vec::new(),
     };
     authority.verification_profile.commands = vec![main_gone_check()];
