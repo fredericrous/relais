@@ -11,6 +11,11 @@ verifies it with the repository's checks and reports the outcome. The
 person does not have to ask for it, and the parent does not supervise
 intermediate turns.
 
+Do not route work that one Edit and one check settle: a single-file docs or
+ADR edit, a fmt pass, a one-line fix, a re-verify of a candidate whose checks
+passed. A worker run costs more than the change. Make it by hand in the task
+worktree, run the check and commit, and say in one line that you did.
+
 ## The contract comes from you, not from the person
 
 Write the contract from what you already have: the approved plan and the
