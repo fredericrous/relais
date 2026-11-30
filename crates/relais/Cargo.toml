@@ -62,9 +62,9 @@ amont-quiet = "1.60"
 # pulls: one std-only crate, no dependencies and no build script, released
 # with greengate (4.13.0: the journal's holders and release lines, which
 # relais's tests read; 5.4: the held-marker reader, amont t15; 5.5: the paced
-# wait). If greengate stopped publishing it, relais would pin the last
+# wait; 6.2: the reader refuses the bare `held`, t15 phase 3). If greengate stopped publishing it, relais would pin the last
 # version: the queue is a small directory protocol, vendorable.
-greenharness-slots = "5.5"
+greenharness-slots = "6.2"
 
 # The lowest layer (ids, contract, acceptance, money, procs, protocol, ...), cut
 # out of this crate by relais-modularise t08.

@@ -1101,7 +1101,8 @@ fn an_ancestor_that_holds_host_slots_is_not_queued_behind_and_the_fact_is_passed
 }
 
 /// An accepted marker passes to the checks as it came; a refused one passes
-/// nothing and is said once (t15 phase 2).
+/// nothing and is said once (t15 phase 2). The bare `held` is refused (t15
+/// phase 3, greenharness-slots 6.2).
 #[test]
 fn a_host_marker_passes_an_accepted_value_on_unchanged() {
     let dir = temp_dir("host-marker");
@@ -1110,9 +1111,11 @@ fn a_host_marker_passes_an_accepted_value_on_unchanged() {
         ancestor_marker: marker.map(str::to_string),
         said: None,
     };
-    assert_eq!(
-        judged(Some("held")).judge(Some(&*dir)),
-        said_nothing(Some("held"))
+    let bare = judged(Some("held")).judge(Some(&*dir));
+    assert_eq!(bare.ancestor_marker, None, "a bare marker is not passed on");
+    assert!(
+        bare.said.is_some_and(|l| l.contains("(bare); queueing")),
+        "a bare marker is said"
     );
     let refused = judged(Some("1"));
     let first = refused.judge(Some(&*dir));
@@ -1159,15 +1162,13 @@ fn a_refused_marker_is_journalled_once_where_the_run_queues() {
         (false, None)
     );
     assert!(!quiet.join("waits.jsonl").exists());
-    let bare = held_marker_in(&quiet, Some(std::ffi::OsStr::new("held")));
-    assert_eq!(
-        ancestor_holds_slots(&bare, Some(&*quiet), &MarkerLog::new()),
-        (true, None)
-    );
-    assert!(
-        !quiet.join("waits.jsonl").exists(),
-        "an accepted marker writes nothing"
-    );
+    let bare_dir = temp_dir("marker-bare");
+    let bare = held_marker_in(&bare_dir, Some(std::ffi::OsStr::new("held")));
+    let (held, said) = ancestor_holds_slots(&bare, Some(&*bare_dir), &MarkerLog::new());
+    assert!(!held, "a bare marker queues (t15 phase 3)");
+    assert!(said.is_some_and(|l| l.contains("(bare)")));
+    let journal = std::fs::read_to_string(bare_dir.join("waits.jsonl")).expect("journal");
+    assert!(journal.contains("\"reason\":\"bare\""), "{journal}");
     for empty in [None, Some(std::ffi::OsStr::new(""))] {
         let absent = held_marker_in(&quiet, empty);
         assert_eq!(

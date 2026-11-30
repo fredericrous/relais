@@ -8,6 +8,14 @@ missing here.
 
 ## Unreleased
 
+relais links `greenharness-slots` 6.2 (amont host-slot-admission t15, phase
+3). Its reader refuses a bare `GREENHARNESS_HOST_SLOT=held`: a verification
+command started under it queues for its own host slot, says so in two lines
+on stderr, and leaves a `marker_refused` row with reason `bare`. Only
+`held:<lease>` naming a live lease skips the queue, and every holder from
+greengate 6.0 and relais 0.96 exports that form. Install greengate 6.2.0 with
+this release.
+
 ## v0.97.0
 
 A verification check `amont run --stamp <gate>` that exits 4 only because its
