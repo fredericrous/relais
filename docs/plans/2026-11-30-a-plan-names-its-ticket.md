@@ -1,7 +1,7 @@
 ---
 canonical: decisions:docs/plans/2026-11-30-a-plan-names-its-ticket.md
 phases: [3]
-status: active
+status: done
 ---
 Part of [A plan names its ticket, and claim sees it](https://github.com/fredericrous/decisions/blob/main/docs/plans/2026-11-30-a-plan-names-its-ticket.md).
 This repository carries Phase 3: `relais programme claim` and `next --claim`
@@ -25,7 +25,7 @@ silence).
 
 ## Verification
 
-Observed 2026-11-30: `cargo test -p relais --test programme_claims` 35 passed (new cases: holder exit 3, `[]`, own worktree, own claim never asks, `--steal`, plan-id exemption, `next --claim` skip and occupied programme, absent/exit/deadline/no-`tickets` "could not ask", no orphan); `cargo test -p relais --lib install::` 87 passed; clippy clean. Not yet done: the real-machine scratch-worktree claim.
+Observed 2026-11-30: `cargo test -p relais --test programme_claims` 36 passed (new cases: a person-owned held ticket still occupies its programme, holder exit 3, `[]`, own worktree, own claim never asks, `--steal`, plan-id exemption, `next --claim` skip and occupied programme, absent/exit/deadline/no-`tickets` "could not ask", no orphan); `cargo test -p relais --lib install::` 87 passed; clippy clean. Not yet done: the real-machine scratch-worktree claim.
 
 ## Implementation review
 
