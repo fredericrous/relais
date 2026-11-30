@@ -149,7 +149,9 @@ Resolution.
    `relais programme claim <slug> <id> --dir <map dir>` (the map's directory
    `docs/programmes/<slug>`, since the current directory may be another
    repository's worktree), and run it again at each commit on the ticket: it
-   refreshes the claim, which the session's end deletes. Read its exit status:
+   refreshes the claim, which the session's end deletes. The first claim may
+   stay silent for up to 20 s while it asks `greenbelay board` whether a plan
+   on another branch already names the ticket: wait for it. Read its exit status:
    - 0: the ticket is yours; go on.
    - 3: another live session holds it. Run
      `relais programme next --from <repo>:<slug> --claim`, which reserves one
@@ -179,6 +181,8 @@ Resolution.
 3. **Start** the `worktree-task` skill on branch `prog/<slug>/<id>` in the
    map's repository. The branch tells every other session that the ticket
    is in flight, and the skill's board check shows who else works nearby.
+   The plan's front matter carries `ticket: <map-repo>:<slug>/<id>`, so the
+   board shows which plan holds the ticket.
    The `prog/<slug>/<id>` branch is created in the map's repository even
    when the ticket's `repos` name others; work in another repository goes
    on that repository's own branch, named in the Resolution. To give a
@@ -334,7 +338,8 @@ What each agent does, by the ticket's type:
   loop itself, in its own transcript, and messages the driver only at the
   end:
   1. starts `worktree-task` on `prog/<slug>/<id>` and writes the plan as
-     `docs/plans/<date>-<slug>.md`, without plan mode;
+     `docs/plans/<date>-<slug>.md`, without plan mode, with
+     `ticket: <map-repo>:<slug>/<id>` in its front matter;
   2. runs the `plan-review` skill on that file. A `rework` that survives
      round 2 holds the ticket;
   3. lands the plan commit, implements, verifies, and writes the ticket's

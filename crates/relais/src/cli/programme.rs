@@ -5,7 +5,7 @@
 //! programme's files, or origin's default branch through git, and the
 //! branch names git lists in the map's repository.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -15,6 +15,7 @@ use relais::programme::claim;
 use relais::programme::frontier::{due_mark, format_age, is_overdue, is_ready, order_frontier};
 use relais::programme::load::{self, main_checkout, Found, Programme, ProgrammeError, Source};
 use relais::programme::model::Ticket;
+use relais::programme::plan_holder;
 use relais::shared_state::node::NodeError;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -877,14 +878,19 @@ fn dir_argument(dir: Option<&Path>) -> String {
 /// read from.
 struct Loaded {
     state: claim::ProgrammeState,
+    ticket_repos: TicketRepos,
     dir: PathBuf,
 }
+
+/// The repositories the board is asked about for each open ticket of a
+/// programme: the map's own and the ticket's `repos`, by ticket id.
+type TicketRepos = BTreeMap<String, Vec<String>>;
 
 fn programme_state(
     found: &Found,
     store: &claim::Store,
     now: i64,
-) -> Result<claim::ProgrammeState, CliError> {
+) -> Result<(claim::ProgrammeState, TicketRepos), CliError> {
     use relais::programme::model::Status;
     let programme = found.load().map_err(programme_error)?;
     let standings = programme
@@ -894,7 +900,19 @@ fn programme_state(
     let mut ready: Vec<&Ticket> =
         relais::programme::frontier::ready_tickets(&programme, &standings).collect();
     order_frontier(&mut ready, |ticket| ticket.due);
-    Ok(claim::ProgrammeState {
+    let ticket_repos: TicketRepos = programme
+        .tickets
+        .values()
+        .filter(|ticket| ticket.status == Status::Open)
+        .map(|ticket| {
+            let mut repos = programme.repos_of(ticket);
+            repos.push(programme.default_repo());
+            repos.sort();
+            repos.dedup();
+            (ticket.id.clone(), repos)
+        })
+        .collect();
+    let state = claim::ProgrammeState {
         repo: dir_name(&programme.repo_dir),
         repo_path: programme.repo_dir.display().to_string(),
         slug: programme.slug.clone(),
@@ -932,7 +950,8 @@ fn programme_state(
             })
             .map(|(id, _)| id.clone())
             .collect(),
-    })
+    };
+    Ok((state, ticket_repos))
 }
 
 /// The programme `slug` of the repository `dir` is inside (default: the
@@ -955,8 +974,10 @@ fn claim_target(
         .find(|candidate| candidate.is_dir())
         .unwrap_or(&candidates[1]);
     let found = resolve_dir(programme_dir, Fetch::LastFetch)?;
+    let (state, ticket_repos) = programme_state(&found, store, now)?;
     Ok(Loaded {
-        state: programme_state(&found, store, now)?,
+        state,
+        ticket_repos,
         dir: programme_dir.clone(),
     })
 }
@@ -973,6 +994,7 @@ pub(crate) fn claim_command(
     let now = now_unix();
     let Loaded {
         state,
+        ticket_repos,
         dir: programme_dir,
     } = claim_target(slug, dir, &store, now)?;
     let repo = &state.repo;
@@ -992,6 +1014,42 @@ pub(crate) fn claim_command(
         "relais programme claim {slug} {id}{}{steal_flag}",
         dir_argument(dir)
     );
+    if matches!(contest, claim::Contest::Refuse)
+        && !state.branch_held.contains(id)
+        && !holds_own_claim(&store, &state, id, &session, now)?
+    {
+        let repos = ticket_repos.get(id).cloned().unwrap_or_default();
+        let key = plan_holder::ticket_key(&state.repo, slug, id);
+        let own_branch = format!("prog/{slug}/{id}");
+        let holder = ask_plan_holders(&repos, std::slice::from_ref(&key), id)
+            .and_then(|entries| first_holder(&entries, &key, &own_branch));
+        if let Some(holder) = holder {
+            // The board answered without the lock; whether this session has
+            // taken the claim meanwhile is read under it.
+            let own_now = match store.lock(&state.key, claim::LOCK_WAIT, now) {
+                Ok(_lock) => holds_own_claim(&store, &state, id, &session, now)?,
+                Err(error) => return claim_outcome(error, &retry),
+            };
+            if !own_now {
+                eprintln!(
+                    "relais: {} {slug} {id} is held by {}",
+                    state.repo,
+                    holder_name(&holder)
+                );
+                eprintln!("{}", holder_details(&holder));
+                eprintln!(
+                    "next: relais programme next --from {}:{slug} --claim",
+                    state.repo
+                );
+                eprintln!("to take it over (only when the person says so):");
+                eprintln!(
+                    "relais programme claim {slug} {id}{} --steal",
+                    dir_argument(dir)
+                );
+                return Ok(CliOutcome::Blocked);
+            }
+        }
+    }
     let shared = super::ctx::shared_state()?;
     match take_ticket(&*shared, &store, &state, id, &session, contest, now)? {
         Err(error) => claim_outcome(error, &retry),
@@ -1087,6 +1145,85 @@ fn claimed_line(
         }
         (claim::Acquired::Stole, None) => format!("took {repo} {slug} {id} (--steal)"),
     }
+}
+
+/// Whether `session` holds a live claim on `id` of `state`'s programme: the
+/// board is never asked then.
+fn holds_own_claim(
+    store: &claim::Store,
+    state: &claim::ProgrammeState,
+    id: &str,
+    session: &str,
+    now: i64,
+) -> Result<bool, CliError> {
+    let holds = store.holds(&state.key, now).map_err(claim_io)?;
+    Ok(holds.get(id).is_some_and(|hold| {
+        matches!(&hold.holder, claim::Holder::Session { id: holder, .. } if holder == session)
+    }))
+}
+
+/// Asks greenbelay's board, once, who works on `keys` (see
+/// [`plan_holder`]). Any reason it cannot answer is one stderr line naming
+/// `label`, and `None`: the caller goes on, since every part is optional.
+fn ask_plan_holders(
+    repos: &[String],
+    keys: &[String],
+    label: &str,
+) -> Option<Vec<plan_holder::Entry>> {
+    let setting = std::env::var("RELAIS_BOARD_TIMEOUT").ok();
+    let (timeout, warning) = plan_holder::board_timeout(setting.as_deref());
+    if let Some(warning) = warning {
+        eprintln!("relais: {warning}");
+    }
+    match plan_holder::ask_board(repos, keys, timeout) {
+        Ok(entries) => Some(entries),
+        Err(why) => {
+            eprintln!("relais: could not ask greenbelay board who holds {label}: {why}");
+            None
+        }
+    }
+}
+
+/// The entry of `entries` that holds `key` for a session working in the
+/// current directory, with its exemption notes printed.
+fn first_holder(
+    entries: &[plan_holder::Entry],
+    key: &str,
+    own_branch: &str,
+) -> Option<plan_holder::Entry> {
+    let cwd = std::env::current_dir().ok()?;
+    let holders = plan_holder::holders_of(entries, key, own_branch, &cwd);
+    for note in &holders.notes {
+        eprintln!("relais: {note}");
+    }
+    holders.held.first().map(|entry| (*entry).clone())
+}
+
+/// `<repo>:<branch>` of a board entry.
+fn holder_name(entry: &plan_holder::Entry) -> String {
+    format!(
+        "{}:{}",
+        entry.repo,
+        entry.branch.as_deref().unwrap_or("(detached)")
+    )
+}
+
+/// The indented lines under a board holder's first line.
+fn holder_details(entry: &plan_holder::Entry) -> String {
+    let mut lines = Vec::new();
+    if let Some(plan) = entry.plans.first() {
+        lines.push(format!("  plan: {plan}"));
+    }
+    let live = if entry.session_live {
+        " (session live)"
+    } else {
+        ""
+    };
+    let age = entry.tip_age_secs.map_or_else(String::new, |secs| {
+        format!(", last commit {} ago", format_age(secs))
+    });
+    lines.push(format!("  worktree: {}{live}{age}", entry.path.display()));
+    lines.join("\n")
 }
 
 /// The line a refused claim prints first, after `relais: `.
@@ -1736,18 +1873,22 @@ pub(crate) fn next_command(
         }
     }
     let mut states = Vec::new();
+    let mut ticket_repos: BTreeMap<(String, String), TicketRepos> = BTreeMap::new();
     for (found, state) in founds.iter().zip(par_map(&founds, |found| {
         programme_state(found, &store, now)
     })) {
         match state {
-            Ok(state) => states.push(state),
+            Ok((state, repos)) => {
+                ticket_repos.insert((state.repo.clone(), state.slug.clone()), repos);
+                states.push(state);
+            }
             Err(error) => {
                 eprintln!("relais: {}: {error}", found.dir().display());
                 load_failed = true;
             }
         }
     }
-    let from_state = match from {
+    let mut from_state = match from {
         Some((repo, slug)) => {
             let Some(position) = states
                 .iter()
@@ -1770,6 +1911,13 @@ pub(crate) fn next_command(
         }
         None => None,
     };
+    if reserving.is_some() {
+        let scope: Vec<&mut claim::ProgrammeState> = match from_state.as_mut() {
+            Some(state) => vec![state],
+            None => states.iter_mut().collect(),
+        };
+        set_plan_held_aside(scope, &ticket_repos, &store, now);
+    }
     // The same command, so a pasted retry claims for the same session.
     let retry = format!(
         "relais programme next{}{} --root {}{}{}",
@@ -1852,6 +2000,64 @@ pub(crate) fn next_command(
             print_stdout(&parked_output(next_due, &elsewhere, partial, format))?;
             Ok(CliOutcome::Parked)
         }
+    }
+}
+
+/// `next --claim`: one question to the board for every open ticket of the
+/// programmes `next` may enter, then each ticket it names a holder for is
+/// treated like one a `prog/` branch works: it leaves the ready list, and its
+/// programme counts as occupied. A ticket this session holds, or that a
+/// branch or a claim already holds (this session's own claims included),
+/// is not asked about.
+fn set_plan_held_aside(
+    scope: Vec<&mut claim::ProgrammeState>,
+    ticket_repos: &BTreeMap<(String, String), TicketRepos>,
+    store: &claim::Store,
+    now: i64,
+) {
+    let mut repos = BTreeSet::new();
+    let mut asked: Vec<(usize, String, String)> = Vec::new();
+    for (position, state) in scope.iter().enumerate() {
+        // An unreadable claim directory is reported by `claim::next` itself.
+        let held = store.held_ids(&state.key, now).unwrap_or_default();
+        let Some(repos_of) = ticket_repos.get(&(state.repo.clone(), state.slug.clone())) else {
+            continue;
+        };
+        for (id, wanted) in repos_of {
+            if state.branch_held.contains(id) || held.contains(id) || !state.open.contains_key(id) {
+                continue;
+            }
+            repos.extend(wanted.iter().cloned());
+            asked.push((
+                position,
+                id.clone(),
+                plan_holder::ticket_key(&state.repo, &state.slug, id),
+            ));
+        }
+    }
+    if asked.is_empty() {
+        return;
+    }
+    let repos: Vec<String> = repos.into_iter().collect();
+    let keys: Vec<String> = asked.iter().map(|(_, _, key)| key.clone()).collect();
+    let Some(entries) = ask_plan_holders(&repos, &keys, "the candidates") else {
+        return;
+    };
+    let mut scope = scope;
+    for (position, id, key) in asked {
+        let state = &mut *scope[position];
+        let own_branch = format!("prog/{}/{id}", state.slug);
+        let Some(holder) = first_holder(&entries, &key, &own_branch) else {
+            continue;
+        };
+        eprintln!(
+            "relais: skipped {} {} {id}: held by {}",
+            state.repo,
+            state.slug,
+            holder_name(&holder)
+        );
+        state.ready.retain(|ticket| ticket.id != id);
+        state.branch_held.insert(id);
     }
 }
 
