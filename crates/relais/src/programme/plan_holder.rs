@@ -162,8 +162,7 @@ pub fn ask_board(
         std::thread::spawn(move || {
             let mut bytes = Vec::new();
             let read = stdout.read_to_end(&mut bytes).map(|_| bytes);
-            // A closed channel means the caller gave up on the answer.
-            let _ = sender.send(read);
+            let _ = sender.send(read); // a closed channel means the caller gave up
         });
     }
     let status = loop {
@@ -271,8 +270,8 @@ pub fn parse_board(text: &str) -> Result<Vec<Entry>, CouldNotAsk> {
     Ok(entries)
 }
 
-fn strings_of(value: Option<&Value>) -> Vec<String> {
-    value
+fn strings_of(field: Option<&Value>) -> Vec<String> {
+    field
         .and_then(Value::as_array)
         .map(|items| {
             items
@@ -316,7 +315,9 @@ pub fn holders_of<'a>(
     let own: Vec<&Entry> = naming
         .iter()
         .copied()
-        .filter(|entry| cwd.starts_with(canonical(&entry.path)))
+        .filter(|entry| {
+            !entry.path.as_os_str().is_empty() && cwd.starts_with(canonical(&entry.path))
+        })
         .collect();
     let own_plan_ids: Vec<&str> = own
         .iter()
@@ -324,14 +325,14 @@ pub fn holders_of<'a>(
         .filter(|plan| plan.key == key)
         .filter_map(|plan| plan.plan_id.as_deref())
         .collect();
-    let mut result = Holders::default();
+    let mut holders = Holders::default();
     for entry in &own {
         if entry
             .tickets
             .iter()
             .any(|plan| plan.key == key && plan.plan_id.is_none())
         {
-            result.notes.push(format!(
+            holders.notes.push(format!(
                 "the plan of {} for {key} has no plan-id: no other entry is treated as this session's own",
                 entry.path.display()
             ));
@@ -347,10 +348,10 @@ pub fn holders_of<'a>(
                         .is_some_and(|id| own_plan_ids.contains(&id))
             });
         if !is_own {
-            result.held.push(entry);
+            holders.held.push(entry);
         }
     }
-    result
+    holders
 }
 
 fn is_branch(entry: &Entry, branch: &str) -> bool {
@@ -383,6 +384,13 @@ mod tests {
             tip_age_secs: Some(60),
             session_live: true,
         }
+    }
+
+    #[test]
+    fn an_entry_without_a_path_is_never_the_sessions_own() {
+        let nameless = [entry("", "feat/x", "m:s/t1", Some("p-1"))];
+        let found = holders_of(&nameless, "m:s/t1", "prog/s/t1", Path::new("/any/cwd"));
+        assert_eq!(found.held.len(), 1);
     }
 
     #[test]

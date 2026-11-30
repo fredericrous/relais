@@ -1016,6 +1016,7 @@ pub(crate) fn claim_command(
     );
     if matches!(contest, claim::Contest::Refuse)
         && !state.branch_held.contains(id)
+        && ticket_repos.contains_key(id)
         && !holds_own_claim(&store, &state, id, &session, now)?
     {
         let repos = ticket_repos.get(id).cloned().unwrap_or_default();

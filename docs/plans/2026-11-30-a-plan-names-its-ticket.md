@@ -17,3 +17,20 @@ silence).
 ## Code review
 
 - relais: backend, lang:rust, unix, architect (tui left out: stderr lines only, with no screen or interaction)
+
+## Decision log
+
+- 2026-11-30 — The board's holds are applied in `cli/programme.rs` (`set_plan_held_aside`, ready and `branch_held`), not in `claim.rs` `next_in`/`next_anywhere`, which are unchanged: same behaviour, the board question stays out of the pure claim logic.
+- 2026-11-30 — A plan holder never expires on its own; `--steal` takes it over, as the canonical plan accepts.
+
+## Verification
+
+Observed 2026-11-30: `cargo test -p relais --test programme_claims` 35 passed (new cases: holder exit 3, `[]`, own worktree, own claim never asks, `--steal`, plan-id exemption, `next --claim` skip and occupied programme, absent/exit/deadline/no-`tickets` "could not ask", no orphan); `cargo test -p relais --lib install::` 87 passed; clippy clean. Not yet done: the real-machine scratch-worktree claim.
+
+## Implementation review
+
+- implementation-review: approve-with-changes; fixed `let _` reason on its line, `value`/`result` names; deliberate: other candidates fine; `next` holds live in the cli.
+- backend: approve-with-changes; fixed ticket id without repos skips the question; deliberate: no expiry for a plan holder, cwd read failure goes on.
+- lang:rust: approve-with-changes; fixed an entry without a path is never own (test added); deliberate: error-type polish.
+- unix: approve-with-changes; deliberate: Ctrl-C during the board question leaves it up to 20 s (read-only), no tty notice.
+- architect: approve-with-changes; deliberate: adapter split and env read at the entry points left for a later change.
