@@ -9,8 +9,8 @@
 use std::path::Path;
 
 use super::clean_relative;
-use crate::ids::sha256_hex;
 use crate::policy::HoldoutDecl;
+use greenlift_core::ids::sha256_hex;
 
 /// The formula a fingerprint was computed with; it prefixes the fingerprint.
 pub const FINGERPRINT_VERSION: u32 = 1;
@@ -250,8 +250,8 @@ mod tests {
         .expect("a declaration")
     }
 
-    fn tree(files: &[(&str, &str)]) -> crate::test_support::TempDir {
-        let dir = crate::test_support::temp_dir("fingerprint");
+    fn tree(files: &[(&str, &str)]) -> greenlift_core::test_support::TempDir {
+        let dir = greenlift_core::test_support::temp_dir("fingerprint");
         for (path, content) in files {
             let file = dir.join(path);
             std::fs::create_dir_all(file.parent().expect("parent")).expect("dirs");

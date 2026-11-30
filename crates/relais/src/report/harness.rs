@@ -33,10 +33,10 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 
 use super::repairs::window_repairs;
-use crate::ids::RunId;
 use crate::ledger::{Ledger, LedgerError, UnitUsage};
-use crate::lifecycle::{Reason, State, UsagePhase};
-use crate::money::CostCompleteness;
+use greenlift_core::ids::RunId;
+use greenlift_core::lifecycle::{Reason, State, UsagePhase};
+use greenlift_core::money::CostCompleteness;
 
 /// The model label of a step no usage row named a model for.
 const UNKNOWN_MODEL: &str = "unknown";
@@ -327,16 +327,16 @@ impl HarnessReport {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ids::PackageId;
-    use crate::ids::{DispatchId, TaskId};
     use crate::ledger::{now_rfc3339, ChildOf, Transition, UsageEvent};
-    use crate::money::{CostKind, MicroUsd};
     use crate::route::RoutedBy;
+    use greenlift_core::ids::PackageId;
+    use greenlift_core::ids::{DispatchId, TaskId};
+    use greenlift_core::money::{CostKind, MicroUsd};
 
     use serde_json::json;
 
-    fn open(label: &str) -> (Ledger, crate::test_support::TempDir) {
-        let dir = crate::test_support::temp_dir(label);
+    fn open(label: &str) -> (Ledger, greenlift_core::test_support::TempDir) {
+        let dir = greenlift_core::test_support::temp_dir(label);
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
         (ledger, dir)
     }
@@ -797,7 +797,7 @@ mod tests {
     /// then passed clean was caught by review.
     #[test]
     fn a_review_repair_run_that_passes_counts_as_caught_by_review() {
-        let dir = crate::test_support::temp_dir("harness-review-repair");
+        let dir = greenlift_core::test_support::temp_dir("harness-review-repair");
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
         let run = RunId::from_stored("run-h");
         ledger

@@ -10,8 +10,8 @@ use std::collections::HashMap;
 use std::fmt;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use crate::orchestration::transcript::{parse_tool_events, ToolEvent, ToolOutcome};
 use crate::router::capture::redact;
+use greenlift_core::orchestration::transcript::{parse_tool_events, ToolEvent, ToolOutcome};
 
 pub const DEFAULT_LOOP_THRESHOLD: u32 = 3;
 pub const MIN_LOOP_THRESHOLD: u32 = crate::policy::MIN_LOOP_THRESHOLD;

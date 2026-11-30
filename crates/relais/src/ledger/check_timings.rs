@@ -6,7 +6,7 @@
 
 use rusqlite::params;
 
-use crate::ids::RunId;
+use greenlift_core::ids::RunId;
 
 use super::{Ledger, Result};
 
@@ -180,10 +180,10 @@ fn nearest_rank(sorted: &[u64], p: usize) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ids::TaskId;
+    use greenlift_core::ids::TaskId;
 
-    fn ledger_with_run() -> (Ledger, RunId, crate::test_support::TempDir) {
-        let dir = crate::test_support::short_temp_dir("timings");
+    fn ledger_with_run() -> (Ledger, RunId, greenlift_core::test_support::TempDir) {
+        let dir = greenlift_core::test_support::short_temp_dir("timings");
         let ledger = Ledger::open(&dir.to_path_buf().join("ledger.sqlite")).expect("ledger");
         let run = RunId::from_stored("run-timings");
         ledger

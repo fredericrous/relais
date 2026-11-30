@@ -3,9 +3,9 @@
 // The fingerprint never changes how a run ends: it adds evidence rows.
 
 use super::*;
-use crate::homeprint::{Cause, Change, Drift};
 use crate::ledger::EvidenceKind;
 use crate::policy::MachineSettings;
+use greenlift_core::homeprint::{Cause, Change, Drift};
 use std::collections::BTreeMap;
 
 /// A machine whose home directory is a scratch one, with `.gitconfig` in it.
@@ -156,7 +156,7 @@ fn a_superseded_run_still_records_the_home_drift() {
         let reaper = Ledger::open(&ledger_path).expect("second connection");
         reaper
             .record_transition(&crate::ledger::Transition {
-                run_id: crate::ids::RunId::from_stored(&run),
+                run_id: greenlift_core::ids::RunId::from_stored(&run),
                 attempt_id: None,
                 from_state: Some(State::Running),
                 to_state: State::Interrupted,
@@ -203,18 +203,18 @@ fn the_status_report_ends_with_the_follow_up() {
     );
     let (drifts, problems) = crate::runner::drifts_of_run(&fixture.ledger, &outcome.run_id);
     assert_eq!(problems, Vec::<String>::new());
-    let heading = crate::homeprint::STATUS_HEADING;
-    let status = crate::homeprint::report(&drifts, heading, Some(&home));
+    let heading = greenlift_core::homeprint::STATUS_HEADING;
+    let status = greenlift_core::homeprint::report(&drifts, heading, Some(&home));
     assert_eq!(status.first().map(String::as_str), Some(heading));
     assert_eq!(
         status.last().map(String::as_str),
-        crate::homeprint::FOLLOW_UP.last().copied()
+        greenlift_core::homeprint::FOLLOW_UP.last().copied()
     );
     // The fixed lines fit 80 columns; a path line is as long as its path
     // (absolute on Windows).
     assert!(
         std::iter::once(heading)
-            .chain(crate::homeprint::FOLLOW_UP)
+            .chain(greenlift_core::homeprint::FOLLOW_UP)
             .all(|line| line.chars().count() <= 80),
         "{status:?}"
     );
@@ -313,7 +313,7 @@ fn a_path_unreadable_before_and_after_prints_the_not_watched_line() {
     );
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).ok(); // so the cleanup below can remove it
     let drifts = drifts_of(&fixture, &outcome);
-    let lines = crate::homeprint::report(&drifts, "heading", Some(&home));
+    let lines = greenlift_core::homeprint::report(&drifts, "heading", Some(&home));
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(
         lines[0].starts_with("not watched (unreadable): "),
@@ -421,9 +421,9 @@ fn writer_cause(name: &str) -> Option<Cause> {
 /// snapshot records: macOS resolves `/var` to `/private/var`, Windows may
 /// keep an 8.3 short name, and `canonicalize` would differ from both.
 fn repo_config_path(fixture: &Fixture) -> PathBuf {
-    match crate::homeprint::repo_config(&fixture.repo) {
-        crate::homeprint::RepoConfig::At(path) => path,
-        crate::homeprint::RepoConfig::Unresolved(path) => {
+    match greenlift_core::homeprint::repo_config(&fixture.repo) {
+        greenlift_core::homeprint::RepoConfig::At(path) => path,
+        greenlift_core::homeprint::RepoConfig::Unresolved(path) => {
             panic!(
                 "git could not name the fixture's config: {}",
                 path.display()

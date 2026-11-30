@@ -50,7 +50,7 @@
 
 use std::path::PathBuf;
 
-use relais::paths;
+use greenlift_core::paths;
 
 /// How a command ended, independent of how it is reported. Every value
 /// the process can exit with is a variant here; nothing else constructs

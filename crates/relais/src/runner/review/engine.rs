@@ -7,12 +7,12 @@ use crate::backend::{LaunchResult, LaunchSpec};
 use crate::context::candidates::parse_rulings;
 use crate::context::GuidanceGap;
 use crate::ledger::{EvidenceKind, Ledger, UsageEvent};
-use crate::money::MicroUsd;
-use crate::procs::Ended;
-use crate::protocol::{AgentKind, Event};
 use crate::route::RungIndex;
 use crate::verify;
 use crate::workspace;
+use greenlift_core::money::MicroUsd;
+use greenlift_core::procs::Ended;
+use greenlift_core::protocol::{AgentKind, Event};
 
 use super::candidates::{
     append_rulings, candidates_block, candidates_unavailable_line, utc_seconds, CandidatesRun,
@@ -457,7 +457,7 @@ impl<'a> RunEngine<'a> {
             outcome,
             cause,
             dispatch_id: Some(dispatch_id),
-            result_sha256: Some(crate::ids::sha256_hex(text.as_bytes())),
+            result_sha256: Some(greenlift_core::ids::sha256_hex(text.as_bytes())),
             result_path: kept_at,
         }
     }

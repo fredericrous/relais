@@ -7,8 +7,8 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
 
-use relais::native::{agent_type, agent_types, kind_word};
-use relais::protocol::AgentKind;
+use greenlift_core::native::{agent_type, agent_types, kind_word};
+use greenlift_core::protocol::AgentKind;
 
 fn agents_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../claude-plugin/agents")

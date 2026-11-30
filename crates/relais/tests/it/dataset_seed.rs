@@ -8,14 +8,14 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 
-use relais::paths::{LEDGER_FILE, SHM_SUFFIX, WAL_SUFFIX};
-use relais::test_support::short_temp_dir;
+use greenlift_core::paths::{LEDGER_FILE, SHM_SUFFIX, WAL_SUFFIX};
+use greenlift_core::test_support::short_temp_dir;
 use serde_json::Value;
 
 const BIN: &str = env!("CARGO_BIN_EXE_relais");
 
 struct World {
-    _scratch: relais::test_support::TempDir,
+    _scratch: greenlift_core::test_support::TempDir,
     root: PathBuf,
     state: PathBuf,
     _permit: common::WorldPermit,

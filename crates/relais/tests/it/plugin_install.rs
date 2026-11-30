@@ -13,8 +13,8 @@ use crate::fake_bin;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
-use relais::ids::sha256_hex;
-use relais::test_support::short_temp_dir;
+use greenlift_core::ids::sha256_hex;
+use greenlift_core::test_support::short_temp_dir;
 
 const BIN: &str = env!("CARGO_BIN_EXE_relais");
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -36,7 +36,7 @@ exit 0
 "#;
 
 struct World {
-    _scratch: relais::test_support::TempDir,
+    _scratch: greenlift_core::test_support::TempDir,
     root: PathBuf,
     /// The fake's directory: its `claude`, `argv.log`, `list.json`, `fail`.
     fake: PathBuf,

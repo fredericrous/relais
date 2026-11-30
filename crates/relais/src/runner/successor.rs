@@ -8,13 +8,13 @@
 
 use std::path::Path;
 
-use crate::contract::{ContractError, Review, TaskContract};
-use crate::ids::RunId;
 use crate::ledger::{IntentReview, Ledger, LedgerError, NewIntent};
-use crate::lifecycle::{Reason, State};
 use crate::policy::VerificationProfile;
 use crate::verify::classify_verification_inputs;
 use crate::workspace::is_protected_path;
+use greenlift_core::contract::{ContractError, Review, TaskContract};
+use greenlift_core::ids::RunId;
+use greenlift_core::lifecycle::{Reason, State};
 
 use super::candidate::{self, Refusal, Resolution, Source};
 use super::RunError;
@@ -217,7 +217,7 @@ pub enum WidenRule {
     Small(Vec<ScopeChange>),
 }
 
-pub use crate::lifecycle::{
+pub use greenlift_core::lifecycle::{
     CODE_TIMED_OUT_VERIFY_QUEUED, CODE_WIDENED_FOR_TESTS, CODE_WIDENED_SMALL,
 };
 
@@ -255,7 +255,7 @@ impl WidenRule {
 pub struct Settled {
     pub code: &'static str,
     pub sentence: String,
-    pub successor: crate::protocol::SuccessorRef,
+    pub successor: greenlift_core::protocol::SuccessorRef,
 }
 
 /// Whether a scope overflow is one relais may widen itself, and by which

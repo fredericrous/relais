@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::Mode;
-use crate::procs::{run_with_timeout, Ended};
+use greenlift_core::procs::{run_with_timeout, Ended};
 
 /// The marketplace relais registers, and the plugin it holds.
 pub const MARKETPLACE: &str = "relais-local";
@@ -658,7 +658,7 @@ mod tests {
 
     #[test]
     fn the_marketplace_names_the_plugin_it_holds() {
-        let dir = crate::test_support::temp_dir("marketplace");
+        let dir = greenlift_core::test_support::temp_dir("marketplace");
         write_marketplace(&dir).expect("write");
         let manifest: serde_json::Value = serde_json::from_str(
             &std::fs::read_to_string(dir.join(".claude-plugin/marketplace.json")).expect("read"),
@@ -678,7 +678,7 @@ mod tests {
 
     #[test]
     fn a_rewritten_marketplace_drops_what_an_earlier_relais_shipped() {
-        let dir = crate::test_support::temp_dir("marketplace-rewrite");
+        let dir = greenlift_core::test_support::temp_dir("marketplace-rewrite");
         let stale = dir.join("plugins/relais/hooks/retired.ts");
         std::fs::create_dir_all(stale.parent().expect("parent")).expect("mkdir");
         std::fs::write(&stale, "old").expect("write");

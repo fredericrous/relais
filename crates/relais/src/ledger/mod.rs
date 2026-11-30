@@ -270,7 +270,7 @@ impl Ledger {
     fn write_tx(&self) -> Result<Transaction<'_>> {
         // The failpoint a test arms to meet a full disk at a ledger write
         // (SPEC §10); nothing in a release build.
-        crate::storage_full::at(crate::storage_full::Site::Ledger)?;
+        greenlift_core::storage_full::at(greenlift_core::storage_full::Site::Ledger)?;
         Ok(Transaction::new_unchecked(
             &self.conn,
             TransactionBehavior::Immediate,
@@ -304,10 +304,10 @@ impl Ledger {
 mod tests {
     use super::test_support::{dispatch, event, run, task, temp_dir, temp_ledger};
     use super::*;
-    use crate::ids::Pid;
-    use crate::lifecycle::{Reason, State, UsagePhase};
-    use crate::money::{CostCompleteness, MicroUsd};
     use crate::route::RoutedBy;
+    use greenlift_core::ids::Pid;
+    use greenlift_core::lifecycle::{Reason, State, UsagePhase};
+    use greenlift_core::money::{CostCompleteness, MicroUsd};
     use rusqlite::params;
 
     /// A second connection with an open read transaction keeps the log
@@ -887,7 +887,10 @@ mod tests {
     fn nothing_a_model_can_reach_names_a_trials_arm() {
         // The same function the negative controls below run on fixture
         // trees, so what they prove holds for this check too.
-        if let Err(e) = check_arm_boundary(std::path::Path::new(env!("CARGO_MANIFEST_DIR"))) {
+        // The contract tree moved to `greenlift-core`: the boundary reads it there.
+        let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let contract = manifest.join("../greenlift-core/src/contract");
+        if let Err(e) = check_arm_boundary_with(manifest, &contract) {
             panic!("{e}");
         }
     }
@@ -1030,7 +1033,7 @@ mod tests {
 
     /// Writes `files` (relative path, text) under a fresh `src/` in a
     /// temp directory and returns it.
-    fn fixture_src(label: &str, files: &[(&str, String)]) -> crate::test_support::TempDir {
+    fn fixture_src(label: &str, files: &[(&str, String)]) -> greenlift_core::test_support::TempDir {
         let dir = temp_dir(label);
         for (rel, text) in files {
             let p = dir.join("src").join(rel);
@@ -1042,9 +1045,16 @@ mod tests {
 
     /// Both checks over the crate (or fixture) rooted at `dir`.
     fn check_arm_boundary(dir: &std::path::Path) -> std::result::Result<(), String> {
+        check_arm_boundary_with(dir, &dir.join("src/contract"))
+    }
+
+    fn check_arm_boundary_with(
+        dir: &std::path::Path,
+        contract_root: &std::path::Path,
+    ) -> std::result::Result<(), String> {
         let src = dir.join("src");
         let cli = read_rs_tree(&src, &cli_roots(&src), "the binary CLI tree")?;
-        let contract = read_rs_tree(&src, &[src.join("contract")], "the contract tree")?;
+        let contract = read_rs_tree(&src, &[contract_root.to_path_buf()], "the contract tree")?;
         let ledger = read_rs_tree(&src, &[src.join("ledger")], "the ledger tree")?;
         check_unreachable_identifiers(&cli, &contract)?;
         check_replay_trial_declaration(&ledger)

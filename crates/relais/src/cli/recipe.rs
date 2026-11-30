@@ -6,13 +6,13 @@ use super::ctx::tuning_bounds;
 use super::outcome::operational;
 use super::outcome::CliError;
 use super::outcome::CliOutcome;
+use greenlift_core::paths;
 use relais::learn::comparison::evaluate_candidate;
 use relais::learn::comparison::DEFAULT_BOOTSTRAP_RESAMPLES;
 use relais::learn::comparison::MIN_PAIRED_TASKS;
 use relais::learn::promote::admit;
 use relais::learn::promote::Amendment;
 use relais::learn::typed_gate;
-use relais::paths;
 use relais::policy::grant_key;
 use relais::policy::RecipeSpec;
 use relais::policy::RepoIdentity;
@@ -23,11 +23,11 @@ use std::path::Path;
 /// `kind` as `list`/`show` print it — never `Debug`'s capitalised
 /// spelling, and named `unset` rather than empty when the recipe leaves
 /// it unspecified.
-pub(crate) fn kind_label(kind: Option<relais::contract::Kind>) -> &'static str {
+pub(crate) fn kind_label(kind: Option<greenlift_core::contract::Kind>) -> &'static str {
     match kind {
         None => "unset",
-        Some(relais::contract::Kind::Change) => "change",
-        Some(relais::contract::Kind::Inspect) => "inspect",
+        Some(greenlift_core::contract::Kind::Change) => "change",
+        Some(greenlift_core::contract::Kind::Inspect) => "inspect",
     }
 }
 
@@ -152,7 +152,7 @@ pub(crate) fn recipe_show_command(name: &str) -> Result<CliOutcome, CliError> {
 #[derive(Serialize)]
 pub(crate) struct RecipeSpecFull {
     name: String,
-    kind: Option<relais::contract::Kind>,
+    kind: Option<greenlift_core::contract::Kind>,
     scope_within: Vec<String>,
     tier: relais::policy::Tier,
     revision: u32,
@@ -160,8 +160,8 @@ pub(crate) struct RecipeSpecFull {
     models: Option<std::collections::BTreeMap<relais::policy::Tier, relais::policy::ModelProfile>>,
     execution: Option<relais::policy::ExecutionPolicy>,
     context: Option<relais::policy::ContextPolicy>,
-    review: Option<relais::contract::Review>,
-    task_type: Vec<relais::contract::TaskType>,
+    review: Option<greenlift_core::contract::Review>,
+    task_type: Vec<greenlift_core::contract::TaskType>,
     requires_design: bool,
 }
 
@@ -733,9 +733,9 @@ tier = "research"
     /// printed as pinned, exit `Blocked`.
     #[test]
     fn evaluate_refuses_a_held_arm_with_blocked() {
-        use relais::ids::{DispatchId, RunId, TaskId, TrialId};
+        use greenlift_core::ids::{DispatchId, RunId, TaskId, TrialId};
         use relais::ledger::{NewReplayTrial, TrialCost, TrialOutcome};
-        let dir = relais::test_support::short_temp_dir("recipe-held");
+        let dir = greenlift_core::test_support::short_temp_dir("recipe-held");
         let ledger = relais::ledger::Ledger::open_with_clock(
             &dir.join("ledger.sqlite"),
             Box::new(relais::ledger::FixedClock::new([
@@ -759,7 +759,7 @@ tier = "research"
                     None,
                     &task,
                     "rk",
-                    Some(relais::contract::TaskType::Feature),
+                    Some(greenlift_core::contract::TaskType::Feature),
                 )
                 .expect("task");
             ledger
@@ -885,7 +885,7 @@ tier = "research"
         gate.waiting.insert(
             ("change-feature".into(), 2),
             typed_gate::Waiting {
-                trial: relais::ids::TrialId::from_stored("trial-7"),
+                trial: greenlift_core::ids::TrialId::from_stored("trial-7"),
                 since: "2026-12-01T00:00:00+00:00".into(),
             },
         );
@@ -959,7 +959,7 @@ tier = "research"
             (
                 "kind",
                 RecipeSpec {
-                    kind: Some(relais::contract::Kind::Change),
+                    kind: Some(greenlift_core::contract::Kind::Change),
                     ..base.clone()
                 },
             ),
@@ -1015,14 +1015,14 @@ tier = "research"
             (
                 "review",
                 RecipeSpec {
-                    review: Some(relais::contract::Review::Required),
+                    review: Some(greenlift_core::contract::Review::Required),
                     ..base.clone()
                 },
             ),
             (
                 "task_type",
                 RecipeSpec {
-                    task_type: vec![relais::contract::TaskType::Feature],
+                    task_type: vec![greenlift_core::contract::TaskType::Feature],
                     ..base.clone()
                 },
             ),

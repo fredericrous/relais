@@ -206,7 +206,7 @@ fn a_run_accepted_after_a_same_tier_repair_settles_accepted_without_escalation()
         .ledger
         .insert_run(&source, "/repo", None, &task, "rk")
         .expect("source run");
-    let trial_id = crate::ids::TrialId::from_stored("trial-repaired");
+    let trial_id = greenlift_core::ids::TrialId::from_stored("trial-repaired");
     fixture
         .ledger
         .insert_replay_trial(&crate::ledger::NewReplayTrial {

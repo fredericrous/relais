@@ -18,9 +18,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::ids::RunId;
 use crate::ledger::{DecisionRecord, EvidenceKind, Ledger, LedgerError};
-use crate::lifecycle::{Reason, State};
+use greenlift_core::ids::RunId;
+use greenlift_core::lifecycle::{Reason, State};
 
 /// What the ledger says about a run's salvage, read before labelling.
 /// Closed, so every labelling site must decide what each case means.
@@ -441,14 +441,14 @@ mod tests {
     /// worker's change, and two later commits: one landing the worker's
     /// change as is (plus more), one landing a rewrite.
     struct Repo {
-        dir: crate::test_support::TempDir,
+        dir: greenlift_core::test_support::TempDir,
         patch: PathBuf,
         contained_sha: String,
         rewritten_sha: String,
     }
 
     fn repo(name: &str) -> Repo {
-        let dir = crate::test_support::temp_dir(name);
+        let dir = greenlift_core::test_support::temp_dir(name);
         let root: PathBuf = dir.to_path_buf();
         run_git(&root, &["init", "-q", "-b", "main"]);
         std::fs::write(root.join("a.txt"), "one\ntwo\nthree\nfour\nfive\n").unwrap();
@@ -561,7 +561,7 @@ mod tests {
 
     #[test]
     fn a_removed_worktree_resolves_to_its_primary_checkout() {
-        let root = crate::test_support::temp_dir("salvage-wt");
+        let root = greenlift_core::test_support::temp_dir("salvage-wt");
         std::fs::create_dir_all(root.join("proj")).unwrap();
         let gone = root.join("proj-wt-task");
         assert_eq!(reachable_repo(&gone), Some(root.join("proj")));

@@ -1,0 +1,48 @@
+[package]
+name = "greenlift-core"
+description = "The lowest layer of relais: ids, contract, acceptance, money, host process facts, the coordinator wire protocol and the lifecycle"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[features]
+# Failure injection and PTY helpers for the tests of crates above this one;
+# never enabled in a release build.
+testing = []
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+globset = "0.4"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+
+rusqlite = { version = "0.41", features = ["bundled"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+# Process handles and the Toolhelp snapshot. Microsoft's own raw bindings,
+# no build script, feature-gated to the modules `procs` touches.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Threading",
+    "Win32_System_Diagnostics_ToolHelp",
+    # LockFileEx: the coordinator's election lock, which the kernel
+    # releases however the daemon dies (C7).
+    "Win32_Storage_FileSystem",
+    # BCryptGenRandom: the decide nonce's OS random bytes (ADR-0004), the
+    # counterpart of /dev/urandom on unix.
+    "Win32_Security_Cryptography",
+] }
+
+[dev-dependencies]
+proptest = "1.11"
+
+[lints]
+workspace = true

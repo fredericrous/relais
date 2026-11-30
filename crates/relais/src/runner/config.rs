@@ -15,10 +15,10 @@ pub struct RunConfig<'a> {
     pub ledger: &'a Ledger,
     /// Where run and dispatch identifiers come from (clock, process id,
     /// sequence), built once at a boundary and passed in.
-    pub ids: &'a crate::ids::IdSource,
+    pub ids: &'a greenlift_core::ids::IdSource,
     /// The home directory and variable lookup the home fingerprint
     /// watches, built once at a boundary.
-    pub home: &'a crate::homeprint::HomeWatch,
+    pub home: &'a greenlift_core::homeprint::HomeWatch,
     pub backend: &'a dyn Backend,
     /// Git, as a port: every repository fact a run reads goes through
     /// it, so a test supplies one and production supplies
@@ -52,14 +52,14 @@ pub struct RunConfig<'a> {
     /// declared task): `None` derives a fresh one at preflight, as
     /// before. Only consulted for a root run — a child always inherits
     /// its parent's task regardless of this field.
-    pub task_override: Option<&'a crate::ids::TaskId>,
+    pub task_override: Option<&'a greenlift_core::ids::TaskId>,
     /// Why this run exists, when it is not ordinary work. Written with
     /// the run row itself, NOT stamped afterwards: a replay stamped after
     /// `execute` returned left money spent under a run the ledger showed
     /// as ordinary whenever `execute` errored or the process was killed,
     /// and no trial to account for it. A run's purpose holds for the
     /// whole run or it is not a purpose.
-    pub purpose: Option<crate::lifecycle::RunPurpose>,
+    pub purpose: Option<greenlift_core::lifecycle::RunPurpose>,
     /// The id this run executes as, when the caller minted it ahead of
     /// `execute` — a live trial row names its own run and is written
     /// before any worker is dispatched. `None` mints one here.
@@ -127,7 +127,7 @@ impl DesignSource<'_> {
 /// too. Both roots stay under the state directory, so nothing escapes
 /// `RELAIS_STATE_DIR`.
 pub fn worktree_root(artifacts_dir: &Path) -> PathBuf {
-    state_sibling(artifacts_dir, crate::paths::WORKTREES_DIR)
+    state_sibling(artifacts_dir, greenlift_core::paths::WORKTREES_DIR)
 }
 
 /// Where a run's throwaway verification worktrees live. Separate from

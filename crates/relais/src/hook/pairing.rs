@@ -11,7 +11,7 @@
 //! spawn each start belongs to.
 
 use crate::admission::Provenance;
-use crate::ids::{AgentId, ToolUseId};
+use greenlift_core::ids::{AgentId, ToolUseId};
 
 use super::event::{HookEvent, ToolCallPhase};
 
@@ -160,7 +160,7 @@ mod tests {
     #[test]
     fn a_spawn_that_never_starts_does_not_steal_the_next_agent() {
         use crate::hook::event::{AgentToolCall, SubagentStart};
-        use crate::ids::{AgentType, SessionId};
+        use greenlift_core::ids::{AgentType, SessionId};
 
         let session_id = SessionId::new("session-invented");
         let call = |tool_use: &str, phase| {
@@ -209,7 +209,7 @@ mod tests {
     #[test]
     fn two_spawns_awaiting_one_start_pair_as_inferred() {
         use crate::hook::event::{AgentToolCall, SubagentStart};
-        use crate::ids::{AgentType, SessionId};
+        use greenlift_core::ids::{AgentType, SessionId};
 
         let session_id = SessionId::new("session-invented");
         let events = vec![

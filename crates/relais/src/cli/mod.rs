@@ -1502,7 +1502,7 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
             workspace,
         } => {
             let host = std::env::var("RELAIS_HOST").ok();
-            let origin = relais::native::RunOrigin {
+            let origin = greenlift_core::native::RunOrigin {
                 protocol,
                 host: host.as_deref(),
             };
@@ -1598,7 +1598,7 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 protocol,
             } => {
                 let host = std::env::var("RELAIS_HOST").ok();
-                let origin = relais::native::RunOrigin {
+                let origin = greenlift_core::native::RunOrigin {
                     protocol,
                     host: host.as_deref(),
                 };
@@ -1827,13 +1827,13 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
 mod tests {
     use super::*;
     use relais::ledger::Ledger;
-    pub(crate) fn temp_ledger(label: &str) -> (Ledger, relais::test_support::TempDir) {
+    pub(crate) fn temp_ledger(label: &str) -> (Ledger, greenlift_core::test_support::TempDir) {
         // Through the shared helper, not a hand-rolled path: this one
         // built its own `relais-main-test-*` directory under the
         // per-user temp root with no guard at all, which is the fourth
         // creator this change had to find — and a grep for
         // `from("/tmp")` does not see it.
-        let dir = relais::test_support::short_temp_dir(&format!("main-{label}"));
+        let dir = greenlift_core::test_support::short_temp_dir(&format!("main-{label}"));
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger opens");
         (ledger, dir)
     }

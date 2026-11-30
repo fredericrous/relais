@@ -184,7 +184,7 @@ pub struct CodeRule {
 
 impl CodeRule {
     pub fn new(id: String, statement: String, body: String) -> Self {
-        let body_sha256 = crate::ids::sha256_hex(body.as_bytes());
+        let body_sha256 = greenlift_core::ids::sha256_hex(body.as_bytes());
         Self {
             id,
             statement,
@@ -847,17 +847,17 @@ pub fn run_tool(
 ) -> Result<String, GuidanceGap> {
     let mut command = std::process::Command::new(program);
     command.args(args).current_dir(dir);
-    match crate::procs::run_with_timeout(command, timeout, None, cancel) {
+    match greenlift_core::procs::run_with_timeout(command, timeout, None, cancel) {
         Ok(end) => match end.ended {
-            crate::procs::Ended::Exited(0) => Ok(end.stdout),
-            crate::procs::Ended::Exited(code) => Err(GuidanceGap::new(
+            greenlift_core::procs::Ended::Exited(0) => Ok(end.stdout),
+            greenlift_core::procs::Ended::Exited(code) => Err(GuidanceGap::new(
                 source,
                 GapCause::Exited(code),
                 format!("{tool} exit {code}"),
             )),
-            ended @ (crate::procs::Ended::TimedOut
-            | crate::procs::Ended::Cancelled
-            | crate::procs::Ended::Signalled) => Err(GuidanceGap::new(
+            ended @ (greenlift_core::procs::Ended::TimedOut
+            | greenlift_core::procs::Ended::Cancelled
+            | greenlift_core::procs::Ended::Signalled) => Err(GuidanceGap::new(
                 source,
                 GapCause::NoAnswer,
                 format!("{tool} did not answer: {}", ended.describe()),
@@ -973,7 +973,7 @@ mod tests {
         assert!(second.statement.starts_with("An error is never"));
         assert_eq!(
             second.body_sha256,
-            crate::ids::sha256_hex(second.body.as_bytes())
+            greenlift_core::ids::sha256_hex(second.body.as_bytes())
         );
     }
 

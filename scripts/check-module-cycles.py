@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Architecture gates over `crates/relais/src`, run by `make lint` and CI.
+"""Architecture gates over `crates/relais/src` and `crates/greenlift-core/src`,
+run by `make lint` and CI.
 
 Two properties that a compiler cannot state and a reviewer cannot keep in
 their head:
@@ -35,7 +36,37 @@ import re
 import sys
 from pathlib import Path
 
-SRC = Path(__file__).resolve().parent.parent / "crates" / "relais" / "src"
+CRATES = Path(__file__).resolve().parent.parent / "crates"
+# Every member's `src`: a module that moved into `greenlift-core` keeps its
+# purity claim, and a gate that read only `relais/src` would drop it silently.
+SRCS = [CRATES / "relais" / "src", CRATES / "greenlift-core" / "src"]
+
+
+def source_files() -> list[Path]:
+    files = []
+    for root in SRCS:
+        found = sorted(root.rglob("*.rs"))
+        if not found:
+            # `rglob` on a missing directory yields nothing and raises
+            # nothing: without this a moved or mistyped root would pass
+            # with fewer modules.
+            raise LayoutProblem(f"{root}: no `.rs` file under this root")
+        files.extend(found)
+    return sorted(files)
+
+
+def root_of(path: Path) -> Path:
+    return next(root for root in SRCS if root in path.parents)
+
+
+def rel(path: Path) -> Path:
+    return path.relative_to(root_of(path))
+
+
+def shown(path: Path) -> str:
+    """The path as a failure message names it: crate first, so a finding in
+    `greenlift-core` is not mistaken for one in `relais`."""
+    return f"{root_of(path).parent.name}/{rel(path)}"
 
 # `main.rs` is the binary crate and `lib.rs` the library root: both are
 # allowed to name every module, and neither is a module anything imports.
@@ -165,7 +196,7 @@ def production_lines(path: Path) -> list[str]:
 
 
 def module_of(path: Path) -> str:
-    return path.relative_to(SRC).parts[0].removesuffix(".rs")
+    return rel(path).parts[0].removesuffix(".rs")
 
 
 def imports(lines: list[str]) -> set[str]:
@@ -183,15 +214,15 @@ def imports(lines: list[str]) -> set[str]:
 def build_graph() -> dict[str, dict[str, set[str]]]:
     """module -> imported module -> the files that import it."""
     graph: dict[str, dict[str, set[str]]] = {}
-    for path in sorted(SRC.rglob("*.rs")):
-        if path.name in ROOTS and path.parent == SRC:
+    for path in source_files():
+        if path.name in ROOTS and path.parent == root_of(path):
             continue
         module = module_of(path)
         edges = graph.setdefault(module, {})
         for target in imports(production_lines(path)):
             if target == module:
                 continue
-            edges.setdefault(target, set()).add(str(path.relative_to(SRC)))
+            edges.setdefault(target, set()).add(str(rel(path)))
     return graph
 
 
@@ -263,9 +294,9 @@ def cycle_edges(
 
 def purity_failures() -> list[str]:
     failures = []
-    for path in sorted(SRC.rglob("*.rs")):
+    for path in source_files():
         module = module_of(path)
-        relative = path.relative_to(SRC).as_posix()
+        relative = rel(path).as_posix()
         pure = module in PURE_MODULES or relative in PURE_FILES
         if not pure or path.name in ROOTS:
             continue
@@ -273,7 +304,7 @@ def purity_failures() -> list[str]:
             for needle, what in IMPURE.items():
                 if needle in line:
                     failures.append(
-                        f"{path.relative_to(SRC)}:{number}: `{module}` reaches "
+                        f"{shown(path)}:{number}: `{module}` reaches "
                         f"{what} (`{needle}`); that belongs in an adapter module"
                     )
     return failures
@@ -287,7 +318,7 @@ def platform_failures() -> list[str]:
     is how the first copy got there.
     """
     failures = []
-    for path in sorted(SRC.rglob("*.rs")):
+    for path in source_files():
         if module_of(path) == PLATFORM_MODULE:
             continue
         for number, raw in enumerate(
@@ -297,7 +328,7 @@ def platform_failures() -> list[str]:
             for needle in PLATFORM_CRATES:
                 if needle in line:
                     failures.append(
-                        f"{path.relative_to(SRC)}:{number}: names `{needle}` "
+                        f"{shown(path)}:{number}: names `{needle}` "
                         f"outside `{PLATFORM_MODULE}.rs`, the one module that "
                         "owns a platform API"
                     )

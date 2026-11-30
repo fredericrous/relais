@@ -19,10 +19,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, OnceLock};
 
-use crate::contract::TaskContract;
-use crate::ids::sha256_hex;
 use crate::policy::{DependencyMode, RepoPolicy};
 use crate::workspace::Git;
+use greenlift_core::contract::TaskContract;
+use greenlift_core::ids::sha256_hex;
 pub use guidance::{
     Guidance, GuidanceGap, GuidanceSource, RankedKey, Relevant, RelevantQuery, RuleRef, Rules,
     GUIDANCE_BUDGET_BYTES,
@@ -318,7 +318,7 @@ const EMBEDDED_FLEET_PACK: &[u8] = include_bytes!("../../../../.adr/packs/decisi
 const FLEET_PACK_FILE: &str = "decisions.pack";
 
 fn default_fleet_cache() -> Option<PathBuf> {
-    crate::paths::state_dir()
+    greenlift_core::paths::state_dir()
         .ok()
         .map(|state| state.join("fleet-decisions"))
 }
@@ -576,9 +576,14 @@ pub fn greentopo_resolve_in(
     if let Some(scope) = scope {
         command.arg("--scope").arg(scope);
     }
-    match crate::procs::run_with_timeout(command, crate::tooling::PROBE_TIMEOUT, None, cancel) {
+    match greenlift_core::procs::run_with_timeout(
+        command,
+        crate::tooling::PROBE_TIMEOUT,
+        None,
+        cancel,
+    ) {
         Ok(end) => match end.ended {
-            crate::procs::Ended::Exited(code) => parse_greentopo_output(code, &end.stdout),
+            greenlift_core::procs::Ended::Exited(code) => parse_greentopo_output(code, &end.stdout),
             other => GreentopoVerdict::ToolFailure {
                 exit: -1,
                 detail: format!(
@@ -587,7 +592,7 @@ pub fn greentopo_resolve_in(
                 ),
             },
         },
-        Err(crate::procs::RunError::Spawn(e))
+        Err(greenlift_core::procs::RunError::Spawn(e))
             if confirmed_absent && e.kind() == std::io::ErrorKind::NotFound =>
         {
             GreentopoVerdict::NotInstalled
@@ -858,7 +863,7 @@ pub enum DesignError {
     /// A design file handed in from disk ([`read_design_file`]) that
     /// could not be read.
     FileUnreadable { path: String, detail: String },
-    /// Over [`crate::contract::MAX_DESIGN_BYTES`].
+    /// Over [`greenlift_core::contract::MAX_DESIGN_BYTES`].
     TooLarge { path: String, bytes: usize },
     /// Not UTF-8: it could not be put verbatim in a prompt.
     NotText { path: String },
@@ -879,7 +884,7 @@ impl std::fmt::Display for DesignError {
             Self::TooLarge { path, bytes } => write!(
                 f,
                 "the design `{path}` is {bytes} bytes, over the {} byte limit",
-                crate::contract::MAX_DESIGN_BYTES
+                greenlift_core::contract::MAX_DESIGN_BYTES
             ),
             Self::NotText { path } => write!(f, "the design `{path}` is not UTF-8 text"),
         }
@@ -910,7 +915,7 @@ pub fn read_design(
         .trim()
         .parse()
         .map_err(|_| missing(format!("git answered `{}` for its size", size_text.trim())))?;
-    if bytes > crate::contract::MAX_DESIGN_BYTES {
+    if bytes > greenlift_core::contract::MAX_DESIGN_BYTES {
         return Err(DesignError::TooLarge {
             path: path.to_string(),
             bytes,
@@ -934,7 +939,7 @@ pub fn read_design(
 
 /// Read a design handed in from disk (`relais dataset replay --design`),
 /// under the same limits a contract's design meets: at most
-/// [`crate::contract::MAX_DESIGN_BYTES`], UTF-8 text. The size is asked
+/// [`greenlift_core::contract::MAX_DESIGN_BYTES`], UTF-8 text. The size is asked
 /// first so an oversized file is never loaded.
 pub fn read_design_file(path: &Path) -> Result<DesignInput, DesignError> {
     let shown = path.display().to_string();
@@ -944,7 +949,7 @@ pub fn read_design_file(path: &Path) -> Result<DesignInput, DesignError> {
     };
     let bytes = std::fs::metadata(path).map_err(unreadable)?.len();
     let bytes = usize::try_from(bytes).unwrap_or(usize::MAX);
-    if bytes > crate::contract::MAX_DESIGN_BYTES {
+    if bytes > greenlift_core::contract::MAX_DESIGN_BYTES {
         return Err(DesignError::TooLarge { path: shown, bytes });
     }
     let raw = std::fs::read(path).map_err(unreadable)?;
@@ -1338,7 +1343,7 @@ pub fn gather_guidance(
 fn scope_could_touch(scope: &str, mapping_paths: &[String]) -> bool {
     mapping_paths
         .iter()
-        .any(|pattern| crate::contract::scope::scope_could_touch(scope, pattern))
+        .any(|pattern| greenlift_core::contract::scope::scope_could_touch(scope, pattern))
 }
 
 /// Hash a context manifest for the ledger: content-addressed evidence.
@@ -1680,7 +1685,7 @@ mod tests {
 
     #[test]
     fn an_empty_path_with_no_declared_bin_is_not_installed() {
-        let dir = crate::test_support::temp_dir("greentopo-absent");
+        let dir = greenlift_core::test_support::temp_dir("greentopo-absent");
         assert_eq!(
             resolve_with_path(&dir, None, &dir),
             GreentopoVerdict::NotInstalled
@@ -1692,7 +1697,7 @@ mod tests {
     #[test]
     fn a_repository_without_a_corpus_takes_the_embedded_fleet_pack_by_default() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = crate::test_support::temp_dir("greentopo-fleet");
+        let dir = greenlift_core::test_support::temp_dir("greentopo-fleet");
         let repository = dir.join("repository");
         let cache = dir.join("cache");
         std::fs::create_dir_all(&repository).expect("repository");
@@ -1702,7 +1707,7 @@ mod tests {
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod");
         // Its first exec on macOS is assessed, past the 5 s guidance
         // timeout under load: run it once before anything is timed.
-        crate::test_support::prime_script(&fake);
+        greenlift_core::test_support::prime_script(&fake);
         let mut cli = GreentopoCli::new(repository)
             .with_bin(fake.to_str())
             .with_fleet_cache(cache.clone());
@@ -1716,7 +1721,7 @@ mod tests {
 
     #[test]
     fn two_first_writers_of_the_fleet_cache_both_get_the_directory() {
-        let dir = crate::test_support::temp_dir("fleet-race");
+        let dir = greenlift_core::test_support::temp_dir("fleet-race");
         let cache = dir.join("cache");
         let writers: Vec<_> = (0..8)
             .map(|_| {
@@ -1732,7 +1737,7 @@ mod tests {
 
     #[test]
     fn a_real_greentopo_reads_the_materialised_fleet_pack() {
-        let dir = crate::test_support::temp_dir("fleet-real-greentopo");
+        let dir = greenlift_core::test_support::temp_dir("fleet-real-greentopo");
         let materialised =
             materialise_fleet_pack(&dir.join("cache"), EMBEDDED_FLEET_PACK).expect("materialised");
         let output = match std::process::Command::new("greentopo")
@@ -1758,7 +1763,7 @@ mod tests {
 
     #[test]
     fn a_declared_bin_that_does_not_exist_is_a_tool_failure() {
-        let dir = crate::test_support::temp_dir("greentopo-bin");
+        let dir = greenlift_core::test_support::temp_dir("greentopo-bin");
         let verdict = resolve_with_path(&dir, Some("/nonexistent/greentopo"), &dir);
         assert!(
             matches!(verdict, GreentopoVerdict::ToolFailure { .. }),
@@ -1770,7 +1775,7 @@ mod tests {
     /// never at PATH, which plays no part in it.
     #[test]
     fn a_declared_bin_launch_failure_names_the_declaration_not_path() {
-        let dir = crate::test_support::temp_dir("greentopo-bin-hint");
+        let dir = greenlift_core::test_support::temp_dir("greentopo-bin-hint");
         let GreentopoVerdict::ToolFailure { detail, .. } =
             resolve_with_path(&dir, Some("/nonexistent/greentopo"), &dir)
         else {
@@ -1801,12 +1806,12 @@ mod tests {
     #[test]
     fn a_greentopo_only_path_is_not_confirmed_absent() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = crate::test_support::temp_dir("greentopo-only");
+        let dir = greenlift_core::test_support::temp_dir("greentopo-only");
         let greentopo = dir.join("greentopo");
         std::fs::write(&greentopo, "#!/bin/sh\nexit 3\n").expect("write");
         std::fs::set_permissions(&greentopo, std::fs::Permissions::from_mode(0o755))
             .expect("chmod");
-        crate::test_support::prime_script(&greentopo);
+        greenlift_core::test_support::prime_script(&greentopo);
         let verdict = resolve_with_path(&dir, None, &dir);
         // exit 3 from the fake greentopo: it was the program spawned, and
         // its absence was not confirmed.
@@ -1823,11 +1828,11 @@ mod tests {
     #[test]
     fn only_aval_on_path_is_not_installed() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = crate::test_support::temp_dir("aval-only-old-binary");
+        let dir = greenlift_core::test_support::temp_dir("aval-only-old-binary");
         let fake = dir.join("aval");
         std::fs::write(&fake, "#!/bin/sh\nexit 0\n").expect("write");
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-        crate::test_support::prime_script(&fake);
+        greenlift_core::test_support::prime_script(&fake);
         assert_eq!(
             resolve_with_path(&dir, None, &dir),
             GreentopoVerdict::NotInstalled
@@ -1839,7 +1844,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_dangling_greentopo_is_a_tool_failure_not_absence() {
-        let dir = crate::test_support::temp_dir("greentopo-dangling");
+        let dir = greenlift_core::test_support::temp_dir("greentopo-dangling");
         std::os::unix::fs::symlink(dir.join("gone"), dir.join("greentopo")).expect("link");
         let verdict = resolve_with_path(&dir, None, &dir);
         let GreentopoVerdict::ToolFailure { detail, .. } = verdict else {
@@ -1855,7 +1860,7 @@ mod tests {
 
     #[test]
     fn a_missing_repo_dir_is_a_tool_failure_not_absence() {
-        let dir = crate::test_support::temp_dir("greentopo-nodir");
+        let dir = greenlift_core::test_support::temp_dir("greentopo-nodir");
         let missing = dir.join("missing");
         let verdict = resolve_with_path(&missing, None, &dir);
         let GreentopoVerdict::ToolFailure { detail, .. } = verdict else {
@@ -1869,7 +1874,7 @@ mod tests {
 
     #[test]
     fn a_file_repo_dir_is_a_tool_failure_naming_it() {
-        let dir = crate::test_support::temp_dir("greentopo-filedir");
+        let dir = greenlift_core::test_support::temp_dir("greentopo-filedir");
         let file = dir.join("not-a-dir");
         std::fs::write(&file, "").expect("write");
         let verdict = resolve_with_path(&file, None, &dir);
@@ -1898,7 +1903,7 @@ mod tests {
     fn an_unenterable_repo_dir_is_a_permission_failure_naming_it() {
         use std::os::unix::fs::PermissionsExt;
         for mode in [0o000, 0o400] {
-            let root = crate::test_support::temp_dir("greentopo-perm");
+            let root = greenlift_core::test_support::temp_dir("greentopo-perm");
             let locked = root.join("locked");
             std::fs::create_dir(&locked).expect("mkdir");
             std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(mode))
@@ -1916,7 +1921,7 @@ mod tests {
     #[test]
     fn an_unsearchable_parent_gives_the_same_permission_detail() {
         use std::os::unix::fs::PermissionsExt;
-        let root = crate::test_support::temp_dir("greentopo-perm-parent");
+        let root = greenlift_core::test_support::temp_dir("greentopo-perm-parent");
         let parent = root.join("parent");
         let child = parent.join("child");
         std::fs::create_dir_all(&child).expect("mkdir");
@@ -1931,7 +1936,7 @@ mod tests {
     #[test]
     fn a_greentopo_with_a_missing_interpreter_is_a_tool_failure() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = crate::test_support::temp_dir("greentopo-shebang");
+        let dir = greenlift_core::test_support::temp_dir("greentopo-shebang");
         let topo = dir.join("greentopo");
         std::fs::write(&topo, "#!/nonexistent/sh\n").expect("write");
         std::fs::set_permissions(&topo, std::fs::Permissions::from_mode(0o755)).expect("chmod");
@@ -1946,7 +1951,7 @@ mod tests {
     #[test]
     fn a_non_executable_greentopo_is_a_tool_failure() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = crate::test_support::temp_dir("greentopo-noexec");
+        let dir = greenlift_core::test_support::temp_dir("greentopo-noexec");
         let topo = dir.join("greentopo");
         std::fs::write(&topo, "#!/bin/sh\n").expect("write");
         std::fs::set_permissions(&topo, std::fs::Permissions::from_mode(0o644)).expect("chmod");
@@ -2551,8 +2556,10 @@ mod tests {
 
     /// A repository whose base commit holds `docs/design.md` with
     /// `committed`, and whose working tree then differs.
-    fn repo_with_design(committed: &str) -> (crate::test_support::TempDir, PathBuf, String) {
-        let dir = crate::test_support::temp_dir("design");
+    fn repo_with_design(
+        committed: &str,
+    ) -> (greenlift_core::test_support::TempDir, PathBuf, String) {
+        let dir = greenlift_core::test_support::temp_dir("design");
         let repo = dir.join("repo");
         std::fs::create_dir_all(repo.join("docs")).expect("mkdir");
         let no_hooks = dir.join("no-hooks");
@@ -2604,7 +2611,7 @@ mod tests {
     /// limits, read whole when it fits, refused when absent or oversized.
     #[test]
     fn a_design_file_is_read_whole_and_refused_when_missing_or_oversized() {
-        let dir = crate::test_support::temp_dir("design-file");
+        let dir = greenlift_core::test_support::temp_dir("design-file");
         let fits = dir.join("fits.md");
         let text = "# design\n".to_string() + &"w".repeat(10 * 1024);
         std::fs::write(&fits, &text).expect("write");

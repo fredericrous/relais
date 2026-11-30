@@ -8,16 +8,16 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Output, Stdio};
 
-use relais::ids::{DispatchId, RunId, TaskId};
+use greenlift_core::ids::{DispatchId, RunId, TaskId};
+use greenlift_core::test_support::short_temp_dir;
 use relais::ledger::Ledger;
 use relais::route::RoutedBy;
-use relais::test_support::short_temp_dir;
 
 const BIN: &str = env!("CARGO_BIN_EXE_relais");
 const DISPATCH: &str = "d-1";
 
 struct World {
-    _scratch: relais::test_support::TempDir,
+    _scratch: greenlift_core::test_support::TempDir,
     root: PathBuf,
     state: PathBuf,
     /// Released only after the scratch directory is gone, so the cap bounds
@@ -180,8 +180,8 @@ fn stopped_after_usage_books_only_the_remaining_delta() {
         cache_read_tokens: None,
         cache_write_tokens: None,
         cost: None,
-        cost_kind: relais::money::CostKind::EstimatedApiEquivalent,
-        completeness: relais::money::CostCompleteness::Unknown,
+        cost_kind: greenlift_core::money::CostKind::EstimatedApiEquivalent,
+        completeness: greenlift_core::money::CostCompleteness::Unknown,
         inclusive: false,
         at: ledger.now(),
         phase: None,

@@ -11,9 +11,9 @@ use super::outcome::CliError;
 use super::outcome::CliOutcome;
 use super::programme::Format;
 use chrono::NaiveDate;
+use greenlift_core::money::MicroUsd;
+use greenlift_core::paths;
 use relais::ledger::Ledger;
-use relais::money::MicroUsd;
-use relais::paths;
 use relais::shared_state::SharedState;
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -745,7 +745,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_log_seen_twice_by_inode_is_read_once() {
-        let dir = relais::test_support::short_temp_dir("counter-log");
+        let dir = greenlift_core::test_support::short_temp_dir("counter-log");
         let first = dir.join(relais::coordinator::DAEMON_LOG);
         std::fs::write(
             &first,
@@ -765,7 +765,7 @@ mod tests {
 
     #[test]
     fn the_two_files_of_a_rotation_add_up() {
-        let dir = relais::test_support::short_temp_dir("counter-two-logs");
+        let dir = greenlift_core::test_support::short_temp_dir("counter-two-logs");
         std::fs::write(
             dir.join("coordinator.log.1"),
             "2026-11-25T10:00:00.000Z relais coordinator: x (dropped_micros=3)\n\
@@ -874,7 +874,7 @@ mod tests {
 
     #[test]
     fn an_unreadable_log_is_an_operational_failure_naming_its_file() {
-        let dir = relais::test_support::short_temp_dir("counter-bad-log");
+        let dir = greenlift_core::test_support::short_temp_dir("counter-bad-log");
         // A directory where the log should be: it opens, and cannot be read.
         std::fs::create_dir(dir.join(relais::coordinator::DAEMON_LOG)).expect("dir");
         let error = DropLog::read(&dir).expect_err("a directory is not a log");

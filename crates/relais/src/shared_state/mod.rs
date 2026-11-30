@@ -47,9 +47,9 @@ pub use types::{
     Settlement, Slice, Swap, TicketAnswer, TicketRequest, DECISION_GRANT_TTL_SECS,
 };
 
-use crate::ids::RunId;
-use crate::money::MicroUsd;
 use crate::policy::MachineSettings;
+use greenlift_core::ids::RunId;
+use greenlift_core::money::MicroUsd;
 
 /// Said where a line would send the person to the shared primary: `relais
 /// counter` shows this node's side of the counter (an-t35), but no relais
@@ -306,7 +306,7 @@ pub fn selection_at(path: &Path) -> Selection {
 pub fn current_with(
     external: Option<ExternalFactory>,
 ) -> Result<Arc<dyn SharedState>, SharedStateError> {
-    let path = crate::paths::machine_settings_path().map_err(SharedStateError::Home);
+    let path = greenlift_core::paths::machine_settings_path().map_err(SharedStateError::Home);
     let selection = match &path {
         Ok(path) => selection_at(path),
         // No home: no machine.toml to select from. The local read says so.
@@ -364,7 +364,7 @@ mod tests {
 
     #[test]
     fn an_unreadable_or_unknown_selection_falls_back_to_local() {
-        let dir = crate::test_support::temp_dir("shared-state-selection");
+        let dir = greenlift_core::test_support::temp_dir("shared-state-selection");
         let path = dir.join("machine.toml");
         assert_eq!(selection_at(&path), Selection::Local, "absent file");
         std::fs::write(&path, "shared_state = \"bogus\"\n").expect("write");

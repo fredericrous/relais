@@ -6,11 +6,11 @@ use super::ctx::project_dir;
 use super::outcome::operational;
 use super::outcome::CliError;
 use super::outcome::CliOutcome;
+use greenlift_core::paths;
 use relais::install::InstallReport;
 use relais::install::InstallRequest;
 use relais::install::Mode;
 use relais::install::Scope;
-use relais::paths;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -249,7 +249,7 @@ pub(crate) fn install_hooks_target(
     // scope's root, which for a project install is the project itself, so
     // the real home is resolved separately.
     let project = operational(std::env::current_dir(), "install --hooks")?;
-    let real_home = relais::paths::home_dir().ok();
+    let real_home = greenlift_core::paths::home_dir().ok();
     let roots = relais::install::settings::MergedRoots {
         project: Some(project.as_path()),
         home: real_home.as_deref(),

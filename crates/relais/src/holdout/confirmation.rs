@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 
 use super::fingerprint::{fingerprint, supplied_contents, SuppliedFile, SuppliedRefusal};
 use super::StoreView;
-use crate::ids::to_hex;
 use crate::policy::{DeclSource, HoldoutDecl, HoldoutSettings};
+use greenlift_core::ids::to_hex;
 
 /// The more lines a diff would compare (old times new), the less it is worth
 /// aligning them: past this the whole file is shown replaced.

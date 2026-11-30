@@ -20,17 +20,17 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::acceptance::{independent, AcceptanceEntry, Evidence};
-use crate::contract::Kind;
-use crate::ids::{canonical_json_hash, sha256_hex};
-use crate::money::{CostCompleteness, MicroUsd};
 use crate::policy::{
     named_command, CommandSpec, DependencyMode, Integrations, VerificationProfile,
 };
-use crate::procs::Ended;
-use crate::protocol::{Event, Events};
 use crate::tooling::{ProgramVersion, VersionUnknown};
 use crate::workspace::{Git, WorkspaceError};
+use greenlift_core::acceptance::{independent, AcceptanceEntry, Evidence};
+use greenlift_core::contract::Kind;
+use greenlift_core::ids::{canonical_json_hash, sha256_hex};
+use greenlift_core::money::{CostCompleteness, MicroUsd};
+use greenlift_core::procs::Ended;
+use greenlift_core::protocol::{Event, Events};
 
 mod end;
 mod follow;
@@ -79,7 +79,7 @@ pub enum VerifyError {
 impl VerifyError {
     /// Does this error say the disk is full (SPEC §10)?
     pub fn is_storage_full(&self) -> bool {
-        matches!(self, VerifyError::Io(e) if crate::storage_full::is_full(e))
+        matches!(self, VerifyError::Io(e) if greenlift_core::storage_full::is_full(e))
     }
 }
 
@@ -1437,8 +1437,8 @@ fn run_attempt(run: ObservedRun<'_>) -> Result<CheckOutcome, VerifyError> {
     let heartbeat_every = admission.heartbeat_every;
     // The tree as it is before the check writes to it: what it grew by is
     // the estimate its next lease reserves (SPEC §23).
-    let tree_before =
-        (admitted.is_some() && admission.tracks_growth()).then(|| crate::disk::tree_bytes(dir));
+    let tree_before = (admitted.is_some() && admission.tracks_growth())
+        .then(|| greenlift_core::disk::tree_bytes(dir));
     // A report the candidate itself committed is not this command's
     // result: clear it, so what is read afterwards was written by the run.
     let junit_file = spec
@@ -1453,7 +1453,7 @@ fn run_attempt(run: ObservedRun<'_>) -> Result<CheckOutcome, VerifyError> {
         }
     }
     let log_path = logs_dir.join(format!("{log_stem}.log"));
-    crate::storage_full::at(crate::storage_full::Site::Log)?;
+    greenlift_core::storage_full::at(greenlift_core::storage_full::Site::Log)?;
     let log_file = std::fs::OpenOptions::new()
         .create(true)
         .truncate(true)
@@ -1470,7 +1470,7 @@ fn run_attempt(run: ObservedRun<'_>) -> Result<CheckOutcome, VerifyError> {
     // A check never reads a terminal: no stdin, no controlling terminal
     // (relais#383). A new session also makes it its own process group, so
     // the group kill and CPU sampling below are unchanged.
-    let mut command = crate::procs::own_session(command);
+    let mut command = greenlift_core::procs::own_session(command);
     if let Some(admitted) = &admitted {
         // The runner holds the host slots (`admitted`), never the check:
         // their descriptors are close-on-exec, so nothing the check leaves
@@ -1524,7 +1524,7 @@ fn run_attempt(run: ObservedRun<'_>) -> Result<CheckOutcome, VerifyError> {
                     label,
                     events,
                     cancel,
-                    crate::protocol::HEARTBEAT_INTERVAL,
+                    greenlift_core::protocol::HEARTBEAT_INTERVAL,
                 );
                 finished.store(true, std::sync::atomic::Ordering::SeqCst);
                 waited
@@ -1565,10 +1565,10 @@ fn run_attempt(run: ObservedRun<'_>) -> Result<CheckOutcome, VerifyError> {
         }
     };
     if let (Some(before), false) = (tree_before, matches!(ended, Ended::Cancelled)) {
-        admission
-            .disk
-            .growth
-            .record(label, crate::disk::tree_bytes(dir).saturating_sub(before));
+        admission.disk.growth.record(
+            label,
+            greenlift_core::disk::tree_bytes(dir).saturating_sub(before),
+        );
     }
     // The group is gone (`wait_for_exit` kills it on every path): the
     // tokens and host slots go back now.
@@ -1663,7 +1663,7 @@ fn wait_following(
     heartbeat_every: Duration,
 ) -> Result<Ended, VerifyError> {
     if events.is_silent() {
-        return Ok(crate::procs::wait_for_exit(child, timeout, cancel)?.ended);
+        return Ok(greenlift_core::procs::wait_for_exit(child, timeout, cancel)?.ended);
     }
     let (ended_tx, ended_rx) = std::sync::mpsc::channel();
     let (beat_tx, beat_rx) = std::sync::mpsc::channel::<()>();
@@ -1683,11 +1683,11 @@ fn wait_following(
                     // (plan C4 names worker turns as a signal); it covers
                     // check waits only today.
                     worker_events: 0,
-                    cpu: crate::procs::group_cpu_time(group),
+                    cpu: greenlift_core::procs::group_cpu_time(group),
                 },
             )
         });
-        let waited = crate::procs::wait_for_exit(child, timeout, cancel);
+        let waited = greenlift_core::procs::wait_for_exit(child, timeout, cancel);
         // Dropping the senders wakes the follower for its final read and
         // the heartbeat thread, which the scope then joins.
         drop(ended_tx);
@@ -2506,11 +2506,9 @@ pub fn amont_list(
         }
         Stage::Local => {}
     }
-    let end =
-        crate::procs::run_with_timeout(command, INVENTORY_TIMEOUT, None, cancel).map_err(|e| {
-            InventoryError::NotRun {
-                detail: e.to_string(),
-            }
+    let end = greenlift_core::procs::run_with_timeout(command, INVENTORY_TIMEOUT, None, cancel)
+        .map_err(|e| InventoryError::NotRun {
+            detail: e.to_string(),
         })?;
     if end.ended != Ended::Exited(0) {
         return Err(InventoryError::Refused {
@@ -2721,11 +2719,9 @@ pub fn amont_attest_covered(
     // exits 0. The name is matched against the list below instead.
     let mut command = Command::new("amont");
     command.arg("attest").arg("covered").current_dir(dir);
-    let end =
-        crate::procs::run_with_timeout(command, ATTEST_TIMEOUT, None, cancel).map_err(|e| {
-            AttestError::NotRun {
-                detail: e.to_string(),
-            }
+    let end = greenlift_core::procs::run_with_timeout(command, ATTEST_TIMEOUT, None, cancel)
+        .map_err(|e| AttestError::NotRun {
+            detail: e.to_string(),
         })?;
     if end.ended != Ended::Exited(0) {
         return Err(AttestError::Refused {
@@ -3105,7 +3101,9 @@ impl BaselineCache {
         let text = serde_json::to_string(&entry).expect("an entry of owned values serializes");
         // Best effort, as before: an entry that cannot be written is a cache
         // miss next time, which costs one baseline run and nothing else.
-        if crate::fsutil::write_atomic(&self.dir.join(format!("{key}.json")), &text).is_err() {
+        if greenlift_core::fsutil::write_atomic(&self.dir.join(format!("{key}.json")), &text)
+            .is_err()
+        {
             return Stored::NotWritten;
         }
         self.prune();
@@ -3231,11 +3229,11 @@ pub struct Receipt {
     /// The candidate a `kind: verify` run applied, as it was resolved
     /// once at validation (SPEC §8). Absent on every other receipt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub candidate: Option<crate::contract::ResolvedCandidate>,
+    pub candidate: Option<greenlift_core::contract::ResolvedCandidate>,
     /// The run this one was launched to follow, and the scope it widened
     /// (SPEC §9). Absent on every run an intent did not launch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub predecessor: Option<crate::contract::Predecessor>,
+    pub predecessor: Option<greenlift_core::contract::Predecessor>,
     pub models_used: Vec<String>,
     pub attempts: u32,
     pub cost_completeness: CostCompleteness,
@@ -3277,7 +3275,7 @@ pub struct Receipt {
     /// what decided whether a reviewer ran (ADR-0013). Absent on a receipt
     /// written before it existed, which still parses and re-seals as it was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub review_level: Option<crate::contract::Review>,
+    pub review_level: Option<greenlift_core::contract::Review>,
     /// The rungs that actually ran under this receipt (SPEC §6): tier,
     /// model and effort, initial first. `NotRecorded` on a receipt written
     /// before the ladder existed, which still parses.
@@ -3374,7 +3372,7 @@ impl ReviewRecord {
 pub fn unreviewed_test_edits_line(
     verification_inputs_changed: &[String],
     reviewed: Option<bool>,
-    level: Option<crate::contract::Review>,
+    level: Option<greenlift_core::contract::Review>,
 ) -> Option<String> {
     if verification_inputs_changed.is_empty() || reviewed != Some(false) {
         return None;
@@ -3874,7 +3872,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_waiting_check_is_followed_by_heartbeats_that_are_joined_at_its_end() {
-        let dir = crate::test_support::short_temp_dir("vf-hb");
+        let dir = greenlift_core::test_support::short_temp_dir("vf-hb");
         let artifacts = dir.join("run-w");
         let events = Events::for_run("run-w", &artifacts);
         let log = dir.join("check.log");
@@ -3887,7 +3885,7 @@ mod tests {
         command
             .args(["-c", "while [ ! -e \"$1\" ]; do sleep 0.05; done", "sh"])
             .arg(&release);
-        crate::procs::own_process_group(&mut command);
+        greenlift_core::procs::own_process_group(&mut command);
         let mut child = command.spawn().expect("spawn");
         let watched = artifacts.join("events.jsonl");
         let releaser = std::thread::spawn({
@@ -4114,7 +4112,11 @@ mod tests {
     }
 
     fn observed(dir: &Path, spec: &CommandSpec) -> CheckOutcome {
-        let events = Events::for_run_on("r", dir, crate::protocol::Wire::to(std::io::sink()));
+        let events = Events::for_run_on(
+            "r",
+            dir,
+            greenlift_core::protocol::Wire::to(std::io::sink()),
+        );
         run_observed_within(ObservedRun {
             dir,
             spec,
@@ -5141,8 +5143,8 @@ mod tests {
     }
 
     /// Unique fixture directories under parallel test threads.
-    fn temp_dir(tag: &str) -> crate::test_support::TempDir {
-        crate::test_support::temp_dir(&format!("verify-{tag}"))
+    fn temp_dir(tag: &str) -> greenlift_core::test_support::TempDir {
+        greenlift_core::test_support::temp_dir(&format!("verify-{tag}"))
     }
 
     /// The lines of an `events.jsonl`, in order.
@@ -5335,12 +5337,12 @@ mod tests {
         // full pieces of the budget, one per poll the run allowed, the final
         // poll and the elided count bound the events. One per write of a
         // 10 MB flood would be hundreds.
-        let merge = crate::protocol::OUTPUT_MERGE.as_millis();
+        let merge = greenlift_core::protocol::OUTPUT_MERGE.as_millis();
         let polls =
             usize::try_from(last_followed_took.as_millis() / merge).unwrap_or(usize::MAX) + 1;
-        let full_pieces = usize::try_from(crate::protocol::OUTPUT_BUDGET_BYTES)
+        let full_pieces = usize::try_from(greenlift_core::protocol::OUTPUT_BUDGET_BYTES)
             .unwrap_or(usize::MAX)
-            / crate::protocol::OUTPUT_CHUNK_BYTES;
+            / greenlift_core::protocol::OUTPUT_CHUNK_BYTES;
         let most = full_pieces + polls + 1;
         assert!(
             outputs.len() <= most,
@@ -5652,8 +5654,11 @@ mod tests {
 
     /// A mandatory declared criterion — the default a bare string has
     /// always had.
-    fn declared(statement: &str, evidence: crate::acceptance::Evidence) -> AcceptanceEntry {
-        AcceptanceEntry::Declared(crate::acceptance::DeclaredCriterion {
+    fn declared(
+        statement: &str,
+        evidence: greenlift_core::acceptance::Evidence,
+    ) -> AcceptanceEntry {
+        AcceptanceEntry::Declared(greenlift_core::acceptance::DeclaredCriterion {
             statement: statement.to_string(),
             id: None,
             mandatory: true,
@@ -5664,9 +5669,9 @@ mod tests {
     /// A criterion the contract declared optional.
     fn declared_optional(
         statement: &str,
-        evidence: crate::acceptance::Evidence,
+        evidence: greenlift_core::acceptance::Evidence,
     ) -> AcceptanceEntry {
-        AcceptanceEntry::Declared(crate::acceptance::DeclaredCriterion {
+        AcceptanceEntry::Declared(greenlift_core::acceptance::DeclaredCriterion {
             statement: statement.to_string(),
             id: None,
             mandatory: false,
@@ -5691,7 +5696,7 @@ mod tests {
         };
         let entries = vec![declared(
             "the api rejects malformed input",
-            crate::acceptance::Evidence::Check {
+            greenlift_core::acceptance::Evidence::Check {
                 name: "security-scan".into(),
             },
         )];
@@ -5810,14 +5815,14 @@ mod tests {
         let entries = vec![
             declared(
                 "the new endpoint is exercised",
-                crate::acceptance::Evidence::Test {
-                    authorship: crate::acceptance::TestAuthorship::ModelAdded,
+                greenlift_core::acceptance::Evidence::Test {
+                    authorship: greenlift_core::acceptance::TestAuthorship::ModelAdded,
                     name: None,
                 },
             ),
             declared(
                 "the change is coherent",
-                crate::acceptance::Evidence::LlmReview,
+                greenlift_core::acceptance::Evidence::LlmReview,
             ),
         ];
         let (criteria, summary) = settle_acceptance(
@@ -5975,8 +5980,8 @@ mod tests {
     fn names_test(test: Option<&str>) -> AcceptanceEntry {
         declared(
             "the api rejects malformed input",
-            crate::acceptance::Evidence::Test {
-                authorship: crate::acceptance::TestAuthorship::PreExisting,
+            greenlift_core::acceptance::Evidence::Test {
+                authorship: greenlift_core::acceptance::TestAuthorship::PreExisting,
                 name: test.map(str::to_string),
             },
         )
@@ -6286,7 +6291,7 @@ mod tests {
         }];
         let entries = vec![declared(
             "a person signed off on the migration",
-            crate::acceptance::Evidence::HumanSignOff,
+            greenlift_core::acceptance::Evidence::HumanSignOff,
         )];
 
         let gaps = acceptance_gaps(
@@ -6382,7 +6387,7 @@ mod tests {
         }];
         let entries = vec![declared(
             "a person signed off on the migration",
-            crate::acceptance::Evidence::HumanSignOff,
+            greenlift_core::acceptance::Evidence::HumanSignOff,
         )];
         let signed_off: HashSet<String> = [entries[0].id()].into_iter().collect();
 
@@ -6502,7 +6507,7 @@ mod tests {
         }];
         let entries = vec![declared(
             "the pre-push cargo test gate covers this candidate",
-            crate::acceptance::Evidence::AmontGate {
+            greenlift_core::acceptance::Evidence::AmontGate {
                 gate: "pre-push-cargo-test".into(),
             },
         )];
@@ -6599,7 +6604,7 @@ mod tests {
         }];
         let entries = vec![declared(
             "the pre-push cargo test gate covers this candidate",
-            crate::acceptance::Evidence::AmontGate {
+            greenlift_core::acceptance::Evidence::AmontGate {
                 gate: "pre-push-cargo-test".into(),
             },
         )];
@@ -6668,7 +6673,7 @@ mod tests {
         let profile = VerificationProfile::default();
         let entries = vec![declared(
             "the pre-push cargo test gate covers this candidate",
-            crate::acceptance::Evidence::AmontGate {
+            greenlift_core::acceptance::Evidence::AmontGate {
                 gate: "pre-push-cargo-test".into(),
             },
         )];
@@ -6751,7 +6756,10 @@ mod tests {
         let profile = VerificationProfile::default();
         let entries = vec![
             AcceptanceEntry::Bare("the layout is listed".into()),
-            declared("the tour is sound", crate::acceptance::Evidence::LlmReview),
+            declared(
+                "the tour is sound",
+                greenlift_core::acceptance::Evidence::LlmReview,
+            ),
         ];
         let verdict = ReportVerdict::parse("[1] met: ls\n[2] not_met: guessed\n", 2);
         let (criteria, summary) = inspect_settling(&entries, &profile, Vec::new(), &verdict);
@@ -6810,7 +6818,7 @@ mod tests {
             AcceptanceEntry::Bare("the layout is listed".into()),
             declared(
                 "the check is green",
-                crate::acceptance::Evidence::Check {
+                greenlift_core::acceptance::Evidence::Check {
                     name: "check".into(),
                 },
             ),
@@ -6888,7 +6896,7 @@ mod tests {
     /// its evidence alone, exactly as it always was.
     #[test]
     fn a_criterion_without_settled_via_keeps_the_evidence_rule() {
-        let outcome = |evidence: Option<crate::acceptance::Evidence>| CriterionOutcome {
+        let outcome = |evidence: Option<greenlift_core::acceptance::Evidence>| CriterionOutcome {
             id: "c".into(),
             statement: "c".into(),
             mandatory: true,
@@ -6906,7 +6914,9 @@ mod tests {
             Some(IndependenceSummary::AllIndependent)
         );
         assert_eq!(
-            independence_summary(&[outcome(Some(crate::acceptance::Evidence::LlmReview))]),
+            independence_summary(&[outcome(Some(
+                greenlift_core::acceptance::Evidence::LlmReview
+            ))]),
             Some(IndependenceSummary::NoneIndependent)
         );
     }
@@ -6969,7 +6979,7 @@ mod tests {
             AcceptanceEntry::Bare("it builds".into()),
             declared(
                 "reviewed for coherence",
-                crate::acceptance::Evidence::LlmReview,
+                greenlift_core::acceptance::Evidence::LlmReview,
             ),
         ];
         let (_, partly) = settle_acceptance(
@@ -6990,7 +7000,7 @@ mod tests {
         // A non-mandatory criterion does not enter the summary at all.
         let only_optional = vec![declared_optional(
             "nice to have",
-            crate::acceptance::Evidence::LlmReview,
+            greenlift_core::acceptance::Evidence::LlmReview,
         )];
         let (_, none_mandatory) = settle_acceptance(
             &only_optional,
@@ -7284,12 +7294,12 @@ mod tests {
         let entries = vec![
             declared(
                 "tests are added",
-                crate::acceptance::Evidence::Test {
-                    authorship: crate::acceptance::TestAuthorship::ModelAdded,
+                greenlift_core::acceptance::Evidence::Test {
+                    authorship: greenlift_core::acceptance::TestAuthorship::ModelAdded,
                     name: None,
                 },
             ),
-            declared("a review", crate::acceptance::Evidence::LlmReview),
+            declared("a review", greenlift_core::acceptance::Evidence::LlmReview),
             AcceptanceEntry::Bare("a bare string criterion".into()),
         ];
         let settle = |adds| {

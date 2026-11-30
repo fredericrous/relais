@@ -4,12 +4,12 @@ use super::ctx::open_ledger;
 use super::outcome::operational;
 use super::outcome::CliError;
 use super::outcome::CliOutcome;
-use relais::acceptance::Evidence;
-use relais::ids::RunId;
+use greenlift_core::acceptance::Evidence;
+use greenlift_core::ids::RunId;
+use greenlift_core::paths;
 use relais::ledger::EvidenceKind;
 use relais::ledger::EvidenceOrigin;
 use relais::ledger::Ledger;
-use relais::paths;
 use relais::runner::State;
 use relais::verify::independence_summary;
 use relais::verify::Receipt;
@@ -105,8 +105,10 @@ pub(crate) fn evidence_attach_command(
 }
 
 /// How a test criterion's authorship reads in a refusal.
-pub(crate) fn authorship_label(authorship: relais::acceptance::TestAuthorship) -> &'static str {
-    use relais::acceptance::TestAuthorship;
+pub(crate) fn authorship_label(
+    authorship: greenlift_core::acceptance::TestAuthorship,
+) -> &'static str {
+    use greenlift_core::acceptance::TestAuthorship;
     match authorship {
         TestAuthorship::PreExisting => "pre-existing",
         TestAuthorship::HumanAdded => "human-added",
@@ -214,7 +216,7 @@ pub(crate) fn reseal_receipt_in(
 mod tests {
     use super::*;
     use crate::cli::tests::temp_ledger;
-    use relais::money::MicroUsd;
+    use greenlift_core::money::MicroUsd;
 
     const SIGN_OFF_GAP: &str =
         "acceptance criterion `read` names a human sign-off, which nothing has recorded";
@@ -222,7 +224,7 @@ mod tests {
     /// A pending receipt as the runner stores it for a run waiting only on
     /// a sign-off: one criterion settled by the report review, one
     /// waiting on `read`.
-    fn pending_receipt(kind: relais::contract::Kind, extra_gap: bool) -> Receipt {
+    fn pending_receipt(kind: greenlift_core::contract::Kind, extra_gap: bool) -> Receipt {
         let criterion = |id: &str, evidence: Option<Evidence>, met: bool, via| {
             relais::verify::CriterionOutcome {
                 id: id.into(),
@@ -269,7 +271,7 @@ mod tests {
             predecessor: None,
             models_used: vec!["haiku".into()],
             attempts: 1,
-            cost_completeness: relais::money::CostCompleteness::Actual,
+            cost_completeness: greenlift_core::money::CostCompleteness::Actual,
             cost: MicroUsd::from_micros(1),
             criteria: vec![
                 criterion("report", None, true, SettledVia::ReportReview),
@@ -300,7 +302,7 @@ mod tests {
     fn resealed(stored: &serde_json::Value) -> serde_json::Value {
         let (ledger, dir) = temp_ledger("reseal");
         let run = RunId::from_stored("run-seal");
-        let task = relais::ids::TaskId::from_stored("t");
+        let task = greenlift_core::ids::TaskId::from_stored("t");
         ledger
             .insert_run(&run, "/repo", None, &task, "rk")
             .expect("run");
@@ -325,7 +327,7 @@ mod tests {
 
     #[test]
     fn a_signed_off_inspection_is_accepted_by_its_recorded_settlements() {
-        let receipt = pending_receipt(relais::contract::Kind::Inspect, false);
+        let receipt = pending_receipt(greenlift_core::contract::Kind::Inspect, false);
         let row = resealed(&serde_json::to_value(&receipt).expect("receipt"));
         assert_eq!(row["outcome"], "accepted", "{row}");
         let read = &row["criteria"][1];
@@ -340,10 +342,10 @@ mod tests {
 
     #[test]
     fn a_signed_off_change_still_needs_every_gap_closed() {
-        let open = pending_receipt(relais::contract::Kind::Change, true);
+        let open = pending_receipt(greenlift_core::contract::Kind::Change, true);
         let row = resealed(&serde_json::to_value(&open).expect("receipt"));
         assert_eq!(row["outcome"], "needs_decision", "{row}");
-        let closed = pending_receipt(relais::contract::Kind::Change, false);
+        let closed = pending_receipt(greenlift_core::contract::Kind::Change, false);
         let row = resealed(&serde_json::to_value(&closed).expect("receipt"));
         assert_eq!(row["outcome"], "accepted", "{row}");
     }
@@ -352,7 +354,7 @@ mod tests {
     /// neither: it parses, is a change, and re-seals as it always did.
     #[test]
     fn a_receipt_without_kind_or_settled_via_reseals_as_a_change() {
-        let receipt = pending_receipt(relais::contract::Kind::Change, true);
+        let receipt = pending_receipt(greenlift_core::contract::Kind::Change, true);
         let mut stored = serde_json::to_value(&receipt).expect("receipt");
         stored.as_object_mut().expect("object").remove("kind");
         for criterion in stored["criteria"].as_array_mut().expect("criteria") {
@@ -369,7 +371,7 @@ mod tests {
         stored["mandatory_evidence_independence"] = serde_json::json!("all_independent");
         let parsed: Receipt =
             serde_json::from_value(stored.clone()).expect("an old receipt parses");
-        assert_eq!(parsed.kind, relais::contract::Kind::Change);
+        assert_eq!(parsed.kind, greenlift_core::contract::Kind::Change);
         assert_eq!(parsed.criteria[1].settled_via, None);
         let row = resealed(&stored);
         assert_eq!(

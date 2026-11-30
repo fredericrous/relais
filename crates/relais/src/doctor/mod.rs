@@ -20,13 +20,14 @@ use std::time::Duration;
 use crate::backend::Capabilities;
 use crate::catalog::{self, Admissible, EffortCatalog, EffortSet, Fact};
 use crate::learn::drift::{alias_switches, AliasSwitch};
-use crate::orchestration::PriceTable;
+use crate::ledger::Ledger;
 use crate::policy::{
     Dependency, DependencyMode, EffortId, EffortSettings, MachineSettings, ModelProfile,
     RepoPolicy, TrialEnvelope,
 };
 use crate::runner::live_trial;
-use crate::{ledger::Ledger, paths};
+use greenlift_core::orchestration::PriceTable;
+use greenlift_core::paths;
 
 /// How bad one finding is. An enum rather than a string plus a parallel
 /// `ok` flag: the two disagreed (an `ok: true` line at `warn`, an
@@ -233,7 +234,8 @@ fn mode_word(mode: DependencyMode) -> &'static str {
 /// `--help`. A version outside the range the relais plugin is tested on is
 /// a failure: `relais run` refuses it with the same words.
 pub(crate) fn claude_code_finding(caps: &Capabilities) -> Finding {
-    if let Some(refusal) = crate::native::unsupported_claude_code(caps.version.as_deref()) {
+    if let Some(refusal) = greenlift_core::native::unsupported_claude_code(caps.version.as_deref())
+    {
         return Finding {
             component: "claude-code",
             level: Level::Fail,
@@ -542,19 +544,19 @@ pub(crate) fn legacy_rows_from(
 /// cannot measure, one line says so and nothing ever blocks.
 pub(crate) fn disk_findings(
     settings: &MachineSettings,
-    probe: &dyn crate::disk::DiskProbe,
+    probe: &dyn greenlift_core::disk::DiskProbe,
     paths: &[PathBuf],
     reserved: impl Fn(u64) -> u64,
 ) -> Vec<Finding> {
     let floor = settings.resources.min_free_bytes();
-    let volumes = crate::disk::volumes(probe, paths);
+    let volumes = greenlift_core::disk::volumes(probe, paths);
     if volumes.is_empty() {
         return vec![Finding {
             component: "disk",
             level: Level::Ok,
             detail: format!(
                 "unknown (no free-space measurement here); floor {}, never blocks",
-                crate::disk::gib(floor)
+                greenlift_core::disk::gib(floor)
             ),
         }];
     }
@@ -569,7 +571,7 @@ pub(crate) fn disk_findings(
                 } else {
                     Level::Ok
                 },
-                detail: crate::disk::doctor_line(volume, floor, held),
+                detail: greenlift_core::disk::doctor_line(volume, floor, held),
             }
         })
         .collect()
@@ -1508,7 +1510,7 @@ pub fn doctor(
                     written.extend(paths::state_dir().ok());
                     findings.extend(disk_findings(
                         &settings,
-                        &crate::disk::StatvfsProbe,
+                        &greenlift_core::disk::StatvfsProbe,
                         &written,
                         |_| 0,
                     ));
@@ -1730,7 +1732,7 @@ fn workspace_finding_on_disk(
         }
         Ok(state) => match probe_sample(repo_dir) {
             None => CowProbe::NotProbed("the repository has no file at its top level".into()),
-            Some(sample) => match crate::fsclone::probe(&sample, &state) {
+            Some(sample) => match greenlift_core::fsclone::probe(&sample, &state) {
                 Ok(()) => CowProbe::Ok,
                 Err(e) => CowProbe::Unavailable(e.to_string()),
             },
@@ -1831,7 +1833,7 @@ fn hook_probe_payload() -> Vec<u8> {
 /// Takes the whole end rather than a flag: how it ended is part of the
 /// answer, and a bool would have thrown it away exactly where a person
 /// reading the finding needs it.
-pub(crate) fn hook_health_from_probe(end: &crate::procs::ProcessEnd) -> HookHealth {
+pub(crate) fn hook_health_from_probe(end: &greenlift_core::procs::ProcessEnd) -> HookHealth {
     if end.ended.succeeded() && end.stdout.contains("\"permissionDecision\":\"deny\"") {
         return HookHealth::Refused;
     }
@@ -1851,7 +1853,7 @@ pub(crate) fn hook_health_from_probe(end: &crate::procs::ProcessEnd) -> HookHeal
 fn probe_recorded_hook(command: &str) -> HookHealth {
     let scratch = Scratch(std::env::temp_dir().join(format!(
         "{}doctor-hook-probe-{}-{}",
-        crate::test_support::SCRATCH_PREFIX,
+        greenlift_core::test_support::SCRATCH_PREFIX,
         std::process::id(),
         chrono::Utc::now().format("%Y%m%dT%H%M%S%f")
     )));
@@ -1904,7 +1906,7 @@ fn stage_and_run(command: &str, config_dir: &Path, state_dir: &Path) -> HookHeal
     let mut process = shell_command(command);
     process.env(paths::CONFIG_DIR_ENV, config_dir);
     process.env(paths::STATE_DIR_ENV, state_dir);
-    match crate::procs::run_with_timeout(
+    match greenlift_core::procs::run_with_timeout(
         process,
         Duration::from_secs(10),
         Some(hook_probe_payload()),
@@ -2491,7 +2493,7 @@ pub(crate) fn strays_finding(strays: std::io::Result<(u64, u64)>) -> Finding {
             level: Level::Ok,
             detail: format!(
                 "no /tmp/{}* directory or dangling link is left over",
-                crate::test_support::SCRATCH_PREFIX
+                greenlift_core::test_support::SCRATCH_PREFIX
             ),
         },
         Ok((count, bytes)) => Finding {
@@ -2501,7 +2503,7 @@ pub(crate) fn strays_finding(strays: std::io::Result<(u64, u64)>) -> Finding {
                 "{count} /tmp/{}* {} left over (a killed test run's directory, or \
                  a TMPDIR link whose scratch is gone), {bytes} bytes; safe to \
                  remove by hand",
-                crate::test_support::SCRATCH_PREFIX,
+                greenlift_core::test_support::SCRATCH_PREFIX,
                 if count == 1 { "entry" } else { "entries" }
             ),
         },
@@ -2524,7 +2526,7 @@ pub(crate) fn strays_finding(strays: std::io::Result<(u64, u64)>) -> Finding {
 /// sandboxed worker's TMPDIR link whose scratch is gone; one that still
 /// resolves may be a running worker's, so it is not counted) — the one prefix `test_support::short_temp_dir`, the
 /// integration suites' own world types and this scan all read from
-/// [`crate::test_support::SCRATCH_PREFIX`], so this counts exactly what
+/// [`greenlift_core::test_support::SCRATCH_PREFIX`], so this counts exactly what
 /// any of them can strand. `pub`, not `pub(crate)`: an integration suite
 /// under `tests/` proves its own world is countable by calling this
 /// directly. A root that does not exist (no `/tmp` on this platform)
@@ -2558,7 +2560,7 @@ pub fn count_strays(root: &Path) -> std::io::Result<(u64, u64)> {
         // the moment the prefix changed would tell that machine it was
         // clean — the same false zero this finding exists to prevent.
         // Droppable once no machine can still be carrying them.
-        let stray = name.starts_with(crate::test_support::SCRATCH_PREFIX)
+        let stray = name.starts_with(greenlift_core::test_support::SCRATCH_PREFIX)
             || name.starts_with(LEGACY_SCRATCH_PREFIX);
         if stray && file_type.is_dir() {
             count += 1;
@@ -2639,6 +2641,25 @@ mod tests {
     use crate::adapter::claude::capabilities_from_help;
     use std::path::PathBuf;
 
+    /// A directory the shared scratch helper creates carries
+    /// `SCRATCH_PREFIX`, so `count_strays` — reading the same constant —
+    /// counts it. Proved against an isolated root rather than the real
+    /// `/tmp`, which already carries whatever else this machine's test
+    /// runs have stranded.
+    #[test]
+    fn a_directory_the_scratch_helper_makes_is_countable_by_the_scan() {
+        let isolated_root = greenlift_core::test_support::temp_dir("scan-isolation");
+        let world = isolated_root.join(format!(
+            "{}scan-proof-{}",
+            greenlift_core::test_support::SCRATCH_PREFIX,
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&world).expect("make the stray");
+        let (count, _) = count_strays(&isolated_root).expect("scan");
+        assert_eq!(count, 1, "the directory just created must be counted");
+        std::fs::remove_dir_all(&isolated_root).ok();
+    }
+
     /// An older record carries no capabilities at all. Reporting that as
     /// a row of `false` would state, as measurement, that the harness
     /// lacks every capability — from a file that never looked.
@@ -2712,7 +2733,7 @@ mod tests {
             assert!(
                 finding
                     .detail
-                    .contains(crate::native::SUPPORTED_CLAUDE_CODE),
+                    .contains(greenlift_core::native::SUPPORTED_CLAUDE_CODE),
                 "{}",
                 finding.detail
             );
@@ -3084,7 +3105,7 @@ mod tests {
     /// not a failure.
     #[test]
     fn count_strays_finds_scratch_prefixed_directories_and_dangling_links() {
-        let dir = crate::test_support::short_temp_dir("doctor-strays");
+        let dir = greenlift_core::test_support::short_temp_dir("doctor-strays");
         let root = dir.to_path_buf();
         std::fs::create_dir(root.join("rl-a-1-1")).expect("a stray");
         std::fs::write(root.join("rl-a-1-1").join("f"), b"12345").expect("a file");
@@ -3121,7 +3142,7 @@ mod tests {
     /// fails open).
     #[test]
     fn hook_timeout_finding_fails_when_the_recorded_timeout_falls_short() {
-        let dir = crate::test_support::temp_dir("doctor-hook-timeout-short");
+        let dir = greenlift_core::test_support::temp_dir("doctor-hook-timeout-short");
         let claude_dir = dir.join(".claude");
         std::fs::create_dir_all(&claude_dir).expect("mkdir");
         std::fs::write(
@@ -3153,7 +3174,7 @@ mod tests {
     /// `Ok`.
     #[test]
     fn hook_timeout_finding_is_ok_when_the_recorded_timeout_covers_the_wait() {
-        let dir = crate::test_support::temp_dir("doctor-hook-timeout-ok");
+        let dir = greenlift_core::test_support::temp_dir("doctor-hook-timeout-ok");
         let claude_dir = dir.join(".claude");
         std::fs::create_dir_all(&claude_dir).expect("mkdir");
         let admission = crate::policy::HookAdmissionSettings {
@@ -3194,7 +3215,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn hook_live_finding_finds_and_exercises_a_hook_recorded_only_in_the_local_settings_file() {
-        let dir = crate::test_support::temp_dir("doctor-hook-live-local-only");
+        let dir = greenlift_core::test_support::temp_dir("doctor-hook-live-local-only");
         let claude_dir = dir.join(".claude");
         std::fs::create_dir_all(&claude_dir).expect("mkdir");
         let deny = serde_json::json!({
@@ -3237,7 +3258,7 @@ mod tests {
     /// only in `settings.local.json` is still caught.
     #[test]
     fn hook_timeout_finding_reads_a_timeout_recorded_only_in_the_local_settings_file() {
-        let dir = crate::test_support::temp_dir("doctor-hook-timeout-local-only");
+        let dir = greenlift_core::test_support::temp_dir("doctor-hook-timeout-local-only");
         let claude_dir = dir.join(".claude");
         std::fs::create_dir_all(&claude_dir).expect("mkdir");
         std::fs::write(
@@ -3274,7 +3295,7 @@ mod tests {
     /// them and runs both on every spawn.
     #[test]
     fn hook_live_finding_fails_when_more_than_one_settings_file_records_a_hook() {
-        let dir = crate::test_support::temp_dir("doctor-hook-live-duplicate");
+        let dir = greenlift_core::test_support::temp_dir("doctor-hook-live-duplicate");
         let claude_dir = dir.join(".claude");
         std::fs::create_dir_all(&claude_dir).expect("mkdir");
         let entry = serde_json::json!({
@@ -3309,7 +3330,7 @@ mod tests {
     /// rather than picking one of the two files to check.
     #[test]
     fn hook_timeout_finding_warns_when_more_than_one_settings_file_records_a_hook() {
-        let dir = crate::test_support::temp_dir("doctor-hook-timeout-duplicate");
+        let dir = greenlift_core::test_support::temp_dir("doctor-hook-timeout-duplicate");
         let claude_dir = dir.join(".claude");
         std::fs::create_dir_all(&claude_dir).expect("mkdir");
         let entry = serde_json::json!({
@@ -3338,7 +3359,7 @@ mod tests {
 
     #[test]
     fn hook_wiring_finding_flags_the_native_hook_wiring_and_accepts_the_current_set() {
-        let dir = crate::test_support::temp_dir("doctor-hook-wiring");
+        let dir = greenlift_core::test_support::temp_dir("doctor-hook-wiring");
         let claude_dir = dir.join(".claude");
         std::fs::create_dir_all(&claude_dir).expect("mkdir");
         let settings = claude_dir.join("settings.json");
@@ -3377,13 +3398,16 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    fn probe_end(ended: crate::procs::Ended, stdout: &str) -> crate::procs::ProcessEnd {
-        crate::procs::ProcessEnd {
+    fn probe_end(
+        ended: greenlift_core::procs::Ended,
+        stdout: &str,
+    ) -> greenlift_core::procs::ProcessEnd {
+        greenlift_core::procs::ProcessEnd {
             ended,
             stdout: stdout.to_string(),
             stderr: String::new(),
-            group: crate::procs::GroupKill::NothingLeft,
-            captured: crate::procs::Captured::Complete,
+            group: greenlift_core::procs::GroupKill::NothingLeft,
+            captured: greenlift_core::procs::Captured::Complete,
         }
     }
 
@@ -3395,7 +3419,7 @@ mod tests {
     /// places.
     #[test]
     fn hook_health_from_probe_requires_both_a_clean_exit_and_a_deny_payload() {
-        use crate::procs::Ended;
+        use greenlift_core::procs::Ended;
 
         let deny = serde_json::json!({
             "hookSpecificOutput": {
@@ -3439,7 +3463,7 @@ mod tests {
     /// `create_dir_all` cannot succeed.
     #[test]
     fn an_exercise_that_could_not_be_staged_is_not_reported_as_a_dead_guard() {
-        let base = crate::test_support::temp_dir("doctor-hook-unstageable");
+        let base = greenlift_core::test_support::temp_dir("doctor-hook-unstageable");
         let blocked = base.join("config");
         std::fs::write(&blocked, "not a directory").expect("write");
 
@@ -3502,7 +3526,7 @@ mod tests {
     fn priced(ids: &[&str]) -> PricingConfig {
         PricingConfig::Table(PriceTable {
             version: "v".into(),
-            models: vec![crate::orchestration::ModelPrice {
+            models: vec![greenlift_core::orchestration::ModelPrice {
                 ids: ids.iter().map(|id| id.to_string()).collect(),
                 input: 1,
                 output: 1,
@@ -4114,9 +4138,9 @@ mod tests {
     #[derive(Debug)]
     struct OneVolume(u64);
 
-    impl crate::disk::DiskProbe for OneVolume {
-        fn volume_of(&self, _path: &Path) -> Option<crate::disk::Volume> {
-            Some(crate::disk::Volume {
+    impl greenlift_core::disk::DiskProbe for OneVolume {
+        fn volume_of(&self, _path: &Path) -> Option<greenlift_core::disk::Volume> {
+            Some(greenlift_core::disk::Volume {
                 id: 1,
                 mount: "/data".into(),
                 available: self.0,
@@ -4163,8 +4187,8 @@ mod tests {
     fn where_nothing_can_be_measured_the_disk_is_unknown_and_never_blocks() {
         #[derive(Debug)]
         struct Blind;
-        impl crate::disk::DiskProbe for Blind {
-            fn volume_of(&self, _path: &Path) -> Option<crate::disk::Volume> {
+        impl greenlift_core::disk::DiskProbe for Blind {
+            fn volume_of(&self, _path: &Path) -> Option<greenlift_core::disk::Volume> {
                 None
             }
         }

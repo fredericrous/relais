@@ -6,10 +6,10 @@ use super::outcome::operational;
 use super::outcome::CliError;
 use super::outcome::CliOutcome;
 use super::status::print_pending_intents;
+use greenlift_core::ids::RunId;
+use greenlift_core::paths;
 use relais::admission::Gate;
-use relais::ids::RunId;
 use relais::ledger::Ledger;
-use relais::paths;
 use relais::resume;
 use relais::runner::Reason;
 use relais::runner::State;
@@ -27,7 +27,7 @@ pub(crate) fn resume_logged(log: &Path) -> Result<CliOutcome, CliError> {
     use std::io::Write;
     // Once, before the file is opened and the child holds it; best
     // effort, so a failed rotation costs the cap, never the sweep.
-    let _ = relais::fsutil::rotate_if_over(log, RESUME_LOG_MAX); // best effort, retried on the next sweep
+    let _ = greenlift_core::fsutil::rotate_if_over(log, RESUME_LOG_MAX); // best effort, retried on the next sweep
     let open = || -> std::io::Result<std::fs::File> {
         if let Some(parent) = log.parent() {
             std::fs::create_dir_all(parent)?;
@@ -384,7 +384,7 @@ pub(crate) fn reconcile_run(
     let session_live = |session: &str| {
         let gate = gate.as_ref()?;
         match gate.native_hello_age(session) {
-            Ok(Some(age)) => Some(age < relais::native::HELLO_FRESH),
+            Ok(Some(age)) => Some(age < greenlift_core::native::HELLO_FRESH),
             // Never heard since the coordinator started (it may have been
             // restarted): no evidence either way.
             Ok(None) | Err(_) => None,
@@ -467,8 +467,8 @@ impl AutoPruneChoice {
 /// The automatic prune of `retire --all`, its report on stdout and its
 /// failures on stderr.
 fn auto_prune_command(ledger: &Ledger, state_dir: &Path, days: u64) -> CliOutcome {
+    use greenlift_core::units::human_bytes;
     use relais::prune::{auto_prune, AutoPrune};
-    use relais::units::human_bytes;
     let age = std::time::Duration::from_secs(days.saturating_mul(86_400));
     let report = match auto_prune(
         ledger,
@@ -834,7 +834,7 @@ pub(crate) fn retire_in_place_saying(
         }
     };
     let tree_of = |rev: &str| -> Result<String, CliError> {
-        let output = relais::git::git_command(&root)
+        let output = greenlift_core::git::git_command(&root)
             .args(["rev-parse", &format!("{rev}^{{tree}}")])
             .output()
             .map_err(|e| CliError::Usage {
@@ -944,8 +944,8 @@ impl Prune {
 /// by a baseline-cache entry (which names its retry logs by path) is kept.
 /// The listing is stdout; what was done, and every hint, is stderr.
 pub(crate) fn prune_runs_command(days: u64, prune: Prune) -> Result<CliOutcome, CliError> {
+    use greenlift_core::units::human_bytes;
     use relais::prune::{finish_interrupted, plan_run_prune, RunJudge, RunVerdict};
-    use relais::units::human_bytes;
     let ledger = open_ledger()?;
     let state_dir = paths::state_dir().map_err(CliError::Home)?;
     // A deleting run shares the automatic prune's lock, held to the end.
@@ -1216,7 +1216,7 @@ mod tests {
     fn resume_records_the_resuming_process_as_the_driver() {
         let (ledger, dir) = temp_ledger("resume-driver");
         let run = RunId::from_stored("run-resume");
-        let task = relais::ids::TaskId::from_stored("task-resume");
+        let task = greenlift_core::ids::TaskId::from_stored("task-resume");
         ledger
             .insert_run(&run, "/repo", None, &task, "rk")
             .expect("run");
@@ -1227,7 +1227,7 @@ mod tests {
         // A token on Unix, `None` on Windows (no start-time reader there).
         assert_eq!(
             started,
-            relais::procs::start_time(std::process::id()),
+            greenlift_core::procs::start_time(std::process::id()),
             "driver_started"
         );
         assert!(since.is_some(), "driver_since");
@@ -1282,7 +1282,7 @@ mod tests {
         let (ledger, dir) = temp_ledger("resume-fenced");
         let repo = repo_with_lost_worker(&dir, "run-fenced", None);
         let run = RunId::from_stored("run-fenced");
-        let task = relais::ids::TaskId::from_stored("task-fenced");
+        let task = greenlift_core::ids::TaskId::from_stored("task-fenced");
         ledger
             .insert_run(&run, &repo.to_string_lossy(), None, &task, "rk")
             .expect("run");
@@ -1327,7 +1327,7 @@ mod tests {
             }),
         );
         let run = RunId::from_stored("run-done");
-        let task = relais::ids::TaskId::from_stored("task-done");
+        let task = greenlift_core::ids::TaskId::from_stored("task-done");
         ledger
             .insert_run(&run, &repo.to_string_lossy(), None, &task, "rk")
             .expect("run");

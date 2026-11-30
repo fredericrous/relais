@@ -3,8 +3,8 @@
 use super::{
     AttemptKind, Budget, CostCompleteness, EffortId, Limit, MicroUsd, Preflight, Reason, RungIndex,
 };
-use crate::ids::RunId;
 use crate::ledger::{Ledger, LedgerError};
+use greenlift_core::ids::RunId;
 
 /// What a run has spent so far, and how well that figure is known.
 ///

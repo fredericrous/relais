@@ -9,15 +9,15 @@ use crate::common;
 use std::path::PathBuf;
 use std::process::Output;
 
-use relais::ids::{RunId, TaskId};
+use greenlift_core::ids::{RunId, TaskId};
+use greenlift_core::lifecycle::{Reason, State};
+use greenlift_core::test_support::short_temp_dir;
 use relais::ledger::{Ledger, Transition};
-use relais::lifecycle::{Reason, State};
-use relais::test_support::short_temp_dir;
 
 const BIN: &str = env!("CARGO_BIN_EXE_relais");
 
 struct World {
-    _scratch: relais::test_support::TempDir,
+    _scratch: greenlift_core::test_support::TempDir,
     root: PathBuf,
     state: PathBuf,
     /// Released only after the scratch directory is gone, so the cap bounds

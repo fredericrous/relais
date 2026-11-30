@@ -9,8 +9,8 @@
 use std::sync::atomic::AtomicUsize;
 
 use super::*;
-use crate::storage_full::failpoint::{arm, Armed, BallastProbe, Fire, FixedProbe, Script};
-use crate::storage_full::Site;
+use greenlift_core::storage_full::failpoint::{arm, Armed, BallastProbe, Fire, FixedProbe, Script};
+use greenlift_core::storage_full::Site;
 
 const GIB: u64 = 1024 * 1024 * 1024;
 
@@ -338,7 +338,7 @@ struct Fill {
 
 fn filling(script: impl FnOnce(&PathBuf) -> Script, with_ballast: bool) -> Fill {
     let fixture = Fixture::new();
-    let ballast = fixture.dir.join(crate::storage_full::BALLAST_FILE);
+    let ballast = fixture.dir.join(greenlift_core::storage_full::BALLAST_FILE);
     if with_ballast {
         std::fs::write(&ballast, vec![0u8; 4096]).expect("ballast");
     }

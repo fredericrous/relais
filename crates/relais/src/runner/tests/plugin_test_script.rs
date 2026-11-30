@@ -9,7 +9,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
 
-use crate::test_support::temp_dir;
+use greenlift_core::test_support::temp_dir;
 
 /// A `claude` that records each `plugin test` run and fails every one with
 /// nothing but the runner's 5000 ms timeout.
@@ -26,7 +26,7 @@ fn timing_out_claude(dir: &Path) -> std::path::PathBuf {
     std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).expect("chmod");
     // The script runs it by exec; a fork elsewhere still holding the write
     // handle would make that exec fail as a 126, not as the retry under test.
-    crate::test_support::prime_script(&bin);
+    greenlift_core::test_support::prime_script(&bin);
     bin
 }
 

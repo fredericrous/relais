@@ -10,8 +10,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
-use relais::git::git_command;
-use relais::test_support::{short_temp_dir, TempDir};
+use greenlift_core::git::git_command;
+use greenlift_core::test_support::{short_temp_dir, TempDir};
 
 const BIN: &str = env!("CARGO_BIN_EXE_relais");
 

@@ -13,13 +13,13 @@
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::EffortCatalogs;
-use crate::contract::scope::{scope_contained_in, write_scope_could_touch};
-use crate::contract::{Kind, Review, Task, TaskContract, TaskType};
-use crate::money::MicroUsd;
 use crate::policy::{
     BlockCode, Blocker, EffectiveAuthority, EffortId, MachineSettings, ModelProfile, RecipeSpec,
     RepoPolicy, RiskRule, Tier,
 };
+use greenlift_core::contract::scope::{scope_contained_in, write_scope_could_touch};
+use greenlift_core::contract::{Kind, Review, Task, TaskContract, TaskType};
+use greenlift_core::money::MicroUsd;
 
 mod arm;
 mod candidate;
@@ -112,7 +112,7 @@ pub struct TypeDraw {
 
 /// The draw for `key`: reproducible for the same task and run.
 pub fn type_draw(key: DrawKey<'_>) -> TypeDraw {
-    let draw = crate::rng::exploration_draw(TYPE_DRAW_SEED, key.task, key.run);
+    let draw = greenlift_core::rng::exploration_draw(TYPE_DRAW_SEED, key.task, key.run);
     TypeDraw {
         draw,
         propensity: TYPE_DRAW_RATE,
@@ -545,7 +545,7 @@ fn recipe_effort_floors(
 
 fn floor_contract(task: Task) -> TaskContract {
     TaskContract {
-        schema_version: crate::contract::SCHEMA_VERSION,
+        schema_version: greenlift_core::contract::SCHEMA_VERSION,
         task,
         objective: String::new(),
         base_ref: String::new(),
@@ -1127,11 +1127,11 @@ fn joined(reasons: &[RouteReason]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::contract::ContractError;
     use crate::policy::{
         effective_authority, CommandSpec, ConcurrencyLimits, Dependency, DependencyMode,
         ExecutionPolicy, ModelProfile, RiskRule, VerificationPolicy, VerificationProfile,
     };
+    use greenlift_core::contract::ContractError;
     use std::collections::BTreeMap;
 
     #[test]
@@ -2435,7 +2435,7 @@ mod tests {
         assert_eq!(type_draw(key), type_draw(key));
         assert_eq!(
             type_draw(key).draw,
-            crate::rng::exploration_draw("task-type", "task-9", "run-9")
+            greenlift_core::rng::exploration_draw("task-type", "task-9", "run-9")
         );
         let drawn = (0..10_000)
             .filter(|n| {

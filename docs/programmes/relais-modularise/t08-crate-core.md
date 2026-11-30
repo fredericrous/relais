@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -31,3 +31,16 @@ This is the first cut: it also adds the workspace layout (root `Cargo.toml` memb
 - No cycle: the new crate names none of the crates above it; `cargo tree -p greenlift-core` shows only its listed dependencies.
 - One-line-edit rebuild time in `verify/` and `runner/` re-measured with t01's method on a quiet host (`greengate slots` shows no holder), added to the Resolution against the 10 s target.
 - The full test suite passes; the Resolution lists what moved and the PR.
+
+## Resolution
+
+The crate `greenlift-core` (`crates/greenlift-core`) holds `acceptance`, `contract`, `disk`, `fsclone`, `fsutil`, `git`, `homeprint`, `ids`, `lifecycle`, `money`, `native`, `orchestration`, `paths`, `procs`, `protocol`, `rng`, `storage_full`, `task_labels` and `units`, and `test_support` (not in the ticket's list: ~40 test modules above it share its guard and prefix). It names no other member; `cargo tree -p greenlift-core` shows chrono, globset, libc, rusqlite, serde, serde_json, sha2 (windows-sys on windows; proptest dev only). Plan: `docs/plans/2026-11-30-cut-greenlift-core-crate.md`. PR: see the branch `prog/relais-modularise/t08-crate-core`.
+
+- **One commit for the move and the repoint**, not two, deliberately: each pre-commit run is the full test suite and a shim-only state is one nobody keeps. The PR body separates the `git mv` from the repoint edits. No re-export shim stays behind.
+- **Widened visibility** (nine items, `pub(crate)` to `pub`, all reached across the new boundary): `contract::scope::{scope_could_touch, scope_contained_in}`, `fsutil::{write_atomic, ensure_private_dir, append_private_line}`, `paths::resolve_home`, `procs::{open_test_pty, take_terminal_on_spawn, try_acquire_private}`, `test_support::unique_suffix`.
+- **`testing` feature** on core gates `storage_full::failpoint`, `procs::open_test_pty` and `procs::take_terminal_on_spawn`; relais enables it as a dev-dependency only. A plain `cargo build -p relais` binary has no `failpoint` string and `cargo tree -p relais -e normal,features -i greenlift-core` lists no `testing`.
+- **Gates that follow the move**: `scripts/check-module-cycles.py` scans both crates' `src` (55 modules), names the crate in a failure and fails on a missing root; a planted `std::fs` in core `money.rs` and `libc::` in `git.rs` each exit 1. The ledger arm-boundary test reads the contract tree in core. The `doctor::count_strays` test moved from `test_support` into `doctor`, which core cannot name.
+- **Files over 700 non-blank production lines, kept as they were** (each its own file-split story): `procs.rs` 1622, `contract/mod.rs` 1270, `protocol.rs` 925, `homeprint.rs` 822.
+- **Rebuild after a one-line edit** (`cargo build -p relais --tests`, median of 3, the host not quiet: other sessions held slots, load 5 to 7): `verify/mod.rs` 25.7 s, `runner/mod.rs` 21.2 s, `greenlift-core/src/ids.rs` 20.9 s, against the 19 s quiet baseline and the 10 s target. NOT met, and not a clean measurement; this cut is structural, and the `verify` cut (t16) is the one expected to shorten the loop. [t18](t18-quiet-rebuild-remeasure.md) re-measures on a quiet host.
+- The Windows `cfg(windows)` arms are not checkable on this Mac (the bundled sqlite C build needs MSVC); CI's `test` job runs a Windows leg on a PR that touches platform code or carries `full-ci`, and the PR carries `full-ci`.
+

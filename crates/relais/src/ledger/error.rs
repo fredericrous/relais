@@ -1,9 +1,9 @@
 //! The ledger's error type and the parsers that turn stored text into typed values.
 
-use crate::lifecycle::{RunPurpose, State};
-use crate::money::CostCompleteness;
 use crate::policy::Tier;
 use crate::route::RoutedBy;
+use greenlift_core::lifecycle::{RunPurpose, State};
+use greenlift_core::money::CostCompleteness;
 
 #[derive(Debug)]
 pub enum LedgerError {
@@ -43,8 +43,8 @@ impl LedgerError {
     /// Does this error say the disk is full (SPEC §10)?
     pub fn is_storage_full(&self) -> bool {
         match self {
-            LedgerError::Io(e) => crate::storage_full::is_full(e),
-            LedgerError::Sqlite(e) => crate::storage_full::sqlite_full(e),
+            LedgerError::Io(e) => greenlift_core::storage_full::is_full(e),
+            LedgerError::Sqlite(e) => greenlift_core::storage_full::sqlite_full(e),
             _ => false,
         }
     }

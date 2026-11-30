@@ -25,9 +25,9 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::disk::{gib, volumes, DiskProbe};
-use crate::procs::Ended;
 use crate::verify::CheckOutcome;
+use greenlift_core::disk::{gib, volumes, DiskProbe};
+use greenlift_core::procs::Ended;
 
 /// How much of a failed check's output is read: the end of its log.
 pub const TAIL_BYTES: u64 = 64 * 1024;
@@ -303,7 +303,7 @@ mod tests {
 
     #[test]
     fn only_the_last_64_kib_of_a_log_is_read() {
-        let dir = crate::test_support::temp_dir("exhaustion-tail");
+        let dir = greenlift_core::test_support::temp_dir("exhaustion-tail");
         let path = dir.join("big.log");
         let mut text = String::from("No space left on device\n");
         text.push_str(&"x".repeat(TAIL_BYTES as usize + 10));

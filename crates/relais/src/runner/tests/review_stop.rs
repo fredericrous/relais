@@ -220,7 +220,7 @@ fn approving_each_review_stop_seals_a_receipt_from_its_snapshot() {
             .expect("evidence")
             .iter()
             .any(|row| row.kind == EvidenceKind::Receipt
-                && row.sha256.as_deref() == Some(crate::ids::sha256_hex(&body).as_str())));
+                && row.sha256.as_deref() == Some(greenlift_core::ids::sha256_hex(&body).as_str())));
         // Beside the run's other artifacts, with the same bytes.
         assert_eq!(
             std::fs::read(fixture.artifacts.join(run.as_str()).join("receipt.json"))
@@ -369,7 +369,7 @@ fn missing_evidence_and_gaps_are_named_errors_and_seal_nothing() {
         "{refused:?}"
     );
     // No snapshot at all.
-    let task = crate::ids::TaskId::from_stored("t");
+    let task = greenlift_core::ids::TaskId::from_stored("t");
     let bare = RunId::from_stored("run-bare");
     fixture
         .ledger

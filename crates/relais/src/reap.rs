@@ -11,12 +11,12 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::ids::{Pid, RunId};
 use crate::ledger::{Ledger, LedgerError, Transition};
-use crate::lifecycle::{Reason, State};
 use crate::policy::RepoPolicy;
-use crate::protocol::{self, Event};
 use crate::resume::{self, DispatchVerdict, OrphanVerdict};
+use greenlift_core::ids::{Pid, RunId};
+use greenlift_core::lifecycle::{Reason, State};
+use greenlift_core::protocol::{self, Event};
 
 /// How a reaped run ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -354,8 +354,8 @@ pub fn orphan_verdict_of_run(
     };
     Ok(resume::orphan_verdict(
         &facts,
-        &crate::procs::alive,
-        &crate::procs::start_time,
+        &greenlift_core::procs::alive,
+        &greenlift_core::procs::start_time,
         chrono::Utc::now(),
     ))
 }
@@ -398,7 +398,7 @@ pub fn reap_orphan(
             extra: serde_json::json!({ "verdict": format!("{verdict:?}") }),
             events_dir: &events_dir,
         },
-        &|pid| crate::procs::alive(pid.get()),
+        &|pid| greenlift_core::procs::alive(pid.get()),
     )
 }
 
@@ -473,11 +473,17 @@ pub fn sweep(ledger: &Ledger, runs_dir: &Path) -> Result<Sweep, LedgerError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ids::TaskId;
-    use crate::test_support::short_temp_dir;
+    use greenlift_core::ids::TaskId;
+    use greenlift_core::test_support::short_temp_dir;
     use std::sync::Arc;
 
-    fn world(tag: &str) -> (crate::test_support::TempDir, std::path::PathBuf, RunId) {
+    fn world(
+        tag: &str,
+    ) -> (
+        greenlift_core::test_support::TempDir,
+        std::path::PathBuf,
+        RunId,
+    ) {
         let dir = short_temp_dir(tag);
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
         let run = RunId::from_stored("run-reap");

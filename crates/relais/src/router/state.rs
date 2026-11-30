@@ -13,8 +13,8 @@ use super::outcome::TaskOutcome;
 use super::pins::{DefinitionPin, PinSource};
 use super::stats::median;
 use super::table::{default_table, CapabilityTable};
-use crate::orchestration::PriceTable;
 use crate::policy::{MachineSettings, RepoPolicy, RoutingEnvelope, Tier};
+use greenlift_core::orchestration::PriceTable;
 
 /// The fixed prior per difficulty 1–5 (plan §4), in tokens.
 pub const TASK_TOKENS_BY_DIFFICULTY: [u64; 5] = [20_000, 60_000, 150_000, 400_000, 800_000];

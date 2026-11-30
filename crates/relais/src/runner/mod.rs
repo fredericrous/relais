@@ -30,21 +30,21 @@ use crate::admission::{
 };
 use crate::backend::{Backend, LaunchResult, LaunchSpec};
 use crate::context::{self, ContextManifest, Guidance, GuidanceGap, GuidanceSource, RuleRef};
-use crate::contract::TaskContract;
 use crate::exhaustion;
-use crate::ids::{DispatchId, PackageId, RunId};
 use crate::ledger::{EvidenceKind, Ledger, LedgerError, Transition, UsageEvent};
-use crate::lifecycle::UsagePhase;
-use crate::money::{CostCompleteness, CostKind, MicroUsd};
 use crate::policy::{
     BlockCode, BudgetClock, BudgetLimits, Budgets, EffectiveAuthority, EffortId, Exhausted,
     MachineSettings, RepoPolicy, Tier, VerificationProfile, WaitKind,
 };
-use crate::procs::Ended;
-use crate::protocol::{AgentKind, Event, Events, Request, Summary, Wire};
 use crate::route::{Recipe, RoutePredictor, RoutedBy, RungIndex};
 use crate::verify::{self};
 use crate::workspace::{self, TaskWorktree, WorkspaceError};
+use greenlift_core::contract::TaskContract;
+use greenlift_core::ids::{DispatchId, PackageId, RunId};
+use greenlift_core::lifecycle::UsagePhase;
+use greenlift_core::money::{CostCompleteness, CostKind, MicroUsd};
+use greenlift_core::procs::Ended;
+use greenlift_core::protocol::{AgentKind, Event, Events, Request, Summary, Wire};
 
 pub mod approval;
 mod attempt;
@@ -104,11 +104,11 @@ use types::{
 };
 pub(crate) use types::{AttemptLabel, ManagedDispatch, Phase};
 
-/// The lifecycle vocabulary lives in `crate::lifecycle`, a leaf module
+/// The lifecycle vocabulary lives in `greenlift_core::lifecycle`, a leaf module
 /// the ledger, the report and the learning dataset can name without
 /// depending on the runner. Re-exported here because a run's states and
 /// reasons read as the runner's own from a caller's side.
-pub use crate::lifecycle::{Reason, State};
+pub use greenlift_core::lifecycle::{Reason, State};
 
 /// One executed run's terminal result, carrying the run identity so the
 /// CLI can point at the ledger and artifacts.

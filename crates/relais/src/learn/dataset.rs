@@ -17,17 +17,17 @@ use super::features::{
     TaskFeatures, TrainingExample,
 };
 use super::salvage::{salvage_evidence_of, SalvageEvidence};
-use crate::ids::{sha256_hex, RunId, TaskId};
 use crate::ledger::{Ledger, LedgerError, TrialOutcome};
-use crate::lifecycle::{Reason, RunPurpose, State};
-use crate::money::MicroUsd;
 use crate::outcome::OutcomeKind;
 use crate::policy::{RepoPolicy, Tier};
 use crate::route::RoutedBy;
+use greenlift_core::ids::{sha256_hex, RunId, TaskId};
+use greenlift_core::lifecycle::{Reason, RunPurpose, State};
+use greenlift_core::money::MicroUsd;
 
 /// The stored contract and first-attempt tier for a run, as dataset
 /// construction consumes them.
-pub type ContractMaterial = (crate::contract::TaskContract, String, String);
+pub type ContractMaterial = (greenlift_core::contract::TaskContract, String, String);
 
 /// How dataset construction reads a run's contract revision: `Ok(None)` is
 /// a run with no revision recorded (an exclusion), `Err` a ledger that
@@ -119,7 +119,7 @@ impl std::error::Error for DatasetError {
 /// A ledger read for one run: a failure names the run and the query, and
 /// stops dataset construction. Absence is the caller's business.
 fn read_of<T>(
-    run: &crate::ids::RunId,
+    run: &greenlift_core::ids::RunId,
     query: &'static str,
     result: Result<T, LedgerError>,
 ) -> Result<T, DatasetError> {
@@ -750,11 +750,10 @@ impl Reading<'_> {
         // harness reported, or (every dispatch native) every token priced
         // from the machine table. A lower bound or an unknown is not.
         let cost_complete = match completeness {
-            crate::money::CostCompleteness::Actual | crate::money::CostCompleteness::Estimated => {
-                true
-            }
-            crate::money::CostCompleteness::IncompleteLowerBound
-            | crate::money::CostCompleteness::Unknown => false,
+            greenlift_core::money::CostCompleteness::Actual
+            | greenlift_core::money::CostCompleteness::Estimated => true,
+            greenlift_core::money::CostCompleteness::IncompleteLowerBound
+            | greenlift_core::money::CostCompleteness::Unknown => false,
         };
         let task = TaskFeatures::extract(&contract, self.repo_policy);
         // The identity that actually ran. Without a dispatch intent there
@@ -859,7 +858,7 @@ fn identity_of_intent(intent: &serde_json::Value) -> Option<RecipeIdentity> {
 /// independent examples"). Kind, scope and the objective's token SET
 /// — not its exact text, so a re-worded retry of the same task stays with
 /// the original, while a different task on the same scope does not.
-pub fn task_family(contract: &crate::contract::TaskContract) -> String {
+pub fn task_family(contract: &greenlift_core::contract::TaskContract) -> String {
     // The feature tokenizer, not a second spelling of it: a family must
     // group the tasks whose features the learner cannot tell apart.
     let mut tokens: Vec<String> = super::features::tokenize(&contract.objective);
@@ -959,14 +958,14 @@ pub fn temporal_splits(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lifecycle::UsagePhase;
+    use greenlift_core::lifecycle::UsagePhase;
 
-    fn run_id(id: &str) -> crate::ids::RunId {
-        crate::ids::RunId::from_stored(id)
+    fn run_id(id: &str) -> greenlift_core::ids::RunId {
+        greenlift_core::ids::RunId::from_stored(id)
     }
 
-    fn task_id(id: &str) -> crate::ids::TaskId {
-        crate::ids::TaskId::from_stored(format!("task-{id}"))
+    fn task_id(id: &str) -> greenlift_core::ids::TaskId {
+        greenlift_core::ids::TaskId::from_stored(format!("task-{id}"))
     }
 
     /// A test directory nobody else can collide with, pre-cleaned so a
@@ -974,8 +973,8 @@ mod tests {
     /// owns the pid, and the counter orders the directories within it.
     /// A thread id is reused the moment a thread ends, which made two
     /// tests in one run share a ledger.
-    fn temp_dir(name: &str) -> crate::test_support::TempDir {
-        crate::test_support::temp_dir(name)
+    fn temp_dir(name: &str) -> greenlift_core::test_support::TempDir {
+        greenlift_core::test_support::temp_dir(name)
     }
 
     fn example(family: &str, at: &str, accepted: bool) -> TrainingExample {
@@ -994,7 +993,7 @@ mod tests {
             label_source: LabelSource::Runner,
             outcome_stood: None,
             correction_magnitude: None,
-            complete_cost: crate::money::MicroUsd::from_micros(100),
+            complete_cost: greenlift_core::money::MicroUsd::from_micros(100),
             cost_complete: true,
             dispatched_at: at.into(),
         }
@@ -1123,7 +1122,7 @@ mod tests {
         }
         fixture.usage("u-replay", "run-rep", "haiku");
         fixture.settle("run-rep", State::Accepted);
-        let trial_id = crate::ids::TrialId::from_stored("trial-rep");
+        let trial_id = greenlift_core::ids::TrialId::from_stored("trial-rep");
         fixture
             .ledger
             .insert_replay_trial(&crate::ledger::NewReplayTrial {
@@ -1205,12 +1204,12 @@ mod tests {
                 baseline_proven: false,
                 baseline_deferred: false,
             },
-            kind: crate::contract::Kind::Change,
+            kind: greenlift_core::contract::Kind::Change,
             candidate: None,
             predecessor: None,
             models_used: Vec::new(),
             attempts: 2,
-            cost_completeness: crate::money::CostCompleteness::Actual,
+            cost_completeness: greenlift_core::money::CostCompleteness::Actual,
             cost: MicroUsd::from_micros(1),
             criteria: Vec::new(),
             mandatory_evidence_independence: None,
@@ -1499,8 +1498,8 @@ mod tests {
         assert_eq!(gap.render_lines()[1], "  to fill it: nothing to replay");
     }
 
-    fn contract() -> crate::contract::TaskContract {
-        crate::contract::TaskContract::from_json_str(
+    fn contract() -> greenlift_core::contract::TaskContract {
+        greenlift_core::contract::TaskContract::from_json_str(
             r#"{"schema_version":1,"kind":"change","objective":"Fix the escaping",
                 "base_ref":"HEAD","write_scope":["crates/**"],"acceptance":["parses"],
                 "verification_profile":"p"}"#,
@@ -1524,9 +1523,9 @@ argv = ["true"]
     /// attempt, a dispatch intent naming the model, and usage.
     struct LedgerFixture {
         ledger: crate::ledger::Ledger,
-        contract: crate::contract::TaskContract,
+        contract: greenlift_core::contract::TaskContract,
         contract_json: String,
-        dir: crate::test_support::TempDir,
+        dir: greenlift_core::test_support::TempDir,
     }
 
     impl LedgerFixture {
@@ -1599,7 +1598,7 @@ argv = ["true"]
                 .expect("attempt");
             self.ledger
                 .record_dispatch_intent(
-                    &crate::ids::DispatchId::from_stored(format!("{run}-d1")),
+                    &greenlift_core::ids::DispatchId::from_stored(format!("{run}-d1")),
                     &run_id(run),
                     Some(attempt),
                     &serde_json::json!({"model": "sonnet", "effort": "medium"}),
@@ -1627,7 +1626,12 @@ argv = ["true"]
         }
 
         fn usage(&self, event: &str, run: &str, model: &str) {
-            self.usage_as(event, run, model, crate::money::CostCompleteness::Actual);
+            self.usage_as(
+                event,
+                run,
+                model,
+                greenlift_core::money::CostCompleteness::Actual,
+            );
         }
 
         fn usage_as(
@@ -1635,9 +1639,9 @@ argv = ["true"]
             event: &str,
             run: &str,
             model: &str,
-            completeness: crate::money::CostCompleteness,
+            completeness: greenlift_core::money::CostCompleteness,
         ) {
-            use crate::money::{CostKind, MicroUsd};
+            use greenlift_core::money::{CostKind, MicroUsd};
             self.ledger
                 .record_usage(&crate::ledger::UsageEvent {
                     event_id: event.into(),
@@ -1695,7 +1699,7 @@ argv = ["true"]
             let Some(outcome) = trial else {
                 return;
             };
-            let trial_id = crate::ids::TrialId::from_stored(format!("trial-{run}"));
+            let trial_id = greenlift_core::ids::TrialId::from_stored(format!("trial-{run}"));
             self.ledger
                 .insert_replay_trial(&crate::ledger::NewReplayTrial {
                     trial_id: &trial_id,
@@ -1812,7 +1816,7 @@ argv = ["true"]
         fixture.dispatched_for_task("run-work", "task-shared", "implementation", "initial");
         fixture.settle("run-work", State::Failed);
 
-        let verify = crate::contract::TaskContract::from_json_str(
+        let verify = greenlift_core::contract::TaskContract::from_json_str(
             r#"{"schema_version":1,"kind":"verify","objective":"Verify it",
                 "base_ref":"HEAD","write_scope":["crates/**"],
                 "candidate":{"run":"run-work"},"acceptance":["parses"],
@@ -1876,7 +1880,7 @@ argv = ["true"]
     /// cost model; a lower bound or an unknown still does not.
     #[test]
     fn an_estimated_cost_is_complete_and_a_lower_bound_is_not() {
-        use crate::money::CostCompleteness;
+        use greenlift_core::money::CostCompleteness;
         for (completeness, complete) in [
             (CostCompleteness::Actual, true),
             (CostCompleteness::Estimated, true),
@@ -1965,7 +1969,7 @@ argv = ["true"]
             .resolve_decision(
                 &run_id("run-a"),
                 &crate::ledger::DecisionAnswer {
-                    resolution: crate::lifecycle::Reason::DecisionApproved,
+                    resolution: greenlift_core::lifecycle::Reason::DecisionApproved,
                     actor: crate::ledger::Actor::Person,
                     person_quote: None,
                     recorded_via: crate::ledger::RecordedVia::Cli,
@@ -2008,7 +2012,7 @@ argv = ["true"]
             .resolve_decision(
                 &run_id("run-a"),
                 &crate::ledger::DecisionAnswer {
-                    resolution: crate::lifecycle::Reason::DecisionApproved,
+                    resolution: greenlift_core::lifecycle::Reason::DecisionApproved,
                     actor: crate::ledger::Actor::Orchestrator,
                     person_quote: None,
                     recorded_via: crate::ledger::RecordedVia::Cli,
@@ -2704,7 +2708,8 @@ revision = 1
         other.objective = "Add a --json flag".into();
         assert_ne!(task_family(&base), task_family(&other));
         let mut elsewhere = base.clone();
-        elsewhere.task = crate::contract::Task::change(vec!["docs/**".into()]).expect("compiles");
+        elsewhere.task =
+            greenlift_core::contract::Task::change(vec!["docs/**".into()]).expect("compiles");
         assert_ne!(task_family(&base), task_family(&elsewhere));
     }
 

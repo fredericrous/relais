@@ -11,11 +11,11 @@
 
 use serde::Serialize;
 
-use crate::ids::RunId;
 use crate::ledger::{Actor, Ledger, LedgerError};
-use crate::lifecycle::{Reason, State};
 use crate::verify::test_tree_matcher;
 use crate::workspace::is_protected_path;
+use greenlift_core::ids::RunId;
+use greenlift_core::lifecycle::{Reason, State};
 
 /// How many settles of one rule there were, and how their successors (for a
 /// `review_repair`, the run itself) ended.
@@ -70,7 +70,7 @@ enum Widening {
 impl Widening {
     /// The outcome code the rule ends its run with (SPEC §8).
     fn code(&self) -> &'static str {
-        use crate::lifecycle::{
+        use greenlift_core::lifecycle::{
             CODE_TIMED_OUT_VERIFY_QUEUED, CODE_WIDENED_FOR_TESTS, CODE_WIDENED_SMALL,
         };
         match self {

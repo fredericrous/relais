@@ -365,6 +365,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b92d0fa84d7642895867ce86ef00faa57fcadabd238f897c7f0d5ece293284c8"
 
 [[package]]
+name = "greenlift-core"
+version = "0.97.0"
+dependencies = [
+ "chrono",
+ "globset",
+ "libc",
+ "proptest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "windows-sys",
+]
+
+[[package]]
 name = "hashbrown"
 version = "0.17.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -650,6 +665,7 @@ dependencies = [
  "clap",
  "globset",
  "greenharness-slots",
+ "greenlift-core",
  "libc",
  "proptest",
  "quick-xml",
@@ -659,7 +675,6 @@ dependencies = [
  "sha2",
  "toml",
  "toml_edit",
- "windows-sys",
 ]
 
 [[package]]

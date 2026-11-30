@@ -20,11 +20,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::catalog::{Admissible, EffortCatalogs};
-use crate::contract::{Kind, Review};
 use crate::policy::{
     validate_recipes, ContextPolicy, EffortId, ExecutionPolicy, ModelProfile, RecipeError,
     RecipeSpec, RepoPolicy, RiskRule, Tier,
 };
+use greenlift_core::contract::{Kind, Review};
 
 use super::ladder::{escalation_target, resolve_ladder, LadderBudget, LadderRequest};
 use super::rung::apply_floor;
@@ -1587,11 +1587,11 @@ mod tests {
     use proptest::prelude::*;
     use proptest::strategy::ValueTree;
 
-    use crate::contract::Kind;
     use crate::policy::{
         ArchitectureConfig, ContextPolicy, Dependency, DependencyMode, ExecutionPolicy,
         Integrations, ModelProfile, RiskRule, VerificationPolicy,
     };
+    use greenlift_core::contract::Kind;
 
     use super::*;
 
@@ -1691,7 +1691,11 @@ mod tests {
         }
     }
 
-    fn typed_recipe(revision: u32, tier: Tier, types: &[crate::contract::TaskType]) -> RecipeSpec {
+    fn typed_recipe(
+        revision: u32,
+        tier: Tier,
+        types: &[greenlift_core::contract::TaskType],
+    ) -> RecipeSpec {
         RecipeSpec {
             kind: Some(Kind::Change),
             scope_within: vec!["**".into()],
@@ -1709,7 +1713,7 @@ mod tests {
 
     #[test]
     fn replay_accepts_a_typed_research_change_and_promote_refuses_it() {
-        use crate::contract::TaskType::Feature;
+        use greenlift_core::contract::TaskType::Feature;
         let incumbent =
             policy_with_recipes(vec![typed_recipe(1, Tier::Implementation, &[Feature])]);
         // Under a risk rule that fires over the recipe's whole scope: the
@@ -1745,7 +1749,7 @@ mod tests {
 
     #[test]
     fn the_gated_door_admits_a_typed_research_change_only_on_a_passing_count() {
-        use crate::contract::TaskType::Feature;
+        use greenlift_core::contract::TaskType::Feature;
         let incumbent =
             policy_with_recipes(vec![typed_recipe(1, Tier::Implementation, &[Feature])]);
         let candidate = with_new(&incumbent, typed_recipe(2, Tier::Research, &[Feature]));
@@ -1784,7 +1788,7 @@ mod tests {
 
     #[test]
     fn the_refusal_names_the_gate_the_qualifying_count_and_the_bar() {
-        use crate::contract::TaskType::Feature;
+        use greenlift_core::contract::TaskType::Feature;
         let incumbent =
             policy_with_recipes(vec![typed_recipe(1, Tier::Implementation, &[Feature])]);
         let candidate = with_new(&incumbent, typed_recipe(2, Tier::Research, &[Feature]));
@@ -1851,7 +1855,7 @@ mod tests {
 
     #[test]
     fn task_type_may_be_added_but_never_widened_and_requires_design_never_dropped() {
-        use crate::contract::TaskType::{Feature, Ui};
+        use greenlift_core::contract::TaskType::{Feature, Ui};
         let door = CandidateAdmission::Promote;
         // Adding a list to a recipe that had none narrows it.
         let untyped = policy_with_recipes(vec![typed_recipe(1, Tier::Implementation, &[])]);
@@ -2514,14 +2518,14 @@ mod tests {
             scope_within.to_vec()
         };
         let task = match effective_kind {
-            Kind::Inspect => crate::contract::Task::Inspect,
-            Kind::Change => match crate::contract::Task::change(patterns) {
+            Kind::Inspect => greenlift_core::contract::Task::Inspect,
+            Kind::Change => match greenlift_core::contract::Task::change(patterns) {
                 Ok(task) => task,
                 Err(_) => return Tier::Escalation,
             },
         };
-        let contract = crate::contract::TaskContract {
-            schema_version: crate::contract::SCHEMA_VERSION,
+        let contract = greenlift_core::contract::TaskContract {
+            schema_version: greenlift_core::contract::SCHEMA_VERSION,
             task,
             objective: String::new(),
             base_ref: String::new(),

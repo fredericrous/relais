@@ -12,11 +12,11 @@ use super::outcome::operational;
 use super::outcome::CliError;
 use super::outcome::CliOutcome;
 use super::run::run_refusal;
-use relais::contract::TaskContract;
-use relais::ids::TaskId;
+use greenlift_core::contract::TaskContract;
+use greenlift_core::ids::TaskId;
+use greenlift_core::lifecycle::RunPurpose;
+use greenlift_core::paths;
 use relais::learn::typed_gate;
-use relais::lifecycle::RunPurpose;
-use relais::paths;
 use relais::policy::RecipeSpec;
 use relais::policy::RepoPolicy;
 use relais::route;
@@ -42,16 +42,17 @@ pub(crate) fn announce_replay_done(
         .then(|| written.to_string_lossy().into_owned());
     // Dropped on failure: the plugin that was reading is gone, and the
     // replay's result is in the ledger.
-    let _ = relais::protocol::Wire::process().send(&relais::protocol::Request::Done {
-        run: Some(run),
-        outcome,
-        receipt: receipt.as_deref(),
-        summary: relais::protocol::Summary::of_candidate(&artifacts),
-        trial,
-        code: None,
-        detail: None,
-        successor_intent: None,
-    });
+    let _ =
+        greenlift_core::protocol::Wire::process().send(&greenlift_core::protocol::Request::Done {
+            run: Some(run),
+            outcome,
+            receipt: receipt.as_deref(),
+            summary: greenlift_core::protocol::Summary::of_candidate(&artifacts),
+            trial,
+            code: None,
+            detail: None,
+            successor_intent: None,
+        });
 }
 
 pub(crate) fn replay_command(
@@ -59,7 +60,7 @@ pub(crate) fn replay_command(
     recipe: &Path,
     dry_run: bool,
     design: Option<&Path>,
-    origin: &relais::native::RunOrigin<'_>,
+    origin: &greenlift_core::native::RunOrigin<'_>,
 ) -> Result<CliOutcome, CliError> {
     // The design file first, before anything else is read or run: a
     // missing or oversized one refuses the replay outright.
@@ -73,7 +74,7 @@ pub(crate) fn replay_command(
     // A dry run spends nothing and is allowed anywhere; a spending replay
     // starts only the way a run does.
     if !dry_run {
-        if let Some(detail) = relais::native::origin_refusal(origin) {
+        if let Some(detail) = greenlift_core::native::origin_refusal(origin) {
             return Err(CliError::Usage { detail });
         }
     }
@@ -194,7 +195,7 @@ pub(crate) fn replay_command(
     };
     let design_sha256 = design_input
         .as_ref()
-        .map(|design| relais::ids::sha256_hex(design.text.as_bytes()));
+        .map(|design| greenlift_core::ids::sha256_hex(design.text.as_bytes()));
 
     // The profile hash that would judge THIS replay: the candidate's own
     // verification is byte-identical to the incumbent's
@@ -277,7 +278,7 @@ pub(crate) fn replay_command(
         println!("{settled_by}");
         println!(
             "task type: {}",
-            task_type.map_or("none", relais::contract::TaskType::as_str)
+            task_type.map_or("none", greenlift_core::contract::TaskType::as_str)
         );
         println!(
             "candidate recipe: {}",
@@ -343,7 +344,7 @@ pub(crate) fn replay_command(
         }
     }
     let ids = id_source();
-    let home = relais::homeprint::HomeWatch::from_process();
+    let home = greenlift_core::homeprint::HomeWatch::from_process();
     let run_id = match ids.run_id() {
         Ok(run_id) => run_id,
         Err(e) => {
@@ -401,7 +402,7 @@ pub(crate) fn replay_command(
         relais::adapter::native::Link {
             run_id: run_id.as_str().to_string(),
             session_id: session.id.clone(),
-            wire: relais::protocol::Wire::process(),
+            wire: greenlift_core::protocol::Wire::process(),
             projects_dir: paths::claude_projects_dir().ok(),
         },
         relais::adapter::native::Waits::DEFAULT,
@@ -458,7 +459,7 @@ pub(crate) fn replay_command(
         task_override: Some(&task_id),
         purpose: Some(RunPurpose::Replay),
         run_id: Some(run_id.clone()),
-        wire: relais::protocol::Wire::process(),
+        wire: greenlift_core::protocol::Wire::process(),
         design: design_input
             .as_ref()
             .map_or(relais::runner::DesignSource::Contract, |design| {
@@ -469,7 +470,7 @@ pub(crate) fn replay_command(
         // show` report it.
         declarations: &relais::trust::NoHistory,
         shared_state: &*shared,
-        node_host: relais::procs::host_name(),
+        node_host: greenlift_core::procs::host_name(),
         host_marker: &relais::verify::HostMarker::read(),
     });
     // Bring the replay's own refs into the live repository BEFORE the
@@ -705,7 +706,7 @@ pub(crate) fn record_replay_trial(
 /// one as it ends; the plan's record is copied from them
 /// (docs/plans/2026-10-12-task-types.md).
 pub(crate) struct ReplayLog<'a> {
-    task_type: Option<relais::contract::TaskType>,
+    task_type: Option<greenlift_core::contract::TaskType>,
     task: &'a TaskId,
     /// The model the arm's first attempt is meant to dispatch.
     arm_model: &'a str,
@@ -740,7 +741,7 @@ impl ReplayLog<'_> {
         format!(
             "relais dataset replay: {event} type={} task={}",
             self.task_type
-                .map_or("none", relais::contract::TaskType::as_str),
+                .map_or("none", greenlift_core::contract::TaskType::as_str),
             self.task
         )
     }
@@ -847,7 +848,7 @@ mod tests {
 
     fn decision(resolution: Option<relais::runner::Reason>) -> relais::ledger::DecisionRecord {
         relais::ledger::DecisionRecord {
-            run: relais::ids::RunId::from_stored("run-a"),
+            run: greenlift_core::ids::RunId::from_stored("run-a"),
             task: TaskId::from_stored("task-abc"),
             raised_at: "2026-11-20T00:00:00Z".into(),
             raised_state: relais::runner::State::NeedsReview,
@@ -874,21 +875,21 @@ mod tests {
             std::io::Error::other("x")
         )));
         assert!(!records_an_errored_trial(&RunError::Superseded(
-            relais::ids::RunId::from_stored("run-a")
+            greenlift_core::ids::RunId::from_stored("run-a")
         )));
         assert!(!records_an_errored_trial(&RunError::StorageFull {
             volume: "/".into()
         }));
 
-        let dir = relais::test_support::short_temp_dir("replay-errored");
+        let dir = greenlift_core::test_support::short_temp_dir("replay-errored");
         let ledger = relais::ledger::Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
         let task = TaskId::from_stored("task-abc");
-        let source = relais::ids::RunId::from_stored("source-a");
+        let source = greenlift_core::ids::RunId::from_stored("source-a");
         ledger
             .insert_run(&source, "/r", None, &task, "rk")
             .expect("source run");
-        let trial_id = relais::ids::TrialId::from_stored("trial-e");
-        let arm_run = relais::ids::RunId::from_stored("arm-e");
+        let trial_id = greenlift_core::ids::TrialId::from_stored("trial-e");
+        let arm_run = greenlift_core::ids::RunId::from_stored("arm-e");
         let end = record_errored_replay_trial(
             &ledger,
             &relais::ledger::NewReplayTrial {
@@ -933,7 +934,7 @@ mod tests {
     fn a_replay_logs_one_start_and_one_end_line() {
         let task = TaskId::from_stored("task-abc");
         let log = ReplayLog {
-            task_type: Some(relais::contract::TaskType::Feature),
+            task_type: Some(greenlift_core::contract::TaskType::Feature),
             task: &task,
             arm_model: "haiku",
             load: Some(3.5),
@@ -944,8 +945,8 @@ mod tests {
             "relais dataset replay: start type=feature task=task-abc model=haiku load=3.50"
         );
         let cost = relais::ledger::TrialCost::new(
-            Some(relais::money::MicroUsd::from_micros(300_000)),
-            relais::money::CostCompleteness::Actual,
+            Some(greenlift_core::money::MicroUsd::from_micros(300_000)),
+            greenlift_core::money::CostCompleteness::Actual,
         )
         .expect("a coherent cost");
         let end = ReplayEnd {

@@ -32,10 +32,10 @@ pub use reviewers::{reviewer_report, ReviewerClass, ReviewerReport};
 pub use runs::{runs_document, RunSpan, RunsDocument, RUNS_SCHEMA};
 
 use crate::ledger::{DecisionRecord, Ledger, PhaseCost, TaskOrigin};
-use crate::lifecycle::{Reason, RunPurpose, State};
-use crate::money::{CostCompleteness, MicroUsd};
 use crate::outcome::OutcomeKind;
 use crate::route::RoutedBy;
+use greenlift_core::lifecycle::{Reason, RunPurpose, State};
+use greenlift_core::money::{CostCompleteness, MicroUsd};
 
 /// Whether the transition that landed this run in `Accepted` carries a
 /// person's own answer (`relais decide --answer approve`) rather than
@@ -56,7 +56,7 @@ use crate::route::RoutedBy;
 /// decision backfill (#44); this is the third reader to meet it.
 fn accepted_by_person(
     ledger: &Ledger,
-    run_id: &crate::ids::RunId,
+    run_id: &greenlift_core::ids::RunId,
 ) -> Result<bool, crate::ledger::LedgerError> {
     Ok(ledger
         .transitions(run_id)?
@@ -507,7 +507,7 @@ fn cohort_key(
 /// The arms a task's runs ran as, for `--by task-type`'s JSON.
 fn arms_seen(
     ledger: &Ledger,
-    runs: &[crate::ids::RunId],
+    runs: &[greenlift_core::ids::RunId],
 ) -> Result<Vec<ArmSeen>, crate::ledger::LedgerError> {
     let mut arms = Vec::new();
     for run in runs {
@@ -561,8 +561,8 @@ fn cohort_runs(
     ledger: &Ledger,
     dimension: Dimension,
     task_row: &crate::ledger::TaskRow,
-    runs: &[crate::ids::RunId],
-) -> Result<Vec<crate::ids::RunId>, crate::ledger::LedgerError> {
+    runs: &[greenlift_core::ids::RunId],
+) -> Result<Vec<greenlift_core::ids::RunId>, crate::ledger::LedgerError> {
     match dimension {
         Dimension::Recipe => {
             let trial_task = ledger.run_purpose(&task_row.first_run)? == Some(RunPurpose::TrialArm);
@@ -673,7 +673,7 @@ pub struct RunLine {
     pub reviewed: Option<bool>,
     /// The review level the route settled on, when the receipt records it.
     #[serde(default)]
-    pub review_level: Option<crate::contract::Review>,
+    pub review_level: Option<greenlift_core::contract::Review>,
 }
 
 /// What a run's stored receipt says about its review, read best-effort:
@@ -681,8 +681,12 @@ pub struct RunLine {
 /// saying nothing about it, and the report still renders.
 fn review_facts(
     ledger: &Ledger,
-    run_id: &crate::ids::RunId,
-) -> (Vec<String>, Option<bool>, Option<crate::contract::Review>) {
+    run_id: &greenlift_core::ids::RunId,
+) -> (
+    Vec<String>,
+    Option<bool>,
+    Option<greenlift_core::contract::Review>,
+) {
     let Ok(Some((receipt, _hash))) = ledger.receipt(run_id) else {
         return (Vec::new(), None, None);
     };
@@ -699,7 +703,7 @@ fn review_facts(
     let level = receipt
         .get("review_level")
         .cloned()
-        .and_then(|value| serde_json::from_value::<crate::contract::Review>(value).ok());
+        .and_then(|value| serde_json::from_value::<greenlift_core::contract::Review>(value).ok());
     (changed, reviewed, level)
 }
 
@@ -992,13 +996,13 @@ pub fn runs_report(
     let mut runs = Vec::new();
     // The window's runs with the status each ended in: what the repair
     // section attributes a repair's run to.
-    let mut window_runs: Vec<(crate::ids::RunId, State)> = Vec::new();
+    let mut window_runs: Vec<(greenlift_core::ids::RunId, State)> = Vec::new();
     // One pass over the window's outcomes instead of a `latest_outcome`
     // per accepted run: the rows are ordered oldest first, so the last
     // one written for a task is the one that stands. A task with no row
     // is absent from the map and counts as standing — absence of
     // feedback is never a negative label (SPEC §20).
-    let mut withdrawn_tasks: std::collections::BTreeMap<crate::ids::TaskId, bool> =
+    let mut withdrawn_tasks: std::collections::BTreeMap<greenlift_core::ids::TaskId, bool> =
         std::collections::BTreeMap::new();
     for stored in ledger.outcomes_since(since)? {
         withdrawn_tasks.insert(stored.task_id, stored.outcome.kind.withdraws_acceptance());
@@ -1073,7 +1077,8 @@ pub fn runs_report(
     let mut review_over_budget = 0;
     let mut reviewer_launch_failures = std::collections::BTreeMap::new();
     for run in &runs {
-        let transitions = ledger.transitions(&crate::ids::RunId::from_stored(&run.run_id))?;
+        let transitions =
+            ledger.transitions(&greenlift_core::ids::RunId::from_stored(&run.run_id))?;
         if transitions
             .iter()
             .any(|transition| transition.reason == Reason::ReviewOverBudget.as_str())
@@ -2085,8 +2090,8 @@ mod tests {
     fn a_task_unknown_in_a_dimension_lands_in_the_named_unknown_bucket() {
         let dir = temp_dir("cohort-unknown-bucket");
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
-        let run = crate::ids::RunId::from_stored("run-bare");
-        let task = crate::ids::TaskId::from_stored("task-bare");
+        let run = greenlift_core::ids::RunId::from_stored("run-bare");
+        let task = greenlift_core::ids::TaskId::from_stored("task-bare");
         // A run with no contract revision, no receipt, no usage: every
         // dimension must still classify it rather than drop it.
         ledger
@@ -2109,14 +2114,14 @@ mod tests {
     }
 
     use crate::ledger::{now_rfc3339, Transition};
-    use crate::lifecycle::UsagePhase;
+    use greenlift_core::lifecycle::UsagePhase;
 
     /// A test directory nobody else can collide with, pre-cleaned so a
     /// crashed earlier run cannot decide this one. The pid alone is not
     /// enough: two tests in one process shared it, and the second opened
     /// the first's ledger.
-    fn temp_dir(name: &str) -> crate::test_support::TempDir {
-        crate::test_support::temp_dir(&format!("report-{name}"))
+    fn temp_dir(name: &str) -> greenlift_core::test_support::TempDir {
+        greenlift_core::test_support::temp_dir(&format!("report-{name}"))
     }
 
     /// Each detail a run records when its review could not be had, as the
@@ -2272,7 +2277,7 @@ mod tests {
         let report = one_run_report(RunLine {
             verification_inputs_changed: vec!["tests/x.rs".into()],
             reviewed: Some(false),
-            review_level: Some(crate::contract::Review::Optional),
+            review_level: Some(greenlift_core::contract::Review::Optional),
             ..accepted_run(None)
         });
         let rendered = report.render();
@@ -2300,12 +2305,12 @@ mod tests {
             RunLine {
                 verification_inputs_changed: vec!["tests/x.rs".into()],
                 reviewed: Some(true),
-                review_level: Some(crate::contract::Review::Required),
+                review_level: Some(greenlift_core::contract::Review::Required),
                 ..accepted_run(None)
             },
             RunLine {
                 reviewed: Some(false),
-                review_level: Some(crate::contract::Review::Optional),
+                review_level: Some(greenlift_core::contract::Review::Optional),
                 ..accepted_run(None)
             },
         ] {
@@ -2341,8 +2346,8 @@ mod tests {
             "review_level": "optional",
         });
         for (run_id, receipt) in [("run-old", &old), ("run-new", &new)] {
-            let run = crate::ids::RunId::from_stored(run_id);
-            let task = crate::ids::TaskId::from_stored(format!("task-{run_id}"));
+            let run = greenlift_core::ids::RunId::from_stored(run_id);
+            let task = greenlift_core::ids::TaskId::from_stored(format!("task-{run_id}"));
             ledger
                 .insert_run(&run, "/repo", None, &task, "rk")
                 .expect("run");
@@ -2381,8 +2386,8 @@ mod tests {
             ("run-a", State::Accepted, 100i64),
             ("run-b", State::Failed, 50),
         ] {
-            let run = crate::ids::RunId::from_stored(run_id);
-            let task = crate::ids::TaskId::from_stored(format!("task-{run_id}"));
+            let run = greenlift_core::ids::RunId::from_stored(run_id);
+            let task = greenlift_core::ids::TaskId::from_stored(format!("task-{run_id}"));
             ledger
                 .insert_run(&run, "/repo", None, &task, "rk")
                 .expect("run");
@@ -2398,7 +2403,7 @@ mod tests {
                     cache_read_tokens: None,
                     cache_write_tokens: None,
                     cost: Some(MicroUsd::from_micros(cost)),
-                    cost_kind: crate::money::CostKind::ApiSpend,
+                    cost_kind: greenlift_core::money::CostKind::ApiSpend,
                     completeness: CostCompleteness::Actual,
                     inclusive: false,
                     at: now_rfc3339(),
@@ -2436,13 +2441,13 @@ mod tests {
     fn pending_decisions_and_labels() {
         let dir = temp_dir("pending");
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
-        let run = crate::ids::RunId::from_stored("run-1");
+        let run = greenlift_core::ids::RunId::from_stored("run-1");
         ledger
             .insert_run(
                 &run,
                 "/repo",
                 None,
-                &crate::ids::TaskId::from_stored("task-run-1"),
+                &greenlift_core::ids::TaskId::from_stored("task-run-1"),
                 "rk",
             )
             .expect("run");
@@ -2473,13 +2478,13 @@ mod tests {
     fn a_task_revised_to_acceptance_counts_its_runs_cost_once_as_one_accepted_task() {
         let dir = temp_dir("revised-to-acceptance");
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
-        let task = crate::ids::TaskId::from_stored("task-revised");
+        let task = greenlift_core::ids::TaskId::from_stored("task-revised");
         for (run_id, status, cost) in [
             ("run-1", State::Failed, 10i64),
             ("run-2", State::Failed, 20),
             ("run-3", State::Accepted, 30),
         ] {
-            let run = crate::ids::RunId::from_stored(run_id);
+            let run = greenlift_core::ids::RunId::from_stored(run_id);
             ledger
                 .insert_run(&run, "/repo", None, &task, "rk")
                 .expect("run");
@@ -2495,7 +2500,7 @@ mod tests {
                     cache_read_tokens: None,
                     cache_write_tokens: None,
                     cost: Some(MicroUsd::from_micros(cost)),
-                    cost_kind: crate::money::CostKind::ApiSpend,
+                    cost_kind: greenlift_core::money::CostKind::ApiSpend,
                     completeness: CostCompleteness::Actual,
                     inclusive: false,
                     at: now_rfc3339(),
@@ -2604,9 +2609,9 @@ mod tests {
             .record_orchestration_usage(&crate::ledger::OrchestrationUsageRow {
                 message_id: "msg-in-window".into(),
                 session_id: "sess-1".into(),
-                transcript: crate::orchestration::TranscriptSource::Main,
+                transcript: greenlift_core::orchestration::TranscriptSource::Main,
                 model: "claude-opus-5-5".into(),
-                speed: crate::orchestration::Speed::Standard,
+                speed: greenlift_core::orchestration::Speed::Standard,
                 input_tokens: 100,
                 output_tokens: 50,
                 cache_read_tokens: 0,
@@ -2622,9 +2627,9 @@ mod tests {
             .record_orchestration_usage(&crate::ledger::OrchestrationUsageRow {
                 message_id: "msg-before-window".into(),
                 session_id: "sess-1".into(),
-                transcript: crate::orchestration::TranscriptSource::Main,
+                transcript: greenlift_core::orchestration::TranscriptSource::Main,
                 model: "claude-opus-5-5".into(),
-                speed: crate::orchestration::Speed::Standard,
+                speed: greenlift_core::orchestration::Speed::Standard,
                 input_tokens: 100,
                 output_tokens: 50,
                 cache_read_tokens: 0,
@@ -2682,8 +2687,8 @@ mod tests {
             ),
         ] {
             let ledger = day(at);
-            let run = crate::ids::RunId::from_stored(run_id);
-            let task = crate::ids::TaskId::from_stored(task_id);
+            let run = greenlift_core::ids::RunId::from_stored(run_id);
+            let task = greenlift_core::ids::TaskId::from_stored(task_id);
             ledger
                 .insert_run(&run, "/repo", None, &task, "rk")
                 .expect("run");
@@ -2699,7 +2704,7 @@ mod tests {
                     cache_read_tokens: None,
                     cache_write_tokens: None,
                     cost,
-                    cost_kind: crate::money::CostKind::ApiSpend,
+                    cost_kind: greenlift_core::money::CostKind::ApiSpend,
                     completeness,
                     inclusive: false,
                     at: now_rfc3339(),
@@ -2751,8 +2756,8 @@ mod tests {
     fn a_retired_worktree_does_not_disguise_a_person_approved_run() {
         let dir = temp_dir("retired-person-approved");
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
-        let run = crate::ids::RunId::from_stored("run-approved");
-        let task = crate::ids::TaskId::from_stored("task-approved");
+        let run = greenlift_core::ids::RunId::from_stored("run-approved");
+        let task = greenlift_core::ids::TaskId::from_stored("task-approved");
         ledger
             .insert_run(&run, "/repo", None, &task, "rk")
             .expect("run");
@@ -2823,8 +2828,8 @@ mod tests {
     fn an_answered_run_is_not_still_awaiting_a_person() {
         let dir = temp_dir("answered-not-awaiting");
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
-        let run = crate::ids::RunId::from_stored("run-waited");
-        let task = crate::ids::TaskId::from_stored("task-waited");
+        let run = greenlift_core::ids::RunId::from_stored("run-waited");
+        let task = greenlift_core::ids::TaskId::from_stored("task-waited");
         ledger
             .insert_run(&run, "/repo", None, &task, "rk")
             .expect("run");
@@ -2849,7 +2854,7 @@ mod tests {
             .resolve_decision(
                 &run,
                 &crate::ledger::DecisionAnswer {
-                    resolution: crate::lifecycle::Reason::DecisionRevised,
+                    resolution: greenlift_core::lifecycle::Reason::DecisionRevised,
                     actor: crate::ledger::Actor::Person,
                     person_quote: None,
                     recorded_via: crate::ledger::RecordedVia::Cli,
@@ -2883,12 +2888,12 @@ mod tests {
     /// review is not folded silently into an undifferentiated total.
     #[test]
     fn a_run_whose_reviewer_cost_more_than_its_worker_says_so() {
-        use crate::lifecycle::UsagePhase;
+        use greenlift_core::lifecycle::UsagePhase;
 
         let dir = temp_dir("phase-breakdown");
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
-        let run = crate::ids::RunId::from_stored("run-phases");
-        let task = crate::ids::TaskId::from_stored("task-phases");
+        let run = greenlift_core::ids::RunId::from_stored("run-phases");
+        let task = greenlift_core::ids::TaskId::from_stored("task-phases");
         ledger
             .insert_run(&run, "/repo", None, &task, "rk")
             .expect("run");
@@ -2910,7 +2915,7 @@ mod tests {
                 cache_read_tokens: None,
                 cache_write_tokens: None,
                 cost: Some(MicroUsd::from_micros(100)),
-                cost_kind: crate::money::CostKind::ApiSpend,
+                cost_kind: greenlift_core::money::CostKind::ApiSpend,
                 completeness: CostCompleteness::Actual,
                 inclusive: false,
                 at: now_rfc3339(),
@@ -2933,7 +2938,7 @@ mod tests {
                 cache_read_tokens: None,
                 cache_write_tokens: None,
                 cost: Some(MicroUsd::from_micros(900)),
-                cost_kind: crate::money::CostKind::ApiSpend,
+                cost_kind: greenlift_core::money::CostKind::ApiSpend,
                 completeness: CostCompleteness::Actual,
                 inclusive: false,
                 at: now_rfc3339(),
@@ -3016,12 +3021,12 @@ mod tests {
     /// clean `$0 (actual)` total for a run the ledger cannot vouch for.
     #[test]
     fn a_window_with_a_killed_run_says_unknown_not_a_clean_total() {
-        use crate::lifecycle::UsagePhase;
+        use greenlift_core::lifecycle::UsagePhase;
 
         let dir = temp_dir("killed-run");
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
-        let run = crate::ids::RunId::from_stored("run-killed");
-        let task = crate::ids::TaskId::from_stored("task-killed");
+        let run = greenlift_core::ids::RunId::from_stored("run-killed");
+        let task = greenlift_core::ids::TaskId::from_stored("task-killed");
         ledger
             .insert_run(&run, "/repo", None, &task, "rk")
             .expect("run");
@@ -3033,7 +3038,7 @@ mod tests {
             .expect("attempt");
         ledger
             .record_dispatch_intent(
-                &crate::ids::DispatchId::from_stored("disp-killed"),
+                &greenlift_core::ids::DispatchId::from_stored("disp-killed"),
                 &run,
                 Some(attempt),
                 &serde_json::json!({}),
@@ -3077,13 +3082,13 @@ mod tests {
     /// the usage event is keyed by.
     #[test]
     fn a_reviewer_killed_after_the_worker_reported_is_not_a_complete_total() {
-        use crate::lifecycle::UsagePhase;
-        use crate::money::CostKind;
+        use greenlift_core::lifecycle::UsagePhase;
+        use greenlift_core::money::CostKind;
 
         let dir = temp_dir("killed-reviewer");
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
-        let run = crate::ids::RunId::from_stored("run-rev");
-        let task = crate::ids::TaskId::from_stored("task-rev");
+        let run = greenlift_core::ids::RunId::from_stored("run-rev");
+        let task = greenlift_core::ids::TaskId::from_stored("task-rev");
         ledger
             .insert_run(&run, "/repo", None, &task, "rk")
             .expect("run");
@@ -3093,7 +3098,7 @@ mod tests {
         let attempt = ledger
             .insert_attempt(&run, revision, 1, "implementation", UsagePhase::Initial)
             .expect("attempt");
-        let worker = crate::ids::DispatchId::from_stored("disp-worker");
+        let worker = greenlift_core::ids::DispatchId::from_stored("disp-worker");
         ledger
             .record_dispatch_intent(
                 &worker,
@@ -3131,7 +3136,7 @@ mod tests {
         // session dies before its usage arrives.
         ledger
             .record_dispatch_intent(
-                &crate::ids::DispatchId::from_stored("disp-reviewer"),
+                &greenlift_core::ids::DispatchId::from_stored("disp-reviewer"),
                 &run,
                 None,
                 &serde_json::json!({"kind": "review"}),
@@ -3157,9 +3162,9 @@ mod tests {
     fn a_task_whose_only_acceptance_is_a_persons_salvage_is_counted_accepted() {
         let dir = temp_dir("salvage-task-report");
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
-        let task = crate::ids::TaskId::from_stored("task-salvaged-report");
+        let task = greenlift_core::ids::TaskId::from_stored("task-salvaged-report");
 
-        let revised = crate::ids::RunId::from_stored("run-revised-report");
+        let revised = greenlift_core::ids::RunId::from_stored("run-revised-report");
         ledger
             .insert_run(&revised, "/repo", None, &task, "rk")
             .expect("run");
@@ -3190,7 +3195,7 @@ mod tests {
             )
             .expect("resolve");
 
-        let salvaged = crate::ids::RunId::from_stored("run-salvaged-report");
+        let salvaged = greenlift_core::ids::RunId::from_stored("run-salvaged-report");
         ledger
             .insert_run(&salvaged, "/repo", None, &task, "rk")
             .expect("run");
@@ -3225,12 +3230,12 @@ mod tests {
     fn recorded_run(
         ledger: &Ledger,
         run_id: &str,
-        task: &crate::ids::TaskId,
+        task: &greenlift_core::ids::TaskId,
         cost: i64,
         dispatch: Option<(serde_json::Value, RoutedBy)>,
         purpose: Option<RunPurpose>,
-    ) -> crate::ids::RunId {
-        let run = crate::ids::RunId::from_stored(run_id);
+    ) -> greenlift_core::ids::RunId {
+        let run = greenlift_core::ids::RunId::from_stored(run_id);
         ledger
             .insert_run(&run, "/repo", None, task, "rk")
             .expect("run");
@@ -3240,7 +3245,7 @@ mod tests {
         if let Some((intent, routed_by)) = dispatch {
             ledger
                 .record_dispatch_intent(
-                    &crate::ids::DispatchId::from_stored(format!("d-{run_id}")),
+                    &greenlift_core::ids::DispatchId::from_stored(format!("d-{run_id}")),
                     &run,
                     None,
                     &intent,
@@ -3261,7 +3266,7 @@ mod tests {
                 cache_read_tokens: None,
                 cache_write_tokens: None,
                 cost: Some(MicroUsd::from_micros(cost)),
-                cost_kind: crate::money::CostKind::ApiSpend,
+                cost_kind: greenlift_core::money::CostKind::ApiSpend,
                 completeness: CostCompleteness::Actual,
                 inclusive: false,
                 at: now_rfc3339(),
@@ -3319,7 +3324,7 @@ mod tests {
             ("t-c", "run-c", baseline),
             ("t-d", "run-d", None),
         ] {
-            let task = crate::ids::TaskId::from_stored(task);
+            let task = greenlift_core::ids::TaskId::from_stored(task);
             recorded_run(&ledger, run, &task, 10, dispatch, None);
         }
         let report = runs_report(
@@ -3350,7 +3355,7 @@ mod tests {
     fn replay_and_trial_arm_spend_is_reported_apart_from_ordinary_cohorts() {
         let dir = temp_dir("recipe-trial-spend");
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
-        let ordinary = crate::ids::TaskId::from_stored("t-ordinary");
+        let ordinary = greenlift_core::ids::TaskId::from_stored("t-ordinary");
         recorded_run(
             &ledger,
             "run-ordinary",
@@ -3368,7 +3373,7 @@ mod tests {
             None,
             Some(RunPurpose::Replay),
         );
-        let trial = crate::ids::TaskId::from_stored("t-trial");
+        let trial = greenlift_core::ids::TaskId::from_stored("t-trial");
         recorded_run(
             &ledger,
             "run-trial",
@@ -3411,7 +3416,7 @@ mod tests {
     fn an_accepted_replay_does_not_make_its_ordinary_cohort_accepted() {
         let dir = temp_dir("recipe-replay-acceptance");
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
-        let task = crate::ids::TaskId::from_stored("t-shared");
+        let task = greenlift_core::ids::TaskId::from_stored("t-shared");
         recorded_run(&ledger, "run-own", &task, 100, recipe_dispatch(), None);
         let replay = recorded_run(
             &ledger,
@@ -3461,7 +3466,7 @@ mod tests {
         let empty = runs_report(&ledger, since, Some(Dimension::Recipe)).expect("report");
         assert_eq!(empty.render().matches(RECIPE_OBSERVATIONAL_NOTE).count(), 1);
         assert!(empty.render().contains("trial spend: replay"));
-        let task = crate::ids::TaskId::from_stored("t-only");
+        let task = greenlift_core::ids::TaskId::from_stored("t-only");
         recorded_run(&ledger, "run-only", &task, 10, None, None);
         let report = runs_report(&ledger, since, Some(Dimension::Recipe)).expect("report");
         assert_eq!(
@@ -3492,7 +3497,7 @@ mod tests {
         let dir = temp_dir("never-shipped");
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
         let accept = |run_id: &str, task_id: &str, kind: Option<OutcomeKind>| {
-            let task = crate::ids::TaskId::from_stored(task_id);
+            let task = greenlift_core::ids::TaskId::from_stored(task_id);
             let run = recorded_run(&ledger, run_id, &task, 100, None, None);
             ledger
                 .record_transition(&Transition {
@@ -3573,7 +3578,7 @@ mod tests {
     fn the_never_shipped_count_survives_an_empty_accepted_set() {
         let dir = temp_dir("never-shipped-only");
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
-        let task = crate::ids::TaskId::from_stored("task-only");
+        let task = greenlift_core::ids::TaskId::from_stored("task-only");
         let run = recorded_run(&ledger, "run-only", &task, 100, None, None);
         ledger
             .record_transition(&Transition {
@@ -3641,7 +3646,7 @@ mod tests {
     /// Record `spec` as attempt `index` of `run`; returns the attempt id.
     fn record_attempt(
         ledger: &Ledger,
-        run: &crate::ids::RunId,
+        run: &greenlift_core::ids::RunId,
         index: i64,
         spec: &AttemptSpec,
     ) -> i64 {
@@ -3650,7 +3655,10 @@ mod tests {
             .expect("attempt");
         ledger
             .record_dispatch_intent(
-                &crate::ids::DispatchId::from_stored(format!("d-{}-{index}", run.as_str())),
+                &greenlift_core::ids::DispatchId::from_stored(format!(
+                    "d-{}-{index}",
+                    run.as_str()
+                )),
                 run,
                 Some(attempt_id),
                 &spec.intent,
@@ -3671,7 +3679,7 @@ mod tests {
                     cache_read_tokens: None,
                     cache_write_tokens: None,
                     cost: cost.map(MicroUsd::from_micros),
-                    cost_kind: crate::money::CostKind::ApiSpend,
+                    cost_kind: greenlift_core::money::CostKind::ApiSpend,
                     completeness: CostCompleteness::Actual,
                     inclusive: false,
                     at: now_rfc3339(),
@@ -3686,16 +3694,16 @@ mod tests {
         attempt_id
     }
 
-    fn new_run(ledger: &Ledger, run_id: &str) -> crate::ids::RunId {
-        let run = crate::ids::RunId::from_stored(run_id);
-        let task = crate::ids::TaskId::from_stored(format!("task-{run_id}"));
+    fn new_run(ledger: &Ledger, run_id: &str) -> greenlift_core::ids::RunId {
+        let run = greenlift_core::ids::RunId::from_stored(run_id);
+        let task = greenlift_core::ids::TaskId::from_stored(format!("task-{run_id}"));
         ledger
             .insert_run(&run, "/repo", None, &task, "rk")
             .expect("run");
         run
     }
 
-    fn go(ledger: &Ledger, run: &crate::ids::RunId, to_state: State, reason: &str) {
+    fn go(ledger: &Ledger, run: &greenlift_core::ids::RunId, to_state: State, reason: &str) {
         ledger
             .record_transition(&Transition {
                 run_id: run.clone(),
@@ -3763,7 +3771,7 @@ mod tests {
     /// report carries no cohort section at all.
     #[test]
     fn by_task_type_groups_by_type_and_fits_80_columns() {
-        use crate::contract::TaskType;
+        use greenlift_core::contract::TaskType;
         let dir = temp_dir("task-type-cohorts");
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
         for (name, declared) in [
@@ -3772,8 +3780,8 @@ mod tests {
             ("run-c", Some(TaskType::Mechanical)),
             ("run-d", None),
         ] {
-            let run = crate::ids::RunId::from_stored(name);
-            let task = crate::ids::TaskId::from_stored(format!("task-{name}"));
+            let run = greenlift_core::ids::RunId::from_stored(name);
+            let task = greenlift_core::ids::TaskId::from_stored(format!("task-{name}"));
             ledger
                 .insert_typed_run(&run, "/repo", None, &task, "rk", declared)
                 .expect("run");
@@ -3805,12 +3813,12 @@ mod tests {
     /// each arm apart by recipe and design presence.
     #[test]
     fn by_task_type_counts_replays_per_arm_and_design() {
-        use crate::contract::TaskType;
         use crate::ledger::{NewReplayTrial, TrialCost, TrialOutcome};
+        use greenlift_core::contract::TaskType;
         let dir = temp_dir("task-type-replays");
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
-        let run = crate::ids::RunId::from_stored("run-src");
-        let task = crate::ids::TaskId::from_stored("task-feature");
+        let run = greenlift_core::ids::RunId::from_stored("run-src");
+        let task = greenlift_core::ids::TaskId::from_stored("task-feature");
         ledger
             .insert_typed_run(&run, "/repo", None, &task, "rk", Some(TaskType::Feature))
             .expect("run");
@@ -3832,8 +3840,8 @@ mod tests {
                 false,
             ),
         ] {
-            let trial = crate::ids::TrialId::from_stored(id);
-            let arm_run = crate::ids::RunId::from_stored(format!("run-{id}"));
+            let trial = greenlift_core::ids::TrialId::from_stored(id);
+            let arm_run = greenlift_core::ids::RunId::from_stored(format!("run-{id}"));
             ledger
                 .insert_replay_trial(&NewReplayTrial {
                     trial_id: &trial,
@@ -3889,18 +3897,18 @@ mod tests {
     /// within 80 columns, and is no longer counted as failed.
     #[test]
     fn by_task_type_shows_rejected_replays_judged_pass() {
-        use crate::contract::TaskType;
         use crate::ledger::{GroundTruthVerdict, NewReplayTrial, TrialCost, TrialOutcome};
+        use greenlift_core::contract::TaskType;
         let dir = temp_dir("task-type-ground-truth");
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
-        let run = crate::ids::RunId::from_stored("run-src");
-        let task = crate::ids::TaskId::from_stored("task-feature");
+        let run = greenlift_core::ids::RunId::from_stored("run-src");
+        let task = greenlift_core::ids::TaskId::from_stored("task-feature");
         ledger
             .insert_typed_run(&run, "/repo", None, &task, "rk", Some(TaskType::Feature))
             .expect("run");
         for id in ["t-1", "t-2"] {
-            let trial = crate::ids::TrialId::from_stored(id);
-            let arm_run = crate::ids::RunId::from_stored(format!("run-{id}"));
+            let trial = greenlift_core::ids::TrialId::from_stored(id);
+            let arm_run = greenlift_core::ids::RunId::from_stored(format!("run-{id}"));
             ledger
                 .insert_replay_trial(&NewReplayTrial {
                     trial_id: &trial,
@@ -3922,7 +3930,7 @@ mod tests {
         }
         ledger
             .judge_trial(
-                &crate::ids::TrialId::from_stored("t-1"),
+                &greenlift_core::ids::TrialId::from_stored("t-1"),
                 GroundTruthVerdict::Pass,
                 "same defect in the source",
             )
@@ -4091,7 +4099,7 @@ mod tests {
                 cache_read_tokens: None,
                 cache_write_tokens: None,
                 cost: None,
-                cost_kind: crate::money::CostKind::ApiSpend,
+                cost_kind: greenlift_core::money::CostKind::ApiSpend,
                 completeness: CostCompleteness::Unknown,
                 inclusive: false,
                 at: now_rfc3339(),
@@ -4128,7 +4136,7 @@ mod tests {
         run_id: &str,
         repairs: &[(&str, Option<i64>)],
         script: &[(State, &str)],
-    ) -> crate::ids::RunId {
+    ) -> greenlift_core::ids::RunId {
         let run = new_run(ledger, run_id);
         record_attempt(
             ledger,
@@ -4211,7 +4219,7 @@ mod tests {
         let dir = temp_dir("repair-in-package");
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
         let root = new_run(&ledger, "run-root");
-        let child = crate::ids::RunId::from_stored("run-root-package");
+        let child = greenlift_core::ids::RunId::from_stored("run-root-package");
         ledger
             .insert_child_run(
                 &child,
@@ -4219,9 +4227,9 @@ mod tests {
                 None,
                 crate::ledger::ChildOf {
                     parent_run: &root,
-                    package_id: &crate::ids::PackageId::from_stored("p1"),
+                    package_id: &greenlift_core::ids::PackageId::from_stored("p1"),
                 },
-                &crate::ids::TaskId::from_stored("task-run-root"),
+                &greenlift_core::ids::TaskId::from_stored("task-run-root"),
                 "rk",
             )
             .expect("child run");
@@ -4473,7 +4481,7 @@ mod tests {
         let dispatch = format!("d-review-{name}");
         ledger
             .record_dispatch_intent(
-                &crate::ids::DispatchId::from_stored(dispatch.clone()),
+                &greenlift_core::ids::DispatchId::from_stored(dispatch.clone()),
                 &run,
                 None,
                 &serde_json::json!({ "kind": "review" }),
@@ -4508,7 +4516,7 @@ mod tests {
 
     fn record_model_usage(
         ledger: &Ledger,
-        run: &crate::ids::RunId,
+        run: &greenlift_core::ids::RunId,
         attempt_id: Option<i64>,
         event_id: &str,
         model: &str,
@@ -4526,7 +4534,7 @@ mod tests {
                 cache_read_tokens: None,
                 cache_write_tokens: None,
                 cost: None,
-                cost_kind: crate::money::CostKind::ApiSpend,
+                cost_kind: greenlift_core::money::CostKind::ApiSpend,
                 completeness: CostCompleteness::Unknown,
                 inclusive: false,
                 at: now_rfc3339(),
@@ -4612,7 +4620,7 @@ mod tests {
         let dispatch = "d-review-other".to_string();
         ledger
             .record_dispatch_intent(
-                &crate::ids::DispatchId::from_stored(dispatch.clone()),
+                &greenlift_core::ids::DispatchId::from_stored(dispatch.clone()),
                 &run,
                 None,
                 &serde_json::json!({ "kind": "review" }),
@@ -4657,7 +4665,7 @@ mod tests {
             let dispatch = format!("d-review-two-{n}");
             ledger
                 .record_dispatch_intent(
-                    &crate::ids::DispatchId::from_stored(dispatch.clone()),
+                    &greenlift_core::ids::DispatchId::from_stored(dispatch.clone()),
                     &run,
                     None,
                     &serde_json::json!({ "kind": "review" }),
@@ -4708,7 +4716,7 @@ mod tests {
         let dispatch = "d-review-unavailable".to_string();
         ledger
             .record_dispatch_intent(
-                &crate::ids::DispatchId::from_stored(dispatch.clone()),
+                &greenlift_core::ids::DispatchId::from_stored(dispatch.clone()),
                 &run,
                 None,
                 &serde_json::json!({ "kind": "review" }),
@@ -4729,11 +4737,11 @@ mod tests {
     }
 
     /// A review dispatch for a run, up to verification.
-    fn review_dispatch(ledger: &Ledger, run: &crate::ids::RunId, name: &str) {
+    fn review_dispatch(ledger: &Ledger, run: &greenlift_core::ids::RunId, name: &str) {
         let dispatch = format!("d-review-{name}");
         ledger
             .record_dispatch_intent(
-                &crate::ids::DispatchId::from_stored(dispatch.clone()),
+                &greenlift_core::ids::DispatchId::from_stored(dispatch.clone()),
                 run,
                 None,
                 &serde_json::json!({ "kind": "review" }),
@@ -4804,7 +4812,7 @@ mod tests {
         let run = new_run(&ledger, "nomodel");
         ledger
             .record_dispatch_intent(
-                &crate::ids::DispatchId::from_stored("d-review-nomodel".to_string()),
+                &greenlift_core::ids::DispatchId::from_stored("d-review-nomodel".to_string()),
                 &run,
                 None,
                 &serde_json::json!({ "kind": "review" }),

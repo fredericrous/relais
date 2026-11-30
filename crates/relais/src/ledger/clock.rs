@@ -45,7 +45,7 @@ impl Clock for SystemClock {
     fn continuous_millis(&self) -> i64 {
         let awake = self.awake_millis();
         let available = *PROCESS_CLOCKS.sleep_counting.get_or_init(|| {
-            crate::procs::sleep_counting_millis().is_some_and(|continuous| {
+            greenlift_core::procs::sleep_counting_millis().is_some_and(|continuous| {
                 PROCESS_CLOCKS
                     .last_gap
                     .store(continuous.saturating_sub(awake), Ordering::Relaxed);
@@ -53,7 +53,7 @@ impl Clock for SystemClock {
             })
         });
         let reading = if available {
-            SleepCounting::Read(crate::procs::sleep_counting_millis())
+            SleepCounting::Read(greenlift_core::procs::sleep_counting_millis())
         } else {
             SleepCounting::Unavailable
         };
@@ -175,7 +175,7 @@ mod tests {
     #[test]
     fn the_real_clocks_read_and_report_no_sleep_when_the_host_is_awake() {
         assert!(
-            crate::procs::sleep_counting_millis().is_some(),
+            greenlift_core::procs::sleep_counting_millis().is_some(),
             "the sleep-counting clock reads on this platform"
         );
         let clock = SystemClock;

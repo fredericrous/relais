@@ -14,10 +14,10 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::acceptance::{AcceptanceEntry, Evidence};
-use crate::ids::sha256_hex;
 use crate::policy::{BlockCode, DeclSource, HoldoutDecl, HoldoutSettings};
 use crate::workspace::Git;
+use greenlift_core::acceptance::{AcceptanceEntry, Evidence};
+use greenlift_core::ids::sha256_hex;
 
 mod confirmation;
 mod discovery;
@@ -98,7 +98,7 @@ pub fn attached_criterion_id(name: &str) -> String {
 
 /// The mandatory criterion an attached holdout adds to the run.
 pub fn attached_criterion(name: &str) -> AcceptanceEntry {
-    AcceptanceEntry::Declared(crate::acceptance::DeclaredCriterion {
+    AcceptanceEntry::Declared(greenlift_core::acceptance::DeclaredCriterion {
         statement: format!("holdout {name} passes (attached by the machine declaration)"),
         id: Some(attached_criterion_id(name)),
         mandatory: true,
@@ -131,18 +131,19 @@ pub struct AttachMatch {
 /// of the declared paths. The matching rule, as a sentence, when it does.
 pub fn attach_rule(
     decl: &HoldoutDecl,
-    task_type: Option<crate::contract::TaskType>,
-    contract: &crate::contract::TaskContract,
+    task_type: Option<greenlift_core::contract::TaskType>,
+    contract: &greenlift_core::contract::TaskContract,
 ) -> Option<(String, AttachMatch)> {
     let attach = decl.attach.as_ref()?;
-    let task_type = task_type.filter(|kind| *kind != crate::contract::TaskType::Unclassified)?;
+    let task_type =
+        task_type.filter(|kind| *kind != greenlift_core::contract::TaskType::Unclassified)?;
     if !attach.task_types.contains(&task_type) {
         return None;
     }
     let path = attach
         .paths
         .iter()
-        .find(|path| crate::contract::scope::write_scope_could_touch(contract, path))?;
+        .find(|path| greenlift_core::contract::scope::write_scope_could_touch(contract, path))?;
     Some((
         format!(
             "task type {} listed, write scope could touch {path}",
@@ -161,8 +162,8 @@ pub fn attach_rule(
 pub fn attachments(
     settings: &HoldoutSettings,
     repo: &str,
-    contract: &crate::contract::TaskContract,
-    task_type: Option<crate::contract::TaskType>,
+    contract: &greenlift_core::contract::TaskContract,
+    task_type: Option<greenlift_core::contract::TaskType>,
 ) -> Vec<Attachment> {
     let named_mandatory: Vec<&str> = contract
         .acceptance
@@ -199,7 +200,7 @@ pub fn attachments(
 /// The refusal for a contract criterion whose id is one relais would give
 /// an attached holdout's criterion.
 pub fn attachment_collision(
-    contract: &crate::contract::TaskContract,
+    contract: &greenlift_core::contract::TaskContract,
     attached: &[Attachment],
 ) -> Option<HoldoutBlock> {
     attached.iter().find_map(|attachment| {
@@ -834,17 +835,17 @@ pub(crate) fn digest_with(
 /// could not be had.
 fn ls_remote(store: &str, git_ref: &str, bound: Duration) -> Result<String, String> {
     #[cfg(test)]
-    crate::test_support::fetch_count::record_ask(store);
+    greenlift_core::test_support::fetch_count::record_ask(store);
     let mut command = unattended_git(Path::new("."));
     command.args(["ls-remote", store, git_ref]);
-    let output = crate::procs::run_with_timeout(command, bound, None, None)
+    let output = greenlift_core::procs::run_with_timeout(command, bound, None, None)
         .map_err(|e| format!("git ls-remote could not be run: {e}"))?;
     match output.ended {
-        crate::procs::Ended::Exited(0) => {}
-        crate::procs::Ended::Exited(_) | crate::procs::Ended::Signalled => {
+        greenlift_core::procs::Ended::Exited(0) => {}
+        greenlift_core::procs::Ended::Exited(_) | greenlift_core::procs::Ended::Signalled => {
             return Err(last_line(&output.stderr, "git ls-remote failed"))
         }
-        crate::procs::Ended::TimedOut | crate::procs::Ended::Cancelled => {
+        greenlift_core::procs::Ended::TimedOut | greenlift_core::procs::Ended::Cancelled => {
             return Err(format!(
                 "git ls-remote did not answer within {} s",
                 bound.as_secs()
@@ -870,9 +871,9 @@ fn ls_remote(store: &str, git_ref: &str, bound: Duration) -> Result<String, Stri
 }
 
 /// A `git` command that cannot prompt: no terminal prompt, ssh in batch
-/// mode. [`crate::procs::run_with_timeout`] gives it stdin from /dev/null.
+/// mode. [`greenlift_core::procs::run_with_timeout`] gives it stdin from /dev/null.
 fn unattended_git(dir: &Path) -> Command {
-    let mut command = crate::git::git_command(dir);
+    let mut command = greenlift_core::git::git_command(dir);
     command
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes");
@@ -961,7 +962,7 @@ fn fetch_tree(
     }
     std::fs::create_dir_all(partial).map_err(|e| e.to_string())?;
     #[cfg(test)]
-    crate::test_support::fetch_count::record(target);
+    greenlift_core::test_support::fetch_count::record(target);
     let built = build_tree(store, git_ref, sha, partial, budget_left);
     if let Err(detail) = built {
         let _ = std::fs::remove_dir_all(partial); // the failure reported is the fetch's, not the cleanup's
@@ -993,14 +994,14 @@ fn build_tree(
         }
         let mut command = unattended_git(partial);
         command.args(args);
-        let output = crate::procs::run_with_timeout(command, bound, None, None)
+        let output = greenlift_core::procs::run_with_timeout(command, bound, None, None)
             .map_err(|e| format!("git could not be run: {e}"))?;
         match output.ended {
-            crate::procs::Ended::Exited(0) => Ok(output.stdout),
-            crate::procs::Ended::Exited(_) | crate::procs::Ended::Signalled => {
+            greenlift_core::procs::Ended::Exited(0) => Ok(output.stdout),
+            greenlift_core::procs::Ended::Exited(_) | greenlift_core::procs::Ended::Signalled => {
                 Err(last_line(&output.stderr, "git failed"))
             }
-            crate::procs::Ended::TimedOut | crate::procs::Ended::Cancelled => {
+            greenlift_core::procs::Ended::TimedOut | greenlift_core::procs::Ended::Cancelled => {
                 Err(format!("git did not answer within {} s", bound.as_secs()))
             }
         }
@@ -1081,7 +1082,7 @@ fn last_line(text: &str, fallback: &str) -> String {
 
 /// The machine.toml a person edits to declare a holdout, for a refusal's detail.
 pub fn machine_toml_label() -> String {
-    crate::paths::machine_settings_path()
+    greenlift_core::paths::machine_settings_path()
         .map(|path| path.display().to_string())
         .unwrap_or_else(|_| "machine.toml".to_string())
 }
@@ -1102,7 +1103,7 @@ mod tests {
     #[test]
     fn a_missing_repository_name_is_refused_by_its_own_detail() {
         let entries = [AcceptanceEntry::Declared(
-            crate::acceptance::DeclaredCriterion {
+            greenlift_core::acceptance::DeclaredCriterion {
                 statement: "s".into(),
                 id: None,
                 mandatory: true,
@@ -1187,7 +1188,7 @@ mod tests {
         );
         let mut attached = plain.clone();
         attached.attach = Some(crate::policy::HoldoutAttach {
-            task_types: vec![crate::contract::TaskType::Feature],
+            task_types: vec![greenlift_core::contract::TaskType::Feature],
             paths: vec!["src/**".into()],
         });
         assert_ne!(
@@ -1203,7 +1204,7 @@ mod tests {
         changed.command.timeout_seconds += 1;
         changed.inputs = vec!["Cargo.toml".into()];
         changed.attach = Some(crate::policy::HoldoutAttach {
-            task_types: vec![crate::contract::TaskType::Feature],
+            task_types: vec![greenlift_core::contract::TaskType::Feature],
             paths: vec!["src/**".into()],
         });
         assert_eq!(
@@ -1249,12 +1250,12 @@ mod tests {
             .entry("r".into())
             .or_default()
             .insert("x".into(), declared);
-        let entries = [crate::acceptance::AcceptanceEntry::Declared(
-            crate::acceptance::DeclaredCriterion {
+        let entries = [greenlift_core::acceptance::AcceptanceEntry::Declared(
+            greenlift_core::acceptance::DeclaredCriterion {
                 statement: "x holds".into(),
                 id: None,
                 mandatory: true,
-                evidence: crate::acceptance::Evidence::Holdout { name: "x".into() },
+                evidence: greenlift_core::acceptance::Evidence::Holdout { name: "x".into() },
             },
         )];
         let git = never_exists();
@@ -1271,7 +1272,7 @@ mod tests {
         assert!(resolution.changes.is_empty(), "{:?}", resolution.changes);
     }
 
-    fn attach_decl(types: &[crate::contract::TaskType], paths: &[&str]) -> HoldoutDecl {
+    fn attach_decl(types: &[greenlift_core::contract::TaskType], paths: &[&str]) -> HoldoutDecl {
         let mut declared = decl(Some("j.xml"), "o");
         declared.attach = Some(crate::policy::HoldoutAttach {
             task_types: types.to_vec(),
@@ -1284,7 +1285,7 @@ mod tests {
         kind: &str,
         scope: &[&str],
         acceptance: serde_json::Value,
-    ) -> crate::contract::TaskContract {
+    ) -> greenlift_core::contract::TaskContract {
         let mut contract_json = serde_json::json!({
             "schema_version": 1,
             "kind": kind,
@@ -1296,14 +1297,14 @@ mod tests {
         if kind == "change" {
             contract_json["write_scope"] = serde_json::json!(scope);
         }
-        crate::contract::TaskContract::from_json_str(&contract_json.to_string())
+        greenlift_core::contract::TaskContract::from_json_str(&contract_json.to_string())
             .expect("a contract")
     }
 
     fn attached_names(
         declared: HoldoutDecl,
-        task_type: Option<crate::contract::TaskType>,
-        contract: &crate::contract::TaskContract,
+        task_type: Option<greenlift_core::contract::TaskType>,
+        contract: &greenlift_core::contract::TaskContract,
     ) -> Vec<String> {
         let mut settings = HoldoutSettings::default();
         settings
@@ -1323,13 +1324,13 @@ mod tests {
         let mut settings = HoldoutSettings::default();
         settings.repos.entry("r".into()).or_default().insert(
             "x".into(),
-            attach_decl(&[crate::contract::TaskType::Feature], &["src/**"]),
+            attach_decl(&[greenlift_core::contract::TaskType::Feature], &["src/**"]),
         );
         let found = attachments(
             &settings,
             "r",
             &src,
-            Some(crate::contract::TaskType::Feature),
+            Some(greenlift_core::contract::TaskType::Feature),
         );
         assert_eq!(
             found[0].matched,
@@ -1342,7 +1343,7 @@ mod tests {
 
     #[test]
     fn a_holdout_attaches_by_type_scope_and_mandatory_naming() {
-        use crate::contract::TaskType::{Feature, Infra, Unclassified};
+        use greenlift_core::contract::TaskType::{Feature, Infra, Unclassified};
         let src = contract_of("change", &["src/**"], serde_json::json!(["bare"]));
         let docs = contract_of("change", &["docs/**"], serde_json::json!(["bare"]));
         let inspect = contract_of("inspect", &[], serde_json::json!(["bare"]));
@@ -1358,7 +1359,7 @@ mod tests {
             )
         };
         let listed = || attach_decl(&[Feature], &["src/**"]);
-        let attaches = |declared, task_type, contract: &crate::contract::TaskContract| {
+        let attaches = |declared, task_type, contract: &greenlift_core::contract::TaskContract| {
             !attached_names(declared, task_type, contract).is_empty()
         };
         assert!(
@@ -1422,12 +1423,12 @@ mod tests {
 
     #[test]
     fn a_name_both_optional_in_the_contract_and_attached_resolves_once() {
-        let entries = [crate::acceptance::AcceptanceEntry::Declared(
-            crate::acceptance::DeclaredCriterion {
+        let entries = [greenlift_core::acceptance::AcceptanceEntry::Declared(
+            greenlift_core::acceptance::DeclaredCriterion {
                 statement: "x holds".into(),
                 id: None,
                 mandatory: false,
-                evidence: crate::acceptance::Evidence::Holdout { name: "x".into() },
+                evidence: greenlift_core::acceptance::Evidence::Holdout { name: "x".into() },
             },
         )];
         let declared = decl(Some("j.xml"), "o");

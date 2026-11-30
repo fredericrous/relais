@@ -10,7 +10,7 @@
 use std::path::Path;
 
 use crate::ledger::ModelObservation;
-use crate::orchestration::PriceTable;
+use greenlift_core::orchestration::PriceTable;
 
 /// Where a model's current rates are published.
 const RATES_URL: &str = "https://platform.claude.com/docs/en/about-claude/pricing";
@@ -109,7 +109,7 @@ pub fn backstop_detail(reasons: &[String], machine_toml: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::orchestration::ModelPrice;
+    use greenlift_core::orchestration::ModelPrice;
     use std::path::PathBuf;
 
     fn table(ids: &[&str]) -> PriceTable {

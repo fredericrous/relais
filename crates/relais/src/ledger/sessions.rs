@@ -3,16 +3,16 @@
 
 use rusqlite::params;
 
-use crate::ids::{DispatchId, RunId};
-use crate::lifecycle::State;
-use crate::money::{CostCompleteness, MicroUsd};
-use crate::orchestration::{Speed, TranscriptSource};
+use greenlift_core::ids::{DispatchId, RunId};
+use greenlift_core::lifecycle::State;
+use greenlift_core::money::{CostCompleteness, MicroUsd};
+use greenlift_core::orchestration::{Speed, TranscriptSource};
 
 use super::transitions::PROJECTED_STATUS;
 use super::{Ledger, LedgerError, Result};
 
 /// One orchestrating-session API message, ready to persist: the pure
-/// [`crate::orchestration::UsageRecord`] plus its price and the identity
+/// [`greenlift_core::orchestration::UsageRecord`] plus its price and the identity
 /// the transcript itself does not carry (which session, which file).
 #[derive(Debug, Clone, PartialEq)]
 pub struct OrchestrationUsageRow {
@@ -307,7 +307,7 @@ impl Ledger {
 #[cfg(test)]
 mod tests {
     use super::super::test_support::{run, task, temp_ledger, usage_row};
-    use crate::money::MicroUsd;
+    use greenlift_core::money::MicroUsd;
 
     #[test]
     fn runs_of_session_returns_only_that_session_newest_first_capped() {

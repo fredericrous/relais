@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use rusqlite::{params, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{RunId, TaskId};
-use crate::lifecycle::{Reason, State};
+use greenlift_core::ids::{RunId, TaskId};
+use greenlift_core::lifecycle::{Reason, State};
 
 use super::error::parse_state;
 use super::{Ledger, LedgerError, Result};
@@ -147,7 +147,7 @@ pub(super) fn stamp_driver(tx: &rusqlite::Transaction<'_>, run: &RunId, now: &st
         params![
             run.as_str(),
             i64::from(pid),
-            crate::procs::start_time(pid),
+            greenlift_core::procs::start_time(pid),
             now
         ],
     )?;
@@ -786,7 +786,7 @@ impl Ledger {
     /// [`DECIDE_NONCE_TTL_DAYS`] is swept, whichever session it was for.
     pub fn mint_decide_nonce(&self, session: &str) -> Result<String> {
         let mut bytes = [0u8; 32];
-        crate::procs::os_random(&mut bytes).map_err(|e| LedgerError::Corrupt {
+        greenlift_core::procs::os_random(&mut bytes).map_err(|e| LedgerError::Corrupt {
             what: "the OS random source".into(),
             detail: e.to_string(),
         })?;
@@ -800,7 +800,11 @@ impl Ledger {
         tx.execute(
             "INSERT OR REPLACE INTO decide_nonces (session, nonce_hash, created_at)
              VALUES (?1, ?2, ?3)",
-            params![session, crate::ids::sha256_hex(nonce.as_bytes()), now],
+            params![
+                session,
+                greenlift_core::ids::sha256_hex(nonce.as_bytes()),
+                now
+            ],
         )?;
         tx.commit()?;
         Ok(nonce)
@@ -828,7 +832,9 @@ impl Ledger {
             )
             .optional()?;
         Ok(match stored {
-            Some(hash) if hash == crate::ids::sha256_hex(nonce.as_bytes()) => RecordedVia::Plugin,
+            Some(hash) if hash == greenlift_core::ids::sha256_hex(nonce.as_bytes()) => {
+                RecordedVia::Plugin
+            }
             _ => RecordedVia::Cli,
         })
     }
@@ -1086,7 +1092,7 @@ mod tests {
     use super::super::test_support::*;
     use super::super::{now_rfc3339, ChildOf, LEDGER_SCHEMA_VERSION};
     use super::*;
-    use crate::ids::PackageId;
+    use greenlift_core::ids::PackageId;
 
     /// `record_transition` opens a decision row, in the same transaction,
     /// the moment a run lands on a state a person is owed a look at — and
@@ -1578,7 +1584,9 @@ mod tests {
                 attempt_id: None,
                 from_state: Some(State::Prepared),
                 to_state: State::Blocked,
-                reason: crate::lifecycle::Reason::BlockedPreflight.as_str().into(),
+                reason: greenlift_core::lifecycle::Reason::BlockedPreflight
+                    .as_str()
+                    .into(),
                 detail: Some(serde_json::json!({"code": "missing_trust_grant"})),
                 at: now_rfc3339(),
             })
@@ -1600,7 +1608,7 @@ mod tests {
         // where no start-time reader exists.
         assert_eq!(
             started,
-            crate::procs::start_time(std::process::id()),
+            greenlift_core::procs::start_time(std::process::id()),
             "{id}: start time"
         );
         assert!(since.is_some(), "{id}: since");
@@ -1612,7 +1620,9 @@ mod tests {
             attempt_id: None,
             from_state: Some(from),
             to_state: to,
-            reason: crate::lifecycle::Reason::BlockedPreflight.as_str().into(),
+            reason: greenlift_core::lifecycle::Reason::BlockedPreflight
+                .as_str()
+                .into(),
             detail: None,
             at: now_rfc3339(),
         }
@@ -1810,7 +1820,9 @@ mod tests {
                 attempt_id: None,
                 from_state: Some(State::Prepared),
                 to_state: State::Running,
-                reason: crate::lifecycle::Reason::WorkerDispatched.as_str().into(),
+                reason: greenlift_core::lifecycle::Reason::WorkerDispatched
+                    .as_str()
+                    .into(),
                 detail: None,
                 at: now_rfc3339(),
             })
@@ -1838,7 +1850,7 @@ mod tests {
                 attempt_id: None,
                 from_state: Some(State::Running),
                 to_state: State::Verifying,
-                reason: crate::lifecycle::Reason::VerificationStarted
+                reason: greenlift_core::lifecycle::Reason::VerificationStarted
                     .as_str()
                     .into(),
                 detail: None,
@@ -1857,7 +1869,7 @@ mod tests {
     /// needs_decision/needs_review run counts; legacy and cli proxies do not.
     #[test]
     fn person_answers_count_only_what_the_person_said() {
-        let dir = crate::test_support::temp_dir("ledger-person-answers");
+        let dir = greenlift_core::test_support::temp_dir("ledger-person-answers");
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
         let row = |run: &str, state: &str, actor: &str, via: &str, at: &str| {
             ledger

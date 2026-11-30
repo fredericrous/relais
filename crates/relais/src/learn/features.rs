@@ -10,9 +10,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::contract::{Kind, TaskContract};
-use crate::money::MicroUsd;
 use crate::policy::{RepoPolicy, Tier};
+use greenlift_core::contract::{Kind, TaskContract};
+use greenlift_core::money::MicroUsd;
 
 /// Version 2 adds the recipe identity to what a profile's tokens hash:
 /// `RecipeIdentity` (formerly `ProfileIdentity`) now carries the

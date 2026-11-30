@@ -173,8 +173,8 @@ fn an_exhausted_slice_refuses_the_grant_as_a_budget_and_the_id_may_ask_again() {
                 format!(
                     "this node's share of the shared budget is used up: this run needs {}, {} is \
                      left; raise this node's share on the shared primary",
-                    crate::money::MicroUsd::from_micros(slice + 1),
-                    crate::money::MicroUsd::from_micros(slice)
+                    greenlift_core::money::MicroUsd::from_micros(slice + 1),
+                    greenlift_core::money::MicroUsd::from_micros(slice)
                 )
             );
         }
@@ -325,7 +325,7 @@ fn local_state_grants_as_before() {
 #[test]
 fn the_coordinator_answers_a_refused_shared_seat_as_queued() {
     use crate::admission::Gate;
-    let dir = crate::test_support::short_temp_dir("seat-sock");
+    let dir = greenlift_core::test_support::short_temp_dir("seat-sock");
     let socket = dir.join("relais.sock");
     let fake = FakeState::new();
     fake.set_degraded(Some("network down"));
@@ -676,7 +676,7 @@ fn file_book(
 
 #[test]
 fn a_restarted_book_settles_what_the_last_one_left_waiting() {
-    let dir = crate::test_support::temp_dir("seat-settles-restart");
+    let dir = greenlift_core::test_support::temp_dir("seat-settles-restart");
     let path = dir.join(SETTLES_FILE);
     let fake = FakeState::new();
     let (clock, _) = scripted_clock(1_000);
@@ -712,7 +712,7 @@ fn a_restarted_book_settles_what_the_last_one_left_waiting() {
 
 #[test]
 fn a_sync_that_changes_nothing_writes_nothing() {
-    let dir = crate::test_support::temp_dir("seat-settles-idle");
+    let dir = greenlift_core::test_support::temp_dir("seat-settles-idle");
     let path = dir.join(SETTLES_FILE);
     let fake = FakeState::new();
     let (clock, _) = scripted_clock(1_000);
@@ -829,7 +829,7 @@ fn more_than_the_count_cap_drops_the_oldest_in_one_line() {
 
 #[test]
 fn an_unreadable_settle_file_is_kept_aside_and_the_book_starts_empty() {
-    let dir = crate::test_support::temp_dir("seat-settles-bad");
+    let dir = greenlift_core::test_support::temp_dir("seat-settles-bad");
     let path = dir.join(SETTLES_FILE);
     std::fs::write(&path, "not json").expect("write");
     let (clock, _) = scripted_clock(777);
@@ -847,7 +847,7 @@ fn an_unreadable_settle_file_is_kept_aside_and_the_book_starts_empty() {
 
 #[test]
 fn a_single_node_keeps_no_file_and_queues_no_unreserved_settle() {
-    let dir = crate::test_support::temp_dir("seat-settles-local");
+    let dir = greenlift_core::test_support::temp_dir("seat-settles-local");
     let path = dir.join(SETTLES_FILE);
     let (clock, _) = scripted_clock(1_000);
     let (book, _) = file_book(Arc::new(LocalState::new()), &path, clock);
@@ -929,7 +929,7 @@ fn a_refused_unreserved_settle_frees_its_own_seat() {
 /// reservation, and the counter holds the spend once.
 #[test]
 fn a_lost_settle_answer_is_retried_on_the_stored_reservation_after_a_restart() {
-    let dir = crate::test_support::temp_dir("seat-settles-lost");
+    let dir = greenlift_core::test_support::temp_dir("seat-settles-lost");
     let path = dir.join(SETTLES_FILE);
     let fake = FakeState::new();
     let (clock, _) = scripted_clock(1_000);
@@ -967,7 +967,7 @@ fn a_lost_settle_answer_is_retried_on_the_stored_reservation_after_a_restart() {
 /// aside too, and never overwritten.
 #[test]
 fn a_settle_file_that_is_a_directory_is_set_aside_and_not_overwritten() {
-    let dir = crate::test_support::temp_dir("seat-settles-dir");
+    let dir = greenlift_core::test_support::temp_dir("seat-settles-dir");
     let path = dir.join(SETTLES_FILE);
     std::fs::create_dir(&path).expect("dir");
     let (clock, _) = scripted_clock(5);
@@ -981,7 +981,7 @@ fn a_settle_file_that_is_a_directory_is_set_aside_and_not_overwritten() {
 /// written: the settle is not sent, and the next pass makes a new one.
 #[test]
 fn a_settle_is_not_sent_while_its_reservation_cannot_be_written() {
-    let dir = crate::test_support::temp_dir("seat-settles-nowrite");
+    let dir = greenlift_core::test_support::temp_dir("seat-settles-nowrite");
     let parent = dir.join("missing");
     let path = parent.join(SETTLES_FILE);
     let fake = FakeState::new();
@@ -1022,7 +1022,7 @@ fn a_settle_is_not_sent_while_its_reservation_cannot_be_written() {
 /// would reserve finds the write failing.
 #[test]
 fn a_reservation_made_just_before_the_file_fails_is_dropped_unsent() {
-    let dir = crate::test_support::temp_dir("seat-settles-vanish");
+    let dir = greenlift_core::test_support::temp_dir("seat-settles-vanish");
     let parent = dir.join("state");
     std::fs::create_dir(&parent).expect("dir");
     let path = parent.join(SETTLES_FILE);
@@ -1051,7 +1051,7 @@ fn a_reservation_made_just_before_the_file_fails_is_dropped_unsent() {
 /// the book keeps nothing on disk.
 #[test]
 fn a_settle_file_that_cannot_be_moved_aside_is_never_overwritten() {
-    let dir = crate::test_support::temp_dir("seat-settles-stuck");
+    let dir = greenlift_core::test_support::temp_dir("seat-settles-stuck");
     let path = dir.join(SETTLES_FILE);
     std::fs::create_dir(&path).expect("unreadable as a file");
     let aside = dir.join(format!("{SETTLES_FILE}.unreadable-9"));
@@ -1073,7 +1073,7 @@ fn a_settle_file_that_cannot_be_moved_aside_is_never_overwritten() {
 /// an absent file is none, a valid one is read, a bad one is a typed error.
 #[test]
 fn the_waiting_settles_are_read_from_their_file() {
-    let dir = crate::test_support::short_temp_dir("seat-settles-read");
+    let dir = greenlift_core::test_support::short_temp_dir("seat-settles-read");
     let path = dir.join(SETTLES_FILE);
     assert_eq!(waiting_settles(&path).expect("absent"), Vec::new());
     std::fs::write(

@@ -23,9 +23,9 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::git::git_command;
-use crate::procs::LockFile;
 use crate::workspace::{dirty_paths, SNAPSHOT_DATE};
+use greenlift_core::git::git_command;
+use greenlift_core::procs::LockFile;
 
 fn io_other(error: impl ToString) -> io::Error {
     io::Error::other(error.to_string())
@@ -348,7 +348,7 @@ fn update_orphan(
             return Ok(false);
         }
         let rewritten = serde_json::to_string_pretty(&marker).map_err(io_other)?;
-        crate::fsutil::write_atomic(path, &rewritten)?;
+        greenlift_core::fsutil::write_atomic(path, &rewritten)?;
         let reread = std::fs::read_to_string(path)
             .ok()
             .and_then(|text| serde_json::from_str::<Marker>(&text).ok());
@@ -501,7 +501,7 @@ impl Lease {
                 why: bad.why,
             });
         }
-        crate::fsutil::write_atomic(&git_dir.join(HOLDER_FILE), run)?;
+        greenlift_core::fsutil::write_atomic(&git_dir.join(HOLDER_FILE), run)?;
         Ok(Self {
             _lock: lock,
             dir: git_dir,
@@ -547,7 +547,7 @@ impl Lease {
     /// Write the marker (atomically) for the run's current stage.
     pub fn write_marker(&self, marker: &Marker) -> io::Result<()> {
         let text = serde_json::to_string_pretty(marker).map_err(io_other)?;
-        crate::fsutil::write_atomic(&marker_path(&self.dir, &self.run), &text)
+        greenlift_core::fsutil::write_atomic(&marker_path(&self.dir, &self.run), &text)
     }
 
     pub fn read_marker(&self) -> io::Result<Marker> {
@@ -1106,7 +1106,7 @@ pub fn short(sha: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{temp_dir, TempDir};
+    use greenlift_core::test_support::{temp_dir, TempDir};
 
     fn git(dir: &Path, args: &[&str]) -> String {
         git_text(dir, None, args).unwrap_or_else(|e| panic!("{args:?}: {e}"))

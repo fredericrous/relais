@@ -18,10 +18,10 @@ use super::types::{
     Settlement, Slice, Swap, TicketAnswer, TicketRequest,
 };
 use super::{Selection, SharedState, SharedStateError};
-use crate::ids::RunId;
-use crate::money::MicroUsd;
 use crate::policy::MachineSettings;
 use crate::trust::Granted;
+use greenlift_core::ids::RunId;
+use greenlift_core::money::MicroUsd;
 
 /// The settings write's principal check, one sentence for every
 /// implementation (an-t20; an-t12: operators only).
@@ -77,7 +77,7 @@ impl LocalState {
     fn settings_path(&self) -> Result<PathBuf, SharedStateError> {
         match &self.settings_path {
             Some(path) => Ok(path.clone()),
-            None => crate::paths::machine_settings_path().map_err(SharedStateError::Home),
+            None => greenlift_core::paths::machine_settings_path().map_err(SharedStateError::Home),
         }
     }
 

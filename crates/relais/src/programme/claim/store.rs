@@ -17,8 +17,8 @@ use super::rules::{
     held, is_work_of, Claim, ClaimKey, ClaimRecord, Contest, Hold, Holder, Kind, SessionClaim,
     SessionClaims,
 };
-use crate::fsutil::write_atomic_with_mode;
-use crate::procs::LockFile;
+use greenlift_core::fsutil::write_atomic_with_mode;
+use greenlift_core::procs::LockFile;
 
 /// How long a writer waits for a programme's claim lock.
 pub const LOCK_WAIT: Duration = Duration::from_secs(2);
@@ -26,7 +26,7 @@ const LOCK_POLL: Duration = Duration::from_millis(10);
 /// How long one refresh or end pass waits, in total, for programme locks.
 /// A lock reads as held for a moment after its holder let go when a
 /// concurrent fork copied the descriptor and has not exec'd yet (see
-/// [`crate::procs::LockFile`]); a lock still held after this is skipped.
+/// [`greenlift_core::procs::LockFile`]); a lock still held after this is skipped.
 /// It is the only wait a SessionStart or SessionEnd hook spends on a busy
 /// lock, so it is kept well under 100 ms (checked at compile time below);
 /// the pass's file writes come on top and are not bounded by it. The hook
@@ -208,7 +208,7 @@ impl Store {
     /// The store under the state directory the environment names, or `None`
     /// when no state directory can be found.
     pub fn from_environment() -> Option<Self> {
-        crate::paths::state_dir()
+        greenlift_core::paths::state_dir()
             .ok() // no home directory: no claims can have been written, so none are read
             .map(|state| Self::in_state_dir(&state))
     }

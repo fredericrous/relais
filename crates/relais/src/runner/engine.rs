@@ -329,7 +329,7 @@ impl<'a> RunEngine<'a> {
             // is still told the run is over, with the state the ledger
             // holds now.
             Finish::Superseded(outcome) => {
-                if self.config.purpose != Some(crate::lifecycle::RunPurpose::Replay)
+                if self.config.purpose != Some(greenlift_core::lifecycle::RunPurpose::Replay)
                     && self.parent.is_none()
                 {
                     let (code, detail) = outcome.terminal.named_reason();
@@ -376,8 +376,8 @@ impl<'a> RunEngine<'a> {
         // A replay's `done` waits for its trial to be recorded: its caller
         // sends it (`relais dataset replay`).
         let announces = match self.config.purpose {
-            Some(crate::lifecycle::RunPurpose::Replay) => false,
-            Some(crate::lifecycle::RunPurpose::TrialArm) | None => self.parent.is_none(),
+            Some(greenlift_core::lifecycle::RunPurpose::Replay) => false,
+            Some(greenlift_core::lifecycle::RunPurpose::TrialArm) | None => self.parent.is_none(),
         };
         if announces {
             let (code, detail) = match &widened {
@@ -434,8 +434,8 @@ impl<'a> RunEngine<'a> {
                 ..
             }
         );
-        let ordinary =
-            self.parent.is_none() && config.purpose != Some(crate::lifecycle::RunPurpose::Replay);
+        let ordinary = self.parent.is_none()
+            && config.purpose != Some(greenlift_core::lifecycle::RunPurpose::Replay);
         let execution = &config.repo_policy.execution;
         if !overflowed || !ordinary || !execution.widen_scope_for_tests {
             return None;
@@ -524,7 +524,7 @@ impl<'a> RunEngine<'a> {
         Some(super::successor::Settled {
             code: rule.code(),
             sentence,
-            successor: crate::protocol::SuccessorRef {
+            successor: greenlift_core::protocol::SuccessorRef {
                 intent_id: stored.intent_id,
                 repo: config.repo_dir.to_string_lossy().into_owned(),
                 widened_paths: paths,
@@ -532,11 +532,13 @@ impl<'a> RunEngine<'a> {
                 small_edit: match &rule {
                     super::successor::WidenRule::Tests => None,
                     super::successor::WidenRule::Small(edits) => {
-                        edits.first().map(|edit| crate::protocol::SmallEdit {
-                            path: edit.path.clone(),
-                            added: edit.added,
-                            removed: edit.removed,
-                        })
+                        edits
+                            .first()
+                            .map(|edit| greenlift_core::protocol::SmallEdit {
+                                path: edit.path.clone(),
+                                added: edit.added,
+                                removed: edit.removed,
+                            })
                     }
                 },
             },
@@ -589,7 +591,7 @@ impl<'a> RunEngine<'a> {
     /// A step that fails ends the same way, and `relais resume` reconciles
     /// from the last durable ledger state.
     fn on_storage_full(&mut self, error: &RunError) -> Finish {
-        let probe = crate::storage_full::probe();
+        let probe = greenlift_core::storage_full::probe();
         let volume = self.tightest_volume(probe.as_ref());
         let exit = || {
             Finish::Exit(RunError::StorageFull {
@@ -598,10 +600,10 @@ impl<'a> RunEngine<'a> {
         };
         let ballast = state_sibling(
             &self.config.artifacts_dir,
-            crate::storage_full::BALLAST_FILE,
+            greenlift_core::storage_full::BALLAST_FILE,
         );
-        if crate::storage_full::free_ballast(&ballast, probe.as_ref())
-            != crate::storage_full::Freed::Rose
+        if greenlift_core::storage_full::free_ballast(&ballast, probe.as_ref())
+            != greenlift_core::storage_full::Freed::Rose
         {
             return exit();
         }
@@ -648,7 +650,7 @@ impl<'a> RunEngine<'a> {
             "volume": volume,
         });
         let follow_up = self.artifacts.join("follow-up.json");
-        if crate::fsutil::write_atomic(&follow_up, &note.to_string()).is_err() {
+        if greenlift_core::fsutil::write_atomic(&follow_up, &note.to_string()).is_err() {
             return exit();
         }
         Finish::Own(RunOutcome {
@@ -662,8 +664,8 @@ impl<'a> RunEngine<'a> {
 
     /// The volume with the least space among those this run writes: the
     /// likeliest one to be full.
-    fn tightest_volume(&self, probe: &dyn crate::disk::DiskProbe) -> String {
-        crate::disk::volumes(probe, &self.disk_paths())
+    fn tightest_volume(&self, probe: &dyn greenlift_core::disk::DiskProbe) -> String {
+        greenlift_core::disk::volumes(probe, &self.disk_paths())
             .into_iter()
             .min_by_key(|volume| volume.available)
             .map_or_else(|| "unknown volume".to_string(), |volume| volume.mount)
@@ -836,7 +838,7 @@ impl<'a> RunEngine<'a> {
         }
         let setup_cut_by_budget = setup
             .iter()
-            .any(|step| step.ended.recorded() == Some(crate::procs::Ended::TimedOut));
+            .any(|step| step.ended.recorded() == Some(greenlift_core::procs::Ended::TimedOut));
         if setup_cut_by_budget {
             if let Some(exhausted) = self.budgets.exhausted() {
                 let nominal = fresh_progress(&preflight).budget;
@@ -897,8 +899,8 @@ impl<'a> RunEngine<'a> {
     fn settle_timed_out(&self, outcome: &RunOutcome) -> Option<super::successor::Settled> {
         let config = self.config;
         let ordinary = self.parent.is_none()
-            && config.purpose != Some(crate::lifecycle::RunPurpose::Replay)
-            && config.contract.kind() == crate::contract::Kind::Change
+            && config.purpose != Some(greenlift_core::lifecycle::RunPurpose::Replay)
+            && config.contract.kind() == greenlift_core::contract::Kind::Change
             && !config.contract.is_verify();
         if !matches!(outcome.terminal, Terminal::Interrupted { .. })
             || !ordinary
@@ -959,7 +961,7 @@ impl<'a> RunEngine<'a> {
         Some(super::successor::Settled {
             code: super::successor::CODE_TIMED_OUT_VERIFY_QUEUED,
             sentence,
-            successor: crate::protocol::SuccessorRef {
+            successor: greenlift_core::protocol::SuccessorRef {
                 intent_id: stored.intent_id,
                 repo: config.repo_dir.to_string_lossy().into_owned(),
                 widened_paths: Vec::new(),
@@ -977,7 +979,7 @@ impl<'a> RunEngine<'a> {
         checks: &[verify::CheckOutcome],
     ) -> Option<(String, exhaustion::Exhaustion, exhaustion::Measured)> {
         let (label, found) = exhaustion::first_exhaustion(checks)?;
-        let probe = crate::storage_full::probe();
+        let probe = greenlift_core::storage_full::probe();
         let measured = exhaustion::measure(
             found.resource,
             probe.as_ref(),
@@ -1091,9 +1093,9 @@ impl<'a> RunEngine<'a> {
             registration: self.registration.clone(),
             tries: self.heavy_tries.clone(),
             exhausted: |ended, tail| crate::exhaustion::classify(ended, tail).is_some(),
-            disk: crate::disk::DiskCheck {
+            disk: greenlift_core::disk::DiskCheck {
                 floor: self.config.machine.resources.min_free_bytes(),
-                probe: Arc::new(crate::disk::StatvfsProbe),
+                probe: Arc::new(greenlift_core::disk::StatvfsProbe),
                 paths: self.disk_paths(),
                 growth: &self.growth,
             },
@@ -1325,7 +1327,7 @@ impl BudgetClock for LedgerBudgetClock {
 /// (ADR-0010).
 pub(super) fn budget_limits(
     authority: &EffectiveAuthority,
-    limits: &crate::contract::Limits,
+    limits: &greenlift_core::contract::Limits,
     resources: &crate::policy::ResourceSettings,
 ) -> BudgetLimits {
     let profile = &authority.verification_profile;

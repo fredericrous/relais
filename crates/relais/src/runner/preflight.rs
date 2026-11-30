@@ -2,14 +2,14 @@
 
 use crate::admission::RunRegistration;
 use crate::context::{self, ContextError, ContextManifest, GuidanceGap};
-use crate::ids::derive_task_id;
 use crate::ledger::EvidenceKind;
-use crate::money::MicroUsd;
 use crate::policy::{effective_authority, repo_key, BlockCode, EffectiveAuthority};
-use crate::protocol::Event;
 use crate::route::{route, RouteInputs, Routed};
 use crate::verify;
 use crate::workspace;
+use greenlift_core::ids::derive_task_id;
+use greenlift_core::money::MicroUsd;
+use greenlift_core::protocol::Event;
 
 use super::{
     admission_block, candidate, effort_str, harness_reading, CandidateConflicts, DesignSource,
@@ -168,7 +168,7 @@ impl<'a> RunEngine<'a> {
         // repeat the warning once per run (`plan`, `doctor` and `trust
         // show` report it).
         if self.parent.is_none()
-            && self.config.purpose != Some(crate::lifecycle::RunPurpose::Replay)
+            && self.config.purpose != Some(greenlift_core::lifecycle::RunPurpose::Replay)
         {
             self.say_command_changes(&this_repo_key);
         }
@@ -277,14 +277,13 @@ impl<'a> RunEngine<'a> {
             },
         };
 
-        let predecessor =
-            ledger
-                .intent_of_run(&self.run_id)?
-                .map(|intent| crate::contract::Predecessor {
-                    run: intent.predecessor.as_str().to_string(),
-                    intent_id: intent.intent_id,
-                    scope_delta: intent.scope_delta,
-                });
+        let predecessor = ledger.intent_of_run(&self.run_id)?.map(|intent| {
+            greenlift_core::contract::Predecessor {
+                run: intent.predecessor.as_str().to_string(),
+                intent_id: intent.intent_id,
+                scope_delta: intent.scope_delta,
+            }
+        });
 
         // One probe: the version, the turn-ceiling capability and the
         // efforts the CLI accepts are the same answer about the same
@@ -333,7 +332,8 @@ impl<'a> RunEngine<'a> {
             }),
             task_type,
             has_design: self.config.design.is_present(self.config.contract),
-            admission: if self.config.purpose == Some(crate::lifecycle::RunPurpose::Replay) {
+            admission: if self.config.purpose == Some(greenlift_core::lifecycle::RunPurpose::Replay)
+            {
                 crate::route::Admission::Replay
             } else {
                 crate::route::Admission::Live
@@ -395,7 +395,7 @@ impl<'a> RunEngine<'a> {
     /// the run `blocked` before the baseline.
     fn prepare_candidate(
         &mut self,
-        wanted: &crate::contract::CandidateRef,
+        wanted: &greenlift_core::contract::CandidateRef,
         repo_key: &str,
         base_sha: &str,
     ) -> Result<Phase<PreparedCandidate>, RunError> {
@@ -523,7 +523,7 @@ impl<'a> RunEngine<'a> {
     /// referenced by hash (SPEC §7, §12).
     fn assemble_context(
         &mut self,
-        task_type: Option<crate::contract::TaskType>,
+        task_type: Option<greenlift_core::contract::TaskType>,
         authority: &EffectiveAuthority,
         contract_hash: &str,
         base_sha: &str,

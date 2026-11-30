@@ -219,11 +219,11 @@ mod tests {
     use super::super::test_support::*;
     use super::super::*;
     use super::*;
-    use crate::ids::{RunId, TaskId, TrialId};
-    use crate::lifecycle::State;
-    use crate::money::MicroUsd;
     use crate::outcome::{Outcome, OutcomeDetail, OutcomeKind};
     use crate::policy::Tier;
+    use greenlift_core::ids::{RunId, TaskId, TrialId};
+    use greenlift_core::lifecycle::State;
+    use greenlift_core::money::MicroUsd;
     use rusqlite::params;
 
     /// The v6 migration's backfill names a state by its quoted, stored
@@ -489,7 +489,7 @@ mod tests {
     /// would have found no gaps on a run that has them.
     #[test]
     fn a_v6_backfilled_decision_is_repointed_at_its_raising_transition() {
-        let dir = crate::test_support::temp_dir("ledger-v6-to-v7");
+        let dir = greenlift_core::test_support::temp_dir("ledger-v6-to-v7");
         std::fs::create_dir_all(&dir).expect("mkdir");
         let path = dir.join("ledger.sqlite");
         {
@@ -571,7 +571,7 @@ mod tests {
 
     #[test]
     fn a_v4_ledger_gains_the_outcome_columns() {
-        let dir = crate::test_support::temp_dir("ledger-v4-to-v5");
+        let dir = greenlift_core::test_support::temp_dir("ledger-v4-to-v5");
         std::fs::create_dir_all(&dir).expect("mkdir");
         let path = dir.join("ledger.sqlite");
         {
@@ -629,7 +629,7 @@ mod tests {
     /// never wrote a receipt.
     #[test]
     fn a_v9_ledger_upgrades_to_v10_and_accepts_an_outcome_with_no_candidate() {
-        let dir = crate::test_support::temp_dir("ledger-v9-to-v10");
+        let dir = greenlift_core::test_support::temp_dir("ledger-v9-to-v10");
         std::fs::create_dir_all(&dir).expect("mkdir");
         let path = dir.join("ledger.sqlite");
         {
@@ -717,7 +717,7 @@ mod tests {
 
     #[test]
     fn a_v10_ledger_upgrades_to_v11_keeping_every_evidence_row_readable() {
-        let dir = crate::test_support::temp_dir("ledger-v10-to-v11");
+        let dir = greenlift_core::test_support::temp_dir("ledger-v10-to-v11");
         std::fs::create_dir_all(&dir).expect("mkdir");
         let path = dir.join("ledger.sqlite");
         {
@@ -1807,7 +1807,7 @@ mod tests {
 
     #[test]
     fn the_actor_step_maps_every_legacy_spelling_keeps_the_original_and_backs_up() {
-        let dir = crate::test_support::temp_dir("ledger-v26-to-v27");
+        let dir = greenlift_core::test_support::temp_dir("ledger-v26-to-v27");
         std::fs::create_dir_all(&dir).expect("mkdir");
         let path = dir.join("ledger.sqlite");
         let spellings: Vec<&str> = LEGACY_ACTORS.iter().map(|(old, _)| *old).collect();
@@ -1873,7 +1873,7 @@ mod tests {
 
     #[test]
     fn the_actor_step_refuses_an_unmapped_spelling_by_name_and_changes_nothing() {
-        let dir = crate::test_support::temp_dir("ledger-v26-unmapped");
+        let dir = greenlift_core::test_support::temp_dir("ledger-v26-unmapped");
         std::fs::create_dir_all(&dir).expect("mkdir");
         let path = dir.join("ledger.sqlite");
         v26_ledger_with(&path, &["claude", "a stranger"]);

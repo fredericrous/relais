@@ -14,15 +14,15 @@ use super::outcome::CliError;
 use super::outcome::CliOutcome;
 use super::plan::task_identity;
 use super::protocol::refuse_run;
+use greenlift_core::contract::TaskContract;
+use greenlift_core::ids::RunId;
+use greenlift_core::lifecycle::RunPurpose;
+use greenlift_core::paths;
 use relais::admission::Gate;
 use relais::admission::GateError;
 use relais::backend::Harness;
-use relais::contract::TaskContract;
-use relais::ids::RunId;
 use relais::learn::predict::RegistryPredictor;
 use relais::ledger::Ledger;
-use relais::lifecycle::RunPurpose;
-use relais::paths;
 use relais::policy::MachineSettings;
 use relais::policy::RepoPolicy;
 use relais::report;
@@ -55,13 +55,13 @@ pub(crate) fn run_refusal(
         Support::Unchecked(reason) => Some(reason),
         Support::Supported => None,
     };
-    let refusal = relais::native::hello_refusal(gate.native_hello_age(session)?);
+    let refusal = greenlift_core::native::hello_refusal(gate.native_hello_age(session)?);
     if refusal.is_none() {
         if let Some(reason) = unchecked {
             eprintln!(
                 "{command}: warning: Claude Code version unchecked: {reason}; continuing \
                  (supported: {})",
-                relais::native::SUPPORTED_CLAUDE_CODE
+                greenlift_core::native::SUPPORTED_CLAUDE_CODE
             );
         }
     }
@@ -162,7 +162,7 @@ pub(crate) fn intent_contract(
 pub(crate) fn successor_process(pid: u32) -> relais::ledger::SuccessorProcess {
     if relais::coordinator::process_alive(pid) {
         relais::ledger::SuccessorProcess::Alive {
-            started: relais::procs::start_time(pid),
+            started: greenlift_core::procs::start_time(pid),
         }
     } else {
         relais::ledger::SuccessorProcess::Gone
@@ -209,10 +209,10 @@ pub(crate) fn release_intent_without_run(
 pub(crate) fn run_command(
     source: RunSource<'_>,
     revise: Option<&str>,
-    origin: &relais::native::RunOrigin<'_>,
+    origin: &greenlift_core::native::RunOrigin<'_>,
     workspace_flag: Option<&str>,
 ) -> Result<CliOutcome, CliError> {
-    if let Some(detail) = relais::native::origin_refusal(origin) {
+    if let Some(detail) = greenlift_core::native::origin_refusal(origin) {
         return Err(CliError::Usage { detail });
     }
     let session = relais::coordinator::resolve_session();
@@ -325,7 +325,7 @@ pub(crate) fn run_command(
         .as_ref()
         .map(|registry| RegistryPredictor::new(registry, &repo, harness.as_deref()));
     let ids = id_source();
-    let home = relais::homeprint::HomeWatch::from_process();
+    let home = greenlift_core::homeprint::HomeWatch::from_process();
     let run_id = match ids.run_id() {
         Ok(run_id) => run_id,
         Err(e) => {
@@ -407,7 +407,7 @@ pub(crate) fn run_command(
         relais::adapter::native::Link {
             run_id: run_id.as_str().to_string(),
             session_id: session.id.clone(),
-            wire: relais::protocol::Wire::process(),
+            wire: greenlift_core::protocol::Wire::process(),
             // Without a home there is no transcript to read: the run books
             // its usage and says `rollback_ids_missing`.
             projects_dir: paths::claude_projects_dir().ok(),
@@ -549,13 +549,13 @@ pub(crate) fn run_command(
         // `trials.source_run_id` never disagree about it (SPEC §28).
         purpose: trial_id.as_ref().map(|_| RunPurpose::TrialArm),
         run_id: Some(run_id.clone()),
-        wire: relais::protocol::Wire::process(),
+        wire: greenlift_core::protocol::Wire::process(),
         design: relais::runner::DesignSource::Contract,
         // Only `run` consumes a pending change to the repository's
         // commands (ADR-0007).
         declarations: &relais::trust::Recorder(&ledger),
         shared_state: &*shared,
-        node_host: relais::procs::host_name(),
+        node_host: greenlift_core::procs::host_name(),
         host_marker: &relais::verify::HostMarker::read(),
     }) {
         Ok(outcome) => outcome,
@@ -719,11 +719,11 @@ fn launch_line(intent: &relais::ledger::SuccessorIntent) -> String {
 /// volume has room for it. A ballast that cannot be made is said once and
 /// never stops the run: it is a cushion, not a requirement.
 pub(crate) fn keep_ballast(artifacts_dir: &Path) {
-    use relais::storage_full::{ballast_path, ensure_ballast, BallastState, BALLAST_BYTES};
+    use greenlift_core::storage_full::{ballast_path, ensure_ballast, BallastState, BALLAST_BYTES};
     let Some(state_dir) = artifacts_dir.parent() else {
         return;
     };
-    let probe = relais::disk::StatvfsProbe;
+    let probe = greenlift_core::disk::StatvfsProbe;
     if let BallastState::Failed(why) =
         ensure_ballast(&ballast_path(state_dir), BALLAST_BYTES, &probe)
     {
@@ -734,14 +734,14 @@ pub(crate) fn keep_ballast(artifacts_dir: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use relais::ids::TaskId;
+    use greenlift_core::ids::TaskId;
     use relais::ledger::{Ledger, Transition};
 
     /// A ledger holding one pending successor intent, and its id.
-    fn ledger_with_intent(tag: &str) -> (Ledger, String, relais::test_support::TempDir) {
+    fn ledger_with_intent(tag: &str) -> (Ledger, String, greenlift_core::test_support::TempDir) {
+        use greenlift_core::lifecycle::{Reason, State};
         use relais::ledger::{Actor, DecisionAnswer, NewIntent, RecordedVia};
-        use relais::lifecycle::{Reason, State};
-        let dir = relais::test_support::temp_dir(tag);
+        let dir = greenlift_core::test_support::temp_dir(tag);
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
         let decided = RunId::from_stored("run-a");
         ledger
@@ -840,10 +840,12 @@ mod tests {
     }
 
     /// Like `ledger_with_intent`, answered by relais with the small rule's note.
-    fn relais_answered_ledger(tag: &str) -> (Ledger, String, relais::test_support::TempDir) {
+    fn relais_answered_ledger(
+        tag: &str,
+    ) -> (Ledger, String, greenlift_core::test_support::TempDir) {
+        use greenlift_core::lifecycle::{Reason, State};
         use relais::ledger::{Actor, DecisionAnswer, NewIntent, RecordedVia};
-        use relais::lifecycle::{Reason, State};
-        let dir = relais::test_support::temp_dir(tag);
+        let dir = greenlift_core::test_support::temp_dir(tag);
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
         let decided = RunId::from_stored("run-a");
         ledger
@@ -958,7 +960,7 @@ mod tests {
                 .expect("answers")
                 .unwrap_or_else(|| panic!("{outside} is refused"));
             assert!(
-                refused.contains(relais::native::SUPPORTED_CLAUDE_CODE),
+                refused.contains(greenlift_core::native::SUPPORTED_CLAUDE_CODE),
                 "{refused}"
             );
         }

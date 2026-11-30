@@ -792,7 +792,7 @@ fn writing_session(explicit: Option<&str>) -> Result<String, CliError> {
 }
 
 fn claim_store() -> Result<claim::Store, CliError> {
-    let state = relais::paths::state_dir().map_err(CliError::Home)?;
+    let state = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
     Ok(claim::Store::in_state_dir(&state))
 }
 

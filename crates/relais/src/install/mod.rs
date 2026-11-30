@@ -24,8 +24,8 @@ use serde::Serialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-use crate::fsutil::write_atomic;
-use crate::ids::sha256_hex;
+use greenlift_core::fsutil::write_atomic;
+use greenlift_core::ids::sha256_hex;
 
 pub mod plugin;
 pub mod settings;
@@ -202,10 +202,10 @@ pub fn owned_files() -> Vec<(PathBuf, String)> {
 /// `relais-verified-push` and `relais-architecture-conflict` skills. No template is
 /// kept for them — what is removed is judged by the marker each carries.
 pub fn retired_files() -> Vec<PathBuf> {
-    let workers = crate::native::worker_agent_types()
+    let workers = greenlift_core::native::worker_agent_types()
         .into_iter()
         .map(|(model, effort)| {
-            let agent_type = crate::native::worker_agent_type(&model, effort.as_deref());
+            let agent_type = greenlift_core::native::worker_agent_type(&model, effort.as_deref());
             Path::new("agents").join(format!("{agent_type}.md"))
         });
     workers
@@ -1086,8 +1086,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok(); // temp-dir cleanup: a leftover dir only costs disk
     }
 
-    fn temp_root() -> (InstallRoot, crate::test_support::TempDir) {
-        let dir = crate::test_support::temp_dir("install");
+    fn temp_root() -> (InstallRoot, greenlift_core::test_support::TempDir) {
+        let dir = greenlift_core::test_support::temp_dir("install");
         let root = InstallRoot {
             claude_dir: dir.join("project").join(".claude"),
         };

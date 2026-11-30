@@ -17,7 +17,7 @@ use crate::procs::LockFile;
 ///
 /// The temporary file is removed on every failure path, so a full disk
 /// or a permission error leaves nothing behind but the original.
-pub(crate) fn write_atomic(path: &Path, contents: &str) -> std::io::Result<()> {
+pub fn write_atomic(path: &Path, contents: &str) -> std::io::Result<()> {
     write_atomic_with_mode(path, contents, None)
 }
 
@@ -90,7 +90,7 @@ pub fn write_atomic_with_mode(
 /// already exists, forced to 0700 whatever the umask or an earlier
 /// version left it. Windows has no mode bits; there it is
 /// `create_dir_all`.
-pub(crate) fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
+pub fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     #[cfg(unix)]
     {
@@ -103,7 +103,7 @@ pub(crate) fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
 /// Append `line` plus a newline to `path` for the owner alone: opened
 /// `O_APPEND | O_CREAT` with mode 0600, and written with ONE `write_all`,
 /// so two writers append whole lines, never halves of them.
-pub(crate) fn append_private_line(path: &Path, line: &str) -> std::io::Result<()> {
+pub fn append_private_line(path: &Path, line: &str) -> std::io::Result<()> {
     let mut options = std::fs::OpenOptions::new();
     options.append(true).create(true);
     #[cfg(unix)]

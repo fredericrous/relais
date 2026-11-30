@@ -423,7 +423,7 @@ pub(in crate::runner) fn rules_sha256(guidance: &Guidance) -> String {
     for rule in &guidance.code_rules {
         text.push_str(&format!("code\0{}\0{}\n", rule.id, rule.body_sha256));
     }
-    crate::ids::sha256_hex(text.as_bytes())
+    greenlift_core::ids::sha256_hex(text.as_bytes())
 }
 
 /// The review record a receipt carries, read from the ledger that

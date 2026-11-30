@@ -17,8 +17,8 @@ use crate::fake_bin;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use greenlift_core::test_support::short_temp_dir;
 use relais::policy::RepoPolicy;
-use relais::test_support::short_temp_dir;
 
 const BIN: &str = env!("CARGO_BIN_EXE_relais");
 
@@ -32,7 +32,7 @@ const BIN: &str = env!("CARGO_BIN_EXE_relais");
 /// `pub`. `root` stays a plain `PathBuf`, derived from the guard, since
 /// the rest of this file joins paths off it throughout.
 struct World {
-    _scratch: relais::test_support::TempDir,
+    _scratch: greenlift_core::test_support::TempDir,
     root: PathBuf,
     repo: PathBuf,
     state: PathBuf,
@@ -1675,7 +1675,7 @@ fn write_appending_candidate(world: &World, base: &str) -> (PathBuf, String) {
 /// `count` settled, accepted replay trials for `arm_recipe_id`, one per
 /// task.
 fn settle_accepted_replays(world: &World, arm_recipe_id: &str, count: usize) {
-    use relais::ids::{RunId, TaskId, TrialId};
+    use greenlift_core::ids::{RunId, TaskId, TrialId};
     use relais::ledger::{Ledger, NewReplayTrial, TrialCost, TrialOutcome};
     let ledger = Ledger::open(&world.state.join("ledger.sqlite")).expect("ledger opens");
     for n in 0..count {
@@ -1752,7 +1752,7 @@ fn promote_refuses_a_three_task_comparison_and_writes_nothing() {
 /// `per_arm` accepted control rows and `per_arm` accepted candidate rows,
 /// every one a live draw at p = 0.5 between the incumbent and the arm.
 fn settle_accepted_live_draws(world: &World, arm_recipe_id: &str, per_arm: usize) {
-    use relais::ids::{RunId, TaskId, TrialId};
+    use greenlift_core::ids::{RunId, TaskId, TrialId};
     use relais::ledger::{Ledger, NewTrial, TrialCost, TrialOutcome, LIVE_WORKTREE};
     let ledger = Ledger::open(&world.state.join("ledger.sqlite")).expect("ledger opens");
     let arms_json = serde_json::to_string(&["incumbent", arm_recipe_id]).expect("arms");
@@ -2248,10 +2248,10 @@ fn run_protocol_is_refused_on_windows_before_anything_runs() {
 /// `explain` and `report` work on it.
 #[test]
 fn a_ledger_holding_headless_era_rows_still_reads() {
-    use relais::ids::{DispatchId, RunId, TaskId};
+    use greenlift_core::ids::{DispatchId, RunId, TaskId};
+    use greenlift_core::lifecycle::State;
+    use greenlift_core::money::{CostCompleteness, CostKind, MicroUsd};
     use relais::ledger::{Ledger, Transition, UsageEvent};
-    use relais::lifecycle::State;
-    use relais::money::{CostCompleteness, CostKind, MicroUsd};
     use relais::route::RoutedBy;
 
     let world = World::new("headless-ledger");

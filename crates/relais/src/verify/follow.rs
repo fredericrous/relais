@@ -16,7 +16,9 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 
-use crate::protocol::{Event, Events, OUTPUT_BUDGET_BYTES, OUTPUT_CHUNK_BYTES, OUTPUT_MERGE};
+use greenlift_core::protocol::{
+    Event, Events, OUTPUT_BUDGET_BYTES, OUTPUT_CHUNK_BYTES, OUTPUT_MERGE,
+};
 
 /// Follow `log_path` until `ended` fires or its sender is dropped, then
 /// read once more and report what was left out.
@@ -322,7 +324,7 @@ mod tests {
 
     #[test]
     fn the_heartbeat_thread_beats_until_the_wait_ends_and_is_joined() {
-        let dir = crate::test_support::short_temp_dir("hb-thread");
+        let dir = greenlift_core::test_support::short_temp_dir("hb-thread");
         let artifacts = dir.join("run-t");
         let events = Events::for_run("run-t", &artifacts);
         let (ended_tx, ended_rx) = std::sync::mpsc::channel::<()>();

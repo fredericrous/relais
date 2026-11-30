@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Attempt, CheckEnd, CheckOutcome, JunitReport, TestOutcome};
 use crate::holdout::HoldoutSource;
-use crate::procs::Ended;
+use greenlift_core::procs::Ended;
 
 /// How a holdout ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

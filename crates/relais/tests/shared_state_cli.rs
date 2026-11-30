@@ -9,7 +9,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-use relais::test_support::{short_temp_dir, temp_dir, TempDir};
+use greenlift_core::test_support::{short_temp_dir, temp_dir, TempDir};
 
 const BIN: &str = env!("CARGO_BIN_EXE_relais");
 
@@ -360,7 +360,7 @@ fn a_json_trust_show_says_where_settings_live() {
 /// no "unknown containment" claim, and the run is left as it was.
 #[test]
 fn a_salvage_under_an_absent_external_layer_is_refused_and_records_nothing() {
-    use relais::ids::{RunId, TaskId};
+    use greenlift_core::ids::{RunId, TaskId};
     use relais::ledger::{Ledger, Transition};
     use relais::runner::{Reason, State};
     for json in [false, true] {
@@ -566,7 +566,7 @@ fn a_refusal_under_json_is_one_stdout_object_and_one_stderr_line() {
 /// `receipt_skipped`.
 #[test]
 fn a_json_approval_with_no_receipt_warns_on_stderr_and_keeps_one_object() {
-    use relais::ids::{RunId, TaskId};
+    use greenlift_core::ids::{RunId, TaskId};
     use relais::ledger::{Ledger, Transition};
     use relais::runner::{Reason, State};
     let scratch =
@@ -585,7 +585,7 @@ fn a_json_approval_with_no_receipt_warns_on_stderr_and_keeps_one_object() {
             revision,
             1,
             "implementation",
-            relais::lifecycle::UsagePhase::Initial,
+            greenlift_core::lifecycle::UsagePhase::Initial,
         )
         .expect("attempt");
     ledger

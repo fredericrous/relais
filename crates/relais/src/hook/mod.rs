@@ -183,7 +183,7 @@ fn sanitize(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::temp_dir;
+    use greenlift_core::test_support::temp_dir;
     use std::io::Cursor;
 
     #[test]

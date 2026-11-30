@@ -8,13 +8,13 @@ use super::{AttemptKind, Budget, KeptCandidate, Launched, RunOutcome};
 use crate::backend::{LaunchResult, LaunchSpec};
 use crate::context::ContextManifest;
 use crate::ledger::UsageEvent;
-use crate::lifecycle::UsagePhase;
-use crate::money::MicroUsd;
 use crate::policy::{EffectiveAuthority, Tier};
-use crate::protocol::{CostFigure, Event, TokenUsage};
 use crate::route::Route;
 use crate::verify::{self};
 use crate::workspace::{self, TaskWorktree, WorkspaceError};
+use greenlift_core::lifecycle::UsagePhase;
+use greenlift_core::money::MicroUsd;
+use greenlift_core::protocol::{CostFigure, Event, TokenUsage};
 
 /// What a child run IS to its parent: an ordinary work package, or the
 /// repair of an assembled candidate that failed verification. The
@@ -121,13 +121,13 @@ pub(super) struct Preflight {
     pub(super) candidate: Option<PreparedCandidate>,
     /// The intent this run was launched from (plan A5), when it was: what
     /// the receipt names as its predecessor.
-    pub(super) predecessor: Option<crate::contract::Predecessor>,
+    pub(super) predecessor: Option<greenlift_core::contract::Predecessor>,
 }
 
 /// A resolved candidate and the tree its merge into the target base
 /// produced: the task tree is checked out from exactly this tree.
 pub(super) struct PreparedCandidate {
-    pub(super) resolved: crate::contract::ResolvedCandidate,
+    pub(super) resolved: greenlift_core::contract::ResolvedCandidate,
     pub(super) tree: String,
     /// Set when the merge conflicted and the run continues from it (plan
     /// A4): the tree holds the 3-way result for the worker to resolve.

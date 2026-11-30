@@ -25,7 +25,7 @@ pub(crate) fn refuse_run(code: &'static str, detail: String, outcome: CliOutcome
 /// could — no policy, unreadable settings, a bad contract, admission.
 /// Without it the plugin had only an exit code to tell the model.
 pub(crate) fn announce_unstarted(outcome: CliOutcome, error: Option<&CliError>) {
-    if relais::protocol::done_sent() || outcome == CliOutcome::Accepted {
+    if greenlift_core::protocol::done_sent() || outcome == CliOutcome::Accepted {
         return;
     }
     let kept = REFUSAL.with(|refusal| refusal.borrow_mut().take());
@@ -37,23 +37,24 @@ pub(crate) fn announce_unstarted(outcome: CliOutcome, error: Option<&CliError>) 
             format!("relais exited with code {}", exit_code(&outcome)),
         ),
     };
-    let _ = relais::protocol::Wire::process().send(&relais::protocol::Request::Done {
-        run: None,
-        outcome: "blocked",
-        receipt: None,
-        summary: None,
-        trial: None,
-        code: Some(code),
-        detail: Some(&detail),
-        successor_intent: None,
-    });
+    let _ =
+        greenlift_core::protocol::Wire::process().send(&greenlift_core::protocol::Request::Done {
+            run: None,
+            outcome: "blocked",
+            receipt: None,
+            summary: None,
+            trial: None,
+            code: Some(code),
+            detail: Some(&detail),
+            successor_intent: None,
+        });
 }
 
 /// The protocol channel of `relais run --protocol` (SPEC §29): installed
 /// before the run starts, or refused on a platform that cannot.
 pub(crate) fn open_protocol(
     command: &Command,
-) -> Result<Option<relais::protocol::Channel>, CliError> {
+) -> Result<Option<greenlift_core::protocol::Channel>, CliError> {
     let run = matches!(command, Command::Run { protocol: true, .. });
     let replay = matches!(
         command,
@@ -65,7 +66,7 @@ pub(crate) fn open_protocol(
         return Ok(None);
     }
     let name = if replay { "dataset replay" } else { "run" };
-    relais::protocol::install()
+    greenlift_core::protocol::install()
         .map(Some)
         .map_err(|e| CliError::Usage {
             detail: format!("{name} --protocol: {e}"),

@@ -14,8 +14,8 @@ use crate::adapter::native::{Link, NativeBackend, Waits};
 use crate::admission::{
     AgentStatus, AgentUsage, BoundOutcome, LocalGate, StoppedOutcome, StoppedReport,
 };
-use crate::orchestration::{ModelPrice, PriceTable};
-use crate::protocol::Wire;
+use greenlift_core::orchestration::{ModelPrice, PriceTable};
+use greenlift_core::protocol::Wire;
 
 const SESSION: &str = "test-session";
 
@@ -745,7 +745,7 @@ impl Backend for RefusesTheFirst<'_> {
         if first && self.refusal == Refusal::TheFirstDispatch {
             return Ok(crate::backend::LaunchResult {
                 dispatch_id: spec.dispatch_id.clone(),
-                ended: crate::procs::Ended::Exited(0),
+                ended: greenlift_core::procs::Ended::Exited(0),
                 stdout: String::new(),
                 stderr: String::new(),
                 result_text: Some("done".into()),
@@ -2508,11 +2508,11 @@ fn a_run_cancelled_during_the_timed_out_stop_wait_ends_cancelled_with_no_candida
 }
 
 fn storage_full_script(
-    after: Option<crate::storage_full::Site>,
-    site: crate::storage_full::Site,
+    after: Option<greenlift_core::storage_full::Site>,
+    site: greenlift_core::storage_full::Site,
     ballast: &Path,
-) -> crate::storage_full::failpoint::Script {
-    use crate::storage_full::failpoint::{BallastProbe, Fire, Script};
+) -> greenlift_core::storage_full::failpoint::Script {
+    use greenlift_core::storage_full::failpoint::{BallastProbe, Fire, Script};
     Script {
         fires: vec![Fire { site, after }],
         probe: Some(Arc::new(BallastProbe {
@@ -2527,18 +2527,19 @@ fn storage_full_script(
 
 #[test]
 fn a_failure_before_the_publication_leaves_no_selectable_candidate_on_either_path() {
-    use crate::storage_full::Site;
+    use greenlift_core::storage_full::Site;
     for (plugin, label) in [
         (Plugin::NeverStopsAcksStop, "timed out"),
         (Plugin::Obeys, "verifying"),
     ] {
         for site in [Site::Snapshot, Site::Patch, Site::Ledger] {
             let fixture = Fixture::new();
-            let ballast = fixture.dir.join(crate::storage_full::BALLAST_FILE);
+            let ballast = fixture.dir.join(greenlift_core::storage_full::BALLAST_FILE);
             std::fs::write(&ballast, vec![0u8; 4096]).expect("ballast");
             let after = (site == Site::Ledger).then_some(Site::Snapshot);
-            let _armed =
-                crate::storage_full::failpoint::arm(storage_full_script(after, site, &ballast));
+            let _armed = greenlift_core::storage_full::failpoint::arm(storage_full_script(
+                after, site, &ballast,
+            ));
             let run = if plugin == Plugin::Obeys {
                 run_native(
                     &fixture,

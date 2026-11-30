@@ -229,7 +229,7 @@ pub struct DispatchRequest {
     /// floor with every running lease's estimate set aside. Additive and
     /// defaulted: an older request has none and is never held for disk.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub disk: Option<crate::disk::DiskAsk>,
+    pub disk: Option<greenlift_core::disk::DiskAsk>,
 }
 
 fn one_token() -> u32 {
@@ -1188,11 +1188,11 @@ pub struct AdmissionState {
     group_probe: fn(u32, Option<&str>) -> bool,
     /// The disk floor in bytes (zero: none) and how space is measured.
     disk_floor: u64,
-    disk_probe: std::sync::Arc<dyn crate::disk::DiskProbe>,
+    disk_probe: std::sync::Arc<dyn greenlift_core::disk::DiskProbe>,
     /// The last measurement of each path (`None`: it could not be
     /// measured) and when it was taken, so the queue is not re-measured
     /// on every poll. See `volumes_for`.
-    disk_measured: BTreeMap<String, (Option<crate::disk::Volume>, Instant)>,
+    disk_measured: BTreeMap<String, (Option<greenlift_core::disk::Volume>, Instant)>,
     /// In-place workers a run lost: held until their stop is seen.
     orphans: orphan::OrphanTable,
     /// How the markers those orphans fence are read and written.
@@ -1268,9 +1268,9 @@ impl AdmissionState {
             training_started: BTreeMap::new(),
             group_journal: Vec::new(),
             group_journal_end: 0,
-            group_probe: crate::procs::group_alive,
+            group_probe: greenlift_core::procs::group_alive,
             disk_floor: 0,
-            disk_probe: std::sync::Arc::new(crate::disk::StatvfsProbe),
+            disk_probe: std::sync::Arc::new(greenlift_core::disk::StatvfsProbe),
             disk_measured: BTreeMap::new(),
             orphans: orphan::OrphanTable::default(),
             orphan_fence: std::sync::Arc::new(NoFence),
@@ -1440,21 +1440,25 @@ impl AdmissionState {
     /// Hold heavy leases that ask about the disk to `floor` bytes available
     /// on every volume they write. Machine settings own the floor; `new`
     /// has none, so a state built without it never holds a lease for disk.
-    pub fn set_disk(&mut self, floor: u64, probe: std::sync::Arc<dyn crate::disk::DiskProbe>) {
+    pub fn set_disk(
+        &mut self,
+        floor: u64,
+        probe: std::sync::Arc<dyn greenlift_core::disk::DiskProbe>,
+    ) {
         self.disk_floor = floor;
         self.disk_probe = probe;
         self.disk_measured.clear();
     }
 
     /// The volumes of `paths`, one per device in the order first met, as
-    /// `crate::disk::volumes` returns them, but a path measured less than
+    /// `greenlift_core::disk::volumes` returns them, but a path measured less than
     /// `DISK_PROBE_TTL` before `now` is not measured again. Probing a path
     /// first drops every entry older than the TTL, which bounds the cache
     /// to the paths asked about within it.
-    fn volumes_for(&mut self, paths: &[String], now: Instant) -> Vec<crate::disk::Volume> {
+    fn volumes_for(&mut self, paths: &[String], now: Instant) -> Vec<greenlift_core::disk::Volume> {
         let fresh =
             |measured_at: Instant| now.saturating_duration_since(measured_at) < DISK_PROBE_TTL;
-        let mut found: Vec<crate::disk::Volume> = Vec::new();
+        let mut found: Vec<greenlift_core::disk::Volume> = Vec::new();
         for path in paths {
             let cached = self
                 .disk_measured
@@ -1489,13 +1493,13 @@ impl AdmissionState {
         &mut self,
         request: &DispatchRequest,
         now: Instant,
-    ) -> Option<crate::disk::Shortfall> {
+    ) -> Option<greenlift_core::disk::Shortfall> {
         let ask = request.disk.as_ref()?;
         if self.disk_floor == 0 {
             return None;
         }
         let volumes = self.volumes_for(&ask.paths, now);
-        crate::disk::shortfall(
+        greenlift_core::disk::shortfall(
             &volumes,
             |id| self.reserved_on(id),
             self.disk_floor,
@@ -3801,7 +3805,11 @@ impl LocalGate {
 
     /// Hold heavy leases that ask about the disk to `floor` bytes, measured
     /// with `probe` (SPEC §23).
-    pub fn with_disk(self, floor: u64, probe: std::sync::Arc<dyn crate::disk::DiskProbe>) -> Self {
+    pub fn with_disk(
+        self,
+        floor: u64,
+        probe: std::sync::Arc<dyn greenlift_core::disk::DiskProbe>,
+    ) -> Self {
         self.admission().set_disk(floor, probe);
         self
     }
@@ -3870,7 +3878,7 @@ impl Gate for LocalGate {
             agent_id,
             pid,
             Instant::now(),
-            &crate::procs::alive,
+            &greenlift_core::procs::alive,
         ))
     }
 
@@ -3885,8 +3893,8 @@ impl Gate for LocalGate {
             runner,
             pgid,
             Instant::now(),
-            &crate::procs::alive,
-            &crate::procs::start_time,
+            &greenlift_core::procs::alive,
+            &greenlift_core::procs::start_time,
         ))
     }
 
@@ -3901,9 +3909,11 @@ impl Gate for LocalGate {
     }
 
     fn mark_waiting(&self, dispatch_id: &str) -> Result<WaitOutcome, GateError> {
-        Ok(self
-            .admission()
-            .mark_waiting(dispatch_id, Instant::now(), &crate::procs::alive))
+        Ok(self.admission().mark_waiting(
+            dispatch_id,
+            Instant::now(),
+            &greenlift_core::procs::alive,
+        ))
     }
 
     fn resume(&self, dispatch_id: &str) -> Result<ResumeOutcome, GateError> {
@@ -4159,11 +4169,11 @@ mod tests {
         probes: std::sync::atomic::AtomicUsize,
     }
 
-    impl crate::disk::DiskProbe for CountingDisk {
-        fn volume_of(&self, path: &std::path::Path) -> Option<crate::disk::Volume> {
+    impl greenlift_core::disk::DiskProbe for CountingDisk {
+        fn volume_of(&self, path: &std::path::Path) -> Option<greenlift_core::disk::Volume> {
             use std::sync::atomic::Ordering;
             self.probes.fetch_add(1, Ordering::SeqCst);
-            Some(crate::disk::Volume {
+            Some(greenlift_core::disk::Volume {
                 id: path.as_os_str().len() as u64,
                 mount: path.display().to_string(),
                 available: self.available.load(Ordering::SeqCst),
@@ -4173,7 +4183,7 @@ mod tests {
 
     fn heavy_on_disk(dispatch: &str, run: &str, session: &str) -> DispatchRequest {
         DispatchRequest {
-            disk: Some(crate::disk::DiskAsk {
+            disk: Some(greenlift_core::disk::DiskAsk {
                 estimate_bytes: 10,
                 paths: vec!["/a".into(), "/bb".into()],
             }),
@@ -4187,7 +4197,7 @@ mod tests {
         state.limits.max_heavy_commands = Some(8);
         state.set_disk(
             100,
-            std::sync::Arc::clone(disk) as std::sync::Arc<dyn crate::disk::DiskProbe>,
+            std::sync::Arc::clone(disk) as std::sync::Arc<dyn greenlift_core::disk::DiskProbe>,
         );
         state
     }

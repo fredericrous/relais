@@ -15,13 +15,13 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Duration, Utc};
 use serde::Serialize;
 
-use crate::ids::RunId;
 use crate::ledger::{
     LearningAction, LearningCycleFinish, LearningSource, LearningVerdict, Ledger, LedgerError,
 };
 use crate::outcome::OutcomeKind;
 use crate::policy::RepoPolicy;
 use crate::router::stats::clopper_pearson_upper;
+use greenlift_core::ids::RunId;
 
 use super::dataset::{self, Dataset, DatasetError, Labelling};
 use super::evaluate::{self, EvalReport, EvalSettings, TrainError};
@@ -526,7 +526,7 @@ pub fn write_dataset(
     std::fs::create_dir_all(dir).map_err(io("cannot create", dir))?;
     let path = dir.join(format!("{}.json", now.format("%Y%m%dT%H%M%S")));
     let text = serde_json::to_string_pretty(dataset).expect("a dataset is plain owned data");
-    crate::fsutil::write_atomic(&path, &text).map_err(io("cannot write", &path))?;
+    greenlift_core::fsutil::write_atomic(&path, &text).map_err(io("cannot write", &path))?;
     Ok(path)
 }
 
@@ -627,7 +627,7 @@ pub fn routed_outcome(ledger: &Ledger, run: &RunId) -> Result<RoutedOutcome, Led
     Ok(match dataset::labelling_of(state, outcome, salvage) {
         Labelling::Accepted | Labelling::AcceptedViaSalvage => {
             let approved = decision.and_then(|record| record.resolution)
-                == Some(crate::lifecycle::Reason::DecisionApproved);
+                == Some(greenlift_core::lifecycle::Reason::DecisionApproved);
             if ledger.escalation_attempted(run)? || approved {
                 RoutedOutcome::NotAccepted
             } else {
@@ -1199,14 +1199,14 @@ fn trim_datasets(datasets_dir: &Path) -> Result<(), CycleError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ids::{DispatchId, TaskId};
     use crate::learn::dataset::LABEL_POLICY_VERSION;
     use crate::learn::fixtures::{artifact, evaluation};
-    use crate::lifecycle::{State, UsagePhase};
     use crate::outcome::{Outcome, OutcomeDetail, Strategy};
     use crate::policy::Tier;
     use crate::route::RoutedBy;
     use crate::shared_state::SharedState;
+    use greenlift_core::ids::{DispatchId, TaskId};
+    use greenlift_core::lifecycle::{State, UsagePhase};
 
     fn at(text: &str) -> DateTime<Utc> {
         DateTime::parse_from_rfc3339(text)
@@ -1345,7 +1345,7 @@ mod tests {
 
     #[test]
     fn the_log_is_created_0600_and_appended() {
-        let dir = crate::test_support::temp_dir("cycle-log");
+        let dir = greenlift_core::test_support::temp_dir("cycle-log");
         let path = dir.join("nested").join("learn-cycle.log");
         CycleLog::open(&path).expect("opens").line("first");
         CycleLog::open(&path).expect("reopens").line("second");
@@ -1360,7 +1360,7 @@ mod tests {
 
     #[test]
     fn a_log_of_one_mebibyte_is_rotated_keeping_one_old_file() {
-        let dir = crate::test_support::temp_dir("cycle-log-rotate");
+        let dir = greenlift_core::test_support::temp_dir("cycle-log-rotate");
         let path = dir.join("learn-cycle.log");
         let mut old = path.as_os_str().to_owned();
         old.push(".1");
@@ -1402,8 +1402,8 @@ argv = ["true"]
         .expect("policy")
     }
 
-    fn contract() -> crate::contract::TaskContract {
-        crate::contract::TaskContract::from_json_str(
+    fn contract() -> greenlift_core::contract::TaskContract {
+        greenlift_core::contract::TaskContract::from_json_str(
             r#"{"schema_version":1,"kind":"change","objective":"Fix the escaping",
                 "base_ref":"HEAD","write_scope":["crates/**"],"acceptance":["parses"],
                 "verification_profile":"p"}"#,
@@ -1413,7 +1413,7 @@ argv = ["true"]
 
     struct World {
         /// Removes the directory when the test ends.
-        _dir: crate::test_support::TempDir,
+        _dir: greenlift_core::test_support::TempDir,
         datasets: PathBuf,
         ledger: Ledger,
         registry: Registry,
@@ -1422,7 +1422,7 @@ argv = ["true"]
 
     impl World {
         fn new(name: &str) -> Self {
-            let dir = crate::test_support::temp_dir(&format!("cycle-{name}"));
+            let dir = greenlift_core::test_support::temp_dir(&format!("cycle-{name}"));
             let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
             let registry = Registry::open(&dir.join("registry")).expect("registry");
             Self {
@@ -2220,7 +2220,7 @@ tier = "research"
                     None,
                     &TaskId::from_stored(format!("task-{name}")),
                     "rk",
-                    Some(crate::contract::TaskType::Ui),
+                    Some(greenlift_core::contract::TaskType::Ui),
                 )
                 .expect("run");
             world

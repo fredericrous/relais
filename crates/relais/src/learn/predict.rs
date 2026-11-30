@@ -16,10 +16,10 @@ use super::features::{
     expand, feature_dim, FeatureSchema, RecipeIdentity, SparseVec, Standardization, TaskFeatures,
 };
 use super::registry::Registry;
-use crate::contract::TaskContract;
-use crate::money::MicroUsd;
 use crate::policy::{EffectiveAuthority, ModelProfile, RepoPolicy, Tier};
 use crate::route::{Arm, Estimates, RoutePredictor};
+use greenlift_core::contract::TaskContract;
+use greenlift_core::money::MicroUsd;
 
 /// What the artifact said about the arms it was offered. Every arm is named
 /// by its label (`implementation@high`, see [`Arm::label`]).
@@ -98,7 +98,7 @@ pub fn estimate_from_registry(
             )
         })
         .collect();
-    let input_hash = crate::ids::sha256_hex(
+    let input_hash = greenlift_core::ids::sha256_hex(
         serde_json::to_string(&inputs.iter().map(|(_, sparse)| sparse).collect::<Vec<_>>())
             .expect("a vector of sparse f64 features serializes: no map keys, no NaN")
             .as_bytes(),
@@ -370,8 +370,8 @@ mod tests {
     /// crashed earlier run cannot decide this one: the process owns the
     /// pid, the counter orders the directories within it. A thread id is
     /// reused the moment a thread ends.
-    fn temp_dir(name: &str) -> crate::test_support::TempDir {
-        crate::test_support::temp_dir(&format!("predict-{name}"))
+    fn temp_dir(name: &str) -> greenlift_core::test_support::TempDir {
+        greenlift_core::test_support::temp_dir(&format!("predict-{name}"))
     }
 
     /// The identity the implementation tier dispatches with under the

@@ -1000,7 +1000,7 @@ mod tests {
 
     #[test]
     fn gather_says_why_it_said_nothing() {
-        let outside = crate::test_support::short_temp_dir("gather-outside");
+        let outside = greenlift_core::test_support::short_temp_dir("gather-outside");
         let none = gather(&outside).expect_err("no repository");
         assert_eq!(none.why, SkipReason::Error);
         let text = none.error.expect("text");
@@ -1019,9 +1019,9 @@ mod tests {
             "{missing:?}"
         );
 
-        let repo = crate::test_support::short_temp_dir("gather-empty");
+        let repo = greenlift_core::test_support::short_temp_dir("gather-empty");
         let git = |args: &[&str]| {
-            let out = crate::git::git_command(&repo)
+            let out = greenlift_core::git::git_command(&repo)
                 .args(args)
                 .output()
                 .expect("git runs");
@@ -1517,7 +1517,7 @@ mod tests {
 
     #[test]
     fn rendering_held_tickets_writes_no_claim_file() {
-        let state = crate::test_support::short_temp_dir("resume-readonly");
+        let state = greenlift_core::test_support::short_temp_dir("resume-readonly");
         let before = std::fs::read_dir(&state).expect("state dir").count();
         let ready = ready_of(
             vec![found("prog", Source::WorkingTree)],
@@ -1532,7 +1532,7 @@ mod tests {
 
     #[test]
     fn a_non_repository_root_with_no_child_repository_is_an_error() {
-        let root = crate::test_support::short_temp_dir("gather-no-children");
+        let root = greenlift_core::test_support::short_temp_dir("gather-no-children");
         std::fs::create_dir_all(root.join("plain")).expect("plain directory");
         assert_eq!(
             gather(&root).map_err(|skip| skip.why),

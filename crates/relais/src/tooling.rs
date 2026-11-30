@@ -19,7 +19,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use crate::policy::{BlockCode, Blocker, DependencyMode, RepoPolicy, TOPO_KEY};
-use crate::procs::{run_with_timeout, Ended};
+use greenlift_core::procs::{run_with_timeout, Ended};
 
 /// How long a `--version`/`--help` probe may take. A probe is a question
 /// about the machine, not work: an integration that will not answer in
@@ -334,7 +334,7 @@ mod tests {
     /// is missing, and the blocker never names the old binary.
     #[test]
     fn only_aval_on_path_leaves_a_required_greentopo_missing() {
-        let root = crate::test_support::temp_dir("probe-only-aval");
+        let root = greenlift_core::test_support::temp_dir("probe-only-aval");
         let dir = root.join("bin");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("aval"), "").unwrap();
@@ -363,7 +363,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_dangling_greentopo_blocks_as_a_broken_install() {
-        let root = crate::test_support::temp_dir("probe-dangling");
+        let root = greenlift_core::test_support::temp_dir("probe-dangling");
         let dir = root.join("bin");
         std::fs::create_dir_all(&dir).unwrap();
         std::os::unix::fs::symlink(root.join("gone"), dir.join("greentopo")).unwrap();
@@ -387,7 +387,7 @@ mod tests {
     /// directory as it is, never joined onto a PATH directory.
     #[test]
     fn a_relative_name_with_a_path_is_checked_as_it_is() {
-        let empty = crate::test_support::temp_dir("which-relative");
+        let empty = greenlift_core::test_support::temp_dir("which-relative");
         let here = std::env::current_dir().unwrap();
         let relative = "src/tooling.rs";
         assert!(
@@ -408,7 +408,7 @@ mod tests {
     /// joined onto each PATH directory.
     #[test]
     fn a_declared_bin_with_a_path_is_checked_where_it_is() {
-        let root = crate::test_support::temp_dir("probe-declared-path");
+        let root = greenlift_core::test_support::temp_dir("probe-declared-path");
         let tool = root.join("tools").join("greentopo");
         std::fs::create_dir_all(tool.parent().unwrap()).unwrap();
         std::fs::write(&tool, "").unwrap();

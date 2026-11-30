@@ -17,7 +17,7 @@
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::procs::Ended;
+use greenlift_core::procs::Ended;
 
 /// The end of a check's process as a receipt records it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
