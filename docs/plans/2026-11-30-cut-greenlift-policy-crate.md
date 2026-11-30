@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/relais-modularise/t09-crate-policy
 repos: [relais]
 adrs: [ADR-0075, ADR-0076, ADR-0040, ADR-0089]
@@ -102,7 +102,7 @@ The seams are handled on purpose:
   --all-targets` is clean without it.
 
 ## Phases
-- [ ] Phase 1: move, repoint and close the ticket. Paths: `crates/greenlift-policy/**`, `crates/relais/src/**`, `crates/relais/tests/**`, `crates/relais/Cargo.toml`, `Cargo.toml`, `Cargo.lock`, `scripts/check-module-cycles.py`, `docs/programmes/relais-modularise/{t09-crate-policy,map,t18-quiet-rebuild-remeasure}.md`, plus comment-only edits wherever a path names a moved file.
+- [x] Phase 1: move, repoint and close the ticket. Paths: `crates/greenlift-policy/**`, `crates/relais/src/**`, `crates/relais/tests/**`, `crates/relais/Cargo.toml`, `Cargo.toml`, `Cargo.lock`, `scripts/check-module-cycles.py`, `docs/programmes/relais-modularise/{t09-crate-policy,map,t18-quiet-rebuild-remeasure}.md`, plus comment-only edits wherever a path names a moved file.
 
 ## Decision log
 - 2026-11-30: DEVIATION from t09's "one commit per concern". One code commit
@@ -171,11 +171,50 @@ The seams are handled on purpose:
   and none grows.
 
 ## Outcome
-Filled at close, one row each:
-- pass, fail and ignore counts before and after;
-- `cargo doc` unresolved links before and after;
-- rebuild medians with load and holders;
-- each item made `pub`, with its reason;
-- the files over 700 lines.
+Shipped: `greenlift-policy` holds `policy` (with `budgets` and `recipe`), `catalog`, `outcome`, `tooling` and `backend`, plus the help fixtures. relais reaches them as `greenlift_policy::`, with no shim. The full rows are in the t09 Resolution (`docs/programmes/relais-modularise/t09-crate-policy.md`).
+
+Observed, one row each (input → expected → actual):
+- Tests: `cargo test` at the root → the base count → 3355 passed, 0 failed, 5 ignored over 11 suites. Base: `origin/main`'s code tree (`*.rs`, `*.toml`, `Cargo.lock`) has no diff from t08's tested tip, so its 3355/0/5 stands. `cargo test -p greenlift-policy` alone → passes → 151 passed. The two `admission` tests pass under their names.
+- Build: `cargo build -p greenlift-policy` builds alone.
+- Dependencies: `cargo tree -p greenlift-policy --depth 1 -e normal` → chrono, greenlift-core, serde, serde_json, toml, toml_edit. dev: greenlift-core.
+- Lints: clippy `-D warnings` and fmt are clean.
+- Repoint greps: both exit 1 (no hit), and the positive control on `origin/main`'s `context/mod.rs` exits 0.
+- Rustdoc: 5 unresolved links, before and after.
+- Renames: `git diff -M` shows 100% for `backend`, `catalog`, `outcome`, `recipe` and the fixtures; `budgets` and `tooling` are 99% (visibility); `policy/mod.rs` is 98% (the two tests moved out).
+- Module gate: exit 0 with 55 modules, as before.
+  - These fail with exit 1, a stderr message naming the file and empty stdout, plus the `N architecture problem(s)` trailer:
+    - `std::fs` in `outcome.rs`;
+    - `std::env` in `recipe.rs`;
+    - `features` on greenlift-policy's normal entry, inline, table and `[target.'cfg(unix)'.dependencies]`.
+  - These fail with exit 1 and one stderr line, no trailer and no traceback, because a `LayoutProblem` returns early:
+    - an unparsable manifest;
+    - a renamed root;
+    - a workspace member missing from `MEMBERS` (added at review, `3a865c459`).
+  - The plan text expected a `crates/` prefix and a trailer on every path. The gate names `greenlift-policy/Cargo.toml` without the prefix and prints no trailer on layout faults (deliberate, the gate's existing contract).
+  - The dev-dependency form exits 0.
+- CLI: `relais --version` → `relais 0.97.0`; `relais --no-such-flag` → exit 2 with the clap error.
+- Made `pub`, the four `cargo check` forced. These are the policy layer's own probe and budget vocabulary:
+  - `policy::TOPO_KEY`: the greentopo integration key, read by `context` and the runner preflight;
+  - `policy::Bound`: the budget bound kind that `verify/heavy` reports;
+  - `tooling::default_bin`: an integration's default program, for `context`, `verify`, `runner` and `doctor`;
+  - `tooling::exists_in_any_form`: the PATH probe `context` uses.
+- Files over 700 non-blank production lines: `policy/mod.rs` 2787, the same as before (t01 lists it). Every other moved file is under 700 and unchanged.
+- Rebuild after a one-line edit (`cargo build -p relais --tests`, 3 samples), at load 11 to 13 with 3 of 3 slots held → NOT met against the 19 s baseline and the 10 s target, and not a quiet measurement.
+  - `verify/mod.rs`: 38.3, 41.3 and 46.7 s (median 41.3).
+  - `runner/mod.rs`: 49.1, 29.3 and 24.2 s (median 29.3).
+  - greenlift-policy was never recompiled.
+  - t18 now covers the post-t09 tree. Rollback line, as in t08: a quiet median above 21 s gets a follow-up, and the cut stays.
+- Windows: the `cfg!(windows)` arms in `tooling.rs` put the Windows leg on this PR, and the merge waits for it.
+
+Rode along, outside Phase 1's paths:
+- the `.adr` pack refresh (worktree-task Start: `greentopo add --check` was behind);
+- follow-ups f50-f60 (the boundary inbox filing).
+
+## Implementation review
+- implementation-review (opus): round 1 approve-with-changes, with the plan record (fixed here), plan-text mismatches (recorded above) and ride-along paths (explained); delta approve-with-changes; 13 candidates ruled fine.
+- backend: round 1 approve-with-changes; finding 1 (MEMBERS unchecked) fixed in `3a865c459`; layout-fault short-circuit deliberate; delta approve.
+- lang:rust: round 1 approve-with-changes, delta approve. Deliberate: I/O in `tooling` (the probe adapter, not pure) and the blanket `pub mod` (`publish = false`).
+- unix: round 1 approve-with-changes (trailer text, recorded above), delta approve. architect: approve; carried by ancestry.
+- Deliberate: no automated test for `check_members` (implementation-review delta, low). It has the same coverage as the gate's other layout checks, observed by planted mutations.
 
 <!-- panel: repos=relais adds=contract reviewers=architect,backend,lang:python,lang:rust,po,tui,unix body-sha=a2365c7188b0 -->
