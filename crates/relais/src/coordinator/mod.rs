@@ -3257,7 +3257,7 @@ mod tests {
         };
         let ask = |id: &str| lock_state(&state).request(&heavy(id), Instant::now());
         assert_eq!(ask("first"), Decision::Granted);
-        assert_eq!(ask("second"), Decision::Queued { position: 1 });
+        assert_eq!(heavy_seats(&state), 1);
 
         // The runner is a process of its own; the check is a group of its
         // own that ignores SIGTERM and ends only on SIGKILL.
@@ -3312,9 +3312,9 @@ mod tests {
             "SIGTERM is ignored"
         );
         assert_eq!(
-            ask("second"),
-            Decision::Queued { position: 1 },
-            "the tokens are not returned while a descendant runs"
+            heavy_seats(&state),
+            1,
+            "the seat is not returned while a descendant runs"
         );
 
         // After the grace, SIGKILL; the next command is admitted only
@@ -3323,16 +3323,16 @@ mod tests {
         let granted = loop {
             std::thread::sleep(Duration::from_millis(200));
             group_tick(&state, &no_store, Instant::now(), grace);
-            let answer = ask("second");
-            if answer == Decision::Granted {
-                break answer;
+            let seats = heavy_seats(&state);
+            if seats == 0 {
+                break seats;
             }
-            assert!(Instant::now() < deadline, "never released: {answer:?}");
+            assert!(Instant::now() < deadline, "never released: {seats} held");
         };
-        assert_eq!(granted, Decision::Granted);
+        assert_eq!(granted, 0);
         assert!(
             !greenlift_core::procs::group_alive(pgid, None),
-            "the next command was admitted while the old group still ran"
+            "the seat came back while the old group still ran"
         );
         reaper.join().expect("reaper").expect("waited");
     }
@@ -3344,6 +3344,18 @@ mod tests {
         }));
         lock_state(&state).register_run(&registration(run, "tab"), Instant::now());
         state
+    }
+
+    /// Seats the heavy local class holds right now: the observable of a
+    /// lease that has not been given back, now that the class has no count
+    /// cap to queue behind.
+    fn heavy_seats(state: &Mutex<AdmissionState>) -> u32 {
+        lock_state(state)
+            .status(Instant::now())
+            .active_by_class
+            .get("heavy_local")
+            .copied()
+            .unwrap_or(0)
     }
 
     fn heavy_request(id: &str, run: &str) -> DispatchRequest {
@@ -3367,7 +3379,7 @@ mod tests {
         let ask =
             |id: &str| lock_state(&state).request(&heavy_request(id, "run-r"), Instant::now());
         assert_eq!(ask("first"), Decision::Granted);
-        assert_eq!(ask("second"), Decision::Queued { position: 1 });
+        assert_eq!(heavy_seats(&state), 1);
 
         let mut runner = std::process::Command::new("sleep")
             .arg("60")
@@ -3400,9 +3412,9 @@ mod tests {
 
         group_tick(&state, &store, Instant::now(), Duration::ZERO);
         assert_eq!(
-            ask("second"),
-            Decision::Granted,
-            "the tokens came back although the pid is alive"
+            heavy_seats(&state),
+            0,
+            "the seat came back although the pid is alive"
         );
         assert!(
             bystander.try_wait().expect("try_wait").is_none(),
@@ -3425,7 +3437,7 @@ mod tests {
         let ask =
             |id: &str| lock_state(&state).request(&heavy_request(id, "run-g"), Instant::now());
         assert_eq!(ask("first"), Decision::Granted);
-        assert_eq!(ask("second"), Decision::Queued { position: 1 });
+        assert_eq!(heavy_seats(&state), 1);
 
         let mut runner = std::process::Command::new("sleep")
             .arg("60")
@@ -3449,9 +3461,9 @@ mod tests {
 
         group_tick(&state, &store, Instant::now(), Duration::ZERO);
         assert_eq!(
-            ask("second"),
-            Decision::Granted,
-            "the tokens came back although the runner never released"
+            heavy_seats(&state),
+            0,
+            "the seat came back although the runner never released"
         );
         assert!(
             runner.try_wait().expect("try_wait").is_none(),
@@ -3615,12 +3627,10 @@ mod tests {
         .expect("a coordinator that adopts the holds");
         drop(listener);
         let after = Arc::clone(&coordinator.state);
-        let ask =
-            |id: &str| lock_state(&after).request(&heavy_request(id, "run-p"), Instant::now());
         assert_eq!(
-            ask("next"),
-            Decision::Queued { position: 1 },
-            "the token bound before the restart is still held"
+            heavy_seats(&after),
+            1,
+            "the seat bound before the restart is still held"
         );
 
         // The runner dies: the sweep of the new coordinator stops the
@@ -3633,7 +3643,7 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {
             group_tick(&after, &store, Instant::now(), grace);
-            if ask("next") == Decision::Granted {
+            if heavy_seats(&after) == 0 {
                 break;
             }
             assert!(Instant::now() < deadline, "the orphan was never reconciled");
@@ -3661,7 +3671,7 @@ mod tests {
         let ask =
             |id: &str| lock_state(&state).request(&heavy_request(id, "run-k"), Instant::now());
         assert_eq!(ask("first"), Decision::Granted);
-        assert_eq!(ask("second"), Decision::Queued { position: 1 });
+        assert_eq!(heavy_seats(&state), 1);
 
         // The check's leader exits at once; a descendant in the group
         // keeps it alive.
@@ -3695,15 +3705,15 @@ mod tests {
             assert!(state.settle("first", Some(0), Instant::now()).applied());
         }
         assert_eq!(
-            ask("second"),
-            Decision::Queued { position: 1 },
-            "released, but a descendant runs: the tokens stay"
+            heavy_seats(&state),
+            1,
+            "released, but a descendant runs: the seat stays"
         );
         group_tick(&state, &store, Instant::now(), Duration::from_secs(60));
         assert_eq!(
-            ask("second"),
-            Decision::Queued { position: 1 },
-            "the sweep does not return them either while the group lives"
+            heavy_seats(&state),
+            1,
+            "the sweep does not return it either while the group lives"
         );
 
         // The descendants end (the runner is this process, still alive, so
@@ -3713,7 +3723,7 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             group_tick(&state, &store, Instant::now(), Duration::from_secs(60));
-            if ask("second") == Decision::Granted {
+            if heavy_seats(&state) == 0 {
                 break;
             }
             assert!(Instant::now() < deadline, "never returned");

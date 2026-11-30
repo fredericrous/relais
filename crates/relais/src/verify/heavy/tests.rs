@@ -226,6 +226,10 @@ struct Recording {
     refuse_bind: bool,
     /// Answer this many `admit` calls as unreachable first.
     down: std::sync::atomic::AtomicUsize,
+    /// Answer every `admit` as queued while set: the coordinator holds no
+    /// count cap on heavy work, so a queued answer is staged here to cover
+    /// the wait path the runner keeps.
+    queueing: std::sync::atomic::AtomicBool,
 }
 
 impl Recording {
@@ -235,7 +239,14 @@ impl Recording {
             events: Mutex::new(Vec::new()),
             refuse_bind: false,
             down: std::sync::atomic::AtomicUsize::new(0),
+            queueing: std::sync::atomic::AtomicBool::new(false),
         }
+    }
+
+    fn queueing(inner: LocalGate) -> Self {
+        let gate = Self::new(inner);
+        gate.queueing.store(true, Ordering::SeqCst);
+        gate
     }
 
     fn refusing_bind(inner: LocalGate) -> Self {
@@ -281,6 +292,9 @@ impl Gate for Recording {
                 socket: "none".into(),
                 cause: "Resource temporarily unavailable".into(),
             });
+        }
+        if self.queueing.load(Ordering::SeqCst) {
+            return Ok(Decision::Queued { position: 1 });
         }
         let decision = self.inner.admit(request)?;
         if decision == Decision::Granted {
@@ -576,9 +590,11 @@ fn parallelism_is_the_weight_s_share_of_the_cores() {
     assert_eq!(resumed, "run-1-heavy-base-cmd0-make@ab12_x-e1-2");
 }
 
+/// With host slots off there is no host queue (t06): two heavy runs both
+/// start at once, with no relais wait, and each is granted and released.
 #[test]
-fn with_one_heavy_slot_two_runs_checks_never_overlap() {
-    let dir = temp_dir("serial");
+fn with_host_slots_off_two_heavy_runs_start_without_a_wait() {
+    let dir = temp_dir("slots-off");
     let gate = Recording::new(gate_with(1));
     register(&gate.inner, "run-a");
     register(&gate.inner, "run-b");
@@ -601,14 +617,12 @@ fn with_one_heavy_slot_two_runs_checks_never_overlap() {
             });
         }
     });
-    // The coordinator's own order: a grant is always followed by its
-    // release before the next grant. Overlap would show as two grants in
-    // a row.
+    // Both runs were granted and both released; neither waited in a queue.
     let events = gate.events();
     assert_eq!(events.len(), 4, "{events:?}");
-    for pair in events.chunks(2) {
-        let run = pair[0].strip_prefix("granted ").expect("a grant first");
-        assert_eq!(pair[1], format!("released {run}"), "{events:?}");
+    for run in ["run-a", "run-b"] {
+        assert!(events.contains(&format!("granted {run}")), "{events:?}");
+        assert!(events.contains(&format!("released {run}")), "{events:?}");
     }
 }
 
@@ -666,16 +680,16 @@ fn an_admitted_check_carries_parallelism_bounds_and_its_own_env_wins() {
 }
 
 #[test]
-fn a_weight_above_max_heavy_commands_is_refused_and_nothing_runs() {
+fn a_weight_above_max_heavy_commands_is_no_longer_refused_by_the_coordinator() {
     let dir = temp_dir("weight");
     let gate = gate_with(2);
     register(&gate, "run-w");
     let admission = admission(&gate, "run-w", 2, 8);
-    let mut too_heavy = sh("echo ran > ran");
-    too_heavy.weight = Some(3);
-    let refused = run_observed_within(ObservedRun {
+    let mut heavy = sh("echo ran > ran");
+    heavy.weight = Some(3);
+    let outcome = run_observed_within(ObservedRun {
         dir: &dir,
-        spec: &too_heavy,
+        spec: &heavy,
         logs_dir: &dir.join("logs"),
         label: "heavy",
         log_stem: "x-cmd0",
@@ -683,18 +697,9 @@ fn a_weight_above_max_heavy_commands_is_refused_and_nothing_runs() {
         cancel: None,
         admission: &admission,
     });
-    assert!(
-        matches!(
-            refused,
-            Err(crate::verify::VerifyError::Lease(LeaseStop::Weight {
-                weight: 3,
-                cap: 2
-            }))
-        ),
-        "{refused:?}"
-    );
-    assert!(!dir.join("ran").exists());
-    // The coordinator refuses it too, whatever the runner thinks its cap is.
+    assert!(outcome.is_ok(), "{outcome:?}");
+    assert!(dir.join("ran").exists());
+    // The coordinator holds no count cap on heavy local work.
     let request = DispatchRequest {
         disk: None,
         dispatch_id: "w-heavy".into(),
@@ -708,27 +713,14 @@ fn a_weight_above_max_heavy_commands_is_refused_and_nothing_runs() {
         caller_agent_id: None,
         weight: 3,
     };
-    assert!(matches!(
-        gate.admit(&request),
-        Ok(Decision::Refused {
-            code: Refusal::WeightOutOfRange,
-            ..
-        })
-    ));
+    assert_eq!(gate.admit(&request).expect("admit"), Decision::Granted);
 }
 
 #[test]
 fn queued_time_is_charged_to_the_admission_wait_and_the_total_not_to_work() {
     let dir = temp_dir("queued");
-    let gate = gate_with(1);
-    register(&gate, "run-q");
-    register(&gate, "run-other");
-    // Another run holds the only token.
-    assert_eq!(
-        gate.admit(&heavy_request("other-heavy", "run-other", 1))
-            .expect("admit"),
-        Decision::Granted
-    );
+    let gate = Recording::queueing(gate_with(1));
+    register(&gate.inner, "run-q");
 
     let clock = ManualClock::new();
     let budgets = budgets_on(&clock, 1);
@@ -772,14 +764,8 @@ fn queued_time_is_charged_to_the_admission_wait_and_the_total_not_to_work() {
 #[test]
 fn a_queued_command_says_it_is_waiting_every_announce_period() {
     let dir = temp_dir("announce");
-    let gate = gate_with(1);
-    register(&gate, "run-n");
-    register(&gate, "run-other");
-    assert_eq!(
-        gate.admit(&heavy_request("other-heavy", "run-other", 1))
-            .expect("admit"),
-        Decision::Granted
-    );
+    let gate = Recording::queueing(gate_with(1));
+    register(&gate.inner, "run-n");
     let clock = ManualClock::new();
     let mut queued = admission(&gate, "run-n", 1, 4);
     queued.events = Events::for_run_on(
@@ -1004,8 +990,8 @@ fn with_no_gate_an_overweight_command_is_refused_and_the_bounds_still_apply() {
     ungated.gate = None;
     let none = BTreeMap::new();
     assert!(matches!(
-        ungated.admit(&ask(&none, 3)),
-        Err(LeaseStop::Weight { weight: 3, cap: 2 })
+        ungated.admit(&ask(&none, 0)),
+        Err(LeaseStop::Weight { weight: 0, cap: 2 })
     ));
     let lease = ungated.admit(&ask(&none, 1)).expect("unadmitted");
     assert_eq!(
@@ -1692,6 +1678,86 @@ mod host_slots {
         drop((first, second));
         std::fs::remove_dir_all(&slots_dir).ok(); // best-effort: a scratch dir
         std::fs::remove_dir_all(&dir).ok(); // best-effort: a scratch dir
+    }
+
+    /// With the host slots on, greengate's slot queue is the only cap: while
+    /// the first heavy run waits in it, the coordinator still grants the
+    /// second run's request, so the two wait in one queue, not two.
+    #[test]
+    fn two_heavy_runs_with_slots_on_wait_in_one_greengate_queue() {
+        let slots_dir = slot_dir("one-queue");
+        let _held = other_holder(&slots_dir, "xcodebuild");
+        let gate = Arc::new(Recording::new(gate_with(1)));
+        register(&gate.inner, "run-a");
+        register(&gate.inner, "run-b");
+        let clock = ManualClock::new();
+        let mut first = admission(&*gate, "run-a", 1, 4);
+        first.slots = Some(slots_dir.clone());
+        first.sizing = Some(greenharness_slots::Sizing::Fixed(1));
+        first.budgets = budgets_on(&clock, 600);
+        first.poll = Duration::from_millis(5);
+        first.stall_window = Duration::from_secs(5);
+        let second_answer = Arc::new(Mutex::new(None));
+        let waiting_in_queue = Arc::new(Mutex::new(None));
+        let (answer, queued) = (Arc::clone(&second_answer), Arc::clone(&waiting_in_queue));
+        let (other, queue_dir) = (Arc::clone(&gate), slots_dir.clone());
+        let observe = Advancing::then(&clock, {
+            move |number| {
+                if number == 1 {
+                    *answer.lock().expect("answer") =
+                        Some(other.admit(&heavy_request("b-heavy", "run-b", 1)));
+                    let jobs = greenharness_slots::queue_in(&queue_dir).unwrap_or_default();
+                    *queued.lock().expect("queue") = Some(
+                        jobs.iter()
+                            .filter(|job| {
+                                matches!(job.state, greenharness_slots::JobState::Waiting { .. })
+                                    && job.holder.as_ref().is_some_and(|h| h.tool == "relais")
+                            })
+                            .count(),
+                    );
+                }
+            }
+        });
+        first.sleeper = observe;
+        let dir = temp_dir("one-queue");
+        let stopped = first.admit(&ask(&BTreeMap::new(), 1));
+        assert!(stopped.is_err(), "the slot was never free");
+        assert!(
+            matches!(
+                second_answer.lock().expect("answer").take(),
+                Some(Ok(Decision::Granted))
+            ),
+            "the coordinator did not queue the second heavy run"
+        );
+        assert_eq!(
+            *waiting_in_queue.lock().expect("queue"),
+            Some(1),
+            "the first run waits in greengate's queue"
+        );
+        std::fs::remove_dir_all(&slots_dir).ok(); // best-effort: a scratch dir
+        std::fs::remove_dir_all(&dir).ok(); // best-effort: a scratch dir
+    }
+
+    /// `hostSlots 0`: there is no host queue, so two heavy runs both start
+    /// with no wait of relais's own.
+    #[test]
+    fn with_host_slots_off_two_heavy_runs_start_without_a_relais_wait() {
+        let gate = gate_with(1);
+        register(&gate, "run-a");
+        register(&gate, "run-b");
+        let clock = ManualClock::new();
+        let start = clock.now_millis();
+        let mut leases = Vec::new();
+        for run in ["run-a", "run-b"] {
+            let mut off = admission(&gate, run, 1, 4);
+            off.slots = None;
+            off.sizing = None;
+            off.budgets = budgets_on(&clock, 1);
+            off.sleeper = Advancing::new(&clock);
+            leases.push(off.admit(&ask(&BTreeMap::new(), 1)).expect("no wait"));
+        }
+        assert_eq!(leases.len(), 2);
+        assert_eq!(clock.now_millis(), start, "nothing slept");
     }
 
     /// ADR-0015, amended 2026-11-28: the default stall window is the run's
@@ -3003,29 +3069,23 @@ mod setup_keeps_one_slot {
         std::fs::remove_dir_all(&slots).ok(); // best-effort: a scratch dir
     }
 
-    /// Takes the only coordinator token for another run after step 0.
-    struct TakesTheToken<'g>(&'g LocalGate);
+    /// Makes the coordinator queue every heavy request after step 0.
+    struct QueuesAfterStepZero<'g>(&'g Recording);
 
-    impl SetupGate for TakesTheToken<'_> {
+    impl SetupGate for QueuesAfterStepZero<'_> {
         fn skip(&mut self, _: usize, _: &CommandSpec) -> bool {
             false
         }
 
         fn ran(&mut self, index: usize, _: &CommandSpec, _: bool) {
             if index == 0 {
-                register(self.0, "run-other");
-                assert_eq!(
-                    self.0
-                        .admit(&heavy_request("other", "run-other", 1))
-                        .expect("answered"),
-                    Decision::Granted
-                );
+                self.0.queueing.store(true, Ordering::SeqCst);
             }
         }
     }
 
     /// The coordinator queues step 1 of a setup: the kept slot is given back
-    /// before that wait (never a slot held while waiting for a token), and
+    /// before that wait (never a slot held while waiting on the coordinator), and
     /// the step takes a slot afresh.
     #[test]
     fn a_coordinator_wait_gives_the_kept_slot_back_first() {
@@ -3039,9 +3099,8 @@ mod setup_keeps_one_slot {
         let other = Arc::clone(&gate);
         kept.sleeper = Advancing::then(&clock, move |number| {
             if number == 1 {
-                // The other run's command ends: its token comes back.
-                other.inner.release("other").expect("release");
-                other.inner.settle("other", Some(0)).expect("settle");
+                // The queue clears: the next ask is granted.
+                other.queueing.store(false, Ordering::SeqCst);
             }
         });
         let steps = profile(vec![step(0, &slots), step(1, &slots)]);
@@ -3052,7 +3111,7 @@ mod setup_keeps_one_slot {
             prefix: "base",
             events: &kept.events,
             cancel: None,
-            gate: &mut TakesTheToken(&gate.inner),
+            gate: &mut QueuesAfterStepZero(&gate),
             admission: &kept,
         })
         .expect("setup");
