@@ -104,7 +104,7 @@ met: the build time after a one-line edit, and the size of the largest file.
 - Live state: the PR carries `full-ci` for the Windows leg (this Mac cannot
   check `cfg(windows)`); merge waits for it. The rebuild after a one-line edit
   measured 20.9-25.7 s with other sessions on the host: not the quiet figure.
-- Next, in order: [t18](t18-quiet-rebuild-remeasure.md) (due 2026-12-02), t09
+- Next, in order: [t18](t18-quiet-rebuild-remeasure.md) (due 2026-12-02), [t19](t19-fetch-count-to-relais.md) (before t13), t09
   (`policy`, now unblocked), t10 (ADR-0014 amendment in amont, independent),
   then t11 after t10, t12 after t11, t13-t17 in t02's order; t07 is due
   2026-12-08.

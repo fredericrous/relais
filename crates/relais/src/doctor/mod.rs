@@ -1853,7 +1853,7 @@ pub(crate) fn hook_health_from_probe(end: &greenlift_core::procs::ProcessEnd) ->
 fn probe_recorded_hook(command: &str) -> HookHealth {
     let scratch = Scratch(std::env::temp_dir().join(format!(
         "{}doctor-hook-probe-{}-{}",
-        greenlift_core::test_support::SCRATCH_PREFIX,
+        greenlift_core::paths::SCRATCH_PREFIX,
         std::process::id(),
         chrono::Utc::now().format("%Y%m%dT%H%M%S%f")
     )));
@@ -2493,7 +2493,7 @@ pub(crate) fn strays_finding(strays: std::io::Result<(u64, u64)>) -> Finding {
             level: Level::Ok,
             detail: format!(
                 "no /tmp/{}* directory or dangling link is left over",
-                greenlift_core::test_support::SCRATCH_PREFIX
+                greenlift_core::paths::SCRATCH_PREFIX
             ),
         },
         Ok((count, bytes)) => Finding {
@@ -2503,7 +2503,7 @@ pub(crate) fn strays_finding(strays: std::io::Result<(u64, u64)>) -> Finding {
                 "{count} /tmp/{}* {} left over (a killed test run's directory, or \
                  a TMPDIR link whose scratch is gone), {bytes} bytes; safe to \
                  remove by hand",
-                greenlift_core::test_support::SCRATCH_PREFIX,
+                greenlift_core::paths::SCRATCH_PREFIX,
                 if count == 1 { "entry" } else { "entries" }
             ),
         },
@@ -2526,7 +2526,7 @@ pub(crate) fn strays_finding(strays: std::io::Result<(u64, u64)>) -> Finding {
 /// sandboxed worker's TMPDIR link whose scratch is gone; one that still
 /// resolves may be a running worker's, so it is not counted) — the one prefix `test_support::short_temp_dir`, the
 /// integration suites' own world types and this scan all read from
-/// [`greenlift_core::test_support::SCRATCH_PREFIX`], so this counts exactly what
+/// [`greenlift_core::paths::SCRATCH_PREFIX`], so this counts exactly what
 /// any of them can strand. `pub`, not `pub(crate)`: an integration suite
 /// under `tests/` proves its own world is countable by calling this
 /// directly. A root that does not exist (no `/tmp` on this platform)
@@ -2560,7 +2560,7 @@ pub fn count_strays(root: &Path) -> std::io::Result<(u64, u64)> {
         // the moment the prefix changed would tell that machine it was
         // clean — the same false zero this finding exists to prevent.
         // Droppable once no machine can still be carrying them.
-        let stray = name.starts_with(greenlift_core::test_support::SCRATCH_PREFIX)
+        let stray = name.starts_with(greenlift_core::paths::SCRATCH_PREFIX)
             || name.starts_with(LEGACY_SCRATCH_PREFIX);
         if stray && file_type.is_dir() {
             count += 1;
@@ -2651,7 +2651,7 @@ mod tests {
         let isolated_root = greenlift_core::test_support::temp_dir("scan-isolation");
         let world = isolated_root.join(format!(
             "{}scan-proof-{}",
-            greenlift_core::test_support::SCRATCH_PREFIX,
+            greenlift_core::paths::SCRATCH_PREFIX,
             std::process::id()
         ));
         std::fs::create_dir_all(&world).expect("make the stray");

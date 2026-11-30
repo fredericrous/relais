@@ -14,15 +14,28 @@ publish = false
 # never enabled in a release build.
 testing = []
 
+# Every dependency below is one `crates/relais` already argues in its own
+# manifest and already compiles (same version, same features), so nothing new
+# enters the resolved tree by this cut; each line says what the moved modules
+# use it for.
 [dependencies]
+# Contract, ids, acceptance and protocol types derive Serialize/Deserialize;
+# contracts reject unknown fields, so `deny_unknown_fields` is load-bearing.
 serde = { version = "1", features = ["derive"] }
+# The coordinator wire protocol and canonical hashing go through
+# `serde_json::Value`, whose sorted-key output is byte-stable.
 serde_json = "1"
+# Content hashes of contracts and patches (`ids`).
 sha2 = "0.10"
+# `write_scope` patterns and the scope-containment checks (`contract::scope`).
 globset = "0.4"
+# Timestamps in the lifecycle and protocol types, stored as RFC3339 or unix seconds.
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-
+# Only the error type, so `storage_full` can tell a full disk from any other
+# SQLite failure. Bundled, as in relais, so a standalone build needs no system SQLite.
 rusqlite = { version = "0.41", features = ["bundled"] }
 
+# `procs`: kill(pid, 0) liveness checks, process groups and the terminal helpers.
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
@@ -42,6 +55,8 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [dev-dependencies]
+# Property tests for the pure invariants of ids, money, rng, lifecycle and
+# contract scope: examples prove a case, these prove the rule over generated inputs.
 proptest = "1.11"
 
 [lints]

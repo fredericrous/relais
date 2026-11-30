@@ -42,6 +42,25 @@ CRATES = Path(__file__).resolve().parent.parent / "crates"
 SRCS = [CRATES / "relais" / "src", CRATES / "greenlift-core" / "src"]
 
 
+def feature_failures() -> list[str]:
+    """`greenlift-core`'s `testing` feature turns on failure injection and the
+    test helpers, so only a dev-dependency may enable it: a `features` key on
+    relais's normal `greenlift-core` entry would ship them in every build."""
+    manifest = (CRATES / "relais" / "Cargo.toml").read_text().splitlines()
+    section = ""
+    failures = []
+    for number, line in enumerate(manifest, 1):
+        text = line.strip()
+        if text.startswith("["):
+            section = text
+        elif section == "[dependencies]" and text.startswith("greenlift-core") and "features" in text:
+            failures.append(
+                f"relais/Cargo.toml:{number}: `greenlift-core` in [dependencies] "
+                "names `features`; `testing` belongs to [dev-dependencies] only"
+            )
+    return failures
+
+
 def source_files() -> list[Path]:
     files = []
     for root in SRCS:
@@ -52,6 +71,17 @@ def source_files() -> list[Path]:
             # with fewer modules.
             raise LayoutProblem(f"{root}: no `.rs` file under this root")
         files.extend(found)
+    owner: dict[str, Path] = {}
+    for path in files:
+        name = rel(path).parts[0].removesuffix(".rs")
+        if name in ROOTS_STEMS:
+            continue
+        first = owner.setdefault(name, root_of(path))
+        if first != root_of(path):
+            raise LayoutProblem(
+                f"module `{name}` exists under both {first} and {root_of(path)}: "
+                "the graph is keyed by module name, so the two would merge"
+            )
     return sorted(files)
 
 
@@ -71,6 +101,7 @@ def shown(path: Path) -> str:
 # `main.rs` is the binary crate and `lib.rs` the library root: both are
 # allowed to name every module, and neither is a module anything imports.
 ROOTS = {"main.rs", "lib.rs"}
+ROOTS_STEMS = {"main", "lib"}
 
 USE_CRATE = re.compile(r"\buse\s+crate::(?:\{)?([a-z_0-9:,\s{}]+)")
 PATH_CRATE = re.compile(r"\bcrate::([a-z_][a-z_0-9]*)")
@@ -340,6 +371,7 @@ def main() -> int:
         graph = build_graph()
         impure = purity_failures()
         platform = platform_failures()
+        features = feature_failures()
     except LayoutProblem as problem:
         print(problem, file=sys.stderr)
         return 1
@@ -351,7 +383,7 @@ def main() -> int:
         for line in cycle_edges(graph, group):
             print(line, file=sys.stderr)
 
-    for failure in impure + platform:
+    for failure in impure + platform + features:
         problems += 1
         print(failure, file=sys.stderr)
 

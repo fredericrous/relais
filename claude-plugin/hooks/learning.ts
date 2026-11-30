@@ -17,7 +17,7 @@ const NOTED_KEY = 'learning.noted'
 export const LEARNING_YES = 'Allow automatic promotion'
 
 // Where relais keeps its state: `$RELAIS_STATE_DIR`, else
-// `~/.local/state/relais` (crates/relais/src/paths.rs).
+// `~/.local/state/relais` (crates/greenlift-core/src/paths.rs).
 export function stateDir(env: { home?: unknown; stateDir?: unknown }): string | undefined {
   if (typeof env.stateDir === 'string' && env.stateDir !== '') return env.stateDir.replace(/\/+$/, '')
   if (typeof env.home === 'string' && env.home !== '') return `${env.home.replace(/\/+$/, '')}/.local/state/relais`
