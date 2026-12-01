@@ -384,6 +384,7 @@ pub(crate) fn show_command(
         .values()
         .filter_map(|t| tip_of(&standings[&t.id], now).map(|tip| (t, tip)))
         .collect();
+    let (decisions, map_notes) = decisions_view(&programme);
     let out = match format {
         Format::Json => format!(
             "{}\n",
@@ -406,6 +407,10 @@ pub(crate) fn show_command(
                     },
                     "held_by": Tip::json(Some(tip)),
                 })).collect::<Vec<_>>(),
+                "decisions": decisions.iter().map(|d| json!({
+                    "id": d.id, "name": d.name, "gist": d.gist,
+                })).collect::<Vec<_>>(),
+                "map_notes": map_notes,
             })
         ),
         Format::Text => {
@@ -445,11 +450,98 @@ pub(crate) fn show_command(
                     ));
                 }
             }
+            if !decisions.is_empty() {
+                text.push_str("\nDecisions\n");
+                for decision in &decisions {
+                    let head = format!("  {} ({}): ", decision.name, decision.id);
+                    let gist = if decision.gist.is_empty() {
+                        "(no gist)"
+                    } else {
+                        decision.gist
+                    };
+                    text.push_str(&format!("{head}{}\n", fit_line(&head, gist)));
+                }
+            }
+            if !map_notes.is_empty() {
+                text.push_str("\nMap notes (hand-written, from map.md)\n");
+                for note in &map_notes {
+                    text.push_str(&format!("  {}\n", fit_line("  ", note)));
+                }
+            }
             text
         }
     };
     print_stdout(&out)?;
     Ok(CliOutcome::Accepted)
+}
+
+/// One closed ticket's line of the decisions `show` derives.
+struct Decision<'a> {
+    id: &'a str,
+    name: &'a str,
+    gist: &'a str,
+}
+
+/// The decisions of the closed tickets, in id order (the digits of the
+/// first number compared as a number, so `t2` precedes `t10`), and the
+/// map's hand-written lines that link none of them.
+fn decisions_view(programme: &Programme) -> (Vec<Decision<'_>>, Vec<String>) {
+    let mut closed: Vec<&Ticket> = programme
+        .tickets
+        .values()
+        .filter(|t| t.status == relais::programme::model::Status::Closed)
+        .collect();
+    closed.sort_by_key(|t| id_order_key(&t.id));
+    let notes = programme
+        .map
+        .decisions
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .filter(|line| {
+            !closed
+                .iter()
+                .any(|t| line.contains(&format!("({}.md)", t.id)))
+        })
+        .map(str::to_string)
+        .collect();
+    let decisions = closed
+        .iter()
+        .map(|t| Decision {
+            id: &t.id,
+            name: &t.name,
+            gist: t.gist.as_deref().unwrap_or(""),
+        })
+        .collect();
+    (decisions, notes)
+}
+
+/// `<letters><number><rest>` of an id as a sortable key.
+fn id_order_key(id: &str) -> (String, u64, String) {
+    let letters: String = id.chars().take_while(|c| !c.is_ascii_digit()).collect();
+    let after = &id[letters.len()..];
+    let digits: String = after.chars().take_while(char::is_ascii_digit).collect();
+    let rest = after[digits.len()..].to_string();
+    (letters, digits.parse().unwrap_or(0), rest)
+}
+
+/// `text` for a terminal: control characters and whitespace runs become one
+/// space, and it is cut on a character boundary so that `head` and the text
+/// fit in 80 columns (at least 20 characters of the text), ending `...`.
+fn fit_line(head: &str, text: &str) -> String {
+    let clean = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let room = 80usize.saturating_sub(head.chars().count()).max(20);
+    if clean.chars().count() <= room {
+        return clean;
+    }
+    let kept: String = clean.chars().take(room - 3).collect();
+    format!("{kept}...")
 }
 
 pub(crate) fn check_command(

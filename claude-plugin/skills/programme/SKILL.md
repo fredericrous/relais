@@ -30,7 +30,7 @@ Triage first:
 ## Notes
 <domain, skills every session reads, standing preferences>
 ## Decisions so far
-- [<ticket name>](<id>.md): <one-line gist>
+<optional, hand-written: decisions no ticket carries. `relais programme show` lists the closed tickets from their Resolutions>
 ## Handoff
 <optional: where the last session left off; replaced at each boundary, never appended>
 ## Not yet specified
@@ -132,7 +132,7 @@ Resolution.
    ticket.
 4. **Fan out research.** Start one run per research ticket. Wait for every
    run, then write each Resolution, `status = "closed"`, and the
-   Decisions-so-far line yourself; the runs write nothing in the programme
+   `gist:` line yourself; the runs write nothing in the programme
    directory. Done when `check` exits 0.
 5. **Commit** through the `worktree-task` skill. Charting resolves nothing
    but research.
@@ -197,7 +197,8 @@ Resolution.
    the person about.
 4. **Resolve** the ticket by its type (the table above). Then:
    - write its `## Resolution` and set `status = "closed"`;
-   - add its line to Decisions so far;
+   - give the Resolution a `gist: <one line>` line (`show` lists it under
+     Decisions); add no line under Decisions so far;
    - turn fog that the answer made precise into new tickets, and remove it
      from Not yet specified;
    - rule out tickets past the destination: `status = "out-of-scope"`, a
@@ -337,8 +338,8 @@ recorded verdicts are the audit record.
 What each agent does, by the ticket's type:
 
 - **research**: an inspect run; the agent returns the Resolution text. The
-  driver lands it with `status = "closed"` and the ticket's Decisions line
-  in its own PR (a `worktree-task` worktree, `merge-when-green`), then runs
+  driver lands it with `status = "closed"` and a `gist:` line in its
+  Resolution in its own PR (a `worktree-task` worktree, `merge-when-green`), then runs
   step 1, so the dependents start in this drive.
 - **a code or config change**: the agent runs the whole `worktree-task`
   loop itself, in its own transcript, and messages the driver only at the
@@ -349,8 +350,9 @@ What each agent does, by the ticket's type:
   2. runs the `plan-review` skill on that file. A `rework` that survives
      round 2 holds the ticket;
   3. lands the plan commit, implements, verifies, and writes the ticket's
-     Resolution with `status = "closed"` and its own `(<id>.md)` line under
-     Decisions so far, so the reviewed tree is the pushed tree;
+     Resolution with `status = "closed"` and a `gist: <one line>` line, and
+     edits no map file, so two sibling closures never conflict there, so
+     the reviewed tree is the pushed tree;
   4. runs F4b itself: `greenbelay tree-sha --block`, then
      `implementation-review` and the declared profiles. The push check reads
      them from the session's side transcripts. A rework that survives its
@@ -375,8 +377,13 @@ What each agent does, by the ticket's type:
 
 ### Who writes the map
 
-A ticket agent writes only its ticket file and its own Decisions line; a
-sibling's line in conflict is a rebase (protocol step 5). The driver writes
+A ticket agent writes only its ticket file: the Decisions list is built by
+`relais programme show` from the closed tickets' Resolutions (their
+`gist:` line, else the first line after `decided-by:`), so sibling closures
+do not conflict in the map. This needs a relais newer than v0.99.0: an
+older `check` still asks for a `(<id>.md)` line under Decisions so far, and
+the agent adds it. A map's hand-written lines stay valid and are listed
+under Map notes. The driver writes
 every other section. It **reconciles** each report in its own worktree:
 new tickets for the follow-ups, clarified fog removed from Not yet
 specified, tickets past the Destination ruled out with their dependents

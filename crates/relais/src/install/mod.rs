@@ -1569,7 +1569,7 @@ mod tests {
             "so the reviewed tree is the pushed tree",
             "a recommendation does not answer an empirical question",
             "decided-by: agent (ADR-0080)",
-            "A ticket agent writes only its ticket file and its own Decisions line",
+            "A ticket agent writes only its ticket file: the Decisions list is built",
             "at most 5 per drive",
             "An empty frontier does not end the drive",
         ] {

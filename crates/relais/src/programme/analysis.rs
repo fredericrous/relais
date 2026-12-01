@@ -226,17 +226,6 @@ pub fn check(
                         "closed ticket has no `## Resolution`".to_string(),
                     ));
                 }
-                if !linked(&map.decisions, &ticket.id) {
-                    problems.push(problem(
-                        ticket,
-                        ticket.status_line,
-                        format!(
-                            "closed ticket is not linked from `## Decisions so far` in {MAP_FILE}: \
-                             a line must contain `({}.md)`",
-                            ticket.id
-                        ),
-                    ));
-                }
             }
             Status::OutOfScope if !linked(&map.out_of_scope, &ticket.id) => {
                 problems.push(problem(
@@ -593,6 +582,7 @@ mod tests {
             has_look_at: false,
             has_answer_looks_like: false,
             has_resolution: status == Status::Closed,
+            gist: None,
             status_line: 4,
             blocked_by_line: 5,
             repos_line: 6,
