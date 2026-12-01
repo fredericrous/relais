@@ -20,6 +20,7 @@ production on a real programme and its parallelism is measured.
 
 - [Ticket agents are independent sessions](t01-agents-are-independent-sessions.md): pods once agents-many-nodes lands, headless local sessions until then.
 - [One driver per programme](t02-one-driver-per-programme.md): a fleet driver waits until capacity comes from cluster slots.
+- [How a driver launches and watches an independent ticket session](t03-launch-an-independent-session.md): `claude -p --session-id`, the driver claims under the ticket session's id, the record gap disappears, slots need the driver's own list.
 
 ## Handoff
 
