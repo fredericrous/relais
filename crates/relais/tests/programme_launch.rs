@@ -1,0 +1,467 @@
+//! `relais programme launch`: the driver's claim is handed to a fresh
+//! session id and the ticket runs as its own session, through the real
+//! binary on a fixture repository with a fake launcher (`RELAIS_LAUNCHER`)
+//! standing in for `claude`. Every run uses a scratch `RELAIS_STATE_DIR`.
+#![cfg(unix)]
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
+
+use greenlift_core::git::git_command;
+use greenlift_core::test_support::{short_temp_dir, TempDir};
+use serde_json::Value;
+
+const BIN: &str = env!("CARGO_BIN_EXE_relais");
+
+const MAP: &str = "# Demo\n\n## Destination\n\nShip it.\n\n## Notes\n\nNone.\n\n## Decisions so far\n\nNone.\n\n## Not yet specified\n\nNone.\n\n## Out of scope\n\nNone.\n";
+
+const DRIVER: &str = "sess-driver";
+
+fn git(dir: &Path, args: &[&str]) {
+    let out = git_command(dir)
+        .args([
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .output()
+        .expect("git runs");
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+fn ticket(status: &str, blocked_by: &str, name: &str) -> String {
+    format!(
+        "+++\ntype = \"task\"\nmode = \"afk\"\nstatus = \"{status}\"\nblocked_by = [{blocked_by}]\n+++\n# {name}\n\n## Question\n\nWhich?\n"
+    )
+}
+
+/// The fake launcher: it records its argv, its environment and what
+/// `relais programme session` says about its own session id, then prints
+/// the result `RESULT` names (with `SESSION` replaced by its
+/// `--session-id`) and exits `EXIT`.
+const FAKE: &str = r#"#!/bin/sh
+out="$FAKE_DIR"
+: > "$out/argv"
+for a in "$@"; do printf '%s\0' "$a" >> "$out/argv"; done
+env > "$out/env"
+sid=""
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "--session-id" ]; then sid="$a"; fi
+  prev="$a"
+done
+"$RELAIS_BIN" programme session --no-fetch --session "$sid" --json > "$out/session.json" 2>/dev/null
+if [ -n "$FAKE_SLEEP" ]; then sleep "$FAKE_SLEEP"; fi
+sed "s/SESSION/$sid/g" "$out/result" 2>/dev/null
+touch "$out/done"
+exit "${FAKE_EXIT:-0}"
+"#;
+
+struct World {
+    _scratch: TempDir,
+    root: PathBuf,
+    state: PathBuf,
+    fake: PathBuf,
+    out: PathBuf,
+}
+
+impl World {
+    fn new(tag: &str) -> Self {
+        let scratch = short_temp_dir(&format!("launch-{tag}"));
+        let root = scratch.to_path_buf();
+        let state = root.join("state");
+        std::fs::create_dir_all(&state).expect("state");
+        let repo = root.join("alpha");
+        let dir = repo.join("docs/programmes/p");
+        std::fs::create_dir_all(&dir).expect("programme dir");
+        git(&repo, &["init", "-q"]);
+        std::fs::write(dir.join("map.md"), MAP).expect("map");
+        for (id, text) in [
+            ("t1", ticket("closed", "", "First")),
+            ("t2", ticket("open", "", "Second")),
+        ] {
+            std::fs::write(dir.join(format!("{id}.md")), text).expect("ticket");
+        }
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-q", "-m", "init"]);
+        let out = root.join("fake-out");
+        std::fs::create_dir_all(&out).expect("fake out");
+        let fake = root.join("fake-claude");
+        std::fs::write(&fake, FAKE).expect("fake");
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        Self {
+            _scratch: scratch,
+            root,
+            state,
+            fake,
+            out,
+        }
+    }
+
+    fn repo(&self) -> PathBuf {
+        self.root.join("alpha")
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(BIN);
+        for (key, _) in std::env::vars_os() {
+            let name = key.to_string_lossy();
+            if name.starts_with("RELAIS_") || name.starts_with("CLAUDE") {
+                command.env_remove(&key);
+            }
+        }
+        command
+            .env("RELAIS_STATE_DIR", &self.state)
+            .env("RELAIS_LAUNCHER", &self.fake)
+            .env("RELAIS_BIN", BIN)
+            .env("FAKE_DIR", &self.out)
+            .arg("programme")
+            .args(args);
+        command
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        self.command(args).output().expect("relais runs")
+    }
+
+    fn claim(&self, id: &str, session: &str) {
+        let repo = self.repo();
+        let out = self.run(&[
+            "claim",
+            "p",
+            id,
+            "--dir",
+            repo.to_str().expect("utf8"),
+            "--session",
+            session,
+        ]);
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    }
+
+    fn launch_args(&self) -> Vec<String> {
+        vec![
+            "launch".into(),
+            "p".into(),
+            "t2".into(),
+            "--dir".into(),
+            self.repo().to_str().expect("utf8").into(),
+            "--driver".into(),
+            DRIVER.into(),
+        ]
+    }
+
+    fn launch(&self, extra: &[&str], env: &[(&str, &str)]) -> Output {
+        let mut args = self.launch_args();
+        args.extend(extra.iter().map(|s| (*s).to_string()));
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let mut command = self.command(&args);
+        for (key, value) in env {
+            command.env(key, value);
+        }
+        command.output().expect("relais runs")
+    }
+
+    fn result(&self, result_text: &str, is_error: bool) {
+        let doc = serde_json::json!({
+            "type": "result",
+            "subtype": "success",
+            "is_error": is_error,
+            "session_id": "SESSION",
+            "result": result_text,
+        });
+        std::fs::write(self.out.join("result"), doc.to_string()).expect("result");
+    }
+
+    fn fake_ran(&self) -> bool {
+        self.out.join("argv").exists()
+    }
+
+    fn argv(&self) -> Vec<String> {
+        std::fs::read_to_string(self.out.join("argv"))
+            .expect("argv")
+            .split('\0')
+            .filter(|arg| !arg.is_empty())
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// What `relais programme session` answers for `session` now.
+    fn holds(&self, session: &str) -> Value {
+        let repo = self.repo();
+        let out = self.run(&[
+            "session",
+            "--no-fetch",
+            "--session",
+            session,
+            "--dir",
+            repo.to_str().expect("utf8"),
+            "--json",
+        ]);
+        serde_json::from_slice(&out.stdout).expect("session json")
+    }
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+fn session_of(argv: &[String]) -> String {
+    let at = argv
+        .iter()
+        .position(|a| a == "--session-id")
+        .expect("--session-id");
+    argv[at + 1].clone()
+}
+
+#[test]
+fn a_launch_hands_the_claim_to_the_session_and_prints_its_report() {
+    let world = World::new("done");
+    world.claim("t2", DRIVER);
+    world.result("worked\nDONE https://example.com/pull/7", false);
+    let out = world.launch(
+        &["--json"],
+        &[
+            ("CLAUDE_CODE_OAUTH_TOKEN", "tok"),
+            ("CLAUDE_CODE_SESSION_ID", DRIVER),
+        ],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+
+    let argv = world.argv();
+    let session = session_of(&argv);
+    assert_eq!(session.len(), 36, "{session}");
+    assert_eq!(argv[0], "-p");
+    let brief = &argv[1];
+    assert!(
+        brief.contains(DRIVER) && brief.contains(&session),
+        "{brief}"
+    );
+    assert!(brief.contains("prog/p/t2"), "{brief}");
+    for pair in [
+        ["--output-format", "json"],
+        ["--permission-mode", "bypassPermissions"],
+        ["-n", "p/t2"],
+    ] {
+        assert!(
+            argv.windows(2).any(|w| w[0] == pair[0] && w[1] == pair[1]),
+            "{pair:?} in {argv:?}"
+        );
+    }
+
+    // While the fake ran, the claim was the session's.
+    let during: Value = serde_json::from_str(
+        &std::fs::read_to_string(world.out.join("session.json")).expect("session.json"),
+    )
+    .expect("json");
+    assert_eq!(during["programme"]["ticket"], "t2", "{during}");
+    assert_eq!(during["programme"]["kind"], "work", "{during}");
+
+    let env = std::fs::read_to_string(world.out.join("env")).expect("env");
+    assert!(env.contains("CLAUDE_CODE_OAUTH_TOKEN=tok"), "{env}");
+    assert!(!env.contains("CLAUDE_CODE_SESSION_ID="), "{env}");
+    assert!(
+        env.contains(&format!("RELAIS_SESSION_ID={session}")),
+        "{env}"
+    );
+    assert!(
+        env.contains(&format!("RELAIS_DRIVER_SESSION={DRIVER}")),
+        "{env}"
+    );
+
+    let line: Value = serde_json::from_slice(&out.stdout).expect("one JSON line");
+    assert_eq!(line["session"], session.as_str());
+    assert_eq!(line["driver"], DRIVER);
+    assert_eq!(line["exit"], 0);
+    assert_eq!(line["report"]["kind"], "done");
+    assert_eq!(line["report"]["text"], "DONE https://example.com/pull/7");
+
+    // The leftover claim is released, and the driver holds nothing.
+    let stderr = text(&out.stderr);
+    assert!(stderr.contains("released leftover claim"), "{stderr}");
+    assert_eq!(world.holds(&session)["programme"], Value::Null);
+    assert_eq!(world.holds(DRIVER)["programme"], Value::Null);
+
+    let file = world.state.join("launches").join(format!("{session}.json"));
+    let mode = std::fs::metadata(&file)
+        .expect("result file")
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o600);
+}
+
+#[test]
+fn a_held_report_exits_0_in_text() {
+    let world = World::new("held");
+    world.claim("t2", DRIVER);
+    world.result("HELD needs a secret", false);
+    let out = world.launch(&[], &[]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let stdout = text(&out.stdout);
+    assert!(stdout.starts_with("p t2 "), "{stdout}");
+    assert!(stdout.ends_with(": HELD needs a secret\n"), "{stdout}");
+}
+
+#[test]
+fn no_report_an_error_or_a_failed_exit_is_exit_4() {
+    for (tag, result_text, is_error, exit) in [
+        ("none", "I did things", false, "0"),
+        ("error", "DONE x", true, "0"),
+        ("exit", "DONE x", false, "3"),
+    ] {
+        let world = World::new(&format!("noreport-{tag}"));
+        world.claim("t2", DRIVER);
+        world.result(result_text, is_error);
+        let out = world.launch(&[], &[("FAKE_EXIT", exit)]);
+        assert_eq!(out.status.code(), Some(4), "{tag}: {}", text(&out.stderr));
+        let stdout = text(&out.stdout);
+        assert!(stdout.contains("ended without a report"), "{tag}: {stdout}");
+        let stderr = text(&out.stderr);
+        assert!(stderr.contains("next: claude --resume "), "{tag}: {stderr}");
+        assert!(stderr.contains("prog/p/t2"), "{tag}: {stderr}");
+    }
+}
+
+#[test]
+fn a_claim_that_is_not_the_drivers_is_refused_and_nothing_runs() {
+    let world = World::new("other");
+    world.claim("t2", "sess-other");
+    let out = world.launch(&["--json"], &[]);
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    assert!(out.stdout.is_empty(), "{}", text(&out.stdout));
+    let stderr = text(&out.stderr);
+    assert!(stderr.contains("is held by sess-oth"), "{stderr}");
+    assert!(!world.fake_ran());
+    assert_eq!(world.holds("sess-other")["programme"]["ticket"], "t2");
+
+    let unclaimed = World::new("unclaimed");
+    let out = unclaimed.launch(&[], &[]);
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    assert!(out.stdout.is_empty());
+    let stderr = text(&out.stderr);
+    assert!(stderr.contains("is not claimed"), "{stderr}");
+    assert!(
+        stderr.contains("next: relais programme claim p t2"),
+        "{stderr}"
+    );
+    assert!(!unclaimed.fake_ran());
+}
+
+#[test]
+fn a_closed_ticket_or_no_driver_is_a_usage_error() {
+    let world = World::new("usage");
+    let mut args = world.launch_args();
+    args[2] = "t1".into();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = world.run(&args);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+    let repo = world.repo();
+    let out = world.run(&["launch", "p", "t2", "--dir", repo.to_str().expect("utf8")]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stderr).contains("--driver"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert!(!world.fake_ran());
+}
+
+#[test]
+fn a_missing_program_exits_1_and_releases_the_claim() {
+    let world = World::new("missing");
+    world.claim("t2", DRIVER);
+    let missing = world.root.join("no-such-claude");
+    let out = world.launch(&[], &[("RELAIS_LAUNCHER", missing.to_str().expect("utf8"))]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert!(out.stdout.is_empty());
+    let stderr = text(&out.stderr);
+    assert!(stderr.contains("could not start"), "{stderr}");
+    assert!(
+        stderr.contains("next: relais programme claim p t2"),
+        "{stderr}"
+    );
+    // Neither the driver nor any session holds it: the driver claims again.
+    world.claim("t2", DRIVER);
+}
+
+#[test]
+fn a_held_lock_exits_1_and_nothing_runs() {
+    let world = World::new("lock");
+    world.claim("t2", DRIVER);
+    let lock = find_lock(&world.state.join("claims")).expect("a programme lock file");
+    let _held = greenlift_core::procs::LockFile::try_acquire(&lock)
+        .expect("lock opens")
+        .expect("lock is free");
+    let out = world.launch(&[], &[]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stderr).contains("next: relais programme launch p t2"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert!(!world.fake_ran());
+}
+
+fn find_lock(dir: &Path) -> Option<PathBuf> {
+    for entry in std::fs::read_dir(dir).ok()? {
+        let path = entry.ok()?.path();
+        if path.is_dir() {
+            if let Some(found) = find_lock(&path) {
+                return Some(found);
+            }
+        } else if path.file_name().is_some_and(|n| n == ".lock") {
+            return Some(path);
+        }
+    }
+    None
+}
+
+#[test]
+fn a_killed_launcher_leaves_the_session_running_with_its_claim() {
+    let world = World::new("killed");
+    world.claim("t2", DRIVER);
+    world.result("DONE https://example.com/pull/8", false);
+    let args = world.launch_args();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mut launcher = world
+        .command(&args)
+        .env("FAKE_SLEEP", "3")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("launch");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !world.out.join("session.json").exists() {
+        assert!(Instant::now() < deadline, "the fake never started");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let session = session_of(&world.argv());
+    launcher.kill().expect("kill the launcher");
+    launcher.wait().expect("reaped");
+    assert_eq!(world.holds(&session)["programme"]["ticket"], "t2");
+    while !world.out.join("done").exists() {
+        assert!(Instant::now() < deadline, "the fake did not finish");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let file = world.state.join("launches").join(format!("{session}.json"));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let written = std::fs::read_to_string(&file).unwrap_or_default();
+        if written.contains("pull/8") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "result file: {written}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}

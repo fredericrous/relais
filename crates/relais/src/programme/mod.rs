@@ -7,6 +7,7 @@
 pub mod analysis;
 pub mod claim;
 pub mod frontier;
+pub mod launch;
 pub mod load;
 pub mod model;
 pub mod parse;
