@@ -1068,3 +1068,393 @@ fn adopt_refuses_an_empty_previous_session_or_one_equal_to_its_own() {
         text(&out.stderr)
     );
 }
+
+/// A `greenbelay` first on `PATH` that logs its arguments and prints a
+/// prepared board answer, so the claim's question to the board is exercised
+/// through the real binary without a real board.
+struct FakeBoard {
+    bin: PathBuf,
+    answer: PathBuf,
+    log: PathBuf,
+}
+
+const FAKE_BOARD_SCRIPT: &str =
+    "#!/bin/sh\necho \"$@\" >> \"$FAKE_LOG\"\ncat \"$FAKE_ANSWER\"\nexit \"${FAKE_EXIT:-0}\"\n";
+
+impl World {
+    fn fake_board(&self, answer: &str) -> FakeBoard {
+        use std::os::unix::fs::PermissionsExt;
+        let bin = self.root.join("fakebin");
+        std::fs::create_dir_all(&bin).expect("fake bin");
+        let script = bin.join("greenbelay");
+        std::fs::write(&script, FAKE_BOARD_SCRIPT).expect("fake greenbelay");
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        let fake = FakeBoard {
+            bin,
+            answer: self.root.join("board-answer.json"),
+            log: self.root.join("board-calls.log"),
+        };
+        fake.answers(answer);
+        fake
+    }
+
+    fn claim_command(
+        &self,
+        fake: Option<&FakeBoard>,
+        slug: &str,
+        id: &str,
+        session: &str,
+    ) -> Command {
+        let dir = self.root.join("alpha");
+        let mut command = self.command(&[
+            "claim",
+            slug,
+            id,
+            "--dir",
+            dir.to_str().expect("utf8"),
+            "--session",
+            session,
+        ]);
+        match fake {
+            Some(fake) => fake.on_path(&mut command),
+            None => {
+                command.env("PATH", "/usr/bin:/bin");
+            }
+        }
+        command
+    }
+}
+
+impl FakeBoard {
+    fn answers(&self, json: &str) {
+        std::fs::write(&self.answer, json).expect("answer");
+    }
+
+    fn calls(&self) -> Vec<String> {
+        std::fs::read_to_string(&self.log)
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect()
+    }
+
+    fn on_path(&self, command: &mut Command) {
+        let path = std::env::var("PATH").unwrap_or_default();
+        command
+            .env("PATH", format!("{}:{path}", self.bin.display()))
+            .env("FAKE_ANSWER", &self.answer)
+            .env("FAKE_LOG", &self.log);
+    }
+}
+
+/// One board repository with one in-flight worktree that names `key`.
+fn board_with(path: &str, branch: &str, key: &str, plan_id: Option<&str>) -> String {
+    let plan_id = plan_id.map_or("null".to_string(), |id| format!("\"{id}\""));
+    format!(
+        "[{{\"repo\":\"alpha\",\"path\":\"/x/alpha\",\"worktrees\":[{{\"path\":\"{path}\",\"branch\":\"{branch}\",\"merged\":false,\"plans\":[\"Session-start size notice\"],\"tickets\":[{{\"key\":\"{key}\",\"plan_id\":{plan_id}}}],\"tip_age_secs\":3600,\"programme_ticket\":null,\"sessions\":[{{\"id\":\"s\",\"last_seen_secs\":5}}]}}],\"landed\":[]}}]"
+    )
+}
+
+fn one_ticket_world(tag: &str) -> World {
+    let world = World::new(tag);
+    world.programme(
+        "alpha",
+        "p",
+        &[
+            ("t1", "afk", None),
+            ("t2", "afk", None),
+            ("t3", "afk", None),
+        ],
+    );
+    world
+}
+
+#[test]
+fn a_plan_on_another_branch_holds_the_ticket_and_claim_exits_3_with_the_holder_line() {
+    let world = one_ticket_world("plan-held");
+    let fake = world.fake_board(&board_with(
+        "/w/greenbelay-wt-size-notice",
+        "feat/session-start-size-notice",
+        "alpha:p/t1",
+        Some("p-1"),
+    ));
+    let out = world
+        .claim_command(Some(&fake), "p", "t1", "me")
+        .output()
+        .expect("relais runs");
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "");
+    let stderr = text(&out.stderr);
+    let mut lines = stderr.lines();
+    assert_eq!(
+        lines.next(),
+        Some("relais: alpha p t1 is held by alpha:feat/session-start-size-notice"),
+        "{stderr}"
+    );
+    assert_eq!(lines.next(), Some("  plan: Session-start size notice"));
+    assert_eq!(
+        lines.next(),
+        Some("  worktree: /w/greenbelay-wt-size-notice (session live), last commit 1h ago")
+    );
+    assert!(stderr.contains("next: relais programme next --from alpha:p --claim"));
+    assert!(stderr.contains("relais programme claim p t1") && stderr.contains("--steal"));
+    let calls = fake.calls();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert_eq!(calls[0], "board --repo alpha --ticket alpha:p/t1 --json");
+}
+
+#[test]
+fn an_empty_board_lets_the_claim_through_and_steal_never_asks() {
+    let world = one_ticket_world("plan-free");
+    let fake = world.fake_board("[]");
+    let out = world
+        .claim_command(Some(&fake), "p", "t1", "me")
+        .output()
+        .expect("relais runs");
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+
+    let held = board_with("/w/other", "feat/x", "alpha:p/t2", None);
+    fake.answers(&held);
+    let mut steal = world.claim_command(Some(&fake), "p", "t2", "me");
+    steal.arg("--steal");
+    let out = steal.output().expect("relais runs");
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(fake.calls().len(), 1, "--steal skips the question");
+}
+
+#[test]
+fn the_sessions_own_worktree_and_its_own_claim_are_never_a_holder() {
+    let world = one_ticket_world("plan-own");
+    let own = world.root.join("own-worktree");
+    let inside = own.join("crates");
+    std::fs::create_dir_all(&inside).expect("cwd");
+    let fake = world.fake_board(&board_with(
+        own.to_str().expect("utf8"),
+        "feat/mine",
+        "alpha:p/t1",
+        None,
+    ));
+    let mut command = world.claim_command(Some(&fake), "p", "t1", "me");
+    command.current_dir(&inside);
+    let out = command.output().expect("relais runs");
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stderr).contains("has no plan-id"),
+        "the missing plan-id is logged: {}",
+        text(&out.stderr)
+    );
+
+    fake.answers(&board_with("/w/other", "feat/x", "alpha:p/t1", Some("p-9")));
+    let before = fake.calls().len();
+    let again = world
+        .claim_command(Some(&fake), "p", "t1", "me")
+        .output()
+        .expect("relais runs");
+    assert_eq!(again.status.code(), Some(0), "{}", text(&again.stderr));
+    assert_eq!(
+        fake.calls().len(),
+        before,
+        "a held claim never asks the board"
+    );
+}
+
+#[test]
+fn a_pointer_with_the_same_plan_id_is_exempt_and_another_plan_id_holds() {
+    let world = one_ticket_world("plan-id");
+    let here = world.root.join("pointer-worktree");
+    std::fs::create_dir_all(&here).expect("cwd");
+    let two = |canonical_id: &str| {
+        format!(
+            "[{{\"repo\":\"alpha\",\"worktrees\":[{{\"path\":\"{here}\",\"branch\":\"feat/pointer\",\"plans\":[\"A\"],\"tickets\":[{{\"key\":\"alpha:p/t1\",\"plan_id\":\"p-1\"}}]}},{{\"path\":\"/w/canonical\",\"branch\":\"feat/canonical\",\"plans\":[\"A\"],\"tickets\":[{{\"key\":\"alpha:p/t1\",\"plan_id\":\"{canonical_id}\"}}]}}]}}]",
+            here = here.display()
+        )
+    };
+    let fake = world.fake_board(&two("p-1"));
+    let mut command = world.claim_command(Some(&fake), "p", "t1", "me");
+    command.current_dir(&here);
+    let out = command.output().expect("relais runs");
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+
+    let other = one_ticket_world("plan-id-other");
+    let fake = other.fake_board(&two("p-2"));
+    let mut command = other.claim_command(Some(&fake), "p", "t1", "me");
+    command.current_dir(&here);
+    let out = command.output().expect("relais runs");
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    assert!(text(&out.stderr).contains("held by alpha:feat/canonical"));
+}
+
+#[test]
+fn next_claim_skips_a_ticket_a_plan_holds_and_reserves_the_next() {
+    let world = one_ticket_world("plan-next");
+    let fake = world.fake_board(&board_with("/w/other", "feat/x", "alpha:p/t1", Some("p-1")));
+    let mut command = world.command(&[
+        "next",
+        "--root",
+        world.root.to_str().expect("utf8"),
+        "--session",
+        "me",
+        "--from",
+        "alpha:p",
+        "--claim",
+    ]);
+    fake.on_path(&mut command);
+    let out = command.output().expect("relais runs");
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "alpha p t2\tt2\n");
+    assert!(text(&out.stderr).contains("skipped alpha p t1: held by alpha:feat/x"));
+    let calls = fake.calls();
+    assert_eq!(calls.len(), 1, "one call for every candidate: {calls:?}");
+    assert!(calls[0].contains("--ticket alpha:p/t1") && calls[0].contains("--ticket alpha:p/t2"));
+}
+
+#[test]
+fn without_from_a_programme_with_a_plan_held_ticket_is_occupied() {
+    let world = World::new("plan-occupied");
+    world.programme("alpha", "p", &[("t1", "afk", None), ("t2", "afk", None)]);
+    world.programme("beta", "q", &[("u1", "afk", None)]);
+    let fake = world.fake_board(&board_with("/w/other", "feat/x", "alpha:p/t1", Some("p-1")));
+    let mut command = world.command(&[
+        "next",
+        "--root",
+        world.root.to_str().expect("utf8"),
+        "--session",
+        "me",
+        "--claim",
+    ]);
+    fake.on_path(&mut command);
+    let out = command.output().expect("relais runs");
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "beta q u1\tu1\n");
+}
+
+#[test]
+fn without_from_a_plan_held_ticket_the_person_owns_still_occupies_its_programme() {
+    let world = World::new("plan-occupied-person");
+    world.programme("alpha", "p", &[("t1", "hitl", None), ("t2", "afk", None)]);
+    world.programme("beta", "q", &[("u1", "afk", None)]);
+    let fake = world.fake_board(&board_with("/w/other", "feat/x", "alpha:p/t1", Some("p-1")));
+    let mut command = world.command(&[
+        "next",
+        "--root",
+        world.root.to_str().expect("utf8"),
+        "--session",
+        "me",
+        "--claim",
+    ]);
+    fake.on_path(&mut command);
+    let out = command.output().expect("relais runs");
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "beta q u1\tu1\n");
+}
+
+#[test]
+fn a_board_that_cannot_answer_prints_one_line_and_the_claim_goes_on() {
+    let world = one_ticket_world("plan-cannot");
+    let expected = "relais: could not ask greenbelay board who holds t3: ";
+
+    let out = world
+        .claim_command(None, "p", "t3", "absent")
+        .output()
+        .expect("relais runs");
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stderr).matches(expected).count(), 1);
+    assert!(text(&out.stderr).contains("not installed"));
+
+    for (index, exit) in ["1", "2"].into_iter().enumerate() {
+        let fake = world.fake_board("[]");
+        let ticket = format!("t{}", index + 1);
+        let mut command = world.claim_command(Some(&fake), "p", &ticket, "failing");
+        command.env("FAKE_EXIT", exit);
+        let out = command.output().expect("relais runs");
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "exit {exit}: {}",
+            text(&out.stderr)
+        );
+        assert_eq!(
+            text(&out.stderr)
+                .matches("could not ask greenbelay board")
+                .count(),
+            1,
+            "exit {exit}: {}",
+            text(&out.stderr)
+        );
+        assert!(text(&out.stderr).contains(&format!("greenbelay exited {exit}")));
+    }
+}
+
+#[test]
+fn entries_without_a_tickets_field_are_not_an_answer() {
+    let world = one_ticket_world("plan-old");
+    let fake = world.fake_board(
+        "[{\"repo\":\"alpha\",\"worktrees\":[{\"path\":\"/w\",\"branch\":\"feat/x\",\"plans\":[\"A\"]}]}]",
+    );
+    let out = world
+        .claim_command(Some(&fake), "p", "t1", "me")
+        .output()
+        .expect("relais runs");
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stderr).contains("could not ask greenbelay board who holds t1")
+            && text(&out.stderr).contains("no `tickets` field"),
+        "{}",
+        text(&out.stderr)
+    );
+}
+
+#[test]
+fn a_bad_board_timeout_warns_and_a_slow_board_is_stopped_at_the_deadline_with_no_orphan() {
+    let world = one_ticket_world("plan-slow");
+    let fake = world.fake_board("[]");
+    let mut warned = world.claim_command(Some(&fake), "p", "t2", "me");
+    warned.env("RELAIS_BOARD_TIMEOUT", "soon");
+    let out = warned.output().expect("relais runs");
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(text(&out.stderr).contains("RELAIS_BOARD_TIMEOUT=soon"));
+
+    let pids = world.root.join("pids");
+    let script = fake.bin.join("greenbelay");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\necho $$ >> '{pids}'\nsleep 30 &\necho $! >> '{pids}'\nsleep 30\n",
+            pids = pids.display()
+        ),
+    )
+    .expect("slow fake");
+    let mut command = world.claim_command(Some(&fake), "p", "t1", "me");
+    command.env("RELAIS_BOARD_TIMEOUT", "1");
+    let started = std::time::Instant::now();
+    let out = command.output().expect("relais runs");
+    let elapsed = started.elapsed();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(elapsed < std::time::Duration::from_secs(10), "{elapsed:?}");
+    assert_eq!(
+        text(&out.stderr)
+            .matches("could not ask greenbelay board who holds t1")
+            .count(),
+        1,
+        "{}",
+        text(&out.stderr)
+    );
+    let recorded = std::fs::read_to_string(&pids).expect("the fake ran");
+    let recorded: Vec<i32> = recorded
+        .lines()
+        .filter_map(|line| line.parse().ok())
+        .collect();
+    assert_eq!(recorded.len(), 2, "{recorded:?}");
+    let gone = |pid: i32| {
+        // SAFETY: signal 0 only probes whether the process exists.
+        unsafe { libc::kill(pid, 0) != 0 }
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while recorded.iter().any(|pid| !gone(*pid)) && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(
+        recorded.iter().all(|pid| gone(*pid)),
+        "orphans: {recorded:?}"
+    );
+}

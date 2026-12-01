@@ -8,6 +8,22 @@ missing here.
 
 ## Unreleased
 
+`relais programme claim` and `next --claim` now ask `greenbelay board
+--ticket` (greenbelay 6.20.0) who works the ticket, once, before they take the
+programme's lock. A plan on any branch whose front matter carries `ticket:
+<map-repo>:<slug>/<id>` holds that ticket like a `prog/<slug>/<id>` branch
+does: `claim` exits 3 with `is held by <repo>:<branch>` and the plan, worktree
+and age on indented lines, and `next --claim` skips it (and, without `--from`,
+counts its programme as occupied). Your own worktree, a plan with the same
+`plan-id` as yours (a pointer plan in another repository), the ticket's own
+`prog/` branch and a claim you already hold are never counted, and `--steal`
+skips the question. The question has one 20 s deadline (`RELAIS_BOARD_TIMEOUT`
+in seconds overrides it); at the deadline the board is stopped with SIGTERM,
+then SIGKILL. When greenbelay is absent, too old, fails or is late, one line
+`relais: could not ask greenbelay board who holds <id>: <why>` is printed on
+stderr and the claim goes on. The `programme` skill tells a session to write
+the `ticket:` key, and notes the up-to-20 s silence of the first claim.
+
 relais no longer retries `greentopo rules` without `--full` when the first
 call exits 2, and no longer raises the `greentopo_too_old` guidance gap: every
 greentopo since the rename knows `--full`, so an exit 2 is now reported as the

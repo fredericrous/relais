@@ -1520,6 +1520,10 @@ mod tests {
             "safe to /clear; parked: lock busy",
             "Print a `next:` prompt only on exit 0",
             "also when the `worktree-task` skill is absent",
+            // ADR-0091: the claim asks the board, and a plan names its ticket.
+            "may stay silent for up to 20 s while it asks `greenbelay board`",
+            "`ticket: <map-repo>:<slug>/<id>` in its front matter",
+            "The plan's front matter carries `ticket: <map-repo>:<slug>/<id>`",
         ] {
             assert!(flat.contains(phrase), "the skill lost `{phrase}`:\n{body}");
         }
