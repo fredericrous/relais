@@ -25,7 +25,13 @@ production on a real programme and its parallelism is measured.
 
 ## Handoff
 
-2026-12-01: charted from a conversation, nothing built yet. First: t03, the research into launching an independent session.
+2026-12-01, wave 1 driven from one session. Merged: the map (#685) and the closures of t03 and t10 with the new ticket t15 (#686). Nothing is in flight and no ticket is held.
+
+- **Live state:** t03 and t10 closed. t03 found that a ticket run as an independent session works with the current hooks if the driver claims under that session's pinned id (`claude -p --session-id`), and that the `plan-review record` gap disappears. Neither was run; the launch command is untried. t10 found wave boundaries cost about 2 percent of wall time, so the Handoff stays in git, and the 0.49 parallelism figure does not reproduce.
+- **Next wave, run together:** t04 (the ADR that replaces ADR-0080), t05 (the launcher in relais) and t15 (why a ready ticket waited 22 hours). Slot capacity was 2 free of 3 when this was written: start the two code tickets first, t15 when a slot frees.
+- **After them:** t06 needs t04 and t05. t07, t08 and t09 need t04. t11 needs t05 and t08. t12 needs t05. t13 needs t06, t07, t09, t11 and t15. t14 needs t13.
+- **Accepted gaps:** the launch command and `claude --bg` with `-p` are untried until t05. Whether pods share the launch interface waits on agents-many-nodes.
+- **Steps for the person:** none.
 
 ## Not yet specified
 
