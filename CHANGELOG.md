@@ -8,6 +8,8 @@ missing here.
 
 ## Unreleased
 
+## v0.99.0
+
 `relais programme claim` and `next --claim` now ask `greenbelay board
 --ticket` (greenbelay 6.20.0) who works the ticket, once, before they take the
 programme's lock. A plan on any branch whose front matter carries `ticket:
