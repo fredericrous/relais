@@ -2,7 +2,7 @@
 type = "task"
 mode = "afk"
 status = "open"
-blocked_by = ["t06-skill-drive-only", "t15-ready-ticket-waited-a-day", "t07-next-claim-names-a-drive", "t09-worktree-task-handoff-drive", "t11-driver-clears-anywhere"]
+blocked_by = ["t06-skill-drive-only", "t15-ready-ticket-waited-a-day", "t07-next-claim-names-a-drive", "t09-worktree-task-handoff-drive", "t11-driver-clears-anywhere", "t18-changelog-fragments"]
 repos = ["relais"]
 +++
 # Drive a real programme and measure it
