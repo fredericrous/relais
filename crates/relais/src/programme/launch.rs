@@ -10,13 +10,14 @@
 //! `cli/programme/launch.rs`.
 
 use std::ffi::OsStr;
-use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
+
+mod claude_code;
+pub use claude_code::ClaudeCode;
 
 /// The heading of the programme skill's section a ticket session follows.
 /// `claude-plugin/skills/programme/SKILL.md` must keep it: a unit test
@@ -41,7 +42,7 @@ pub const REPORT_MAX_CHARS: usize = 200;
 pub const HEARTBEAT: Duration = Duration::from_secs(5 * 60);
 
 /// How often the launcher looks whether the session ended.
-const POLL: Duration = Duration::from_millis(200);
+pub const POLL: Duration = Duration::from_millis(200);
 
 /// The driver's session-identity variables, dropped from the session's
 /// environment: with them the session would act as, or report to, the
@@ -160,15 +161,22 @@ pub trait Running {
     fn try_end(&mut self) -> io::Result<Option<Ended>>;
 }
 
-/// Starts a ticket session. An error means nothing started.
+/// Starts a ticket session. An error means nothing started. Whatever runs
+/// the session, its final result lands in `Launch::result_file` as Claude
+/// Code's `-p --output-format json` object ([`read_result`] reads it): that
+/// file, `launches/<session>.json` in the state directory, is the contract
+/// a later reader (t11) relies on.
 pub trait Launcher {
     fn start(&self, launch: &Launch) -> io::Result<Box<dyn Running>>;
+    /// What runs the session, for messages.
+    fn describe(&self) -> String;
 }
 
-/// Waits for `running` to end, calling `tick` with the time waited every
-/// `every`.
+/// Waits for `running` to end, looking every `poll` and calling `tick`
+/// with the time waited every `every`.
 pub fn wait(
     running: &mut dyn Running,
+    poll: Duration,
     every: Duration,
     tick: &mut dyn FnMut(Duration),
 ) -> io::Result<Ended> {
@@ -183,104 +191,8 @@ pub fn wait(
             tick(waited);
             next += every;
         }
-        std::thread::sleep(POLL);
+        std::thread::sleep(poll);
     }
-}
-
-/// The Claude Code launcher: `<program> -p <brief> --session-id <id>
-/// --output-format json`, in its own session and process group, so a
-/// launcher that is killed leaves the ticket running, with stdout in the
-/// launch's result file.
-pub struct ClaudeCode {
-    pub program: PathBuf,
-}
-
-impl ClaudeCode {
-    /// `claude`, or the program [`LAUNCHER_ENV`] names.
-    pub fn from_environment() -> Self {
-        let program = std::env::var_os(LAUNCHER_ENV)
-            .filter(|value| !value.is_empty())
-            .map_or_else(|| PathBuf::from(CLAUDE_PROGRAM), PathBuf::from);
-        Self { program }
-    }
-
-    fn command(&self, launch: &Launch, stdout: File) -> Command {
-        let mut command = Command::new(&self.program);
-        command
-            .arg("-p")
-            .arg(&launch.brief)
-            .args(["--session-id", &launch.session])
-            .args(["--output-format", "json"])
-            .args(["--permission-mode", &launch.permission_mode])
-            .args(["-n", &launch.name]);
-        if let Some(model) = &launch.model {
-            command.args(["--model", model]);
-        }
-        for (name, _) in std::env::vars_os() {
-            if is_identity_variable(&name) {
-                command.env_remove(&name);
-            }
-        }
-        command
-            .env("RELAIS_SESSION_ID", &launch.session)
-            .env(DRIVER_ENV, &launch.driver)
-            .current_dir(&launch.cwd)
-            .stdin(Stdio::null())
-            .stdout(stdout)
-            .stderr(Stdio::inherit());
-        greenlift_core::procs::own_session(command)
-    }
-}
-
-impl Launcher for ClaudeCode {
-    fn start(&self, launch: &Launch) -> io::Result<Box<dyn Running>> {
-        let stdout = create_result_file(&launch.result_file)?;
-        let child = self.command(launch, stdout).spawn()?;
-        Ok(Box::new(ChildSession(child)))
-    }
-}
-
-struct ChildSession(Child);
-
-impl Running for ChildSession {
-    fn try_end(&mut self) -> io::Result<Option<Ended>> {
-        Ok(self.0.try_wait()?.map(|status| Ended {
-            exit: exit_of(status),
-        }))
-    }
-}
-
-fn exit_of(status: std::process::ExitStatus) -> i32 {
-    if let Some(code) = status.code() {
-        return code;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::ExitStatusExt;
-        if let Some(signal) = status.signal() {
-            return 128 + signal;
-        }
-    }
-    -1
-}
-
-/// The result file, readable by its owner only, in a directory only its
-/// owner can list: it holds the session's whole final answer.
-fn create_result_file(path: &Path) -> io::Result<File> {
-    let mut dir = std::fs::DirBuilder::new();
-    dir.recursive(true);
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-        dir.mode(0o700);
-        options.mode(0o600);
-    }
-    if let Some(parent) = path.parent() {
-        dir.create(parent)?;
-    }
-    options.open(path)
 }
 
 /// Which line a session ended with.
@@ -308,7 +220,7 @@ pub struct Report {
 
 /// What the result file says.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Read {
+pub struct SessionResult {
     /// The session's final answer, when the file held a result.
     pub result: Option<String>,
     pub report: Option<Report>,
@@ -320,10 +232,10 @@ pub struct Read {
 /// report counts only from a result that is not an error and names
 /// `session`: the last line of `result` that starts with `DONE ` or
 /// `HELD `.
-pub fn read_result(bytes: &[u8], session: &str) -> Read {
+pub fn read_result(bytes: &[u8], session: &str) -> SessionResult {
     let text = String::from_utf8_lossy(bytes);
     let Some(object) = result_object(&text) else {
-        return Read {
+        return SessionResult {
             result: None,
             report: None,
             problem: Some("the session printed no JSON result".to_string()),
@@ -349,7 +261,7 @@ pub fn read_result(bytes: &[u8], session: &str) -> Read {
         (None, None) => Some("no DONE or HELD line".to_string()),
         (None, Some(_)) => None,
     };
-    Read {
+    SessionResult {
         result,
         report,
         problem,
@@ -399,10 +311,10 @@ fn report_line(result: &str) -> Option<Report> {
     })
 }
 
-/// The last `n` lines of `result`, each made safe to print and cut.
-pub fn tail_lines(result: &str, n: usize) -> Vec<String> {
+/// The last `count` lines of `result`, each made safe to print and cut.
+pub fn tail_lines(result: &str, count: usize) -> Vec<String> {
     let lines: Vec<&str> = result.lines().filter(|l| !l.trim().is_empty()).collect();
-    lines[lines.len().saturating_sub(n)..]
+    lines[lines.len().saturating_sub(count)..]
         .iter()
         .map(|line| cut(&printable(line), REPORT_MAX_CHARS))
         .collect()
@@ -649,15 +561,19 @@ mod tests {
     #[test]
     fn waiting_ticks_at_its_interval() {
         let mut ticks = 0;
-        let ended = wait(&mut After(Cell::new(3)), Duration::ZERO, &mut |_| {
-            ticks += 1
-        })
+        let ended = wait(
+            &mut After(Cell::new(3)),
+            Duration::ZERO,
+            Duration::ZERO,
+            &mut |_| ticks += 1,
+        )
         .expect("ends");
         assert_eq!(ended, Ended { exit: 0 });
         assert!(ticks >= 3, "{ticks}");
         let mut none = 0;
         wait(
             &mut After(Cell::new(2)),
+            Duration::ZERO,
             Duration::from_secs(3600),
             &mut |_| {
                 none += 1;

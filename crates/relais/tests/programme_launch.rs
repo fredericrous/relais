@@ -174,11 +174,16 @@ impl World {
     }
 
     fn result(&self, result_text: &str, is_error: bool) {
+        self.result_as(result_text, is_error, "SESSION");
+    }
+
+    /// A result naming `session_id` (`SESSION` becomes the launched id).
+    fn result_as(&self, result_text: &str, is_error: bool, session_id: &str) {
         let doc = serde_json::json!({
             "type": "result",
             "subtype": "success",
             "is_error": is_error,
-            "session_id": "SESSION",
+            "session_id": session_id,
             "result": result_text,
         });
         std::fs::write(self.out.join("result"), doc.to_string()).expect("result");
@@ -315,14 +320,15 @@ fn a_held_report_exits_0_in_text() {
 
 #[test]
 fn no_report_an_error_or_a_failed_exit_is_exit_4() {
-    for (tag, result_text, is_error, exit) in [
-        ("none", "I did things", false, "0"),
-        ("error", "DONE x", true, "0"),
-        ("exit", "DONE x", false, "3"),
+    for (tag, result_text, is_error, exit, session_id) in [
+        ("none", "I did things", false, "0", "SESSION"),
+        ("error", "DONE x", true, "0", "SESSION"),
+        ("exit", "DONE x", false, "3", "SESSION"),
+        ("foreign", "DONE x", false, "0", "another-session"),
     ] {
         let world = World::new(&format!("noreport-{tag}"));
         world.claim("t2", DRIVER);
-        world.result(result_text, is_error);
+        world.result_as(result_text, is_error, session_id);
         let out = world.launch(&[], &[("FAKE_EXIT", exit)]);
         assert_eq!(out.status.code(), Some(4), "{tag}: {}", text(&out.stderr));
         let stdout = text(&out.stdout);

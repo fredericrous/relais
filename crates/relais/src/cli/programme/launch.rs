@@ -4,12 +4,14 @@
 //! read live in [`relais::programme::launch`]; this file holds the claim
 //! steps and what the command prints.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use relais::programme::claim;
 use relais::programme::launch::{
-    self as session, BriefFacts, ClaudeCode, Launch, Launcher, HEARTBEAT,
+    self as session, BriefFacts, ClaudeCode, Launch, Launcher, HEARTBEAT, POLL,
 };
+use relais::shared_state::SharedState;
 use serde_json::json;
 
 use super::{
@@ -48,6 +50,7 @@ struct Target<'a> {
     driver: String,
     store: claim::Store,
     state: claim::ProgrammeState,
+    shared: Arc<dyn SharedState>,
     /// The command that retries this launch.
     retry: String,
     /// The command that claims the ticket for the driver again.
@@ -78,6 +81,23 @@ impl Target<'_> {
         CliOutcome::Blocked
     }
 
+    /// Claims the ticket for `session` through the `--steal` path.
+    fn take(
+        &self,
+        session: &str,
+        now: i64,
+    ) -> Result<Result<claim::Taken, claim::ClaimError>, CliError> {
+        take_ticket(
+            &*self.shared,
+            &self.store,
+            &self.state,
+            self.id,
+            session,
+            claim::Contest::Steal,
+            now,
+        )
+    }
+
     /// Deletes `session`'s claim on the ticket, best effort: whether one
     /// was released. A failure is one stderr line; the claim then ends at
     /// its hold.
@@ -88,7 +108,7 @@ impl Target<'_> {
             .and_then(|lock| lock.release(self.id, session, now));
         match released {
             Ok(claim::Released::Released) => true,
-            Ok(_) => false,
+            Ok(claim::Released::Absent | claim::Released::NotHolder { .. }) => false,
             Err(error) => {
                 eprintln!("relais: warning: could not release the claim of {session}: {error}");
                 false
@@ -124,10 +144,13 @@ pub(crate) fn launch_command(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliErr
     let programme = resolve_dir(&programme_dir, Fetch::LastFetch)?
         .load()
         .map_err(programme_error)?;
+    // `state.open` holds the id, read from this same programme, so the
+    // ticket is there; `task` only guards a map changed between the reads.
     let kind = programme
         .tickets
         .get(id)
         .map_or("task", |ticket| ticket.kind.as_str());
+    let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
     let target = Target {
         slug,
         id,
@@ -143,15 +166,15 @@ pub(crate) fn launch_command(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliErr
         driver,
         store,
         state,
+        shared: super::super::ctx::shared_state()?,
     };
     if let Some(refused) = drivers_claim(&target, now)? {
         return Ok(refused);
     }
     let session_id = match hand_over(&target, now)? {
-        Ok(session_id) => session_id,
-        Err(refused) => return Ok(refused),
+        HandOver::Session(session_id) => session_id,
+        HandOver::Refused(refused) => return Ok(refused),
     };
-    let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
     let launch = Launch {
         session: session_id.clone(),
         driver: target.driver.clone(),
@@ -167,11 +190,16 @@ pub(crate) fn launch_command(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliErr
         }),
         model: args.model.map(str::to_string),
         permission_mode: args.permission_mode.to_string(),
-        result_file: state_dir
-            .join("launches")
-            .join(format!("{session_id}.json")),
+        result_file: result_file(&state_dir, &session_id),
     };
-    run(&target, &launch, args.format, now)
+    let launcher = ClaudeCode::from_environment();
+    run(&target, &launcher, &launch, args.format, now)
+}
+
+/// `<state dir>/launches/<session>.json`. Nothing prunes these files yet:
+/// a reader after a driver clears needs them, and t11 owns their cleanup.
+fn result_file(state_dir: &Path, session: &str) -> PathBuf {
+    state_dir.join("launches").join(format!("{session}.json"))
 }
 
 /// `None` when the ticket's live claim is the driver's `work` claim; else
@@ -197,51 +225,59 @@ fn drivers_claim(target: &Target<'_>, now: i64) -> Result<Option<CliOutcome>, Cl
     })
 }
 
-/// Hands the driver's claim to a fresh session id: the id, or the refusal
-/// already said on stderr.
-fn hand_over(target: &Target<'_>, now: i64) -> Result<Result<String, CliOutcome>, CliError> {
+/// What the handover gave.
+enum HandOver {
+    /// The fresh session id that now holds the claim.
+    Session(String),
+    /// Nothing to launch; the refusal was said on stderr.
+    Refused(CliOutcome),
+}
+
+/// Hands the driver's claim to a fresh session id.
+fn hand_over(target: &Target<'_>, now: i64) -> Result<HandOver, CliError> {
     let session_id = session::new_session_id().map_err(|cause| CliError::Operational {
         operation: "programme launch: a session id",
         cause: Box::new(cause),
     })?;
-    let shared = super::super::ctx::shared_state()?;
-    let take = |session: &str| {
-        take_ticket(
-            &*shared,
-            &target.store,
-            &target.state,
-            target.id,
-            session,
-            claim::Contest::Steal,
-            now,
-        )
-    };
-    let from = match take(&session_id)? {
-        Err(error) => return claim_outcome(error, &target.retry).map(Err),
+    let from = match target.take(&session_id, now)? {
+        Err(error) => return claim_outcome(error, &target.retry).map(HandOver::Refused),
         Ok(claim::Taken::Claimed { from, .. }) => from,
         Ok(claim::Taken::Refused { holder, .. }) => {
-            return Ok(Err(target.held_by(&holder_label(&holder))))
+            return Ok(HandOver::Refused(target.held_by(&holder_label(&holder))))
         }
     };
-    Ok(match handover_check(from.as_ref(), &target.driver) {
-        Handover::FromDriver => Ok(session_id),
-        Handover::TakeBack(previous) => {
+    Ok(match previous_holder(from.as_ref(), &target.driver) {
+        Previous::FromDriver => HandOver::Session(session_id),
+        Previous::TakeBack(previous) => {
             // Another session claimed between the check and the handover:
             // the ticket goes back to it, and nothing is launched.
-            if let Err(error) = take(&previous)? {
+            let given_back = match target.take(&previous, now) {
+                Ok(Ok(_)) => true,
+                Ok(Err(error)) => {
+                    eprintln!("relais: {error}");
+                    false
+                }
+                Err(error) => {
+                    eprintln!("relais: {error}");
+                    false
+                }
+            };
+            if !given_back {
+                // Never leave the ticket with a session id nothing runs as.
+                target.release(&session_id, now);
                 eprintln!(
-                    "relais: could not give {} {} {} back to {}: {error}",
+                    "relais: could not give {} {} {} back to {}; the claim was released",
                     target.repo,
                     target.slug,
                     target.id,
                     short(&previous)
                 );
             }
-            Err(target.held_by(&short(&previous)))
+            HandOver::Refused(target.held_by(&short(&previous)))
         }
-        Handover::Vanished => {
+        Previous::Vanished => {
             target.release(&session_id, now);
-            Err(target.not_claimed())
+            HandOver::Refused(target.not_claimed())
         }
     })
 }
@@ -249,12 +285,12 @@ fn hand_over(target: &Target<'_>, now: i64) -> Result<Result<String, CliOutcome>
 /// Starts the session, waits for it, and says how it ended.
 fn run(
     target: &Target<'_>,
+    launcher: &dyn Launcher,
     launch: &Launch,
     format: Format,
     now: i64,
 ) -> Result<CliOutcome, CliError> {
     let (slug, id, session_id) = (target.slug, target.id, &launch.session);
-    let launcher = ClaudeCode::from_environment();
     eprintln!(
         "relais: launching {} {slug} {id} as session {session_id}; result in {}",
         target.repo,
@@ -266,32 +302,52 @@ fn run(
             target.release(session_id, now);
             eprintln!(
                 "relais: could not start {}: {error}; the claim was released",
-                launcher.program.display()
+                launcher.describe()
             );
             eprintln!("next: {}", target.reclaim);
             return Ok(CliOutcome::OperationalFailure);
         }
     };
-    let ended = session::wait(&mut *running, HEARTBEAT, &mut |waited| {
+    let waited = session::wait(&mut *running, POLL, HEARTBEAT, &mut |waited| {
         eprintln!(
             "relais: still running {slug}/{id} ({} min)",
             waited.as_secs() / 60
         );
-    })
-    .map_err(|cause| CliError::Operational {
-        operation: "programme launch: waiting for the session",
-        cause: Box::new(cause),
-    })?;
-    let bytes = std::fs::read(&launch.result_file).unwrap_or_default();
-    let mut read = session::read_result(&bytes, session_id);
-    if ended.exit != 0 && read.report.is_some() {
-        read.report = None;
-        read.problem = Some(format!("the session exited {}", ended.exit));
+    });
+    let ended = match waited {
+        Ok(ended) => ended,
+        Err(cause) => {
+            // The session may still run and hold its claim: say where it is.
+            eprintln!(
+                "relais: lost sight of session {session_id}; it may still run and hold the claim, result in {}",
+                launch.result_file.display()
+            );
+            eprintln!("next: claude --resume {session_id}");
+            return Err(CliError::Operational {
+                operation: "programme launch: waiting for the session",
+                cause: Box::new(cause),
+            });
+        }
+    };
+    let mut result = match std::fs::read(&launch.result_file) {
+        Ok(bytes) => session::read_result(&bytes, session_id),
+        Err(error) => session::SessionResult {
+            result: None,
+            report: None,
+            problem: Some(format!(
+                "could not read {}: {error}",
+                launch.result_file.display()
+            )),
+        },
+    };
+    if ended.exit != 0 && result.report.is_some() {
+        result.report = None;
+        result.problem = Some(format!("the session exited {}", ended.exit));
     }
     if target.release(session_id, now_unix()) {
         eprintln!("relais: released leftover claim {session_id}");
     }
-    print_end(target, launch, format, ended.exit, read)
+    print_end(target, launch, format, ended.exit, result)
 }
 
 /// Prints the session's end on stdout, and on stderr what to do when it
@@ -301,12 +357,12 @@ fn print_end(
     launch: &Launch,
     format: Format,
     exit: i32,
-    read: session::Read,
+    result: session::SessionResult,
 ) -> Result<CliOutcome, CliError> {
     let (slug, id, session_id) = (target.slug, target.id, &launch.session);
     match format {
         Format::Json => {
-            let report = read
+            let report = result
                 .report
                 .as_ref()
                 .map(|report| json!({"kind": report.kind.as_str(), "text": report.text}));
@@ -318,26 +374,26 @@ fn print_end(
                 "driver": target.driver,
                 "exit": exit,
                 "report": report,
-                "result": read.result,
+                "result": result.result,
             });
             print_stdout(&format!("{line}\n"))?;
         }
         Format::Text => {
-            let tail = match &read.report {
+            let tail = match &result.report {
                 Some(report) => report.text.clone(),
                 None => format!("ended without a report (exit {exit})"),
             };
             print_stdout(&format!("{slug} {id} {session_id}: {tail}\n"))?;
         }
     }
-    if read.report.is_some() {
+    if result.report.is_some() {
         return Ok(CliOutcome::Accepted);
     }
-    let why = read
+    let why = result
         .problem
         .unwrap_or_else(|| format!("the session exited {exit}"));
     eprintln!("relais: {slug}/{id} session {session_id} ended without a report: {why}");
-    for line in session::tail_lines(read.result.as_deref().unwrap_or(""), 5) {
+    for line in session::tail_lines(result.result.as_deref().unwrap_or(""), 5) {
         eprintln!("  {line}");
     }
     eprintln!("next: claude --resume {session_id}");
@@ -349,7 +405,7 @@ fn print_end(
 
 /// What the handover's previous holder says.
 #[derive(Debug, PartialEq, Eq)]
-enum Handover {
+enum Previous {
     /// The driver's claim moved: launch.
     FromDriver,
     /// Another session's claim was taken: give it back to that session.
@@ -358,11 +414,11 @@ enum Handover {
     Vanished,
 }
 
-fn handover_check(from: Option<&claim::Holder>, driver: &str) -> Handover {
+fn previous_holder(from: Option<&claim::Holder>, driver: &str) -> Previous {
     match from {
-        Some(claim::Holder::Session { id, .. }) if id == driver => Handover::FromDriver,
-        Some(claim::Holder::Session { id, .. }) => Handover::TakeBack(id.clone()),
-        Some(claim::Holder::Unreadable) | None => Handover::Vanished,
+        Some(claim::Holder::Session { id, .. }) if id == driver => Previous::FromDriver,
+        Some(claim::Holder::Session { id, .. }) => Previous::TakeBack(id.clone()),
+        Some(claim::Holder::Unreadable) | None => Previous::Vanished,
     }
 }
 
@@ -380,17 +436,17 @@ mod tests {
     #[test]
     fn a_handover_launches_only_from_the_driver() {
         assert_eq!(
-            handover_check(Some(&session("d")), "d"),
-            Handover::FromDriver
+            previous_holder(Some(&session("d")), "d"),
+            Previous::FromDriver
         );
         assert_eq!(
-            handover_check(Some(&session("x")), "d"),
-            Handover::TakeBack("x".to_string())
+            previous_holder(Some(&session("x")), "d"),
+            Previous::TakeBack("x".to_string())
         );
-        assert_eq!(handover_check(None, "d"), Handover::Vanished);
+        assert_eq!(previous_holder(None, "d"), Previous::Vanished);
         assert_eq!(
-            handover_check(Some(&claim::Holder::Unreadable), "d"),
-            Handover::Vanished
+            previous_holder(Some(&claim::Holder::Unreadable), "d"),
+            Previous::Vanished
         );
     }
 }

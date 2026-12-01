@@ -593,9 +593,12 @@ pub(crate) enum ProgrammeCommand {
     /// the map's repository, in its own session, with stdout in
     /// `<state dir>/launches/<id>.json`: a launcher that is killed leaves the
     /// ticket running. `RELAIS_LAUNCHER` names another program to run
-    /// instead of `claude` (a test seam). Exit 0 with a report, 1 when the
-    /// launch failed and nothing ran, 2 on a usage error, 3 when the claim is
-    /// not the driver's, 4 when the session ended without a report.
+    /// instead of `claude` (a test seam). stdout carries only the report
+    /// line, or the `--json` object; progress goes to stderr. Ctrl-C stops
+    /// the waiting only: the session keeps running and holding its claim.
+    /// Exit 0 with a report, 1 when the launch failed and nothing ran, 2 on
+    /// a usage error, 3 when the claim is not the driver's, 4 when the
+    /// session ended without a report.
     Launch {
         /// The programme's slug
         slug: String,
