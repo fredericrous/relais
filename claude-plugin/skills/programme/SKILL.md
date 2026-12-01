@@ -77,6 +77,12 @@ due = "2026-11-19"       # task tickets only; a quoted YYYY-MM-DD
 <the measure to take, and what its result decides>
 ```
 
+The agent judges a measure, on request: write "the agent judges, on request"
+in the ticket, never "the person judges". When the person asks for a
+measure's result, run the count yourself from the ledgers and transcripts and
+report the verdict with its evidence; keep each open measure's recipe in the
+ticket so a session that is asked can run it cold.
+
 Text the person reads names a ticket by its `# ` name, never by its bare
 id.
 
