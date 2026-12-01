@@ -22,6 +22,7 @@ production on a real programme and its parallelism is measured.
 - [One driver per programme](t02-one-driver-per-programme.md): a fleet driver waits until capacity comes from cluster slots.
 - [Why a wave boundary waits a whole CI cycle](t10-handoff-pr-fast-path.md): it does not, about 2 percent of wall time; the Handoff stays in git; the loss is inside waves (t15).
 - [How a driver launches and watches an independent ticket session](t03-launch-an-independent-session.md): `claude -p --session-id`, the driver claims under the ticket session's id, the record gap disappears, slots need the driver's own list.
+- [Why a ready ticket waited 22 hours](t15-ready-ticket-waited-a-day.md): the driver held it against step 4 to avoid CHANGELOG.md conflicts, and a dead driver went unnoticed for 2 h 41 min; new t16 and t17.
 
 ## Handoff
 
