@@ -25,6 +25,7 @@ production on a real programme and its parallelism is measured.
 - [Why a ready ticket waited 22 hours](t15-ready-ticket-waited-a-day.md): the driver held it against step 4 to avoid CHANGELOG.md conflicts, and a dead driver went unnoticed for 2 h 41 min; new t16 and t17.
 - [Release-note conflicts serialise a drive](t16-changelog-conflicts-serialise-a-drive.md): 24 of 26 relais conflicts were `CHANGELOG.md`; a fragment per PR, collected at release (t18); map Decisions lines conflict too (t19).
 - [A dead driver or a silent ticket session is noticed](t17-a-dead-driver-is-noticed.md): a launchd watcher checks process liveness and transcript age every 60 s, frees dead claims and resumes a dead driver (t20 to t22); a narrow kill guard (t23).
+- [An ADR replaces ADR-0080: drive is the only mode](t04-adr-drive-is-the-only-mode.md): ADR-0092 replaces the head ADR-0091. A driver may clear with sessions running, and the next one adopts them. The clear's bound is left to t11.
 
 ## Handoff
 
