@@ -12,7 +12,7 @@ production on a real programme and its parallelism is measured.
 ## Notes
 
 - Read first: ADR-0080 (`decisions/docs/adr/0080-an-approved-programme-runs-to-the-end.md`), the plan `decisions/docs/plans/2026-11-21-approved-programmes-run-without-person.md`, the "Drive a programme" section of `claude-plugin/skills/programme/SKILL.md`.
-- Measured 2026-12-01: of 100 relays that named a ticket, one was a drive; the homelab drive of agents-many-nodes relayed 8 wave boundaries unattended and peaked at 3 concurrent tickets, the cap. Effective parallelism there was 0.49 (sum of ticket spans over wall time), because waves wait for a Handoff pull request and a CI cycle.
+- Measured 2026-12-01: of 100 relays that named a ticket, one was a drive; the homelab drive of agents-many-nodes relayed 8 wave boundaries unattended and peaked at 3 concurrent tickets, the cap. The first reading blamed the wave boundary for low parallelism; [t10](t10-handoff-pr-fast-path.md) found the boundaries cost about 2 percent of wall time and that the loss is inside waves (t15). The parallelism figure of 0.49 does not reproduce (the same spans give about 2.1), so t13 fixes its method before comparing.
 - Two decisions are the person's, taken 2026-12-01: ticket agents are independent sessions (t01), and one driver runs one programme (t02).
 - The host has 6 cores and a slot cap of 3; raising the cap on the laptop makes the load worse. Capacity growth comes from `homelab-offload` and `agents-many-nodes`.
 
@@ -20,6 +20,8 @@ production on a real programme and its parallelism is measured.
 
 - [Ticket agents are independent sessions](t01-agents-are-independent-sessions.md): pods once agents-many-nodes lands, headless local sessions until then.
 - [One driver per programme](t02-one-driver-per-programme.md): a fleet driver waits until capacity comes from cluster slots.
+- [Why a wave boundary waits a whole CI cycle](t10-handoff-pr-fast-path.md): it does not, about 2 percent of wall time; the Handoff stays in git; the loss is inside waves (t15).
+- [How a driver launches and watches an independent ticket session](t03-launch-an-independent-session.md): `claude -p --session-id`, the driver claims under the ticket session's id, the record gap disappears, slots need the driver's own list.
 
 ## Handoff
 
