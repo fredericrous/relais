@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/drive-only/t05-launcher-in-relais
 repos: [relais]
 adrs: [ADR-0080]
@@ -124,8 +124,8 @@ stands in for `claude` in tests.
 
 ## Phases
 
-- [ ] Phase 1 — the launcher and its command: `crates/relais/src/programme/launch.rs` (trait, Claude Code launcher, brief, report parsing, UUID, unit tests), `crates/relais/src/programme/mod.rs`, `crates/relais/src/cli/programme/launch.rs` (the command, a child module of `cli/programme.rs`), `crates/relais/src/cli/programme.rs`, `crates/relais/src/cli/mod.rs`, `crates/relais/tests/programme_launch.rs` (fake launcher, real binary)
-- [ ] Phase 1 (continued, same PR) — release notes and ticket: `CHANGELOG.md`, `docs/programmes/drive-only/t05-launcher-in-relais.md`, `docs/programmes/drive-only/map.md` (own Decisions line only)
+- [x] Phase 1 — the launcher and its command: `crates/relais/src/programme/launch.rs` (trait, brief, report parsing, UUID, unit tests), `crates/relais/src/programme/launch/claude_code.rs` (the Claude Code launcher), `crates/relais/src/programme/mod.rs`, `crates/relais/src/cli/programme/launch.rs` (the command, a child module of `cli/programme.rs`), `crates/relais/src/cli/programme.rs`, `crates/relais/src/cli/mod.rs`, `crates/relais/tests/programme_launch.rs` (fake launcher, real binary)
+- [x] Phase 1 (continued, same PR) — release notes and ticket: `CHANGELOG.md`, `docs/programmes/drive-only/t05-launcher-in-relais.md`, `docs/programmes/drive-only/map.md` (own Decisions line only)
 
 ## Decision log
 
@@ -138,10 +138,19 @@ stands in for `claude` in tests.
 - Phase 1, `cargo test -p relais --test programme_launch` on the fake launcher → while the fake runs the claim is `U`'s (the fake asks `relais programme session`); argv has `-p`, `--session-id U`, `-n p/t2`; the brief names the driver and `prog/p/t2`; DONE, HELD, no report (also `is_error`, a foreign `session_id`) exit 0, 0, 4; the leftover claim is released; another holder or none exits 3, fake never run, stdout empty; a missing program exits 1 and releases; `CLAUDE_CODE_OAUTH_TOKEN` reaches the fake, `CLAUDE_CODE_SESSION_ID` does not.
 - Phase 1, unit tests → UUID v4 format; ESC stripped from a report; report parsing.
 - Phase 1, kill the launcher while the fake runs → the fake goes on, the claim stays `U`'s, `launches/<U>.json` gets its result.
-- Phase 1, one real launch on a throwaway programme in a scratch repository (asks for `HELD throwaway` and the child's session variables) → exit 0, `HELD throwaway`, the child saw `U` and the driver id; afterwards no live claim for `U` and an `ended/<U>` tombstone.
+- Phase 1, one real launch on a throwaway programme in a scratch repository (asks for `HELD throwaway` and the child's session variables) → exit 0, `HELD throwaway`, the child saw `U` and the driver id; afterwards no live claim for `U`, released by the session's own SessionEnd hook.
 - Phase 1, `relais programme check docs/programmes/drive-only` → exit 0.
 
+## Implementation review
+
+- implementation-review (opus): round 1, Delta and Delta 2 approve-with-changes (last: plan wording only, fixed); fixed the swallowed result-file read error, the foreign-session test, `result.result` renamed `ending`, exhaustive `Released`, `count`, injectable poll; deliberate: the fleet-pack commit the worktree-task skill mandates. 82k+64k, 113+119 s.
+- backend (sonnet): approve-with-changes twice, Delta 2 approve; fixed the stranded claim on a failed give-back and its message, the wait-error message, the read error; deliberate: no end-to-end race test (decision unit-tested), pruning is t11's, the wait-error path test is a filed follow-up. 55k+28k.
+- lang:rust (sonnet): approve-with-changes twice, Delta 2 approve; fixed HandOver enum, SessionResult, collapsed give-back arms, private `program`; deliberate: `--permission-mode` stays a string (Claude Code owns the set), lib items stay pub for the bin. 33k+28k.
+- architect (sonnet): approve-with-changes twice, Delta 2 approve; fixed launcher built at the entry behind `&dyn Launcher` with `describe()`, spawn code split to `claude_code.rs`, result-file contract on the trait. unix (sonnet): approve-with-changes, then approve; deliberate: no Ctrl-C handler, the help says the session keeps running. 43k+28k, 44k+28k.
+
 ## Outcome
+
+Observed 2026-12-01: `cargo test -p relais --test programme_launch` 8 passed (DONE, HELD, no report for no line, `is_error`, a failed exit and a foreign `session_id`; refusals exit 3 with the fake never run and stdout empty; a missing program exits 1 and the driver can claim again; a held lock exits 1; a killed launcher leaves the fake running and its result reaches `launches/<U>.json`; `CLAUDE_CODE_OAUTH_TOKEN` reaches the fake and `CLAUDE_CODE_SESSION_ID` does not; the result file is 0600). `cargo test -p relais --lib launch` 27 passed (UUID v4 over 1000 ids, ESC stripped, report parsing, the skill keeps its heading, wait ticks). Clippy clean. `relais programme check docs/programmes/drive-only` exit 0. Real launches on a throwaway programme (haiku): first run exit 0 in about 30 s with a HELD report, the session claimed and refreshed under its own id; second run on the reviewed code, scratch repo with an origin, exit 0 with exactly `HELD throwaway`; both times the child saw `CLAUDE_CODE_SESSION_ID` and `RELAIS_SESSION_ID` equal to the launched id and `RELAIS_DRIVER_SESSION` the driver's, the claim log shows `steal` to the session then `release` by its SessionEnd hook, and no `ended/` tombstone file remained (the launcher had no leftover claim to release). Not shipped: pruning `launches/`, reading it after a driver clears (t11). Surprise: a session followed the brief's protocol over its ticket's own instructions when they conflicted.
 
 Measure after release: of the first 10 real launches, how many end without a report (roll back above 2), and how many leave a live claim 10 minutes after the session ended (target 0).
 
