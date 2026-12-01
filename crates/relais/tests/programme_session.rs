@@ -68,7 +68,7 @@ impl World {
             ("t1", ticket("closed", "", None, "First")),
             ("t2", ticket("open", "\"t1\"", None, "Second")),
             ("t3", ticket("open", "\"t2\"", None, "Third")),
-            ("t4", ticket("open", "", Some("2026-12-01"), "Fourth")),
+            ("t4", ticket("open", "", Some("2099-12-01"), "Fourth")),
             ("t5", ticket("out-of-scope", "", None, "Fifth")),
         ];
         for (id, text) in tickets {
