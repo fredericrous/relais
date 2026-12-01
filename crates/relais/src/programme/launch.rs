@@ -165,7 +165,8 @@ pub trait Running {
 /// the session, its final result lands in `Launch::result_file` as Claude
 /// Code's `-p --output-format json` object ([`read_result`] reads it): that
 /// file, `launches/<session>.json` in the state directory, is the contract
-/// a later reader (t11) relies on.
+/// a later reader (t11) relies on. A launcher that cannot have the result
+/// written there fails `start`.
 pub trait Launcher {
     fn start(&self, launch: &Launch) -> io::Result<Box<dyn Running>>;
     /// What runs the session, for messages.

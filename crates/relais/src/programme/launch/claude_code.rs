@@ -17,7 +17,7 @@ use super::{
 /// launcher that is killed leaves the ticket running, with stdout in the
 /// launch's result file.
 pub struct ClaudeCode {
-    pub program: PathBuf,
+    program: PathBuf,
 }
 
 impl ClaudeCode {

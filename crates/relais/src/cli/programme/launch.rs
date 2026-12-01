@@ -14,6 +14,8 @@ use relais::programme::launch::{
 use relais::shared_state::SharedState;
 use serde_json::json;
 
+use super::super::ctx::shared_state;
+
 use super::{
     claim_io, claim_outcome, claim_store, claim_target, dir_argument, now_unix, print_stdout,
     programme_error, resolve_dir, take_ticket, writing_session, CliError, CliOutcome, Fetch,
@@ -166,7 +168,7 @@ pub(crate) fn launch_command(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliErr
         driver,
         store,
         state,
-        shared: super::super::ctx::shared_state()?,
+        shared: shared_state()?,
     };
     if let Some(refused) = drivers_claim(&target, now)? {
         return Ok(refused);
@@ -252,25 +254,24 @@ fn hand_over(target: &Target<'_>, now: i64) -> Result<HandOver, CliError> {
             // Another session claimed between the check and the handover:
             // the ticket goes back to it, and nothing is launched.
             let given_back = match target.take(&previous, now) {
-                Ok(Ok(_)) => true,
-                Ok(Err(error)) => {
-                    eprintln!("relais: {error}");
-                    false
-                }
-                Err(error) => {
-                    eprintln!("relais: {error}");
-                    false
-                }
+                Ok(Ok(_)) => Ok(()),
+                Ok(Err(error)) => Err(error.to_string()),
+                Err(error) => Err(error.to_string()),
             };
-            if !given_back {
+            if let Err(why) = given_back {
                 // Never leave the ticket with a session id nothing runs as.
-                target.release(&session_id, now);
+                let released = target.release(&session_id, now);
                 eprintln!(
-                    "relais: could not give {} {} {} back to {}; the claim was released",
+                    "relais: could not give {} {} {} back to {}: {why}; {}",
                     target.repo,
                     target.slug,
                     target.id,
-                    short(&previous)
+                    short(&previous),
+                    if released {
+                        "the claim was released"
+                    } else {
+                        "the claim ends at its hold"
+                    }
                 );
             }
             HandOver::Refused(target.held_by(&short(&previous)))
@@ -329,7 +330,7 @@ fn run(
             });
         }
     };
-    let mut result = match std::fs::read(&launch.result_file) {
+    let mut ending = match std::fs::read(&launch.result_file) {
         Ok(bytes) => session::read_result(&bytes, session_id),
         Err(error) => session::SessionResult {
             result: None,
@@ -340,14 +341,14 @@ fn run(
             )),
         },
     };
-    if ended.exit != 0 && result.report.is_some() {
-        result.report = None;
-        result.problem = Some(format!("the session exited {}", ended.exit));
+    if ended.exit != 0 && ending.report.is_some() {
+        ending.report = None;
+        ending.problem = Some(format!("the session exited {}", ended.exit));
     }
     if target.release(session_id, now_unix()) {
         eprintln!("relais: released leftover claim {session_id}");
     }
-    print_end(target, launch, format, ended.exit, result)
+    print_end(target, launch, format, ended.exit, ending)
 }
 
 /// Prints the session's end on stdout, and on stderr what to do when it
@@ -357,12 +358,12 @@ fn print_end(
     launch: &Launch,
     format: Format,
     exit: i32,
-    result: session::SessionResult,
+    ending: session::SessionResult,
 ) -> Result<CliOutcome, CliError> {
     let (slug, id, session_id) = (target.slug, target.id, &launch.session);
     match format {
         Format::Json => {
-            let report = result
+            let report = ending
                 .report
                 .as_ref()
                 .map(|report| json!({"kind": report.kind.as_str(), "text": report.text}));
@@ -374,26 +375,26 @@ fn print_end(
                 "driver": target.driver,
                 "exit": exit,
                 "report": report,
-                "result": result.result,
+                "result": ending.result,
             });
             print_stdout(&format!("{line}\n"))?;
         }
         Format::Text => {
-            let tail = match &result.report {
+            let tail = match &ending.report {
                 Some(report) => report.text.clone(),
                 None => format!("ended without a report (exit {exit})"),
             };
             print_stdout(&format!("{slug} {id} {session_id}: {tail}\n"))?;
         }
     }
-    if result.report.is_some() {
+    if ending.report.is_some() {
         return Ok(CliOutcome::Accepted);
     }
-    let why = result
+    let why = ending
         .problem
         .unwrap_or_else(|| format!("the session exited {exit}"));
     eprintln!("relais: {slug}/{id} session {session_id} ended without a report: {why}");
-    for line in session::tail_lines(result.result.as_deref().unwrap_or(""), 5) {
+    for line in session::tail_lines(ending.result.as_deref().unwrap_or(""), 5) {
         eprintln!("  {line}");
     }
     eprintln!("next: claude --resume {session_id}");
