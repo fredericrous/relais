@@ -52,7 +52,12 @@ fn resolution_gist(body: &[(usize, &str)]) -> Option<String> {
         .or_else(|| {
             section
                 .iter()
-                .find(|l| !l.is_empty() && !l.starts_with("decided-by:") && !l.starts_with("gist:"))
+                .find(|l| {
+                    !l.is_empty()
+                        && !l.starts_with("decided-by:")
+                        && !l.starts_with("gist:")
+                        && !l.starts_with('#')
+                })
                 .copied()
         })
         .map(str::to_string)
@@ -414,6 +419,7 @@ mod tests {
             ),
             ("gist:\ngist: later\nFirst.", Some("later")),
             ("decided-by: agent", None),
+            ("### Method\nThe line.", Some("The line.")),
             ("```\ngist: fenced\n```\nPlain.", Some("Plain.")),
         ];
         for (resolution, want) in cases {

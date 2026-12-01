@@ -351,8 +351,9 @@ What each agent does, by the ticket's type:
      round 2 holds the ticket;
   3. lands the plan commit, implements, verifies, and writes the ticket's
      Resolution with `status = "closed"` and a `gist: <one line>` line, and
-     edits no map file, so two sibling closures never conflict there, so
-     the reviewed tree is the pushed tree;
+     edits no map file (on relais newer than v0.99.0, see Who writes the map),
+     so two sibling closures never conflict there, so the reviewed tree is
+     the pushed tree;
   4. runs F4b itself: `greenbelay tree-sha --block`, then
      `implementation-review` and the declared profiles. The push check reads
      them from the session's side transcripts. A rework that survives its
