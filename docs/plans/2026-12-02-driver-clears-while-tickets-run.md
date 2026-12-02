@@ -180,6 +180,27 @@ starts nothing.
 - 2026-12-02 — New verbs `launches` and `wait`, not `adopt`, because
   `relais programme adopt` already takes over handoff claims.
 - 2026-12-02 — `launches` deletes only with `--prune`, like `relais prune`.
+- 2026-12-02 — Carried from round 2, built: `unrecorded` leaves out the
+  calling driver's own claims (`--driver`, else the environment); a record
+  written before the spawn keeps the launcher's pid and is `ended` once
+  the launcher is gone and 2 minutes have passed; the 24 h no-token case
+  has a unit test. One driver per programme is assumed (ADR-0092): a second
+  caller would count running sessions twice, and claims nothing.
+- 2026-12-02 — Measured: `TaskStop` on a background `relais programme
+  launch` call killed the session too, although t05 starts it in its own
+  process group: TaskStop kills the call's whole process tree. The
+  Decision above ("killing a launch call is safe") held only for a kill of
+  the launcher alone. Fixed in the launcher on Unix: a short-lived `sh`
+  starts the session in the background and exits, so the session is
+  reparented to init; a subshell waits for it and writes its exit status
+  to `launches/<session>.exit`, its stderr goes to `<session>.err`, and a
+  missing program still fails the start. The clear test now kills the
+  launcher's whole tree, and a real `TaskStop` probe left the session
+  running.
+- 2026-12-02 — The shared end-of-session function (`print_end`, the claim
+  release) lives in `cli/programme/launch.rs`, beside the printing it
+  owns, and `wait` calls it; `programme/launch/record.rs` holds the pure
+  judgement. Same intent as the plan, one module over.
 
 ## Verification
 
