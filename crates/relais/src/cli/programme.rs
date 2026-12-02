@@ -25,7 +25,9 @@ use super::outcome::{CliError, CliOutcome};
 mod launch;
 mod launches;
 pub(crate) use launch::{launch_command, LaunchArgs};
+mod watch;
 pub(crate) use launches::{launches_command, wait_command, LaunchesArgs};
+pub(crate) use watch::{watch_command, WatchArgs};
 
 /// How a command prints what it was asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
