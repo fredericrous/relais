@@ -29,6 +29,7 @@ production on a real programme and its parallelism is measured.
 - [A PR writes a release-note fragment, a release collects them](t18-changelog-fragments.md): `amont changelog new|collect|check` (6.3.1; v6.3.0 never published, its version bump missed `greenharness.toml`), `tag-release` collects, relais has a warn check; the sibling-merge proof waits for the next relais release.
 - [relais launches a ticket as an independent session](t05-launcher-in-relais.md): `relais programme launch` hands the driver's claim to a fresh session id, runs `claude -p --session-id` detached with its result in a file, and prints `DONE`/`HELD`; tried once for real.
 - [Map decisions lines no longer conflict](t19-map-decisions-lines-conflict.md): `show` derives the list from Resolutions' `gist:` lines; `check` needs no map line; hand-written lines stay valid.
+- [The clear-relay and the nudge speak drive](t08-greenbelay-relay-reads-drives.md): the relay logs `resume <repo> <slug> drive: <ids>` with its programme and ids, and the nudge asks for it; shipped in greenbelay 6.22.0 (PR #373, release v6.22.0).
 
 ## Handoff
 
