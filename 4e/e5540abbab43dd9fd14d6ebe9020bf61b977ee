@@ -1,0 +1,20 @@
+greengate-provenance-v1
+commit 85d11541ec47531466964508922b30833a7b082a
+tree 4ee5540abbab43dd9fd14d6ebe9020bf61b977ee
+canon 41ac4bccc37ea8fb56abc286b7d34f59655ad593
+patch aa093ac4e8a63182d00ad8c0841a71b5f7d05d83
+plan docs/plans/2026-12-02-programme-watch-says-who-is-alive.md dc0e5b7266ae9acc968783faac734a64b7934f7a8df7f64dc4d6da40fc3bcd9a
+review reviewed ce0106e3ffa9690ba598881e9ad525d1cae6b841ee6888422a59343dedc15db3
+code-review backend reviewed ce0106e3ffa9690ba598881e9ad525d1cae6b841ee6888422a59343dedc15db3
+code-review lang:rust reviewed ce0106e3ffa9690ba598881e9ad525d1cae6b841ee6888422a59343dedc15db3
+code-review unix reviewed ce0106e3ffa9690ba598881e9ad525d1cae6b841ee6888422a59343dedc15db3
+code-review architect reviewed ce0106e3ffa9690ba598881e9ad525d1cae6b841ee6888422a59343dedc15db3
+preview not-required
+producer greenbelay 6.20.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAobPJO/piKTgfDpnGO+zRGXggilE09LOSh3xP52Z1iV
+e4LOhgZNvFH5oFYWie2jnNG5p19FtHlueUlBITF+CMAQ==
+-----END SSH SIGNATURE-----
