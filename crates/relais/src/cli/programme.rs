@@ -22,8 +22,10 @@ use serde_json::{json, Value};
 
 use super::outcome::{CliError, CliOutcome};
 
+mod capacity;
 mod launch;
 mod launches;
+pub(crate) use capacity::capacity_command;
 pub(crate) use launch::{launch_command, LaunchArgs};
 mod watch;
 pub(crate) use launches::{launches_command, wait_command, LaunchesArgs};

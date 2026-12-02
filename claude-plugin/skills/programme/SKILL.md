@@ -200,12 +200,16 @@ ticket; their recorded verdicts are the audit record.
    and no live claim. Skip a ticket whose `due` is after today (compare the
    date; `overdue: false` does not tell today from later), and one the
    map's `## Handoff` or step 0 lists as held.
-2. **Claim what can start now.** Capacity is 3 minus this driver's
-   unfinished ticket sessions, launched or adopted at step 0, capped by
-   the free slots in
-   `greengate slots --json`; a session waiting on a review still holds its
-   slot. Start every ready ticket the capacity allows, now: never hold one
-   back for a later clear, to avoid a release-note conflict, or because a
+2. **Claim what can start now.** Run `relais programme capacity --dir
+   <dir> --json` and read `free`: the host's slot cap less the programme's
+   tickets in flight (its live claims) and the slots other sessions hold;
+   with no host slots it is 1 less the tickets in flight. A session waiting
+   on a review still holds its claim, so it still counts. `free` already
+   counts every running ticket session, launched or adopted, since each
+   holds its ticket's claim: subtract nothing more. Any other exit than 0:
+   report its stderr line and stop. Start every ready ticket the capacity
+   allows, now: never hold one back for a later clear, to avoid a
+   release-note conflict, or because a
    Handoff names a lower cap than this rule gives. Claim only that many,
    each with
    `relais programme claim <slug> <id> --dir <dir>`. One session may hold

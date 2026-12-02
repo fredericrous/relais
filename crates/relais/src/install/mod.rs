@@ -1549,8 +1549,10 @@ mod tests {
             "no ticket plan is approved again",
             "The map's `source` must be a ref, not `working-tree`",
             "Skip a ticket whose `due` is after today",
-            "Capacity is 3 minus this driver's unfinished ticket sessions",
             "never hold one back for a later clear",
+            // drive-only t24: the host's own number, no constant 3.
+            "Run `relais programme capacity --dir <dir> --json` and read `free`",
+            "subtract nothing more",
             "relais programme launch <slug> <id> --dir <dir>",
             "A ticket session is never the driver's subagent",
             "`launches/<id>.json`",
@@ -1590,6 +1592,10 @@ mod tests {
         ] {
             assert!(flat.contains(phrase), "the skill lost `{phrase}`:\n{body}");
         }
+        assert!(
+            !flat.contains("3 minus") && !flat.contains("`greengate slots --json`"),
+            "the driver reads `relais programme capacity`, not a constant 3:\n{body}"
+        );
         assert!(
             !flat.contains("general-purpose"),
             "ticket sessions are launched, never the driver's subagents:\n{body}"
