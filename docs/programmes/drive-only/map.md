@@ -26,6 +26,7 @@ production on a real programme and its parallelism is measured.
 - [Release-note conflicts serialise a drive](t16-changelog-conflicts-serialise-a-drive.md): 24 of 26 relais conflicts were `CHANGELOG.md`; a fragment per PR, collected at release (t18); map Decisions lines conflict too (t19).
 - [A dead driver or a silent ticket session is noticed](t17-a-dead-driver-is-noticed.md): a launchd watcher checks process liveness and transcript age every 60 s, frees dead claims and resumes a dead driver (t20 to t22); a narrow kill guard (t23).
 - [An ADR replaces ADR-0080: drive is the only mode](t04-adr-drive-is-the-only-mode.md): ADR-0092 replaces the head ADR-0091. A driver may clear with sessions running, and the next one adopts them. The clear's bound is left to t11.
+- [A PR writes a release-note fragment, a release collects them](t18-changelog-fragments.md): `amont changelog new|collect|check` (6.3.1; v6.3.0 never published, its version bump missed `greenharness.toml`), `tag-release` collects, relais has a warn check; the sibling-merge proof waits for the next relais release.
 
 ## Handoff
 
