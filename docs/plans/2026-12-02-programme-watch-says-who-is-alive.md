@@ -158,8 +158,8 @@ These stderr lines are the audit trail t22 keeps. Any failure: exit 1.
 
 ## Phases
 
-- [ ] Phase 1 — the watch module, the command and tests: `crates/relais/src/programme/watch.rs`, `crates/relais/src/programme/mod.rs`, `crates/relais/src/programme/claim/store.rs`, `crates/relais/src/cli/programme/watch.rs`, `crates/relais/src/cli/programme.rs`, `crates/relais/src/cli/mod.rs`, `crates/relais/tests/programme_watch.rs`
-- [ ] Phase 2 — the ticket's Resolution and the release note: `docs/programmes/drive-only/t20-programme-watch.md`, `changes/programme-watch.md`
+- [x] Phase 1 — the watch module, the command and tests: `crates/relais/src/programme/watch.rs`, `crates/relais/src/programme/mod.rs`, `crates/relais/src/programme/claim/store.rs`, `crates/relais/src/cli/programme/watch.rs`, `crates/relais/src/cli/programme.rs`, `crates/relais/src/cli/mod.rs`, `crates/relais/tests/programme_watch.rs`
+- [x] Phase 2 — the ticket's Resolution and the release note: `docs/programmes/drive-only/t20-programme-watch.md`, `changes/programme-watch.md`
 
 ## Decision log
 
@@ -204,6 +204,18 @@ These stderr lines are the audit trail t22 keeps. Any failure: exit 1.
 - 2026-12-02 — `Store::ended_at` is t11's function: rebased onto t11 when
   it merges first, it is called unchanged; otherwise it is added here byte
   for byte as t11 wrote it, so the rebase resolves to t11's.
+- 2026-12-02 — Carried from round 2, built: the `/clear` entry above holds
+  under State's guards (a stale or absent transcript, a non-empty
+  registry); a holder named nowhere with a non-uuid id is `unknown`, never
+  `dead` (po); a `--end-dead` on a busy lock and a hung `pgrep` have tests;
+  Phase 2 also wrote the follow-ups
+  `docs/programmes/follow-ups/f65-one-session-liveness-probe.md` and
+  `docs/programmes/follow-ups/f66-end-dead-retaken-claims.md`. Left
+  untested: a free that fails (exit 1): no fixture makes `end_session`
+  fail short of a read-only store, which the busy-lock path stands near.
+- 2026-12-02 — Measured in the pilot: a `kill -9`ed session read `alive`
+  for a moment because an orphaned child still had its uuid in argv, then
+  `dead`. The safe direction; t22's 60 s cadence absorbs it.
 
 ## Verification
 
@@ -211,19 +223,23 @@ These stderr lines are the audit trail t22 keeps. Any failure: exit 1.
   was spawned, killed and reaped (a zombie answers `kill(pid, 0)`), the
   claim refreshed 10 min ago → `watch --json`
   lists S `dead`; `--end-dead` deletes the claim and says `freed S: 1
-  claims` → test `a_killed_pid_is_dead_and_end_dead_frees_its_claim`
+  claims` → test `a_killed_pid_is_dead_and_end_dead_frees_its_claim` → passes
 - Phase 1: a claim held by S whose registry pid is a live `sleep`, its
   transcript's mtime 31 min ago → S `silent`, `silent_min` 31; `--end-dead`
-  frees nothing → test `a_transcript_older_than_30_min_is_silent`
+  frees nothing → test `a_transcript_older_than_30_min_is_silent` → passes
 - Phase 1: a claim held by S with `claims/ended/S` and no process → S
   `ended`; `--end-dead` leaves the claim → test
-  `a_clean_tombstone_is_ended_and_never_freed`
+  `a_clean_tombstone_is_ended_and_never_freed` → passes
 - Phase 1: registry file gone, a live process with no uuid in argv,
   transcript 1 min old → `unknown`, `--end-dead` frees nothing → test
-  `a_hung_up_session_with_a_fresh_transcript_is_not_freed`
+  `a_hung_up_session_with_a_fresh_transcript_is_not_freed` → passes;
+  with the transcript removed the same session reads `dead` and is freed
 - Phase 1: integration tests pass `CLAUDE_CONFIG_DIR` and
   `RELAIS_STATE_DIR` through `Command::env`, set mtimes with
-  `File::set_modified`, and skip with a line when `pgrep` is absent
+  `File::set_modified`, and skip with a line when `pgrep` is absent →
+  7 pass, none skipped, three parallel runs; first a shared session id
+  made one test's `relais … --session` another's live process (each test
+  now has its own id), and a per-test `pgrep` probe found a sibling's
 - Phase 1: the judgement is a pure function over injected evidence
   (registry answer, `pgrep` answer, transcript mtime, claim times, now);
   unit tests of it: an unreadable registry is
@@ -231,15 +247,22 @@ These stderr lines are the audit trail t22 keeps. Any failure: exit 1.
   a `*.key` file is never opened; a `peerProtocol` 2 file is no evidence;
   an empty registry makes a holder `unknown`; a non-uuid id builds no
   pattern; text output sanitised; `--json` order and `[]`; a `from`-only driver named nowhere is `ended`; a busy lock
-  writes the tombstone and says so
+  writes the tombstone and says so → 12 `programme::watch` unit tests and
+  the CLI row test pass; the busy lock and a hung fake `pgrep` (cut at
+  2 s, `unknown`, nothing freed) are integration tests; clippy clean
 - Phase 1: piloted, `relais programme watch drive-only --json` on this
   real programme, read-only → exactly one `driver` row, `alive`, whose
   `tickets` equal the ids of the `work` claims in its claims directory,
-  and the wall time
+  and the wall time → one row: `73cfad9a…`, `driver`, `alive`,
+  `silent_min` 0, pid 97625, tickets t11, t12, t20 (the three files in
+  its claims directory); 1.8 s wall at load 22
 - Phase 1: piloted on a throwaway programme with a scratch
   `RELAIS_STATE_DIR`: claim a ticket under a real `claude -p
   --session-id <uuid>` (haiku), `kill -9` it → `watch` lists it `dead`,
-  `--end-dead` frees its claim
+  `--end-dead` frees its claim → `alive` before the kill (registry pid);
+  right after it `alive` once (an orphaned child still had the uuid in
+  argv), then `dead`; `--end-dead` printed `freed <uuid>: 1 claims`, the
+  claim file went, and `watch` then printed `[]`
 
 ## Outcome
 
