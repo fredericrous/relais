@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/drive-only/t24-programme-capacity-command
 repos: [relais]
 adrs: [ADR-0092]
@@ -222,6 +222,14 @@ Both phases ship in one PR: Phase 1 alone changes no drive.
 - Phase 2: `the_programme_skill_drives_an_approved_map_to_its_end` passes
   with the new phrase and without "3 minus" → passes
 
+
+## Implementation review
+
+- implementation-review (opus): round 1 approve-with-changes, 2 blocking fixed (flag argument → `NoSlots`; `value` → `answer`); Delta 1 blocking fixed (`n` → `slot_count`), Delta 2 approve; 95k+37k+25k tok, 64+48+28 s.
+- backend (sonnet): approve-with-changes, then Delta lows; deliberate: an ended session's claim still counts until the sweep (Decision log); 55k+24k tok.
+- lang:rust (sonnet): approve-with-changes, `NoSlots`, `PoolKind`, `to_string`, typed warning fixed; Delta approve; 34k+23k tok.
+- architect (sonnet): approve-with-changes, Delta lows; deliberate: runner and doctor slot resolution moved later, `holds-until: 2027-01-31` and an inbox line; 47k+23k tok.
+- unix (sonnet): round 1 approve; its machine.toml warning low fixed and tested; 38k tok.
 
 ## Outcome
 
