@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 mod claude_code;
+pub mod record;
 pub use claude_code::ClaudeCode;
 
 /// The heading of the programme skill's section a ticket session follows.
@@ -159,13 +160,16 @@ pub struct Ended {
 pub trait Running {
     /// `Some` once the session ended.
     fn try_end(&mut self) -> io::Result<Option<Ended>>;
+    /// The session's local process, recorded so a later driver can tell
+    /// whether it still runs; `None` for a launcher with no local process.
+    fn pid(&self) -> Option<u32>;
 }
 
 /// Starts a ticket session. An error means nothing started. Whatever runs
 /// the session, its final result lands in `Launch::result_file` as Claude
 /// Code's `-p --output-format json` object ([`read_result`] reads it): that
 /// file, `launches/<session>.json` in the state directory, is the contract
-/// a later reader (t11) relies on. A launcher that cannot have the result
+/// a later reader ([`record`]) relies on. A launcher that cannot have the result
 /// written there fails `start`.
 pub trait Launcher {
     fn start(&self, launch: &Launch) -> io::Result<Box<dyn Running>>;
@@ -269,9 +273,15 @@ pub fn read_result(bytes: &[u8], session: &str) -> SessionResult {
     }
 }
 
+/// Whether `bytes` hold a Claude Code result object: the session got as far
+/// as printing its result.
+pub fn has_result(bytes: &[u8]) -> bool {
+    result_object(&String::from_utf8_lossy(bytes)).is_some()
+}
+
 /// The result object: the document itself, or the last `"type": "result"`
 /// element of an array, or the last line that parses as one.
-fn result_object(text: &str) -> Option<serde_json::Map<String, Value>> {
+pub(crate) fn result_object(text: &str) -> Option<serde_json::Map<String, Value>> {
     let is_result = |value: &Value| value.get("type").and_then(Value::as_str) == Some("result");
     let pick = |value: Value| -> Option<serde_json::Map<String, Value>> {
         match value {
@@ -556,6 +566,10 @@ mod tests {
                 self.0.set(left - 1);
                 Ok(None)
             }
+        }
+
+        fn pid(&self) -> Option<u32> {
+            None
         }
     }
 

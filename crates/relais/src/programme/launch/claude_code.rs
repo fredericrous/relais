@@ -77,6 +77,10 @@ impl Running for ChildSession {
             exit: exit_of(status),
         }))
     }
+
+    fn pid(&self) -> Option<u32> {
+        Some(self.0.id())
+    }
 }
 
 fn exit_of(status: std::process::ExitStatus) -> i32 {

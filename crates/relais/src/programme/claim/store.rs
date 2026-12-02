@@ -462,6 +462,18 @@ impl Store {
         }
     }
 
+    /// Unix seconds `ended/<session>` holds: when that session's
+    /// `SessionEnd` ran with a programme lock busy. `None` when there is no
+    /// tombstone (the usual case: one is deleted once applied).
+    pub fn ended_at(&self, session: &str) -> Option<i64> {
+        if !is_file_name(session) {
+            return None;
+        }
+        std::fs::read_to_string(self.ended_dir().join(session))
+            .ok()
+            .and_then(|text| text.trim().parse().ok())
+    }
+
     /// Deletes `ended/<session>`; there being none is not a failure.
     pub fn forget_ended(&self, session: &str) -> Result<(), ClaimError> {
         if !is_file_name(session) {

@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use relais::programme::claim;
+use relais::programme::launch::record::{self, LaunchRecord, RECORD_VERSION};
 use relais::programme::launch::{
     self as session, BriefFacts, ClaudeCode, Launch, Launcher, HEARTBEAT, POLL,
 };
@@ -104,18 +105,77 @@ impl Target<'_> {
     /// was released. A failure is one stderr line; the claim then ends at
     /// its hold.
     fn release(&self, session: &str, now: i64) -> bool {
-        let released = self
-            .store
-            .lock(&self.state.key, claim::LOCK_WAIT, now)
-            .and_then(|lock| lock.release(self.id, session, now));
-        match released {
-            Ok(claim::Released::Released) => true,
-            Ok(claim::Released::Absent | claim::Released::NotHolder { .. }) => false,
-            Err(error) => {
-                eprintln!("relais: warning: could not release the claim of {session}: {error}");
-                false
-            }
+        release_claim(&self.store, &self.state.key, self.id, session, now)
+    }
+
+    /// Who the end of `session`'s launch is about.
+    fn ending<'a>(&'a self, session: &'a str) -> Ending<'a> {
+        Ending {
+            repo: &self.state.repo,
+            slug: self.slug,
+            id: self.id,
+            session,
+            driver: &self.driver,
         }
+    }
+
+    /// The launch's record, before the spawn (`pid` none) or after it.
+    fn record(&self, session: &str, now: i64) -> LaunchRecord {
+        LaunchRecord {
+            version: RECORD_VERSION,
+            repo: self.state.repo.clone(),
+            repo_key: self.state.key.repo_key.clone(),
+            slug: self.slug.to_string(),
+            ticket: self.id.to_string(),
+            session: session.to_string(),
+            driver: self.driver.clone(),
+            pid: None,
+            started: None,
+            launcher_pid: Some(std::process::id()),
+            launched_at: now,
+        }
+    }
+}
+
+/// Deletes `session`'s claim on ticket `id`, best effort: whether one was
+/// released. A failure is one stderr line; the claim then ends at its hold.
+/// A claim already gone (SessionEnd deleted it) is not a failure.
+pub(super) fn release_claim(
+    store: &claim::Store,
+    key: &claim::ClaimKey,
+    id: &str,
+    session: &str,
+    now: i64,
+) -> bool {
+    let released = store
+        .lock(key, claim::LOCK_WAIT, now)
+        .and_then(|lock| lock.release(id, session, now));
+    match released {
+        Ok(claim::Released::Released) => true,
+        Ok(claim::Released::Absent | claim::Released::NotHolder { .. }) => false,
+        Err(error) => {
+            eprintln!("relais: warning: could not release the claim of {session}: {error}");
+            false
+        }
+    }
+}
+
+/// Writes the launch record; a failure is one warning, and the launch goes
+/// on with its claim holding the ticket.
+fn write_record(launches: &Path, record: &LaunchRecord) {
+    if let Err(error) = record::write(launches, record) {
+        eprintln!(
+            "relais: warning: could not write {}: {error}; session {} will not be listed by `relais programme launches`",
+            record::record_path(launches, &record.session).display(),
+            record.session
+        );
+    }
+}
+
+/// Deletes a record whose launch never started.
+fn forget_record(launches: &Path, session: &str) {
+    if let Err(error) = record::remove(launches, session) {
+        eprintln!("relais: warning: could not delete the launch record of {session}: {error}");
     }
 }
 
@@ -173,10 +233,25 @@ pub(crate) fn launch_command(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliErr
     if let Some(refused) = drivers_claim(&target, now)? {
         return Ok(refused);
     }
-    let session_id = match hand_over(&target, now)? {
-        HandOver::Session(session_id) => session_id,
-        HandOver::Refused(refused) => return Ok(refused),
-    };
+    let session_id = session::new_session_id().map_err(|cause| CliError::Operational {
+        operation: "programme launch: a session id",
+        cause: Box::new(cause),
+    })?;
+    let launches = launches_dir(&state_dir);
+    // Recorded before the claim moves, so a launcher killed from here on
+    // leaves a record the next driver reads.
+    write_record(&launches, &target.record(&session_id, now));
+    match hand_over(&target, &session_id, now) {
+        Ok(HandOver::Session) => {}
+        Ok(HandOver::Refused(refused)) => {
+            forget_record(&launches, &session_id);
+            return Ok(refused);
+        }
+        Err(error) => {
+            forget_record(&launches, &session_id);
+            return Err(error);
+        }
+    }
     let launch = Launch {
         session: session_id.clone(),
         driver: target.driver.clone(),
@@ -192,16 +267,16 @@ pub(crate) fn launch_command(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliErr
         }),
         model: args.model.map(str::to_string),
         permission_mode: args.permission_mode.to_string(),
-        result_file: result_file(&state_dir, &session_id),
+        result_file: record::result_path(&launches, &session_id),
     };
     let launcher = ClaudeCode::from_environment();
-    run(&target, &launcher, &launch, args.format, now)
+    run(&target, &launcher, &launch, &launches, args.format, now)
 }
 
-/// `<state dir>/launches/<session>.json`. Nothing prunes these files yet:
-/// a reader after a driver clears needs them, and t11 owns their cleanup.
-fn result_file(state_dir: &Path, session: &str) -> PathBuf {
-    state_dir.join("launches").join(format!("{session}.json"))
+/// `<state dir>/launches`: each launch's record and result.
+/// `relais programme launches --prune` deletes them.
+pub(super) fn launches_dir(state_dir: &Path) -> PathBuf {
+    state_dir.join("launches")
 }
 
 /// `None` when the ticket's live claim is the driver's `work` claim; else
@@ -229,19 +304,15 @@ fn drivers_claim(target: &Target<'_>, now: i64) -> Result<Option<CliOutcome>, Cl
 
 /// What the handover gave.
 enum HandOver {
-    /// The fresh session id that now holds the claim.
-    Session(String),
+    /// The fresh session id now holds the claim.
+    Session,
     /// Nothing to launch; the refusal was said on stderr.
     Refused(CliOutcome),
 }
 
-/// Hands the driver's claim to a fresh session id.
-fn hand_over(target: &Target<'_>, now: i64) -> Result<HandOver, CliError> {
-    let session_id = session::new_session_id().map_err(|cause| CliError::Operational {
-        operation: "programme launch: a session id",
-        cause: Box::new(cause),
-    })?;
-    let from = match target.take(&session_id, now)? {
+/// Hands the driver's claim to the fresh session id `session_id`.
+fn hand_over(target: &Target<'_>, session_id: &str, now: i64) -> Result<HandOver, CliError> {
+    let from = match target.take(session_id, now)? {
         Err(error) => return claim_outcome(error, &target.retry).map(HandOver::Refused),
         Ok(claim::Taken::Claimed { from, .. }) => from,
         Ok(claim::Taken::Refused { holder, .. }) => {
@@ -249,7 +320,7 @@ fn hand_over(target: &Target<'_>, now: i64) -> Result<HandOver, CliError> {
         }
     };
     Ok(match previous_holder(from.as_ref(), &target.driver) {
-        Previous::FromDriver => HandOver::Session(session_id),
+        Previous::FromDriver => HandOver::Session,
         Previous::TakeBack(previous) => {
             // Another session claimed between the check and the handover:
             // the ticket goes back to it, and nothing is launched.
@@ -260,7 +331,7 @@ fn hand_over(target: &Target<'_>, now: i64) -> Result<HandOver, CliError> {
             };
             if let Err(why) = given_back {
                 // Never leave the ticket with a session id nothing runs as.
-                let released = target.release(&session_id, now);
+                let released = target.release(session_id, now);
                 eprintln!(
                     "relais: could not give {} {} {} back to {}: {why}; {}",
                     target.repo,
@@ -277,7 +348,7 @@ fn hand_over(target: &Target<'_>, now: i64) -> Result<HandOver, CliError> {
             HandOver::Refused(target.held_by(&short(&previous)))
         }
         Previous::Vanished => {
-            target.release(&session_id, now);
+            target.release(session_id, now);
             HandOver::Refused(target.not_claimed())
         }
     })
@@ -288,6 +359,7 @@ fn run(
     target: &Target<'_>,
     launcher: &dyn Launcher,
     launch: &Launch,
+    launches: &Path,
     format: Format,
     now: i64,
 ) -> Result<CliOutcome, CliError> {
@@ -301,6 +373,7 @@ fn run(
         Ok(running) => running,
         Err(error) => {
             target.release(session_id, now);
+            forget_record(launches, session_id);
             eprintln!(
                 "relais: could not start {}: {error}; the claim was released",
                 launcher.describe()
@@ -309,11 +382,14 @@ fn run(
             return Ok(CliOutcome::OperationalFailure);
         }
     };
+    if let Some(pid) = running.pid() {
+        let mut started = target.record(session_id, now);
+        started.pid = Some(pid);
+        started.started = greenlift_core::procs::start_time(pid);
+        write_record(launches, &started);
+    }
     let waited = session::wait(&mut *running, POLL, HEARTBEAT, &mut |waited| {
-        eprintln!(
-            "relais: still running {slug}/{id} ({} min)",
-            waited.as_secs() / 60
-        );
+        still_running(id, session_id, waited);
     });
     let ended = match waited {
         Ok(ended) => ended,
@@ -348,19 +424,37 @@ fn run(
     if target.release(session_id, now_unix()) {
         eprintln!("relais: released leftover claim {session_id}");
     }
-    print_end(target, launch, format, ended.exit, ending)
+    print_end(&target.ending(session_id), format, Some(ended.exit), ending)
+}
+
+/// The heartbeat of a wait, on stderr.
+pub(super) fn still_running(id: &str, session_id: &str, waited: std::time::Duration) {
+    eprintln!(
+        "relais: still running: {id} {session_id} ({} min)",
+        waited.as_secs() / 60
+    );
+}
+
+/// Who a session's end is about.
+pub(super) struct Ending<'a> {
+    pub(super) repo: &'a str,
+    pub(super) slug: &'a str,
+    pub(super) id: &'a str,
+    pub(super) session: &'a str,
+    pub(super) driver: &'a str,
 }
 
 /// Prints the session's end on stdout, and on stderr what to do when it
 /// left no report.
-fn print_end(
-    target: &Target<'_>,
-    launch: &Launch,
+/// `launch` and `wait` both end here; `exit` is `None` when the session was
+/// not this process's child.
+pub(super) fn print_end(
+    who: &Ending<'_>,
     format: Format,
-    exit: i32,
+    exit: Option<i32>,
     ending: session::SessionResult,
 ) -> Result<CliOutcome, CliError> {
-    let (slug, id, session_id) = (target.slug, target.id, &launch.session);
+    let (slug, id, session_id) = (who.slug, who.id, who.session);
     match format {
         Format::Json => {
             let report = ending
@@ -368,11 +462,11 @@ fn print_end(
                 .as_ref()
                 .map(|report| json!({"kind": report.kind.as_str(), "text": report.text}));
             let line = json!({
-                "repo": target.repo,
+                "repo": who.repo,
                 "slug": slug,
                 "ticket": id,
                 "session": session_id,
-                "driver": target.driver,
+                "driver": who.driver,
                 "exit": exit,
                 "report": report,
                 "result": ending.result,
@@ -382,7 +476,10 @@ fn print_end(
         Format::Text => {
             let tail = match &ending.report {
                 Some(report) => report.text.clone(),
-                None => format!("ended without a report (exit {exit})"),
+                None => match exit {
+                    Some(exit) => format!("ended without a report (exit {exit})"),
+                    None => "ended without a report".to_string(),
+                },
             };
             print_stdout(&format!("{slug} {id} {session_id}: {tail}\n"))?;
         }
@@ -390,9 +487,10 @@ fn print_end(
     if ending.report.is_some() {
         return Ok(CliOutcome::Accepted);
     }
-    let why = ending
-        .problem
-        .unwrap_or_else(|| format!("the session exited {exit}"));
+    let why = ending.problem.unwrap_or_else(|| match exit {
+        Some(exit) => format!("the session exited {exit}"),
+        None => "the session ended".to_string(),
+    });
     eprintln!("relais: {slug}/{id} session {session_id} ended without a report: {why}");
     for line in session::tail_lines(ending.result.as_deref().unwrap_or(""), 5) {
         eprintln!("  {line}");
