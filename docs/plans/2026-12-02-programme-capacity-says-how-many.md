@@ -181,8 +181,12 @@ Both phases ship in one PR: Phase 1 alone changes no drive.
   defaults, and a caller must not miss it), so `--json` stderr carries the
   fallback and that warning; tested. The runner and `relais doctor` keep
   their own slot resolution beside `verify::host_queue_for`; moving them
-  onto it is a follow-up. A tombstoned session's claim still counts
-  (above), deliberate.
+  onto it is a follow-up, `holds-until: 2027-01-31` (the inbox line names
+  it). A tombstoned session's claim still counts (above), deliberate.
+- 2026-12-02 — Review after the t20 rebase: an unresolvable config
+  directory (no override, no HOME) now warns like an unreadable
+  machine.toml; `HostQueue` says why it is off (`SizingOff`,
+  `Unusable`) instead of the caller re-deriving it.
 
 ## Verification
 
@@ -232,6 +236,7 @@ Both phases ship in one PR: Phase 1 alone changes no drive.
 - unix (sonnet): round 1 approve; its machine.toml warning low fixed and tested; 38k tok.
 
 - After the rebase onto t11 (#703, tree e38ad8f3c63d): implementation-review approve (85k tok, 76 s); backend, lang:rust, architect, unix approve-with-changes (49k, 41k, 40k, 44k tok). Deliberate: a broken machine.toml reads as greengate's defaults (the gates' own queue); the launch handover is a `work` claim (`launch.rs:293`), so no window; doc rewrap, a quiet `--json` fallback line, a missing-HOME warning, a root-only test skip, a release-binary timing: lows, left as they are.
+- After the rebase onto t20 (#704, tree b98365783): implementation-review approve-with-changes (missing-HOME warning, blocking, fixed and tested; ticket `--json` sentence fixed), Delta approve (the ticket sentence fixed in 0bc68358f); backend, lang:rust, architect, unix approve-with-changes, `HostQueue` variants fixed, Delta approve. Deliberate: text-mode stderr line, root-only chmod case, JSON key set not pinned.
 
 ## Outcome
 
