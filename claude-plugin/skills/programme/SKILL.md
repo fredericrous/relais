@@ -137,7 +137,12 @@ Resolution.
 5. **Commit** through the `worktree-task` skill. Charting resolves nothing
    but research.
 
-## Work a ticket, or resume a programme
+## Resume a programme
+
+A programme is run only by a driver (ADR-0092). A request to work a ticket,
+to say what is next or to resume a programme drives that programme: there is
+no session that works one ticket on its own, and no `next:` prompt names one
+ticket. A ticket the person names starts first among the ready ones.
 
 0. **Find the map.** Run `relais programme list` (from `~/Developer/...`
    or any repository beside the one that holds it) and match on the
@@ -148,105 +153,21 @@ Resolution.
    on that path reads the same source. Done when one map path is chosen.
 1. **Read** `map.md`: when `list`'s last column is a ref, with
    `git show <ref>:docs/programmes/<slug>/map.md` in the repository, since
-   the file may be absent on disk. Then run `relais programme frontier <dir>`. Take the
-   ticket the person named, or the first frontier ticket. Done when one
-   ticket id is chosen.
-2. **Claim** the ticket before any work. Run
-   `relais programme claim <slug> <id> --dir <map dir>` (the map's directory
-   `docs/programmes/<slug>`, since the current directory may be another
-   repository's worktree), and run it again at each commit on the ticket: it
-   refreshes the claim, which the session's end deletes. The first claim may
-   stay silent for up to 20 s while it asks `greenbelay board` whether a plan
-   on another branch already names the ticket: wait for it. Read its exit status:
-   - 0: the ticket is yours; go on.
-   - 3: another live session holds it. Run
-     `relais programme next --from <repo>:<slug> --claim`, which reserves one
-     unheld ready ticket of this programme, never of another, for a handoff
-     and prints `<repo> <slug> <id>`. Then
-     run `relais programme claim <slug> <id> --dir <map dir>` on what it
-     names, and only after it exits 0 start any work: the reservation is a
-     handoff, not active work. If that claim exits 3 too, another session
-     took the reservation over and it is theirs: do not release it. Select
-     again, at most 3 selections in all, then park.
-   - 22 (from `next`): nothing in this programme is unheld and due. Park:
-     end the answer with `safe to /clear; parked: next due <date>`, with
-     the first line `next` printed (`parked: …`), and no `next:` prompt.
-     When `next` also printed `ready elsewhere: <repo>:<slug> (<n> ready)`
-     lines, name those programmes for the person just above the parked
-     line, and start none of them: starting another programme is the
-     person's call.
-   - 1 from `next` with `stayed held for` on stderr: the programme's lock
-     was busy. Run the `next:` command it printed once more; if it is still
-     busy, write that command for the person and park with
-     `safe to /clear; parked: lock busy`.
-   - any other non-zero exit: report the stderr line and stop. Print no
-     clear line, and do not switch ticket or programme on a configuration or
-     I/O failure.
-
-   Done when the claim exits 0.
-3. **Start** the `worktree-task` skill on branch `prog/<slug>/<id>` in the
-   map's repository. The branch tells every other session that the ticket
-   is in flight, and the skill's board check shows who else works nearby.
-   The plan's front matter carries `ticket: <map-repo>:<slug>/<id>`, so the
-   board shows which plan holds the ticket.
-   The `prog/<slug>/<id>` branch is created in the map's repository even
-   when the ticket's `repos` name others; work in another repository goes
-   on that repository's own branch, named in the Resolution. To give a
-   ticket up unresolved, delete its `prog/` branch locally and on origin.
-   An in-flight ticket whose branch has not moved for days is worth asking
-   the person about.
-4. **Resolve** the ticket by its type (the table above). Then:
-   - write its `## Resolution` and set `status = "closed"`;
-   - give the Resolution a `gist: <one line>` line (`show` lists it under
-     Decisions); add no line under Decisions so far;
-   - turn fog that the answer made precise into new tickets, and remove it
-     from Not yet specified;
-   - rule out tickets past the destination: `status = "out-of-scope"`, a
-     line under Out of scope, and their open dependents ruled out too or
-     their `blocked_by` changed;
-   - file this session's follow-ups as `task` tickets (step 5).
-5. **Write the handoff**, without being asked, in the ticket's closing
-   commit, before the merge; never in memory or a file outside the
-   repository. When the `worktree-task` skill is installed, follow its
-   Handoff section. Otherwise:
-   - file the follow-ups you noticed as `task` tickets in this map, and
-     the inbox, when it exists, of every repository this session touched:
-     `inbox="$(git rev-parse --path-format=absolute --git-common-dir)/greenharness/inbox.md"`.
-     A line reads `<date> <session8> <text>`, where `session8` is the
-     first 8 characters of `CLAUDE_CODE_SESSION_ID`. Take the file first
-     (`mv "$inbox" "${inbox%.md}.<session8>.filing"`). File this session's lines
-     and those dated two or more days ago, append the others back with one
-     `>>` each, then delete the taken file;
-   - replace the map's `## Handoff` section: date, what merged, the live
-     state, what is next by ticket name, accepted gaps, and any steps left
-     to the person.
-6. **Done** when `relais programme check <dir>` exits 0 and the pull
-   request has merged. Then, once nothing of this session is in flight (no
-   uncommitted or unpushed work, no run or background task still going, no
-   question unanswered, no worktree left to remove), run
-   `relais programme next --from <repo>:<slug> --claim` and read its exit as
-   step 2 does, also when the `worktree-task` skill is absent. Print a
-   `next:` prompt only on exit 0, naming the ticket it reserved, as this
-   line, last, with nothing after it; the prompt is one line of at most
-   2,000 characters with no backtick:
-
-   ```
-   safe to /clear; next: `resume <repo> <slug> <id>: <gist>`
-   ```
-
-   On exit 22 or a busy lock, end with the parked line of step 2 instead.
-
-A single-ticket session works one ticket, except research, which may be
-fanned out. Steps 4–6 are its close; a driver closes its tickets as the
-next section says.
+   the file may be absent on disk. Done when the Destination, Notes and
+   Handoff are read.
+2. **Drive it.** Run the loop below from its step 0. Every line that
+   resumes work names the programme to drive, as `resume <repo> <slug>
+   drive: <ticket ids>`.
 
 ## Drive a programme
 
 Once the person approves a programme, that approval covers its tickets: no
 ticket plan is approved again, and no `next:` prompt waits for the person
-(ADR-0080). One **driver** session runs the map: it claims, starts one agent
-per ready ticket, closes what they report, and clears itself between waves.
-The panel and the implementation review still run on every ticket; their
+(ADR-0080). One **driver** session runs the map: it claims, starts each
+ready ticket as its own independent session with `relais programme launch`,
+folds what the sessions report into the map, and clears itself between
+waves. A ticket session is never the driver's subagent: it outlives the
+driver and has its own working directory. The panel and the implementation review still run on every ticket; their
 recorded verdicts are the audit record.
 
 ### The loop
@@ -263,13 +184,16 @@ recorded verdicts are the audit record.
    date; `overdue: false` does not tell today from later), and one the
    map's `## Handoff` lists as held.
 2. **Claim what can start now.** Capacity is 3 minus this driver's
-   unfinished ticket agents, capped by the free slots in
-   `greengate slots --json`; an agent waiting on a review still holds its
-   slot. Claim only that many, each with
+   unfinished ticket sessions, capped by the free slots in
+   `greengate slots --json`; a session waiting on a review still holds its
+   slot. Start every ready ticket the capacity allows, now: never hold one
+   back for the next wave, to avoid a release-note conflict, or because a
+   Handoff names a lower cap than this rule gives. Claim only that many,
+   each with
    `relais programme claim <slug> <id> --dir <dir>`. One session may hold
    several claims. Read each exit status, and its stderr, since exits 1 and
    3 each carry more than one cause:
-   - 0: start its agent.
+   - 0: launch its session (step 3).
    - 3 with `is held by` on stderr: another live session holds it; skip it.
    - 1 with `stayed held for` on stderr: the lock timed out; retry once,
      then skip it this round.
@@ -282,23 +206,46 @@ recorded verdicts are the audit record.
    ready tickets left, wait (recheck every 2 minutes, at most 30 minutes,
    printing `waiting: <n> ready, 0 slots free`), then report: no capacity
    is not the end of the programme.
-3. **Start the agents** in one message: one background `general-purpose`
-   agent per claimed ticket, never a fork (a fork carries the driver's
-   whole context and inherits its plan mode). Its brief is the ticket file,
-   the map's Destination, the ticket protocol below, and the driver's
-   session id for `relais programme claim`. Never enter plan mode while a
-   drive runs: a running agent inherits it and stops.
+3. **Launch the sessions**, one `relais programme launch <slug> <id>
+   --dir <dir>` per claimed ticket, each as its own background Bash call in
+   one message, so they run together. The command hands the driver's claim
+   to a fresh session id, starts `claude -p` on the ticket with the ticket
+   protocol below as its brief, waits, and prints the session's last
+   `DONE <PR>` or `HELD <reason>` line: its exit is the end signal. Read
+   it:
+   - 0: the report is the line it printed;
+   - 1: nothing ran and the claim is released (stderr has a `next:` claim
+     line): claim again and launch once more, then list the ticket as held.
+     When stderr says `lost sight of session`, the session may still run:
+     do not retry, list it as held with its `claude --resume <id>` line;
+   - 2: usage; fix the command, never retry unchanged;
+   - 3: the claim is not the driver's; nothing started, do not retry;
+   - 4: the session ended without a report; read the lines it printed,
+     check the branch and PR they name before the ticket is claimed or
+     launched again, and decide; `claude --resume <id>` continues it.
+
+   Print `<ticket name>: started` as each launch goes out, and one status
+   line when it ends (`closed <PR>`, or `held: <reason>` carrying the
+   `claude --resume <id>` command for exit 4). Never kill a launch's Bash
+   call: the session goes on and keeps the claim, and the launcher's
+   death only loses the wait.
+
+   A killed launcher leaves its session running with its result in
+   `launches/<id>.json`. Never enter plan mode while a drive runs: the
+   driver would stop.
 4. **Report and refill.** Print one status line, never a question, at each
    change: `<ticket name>: started | closed <PR> | held: <reason>`. When an
-   agent reports, close it as its type says, run step 1 again and start
-   what became ready. A ticket never waits for a slower sibling: each
+   session reports, fold its closure into the map (below), run step 1
+   again and start what became ready. A ticket never waits for a slower sibling: each
    closure frees its own dependents.
-5. **Resume.** A ticket whose agent died keeps its `prog/` branch and reads
-   in flight; relaunch an agent on that branch. A restarted driver takes
+5. **Resume.** A ticket whose session died keeps its `prog/` branch and
+   reads in flight; when no live claim holds it and its worktree is idle,
+   claim it again and launch a session on that branch (adopting a session
+   that still runs is t11's: until then leave it alone). A restarted driver takes
    over only open tickets whose `prog/` branch has no live claim, no commit
    in the last 8 hours, and no `held` line in the Handoff, and claims each
    before relaunching.
-6. **Wave boundary.** When nothing is in flight (every agent started has
+6. **Wave boundary.** When nothing is in flight (every session started has
    reported, no PR of the driver's is open) and work is left, do not start
    the next wave in this context:
    - reconcile the reports (below) and write the map's `## Handoff` (the
@@ -316,34 +263,37 @@ recorded verdicts are the audit record.
 
    The clear-relay clears and submits it; the fresh session starts this
    loop at step 0 and claims the wave again. Take the boundary every time,
-   whatever the context size. When agents always overlap and no boundary
-   comes, stop starting agents once the context passes 200k tokens: the
-   ones running report, and that makes the boundary. Never hand off with an
-   agent of the driver still running.
+   whatever the context size. When sessions always overlap and no boundary
+   comes, stop starting sessions once the context passes 200k tokens: the
+   ones running report, and that makes the boundary. Never hand off with a
+   session of the driver still running.
 7. **Stop** when nothing is running and nothing ready is left, after the
    reconcile. Write the Handoff in one PR, then send **one** summary: the
-   decisions agents took, the held tickets and why, the steps only the
+   decisions the sessions took, the held tickets and why, the steps only the
    person can run, the tickets waiting on a due date, and the programmes
    `relais programme next --from <repo>:<slug>` lists under
    `ready elsewhere:`, which the driver does not start: starting one is the
    person's call. Each line names the
    ticket by its `# ` name, its file (`docs/programmes/<slug>/<id>.md`),
    and the exact command or edit the person runs. End with exactly one
-   closing line: work left for the person → `safe to /clear; next:`; only
+   closing line: work left for the person → ``safe to /clear; next: `resume <repo> <slug> drive: <ticket ids>` ``; only
    tickets not yet due → `safe to /clear; parked: next due <date>`; the
    map done → none.
 
 ### The ticket protocol
 
-What each agent does, by the ticket's type:
+What each ticket session does, by the ticket's type. `relais programme
+launch` builds its brief from this section:
 
-- **research**: an inspect run; the agent returns the Resolution text. The
-  driver lands it with `status = "closed"` and a `gist:` line in its
-  Resolution in its own PR (a `worktree-task` worktree, `merge-when-green`), then runs
-  step 1, so the dependents start in this drive.
-- **a code or config change**: the agent runs the whole `worktree-task`
-  loop itself, in its own transcript, and messages the driver only at the
-  end:
+- **research**: the session runs the inspect run and lands its Resolution
+  with `status = "closed"` and a `gist:` line in its Resolution, in its own
+  PR, by the code protocol below with no plan: the launcher prints only the
+  session's last line, so the Resolution text cannot travel back. The driver
+  then runs step 1, so the dependents start in this drive.
+- **a code or config change**: the session runs the whole `worktree-task`
+  loop itself, in its own transcript, and reports only at the end. The claim
+  was handed to it: it runs `relais programme claim <slug> <id> --dir <map
+  dir>` again at each commit on the ticket, which refreshes it:
   1. starts `worktree-task` on `prog/<slug>/<id>` and writes the plan as
      `docs/plans/<date>-<slug>.md`, without plan mode, with
      `ticket: <map-repo>:<slug>/<id>` in its front matter;
@@ -363,9 +313,9 @@ What each agent does, by the ticket's type:
      the new tree before the push;
   6. reports once: `DONE <PR>` or `HELD <reason>`, the fog its answer made
      precise, its follow-ups, and anything now outside the Destination.
-- **grilling**: the agent takes its recommended option and returns the
-  decision and why; the driver closes it as research.
-- **prototype**: the agent picks its recommended approach, then builds the
+- **grilling**: the session takes its recommended option and lands the
+  decision and why as research does.
+- **prototype**: the session picks its recommended approach, then builds the
   artifact or runs the experiment the ticket asks for: a recommendation does
   not answer an empirical question. A code change goes through the code
   protocol, an evidence-only result through research's. A prerequisite only
