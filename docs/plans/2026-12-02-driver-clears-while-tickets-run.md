@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/drive-only/t11-driver-clears-anywhere
 repos: [relais]
 adrs: [ADR-0092]
@@ -182,9 +182,9 @@ starts nothing.
 - 2026-12-02 — `launches` deletes only with `--prune`, like `relais prune`.
 - 2026-12-02 — Carried from round 2, built: `unrecorded` leaves out the
   calling driver's own claims (`--driver`, else the environment); a record
-  written before the spawn keeps the launcher's pid and is `ended` once
-  the launcher is gone and 2 minutes have passed; the 24 h no-token case
-  has a unit test. One driver per programme is assumed (ADR-0092): a second
+  written before the spawn keeps the launcher's pid; the 24 h no-token case
+  has a unit test. (The 2-minute grace first built here was replaced at
+  the implementation review: see the no-pid entry below.) One driver per programme is assumed (ADR-0092): a second
   caller would count running sessions twice, and claims nothing.
 - 2026-12-02 — Measured: `TaskStop` on a background `relais programme
   launch` call killed the session too, although t05 starts it in its own
@@ -197,6 +197,24 @@ starts nothing.
   missing program still fails the start. The clear test now kills the
   launcher's whole tree, and a real `TaskStop` probe left the session
   running.
+- 2026-12-02 — Implementation review, superseding Behaviour in three
+  places. (1) A record with no pid is not judged by its claim: it is
+  `running` while its launcher runs or while a process has the session id
+  in its arguments (`pgrep -f -- <session>`, which finds `claude -p
+  --session-id` and its waiting shell). A failure to ask reads as running.
+  So a session whose pid was never recorded never has its claim released
+  by `wait`. The cost: a person's own `claude --resume <id>` keeps it
+  `running`, and a host without `pgrep` keeps every no-pid record
+  `running`. No pod launcher exists yet to answer `None`. (2) The
+  record-write warning says `relais programme launches` "may not list"
+  the session or its pid. (3) `wait` gives up after 8 h, a work claim's
+  hold, with exit 1 and `next:` lines; exit 1 also covers a result file
+  that exists but cannot be read.
+- 2026-12-02 — Left as follow-ups after the review Delta (low or medium, no
+  correctness gap): moving the `pgrep` probe into `greenlift_core::procs`;
+  a warning when `pgrep` cannot run; CLI tests for the 8 h bound, the
+  `--prune` exit 1, an explicit bad `--driver` and the 24 h cap in the
+  launcher; wording of the skipped-record and failed-prune lines.
 - 2026-12-02 — The shared end-of-session function (`print_end`, the claim
   release) lives in `cli/programme/launch.rs`, beside the printing it
   owns, and `wait` calls it; `programme/launch/record.rs` holds the pure
@@ -218,11 +236,13 @@ starts nothing.
   it running with `launches` showing `running`
 - Phase 1: unit and binary tests for `wait` exits 1 and 10, a record that
   cannot be written, a pid now owned by another process (`ended`), no pid
-  with a live claim (`running`), an `unrecorded` claim, the 7-day prune by
-  mtime, a `done` report of an open ticket kept by `--prune`, and the text
-  and `--json` output → all pass in `programme_clear.rs` (7) and
-  `programme_launch.rs` (8), and the `record` unit tests (8); 10 is the
-  exit, 1 when `launches/` is unreadable, the warning names the path
+  but the session id in a live process's argv (`running`), no pid and no
+  such process (`ended`), an `unrecorded` claim, a foreign, newer or
+  broken record (skipped and said), the 7-day prune by mtime, a `done`
+  report of an open ticket kept by `--prune`, and the text and `--json`
+  output → all pass in `programme_clear.rs` (7) and `programme_launch.rs`
+  (8), and the `record` unit tests (11); 10 is the exit, 1 when
+  `launches/` is unreadable, the warning names the path
 - Phase 1: `launches --prune` after t1's ticket is closed deletes its
   record and result, keeps t2's and t3's → t1's 4 files gone, t2's
   kept, `pruned 1 launches: t1` on stderr
@@ -238,6 +258,15 @@ starts nothing.
   the steps for the next real drive (t13) → not run: a headless ticket
   session has no clear-relay; steps in the Resolution
 
+## Implementation review
+
+- implementation-review (opus): round 1 approve-with-changes, 4 blocking and 1 high fixed (bounded wait, value-returning `settle`, names, unreadable result); Delta approve-with-changes, plan text updated; 124k+67k tok, 10 min+1.5 min.
+- backend (sonnet): round 1 high fixed (a pid-less record is judged by argv, so `wait` never frees a live claim); Delta approve; 75k+35k tok.
+- lang:rust, unix (sonnet): Delta approve and approve-with-changes; lows (a `pgrep` warning, exit 1 shared by timeout and read error) deliberate, as follow-ups.
+- architect, tui (sonnet): Delta approve-with-changes; medium (`pgrep` into `procs`) and wording lows deliberate, as follow-ups in the Decision log.
+
 ## Outcome
+
+Shipped: the launch record, `relais programme launches` and `relais programme wait`, the launcher detaching the session from `TaskStop`'s tree, and the skill's "Clear at the bound" with adoption at step 0. Not proved here: a live clear through the clear-relay (a headless ticket session has none); t13 observes it on a real drive. Surprise: `TaskStop` kills a call's whole process tree, own process group or not, which would have made the clear step kill every running ticket.
 
 <!-- panel: repos=relais adds=contract reviewers=architect,backend,lang:rust,po,tui,unix body-sha=8f2546abffa2 -->
