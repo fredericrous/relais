@@ -280,7 +280,16 @@ pub fn liveness(
 /// Whether a running process has `session` among its arguments, as `claude
 /// -p --session-id <session>` and its waiting shell do. A failure to ask is
 /// read as running: a running session's claim must never be released on a
-/// guess.
+/// guess. Unix only: elsewhere the launcher waits on its own child and
+/// records its pid, so a record with none was never spawned.
+#[cfg(not(unix))]
+fn session_in_argv(_session: &str) -> bool {
+    false
+}
+
+/// Whether a running process has `session` among its arguments (Unix: asks
+/// `pgrep -f`).
+#[cfg(unix)]
 fn session_in_argv(session: &str) -> bool {
     if !is_session_id(session) {
         return false;
@@ -463,6 +472,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_session_with_no_pid_is_found_by_its_id_in_argv() {
         // `; :` keeps the shell from exec'ing `sleep`, which would drop the
