@@ -1097,9 +1097,16 @@ pub(crate) fn claim_command(
     } = claim_target(slug, dir, &store, now)?;
     let repo = &state.repo;
     if !state.open.contains_key(id) {
+        // `next` prints `<repo> <slug> drive`: an older caller that reads
+        // its third field as a ticket id lands here.
+        let hint = if id == "drive" {
+            "\ndrive is not a ticket id: claim each id `relais programme next` lists after it"
+        } else {
+            ""
+        };
         return Err(CliError::Usage {
             detail: format!(
-                "{repo} {slug} {id}: no open ticket\nsee: relais programme show {}",
+                "{repo} {slug} {id}: no open ticket{hint}\nsee: relais programme show {}",
                 shell_quote(&programme_dir.to_string_lossy())
             ),
         });
@@ -1926,8 +1933,7 @@ pub(crate) fn next_command(
     // `--claim` is read for old callers and reserves nothing.
     let intent = claim::Intent::Look;
     if reservation == Reservation::Claim {
-        // A closed stderr must not turn a deprecation notice into a panic.
-        let _ = std::io::Write::write_all(
+        let _ = std::io::Write::write_all( // closed stderr must not panic a deprecation notice
             &mut std::io::stderr(),
             b"relais: next --claim is deprecated: it reserves nothing; claim each ticket with relais programme claim <slug> <id>\n",
         );

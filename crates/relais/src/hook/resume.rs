@@ -540,8 +540,12 @@ pub fn render(
     // never one ticket, over the tickets that may start now.
     let drives: Vec<(&Found, Vec<&str>)> = shown_programmes
         .iter()
-        .map(|position| &ready.found[*position])
-        .map(|found| (found, startable_ids(ready, found, today)))
+        .map(|position| {
+            (
+                &ready.found[*position],
+                startable_ids(ready, *position, today),
+            )
+        })
         .filter(|(_, ids)| !ids.is_empty())
         .collect();
     if !drives.is_empty() {
@@ -588,11 +592,11 @@ fn programmes_shown(shown: &[&ReadyRow]) -> Vec<usize> {
         .collect()
 }
 
-/// The ids of `found`'s tickets that may start now: unheld, for no one but
+/// The ids of the tickets of `ready.found[programme]` that may start now: unheld, for no one but
 /// an agent, and not due later than `today`; hidden rows count.
-fn startable_ids<'a>(ready: &'a Ready, found: &Found, today: NaiveDate) -> Vec<&'a str> {
+fn startable_ids(ready: &Ready, programme: usize, today: NaiveDate) -> Vec<&str> {
     unheld_rows(ready)
-        .filter(|row| ready.found[row.programme].slug == found.slug)
+        .filter(|row| row.programme == programme)
         .filter(|row| row.afk && row.due.is_none_or(|due| due <= today))
         .map(|row| row.id.as_str())
         .collect()
@@ -997,6 +1001,31 @@ mod tests {
         assert!(!text.contains("read a ticket from"), "{text}");
         // Held by a session: the driver's own running ticket is not offered again.
         assert!(!text.contains("t5;") && !text.contains("t2 t5"), "{text}");
+        let line = text
+            .lines()
+            .find(|line| line.starts_with("- alpha: 2 ready"))
+            .expect("the drive line");
+        assert!(
+            line.starts_with("- alpha: 2 ready: resume repo alpha drive: t1 t2; tickets in "),
+            "{line}"
+        );
+    }
+
+    #[test]
+    fn two_repositories_sharing_a_slug_keep_their_own_ids() {
+        let founds = vec![found("p", Source::WorkingTree), {
+            let mut other = found("p", Source::WorkingTree);
+            other.repo = PathBuf::from("/work/other");
+            other
+        }];
+        let ready = ready_of(
+            founds,
+            vec![row(0, "p", "a1", "A", None), row(1, "p", "b1", "B", None)],
+        );
+        let text = render_of(&ready, false);
+        assert!(text.contains("resume repo p drive: a1;"), "{text}");
+        assert!(text.contains("resume other p drive: b1;"), "{text}");
+        assert!(!text.contains("a1 b1"), "{text}");
     }
 
     #[test]

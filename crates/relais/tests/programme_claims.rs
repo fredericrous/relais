@@ -207,6 +207,11 @@ fn next_names_the_drive_with_every_ready_ticket_no_claim_holds_and_reserves_noth
     // An old caller's parse of the third field: `drive` is no ticket.
     let old = world.claim("alpha", "p", "drive", "me");
     assert_eq!(old.status.code(), Some(2), "{}", text(&old.stderr));
+    assert!(
+        text(&old.stderr).contains("drive is not a ticket id"),
+        "{}",
+        text(&old.stderr)
+    );
     assert_eq!(claim_files(&world), before);
     // A busy lock does not stop `next`: it takes none.
     let lock = greenlift_core::procs::LockFile::try_acquire(
@@ -217,8 +222,10 @@ fn next_names_the_drive_with_every_ready_ticket_no_claim_holds_and_reserves_noth
     )
     .expect("opens")
     .expect("free");
-    let busy = world.next("me", &["--from", "alpha:p"]);
+    let busy = world.next("me", &["--from", "alpha:p", "--claim"]);
     assert_eq!(busy.status.code(), Some(0), "{}", text(&busy.stderr));
+    assert_eq!(text(&busy.stdout), text(&out.stdout));
+    assert_eq!(claim_files(&world), before);
     drop(lock);
 
     let json = world.next("me", &["--from", "alpha:p", "--json"]);
@@ -234,8 +241,17 @@ fn next_names_the_drive_with_every_ready_ticket_no_claim_holds_and_reserves_noth
         })
     );
 
+    // The list is advisory: another session wins t2 after `next` named it.
+    assert_eq!(
+        world.claim("alpha", "p", "t2", "other").status.code(),
+        Some(0)
+    );
+    assert_eq!(
+        world.claim("alpha", "p", "t2", "driver").status.code(),
+        Some(3)
+    );
     // A driver that claimed the rest leaves nothing: exit 22 keeps its meaning.
-    for id in ["t2", "t3"] {
+    for id in ["t3"] {
         assert_eq!(
             world.claim("alpha", "p", id, "driver").status.code(),
             Some(0)
