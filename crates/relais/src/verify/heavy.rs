@@ -394,7 +394,9 @@ pub enum HostQueue {
 /// path, else greengate's [`greenharness_slots::dir`]), checked by
 /// [`slot_dir_problem`], which may create the directory, private, as the
 /// slots crate does on every read. For readers (`relais programme
-/// capacity`); a run resolves the same two settings in the runner.
+/// capacity`). The runner (`runner::engine::host_queue`) and `relais
+/// doctor` resolve the same two settings their own way; moving them onto
+/// this one is a follow-up (drive-only t24).
 pub fn host_queue_for(plan: &HostPlan, shared_setting: Option<&str>) -> HostQueue {
     let sizing = match &plan.slots {
         HostSlots::On(sizing) => *sizing,

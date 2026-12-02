@@ -128,8 +128,8 @@ impl World {
     fn capacity_json(&self) -> (Value, String) {
         let out = self.capacity(&["--json"]);
         assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
-        let value = serde_json::from_slice(&out.stdout).expect("stdout alone is the JSON object");
-        (value, text(&out.stderr))
+        let answer = serde_json::from_slice(&out.stdout).expect("stdout alone is the JSON object");
+        (answer, text(&out.stderr))
     }
 
     fn claim(&self, id: &str, session: &str) {
@@ -175,8 +175,8 @@ fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
-fn pool(value: &Value) -> &Value {
-    &value["pools"][0]
+fn pool(answer: &Value) -> &Value {
+    &answer["pools"][0]
 }
 
 #[test]
@@ -190,17 +190,17 @@ fn no_holders_gives_the_whole_cap() {
         "{}",
         text(&out.stderr)
     );
-    let (value, stderr) = world.capacity_json();
+    let (answer, stderr) = world.capacity_json();
     assert_eq!(stderr, "", "--json keeps stderr empty with a pool");
-    assert_eq!(value["free"], 3);
-    assert_eq!(value["held_by_driver"], 0);
-    assert_eq!(value["fallback"], Value::Null);
-    assert_eq!(pool(&value)["kind"], "laptop");
-    assert_eq!(pool(&value)["cap"], 3);
-    assert_eq!(pool(&value)["held_by_others"], 0);
-    assert_eq!(pool(&value)["waiting"], 0);
-    assert_eq!(pool(&value)["free"], 3);
-    let source = pool(&value)["source"].as_str().expect("source");
+    assert_eq!(answer["free"], 3);
+    assert_eq!(answer["held_by_driver"], 0);
+    assert_eq!(answer["fallback"], Value::Null);
+    assert_eq!(pool(&answer)["kind"], "laptop");
+    assert_eq!(pool(&answer)["cap"], 3);
+    assert_eq!(pool(&answer)["held_by_others"], 0);
+    assert_eq!(pool(&answer)["waiting"], 0);
+    assert_eq!(pool(&answer)["free"], 3);
+    let source = pool(&answer)["source"].as_str().expect("source");
     assert!(source.starts_with("greenharness-slots "), "{source}");
 }
 
@@ -210,18 +210,18 @@ fn a_host_cap_other_than_3_gives_its_own_number() {
     world.cap = "4".to_string();
     let out = world.capacity(&[]);
     assert_eq!(text(&out.stdout), "4\n", "{}", text(&out.stderr));
-    let (value, _) = world.capacity_json();
-    assert_eq!(pool(&value)["cap"], 4);
+    let (answer, _) = world.capacity_json();
+    assert_eq!(pool(&answer)["cap"], 4);
 }
 
 #[test]
 fn a_holder_of_another_session_takes_a_slot() {
     let world = World::new("other");
     let _lease = world.lease("sess-other");
-    let (value, _) = world.capacity_json();
-    assert_eq!(value["free"], 2);
-    assert_eq!(pool(&value)["held_by_driver"], 0);
-    assert_eq!(pool(&value)["held_by_others"], 1);
+    let (answer, _) = world.capacity_json();
+    assert_eq!(answer["free"], 2);
+    assert_eq!(pool(&answer)["held_by_driver"], 0);
+    assert_eq!(pool(&answer)["held_by_others"], 1);
 }
 
 #[test]
@@ -229,15 +229,15 @@ fn a_holder_of_a_ticket_session_is_not_counted_twice() {
     let world = World::new("own");
     world.claim("t2", "sess-ticket");
     let _lease = world.lease("sess-ticket");
-    let (value, _) = world.capacity_json();
-    assert_eq!(value["free"], 2);
-    assert_eq!(pool(&value)["held_by_driver"], 1);
-    assert_eq!(pool(&value)["held_by_others"], 0);
+    let (answer, _) = world.capacity_json();
+    assert_eq!(answer["free"], 2);
+    assert_eq!(pool(&answer)["held_by_driver"], 1);
+    assert_eq!(pool(&answer)["held_by_others"], 0);
     // A second slot of the same session is beyond its one claim.
     let _second = world.lease("sess-ticket");
-    let (value, _) = world.capacity_json();
-    assert_eq!(value["free"], 1);
-    assert_eq!(pool(&value)["held_by_others"], 1);
+    let (answer, _) = world.capacity_json();
+    assert_eq!(answer["free"], 1);
+    assert_eq!(pool(&answer)["held_by_others"], 1);
 }
 
 #[test]
@@ -257,11 +257,11 @@ fn no_slot_manager_falls_back_to_one() {
         "{stderr}"
     );
     world.claim("t2", "sess-ticket");
-    let (value, stderr) = world.capacity_json();
-    assert_eq!(value["free"], 0);
-    assert_eq!(value["held_by_driver"], 1);
-    assert_eq!(value["pools"], Value::Array(Vec::new()));
-    assert_eq!(value["fallback"], "GREENGATE_HOST_SLOTS=0 turns them off");
+    let (answer, stderr) = world.capacity_json();
+    assert_eq!(answer["free"], 0);
+    assert_eq!(answer["held_by_driver"], 1);
+    assert_eq!(answer["pools"], Value::Array(Vec::new()));
+    assert_eq!(answer["fallback"], "GREENGATE_HOST_SLOTS=0 turns them off");
     assert!(
         stderr.contains("no host slots"),
         "the fallback is said with --json too: {stderr}"
@@ -270,9 +270,9 @@ fn no_slot_manager_falls_back_to_one() {
     // A slot directory that is a file is no slot manager either.
     world.cap = "3".to_string();
     std::fs::write(world.slots(), "not a directory").expect("a file");
-    let (value, stderr) = world.capacity_json();
-    assert_eq!(value["free"], 0);
-    assert!(value["fallback"].is_string(), "{value}");
+    let (answer, stderr) = world.capacity_json();
+    assert_eq!(answer["free"], 0);
+    assert!(answer["fallback"].is_string(), "{answer}");
     assert!(
         !stderr.contains("size the host"),
         "the sizing is on: {stderr}"
@@ -292,10 +292,10 @@ fn shared_host_slots_is_honoured() {
     )
     .expect("machine.toml");
     let _lease = world.lease_in(&shared, "sess-other");
-    let (value, _) = world.capacity_json();
-    assert_eq!(value["free"], 2);
+    let (answer, _) = world.capacity_json();
+    assert_eq!(answer["free"], 2);
     assert_eq!(
-        pool(&value)["source"],
+        pool(&answer)["source"],
         format!("greenharness-slots {}", shared.display())
     );
     std::fs::write(
@@ -303,11 +303,19 @@ fn shared_host_slots_is_honoured() {
         "schema_version = 1\n\n[resources]\nshared_host_slots = \"off\"\n",
     )
     .expect("machine.toml");
-    let (value, _) = world.capacity_json();
-    assert_eq!(value["free"], 1);
+    let (answer, _) = world.capacity_json();
+    assert_eq!(answer["free"], 1);
     assert_eq!(
-        value["fallback"],
+        answer["fallback"],
         "shared_host_slots = \"off\" in machine.toml"
+    );
+    // An invalid machine.toml reads as the defaults and says so, --json too.
+    std::fs::write(world.root.join("config/machine.toml"), "not toml [").expect("machine.toml");
+    let (answer, stderr) = world.capacity_json();
+    assert_eq!(answer["free"], 3, "the default directory holds no lease");
+    assert!(
+        stderr.contains("machine.toml") && stderr.contains("reading the default host slots"),
+        "{stderr}"
     );
 }
 
@@ -321,9 +329,9 @@ fn a_claim_on_a_closed_or_unknown_id_is_not_counted() {
     std::fs::remove_file(dir.join("t4.md")).expect("drop t4");
     git(&world.root.join("alpha"), &["add", "-A"]);
     git(&world.root.join("alpha"), &["commit", "-q", "-m", "close"]);
-    let (value, _) = world.capacity_json();
-    assert_eq!(value["free"], 3, "{value}");
-    assert_eq!(value["held_by_driver"], 0);
+    let (answer, _) = world.capacity_json();
+    assert_eq!(answer["free"], 3, "{answer}");
+    assert_eq!(answer["held_by_driver"], 0);
 }
 
 fn claims_dir(state: &Path) -> PathBuf {
@@ -352,8 +360,8 @@ fn errors_and_json_contract() {
     assert!(out.stdout.is_empty());
 
     // Every key, always.
-    let (value, _) = world.capacity_json();
-    let mut keys: Vec<&str> = value
+    let (answer, _) = world.capacity_json();
+    let mut keys: Vec<&str> = answer
         .as_object()
         .expect("object")
         .keys()
@@ -361,7 +369,7 @@ fn errors_and_json_contract() {
         .collect();
     keys.sort_unstable();
     assert_eq!(keys, ["fallback", "free", "held_by_driver", "pools"]);
-    let mut pool_keys: Vec<&str> = pool(&value)
+    let mut pool_keys: Vec<&str> = pool(&answer)
         .as_object()
         .expect("pool")
         .keys()

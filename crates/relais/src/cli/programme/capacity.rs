@@ -1,8 +1,9 @@
 //! `relais programme capacity`: how many ready tickets the driver may
 //! start now (drive-only t24). It reads the programme's live claims and
 //! the host slots relais's heavy commands queue on, and the judgement
-//! lives in [`relais::programme::capacity`]. Read-only: it claims, writes
-//! and fetches nothing.
+//! lives in [`relais::programme::capacity`]. It claims, writes to no
+//! programme and fetches nothing; the slots crate may create its own empty
+//! private slot directory, as every reader of it does.
 
 use std::path::Path;
 
@@ -17,53 +18,82 @@ use super::{
 };
 
 /// machine.toml's two slot settings: `[resources] host_slots` and
-/// `shared_host_slots`. An absent file reads as neither; an invalid one
-/// too, with one stderr line naming it, since a run would refuse it.
-fn slot_settings() -> (Option<u32>, Option<String>) {
+/// `shared_host_slots`.
+#[derive(Debug, Default)]
+struct SlotSettings {
+    host_slots: Option<u32>,
+    shared_host_slots: Option<String>,
+}
+
+/// The slot settings, or, when machine.toml exists but cannot be read or
+/// parsed, the line that says so beside the defaults. An absent file is
+/// the defaults with nothing to say.
+fn slot_settings() -> (SlotSettings, Option<String>) {
     let Ok(path) = greenlift_core::paths::machine_settings_path() else {
-        return (None, None);
+        return (SlotSettings::default(), None);
+    };
+    let unread = |cause: String| {
+        let line = format!(
+            "relais: warning: {}: {cause}; reading the default host slots",
+            path.display()
+        );
+        (SlotSettings::default(), Some(line))
     };
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return (None, None),
-        Err(error) => {
-            eprintln!(
-                "relais: warning: {}: {error}; reading the default host slots",
-                path.display()
-            );
-            return (None, None);
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return (SlotSettings::default(), None)
         }
+        Err(error) => return unread(error.to_string()),
     };
     match MachineSettings::from_toml_str(&text) {
         Ok(settings) => (
-            settings.resources.host_slots,
-            settings.resources.shared_host_slots,
+            SlotSettings {
+                host_slots: settings.resources.host_slots,
+                shared_host_slots: settings.resources.shared_host_slots,
+            },
+            None,
         ),
-        Err(error) => {
-            eprintln!(
-                "relais: warning: {}: {error}; reading the default host slots",
-                path.display()
-            );
-            (None, None)
+        Err(error) => unread(error.to_string()),
+    }
+}
+
+/// Why no laptop pool was read.
+#[derive(Debug)]
+enum NoSlots {
+    /// A setting sized the host slots to 0: a person undoes it by sizing
+    /// the host.
+    SizingOff(String),
+    /// Anything else: `shared_host_slots = "off"`, no flock, an unusable
+    /// or unreadable directory.
+    Unusable(String),
+}
+
+impl NoSlots {
+    fn why(&self) -> &str {
+        match self {
+            Self::SizingOff(why) | Self::Unusable(why) => why,
         }
     }
 }
 
+/// A count the crate gives as `usize`, as the JSON's `u32`. A host never
+/// holds 2^32 slots; the clamp only keeps the conversion total.
 fn count(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
 }
 
-/// The laptop's slots, or why none can be read, and whether the reason is
-/// a sizing that is off (which a person undoes by sizing the host).
-fn read_slots() -> (Result<Slots, String>, bool) {
-    let (host_slots, shared) = slot_settings();
+/// The laptop's slots under `settings`, or why none can be read.
+fn read_slots(settings: &SlotSettings) -> Result<Slots, NoSlots> {
     let plan = host_plan(
         &greenharness_slots::host::from_host(greenharness_slots::detect_cores()),
-        host_slots,
+        settings.host_slots,
     );
     let sizing_off = matches!(plan.slots, HostSlots::Off(_));
-    let (dir, sizing, machine) = match host_queue_for(&plan, shared.as_deref()) {
-        HostQueue::Off(why) => return (Err(why), sizing_off),
+    let (dir, sizing, machine) = match host_queue_for(&plan, settings.shared_host_slots.as_deref())
+    {
+        HostQueue::Off(why) if sizing_off => return Err(NoSlots::SizingOff(why)),
+        HostQueue::Off(why) => return Err(NoSlots::Unusable(why)),
         HostQueue::On {
             dir,
             sizing,
@@ -72,7 +102,7 @@ fn read_slots() -> (Result<Slots, String>, bool) {
     };
     // A busy admission lock is not an error: the crate then reads every
     // slot's record without probing, so `held_by_others` can only be high.
-    let read = greenharness_slots::status_in_on(&dir, sizing, machine)
+    greenharness_slots::status_in_on(&dir, sizing, machine)
         .map(|status| Slots {
             cap: status.cap,
             holder_sessions: status.holders.into_iter().map(|h| h.session).collect(),
@@ -80,33 +110,41 @@ fn read_slots() -> (Result<Slots, String>, bool) {
             waiting: count(status.waiting),
             source: format!("greenharness-slots {}", dir.display()),
         })
-        .map_err(|error| format!("reading {}: {error}", dir.display()));
-    (read, false)
+        .map_err(|error| NoSlots::Unusable(format!("reading {}: {error}", dir.display())))
 }
 
-fn explain(answer: &Capacity, sizing_off: bool) -> Vec<String> {
-    match (&answer.fallback, answer.pools.first()) {
-        (Some(why), _) => {
-            let mut lines = vec![format!(
-                "relais: no host slots ({why}); cap {}: free = {} - {} in flight",
-                capacity::FALLBACK_CAP,
-                capacity::FALLBACK_CAP,
-                answer.held_by_driver
-            )];
-            if sizing_off {
-                lines.push(format!(
-                    "relais: set {}=<n> to size the host",
-                    greenharness_slots::host::SLOTS_ENV
-                ));
-            }
-            lines
+fn explain(answer: &Capacity, no_slots: Option<&NoSlots>) -> Vec<String> {
+    if let Some(no_slots) = no_slots {
+        let mut lines = vec![format!(
+            "relais: no host slots ({}); cap {}: free = {} - {} in flight",
+            no_slots.why(),
+            capacity::FALLBACK_CAP,
+            capacity::FALLBACK_CAP,
+            answer.held_by_driver
+        )];
+        if matches!(no_slots, NoSlots::SizingOff(_)) {
+            lines.push(format!(
+                "relais: set {}=<n> to size the host",
+                greenharness_slots::host::SLOTS_ENV
+            ));
         }
-        (None, Some(pool)) => vec![format!(
-            "relais: {}: cap {}, {} in flight, {} held by others, {} waiting: {} free",
-            pool.kind, pool.cap, pool.held_by_driver, pool.held_by_others, pool.waiting, pool.free
-        )],
-        (None, None) => Vec::new(),
+        return lines;
     }
+    answer
+        .pools
+        .iter()
+        .map(|pool| {
+            format!(
+                "relais: {}: cap {}, {} in flight, {} held by others, {} waiting: {} free",
+                pool.kind,
+                pool.cap,
+                pool.held_by_driver,
+                pool.held_by_others,
+                pool.waiting,
+                pool.free
+            )
+        })
+        .collect()
 }
 
 pub(crate) fn capacity_command(dir: Option<&Path>, format: Format) -> Result<CliOutcome, CliError> {
@@ -126,18 +164,23 @@ pub(crate) fn capacity_command(dir: Option<&Path>, format: Format) -> Result<Cli
         .collect();
     let holds = claim_store()?.holds(&key, now_unix()).map_err(claim_io)?;
     let flight = capacity::in_flight(&holds, &open);
-    let (slots, sizing_off) = read_slots();
-    let answer = capacity::judge(&flight, slots.as_ref().map_err(String::as_str));
-    // stderr first, so on a terminal the number is the last line; with
-    // `--json` stderr stays empty unless the pool is absent.
-    if format == Format::Text || answer.fallback.is_some() {
-        for line in explain(&answer, sizing_off) {
+    let (settings, settings_warning) = slot_settings();
+    let slots = read_slots(&settings);
+    let answer = capacity::judge(&flight, slots.as_ref().map_err(NoSlots::why));
+    // stderr first, so on a terminal the number is the last line. With
+    // `--json` stderr carries only what a caller must not miss: the
+    // fallback, and a machine.toml that could not be read.
+    if let Some(line) = settings_warning {
+        eprintln!("{line}");
+    }
+    if format == Format::Text || slots.is_err() {
+        for line in explain(&answer, slots.as_ref().err()) {
             eprintln!("{line}");
         }
     }
     let out = match format {
         Format::Text => format!("{}\n", answer.free),
-        Format::Json => format!("{}\n", serde_json::to_value(&answer).map_err(json_error)?),
+        Format::Json => format!("{}\n", serde_json::to_string(&answer).map_err(json_error)?),
     };
     print_stdout(&out)?;
     Ok(CliOutcome::Accepted)

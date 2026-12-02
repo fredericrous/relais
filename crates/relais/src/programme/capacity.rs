@@ -2,7 +2,9 @@
 //! the host's slot cap less the programme's tickets in flight and the
 //! slots other sessions hold, or, with no slot manager, one less the
 //! tickets in flight. Pure: the caller reads the claims and the slots, and
-//! this module only judges them.
+//! this module only judges them. The serialised field names of
+//! [`Capacity`] and [`Pool`] are the public `--json` contract of `relais
+//! programme capacity`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -70,10 +72,26 @@ pub struct Slots {
     pub source: String,
 }
 
+/// Which pool an answer is about. Only the laptop's exists; the cluster's
+/// waits on a pod launcher (t12).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PoolKind {
+    Laptop,
+}
+
+impl std::fmt::Display for PoolKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Laptop => f.write_str("laptop"),
+        }
+    }
+}
+
 /// One pool's answer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Pool {
-    pub kind: &'static str,
+    pub kind: PoolKind,
     pub cap: u32,
     pub held_by_driver: u32,
     pub held_by_others: u32,
@@ -141,7 +159,7 @@ pub fn judge(flight: &InFlight, slots: Result<&Slots, &str>) -> Capacity {
         held_by_driver: flight.count,
         fallback: None,
         pools: vec![Pool {
-            kind: "laptop",
+            kind: PoolKind::Laptop,
             cap: slots.cap,
             held_by_driver: flight.count,
             held_by_others: others,

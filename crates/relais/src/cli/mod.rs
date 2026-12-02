@@ -717,9 +717,10 @@ pub(crate) enum ProgrammeCommand {
     /// slots other sessions hold; a slot held by the session of a claim
     /// counts only beyond that session's claims. With no host slots (off,
     /// or the directory unusable) it is 1 less the tickets in flight, and
-    /// `fallback` says why. Read-only: no claim, no write, no fetch. The
-    /// explanation goes to stderr, before stdout; with `--json`, stderr is
-    /// empty unless the pool is absent. Exit 0 with a number, 1 when the
+    /// `fallback` says why. No claim, no fetch, no write to a programme
+    /// (the slots crate may create its empty slot directory). The
+    /// explanation goes to stderr, before stdout; with `--json`, stderr
+    /// carries only the fallback and a machine.toml that cannot be read. Exit 0 with a number, 1 when the
     /// claims cannot be read, 2 when the directory is not a programme's.
     Capacity {
         /// The programme directory, docs/programmes/<slug> (default: the

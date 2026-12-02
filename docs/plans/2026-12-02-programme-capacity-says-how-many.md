@@ -175,6 +175,14 @@ Both phases ship in one PR: Phase 1 alone changes no drive.
   slot; greengate's own `held` has the same view. Accepted, said in a
   code comment.
 
+- 2026-12-02 — Implementation review: an invalid or unreadable
+  machine.toml warns on stderr under `--json` too (it reads as the
+  defaults, and a caller must not miss it), so `--json` stderr carries the
+  fallback and that warning; tested. The runner and `relais doctor` keep
+  their own slot resolution beside `verify::host_queue_for`; moving them
+  onto it is a follow-up. A tombstoned session's claim still counts
+  (above), deliberate.
+
 ## Verification
 
 - Phase 1, binary tests (each pins `GREENGATE_HOST_SLOTS`,
@@ -183,31 +191,35 @@ Both phases ship in one PR: Phase 1 alone changes no drive.
   taken by the test process with `Waiter::new_in_on(dir, Sizing::Fixed(3),
   1, holder)`, its `session` set, and kept alive until the child exits):
   - no holders, no claims, cap 3 → stdout `3`, pool `{cap 3, 0, 0, free
-    3}`, `fallback` null → `no_holders_gives_the_whole_cap`
-  - cap 4, nothing held → `4` → `a_host_cap_other_than_3_gives_its_own_number`
+    3}`, `fallback` null → `no_holders_gives_the_whole_cap` → passes
+  - cap 4, nothing held → `4` → `a_host_cap_other_than_3_gives_its_own_number` → passes
   - one lease by session X, no claims → free 2, `held_by_others` 1 →
-    `a_holder_of_another_session_takes_a_slot`
+    `a_holder_of_another_session_takes_a_slot` → passes
   - a claim of t2 by S and a lease by S → free 2, `held_by_driver` 1,
-    `held_by_others` 0 → `a_holder_of_a_ticket_session_is_not_counted_twice`
+    `held_by_others` 0 → `a_holder_of_a_ticket_session_is_not_counted_twice` → passes; a second slot of S gives free 1
   - `GREENGATE_HOST_SLOTS=0` and one claim → `pools` `[]`, `fallback` set,
     free 0; no claim → 1; a slot directory that is a file → fallback too →
-    `no_slot_manager_falls_back_to_one`
+    `no_slot_manager_falls_back_to_one` → passes
   - a live claim on a closed ticket and one on an unknown id → free 3 →
-    `a_claim_on_a_closed_or_unknown_id_is_not_counted`
+    `a_claim_on_a_closed_or_unknown_id_is_not_counted` → passes
   - `--dir` not a programme directory → exit 2 with the loader's line; an
     unreadable claims directory → exit 1; `--json` stdout parses alone and
-    stderr is empty → `errors_and_json_contract`
+    stderr is empty → `errors_and_json_contract` → passes, a closed stdout exits 0 too; `shared_host_slots_is_honoured` (path, `"off"`, an invalid machine.toml warning) → passes
 - Phase 1, unit tests of the pure judgement over a small input struct
   (cap, holder sessions, unknown, waiting): unknown slots, handoff claims
   ignored, unparsed claim counted, saturation at 0, a session holding 3
-  slots with 2 claims at cap 3 → free 0
+  slots with 2 claims at cap 3 → free 0 → 7 unit tests pass
 - Phase 1, measured on this host with the worktree's built binary,
   `relais programme capacity --dir docs/programmes/drive-only --json`
   beside `greengate slots --json` and the drive-only claims: expected cap
   3, `held_by_driver` the live drive-only claims on open tickets, `free`
-  by the rule from the same reading; wall time under 1 s, recorded
+  by the rule from the same reading; wall time under 1 s, recorded →
+  cap 3, `held_by_driver` 3 (t11, t20, t24, all the driver's session),
+  `held_by_others` 0 (its 3 slots within its 3 claims), `free` 0, text
+  and `--json` agreeing; wall time missed: 0.98 to 1.33 s at load 54 on
+  the debug binary (`greengate slots --json` 0.06 s)
 - Phase 2: `the_programme_skill_drives_an_approved_map_to_its_end` passes
-  with the new phrase and without "3 minus"
+  with the new phrase and without "3 minus" → passes
 
 
 ## Outcome
