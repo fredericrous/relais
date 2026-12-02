@@ -682,19 +682,20 @@ pub(crate) enum ProgrammeCommand {
         #[arg(long)]
         no_fetch: bool,
     },
-    /// The next ticket to hand off to: the first unheld ready ticket of the
-    /// `--from` programme, never of another; exit 22 and `parked: …` when
-    /// there is none, then `ready elsewhere: <repo>:<slug> (<n> ready)` for
+    /// The drive to hand off to: `<repo> <slug> drive` and the ids of the
+    /// unheld ready tickets of the `--from` programme, never of another;
+    /// exit 22 and `parked: …` when there are none, then `ready elsewhere: <repo>:<slug> (<n> ready)` for
     /// each programme the person may start instead
     ///
-    /// Without `--from`, the first ticket of a programme with no ticket held.
-    /// Tickets for the person (`hitl`) and tickets due later are never
-    /// chosen. With `--claim` the choice is reserved as a `handoff` claim.
+    /// Without `--from`, the first programme with no ticket held. Tickets
+    /// for the person (`hitl`) and tickets due later are never listed.
+    /// Nothing is reserved: the driver claims each ticket itself, so
+    /// `--claim` only remains for older callers.
     Next {
         /// The programme just left, as `<repo>:<slug>`
         #[arg(long)]
         from: Option<String>,
-        /// Reserve the chosen ticket as a `handoff` claim
+        /// Accepted for older callers; reserves nothing
         #[arg(long)]
         claim: bool,
         /// Directory holding the repositories (default: the parent of the

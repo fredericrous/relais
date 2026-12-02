@@ -326,6 +326,10 @@ pub struct Pick {
     pub slug: String,
     pub id: String,
     pub name: String,
+    /// Every ticket the programme may start now, `(id, name)` in frontier
+    /// order, the chosen one first. A reservation lists only the ticket it
+    /// reserved.
+    pub ready: Vec<(String, String)>,
 }
 
 /// What `next` came to.

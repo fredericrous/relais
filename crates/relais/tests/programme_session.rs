@@ -103,6 +103,26 @@ impl World {
             .expect("relais runs")
     }
 
+    /// A `handoff` claim of `session` on `id`, as an older `next --claim`
+    /// wrote one before `next` named a drive.
+    fn handoff(&self, id: &str, session: &str) {
+        let repo = self.repo();
+        let common = relais::programme::load::git_common_dir(&repo).expect("common dir");
+        let key = relais::programme::claim::ClaimKey {
+            repo_key: relais::programme::claim::repo_key(&common),
+            slug: "p".to_string(),
+        };
+        let store = relais::programme::claim::Store::in_state_dir(&self.state);
+        let now = relais::programme::claim::now_unix();
+        let lock = store
+            .lock(&key, relais::programme::claim::LOCK_WAIT, now)
+            .expect("lock");
+        let display = repo.to_str().expect("utf8");
+        assert!(lock
+            .reserve_handoff(id, session, display, now)
+            .expect("reserve"));
+    }
+
     fn claim(&self, id: &str, session: &str) {
         let repo = self.repo();
         let out = self.run(&[
@@ -254,9 +274,7 @@ fn text_output_is_one_line_with_the_slug_ticket_and_kind() {
 #[test]
 fn a_handoff_of_the_previous_session_answers_as_previous() {
     let world = World::new("previous");
-    let root = world.root.to_str().expect("utf8");
-    let next = world.run(&["next", "--root", root, "--session", "sess-old", "--claim"]);
-    assert_eq!(next.status.code(), Some(0), "{}", text(&next.stderr));
+    world.handoff("t2", "sess-old");
     let answer =
         document(&world.session(&["--session", "sess-new", "--previous", "sess-old", "--json"]));
     assert_eq!(answer["programme"]["holder"], "previous");
@@ -348,10 +366,7 @@ fn a_dir_in_another_repository_falls_through_to_the_claims_own_repository() {
 #[test]
 fn a_work_claim_wins_over_a_handoff_held_at_the_same_time() {
     let world = World::new("both");
-    let root = world.root.to_str().expect("utf8");
-    let next = world.run(&["next", "--root", root, "--session", "sess-own", "--claim"]);
-    assert_eq!(next.status.code(), Some(0), "{}", text(&next.stderr));
-    assert!(text(&next.stdout).contains("t2"), "{}", text(&next.stdout));
+    world.handoff("t2", "sess-own");
     world.claim("t4", "sess-own");
     let answer = document(&world.session(&["--session", "sess-own", "--json"]));
     assert_eq!(answer["programme"]["kind"], "work");

@@ -1097,9 +1097,16 @@ pub(crate) fn claim_command(
     } = claim_target(slug, dir, &store, now)?;
     let repo = &state.repo;
     if !state.open.contains_key(id) {
+        // `next` prints `<repo> <slug> drive`: an older caller that reads
+        // its third field as a ticket id lands here.
+        let hint = if id == "drive" {
+            "\ndrive is not a ticket id: claim each id `relais programme next` lists after it"
+        } else {
+            ""
+        };
         return Err(CliError::Usage {
             detail: format!(
-                "{repo} {slug} {id}: no open ticket\nsee: relais programme show {}",
+                "{repo} {slug} {id}: no open ticket{hint}\nsee: relais programme show {}",
                 shell_quote(&programme_dir.to_string_lossy())
             ),
         });
@@ -1136,10 +1143,7 @@ pub(crate) fn claim_command(
                     holder_name(&holder)
                 );
                 eprintln!("{}", holder_details(&holder));
-                eprintln!(
-                    "next: relais programme next --from {}:{slug} --claim",
-                    state.repo
-                );
+                eprintln!("next: relais programme next --from {}:{slug}", state.repo);
                 eprintln!("to take it over (only when the person says so):");
                 eprintln!(
                     "relais programme claim {slug} {id}{} --steal",
@@ -1159,7 +1163,7 @@ pub(crate) fn claim_command(
         }
         Ok(claim::Taken::Refused { holder, age_secs }) => {
             eprintln!("relais: {}", held_line(&state, slug, id, &holder, age_secs));
-            eprintln!("next: relais programme next --from {repo}:{slug} --claim");
+            eprintln!("next: relais programme next --from {repo}:{slug}");
             eprintln!("to take it over (only when the person says so):");
             eprintln!(
                 "relais programme claim {slug} {id}{} --steal",
@@ -1924,25 +1928,22 @@ pub(crate) fn next_command(
                 })
         })
         .transpose()?;
-    let reserving = match reservation {
-        Reservation::Claim => Some(writing_session(session)?),
-        Reservation::Look => None,
-    };
-    let intent =
-        reserving
-            .as_deref()
-            .map_or(claim::Intent::Look, |session| claim::Intent::Reserve {
-                session,
-            });
+    // A drive line names the programme and its ready tickets; the driver
+    // claims each ticket under the session it starts for it (ADR-0092), so
+    // `--claim` is read for old callers and reserves nothing.
+    let intent = claim::Intent::Look;
+    if reservation == Reservation::Claim {
+        let _ = std::io::Write::write_all( // closed stderr must not panic a deprecation notice
+            &mut std::io::stderr(),
+            b"relais: next --claim is deprecated: it reserves nothing; claim each ticket with relais programme claim <slug> <id>\n",
+        );
+    }
     let root = match root {
         Some(root) => root.to_path_buf(),
         None => default_root()?,
     };
     let store = claim_store()?;
     let now = now_unix();
-    if let Some(session) = &reserving {
-        store.forget_ended(session).map_err(claim_io)?;
-    }
     let today = chrono::Local::now().date_naive();
     let all = load::repositories(&root).map_err(programme_error)?;
     let holds = par_map(&all, |repo| load::may_hold_programmes(repo));
@@ -1972,22 +1973,18 @@ pub(crate) fn next_command(
         }
     }
     let mut states = Vec::new();
-    let mut ticket_repos: BTreeMap<(String, String), TicketRepos> = BTreeMap::new();
     for (found, state) in founds.iter().zip(par_map(&founds, |found| {
         programme_state(found, &store, now)
     })) {
         match state {
-            Ok((state, repos)) => {
-                ticket_repos.insert((state.repo.clone(), state.slug.clone()), repos);
-                states.push(state);
-            }
+            Ok((state, _)) => states.push(state),
             Err(error) => {
                 eprintln!("relais: {}: {error}", found.dir().display());
                 load_failed = true;
             }
         }
     }
-    let mut from_state = match from {
+    let from_state = match from {
         Some((repo, slug)) => {
             let Some(position) = states
                 .iter()
@@ -2010,13 +2007,6 @@ pub(crate) fn next_command(
         }
         None => None,
     };
-    if reserving.is_some() {
-        let scope: Vec<&mut claim::ProgrammeState> = match from_state.as_mut() {
-            Some(state) => vec![state],
-            None => states.iter_mut().collect(),
-        };
-        set_plan_held_aside(scope, &ticket_repos, &store, now);
-    }
     // The same command, so a pasted retry claims for the same session.
     let retry = format!(
         "relais programme next{}{} --root {}{}{}",
@@ -2054,9 +2044,6 @@ pub(crate) fn next_command(
             | NodeError::Compensation { .. }),
         ) => return Err(super::ctx::node_error("choosing the next ticket", e)),
     };
-    if let Some(session) = &reserving {
-        refresh_session_best_effort(&shared, &store, session, now);
-    }
     match chosen {
         claim::Next::Pick(pick) => {
             let out = match format {
@@ -2065,12 +2052,25 @@ pub(crate) fn next_command(
                     json!({
                         "repo": pick.repo,
                         "slug": pick.slug,
-                        "id": pick.id,
-                        "name": pick.name,
-                        "claimed": reservation == Reservation::Claim,
+                        "drive": true,
+                        "ready": pick
+                            .ready
+                            .iter()
+                            .map(|(id, name)| json!({"id": id, "name": name}))
+                            .collect::<Vec<_>>(),
+                        "claimed": false,
                     })
                 ),
-                Format::Text => format!("{} {} {}\t{}\n", pick.repo, pick.slug, pick.id, pick.name),
+                Format::Text => format!(
+                    "{} {} drive\t{}\n",
+                    pick.repo,
+                    pick.slug,
+                    pick.ready
+                        .iter()
+                        .map(|(id, _)| id.as_str())
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                ),
             };
             print_stdout(&out)?;
             Ok(CliOutcome::Accepted)
@@ -2099,64 +2099,6 @@ pub(crate) fn next_command(
             print_stdout(&parked_output(next_due, &elsewhere, partial, format))?;
             Ok(CliOutcome::Parked)
         }
-    }
-}
-
-/// `next --claim`: one question to the board for every open ticket of the
-/// programmes `next` may enter, then each ticket it names a holder for is
-/// treated like one a `prog/` branch works: it leaves the ready list, and its
-/// programme counts as occupied. A ticket this session holds, or that a
-/// branch or a claim already holds (this session's own claims included),
-/// is not asked about.
-fn set_plan_held_aside(
-    scope: Vec<&mut claim::ProgrammeState>,
-    ticket_repos: &BTreeMap<(String, String), TicketRepos>,
-    store: &claim::Store,
-    now: i64,
-) {
-    let mut repos = BTreeSet::new();
-    let mut asked: Vec<(usize, String, String)> = Vec::new();
-    for (position, state) in scope.iter().enumerate() {
-        // An unreadable claim directory is reported by `claim::next` itself.
-        let held = store.held_ids(&state.key, now).unwrap_or_default();
-        let Some(repos_of) = ticket_repos.get(&(state.repo.clone(), state.slug.clone())) else {
-            continue;
-        };
-        for (id, wanted) in repos_of {
-            if state.branch_held.contains(id) || held.contains(id) || !state.open.contains_key(id) {
-                continue;
-            }
-            repos.extend(wanted.iter().cloned());
-            asked.push((
-                position,
-                id.clone(),
-                plan_holder::ticket_key(&state.repo, &state.slug, id),
-            ));
-        }
-    }
-    if asked.is_empty() {
-        return;
-    }
-    let repos: Vec<String> = repos.into_iter().collect();
-    let keys: Vec<String> = asked.iter().map(|(_, _, key)| key.clone()).collect();
-    let Some(entries) = ask_plan_holders(&repos, &keys, "the candidates") else {
-        return;
-    };
-    let mut scope = scope;
-    for (position, id, key) in asked {
-        let state = &mut *scope[position];
-        let own_branch = format!("prog/{}/{id}", state.slug);
-        let Some(holder) = first_holder(&entries, &key, &own_branch) else {
-            continue;
-        };
-        eprintln!(
-            "relais: skipped {} {} {id}: held by {}",
-            state.repo,
-            state.slug,
-            holder_name(&holder)
-        );
-        state.ready.retain(|ticket| ticket.id != id);
-        state.branch_held.insert(id);
     }
 }
 

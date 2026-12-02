@@ -147,12 +147,32 @@ impl World {
     }
 }
 
+impl World {
+    /// A `handoff` claim of `session` on `id`, as `next --claim` wrote one
+    /// before a drive named the programme (an old relais still may).
+    fn reserve(&self, repo: &str, slug: &str, id: &str, session: &str) {
+        let dir = self.root.join(repo);
+        let common = relais::programme::load::git_common_dir(&dir).expect("common dir");
+        let key = ClaimKey {
+            repo_key: claim::repo_key(&common),
+            slug: slug.to_string(),
+        };
+        let store = Store::in_state_dir(&self.state);
+        let now = claim::now_unix();
+        let lock = store.lock(&key, claim::LOCK_WAIT, now).expect("lock");
+        let display = dir.to_str().expect("utf8");
+        assert!(lock
+            .reserve_handoff(id, session, display, now)
+            .expect("reserve"));
+    }
+}
+
 fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
 #[test]
-fn a_claim_on_the_first_candidate_makes_next_take_the_second() {
+fn next_names_the_drive_with_every_ready_ticket_no_claim_holds_and_reserves_nothing() {
     let world = World::new("second");
     world.programme(
         "alpha",
@@ -161,32 +181,102 @@ fn a_claim_on_the_first_candidate_makes_next_take_the_second() {
             ("t1", "afk", None),
             ("t2", "afk", None),
             ("t3", "afk", None),
+            ("person", "hitl", None),
+            ("later", "afk", Some("2999-01-01")),
         ],
     );
     let held = world.claim("alpha", "p", "t1", "session-held-by-someone");
     assert_eq!(held.status.code(), Some(0), "{}", text(&held.stderr));
+    let before = claim_files(&world);
 
-    let out = world.next("me", &["--from", "alpha:p", "--claim"]);
+    let out = world.next("me", &["--from", "alpha:p"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
-    assert_eq!(text(&out.stdout), "alpha p t2\tt2\n");
+    assert_eq!(text(&out.stdout), "alpha p drive\tt2 t3\n");
+    assert_eq!(text(&out.stderr), "");
 
-    let json = world.next("me2", &["--from", "alpha:p", "--claim", "--json"]);
+    // Twice, by two sessions, `--claim` or not: the same line, no claim written.
+    let again = world.next("you", &["--from", "alpha:p", "--claim"]);
+    assert_eq!(text(&again.stdout), "alpha p drive\tt2 t3\n");
     assert!(
-        text(&json.stdout).contains("\"id\":\"t3\""),
+        text(&again.stderr).contains("next --claim is deprecated: it reserves nothing"),
         "{}",
-        text(&json.stdout)
+        text(&again.stderr)
+    );
+    assert_eq!(claim_files(&world), before, "nothing is reserved");
+    assert_eq!(text(&again.stdout), text(&out.stdout));
+    // An old caller's parse of the third field: `drive` is no ticket.
+    let old = world.claim("alpha", "p", "drive", "me");
+    assert_eq!(old.status.code(), Some(2), "{}", text(&old.stderr));
+    assert!(
+        text(&old.stderr).contains("drive is not a ticket id"),
+        "{}",
+        text(&old.stderr)
+    );
+    assert_eq!(claim_files(&world), before);
+    // A busy lock does not stop `next`: it takes none.
+    let lock = greenlift_core::procs::LockFile::try_acquire(
+        &claim_files(&world)[0]
+            .parent()
+            .expect("slug dir")
+            .join(".lock"),
+    )
+    .expect("opens")
+    .expect("free");
+    let busy = world.next("me", &["--from", "alpha:p", "--claim"]);
+    assert_eq!(busy.status.code(), Some(0), "{}", text(&busy.stderr));
+    assert_eq!(text(&busy.stdout), text(&out.stdout));
+    assert_eq!(claim_files(&world), before);
+    drop(lock);
+
+    let json = world.next("me", &["--from", "alpha:p", "--json"]);
+    let shape: serde_json::Value = serde_json::from_slice(&json.stdout).expect("json");
+    assert_eq!(
+        shape,
+        serde_json::json!({
+            "repo": "alpha",
+            "slug": "p",
+            "drive": true,
+            "ready": [{"id": "t2", "name": "t2"}, {"id": "t3", "name": "t3"}],
+            "claimed": false,
+        })
     );
 
-    let parked = world.next("me3", &["--from", "alpha:p", "--claim"]);
+    // The list is advisory: another session wins t2 after `next` named it.
+    assert_eq!(
+        world.claim("alpha", "p", "t2", "other").status.code(),
+        Some(0)
+    );
+    assert_eq!(
+        world.claim("alpha", "p", "t2", "driver").status.code(),
+        Some(3)
+    );
+    // A driver that claimed the rest leaves nothing: exit 22 keeps its meaning.
+    assert_eq!(
+        world.claim("alpha", "p", "t3", "driver").status.code(),
+        Some(0)
+    );
+    let parked = world.next("me", &["--from", "alpha:p"]);
     assert_eq!(parked.status.code(), Some(22));
-    assert_eq!(text(&parked.stdout), "parked: nothing due\n");
-    let parked_json = world.next("me3", &["--from", "alpha:p", "--json"]);
+    assert_eq!(text(&parked.stdout), "parked: next due 2999-01-01\n");
+    let parked_json = world.next("me", &["--from", "alpha:p", "--json"]);
     assert_eq!(parked_json.status.code(), Some(22));
     let shape: serde_json::Value = serde_json::from_slice(&parked_json.stdout).expect("json");
     assert_eq!(
         shape,
-        serde_json::json!({"parked": true, "next_due": null, "elsewhere": [], "elsewhere_partial": false})
+        serde_json::json!({"parked": true, "next_due": "2999-01-01", "elsewhere": [], "elsewhere_partial": false})
     );
+}
+
+#[test]
+fn without_from_next_names_the_drive_of_the_first_programme_with_nothing_held() {
+    let world = World::new("anywhere");
+    world.programme("alpha", "p", &[("t1", "afk", None), ("t2", "afk", None)]);
+    world.programme("beta", "q", &[("u1", "afk", None)]);
+    let held = world.claim("alpha", "p", "t1", "someone");
+    assert_eq!(held.status.code(), Some(0), "{}", text(&held.stderr));
+    let out = world.next("me", &[]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "beta q drive\tu1\n");
 }
 
 #[test]
@@ -200,7 +290,7 @@ fn an_exhausted_from_programme_parks_and_lists_the_others_in_order_without_claim
     assert_eq!(held.status.code(), Some(0), "{}", text(&held.stderr));
     let before = claim_files(&world);
 
-    let out = world.next("me", &["--from", "alpha:p", "--claim"]);
+    let out = world.next("me", &["--from", "alpha:p"]);
     assert_eq!(out.status.code(), Some(22), "{}", text(&out.stderr));
     // Soonest due first, then most ready, then name; pasteable into --from.
     assert_eq!(
@@ -213,7 +303,7 @@ fn an_exhausted_from_programme_parks_and_lists_the_others_in_order_without_claim
     assert_eq!(text(&out.stderr), "");
     assert_eq!(claim_files(&world), before, "nothing is reserved elsewhere");
 
-    let json = world.next("me", &["--from", "alpha:p", "--claim", "--json"]);
+    let json = world.next("me", &["--from", "alpha:p", "--json"]);
     assert_eq!(json.status.code(), Some(22));
     let shape: serde_json::Value = serde_json::from_slice(&json.stdout).expect("json");
     assert_eq!(
@@ -228,42 +318,6 @@ fn an_exhausted_from_programme_parks_and_lists_the_others_in_order_without_claim
             ],
             "elsewhere_partial": false,
         })
-    );
-    assert_eq!(claim_files(&world), before);
-}
-
-#[test]
-fn a_busy_from_lock_exits_1_with_the_retry_and_claims_nothing_elsewhere() {
-    let world = World::new("busy-from");
-    world.programme("alpha", "p", &[("t1", "afk", None)]);
-    world.programme("beta", "q", &[("q1", "afk", None)]);
-    let first = world.claim("alpha", "p", "t1", "someone-else");
-    assert_eq!(first.status.code(), Some(0), "{}", text(&first.stderr));
-    let before = claim_files(&world);
-    let _held = greenlift_core::procs::LockFile::try_acquire(&slug_lock_path(&world, "p"))
-        .expect("opens")
-        .expect("free");
-    let out = world.next("me", &["--from", "alpha:p", "--claim"]);
-    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
-    assert_eq!(text(&out.stdout), "");
-    let stderr = text(&out.stderr);
-    // The programme skill retries `next`'s exit 1 only on this wording.
-    assert!(stderr.contains("stayed held for"), "{stderr}");
-    assert!(
-        stderr.contains("next: relais programme next --from alpha:p --claim --root"),
-        "{stderr}"
-    );
-    // The retry is the same command: it claims for the same session.
-    assert!(
-        stderr.contains("--claim --root") && stderr.contains(" --session me"),
-        "{stderr}"
-    );
-    let json = world.next("me", &["--from", "alpha:p", "--claim", "--json"]);
-    assert_eq!(json.status.code(), Some(1), "{}", text(&json.stderr));
-    assert!(
-        text(&json.stderr).contains(" --session me --json"),
-        "{}",
-        text(&json.stderr)
     );
     assert_eq!(claim_files(&world), before);
 }
@@ -303,7 +357,7 @@ fn a_refused_claim_exits_3_with_an_empty_stdout_and_the_ways_forward() {
     assert!(stderr.contains("holder-s"), "{stderr}");
     assert!(!stderr.contains("holder-session-1"), "{stderr}");
     assert!(
-        stderr.contains("next: relais programme next --from alpha:p --claim"),
+        stderr.contains("next: relais programme next --from alpha:p"),
         "{stderr}"
     );
     assert!(
@@ -392,8 +446,7 @@ fn a_lock_that_stays_held_exits_1_naming_the_lock_and_the_retry() {
 fn two_concurrent_takeovers_of_one_handoff_claim_give_one_winner() {
     let world = Arc::new(World::new("takeover"));
     world.programme("alpha", "p", &[("t1", "afk", None)]);
-    let reserved = world.next("old", &["--from", "alpha:p", "--claim"]);
-    assert_eq!(reserved.status.code(), Some(0));
+    world.reserve("alpha", "p", "t1", "old");
     let barrier = Arc::new(Barrier::new(2));
     let handles: Vec<_> = ["racer-a", "racer-b"]
         .into_iter()
@@ -675,17 +728,6 @@ fn a_released_claim_lets_the_ticket_back_onto_the_frontier() {
     );
 }
 
-fn slug_lock_path(world: &World, slug: &str) -> PathBuf {
-    std::fs::read_dir(world.state.join("claims"))
-        .expect("claims dir")
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| path.is_dir())
-        .map(|path| path.join(slug).join(".lock"))
-        .find(|path| path.is_file())
-        .expect("the slug lock file")
-}
-
 #[test]
 fn a_claim_prints_the_ticket_as_repo_slug_id_on_stderr() {
     let world = World::new("wording");
@@ -713,39 +755,6 @@ fn a_claim_prints_the_ticket_as_repo_slug_id_on_stderr() {
             "to take it over (only when the person says so):\nrelais programme claim p t1"
         ),
         "{stderr}"
-    );
-}
-
-#[test]
-fn next_claim_run_twice_by_one_session_names_the_same_ticket() {
-    let world = World::new("idempotent");
-    world.programme("alpha", "p", &[("t1", "afk", None), ("t2", "afk", None)]);
-    let first = world.next("me", &["--from", "alpha:p", "--claim"]);
-    let second = world.next("me", &["--from", "alpha:p", "--claim"]);
-    assert_eq!(first.status.code(), Some(0), "{}", text(&first.stderr));
-    assert_eq!(text(&first.stdout), "alpha p t1\tt1\n");
-    assert_eq!(text(&second.stdout), text(&first.stdout));
-    let other = world.next("you", &["--from", "alpha:p", "--claim"]);
-    assert_eq!(text(&other.stdout), "alpha p t2\tt2\n");
-}
-
-#[test]
-fn a_busy_lock_in_another_programme_leaves_next_claim_at_exit_0_with_its_pick() {
-    let world = World::new("busy-refresh");
-    world.programme("alpha", "p", &[("t1", "afk", None)]);
-    world.programme("beta", "q", &[("b1", "afk", None)]);
-    let own = world.claim("beta", "q", "b1", "me");
-    assert_eq!(own.status.code(), Some(0), "{}", text(&own.stderr));
-    let _held = greenlift_core::procs::LockFile::try_acquire(&slug_lock_path(&world, "q"))
-        .expect("opens")
-        .expect("free");
-    let out = world.next("me", &["--from", "alpha:p", "--claim"]);
-    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
-    assert_eq!(text(&out.stdout), "alpha p t1\tt1\n");
-    assert!(
-        text(&out.stderr).contains("warning"),
-        "{}",
-        text(&out.stderr)
     );
 }
 
@@ -794,47 +803,6 @@ fn a_from_programme_that_fails_to_load_exits_1_and_only_a_failed_load_without_fr
         text(&would_park.stderr)
     );
     assert_eq!(text(&would_park.stdout), "");
-}
-
-#[test]
-fn two_next_claim_processes_started_together_never_share_a_ticket_and_the_second_parks() {
-    for round in 0..5 {
-        let world = Arc::new(World::new(&format!("procs-{round}")));
-        world.programme("alpha", "alpha", &[("a1", "afk", None)]);
-        world.programme("beta", "beta", &[("b1", "afk", None)]);
-        let barrier = Arc::new(Barrier::new(2));
-        let handles: Vec<_> = ["racer-a", "racer-b"]
-            .into_iter()
-            .map(|session| {
-                let (world, barrier) = (Arc::clone(&world), Arc::clone(&barrier));
-                std::thread::spawn(move || {
-                    barrier.wait();
-                    world.next(session, &["--from", "alpha:alpha", "--claim"])
-                })
-            })
-            .collect();
-        let outputs: Vec<Output> = handles
-            .into_iter()
-            .map(|handle| handle.join().expect("thread"))
-            .collect();
-        let mut results: Vec<(Option<i32>, String)> = outputs
-            .iter()
-            .map(|out| (out.status.code(), text(&out.stdout)))
-            .collect();
-        results.sort();
-        assert_eq!(
-            results,
-            [
-                (Some(0), "alpha alpha a1\ta1\n".to_string()),
-                (
-                    Some(22),
-                    "parked: nothing due\nready elsewhere: beta:beta (1 ready)\n".to_string()
-                ),
-            ],
-            "round {round}: {}",
-            outputs.iter().map(|o| text(&o.stderr)).collect::<String>()
-        );
-    }
 }
 
 // --- f12: a relayed session holds its ticket (`relais programme adopt`) ---
@@ -892,13 +860,7 @@ fn a_relayed_session_that_adopts_its_handoff_keeps_the_ticket_past_the_handoff_h
     let world = World::new("adopt-1121");
     world.programme("alpha", "p", &[("t19", "afk", None), ("t20", "afk", None)]);
     // 05:21: A reserves t19 for its successor and clears.
-    let reserved = world.next(OLD, &["--from", "alpha:p", "--claim"]);
-    assert_eq!(
-        text(&reserved.stdout),
-        "alpha p t19\tt19\n",
-        "{}",
-        text(&reserved.stderr)
-    );
+    world.reserve("alpha", "p", "t19", OLD);
     // 05:22: B starts on the relayed prompt; the plugin adopts, B's agent claims nothing.
     let adopted = world.adopt(OLD, NEW);
     assert_eq!(adopted.status.code(), Some(0), "{}", text(&adopted.stderr));
@@ -910,10 +872,10 @@ fn a_relayed_session_that_adopts_its_handoff_keeps_the_ticket_past_the_handoff_h
     // Three hours on, past the 2 h handoff hold.
     world.age_claims(3 * 3600);
     // 08:36: another session's boundary does not reserve t19.
-    let other = world.next("cccccccc-other", &["--from", "alpha:p", "--claim"]);
+    let other = world.next("cccccccc-other", &["--from", "alpha:p"]);
     assert_eq!(
         text(&other.stdout),
-        "alpha p t20\tt20\n",
+        "alpha p drive\tt20\n",
         "{}",
         text(&other.stderr)
     );
@@ -931,7 +893,7 @@ fn a_relayed_session_that_adopts_its_handoff_keeps_the_ticket_past_the_handoff_h
 fn a_successor_that_claims_itself_still_takes_the_handoff_over_and_adopt_then_finds_nothing() {
     let world = World::new("adopt-claim");
     world.programme("alpha", "p", &[("t1", "afk", None)]);
-    world.next(OLD, &["--from", "alpha:p", "--claim"]);
+    world.reserve("alpha", "p", "t1", OLD);
     let claimed = world.claim("alpha", "p", "t1", NEW);
     assert_eq!(claimed.status.code(), Some(0), "{}", text(&claimed.stderr));
     assert!(
@@ -954,7 +916,7 @@ fn a_successor_that_claims_itself_still_takes_the_handoff_over_and_adopt_then_fi
 fn a_handoff_another_session_took_over_stays_with_it_and_adopt_is_silent_twice() {
     let world = World::new("adopt-taken");
     world.programme("alpha", "p", &[("t1", "afk", None)]);
-    world.next(OLD, &["--from", "alpha:p", "--claim"]);
+    world.reserve("alpha", "p", "t1", OLD);
     let taken = world.claim("alpha", "p", "t1", "eeeeeeee-first");
     assert_eq!(taken.status.code(), Some(0), "{}", text(&taken.stderr));
     for _ in 0..2 {
@@ -987,7 +949,7 @@ fn copy_handoff(world: &World, id: &str, repo: Option<&Path>) {
 fn adopt_takes_the_open_handoff_and_skips_the_one_on_a_closed_ticket() {
     let world = World::new("adopt-closed");
     world.programme("alpha", "p", &[("t1", "afk", None), ("t2", "afk", None)]);
-    world.next(OLD, &["--from", "alpha:p", "--claim"]);
+    world.reserve("alpha", "p", "t1", OLD);
     copy_handoff(&world, "t2", None);
     copy_handoff(&world, "t3", None);
     let t1 = world.root.join("alpha/docs/programmes/p/t1.md");
@@ -1016,7 +978,7 @@ fn adopt_takes_the_open_handoff_and_skips_the_one_on_a_closed_ticket() {
 fn a_handoff_recorded_in_a_removed_worktree_is_adopted_through_the_primary_checkout() {
     let world = World::new("adopt-wt");
     world.programme("alpha", "p", &[("t1", "afk", None), ("t2", "afk", None)]);
-    world.next(OLD, &["--from", "alpha:p", "--claim"]);
+    world.reserve("alpha", "p", "t1", OLD);
     copy_handoff(&world, "t2", Some(&world.root.join("alpha-wt-gone")));
     let adopted = world.adopt(OLD, NEW);
     assert_eq!(adopted.status.code(), Some(0), "{}", text(&adopted.stderr));
@@ -1035,7 +997,7 @@ fn a_handoff_recorded_in_a_removed_worktree_is_adopted_through_the_primary_check
 fn a_handoff_whose_repository_is_gone_is_not_adopted_and_adopt_exits_0() {
     let world = World::new("adopt-gone");
     world.programme("alpha", "p", &[("t1", "afk", None), ("t2", "afk", None)]);
-    world.next(OLD, &["--from", "alpha:p", "--claim"]);
+    world.reserve("alpha", "p", "t1", OLD);
     copy_handoff(&world, "t2", Some(&world.root.join("nowhere")));
     let adopted = world.adopt(OLD, NEW);
     assert_eq!(adopted.status.code(), Some(0), "{}", text(&adopted.stderr));
@@ -1196,7 +1158,7 @@ fn a_plan_on_another_branch_holds_the_ticket_and_claim_exits_3_with_the_holder_l
         lines.next(),
         Some("  worktree: /w/greenbelay-wt-size-notice (session live), last commit 1h ago")
     );
-    assert!(stderr.contains("next: relais programme next --from alpha:p --claim"));
+    assert!(stderr.contains("next: relais programme next --from alpha:p"));
     assert!(stderr.contains("relais programme claim p t1") && stderr.contains("--steal"));
     let calls = fake.calls();
     assert_eq!(calls.len(), 1, "{calls:?}");
@@ -1282,70 +1244,6 @@ fn a_pointer_with_the_same_plan_id_is_exempt_and_another_plan_id_holds() {
     let out = command.output().expect("relais runs");
     assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
     assert!(text(&out.stderr).contains("held by alpha:feat/canonical"));
-}
-
-#[test]
-fn next_claim_skips_a_ticket_a_plan_holds_and_reserves_the_next() {
-    let world = one_ticket_world("plan-next");
-    let fake = world.fake_board(&board_with("/w/other", "feat/x", "alpha:p/t1", Some("p-1")));
-    let mut command = world.command(&[
-        "next",
-        "--root",
-        world.root.to_str().expect("utf8"),
-        "--session",
-        "me",
-        "--from",
-        "alpha:p",
-        "--claim",
-    ]);
-    fake.on_path(&mut command);
-    let out = command.output().expect("relais runs");
-    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
-    assert_eq!(text(&out.stdout), "alpha p t2\tt2\n");
-    assert!(text(&out.stderr).contains("skipped alpha p t1: held by alpha:feat/x"));
-    let calls = fake.calls();
-    assert_eq!(calls.len(), 1, "one call for every candidate: {calls:?}");
-    assert!(calls[0].contains("--ticket alpha:p/t1") && calls[0].contains("--ticket alpha:p/t2"));
-}
-
-#[test]
-fn without_from_a_programme_with_a_plan_held_ticket_is_occupied() {
-    let world = World::new("plan-occupied");
-    world.programme("alpha", "p", &[("t1", "afk", None), ("t2", "afk", None)]);
-    world.programme("beta", "q", &[("u1", "afk", None)]);
-    let fake = world.fake_board(&board_with("/w/other", "feat/x", "alpha:p/t1", Some("p-1")));
-    let mut command = world.command(&[
-        "next",
-        "--root",
-        world.root.to_str().expect("utf8"),
-        "--session",
-        "me",
-        "--claim",
-    ]);
-    fake.on_path(&mut command);
-    let out = command.output().expect("relais runs");
-    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
-    assert_eq!(text(&out.stdout), "beta q u1\tu1\n");
-}
-
-#[test]
-fn without_from_a_plan_held_ticket_the_person_owns_still_occupies_its_programme() {
-    let world = World::new("plan-occupied-person");
-    world.programme("alpha", "p", &[("t1", "hitl", None), ("t2", "afk", None)]);
-    world.programme("beta", "q", &[("u1", "afk", None)]);
-    let fake = world.fake_board(&board_with("/w/other", "feat/x", "alpha:p/t1", Some("p-1")));
-    let mut command = world.command(&[
-        "next",
-        "--root",
-        world.root.to_str().expect("utf8"),
-        "--session",
-        "me",
-        "--claim",
-    ]);
-    fake.on_path(&mut command);
-    let out = command.output().expect("relais runs");
-    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
-    assert_eq!(text(&out.stdout), "beta q u1\tu1\n");
 }
 
 #[test]

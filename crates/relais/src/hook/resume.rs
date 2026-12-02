@@ -536,15 +536,30 @@ pub fn render(
     }
 
     let shown_programmes = programmes_shown(shown);
-    if !shown_programmes.is_empty() {
-        text.push_str("read a ticket from:\n");
+    // A programme is run by a driver (ADR-0092): the line names the drive,
+    // never one ticket, over the tickets that may start now.
+    let drives: Vec<(&Found, Vec<&str>)> = shown_programmes
+        .iter()
+        .map(|position| {
+            (
+                &ready.found[*position],
+                startable_ids(ready, *position, today),
+            )
+        })
+        .filter(|(_, ids)| !ids.is_empty())
+        .collect();
+    if !drives.is_empty() {
+        text.push_str("drive:\n");
     }
-    for (position, first_id) in &shown_programmes {
-        let found = &ready.found[*position];
+    for (found, ids) in &drives {
         text.push_str(&format!(
-            "- {}: {}\n",
+            "- {}: {} ready: resume {} {} drive: {}; tickets in {}\n",
             found.slug,
-            ticket_locator(found, first_id)
+            ids.len(),
+            shell_quote(&repo_name(&found.repo)),
+            shell_quote(&found.slug),
+            ids.join(" "),
+            ticket_locator(found, ids[0])
         ));
     }
 
@@ -553,7 +568,7 @@ pub fn render(
         .chain(
             shown_programmes
                 .iter()
-                .map(|(position, _)| &ready.found[*position])
+                .map(|position| &ready.found[*position])
                 .filter(|found| pinned.is_none_or(|pin| pin.slug != found.slug))
                 .filter(|found| handoff_in(found)),
         )
@@ -567,14 +582,23 @@ pub fn render(
     Some(text)
 }
 
-/// The programmes with a shown ticket, in order of first appearance, each
-/// with the id of its first shown ticket.
-fn programmes_shown(shown: &[&ReadyRow]) -> Vec<(usize, String)> {
+/// The programmes with a shown ticket, in order of first appearance.
+fn programmes_shown(shown: &[&ReadyRow]) -> Vec<usize> {
     let mut seen = BTreeSet::new();
     shown
         .iter()
         .filter(|row| seen.insert(row.programme))
-        .map(|row| (row.programme, row.id.clone()))
+        .map(|row| row.programme)
+        .collect()
+}
+
+/// The ids of the tickets of `ready.found[programme]` that may start now: unheld, for no one but
+/// an agent, and not due later than `today`; hidden rows count.
+fn startable_ids(ready: &Ready, programme: usize, today: NaiveDate) -> Vec<&str> {
+    unheld_rows(ready)
+        .filter(|row| row.programme == programme)
+        .filter(|row| row.afk && row.due.is_none_or(|due| due <= today))
+        .map(|row| row.id.as_str())
         .collect()
 }
 
@@ -690,6 +714,7 @@ mod tests {
             id: id.to_string(),
             name: name.to_string(),
             due,
+            afk: true,
             held: None,
         }
     }
@@ -940,17 +965,67 @@ mod tests {
         let text = render_of(&ready, false);
         assert!(
             text.contains(&format!(
-                "- alpha: {}\n",
+                "- alpha: 1 ready: resume repo alpha drive: t1; tickets in {}\n",
                 programme_dir("/work/repo", "alpha").display()
             )),
             "{text}"
         );
         assert!(
             text.contains(
-                "- beta: git -C '/work/my repo' show origin/main:docs/programmes/beta/t2.md\n"
+                "- beta: 1 ready: resume 'my repo' beta drive: t2; tickets in git -C '/work/my repo' show origin/main:docs/programmes/beta/t2.md\n"
             ),
             "{text}"
         );
+    }
+
+    #[test]
+    fn the_drive_line_counts_only_what_may_start_and_names_no_single_ticket() {
+        let mut person = row(0, "alpha", "t3", "Mine", None);
+        person.afk = false;
+        let ready = ready_of(
+            two_programmes(),
+            vec![
+                row(0, "alpha", "t1", "A", None),
+                row(0, "alpha", "t2", "B", Some(day(2026, 11, 17))),
+                person,
+                row(0, "alpha", "t4", "Later", Some(day(2026, 11, 18))),
+                held_row("t5", "someone", 60),
+                row(1, "beta", "t9", "C", None),
+            ],
+        );
+        let text = render_of(&ready, false);
+        assert!(
+            text.contains("drive:\n- alpha: 2 ready: resume repo alpha drive: t1 t2; tickets in "),
+            "{text}"
+        );
+        assert!(!text.contains("read a ticket from"), "{text}");
+        // Held by a session: the driver's own running ticket is not offered again.
+        assert!(!text.contains("t5;") && !text.contains("t2 t5"), "{text}");
+        let line = text
+            .lines()
+            .find(|line| line.starts_with("- alpha: 2 ready"))
+            .expect("the drive line");
+        assert!(
+            line.starts_with("- alpha: 2 ready: resume repo alpha drive: t1 t2; tickets in "),
+            "{line}"
+        );
+    }
+
+    #[test]
+    fn two_repositories_sharing_a_slug_keep_their_own_ids() {
+        let founds = vec![found("p", Source::WorkingTree), {
+            let mut other = found("p", Source::WorkingTree);
+            other.repo = PathBuf::from("/work/other");
+            other
+        }];
+        let ready = ready_of(
+            founds,
+            vec![row(0, "p", "a1", "A", None), row(1, "p", "b1", "B", None)],
+        );
+        let text = render_of(&ready, false);
+        assert!(text.contains("resume repo p drive: a1;"), "{text}");
+        assert!(text.contains("resume other p drive: b1;"), "{text}");
+        assert!(!text.contains("a1 b1"), "{text}");
     }
 
     #[test]
@@ -1366,7 +1441,7 @@ mod tests {
             text.contains("handoff:\n- prog: the ## Handoff in "),
             "{text}"
         );
-        assert!(!text.contains("read a ticket from:"), "{text}");
+        assert!(!text.contains("drive:\n"), "{text}");
     }
 
     #[test]
@@ -1418,7 +1493,7 @@ mod tests {
         assert_eq!(
             plain,
             format!(
-                "relais/programmes: 1 ready in /work/repo:\n- p0 t1: A\nread a ticket from:\n- p0: {}\nhandoff:\n- p0: the ## Handoff in {} says where the last session stopped (relais-handoff/1)\n",
+                "relais/programmes: 1 ready in /work/repo:\n- p0 t1: A\ndrive:\n- p0: 1 ready: resume repo p0 drive: t1; tickets in {}\nhandoff:\n- p0: the ## Handoff in {} says where the last session stopped (relais-handoff/1)\n",
                 programme_dir("/work/repo", "p0").display(),
                 programme_dir("/work/repo", "p0").join("map.md").display()
             )

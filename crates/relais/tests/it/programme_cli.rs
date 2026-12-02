@@ -1663,7 +1663,17 @@ fn the_printed_locators_retrieve_the_copy_each_programme_was_selected_from() {
     );
     assert!(context.contains("- ghost G: Ghost ticket G\n"), "{context}");
 
-    let tickets = locators(&context, "read a ticket from:");
+    let tickets: Vec<(String, String)> = locators(&context, "drive:")
+        .into_iter()
+        .map(|(slug, line)| {
+            let (drive, locator) = line.split_once("; tickets in ").expect("a locator");
+            assert!(
+                drive.contains(" drive: ") && drive.contains("ready: resume "),
+                "{context}"
+            );
+            (slug, locator.to_string())
+        })
+        .collect();
     let demo = &tickets
         .iter()
         .find(|(slug, _)| slug == "demo")
