@@ -49,10 +49,10 @@ use self::plan::{plan_command, PlanFormat};
 use self::programme::{
     adopt_command as programme_adopt_command, check_command as programme_check_command,
     claim_command as programme_claim_command, frontier_command as programme_frontier_command,
-    list_command as programme_list_command, next_command as programme_next_command,
-    release_command as programme_release_command, session_command as programme_session_command,
-    show_command as programme_show_command, Fetch, Format, Listing,
-    Reservation as ProgrammeReservation,
+    launch_command as programme_launch_command, list_command as programme_list_command,
+    next_command as programme_next_command, release_command as programme_release_command,
+    session_command as programme_session_command, show_command as programme_show_command, Fetch,
+    Format, LaunchArgs as ProgrammeLaunchArgs, Listing, Reservation as ProgrammeReservation,
 };
 use self::protocol::{announce_unstarted, open_protocol};
 use self::recipe::{
@@ -583,6 +583,43 @@ pub(crate) enum ProgrammeCommand {
         /// Take the ticket over from a live session's `work` claim
         #[arg(long)]
         steal: bool,
+    },
+    /// Start a ticket the driver claimed as an independent headless session,
+    /// wait for it to end, and print its `DONE <PR>` or `HELD <reason>` line
+    ///
+    /// The ticket's live claim must be the driver's `work` claim (else exit
+    /// 3, nothing launched). It is handed to a fresh session id, then
+    /// `claude -p <brief> --session-id <id> --output-format json` runs in
+    /// the map's repository, in its own session, with stdout in
+    /// `<state dir>/launches/<id>.json`: a launcher that is killed leaves the
+    /// ticket running. `RELAIS_LAUNCHER` names another program to run
+    /// instead of `claude` (a test seam). stdout carries only the report
+    /// line, or the `--json` object; progress goes to stderr. Ctrl-C stops
+    /// the waiting only: the session keeps running and holding its claim.
+    /// Exit 0 with a report, 1 when the launch failed and nothing ran, 2 on
+    /// a usage error, 3 when the claim is not the driver's, 4 when the
+    /// session ended without a report.
+    Launch {
+        /// The programme's slug
+        slug: String,
+        /// The ticket's id
+        id: String,
+        /// A directory inside the map's repository (default: the current one)
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// The driver's session id (default: from the environment)
+        #[arg(long)]
+        driver: Option<String>,
+        /// The model of the ticket session (default: Claude Code's)
+        #[arg(long)]
+        model: Option<String>,
+        /// The ticket session's permission mode; a headless session cannot
+        /// answer a permission prompt
+        #[arg(long, default_value = "bypassPermissions")]
+        permission_mode: String,
+        /// Machine-readable output
+        #[arg(long)]
+        json: bool,
     },
     /// Delete this session's claim on a ticket
     Release {
@@ -1767,6 +1804,23 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 session.as_deref(),
                 relais::programme::claim::Contest::from_steal_flag(steal),
             ),
+            ProgrammeCommand::Launch {
+                slug,
+                id,
+                dir,
+                driver,
+                model,
+                permission_mode,
+                json,
+            } => programme_launch_command(&ProgrammeLaunchArgs {
+                slug: &slug,
+                id: &id,
+                dir: dir.as_deref(),
+                driver: driver.as_deref(),
+                model: model.as_deref(),
+                permission_mode: &permission_mode,
+                format: Format::from_json_flag(json),
+            }),
             ProgrammeCommand::Release {
                 slug,
                 id,

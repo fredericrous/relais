@@ -22,6 +22,9 @@ use serde_json::{json, Value};
 
 use super::outcome::{CliError, CliOutcome};
 
+mod launch;
+pub(crate) use launch::{launch_command, LaunchArgs};
+
 /// How a command prints what it was asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Format {
