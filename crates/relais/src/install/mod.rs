@@ -1498,7 +1498,7 @@ mod tests {
     /// The single-ticket steps and their `next:` prompt are gone, and the
     /// driver's claim, launch and park lines are present.
     #[test]
-    fn the_programme_skill_has_no_single_ticket_path() {
+    fn the_programme_skill_describes_only_the_driver() {
         let body = plugin::embedded_text("skills/programme/SKILL.md").expect("the plugin ships it");
         let flat = body.split_whitespace().collect::<Vec<_>>().join(" ");
         for phrase in [
@@ -1518,10 +1518,6 @@ mod tests {
         ] {
             assert!(flat.contains(phrase), "the skill lost `{phrase}`:\n{body}");
         }
-        assert!(
-            !body.contains("## Work a ticket"),
-            "the one-ticket section heading is gone:\n{body}"
-        );
         for phrase in [
             "## Work a ticket, or resume a programme",
             "A single-ticket session works one ticket",

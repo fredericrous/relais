@@ -214,10 +214,11 @@ recorded verdicts are the audit record.
    `DONE <PR>` or `HELD <reason>` line: its exit is the end signal. Read
    it:
    - 0: the report is the line it printed;
-   - 1: nothing ran and the claim is released (stderr has a `next:` claim
-     line): claim again and launch once more, then list the ticket as held.
-     When stderr says `lost sight of session`, the session may still run:
-     do not retry, list it as held with its `claude --resume <id>` line;
+   - 1: when stderr has a `next:` claim line, nothing ran and the claim is
+     released: claim again and launch once more, then list the ticket as
+     held. When it says `lost sight of session`, the session may still run:
+     do not retry, list it as held with its `claude --resume <id>` line.
+     Any other 1: report the stderr line and list the ticket as held;
    - 2: usage; fix the command, never retry unchanged;
    - 3: the claim is not the driver's; nothing started, do not retry;
    - 4: the session ended without a report; read the lines it printed,
@@ -239,8 +240,8 @@ recorded verdicts are the audit record.
    again and start what became ready. A ticket never waits for a slower sibling: each
    closure frees its own dependents.
 5. **Resume.** A ticket whose session died keeps its `prog/` branch and
-   reads in flight; when no live claim holds it and its worktree is idle,
-   claim it again and launch a session on that branch (adopting a session
+   reads in flight; when no live claim holds it and the branch has no commit
+   in the last 8 hours, claim it again and launch a session on that branch (adopting a session
    that still runs is t11's: until then leave it alone). A restarted driver takes
    over only open tickets whose `prog/` branch has no live claim, no commit
    in the last 8 hours, and no `held` line in the Handoff, and claims each
