@@ -12,6 +12,7 @@ pub mod load;
 pub mod model;
 pub mod parse;
 pub mod plan_holder;
+pub mod watch;
 
 /// The name every scoped worker of a programme read carries. The
 /// session-start hook reads programmes on its gather thread, and its panic

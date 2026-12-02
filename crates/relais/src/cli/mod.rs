@@ -52,9 +52,10 @@ use self::programme::{
     launch_command as programme_launch_command, launches_command as programme_launches_command,
     list_command as programme_list_command, next_command as programme_next_command,
     release_command as programme_release_command, session_command as programme_session_command,
-    show_command as programme_show_command, wait_command as programme_wait_command, Fetch, Format,
-    LaunchArgs as ProgrammeLaunchArgs, LaunchesArgs as ProgrammeLaunchesArgs, Listing,
-    Reservation as ProgrammeReservation,
+    show_command as programme_show_command, wait_command as programme_wait_command,
+    watch_command as programme_watch_command, Fetch, Format, LaunchArgs as ProgrammeLaunchArgs,
+    LaunchesArgs as ProgrammeLaunchesArgs, Listing, Reservation as ProgrammeReservation,
+    WatchArgs as ProgrammeWatchArgs,
 };
 use self::protocol::{announce_unstarted, open_protocol};
 use self::recipe::{
@@ -677,6 +678,33 @@ pub(crate) enum ProgrammeCommand {
         /// A directory inside the map's repository (default: the current one)
         #[arg(long)]
         dir: Option<PathBuf>,
+        /// Machine-readable output
+        #[arg(long)]
+        json: bool,
+    },
+    /// Say which sessions of a programme are alive, silent, dead or ended
+    ///
+    /// One row per session holding a `work` claim of the programme (`ticket`
+    /// when its claim came from another session, else `driver`), and the
+    /// newest session that handed a claim and holds none (`driver`). Each is
+    /// judged from Claude Code's session registry
+    /// (`$CLAUDE_CONFIG_DIR/sessions`), `pgrep -f <session>` and its
+    /// transcript's age: `alive`, `silent` (transcript over 30 min old),
+    /// `dead`, `ended` or `unknown`. Text: `<session> <role> <state>
+    /// <silent_min> <tickets>`, tab-separated, `-` for empty, no header;
+    /// scripts read `--json`. `--end-dead` then frees the claims of each row
+    /// still `dead` when read again, as SessionEnd would, one line each on
+    /// stderr. Exit 0 with a listing, 1 when the programme cannot be read or
+    /// a free failed, 2 on a usage error.
+    Watch {
+        /// The programme's slug
+        slug: String,
+        /// A directory inside the map's repository (default: the current one)
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// Free the claims of every `dead` session
+        #[arg(long)]
+        end_dead: bool,
         /// Machine-readable output
         #[arg(long)]
         json: bool,
@@ -1903,6 +1931,17 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 dir,
                 json,
             } => programme_wait_command(&slug, &id, dir.as_deref(), Format::from_json_flag(json)),
+            ProgrammeCommand::Watch {
+                slug,
+                dir,
+                end_dead,
+                json,
+            } => programme_watch_command(&ProgrammeWatchArgs {
+                slug: &slug,
+                dir: dir.as_deref(),
+                end_dead,
+                format: Format::from_json_flag(json),
+            }),
             ProgrammeCommand::Release {
                 slug,
                 id,
