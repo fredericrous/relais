@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/drive-only/t20-programme-watch
 repos: [relais]
 adrs: [ADR-0092, ADR-0088, ADR-0039]
@@ -225,6 +225,9 @@ These stderr lines are the audit trail t22 keeps. Any failure: exit 1.
   registry alone (`dead`), as Behaviour's "registry evidence only" says;
   State's "`pgrep` exit 1" applies to uuid ids. The fleet-pack refresh
   rides this branch by worktree-task's Start step.
+- 2026-12-02 — t11 (#703) merged before this PR: rebased onto it, its
+  `Store::ended_at` is the one used (this branch's identical copy fell
+  away), and the CLI wiring sits beside its `launches` and `wait`.
 - 2026-12-02 — Measured in the pilot: a `kill -9`ed session read `alive`
   for a moment because an orphaned child still had its uuid in argv, then
   `dead`. The safe direction; t22's 60 s cadence absorbs it.
@@ -276,6 +279,17 @@ These stderr lines are the audit trail t22 keeps. Any failure: exit 1.
   argv), then `dead`; `--end-dead` printed `freed <uuid>: 1 claims`, the
   claim file went, and `watch` then printed `[]`
 
+## Implementation review
+
+- implementation-review (opus): round 1 approve-with-changes, 2 blocking fixed (exhaustive `judge`, `registry_file`), CI pgrep guard fixed; pack churn deliberate (Start step); Delta approve; 76k+41k tok, 90+50 s.
+- backend (sonnet): round 1 approve-with-changes, bounded shared release and `skip_reason` test fixed; Delta approve; 59k+29k tok.
+- lang:rust (sonnet): Delta approve-with-changes; deliberate: no `SessionUuid` newtype, `registry_dir` twins `claude_projects_dir` (follow-up with f65); 39k+32k tok.
+- architect (sonnet): readers moved to `watch/host.rs`; Delta approve; deliberate: no `WatchRow` type, deadline constant stays in `hook::respond`; 46k+28k tok.
+- unix (sonnet): round 1 approve; low on the per-session `pgrep` worst case documented. Deliberate low: one help line over width.
+- After the rebase onto t11: implementation-review (opus) and all four profiles re-ran on tree ce0106e3ffa9: approve.
+
 ## Outcome
+
+Shipped: `relais programme watch <slug> [--json] [--end-dead]`, judging each claim session and the driver that handed it from Claude Code's session registry, `pgrep` and transcript age, and freeing only `dead` rows after a second read. Not done here: the skill reading it (t21), the launchd job (t22), reading t11's launch records. Surprise: the interactive driver has no uuid in argv and nothing in relais recorded its pid, but Claude Code's own registry carries it; and in tests one session's `relais … --session <id>` is another's live process.
 
 <!-- panel: repos=relais adds=contract reviewers=architect,backend,lang:rust,po,tui,unix body-sha=cf9be0217e85 -->
