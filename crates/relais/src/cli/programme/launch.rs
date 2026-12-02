@@ -417,14 +417,19 @@ fn run(
             )),
         },
     };
-    if ended.exit != 0 && ending.report.is_some() {
-        ending.report = None;
-        ending.problem = Some(format!("the session exited {}", ended.exit));
-    }
+    settle(&mut ending, ended.exit);
     if target.release(session_id, now_unix()) {
         eprintln!("relais: released leftover claim {session_id}");
     }
-    print_end(&target.ending(session_id), format, Some(ended.exit), ending)
+    print_end(&target.ending(session_id), format, ended.exit, ending)
+}
+
+/// A report from a session that exited non-zero does not count.
+pub(super) fn settle(ending: &mut session::SessionResult, exit: Option<i32>) {
+    if let (Some(code), true) = (exit.filter(|code| *code != 0), ending.report.is_some()) {
+        ending.report = None;
+        ending.problem = Some(format!("the session exited {code}"));
+    }
 }
 
 /// The heartbeat of a wait, on stderr.

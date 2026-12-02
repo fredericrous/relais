@@ -1,16 +1,38 @@
 //! The Claude Code launcher: the one [`Launcher`] that spawns a process.
 //! It runs `claude -p` (or the program `RELAIS_LAUNCHER` names) in its own
 //! session, with stdout in the launch's result file.
+//!
+//! On Unix the session is detached from the launcher's process tree: a
+//! short-lived `sh` starts it in the background and exits, so the session's
+//! parent becomes init. Claude Code's `TaskStop` kills a background call's
+//! whole tree, own process group or not (measured 2026-12-02, drive-only
+//! t11), and a driver stops its launch calls before it clears.
 
+#[cfg(not(unix))]
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+#[cfg(not(unix))]
+use std::process::Child;
+use std::process::{Command, Stdio};
 
+#[cfg(unix)]
+use super::record;
 use super::{
     is_identity_variable, Ended, Launch, Launcher, Running, CLAUDE_PROGRAM, DRIVER_ENV,
     LAUNCHER_ENV,
 };
+
+/// The detaching shell: `sh -c DETACH relais-launch <out> <err> <exit>
+/// <program> <args…>`. A subshell starts the program with stdout in `<out>`
+/// and stderr in `<err>`, prints its pid, lets go of the pipe, waits for it
+/// and writes its exit status to `<exit>`; the outer shell does not wait, so
+/// the subshell and the program are reparented to init.
+#[cfg(unix)]
+const DETACH: &str = r#"out=$1 err=$2 code=$3; shift 3
+( "$@" >"$out" 2>"$err" </dev/null & c=$!
+  echo "$c"; exec >/dev/null 2>&1
+  wait "$c"; echo $? >"$code" ) </dev/null &"#;
 
 /// The Claude Code launcher: `<program> -p <brief> --session-id <id>
 /// --output-format json`, in its own session and process group, so a
@@ -29,18 +51,32 @@ impl ClaudeCode {
         Self { program }
     }
 
-    fn command(&self, launch: &Launch, stdout: File) -> Command {
-        let mut command = Command::new(&self.program);
-        command
-            .arg("-p")
-            .arg(&launch.brief)
-            .args(["--session-id", &launch.session])
-            .args(["--output-format", "json"])
-            .args(["--permission-mode", &launch.permission_mode])
-            .args(["-n", &launch.name]);
-        if let Some(model) = &launch.model {
-            command.args(["--model", model]);
+    /// The program and its arguments, run through [`DETACH`] on Unix.
+    fn session_args(&self, launch: &Launch) -> Vec<std::ffi::OsString> {
+        let mut args: Vec<std::ffi::OsString> = vec![self.program.clone().into_os_string()];
+        for arg in [
+            "-p",
+            &launch.brief,
+            "--session-id",
+            &launch.session,
+            "--output-format",
+            "json",
+            "--permission-mode",
+            &launch.permission_mode,
+            "-n",
+            &launch.name,
+        ] {
+            args.push(arg.into());
         }
+        if let Some(model) = &launch.model {
+            args.push("--model".into());
+            args.push(model.into());
+        }
+        args
+    }
+
+    /// The session's environment and directory, on whatever runs first.
+    fn environment(launch: &Launch, command: &mut Command) {
         for (name, _) in std::env::vars_os() {
             if is_identity_variable(&name) {
                 command.env_remove(&name);
@@ -50,14 +86,73 @@ impl ClaudeCode {
             .env("RELAIS_SESSION_ID", &launch.session)
             .env(DRIVER_ENV, &launch.driver)
             .current_dir(&launch.cwd)
-            .stdin(Stdio::null())
-            .stdout(stdout)
-            .stderr(Stdio::inherit());
+            .stdin(Stdio::null());
+    }
+
+    #[cfg(not(unix))]
+    fn command(&self, launch: &Launch, stdout: File) -> Command {
+        let args = self.session_args(launch);
+        let mut command = Command::new(&args[0]);
+        command.args(&args[1..]);
+        Self::environment(launch, &mut command);
+        command.stdout(stdout).stderr(Stdio::inherit());
         greenlift_core::procs::own_session(command)
+    }
+
+    #[cfg(unix)]
+    fn detached(&self, launch: &Launch) -> io::Result<Box<dyn Running>> {
+        use std::io::Read;
+        // The shell would start a missing program and report 127 later;
+        // a program that cannot run is a failed start, before anything runs.
+        executable(&self.program)?;
+        let launches = launch
+            .result_file
+            .parent()
+            .unwrap_or_else(|| Path::new("."));
+        // Created here, owner-only; the shell's `>` keeps each mode.
+        drop(create_result_file(&launch.result_file)?);
+        let err_file = record::err_path(launches, &launch.session);
+        let exit_file = record::exit_path(launches, &launch.session);
+        drop(create_result_file(&err_file)?);
+        drop(create_result_file(&exit_file)?);
+        let mut command = Command::new("/bin/sh");
+        command
+            .arg("-c")
+            .arg(DETACH)
+            .arg("relais-launch")
+            .arg(&launch.result_file)
+            .arg(&err_file)
+            .arg(&exit_file)
+            .args(self.session_args(launch));
+        Self::environment(launch, &mut command);
+        command.stdout(Stdio::piped()).stderr(Stdio::inherit());
+        let mut shell = greenlift_core::procs::own_session(command).spawn()?;
+        let mut printed = String::new();
+        if let Some(mut out) = shell.stdout.take() {
+            out.read_to_string(&mut printed)?;
+        }
+        let status = shell.wait()?;
+        let pid: u32 = printed.trim().parse().map_err(|_| {
+            io::Error::other(format!(
+                "the detaching shell printed no pid (exit {}): {printed:?}",
+                exit_of(status)
+            ))
+        })?;
+        Ok(Box::new(DetachedSession {
+            pid,
+            started: greenlift_core::procs::start_time(pid),
+            exit_file,
+        }))
     }
 }
 
 impl Launcher for ClaudeCode {
+    #[cfg(unix)]
+    fn start(&self, launch: &Launch) -> io::Result<Box<dyn Running>> {
+        self.detached(launch)
+    }
+
+    #[cfg(not(unix))]
     fn start(&self, launch: &Launch) -> io::Result<Box<dyn Running>> {
         let stdout = create_result_file(&launch.result_file)?;
         let child = self.command(launch, stdout).spawn()?;
@@ -69,12 +164,74 @@ impl Launcher for ClaudeCode {
     }
 }
 
+/// `program` as `exec` would find it: a path, or a name on `PATH`, that is
+/// an executable file. `NotFound` otherwise.
+#[cfg(unix)]
+fn executable(program: &Path) -> io::Result<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let runs = |path: &Path| {
+        std::fs::metadata(path)
+            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+    };
+    let found = if program.components().count() > 1 || program.is_absolute() {
+        runs(program).then(|| program.to_path_buf())
+    } else {
+        std::env::var_os("PATH").and_then(|path| {
+            std::env::split_paths(&path)
+                .map(|dir| dir.join(program))
+                .find(|candidate| runs(candidate))
+        })
+    };
+    found.ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("{}: no such executable", program.display()),
+        )
+    })
+}
+
+/// A session reparented to init: not this process's child, so it is
+/// watched by its pid and start time, and its exit status read from the
+/// file the detaching shell writes.
+#[cfg(unix)]
+struct DetachedSession {
+    pid: u32,
+    started: Option<String>,
+    exit_file: PathBuf,
+}
+
+#[cfg(unix)]
+impl Running for DetachedSession {
+    fn try_end(&mut self) -> io::Result<Option<Ended>> {
+        if let Some(exit) = record::read_exit(&self.exit_file) {
+            return Ok(Some(Ended { exit: Some(exit) }));
+        }
+        if greenlift_core::procs::same_process(self.pid, self.started.as_deref()) {
+            return Ok(None);
+        }
+        // Gone: the shell writes the status a moment after the exit.
+        for _ in 0..10 {
+            if let Some(exit) = record::read_exit(&self.exit_file) {
+                return Ok(Some(Ended { exit: Some(exit) }));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        Ok(Some(Ended { exit: None }))
+    }
+
+    fn pid(&self) -> Option<u32> {
+        Some(self.pid)
+    }
+}
+
+#[cfg(not(unix))]
 struct ChildSession(Child);
 
+#[cfg(not(unix))]
 impl Running for ChildSession {
     fn try_end(&mut self) -> io::Result<Option<Ended>> {
         Ok(self.0.try_wait()?.map(|status| Ended {
-            exit: exit_of(status),
+            exit: Some(exit_of(status)),
         }))
     }
 
@@ -99,7 +256,7 @@ fn exit_of(status: std::process::ExitStatus) -> i32 {
 
 /// The result file, readable by its owner only, in a directory only its
 /// owner can list: it holds the session's whole final answer.
-fn create_result_file(path: &Path) -> io::Result<File> {
+fn create_result_file(path: &Path) -> io::Result<std::fs::File> {
     let mut dir = std::fs::DirBuilder::new();
     dir.recursive(true);
     let mut options = std::fs::OpenOptions::new();

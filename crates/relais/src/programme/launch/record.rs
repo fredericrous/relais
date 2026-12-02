@@ -59,6 +59,22 @@ pub fn result_path(launches: &Path, session: &str) -> PathBuf {
     launches.join(format!("{session}.json"))
 }
 
+/// `<launches>/<session>.err`: the session's stderr.
+pub fn err_path(launches: &Path, session: &str) -> PathBuf {
+    launches.join(format!("{session}.err"))
+}
+
+/// `<launches>/<session>.exit`: the session's exit status, written by the
+/// detaching shell once the session ends; empty while it runs.
+pub fn exit_path(launches: &Path, session: &str) -> PathBuf {
+    launches.join(format!("{session}.exit"))
+}
+
+/// The exit status in an exit file, once written.
+pub fn read_exit(path: &Path) -> Option<i32> {
+    std::fs::read_to_string(path).ok()?.trim().parse().ok()
+}
+
 /// Writes `record` atomically (a sibling temp file, renamed), readable by
 /// its owner only, so a launcher killed mid-write leaves the old record or
 /// the new one, never half of one.
@@ -79,12 +95,14 @@ pub fn write(launches: &Path, record: &LaunchRecord) -> io::Result<()> {
     )
 }
 
-/// Deletes the record and the result of `session`; a file already gone is
-/// not an error.
+/// Deletes the record, the result, the stderr and the exit status of
+/// `session`; a file already gone is not an error.
 pub fn remove(launches: &Path, session: &str) -> io::Result<()> {
     for path in [
         record_path(launches, session),
         result_path(launches, session),
+        err_path(launches, session),
+        exit_path(launches, session),
     ] {
         match std::fs::remove_file(&path) {
             Ok(()) => {}

@@ -12,7 +12,7 @@ use relais::programme::launch::record::{self, LaunchRecord, LaunchState};
 use relais::programme::launch::{self as session, HEARTBEAT, POLL};
 use serde_json::{json, Value};
 
-use super::launch::{launches_dir, print_end, release_claim, still_running, Ending};
+use super::launch::{launches_dir, print_end, release_claim, settle, still_running, Ending};
 use super::{
     claim_io, claim_store, claim_target, claim_target_read, now_unix, print_stdout,
     writing_session, CliError, CliOutcome, Fetch, Format, Loaded,
@@ -317,6 +317,9 @@ pub(crate) fn wait_command(
         }
         (_, bytes) => session::read_result(bytes.unwrap_or_default(), &session_id),
     };
+    let exit = record::read_exit(&record::exit_path(&launches, &session_id));
+    let mut ending = ending;
+    settle(&mut ending, exit);
     if release_claim(&store, &state.key, id, &session_id, now_unix()) {
         eprintln!("relais: released leftover claim {session_id}");
     }
@@ -329,7 +332,7 @@ pub(crate) fn wait_command(
             driver: &record.driver,
         },
         format,
-        None,
+        exit,
         ending,
     )
 }

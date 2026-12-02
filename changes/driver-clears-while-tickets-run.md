@@ -2,7 +2,12 @@ A programme driver clears with ticket sessions still running, and the next
 driver adopts them (programme drive-only t11). `relais programme launch` now
 records each launch in `<state dir>/launches/<session>.launch.json` (0600,
 written atomically before the claim moves and again with the session's pid
-after the spawn). `relais programme launches <slug>` lists a programme's
+after the spawn). On Unix the session is now detached from the launcher's
+process tree (a short-lived `sh` starts it and exits): Claude Code's
+`TaskStop` kills a background call's whole tree, own process group or not,
+so a stopped launch call used to take its session with it. The session's
+stderr goes to `launches/<session>.err` and its exit status to
+`launches/<session>.exit`. `relais programme launches <slug>` lists a programme's
 launches, newest per ticket, as `running`, `done`, `held`, `ended` (no
 report, with why: the result's problem, a `SessionEnd` tombstone, or `gone
 with no result`) or `unrecorded` (a live work claim no record explains; the

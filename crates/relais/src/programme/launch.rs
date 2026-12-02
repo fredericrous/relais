@@ -150,10 +150,11 @@ pub struct Launch {
 }
 
 /// How a session ended: its exit code, or 128 plus the signal that killed
-/// it.
+/// it; `None` when no status could be read (a detached session killed with
+/// its shell).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Ended {
-    pub exit: i32,
+    pub exit: Option<i32>,
 }
 
 /// A session that was started.
@@ -561,7 +562,7 @@ mod tests {
         fn try_end(&mut self) -> io::Result<Option<Ended>> {
             let left = self.0.get();
             if left == 0 {
-                Ok(Some(Ended { exit: 0 }))
+                Ok(Some(Ended { exit: Some(0) }))
             } else {
                 self.0.set(left - 1);
                 Ok(None)
@@ -583,7 +584,7 @@ mod tests {
             &mut |_| ticks += 1,
         )
         .expect("ends");
-        assert_eq!(ended, Ended { exit: 0 });
+        assert_eq!(ended, Ended { exit: Some(0) });
         assert!(ticks >= 3, "{ticks}");
         let mut none = 0;
         wait(

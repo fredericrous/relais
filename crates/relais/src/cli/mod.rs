@@ -593,8 +593,9 @@ pub(crate) enum ProgrammeCommand {
     /// 3, nothing launched). It is handed to a fresh session id, then
     /// `claude -p <brief> --session-id <id> --output-format json` runs in
     /// the map's repository, in its own session, with stdout in
-    /// `<state dir>/launches/<id>.json`: a launcher that is killed leaves the
-    /// ticket running. `RELAIS_LAUNCHER` names another program to run
+    /// `<state dir>/launches/<id>.json` and a record beside it; on Unix it is
+    /// detached from the launcher's process tree, so a launcher killed with
+    /// its whole tree (Claude Code's `TaskStop`) leaves the ticket running. `RELAIS_LAUNCHER` names another program to run
     /// instead of `claude` (a test seam). stdout carries only the report
     /// line, or the `--json` object; progress goes to stderr. Ctrl-C stops
     /// the waiting only: the session keeps running and holding its claim.
