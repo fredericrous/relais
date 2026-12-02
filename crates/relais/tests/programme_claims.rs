@@ -251,12 +251,10 @@ fn next_names_the_drive_with_every_ready_ticket_no_claim_holds_and_reserves_noth
         Some(3)
     );
     // A driver that claimed the rest leaves nothing: exit 22 keeps its meaning.
-    for id in ["t3"] {
-        assert_eq!(
-            world.claim("alpha", "p", id, "driver").status.code(),
-            Some(0)
-        );
-    }
+    assert_eq!(
+        world.claim("alpha", "p", "t3", "driver").status.code(),
+        Some(0)
+    );
     let parked = world.next("me", &["--from", "alpha:p"]);
     assert_eq!(parked.status.code(), Some(22));
     assert_eq!(text(&parked.stdout), "parked: next due 2999-01-01\n");
