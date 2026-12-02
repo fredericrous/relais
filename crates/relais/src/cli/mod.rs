@@ -47,15 +47,15 @@ use self::native::native_command;
 use self::outcome::{exit_code, CliError, CliOutcome};
 use self::plan::{plan_command, PlanFormat};
 use self::programme::{
-    adopt_command as programme_adopt_command, check_command as programme_check_command,
-    claim_command as programme_claim_command, frontier_command as programme_frontier_command,
-    launch_command as programme_launch_command, launches_command as programme_launches_command,
-    list_command as programme_list_command, next_command as programme_next_command,
-    release_command as programme_release_command, session_command as programme_session_command,
-    show_command as programme_show_command, wait_command as programme_wait_command,
-    watch_command as programme_watch_command, Fetch, Format, LaunchArgs as ProgrammeLaunchArgs,
-    LaunchesArgs as ProgrammeLaunchesArgs, Listing, Reservation as ProgrammeReservation,
-    WatchArgs as ProgrammeWatchArgs,
+    adopt_command as programme_adopt_command, capacity_command as programme_capacity_command,
+    check_command as programme_check_command, claim_command as programme_claim_command,
+    frontier_command as programme_frontier_command, launch_command as programme_launch_command,
+    launches_command as programme_launches_command, list_command as programme_list_command,
+    next_command as programme_next_command, release_command as programme_release_command,
+    session_command as programme_session_command, show_command as programme_show_command,
+    wait_command as programme_wait_command, watch_command as programme_watch_command, Fetch,
+    Format, LaunchArgs as ProgrammeLaunchArgs, LaunchesArgs as ProgrammeLaunchesArgs, Listing,
+    Reservation as ProgrammeReservation, WatchArgs as ProgrammeWatchArgs,
 };
 use self::protocol::{announce_unstarted, open_protocol};
 use self::recipe::{
@@ -706,6 +706,29 @@ pub(crate) enum ProgrammeCommand {
         #[arg(long)]
         end_dead: bool,
         /// Machine-readable output
+        #[arg(long)]
+        json: bool,
+    },
+    /// How many ready tickets the driver may start now, on stdout
+    ///
+    /// The host's slot cap (greengate's sizing, read from the slot
+    /// directory relais's heavy commands queue on) less the programme's
+    /// tickets in flight (its live `work` claims on open tickets) and the
+    /// slots other sessions hold; a slot held by the session of a claim
+    /// counts only beyond that session's claims. With no host slots (off,
+    /// or the directory unusable) it is 1 less the tickets in flight, and
+    /// `fallback` says why. No claim, no fetch, no write to a programme
+    /// (the slots crate may create its empty slot directory). The
+    /// explanation goes to stderr, before stdout; with `--json`, stderr
+    /// carries only the fallback and a machine.toml that cannot be read.
+    /// Exit 0 with a number, 1 when the claims cannot be read, 2 when the
+    /// directory is not a programme's.
+    Capacity {
+        /// The programme directory, docs/programmes/<slug> (default: the
+        /// current directory)
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// Machine-readable output: {free, held_by_driver, fallback, pools}
         #[arg(long)]
         json: bool,
     },
@@ -1942,6 +1965,9 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 end_dead,
                 format: Format::from_json_flag(json),
             }),
+            ProgrammeCommand::Capacity { dir, json } => {
+                programme_capacity_command(dir.as_deref(), Format::from_json_flag(json))
+            }
             ProgrammeCommand::Release {
                 slug,
                 id,

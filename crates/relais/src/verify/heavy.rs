@@ -375,6 +375,56 @@ pub fn host_plan(
     }
 }
 
+/// The host queue relais's heavy commands join, as a reader of it sees it:
+/// its directory and sizing, or why there is none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HostQueue {
+    On {
+        dir: PathBuf,
+        sizing: greenharness_slots::Sizing,
+        machine: greenharness_slots::Machine,
+    },
+    /// A setting sized the host slots to 0 (`SizingOff`), or the queue
+    /// cannot be used here (`Unusable`); each carries one clause.
+    SizingOff(String),
+    Unusable(String),
+}
+
+/// The queue for `plan` and machine.toml's `shared_host_slots`
+/// (`shared_setting`): the plan's sizing on the setting's directory (a
+/// path, else greengate's [`greenharness_slots::dir`]), checked by
+/// [`slot_dir_problem`], which may create the directory, private, as the
+/// slots crate does on every read. For readers (`relais programme
+/// capacity`). The runner (`runner::engine::host_queue`) and `relais
+/// doctor` resolve the same two settings their own way; moving them onto
+/// this one is a follow-up (drive-only t24), as is `relais programme
+/// capacity`'s own machine.toml read; holds-until: 2027-01-31, the inbox
+/// ticket "move runner::engine::host_queue and doctor slot resolution onto
+/// verify::host_queue_for".
+pub fn host_queue_for(plan: &HostPlan, shared_setting: Option<&str>) -> HostQueue {
+    let sizing = match &plan.slots {
+        HostSlots::On(sizing) => *sizing,
+        HostSlots::Off(off) => {
+            return HostQueue::SizingOff(format!("{} turns them off", off.setting()))
+        }
+    };
+    let dir = match shared_setting {
+        Some("off") => {
+            return HostQueue::Unusable("shared_host_slots = \"off\" in machine.toml".to_string())
+        }
+        Some(dir) => PathBuf::from(dir),
+        None => greenharness_slots::dir(),
+    };
+    match slot_dir_problem(&dir) {
+        Some(why) => HostQueue::Unusable(format!("{}: {why}", dir.display())),
+        None => HostQueue::On {
+            dir,
+            sizing,
+            machine: plan.machine,
+        },
+    }
+}
+
 /// Why host slots that are on by setting cannot be used here: a platform
 /// without flock, or a slot directory the crate refuses as unsafe. `None`
 /// when they can. `relais doctor` asks the same two questions of the crate.

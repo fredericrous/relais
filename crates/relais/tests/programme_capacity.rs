@@ -1,0 +1,439 @@
+//! `relais programme capacity`: the host's slot cap less the programme's
+//! tickets in flight and the slots other sessions hold, through the real
+//! binary on a fixture repository. Every run pins `RELAIS_STATE_DIR`,
+//! `RELAIS_CONFIG_DIR`, `GREENGATE_HOST_SLOTS` and `GREENHARNESS_SLOT_DIR`
+//! to scratch values; a held slot is a real lease the test process takes
+//! in that directory and keeps until the child has answered.
+#![cfg(unix)]
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+use greenharness_slots::{Holder, Lease, Machine, Poll, Sizing, Waiter};
+use greenlift_core::git::git_command;
+use greenlift_core::test_support::{short_temp_dir, TempDir};
+use serde_json::Value;
+
+const BIN: &str = env!("CARGO_BIN_EXE_relais");
+
+const MAP: &str = "# Demo\n\n## Destination\n\nShip it.\n\n## Notes\n\nNone.\n\n## Decisions so far\n\nNone.\n\n## Not yet specified\n\nNone.\n\n## Out of scope\n\nNone.\n";
+
+fn git(dir: &Path, args: &[&str]) {
+    let out = git_command(dir)
+        .args([
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .output()
+        .expect("git runs");
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+fn ticket(status: &str, name: &str) -> String {
+    format!(
+        "+++\ntype = \"task\"\nmode = \"afk\"\nstatus = \"{status}\"\nblocked_by = []\n+++\n# {name}\n\n## Question\n\nWhich?\n"
+    )
+}
+
+struct World {
+    _scratch: TempDir,
+    root: PathBuf,
+    cap: String,
+}
+
+impl World {
+    fn new(tag: &str) -> Self {
+        let scratch = short_temp_dir(&format!("cap-{tag}"));
+        let root = scratch.to_path_buf();
+        for sub in ["state", "config"] {
+            std::fs::create_dir_all(root.join(sub)).expect("scratch dir");
+        }
+        let repo = root.join("alpha");
+        let dir = repo.join("docs/programmes/p");
+        std::fs::create_dir_all(&dir).expect("programme dir");
+        git(&repo, &["init", "-q"]);
+        std::fs::write(dir.join("map.md"), MAP).expect("map");
+        for (id, status, name) in [
+            ("t1", "closed", "First"),
+            ("t2", "open", "Second"),
+            ("t3", "open", "Third"),
+            ("t4", "open", "Fourth"),
+        ] {
+            std::fs::write(dir.join(format!("{id}.md")), ticket(status, name)).expect("ticket");
+        }
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-q", "-m", "init"]);
+        Self {
+            _scratch: scratch,
+            root,
+            cap: "3".to_string(),
+        }
+    }
+
+    fn programme_dir(&self) -> PathBuf {
+        self.root.join("alpha/docs/programmes/p")
+    }
+
+    /// The slot directory the child reads: not created here, so the slots
+    /// crate makes it private (0700) on its first read.
+    fn slots(&self) -> PathBuf {
+        self.root.join("slots")
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(BIN);
+        for (key, _) in std::env::vars_os() {
+            let name = key.to_string_lossy();
+            if name.starts_with("RELAIS_")
+                || name.starts_with("CLAUDE")
+                || name.starts_with("GREENGATE_")
+                || name.starts_with("GREENHARNESS_")
+            {
+                command.env_remove(&key);
+            }
+        }
+        command
+            .env("RELAIS_STATE_DIR", self.root.join("state"))
+            .env("RELAIS_CONFIG_DIR", self.root.join("config"))
+            .env("GREENGATE_HOST_SLOTS", &self.cap)
+            .env("GREENHARNESS_SLOT_DIR", self.slots())
+            .arg("programme")
+            .args(args);
+        command
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        self.command(args).output().expect("relais runs")
+    }
+
+    fn capacity(&self, extra: &[&str]) -> Output {
+        let dir = self.programme_dir();
+        let mut args = vec!["capacity", "--dir", dir.to_str().expect("utf8")];
+        args.extend_from_slice(extra);
+        self.run(&args)
+    }
+
+    fn capacity_json(&self) -> (Value, String) {
+        let out = self.capacity(&["--json"]);
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+        let answer = serde_json::from_slice(&out.stdout).expect("stdout alone is the JSON object");
+        (answer, text(&out.stderr))
+    }
+
+    fn claim(&self, id: &str, session: &str) {
+        let repo = self.root.join("alpha");
+        let out = self.run(&[
+            "claim",
+            "p",
+            id,
+            "--dir",
+            repo.to_str().expect("utf8"),
+            "--session",
+            session,
+        ]);
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    }
+
+    /// A slot of `dir`, held by this process under `session` until the
+    /// lease drops.
+    fn lease_in(&self, dir: &Path, session: &str) -> Lease {
+        let holder = Holder {
+            pid: std::process::id(),
+            tool: "test".to_string(),
+            repo: self.root.display().to_string(),
+            command: "cargo test".to_string(),
+            session: session.to_string(),
+            started_ms: greenharness_slots::now_ms(),
+            jobs: None,
+        };
+        let mut waiter = Waiter::new_in_on(dir, Sizing::Fixed(3), 1, holder, Machine { cores: 6 })
+            .expect("join the queue");
+        match waiter.poll().expect("poll") {
+            Poll::Granted(lease) => lease,
+            Poll::Waiting(queue) => panic!("a fixed sizing with a free slot admits: {queue:?}"),
+        }
+    }
+
+    fn lease(&self, session: &str) -> Lease {
+        self.lease_in(&self.slots(), session)
+    }
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+fn pool(answer: &Value) -> &Value {
+    &answer["pools"][0]
+}
+
+#[test]
+fn no_holders_gives_the_whole_cap() {
+    let world = World::new("empty");
+    let out = world.capacity(&[]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "3\n");
+    assert!(
+        text(&out.stderr).contains("relais: laptop: cap 3, 0 in flight, 0 held by others"),
+        "{}",
+        text(&out.stderr)
+    );
+    let (answer, stderr) = world.capacity_json();
+    assert_eq!(stderr, "", "--json keeps stderr empty with a pool");
+    assert_eq!(answer["free"], 3);
+    assert_eq!(answer["held_by_driver"], 0);
+    assert_eq!(answer["fallback"], Value::Null);
+    assert_eq!(pool(&answer)["kind"], "laptop");
+    assert_eq!(pool(&answer)["cap"], 3);
+    assert_eq!(pool(&answer)["held_by_others"], 0);
+    assert_eq!(pool(&answer)["waiting"], 0);
+    assert_eq!(pool(&answer)["free"], 3);
+    let source = pool(&answer)["source"].as_str().expect("source");
+    assert!(source.starts_with("greenharness-slots "), "{source}");
+}
+
+#[test]
+fn a_host_cap_other_than_3_gives_its_own_number() {
+    let mut world = World::new("cap4");
+    world.cap = "4".to_string();
+    let out = world.capacity(&[]);
+    assert_eq!(text(&out.stdout), "4\n", "{}", text(&out.stderr));
+    let (answer, _) = world.capacity_json();
+    assert_eq!(pool(&answer)["cap"], 4);
+}
+
+#[test]
+fn a_holder_of_another_session_takes_a_slot() {
+    let world = World::new("other");
+    let _lease = world.lease("sess-other");
+    let (answer, _) = world.capacity_json();
+    assert_eq!(answer["free"], 2);
+    assert_eq!(pool(&answer)["held_by_driver"], 0);
+    assert_eq!(pool(&answer)["held_by_others"], 1);
+}
+
+#[test]
+fn a_holder_of_a_ticket_session_is_not_counted_twice() {
+    let world = World::new("own");
+    world.claim("t2", "sess-ticket");
+    let _lease = world.lease("sess-ticket");
+    let (answer, _) = world.capacity_json();
+    assert_eq!(answer["free"], 2);
+    assert_eq!(pool(&answer)["held_by_driver"], 1);
+    assert_eq!(pool(&answer)["held_by_others"], 0);
+    // A second slot of the same session is beyond its one claim.
+    let _second = world.lease("sess-ticket");
+    let (answer, _) = world.capacity_json();
+    assert_eq!(answer["free"], 1);
+    assert_eq!(pool(&answer)["held_by_others"], 1);
+}
+
+#[test]
+fn no_slot_manager_falls_back_to_one() {
+    let mut world = World::new("off");
+    world.cap = "0".to_string();
+    let out = world.capacity(&[]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "1\n");
+    let stderr = text(&out.stderr);
+    assert!(
+        stderr.contains("relais: no host slots (GREENGATE_HOST_SLOTS=0 turns them off); cap 1: free = 1 - 0 in flight"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("set GREENGATE_HOST_SLOTS=<n> to size the host"),
+        "{stderr}"
+    );
+    world.claim("t2", "sess-ticket");
+    let (answer, stderr) = world.capacity_json();
+    assert_eq!(answer["free"], 0);
+    assert_eq!(answer["held_by_driver"], 1);
+    assert_eq!(answer["pools"], Value::Array(Vec::new()));
+    assert_eq!(answer["fallback"], "GREENGATE_HOST_SLOTS=0 turns them off");
+    assert!(
+        stderr.contains("no host slots"),
+        "the fallback is said with --json too: {stderr}"
+    );
+
+    // A slot directory that is a file is no slot manager either.
+    world.cap = "3".to_string();
+    std::fs::write(world.slots(), "not a directory").expect("a file");
+    let (answer, stderr) = world.capacity_json();
+    assert_eq!(answer["free"], 0);
+    assert!(answer["fallback"].is_string(), "{answer}");
+    assert!(
+        !stderr.contains("size the host"),
+        "the sizing is on: {stderr}"
+    );
+}
+
+#[test]
+fn shared_host_slots_is_honoured() {
+    let world = World::new("shared");
+    let shared = world.root.join("shared-slots");
+    std::fs::write(
+        world.root.join("config/machine.toml"),
+        format!(
+            "schema_version = 1\n\n[resources]\nshared_host_slots = \"{}\"\n",
+            shared.display()
+        ),
+    )
+    .expect("machine.toml");
+    let _lease = world.lease_in(&shared, "sess-other");
+    let (answer, _) = world.capacity_json();
+    assert_eq!(answer["free"], 2);
+    assert_eq!(
+        pool(&answer)["source"],
+        format!("greenharness-slots {}", shared.display())
+    );
+    std::fs::write(
+        world.root.join("config/machine.toml"),
+        "schema_version = 1\n\n[resources]\nshared_host_slots = \"off\"\n",
+    )
+    .expect("machine.toml");
+    let (answer, _) = world.capacity_json();
+    assert_eq!(answer["free"], 1);
+    assert_eq!(
+        answer["fallback"],
+        "shared_host_slots = \"off\" in machine.toml"
+    );
+    // An invalid machine.toml reads as the defaults and says so, --json too.
+    std::fs::write(world.root.join("config/machine.toml"), "not toml [").expect("machine.toml");
+    let (answer, stderr) = world.capacity_json();
+    assert_eq!(answer["free"], 3, "the default directory holds no lease");
+    assert!(
+        stderr.contains("machine.toml") && stderr.contains("reading the default host slots"),
+        "{stderr}"
+    );
+    // No config directory at all (no override, no HOME): the defaults, and
+    // a warning that says so rather than silence.
+    let dir = world.programme_dir();
+    let out = world
+        .command(&["capacity", "--dir", dir.to_str().expect("utf8"), "--json"])
+        .env_remove("RELAIS_CONFIG_DIR")
+        .env_remove("HOME")
+        // git reads the programme's tickets; without HOME a global config's
+        // `~/…` paths cannot expand, so keep it to the repository's own.
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .expect("relais runs");
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    let answer: Value =
+        serde_json::from_slice(&out.stdout).expect("stdout alone is the JSON object");
+    assert_eq!(answer["free"], 3, "the default directory holds no lease");
+    assert!(
+        stderr.contains("machine.toml") && stderr.contains("reading the default host slots"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn a_claim_on_a_closed_or_unknown_id_is_not_counted() {
+    let world = World::new("closed");
+    world.claim("t3", "sess-a");
+    world.claim("t4", "sess-b");
+    let dir = world.programme_dir();
+    std::fs::write(dir.join("t3.md"), ticket("closed", "Third")).expect("close t3");
+    std::fs::remove_file(dir.join("t4.md")).expect("drop t4");
+    git(&world.root.join("alpha"), &["add", "-A"]);
+    git(&world.root.join("alpha"), &["commit", "-q", "-m", "close"]);
+    let (answer, _) = world.capacity_json();
+    assert_eq!(answer["free"], 3, "{answer}");
+    assert_eq!(answer["held_by_driver"], 0);
+}
+
+fn claims_dir(state: &Path) -> PathBuf {
+    let claims = state.join("claims");
+    for entry in std::fs::read_dir(&claims).expect("claims") {
+        let candidate = entry.expect("entry").path().join("p");
+        if candidate.is_dir() {
+            return candidate;
+        }
+    }
+    panic!("no claims directory for p under {}", claims.display());
+}
+
+#[test]
+fn errors_and_json_contract() {
+    let world = World::new("errors");
+    // Not a programme directory: exit 2 with the loader's line.
+    let out = world.run(&["capacity", "--dir", world.root.to_str().expect("utf8")]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stderr)
+            .contains("is not a programme directory: expected <repository>/docs/programmes/<slug>"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert!(out.stdout.is_empty());
+
+    // Every key, always.
+    let (answer, _) = world.capacity_json();
+    let mut keys: Vec<&str> = answer
+        .as_object()
+        .expect("object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["fallback", "free", "held_by_driver", "pools"]);
+    let mut pool_keys: Vec<&str> = pool(&answer)
+        .as_object()
+        .expect("pool")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    pool_keys.sort_unstable();
+    assert_eq!(
+        pool_keys,
+        [
+            "cap",
+            "free",
+            "held_by_driver",
+            "held_by_others",
+            "kind",
+            "source",
+            "waiting"
+        ]
+    );
+
+    // A closed stdout is not an error.
+    let (reader, writer) = std::io::pipe().expect("pipe");
+    drop(reader);
+    let dir = world.programme_dir();
+    let status = world
+        .command(&["capacity", "--dir", dir.to_str().expect("utf8")])
+        .stdout(Stdio::from(writer))
+        .stderr(Stdio::null())
+        .status()
+        .expect("relais runs");
+    assert_eq!(status.code(), Some(0));
+
+    // Unreadable claims: exit 1.
+    world.claim("t2", "sess-ticket");
+    let claims = claims_dir(&world.root.join("state"));
+    std::fs::set_permissions(&claims, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+    let out = world.capacity(&["--json"]);
+    std::fs::set_permissions(&claims, std::fs::Permissions::from_mode(0o700)).expect("chmod back");
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stderr).contains("programme claims"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert!(out.stdout.is_empty());
+}
