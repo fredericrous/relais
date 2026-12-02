@@ -148,7 +148,7 @@ starts nothing.
 
 ## Phases
 
-- [ ] Phase 1 — launch record, `launches`, `wait`, pruning, tests:
+- [x] Phase 1 — launch record, `launches`, `wait`, pruning, tests:
   `crates/relais/src/programme/launch.rs`,
   `crates/relais/src/programme/launch/claude_code.rs`,
   `crates/relais/src/programme/launch/record.rs`,
@@ -158,7 +158,7 @@ starts nothing.
   `crates/relais/src/cli/programme.rs`, `crates/relais/src/cli/mod.rs`,
   `crates/relais/tests/programme_launch.rs`,
   `crates/relais/tests/programme_clear.rs`
-- [ ] Phase 2 — the skill and the ticket, rebased onto t06 (#696):
+- [x] Phase 2 — the skill and the ticket, rebased onto t06 (#696):
   `claude-plugin/skills/programme/SKILL.md`,
   `crates/relais/src/install/mod.rs`,
   `docs/programmes/drive-only/t11-driver-clears-anywhere.md`,
@@ -210,26 +210,33 @@ starts nothing.
   lists three `running`; `claim t1` under driver B exits 3; `wait t1` in
   the background; the t1 gate opens → `wait` prints `DONE` and exits 0;
   `claim t4` under B exits 0 and `launch t4` runs; a second `claim t2`
-  exits 3 → <result>
+  exits 3 → as expected; `a_driver_clears_with_three_running_and_the_next_one_adopts_them` passes, the launchers killed with their whole tree
 - Phase 1: the launcher is killed right after the spawn → the record has
   the pid, `launches --json` lists `running`, `claim` of that ticket by
-  driver B exits 3 → <result>
+  driver B exits 3 → as expected (same test); a real `TaskStop` on a
+  probe launch first killed the session (fixed by the detach), then left
+  it running with `launches` showing `running`
 - Phase 1: unit and binary tests for `wait` exits 1 and 10, a record that
   cannot be written, a pid now owned by another process (`ended`), no pid
   with a live claim (`running`), an `unrecorded` claim, the 7-day prune by
   mtime, a `done` report of an open ticket kept by `--prune`, and the text
-  and `--json` output → <result>
+  and `--json` output → all pass in `programme_clear.rs` (7) and
+  `programme_launch.rs` (8), and the `record` unit tests (8); 10 is the
+  exit, 1 when `launches/` is unreadable, the warning names the path
 - Phase 1: `launches --prune` after t1's ticket is closed deletes its
-  record and result, keeps t2's and t3's → <result>
+  record and result, keeps t2's and t3's → t1's 4 files gone, t2's
+  kept, `pruned 1 launches: t1` on stderr
 - Phase 1: an ended session with no result and a live claim lists as
   `ended` with `gone with no result; its claim is still held`; `wait` on it
-  exits 4 and releases the claim → <result>
+  exits 4 and releases the claim → as expected; driver B then claims t1
 - Phase 2: the skill phrase test in `install::` asserts "Clear at the
   bound" and `relais programme launches <slug> --dir <dir> --json --prune`
   are in the skill, and "nothing in flight" and "start no agent" are not
-  → <result>
+  → `the_programme_skill_drives_an_approved_map_to_its_end` passes (167
+  `install::`/`programme::` unit tests)
 - Relay log: not producible inside a ticket session; the Resolution gives
-  the steps for the next real drive (t13) → <result>
+  the steps for the next real drive (t13) → not run: a headless ticket
+  session has no clear-relay; steps in the Resolution
 
 ## Outcome
 

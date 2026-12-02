@@ -1550,7 +1550,7 @@ mod tests {
             "The map's `source` must be a ref, not `working-tree`",
             "Skip a ticket whose `due` is after today",
             "Capacity is 3 minus this driver's unfinished ticket sessions",
-            "never hold one back for the next wave",
+            "never hold one back for a later clear",
             "relais programme launch <slug> <id> --dir <dir>",
             "A ticket session is never the driver's subagent",
             "`launches/<id>.json`",
@@ -1563,16 +1563,22 @@ mod tests {
             "3 with `is held by` on stderr",
             "1 with `stayed held for` on stderr",
             "a 1 or 3 without those words: report the stderr line and stop",
-            "Never hand off with a session of the driver still running.",
             "which the driver does not start: starting one is the person's call",
             "no capacity is not the end of the programme",
             "Never enter plan mode while a drive runs",
             "A ticket never waits for a slower sibling",
-            "no `held` line in the Handoff",
-            "safe to /clear; next: `resume <repo> <slug> drive: <the next wave's ticket ids>`",
+            // drive-only t11: the driver clears at a bound with sessions
+            // running, and the next one adopts them.
+            "safe to /clear; next: `resume <repo> <slug> drive: <running and ready ticket ids>`",
+            "Clear at the bound",
+            "relais programme launches <slug> --dir <dir> --json --prune",
+            "relais programme wait <slug> <id> --dir <dir>",
+            "write no Handoff and open no pull request for the clear",
+            "with `TaskStop`",
+            "and 10 when the ticket has no launch record",
+            "never restarted unseen",
             "the launcher prints only the session's last line",
             "the clear-relay does not fire twice within 120 s",
-            "Take the boundary every time, whatever the context size.",
             "the session runs the whole `worktree-task` loop itself",
             "runs F4b itself",
             "so the reviewed tree is the pushed tree",
@@ -1588,6 +1594,17 @@ mod tests {
             !flat.contains("general-purpose"),
             "ticket sessions are launched, never the driver's subagents:\n{body}"
         );
+        for gone in [
+            "nothing in flight",
+            "start no agent",
+            "Wave boundary",
+            "stop starting sessions",
+        ] {
+            assert!(
+                !flat.contains(gone),
+                "the wave rule is gone (t11), yet the skill says `{gone}`:\n{body}"
+            );
+        }
         assert!(
             !flat.contains("One ticket per session"),
             "a driver runs several tickets; the old one-ticket rule is gone:\n{body}"
