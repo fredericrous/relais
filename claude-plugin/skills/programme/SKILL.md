@@ -214,7 +214,7 @@ recorded verdicts are the audit record.
    `DONE <PR>` or `HELD <reason>` line: its exit is the end signal. Read
    it:
    - 0: the report is the line it printed;
-   - 1: when stderr has a `next:` claim line, nothing ran and the claim is
+   - 1: when stderr has a `next: relais programme claim` line, nothing ran and the claim is
      released: claim again and launch once more, then list the ticket as
      held. When it says `lost sight of session`, the session may still run:
      do not retry, list it as held with its `claude --resume <id>` line.

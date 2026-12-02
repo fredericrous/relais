@@ -74,7 +74,7 @@ programme: a driver (ADR-0092). The single-ticket steps and the one-ticket
 
 ## Phases
 
-- [ ] Phase 1 — skill and pins: `claude-plugin/skills/programme/SKILL.md`, `crates/relais/src/install/mod.rs`, `changes/skill-drive-only.md`, `docs/programmes/drive-only/t06-skill-drive-only.md`
+- [x] Phase 1 — skill and pins: `claude-plugin/skills/programme/SKILL.md`, `crates/relais/src/install/mod.rs`, `changes/skill-drive-only.md`, `docs/programmes/drive-only/t06-skill-drive-only.md`, `docs/programmes/drive-only/map.md`
 
 ## Decision log
 
@@ -82,9 +82,10 @@ programme: a driver (ADR-0092). The single-ticket steps and the one-ticket
 
 ## Verification
 
-- Phase 1: grep SKILL.md for the removed phrases and the `Agent` launch → 0 hits; for `relais programme launch` → at least 1.
-- Phase 1: the pin test run on the pre-edit text (`git show HEAD:claude-plugin/skills/programme/SKILL.md`) → fails, on the new text → passes.
-- Phase 1: `cargo fmt --check -p relais` → exit 0; `cargo test -p relais --lib install::` → pass; `relais programme check docs/programmes/drive-only` → exit 0.
-- Phase 1: after the t19 rebase, `git diff origin/main -- claude-plugin/skills/programme/SKILL.md` shows t19's "Who writes the map" hunk unchanged by this branch.
+- Phase 1, the removed phrases and the `Agent` launch in SKILL.md → observed 0 hits for `general-purpose`, `Work a ticket`; `relais programme launch` 2 hits.
+- Phase 1, the pin test on the pre-edit text (`git show HEAD:claude-plugin/skills/programme/SKILL.md`) → observed: `the_programme_skill_describes_only_the_driver` and `the_programme_skill_drives_an_approved_map_to_its_end` fail on the old text.
+- Phase 1, `cargo fmt --check -p relais` → observed exit 0; `cargo test -p relais --lib install::` → observed pass (the install suite, 2475 filtered out of the full lib run; both pins green).
+- Phase 1, `relais programme check docs/programmes/drive-only` → observed exit 0.
+- Phase 1, after the t19 rebase, the "Who writes the map" hunk → not yet checked: t19 had not merged to origin/main when this closed. Owed to the rebase.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=316c45aedcfa -->
