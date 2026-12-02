@@ -79,8 +79,8 @@ impl NoSlots {
 
 /// A count the crate gives as `usize`, as the JSON's `u32`. A host never
 /// holds 2^32 slots; the clamp only keeps the conversion total.
-fn count(n: usize) -> u32 {
-    u32::try_from(n).unwrap_or(u32::MAX)
+fn count(slot_count: usize) -> u32 {
+    u32::try_from(slot_count).unwrap_or(u32::MAX)
 }
 
 /// The laptop's slots under `settings`, or why none can be read.

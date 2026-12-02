@@ -110,7 +110,8 @@ line. `--json`: stdout one object, `{"free": n, "held_by_driver": n,
 "fallback": null | "<why>", "pools": [{"kind": "laptop", "cap": n,
 "held_by_driver": n, "held_by_others": n, "waiting": n, "free": n,
 "source": "..."}]}`, every key always present, and stderr empty unless the
-pool is absent. Exit 2 when `--dir` is not a programme directory, with the
+pool is absent or a machine.toml could not be read (it then reads as
+unset). Exit 2 when `--dir` is not a programme directory, with the
 loader's existing line (`<dir> is not a programme directory: expected
 <repository>/docs/programmes/<slug>`); exit 1 when the claims cannot be
 read, with the existing `relais: programme claims: <cause>` line.

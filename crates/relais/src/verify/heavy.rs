@@ -396,7 +396,10 @@ pub enum HostQueue {
 /// slots crate does on every read. For readers (`relais programme
 /// capacity`). The runner (`runner::engine::host_queue`) and `relais
 /// doctor` resolve the same two settings their own way; moving them onto
-/// this one is a follow-up (drive-only t24).
+/// this one is a follow-up (drive-only t24), as is `relais programme
+/// capacity`'s own machine.toml read; holds-until: 2027-01-31, the inbox
+/// ticket "move runner::engine::host_queue and doctor slot resolution onto
+/// verify::host_queue_for".
 pub fn host_queue_for(plan: &HostPlan, shared_setting: Option<&str>) -> HostQueue {
     let sizing = match &plan.slots {
         HostSlots::On(sizing) => *sizing,
