@@ -304,13 +304,83 @@ fn show_gives_the_destination_counts_blockers_and_branches() {
          Read from working-tree\n\n\
          open 3 (frontier 1, blocked 1, in flight 1), closed 1, out of scope 1\n\n\
          Blocked\n  Name of C (C): blocked by D\n\n\
-         In flight\n  Name of D (D): prog/demo/D 0m\n"
+         In flight\n  Name of D (D): prog/demo/D 0m\n\n\
+         Decisions\n  Choose the store (A): Decided.\n"
     );
     let out = world.programme(&["show", "--json"]);
     let shown: serde_json::Value = serde_json::from_slice(&out.stdout).expect("json");
+    assert_eq!(shown["decisions"][0]["id"], "A");
+    assert_eq!(shown["decisions"][0]["gist"], "Decided.");
+    assert_eq!(shown["map_notes"], serde_json::json!([]));
     assert_eq!(shown["counts"]["in_flight"], 1);
     assert_eq!(shown["blocked"][0]["blocked_by"][0], "D");
     assert_eq!(shown["in_flight"][0]["branch"], "prog/demo/D");
+}
+
+#[test]
+fn a_closed_ticket_needs_no_line_in_the_map_and_show_derives_the_list() {
+    let world = World::new("derived");
+    world.write(
+        "map.md",
+        &MAP.replace(
+            "- [Choose the store](A.md)\n",
+            "A hand-written \x1b[31mnote\n",
+        ),
+    );
+    world.write(
+        "T2.md",
+        &ticket(
+            "closed",
+            "[]",
+            None,
+            "Second",
+            Some("decided-by: agent\n\ngist: Two wins"),
+        ),
+    );
+    world.write(
+        "T10.md",
+        &ticket("closed", "[]", None, "Tenth", Some(&"é".repeat(300))),
+    );
+    world.write(
+        "T11.md",
+        &ticket("closed", "[]", None, "Eleventh", Some("decided-by: agent")),
+    );
+    let out = world.programme(&["check"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let out = world.programme(&["show"]);
+    let shown = text(&out.stdout);
+    let start = shown.find("\nDecisions\n").expect("section");
+    let lines: Vec<&str> = shown[start..].lines().collect();
+    assert_eq!(lines[2], "  Choose the store (A): Decided.");
+    assert_eq!(lines[3], "  Second (T2): Two wins");
+    assert!(lines[4].starts_with("  Tenth (T10): ééé") && lines[4].ends_with("..."));
+    assert!(lines[4].chars().count() <= 80, "{}", lines[4]);
+    assert_eq!(lines[5], "  Eleventh (T11): (no gist)");
+    assert_eq!(lines[7], "Map notes (hand-written, from map.md)");
+    assert_eq!(lines[8], "  A hand-written [31mnote");
+    assert!(!shown.contains('\x1b'), "{shown:?}");
+    let out = world.programme(&["show", "--json"]);
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).expect("json");
+    assert_eq!(json["decisions"][3]["gist"], "");
+    assert_eq!(
+        json["decisions"][2]["gist"]
+            .as_str()
+            .map(|g| g.chars().count()),
+        Some(300)
+    );
+    assert_eq!(json["map_notes"][0], "A hand-written \x1b[31mnote");
+}
+
+#[test]
+fn check_still_needs_a_resolution_on_a_closed_ticket() {
+    let world = World::new("no-resolution");
+    world.write(
+        "A.md",
+        &ticket("closed", "[]", None, "Choose the store", None),
+    );
+    let out = world.programme(&["check"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(text(&out.stderr).contains("closed ticket has no `## Resolution`"));
 }
 
 #[test]
@@ -330,7 +400,7 @@ fn check_accepts_the_valid_fixture_silently() {
 #[test]
 fn check_reports_each_problem_with_path_and_line_and_nothing_on_stdout() {
     type Edit = fn(&World);
-    let cases: [(&str, Edit, String); 5] = [
+    let cases: [(&str, Edit, String); 4] = [
         (
             "cycle",
             |w| w.write("D.md", &ticket("open", "[\"C\"]", None, "Name of D", None)),
@@ -350,13 +420,6 @@ fn check_reports_each_problem_with_path_and_line_and_nothing_on_stdout() {
                 )
             },
             "B.md:5: open ticket is blocked by out-of-scope ticket `E`".to_string(),
-        ),
-        (
-            "unlinked",
-            |w| w.write("map.md", &MAP.replace("- [Choose the store](A.md)\n", "")),
-            "A.md:4: closed ticket is not linked from `## Decisions so far` in map.md: \
-             a line must contain `(A.md)`"
-                .to_string(),
         ),
         (
             "unknown-repo",

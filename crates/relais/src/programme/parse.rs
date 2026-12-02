@@ -29,6 +29,40 @@ fn prose_lines<'a>(lines: &[&'a str], from: usize) -> Vec<(usize, &'a str)> {
     kept
 }
 
+/// The decision a `## Resolution` states in one line: its first non-empty
+/// `gist: <text>` line, else its first non-empty line that does not start
+/// `decided-by:`. `body` is the ticket's lines outside fences.
+fn resolution_gist(body: &[(usize, &str)]) -> Option<String> {
+    let start = body
+        .iter()
+        .position(|(_, l)| l.trim_end() == "## Resolution")?;
+    let section: Vec<&str> = body[start + 1..]
+        .iter()
+        .map(|(_, l)| *l)
+        .take_while(|l| !l.starts_with("## "))
+        .map(str::trim)
+        .collect();
+    section
+        .iter()
+        .find_map(|l| {
+            l.strip_prefix("gist:")
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+        })
+        .or_else(|| {
+            section
+                .iter()
+                .find(|l| {
+                    !l.is_empty()
+                        && !l.starts_with("decided-by:")
+                        && !l.starts_with("gist:")
+                        && !l.starts_with('#')
+                })
+                .copied()
+        })
+        .map(str::to_string)
+}
+
 /// A `due` value: a quoted `YYYY-MM-DD` string naming a real day. chrono's
 /// `%Y-%m-%d` also takes a signed or longer year and one-digit fields, so the
 /// day must print back as the exact text it was read from.
@@ -205,6 +239,11 @@ pub fn parse_ticket(id: &str, text: &str) -> (Option<Ticket>, Vec<Problem>) {
     let has_section = |title: &str| body.iter().any(|(_, l)| l.trim_end() == title);
     let has_question = has_section("## Question");
     let has_resolution = has_section("## Resolution");
+    let gist = if has_resolution {
+        resolution_gist(&body)
+    } else {
+        None
+    };
     let has_look_at = has_section("## Look at");
     let has_answer_looks_like = has_section("## Answer looks like");
     if !has_question {
@@ -230,6 +269,7 @@ pub fn parse_ticket(id: &str, text: &str) -> (Option<Ticket>, Vec<Problem>) {
         has_look_at,
         has_answer_looks_like,
         has_resolution,
+        gist,
         status_line: key_line("status"),
         blocked_by_line: key_line("blocked_by"),
         repos_line: key_line("repos"),
@@ -363,6 +403,29 @@ mod tests {
         let text = TICKET.replace("Which?", "```\n## Resolution\n```");
         let (ticket, _) = parse_ticket("B", &text);
         assert!(!ticket.expect("ticket").has_resolution);
+    }
+
+    #[test]
+    fn a_resolution_gist_is_its_gist_line_else_its_first_line_after_decided_by() {
+        let gist = |resolution: &str| {
+            let text = format!("{TICKET}\n## Resolution\n\n{resolution}\n");
+            parse_ticket("B", &text).0.expect("ticket").gist
+        };
+        let cases = [
+            ("decided-by: agent\n\nMethod: m\ngist: G", Some("G")),
+            (
+                "decided-by: agent\n\nFirst line.\nSecond.",
+                Some("First line."),
+            ),
+            ("gist:\ngist: later\nFirst.", Some("later")),
+            ("decided-by: agent", None),
+            ("### Method\nThe line.", Some("The line.")),
+            ("```\ngist: fenced\n```\nPlain.", Some("Plain.")),
+        ];
+        for (resolution, want) in cases {
+            assert_eq!(gist(resolution).as_deref(), want, "{resolution:?}");
+        }
+        assert_eq!(parse_ticket("B", TICKET).0.expect("ticket").gist, None);
     }
 
     #[test]

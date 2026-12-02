@@ -96,6 +96,9 @@ pub struct Ticket {
     pub has_look_at: bool,
     pub has_answer_looks_like: bool,
     pub has_resolution: bool,
+    /// The one-line decision a closed ticket's Resolution states: its
+    /// `gist:` line, else its first line that is not `decided-by:`.
+    pub gist: Option<String>,
     pub status_line: usize,
     pub blocked_by_line: usize,
     pub repos_line: usize,

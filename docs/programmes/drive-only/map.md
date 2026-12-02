@@ -28,6 +28,7 @@ production on a real programme and its parallelism is measured.
 - [An ADR replaces ADR-0080: drive is the only mode](t04-adr-drive-is-the-only-mode.md): ADR-0092 replaces the head ADR-0091. A driver may clear with sessions running, and the next one adopts them. The clear's bound is left to t11.
 - [A PR writes a release-note fragment, a release collects them](t18-changelog-fragments.md): `amont changelog new|collect|check` (6.3.1; v6.3.0 never published, its version bump missed `greenharness.toml`), `tag-release` collects, relais has a warn check; the sibling-merge proof waits for the next relais release.
 - [relais launches a ticket as an independent session](t05-launcher-in-relais.md): `relais programme launch` hands the driver's claim to a fresh session id, runs `claude -p --session-id` detached with its result in a file, and prints `DONE`/`HELD`; tried once for real.
+- [Map decisions lines no longer conflict](t19-map-decisions-lines-conflict.md): `show` derives the list from Resolutions' `gist:` lines; `check` needs no map line; hand-written lines stay valid.
 
 ## Handoff
 

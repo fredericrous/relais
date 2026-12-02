@@ -172,6 +172,11 @@ fn problem(ticket: &Ticket, line: usize, message: String) -> Problem {
     }
 }
 
+/// Whether a map line links ticket `id`: it contains `(<id>.md)`.
+pub fn links(line: &str, id: &str) -> bool {
+    line.contains(&format!("({id}.md)"))
+}
+
 /// What is wrong across the tickets and against the map. `unreadable`
 /// names the ticket files that could not be parsed into a ticket, so a
 /// reference to one is not also reported as dangling. `existing_repos` is
@@ -182,10 +187,7 @@ pub fn check(
     map: &MapDoc,
     existing_repos: &BTreeSet<String>,
 ) -> Vec<Problem> {
-    let linked = |section: &str, id: &str| {
-        let link = format!("({id}.md)");
-        section.lines().any(|line| line.contains(&link))
-    };
+    let linked = |section: &str, id: &str| section.lines().any(|line| links(line, id));
     let mut problems = Vec::new();
     for ticket in tickets.values() {
         for blocker in &ticket.blocked_by {
@@ -224,17 +226,6 @@ pub fn check(
                         ticket,
                         ticket.status_line,
                         "closed ticket has no `## Resolution`".to_string(),
-                    ));
-                }
-                if !linked(&map.decisions, &ticket.id) {
-                    problems.push(problem(
-                        ticket,
-                        ticket.status_line,
-                        format!(
-                            "closed ticket is not linked from `## Decisions so far` in {MAP_FILE}: \
-                             a line must contain `({}.md)`",
-                            ticket.id
-                        ),
                     ));
                 }
             }
@@ -593,6 +584,7 @@ mod tests {
             has_look_at: false,
             has_answer_looks_like: false,
             has_resolution: status == Status::Closed,
+            gist: None,
             status_line: 4,
             blocked_by_line: 5,
             repos_line: 6,

@@ -14,7 +14,7 @@ use relais::programme::analysis::{self, age_secs, Counts, Holder, Standing};
 use relais::programme::claim;
 use relais::programme::frontier::{due_mark, format_age, is_overdue, is_ready, order_frontier};
 use relais::programme::load::{self, main_checkout, Found, Programme, ProgrammeError, Source};
-use relais::programme::model::Ticket;
+use relais::programme::model::{Status, Ticket};
 use relais::programme::plan_holder;
 use relais::shared_state::node::NodeError;
 use serde::Serialize;
@@ -384,6 +384,7 @@ pub(crate) fn show_command(
         .values()
         .filter_map(|t| tip_of(&standings[&t.id], now).map(|tip| (t, tip)))
         .collect();
+    let (decisions, map_notes) = decisions_view(&programme);
     let out = match format {
         Format::Json => format!(
             "{}\n",
@@ -406,6 +407,10 @@ pub(crate) fn show_command(
                     },
                     "held_by": Tip::json(Some(tip)),
                 })).collect::<Vec<_>>(),
+                "decisions": decisions.iter().map(|d| json!({
+                    "id": d.id, "name": d.name, "gist": d.gist.unwrap_or(""),
+                })).collect::<Vec<_>>(),
+                "map_notes": map_notes,
             })
         ),
         Format::Text => {
@@ -445,11 +450,101 @@ pub(crate) fn show_command(
                     ));
                 }
             }
+            if !decisions.is_empty() {
+                text.push_str("\nDecisions\n");
+                for decision in &decisions {
+                    let head = format!("  {} ({}): ", clean_text(decision.name), decision.id);
+                    let gist = decision
+                        .gist
+                        .filter(|g| !g.is_empty())
+                        .unwrap_or("(no gist)");
+                    text.push_str(&format!("{head}{}\n", fit_line(&head, gist)));
+                }
+            }
+            if !map_notes.is_empty() {
+                text.push_str("\nMap notes (hand-written, from map.md)\n");
+                for note in &map_notes {
+                    text.push_str(&format!("  {}\n", fit_line("  ", note)));
+                }
+            }
             text
         }
     };
     print_stdout(&out)?;
     Ok(CliOutcome::Accepted)
+}
+
+/// One closed ticket's line of the decisions `show` derives.
+struct Decision<'a> {
+    id: &'a str,
+    name: &'a str,
+    gist: Option<&'a str>,
+}
+
+/// The decisions of the closed tickets, in id order (the digits of the
+/// first number compared as a number, so `t2` precedes `t10`), and the
+/// map's hand-written lines that link none of them.
+fn decisions_view(programme: &Programme) -> (Vec<Decision<'_>>, Vec<String>) {
+    let mut closed: Vec<&Ticket> = programme
+        .tickets
+        .values()
+        .filter(|t| t.status == Status::Closed)
+        .collect();
+    closed.sort_by_cached_key(|t| id_order_key(&t.id));
+    let notes = programme
+        .map
+        .decisions
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .filter(|line| !closed.iter().any(|t| analysis::links(line, &t.id)))
+        .map(str::to_string)
+        .collect();
+    let decisions = closed
+        .iter()
+        .map(|t| Decision {
+            id: &t.id,
+            name: &t.name,
+            gist: t.gist.as_deref(),
+        })
+        .collect();
+    (decisions, notes)
+}
+
+/// `<letters><number><rest>` of an id as a sortable key. The number is
+/// compared by its digit count, then its digits (leading zeros dropped), so
+/// no length overflows and `t2` precedes `t10`.
+fn id_order_key(id: &str) -> (String, usize, String, String) {
+    let letters: String = id.chars().take_while(|c| !c.is_ascii_digit()).collect();
+    let after = &id[letters.len()..];
+    let digits: String = after.chars().take_while(char::is_ascii_digit).collect();
+    let rest = after[digits.len()..].to_string();
+    let digits = digits.trim_start_matches('0').to_string();
+    (letters, digits.len(), digits, rest)
+}
+
+/// `text` with each control character as a space and whitespace runs
+/// collapsed to one, so one line stays one line on a terminal.
+fn clean_text(text: &str) -> String {
+    text.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// `text` for a terminal, cleaned, and cut on a character boundary so that
+/// `head` and the text fit in 80 characters (at least 20 of the text),
+/// ending `...`.
+fn fit_line(head: &str, text: &str) -> String {
+    let clean = clean_text(text);
+    let room = 80usize.saturating_sub(head.chars().count()).max(20);
+    if clean.chars().count() <= room {
+        return clean;
+    }
+    let kept: String = clean.chars().take(room - 3).collect();
+    format!("{kept}...")
 }
 
 pub(crate) fn check_command(
