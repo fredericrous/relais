@@ -32,4 +32,6 @@ Built across three repositories, plan in amont `docs/plans/2026-12-01-changelog-
 - **skills:** `tag-release` step 0b runs `collect`; worktree-task F1/F8 and the plan template name the fragment.
 - **relais:** the first fragment, `changes/changelog-fragments.md`, and a `warn` pre-push `changelog` check in `greengate.conf`. Raise it to `block` once amont 6.3.1 is installed on every host that pushes to relais; an older amont fails on the unknown verb.
 
-Not yet observed: two sibling relais PRs merging in either order, and a relais release built by `collect` passing the release workflow's `## vX` check. The first relais release after this one measures it (target: 0 conflicts on `CHANGELOG.md` or `changes/`); roll the check and the `tag-release` step back if one recurs.
+Not yet observed: two sibling relais PRs merging in either order, and a relais release built by `collect` passing the release workflow's `## vX` check. [f64](../follow-ups/f64-changelog-fragments-first-release.md), due 2026-12-16, measures it on the first relais release after this one (target: 0 conflicts on `CHANGELOG.md` or `changes/`); roll the check and the `tag-release` step back if one recurs.
+
+Observed by reading: `cargo-test` in `greengate.conf` is scoped to `*.rs,*.toml,Cargo.lock,*.ts,*.json,claude-plugin/**/*.md,crates/**/*.md`, which no `changes/*.md` matches, so a notes-only change does not rerun it.

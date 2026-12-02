@@ -10,4 +10,4 @@ Part of [Changelog fragments per PR](https://github.com/greenharness/greengate/b
 This repository carries Phase 3: the first adopter. A fragment replaces the `## Unreleased` edit, `greengate.conf` gains a warn `changelog` check, and the ticket closes.
 
 ## Code review
-- relais: none — a moved changelog, a fragment file and the ticket's closure; no code
+- relais: none — a fragment file, a warn check and the ticket's closure; no code
