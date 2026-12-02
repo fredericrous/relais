@@ -1494,47 +1494,47 @@ mod tests {
         );
     }
 
-    /// The programme skill's resume step is how a session keeps a ticket
-    /// another session holds from becoming a second session's work: each
-    /// phrase below is one decision of the claim plan.
+    /// The programme skill has one mode (ADR-0092): a driver runs the map.
+    /// The single-ticket steps and their `next:` prompt are gone, and the
+    /// driver's claim, launch and park lines are present.
     #[test]
-    fn the_programme_skill_claims_first_and_recovers_from_a_refusal_by_the_plan() {
+    fn the_programme_skill_describes_only_the_driver() {
         let body = plugin::embedded_text("skills/programme/SKILL.md").expect("the plugin ships it");
         let flat = body.split_whitespace().collect::<Vec<_>>().join(" ");
         for phrase in [
-            "relais programme claim <slug> <id> --dir <map dir>",
-            "again at each commit on the ticket",
-            "relais programme next --from <repo>:<slug> --claim",
-            "only after it exits 0 start any work",
-            "another session took the reservation over",
-            "do not release it",
-            "at most 3 selections",
-            "then park",
+            "## Resume a programme",
+            "there is no session that works one ticket on its own",
+            "no `next:` prompt names one ticket",
+            "resume <repo> <slug> drive: <ticket ids>",
+            "safe to /clear; next: `resume <repo> <slug> drive: <ticket ids>`",
+            "relais programme claim <slug> <id> --dir <dir>",
+            "at each commit on the ticket",
+            // ADR-0084: the driver never starts another programme.
+            "ready elsewhere:",
+            "which the driver does not start: starting one is the person's call",
             "safe to /clear; parked: next due <date>",
-            "any other non-zero exit: report the stderr line and stop",
-            "Print no clear line",
-            // ADR-0084: the next ticket never comes from another programme.
-            "never of another, for a handoff",
-            "ready elsewhere: <repo>:<slug> (<n> ready)",
-            "start none of them: starting another programme is the person's call",
-            "safe to /clear; parked: lock busy",
-            "Print a `next:` prompt only on exit 0",
-            "also when the `worktree-task` skill is absent",
-            // ADR-0091: the claim asks the board, and a plan names its ticket.
-            "may stay silent for up to 20 s while it asks `greenbelay board`",
+            // ADR-0091: a plan names its ticket.
             "`ticket: <map-repo>:<slug>/<id>` in its front matter",
-            "The plan's front matter carries `ticket: <map-repo>:<slug>/<id>`",
         ] {
             assert!(flat.contains(phrase), "the skill lost `{phrase}`:\n{body}");
         }
-        assert!(
-            flat.contains("- 3: another live session holds it."),
-            "exit 3 is the ownership refusal:\n{body}"
-        );
-        assert!(
-            flat.contains("- 22 (from `next`)"),
-            "exit 22 is the park:\n{body}"
-        );
+        for phrase in [
+            "## Work a ticket, or resume a programme",
+            "A single-ticket session works one ticket",
+            "safe to /clear; next: `resume <repo> <slug> <id>: <gist>`",
+            "only after it exits 0 start any work",
+            "another session took the reservation over",
+            "at most 3 selections",
+            "Print a `next:` prompt only on exit 0",
+            "safe to /clear; parked: lock busy",
+            "also when the `worktree-task` skill is absent",
+            "relaunch an agent",
+        ] {
+            assert!(
+                !flat.contains(phrase),
+                "the skill still has `{phrase}`:\n{body}"
+            );
+        }
     }
 
     /// The programme skill's drive (ADR-0080): an approved programme runs to
@@ -1549,22 +1549,31 @@ mod tests {
             "no ticket plan is approved again",
             "The map's `source` must be a ref, not `working-tree`",
             "Skip a ticket whose `due` is after today",
-            "Capacity is 3 minus this driver's unfinished ticket agents",
+            "Capacity is 3 minus this driver's unfinished ticket sessions",
+            "never hold one back for the next wave",
+            "relais programme launch <slug> <id> --dir <dir>",
+            "A ticket session is never the driver's subagent",
+            "`launches/<id>.json`",
+            "`lost sight of session`",
+            "the session runs the inspect run and lands its Resolution",
+            "check the branch and PR they name",
+            "Never kill a launch's Bash call",
+            "waiting: <n> ready, 0 slots free",
             "Never start a ticket whose claim did not exit 0.",
             "3 with `is held by` on stderr",
             "1 with `stayed held for` on stderr",
             "a 1 or 3 without those words: report the stderr line and stop",
-            "Never hand off with an agent of the driver still running.",
+            "Never hand off with a session of the driver still running.",
             "which the driver does not start: starting one is the person's call",
             "no capacity is not the end of the programme",
-            "never a fork",
             "Never enter plan mode while a drive runs",
             "A ticket never waits for a slower sibling",
             "no `held` line in the Handoff",
             "safe to /clear; next: `resume <repo> <slug> drive: <the next wave's ticket ids>`",
+            "the launcher prints only the session's last line",
             "the clear-relay does not fire twice within 120 s",
             "Take the boundary every time, whatever the context size.",
-            "the agent runs the whole `worktree-task` loop itself",
+            "the session runs the whole `worktree-task` loop itself",
             "runs F4b itself",
             "so the reviewed tree is the pushed tree",
             "a recommendation does not answer an empirical question",
@@ -1575,6 +1584,10 @@ mod tests {
         ] {
             assert!(flat.contains(phrase), "the skill lost `{phrase}`:\n{body}");
         }
+        assert!(
+            !flat.contains("general-purpose"),
+            "ticket sessions are launched, never the driver's subagents:\n{body}"
+        );
         assert!(
             !flat.contains("One ticket per session"),
             "a driver runs several tickets; the old one-ticket rule is gone:\n{body}"
