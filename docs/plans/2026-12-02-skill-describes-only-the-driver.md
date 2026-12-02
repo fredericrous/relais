@@ -86,6 +86,6 @@ programme: a driver (ADR-0092). The single-ticket steps and the one-ticket
 - Phase 1, the pin test on the pre-edit text (`git show HEAD:claude-plugin/skills/programme/SKILL.md`) → observed: `the_programme_skill_describes_only_the_driver` and `the_programme_skill_drives_an_approved_map_to_its_end` fail on the old text.
 - Phase 1, `cargo fmt --check -p relais` → observed exit 0; `cargo test -p relais --lib install::` → observed pass (the install suite, 2475 filtered out of the full lib run; both pins green).
 - Phase 1, `relais programme check docs/programmes/drive-only` → observed exit 0.
-- Phase 1, after the t19 rebase, the "Who writes the map" hunk → not yet checked: t19 had not merged to origin/main when this closed. Owed to the rebase.
+- Phase 1, after the t19 rebase (t19 merged as #694 before this landed) → observed: `git diff origin/main` on SKILL.md keeps t19's `gist:` protocol and "Who writes the map" text untouched; the research bullet gained `gist:` wording; `cargo test -p relais --lib install::` passes on the rebased tree; `relais programme check` exits 0 with the repo's own build.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=316c45aedcfa -->

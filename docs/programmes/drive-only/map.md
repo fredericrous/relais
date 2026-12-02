@@ -30,6 +30,7 @@ production on a real programme and its parallelism is measured.
 - [relais launches a ticket as an independent session](t05-launcher-in-relais.md): `relais programme launch` hands the driver's claim to a fresh session id, runs `claude -p --session-id` detached with its result in a file, and prints `DONE`/`HELD`; tried once for real.
 - [Map decisions lines no longer conflict](t19-map-decisions-lines-conflict.md): `show` derives the list from Resolutions' `gist:` lines; `check` needs no map line; hand-written lines stay valid.
 - [The clear-relay and the nudge speak drive](t08-greenbelay-relay-reads-drives.md): the relay logs `resume <repo> <slug> drive: <ids>` with its programme and ids, and the nudge asks for it; shipped in greenbelay 6.22.0 (PR #373, release v6.22.0).
+- [The programme skill describes only the driver](t06-skill-drive-only.md): the one-ticket steps are gone, the driver launches each ticket with `relais programme launch` and starts every ready ticket within capacity; the subagent path is dropped, the wave boundary and 200k rule wait for t11.
 
 ## Handoff
 
