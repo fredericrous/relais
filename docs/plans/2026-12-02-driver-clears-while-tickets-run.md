@@ -210,6 +210,16 @@ starts nothing.
   the session or its pid. (3) `wait` gives up after 8 h, a work claim's
   hold, with exit 1 and `next:` lines; exit 1 also covers a result file
   that exists but cannot be read.
+- 2026-12-02 — CI on Windows: there is no `pgrep`, so "cannot ask reads
+  as running" kept every no-pid record `running` and the argv test failed.
+  The probe is now Unix-only, and off Unix a no-pid record is judged by
+  its launcher alone. Off Unix the launcher waits on its own child and
+  records its pid right after the spawn, unless that rewrite fails. The
+  narrow case accepted: the rewrite fails and then the launcher alone is
+  killed, after which `wait` reads the session as gone and may release a
+  live claim. Returning "running" instead would hold every such record to
+  the 8 h bound. Reviewers (implementation-review, unix, architect) rated
+  it medium or low.
 - 2026-12-02 — Left as follow-ups after the review Delta (low or medium, no
   correctness gap): moving the `pgrep` probe into `greenlift_core::procs`;
   a warning when `pgrep` cannot run; CLI tests for the 8 h bound, the
@@ -241,7 +251,8 @@ starts nothing.
   broken record (skipped and said), the 7-day prune by mtime, a `done`
   report of an open ticket kept by `--prune`, and the text and `--json`
   output → all pass in `programme_clear.rs` (7) and `programme_launch.rs`
-  (8), and the `record` unit tests (11); 10 is the exit, 1 when
+  (8), and the `record` unit tests (11 on Unix; 10 on Windows, where the
+  argv test is gated off); 10 is the exit, 1 when
   `launches/` is unreadable, the warning names the path
 - Phase 1: `launches --prune` after t1's ticket is closed deletes its
   record and result, keeps t2's and t3's → t1's 4 files gone, t2's
@@ -264,6 +275,7 @@ starts nothing.
 - backend (sonnet): round 1 high fixed (a pid-less record is judged by argv, so `wait` never frees a live claim); Delta approve; 75k+35k tok.
 - lang:rust, unix (sonnet): Delta approve and approve-with-changes; lows (a `pgrep` warning, exit 1 shared by timeout and read error) deliberate, as follow-ups.
 - architect, tui (sonnet): Delta approve-with-changes; medium (`pgrep` into `procs`) and wording lows deliberate, as follow-ups in the Decision log.
+- Windows CI fix (85265aae1, argv probe Unix-only): implementation-review approve-with-changes (52k tok); medium recorded in the Decision log; tui approve; unix, architect approve-with-changes (lows, the same window, deliberate).
 
 ## Outcome
 
