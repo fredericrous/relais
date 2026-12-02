@@ -129,8 +129,8 @@ test in `install::` pins the new sentence and asserts "3 minus" is gone.
 
 ## Phases
 
-- [ ] Phase 1 — the pure judgement, the command, tests: `crates/relais/src/programme/capacity.rs`, `crates/relais/src/programme/mod.rs`, `crates/relais/src/verify/heavy.rs`, `crates/relais/src/cli/programme/capacity.rs`, `crates/relais/src/cli/programme.rs`, `crates/relais/src/cli/mod.rs`, `crates/relais/tests/programme_capacity.rs`
-- [ ] Phase 2 — the skill's step 2, its phrase test, the Resolution, the release note: `claude-plugin/skills/programme/SKILL.md`, `crates/relais/src/install/mod.rs`, `docs/programmes/drive-only/t24-programme-capacity-command.md`, `changes/programme-capacity.md`
+- [x] Phase 1 — the pure judgement, the command, tests: `crates/relais/src/programme/capacity.rs`, `crates/relais/src/programme/mod.rs`, `crates/relais/src/verify/heavy.rs`, `crates/relais/src/cli/programme/capacity.rs`, `crates/relais/src/cli/programme.rs`, `crates/relais/src/cli/mod.rs`, `crates/relais/tests/programme_capacity.rs`
+- [x] Phase 2 — the skill's step 2, its phrase test, the Resolution, the release note: `claude-plugin/skills/programme/SKILL.md`, `crates/relais/src/install/mod.rs`, `docs/programmes/drive-only/t24-programme-capacity-command.md`, `changes/programme-capacity.md`
 
 Both phases ship in one PR: Phase 1 alone changes no drive.
 
@@ -209,6 +209,20 @@ Both phases ship in one PR: Phase 1 alone changes no drive.
 - Phase 2: `the_programme_skill_drives_an_approved_map_to_its_end` passes
   with the new phrase and without "3 minus"
 
+
 ## Outcome
+
+Shipped in one PR: `relais programme capacity` (laptop pool, fallback
+of 1), the skill's step 2 reading it, the phrase test, the release
+fragment. Observed on this host 2026-12-02, with the worktree's built
+binary, the drive-only claims (three `work` claims by the driver's session):
+`free` 0, cap 3, `held_by_driver` 3, `held_by_others` 0, text and `--json`
+agreeing, 0.98 to 1.33 s wall under load 54 (`greengate slots --json`
+0.06 s). Focused tests: `programme_capacity` 8 of 8, `programme::capacity`
+unit tests and `the_programme_skill_drives_an_approved_map_to_its_end`,
+all passing. Surprise: the host's three holders were all this drive's
+session, so the cap was full with no other session at all.
+Follow-ups in the inbox: the ADR-0092 amendment, and the stall measurement
+(due 2026-12-16).
 
 <!-- panel: repos=relais adds=contract reviewers=architect,backend,lang:rust,po,tui,unix body-sha=198c73e194fb -->
