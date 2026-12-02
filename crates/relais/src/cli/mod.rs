@@ -49,10 +49,12 @@ use self::plan::{plan_command, PlanFormat};
 use self::programme::{
     adopt_command as programme_adopt_command, check_command as programme_check_command,
     claim_command as programme_claim_command, frontier_command as programme_frontier_command,
-    launch_command as programme_launch_command, list_command as programme_list_command,
-    next_command as programme_next_command, release_command as programme_release_command,
-    session_command as programme_session_command, show_command as programme_show_command, Fetch,
-    Format, LaunchArgs as ProgrammeLaunchArgs, Listing, Reservation as ProgrammeReservation,
+    launch_command as programme_launch_command, launches_command as programme_launches_command,
+    list_command as programme_list_command, next_command as programme_next_command,
+    release_command as programme_release_command, session_command as programme_session_command,
+    show_command as programme_show_command, wait_command as programme_wait_command, Fetch, Format,
+    LaunchArgs as ProgrammeLaunchArgs, LaunchesArgs as ProgrammeLaunchesArgs, Listing,
+    Reservation as ProgrammeReservation,
 };
 use self::protocol::{announce_unstarted, open_protocol};
 use self::recipe::{
@@ -591,9 +593,11 @@ pub(crate) enum ProgrammeCommand {
     /// 3, nothing launched). It is handed to a fresh session id, then
     /// `claude -p <brief> --session-id <id> --output-format json` runs in
     /// the map's repository, in its own session, with stdout in
-    /// `<state dir>/launches/<id>.json`: a launcher that is killed leaves the
-    /// ticket running. `RELAIS_LAUNCHER` names another program to run
-    /// instead of `claude` (a test seam). stdout carries only the report
+    /// `<state dir>/launches/<id>.json` and a record beside it; on Unix it is
+    /// detached from the launcher's process tree, so a launcher killed with
+    /// its whole tree (Claude Code's `TaskStop`) leaves the ticket running.
+    /// `RELAIS_LAUNCHER` names another program to run instead of `claude` (a
+    /// test seam). stdout carries only the report
     /// line, or the `--json` object; progress goes to stderr. Ctrl-C stops
     /// the waiting only: the session keeps running and holding its claim.
     /// Exit 0 with a report, 1 when the launch failed and nothing ran, 2 on
@@ -617,6 +621,62 @@ pub(crate) enum ProgrammeCommand {
         /// answer a permission prompt
         #[arg(long, default_value = "bypassPermissions")]
         permission_mode: String,
+        /// Machine-readable output
+        #[arg(long)]
+        json: bool,
+    },
+    /// List the sessions `launch` started for a programme, newest per
+    /// ticket, and what each is now
+    ///
+    /// Read from `<state dir>/launches/`, the records `launch` writes, so a
+    /// driver after a `/clear` finds the sessions the one before it started.
+    /// One line per ticket, `<id>\t<session>\t<state>\t<detail>`, the state
+    /// `running`, `done`, `held`, `ended` (no report, with why) or
+    /// `unrecorded` (a live work claim no record explains; the driver's own
+    /// claims are left out). `--prune` deletes, after the listing, the
+    /// launches that are not running and whose ticket is closed, and the
+    /// `ended` ones older than 7 days; a report of an open ticket stays.
+    /// Exit 0; 1 when the state directory cannot be read; 2 on a usage
+    /// error.
+    Launches {
+        /// The programme's slug
+        slug: String,
+        /// A directory inside the map's repository (default: the current one)
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// The calling driver's session id, whose own claims are not listed
+        /// (default: from the environment)
+        #[arg(long)]
+        driver: Option<String>,
+        /// Delete the launches of closed tickets and the old ended ones
+        #[arg(long)]
+        prune: bool,
+        /// Read origin as the last fetch left it
+        #[arg(long)]
+        no_fetch: bool,
+        /// Machine-readable output
+        #[arg(long)]
+        json: bool,
+    },
+    /// Wait for the session `launch` started on a ticket to end, then print
+    /// its `DONE <PR>` or `HELD <reason>` line as `launch` does
+    ///
+    /// For a driver that did not launch it: the session is found by its
+    /// launch record and watched by its process and result file. It claims
+    /// and starts nothing. A claim the session still holds when it ends is
+    /// released. It gives up after 8 hours, a work claim's hold. Ctrl-C
+    /// stops the waiting only: the session keeps running and its claim.
+    /// Exit 0 with a report, 1 when the launch cannot be read or the wait
+    /// gave up, 2 on a usage error, 4 when the session ended without a
+    /// report, 10 when the ticket has no launch record.
+    Wait {
+        /// The programme's slug
+        slug: String,
+        /// The ticket's id
+        id: String,
+        /// A directory inside the map's repository (default: the current one)
+        #[arg(long)]
+        dir: Option<PathBuf>,
         /// Machine-readable output
         #[arg(long)]
         json: bool,
@@ -1822,6 +1882,27 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 permission_mode: &permission_mode,
                 format: Format::from_json_flag(json),
             }),
+            ProgrammeCommand::Launches {
+                slug,
+                dir,
+                driver,
+                prune,
+                no_fetch,
+                json,
+            } => programme_launches_command(&ProgrammeLaunchesArgs {
+                slug: &slug,
+                dir: dir.as_deref(),
+                driver: driver.as_deref(),
+                prune,
+                fetch: Fetch::from_no_fetch_flag(no_fetch),
+                format: Format::from_json_flag(json),
+            }),
+            ProgrammeCommand::Wait {
+                slug,
+                id,
+                dir,
+                json,
+            } => programme_wait_command(&slug, &id, dir.as_deref(), Format::from_json_flag(json)),
             ProgrammeCommand::Release {
                 slug,
                 id,

@@ -23,7 +23,9 @@ use serde_json::{json, Value};
 use super::outcome::{CliError, CliOutcome};
 
 mod launch;
+mod launches;
 pub(crate) use launch::{launch_command, LaunchArgs};
+pub(crate) use launches::{launches_command, wait_command, LaunchesArgs};
 
 /// How a command prints what it was asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1060,6 +1062,17 @@ fn claim_target(
     store: &claim::Store,
     now: i64,
 ) -> Result<Loaded, CliError> {
+    claim_target_read(slug, dir, store, now, Fetch::LastFetch)
+}
+
+/// [`claim_target`], fetching origin first when `fetch` says so.
+fn claim_target_read(
+    slug: &str,
+    dir: Option<&Path>,
+    store: &claim::Store,
+    now: i64,
+    fetch: Fetch,
+) -> Result<Loaded, CliError> {
     let base = match dir {
         Some(dir) => dir.to_path_buf(),
         None => std::env::current_dir().map_err(CliError::Cwd)?,
@@ -1071,7 +1084,7 @@ fn claim_target(
         .iter()
         .find(|candidate| candidate.is_dir())
         .unwrap_or(&candidates[1]);
-    let found = resolve_dir(programme_dir, Fetch::LastFetch)?;
+    let found = resolve_dir(programme_dir, fetch)?;
     let (state, ticket_repos) = programme_state(&found, store, now)?;
     Ok(Loaded {
         state,

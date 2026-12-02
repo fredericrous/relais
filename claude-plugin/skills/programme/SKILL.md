@@ -165,10 +165,11 @@ Once the person approves a programme, that approval covers its tickets: no
 ticket plan is approved again, and no `next:` prompt waits for the person
 (ADR-0080). One **driver** session runs the map: it claims, starts each
 ready ticket as its own independent session with `relais programme launch`,
-folds what the sessions report into the map, and clears itself between
-waves. A ticket session is never the driver's subagent: it outlives the
-driver and has its own working directory. The panel and the implementation review still run on every ticket; their
-recorded verdicts are the audit record.
+folds what the sessions report into the map, and clears itself whenever its
+context passes a bound, with sessions still running. A ticket session is
+never the driver's subagent: it outlives the driver and has its own working
+directory. The panel and the implementation review still run on every
+ticket; their recorded verdicts are the audit record.
 
 ### The loop
 
@@ -177,17 +178,34 @@ recorded verdicts are the audit record.
    programme work ignores the closures on origin. Otherwise stop with one
    line, `cannot drive <map dir>: local programme work in <checkout>; land
    or push it, then drive again`.
+
+   Then adopt what runs: `relais programme launches <slug> --dir <dir>
+   --json --prune` lists the sessions `relais programme launch` started for
+   this programme, whichever driver started them, newest per ticket (the
+   driver's own claims are left out), and afterwards deletes the files of
+   closed tickets and of launches that ended with no report over 7 days ago.
+   Read each row's `state`:
+   - `running`: this driver's session from now on. It counts against
+     capacity (step 2) and gets one background `relais programme wait
+     <slug> <id> --dir <dir>` call, read like a launch's end (step 3);
+   - `done` or `held`: fold the report as a launch's (step 4);
+   - `ended`: list the ticket as held, with the row's `reason` and
+     `claude --resume <session>`;
+   - `unrecorded`: a live claim no launch record explains. Count it against
+     capacity and list it as held, `unrecorded, claim held`; `relais
+     programme watch` (t20) frees it once its session is dead.
 1. **Read the frontier.** Run `relais programme frontier <dir> --json`,
    without `--no-fetch`, and parse stdout only (`[]` is nothing ready).
    Keep the open tickets with every `blocked_by` closed, no `prog/` branch
    and no live claim. Skip a ticket whose `due` is after today (compare the
    date; `overdue: false` does not tell today from later), and one the
-   map's `## Handoff` lists as held.
+   map's `## Handoff` or step 0 lists as held.
 2. **Claim what can start now.** Capacity is 3 minus this driver's
-   unfinished ticket sessions, capped by the free slots in
+   unfinished ticket sessions, launched or adopted at step 0, capped by
+   the free slots in
    `greengate slots --json`; a session waiting on a review still holds its
    slot. Start every ready ticket the capacity allows, now: never hold one
-   back for the next wave, to avoid a release-note conflict, or because a
+   back for a later clear, to avoid a release-note conflict, or because a
    Handoff names a lower cap than this rule gives. Claim only that many,
    each with
    `relais programme claim <slug> <id> --dir <dir>`. One session may hold
@@ -225,11 +243,15 @@ recorded verdicts are the audit record.
      check the branch and PR they name before the ticket is claimed or
      launched again, and decide; `claude --resume <id>` continues it.
 
+   `relais programme wait` exits as `launch` does (0, 1, 2, 4) for a session
+   this driver did not launch, and 10 when the ticket has no launch record:
+   run `launches` again.
+
    Print `<ticket name>: started` as each launch goes out, and one status
    line when it ends (`closed <PR>`, or `held: <reason>` carrying the
    `claude --resume <id>` command for exit 4). Never kill a launch's Bash
-   call: the session goes on and keeps the claim, and the launcher's
-   death only loses the wait.
+   call, except at a clear (step 6): the session goes on and keeps the
+   claim, and the launcher's death only loses the wait.
 
    A killed launcher leaves its session running with its result in
    `launches/<id>.json`. Never enter plan mode while a drive runs: the
@@ -239,35 +261,35 @@ recorded verdicts are the audit record.
    session reports, fold its closure into the map (below), run step 1
    again and start what became ready. A ticket never waits for a slower sibling: each
    closure frees its own dependents.
-5. **Resume.** A ticket whose session died keeps its `prog/` branch and
-   reads in flight; when no live claim holds it and the branch has no commit
-   in the last 8 hours, claim it again and launch a session on that branch (adopting a session
-   that still runs is t11's: until then leave it alone). A restarted driver takes
-   over only open tickets whose `prog/` branch has no live claim, no commit
-   in the last 8 hours, and no `held` line in the Handoff, and claims each
-   before relaunching.
-6. **Wave boundary.** When nothing is in flight (every session started has
-   reported, no PR of the driver's is open) and work is left, do not start
-   the next wave in this context:
-   - reconcile the reports (below) and write the map's `## Handoff` (the
-     held tickets and why) in one PR, in a
-     `worktree-task` worktree, never the main checkout;
-   - merge it with `merge-when-green`, run step 1 again to name the next
-     wave;
+5. **Resume.** A driver after a clear adopts and never relaunches: the
+   sessions step 0 lists as `running` are waited on, never claimed or
+   launched again, and a claim on them exits 3. An open ticket with a
+   `prog/` branch, no live claim, no running launch and no merged PR is
+   listed as held, with its branch, never restarted unseen. One whose
+   ticket file on that branch has a `## Handoff` (a size handoff) is claimed
+   and launched again: the new session continues from that handoff.
+6. **Clear at the bound.** When this driver's context passes 200k tokens,
+   clear at the next status line, whatever is running. There are no waves:
+   never wait for every session to report, and never hold a ready ticket
+   back for a clear.
+   - Fold what has reported, then stop each of this driver's own `relais
+     programme launch` and `relais programme wait` background calls with
+     `TaskStop`. The sessions run on and keep their claims. A call left
+     running ends during the clear-relay's countdown, starts a turn, and the
+     relay disarms;
+   - write no Handoff and open no pull request for the clear: the launch
+     records, the claims and the `prog/` branches carry the state, and the
+     next driver reads them at step 0;
    - when the session started less than 2 minutes ago, wait until it is
      2 minutes old: the clear-relay does not fire twice within 120 s;
    - end the answer with the line, last:
 
      ```
-     safe to /clear; next: `resume <repo> <slug> drive: <the next wave's ticket ids>`
+     safe to /clear; next: `resume <repo> <slug> drive: <running and ready ticket ids>`
      ```
 
    The clear-relay clears and submits it; the fresh session starts this
-   loop at step 0 and claims the wave again. Take the boundary every time,
-   whatever the context size. When sessions always overlap and no boundary
-   comes, stop starting sessions once the context passes 200k tokens: the
-   ones running report, and that makes the boundary. Never hand off with a
-   session of the driver still running.
+   loop at step 0 and adopts what runs.
 7. **Stop** when nothing is running and nothing ready is left, after the
    reconcile. Write the Handoff in one PR, then send **one** summary: the
    decisions the sessions took, the held tickets and why, the steps only the

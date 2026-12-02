@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 mod claude_code;
+pub mod record;
 pub use claude_code::ClaudeCode;
 
 /// The heading of the programme skill's section a ticket session follows.
@@ -149,23 +150,27 @@ pub struct Launch {
 }
 
 /// How a session ended: its exit code, or 128 plus the signal that killed
-/// it.
+/// it; `None` when no status could be read (a detached session killed with
+/// its shell).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Ended {
-    pub exit: i32,
+    pub exit: Option<i32>,
 }
 
 /// A session that was started.
 pub trait Running {
     /// `Some` once the session ended.
     fn try_end(&mut self) -> io::Result<Option<Ended>>;
+    /// The session's local process, recorded so a later driver can tell
+    /// whether it still runs; `None` for a launcher with no local process.
+    fn pid(&self) -> Option<u32>;
 }
 
 /// Starts a ticket session. An error means nothing started. Whatever runs
 /// the session, its final result lands in `Launch::result_file` as Claude
 /// Code's `-p --output-format json` object ([`read_result`] reads it): that
 /// file, `launches/<session>.json` in the state directory, is the contract
-/// a later reader (t11) relies on. A launcher that cannot have the result
+/// a later reader ([`record`]) relies on. A launcher that cannot have the result
 /// written there fails `start`.
 pub trait Launcher {
     fn start(&self, launch: &Launch) -> io::Result<Box<dyn Running>>;
@@ -269,9 +274,15 @@ pub fn read_result(bytes: &[u8], session: &str) -> SessionResult {
     }
 }
 
+/// Whether `bytes` hold a Claude Code result object: the session got as far
+/// as printing its result.
+pub fn has_result(bytes: &[u8]) -> bool {
+    result_object(&String::from_utf8_lossy(bytes)).is_some()
+}
+
 /// The result object: the document itself, or the last `"type": "result"`
 /// element of an array, or the last line that parses as one.
-fn result_object(text: &str) -> Option<serde_json::Map<String, Value>> {
+pub(crate) fn result_object(text: &str) -> Option<serde_json::Map<String, Value>> {
     let is_result = |value: &Value| value.get("type").and_then(Value::as_str) == Some("result");
     let pick = |value: Value| -> Option<serde_json::Map<String, Value>> {
         match value {
@@ -551,11 +562,15 @@ mod tests {
         fn try_end(&mut self) -> io::Result<Option<Ended>> {
             let left = self.0.get();
             if left == 0 {
-                Ok(Some(Ended { exit: 0 }))
+                Ok(Some(Ended { exit: Some(0) }))
             } else {
                 self.0.set(left - 1);
                 Ok(None)
             }
+        }
+
+        fn pid(&self) -> Option<u32> {
+            None
         }
     }
 
@@ -569,7 +584,7 @@ mod tests {
             &mut |_| ticks += 1,
         )
         .expect("ends");
-        assert_eq!(ended, Ended { exit: 0 });
+        assert_eq!(ended, Ended { exit: Some(0) });
         assert!(ticks >= 3, "{ticks}");
         let mut none = 0;
         wait(
