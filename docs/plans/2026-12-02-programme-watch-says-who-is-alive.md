@@ -213,6 +213,18 @@ These stderr lines are the audit trail t22 keeps. Any failure: exit 1.
   `docs/programmes/follow-ups/f66-end-dead-retaken-claims.md`. Left
   untested: a free that fails (exit 1): no fixture makes `end_session`
   fail short of a read-only store, which the busy-lock path stands near.
+- 2026-12-02 — Implementation review, round 1: the readers moved to
+  `programme/watch/host.rs` (the judgement stays pure in `watch.rs`);
+  `judge` names every variant instead of `_`; `Argv::None` is
+  `Argv::NoMatch`; the registry's fields are private; the sessions
+  directory comes from `CLAUDE_CONFIG_DIR` itself, not from the projects
+  directory's parent; `--end-dead` gives the shared release the hook's
+  deadline and its re-read has a unit test (`skip_reason`); the
+  integration tests fail on CI without `pgrep` instead of skipping. A
+  killed registry entry for an id that is not a uuid is judged from the
+  registry alone (`dead`), as Behaviour's "registry evidence only" says;
+  State's "`pgrep` exit 1" applies to uuid ids. The fleet-pack refresh
+  rides this branch by worktree-task's Start step.
 - 2026-12-02 — Measured in the pilot: a `kill -9`ed session read `alive`
   for a moment because an orphaned child still had its uuid in argv, then
   `dead`. The safe direction; t22's 60 s cadence absorbs it.
