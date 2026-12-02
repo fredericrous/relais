@@ -8,6 +8,62 @@ missing here.
 
 ## Unreleased
 
+## v0.100.0
+
+Release notes now live in one file per pull request, so sibling PRs and a
+release no longer conflict in `CHANGELOG.md` (drive-only t16: 24 of 26
+conflicts in one drive). A change writes `changes/<slug>.md` with `amont
+changelog new` (amont 6.3.1) instead of editing `## Unreleased`; the release
+commit runs `amont changelog collect <version>`, which folds the fragments
+under `## v<version>` in merge order and deletes them. A `warn` pre-push check
+in `greengate.conf` (`amont changelog check`) flags a direct edit under
+`## Unreleased`; it becomes `block` once every host that pushes here has amont
+6.3.1.
+
+A ticket closure no longer edits the map's `## Decisions so far`, so sibling
+closures stop conflicting there. `relais programme check` no longer asks for a
+`(<id>.md)` line for a closed ticket (it still asks for its `## Resolution`),
+and `relais programme show` ends with a `Decisions` section built from the
+closed tickets' Resolutions: the `gist: <line>` line, else the first line after
+`decided-by:`. `show --json` gains `decisions` and `map_notes`. Hand-written
+lines stay valid and are listed under Map notes. A repository on relais v0.99.0
+or older still needs the line.
+
+`relais programme launch <slug> <id>` starts a ticket a programme driver
+claimed as an independent headless Claude Code session (programme
+drive-only t05). The ticket's live claim must be the driver's `work` claim
+(`--driver`, else the environment's session id); otherwise it exits 3 and
+starts nothing. The claim is handed to a fresh session id before the start,
+so a driver that clears or ends leaves the ticket held. It then runs `claude
+-p <brief> --session-id <id> --output-format json -n <slug>/<id>` in the
+map's repository, in its own session and process group, with
+`--permission-mode bypassPermissions` unless `--permission-mode` says
+otherwise and `--model` passed through. The child keeps auth and provider
+variables but not the driver's identity variables (`CLAUDECODE`,
+`CLAUDE_CODE_SESSION_ID`, `CLAUDE_CODE_CHILD_*`, `CLAUDE_CODE_MESSAGING_*`,
+…), and gets `RELAIS_SESSION_ID=<id>` and `RELAIS_DRIVER_SESSION=<driver>`.
+The session's result goes to `<state dir>/launches/<id>.json` (mode 0600;
+nothing prunes it yet), so a launcher that is killed loses nothing. The
+command waits, says `still running` every 5 minutes, then prints the
+session's last `DONE <PR>` or `HELD <reason>` line (`--json`: one object),
+escape sequences removed. Exit 0 with a report, 1 when the start failed
+(the claim is released), 3 when the claim is not the driver's, 4 when the
+session ended without a report (it prints the last lines and `claude
+--resume <id>`). A claim the session still holds after it ends is released.
+The work claim lasts 8 h: a session's own `relais programme claim`, a resume
+or a compact refreshes it, and its `prog/<slug>/<id>` branch holds the ticket
+regardless. `RELAIS_LAUNCHER` names a program to run instead of `claude`; it
+is the test seam the tests use, read from the environment only.
+
+The `programme` skill describes only the driver (drive-only t06, ADR-0092).
+The single-ticket steps and the one-ticket `next:` prompt are gone: a request
+to work a ticket, say what is next or resume a programme drives the
+programme, and every resume line reads `resume <repo> <slug> drive: <ticket
+ids>`. The driver starts each claimed ticket with `relais programme launch`
+as its own session instead of a background subagent, starts every ready
+ticket its capacity allows, and reads the launcher's exit codes. Research,
+grilling and prototype sessions land their own Resolution.
+
 ## v0.99.0
 
 `relais programme claim` and `next --claim` now ask `greenbelay board
