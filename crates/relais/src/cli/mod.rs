@@ -693,8 +693,8 @@ pub(crate) enum ProgrammeCommand {
     /// `dead`, `ended` or `unknown`. Text: `<session> <role> <state>
     /// <silent_min> <tickets>`, tab-separated, `-` for empty, no header;
     /// scripts read `--json`. `--end-dead` then frees the claims of each row
-    /// still `dead` when read again, as SessionEnd would, one line each on
-    /// stderr. Exit 0 with a listing, 1 when the programme cannot be read or
+    /// still `dead` when read again, as SessionEnd would (in every programme
+    /// the session holds), one line each on stderr. Exit 0 with a listing, 1 when the programme cannot be read or
     /// a free failed, 2 on a usage error.
     Watch {
         /// The programme's slug

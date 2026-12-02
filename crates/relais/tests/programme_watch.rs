@@ -41,17 +41,23 @@ fn git(dir: &Path, args: &[&str]) {
 
 /// Whether `pgrep` runs here and answers 1 for no match: without it every
 /// row is `unknown`, which these tests do not check. Asked once: two tests
-/// asking at the same moment would find each other's `pgrep`.
+/// asking at the same moment would find each other's `pgrep`. On CI a
+/// missing `pgrep` fails the test instead of skipping it.
 fn pgrep_works() -> bool {
     static WORKS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *WORKS.get_or_init(|| {
+    let works = *WORKS.get_or_init(|| {
         Command::new("pgrep")
             .args(["-f", "--", "no-process-has-this-9f8e7d"])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status()
             .is_ok_and(|status| status.code() == Some(1))
-    })
+    });
+    assert!(
+        works || std::env::var_os("CI").is_none(),
+        "CI has no working pgrep: these tests would check nothing"
+    );
+    works
 }
 
 struct World {

@@ -122,6 +122,16 @@ fn watched_now(
     Ok(watch::sessions(&records, now))
 }
 
+/// Why a row judged `dead` at the listing is not freed after its second
+/// read: it no longer holds a claim here, or it is no longer `dead`.
+fn skip_reason(again: Option<&Row>) -> Option<String> {
+    match again {
+        None => Some("now holds no claim".to_string()),
+        Some(row) if row.state != State::Dead => Some(format!("now {}", row.state.as_str())),
+        Some(_) => None,
+    }
+}
+
 pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError> {
     let store = claim_store()?;
     let now = now_unix();
@@ -151,25 +161,31 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
         return Ok(CliOutcome::Accepted);
     }
     let shared = shared_state()?;
+    let retry = format!("retry: relais programme watch {} --end-dead", state.slug);
     let mut failed = false;
     for session in dead {
-        let retry = format!("retry: relais programme watch {} --end-dead", state.slug);
         // The evidence is read again just before the free: a session resumed
-        // since the listing is not freed.
+        // since the listing is not freed. One resumed between this read and
+        // the free's lock still loses its claims; the window is this one
+        // session's read, and its next claim takes them back.
         let now = now_unix();
         let again = watched_now(&store, &state.key, now)?
             .into_iter()
-            .find(|watched| watched.session == session);
-        let Some(watched) = again else {
-            eprintln!("skipped {session}: now holds no claim");
-            continue;
-        };
-        let row = observe(&host, &store, watched, now);
-        if row.state != State::Dead {
-            eprintln!("skipped {session}: now {}", row.state.as_str());
+            .find(|watched| watched.session == session)
+            .map(|watched| observe(&host, &store, watched, now));
+        if let Some(why) = skip_reason(again.as_ref()) {
+            eprintln!("skipped {session}: {why}");
             continue;
         }
-        let pass = relais::shared_state::node::end_session(&shared, &store, session, now, None);
+        // As the SessionEnd hook frees: in every programme the session holds,
+        // its shared claims within the hook's deadline.
+        let pass = relais::shared_state::node::end_session(
+            &shared,
+            &store,
+            session,
+            now,
+            Some(relais::hook::respond::SHARED_CLAIM_DEADLINE),
+        );
         if let Err(error) = &pass.shared {
             failed = true;
             eprintln!("failed {session}: shared claims: {error}; {retry}");
@@ -202,6 +218,34 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
 mod tests {
     use super::*;
     use relais::programme::watch::Role;
+
+    fn row_in(state: State) -> Row {
+        Row {
+            watched: Watched {
+                session: "s".into(),
+                role: Role::Ticket,
+                tickets: vec!["t1".into()],
+                last_claim_at: Some(1),
+            },
+            state,
+            silent_min: None,
+            pid: None,
+        }
+    }
+
+    #[test]
+    fn a_row_read_again_is_freed_only_when_still_dead() {
+        assert_eq!(skip_reason(Some(&row_in(State::Dead))), None);
+        assert_eq!(
+            skip_reason(Some(&row_in(State::Alive))).as_deref(),
+            Some("now alive")
+        );
+        assert_eq!(
+            skip_reason(Some(&row_in(State::Unknown))).as_deref(),
+            Some("now unknown")
+        );
+        assert_eq!(skip_reason(None).as_deref(), Some("now holds no claim"));
+    }
 
     #[test]
     fn a_text_row_is_five_fields_with_dashes_for_empty_ones() {
