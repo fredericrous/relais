@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/drive-only/t07-next-claim-names-a-drive
 repos: [relais]
 adrs: [ADR-0092]
@@ -77,10 +77,10 @@ that ADR-0092 gives a driver's handoff, instead of one reserved ticket.
 
 ## Phases
 
-- [ ] Phase 1 — pick and CLI: `crates/relais/src/programme/claim.rs`, `crates/relais/src/programme/claim/rules.rs`, `crates/relais/src/cli/programme.rs`, `crates/relais/src/cli/mod.rs`, `docs/SPEC.md`
-- [ ] Phase 1 (continued) — banner: `crates/relais/src/programme/frontier.rs`, `crates/relais/src/hook/resume.rs`
-- [ ] Phase 1 (continued) — tests: `crates/relais/tests/programme_claims.rs`, `crates/relais/tests/it/programme_cli.rs`
-- [ ] Phase 1 (continued) — ticket and note: `docs/programmes/drive-only/t07-next-claim-names-a-drive.md`, `changes/next-names-a-drive.md`
+- [x] Phase 1 — pick and CLI: `crates/relais/src/programme/claim.rs`, `crates/relais/src/programme/claim/rules.rs`, `crates/relais/src/cli/programme.rs`, `crates/relais/src/cli/mod.rs`, `docs/SPEC.md`
+- [x] Phase 1 (continued) — banner: `crates/relais/src/programme/frontier.rs`, `crates/relais/src/hook/resume.rs`
+- [x] Phase 1 (continued) — tests: `crates/relais/tests/programme_claims.rs`, `crates/relais/tests/it/programme_cli.rs`
+- [x] Phase 1 (continued) — ticket and note: `docs/programmes/drive-only/t07-next-claim-names-a-drive.md`, `changes/next-names-a-drive.md`
 
 ## Decision log
 
