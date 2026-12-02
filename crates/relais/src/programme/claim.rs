@@ -124,6 +124,19 @@ fn pick_of(state: &ProgrammeState, id: &str, name: &str) -> Pick {
         slug: state.slug.clone(),
         id: id.to_string(),
         name: name.to_string(),
+        ready: vec![(id.to_string(), name.to_string())],
+    }
+}
+
+/// The pick that names every eligible ticket of `state`, the first chosen.
+fn drive_of(state: &ProgrammeState, eligible: &[&ReadyTicket]) -> Pick {
+    let first = eligible[0];
+    Pick {
+        ready: eligible
+            .iter()
+            .map(|ticket| (ticket.id.clone(), ticket.name.clone()))
+            .collect(),
+        ..pick_of(state, &first.id, &first.name)
     }
 }
 
@@ -149,8 +162,13 @@ fn next_in<R: Reservations + ?Sized>(
         Intent::Look => {
             let held_ids = store.held_ids(&state.key, now)?;
             let unheld = unheld_afk(state, &held_ids);
-            if let Some(ticket) = unheld.iter().find(|t| eligible(t, today)) {
-                return Ok(Next::Pick(pick_of(state, &ticket.id, &ticket.name)));
+            let startable: Vec<&ReadyTicket> = unheld
+                .iter()
+                .copied()
+                .filter(|t| eligible(t, today))
+                .collect();
+            if !startable.is_empty() {
+                return Ok(Next::Pick(drive_of(state, &startable)));
             }
             soonest_future_due(&unheld, today)
         }
@@ -284,7 +302,7 @@ fn next_anywhere<R: Reservations + ?Sized>(
     for Destination { state, eligible } in &survey.destinations {
         let first = eligible[0];
         let Intent::Reserve { session } = intent else {
-            return Ok(Next::Pick(pick_of(state, &first.id, &first.name)));
+            return Ok(Next::Pick(drive_of(state, eligible)));
         };
         let lock = match store.lock(&state.key, LOCK_WAIT, now) {
             Ok(lock) => lock,

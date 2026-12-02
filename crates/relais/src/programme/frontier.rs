@@ -11,7 +11,7 @@ use chrono::NaiveDate;
 use super::analysis::{age_secs, Holder, Standing};
 use super::claim;
 use super::load::{Found, Programme};
-use super::model::{Status, Ticket};
+use super::model::{Mode, Status, Ticket};
 
 /// Whether a ticket in this standing is ready: open and not blocked, in
 /// flight or out of scope. The one place that says so.
@@ -90,6 +90,8 @@ pub struct ReadyRow {
     pub id: String,
     pub name: String,
     pub due: Option<NaiveDate>,
+    /// Whether the ticket can be worked without the person.
+    pub afk: bool,
     pub held: Option<HeldBy>,
 }
 
@@ -181,6 +183,7 @@ pub fn ready(
                         id: ticket.id.clone(),
                         name: ticket.name.clone(),
                         due: ticket.due,
+                        afk: ticket.mode == Mode::Afk,
                         held,
                     });
                 }
