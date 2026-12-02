@@ -95,4 +95,11 @@ that ADR-0092 gives a driver's handoff, instead of one reserved ticket.
 - With the `--from` programme's lock held by another handle, `next` still prints the drive line, exit 0; `claim <slug> drive` is refused with exit 2 and no claim file; after `next` lists t2 and another session claims it, the driver's `claim t2` exits 3.
 - `claude plugin test` in `claude-plugin` → green, no hook change.
 
+## Implementation review
+
+- implementation-review: round 1 approve-with-changes (let-discard reason on its line, t2 race test, tick phases: fixed); Delta approve; one-id loop removed after.
+- backend: round 1 approve-with-changes (banner ids keyed by programme position, busy-lock test under `--claim`: fixed); Delta approve. Reservation tests and `Intent` left to t14.
+- lang:rust: round 1 approve-with-changes (same slug finding fixed; `Pick` shape and tuples `deliberate`: t14 retires the reservation pick); Delta approve.
+- unix: round 1 approve, no changes. tui: round 1 approve-with-changes (`drive` refusal hint fixed; banner width, notice length `deliberate: agent-read`); Delta approve.
+
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=62585765fe1d -->
