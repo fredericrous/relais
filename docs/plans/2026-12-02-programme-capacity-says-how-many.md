@@ -231,6 +231,8 @@ Both phases ship in one PR: Phase 1 alone changes no drive.
 - architect (sonnet): approve-with-changes, Delta lows; deliberate: runner and doctor slot resolution moved later, `holds-until: 2027-01-31` and an inbox line; 47k+23k tok.
 - unix (sonnet): round 1 approve; its machine.toml warning low fixed and tested; 38k tok.
 
+- After the rebase onto t11 (#703, tree e38ad8f3c63d): implementation-review approve (85k tok, 76 s); backend, lang:rust, architect, unix approve-with-changes (49k, 41k, 40k, 44k tok). Deliberate: a broken machine.toml reads as greengate's defaults (the gates' own queue); the launch handover is a `work` claim (`launch.rs:293`), so no window; doc rewrap, a quiet `--json` fallback line, a missing-HOME warning, a root-only test skip, a release-binary timing: lows, left as they are.
+
 ## Outcome
 
 Shipped in one PR: `relais programme capacity` (laptop pool, fallback
