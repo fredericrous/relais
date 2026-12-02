@@ -230,11 +230,11 @@ fn a_driver_clears_with_three_running_and_the_next_one_adopts_them() {
     let rows = world.launches_json(DRIVER_B);
     assert_eq!(rows.len(), 3, "{rows:?}");
     for id in ["t1", "t2", "t3"] {
-        let r = row(&rows, id);
-        assert_eq!(r["state"], "running", "{r}");
-        assert_eq!(r["driver"], DRIVER_A);
-        assert_eq!(r["claim_held"], true);
-        assert!(r["pid"].as_u64().is_some(), "{r}");
+        let listed = row(&rows, id);
+        assert_eq!(listed["state"], "running", "{listed}");
+        assert_eq!(listed["driver"], DRIVER_A);
+        assert_eq!(listed["claim_held"], true);
+        assert!(listed["pid"].as_u64().is_some(), "{listed}");
     }
     // It claims none of them twice.
     for id in ["t1", "t2", "t3"] {
@@ -351,10 +351,10 @@ fn a_session_gone_with_its_claim_is_ended_and_wait_releases_it() {
     world.wait_for("the session to die", deadline, || {
         row(&world.launches_json(DRIVER_B), "t1")["state"] == "ended"
     });
-    let r = row(&world.launches_json(DRIVER_B), "t1").clone();
+    let listed = row(&world.launches_json(DRIVER_B), "t1").clone();
     assert_eq!(
-        r["reason"], "gone with no result; its claim is still held",
-        "{r}"
+        listed["reason"], "gone with no result; its claim is still held",
+        "{listed}"
     );
     let repo = world.repo();
     let out = world.run(&["wait", "p", "t1", "--dir", &repo]);
@@ -408,7 +408,7 @@ fn kill_tree(pid: u32) {
     for child in String::from_utf8_lossy(&out.stdout).split_whitespace() {
         kill_tree(child.parse().expect("a pid"));
     }
-    let _ = Command::new("kill")
+    let _ = Command::new("kill") // the process may already be gone
         .args(["-KILL", &pid.to_string()])
         .status();
 }
@@ -482,7 +482,7 @@ fn a_record_that_cannot_be_written_is_a_warning_and_unreadable_launches_exit_1()
         .expect("launch");
     let stderr = text(&out.stderr);
     assert!(
-        stderr.contains("will not be listed by `relais programme launches`"),
+        stderr.contains("`relais programme launches` may not list session"),
         "{stderr}"
     );
     // The result file cannot be created either, so nothing ran.

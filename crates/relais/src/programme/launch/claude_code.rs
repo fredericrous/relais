@@ -75,8 +75,8 @@ impl ClaudeCode {
         args
     }
 
-    /// The session's environment and directory, on whatever runs first.
-    fn environment(launch: &Launch, command: &mut Command) {
+    /// `command` with the session's environment and directory.
+    fn with_environment(launch: &Launch, mut command: Command) -> Command {
         for (name, _) in std::env::vars_os() {
             if is_identity_variable(&name) {
                 command.env_remove(&name);
@@ -87,14 +87,15 @@ impl ClaudeCode {
             .env(DRIVER_ENV, &launch.driver)
             .current_dir(&launch.cwd)
             .stdin(Stdio::null());
+        command
     }
 
     #[cfg(not(unix))]
     fn command(&self, launch: &Launch, stdout: File) -> Command {
         let args = self.session_args(launch);
-        let mut command = Command::new(&args[0]);
-        command.args(&args[1..]);
-        Self::environment(launch, &mut command);
+        let mut program = Command::new(&args[0]);
+        program.args(&args[1..]);
+        let mut command = Self::with_environment(launch, program);
         command.stdout(stdout).stderr(Stdio::inherit());
         greenlift_core::procs::own_session(command)
     }
@@ -115,8 +116,8 @@ impl ClaudeCode {
         let exit_file = record::exit_path(launches, &launch.session);
         drop(create_result_file(&err_file)?);
         drop(create_result_file(&exit_file)?);
-        let mut command = Command::new("/bin/sh");
-        command
+        let mut shell = Command::new("/bin/sh");
+        shell
             .arg("-c")
             .arg(DETACH)
             .arg("relais-launch")
@@ -124,7 +125,7 @@ impl ClaudeCode {
             .arg(&err_file)
             .arg(&exit_file)
             .args(self.session_args(launch));
-        Self::environment(launch, &mut command);
+        let mut command = Self::with_environment(launch, shell);
         command.stdout(Stdio::piped()).stderr(Stdio::inherit());
         let mut shell = greenlift_core::procs::own_session(command).spawn()?;
         let mut printed = String::new();
@@ -141,6 +142,7 @@ impl ClaudeCode {
         Ok(Box::new(DetachedSession {
             pid,
             started: greenlift_core::procs::start_time(pid),
+            since: std::time::Instant::now(),
             exit_file,
         }))
     }
@@ -197,6 +199,9 @@ fn executable(program: &Path) -> io::Result<PathBuf> {
 struct DetachedSession {
     pid: u32,
     started: Option<String>,
+    /// When it was started: with no start token, its pid is believed for
+    /// [`record::UNTOKENED_LIFE_SECS`] only, as `launches` believes it.
+    since: std::time::Instant,
     exit_file: PathBuf,
 }
 
@@ -206,7 +211,9 @@ impl Running for DetachedSession {
         if let Some(exit) = record::read_exit(&self.exit_file) {
             return Ok(Some(Ended { exit: Some(exit) }));
         }
-        if greenlift_core::procs::same_process(self.pid, self.started.as_deref()) {
+        let believed = self.started.is_some()
+            || self.since.elapsed().as_secs() < record::UNTOKENED_LIFE_SECS.unsigned_abs();
+        if believed && greenlift_core::procs::same_process(self.pid, self.started.as_deref()) {
             return Ok(None);
         }
         // Gone: the shell writes the status a moment after the exit.

@@ -595,8 +595,9 @@ pub(crate) enum ProgrammeCommand {
     /// the map's repository, in its own session, with stdout in
     /// `<state dir>/launches/<id>.json` and a record beside it; on Unix it is
     /// detached from the launcher's process tree, so a launcher killed with
-    /// its whole tree (Claude Code's `TaskStop`) leaves the ticket running. `RELAIS_LAUNCHER` names another program to run
-    /// instead of `claude` (a test seam). stdout carries only the report
+    /// its whole tree (Claude Code's `TaskStop`) leaves the ticket running.
+    /// `RELAIS_LAUNCHER` names another program to run instead of `claude` (a
+    /// test seam). stdout carries only the report
     /// line, or the `--json` object; progress goes to stderr. Ctrl-C stops
     /// the waiting only: the session keeps running and holding its claim.
     /// Exit 0 with a report, 1 when the launch failed and nothing ran, 2 on
@@ -663,9 +664,11 @@ pub(crate) enum ProgrammeCommand {
     /// For a driver that did not launch it: the session is found by its
     /// launch record and watched by its process and result file. It claims
     /// and starts nothing. A claim the session still holds when it ends is
-    /// released. Exit 0 with a report, 1 when the launch cannot be read, 2 on
-    /// a usage error, 4 when the session ended without a report, 10 when the
-    /// ticket has no launch record.
+    /// released. It gives up after 8 hours, a work claim's hold. Ctrl-C
+    /// stops the waiting only: the session keeps running and its claim.
+    /// Exit 0 with a report, 1 when the launch cannot be read or the wait
+    /// gave up, 2 on a usage error, 4 when the session ended without a
+    /// report, 10 when the ticket has no launch record.
     Wait {
         /// The programme's slug
         slug: String,

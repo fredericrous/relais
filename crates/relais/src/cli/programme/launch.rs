@@ -4,7 +4,7 @@
 //! read live in [`relais::programme::launch`]; this file holds the claim
 //! steps and what the command prints.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use relais::programme::claim;
@@ -165,7 +165,7 @@ pub(super) fn release_claim(
 fn write_record(launches: &Path, record: &LaunchRecord) {
     if let Err(error) = record::write(launches, record) {
         eprintln!(
-            "relais: warning: could not write {}: {error}; session {} will not be listed by `relais programme launches`",
+            "relais: warning: could not write {}: {error}; `relais programme launches` may not list session {} or its pid",
             record::record_path(launches, &record.session).display(),
             record.session
         );
@@ -237,7 +237,7 @@ pub(crate) fn launch_command(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliErr
         operation: "programme launch: a session id",
         cause: Box::new(cause),
     })?;
-    let launches = launches_dir(&state_dir);
+    let launches = record::launches_dir(&state_dir);
     // Recorded before the claim moves, so a launcher killed from here on
     // leaves a record the next driver reads.
     write_record(&launches, &target.record(&session_id, now));
@@ -271,12 +271,6 @@ pub(crate) fn launch_command(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliErr
     };
     let launcher = ClaudeCode::from_environment();
     run(&target, &launcher, &launch, &launches, args.format, now)
-}
-
-/// `<state dir>/launches`: each launch's record and result.
-/// `relais programme launches --prune` deletes them.
-pub(super) fn launches_dir(state_dir: &Path) -> PathBuf {
-    state_dir.join("launches")
 }
 
 /// `None` when the ticket's live claim is the driver's `work` claim; else
@@ -406,7 +400,7 @@ fn run(
             });
         }
     };
-    let mut ending = match std::fs::read(&launch.result_file) {
+    let ending = match std::fs::read(&launch.result_file) {
         Ok(bytes) => session::read_result(&bytes, session_id),
         Err(error) => session::SessionResult {
             result: None,
@@ -417,18 +411,23 @@ fn run(
             )),
         },
     };
-    settle(&mut ending, ended.exit);
+    let ending = settle(ending, ended.exit);
     if target.release(session_id, now_unix()) {
         eprintln!("relais: released leftover claim {session_id}");
     }
     print_end(&target.ending(session_id), format, ended.exit, ending)
 }
 
-/// A report from a session that exited non-zero does not count.
-pub(super) fn settle(ending: &mut session::SessionResult, exit: Option<i32>) {
-    if let (Some(code), true) = (exit.filter(|code| *code != 0), ending.report.is_some()) {
-        ending.report = None;
-        ending.problem = Some(format!("the session exited {code}"));
+/// `ending`, without its report when the session exited non-zero: such a
+/// report does not count.
+pub(super) fn settle(ending: session::SessionResult, exit: Option<i32>) -> session::SessionResult {
+    match exit.filter(|code| *code != 0) {
+        Some(code) if ending.report.is_some() => session::SessionResult {
+            report: None,
+            problem: Some(format!("the session exited {code}")),
+            ..ending
+        },
+        _ => ending,
     }
 }
 
