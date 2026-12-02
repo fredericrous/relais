@@ -34,13 +34,14 @@ production on a real programme and its parallelism is measured.
 
 ## Handoff
 
-2026-12-01, wave 1 driven from one session. Merged: the map (#685) and the closures of t03 and t10 with the new ticket t15 (#686). Nothing is in flight and no ticket is held.
+2026-12-03, wave 2 driven from one session (2026-12-01 to 12-03), with ticket agents run as subagents of the driver because the launcher did not exist when the wave began. Closed: t04, t05, t06, t07, t08, t09, t11, t12, t15, t16, t17, t18, t19, t20, t23, t24. Nothing is in flight and no ticket is held.
 
-- **Live state:** t03 and t10 closed. t03 found that a ticket run as an independent session works with the current hooks if the driver claims under that session's pinned id (`claude -p --session-id`), and that the `plan-review record` gap disappears. Neither was run; the launch command is untried. t10 found wave boundaries cost about 2 percent of wall time, so the Handoff stays in git, and the 0.49 parallelism figure does not reproduce.
-- **Next wave, run together:** t04 (the ADR that replaces ADR-0080), t05 (the launcher in relais) and t15 (why a ready ticket waited 22 hours). Slot capacity was 2 free of 3 when this was written: start the two code tickets first, t15 when a slot frees.
-- **After them:** t06 needs t04 and t05. t07, t08 and t09 need t04. t11 needs t05 and t08. t12 needs t05. t13 needs t06, t07, t09, t11 and t15. t14 needs t13.
-- **Accepted gaps:** the launch command and `claude --bg` with `-p` are untried until t05. Whether pods share the launch interface waits on agents-many-nodes.
-- **Steps for the person:** none.
+- **Live state:** the loop is built. `relais programme launch` starts a ticket as a detached session (t05, t11). `launches` and `wait` let a fresh driver adopt sessions after a clear (t11). `watch` says which sessions are alive and `--end-dead` frees the dead ones (t20). `capacity` says how many tickets may start (t24). The driver clears past 200k with sessions still running; there is no wave boundary (t11). The skills (`worktree-task`, `merge-when-green`, `tag-release`) end a driver with the drive line and a ticket with its report (t09, skills v0.31.1 through grh v0.16.10). Release notes are fragments under `changes/` (t18), and the map's Decisions come from each closure's `gist:` line (t19).
+- **Next, run together as launched sessions:** t13 (drive a real programme and measure it), t21 (the skill reads `watch` at each refill) and t22 (a watcher resumes a dead driver). This is the first drive on the launcher, so t13's relay-log proof of a live clear (steps in t11's Resolution) comes from this drive itself. Use relais newer than v0.100.0: v0.100.0 lacks `launches`, `wait`, `watch` and `capacity`.
+- **After them:** t14 needs t13.
+- **Accepted gaps:** the clear-relay log of a live driver clear has never been seen (t11). A record with no pid on Windows is judged by its launcher alone (t11). The cluster pool of `capacity` waits on agents-many-nodes and a pod launcher (t12). Follow-ups f65 (one shared liveness check, due 12-16) and f66 (`--end-dead` re-claim count, due 12-23) are filed in follow-ups.
+- **Host:** load ran 15 to 150 and memory went low enough for the harness to stop background waits. The push-gate suite takes 30 to 60 min. Known load flakes are listed in the relais inbox.
+- **Steps for the person:** about 484k leftover temp files under `/var/folders/.../T` make `relais doctor`'s stray scan take hours; deleting them is your call. The sweep reported five orphaned processes from relais runs (pids 7534, 56339, 61114, 64534, 88575), left alone.
 
 ## Not yet specified
 
