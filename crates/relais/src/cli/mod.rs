@@ -720,8 +720,9 @@ pub(crate) enum ProgrammeCommand {
     /// `fallback` says why. No claim, no fetch, no write to a programme
     /// (the slots crate may create its empty slot directory). The
     /// explanation goes to stderr, before stdout; with `--json`, stderr
-    /// carries only the fallback and a machine.toml that cannot be read. Exit 0 with a number, 1 when the
-    /// claims cannot be read, 2 when the directory is not a programme's.
+    /// carries only the fallback and a machine.toml that cannot be read.
+    /// Exit 0 with a number, 1 when the claims cannot be read, 2 when the
+    /// directory is not a programme's.
     Capacity {
         /// The programme directory, docs/programmes/<slug> (default: the
         /// current directory)

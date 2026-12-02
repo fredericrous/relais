@@ -317,6 +317,28 @@ fn shared_host_slots_is_honoured() {
         stderr.contains("machine.toml") && stderr.contains("reading the default host slots"),
         "{stderr}"
     );
+    // No config directory at all (no override, no HOME): the defaults, and
+    // a warning that says so rather than silence.
+    let dir = world.programme_dir();
+    let out = world
+        .command(&["capacity", "--dir", dir.to_str().expect("utf8"), "--json"])
+        .env_remove("RELAIS_CONFIG_DIR")
+        .env_remove("HOME")
+        // git reads the programme's tickets; without HOME a global config's
+        // `~/…` paths cannot expand, so keep it to the repository's own.
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .expect("relais runs");
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    let answer: Value =
+        serde_json::from_slice(&out.stdout).expect("stdout alone is the JSON object");
+    assert_eq!(answer["free"], 3, "the default directory holds no lease");
+    assert!(
+        stderr.contains("machine.toml") && stderr.contains("reading the default host slots"),
+        "{stderr}"
+    );
 }
 
 #[test]

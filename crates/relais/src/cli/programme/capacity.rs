@@ -10,7 +10,7 @@ use std::path::Path;
 use greenlift_policy::policy::MachineSettings;
 use relais::programme::capacity::{self, Capacity, Slots};
 use relais::programme::model::Status;
-use relais::verify::{host_plan, host_queue_for, HostQueue, HostSlots};
+use relais::verify::{host_plan, host_queue_for, HostQueue};
 
 use super::{
     claim_io, claim_store, now_unix, print_stdout, programme_error, resolve_dir, CliError,
@@ -29,8 +29,16 @@ struct SlotSettings {
 /// parsed, the line that says so beside the defaults. An absent file is
 /// the defaults with nothing to say.
 fn slot_settings() -> (SlotSettings, Option<String>) {
-    let Ok(path) = greenlift_core::paths::machine_settings_path() else {
-        return (SlotSettings::default(), None);
+    let path = match greenlift_core::paths::machine_settings_path() {
+        Ok(path) => path,
+        Err(error) => {
+            return (
+                SlotSettings::default(),
+                Some(format!(
+                    "relais: warning: machine.toml: {error}; reading the default host slots"
+                )),
+            )
+        }
     };
     let unread = |cause: String| {
         let line = format!(
@@ -89,11 +97,10 @@ fn read_slots(settings: &SlotSettings) -> Result<Slots, NoSlots> {
         &greenharness_slots::host::from_host(greenharness_slots::detect_cores()),
         settings.host_slots,
     );
-    let sizing_off = matches!(plan.slots, HostSlots::Off(_));
     let (dir, sizing, machine) = match host_queue_for(&plan, settings.shared_host_slots.as_deref())
     {
-        HostQueue::Off(why) if sizing_off => return Err(NoSlots::SizingOff(why)),
-        HostQueue::Off(why) => return Err(NoSlots::Unusable(why)),
+        HostQueue::SizingOff(why) => return Err(NoSlots::SizingOff(why)),
+        HostQueue::Unusable(why) => return Err(NoSlots::Unusable(why)),
         HostQueue::On {
             dir,
             sizing,
