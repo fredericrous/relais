@@ -1023,27 +1023,45 @@ fn invalid_map_line(slug: &str, dir: &Path) -> String {
 struct Skipped {
     line: String,
     outcome: CliOutcome,
+    kind: SkipKind,
 }
 
-fn skipped(slug: &str, map: &MapDoc, dir: &Path) -> Option<Skipped> {
+/// Why a map is not runnable, as far as the parked path cares.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SkipKind {
+    Invalid,
+    Proposed,
+    Finished,
+}
+
+fn skipped(slug: &str, map: &MapDoc, dir: &Path, source: &Source) -> Option<Skipped> {
     if map.runnable() {
         return None;
     }
-    let parked = |line: String| Skipped {
+    let parked = |line: String, kind: SkipKind| Skipped {
         line,
         outcome: CliOutcome::Parked,
+        kind,
     };
     Some(match map.metadata {
         MapMetadata::Invalid => Skipped {
             line: invalid_map_line(slug, dir),
             outcome: CliOutcome::InvalidInput,
+            kind: SkipKind::Invalid,
         },
         MapMetadata::Legacy | MapMetadata::Set { .. } => match map.claim_refusal() {
-            Some(refusal) => parked(claim_refusal_line(slug, refusal, dir, &Source::WorkingTree)),
-            None => parked(format!(
-                "{slug} is {}: nothing left to pick",
-                map.status_label()
-            )),
+            Some(refusal) => parked(
+                claim_refusal_line(slug, refusal, dir, source),
+                if map.awaits_approval() {
+                    SkipKind::Proposed
+                } else {
+                    SkipKind::Finished
+                },
+            ),
+            None => parked(
+                format!("{slug} is {}: nothing left to pick", map.status_label()),
+                SkipKind::Finished,
+            ),
         },
     })
 }
@@ -2082,7 +2100,7 @@ pub(crate) fn next_command(
     })) {
         match state {
             Ok((state, _, map)) => {
-                if let Some(skip) = skipped(&state.slug, &map, &found.dir()) {
+                if let Some(skip) = skipped(&state.slug, &map, &found.dir(), &found.source) {
                     not_runnable.insert((state.repo.clone(), state.slug.clone()), skip);
                 }
                 states.push(state);
@@ -2203,7 +2221,10 @@ pub(crate) fn next_command(
                     programme.repo, programme.slug, programme.cause
                 );
             }
-            let partial = load_failed || !unreadable.is_empty();
+            let invalid_elsewhere = not_runnable
+                .values()
+                .any(|skip| skip.kind == SkipKind::Invalid);
+            let partial = load_failed || invalid_elsewhere || !unreadable.is_empty();
             if partial {
                 eprintln!(
                     "relais: the ready-elsewhere list may be partial: a programme failed to load (see above)"
@@ -2211,18 +2232,16 @@ pub(crate) fn next_command(
             }
             print_stdout(&parked_output(next_due, &elsewhere, partial, format))?;
             for skip in not_runnable.values() {
-                eprintln!("{}", skip.line);
+                let shown = match skip.kind {
+                    SkipKind::Invalid => true,
+                    SkipKind::Proposed => from.is_none(),
+                    SkipKind::Finished => false,
+                };
+                if shown {
+                    eprintln!("{}", skip.line);
+                }
             }
-            Ok(
-                if not_runnable
-                    .values()
-                    .any(|skip| skip.outcome == CliOutcome::InvalidInput)
-                {
-                    CliOutcome::InvalidInput
-                } else {
-                    CliOutcome::Parked
-                },
-            )
+            Ok(CliOutcome::Parked)
         }
     }
 }

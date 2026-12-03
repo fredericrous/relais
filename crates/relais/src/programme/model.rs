@@ -227,6 +227,11 @@ impl MapDoc {
         }
     }
 
+    /// Whether the map's front matter is present but invalid.
+    pub fn is_invalid(&self) -> bool {
+        matches!(self.metadata, MapMetadata::Invalid)
+    }
+
     /// Whether the map is proposed and so awaits approval.
     pub fn awaits_approval(&self) -> bool {
         match self.metadata {
@@ -268,17 +273,15 @@ mod tests {
 
     #[test]
     fn all_lists_every_status_once() {
-        let counted = |status: MapStatus| match status {
+        // The match is exhaustive: a new status fails to compile here until
+        // it is added to ALL and to the length below.
+        let _exhaustive = |status: MapStatus| match status {
             MapStatus::Proposed
             | MapStatus::Approved
             | MapStatus::Standing
             | MapStatus::Abandoned
-            | MapStatus::Done => 1_usize,
+            | MapStatus::Done => (),
         };
-        assert_eq!(
-            MapStatus::ALL.len(),
-            MapStatus::ALL.map(counted).iter().sum::<usize>()
-        );
         assert_eq!(MapStatus::ALL.len(), 5);
         for status in MapStatus::ALL {
             assert_eq!(MapStatus::parse(status.as_str()), Some(status));

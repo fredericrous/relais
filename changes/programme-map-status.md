@@ -4,8 +4,9 @@ or `done`, and only an approved, standing or legacy (no front matter) map is
 selected and claimed (ADR-0095). `relais programme next` and the session-start
 listing skip any other map, and the listing names the proposed ones as
 awaiting approval; `next --from <repo>:<slug>` on one exits 22 with
-`<slug> is <status>: <next step>` on stderr, and a map with invalid front
-matter exits 2 with a line naming `relais programme check <map dir>`. `relais programme claim` and `adopt` check the
+`<slug> is <status>: <next step>` on stderr, and `--from` naming a map with invalid front
+matter exits 2 (any other invalid map is reported on stderr, marks the
+ready-elsewhere list partial and leaves the exit at 22) with a line naming `relais programme check <map dir>`. `relais programme claim` and `adopt` check the
 map first: `claim` on a proposed or abandoned map, or one with invalid
 metadata, exits 8 with an empty stdout and the reason on stderr, and `adopt`
 skips such tickets with the same line, which ends with a hint to

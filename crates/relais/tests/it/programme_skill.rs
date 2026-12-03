@@ -59,4 +59,5 @@ fn the_skill_status_names_are_the_map_status_variants() {
 fn drive_step_stop_keeps_the_approved_date_when_it_sets_done() {
     let stop = between(SKILL, "7. **Stop**", "### The ticket protocol");
     assert!(stop.contains("approved"), "{stop}");
+    assert!(stop.contains("git log --diff-filter=A"), "{stop}");
 }

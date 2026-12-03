@@ -33,7 +33,7 @@
 //! | 19 | `NothingDetected` | `init --detect` found no verification command and none was typed; nothing was written |
 //! | 20 | `TrainingLeaseHeld` | `learn cycle`: another cycle holds the Training lease; the message names its pid and start time |
 //! | 21 | `StorageFull` | relais's own storage is full and the run could not be recorded; `relais resume <run>` reconciles |
-//! | 22 | `Parked` | `programme next`: no ticket is eligible (in the `--from` programme, when given; a map with invalid front matter exits 2 instead); stdout says `parked: next due <date>` or `parked: nothing due`, then any `ready elsewhere: <repo>:<slug> (<n> ready)` lines |
+//! | 22 | `Parked` | `programme next`: no ticket is eligible (in the `--from` programme, when given; exit 2 is kept only when `--from` names a map with invalid front matter; another invalid map is reported on stderr and marks the ready-elsewhere list partial); stdout says `parked: next due <date>` or `parked: nothing due`, then any `ready elsewhere: <repo>:<slug> (<n> ready)` lines |
 //!
 //! `learn cycle` also ends 0 where it did nothing wrong and nothing was
 //! asked of the person: `deferred` (agents of other sessions are active and

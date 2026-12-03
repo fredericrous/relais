@@ -2197,9 +2197,15 @@ fn next_skips_maps_that_are_not_runnable_and_names_why_for_from() {
     ] {
         world.write("map.md", &front_matter(block));
         let out = world.relais(&["programme", "next", "--root", &root]);
-        assert_eq!(out.status.code(), Some(code), "{line}");
+        assert_eq!(out.status.code(), Some(22), "{line}");
         assert!(text(&out.stdout).starts_with("parked:"), "{line}");
-        assert!(text(&out.stderr).contains(line), "{}", text(&out.stderr));
+        let printed = !line.contains("abandoned") && !line.contains("is done");
+        assert_eq!(
+            text(&out.stderr).contains(line),
+            printed,
+            "{}",
+            text(&out.stderr)
+        );
         let out = world.relais(&["programme", "next", "--from", "alpha:demo", "--root", &root]);
         assert_eq!(out.status.code(), Some(code), "{line}");
         assert_eq!(text(&out.stdout), "", "{line}");
@@ -2209,6 +2215,45 @@ fn next_skips_maps_that_are_not_runnable_and_names_why_for_from() {
     let out = world.relais(&["programme", "next", "--root", &root]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     assert!(text(&out.stdout).starts_with("alpha demo drive"));
+}
+
+#[test]
+fn next_from_parks_on_a_runnable_map_while_another_map_has_invalid_front_matter() {
+    let world = World::new("nextparked");
+    let root = world.root.to_str().expect("utf8").to_string();
+    for finished in ["B.md", "C.md", "D.md"] {
+        std::fs::remove_file(world.dir().join(finished)).expect("remove ticket");
+    }
+    let broken = world.root.join("other/docs/programmes/broken");
+    std::fs::create_dir_all(&broken).expect("dir");
+    std::fs::write(
+        broken.join("map.md"),
+        front_matter("+++\nstatus = \"bad\"\n+++\n"),
+    )
+    .expect("map");
+    for args in [
+        vec!["programme", "next", "--from", "alpha:demo", "--root", &root],
+        vec!["programme", "next", "--root", &root],
+    ] {
+        let out = world.relais(&args);
+        assert_eq!(
+            out.status.code(),
+            Some(22),
+            "{args:?}: {}",
+            text(&out.stderr)
+        );
+        assert!(
+            text(&out.stdout).starts_with("parked:"),
+            "{}",
+            text(&out.stdout)
+        );
+        let stderr = text(&out.stderr);
+        assert!(
+            stderr.contains("broken has invalid map status: run relais programme check "),
+            "{stderr}"
+        );
+        assert!(stderr.contains("may be partial"), "{stderr}");
+    }
 }
 
 #[test]
