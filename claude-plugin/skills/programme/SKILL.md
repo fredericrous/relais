@@ -192,12 +192,52 @@ ticket; their recorded verdicts are the audit record.
    - `ended`: list the ticket as held, with the row's `reason` and
      `claude --resume <session>`;
    - `unrecorded`: a live claim no launch record explains. Count it against
-     capacity and list it as held, `unrecorded, claim held`; `relais
-     programme watch` (t20) frees it once its session is dead.
-1. **Read the frontier.** Run `relais programme frontier <dir> --json`,
+     capacity and list it as held, `unrecorded, claim held`; step 1's
+     `relais programme watch` frees it once its session is dead.
+1. **Watch, then read the frontier.** A claim holds 8 hours after its last
+   refresh; `watch` spares the driver that wait for a session that is gone.
+   At every refill, first run, in a fresh `tmp=$(mktemp -d)` removed at the
+   end of the refill:
+
+   ```bash
+   relais programme watch <slug> --dir <dir> --json --end-dead >"$tmp/watch.json" 2>"$tmp/watch.err"; rc=$?
+   ```
+
+   Parse the rows from `watch.json` only, and read the `freed` and
+   `skipped` lines from `watch.err` only. Read each `ticket` row (skip a
+   `driver` row) and print one status line per ticket, the session id in
+   full and the resume command last:
+   - `dead`: relaunch only on a `freed <session>` stderr line with no
+     `failed <session>` line beside it, never on the row's `state` alone.
+     Its tickets then have no claim: each one with no merged PR is claimed
+     and launched again (steps 2 and 3), even with a `prog/` branch, and its
+     new session continues on that branch. `skipped <session>: now <state>`
+     reads as that state; `skipped <session>: now holds no claim` relaunches
+     nothing this refill (its claim went elsewhere). Any other line for it
+     (`failed`, `lock busy`), or none, prints `<ticket name>: held: watch
+     unknown (claude --resume <session>)`;
+   - `silent`: print `<ticket name>: held: silent <silent_min> min (claude
+     --resume <session>)`. Its claim stays and still counts against
+     capacity; kill nothing;
+   - `alive`: its claim stands. This is the only session whose claim the
+     driver waits out, up to its 8 hours;
+   - `unknown`: print `<ticket name>: held: watch unknown (claude --resume
+     <session>)`, for the person; never relaunch it;
+   - `ended`: no line here; step 0's `launches` row reports it.
+
+   `rc` 1: report the stderr lines. When `watch.json` parses, read its rows
+   as above, so only a `freed` session is relaunched; otherwise print
+   `<ticket name>: held: watch failed, <stderr line>` for each ticket a
+   claim holds and relaunch nothing. `rc` 2: a usage error in this command;
+   report it and relaunch nothing. Either way go on to the frontier: a
+   wrong `dead` would start a second session on a live ticket, a missed one
+   costs only the wait.
+
+   Then run `relais programme frontier <dir> --json`,
    without `--no-fetch`, and parse stdout only (`[]` is nothing ready).
    Keep the open tickets with every `blocked_by` closed, no `prog/` branch
-   and no live claim. Skip a ticket whose `due` is after today (compare the
+   (or one `watch` freed this refill) and no live claim. Skip a ticket
+   whose `due` is after today (compare the
    date; `overdue: false` does not tell today from later), and one the
    map's `## Handoff` or step 0 lists as held.
 2. **Claim what can start now.** Run `relais programme capacity --dir
@@ -267,7 +307,10 @@ ticket; their recorded verdicts are the audit record.
    closure frees its own dependents.
 5. **Resume.** A driver after a clear adopts and never relaunches: the
    sessions step 0 lists as `running` are waited on, never claimed or
-   launched again, and a claim on them exits 3. An open ticket with a
+   launched again, and a claim on them exits 3. A ticket held by another
+   session's claim is waited on only while step 1's `watch` reports that
+   session `alive`: a `dead` one is freed and launched again, a `silent` or
+   `unknown` one is listed as held. An open ticket with a
    `prog/` branch, no live claim, no running launch and no merged PR is
    listed as held, with its branch, never restarted unseen. One whose
    ticket file on that branch has a `## Handoff` (a size handoff) is claimed
@@ -323,7 +366,9 @@ launch` builds its brief from this section:
   dir>` again at each commit on the ticket, which refreshes it:
   1. starts `worktree-task` on `prog/<slug>/<id>` and writes the plan as
      `docs/plans/<date>-<slug>.md`, without plan mode, with
-     `ticket: <map-repo>:<slug>/<id>` in its front matter;
+     `ticket: <map-repo>:<slug>/<id>` in its front matter. When that
+     branch already exists (a relaunch after a dead session), it continues
+     in the branch's worktree (`git worktree list`) instead of a new one;
   2. runs the `plan-review` skill on that file. A `rework` that survives
      round 2 holds the ticket;
   3. lands the plan commit, implements, verifies, and writes the ticket's

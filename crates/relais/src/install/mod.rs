@@ -1589,9 +1589,26 @@ mod tests {
             "A ticket agent writes only its ticket file: the Decisions list is built",
             "at most 5 per drive",
             "An empty frontier does not end the drive",
+            // drive-only t21: each refill reads `watch`, so a dead session
+            // is relaunched at once and only an alive one is waited out.
+            r#"relais programme watch <slug> --dir <dir> --json --end-dead >"$tmp/watch.json" 2>"$tmp/watch.err"; rc=$?"#,
+            "tmp=$(mktemp -d)",
+            "only on a `freed <session>` stderr line",
+            "held: silent <silent_min> min",
+            "held: watch unknown",
+            "held: watch failed",
+            "This is the only session whose claim the driver waits out",
+            "or one `watch` freed this refill",
+            "waited on only while step 1's `watch` reports that session `alive`",
+            "a relaunch after a dead session",
+            "`skipped <session>: now holds no claim` relaunches nothing",
         ] {
             assert!(flat.contains(phrase), "the skill lost `{phrase}`:\n{body}");
         }
+        assert!(
+            !flat.contains("(t20) frees it"),
+            "step 1 reads `watch` at each refill (t21); step 0 points to it:\n{body}"
+        );
         assert!(
             !flat.contains("3 minus") && !flat.contains("`greengate slots --json`"),
             "the driver reads `relais programme capacity`, not a constant 3:\n{body}"
