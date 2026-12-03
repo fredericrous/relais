@@ -103,7 +103,9 @@ pub fn render(job: &Job) -> String {
     ));
     out.push_str("  <key>RunAtLoad</key>\n  <true/>\n");
     out.push_str("  <key>AbandonProcessGroup</key>\n  <true/>\n");
-    out.push_str("  <key>ProcessType</key>\n  <string>Background</string>\n");
+    // Standard, not Background: measured 2026-12-03, a Background job's
+    // 60 s timer ran every 90 s or more under load; Standard ran every 62-66 s.
+    out.push_str("  <key>ProcessType</key>\n  <string>Standard</string>\n");
     out.push_str("  <key>StandardOutPath</key>\n  <string>/dev/null</string>\n");
     out.push_str(&format!(
         "  <key>StandardErrorPath</key>\n  <string>{}</string>\n",
@@ -263,6 +265,7 @@ mod tests {
         ));
         assert!(text.contains("<key>StartInterval</key>\n  <integer>60</integer>"));
         assert!(text.contains("<key>AbandonProcessGroup</key>\n  <true/>"));
+        assert!(text.contains("<key>ProcessType</key>\n  <string>Standard</string>"));
         assert!(text.contains("<key>StandardOutPath</key>\n  <string>/dev/null</string>"));
         assert!(text.contains("<string>/s/watch/launchd.err</string>"));
         assert!(text.contains("<key>PATH</key>\n    <string>/usr/bin:/bin</string>"));

@@ -69,6 +69,13 @@ impl Host {
         }
     }
 
+    /// Whether `session` has a transcript to resume.
+    fn has_transcript(&self, session: &str) -> bool {
+        self.projects
+            .as_deref()
+            .is_some_and(|projects| watch::transcript_at(projects, session).is_some())
+    }
+
     /// The directory `session` ran in: its registry file's `cwd`, else its
     /// transcript's last `cwd`; only an existing directory counts.
     fn cwd(&self, session: &str) -> Option<PathBuf> {
@@ -469,6 +476,17 @@ impl Actor<'_> {
                 said.gave_up_at = Some(now);
                 rules::write_stamp(&stamp_file, &said).map_err(operational)?;
                 Ok((vec![Action::GaveUp { session }], true))
+            }
+            Decision::Resume if !self.host.has_transcript(&session) => {
+                // Killed before Claude Code wrote its transcript: there is no
+                // conversation to resume (measured 2026-12-03: `claude
+                // --resume` answers "No conversation found" and exits 1).
+                let failed = Action::Failed {
+                    session,
+                    why: "no transcript to resume".into(),
+                    next: "its claims are freed with --end-dead".into(),
+                };
+                Ok((vec![failed], true))
             }
             Decision::Resume => {
                 // Written before the spawn: a crash after it cannot resume

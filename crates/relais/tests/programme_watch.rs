@@ -576,6 +576,7 @@ fn a_dead_driver_is_resumed_once_then_waits_then_is_given_up_and_freed() {
     world.claim_aged();
     let cwd = world.root.join("alpha");
     world.register_in(World::gone_pid(), world.s(), &cwd);
+    world.transcript(3600);
 
     let (out, rows) = world.watch_all(&["--end-dead", "--resume"], None);
     let stderr = text(&out.stderr);
@@ -688,6 +689,33 @@ fn an_opted_out_driver_is_not_resumed_nor_freed() {
 }
 
 #[test]
+fn a_driver_with_no_transcript_is_not_resumed_and_is_freed() {
+    if !pgrep_works() {
+        eprintln!("skipped: no working pgrep");
+        return;
+    }
+    let world = World::new("notranscript");
+    world.claim_aged();
+    world.register_in(World::gone_pid(), world.s(), &world.root.join("alpha"));
+    let (out, _) = world.watch_all(&["--end-dead", "--resume"], None);
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains(&format!("failed {}: no transcript to resume", world.s())),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains(&format!("freed {}: 1 claims", world.s())),
+        "{stderr}"
+    );
+    assert!(world.fake_runs(0).is_empty());
+    assert!(
+        !world.watch_dir().join("resumed").join(world.s()).exists(),
+        "a failed check burns no resume"
+    );
+}
+
+#[test]
 fn a_driver_with_nowhere_to_run_fails_and_is_freed() {
     if !pgrep_works() {
         eprintln!("skipped: no working pgrep");
@@ -696,6 +724,7 @@ fn a_driver_with_nowhere_to_run_fails_and_is_freed() {
     let world = World::new("nocwd");
     world.claim_aged();
     world.register(World::gone_pid(), world.s());
+    world.transcript(3600);
     let (out, _) = world.watch_all(&["--end-dead", "--resume"], None);
     let stderr = text(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{stderr}");
@@ -725,6 +754,7 @@ fn a_held_resume_lock_waits_and_the_resume_outlives_the_watcher() {
     let world = World::new("lock");
     world.claim_aged();
     world.register_in(World::gone_pid(), world.s(), &world.root.join("alpha"));
+    world.transcript(3600);
     let resumed = world.watch_dir().join("resumed");
     std::fs::create_dir_all(&resumed).expect("dir");
     let held =
