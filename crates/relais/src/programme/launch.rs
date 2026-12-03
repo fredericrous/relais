@@ -166,6 +166,14 @@ pub trait Running {
     fn pid(&self) -> Option<u32>;
 }
 
+/// Resumes an existing session detached (drive-only t22): what the
+/// watcher holds, so a test or another host can stand in for Claude Code.
+pub trait Resumer {
+    /// Starts the resume; returns the session's pid. An error means nothing
+    /// started.
+    fn resume(&self, resume: &Resume) -> io::Result<u32>;
+}
+
 /// Starts a ticket session. An error means nothing started. Whatever runs
 /// the session, its final result lands in `Launch::result_file` as Claude
 /// Code's `-p --output-format json` object ([`read_result`] reads it): that

@@ -195,9 +195,9 @@ pub fn present(path: &Path) -> Present {
 pub fn write(path: &Path, text: &str) -> io::Result<()> {
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
     std::fs::create_dir_all(dir)?;
-    let tmp = dir.join(format!(".{LABEL}.{}.tmp", std::process::id()));
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, path)
+    let staging = dir.join(format!(".{LABEL}.{}.tmp", std::process::id()));
+    std::fs::write(&staging, text)?;
+    std::fs::rename(&staging, path)
 }
 
 /// `launchctl`: [`LAUNCHCTL_ENV`] when set, else `/bin/launchctl`.
@@ -232,12 +232,36 @@ pub fn bootstrap_args(domain: &str, plist: &Path) -> Vec<String> {
     ]
 }
 
-/// Runs `launchctl <args>`, its output captured.
+/// How long one `launchctl` call may take before it is killed.
+pub const LAUNCHCTL_BUDGET: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Runs `launchctl <args>` with its output captured, killed past
+/// [`LAUNCHCTL_BUDGET`] (a `TimedOut` error).
 pub fn run_launchctl(args: &[String]) -> io::Result<Output> {
-    Command::new(launchctl())
+    let mut child = Command::new(launchctl())
         .args(args)
         .stdin(Stdio::null())
-        .output()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let deadline = std::time::Instant::now() + LAUNCHCTL_BUDGET;
+    loop {
+        if child.try_wait()?.is_some() {
+            return child.wait_with_output();
+        }
+        if std::time::Instant::now() >= deadline {
+            let _ = child.kill(); // past its budget; the error below says so
+            let _ = child.wait(); // reaping only
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!(
+                    "launchctl gave no answer within {} s",
+                    LAUNCHCTL_BUDGET.as_secs()
+                ),
+            ));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
 }
 
 #[cfg(test)]

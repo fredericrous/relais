@@ -75,8 +75,8 @@ replaces the slug: every programme the claim store holds
 programme directory and no fetch. `--all` and a slug together, or neither,
 is a usage error (exit 2). The listing is the concatenation of each
 programme's rows, as `watch <slug>` prints them; with `--json` each row
-gains `"programme": "<slug>"`, and the text row starts with the slug as a
-sixth field (only under `--all`, so the per-slug contract is unchanged). A
+gains `"programme": "<slug>"`, and the text row starts with the slug as its
+first field (only under `--all`, so the per-slug contract is unchanged). A
 session listed in several programmes is acted on once.
 
 **`--resume`** (with a slug or `--all`). For each row that is `dead`, has
@@ -154,7 +154,7 @@ error, now naming both.
   `relais.programme-watch`. Content: `ProgramArguments` = `<relais>
   programme watch --all --end-dead --resume`; `StartInterval` 60;
   `RunAtLoad` true; `AbandonProcessGroup` true (a resumed driver outlives
-  the tick); `ProcessType` Background; `StandardOutPath` `/dev/null`;
+  the tick); `ProcessType` Standard (see the Decision log); `StandardOutPath` `/dev/null`;
   `StandardErrorPath` `<state>/watch/launchd.err` (a quiet tick writes
   nothing to stderr);
   `EnvironmentVariables` (snapshotted at install, refreshed by a reinstall) = the install-time `PATH` (launchd's is too short
@@ -182,9 +182,9 @@ error, now naming both.
 
 ## Phases
 
-- [ ] Phase 1 — watch `--all`, `--resume`, the action log (one `Action` value per freed, skipped, failed, resumed, waiting or gave-up event, rendered once to stderr and once to the log): `crates/relais/src/programme/watch.rs`, `crates/relais/src/programme/watch/host.rs`, `crates/relais/src/programme/watch/resume.rs`, `crates/relais/src/programme/claim/store.rs`, `crates/relais/src/programme/launch/claude_code.rs`, `crates/relais/src/programme/launch.rs`, `crates/relais/src/cli/programme/watch.rs`, `crates/relais/src/cli/programme.rs`, `crates/relais/src/cli/mod.rs`, `crates/relais/tests/programme_watch.rs`
-- [ ] Phase 2 — the launchd job in `relais install`: `crates/relais/src/install/watcher.rs`, `crates/relais/src/install/mod.rs`, `crates/relais/src/cli/install.rs`, `crates/relais/src/cli/mod.rs`, `crates/relais/tests/install_watcher.rs`
-- [ ] Phase 3 — live proof, Resolution, release note: `docs/programmes/drive-only/t22-watcher-resumes-a-dead-driver.md`, `changes/watcher-resumes-a-dead-driver.md`
+- [x] Phase 1 — watch `--all`, `--resume`, the action log (one `Action` value per freed, skipped, failed, resumed, waiting or gave-up event, rendered once to stderr and once to the log): `crates/relais/src/programme/watch.rs`, `crates/relais/src/programme/watch/host.rs`, `crates/relais/src/programme/watch/resume.rs`, `crates/relais/src/programme/claim/store.rs`, `crates/relais/src/programme/launch/claude_code.rs`, `crates/relais/src/programme/launch.rs`, `crates/relais/src/cli/programme/watch.rs`, `crates/relais/src/cli/programme.rs`, `crates/relais/src/cli/mod.rs`, `crates/relais/tests/programme_watch.rs`
+- [x] Phase 2 — the launchd job in `relais install`: `crates/relais/src/install/watcher.rs`, `crates/relais/src/install/mod.rs`, `crates/relais/src/cli/install.rs`, `crates/relais/src/cli/mod.rs`, `crates/relais/tests/install_watcher.rs`
+- [x] Phase 3 — live proof, Resolution, release note: `docs/programmes/drive-only/t22-watcher-resumes-a-dead-driver.md`, `changes/watcher-resumes-a-dead-driver.md`
 
 ### 🧑 Your steps
 
@@ -203,41 +203,36 @@ error, now naming both.
 - 2026-12-03 — The action log is written by every `--end-dead`/`--resume`
   run, not only the job's, because f66 counts frees from whoever made
   them.
+- 2026-12-03 — `ProcessType Standard`, not `Background`, because a
+  Background job's 60 s timer ran every 90 s or more under load (measured
+  in Phase 3), which broke the 2-minute bound.
+- 2026-12-03 — A driver with no transcript is freed, not resumed, because
+  `claude --resume` has no conversation to load (measured in Phase 3).
+- 2026-12-03 — The concurrent-watchers check became a held-lock test,
+  because two watchers find each other's `pgrep` and both read the driver
+  alive; the lock is still what keeps a resume single.
+- 2026-12-03 — Under `--all` the slug is the first text field (round 2's
+  "sixth field" counted fields).
 - 2026-12-03 — `--permission-mode bypassPermissions` for the resume, as
   `programme launch` defaults for a ticket session: a headless session
   cannot answer a permission prompt. Accepted risk, said in the release note: a resumed driver runs unattended with prompts off.
 
 ## Verification
 
-- Phase 1: fake `claude` through `RELAIS_LAUNCHER` recording argv and cwd;
-  a driver whose registry file names a gone pid, under `--all --resume` →
-  one spawn with `-p … --resume <uuid>` in the registry's cwd, one
-  `resumed` line in `actions.log` → <result>
-- Phase 1: the spawned fake claude is still alive after watch exits; a stamp with `first_at` over 24 h old resets `count`; `--all` with a slug exits 2; two concurrent `--resume` runs give one spawn → <result>
-- Phase 1: a second tick within 10 min → no spawn, one `waiting` line →
-  <result>
-- Phase 1: a stamp with `count` 3 → `gave up` then `freed` under
-  `--end-dead` → <result>
-- Phase 1: a dead ticket row under `--all --end-dead --resume` → freed,
-  not resumed; `watch <slug> --json` output unchanged (t20 tests pass) →
-  <result>
-- Phase 2: `install --watcher` preview with a temp `HOME` → the plist
-  golden, no file written; `--write` with a fake `RELAIS_LAUNCHCTL` →
-  file written, `bootout` then `bootstrap` called; a foreign file → exit 3,
-  untouched; uninstall removes it → <result>
-- Phase 3 (live, isolated): scratch `RELAIS_STATE_DIR`, the plist
-  installed through `relais install --watcher --write` from the worktree
-  build; a throwaway programme; a real haiku `claude -p --session-id D`
-  that claims a ticket and sleeps; `kill -9` every pid `pgrep -f -- D`
-  names → `resumed D` in `actions.log` within 2 minutes of the kill, the
-  line written by the launchd job, and `pgrep -f -- D` shows `claude -p …
-  --resume D` → <result>
-- Phase 3: a second throwaway driver ended with SIGTERM → what `watch`
-  reads (expected `ended`, so not resumed: the gap is measured) → <result>
-- Phase 3: a resumed driver that exits cleanly → next tick reads it `ended`, not resumed → <result>
-- Phase 1: one `--all` tick over 20 scratch programmes → under 10 s → <result>
-- Phase 3: `relais uninstall --watcher --write` → plist gone, `launchctl
-  print gui/<uid>/relais.programme-watch` fails → <result>
+- Phase 1: fake `claude` (`RELAIS_LAUNCHER`) on a driver whose registry file names a gone pid, `watch --all --end-dead --resume` → one spawn, cwd = the registry's, argv `-p <prompt> --resume <uuid> --output-format json --permission-mode bypassPermissions`, no `--session-id`/`-n`; claim kept; one `resumed` log line ending `tickets=t2`; `last-tick` touched → as expected (`a_dead_driver_is_resumed_once_then_waits_then_is_given_up_and_freed`).
+- Phase 1: second tick within 10 min → `waiting <uuid>: resumed 0 min ago` on stderr, no spawn, no new log line; stamp `count` 3 → `gave up` then `freed … 1 claims`, both logged → as expected (same test).
+- Phase 1: the 24 h window reset, `gave up` said once (`gave_up_at`), stamp round trip, log line escaping, pruning that spares locks → unit tests in `watch/resume.rs`, pass.
+- Phase 1: two watchers at once → not runnable: each one's `pgrep -f <uuid>` finds the other's `pgrep`, so both read the driver `alive` (safe). Replaced: a held `resumed/<uuid>.lock` → `waiting`, no spawn; released → one spawn, and the fake outlives the watcher (`pgrep` finds it after exit) → pass.
+- Phase 1: opt-out marker → `skipped <uuid>: no-resume`, no spawn, claim kept; no registry cwd and a cwd-less transcript → `failed <uuid>: no working directory; resume it with: claude --resume <uuid>`, exit 1, freed; no transcript → `failed <uuid>: no transcript to resume`, freed, no stamp → pass.
+- Phase 1: `--all` text row → `p\t<session>\tdriver\talive\t-\tt2`, no stderr, no `watch/` written by a listing; per-slug JSON has no `programme` key; `--all p` and bare `watch` exit 2; t20's seven watch tests unchanged and passing → pass.
+- Phase 1: one `--all --end-dead --resume` tick over 20 programmes → first 10.6 s live, 34 s dead (load 20), from a walk of `~/.claude/projects` (7.2 GB, 1,397 dirs) per session read; after the review, one indexed walk per tick: 2.4 s live, 4.2 s dead (load 5) → pass.
+- Phase 2: `install --watcher` preview, temp `HOME`, fake `RELAIS_LAUNCHCTL` → plist on stdout, the relais on `PATH`, commands with the uid expanded, last line `to apply, run: relais install --watcher --write`, no file, no launchctl call; `--write` → file written, `bootout` (fake exits 113) then `bootstrap`; foreign file → exit 3, untouched, no call; bootstrap exit 5 → exit 1; uninstall preview keeps it, `--write` boots out and removes it; bare `install` → exit 2 naming `--watcher`; `plutil -lint` passes → pass.
+- Phase 3 (live): scratch state, job installed by `relais install --watcher --write` from this build, haiku driver blocked in a Bash call holding `t1`, `kill -9` at 04:11:50Z → job logged `resumed … pid 83164 in /private/tmp/t22-proof/demo` at 04:12:22Z (32 s); `claude -p … --resume D` running, row `alive`, same `session_id` in its result, exit 0 → pass.
+- Phase 3: first try, driver killed 15 s after start with no transcript yet → resumed after 206 s (Background timer) and `claude` answered `No conversation found`, exit 1 → led to the transcript check and `ProcessType Standard`.
+- Phase 3: launchd interval → `Background`: 2 runs in 3 min; `Standard`: ticks at 04:58:25, 04:59:29, 05:00:31, 05:01:33, 05:02:39.
+- Phase 3: the resumed driver exits cleanly → its SessionEnd freed `t1`, `watch --all` lists nothing, no second resume over the next ticks → pass.
+- Phase 3: a driver sent SIGTERM → it ran SessionEnd: claim freed, registry file gone, no row; not resumed (the gap, measured).
+- Phase 3: `relais uninstall --watcher --write` → plist removed, `launchctl print gui/501/relais.programme-watch` fails → pass.
 
 ## Outcome
 

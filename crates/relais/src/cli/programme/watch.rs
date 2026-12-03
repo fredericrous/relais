@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use greenlift_core::procs::LockFile;
 use relais::programme::claim;
 use relais::programme::launch::printable;
-use relais::programme::launch::{ClaudeCode, Resume};
+use relais::programme::launch::{ClaudeCode, Resume, Resumer};
 use relais::programme::watch::resume::{self as rules, Action, Decision};
 use relais::programme::watch::{self, Evidence, RegistryAnswer, Role, State, Watched};
 use serde_json::{json, Value};
@@ -35,10 +35,12 @@ pub(crate) struct WatchArgs<'a> {
 /// prompt (as `programme launch` starts a ticket session).
 const RESUME_PERMISSION_MODE: &str = "bypassPermissions";
 
-/// Where the host's evidence is read.
+/// Where the host's evidence is read. The transcripts are indexed by one
+/// walk of the projects tree, made when a tick first needs one.
 struct Host {
     registry: Option<PathBuf>,
     projects: Option<PathBuf>,
+    transcripts: std::cell::OnceCell<watch::Transcripts>,
 }
 
 impl Host {
@@ -46,11 +48,21 @@ impl Host {
         Self {
             registry: watch::registry_dir(),
             projects: greenlift_core::paths::claude_projects_dir().ok(),
+            transcripts: std::cell::OnceCell::new(),
         }
     }
 
+    /// The session's main transcript, from the tick's index.
+    fn transcript(&self, session: &str) -> Option<PathBuf> {
+        let projects = self.projects.as_deref()?;
+        self.transcripts
+            .get_or_init(|| watch::Transcripts::index(projects))
+            .path(session)
+            .map(Path::to_path_buf)
+    }
+
     /// Reads one session's evidence now: tombstone, registry, argv,
-    /// transcript.
+    /// transcript age.
     fn evidence(&self, store: &claim::Store, session: &str) -> Evidence {
         let registry = self
             .registry
@@ -62,34 +74,20 @@ impl Host {
             registry,
             argv: watch::probe_argv(session),
             transcript_at: self
-                .projects
-                .as_deref()
-                .and_then(|projects| watch::transcript_at(projects, session)),
+                .transcript(session)
+                .and_then(|main| watch::transcript_mtime(&main)),
             tombstone: store.ended_at(session).is_some(),
         }
     }
 
-    /// Whether `session` has a transcript to resume.
-    fn has_transcript(&self, session: &str) -> bool {
-        self.projects
-            .as_deref()
-            .is_some_and(|projects| watch::transcript_at(projects, session).is_some())
-    }
-
     /// The directory `session` ran in: its registry file's `cwd`, else its
     /// transcript's last `cwd`; only an existing directory counts.
-    fn cwd(&self, session: &str) -> Option<PathBuf> {
-        let from_registry = self
-            .registry
+    fn cwd(&self, session: &str, transcript: &Path) -> Option<PathBuf> {
+        self.registry
             .as_deref()
             .and_then(|dir| watch::read_registry(dir).cwd_of(session))
-            .filter(|cwd| cwd.is_dir());
-        from_registry.or_else(|| {
-            self.projects
-                .as_deref()
-                .and_then(|projects| watch::transcript_cwd(projects, session))
-                .filter(|cwd| cwd.is_dir())
-        })
+            .filter(|cwd| cwd.is_dir())
+            .or_else(|| watch::transcript_cwd_at(transcript).filter(|cwd| cwd.is_dir()))
     }
 }
 
@@ -187,53 +185,76 @@ struct Dead {
     seen: Vec<(usize, Vec<String>)>,
 }
 
+impl Dead {
+    /// Whether it holds a ticket in a programme it was listed in.
+    fn holds_tickets(&self) -> bool {
+        self.seen.iter().any(|(_, tickets)| !tickets.is_empty())
+    }
+}
+
 /// The dead sessions of a listing, each once, in listing order.
 fn dead_sessions(listed: &[Listed]) -> Vec<Dead> {
     let mut found: Vec<Dead> = Vec::new();
-    for item in listed.iter().filter(|item| item.row.state == State::Dead) {
-        let watched = &item.row.watched;
-        let entry = match found
-            .iter_mut()
+    for listing in listed
+        .iter()
+        .filter(|listing| listing.row.state == State::Dead)
+    {
+        let watched = &listing.row.watched;
+        let at = match found
+            .iter()
             .position(|dead| dead.session == watched.session)
         {
-            Some(at) => &mut found[at],
+            Some(at) => at,
             None => {
                 found.push(Dead {
                     session: watched.session.clone(),
                     driver: false,
                     seen: Vec::new(),
                 });
-                found.last_mut().expect("just pushed")
+                found.len() - 1
             }
         };
-        entry.driver |= watched.role == Role::Driver;
-        entry.seen.push((item.programme, watched.tickets.clone()));
+        found[at].driver |= watched.role == Role::Driver;
+        found[at]
+            .seen
+            .push((listing.programme, watched.tickets.clone()));
     }
     found
+}
+
+/// Which programmes a listing covers: one (`watch <slug>`) or every one
+/// (`--all`), which leads each row with its slug.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Scope {
+    One,
+    All,
 }
 
 pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError> {
     let store = claim_store()?;
     let now = now_unix();
-    let programmes = match args.slug {
+    let (scope, programmes) = match args.slug {
         Some(slug) => {
             let Loaded { state, .. } = claim_target(slug, args.dir, &store, now)?;
-            vec![Programme {
+            let one = Programme {
                 slug: state.slug,
                 key: state.key,
-            }]
+            };
+            (Scope::One, vec![one])
         }
-        None => store
-            .programmes()
-            .map_err(claim_io)?
-            .into_iter()
-            .map(|key| Programme {
-                slug: key.slug.clone(),
-                key,
-            })
-            .collect(),
+        None => {
+            let every = store
+                .programmes()
+                .map_err(claim_io)?
+                .into_iter()
+                .map(|key| Programme {
+                    slug: key.slug.clone(),
+                    key,
+                })
+                .collect();
+            (Scope::All, every)
+        }
     };
-    let all = args.slug.is_none();
     let host = Host::locate();
     let mut listed: Vec<Listed> = Vec::new();
     for (at, programme) in programmes.iter().enumerate() {
@@ -244,8 +265,8 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
             });
         }
     }
-    print_stdout(&render(&listed, &programmes, all, args.format))?;
-    if listed.is_empty() && !all && args.format == Format::Text {
+    print_stdout(&render(&listed, &programmes, scope, args.format))?;
+    if listed.is_empty() && scope == Scope::One && args.format == Format::Text {
         eprintln!("no sessions hold a work claim in {}", programmes[0].slug);
     }
     if !args.end_dead && !args.resume {
@@ -257,9 +278,11 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
     if args.resume {
         rules::prune(&watch_dir, now);
     }
+    let resumer = ClaudeCode::from_environment();
     let actor = Actor {
         store: &store,
         host: &host,
+        resumer: &resumer,
         programmes: &programmes,
         watch: &watch_dir,
         end_dead: args.end_dead,
@@ -268,7 +291,17 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
     let mut failed = false;
     let mut log = Vec::new();
     for dead in dead_sessions(&listed) {
-        for action in actor.act(&dead)? {
+        // One session's error is that session's `failed` line: the others
+        // are still acted on, and the lines already gathered still reach
+        // the log.
+        let actions = actor.act(&dead).unwrap_or_else(|error| {
+            vec![Action::Failed {
+                session: dead.session.clone(),
+                why: error.to_string(),
+                next: actor.retry(),
+            }]
+        });
+        for action in actions {
             eprintln!("{}", action.line());
             failed |= action.failed();
             if action.logged() {
@@ -299,13 +332,13 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
 
 /// The listing: as `watch <slug>` prints it, and under `--all` with the
 /// programme's slug first (a `programme` key in JSON).
-fn render(listed: &[Listed], programmes: &[Programme], all: bool, format: Format) -> String {
+fn render(listed: &[Listed], programmes: &[Programme], scope: Scope, format: Format) -> String {
     match format {
         Format::Json => {
-            let rows = listed.iter().map(|item| {
-                let mut row = row_json(&item.row);
-                if all {
-                    row["programme"] = json!(programmes[item.programme].slug);
+            let rows = listed.iter().map(|listing| {
+                let mut row = row_json(&listing.row);
+                if scope == Scope::All {
+                    row["programme"] = json!(programmes[listing.programme].slug);
                 }
                 row
             });
@@ -313,17 +346,18 @@ fn render(listed: &[Listed], programmes: &[Programme], all: bool, format: Format
         }
         Format::Text => listed
             .iter()
-            .map(|item| {
-                let row = row_text(&item.row);
-                if all {
-                    let slug = printable(
-                        &programmes[item.programme]
-                            .slug
-                            .replace(['\t', '\n', '\r'], " "),
-                    );
-                    format!("{slug}\t{row}")
-                } else {
-                    row
+            .map(|listing| {
+                let row = row_text(&listing.row);
+                match scope {
+                    Scope::One => row,
+                    Scope::All => {
+                        let slug = printable(
+                            &programmes[listing.programme]
+                                .slug
+                                .replace(['\t', '\n', '\r'], " "),
+                        );
+                        format!("{slug}\t{row}")
+                    }
                 }
             })
             .collect(),
@@ -346,6 +380,7 @@ fn touch(path: &Path) {
 struct Actor<'a> {
     store: &'a claim::Store,
     host: &'a Host,
+    resumer: &'a dyn Resumer,
     programmes: &'a [Programme],
     watch: &'a Path,
     end_dead: bool,
@@ -355,7 +390,8 @@ struct Actor<'a> {
 impl Actor<'_> {
     /// The actions taken on one dead session: a resume for a driver under
     /// `--resume`, a free under `--end-dead` otherwise, or after the
-    /// watcher gave up on the driver or found nowhere to resume it.
+    /// watcher gave up on the driver, found nowhere to resume it, or was
+    /// told not to.
     fn act(&self, dead: &Dead) -> Result<Vec<Action>, CliError> {
         let mut actions = Vec::new();
         let free = if self.resume && dead.driver && watch::is_uuid(&dead.session) {
@@ -366,9 +402,18 @@ impl Actor<'_> {
             true
         };
         if free && self.end_dead {
-            actions.push(self.free(dead)?);
+            actions.extend(self.free(dead)?);
         }
         Ok(actions)
+    }
+
+    /// The command that runs this tick again.
+    fn retry(&self) -> String {
+        match (self.programmes, self.resume) {
+            ([one], false) => format!("retry: relais programme watch {} --end-dead", one.slug),
+            (_, false) => "retry: relais programme watch --all --end-dead".to_string(),
+            (_, true) => "retry: relais programme watch --all --end-dead --resume".to_string(),
+        }
     }
 
     /// The session's row in the first programme it was listed in, read
@@ -383,23 +428,17 @@ impl Actor<'_> {
     }
 
     /// Frees a dead session's claims, as the SessionEnd hook frees: in
-    /// every programme it holds, within the hook's deadline. The evidence is
-    /// read again just before: a session resumed since the listing is not
-    /// freed. One resumed between this read and the free's lock still loses
-    /// its claims; the window is this one session's read, and its next
-    /// claim takes them back.
-    fn free(&self, dead: &Dead) -> Result<Action, CliError> {
+    /// every programme it holds, within the hook's deadline, one line per
+    /// outcome as `watch --end-dead` has always printed them. The evidence
+    /// is read again just before: a session resumed since the listing is
+    /// not freed. One resumed between this read and the free's lock still
+    /// loses its claims; the window is this one session's read, and its
+    /// next claim takes them back.
+    fn free(&self, dead: &Dead) -> Result<Vec<Action>, CliError> {
         let session = dead.session.clone();
         if let Some(why) = skip_reason(self.again(dead)?.as_ref()) {
-            return Ok(Action::Skipped { session, why });
+            return Ok(vec![Action::Skipped { session, why }]);
         }
-        let retry = match self.programmes.len() {
-            1 => format!(
-                "retry: relais programme watch {} --end-dead",
-                self.programmes[0].slug
-            ),
-            _ => "retry: relais programme watch --all --end-dead".to_string(),
-        };
         let shared = shared_state()?;
         let pass = relais::shared_state::node::end_session(
             &shared,
@@ -408,34 +447,35 @@ impl Actor<'_> {
             now_unix(),
             Some(relais::hook::respond::SHARED_CLAIM_DEADLINE),
         );
-        let mut why = Vec::new();
+        let failed = |why: String| Action::Failed {
+            session: session.clone(),
+            why,
+            next: self.retry(),
+        };
+        let mut actions = Vec::new();
         if let Err(error) = &pass.shared {
-            why.push(format!("shared claims: {error}"));
+            actions.push(failed(format!("shared claims: {error}")));
         }
         match pass.local {
-            Ok(local) if !local.failures.is_empty() => why.extend(local.failure_lines()),
-            Ok(local) if local.skipped > 0 && why.is_empty() => {
-                return Ok(Action::LockBusy { session });
+            Ok(local) if !local.failures.is_empty() => {
+                actions.extend(local.failure_lines().into_iter().map(failed));
             }
-            Ok(local) if why.is_empty() => {
-                return Ok(Action::Freed {
-                    session,
-                    claims: local.done,
-                });
-            }
-            Ok(_) => {}
-            Err(error) => why.push(error.to_string()),
+            Ok(local) if local.skipped > 0 => actions.push(Action::LockBusy {
+                session: session.clone(),
+            }),
+            Ok(local) => actions.push(Action::Freed {
+                session: session.clone(),
+                claims: local.done,
+            }),
+            Err(error) => actions.push(failed(error.to_string())),
         }
-        Ok(Action::Failed {
-            session,
-            why: why.join("; "),
-            next: retry,
-        })
+        Ok(actions)
     }
 
     /// Resumes a dead driver when its stamp allows, under the stamp's lock.
     /// Returns the actions and whether its claims are to be freed now (the
-    /// watcher gave up, or there is nowhere to resume it).
+    /// person opted it out, the watcher gave up, or there is nothing to
+    /// resume it from or in).
     fn resume_driver(&self, dead: &Dead) -> Result<(Vec<Action>, bool), CliError> {
         let session = dead.session.clone();
         let operational = |cause: std::io::Error| CliError::Operational {
@@ -447,50 +487,38 @@ impl Actor<'_> {
             std::fs::create_dir_all(dir).map_err(operational)?;
         }
         let Some(_lock) = LockFile::try_acquire_private(&lock_file).map_err(operational)? else {
-            // Another watch is deciding about this driver now.
-            return Ok((
-                vec![Action::Waiting {
-                    session,
-                    minutes: 0,
-                }],
-                false,
-            ));
+            return Ok((vec![Action::Busy { session }], false));
         };
         // Read again under the lock: a driver another run resumed a moment
         // ago runs again, and is not resumed twice.
         if let Some(why) = skip_reason(self.again(dead)?.as_ref()) {
             return Ok((vec![Action::Skipped { session, why }], false));
         }
+        if rules::opt_out_path(self.watch, &session).exists() {
+            // Not resumed; a dead driver's claims are freed as any dead
+            // session's, so the opt-out is said once.
+            return Ok((vec![Action::OptedOut { session }], true));
+        }
         let stamp_file = rules::stamp_path(self.watch, &session);
         let stamp = rules::read_stamp(&stamp_file);
         let now = now_unix();
-        let opted_out = rules::opt_out_path(self.watch, &session).exists();
-        match rules::decide(stamp.as_ref(), opted_out, now) {
-            Decision::OptedOut => Ok((vec![Action::OptedOut { session }], false)),
+        match rules::decide(stamp.as_ref(), now) {
             Decision::Waiting { minutes } => {
                 Ok((vec![Action::Waiting { session, minutes }], false))
             }
-            Decision::GaveUp { first: false } => Ok((Vec::new(), false)),
-            Decision::GaveUp { first: true } => {
-                let mut said = stamp.expect("giving up needs a stamp");
-                said.gave_up_at = Some(now);
-                rules::write_stamp(&stamp_file, &said).map_err(operational)?;
-                Ok((vec![Action::GaveUp { session }], true))
+            Decision::GaveUp { stamp } if stamp.gave_up_at.is_some() => {
+                // Said already; free again while it still holds tickets (a
+                // free that failed on the first tick is retried).
+                Ok((Vec::new(), dead.holds_tickets()))
             }
-            Decision::Resume if !self.host.has_transcript(&session) => {
-                // Killed before Claude Code wrote its transcript: there is no
-                // conversation to resume (measured 2026-12-03: `claude
-                // --resume` answers "No conversation found" and exits 1).
-                let failed = Action::Failed {
-                    session,
-                    why: "no transcript to resume".into(),
-                    next: "its claims are freed with --end-dead".into(),
-                };
-                Ok((vec![failed], true))
+            Decision::GaveUp { mut stamp } => {
+                stamp.gave_up_at = Some(now);
+                rules::write_stamp(&stamp_file, &stamp).map_err(operational)?;
+                Ok((vec![Action::GaveUp { session }], true))
             }
             Decision::Resume => {
                 // Written before the spawn: a crash after it cannot resume
-                // twice, and a spawn that fails keeps its count.
+                // twice, and an attempt that then fails keeps its count.
                 rules::write_stamp(&stamp_file, &rules::resumed(stamp.as_ref(), now))
                     .map_err(operational)?;
                 Ok(self.spawn(dead, now))
@@ -502,7 +530,18 @@ impl Actor<'_> {
     fn spawn(&self, dead: &Dead, now: i64) -> (Vec<Action>, bool) {
         let session = dead.session.clone();
         let next = format!("resume it with: claude --resume {session}");
-        let Some(cwd) = self.host.cwd(&session) else {
+        let Some(transcript) = self.host.transcript(&session) else {
+            // Killed before Claude Code wrote its transcript: there is no
+            // conversation to resume (measured 2026-12-03: `claude
+            // --resume` answers "No conversation found" and exits 1).
+            let failed = Action::Failed {
+                session,
+                why: "no transcript to resume".into(),
+                next: "its claims are freed with --end-dead".into(),
+            };
+            return (vec![failed], true);
+        };
+        let Some(cwd) = self.host.cwd(&session, &transcript) else {
             let failed = Action::Failed {
                 session,
                 why: "no working directory".into(),
@@ -530,7 +569,7 @@ impl Actor<'_> {
             };
             return (vec![failed], false);
         }
-        let action = match ClaudeCode::from_environment().resume(&resume) {
+        let action = match self.resumer.resume(&resume) {
             Ok(pid) => Action::Resumed {
                 session,
                 slugs,

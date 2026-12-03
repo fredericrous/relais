@@ -124,8 +124,13 @@ fn a_preview_writes_nothing_and_says_how_to_apply() {
 fn write_loads_the_job_and_uninstall_removes_it() {
     let world = World::new("write");
     let out = world.run(&["install", "--watcher", "--write"], None);
-    let stdout = text(&out.stdout);
-    assert_eq!(out.status.code(), Some(0), "{}{stdout}", text(&out.stderr));
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(
+        out.stdout.is_empty(),
+        "a write's messages are talk: {}",
+        text(&out.stdout)
+    );
     let plist = std::fs::read_to_string(world.plist()).expect("plist written");
     assert!(plist.contains("<string>--resume</string>"));
     assert!(plist.contains(&format!(
@@ -141,8 +146,8 @@ fn write_loads_the_job_and_uninstall_removes_it() {
         ),
         "a bootout that finds nothing loaded (113) does not stop the load"
     );
-    assert!(stdout.contains("tail -f "), "{stdout}");
-    assert!(stdout.contains("watch/no-resume/<session>"), "{stdout}");
+    assert!(stderr.contains("tail -f "), "{stderr}");
+    assert!(stderr.contains("watch/no-resume/<session>"), "{stderr}");
 
     let out = world.run(&["uninstall", "--watcher"], None);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));

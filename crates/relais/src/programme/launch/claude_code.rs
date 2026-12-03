@@ -168,7 +168,7 @@ impl ClaudeCode {
     /// session. No `--session-id` and no `-n`: the session keeps its id and
     /// its name. Returns the session's pid.
     #[cfg(unix)]
-    pub fn resume(&self, resume: &Resume) -> io::Result<u32> {
+    fn resume_detached(&self, resume: &Resume) -> io::Result<u32> {
         let mut args: Vec<std::ffi::OsString> = vec![self.program.clone().into_os_string()];
         for arg in [
             "-p",
@@ -199,7 +199,7 @@ impl ClaudeCode {
 
     /// A resume is a detached session; elsewhere it is not supported yet.
     #[cfg(not(unix))]
-    pub fn resume(&self, _resume: &Resume) -> io::Result<u32> {
+    fn resume_detached(&self, _resume: &Resume) -> io::Result<u32> {
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "resuming a session detached is Unix only",
@@ -223,6 +223,12 @@ impl Resume {
     /// The stdout, stderr and exit-status files.
     pub fn files(&self) -> [PathBuf; 3] {
         ["json", "err", "exit"].map(|ext| self.output_stem.with_extension(ext))
+    }
+}
+
+impl super::Resumer for ClaudeCode {
+    fn resume(&self, resume: &Resume) -> io::Result<u32> {
+        self.resume_detached(resume)
     }
 }
 

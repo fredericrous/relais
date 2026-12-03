@@ -169,9 +169,13 @@ pub fn transcript_at(projects: &Path, session: &str) -> Option<i64> {
     if !is_uuid(session) {
         return None;
     }
-    let main = greenlift_core::paths::find_transcript(projects, session)?;
-    let mut files = greenlift_core::paths::subagent_transcripts(&main);
-    files.push(main);
+    transcript_mtime(&greenlift_core::paths::find_transcript(projects, session)?)
+}
+
+/// The newest mtime of a main transcript and its `subagents/*.jsonl`.
+pub fn transcript_mtime(main: &Path) -> Option<i64> {
+    let mut files = greenlift_core::paths::subagent_transcripts(main);
+    files.push(main.to_path_buf());
     files
         .iter()
         .filter_map(|path| {
@@ -184,6 +188,52 @@ pub fn transcript_at(projects: &Path, session: &str) -> Option<i64> {
         .max()
 }
 
+/// Every main transcript under a `projects` directory, by session id,
+/// found in one walk: a tick that reads many sessions walks the tree once
+/// instead of once per read (the tree held 7.2 GB in 1,397 directories on
+/// 2026-12-03, about 0.4 s a walk under load). The first file found for a
+/// session wins, as [`greenlift_core::paths::find_transcript`] picks it.
+#[derive(Debug, Clone, Default)]
+pub struct Transcripts {
+    by_session: std::collections::HashMap<String, PathBuf>,
+}
+
+impl Transcripts {
+    /// Walks `projects` once. An unreadable directory is skipped, as
+    /// `find_transcript` skips it.
+    pub fn index(projects: &Path) -> Self {
+        let mut by_session = std::collections::HashMap::new();
+        let mut stack = vec![projects.to_path_buf()];
+        while let Some(dir) = stack.pop() {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                    stack.push(path);
+                    continue;
+                }
+                let Some(session) = path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .and_then(|name| name.strip_suffix(".jsonl"))
+                    .filter(|stem| is_uuid(stem))
+                else {
+                    continue;
+                };
+                by_session.entry(session.to_string()).or_insert(path);
+            }
+        }
+        Self { by_session }
+    }
+
+    /// The session's main transcript, when the walk found one.
+    pub fn path(&self, session: &str) -> Option<&Path> {
+        self.by_session.get(session).map(PathBuf::as_path)
+    }
+}
+
 /// How much of a transcript's end [`transcript_cwd`] reads.
 pub const TRANSCRIPT_TAIL_BYTES: u64 = 1024 * 1024;
 
@@ -194,8 +244,12 @@ pub fn transcript_cwd(projects: &Path, session: &str) -> Option<PathBuf> {
     if !is_uuid(session) {
         return None;
     }
-    let path = greenlift_core::paths::find_transcript(projects, session)?;
-    tail_cwd(&path, TRANSCRIPT_TAIL_BYTES)
+    transcript_cwd_at(&greenlift_core::paths::find_transcript(projects, session)?)
+}
+
+/// [`transcript_cwd`] of a transcript already found.
+pub fn transcript_cwd_at(main: &Path) -> Option<PathBuf> {
+    tail_cwd(main, TRANSCRIPT_TAIL_BYTES)
 }
 
 /// The `cwd` of the last JSON line naming one, in the last `cap` bytes of
@@ -214,8 +268,8 @@ fn tail_cwd(path: &Path, cap: u64) -> Option<PathBuf> {
         lines.remove(0);
     }
     lines.iter().rev().find_map(|line| {
-        let value: serde_json::Value = serde_json::from_str(line).ok()?;
-        value
+        let entry: serde_json::Value = serde_json::from_str(line).ok()?;
+        entry
             .get("cwd")?
             .as_str()
             .filter(|cwd| !cwd.is_empty())
@@ -348,5 +402,13 @@ mod tests {
         set(&main, NOW - 3600);
         set(&agent, NOW - 60);
         assert_eq!(transcript_at(&projects, S), Some(NOW - 60));
+        let index = Transcripts::index(&projects);
+        assert_eq!(index.path(S), Some(main.as_path()));
+        assert_eq!(
+            index.path("agent-a1"),
+            None,
+            "a subagent file is not a session"
+        );
+        assert_eq!(transcript_mtime(&main), Some(NOW - 60));
     }
 }

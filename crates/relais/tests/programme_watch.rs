@@ -684,8 +684,13 @@ fn an_opted_out_driver_is_not_resumed_nor_freed() {
         stderr.contains(&format!("skipped {}: no-resume", world.s())),
         "{stderr}"
     );
+    assert!(!stderr.contains("resumed"), "{stderr}");
     assert!(world.fake_runs(0).is_empty());
-    assert!(world.claim_file().is_some());
+    assert!(
+        stderr.contains(&format!("freed {}: 1 claims", world.s())),
+        "an opted-out dead driver is freed as any dead session: {stderr}"
+    );
+    assert!(world.claim_file().is_none());
 }
 
 #[test]
@@ -708,11 +713,42 @@ fn a_driver_with_no_transcript_is_not_resumed_and_is_freed() {
         stderr.contains(&format!("freed {}: 1 claims", world.s())),
         "{stderr}"
     );
+    assert!(!stderr.contains("resumed"), "{stderr}");
     assert!(world.fake_runs(0).is_empty());
     assert!(
-        !world.watch_dir().join("resumed").join(world.s()).exists(),
-        "a failed check burns no resume"
+        world.watch_dir().join("resumed").join(world.s()).exists(),
+        "the attempt is stamped, so without --end-dead it is not retried every tick"
     );
+}
+
+#[test]
+fn a_driver_given_up_on_is_freed_on_a_later_tick_too() {
+    if !pgrep_works() {
+        eprintln!("skipped: no working pgrep");
+        return;
+    }
+    let world = World::new("gaveup");
+    world.claim_aged();
+    world.register_in(World::gone_pid(), world.s(), &world.root.join("alpha"));
+    world.transcript(3600);
+    let resumed = world.watch_dir().join("resumed");
+    std::fs::create_dir_all(&resumed).expect("dir");
+    let ago = now();
+    std::fs::write(
+        resumed.join(world.s()),
+        serde_json::json!({"first_at": ago - 3600, "last_at": ago - 1200, "count": 3, "gave_up_at": ago - 600}).to_string(),
+    )
+    .expect("stamp");
+    let (out, _) = world.watch_all(&["--end-dead", "--resume"], None);
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(!stderr.contains("gave up"), "said once already: {stderr}");
+    assert!(
+        stderr.contains(&format!("freed {}: 1 claims", world.s())),
+        "{stderr}"
+    );
+    assert!(world.claim_file().is_none());
+    assert!(world.fake_runs(0).is_empty());
 }
 
 #[test]
@@ -739,6 +775,7 @@ fn a_driver_with_nowhere_to_run_fails_and_is_freed() {
         stderr.contains(&format!("freed {}: 1 claims", world.s())),
         "{stderr}"
     );
+    assert!(!stderr.contains("resumed"), "{stderr}");
     assert!(world.fake_runs(0).is_empty());
 }
 
@@ -765,9 +802,13 @@ fn a_held_resume_lock_waits_and_the_resume_outlives_the_watcher() {
     let stderr = text(&out.stderr);
     assert_eq!(out.status.code(), Some(0), "{stderr}");
     assert!(
-        stderr.contains(&format!("waiting {}: resumed 0 min ago", world.s())),
+        stderr.contains(&format!(
+            "busy {}: another watch is deciding its resume",
+            world.s()
+        )),
         "{stderr}"
     );
+    assert!(!stderr.contains("resumed"), "{stderr}");
     assert!(
         world.fake_runs(0).is_empty(),
         "no resume while another watcher decides"

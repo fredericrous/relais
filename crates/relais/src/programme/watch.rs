@@ -18,8 +18,8 @@ use super::claim::{held, Claim, ClaimRecord, Kind};
 mod host;
 pub mod resume;
 pub use host::{
-    probe_argv, read_registry, registry_dir, transcript_at, transcript_cwd, Registry, PGREP_BUDGET,
-    TRANSCRIPT_TAIL_BYTES,
+    probe_argv, read_registry, registry_dir, transcript_at, transcript_cwd, transcript_cwd_at,
+    transcript_mtime, Registry, Transcripts, PGREP_BUDGET, TRANSCRIPT_TAIL_BYTES,
 };
 
 /// A live session whose transcript was last written longer ago than this

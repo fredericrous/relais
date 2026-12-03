@@ -37,7 +37,7 @@ use self::doctor::{
 };
 use self::evidence::evidence_attach_command;
 use self::feedback::{feedback_command, FeedbackRequest};
-use self::install::{install_targets, uninstall_targets, Targets};
+use self::install::{install_targets, uninstall_targets, InstallArgs, Targets};
 use self::learn::{
     dataset_build_command, evaluate_command, export_classifier_command, export_tasks_command,
     import_task_types_command, judge_trial_command, learn_cycle_command, learn_last_command,
@@ -1838,14 +1838,26 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
             hooks,
             write,
             user,
-        } => install_targets(claude, watcher, write, user, Targets::from_flag(hooks)),
+        } => install_targets(&InstallArgs {
+            claude,
+            watcher,
+            write,
+            user,
+            targets: Targets::from_flag(hooks),
+        }),
         Command::Uninstall {
             claude,
             watcher,
             hooks,
             write,
             user,
-        } => uninstall_targets(claude, watcher, write, user, Targets::from_flag(hooks)),
+        } => uninstall_targets(&InstallArgs {
+            claude,
+            watcher,
+            write,
+            user,
+            targets: Targets::from_flag(hooks),
+        }),
         Command::Coordinator { cmd } => coordinator_command(cmd),
         Command::Decide {
             run_id,

@@ -73,15 +73,15 @@ pub struct Stamp {
 }
 
 /// What to do about one dead driver.
+/// The person's opt-out (`no-resume/<session>`) is checked before: it is
+/// not a matter of the stamp.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decision {
-    /// The person opted this session out.
-    OptedOut,
     /// Resumed under [`RESUME_EVERY_SECS`] ago.
     Waiting { minutes: i64 },
-    /// Resumed [`MAX_RESUMES`] times in the window. `first` is whether this
-    /// is the first tick to say so.
-    GaveUp { first: bool },
+    /// Resumed [`MAX_RESUMES`] times in the window; the stamp says whether
+    /// a tick already said so (`gave_up_at`).
+    GaveUp { stamp: Stamp },
     /// Resume it now.
     Resume,
 }
@@ -95,17 +95,12 @@ fn current(stamp: Option<&Stamp>, now: i64) -> Option<Stamp> {
 }
 
 /// What to do about a dead driver with this stamp at `now`.
-pub fn decide(stamp: Option<&Stamp>, opted_out: bool, now: i64) -> Decision {
-    if opted_out {
-        return Decision::OptedOut;
-    }
+pub fn decide(stamp: Option<&Stamp>, now: i64) -> Decision {
     let Some(stamp) = current(stamp, now) else {
         return Decision::Resume;
     };
     if stamp.count >= MAX_RESUMES {
-        return Decision::GaveUp {
-            first: stamp.gave_up_at.is_none(),
-        };
+        return Decision::GaveUp { stamp };
     }
     let since = now - stamp.last_at;
     if since < RESUME_EVERY_SECS {
@@ -133,7 +128,10 @@ pub fn resumed(stamp: Option<&Stamp>, now: i64) -> Stamp {
     }
 }
 
-/// Reads a stamp; a missing or unparsable one is none.
+/// Reads a stamp; a missing or unparsable one is none. A stamp is written
+/// whole (renamed into place), so one that does not parse was damaged from
+/// outside; reading it as none restarts the count rather than stopping
+/// every resume of that driver for good.
 pub fn read_stamp(path: &Path) -> Option<Stamp> {
     let text = std::fs::read_to_string(path).ok()?;
     serde_json::from_str(&text).ok()
@@ -147,9 +145,9 @@ pub fn write_stamp(path: &Path, stamp: &Stamp) -> io::Result<()> {
     let name = path
         .file_name()
         .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
-    let tmp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, path)
+    let staging = dir.join(format!(".{name}.{}.tmp", std::process::id()));
+    std::fs::write(&staging, text)?;
+    std::fs::rename(&staging, path)
 }
 
 /// One thing the watcher did, or decided not to do.
@@ -176,6 +174,8 @@ pub enum Action {
     },
     /// A driver resumed too recently: stderr only.
     Waiting { session: String, minutes: i64 },
+    /// Another watch holds the driver's resume lock: stderr only.
+    Busy { session: String },
     /// A driver resumed [`MAX_RESUMES`] times in the window.
     GaveUp { session: String },
     /// The person opted the driver out.
@@ -205,6 +205,9 @@ impl Action {
             Self::Waiting { session, minutes } => {
                 format!("waiting {session}: resumed {minutes} min ago")
             }
+            Self::Busy { session } => {
+                format!("busy {session}: another watch is deciding its resume")
+            }
             Self::GaveUp { session } => format!(
                 "gave up {session}: resumed {MAX_RESUMES} times in 24 h; resume it with: claude --resume {session}"
             ),
@@ -213,9 +216,9 @@ impl Action {
     }
 
     /// Whether the action goes to `actions.log` too: every one but
-    /// `waiting`, which would add a line each tick for 10 minutes.
+    /// `waiting` and `busy`, which would add a line each tick.
     pub fn logged(&self) -> bool {
-        !matches!(self, Self::Waiting { .. })
+        !matches!(self, Self::Waiting { .. } | Self::Busy { .. })
     }
 
     /// Whether the action is a failure the command exits 1 on.
@@ -226,7 +229,9 @@ impl Action {
 
 /// One `actions.log` line: `<ISO 8601 UTC> <slug> <text> tickets=<a,b>`,
 /// a CR or LF inside the text written as `\r` or `\n`, so a line is one
-/// line.
+/// line. The format is a published contract: follow-up f66 counts the
+/// `freed` lines and the claims re-taken after them from this log, so a
+/// change to it is a change to f66's reader (pinned by a golden test).
 pub fn log_line(at: i64, slug: &str, action: &Action, tickets: &[String]) -> String {
     let when = chrono::DateTime::from_timestamp(at, 0).map_or_else(
         || at.to_string(),
@@ -329,31 +334,30 @@ mod tests {
 
     #[test]
     fn a_driver_is_resumed_once_per_10_minutes_and_3_times_a_day() {
-        assert_eq!(decide(None, false, NOW), Decision::Resume);
-        assert_eq!(decide(None, true, NOW), Decision::OptedOut);
+        assert_eq!(decide(None, NOW), Decision::Resume);
         let once = resumed(None, NOW);
         assert_eq!(once, stamp(NOW, NOW, 1));
         assert_eq!(
-            decide(Some(&once), false, NOW + 9 * 60 + 59),
+            decide(Some(&once), NOW + 9 * 60 + 59),
             Decision::Waiting { minutes: 9 }
         );
-        assert_eq!(decide(Some(&once), false, NOW + 600), Decision::Resume);
+        assert_eq!(decide(Some(&once), NOW + 600), Decision::Resume);
         let third = stamp(NOW, NOW + 1200, 3);
         assert_eq!(
-            decide(Some(&third), false, NOW + 1800),
-            Decision::GaveUp { first: true }
+            decide(Some(&third), NOW + 1800),
+            Decision::GaveUp { stamp: third }
         );
         let said = Stamp {
             gave_up_at: Some(NOW + 1800),
             ..third
         };
         assert_eq!(
-            decide(Some(&said), false, NOW + 1860),
-            Decision::GaveUp { first: false }
+            decide(Some(&said), NOW + 1860),
+            Decision::GaveUp { stamp: said }
         );
         // A window over 24 h old starts again.
         let later = NOW + RESUME_WINDOW_SECS + 1;
-        assert_eq!(decide(Some(&said), false, later), Decision::Resume);
+        assert_eq!(decide(Some(&said), later), Decision::Resume);
         assert_eq!(resumed(Some(&said), later), stamp(later, later, 1));
         assert_eq!(resumed(Some(&once), NOW + 600), stamp(NOW, NOW + 600, 2));
     }
@@ -392,6 +396,10 @@ mod tests {
         assert!(!Action::Waiting {
             session: "s".into(),
             minutes: 1
+        }
+        .logged());
+        assert!(!Action::Busy {
+            session: "s".into()
         }
         .logged());
         assert!(freed.logged());
