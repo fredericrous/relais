@@ -3,7 +3,8 @@
 //! stops the parse of the rest.
 
 use super::model::{
-    MapDoc, MapStatus, Mode, Problem, Status, Ticket, TicketType, MAP_FILE, MAP_SECTIONS,
+    MapDoc, MapMetadata, MapStatus, Mode, Problem, Status, Ticket, TicketType, MAP_FILE,
+    MAP_SECTIONS,
 };
 
 const FENCE_OF_FRONTMATTER: &str = "+++";
@@ -287,20 +288,13 @@ pub fn parse_ticket(id: &str, text: &str) -> (Option<Ticket>, Vec<Problem>) {
 }
 
 /// The optional leading `+++` block of `map.md`: its status and approval
-/// date, and whether a block was present but invalid.
-fn parse_map_front_matter(
-    lines: &[&str],
-) -> (
-    Option<MapStatus>,
-    Option<chrono::NaiveDate>,
-    bool,
-    Vec<Problem>,
-) {
+/// date, or that the block is absent (legacy) or present but invalid.
+fn parse_map_front_matter(lines: &[&str]) -> (MapMetadata, Vec<Problem>) {
     if lines.first().map(|l| l.trim_end()) != Some(FENCE_OF_FRONTMATTER) {
-        return (None, None, false, Vec::new());
+        return (MapMetadata::Legacy, Vec::new());
     }
     let mut problems = Vec::new();
-    let invalid = |problems: Vec<Problem>| (None, None, true, problems);
+    let invalid = |problems: Vec<Problem>| (MapMetadata::Invalid, problems);
     let Some(close) = lines
         .iter()
         .skip(1)
@@ -342,7 +336,14 @@ fn parse_map_front_matter(
     }
     let status = match table.get("status") {
         None => {
-            problems.push(problem(MAP_FILE, 2, "frontmatter has no `status`"));
+            let first_key = frontmatter_lines
+                .iter()
+                .position(|l| {
+                    let bare = l.trim_start();
+                    !bare.is_empty() && !bare.starts_with('#')
+                })
+                .map_or(2, |index| index + 2);
+            problems.push(problem(MAP_FILE, first_key, "frontmatter has no `status`"));
             None
         }
         Some(toml::Value::String(text)) => {
@@ -353,7 +354,7 @@ fn parse_map_front_matter(
                     key_line("status"),
                     format!(
                         "unknown status `{text}`: use one of {} (a map with no front matter is legacy)",
-                        MapStatus::NAMES
+                        MapStatus::names()
                     ),
                 ));
             }
@@ -388,15 +389,18 @@ fn parse_map_front_matter(
             "an approved or done map needs `approved = \"YYYY-MM-DD\"`",
         ));
     }
-    let invalid_block = !problems.is_empty();
-    (status, approved, invalid_block, problems)
+    let metadata = match status {
+        Some(status) if problems.is_empty() => MapMetadata::Set { status, approved },
+        Some(_) | None => MapMetadata::Invalid,
+    };
+    (metadata, problems)
 }
 
 /// `map.md` read from `text`: the text of the sections the commands use,
 /// and a problem for each section missing, repeated or out of order.
 pub fn parse_map(text: &str) -> (MapDoc, Vec<Problem>) {
     let lines: Vec<&str> = text.lines().collect();
-    let (status, approved, invalid_front_matter, mut problems) = parse_map_front_matter(&lines);
+    let (metadata, mut problems) = parse_map_front_matter(&lines);
     let headings: Vec<(usize, String)> = prose_lines(&lines, 0)
         .into_iter()
         .filter_map(|(index, l)| {
@@ -449,9 +453,7 @@ pub fn parse_map(text: &str) -> (MapDoc, Vec<Problem>) {
         destination: section_text("Destination"),
         decisions: section_text("Decisions so far"),
         out_of_scope: section_text("Out of scope"),
-        status,
-        approved,
-        invalid_front_matter,
+        metadata,
     };
     (doc, problems)
 }
@@ -656,9 +658,14 @@ mod tests {
             "+++\nstatus = \"approved\"\napproved = \"2026-12-03\"\n+++\n{MAP_BODY}\n## Notes\n"
         );
         let (doc, problems) = parse_map(&text);
-        assert_eq!(doc.status, Some(MapStatus::Approved));
-        assert_eq!(doc.approved, chrono::NaiveDate::from_ymd_opt(2026, 12, 3));
-        assert!(doc.runnable() && !doc.invalid_front_matter);
+        assert_eq!(
+            doc.metadata,
+            MapMetadata::Set {
+                status: MapStatus::Approved,
+                approved: chrono::NaiveDate::from_ymd_opt(2026, 12, 3),
+            }
+        );
+        assert!(doc.runnable());
         // `## Notes` repeats on the file's own last line, block included.
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert_eq!(problems[0].line, text.lines().count());
@@ -668,7 +675,7 @@ mod tests {
     fn a_map_without_a_block_is_legacy_and_runs() {
         let (doc, problems) = parse_map(MAP_BODY);
         assert_eq!(problems, []);
-        assert_eq!((doc.status, doc.invalid_front_matter), (None, false));
+        assert_eq!(doc.metadata, MapMetadata::Legacy);
         assert!(doc.runnable());
         assert_eq!(doc.claim_refusal(), None);
         assert_eq!(doc.status_label(), "legacy");
@@ -678,27 +685,44 @@ mod tests {
     fn the_status_decides_runnable_and_claimable_in_one_place() {
         use crate::programme::model::ClaimRefusal;
         let of = |status| MapDoc {
-            status,
+            metadata: MapMetadata::Set {
+                status,
+                approved: None,
+            },
             ..MapDoc::default()
         };
         let runnable = |s| of(s).runnable();
-        assert!(runnable(Some(MapStatus::Approved)) && runnable(Some(MapStatus::Standing)));
-        assert!(!runnable(Some(MapStatus::Proposed)));
-        assert!(!runnable(Some(MapStatus::Abandoned)) && !runnable(Some(MapStatus::Done)));
+        assert!(runnable(MapStatus::Approved) && runnable(MapStatus::Standing));
+        assert!(!runnable(MapStatus::Proposed));
+        assert!(!runnable(MapStatus::Abandoned) && !runnable(MapStatus::Done));
         assert_eq!(
-            of(Some(MapStatus::Proposed)).claim_refusal(),
+            of(MapStatus::Proposed).claim_refusal(),
             Some(ClaimRefusal::Proposed)
         );
         assert_eq!(
-            of(Some(MapStatus::Abandoned)).claim_refusal(),
+            of(MapStatus::Abandoned).claim_refusal(),
             Some(ClaimRefusal::Abandoned)
         );
-        assert_eq!(of(Some(MapStatus::Done)).claim_refusal(), None);
+        assert_eq!(of(MapStatus::Done).claim_refusal(), None);
         let invalid = MapDoc {
-            invalid_front_matter: true,
+            metadata: MapMetadata::Invalid,
             ..MapDoc::default()
         };
         assert!(!invalid.runnable());
         assert_eq!(invalid.claim_refusal(), Some(ClaimRefusal::InvalidStatus));
+    }
+
+    #[test]
+    fn a_missing_status_is_reported_at_the_first_key() {
+        let text = format!("+++\n\n# a comment\napproved = \"2026-12-03\"\n+++\n{MAP_BODY}");
+        let (doc, problems) = parse_map(&text);
+        assert_eq!(doc.metadata, MapMetadata::Invalid);
+        let missing = problems
+            .iter()
+            .find(|p| p.message.contains("no `status`"))
+            .expect("problem");
+        assert_eq!(missing.line, 4);
+        let (_, empty) = parse_map(&format!("+++\n+++\n{MAP_BODY}"));
+        assert_eq!(empty[0].line, 2);
     }
 }

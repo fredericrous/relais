@@ -25,7 +25,7 @@ fn the_map_template_opens_with_front_matter_that_parses() {
     assert!(template.starts_with("+++\nstatus = \"proposed\"\n+++\n"));
     let (doc, problems) = parse_map(template);
     assert!(problems.is_empty(), "template problems: {problems:?}");
-    assert_eq!(doc.status, Some(MapStatus::Proposed));
+    assert_eq!(doc.status(), Some(MapStatus::Proposed));
 }
 
 #[test]
@@ -51,13 +51,12 @@ fn the_claim_exit_list_names_eight() {
 fn the_skill_status_names_are_the_map_status_variants() {
     let listed = between(SKILL, "`status` is ", ";").replace('\n', " ");
     let names: Vec<&str> = listed.split('|').map(str::trim).collect();
-    let variants = [
-        MapStatus::Proposed,
-        MapStatus::Approved,
-        MapStatus::Standing,
-        MapStatus::Abandoned,
-        MapStatus::Done,
-    ]
-    .map(MapStatus::as_str);
+    let variants = MapStatus::ALL.map(MapStatus::as_str);
     assert_eq!(names, variants);
+}
+
+#[test]
+fn drive_step_stop_keeps_the_approved_date_when_it_sets_done() {
+    let stop = between(SKILL, "7. **Stop**", "### The ticket protocol");
+    assert!(stop.contains("approved"), "{stop}");
 }

@@ -4,7 +4,7 @@
 //! here touches the real state directory.
 #![cfg(unix)]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::{Arc, Barrier};
@@ -1387,7 +1387,7 @@ fn a_claim_on_a_proposed_abandoned_or_invalid_map_exits_8_and_writes_nothing() {
         ),
         (
             "+++\nstatus = \"nope\"\n+++\n",
-            "p has invalid map status: run relais programme check\n",
+            "p has invalid map status: run relais programme check ",
         ),
     ];
     for (index, (block, stderr)) in cases.into_iter().enumerate() {
@@ -1397,7 +1397,11 @@ fn a_claim_on_a_proposed_abandoned_or_invalid_map_exits_8_and_writes_nothing() {
         let out = world.claim("alpha", "p", "t1", "aaaaaaaa-session");
         assert_eq!(out.status.code(), Some(8), "{}", text(&out.stderr));
         assert_eq!(text(&out.stdout), "");
-        assert_eq!(text(&out.stderr), stderr);
+        assert!(
+            text(&out.stderr).starts_with(stderr) && text(&out.stderr).ends_with('\n'),
+            "{}",
+            text(&out.stderr)
+        );
         assert!(
             !world.state.join("claims").exists() || claim_files(&world).is_empty(),
             "a refused claim writes no claim file"
@@ -1423,23 +1427,108 @@ fn a_claim_succeeds_on_done_legacy_approved_and_standing_maps() {
     }
 }
 
+/// Every file under `dir` with its bytes, so a refused command can be shown
+/// to have written nothing anywhere in the state.
+fn snapshot(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut files = BTreeMap::new();
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(next) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(&next) else {
+            continue;
+        };
+        for entry in entries {
+            let path = entry.expect("entry").path();
+            if path.is_dir() {
+                pending.push(path);
+            } else {
+                let bytes = std::fs::read(&path).expect("file");
+                files.insert(path, bytes);
+            }
+        }
+    }
+    files
+}
+
 #[test]
-fn adopt_skips_a_retained_handoff_of_a_proposed_map_and_writes_no_claim() {
-    let world = World::new("adopt-proposed");
+fn adopt_refuses_a_retained_handoff_of_a_proposed_abandoned_or_invalid_map_and_writes_nothing() {
+    let cases = [
+        (
+            "+++\nstatus = \"proposed\"\n+++\n",
+            "alpha p t1 not adopted: p is proposed: approve it first (programme skill, Chart step 5)\n",
+        ),
+        (
+            "+++\nstatus = \"abandoned\"\n+++\n",
+            "alpha p t1 not adopted: p is abandoned: file new work in the follow-ups map\n",
+        ),
+        (
+            "+++\nstatus = \"nope\"\n+++\n",
+            "alpha p t1 not adopted: p has invalid map status: run relais programme check ",
+        ),
+    ];
+    for (index, (block, expected)) in cases.into_iter().enumerate() {
+        let world = World::new(&format!("adopt-refused-{index}"));
+        world.programme("alpha", "p", &[("t1", "afk", None)]);
+        world.reserve("alpha", "p", "t1", OLD);
+        let before = snapshot(&world.state);
+        assert!(!before.is_empty(), "the handoff claim exists");
+        world.set_front_matter("alpha", "p", block);
+        let adopted = world.adopt(OLD, NEW);
+        assert_eq!(adopted.status.code(), Some(0), "{}", text(&adopted.stderr));
+        assert_eq!(text(&adopted.stdout), "");
+        assert!(
+            text(&adopted.stderr).contains(expected),
+            "{}",
+            text(&adopted.stderr)
+        );
+        assert_eq!(snapshot(&world.state), before, "nothing was written");
+    }
+}
+
+#[test]
+fn adopt_takes_a_retained_handoff_of_a_done_approved_or_standing_map() {
+    let blocks = [
+        "+++\nstatus = \"done\"\napproved = \"2026-12-03\"\n+++\n",
+        APPROVED,
+        "+++\nstatus = \"standing\"\n+++\n",
+    ];
+    for (index, block) in blocks.into_iter().enumerate() {
+        let world = World::new(&format!("adopt-allowed-{index}"));
+        world.programme("alpha", "p", &[("t1", "afk", None)]);
+        world.reserve("alpha", "p", "t1", OLD);
+        world.set_front_matter("alpha", "p", block);
+        let adopted = world.adopt(OLD, NEW);
+        assert_eq!(adopted.status.code(), Some(0), "{}", text(&adopted.stderr));
+        assert_eq!(
+            text(&adopted.stderr),
+            "relais: took over alpha p t1 from aaaaaaaa\n"
+        );
+    }
+}
+
+#[test]
+fn a_refusal_of_a_map_read_from_origin_says_which_ref_and_to_fetch() {
+    let world = World::new("refused-from-ref");
     world.programme("alpha", "p", &[("t1", "afk", None)]);
-    world.reserve("alpha", "p", "t1", OLD);
-    let before = claim_files(&world);
     world.set_front_matter("alpha", "p", "+++\nstatus = \"proposed\"\n+++\n");
-    let adopted = world.adopt(OLD, NEW);
-    assert_eq!(adopted.status.code(), Some(0), "{}", text(&adopted.stderr));
-    assert_eq!(text(&adopted.stdout), "");
-    assert!(
-        text(&adopted.stderr)
-            .contains("alpha p t1 not adopted: p is proposed: approve it first (programme skill, Chart step 5)\n"),
-        "{}",
-        text(&adopted.stderr)
+    let alpha = world.root.join("alpha");
+    git(&alpha, &["add", "docs"]);
+    git(&alpha, &["commit", "-q", "-m", "chart p"]);
+    git(&alpha, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    let out = world.claim("alpha", "p", "t1", "aaaaaaaa-session");
+    assert_eq!(out.status.code(), Some(8), "{}", text(&out.stderr));
+    assert_eq!(
+        text(&out.stderr),
+        "p is proposed: approve it first (programme skill, Chart step 5) (read from origin/main; git fetch origin if the approval just merged)\n"
     );
-    assert_eq!(claim_files(&world), before, "no claim file was written");
+    let working = World::new("refused-from-tree");
+    working.programme("alpha", "p", &[("t1", "afk", None)]);
+    working.set_front_matter("alpha", "p", "+++\nstatus = \"proposed\"\n+++\n");
+    let out = working.claim("alpha", "p", "t1", "aaaaaaaa-session");
+    assert!(
+        !text(&out.stderr).contains("read from"),
+        "{}",
+        text(&out.stderr)
+    );
 }
 
 #[test]

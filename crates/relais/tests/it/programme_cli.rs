@@ -2102,7 +2102,7 @@ fn check_rejects_each_invalid_map_front_matter_with_its_line() {
         );
         let root = world.root.to_str().expect("utf8");
         let out = world.relais(&["programme", "next", "--from", "alpha:demo", "--root", root]);
-        assert_eq!(out.status.code(), Some(22), "{tag}");
+        assert_eq!(out.status.code(), Some(2), "{tag}");
         assert_eq!(text(&out.stdout), "", "{tag}");
         assert!(
             text(&out.stderr).contains("demo has invalid map status"),
@@ -2135,6 +2135,17 @@ fn check_warns_about_a_map_without_status_and_a_done_map_with_open_tickets() {
 }
 
 #[test]
+fn check_json_on_a_map_without_front_matter_reports_no_problem() {
+    let world = World::new("mapjsonlegacy");
+    world.write("map.md", &front_matter(""));
+    let out = world.programme(&["check", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).expect("json");
+    assert_eq!(report["problems"], serde_json::json!([]));
+    assert_eq!(report["warnings"].as_array().map(Vec::len), Some(1));
+}
+
+#[test]
 fn list_ends_each_row_with_the_map_status() {
     let world = World::new("liststatus");
     let root = world.root.to_str().expect("utf8").to_string();
@@ -2162,24 +2173,35 @@ fn list_ends_each_row_with_the_map_status() {
 fn next_skips_maps_that_are_not_runnable_and_names_why_for_from() {
     let world = World::new("nextstatus");
     let root = world.root.to_str().expect("utf8").to_string();
-    for (block, line) in [
-        ("+++\nstatus = \"proposed\"\n+++\n", "demo is proposed"),
-        ("+++\nstatus = \"abandoned\"\n+++\n", "demo is abandoned"),
+    for (block, line, code) in [
+        (
+            "+++\nstatus = \"proposed\"\n+++\n",
+            "demo is proposed: approve it first (programme skill, Chart step 5)",
+            22,
+        ),
+        (
+            "+++\nstatus = \"abandoned\"\n+++\n",
+            "demo is abandoned: file new work in the follow-ups map",
+            22,
+        ),
         (
             "+++\nstatus = \"done\"\napproved = \"2026-12-03\"\n+++\n",
-            "demo is done",
+            "demo is done: nothing left to pick",
+            22,
         ),
         (
             "+++\nstatus = \"bad\"\n+++\n",
-            "demo has invalid map status: run relais programme check",
+            "demo has invalid map status: run relais programme check ",
+            2,
         ),
     ] {
         world.write("map.md", &front_matter(block));
         let out = world.relais(&["programme", "next", "--root", &root]);
-        assert_eq!(out.status.code(), Some(22), "{line}");
+        assert_eq!(out.status.code(), Some(code), "{line}");
         assert!(text(&out.stdout).starts_with("parked:"), "{line}");
+        assert!(text(&out.stderr).contains(line), "{}", text(&out.stderr));
         let out = world.relais(&["programme", "next", "--from", "alpha:demo", "--root", &root]);
-        assert_eq!(out.status.code(), Some(22), "{line}");
+        assert_eq!(out.status.code(), Some(code), "{line}");
         assert_eq!(text(&out.stdout), "", "{line}");
         assert!(text(&out.stderr).contains(line), "{}", text(&out.stderr));
     }
@@ -2224,8 +2246,12 @@ fn session_start_skips_unrunnable_maps_and_names_the_proposed_ones() {
     );
     assert!(!context.contains("Hidden ticket"), "{context}");
     assert!(
-        context.contains("awaiting approval: drafted (proposed maps"),
+        context.contains("awaiting approval: drafted (proposed; approve to list tickets)"),
         "{context}"
     );
     assert!(!context.contains("dropped"), "{context}");
+    assert!(
+        context.contains("1 programme could not be read; run relais programme check"),
+        "{context}"
+    );
 }

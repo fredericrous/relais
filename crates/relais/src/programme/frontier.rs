@@ -11,7 +11,7 @@ use chrono::NaiveDate;
 use super::analysis::{age_secs, Holder, Standing};
 use super::claim;
 use super::load::{Found, Programme};
-use super::model::{Mode, Status, Ticket};
+use super::model::{MapMetadata, Mode, Status, Ticket};
 
 /// Whether a ticket in this standing is ready: open and not blocked, in
 /// flight or out of scope. The one place that says so.
@@ -163,6 +163,9 @@ pub fn ready(
             Some((programme, standings)) => {
                 if programme.map.awaits_approval() {
                     awaiting_approval.push(one.slug.clone());
+                }
+                if programme.map.metadata == MapMetadata::Invalid {
+                    unreadable.push(one.dir());
                 }
                 if !programme.map.runnable() {
                     continue;

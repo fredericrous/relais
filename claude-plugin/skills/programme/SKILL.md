@@ -386,7 +386,10 @@ ticket; their recorded verdicts are the audit record.
    closing line: work left for the person → ``safe to /clear; next: `resume <repo> <slug> drive: <ticket ids>` ``; only
    tickets not yet due → `safe to /clear; parked: next due <date>`; the
    map done → none. With the map done, set `status = "done"` in the
-   driver's last Handoff PR.
+   driver's last Handoff PR and keep the map's `approved` date. A map with
+   no front matter has none: write `approved` as the date of the map's first
+   commit (`git log --diff-filter=A --format=%as -- <map dir>/map.md`), so
+   the block passes `relais programme check`.
 
 ### The ticket protocol
 

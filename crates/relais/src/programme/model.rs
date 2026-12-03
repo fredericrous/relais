@@ -123,17 +123,22 @@ pub enum MapStatus {
 }
 
 impl MapStatus {
-    pub const NAMES: &'static str = "proposed, approved, standing, abandoned, done";
+    /// Every status, in the order the front matter documents them.
+    pub const ALL: [MapStatus; 5] = [
+        Self::Proposed,
+        Self::Approved,
+        Self::Standing,
+        Self::Abandoned,
+        Self::Done,
+    ];
+
+    /// The status words, comma-separated, as `check` lists them.
+    pub fn names() -> String {
+        Self::ALL.map(Self::as_str).join(", ")
+    }
 
     pub fn parse(text: &str) -> Option<Self> {
-        match text {
-            "proposed" => Some(Self::Proposed),
-            "approved" => Some(Self::Approved),
-            "standing" => Some(Self::Standing),
-            "abandoned" => Some(Self::Abandoned),
-            "done" => Some(Self::Done),
-            _ => None,
-        }
+        Self::ALL.into_iter().find(|status| status.as_str() == text)
     }
 
     pub fn as_str(self) -> &'static str {
@@ -155,9 +160,18 @@ pub enum ClaimRefusal {
     InvalidStatus,
 }
 
-/// What a command that names a programme prints when its map is not
-/// runnable, after the programme's slug.
-const INVALID_STATUS_MESSAGE: &str = "has invalid map status: run relais programme check";
+/// The map's front matter: absent (legacy, runs), present but invalid
+/// (authorises nothing), or read.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum MapMetadata {
+    #[default]
+    Legacy,
+    Invalid,
+    Set {
+        status: MapStatus,
+        approved: Option<chrono::NaiveDate>,
+    },
+}
 
 /// The parts of `map.md` the commands read.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -165,75 +179,66 @@ pub struct MapDoc {
     pub destination: String,
     pub decisions: String,
     pub out_of_scope: String,
-    /// `None` for a map with no front matter (legacy) and for one whose
-    /// front matter did not give a readable status.
-    pub status: Option<MapStatus>,
-    pub approved: Option<chrono::NaiveDate>,
-    /// A front matter block was present but invalid: the map is neither
-    /// legacy nor runnable.
-    pub invalid_front_matter: bool,
+    pub metadata: MapMetadata,
 }
 
 impl MapDoc {
+    /// The map's status when its front matter is valid.
+    pub fn status(&self) -> Option<MapStatus> {
+        match self.metadata {
+            MapMetadata::Set { status, .. } => Some(status),
+            MapMetadata::Legacy | MapMetadata::Invalid => None,
+        }
+    }
+
     /// Whether the programme's tickets are selected and listed as ready:
     /// approved, standing, or a legacy map with no front matter.
     pub fn runnable(&self) -> bool {
-        !self.invalid_front_matter
-            && matches!(
-                self.status,
-                None | Some(MapStatus::Approved | MapStatus::Standing)
-            )
+        match self.metadata {
+            MapMetadata::Legacy => true,
+            MapMetadata::Invalid => false,
+            MapMetadata::Set { status, .. } => match status {
+                MapStatus::Approved | MapStatus::Standing => true,
+                MapStatus::Proposed | MapStatus::Abandoned | MapStatus::Done => false,
+            },
+        }
     }
 
     /// The one rule for claiming a ticket: proposed and abandoned maps and
     /// invalid metadata refuse; a done map is a record and does not.
     pub fn claim_refusal(&self) -> Option<ClaimRefusal> {
-        if self.invalid_front_matter {
-            return Some(ClaimRefusal::InvalidStatus);
-        }
-        match self.status {
-            Some(MapStatus::Proposed) => Some(ClaimRefusal::Proposed),
-            Some(MapStatus::Abandoned) => Some(ClaimRefusal::Abandoned),
-            Some(MapStatus::Approved | MapStatus::Standing | MapStatus::Done) | None => None,
+        match self.metadata {
+            MapMetadata::Legacy => None,
+            MapMetadata::Invalid => Some(ClaimRefusal::InvalidStatus),
+            MapMetadata::Set { status, .. } => match status {
+                MapStatus::Proposed => Some(ClaimRefusal::Proposed),
+                MapStatus::Abandoned => Some(ClaimRefusal::Abandoned),
+                MapStatus::Approved | MapStatus::Standing | MapStatus::Done => None,
+            },
         }
     }
 
     /// `legacy`, `invalid`, or the status word: what `list` prints.
     pub fn status_label(&self) -> &'static str {
-        if self.invalid_front_matter {
-            return "invalid";
-        }
-        self.status.map_or("legacy", MapStatus::as_str)
-    }
-
-    /// Why `slug` is not runnable, as `<slug> is <status>`; `None` when it is.
-    pub fn not_runnable_line(&self, slug: &str) -> Option<String> {
-        if self.runnable() {
-            return None;
-        }
-        Some(if self.invalid_front_matter {
-            format!("{slug} {INVALID_STATUS_MESSAGE}")
-        } else {
-            format!("{slug} is {}", self.status_label())
-        })
-    }
-
-    /// The line a refused claim prints, after the slug's name is known.
-    pub fn claim_refusal_line(slug: &str, refusal: ClaimRefusal) -> String {
-        match refusal {
-            ClaimRefusal::Proposed => {
-                format!("{slug} is proposed: approve it first (programme skill, Chart step 5)")
-            }
-            ClaimRefusal::Abandoned => {
-                format!("{slug} is abandoned: file new work in the follow-ups map")
-            }
-            ClaimRefusal::InvalidStatus => format!("{slug} {INVALID_STATUS_MESSAGE}"),
+        match self.metadata {
+            MapMetadata::Legacy => "legacy",
+            MapMetadata::Invalid => "invalid",
+            MapMetadata::Set { status, .. } => status.as_str(),
         }
     }
 
     /// Whether the map is proposed and so awaits approval.
     pub fn awaits_approval(&self) -> bool {
-        !self.invalid_front_matter && self.status == Some(MapStatus::Proposed)
+        match self.metadata {
+            MapMetadata::Legacy | MapMetadata::Invalid => false,
+            MapMetadata::Set { status, .. } => match status {
+                MapStatus::Proposed => true,
+                MapStatus::Approved
+                | MapStatus::Standing
+                | MapStatus::Abandoned
+                | MapStatus::Done => false,
+            },
+        }
     }
 }
 
@@ -256,3 +261,31 @@ pub const MAP_SECTIONS: [&str; 5] = [
     "Not yet specified",
     "Out of scope",
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_lists_every_status_once() {
+        let counted = |status: MapStatus| match status {
+            MapStatus::Proposed
+            | MapStatus::Approved
+            | MapStatus::Standing
+            | MapStatus::Abandoned
+            | MapStatus::Done => 1_usize,
+        };
+        assert_eq!(
+            MapStatus::ALL.len(),
+            MapStatus::ALL.map(counted).iter().sum::<usize>()
+        );
+        assert_eq!(MapStatus::ALL.len(), 5);
+        for status in MapStatus::ALL {
+            assert_eq!(MapStatus::parse(status.as_str()), Some(status));
+        }
+        assert_eq!(
+            MapStatus::names(),
+            "proposed, approved, standing, abandoned, done"
+        );
+    }
+}

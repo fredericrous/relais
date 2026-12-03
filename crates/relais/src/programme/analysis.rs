@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use super::claim::rules::Hold;
-use super::model::{MapDoc, MapStatus, Mode, Problem, Status, Ticket, MAP_FILE};
+use super::model::{MapDoc, MapMetadata, MapStatus, Mode, Problem, Status, Ticket, MAP_FILE};
 
 /// Where a ticket stands against the others and the branches.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -384,7 +384,7 @@ fn map_warnings(map: &MapDoc, tickets: &BTreeMap<String, Ticket>) -> Vec<Problem
         message,
     };
     let mut found = Vec::new();
-    if map.status.is_none() && !map.invalid_front_matter {
+    if map.metadata == MapMetadata::Legacy {
         found.push(map_problem(
             "map has no status; its first lines should be +++ / status = \"approved\" / approved = \"YYYY-MM-DD\" / +++"
                 .to_string(),
@@ -394,7 +394,7 @@ fn map_warnings(map: &MapDoc, tickets: &BTreeMap<String, Ticket>) -> Vec<Problem
         .values()
         .filter(|t| t.status == Status::Open)
         .count();
-    if map.status == Some(MapStatus::Done) && open > 0 {
+    if map.status() == Some(MapStatus::Done) && open > 0 {
         found.push(map_problem(format!(
             "map is done but {open} ticket{} still open",
             if open == 1 { " is" } else { "s are" }
@@ -704,13 +704,16 @@ mod tests {
             "map has no status; its first lines should be +++ / status = \"approved\""
         ));
         let done = MapDoc {
-            status: Some(MapStatus::Done),
+            metadata: MapMetadata::Set {
+                status: MapStatus::Done,
+                approved: None,
+            },
             ..MapDoc::default()
         };
         assert_eq!(map_warnings(&done, &tickets).len(), 1);
         assert_eq!(map_warnings(&done, &BTreeMap::new()), []);
         let invalid = MapDoc {
-            invalid_front_matter: true,
+            metadata: MapMetadata::Invalid,
             ..MapDoc::default()
         };
         assert_eq!(map_warnings(&invalid, &tickets), []);
@@ -734,7 +737,10 @@ mod tests {
             ticket("F", Status::Open, &[]),
         ]);
         let approved = MapDoc {
-            status: Some(MapStatus::Approved),
+            metadata: MapMetadata::Set {
+                status: MapStatus::Approved,
+                approved: None,
+            },
             ..MapDoc::default()
         };
         let found: Vec<(String, String)> = warnings(&approved, &tickets)

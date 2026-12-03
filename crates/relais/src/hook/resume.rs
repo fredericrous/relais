@@ -247,30 +247,25 @@ where
 /// repositories up to this many.
 const UNREAD_NAME_CAP: usize = 5;
 
+/// `names`, the first [`UNREAD_NAME_CAP`] of `total`, joined with `, ` and
+/// cut with `…` when there are more.
+fn capped_list(names: impl Iterator<Item = String>, total: usize) -> String {
+    let mut shown: Vec<String> = names.take(UNREAD_NAME_CAP).collect();
+    if total > UNREAD_NAME_CAP {
+        shown.push("…".into());
+    }
+    shown.join(", ")
+}
+
 /// The slugs of `slugs` on one line, cut as [`name_list`] cuts.
 fn slug_list(slugs: &[String]) -> String {
-    let mut names: Vec<String> = slugs
-        .iter()
-        .take(UNREAD_NAME_CAP)
-        .map(|slug| printable(slug))
-        .collect();
-    if slugs.len() > UNREAD_NAME_CAP {
-        names.push("…".into());
-    }
-    names.join(", ")
+    capped_list(slugs.iter().map(|slug| printable(slug)), slugs.len())
 }
 
 /// The repository names of `repos`, cut at [`UNREAD_NAME_CAP`] with `…`.
 fn name_list<'a>(repos: impl ExactSizeIterator<Item = &'a PathBuf>) -> String {
     let total = repos.len();
-    let mut names: Vec<String> = repos
-        .take(UNREAD_NAME_CAP)
-        .map(|repo| repo_name(repo))
-        .collect();
-    if total > UNREAD_NAME_CAP {
-        names.push("…".into());
-    }
-    names.join(", ")
+    capped_list(repos.map(|repo| repo_name(repo)), total)
 }
 
 /// The text for a session that starts outside any repository, from what
@@ -550,7 +545,7 @@ pub fn render(
 
     if !ready.awaiting_approval.is_empty() {
         text.push_str(&format!(
-            "awaiting approval: {} (proposed maps; approve them to list their tickets)\n",
+            "awaiting approval: {} (proposed; approve to list tickets)\n",
             slug_list(&ready.awaiting_approval)
         ));
     }
