@@ -29,6 +29,7 @@ use greenlift_core::ids::sha256_hex;
 
 pub mod plugin;
 pub mod settings;
+pub mod watcher;
 pub use settings::{HookEventAction, HookEventPlan, HooksPlan};
 
 pub const BEGIN_MARKER: &str = "<!-- relais:begin";

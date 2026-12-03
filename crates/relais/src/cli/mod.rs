@@ -37,7 +37,7 @@ use self::doctor::{
 };
 use self::evidence::evidence_attach_command;
 use self::feedback::{feedback_command, FeedbackRequest};
-use self::install::{install_command, uninstall_command, Targets};
+use self::install::{install_targets, uninstall_targets, Targets};
 use self::learn::{
     dataset_build_command, evaluate_command, export_classifier_command, export_tasks_command,
     import_task_types_command, judge_trial_command, learn_cycle_command, learn_last_command,
@@ -378,6 +378,11 @@ pub(crate) enum Command {
         /// Install the relais Claude Code plugin (the run tools, the pane, the `/relais` skill and the agents it dispatches) and the advisory agents and skills
         #[arg(long = "claude")]
         claude: bool,
+        /// Install the launchd job (macOS) that runs `relais programme
+        /// watch --all --end-dead --resume` every 60 s: it frees dead ticket
+        /// sessions' claims and resumes a dead driver
+        #[arg(long)]
+        watcher: bool,
         /// Also wire the live hook into settings.json (SPEC §23);
         /// requires --claude. settings.json is a file a person
         /// maintains by hand, so this is a separate, explicit ask.
@@ -395,6 +400,9 @@ pub(crate) enum Command {
         /// Remove the relais Claude Code plugin and the advisory agents and skills
         #[arg(long = "claude")]
         claude: bool,
+        /// Unload and remove the watcher's launchd job
+        #[arg(long)]
+        watcher: bool,
         /// Also remove relais's own commands from settings.json;
         /// requires --claude
         #[arg(long = "hooks", requires = "claude")]
@@ -1826,26 +1834,18 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
         }),
         Command::Install {
             claude,
+            watcher,
             hooks,
             write,
             user,
-        } => match claude {
-            true => install_command(write, user, Targets::from_flag(hooks)),
-            false => Err(CliError::Usage {
-                detail: "install: name what to install (--claude)".into(),
-            }),
-        },
+        } => install_targets(claude, watcher, write, user, Targets::from_flag(hooks)),
         Command::Uninstall {
             claude,
+            watcher,
             hooks,
             write,
             user,
-        } => match claude {
-            true => uninstall_command(write, user, Targets::from_flag(hooks)),
-            false => Err(CliError::Usage {
-                detail: "uninstall: name what to remove (--claude)".into(),
-            }),
-        },
+        } => uninstall_targets(claude, watcher, write, user, Targets::from_flag(hooks)),
         Command::Coordinator { cmd } => coordinator_command(cmd),
         Command::Decide {
             run_id,
