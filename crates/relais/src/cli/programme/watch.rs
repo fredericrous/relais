@@ -1,13 +1,18 @@
-//! `relais programme watch` (drive-only t20): which sessions of a programme
-//! are alive, silent, dead or ended, and with `--end-dead` the dead ones'
-//! claims freed. The judgement lives in [`relais::programme::watch`]; this
-//! file gathers the evidence, prints the rows and frees.
+//! `relais programme watch` (drive-only t20, t22): which sessions of a
+//! programme, or of every programme (`--all`), are alive, silent, dead or
+//! ended; with `--end-dead` the dead ones' claims freed, and with `--resume`
+//! a dead driver resumed. The judgement lives in
+//! [`relais::programme::watch`], the resume rules in its `resume` module;
+//! this file gathers the evidence, prints the rows and acts.
 
 use std::path::{Path, PathBuf};
 
+use greenlift_core::procs::LockFile;
 use relais::programme::claim;
 use relais::programme::launch::printable;
-use relais::programme::watch::{self, Evidence, RegistryAnswer, State, Watched};
+use relais::programme::launch::{ClaudeCode, Resume};
+use relais::programme::watch::resume::{self as rules, Action, Decision};
+use relais::programme::watch::{self, Evidence, RegistryAnswer, Role, State, Watched};
 use serde_json::{json, Value};
 
 use super::super::ctx::shared_state;
@@ -18,11 +23,17 @@ use super::{
 
 /// What `watch` was asked for.
 pub(crate) struct WatchArgs<'a> {
-    pub(crate) slug: &'a str,
+    /// One programme, or `None` for `--all`.
+    pub(crate) slug: Option<&'a str>,
     pub(crate) dir: Option<&'a Path>,
     pub(crate) end_dead: bool,
+    pub(crate) resume: bool,
     pub(crate) format: Format,
 }
+
+/// The permission mode of a resumed driver: headless, it cannot answer a
+/// prompt (as `programme launch` starts a ticket session).
+const RESUME_PERMISSION_MODE: &str = "bypassPermissions";
 
 /// Where the host's evidence is read.
 struct Host {
@@ -56,6 +67,22 @@ impl Host {
                 .and_then(|projects| watch::transcript_at(projects, session)),
             tombstone: store.ended_at(session).is_some(),
         }
+    }
+
+    /// The directory `session` ran in: its registry file's `cwd`, else its
+    /// transcript's last `cwd`; only an existing directory counts.
+    fn cwd(&self, session: &str) -> Option<PathBuf> {
+        let from_registry = self
+            .registry
+            .as_deref()
+            .and_then(|dir| watch::read_registry(dir).cwd_of(session))
+            .filter(|cwd| cwd.is_dir());
+        from_registry.or_else(|| {
+            self.projects
+                .as_deref()
+                .and_then(|projects| watch::transcript_cwd(projects, session))
+                .filter(|cwd| cwd.is_dir())
+        })
     }
 }
 
@@ -122,7 +149,7 @@ fn watched_now(
     Ok(watch::sessions(&records, now))
 }
 
-/// Why a row judged `dead` at the listing is not freed after its second
+/// Why a row judged `dead` at the listing is not acted on after its second
 /// read: it no longer holds a claim here, or it is no longer `dead`.
 fn skip_reason(again: Option<&Row>) -> Option<String> {
     match again {
@@ -132,86 +159,374 @@ fn skip_reason(again: Option<&Row>) -> Option<String> {
     }
 }
 
+/// One programme `watch` reads.
+struct Programme {
+    slug: String,
+    key: claim::ClaimKey,
+}
+
+/// A row and the programme it was listed in.
+struct Listed {
+    programme: usize,
+    row: Row,
+}
+
+/// A dead session, with every programme it was listed in and its tickets
+/// there.
+struct Dead {
+    session: String,
+    driver: bool,
+    /// `(programme index, tickets)`, in listing order.
+    seen: Vec<(usize, Vec<String>)>,
+}
+
+/// The dead sessions of a listing, each once, in listing order.
+fn dead_sessions(listed: &[Listed]) -> Vec<Dead> {
+    let mut found: Vec<Dead> = Vec::new();
+    for item in listed.iter().filter(|item| item.row.state == State::Dead) {
+        let watched = &item.row.watched;
+        let entry = match found
+            .iter_mut()
+            .position(|dead| dead.session == watched.session)
+        {
+            Some(at) => &mut found[at],
+            None => {
+                found.push(Dead {
+                    session: watched.session.clone(),
+                    driver: false,
+                    seen: Vec::new(),
+                });
+                found.last_mut().expect("just pushed")
+            }
+        };
+        entry.driver |= watched.role == Role::Driver;
+        entry.seen.push((item.programme, watched.tickets.clone()));
+    }
+    found
+}
+
 pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError> {
     let store = claim_store()?;
     let now = now_unix();
-    let Loaded { state, .. } = claim_target(args.slug, args.dir, &store, now)?;
-    let host = Host::locate();
-    let rows: Vec<Row> = watched_now(&store, &state.key, now)?
-        .into_iter()
-        .map(|watched| observe(&host, &store, watched, now))
-        .collect();
-    let out = match args.format {
-        Format::Json => format!("{}\n", Value::Array(rows.iter().map(row_json).collect())),
-        Format::Text => rows.iter().map(row_text).collect(),
-    };
-    if rows.is_empty() && args.format == Format::Text {
-        eprintln!("no sessions hold a work claim in {}", state.slug);
-    }
-    print_stdout(&out)?;
-    if !args.end_dead {
-        return Ok(CliOutcome::Accepted);
-    }
-    let dead: Vec<&str> = rows
-        .iter()
-        .filter(|row| row.state == State::Dead)
-        .map(|row| row.watched.session.as_str())
-        .collect();
-    if dead.is_empty() {
-        return Ok(CliOutcome::Accepted);
-    }
-    let shared = shared_state()?;
-    let retry = format!("retry: relais programme watch {} --end-dead", state.slug);
-    let mut failed = false;
-    for session in dead {
-        // The evidence is read again just before the free: a session resumed
-        // since the listing is not freed. One resumed between this read and
-        // the free's lock still loses its claims; the window is this one
-        // session's read, and its next claim takes them back.
-        let now = now_unix();
-        let again = watched_now(&store, &state.key, now)?
+    let programmes = match args.slug {
+        Some(slug) => {
+            let Loaded { state, .. } = claim_target(slug, args.dir, &store, now)?;
+            vec![Programme {
+                slug: state.slug,
+                key: state.key,
+            }]
+        }
+        None => store
+            .programmes()
+            .map_err(claim_io)?
             .into_iter()
-            .find(|watched| watched.session == session)
-            .map(|watched| observe(&host, &store, watched, now));
-        if let Some(why) = skip_reason(again.as_ref()) {
-            eprintln!("skipped {session}: {why}");
-            continue;
+            .map(|key| Programme {
+                slug: key.slug.clone(),
+                key,
+            })
+            .collect(),
+    };
+    let all = args.slug.is_none();
+    let host = Host::locate();
+    let mut listed: Vec<Listed> = Vec::new();
+    for (at, programme) in programmes.iter().enumerate() {
+        for watched in watched_now(&store, &programme.key, now)? {
+            listed.push(Listed {
+                programme: at,
+                row: observe(&host, &store, watched, now),
+            });
         }
-        // As the SessionEnd hook frees: in every programme the session holds,
-        // its shared claims within the hook's deadline.
-        let pass = relais::shared_state::node::end_session(
-            &shared,
-            &store,
-            session,
-            now,
-            Some(relais::hook::respond::SHARED_CLAIM_DEADLINE),
-        );
-        if let Err(error) = &pass.shared {
-            failed = true;
-            eprintln!("failed {session}: shared claims: {error}; {retry}");
-        }
-        match pass.local {
-            Ok(local) if !local.failures.is_empty() => {
-                failed = true;
-                for line in local.failure_lines() {
-                    eprintln!("failed {session}: {line}; {retry}");
+    }
+    print_stdout(&render(&listed, &programmes, all, args.format))?;
+    if listed.is_empty() && !all && args.format == Format::Text {
+        eprintln!("no sessions hold a work claim in {}", programmes[0].slug);
+    }
+    if !args.end_dead && !args.resume {
+        return Ok(CliOutcome::Accepted);
+    }
+    let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
+    let watch_dir = rules::watch_dir(&state_dir);
+    touch(&rules::last_tick_path(&watch_dir));
+    if args.resume {
+        rules::prune(&watch_dir, now);
+    }
+    let actor = Actor {
+        store: &store,
+        host: &host,
+        programmes: &programmes,
+        watch: &watch_dir,
+        end_dead: args.end_dead,
+        resume: args.resume,
+    };
+    let mut failed = false;
+    let mut log = Vec::new();
+    for dead in dead_sessions(&listed) {
+        for action in actor.act(&dead)? {
+            eprintln!("{}", action.line());
+            failed |= action.failed();
+            if action.logged() {
+                let at = now_unix();
+                for (programme, tickets) in &dead.seen {
+                    log.push(rules::log_line(
+                        at,
+                        &programmes[*programme].slug,
+                        &action,
+                        tickets,
+                    ));
                 }
             }
-            Ok(local) if local.skipped > 0 => eprintln!(
-                "lock busy: {session} marked ended; its claims go at the next locked write"
-            ),
-            Ok(local) => eprintln!("freed {session}: {} claims", local.done),
-            Err(error) => {
-                failed = true;
-                eprintln!("failed {session}: {error}; {retry}");
-            }
         }
+    }
+    if let Err(error) = rules::append_log(&rules::log_path(&watch_dir), &log) {
+        eprintln!(
+            "relais: could not write {}: {error}",
+            rules::log_path(&watch_dir).display()
+        );
     }
     Ok(if failed {
         CliOutcome::OperationalFailure
     } else {
         CliOutcome::Accepted
     })
+}
+
+/// The listing: as `watch <slug>` prints it, and under `--all` with the
+/// programme's slug first (a `programme` key in JSON).
+fn render(listed: &[Listed], programmes: &[Programme], all: bool, format: Format) -> String {
+    match format {
+        Format::Json => {
+            let rows = listed.iter().map(|item| {
+                let mut row = row_json(&item.row);
+                if all {
+                    row["programme"] = json!(programmes[item.programme].slug);
+                }
+                row
+            });
+            format!("{}\n", Value::Array(rows.collect()))
+        }
+        Format::Text => listed
+            .iter()
+            .map(|item| {
+                let row = row_text(&item.row);
+                if all {
+                    let slug = printable(
+                        &programmes[item.programme]
+                            .slug
+                            .replace(['\t', '\n', '\r'], " "),
+                    );
+                    format!("{slug}\t{row}")
+                } else {
+                    row
+                }
+            })
+            .collect(),
+    }
+}
+
+/// Sets a file's modification time to now, creating it; best effort.
+fn touch(path: &Path) {
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir); // a tick still acts when its marker cannot be written
+    }
+    let _ = std::fs::File::options()
+        .create(true)
+        .append(true)
+        .open(path)
+        .and_then(|file| file.set_modified(std::time::SystemTime::now())); // as above
+}
+
+/// What a tick acts with.
+struct Actor<'a> {
+    store: &'a claim::Store,
+    host: &'a Host,
+    programmes: &'a [Programme],
+    watch: &'a Path,
+    end_dead: bool,
+    resume: bool,
+}
+
+impl Actor<'_> {
+    /// The actions taken on one dead session: a resume for a driver under
+    /// `--resume`, a free under `--end-dead` otherwise, or after the
+    /// watcher gave up on the driver or found nowhere to resume it.
+    fn act(&self, dead: &Dead) -> Result<Vec<Action>, CliError> {
+        let mut actions = Vec::new();
+        let free = if self.resume && dead.driver && watch::is_uuid(&dead.session) {
+            let (taken, free) = self.resume_driver(dead)?;
+            actions.extend(taken);
+            free
+        } else {
+            true
+        };
+        if free && self.end_dead {
+            actions.push(self.free(dead)?);
+        }
+        Ok(actions)
+    }
+
+    /// The session's row in the first programme it was listed in, read
+    /// again now.
+    fn again(&self, dead: &Dead) -> Result<Option<Row>, CliError> {
+        let now = now_unix();
+        let programme = &self.programmes[dead.seen[0].0];
+        Ok(watched_now(self.store, &programme.key, now)?
+            .into_iter()
+            .find(|watched| watched.session == dead.session)
+            .map(|watched| observe(self.host, self.store, watched, now)))
+    }
+
+    /// Frees a dead session's claims, as the SessionEnd hook frees: in
+    /// every programme it holds, within the hook's deadline. The evidence is
+    /// read again just before: a session resumed since the listing is not
+    /// freed. One resumed between this read and the free's lock still loses
+    /// its claims; the window is this one session's read, and its next
+    /// claim takes them back.
+    fn free(&self, dead: &Dead) -> Result<Action, CliError> {
+        let session = dead.session.clone();
+        if let Some(why) = skip_reason(self.again(dead)?.as_ref()) {
+            return Ok(Action::Skipped { session, why });
+        }
+        let retry = match self.programmes.len() {
+            1 => format!(
+                "retry: relais programme watch {} --end-dead",
+                self.programmes[0].slug
+            ),
+            _ => "retry: relais programme watch --all --end-dead".to_string(),
+        };
+        let shared = shared_state()?;
+        let pass = relais::shared_state::node::end_session(
+            &shared,
+            self.store,
+            &session,
+            now_unix(),
+            Some(relais::hook::respond::SHARED_CLAIM_DEADLINE),
+        );
+        let mut why = Vec::new();
+        if let Err(error) = &pass.shared {
+            why.push(format!("shared claims: {error}"));
+        }
+        match pass.local {
+            Ok(local) if !local.failures.is_empty() => why.extend(local.failure_lines()),
+            Ok(local) if local.skipped > 0 && why.is_empty() => {
+                return Ok(Action::LockBusy { session });
+            }
+            Ok(local) if why.is_empty() => {
+                return Ok(Action::Freed {
+                    session,
+                    claims: local.done,
+                });
+            }
+            Ok(_) => {}
+            Err(error) => why.push(error.to_string()),
+        }
+        Ok(Action::Failed {
+            session,
+            why: why.join("; "),
+            next: retry,
+        })
+    }
+
+    /// Resumes a dead driver when its stamp allows, under the stamp's lock.
+    /// Returns the actions and whether its claims are to be freed now (the
+    /// watcher gave up, or there is nowhere to resume it).
+    fn resume_driver(&self, dead: &Dead) -> Result<(Vec<Action>, bool), CliError> {
+        let session = dead.session.clone();
+        let operational = |cause: std::io::Error| CliError::Operational {
+            operation: "programme watch: the resume stamp",
+            cause: Box::new(cause),
+        };
+        let lock_file = rules::lock_path(self.watch, &session);
+        if let Some(dir) = lock_file.parent() {
+            std::fs::create_dir_all(dir).map_err(operational)?;
+        }
+        let Some(_lock) = LockFile::try_acquire_private(&lock_file).map_err(operational)? else {
+            // Another watch is deciding about this driver now.
+            return Ok((
+                vec![Action::Waiting {
+                    session,
+                    minutes: 0,
+                }],
+                false,
+            ));
+        };
+        // Read again under the lock: a driver another run resumed a moment
+        // ago runs again, and is not resumed twice.
+        if let Some(why) = skip_reason(self.again(dead)?.as_ref()) {
+            return Ok((vec![Action::Skipped { session, why }], false));
+        }
+        let stamp_file = rules::stamp_path(self.watch, &session);
+        let stamp = rules::read_stamp(&stamp_file);
+        let now = now_unix();
+        let opted_out = rules::opt_out_path(self.watch, &session).exists();
+        match rules::decide(stamp.as_ref(), opted_out, now) {
+            Decision::OptedOut => Ok((vec![Action::OptedOut { session }], false)),
+            Decision::Waiting { minutes } => {
+                Ok((vec![Action::Waiting { session, minutes }], false))
+            }
+            Decision::GaveUp { first: false } => Ok((Vec::new(), false)),
+            Decision::GaveUp { first: true } => {
+                let mut said = stamp.expect("giving up needs a stamp");
+                said.gave_up_at = Some(now);
+                rules::write_stamp(&stamp_file, &said).map_err(operational)?;
+                Ok((vec![Action::GaveUp { session }], true))
+            }
+            Decision::Resume => {
+                // Written before the spawn: a crash after it cannot resume
+                // twice, and a spawn that fails keeps its count.
+                rules::write_stamp(&stamp_file, &rules::resumed(stamp.as_ref(), now))
+                    .map_err(operational)?;
+                Ok(self.spawn(dead, now))
+            }
+        }
+    }
+
+    /// Starts the resume of a dead driver whose stamp allowed it.
+    fn spawn(&self, dead: &Dead, now: i64) -> (Vec<Action>, bool) {
+        let session = dead.session.clone();
+        let next = format!("resume it with: claude --resume {session}");
+        let Some(cwd) = self.host.cwd(&session) else {
+            let failed = Action::Failed {
+                session,
+                why: "no working directory".into(),
+                next,
+            };
+            return (vec![failed], true);
+        };
+        let slugs: Vec<String> = dead
+            .seen
+            .iter()
+            .map(|(programme, _)| self.programmes[*programme].slug.clone())
+            .collect();
+        let resume = Resume {
+            session: session.clone(),
+            cwd: cwd.clone(),
+            prompt: rules::prompt(&slugs, now),
+            permission_mode: RESUME_PERMISSION_MODE.into(),
+            output_stem: rules::resumes_dir(self.watch).join(format!("{session}-{now}")),
+        };
+        if let Err(error) = std::fs::create_dir_all(rules::resumes_dir(self.watch)) {
+            let failed = Action::Failed {
+                session,
+                why: error.to_string(),
+                next,
+            };
+            return (vec![failed], false);
+        }
+        let action = match ClaudeCode::from_environment().resume(&resume) {
+            Ok(pid) => Action::Resumed {
+                session,
+                slugs,
+                pid,
+                cwd,
+            },
+            Err(error) => Action::Failed {
+                session,
+                why: error.to_string(),
+                next,
+            },
+        };
+        (vec![action], false)
+    }
 }
 
 #[cfg(test)]

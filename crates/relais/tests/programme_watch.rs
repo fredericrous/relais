@@ -468,3 +468,324 @@ fn tag_number(tag: &str) -> u64 {
         (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
     }) & 0xffff_ffff_ffff
 }
+
+// --- drive-only t22: `--all`, `--resume` and the action log ---
+
+/// A fake `claude`: writes its working directory and argv to
+/// `$FAKE_OUT/<pid>`, then sleeps `$FAKE_SLEEP` seconds when set.
+const FAKE_CLAUDE: &str = "#!/bin/sh\n\
+    out=\"$FAKE_OUT/$$\"\n\
+    { pwd -P; for a in \"$@\"; do printf '%s\\n' \"$a\"; done; } > \"$out.tmp\"\n\
+    mv \"$out.tmp\" \"$out\"\n\
+    [ -n \"$FAKE_SLEEP\" ] && sleep \"$FAKE_SLEEP\"\n\
+    exit 0\n";
+
+impl World {
+    fn fake_claude(&self) -> (PathBuf, PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let program = self.root.join("fake-claude");
+        std::fs::write(&program, FAKE_CLAUDE).expect("fake");
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        let out = self.root.join("fake-out");
+        std::fs::create_dir_all(&out).expect("fake out");
+        (program, out)
+    }
+
+    fn register_in(&self, pid: u32, session: &str, cwd: &Path) {
+        let doc = serde_json::json!({"pid": pid, "sessionId": session, "peerProtocol": 1, "startedAt": 1, "cwd": cwd});
+        std::fs::write(
+            self.config.join("sessions").join(format!("{pid}.json")),
+            doc.to_string(),
+        )
+        .expect("register");
+    }
+
+    /// `watch --all --json <extra>` with the fake `claude`.
+    fn watch_all(&self, extra: &[&str], sleep: Option<&str>) -> (Output, Vec<Value>) {
+        let (program, out) = self.fake_claude();
+        let mut args = vec!["watch", "--all", "--json"];
+        args.extend_from_slice(extra);
+        let mut command = self.command(&args);
+        command
+            .env("RELAIS_LAUNCHER", &program)
+            .env("FAKE_OUT", &out);
+        if let Some(sleep) = sleep {
+            command.env("FAKE_SLEEP", sleep);
+        }
+        let output = command.output().expect("relais runs");
+        let rows: Value = serde_json::from_slice(&output.stdout)
+            .unwrap_or_else(|_| panic!("json: {}{}", text(&output.stdout), text(&output.stderr)));
+        (output, rows.as_array().expect("array").clone())
+    }
+
+    /// The fake's runs so far, each its lines, waiting up to 10 s for `n`.
+    fn fake_runs(&self, n: usize) -> Vec<Vec<String>> {
+        let out = self.root.join("fake-out");
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            let runs: Vec<Vec<String>> = std::fs::read_dir(&out)
+                .map(|entries| {
+                    entries
+                        .flatten()
+                        .filter(|entry| entry.path().extension().is_none())
+                        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+                        .map(|body| body.lines().map(str::to_string).collect())
+                        .collect()
+                })
+                .unwrap_or_default();
+            if runs.len() >= n || std::time::Instant::now() > deadline {
+                return runs;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    fn watch_dir(&self) -> PathBuf {
+        self.state.join("watch")
+    }
+
+    fn log(&self) -> String {
+        std::fs::read_to_string(self.watch_dir().join("actions.log")).unwrap_or_default()
+    }
+
+    /// Waits until no process carries the session id in its argv.
+    fn until_gone(&self) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while std::time::Instant::now() < deadline {
+            let found = Command::new("pgrep")
+                .args(["-f", "--", &self.session])
+                .stdout(Stdio::null())
+                .status()
+                .is_ok_and(|status| status.success());
+            if !found {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        panic!("the fake resume of {} never ended", self.session);
+    }
+}
+
+#[test]
+fn a_dead_driver_is_resumed_once_then_waits_then_is_given_up_and_freed() {
+    if !pgrep_works() {
+        eprintln!("skipped: no working pgrep");
+        return;
+    }
+    let world = World::new("resume");
+    world.claim_aged();
+    let cwd = world.root.join("alpha");
+    world.register_in(World::gone_pid(), world.s(), &cwd);
+
+    let (out, rows) = world.watch_all(&["--end-dead", "--resume"], None);
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    let dead = row(&rows, world.s());
+    assert_eq!(dead["state"], "dead");
+    assert_eq!(dead["programme"], "p");
+    assert!(
+        stderr.contains(&format!("resumed {} (p): pid ", world.s())),
+        "{stderr}"
+    );
+    let runs = world.fake_runs(1);
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    let run = &runs[0];
+    assert_eq!(
+        PathBuf::from(&run[0]),
+        cwd.canonicalize().expect("canonical"),
+        "it runs in the registry's cwd"
+    );
+    let argv: Vec<&str> = run[1..].iter().map(String::as_str).collect();
+    assert_eq!(argv[0], "-p");
+    assert!(argv[1].starts_with("relais watcher: this session drove p "));
+    assert_eq!(
+        &argv[2..],
+        [
+            "--resume",
+            world.s(),
+            "--output-format",
+            "json",
+            "--permission-mode",
+            "bypassPermissions"
+        ]
+    );
+    assert!(
+        world.claim_file().is_some(),
+        "a resumed driver keeps its claim"
+    );
+    let log = world.log();
+    assert_eq!(log.lines().count(), 1, "{log}");
+    assert!(
+        log.contains(&format!(" p resumed {} (p): pid ", world.s()))
+            && log.ends_with(" tickets=t2\n"),
+        "{log}"
+    );
+    assert!(world.watch_dir().join("last-tick").exists());
+
+    // The fake ended: the driver reads dead again, inside its 10 minutes.
+    world.until_gone();
+    let (out, _) = world.watch_all(&["--end-dead", "--resume"], None);
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(
+        stderr.contains(&format!("waiting {}: resumed 0 min ago", world.s())),
+        "{stderr}"
+    );
+    assert_eq!(world.fake_runs(1).len(), 1, "no second resume");
+    assert_eq!(world.log().lines().count(), 1, "waiting is not logged");
+
+    // Three resumes in the window: the watcher gives up and frees.
+    let stamp = world.watch_dir().join("resumed").join(world.s());
+    let ago = now();
+    std::fs::write(
+        &stamp,
+        serde_json::json!({"first_at": ago - 3600, "last_at": ago - 1200, "count": 3}).to_string(),
+    )
+    .expect("stamp");
+    let (out, _) = world.watch_all(&["--end-dead", "--resume"], None);
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(
+        stderr.contains(&format!("gave up {}: resumed 3 times in 24 h", world.s())),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains(&format!("freed {}: 1 claims", world.s())),
+        "{stderr}"
+    );
+    assert!(world.claim_file().is_none());
+    assert_eq!(world.fake_runs(1).len(), 1);
+    let log = world.log();
+    assert_eq!(log.lines().count(), 3, "{log}");
+    assert!(log.contains(" p gave up "), "{log}");
+    assert!(
+        log.contains(&format!(" p freed {}: 1 claims tickets=t2", world.s())),
+        "{log}"
+    );
+}
+
+#[test]
+fn an_opted_out_driver_is_not_resumed_nor_freed() {
+    if !pgrep_works() {
+        eprintln!("skipped: no working pgrep");
+        return;
+    }
+    let world = World::new("optout");
+    world.claim_aged();
+    world.register_in(World::gone_pid(), world.s(), &world.root.join("alpha"));
+    let opt_out = world.watch_dir().join("no-resume");
+    std::fs::create_dir_all(&opt_out).expect("dir");
+    std::fs::write(opt_out.join(world.s()), "").expect("marker");
+    let (out, _) = world.watch_all(&["--end-dead", "--resume"], None);
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(
+        stderr.contains(&format!("skipped {}: no-resume", world.s())),
+        "{stderr}"
+    );
+    assert!(world.fake_runs(0).is_empty());
+    assert!(world.claim_file().is_some());
+}
+
+#[test]
+fn a_driver_with_nowhere_to_run_fails_and_is_freed() {
+    if !pgrep_works() {
+        eprintln!("skipped: no working pgrep");
+        return;
+    }
+    let world = World::new("nocwd");
+    world.claim_aged();
+    world.register(World::gone_pid(), world.s());
+    let (out, _) = world.watch_all(&["--end-dead", "--resume"], None);
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains(&format!(
+            "failed {s}: no working directory; resume it with: claude --resume {s}",
+            s = world.s()
+        )),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains(&format!("freed {}: 1 claims", world.s())),
+        "{stderr}"
+    );
+    assert!(world.fake_runs(0).is_empty());
+}
+
+/// Two watchers at once cannot be run here: each one's `pgrep -f <uuid>`
+/// finds the other's, so both read the driver alive (the safe direction).
+/// The lock they would contend on is held by the test instead.
+#[test]
+fn a_held_resume_lock_waits_and_the_resume_outlives_the_watcher() {
+    if !pgrep_works() {
+        eprintln!("skipped: no working pgrep");
+        return;
+    }
+    let world = World::new("lock");
+    world.claim_aged();
+    world.register_in(World::gone_pid(), world.s(), &world.root.join("alpha"));
+    let resumed = world.watch_dir().join("resumed");
+    std::fs::create_dir_all(&resumed).expect("dir");
+    let held =
+        greenlift_core::procs::LockFile::try_acquire(&resumed.join(format!("{}.lock", world.s())))
+            .expect("lock")
+            .expect("free");
+    let (out, _) = world.watch_all(&["--resume"], Some("4"));
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(
+        stderr.contains(&format!("waiting {}: resumed 0 min ago", world.s())),
+        "{stderr}"
+    );
+    assert!(
+        world.fake_runs(0).is_empty(),
+        "no resume while another watcher decides"
+    );
+    drop(held);
+
+    let (out, _) = world.watch_all(&["--resume"], Some("4"));
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert_eq!(world.fake_runs(1).len(), 1, "{stderr}");
+    let alive = Command::new("pgrep")
+        .args(["-f", "--", world.s()])
+        .stdout(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success());
+    assert!(alive, "the resume outlives the watcher");
+    world.until_gone();
+}
+
+#[test]
+fn all_lists_every_programme_with_its_slug_and_takes_no_slug() {
+    if !pgrep_works() {
+        eprintln!("skipped: no working pgrep");
+        return;
+    }
+    let mut world = World::new("all");
+    world.claim_aged();
+    let pid = world.live_pid();
+    world.register(pid, world.s());
+    let (_, rows) = world.watch(&[]);
+    assert!(
+        row(&rows, world.s()).get("programme").is_none(),
+        "per slug: no programme key"
+    );
+    let out = world.run(&["watch", "--all"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(
+        text(&out.stdout),
+        format!("p\t{}\tdriver\talive\t-\tt2\n", world.s())
+    );
+    assert!(
+        out.stderr.is_empty(),
+        "a quiet listing says nothing: {}",
+        text(&out.stderr)
+    );
+    assert!(!world.watch_dir().exists(), "a listing writes nothing");
+    let out = world.run(&["watch", "--all", "p"]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+    let out = world.run(&["watch"]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+}

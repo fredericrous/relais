@@ -694,17 +694,31 @@ pub(crate) enum ProgrammeCommand {
     /// <silent_min> <tickets>`, tab-separated, `-` for empty, no header;
     /// scripts read `--json`. `--end-dead` then frees the claims of each row
     /// still `dead` when read again, as SessionEnd would (in every programme
-    /// the session holds), one line each on stderr. Exit 0 with a listing, 1 when the programme cannot be read or
-    /// a free failed, 2 on a usage error.
+    /// the session holds), one line each on stderr. `--all` reads every
+    /// programme the claim store holds instead of one, each row led by its
+    /// programme's slug (`programme` in JSON). `--resume` resumes a `dead`
+    /// driver with `claude -p --resume <session>`, at most once per 10 min
+    /// and 3 times in 24 h, unless `<state>/watch/no-resume/<session>`
+    /// exists. Each action of `--end-dead` or `--resume` is also a line of
+    /// `<state>/watch/actions.log`. Exit 0 with a listing, 1 when the
+    /// programme cannot be read or a free or resume failed, 2 on a usage
+    /// error.
     Watch {
-        /// The programme's slug
-        slug: String,
+        /// The programme's slug (or `--all`)
+        #[arg(required_unless_present = "all")]
+        slug: Option<String>,
+        /// Every programme with claims, instead of one
+        #[arg(long, conflicts_with_all = ["slug", "dir"])]
+        all: bool,
         /// A directory inside the map's repository (default: the current one)
         #[arg(long)]
         dir: Option<PathBuf>,
         /// Free the claims of every `dead` session
         #[arg(long)]
         end_dead: bool,
+        /// Resume every `dead` driver with `claude -p --resume`
+        #[arg(long)]
+        resume: bool,
         /// Machine-readable output
         #[arg(long)]
         json: bool,
@@ -1956,13 +1970,16 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
             } => programme_wait_command(&slug, &id, dir.as_deref(), Format::from_json_flag(json)),
             ProgrammeCommand::Watch {
                 slug,
+                all: _,
                 dir,
                 end_dead,
+                resume,
                 json,
             } => programme_watch_command(&ProgrammeWatchArgs {
-                slug: &slug,
+                slug: slug.as_deref(),
                 dir: dir.as_deref(),
                 end_dead,
+                resume,
                 format: Format::from_json_flag(json),
             }),
             ProgrammeCommand::Capacity { dir, json } => {

@@ -18,7 +18,7 @@ use serde_json::Value;
 
 mod claude_code;
 pub mod record;
-pub use claude_code::ClaudeCode;
+pub use claude_code::{ClaudeCode, Resume};
 
 /// The heading of the programme skill's section a ticket session follows.
 /// `claude-plugin/skills/programme/SKILL.md` must keep it: a unit test

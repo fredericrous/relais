@@ -16,7 +16,11 @@ use std::collections::BTreeMap;
 use super::claim::{held, Claim, ClaimRecord, Kind};
 
 mod host;
-pub use host::{probe_argv, read_registry, registry_dir, transcript_at, Registry, PGREP_BUDGET};
+pub mod resume;
+pub use host::{
+    probe_argv, read_registry, registry_dir, transcript_at, transcript_cwd, Registry, PGREP_BUDGET,
+    TRANSCRIPT_TAIL_BYTES,
+};
 
 /// A live session whose transcript was last written longer ago than this
 /// is `silent` (t17's threshold).
@@ -227,7 +231,7 @@ pub fn silent_minutes(evidence: &Evidence, now: i64) -> Option<i64> {
 
 /// Whether `session` is a canonical 8-4-4-4-12 hex uuid: only such an id
 /// becomes a `pgrep` pattern or a file name to look for.
-pub(crate) fn is_uuid(session: &str) -> bool {
+pub fn is_uuid(session: &str) -> bool {
     let groups: Vec<&str> = session.split('-').collect();
     groups.len() == 5
         && groups
