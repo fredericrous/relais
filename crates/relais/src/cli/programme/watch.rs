@@ -283,6 +283,7 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
         store: &store,
         host: &host,
         resumer: &resumer,
+        scope,
         programmes: &programmes,
         watch: &watch_dir,
         end_dead: args.end_dead,
@@ -381,6 +382,7 @@ struct Actor<'a> {
     store: &'a claim::Store,
     host: &'a Host,
     resumer: &'a dyn Resumer,
+    scope: Scope,
     programmes: &'a [Programme],
     watch: &'a Path,
     end_dead: bool,
@@ -407,13 +409,19 @@ impl Actor<'_> {
         Ok(actions)
     }
 
-    /// The command that runs this tick again.
+    /// The command that runs this tick again, with the flags it was given.
     fn retry(&self) -> String {
-        match (self.programmes, self.resume) {
-            ([one], false) => format!("retry: relais programme watch {} --end-dead", one.slug),
-            (_, false) => "retry: relais programme watch --all --end-dead".to_string(),
-            (_, true) => "retry: relais programme watch --all --end-dead --resume".to_string(),
+        let mut command = match (self.scope, self.programmes) {
+            (Scope::One, [one]) => format!("retry: relais programme watch {}", one.slug),
+            _ => "retry: relais programme watch --all".to_string(),
+        };
+        if self.end_dead {
+            command.push_str(" --end-dead");
         }
+        if self.resume {
+            command.push_str(" --resume");
+        }
+        command
     }
 
     /// The session's row in the first programme it was listed in, read

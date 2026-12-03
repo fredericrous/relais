@@ -165,6 +165,8 @@ pub fn probe_argv(session: &str) -> Argv {
 /// Unix seconds of the newest write to `session`'s transcripts under
 /// `projects`: its main `.jsonl` and its subagents'. `None` when none is
 /// found, or the id is not a uuid.
+/// A single lookup: it walks the whole tree. A reader of many sessions
+/// indexes them once with [`Transcripts`].
 pub fn transcript_at(projects: &Path, session: &str) -> Option<i64> {
     if !is_uuid(session) {
         return None;
@@ -240,6 +242,7 @@ pub const TRANSCRIPT_TAIL_BYTES: u64 = 1024 * 1024;
 /// The `cwd` of the last line that names one in the last
 /// [`TRANSCRIPT_TAIL_BYTES`] of `session`'s transcript, read only. `None`
 /// for a non-uuid id, no transcript, an unreadable one, or no such line.
+/// A single lookup, as [`transcript_at`].
 pub fn transcript_cwd(projects: &Path, session: &str) -> Option<PathBuf> {
     if !is_uuid(session) {
         return None;

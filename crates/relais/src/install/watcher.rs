@@ -236,7 +236,9 @@ pub fn bootstrap_args(domain: &str, plist: &Path) -> Vec<String> {
 pub const LAUNCHCTL_BUDGET: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Runs `launchctl <args>` with its output captured, killed past
-/// [`LAUNCHCTL_BUDGET`] (a `TimedOut` error).
+/// [`LAUNCHCTL_BUDGET`] (a `TimedOut` error). The pipes are read once it
+/// exits: `bootstrap` and `bootout` print a few lines, far below a pipe's
+/// buffer.
 pub fn run_launchctl(args: &[String]) -> io::Result<Output> {
     let mut child = Command::new(launchctl())
         .args(args)

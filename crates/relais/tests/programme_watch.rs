@@ -518,8 +518,9 @@ impl World {
         (output, rows.as_array().expect("array").clone())
     }
 
-    /// The fake's runs so far, each its lines, waiting up to 10 s for `n`.
-    fn fake_runs(&self, n: usize) -> Vec<Vec<String>> {
+    /// The fake's runs so far, each its lines, waiting up to 10 s for
+    /// `expected_runs` of them.
+    fn fake_runs(&self, expected_runs: usize) -> Vec<Vec<String>> {
         let out = self.root.join("fake-out");
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         loop {
@@ -533,7 +534,7 @@ impl World {
                         .collect()
                 })
                 .unwrap_or_default();
-            if runs.len() >= n || std::time::Instant::now() > deadline {
+            if runs.len() >= expected_runs || std::time::Instant::now() > deadline {
                 return runs;
             }
             std::thread::sleep(Duration::from_millis(100));
@@ -666,7 +667,7 @@ fn a_dead_driver_is_resumed_once_then_waits_then_is_given_up_and_freed() {
 }
 
 #[test]
-fn an_opted_out_driver_is_not_resumed_nor_freed() {
+fn an_opted_out_driver_is_not_resumed_and_is_freed() {
     if !pgrep_works() {
         eprintln!("skipped: no working pgrep");
         return;
