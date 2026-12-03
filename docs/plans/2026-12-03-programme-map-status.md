@@ -1,7 +1,7 @@
 ---
 canonical: decisions:docs/plans/2026-12-03-programme-map-status.md
 phases: [2, 3, 4]
-status: active
+status: done
 ---
 # A programme runs only once approved (pointer)
 
@@ -59,4 +59,7 @@ Observed on this branch, before the push (driven → expected → actual):
 - tui (sonnet): approve-with-changes twice, then approve; per-status next steps, shorter session-start line, problem line at the first key.
 - f30–f32 changed only their `## Resolution` heading: they already failed `check` on origin/main, so `standing` could not pass without them (Phase 3 `widen_scope`).
 
-Next: Phase 4, release v0.102.0 (`tag-release`).
+Phase 4: the v0.102.0 release commit (`Cargo.toml`, `Cargo.lock`,
+`plugin.json`, `CHANGELOG.md` collected from `changes/`), with the
+person's 🧑 decision: `epic-vocabulary` is `proposed`. The release
+workflow and `relais --version` are recorded in the canonical plan.

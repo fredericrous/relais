@@ -8,6 +8,36 @@ missing here.
 
 ## Unreleased
 
+## v0.102.0
+
+The `programme` skill's driver reads `relais programme watch` at every refill
+(drive-only t21). It runs `watch --json --end-dead`, relaunches a ticket
+whose session was `dead` and freed, even on its `prog/` branch, prints
+`<ticket>: held: silent <n> min` or `held: watch unknown` with the
+`claude --resume` command, and waits out a claim's 8 hours only for a session
+`watch` reports `alive`. A relaunched ticket session continues in its
+branch's existing worktree.
+
+A programme map may open with a TOML front matter block (`+++`, `status`,
+`approved`) whose `status` is `proposed`, `approved`, `standing`, `abandoned`
+or `done`, and only an approved, standing or legacy (no front matter) map is
+selected and claimed (ADR-0095). `relais programme next` and the session-start
+listing skip any other map, and the listing names the proposed ones as
+awaiting approval; `next --from <repo>:<slug>` on one exits 22 with
+`<slug> is <status>: <next step>` on stderr, and `--from` naming a map with invalid front
+matter exits 2 (any other invalid map is reported on stderr, marks the
+ready-elsewhere list partial and leaves the exit at 22) with a line naming `relais programme check <map dir>`. `relais programme claim` and `adopt` check the
+map first: `claim` on a proposed or abandoned map, or one with invalid
+metadata, exits 8 with an empty stdout and the reason on stderr, and `adopt`
+skips such tickets with the same line, which ends with a hint to
+`git fetch origin` when the map was read from a ref; a done map is a record and still
+claims. `relais programme list` ends each row with the status (`legacy` when
+there is no block, `invalid` when it is unreadable) and adds `status` to its
+JSON. `relais programme check` exits 2 with `path:line` for invalid front
+matter and warns about a map with no status and a done map with open tickets.
+No caller in `crates/relais/src` reads `programme claim` exit 8 as anything
+else. The `programme` skill charts a map as `proposed` and asks the person to approve it in a new Approve step before the drive starts.
+
 ## v0.101.0
 
 `relais programme next` now names a drive instead of reserving one ticket (programme drive-only t07, ADR-0092). It prints `<repo> <slug> drive`, a tab and the ids of the programme's ready, unheld `afk` tickets due today or earlier (`--json`: `{repo, slug, drive, ready: [{id, name}], claimed}`), writes no claim and takes no lock, so a busy programme lock no longer exits 1 there. Exit 22 and `parked:` output are unchanged. `--claim` is still accepted, reserves nothing and prints a deprecation line on stderr. The session-start banner's `read a ticket from:` lines become `drive:` lines with the ready count and the `resume <repo> <slug> drive: <ids>` handoff.
