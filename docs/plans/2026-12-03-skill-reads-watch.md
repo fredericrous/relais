@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/drive-only/t21-skill-reads-watch
 repos: [relais]
 adrs: [ADR-0092]
@@ -67,7 +67,7 @@ for a session `watch` reports `alive`.
 
 ## Phases
 
-- [ ] Phase 1 — skill and pin: `claude-plugin/skills/programme/SKILL.md`, `crates/relais/src/install/mod.rs`, `changes/skill-reads-watch.md`, `docs/programmes/drive-only/t21-skill-reads-watch.md`
+- [x] Phase 1 — skill and pin: `claude-plugin/skills/programme/SKILL.md`, `crates/relais/src/install/mod.rs`, `changes/skill-reads-watch.md`, `docs/programmes/drive-only/t21-skill-reads-watch.md`
 
 ## Decision log
 
@@ -76,7 +76,15 @@ for a session `watch` reports `alive`.
 
 ## Verification
 
-- Phase 1, the pin test on the pre-edit SKILL.md → expected: fails on the new phrases; on the new text → passes (`cargo test -p relais --lib install::`).
-- Phase 1, piloted: `relais programme watch drive-only --dir . --json >out 2>err` on the live programme → expected: stdout parses as a JSON array of rows with `state`, stderr holds no JSON; read steps 1 and 5 together for a contradiction → expected none.
-- Phase 1, `relais programme check docs/programmes/drive-only` → expected exit 0.
+- Phase 1, the pin test on the pre-edit SKILL.md (`git show origin/main:…`, whitespace flattened as the test does) → observed: each of the 10 new phrases absent and the `(t20) frees it` negative present, so the test fails on it; on the new text `cargo test -p relais --lib install::tests::the_programme_skill` → observed 2 passed.
+- Phase 1, piloted: `relais programme watch drive-only --dir docs/programmes/drive-only --json >o 2>e` on the live programme → observed exit 0, stdout parses as 2 rows (`driver` alive, `ticket` alive holding t21), stderr empty; steps 1 and 5 read together → observed no contradiction.
+- Phase 1, the `freed` line the skill quotes → observed `eprintln!("freed {session}: {} claims", …)` at `crates/relais/src/cli/programme/watch.rs:203`, `skipped {session}: {why}` at line 177 (carried from backend: no throwaway dead-pid run).
+- Phase 1, `relais programme check docs/programmes/drive-only` → observed exit 0; `cargo fmt -p relais --check` → observed exit 0.
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes, then approve on the delta; fixed: no `now dead` line exists, `now holds no claim` relaunches nothing, `failed`/`lock busy` held. 37k + 18k, 38 s + 23 s.
+- backend (sonnet): approve-with-changes, then approve; fixed: `lock busy`, `now holds no claim`; deliberate: a crash between free and relaunch leaves step 5's hold, t22 covers a dead driver; deliberate: no pin for the `failed` beside `freed` clause (low). 37k + 14k.
+- lang:rust (sonnet): approve; negative pin shortened to `(t20) frees it`. 33k, 10 s.
+
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=0f369711d939 -->
