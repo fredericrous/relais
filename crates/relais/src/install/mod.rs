@@ -1601,11 +1601,12 @@ mod tests {
             "or one `watch` freed this refill",
             "waited on only while step 1's `watch` reports that session `alive`",
             "a relaunch after a dead session",
+            "`skipped <session>: now holds no claim` relaunches nothing",
         ] {
             assert!(flat.contains(phrase), "the skill lost `{phrase}`:\n{body}");
         }
         assert!(
-            !flat.contains("programme watch` (t20) frees it"),
+            !flat.contains("(t20) frees it"),
             "step 1 reads `watch` at each refill (t21); step 0 points to it:\n{body}"
         );
         assert!(

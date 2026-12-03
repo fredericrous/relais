@@ -207,13 +207,15 @@ ticket; their recorded verdicts are the audit record.
    `skipped` lines from `watch.err` only. Read each `ticket` row (skip a
    `driver` row) and print one status line per ticket, the session id in
    full and the resume command last:
-   - `dead`: relaunch only on a `freed <session>` stderr line, never on the
-     row's `state` alone. Its tickets then have no claim: each one with no
-     merged PR is claimed and launched again (steps 2 and 3), even with a
-     `prog/` branch, and its new session continues on that branch. A `dead`
-     row with no `freed` line, or a `skipped <session>: now dead` line,
-     prints `<ticket name>: held: watch unknown (claude --resume
-     <session>)`; `skipped <session>: now <state>` reads as that state;
+   - `dead`: relaunch only on a `freed <session>` stderr line with no
+     `failed <session>` line beside it, never on the row's `state` alone.
+     Its tickets then have no claim: each one with no merged PR is claimed
+     and launched again (steps 2 and 3), even with a `prog/` branch, and its
+     new session continues on that branch. `skipped <session>: now <state>`
+     reads as that state; `skipped <session>: now holds no claim` relaunches
+     nothing this refill (its claim went elsewhere). Any other line for it
+     (`failed`, `lock busy`), or none, prints `<ticket name>: held: watch
+     unknown (claude --resume <session>)`;
    - `silent`: print `<ticket name>: held: silent <silent_min> min (claude
      --resume <session>)`. Its claim stays and still counts against
      capacity; kill nothing;
