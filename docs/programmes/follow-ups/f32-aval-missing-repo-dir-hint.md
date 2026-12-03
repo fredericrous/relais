@@ -30,7 +30,7 @@ A missing `repo_dir` is a `ToolFailure` whose detail names the directory
 and gives no launch hint, checked before the spawn or by the error's
 cause. A test pins the detail, and it ships in one relais release.
 
-## Outcome
+## Resolution
 
 2026-11-26: `aval_resolve_in` checks `repo_dir.is_dir()` before the spawn
 and returns a `ToolFailure` (exit -1) whose detail is "aval cannot run in

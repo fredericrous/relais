@@ -38,7 +38,7 @@ example a group keyed by the sha on push
 checked by three quick pushes to main whose runs all complete; or a reason
 why releases must tolerate it.
 
-## Outcome
+## Resolution
 
 2026-11-25, #602: `ci.yaml` groups a pull request's run by its ref and every
 other run (push, schedule) by its sha, and `cancel-in-progress` is on only for

@@ -14,7 +14,7 @@ use relais::programme::analysis::{self, age_secs, Counts, Holder, Standing};
 use relais::programme::claim;
 use relais::programme::frontier::{due_mark, format_age, is_overdue, is_ready, order_frontier};
 use relais::programme::load::{self, main_checkout, Found, Programme, ProgrammeError, Source};
-use relais::programme::model::{Status, Ticket};
+use relais::programme::model::{ClaimRefusal, MapDoc, MapMetadata, Status, Ticket};
 use relais::programme::plan_holder;
 use relais::shared_state::node::NodeError;
 use serde::Serialize;
@@ -617,7 +617,7 @@ pub(crate) fn check_command(
     if !problems.is_empty() {
         eprintln!("{} problems", problems.len());
     }
-    let warnings = analysis::warnings(&programme.tickets);
+    let warnings = analysis::warnings(&programme.map, &programme.tickets);
     for warning in &warnings {
         eprintln!(
             "{}:{}: {tag}warning: {}",
@@ -786,7 +786,7 @@ pub(crate) fn list_command(
         Fetch::Origin => fetch_all(&repos),
         Fetch::LastFetch => {}
     }
-    let mut rows: Vec<(PathBuf, String, Counts, String)> = Vec::new();
+    let mut rows: Vec<(PathBuf, String, Counts, String, &'static str)> = Vec::new();
     let mut outcome = CliOutcome::Accepted;
     let mut found_all = Vec::new();
     for (repo, found) in repos
@@ -836,6 +836,7 @@ pub(crate) fn list_command(
                     destination,
                     analysis::counts(&standings),
                     found.source.label().to_string(),
+                    programme.map.status_label(),
                 ));
             }
             Err(error) => {
@@ -848,7 +849,7 @@ pub(crate) fn list_command(
         Format::Json => {
             let items: Vec<Value> = rows
                 .iter()
-                .map(|(path, destination, counts, source)| {
+                .map(|(path, destination, counts, source, status)| {
                     json!({
                         "path": path.display().to_string(),
                         "destination": destination,
@@ -856,6 +857,7 @@ pub(crate) fn list_command(
                         "frontier": counts.frontier,
                         "closed": counts.closed,
                         "source": source,
+                        "status": status,
                     })
                 })
                 .collect();
@@ -863,9 +865,9 @@ pub(crate) fn list_command(
         }
         Format::Text => rows
             .iter()
-            .map(|(path, destination, counts, source)| {
+            .map(|(path, destination, counts, source, status)| {
                 format!(
-                    "{}\t{destination}\topen {} frontier {} closed {}\t{source}\n",
+                    "{}\t{destination}\topen {} frontier {} closed {}\t{source}\t{status}\n",
                     path.display(),
                     counts.open,
                     counts.frontier,
@@ -984,6 +986,84 @@ struct Loaded {
     state: claim::ProgrammeState,
     ticket_repos: TicketRepos,
     dir: PathBuf,
+    map: MapDoc,
+    source: Source,
+}
+
+/// Why a claim on a ticket of the map at `dir` is refused, as the line
+/// `claim` and `adopt` print: the reason and the next step, then where the
+/// map was read from when that was a ref, which a fetch may have outdated.
+fn claim_refusal_line(slug: &str, refusal: ClaimRefusal, dir: &Path, source: &Source) -> String {
+    let reason = match refusal {
+        ClaimRefusal::Proposed => {
+            format!("{slug} is proposed: approve it first (programme skill, Chart step 5)")
+        }
+        ClaimRefusal::Abandoned => {
+            format!("{slug} is abandoned: file new work in the follow-ups map")
+        }
+        ClaimRefusal::InvalidStatus => invalid_map_line(slug, dir),
+    };
+    match source {
+        Source::WorkingTree => reason,
+        Source::Ref(rev) => {
+            format!("{reason} (read from {rev}; git fetch origin if the approval just merged)")
+        }
+    }
+}
+
+fn invalid_map_line(slug: &str, dir: &Path) -> String {
+    format!(
+        "{slug} has invalid map status: run relais programme check {}",
+        shell_quote(&dir.to_string_lossy())
+    )
+}
+
+/// What `next` skips a map that is not runnable with: the line it prints
+/// and the outcome of asking for it by name.
+struct Skipped {
+    line: String,
+    outcome: CliOutcome,
+    kind: SkipKind,
+}
+
+/// Why a map is not runnable, as far as the parked path cares.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SkipKind {
+    Invalid,
+    Proposed,
+    Finished,
+}
+
+fn skipped(slug: &str, map: &MapDoc, dir: &Path, source: &Source) -> Option<Skipped> {
+    if map.runnable() {
+        return None;
+    }
+    let parked = |line: String, kind: SkipKind| Skipped {
+        line,
+        outcome: CliOutcome::Parked,
+        kind,
+    };
+    Some(match map.metadata {
+        MapMetadata::Invalid => Skipped {
+            line: invalid_map_line(slug, dir),
+            outcome: CliOutcome::InvalidInput,
+            kind: SkipKind::Invalid,
+        },
+        MapMetadata::Legacy | MapMetadata::Set { .. } => match map.claim_refusal() {
+            Some(refusal) => parked(
+                claim_refusal_line(slug, refusal, dir, source),
+                if map.awaits_approval() {
+                    SkipKind::Proposed
+                } else {
+                    SkipKind::Finished
+                },
+            ),
+            None => parked(
+                format!("{slug} is {}: nothing left to pick", map.status_label()),
+                SkipKind::Finished,
+            ),
+        },
+    })
 }
 
 /// The repositories the board is asked about for each open ticket of a
@@ -994,7 +1074,7 @@ fn programme_state(
     found: &Found,
     store: &claim::Store,
     now: i64,
-) -> Result<(claim::ProgrammeState, TicketRepos), CliError> {
+) -> Result<(claim::ProgrammeState, TicketRepos, MapDoc), CliError> {
     use relais::programme::model::Status;
     let programme = found.load().map_err(programme_error)?;
     let standings = programme
@@ -1004,6 +1084,8 @@ fn programme_state(
     let mut ready: Vec<&Ticket> =
         relais::programme::frontier::ready_tickets(&programme, &standings).collect();
     order_frontier(&mut ready, |ticket| ticket.due);
+    // A map that is not runnable offers nothing to `next`.
+    let runnable = programme.map.runnable();
     let ticket_repos: TicketRepos = programme
         .tickets
         .values()
@@ -1023,6 +1105,7 @@ fn programme_state(
         key,
         ready: ready
             .into_iter()
+            .filter(|_| runnable)
             .map(|ticket| claim::ReadyTicket {
                 id: ticket.id.clone(),
                 name: ticket.name.clone(),
@@ -1055,7 +1138,7 @@ fn programme_state(
             .map(|(id, _)| id.clone())
             .collect(),
     };
-    Ok((state, ticket_repos))
+    Ok((state, ticket_repos, programme.map))
 }
 
 /// The programme `slug` of the repository `dir` is inside (default: the
@@ -1089,11 +1172,13 @@ fn claim_target_read(
         .find(|candidate| candidate.is_dir())
         .unwrap_or(&candidates[1]);
     let found = resolve_dir(programme_dir, fetch)?;
-    let (state, ticket_repos) = programme_state(&found, store, now)?;
+    let (state, ticket_repos, map) = programme_state(&found, store, now)?;
     Ok(Loaded {
         state,
         ticket_repos,
         dir: programme_dir.clone(),
+        map,
+        source: found.source,
     })
 }
 
@@ -1111,7 +1196,16 @@ pub(crate) fn claim_command(
         state,
         ticket_repos,
         dir: programme_dir,
+        map,
+        source,
     } = claim_target(slug, dir, &store, now)?;
+    if let Some(refusal) = map.claim_refusal() {
+        eprintln!(
+            "{}",
+            claim_refusal_line(slug, refusal, &programme_dir, &source)
+        );
+        return Ok(CliOutcome::NeedsDecision);
+    }
     let repo = &state.repo;
     if !state.open.contains_key(id) {
         // `next` prints `<repo> <slug> drive`: an older caller that reads
@@ -1407,8 +1501,11 @@ pub(crate) fn adopt_command(previous: &str, session: Option<&str>) -> Result<Cli
             );
             continue;
         };
-        let state = match claim_target(slug, Some(&dir), &store, now) {
-            Ok(loaded) if loaded.state.key == found.key => loaded.state,
+        let (state, map, programme_dir, source) = match claim_target(slug, Some(&dir), &store, now)
+        {
+            Ok(loaded) if loaded.state.key == found.key => {
+                (loaded.state, loaded.map, loaded.dir, loaded.source)
+            }
             Ok(_) => {
                 eprintln!(
                     "relais: {named} not adopted: {} is not the repository that holds the claim",
@@ -1422,6 +1519,13 @@ pub(crate) fn adopt_command(previous: &str, session: Option<&str>) -> Result<Cli
                 continue;
             }
         };
+        if let Some(refusal) = map.claim_refusal() {
+            eprintln!(
+                "relais: {named} not adopted: {}",
+                claim_refusal_line(slug, refusal, &programme_dir, &source)
+            );
+            continue;
+        }
         if !state.open.contains_key(id) {
             let why = if state.closed.contains(id) {
                 "not adopted: the ticket is closed"
@@ -1990,11 +2094,17 @@ pub(crate) fn next_command(
         }
     }
     let mut states = Vec::new();
+    let mut not_runnable: BTreeMap<(String, String), Skipped> = BTreeMap::new();
     for (found, state) in founds.iter().zip(par_map(&founds, |found| {
         programme_state(found, &store, now)
     })) {
         match state {
-            Ok((state, _)) => states.push(state),
+            Ok((state, _, map)) => {
+                if let Some(skip) = skipped(&state.slug, &map, &found.dir(), &found.source) {
+                    not_runnable.insert((state.repo.clone(), state.slug.clone()), skip);
+                }
+                states.push(state);
+            }
             Err(error) => {
                 eprintln!("relais: {}: {error}", found.dir().display());
                 load_failed = true;
@@ -2020,6 +2130,10 @@ pub(crate) fn next_command(
                     ),
                 });
             };
+            if let Some(skip) = not_runnable.get(&(repo.to_string(), slug.to_string())) {
+                eprintln!("{}", skip.line);
+                return Ok(skip.outcome);
+            }
             Some(states.remove(position))
         }
         None => None,
@@ -2107,13 +2221,26 @@ pub(crate) fn next_command(
                     programme.repo, programme.slug, programme.cause
                 );
             }
-            let partial = load_failed || !unreadable.is_empty();
+            let invalid_elsewhere = not_runnable
+                .values()
+                .any(|skip| skip.kind == SkipKind::Invalid);
+            let partial = load_failed || invalid_elsewhere || !unreadable.is_empty();
             if partial {
                 eprintln!(
                     "relais: the ready-elsewhere list may be partial: a programme failed to load (see above)"
                 );
             }
             print_stdout(&parked_output(next_due, &elsewhere, partial, format))?;
+            for skip in not_runnable.values() {
+                let shown = match skip.kind {
+                    SkipKind::Invalid => true,
+                    SkipKind::Proposed => from.is_none(),
+                    SkipKind::Finished => false,
+                };
+                if shown {
+                    eprintln!("{}", skip.line);
+                }
+            }
             Ok(CliOutcome::Parked)
         }
     }

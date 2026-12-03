@@ -2,7 +2,10 @@
 //! `task_labels`: every fault is reported with its line number and none
 //! stops the parse of the rest.
 
-use super::model::{MapDoc, Mode, Problem, Status, Ticket, TicketType, MAP_FILE, MAP_SECTIONS};
+use super::model::{
+    MapDoc, MapMetadata, MapStatus, Mode, Problem, Status, Ticket, TicketType, MAP_FILE,
+    MAP_SECTIONS,
+};
 
 const FENCE_OF_FRONTMATTER: &str = "+++";
 
@@ -61,6 +64,26 @@ fn resolution_gist(body: &[(usize, &str)]) -> Option<String> {
                 .copied()
         })
         .map(str::to_string)
+}
+
+/// The 1-based line of `key` in a frontmatter block whose first line is
+/// line 2; line 2 when the key is not there.
+fn key_line_in(frontmatter_lines: &[&str], key: &str) -> usize {
+    frontmatter_lines
+        .iter()
+        .position(|l| {
+            let bare = l.trim_start();
+            let rest = bare
+                .strip_prefix(key)
+                .or_else(|| bare.strip_prefix('"')?.strip_prefix(key)?.strip_prefix('"'))
+                .or_else(|| {
+                    bare.strip_prefix('\'')?
+                        .strip_prefix(key)?
+                        .strip_prefix('\'')
+                });
+            rest.is_some_and(|rest| rest.trim_start().starts_with('='))
+        })
+        .map_or(2, |index| index + 2)
 }
 
 /// A `due` value: a quoted `YYYY-MM-DD` string naming a real day. chrono's
@@ -125,23 +148,7 @@ pub fn parse_ticket(id: &str, text: &str) -> (Option<Ticket>, Vec<Problem>) {
             return (None, problems);
         }
     };
-    let key_line = |key: &str| -> usize {
-        frontmatter_lines
-            .iter()
-            .position(|l| {
-                let bare = l.trim_start();
-                let rest = bare
-                    .strip_prefix(key)
-                    .or_else(|| bare.strip_prefix('"')?.strip_prefix(key)?.strip_prefix('"'))
-                    .or_else(|| {
-                        bare.strip_prefix('\'')?
-                            .strip_prefix(key)?
-                            .strip_prefix('\'')
-                    });
-                rest.is_some_and(|rest| rest.trim_start().starts_with('='))
-            })
-            .map_or(2, |index| index + 2)
-    };
+    let key_line = |key: &str| key_line_in(frontmatter_lines, key);
     for key in table.keys() {
         if !["type", "mode", "status", "blocked_by", "repos", "due"].contains(&key.as_str()) {
             problems.push(problem(
@@ -280,11 +287,120 @@ pub fn parse_ticket(id: &str, text: &str) -> (Option<Ticket>, Vec<Problem>) {
     (Some(ticket), problems)
 }
 
+/// The optional leading `+++` block of `map.md`: its status and approval
+/// date, or that the block is absent (legacy) or present but invalid.
+fn parse_map_front_matter(lines: &[&str]) -> (MapMetadata, Vec<Problem>) {
+    if lines.first().map(|l| l.trim_end()) != Some(FENCE_OF_FRONTMATTER) {
+        return (MapMetadata::Legacy, Vec::new());
+    }
+    let mut problems = Vec::new();
+    let invalid = |problems: Vec<Problem>| (MapMetadata::Invalid, problems);
+    let Some(close) = lines
+        .iter()
+        .skip(1)
+        .position(|l| l.trim_end() == FENCE_OF_FRONTMATTER)
+        .map(|offset| offset + 1)
+    else {
+        return invalid(vec![problem(
+            MAP_FILE,
+            1,
+            "the frontmatter has no closing `+++` line",
+        )]);
+    };
+    let frontmatter_lines = &lines[1..close];
+    let frontmatter = frontmatter_lines.join("\n");
+    let table: toml::Table = match toml::from_str(&frontmatter) {
+        Ok(table) => table,
+        Err(error) => {
+            let line = error.span().map_or(0, |span| {
+                frontmatter[..span.start.min(frontmatter.len())]
+                    .matches('\n')
+                    .count()
+            }) + 2;
+            return invalid(vec![problem(
+                MAP_FILE,
+                line,
+                format!("invalid frontmatter: {}", error.message()),
+            )]);
+        }
+    };
+    let key_line = |key: &str| key_line_in(frontmatter_lines, key);
+    for key in table.keys() {
+        if !["status", "approved"].contains(&key.as_str()) {
+            problems.push(problem(
+                MAP_FILE,
+                key_line(key),
+                format!("unknown frontmatter key `{key}`"),
+            ));
+        }
+    }
+    let status = match table.get("status") {
+        None => {
+            let first_key = frontmatter_lines
+                .iter()
+                .position(|l| {
+                    let bare = l.trim_start();
+                    !bare.is_empty() && !bare.starts_with('#')
+                })
+                .map_or(2, |index| index + 2);
+            problems.push(problem(MAP_FILE, first_key, "frontmatter has no `status`"));
+            None
+        }
+        Some(toml::Value::String(text)) => {
+            let parsed = MapStatus::parse(text);
+            if parsed.is_none() {
+                problems.push(problem(
+                    MAP_FILE,
+                    key_line("status"),
+                    format!(
+                        "unknown status `{text}`: use one of {} (a map with no front matter is legacy)",
+                        MapStatus::names()
+                    ),
+                ));
+            }
+            parsed
+        }
+        Some(_) => {
+            problems.push(problem(
+                MAP_FILE,
+                key_line("status"),
+                "`status` must be a string",
+            ));
+            None
+        }
+    };
+    let approved = table.get("approved").and_then(|raw| {
+        parse_due(raw)
+            .map_err(|_| {
+                problems.push(problem(
+                    MAP_FILE,
+                    key_line("approved"),
+                    "approved must be a quoted date as \"YYYY-MM-DD\"",
+                ));
+            })
+            .ok()
+    });
+    if matches!(status, Some(MapStatus::Approved | MapStatus::Done))
+        && !table.contains_key("approved")
+    {
+        problems.push(problem(
+            MAP_FILE,
+            key_line("status"),
+            "an approved or done map needs `approved = \"YYYY-MM-DD\"`",
+        ));
+    }
+    let metadata = match status {
+        Some(status) if problems.is_empty() => MapMetadata::Set { status, approved },
+        Some(_) | None => MapMetadata::Invalid,
+    };
+    (metadata, problems)
+}
+
 /// `map.md` read from `text`: the text of the sections the commands use,
 /// and a problem for each section missing, repeated or out of order.
 pub fn parse_map(text: &str) -> (MapDoc, Vec<Problem>) {
     let lines: Vec<&str> = text.lines().collect();
-    let mut problems = Vec::new();
+    let (metadata, mut problems) = parse_map_front_matter(&lines);
     let headings: Vec<(usize, String)> = prose_lines(&lines, 0)
         .into_iter()
         .filter_map(|(index, l)| {
@@ -337,6 +453,7 @@ pub fn parse_map(text: &str) -> (MapDoc, Vec<Problem>) {
         destination: section_text("Destination"),
         decisions: section_text("Decisions so far"),
         out_of_scope: section_text("Out of scope"),
+        metadata,
     };
     (doc, problems)
 }
@@ -531,5 +648,81 @@ mod tests {
                 .collect();
             assert_eq!(lines, [4], "{key}");
         }
+    }
+
+    const MAP_BODY: &str = "# M\n\n## Destination\n\nx\n\n## Notes\n\n## Decisions so far\n\n## Not yet specified\n\n## Out of scope\n";
+
+    #[test]
+    fn a_map_front_matter_is_read_and_the_sections_keep_their_lines() {
+        let text = format!(
+            "+++\nstatus = \"approved\"\napproved = \"2026-12-03\"\n+++\n{MAP_BODY}\n## Notes\n"
+        );
+        let (doc, problems) = parse_map(&text);
+        assert_eq!(
+            doc.metadata,
+            MapMetadata::Set {
+                status: MapStatus::Approved,
+                approved: chrono::NaiveDate::from_ymd_opt(2026, 12, 3),
+            }
+        );
+        assert!(doc.runnable());
+        // `## Notes` repeats on the file's own last line, block included.
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert_eq!(problems[0].line, text.lines().count());
+    }
+
+    #[test]
+    fn a_map_without_a_block_is_legacy_and_runs() {
+        let (doc, problems) = parse_map(MAP_BODY);
+        assert_eq!(problems, []);
+        assert_eq!(doc.metadata, MapMetadata::Legacy);
+        assert!(doc.runnable());
+        assert_eq!(doc.claim_refusal(), None);
+        assert_eq!(doc.status_label(), "legacy");
+    }
+
+    #[test]
+    fn the_status_decides_runnable_and_claimable_in_one_place() {
+        use crate::programme::model::ClaimRefusal;
+        let of = |status| MapDoc {
+            metadata: MapMetadata::Set {
+                status,
+                approved: None,
+            },
+            ..MapDoc::default()
+        };
+        let runnable = |s| of(s).runnable();
+        assert!(runnable(MapStatus::Approved) && runnable(MapStatus::Standing));
+        assert!(!runnable(MapStatus::Proposed));
+        assert!(!runnable(MapStatus::Abandoned) && !runnable(MapStatus::Done));
+        assert_eq!(
+            of(MapStatus::Proposed).claim_refusal(),
+            Some(ClaimRefusal::Proposed)
+        );
+        assert_eq!(
+            of(MapStatus::Abandoned).claim_refusal(),
+            Some(ClaimRefusal::Abandoned)
+        );
+        assert_eq!(of(MapStatus::Done).claim_refusal(), None);
+        let invalid = MapDoc {
+            metadata: MapMetadata::Invalid,
+            ..MapDoc::default()
+        };
+        assert!(!invalid.runnable());
+        assert_eq!(invalid.claim_refusal(), Some(ClaimRefusal::InvalidStatus));
+    }
+
+    #[test]
+    fn a_missing_status_is_reported_at_the_first_key() {
+        let text = format!("+++\n\n# a comment\napproved = \"2026-12-03\"\n+++\n{MAP_BODY}");
+        let (doc, problems) = parse_map(&text);
+        assert_eq!(doc.metadata, MapMetadata::Invalid);
+        let missing = problems
+            .iter()
+            .find(|p| p.message.contains("no `status`"))
+            .expect("problem");
+        assert_eq!(missing.line, 4);
+        let (_, empty) = parse_map(&format!("+++\n+++\n{MAP_BODY}"));
+        assert_eq!(empty[0].line, 2);
     }
 }

@@ -23,6 +23,7 @@ mod plugin_install;
 mod portable_scenarios;
 #[cfg(unix)]
 mod programme_cli;
+mod programme_skill;
 mod quiet_watch;
 mod release_scenarios;
 mod report_runs;

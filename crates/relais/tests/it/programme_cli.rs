@@ -15,7 +15,7 @@ use greenlift_core::test_support::{short_temp_dir, TempDir};
 
 const BIN: &str = env!("CARGO_BIN_EXE_relais");
 
-const MAP: &str = "# Demo programme
+const MAP: &str = "+++\nstatus = \"approved\"\napproved = \"2026-12-03\"\n+++\n# Demo programme
 
 ## Destination
 
@@ -536,8 +536,8 @@ fn list_finds_the_maps_of_every_repository_under_the_root() {
     assert_eq!(
         text(&out.stdout),
         format!(
-            "{root}/alpha/docs/programmes/demo/map.md\tShip the demo.\topen 3 frontier 2 closed 1\tworking-tree\n\
-             {root}/other/docs/programmes/second/map.md\tSecond goal.\topen 1 frontier 1 closed 1\tworking-tree\n"
+            "{root}/alpha/docs/programmes/demo/map.md\tShip the demo.\topen 3 frontier 2 closed 1\tworking-tree\tapproved\n\
+             {root}/other/docs/programmes/second/map.md\tSecond goal.\topen 1 frontier 1 closed 1\tworking-tree\tapproved\n"
         )
     );
     let out = world.relais(&["programme", "list", "--root", root, "--json"]);
@@ -545,6 +545,7 @@ fn list_finds_the_maps_of_every_repository_under_the_root() {
     assert_eq!(rows.as_array().map(Vec::len), Some(2));
     assert_eq!(rows[1]["frontier"], 1);
     assert_eq!(rows[1]["source"], "working-tree");
+    assert_eq!(rows[1]["status"], "approved");
 }
 
 #[test]
@@ -732,8 +733,8 @@ fn list_reads_maps_from_the_origin_default_branch() {
     assert_eq!(
         text(&out.stdout),
         format!(
-            "{root}/alpha/docs/programmes/demo/map.md\tShip the demo.\topen 2 frontier 2 closed 2\torigin/{branch}\n\
-             {root}/alpha/docs/programmes/later/map.md\tLater goal.\topen 0 frontier 0 closed 0\torigin/{branch}\n"
+            "{root}/alpha/docs/programmes/demo/map.md\tShip the demo.\topen 2 frontier 2 closed 2\torigin/{branch}\tapproved\n\
+             {root}/alpha/docs/programmes/later/map.md\tLater goal.\topen 0 frontier 0 closed 0\torigin/{branch}\tapproved\n"
         )
     );
     let out = world.relais(&["programme", "list", "--root", root, "--json"]);
@@ -2026,4 +2027,276 @@ fn with_ref_naming_no_ref_exits_one_with_one_relais_line() {
         .collect();
     assert_eq!(lines.len(), 1, "{stderr}");
     assert!(lines[0].contains("no-such-ref"), "{stderr}");
+}
+
+fn front_matter(body: &str) -> String {
+    MAP.replacen(
+        "+++\nstatus = \"approved\"\napproved = \"2026-12-03\"\n+++\n",
+        body,
+        1,
+    )
+}
+
+#[test]
+fn a_front_matter_block_leaves_the_section_line_numbers_alone() {
+    let world = World::new("map-lines");
+    // The block is four lines; a repeated section is reported on its own line.
+    world.write("map.md", &MAP.replace("## Notes", "## Notes\n\n## Notes"));
+    let out = world.programme(&["check"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        text(&out.stderr).contains("map.md:14: section `## Notes` appears twice"),
+        "{}",
+        text(&out.stderr)
+    );
+}
+
+#[test]
+fn check_rejects_each_invalid_map_front_matter_with_its_line() {
+    let cases: [(&str, &str, &str); 7] = [
+        (
+            "empty",
+            "+++\n+++\n",
+            "map.md:2: frontmatter has no `status`",
+        ),
+        (
+            "malformed",
+            "+++\nstatus = \n+++\n",
+            "map.md:2: invalid frontmatter",
+        ),
+        (
+            "unknown-status",
+            "+++\nstatus = \"maybe\"\n+++\n",
+            "map.md:2: unknown status `maybe`",
+        ),
+        (
+            "legacy-value",
+            "+++\nstatus = \"legacy\"\n+++\n",
+            "map.md:2: unknown status `legacy`",
+        ),
+        (
+            "unknown-key",
+            "+++\nstatus = \"proposed\"\nowner = \"x\"\n+++\n",
+            "map.md:3: unknown frontmatter key `owner`",
+        ),
+        (
+            "no-date",
+            "+++\nstatus = \"approved\"\n+++\n",
+            "map.md:2: an approved or done map needs `approved",
+        ),
+        (
+            "unquoted-date",
+            "+++\nstatus = \"approved\"\napproved = 2026-12-03\n+++\n",
+            "map.md:3: approved must be a quoted date",
+        ),
+    ];
+    for (tag, block, expected) in cases {
+        let world = World::new(&format!("mapfm-{tag}"));
+        world.write("map.md", &front_matter(block));
+        let out = world.programme(&["check"]);
+        assert_eq!(out.status.code(), Some(2), "{tag}: {}", text(&out.stderr));
+        assert!(
+            text(&out.stderr).contains(expected),
+            "{tag}: {}",
+            text(&out.stderr)
+        );
+        let root = world.root.to_str().expect("utf8");
+        let out = world.relais(&["programme", "next", "--from", "alpha:demo", "--root", root]);
+        assert_eq!(out.status.code(), Some(2), "{tag}");
+        assert_eq!(text(&out.stdout), "", "{tag}");
+        assert!(
+            text(&out.stderr).contains("demo has invalid map status"),
+            "{tag}: {}",
+            text(&out.stderr)
+        );
+    }
+}
+
+#[test]
+fn check_warns_about_a_map_without_status_and_a_done_map_with_open_tickets() {
+    let world = World::new("mapwarn");
+    world.write("map.md", &front_matter(""));
+    let out = world.programme(&["check"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stderr).contains(
+            "map.md:1: warning: map has no status; its first lines should be +++ / status = \"approved\" / approved = \"YYYY-MM-DD\" / +++"
+        ),
+        "{}",
+        text(&out.stderr)
+    );
+    world.write(
+        "map.md",
+        &front_matter("+++\nstatus = \"done\"\napproved = \"2026-12-03\"\n+++\n"),
+    );
+    let out = world.programme(&["check"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(text(&out.stderr).contains("map.md:1: warning: map is done but"));
+}
+
+#[test]
+fn check_json_on_a_map_without_front_matter_reports_no_problem() {
+    let world = World::new("mapjsonlegacy");
+    world.write("map.md", &front_matter(""));
+    let out = world.programme(&["check", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).expect("json");
+    assert_eq!(report["problems"], serde_json::json!([]));
+    assert_eq!(report["warnings"].as_array().map(Vec::len), Some(1));
+}
+
+#[test]
+fn list_ends_each_row_with_the_map_status() {
+    let world = World::new("liststatus");
+    let root = world.root.to_str().expect("utf8").to_string();
+    let first_row = |world: &World| {
+        let out = world.relais(&["programme", "list", "--root", &root]);
+        text(&out.stdout)
+            .lines()
+            .next()
+            .and_then(|row| row.rsplit('\t').next())
+            .unwrap_or_default()
+            .to_string()
+    };
+    assert_eq!(first_row(&world), "approved");
+    world.write("map.md", &front_matter(""));
+    assert_eq!(first_row(&world), "legacy");
+    world.write("map.md", &front_matter("+++\nstatus = \"x\"\n+++\n"));
+    assert_eq!(first_row(&world), "invalid");
+    world.write("map.md", &front_matter("+++\nstatus = \"proposed\"\n+++\n"));
+    let out = world.relais(&["programme", "list", "--root", &root, "--json"]);
+    let rows: serde_json::Value = serde_json::from_slice(&out.stdout).expect("json");
+    assert_eq!(rows[0]["status"], "proposed");
+}
+
+#[test]
+fn next_skips_maps_that_are_not_runnable_and_names_why_for_from() {
+    let world = World::new("nextstatus");
+    let root = world.root.to_str().expect("utf8").to_string();
+    for (block, line, code) in [
+        (
+            "+++\nstatus = \"proposed\"\n+++\n",
+            "demo is proposed: approve it first (programme skill, Chart step 5)",
+            22,
+        ),
+        (
+            "+++\nstatus = \"abandoned\"\n+++\n",
+            "demo is abandoned: file new work in the follow-ups map",
+            22,
+        ),
+        (
+            "+++\nstatus = \"done\"\napproved = \"2026-12-03\"\n+++\n",
+            "demo is done: nothing left to pick",
+            22,
+        ),
+        (
+            "+++\nstatus = \"bad\"\n+++\n",
+            "demo has invalid map status: run relais programme check ",
+            2,
+        ),
+    ] {
+        world.write("map.md", &front_matter(block));
+        let out = world.relais(&["programme", "next", "--root", &root]);
+        assert_eq!(out.status.code(), Some(22), "{line}");
+        assert!(text(&out.stdout).starts_with("parked:"), "{line}");
+        let printed = !line.contains("abandoned") && !line.contains("is done");
+        assert_eq!(
+            text(&out.stderr).contains(line),
+            printed,
+            "{}",
+            text(&out.stderr)
+        );
+        let out = world.relais(&["programme", "next", "--from", "alpha:demo", "--root", &root]);
+        assert_eq!(out.status.code(), Some(code), "{line}");
+        assert_eq!(text(&out.stdout), "", "{line}");
+        assert!(text(&out.stderr).contains(line), "{}", text(&out.stderr));
+    }
+    world.write("map.md", &front_matter(""));
+    let out = world.relais(&["programme", "next", "--root", &root]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(text(&out.stdout).starts_with("alpha demo drive"));
+}
+
+#[test]
+fn next_from_parks_on_a_runnable_map_while_another_map_has_invalid_front_matter() {
+    let world = World::new("nextparked");
+    let root = world.root.to_str().expect("utf8").to_string();
+    for finished in ["B.md", "C.md", "D.md"] {
+        std::fs::remove_file(world.dir().join(finished)).expect("remove ticket");
+    }
+    let broken = world.root.join("other/docs/programmes/broken");
+    std::fs::create_dir_all(&broken).expect("dir");
+    std::fs::write(
+        broken.join("map.md"),
+        front_matter("+++\nstatus = \"bad\"\n+++\n"),
+    )
+    .expect("map");
+    for args in [
+        vec!["programme", "next", "--from", "alpha:demo", "--root", &root],
+        vec!["programme", "next", "--root", &root],
+    ] {
+        let out = world.relais(&args);
+        assert_eq!(
+            out.status.code(),
+            Some(22),
+            "{args:?}: {}",
+            text(&out.stderr)
+        );
+        assert!(
+            text(&out.stdout).starts_with("parked:"),
+            "{}",
+            text(&out.stdout)
+        );
+        let stderr = text(&out.stderr);
+        assert!(
+            stderr.contains("broken has invalid map status: run relais programme check "),
+            "{stderr}"
+        );
+        assert!(stderr.contains("may be partial"), "{stderr}");
+    }
+}
+
+#[test]
+fn session_start_skips_unrunnable_maps_and_names_the_proposed_ones() {
+    let world = World::new("hookstatus");
+    let cwd = world.root.join("alpha");
+    let blocks = [
+        ("drafted", "+++\nstatus = \"proposed\"\n+++\n"),
+        ("dropped", "+++\nstatus = \"abandoned\"\n+++\n"),
+        (
+            "finished",
+            "+++\nstatus = \"done\"\napproved = \"2026-12-03\"\n+++\n",
+        ),
+        ("broken", "+++\nstatus = \"bad\"\n+++\n"),
+    ];
+    for (slug, block) in blocks {
+        let dir = cwd.join("docs/programmes").join(slug);
+        std::fs::create_dir_all(&dir).expect("dir");
+        std::fs::write(dir.join("map.md"), front_matter(block)).expect("map");
+        std::fs::write(
+            dir.join("Z.md"),
+            ticket("open", "[]", None, "Hidden ticket", None),
+        )
+        .expect("ticket");
+    }
+    let (code, stdout) = world.hook(&start_payload(Some("clear"), Some(&cwd)));
+    assert_eq!(code, Some(0));
+    let hook_output: serde_json::Value = serde_json::from_str(&stdout).expect("one JSON line");
+    let context = hook_output["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .expect("context text");
+    assert!(
+        context.starts_with("relais/programmes: 2 ready in "),
+        "{context}"
+    );
+    assert!(!context.contains("Hidden ticket"), "{context}");
+    assert!(
+        context.contains("awaiting approval: drafted (proposed; approve to list tickets)"),
+        "{context}"
+    );
+    assert!(!context.contains("dropped"), "{context}");
+    assert!(
+        context.contains("1 programme could not be read; run relais programme check"),
+        "{context}"
+    );
 }
