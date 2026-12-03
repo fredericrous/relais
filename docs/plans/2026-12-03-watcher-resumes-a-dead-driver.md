@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/drive-only/t22-watcher-resumes-a-dead-driver
 repos: [relais]
 adrs: [ADR-0092, ADR-0088, ADR-0082]
@@ -234,6 +234,16 @@ error, now naming both.
 - Phase 3: a driver sent SIGTERM → it ran SessionEnd: claim freed, registry file gone, no row; not resumed (the gap, measured).
 - Phase 3: `relais uninstall --watcher --write` → plist removed, `launchctl print gui/501/relais.programme-watch` fails → pass.
 
+## Implementation review
+
+- implementation-review (opus): round 1 approve-with-changes (4 blocking, 1 high, 3 lower, all fixed); deltas fixed `n`, a `_` arm, wording; final approve. 123k+60k+68k+73k, 6 min.
+- backend (sonnet): approve-with-changes → approve; fixed 1, 2, 3, 5, 6; deliberate: an unparsable stamp reads as none (documented on `read_stamp`). 73k+41k.
+- lang:rust (sonnet): approve-with-changes → approve; fixed 1, 2, 3, 5; deliberate: prose failure causes, no `SessionId` newtype, `permission_mode: String` as `Launch`. 62k+39k.
+- unix (sonnet): approve-with-changes → approve; fixed 1, 2, 3; deliberate: `--user` stays the Claude target's flag. 72k+40k.
+- architect (sonnet): approve-with-changes → approve; fixed `Resumer` trait, built once, log contract doc; deliberate: `resume.rs` unsplit, `Job::from_environment`. 51k+41k.
+
 ## Outcome
+
+Shipped: `relais programme watch --all [--end-dead] [--resume]`, the action log, and `relais install|uninstall --watcher` (macOS launchd). A `kill -9`'d driver was resumed by the job 32 s later and ran under its own session id. Not done here: the job on the person's machine (their step, after the release). Surprises: a driver killed before its transcript exists cannot be resumed; `ProcessType Background` stretches the 60 s timer to 90 s or more; two watchers at once see each other's `pgrep`; t20's per-session projects walk cost 0.5 to 1.7 s a row until one walk per tick replaced it.
 
 <!-- panel: repos=relais adds=contract reviewers=architect,backend,lang:rust,po,tui,unix body-sha=2c7aad22a727 -->
