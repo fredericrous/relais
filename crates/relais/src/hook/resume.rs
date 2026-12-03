@@ -247,6 +247,19 @@ where
 /// repositories up to this many.
 const UNREAD_NAME_CAP: usize = 5;
 
+/// The slugs of `slugs` on one line, cut as [`name_list`] cuts.
+fn slug_list(slugs: &[String]) -> String {
+    let mut names: Vec<String> = slugs
+        .iter()
+        .take(UNREAD_NAME_CAP)
+        .map(|slug| printable(slug))
+        .collect();
+    if slugs.len() > UNREAD_NAME_CAP {
+        names.push("…".into());
+    }
+    names.join(", ")
+}
+
 /// The repository names of `repos`, cut at [`UNREAD_NAME_CAP`] with `…`.
 fn name_list<'a>(repos: impl ExactSizeIterator<Item = &'a PathBuf>) -> String {
     let total = repos.len();
@@ -469,7 +482,7 @@ pub fn render(
     handoff_in: impl Fn(&Found) -> bool,
     pinned: Option<&Found>,
 ) -> Option<String> {
-    if ready.rows.is_empty() && pinned.is_none() {
+    if ready.rows.is_empty() && pinned.is_none() && ready.awaiting_approval.is_empty() {
         return None;
     }
     let mut text = format!(
@@ -533,6 +546,13 @@ pub fn render(
                 count - 1
             ),
         });
+    }
+
+    if !ready.awaiting_approval.is_empty() {
+        text.push_str(&format!(
+            "awaiting approval: {} (proposed maps; approve them to list their tickets)\n",
+            slug_list(&ready.awaiting_approval)
+        ));
     }
 
     let shown_programmes = programmes_shown(shown);
@@ -740,6 +760,7 @@ mod tests {
             rows,
             unreadable: Vec::new(),
             handoffs: BTreeSet::new(),
+            awaiting_approval: Vec::new(),
         }
     }
 

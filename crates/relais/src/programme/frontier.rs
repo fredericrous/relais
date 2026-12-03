@@ -105,6 +105,9 @@ pub struct Ready {
     pub unreadable: Vec<PathBuf>,
     /// The slugs of the loaded programmes whose map has a `## Handoff`.
     pub handoffs: BTreeSet<String>,
+    /// The slugs of the loaded programmes whose map is proposed: not listed
+    /// as ready, named so the person can approve them.
+    pub awaiting_approval: Vec<String>,
 }
 
 impl Ready {
@@ -134,6 +137,7 @@ pub fn ready(
     let mut rows = Vec::new();
     let mut unreadable = unlisted;
     let mut handoffs = BTreeSet::new();
+    let mut awaiting_approval = Vec::new();
     // Each load spawns several git processes (about 40 ms each); one thread
     // per programme keeps a repository with many programmes inside the
     // session-start deadline. Results are read back in `found`'s order.
@@ -157,6 +161,12 @@ pub fn ready(
         // A load that panicked counts as one that failed.
         match loaded.ok().and_then(Result::ok) {
             Some((programme, standings)) => {
+                if programme.map.awaits_approval() {
+                    awaiting_approval.push(one.slug.clone());
+                }
+                if !programme.map.runnable() {
+                    continue;
+                }
                 if programme.handoff {
                     handoffs.insert(one.slug.clone());
                 }
@@ -197,6 +207,7 @@ pub fn ready(
         rows,
         unreadable,
         handoffs,
+        awaiting_approval,
     }
 }
 

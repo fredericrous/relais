@@ -1356,3 +1356,114 @@ fn a_bad_board_timeout_warns_and_a_slow_board_is_stopped_at_the_deadline_with_no
         "orphans: {recorded:?}"
     );
 }
+
+// --- ADR-0095: a map's status gates claiming and adopting ---
+
+impl World {
+    /// Gives `slug`'s map the front matter `block` (the whole block, fences included).
+    fn set_front_matter(&self, repo: &str, slug: &str, block: &str) {
+        let path = self
+            .root
+            .join(repo)
+            .join("docs/programmes")
+            .join(slug)
+            .join("map.md");
+        std::fs::write(path, format!("{block}{MAP}")).expect("map");
+    }
+}
+
+const APPROVED: &str = "+++\nstatus = \"approved\"\napproved = \"2026-12-03\"\n+++\n";
+
+#[test]
+fn a_claim_on_a_proposed_abandoned_or_invalid_map_exits_8_and_writes_nothing() {
+    let cases = [
+        (
+            "+++\nstatus = \"proposed\"\n+++\n",
+            "p is proposed: approve it first (programme skill, Chart step 5)\n",
+        ),
+        (
+            "+++\nstatus = \"abandoned\"\n+++\n",
+            "p is abandoned: file new work in the follow-ups map\n",
+        ),
+        (
+            "+++\nstatus = \"nope\"\n+++\n",
+            "p has invalid map status: run relais programme check\n",
+        ),
+    ];
+    for (index, (block, stderr)) in cases.into_iter().enumerate() {
+        let world = World::new(&format!("map-refused-{index}"));
+        world.programme("alpha", "p", &[("t1", "afk", None)]);
+        world.set_front_matter("alpha", "p", block);
+        let out = world.claim("alpha", "p", "t1", "aaaaaaaa-session");
+        assert_eq!(out.status.code(), Some(8), "{}", text(&out.stderr));
+        assert_eq!(text(&out.stdout), "");
+        assert_eq!(text(&out.stderr), stderr);
+        assert!(
+            !world.state.join("claims").exists() || claim_files(&world).is_empty(),
+            "a refused claim writes no claim file"
+        );
+    }
+}
+
+#[test]
+fn a_claim_succeeds_on_done_legacy_approved_and_standing_maps() {
+    let blocks = [
+        "+++\nstatus = \"done\"\napproved = \"2026-12-03\"\n+++\n",
+        "",
+        APPROVED,
+        "+++\nstatus = \"standing\"\n+++\n",
+    ];
+    for (index, block) in blocks.into_iter().enumerate() {
+        let world = World::new(&format!("map-claimable-{index}"));
+        world.programme("alpha", "p", &[("t1", "afk", None)]);
+        world.set_front_matter("alpha", "p", block);
+        let out = world.claim("alpha", "p", "t1", "aaaaaaaa-session");
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+        assert_eq!(text(&out.stdout), "");
+    }
+}
+
+#[test]
+fn adopt_skips_a_retained_handoff_of_a_proposed_map_and_writes_no_claim() {
+    let world = World::new("adopt-proposed");
+    world.programme("alpha", "p", &[("t1", "afk", None)]);
+    world.reserve("alpha", "p", "t1", OLD);
+    let before = claim_files(&world);
+    world.set_front_matter("alpha", "p", "+++\nstatus = \"proposed\"\n+++\n");
+    let adopted = world.adopt(OLD, NEW);
+    assert_eq!(adopted.status.code(), Some(0), "{}", text(&adopted.stderr));
+    assert_eq!(text(&adopted.stdout), "");
+    assert!(
+        text(&adopted.stderr)
+            .contains("alpha p t1 not adopted: p is proposed: approve it first (programme skill, Chart step 5)\n"),
+        "{}",
+        text(&adopted.stderr)
+    );
+    assert_eq!(claim_files(&world), before, "no claim file was written");
+}
+
+#[test]
+fn next_leaves_out_a_proposed_map_and_parks_when_it_is_the_only_one() {
+    let world = World::new("next-proposed");
+    world.programme("alpha", "p", &[("t1", "afk", None)]);
+    world.programme("alpha", "q", &[("t2", "afk", None)]);
+    world.set_front_matter("alpha", "p", "+++\nstatus = \"proposed\"\n+++\n");
+    let out = world.next("aaaaaaaa-session", &[]);
+    assert_eq!(
+        text(&out.stdout),
+        "alpha q drive\tt2\n",
+        "{}",
+        text(&out.stderr)
+    );
+    world.set_front_matter("alpha", "q", "+++\nstatus = \"abandoned\"\n+++\n");
+    let out = world.next("aaaaaaaa-session", &[]);
+    assert_eq!(out.status.code(), Some(22));
+    let out = world.next("aaaaaaaa-session", &["--from", "alpha:p"]);
+    assert_eq!(out.status.code(), Some(22));
+    assert_eq!(text(&out.stdout), "");
+    assert!(
+        text(&out.stderr).contains("p is proposed"),
+        "{}",
+        text(&out.stderr)
+    );
+}

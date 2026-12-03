@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use super::claim::rules::Hold;
-use super::model::{MapDoc, Mode, Problem, Status, Ticket, MAP_FILE};
+use super::model::{MapDoc, MapStatus, Mode, Problem, Status, Ticket, MAP_FILE};
 
 /// Where a ticket stands against the others and the branches.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -375,11 +375,39 @@ pub fn duplicate_ids(
     problems
 }
 
+/// The warnings about the map itself: no status, or a done map that still
+/// has open tickets.
+fn map_warnings(map: &MapDoc, tickets: &BTreeMap<String, Ticket>) -> Vec<Problem> {
+    let map_problem = |message: String| Problem {
+        file: MAP_FILE.to_string(),
+        line: 1,
+        message,
+    };
+    let mut found = Vec::new();
+    if map.status.is_none() && !map.invalid_front_matter {
+        found.push(map_problem(
+            "map has no status; its first lines should be +++ / status = \"approved\" / approved = \"YYYY-MM-DD\" / +++"
+                .to_string(),
+        ));
+    }
+    let open = tickets
+        .values()
+        .filter(|t| t.status == Status::Open)
+        .count();
+    if map.status == Some(MapStatus::Done) && open > 0 {
+        found.push(map_problem(format!(
+            "map is done but {open} ticket{} still open",
+            if open == 1 { " is" } else { "s are" }
+        )));
+    }
+    found
+}
+
 /// What is worth fixing but does not fail `check`: each open afk ticket
 /// without a `## Look at` or a `## Answer looks like` section, on its
 /// heading line.
-pub fn warnings(tickets: &BTreeMap<String, Ticket>) -> Vec<Problem> {
-    let mut found = Vec::new();
+pub fn warnings(map: &MapDoc, tickets: &BTreeMap<String, Ticket>) -> Vec<Problem> {
+    let mut found = map_warnings(map, tickets);
     for ticket in tickets.values() {
         if ticket.status != Status::Open || ticket.mode != Mode::Afk {
             continue;
@@ -667,6 +695,28 @@ mod tests {
     }
 
     #[test]
+    fn a_map_without_status_and_a_done_map_with_open_tickets_are_warned_about() {
+        let tickets = set(vec![ticket("A", Status::Open, &[])]);
+        let legacy = map_warnings(&MapDoc::default(), &tickets);
+        assert_eq!(legacy.len(), 1);
+        assert_eq!((legacy[0].file.as_str(), legacy[0].line), ("map.md", 1));
+        assert!(legacy[0].message.starts_with(
+            "map has no status; its first lines should be +++ / status = \"approved\""
+        ));
+        let done = MapDoc {
+            status: Some(MapStatus::Done),
+            ..MapDoc::default()
+        };
+        assert_eq!(map_warnings(&done, &tickets).len(), 1);
+        assert_eq!(map_warnings(&done, &BTreeMap::new()), []);
+        let invalid = MapDoc {
+            invalid_front_matter: true,
+            ..MapDoc::default()
+        };
+        assert_eq!(map_warnings(&invalid, &tickets), []);
+    }
+
+    #[test]
     fn only_open_afk_tickets_lacking_a_section_are_warned_about() {
         let mut complete = ticket("A", Status::Open, &[]);
         complete.has_look_at = true;
@@ -683,7 +733,11 @@ mod tests {
             ticket("E", Status::OutOfScope, &[]),
             ticket("F", Status::Open, &[]),
         ]);
-        let found: Vec<(String, String)> = warnings(&tickets)
+        let approved = MapDoc {
+            status: Some(MapStatus::Approved),
+            ..MapDoc::default()
+        };
+        let found: Vec<(String, String)> = warnings(&approved, &tickets)
             .into_iter()
             .map(|w| (w.file, w.message))
             .collect();

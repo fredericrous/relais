@@ -111,12 +111,130 @@ pub struct Ticket {
     pub heading_line: usize,
 }
 
+/// Where a programme map stands, from its optional front matter. A map
+/// without front matter has no `MapStatus`: it is legacy, and runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MapStatus {
+    Proposed,
+    Approved,
+    Standing,
+    Abandoned,
+    Done,
+}
+
+impl MapStatus {
+    pub const NAMES: &'static str = "proposed, approved, standing, abandoned, done";
+
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "proposed" => Some(Self::Proposed),
+            "approved" => Some(Self::Approved),
+            "standing" => Some(Self::Standing),
+            "abandoned" => Some(Self::Abandoned),
+            "done" => Some(Self::Done),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Proposed => "proposed",
+            Self::Approved => "approved",
+            Self::Standing => "standing",
+            Self::Abandoned => "abandoned",
+            Self::Done => "done",
+        }
+    }
+}
+
+/// Why a claim on a ticket of a map is refused before anything is written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClaimRefusal {
+    Proposed,
+    Abandoned,
+    InvalidStatus,
+}
+
+/// What a command that names a programme prints when its map is not
+/// runnable, after the programme's slug.
+const INVALID_STATUS_MESSAGE: &str = "has invalid map status: run relais programme check";
+
 /// The parts of `map.md` the commands read.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MapDoc {
     pub destination: String,
     pub decisions: String,
     pub out_of_scope: String,
+    /// `None` for a map with no front matter (legacy) and for one whose
+    /// front matter did not give a readable status.
+    pub status: Option<MapStatus>,
+    pub approved: Option<chrono::NaiveDate>,
+    /// A front matter block was present but invalid: the map is neither
+    /// legacy nor runnable.
+    pub invalid_front_matter: bool,
+}
+
+impl MapDoc {
+    /// Whether the programme's tickets are selected and listed as ready:
+    /// approved, standing, or a legacy map with no front matter.
+    pub fn runnable(&self) -> bool {
+        !self.invalid_front_matter
+            && matches!(
+                self.status,
+                None | Some(MapStatus::Approved | MapStatus::Standing)
+            )
+    }
+
+    /// The one rule for claiming a ticket: proposed and abandoned maps and
+    /// invalid metadata refuse; a done map is a record and does not.
+    pub fn claim_refusal(&self) -> Option<ClaimRefusal> {
+        if self.invalid_front_matter {
+            return Some(ClaimRefusal::InvalidStatus);
+        }
+        match self.status {
+            Some(MapStatus::Proposed) => Some(ClaimRefusal::Proposed),
+            Some(MapStatus::Abandoned) => Some(ClaimRefusal::Abandoned),
+            Some(MapStatus::Approved | MapStatus::Standing | MapStatus::Done) | None => None,
+        }
+    }
+
+    /// `legacy`, `invalid`, or the status word: what `list` prints.
+    pub fn status_label(&self) -> &'static str {
+        if self.invalid_front_matter {
+            return "invalid";
+        }
+        self.status.map_or("legacy", MapStatus::as_str)
+    }
+
+    /// Why `slug` is not runnable, as `<slug> is <status>`; `None` when it is.
+    pub fn not_runnable_line(&self, slug: &str) -> Option<String> {
+        if self.runnable() {
+            return None;
+        }
+        Some(if self.invalid_front_matter {
+            format!("{slug} {INVALID_STATUS_MESSAGE}")
+        } else {
+            format!("{slug} is {}", self.status_label())
+        })
+    }
+
+    /// The line a refused claim prints, after the slug's name is known.
+    pub fn claim_refusal_line(slug: &str, refusal: ClaimRefusal) -> String {
+        match refusal {
+            ClaimRefusal::Proposed => {
+                format!("{slug} is proposed: approve it first (programme skill, Chart step 5)")
+            }
+            ClaimRefusal::Abandoned => {
+                format!("{slug} is abandoned: file new work in the follow-ups map")
+            }
+            ClaimRefusal::InvalidStatus => format!("{slug} {INVALID_STATUS_MESSAGE}"),
+        }
+    }
+
+    /// Whether the map is proposed and so awaits approval.
+    pub fn awaits_approval(&self) -> bool {
+        !self.invalid_front_matter && self.status == Some(MapStatus::Proposed)
+    }
 }
 
 /// One thing wrong, with the file (relative to the programme directory)

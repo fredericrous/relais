@@ -14,7 +14,7 @@ use relais::programme::analysis::{self, age_secs, Counts, Holder, Standing};
 use relais::programme::claim;
 use relais::programme::frontier::{due_mark, format_age, is_overdue, is_ready, order_frontier};
 use relais::programme::load::{self, main_checkout, Found, Programme, ProgrammeError, Source};
-use relais::programme::model::{Status, Ticket};
+use relais::programme::model::{MapDoc, Status, Ticket};
 use relais::programme::plan_holder;
 use relais::shared_state::node::NodeError;
 use serde::Serialize;
@@ -617,7 +617,7 @@ pub(crate) fn check_command(
     if !problems.is_empty() {
         eprintln!("{} problems", problems.len());
     }
-    let warnings = analysis::warnings(&programme.tickets);
+    let warnings = analysis::warnings(&programme.map, &programme.tickets);
     for warning in &warnings {
         eprintln!(
             "{}:{}: {tag}warning: {}",
@@ -786,7 +786,7 @@ pub(crate) fn list_command(
         Fetch::Origin => fetch_all(&repos),
         Fetch::LastFetch => {}
     }
-    let mut rows: Vec<(PathBuf, String, Counts, String)> = Vec::new();
+    let mut rows: Vec<(PathBuf, String, Counts, String, &'static str)> = Vec::new();
     let mut outcome = CliOutcome::Accepted;
     let mut found_all = Vec::new();
     for (repo, found) in repos
@@ -836,6 +836,7 @@ pub(crate) fn list_command(
                     destination,
                     analysis::counts(&standings),
                     found.source.label().to_string(),
+                    programme.map.status_label(),
                 ));
             }
             Err(error) => {
@@ -848,7 +849,7 @@ pub(crate) fn list_command(
         Format::Json => {
             let items: Vec<Value> = rows
                 .iter()
-                .map(|(path, destination, counts, source)| {
+                .map(|(path, destination, counts, source, status)| {
                     json!({
                         "path": path.display().to_string(),
                         "destination": destination,
@@ -856,6 +857,7 @@ pub(crate) fn list_command(
                         "frontier": counts.frontier,
                         "closed": counts.closed,
                         "source": source,
+                        "status": status,
                     })
                 })
                 .collect();
@@ -863,9 +865,9 @@ pub(crate) fn list_command(
         }
         Format::Text => rows
             .iter()
-            .map(|(path, destination, counts, source)| {
+            .map(|(path, destination, counts, source, status)| {
                 format!(
-                    "{}\t{destination}\topen {} frontier {} closed {}\t{source}\n",
+                    "{}\t{destination}\topen {} frontier {} closed {}\t{source}\t{status}\n",
                     path.display(),
                     counts.open,
                     counts.frontier,
@@ -984,6 +986,7 @@ struct Loaded {
     state: claim::ProgrammeState,
     ticket_repos: TicketRepos,
     dir: PathBuf,
+    map: MapDoc,
 }
 
 /// The repositories the board is asked about for each open ticket of a
@@ -994,7 +997,7 @@ fn programme_state(
     found: &Found,
     store: &claim::Store,
     now: i64,
-) -> Result<(claim::ProgrammeState, TicketRepos), CliError> {
+) -> Result<(claim::ProgrammeState, TicketRepos, MapDoc), CliError> {
     use relais::programme::model::Status;
     let programme = found.load().map_err(programme_error)?;
     let standings = programme
@@ -1021,8 +1024,10 @@ fn programme_state(
         repo_path: programme.repo_dir.display().to_string(),
         slug: programme.slug.clone(),
         key,
+        // A map that is not runnable offers nothing to `next`.
         ready: ready
             .into_iter()
+            .filter(|_| programme.map.runnable())
             .map(|ticket| claim::ReadyTicket {
                 id: ticket.id.clone(),
                 name: ticket.name.clone(),
@@ -1055,7 +1060,7 @@ fn programme_state(
             .map(|(id, _)| id.clone())
             .collect(),
     };
-    Ok((state, ticket_repos))
+    Ok((state, ticket_repos, programme.map))
 }
 
 /// The programme `slug` of the repository `dir` is inside (default: the
@@ -1089,11 +1094,12 @@ fn claim_target_read(
         .find(|candidate| candidate.is_dir())
         .unwrap_or(&candidates[1]);
     let found = resolve_dir(programme_dir, fetch)?;
-    let (state, ticket_repos) = programme_state(&found, store, now)?;
+    let (state, ticket_repos, map) = programme_state(&found, store, now)?;
     Ok(Loaded {
         state,
         ticket_repos,
         dir: programme_dir.clone(),
+        map,
     })
 }
 
@@ -1111,7 +1117,12 @@ pub(crate) fn claim_command(
         state,
         ticket_repos,
         dir: programme_dir,
+        map,
     } = claim_target(slug, dir, &store, now)?;
+    if let Some(refusal) = map.claim_refusal() {
+        eprintln!("{}", MapDoc::claim_refusal_line(slug, refusal));
+        return Ok(CliOutcome::NeedsDecision);
+    }
     let repo = &state.repo;
     if !state.open.contains_key(id) {
         // `next` prints `<repo> <slug> drive`: an older caller that reads
@@ -1407,8 +1418,8 @@ pub(crate) fn adopt_command(previous: &str, session: Option<&str>) -> Result<Cli
             );
             continue;
         };
-        let state = match claim_target(slug, Some(&dir), &store, now) {
-            Ok(loaded) if loaded.state.key == found.key => loaded.state,
+        let (state, map) = match claim_target(slug, Some(&dir), &store, now) {
+            Ok(loaded) if loaded.state.key == found.key => (loaded.state, loaded.map),
             Ok(_) => {
                 eprintln!(
                     "relais: {named} not adopted: {} is not the repository that holds the claim",
@@ -1422,6 +1433,13 @@ pub(crate) fn adopt_command(previous: &str, session: Option<&str>) -> Result<Cli
                 continue;
             }
         };
+        if let Some(refusal) = map.claim_refusal() {
+            eprintln!(
+                "relais: {named} not adopted: {}",
+                MapDoc::claim_refusal_line(slug, refusal)
+            );
+            continue;
+        }
         if !state.open.contains_key(id) {
             let why = if state.closed.contains(id) {
                 "not adopted: the ticket is closed"
@@ -1990,11 +2008,17 @@ pub(crate) fn next_command(
         }
     }
     let mut states = Vec::new();
+    let mut not_runnable: BTreeMap<(String, String), String> = BTreeMap::new();
     for (found, state) in founds.iter().zip(par_map(&founds, |found| {
         programme_state(found, &store, now)
     })) {
         match state {
-            Ok((state, _)) => states.push(state),
+            Ok((state, _, map)) => {
+                if let Some(line) = map.not_runnable_line(&state.slug) {
+                    not_runnable.insert((state.repo.clone(), state.slug.clone()), line);
+                }
+                states.push(state);
+            }
             Err(error) => {
                 eprintln!("relais: {}: {error}", found.dir().display());
                 load_failed = true;
@@ -2020,6 +2044,10 @@ pub(crate) fn next_command(
                     ),
                 });
             };
+            if let Some(line) = not_runnable.get(&(repo.to_string(), slug.to_string())) {
+                eprintln!("{line}");
+                return Ok(CliOutcome::Parked);
+            }
             Some(states.remove(position))
         }
         None => None,
