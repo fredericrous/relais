@@ -44,7 +44,7 @@ A ticket, `<id>.md` (the id is the file stem, for example `t03-storage`):
 ```markdown
 +++
 type = "research"        # research | prototype | grilling | task
-mode = "afk"             # afk (agent alone) | hitl (with the person)
+mode = "afk"             # afk (agent alone) | hitl (needs the person outside a drive)
 status = "open"          # open | closed | out-of-scope
 blocked_by = ["t01-auth-model"]
 repos = ["relais", "amont"]   # the repositories it touches; default: the map's
@@ -91,23 +91,27 @@ id.
 | Type | Mode | Resolve it with |
 |---|---|---|
 | research | afk | a relais `inspect` run or an Explore agent; several may run at once |
-| prototype | hitl | a cheap artifact to react to: a mockup, a stub, a rough take |
-| grilling | hitl | AskUserQuestion, two to four options, recommendation first; the person answers, never you. Worked in rounds (below) |
+| prototype | hitl | a cheap artifact to react to: a mockup, a stub, a rough take. Outside a drive, the person reacts to it. In a drive, the agent runs the experiment and takes its recommendation, `decided-by: agent` (ADR-0080) |
+| grilling | hitl | Outside a drive, the person answers: AskUserQuestion, two to four options, recommendation first, in rounds (below). In a drive, the agent takes the recommendation and records `decided-by: agent` (ADR-0080) |
 | task | afk or hitl | a relais run, or an exact checklist for the person; it only unblocks a decision |
 
 **Grilling rounds.** A grilling ticket is a design tree, not one question.
 Its frontier is every open question whose prerequisites are settled: the
 questions that can be asked now without guessing at answers not yet heard.
-Ask the whole frontier in one round, numbered, each with its recommended
-option first and worded so that "yes" accepts it (AskUserQuestion takes four
-per call; a larger round takes several calls, sent together). Then recompute
-the frontier from the answers and ask the next round. A question that depends
+Outside a drive, ask the whole frontier in one round, numbered, each with its
+recommended option first and worded so that "yes" accepts it (AskUserQuestion
+takes four per call; a larger round takes several calls, sent together). Then
+recompute the frontier from the answers and ask the next round. In a drive no
+question is asked: the agent walks the same frontier and takes each
+recommendation. A question that depends
 on one still open in this round waits for a later round. Facts come from an
 agent, never from the person: a question a filesystem or tool check settles
 is sent to an Explore agent, and the rest of the frontier is asked while it
 runs. The grilling is done when the frontier is empty; its Resolution names
-each branch and its answer. Do not act on the decisions until the person has
-confirmed the shared understanding.
+each branch and its answer. Outside a drive, do not act on the decisions
+until the person has confirmed the shared understanding. In a drive, the
+agent takes each recommendation and records it, as the per-type list under
+"The ticket protocol" says.
 
 A ticket resolves a decision, not a deliverable. The build happens
 afterwards, as ordinary plans. When the answer is a lasting decision for
