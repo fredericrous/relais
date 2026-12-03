@@ -8,6 +8,39 @@ missing here.
 
 ## Unreleased
 
+## v0.101.0
+
+`relais programme next` now names a drive instead of reserving one ticket (programme drive-only t07, ADR-0092). It prints `<repo> <slug> drive`, a tab and the ids of the programme's ready, unheld `afk` tickets due today or earlier (`--json`: `{repo, slug, drive, ready: [{id, name}], claimed}`), writes no claim and takes no lock, so a busy programme lock no longer exits 1 there. Exit 22 and `parked:` output are unchanged. `--claim` is still accepted, reserves nothing and prints a deprecation line on stderr. The session-start banner's `read a ticket from:` lines become `drive:` lines with the ready count and the `resume <repo> <slug> drive: <ids>` handoff.
+
+A programme driver clears with ticket sessions still running, and the next
+driver adopts them (programme drive-only t11). `relais programme launch` now
+records each launch in `<state dir>/launches/<session>.launch.json` (0600,
+written atomically before the claim moves and again with the session's pid
+after the spawn). On Unix the session is now detached from the launcher's
+process tree (a short-lived `sh` starts it and exits): Claude Code's
+`TaskStop` kills a background call's whole tree, own process group or not,
+so a stopped launch call used to take its session with it. The session's
+stderr goes to `launches/<session>.err` and its exit status to
+`launches/<session>.exit`. `relais programme launches <slug>` lists a programme's
+launches, newest per ticket, as `running`, `done`, `held`, `ended` (no
+report, with why: the result's problem, a `SessionEnd` tombstone, or `gone
+with no result`) or `unrecorded` (a live work claim no record explains; the
+calling driver's own claims are left out); `--json` gives one array, and
+`--prune` deletes, after listing, the launches of closed tickets and the
+`ended` ones older than 7 days, never an open ticket's report. `relais
+programme wait <slug> <id>` waits on a session another driver launched and
+prints its end as `launch` does (exit 0 report, 4 none, 1 unreadable, 10 no
+launch record), releasing a claim the session left. The programme skill's
+driver clears when its context passes 200k tokens, at any moment: it stops
+its own launch and wait calls (the sessions run on), writes no Handoff pull
+request, and ends with the drive line; the next driver starts with
+`launches --json --prune` and waits on what runs. The wave boundary and the
+"start no agent past 200k" rule are gone.
+
+`relais programme watch <slug> [--json] [--end-dead]` says which sessions of a programme are alive (programme drive-only t20). It lists every session holding a `work` claim (`ticket` when the claim came from another session, else `driver`) and the newest driver that handed one, each `alive`, `silent` (transcript over 30 min old), `dead`, `ended` or `unknown`, from Claude Code's session registry (`$CLAUDE_CONFIG_DIR/sessions`, read-only, `peerProtocol` 1, never a `*.key` file), `pgrep -f <uuid>` and the transcript's age. `--json` rows are `{session, role, state, silent_min, tickets, pid}`. `--end-dead` reads each `dead` row again and frees its claims as SessionEnd would, instead of after the claim's 8 h hold; `unknown`, `silent` and `alive` are never freed.
+
+`relais programme capacity [--dir <dir>] [--json]` says how many ready tickets a driver may start now (programme drive-only t24, specified by t12): the host's slot cap, as greengate sizes it and read from the slot directory relais's heavy commands queue on, less the programme's tickets in flight (its live `work` claims on open tickets) and the slots other sessions hold; a slot held by a claim's session counts only beyond that session's claims. stdout is the number; `--json` prints `{free, held_by_driver, fallback, pools: [{kind, cap, held_by_driver, held_by_others, waiting, free, source}]}` with every key present (`fallback` is `null`, or free text saying why no pool was read: do not parse it), and stderr is empty with `--json` unless the pool is absent or a machine.toml could not be read (a warning, then the defaults). With no host slots (sizing 0, `shared_host_slots = "off"`, or an unusable directory) `pools` is empty and `free` is 1 less the tickets in flight, so a host with `GREENGATE_HOST_SLOTS=0` drives one ticket at a time. The programme skill's driver reads `free` at step 2 instead of "3 minus its sessions, capped by `greengate slots`", so a host whose cap is not 3 gets its own number.
+
 ## v0.100.0
 
 Release notes now live in one file per pull request, so sibling PRs and a
