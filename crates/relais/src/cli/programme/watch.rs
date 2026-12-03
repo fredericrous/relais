@@ -413,7 +413,7 @@ impl Actor<'_> {
     fn retry(&self) -> String {
         let mut command = match (self.scope, self.programmes) {
             (Scope::One, [one]) => format!("retry: relais programme watch {}", one.slug),
-            _ => "retry: relais programme watch --all".to_string(),
+            (Scope::One, _) | (Scope::All, _) => "retry: relais programme watch --all".to_string(),
         };
         if self.end_dead {
             command.push_str(" --end-dead");
