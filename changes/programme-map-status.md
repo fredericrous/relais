@@ -13,4 +13,4 @@ there is no block, `invalid` when it is unreadable) and adds `status` to its
 JSON. `relais programme check` exits 2 with `path:line` for invalid front
 matter and warns about a map with no status and a done map with open tickets.
 No caller in `crates/relais/src` reads `programme claim` exit 8 as anything
-else.
+else. The `programme` skill charts a map as `proposed` and asks the person to approve it in a new Approve step before the drive starts.

@@ -34,7 +34,7 @@ Either a count showing the fallback never fired in real runs, with the
 ticket closed as not needed, or the run reply naming the fallback, with a
 plugin test that scripts a stderr line on exit 0.
 
-## Answer
+## Resolution
 
 Closed as not needed (2026-11-25): the fallback cannot fire on a live
 cwd, so there is nothing for the reply to carry.

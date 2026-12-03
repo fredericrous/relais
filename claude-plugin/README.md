@@ -174,7 +174,8 @@ does **not** type-check `register.ts`; the tests carry the behaviour.
 - `skills/programme/SKILL.md` — the `programme` skill (`/relais:programme` by
   hand), which the model uses at the start of big work and to resume it: the
   three-tier triage, charting a map, and working one ticket from
-  `relais programme frontier` (SPEC §31).
+  `relais programme frontier` (SPEC §31), with an Approve step before any drive: a map
+  charted as `status = "proposed"` runs only once the person approves it.
 - `tests/*.test.ts`, `tests/views/relais-pane.test.ts`,
   `tests/views/quiet-pane.test.ts`, `tests/views/agent-view.test.ts` — the plugin's tests.
 

@@ -25,6 +25,9 @@ Triage first:
 `map.md` has these sections, in this order:
 
 ```markdown
++++
+status = "proposed"
++++
 ## Destination
 <what reaching the end looks like: a spec, a decision, or a change in place>
 ## Notes
@@ -38,6 +41,11 @@ Triage first:
 ## Out of scope
 - [<ticket name>](<id>.md): <why it is past the destination>
 ```
+
+The front matter's key: `status` is proposed | approved | standing |
+abandoned | done; `approved = "YYYY-MM-DD"` is required for approved and
+done. A map with no block is legacy and runs as approved; a present but
+invalid block authorises nothing.
 
 A ticket, `<id>.md` (the id is the file stem, for example `t03-storage`):
 
@@ -121,7 +129,9 @@ Resolution.
 ## Chart a new programme
 
 1. **Name the destination.** Grill the person until the Destination is one
-   or two lines they agree with. Done when it is written in `map.md`.
+   or two lines they agree with: it is agreed with the person, never written
+   for them. Charting writes `status = "proposed"` in the map's front
+   matter. Done when it is written in `map.md`.
 2. **Map the frontier, breadth first.** List the open decisions across the
    whole space before going deep on any one. If no fog shows up AND the
    work fits one session, stop and say "medium tier: use plan mode".
@@ -134,16 +144,32 @@ Resolution.
    `relais programme check docs/programmes/<slug>` exits 0 and
    `relais programme frontier docs/programmes/<slug>` lists at least one
    ticket.
-4. **Fan out research.** Start one run per research ticket. Wait for every
+4. **Fan out research.** Start one run per research ticket, as inspect runs
+   with no claim. Wait for every
    run, then write each Resolution, `status = "closed"`, and the
    `gist:` line yourself; the runs write nothing in the programme
    directory. Done when `check` exits 0.
-5. **Commit** through the `worktree-task` skill. Charting resolves nothing
-   but research.
+5. **Approve.** Print the overview, wrapped to 80 columns with no colour or
+   emoji: the Destination; the tickets in run order with their blockers; the
+   person's own hitl tickets; Not yet specified; Out of scope; and what the
+   research changed. Then ask with AskUserQuestion, options `Approve`,
+   `Request changes` and `Discard`:
+   - `Approve`: set `status = "approved"` and `approved = "<today>"`.
+   - `Request changes`: edit the map, then ask again.
+   - `Discard`: ask whether to keep the map as `abandoned` (findings on
+     record, why in `## Handoff`) or delete it.
+   - No answer leaves `status = "proposed"`.
+
+   A session with no person to ask prints the overview and stops with
+   `awaiting approval: set status = "approved" and approved = "YYYY-MM-DD" in <path>`.
+   Done when the map's status is approved, abandoned or deleted, or the
+   awaiting line is printed.
+6. **Commit** through the `worktree-task` skill. Charting resolves nothing
+   but research. The drive starts only once that commit is on origin/main.
 
 ## Resume a programme
 
-A programme is run only by a driver (ADR-0092). A request to work a ticket,
+A programme is run only by a driver. A request to work a ticket,
 to say what is next or to resume a programme drives that programme: there is
 no session that works one ticket on its own, and no `next:` prompt names one
 ticket. A ticket the person names starts first among the ready ones.
@@ -166,8 +192,8 @@ ticket. A ticket the person names starts first among the ready ones.
 ## Drive a programme
 
 Once the person approves a programme, that approval covers its tickets: no
-ticket plan is approved again, and no `next:` prompt waits for the person
-(ADR-0080). One **driver** session runs the map: it claims, starts each
+ticket plan is approved again, and no `next:` prompt waits for the person.
+One **driver** session runs the map: it claims, starts each
 ready ticket as its own independent session with `relais programme launch`,
 folds what the sessions report into the map, and clears itself whenever its
 context passes a bound, with sessions still running. A ticket session is
@@ -182,6 +208,11 @@ ticket; their recorded verdicts are the audit record.
    programme work ignores the closures on origin. Otherwise stop with one
    line, `cannot drive <map dir>: local programme work in <checkout>; land
    or push it, then drive again`.
+
+   Also refuse, before any claim, a map whose `relais programme list --json`
+   `status` is not approved, standing or legacy: stop with one line naming
+   the status, `cannot drive <map dir>: map is <status>` (proposed and
+   abandoned are the usual ones).
 
    Then adopt what runs: `relais programme launches <slug> --dir <dir>
    --json --prune` lists the sessions `relais programme launch` started for
@@ -265,6 +296,8 @@ ticket; their recorded verdicts are the audit record.
      then skip it this round.
    - 2: no session id, or the ticket is not open; stop the loop and report
      it.
+   - 8: the map is not approved (proposed, abandoned or invalid status);
+     skip the ticket, never retry.
    - any other exit, or a 1 or 3 without those words: report the stderr
      line and stop.
 
@@ -352,7 +385,8 @@ ticket; their recorded verdicts are the audit record.
    and the exact command or edit the person runs. End with exactly one
    closing line: work left for the person → ``safe to /clear; next: `resume <repo> <slug> drive: <ticket ids>` ``; only
    tickets not yet due → `safe to /clear; parked: next due <date>`; the
-   map done → none.
+   map done → none. With the map done, set `status = "done"` in the
+   driver's last Handoff PR.
 
 ### The ticket protocol
 
@@ -419,3 +453,10 @@ per drive; the rest are filed and listed in the summary. Then
 `relais programme check <dir>` exits 0, and step 1 runs again. An empty
 frontier does not end the drive while fog or follow-ups are unfiled:
 fog that stays unresolved is held or ruled out of scope, with its reason.
+
+## Abandon a programme
+
+Refuse while a claim on its tickets is live: release it first. Then set
+`status = "abandoned"` in the map's front matter, write why in `## Handoff`,
+and delete its `prog/` branches only once their merged or pushed work is
+confirmed.
