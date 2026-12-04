@@ -34,14 +34,14 @@ production on a real programme and its parallelism is measured.
 
 ## Handoff
 
-2026-12-03, wave 2 driven from one session (2026-12-01 to 12-03), with ticket agents run as subagents of the driver because the launcher did not exist when the wave began. Closed: t04, t05, t06, t07, t08, t09, t11, t12, t15, t16, t17, t18, t19, t20, t23, t24. Nothing is in flight and no ticket is held.
+2026-12-04, wave 3 driven from one session. Closed: t13, t21, t22. t14 is open and held.
 
-- **Live state:** the loop is built. `relais programme launch` starts a ticket as a detached session (t05, t11). `launches` and `wait` let a fresh driver adopt sessions after a clear (t11). `watch` says which sessions are alive and `--end-dead` frees the dead ones (t20). `capacity` says how many tickets may start (t24). The driver clears past 200k with sessions still running; there is no wave boundary (t11). The skills (`worktree-task`, `merge-when-green`, `tag-release`) end a driver with the drive line and a ticket with its report (t09, skills v0.31.1 through grh v0.16.10). Release notes are fragments under `changes/` (t18), and the map's Decisions come from each closure's `gist:` line (t19).
-- **Next, run together as launched sessions:** t13 (drive a real programme and measure it), t21 (the skill reads `watch` at each refill) and t22 (a watcher resumes a dead driver). This is the first drive on the launcher, so t13's relay-log proof of a live clear (steps in t11's Resolution) comes from this drive itself. Use relais newer than v0.100.0: v0.100.0 lacks `launches`, `wait`, `watch` and `capacity`.
-- **After them:** t14 needs t13.
-- **Accepted gaps:** the clear-relay log of a live driver clear has never been seen (t11). A record with no pid on Windows is judged by its launcher alone (t11). The cluster pool of `capacity` waits on agents-many-nodes and a pod launcher (t12). Follow-ups f65 (one shared liveness check, due 12-16) and f66 (`--end-dead` re-claim count, due 12-23) are filed in follow-ups.
-- **Host:** load ran 15 to 150 and memory went low enough for the harness to stop background waits. The push-gate suite takes 30 to 60 min. Known load flakes are listed in the relais inbox.
-- **Steps for the person:** about 484k leftover temp files under `/var/folders/.../T` make `relais doctor`'s stray scan take hours; deleting them is your call. The sweep reported five orphaned processes from relais runs (pids 7534, 56339, 61114, 64534, 88575), left alone.
+- **Live state:** the loop runs on the launcher. `relais programme watch` is read at each refill (t21). A launchd job installed by `relais install --watcher --write` resumes a dead driver within about 30 s (t22). t13 measured the first launcher drive: the relay cleared with no `disarm`, parallelism by PR-open spans was 1.00, and the peak was 2 of 3 because other sessions held host slots.
+- **Held: t14 ([Retire single-ticket leftovers](t14-retire-single-ticket-leftovers.md)).** It removes `namedTicket`, which needs a live `named.tickets` line in the clear-relay log. The installed plugin was 0.2.0 and logged `named: null`. greenbelay v6.23.2 (PR #378, release PR #380) ships clear-relay 0.3.0; `brew upgrade` and `greenbelay install --write` put 0.3.0 in place on 2026-12-04, but a running session keeps the old plugin until it restarts.
+- **Next:** relaunch t14 from a session started after 2026-12-04. Its proof is the relay log of a driver clear in a session that loaded 0.3.0: the `submit` line must hold `named.tickets`. The first clear after this handoff is such a session's start, so the proof comes from the clear after it.
+- **Accepted gaps:** as in the wave 2 handoff, plus the follow-ups f65 (due 12-16), f66 (due 12-23), f67 (due 12-11, the watcher's rollback check) and f68 (a failed resume logged; SIGTERM drivers).
+- **Host:** memory pressure killed the background `launch` waits twice on 12-03 and 12-04; the ticket sessions kept running and were adopted with `relais programme wait`.
+- **Steps for the person:** none new. The leftover temp files under `/var/folders/.../T` and the orphaned processes from wave 2 are still yours to clear.
 
 ## Not yet specified
 
