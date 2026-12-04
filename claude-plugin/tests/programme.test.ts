@@ -290,8 +290,6 @@ test('a clear runs no adopt; the successor reads with --previous', async ($: any
     'relais', 'programme', 'session', '--json', '--no-fetch', '--session', 'session-2', '--dir', '/repo', '--previous', 'session-1',
   ])
   expect(reads(engine)[1].init.timeoutMs).toBe(5000)
-  const { texts } = await paneTexts($, engine)
-  expect(texts.some(t => t.includes('not adopted'))).toBe(false)
 })
 
 test('a relais programme adopt command reads nothing again', async ($: any, on: any) => {

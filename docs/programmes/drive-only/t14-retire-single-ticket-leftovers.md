@@ -32,7 +32,7 @@ gist: the one-ticket reservation path, the shared-state `reserve_handoff` and `p
 
 | Removed | Proof |
 |---|---|
-| `claim::Intent` (with `Reserve`), the reserve arms of `next_in`/`next_anywhere`, step 0's own-handoff re-pick | `next` takes no intent. `cargo build --all-targets --features conformance` passes with no unused warnings. `next_names_the_drive_…_and_reserves_nothing` passes. |
+| `claim::Intent` (with `Reserve`), the reserve arms of `next_in`/`next_anywhere`, step 0's own-handoff re-pick (`rules::own_handoff`), `SlugLock::held_ids`, and the CLI's `Reservation` enum (a pasted retry no longer repeats `--claim`) | `next` takes no intent. `cargo build --all-targets --features conformance` passes with no unused warnings. `next_names_the_drive_…_and_reserves_nothing` passes. |
 | The `claim::Reservations` trait, `EmptyProgramme`, `shared_state::node::NodeReservations`, `node::reserve_handoff`, `node::reserve_in_empty_programme`, `SlugLock::reserve_in_empty_programme` | The same build, with no caller left. |
 | `SharedState::reserve_handoff` and its implementations in `local.rs`, `fake.rs` and `cli/decide.rs`, its conformance cases, and the fake's handoff-hold takeover | The same build. No `SharedState` implementation exists outside relais (grep of `~/Developer/Perso`). |
 | `relais programme adopt` | `programme_adopt_is_gone_and_exits_2_as_an_unrecognized_subcommand`. The built binary prints `unrecognized subcommand 'adopt'` and exits 2. |

@@ -54,8 +54,7 @@ use self::programme::{
     release_command as programme_release_command, session_command as programme_session_command,
     show_command as programme_show_command, wait_command as programme_wait_command,
     watch_command as programme_watch_command, Fetch, Format, LaunchArgs as ProgrammeLaunchArgs,
-    LaunchesArgs as ProgrammeLaunchesArgs, Listing, Reservation as ProgrammeReservation,
-    WatchArgs as ProgrammeWatchArgs,
+    LaunchesArgs as ProgrammeLaunchesArgs, Listing, WatchArgs as ProgrammeWatchArgs,
 };
 use self::protocol::{announce_unstarted, open_protocol};
 use self::recipe::{
@@ -2004,7 +2003,7 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 json,
             } => programme_next_command(
                 from.as_deref(),
-                ProgrammeReservation::from_claim_flag(claim),
+                claim,
                 root.as_deref(),
                 session.as_deref(),
                 Format::from_json_flag(json),

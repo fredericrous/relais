@@ -666,15 +666,6 @@ impl SlugLock<'_> {
         }
     }
 
-    /// The ids this programme's claims hold at `now`, read under the lock.
-    pub fn held_ids(&self, now: i64) -> Result<BTreeSet<String>, ClaimError> {
-        Ok(read_all(&self.dir)?
-            .into_iter()
-            .filter(|(_, record)| held(record, now))
-            .map(|(id, _)| id)
-            .collect())
-    }
-
     /// Moves this programme's `work` claims of `session` to `now`.
     fn refresh_work(&self, session: &str, now: i64) -> Result<usize, ClaimError> {
         let mut refreshed = 0;
@@ -833,6 +824,8 @@ impl SlugLock<'_> {
     }
 
     /// Writes a `handoff` claim on `id` unless it is held; whether it was written.
+    /// No command writes this kind any more (drive-only t14): it is kept as the
+    /// fixture writer for the tests of the kind's readers, and goes with the kind.
     pub fn reserve_handoff(
         &self,
         id: &str,

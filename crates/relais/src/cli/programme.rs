@@ -1886,26 +1886,11 @@ pub(crate) fn release_command(
     }
 }
 
-/// Whether `next` only names a ticket or also claims it for the session.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Reservation {
-    Look,
-    Claim,
-}
-
-impl Reservation {
-    pub(crate) fn from_claim_flag(claim: bool) -> Self {
-        if claim {
-            Self::Claim
-        } else {
-            Self::Look
-        }
-    }
-}
-
+/// `deprecated_claim`: the hidden `--claim` was passed; it reserves nothing
+/// and only prints a notice on stderr.
 pub(crate) fn next_command(
     from: Option<&str>,
-    reservation: Reservation,
+    deprecated_claim: bool,
     root: Option<&Path>,
     session: Option<&str>,
     format: Format,
@@ -1922,10 +1907,11 @@ pub(crate) fn next_command(
     // A drive line names the programme and its ready tickets; the driver
     // claims each ticket under the session it starts for it (ADR-0092), so
     // `--claim` is read for old callers and reserves nothing.
-    if reservation == Reservation::Claim {
-        let _ = std::io::Write::write_all( // closed stderr must not panic a deprecation notice
-            &mut std::io::stderr(),
-            b"relais: next --claim is deprecated: it reserves nothing; claim each ticket with relais programme claim <slug> <id>\n",
+    if deprecated_claim {
+        // A closed stderr must not panic a deprecation notice.
+        let _ = writeln!(
+            std::io::stderr(),
+            "relais: next --claim is deprecated: it reserves nothing; claim each ticket with relais programme claim <slug> <id>"
         );
     }
     let root = match root {
@@ -2007,14 +1993,11 @@ pub(crate) fn next_command(
         }
         None => None,
     };
-    // The same command, so a pasted retry claims for the same session.
+    // The same command, without the deprecated `--claim`, so a pasted retry
+    // reads for the same session.
     let retry = format!(
-        "relais programme next{}{} --root {}{}{}",
+        "relais programme next{} --root {}{}{}",
         from.map_or_else(String::new, |(repo, slug)| format!(" --from {repo}:{slug}")),
-        match reservation {
-            Reservation::Claim => " --claim",
-            Reservation::Look => "",
-        },
         shell_quote(&root.to_string_lossy()),
         session.map_or_else(String::new, |id| format!(" --session {}", shell_quote(id))),
         match format {

@@ -190,8 +190,8 @@ pub trait SharedState: Send + Sync {
     /// stays lapsed; nothing is refused.
     fn renew_tickets(&self, holder: &Principal) -> Result<(), SharedStateError>;
 
-    /// Give back every `work` hold `holder` has (its session ended); its
-    /// `handoff` holds stay, as the claim files keep them.
+    /// Give back every `work` hold `holder` has (its session ended). The
+    /// shared side holds no `handoff` any more; an older claim file's stays.
     fn release_tickets(&self, holder: &Principal) -> Result<(), SharedStateError>;
 
     /// The shared half of claiming a successor intent for `run`.

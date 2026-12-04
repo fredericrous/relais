@@ -317,8 +317,7 @@ pub struct Pick {
     pub id: String,
     pub name: String,
     /// Every ticket the programme may start now, `(id, name)` in frontier
-    /// order, the chosen one first. A reservation lists only the ticket it
-    /// reserved.
+    /// order, the chosen one first.
     pub ready: Vec<(String, String)>,
 }
 

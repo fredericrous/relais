@@ -1155,6 +1155,7 @@ fn next_help_hides_the_deprecated_claim_flag() {
         text(&out.stdout)
     );
     let listing = world.run(&["--help"]);
+    assert_eq!(listing.status.code(), Some(0), "{}", text(&listing.stderr));
     assert!(
         !text(&listing.stdout).contains("adopt"),
         "{}",

@@ -102,11 +102,12 @@ does **not** type-check `register.ts`; the tests carry the behaviour.
   `release` or `next`. Each reply is bound to the session that asked and to
   the newest read; an older one is dropped. After a `/clear`, the
   successor's read passes `--previous <session>`, so the view can still name
-  a `handoff` claim of the ended session; nothing takes it over. An older relais (exit 2,
-  `unrecognized subcommand 'session'`) gives one dim row, `programme view needs
-  a newer relais · relais install`, and is not asked again; exit 1 keeps the
-  last view with one dim note. The first read of a session opens the pane
-  unasked; the status line carries `▶ <slug> <ticket>` when no run is live.
+  a `handoff` claim of the ended session; nothing takes it over. An older
+  relais (exit 2, `unrecognized subcommand 'session'`) gives one dim row,
+  `programme view needs a newer relais · relais install`, and is not asked
+  again; exit 1 keeps the last view with one dim note. The first read of a
+  session opens the pane unasked; the status line carries `▶ <slug>
+  <ticket>` when no run is live.
   A session with no claim gets no new row. Under row pressure the window
   shrinks to head, current and counts, then to the current row.
 - **Before /clear.** After a `/clear` the pane shows what the ended

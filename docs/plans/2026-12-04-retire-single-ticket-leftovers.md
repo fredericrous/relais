@@ -116,6 +116,9 @@ release that drops it.
   changelogs aside) finds callers only in relais itself; the other hits are
   copies of the decisions pack.
 
+- 2026-12-04 — `rules::own_handoff` and `SlugLock::held_ids` were removed too. Both were reached only by `Intent::Reserve` (step 0's re-pick and the reserve arm). The kept readers never called them, so "Non-goals" listed `own_handoff` among the readers by mistake.
+- 2026-12-04 — F4b, round 1: all five approve-with-changes. Taken: SPEC's leftover `adopt` clause, the dead `held_ids`, stale comments, the `Reservation` enum replaced by a bool, the retry line no longer repeating `--claim`, the fixture-only note on `reserve_handoff`, the exit-code check on `programme --help`, the plugin test's dead assertion, and the README wrap. Not taken: filtering legacy `adopt` events out of the plugin's event list. The status counters skip unknown kinds, and the list scrolls them out at 200 entries.
+
 ## Verification
 
 - The built binary, `relais programme next --claim --from relais:drive-only`
@@ -136,12 +139,13 @@ release that drops it.
   removed code to reach. `cargo clippy -D warnings`, `cargo test -p relais`,
   and the plugin tests (`bun test` in `claude-plugin`) all pass, with the plugin's typecheck (`tsc --noEmit` or its script) clean, since bun does not check types.
 - `git grep -n -E 'Intent::Reserve|NodeReservations|reserve_in_empty_programme|programme adopt|ticket not adopted|\badopt\b' -- crates claude-plugin docs/SPEC.md docs/shared-state.md`
-  → no hits outside the test files.
+  → hits only in the test files' negative cases and in SPEC.md's "`adopt` … is gone" sentence. `adopt` in the admission code is a different word.
 
 ## Outcome
 
 - Phase 1 (`53f40ce43`) removed the reservation path, the shared-state `reserve_handoff` and `programme adopt`. `cargo build -p relais --all-targets --features conformance` is clean, with no warnings.
 - Phase 2 (`6c404c0b5`) removed the plugin's adoption. `claude plugin validate` passes, and `scripts/plugin-test.sh` runs 598 pass, 0 fail. The plugin has no tsconfig and no typecheck script; `validate` loads the hooks module.
+- After the F4b fixes, `cargo clippy -p relais --all-targets --features conformance -D warnings` is clean, and `cargo test -p relais --features conformance` passes for `programme_claims` and `programme_session` and the lib filters `programme::claim`, `shared_state`, `hook::respond` and `cli::programme`. The push gate runs the whole suite.
 - Phase 3 added the docs, the fragment `changes/retire-single-ticket-leftovers.md` and the ticket's Resolution.
 - The session that wrote phases 1 and 2's plan died after phase 1. A relaunched session (b77b2ed7) continued in the same worktree.
 
