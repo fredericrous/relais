@@ -63,10 +63,11 @@ amont-quiet = "1.60"
 # with greengate (4.13.0: the journal's holders and release lines, which
 # relais's tests read; 5.4: the held-marker reader, amont t15; 5.5: the paced
 # wait; 6.2: the reader refuses the bare `held`, t15 phase 3, so the floor
-# never goes back below 6.2 once greengate 6.2 is installed). If greengate
+# never goes back below 6.2 once greengate 6.2 is installed; 6.12: `LineClock`
+# and `wait_in_line_clocked`, the stall clock seam, f11). If greengate
 # stopped publishing it, relais would pin the last version: the queue is a
 # small directory protocol, vendorable.
-greenharness-slots = "6.2"
+greenharness-slots = "6.12"
 
 # The lowest layer (ids, contract, acceptance, money, procs, protocol, ...), cut
 # out of this crate by relais-modularise t08.
