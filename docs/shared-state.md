@@ -26,7 +26,6 @@ back to an older relais.
 |---|---|
 | machine settings | every command that reads them through the CLI's `load_machine` (`relais run`, `trust`, `plan`, `replay`, `learn`, ...), the recipe tuning bounds, the `[pricing]` table, the hook's admission settings, `relais native router-state` and `router-observe` |
 | programme ticket claim | `relais programme claim` |
-| handoff reservation | `relais programme next --claim` |
 | a session's work holds renewed or given back | `relais programme claim` (renew), the hook on a resumed `SessionStart` (renew) and on `SessionEnd` (give back) |
 | successor intent claim and release | `relais run --intent` |
 | decision answer, with or without a successor intent | `relais decide` (every answer that closes a decision: approve, reject, revise, `salvaged` and the others) |
@@ -342,33 +341,13 @@ stderr stay empty: a second exception to "stdout is never empty".
   stale epoch is `lease_lost`, a late settle is never refused, a reserve
   beyond a granted slice is refused, a ticket has one holder, an intent is
   claimed once, a registry swap and a rollback compare first, a session's
-  end gives back its work holds and keeps its handoff reservations (and a
-  reservation is never made over a held ticket), a handoff reservation
-  retried by its own holder is reserved again while another holder's is
-  refused, a claim file that already holds a handoff keeps its shared hold,
-  publish replays idempotently by node and sequence, and a fresh
-  state is online and empty. A primary runs
+  end gives back its work holds, publish replays idempotently by node and
+  sequence, and a fresh state is online and empty. A primary runs
   `run_all_with_clock(make, advance)` instead: it adds the checks only a
-  primary holds to (a decision grant lapses; a primary refuses another
-  holder's reservation with `Held`, naming the reserver; a reservation's hold
-  ends `HANDOFF_HOLD_SECS` after its last grant, not its first).
-- The programme claims have three session-wide operations beside the
-  per-ticket ones: `reserve_handoff` (a `handoff` hold for the next
-  session, `HANDOFF_HOLD_SECS`, taken over by any session's `work` claim;
-  a retry by its own holder, a `next --claim` whose claim file was never
-  written, is answered again, and a primary moves the hold's end to
-  `HANDOFF_HOLD_SECS` after the retry (`run_all_with_clock` checks it; `run_all`
-  alone does not tie a primary to that, so a primary passes both); a node
-  whose claim file already holds the holder's `handoff` keeps that shared hold
-  when asked again, and moves the file's hold end with it (when that renewal
-  fails, the node gives the shared hold back and returns the claim error: the
-  file keeps its old end, so the node's own sessions stay refused until then
-  while another node's holder can be granted, and a failed write leaves a
-  `refresh` line in the claims log for a renewal that did not happen: a line
-  records an attempt); another holder is refused while it lasts, with `Held` from a
-  primary or by the claim file under `LocalState`),
-  `renew_tickets` and `release_tickets` (every `work` hold of one holder,
-  for a resumed session and a session end). The hook calls them with no
+  primary holds to (a decision grant lapses).
+- The programme claims have two session-wide operations beside the
+  per-ticket ones, `renew_tickets` and `release_tickets` (every `work` hold
+  of one holder, for a resumed session and a session end). The hook calls them with no
   lease in hand, so they are keyed by the holder, never fenced, and never
   refused for a hold already gone.
 - The hook reads the admission settings and runs its claim passes through

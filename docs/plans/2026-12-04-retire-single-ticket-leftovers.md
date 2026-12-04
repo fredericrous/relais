@@ -99,9 +99,9 @@ writer, `relais programme claim`.
 All three phases land in one PR, so the plugin stops calling `adopt` in the
 release that drops it.
 
-- [ ] Phase 1 — the CLI and library path: `crates/relais/src/cli/mod.rs`, `crates/relais/src/cli/programme.rs`, `crates/relais/src/cli/decide.rs`, `crates/relais/src/programme/claim.rs`, `crates/relais/src/programme/claim/store.rs`, `crates/relais/src/programme/claim/rules.rs`, `crates/relais/src/shared_state/mod.rs`, `crates/relais/src/shared_state/node.rs`, `crates/relais/src/shared_state/local.rs`, `crates/relais/src/shared_state/fake.rs`, `crates/relais/src/shared_state/conformance.rs`, `crates/relais/src/hook/respond.rs`, `crates/relais/tests/programme_claims.rs`, `crates/relais/tests/programme_session.rs`
-- [ ] Phase 2 — the plugin's adoption (removes `memory.adopt`, `adoptPrevious`, `adoptOnce`, `adoptNote`, `OLDER_ADOPT`, `ADOPT_GIVE_UP_MS`, `READ_FLOOR_MS`, the `Adoption` type, the `adopt` event kind and the `adopt` word in `PROGRAMME_COMMAND`; keeps `memory.previous` and the `--previous` argument of the session read; the read bound becomes a flat `PROGRAMME_BOUND_MS`; new tests: after a clear no `adopt` run happens and the read still carries `--previous`, and `isProgrammeCommand` rejects `relais programme adopt`): `claude-plugin/hooks/programme.ts`, `claude-plugin/hooks/store.ts`, `claude-plugin/hooks/events.ts`, `claude-plugin/tests/programme.test.ts`, `claude-plugin/README.md`
-- [ ] Phase 3 — text and notes: `docs/SPEC.md` (its `programme` text and exit codes), `docs/shared-state.md`, the README's adopt paragraph replaced by one sentence (after `/clear` the plugin reads the view with `--previous`), a fragment under `changes/` (`amont changelog new`) naming `programme adopt` removed, `next --claim` hidden, and the removed `SharedState::reserve_handoff`, and the ticket's Resolution `docs/programmes/drive-only/t14-retire-single-ticket-leftovers.md`
+- [x] Phase 1 — the CLI and library path: `crates/relais/src/cli/mod.rs`, `crates/relais/src/cli/programme.rs`, `crates/relais/src/cli/decide.rs`, `crates/relais/src/programme/claim.rs`, `crates/relais/src/programme/claim/store.rs`, `crates/relais/src/programme/claim/rules.rs`, `crates/relais/src/shared_state/mod.rs`, `crates/relais/src/shared_state/node.rs`, `crates/relais/src/shared_state/local.rs`, `crates/relais/src/shared_state/fake.rs`, `crates/relais/src/shared_state/conformance.rs`, `crates/relais/src/hook/respond.rs`, `crates/relais/tests/programme_claims.rs`, `crates/relais/tests/programme_session.rs`
+- [x] Phase 2 — the plugin's adoption (removes `memory.adopt`, `adoptPrevious`, `adoptOnce`, `adoptNote`, `OLDER_ADOPT`, `ADOPT_GIVE_UP_MS`, `READ_FLOOR_MS`, the `Adoption` type, the `adopt` event kind and the `adopt` word in `PROGRAMME_COMMAND`; keeps `memory.previous` and the `--previous` argument of the session read; the read bound becomes a flat `PROGRAMME_BOUND_MS`; new tests: after a clear no `adopt` run happens and the read still carries `--previous`, and `isProgrammeCommand` rejects `relais programme adopt`): `claude-plugin/hooks/programme.ts`, `claude-plugin/hooks/store.ts`, `claude-plugin/hooks/events.ts`, `claude-plugin/tests/programme.test.ts`, `claude-plugin/README.md`
+- [x] Phase 3 — text and notes: `docs/SPEC.md` (its `programme` text and exit codes), `docs/shared-state.md`, the README's adopt paragraph replaced by one sentence (after `/clear` the plugin reads the view with `--previous`), a fragment under `changes/` (`amont changelog new`) naming `programme adopt` removed, `next --claim` hidden, and the removed `SharedState::reserve_handoff`, and the ticket's Resolution `docs/programmes/drive-only/t14-retire-single-ticket-leftovers.md`
 
 ## Decision log
 
@@ -120,24 +120,29 @@ release that drops it.
 
 - The built binary, `relais programme next --claim --from relais:drive-only`
   → exit 0, the drive line on stdout, the deprecation notice on stderr only;
-  `tests/programme_claims.rs` keeps its notice test → …
+  `tests/programme_claims.rs` keeps its notice test → exit 22 on drive-only, whose only open ticket is t14 and held, so `parked` is printed; the stderr is only the notice that names `relais programme claim <slug> <id>`.
 - `relais programme adopt --previous x` → exit 2, empty stdout, clap's
   `unrecognized subcommand` on stderr; a new `tests/programme_claims.rs` case
-  asserts it → …
+  asserts it → exit 2, 0 bytes of stdout, `error: unrecognized subcommand 'adopt'`; `programme_adopt_is_gone_and_exits_2_as_an_unrecognized_subcommand`.
 - `relais programme --help` lists no `adopt`, and `next --help` no `--claim`
-  → …
+  → 0 and 0 matches.
 - `relais programme next --from relais:drive-only | head -1` → exit 0,
-  empty stderr → …
+  empty stderr → with `pipefail` and `head -c0`: exit 22 (parked, as above), 0 bytes of stderr.
 - The ticket's Resolution lists each removed path with what proves nothing
   reaches it: a compile error for the library items, the exit-2 test for
-  `adopt`, the plugin's no-adopt test → …
+  `adopt`, the plugin's no-adopt test → written in the ticket file.
 - After each removal, `cargo build -p relais --all-targets --features conformance`
   with no unused warnings. This proves nothing was left behind for the
   removed code to reach. `cargo clippy -D warnings`, `cargo test -p relais`,
   and the plugin tests (`bun test` in `claude-plugin`) all pass, with the plugin's typecheck (`tsc --noEmit` or its script) clean, since bun does not check types.
 - `git grep -n -E 'Intent::Reserve|NodeReservations|reserve_in_empty_programme|programme adopt|ticket not adopted|\badopt\b' -- crates claude-plugin docs/SPEC.md docs/shared-state.md`
-  → no live hits → …
+  → no hits outside the test files.
 
 ## Outcome
+
+- Phase 1 (`53f40ce43`) removed the reservation path, the shared-state `reserve_handoff` and `programme adopt`. `cargo build -p relais --all-targets --features conformance` is clean, with no warnings.
+- Phase 2 (`6c404c0b5`) removed the plugin's adoption. `claude plugin validate` passes, and `scripts/plugin-test.sh` runs 598 pass, 0 fail. The plugin has no tsconfig and no typecheck script; `validate` loads the hooks module.
+- Phase 3 added the docs, the fragment `changes/retire-single-ticket-leftovers.md` and the ticket's Resolution.
+- The session that wrote phases 1 and 2's plan died after phase 1. A relaunched session (b77b2ed7) continued in the same worktree.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,lang:typescript,tui,unix body-sha=b1b45fd76443 -->
