@@ -89,7 +89,7 @@ role `driver` and a canonical uuid id:
    non-blocking lock on `resumed/<uuid>.lock`, so a manual run and the job
    cannot both resume; a busy lock is `busy <uuid>: another watch is deciding its resume`, stderr only, never logged.
    - `<state>/watch/no-resume/<uuid>` exists (the person's opt-out, a
-     plain `touch`): no resume; action `skipped <uuid>: no-resume`.
+     plain `touch`): no resume; with `--end-dead`, action `skipped <uuid>: no-resume` and its claims are freed; under `--resume` alone nothing is said and the claims stay.
    - `last_at` under 10 minutes ago: no resume; `waiting <uuid>: resumed
      <n> min ago`, on stderr only, never in the log.
    - `count` already 3 within 24 h: no resume; `gave up <uuid>: resumed 3
@@ -139,7 +139,7 @@ or `--all`, is also appended to `<state>/watch/actions.log` as one line:
 the session's ticket ids appended as `tickets=<a,b>`. `\n` and `\r` inside `<text>` (spawn errors, cwd) are escaped so a line is
 always one line. Opened with `O_APPEND`, one `write` per line. A tick with nothing to act on writes
 nothing. The line format is the contract f66 reads; stamps and
-`resumes/*` older than 7 days are pruned by each tick. A log that cannot be written is said on stderr and does not
+`resumes/*` older than 7 days are pruned by each tick, and `launchd.err` is emptied past 1 MiB. A log that cannot be written is said on stderr and does not
 change the exit status. A successful `install --watcher --write` prints
 `tail -f <state>/watch/actions.log` and the `launchd.err` path. Every
 tick, quiet or not, touches `<state>/watch/last-tick`, so a quiet job can
@@ -178,7 +178,7 @@ error, now naming both.
   schedule relais programme watch --all --end-dead --resume every 60 s
   with cron or a systemd timer`.
 
-**Exit codes.** 0: ran, including `waiting`, `gave up`, `freed`, `skipped`; 1: any `failed` or a bad spawn; 2: usage; 3: foreign plist conflict. The per-slug exit codes are unchanged.
+**Exit codes.** 0: ran, including `waiting`, `gave up`, `freed`, `skipped`; 1: any `failed`, a bad spawn, or a programme under `--all` that cannot be read (the others are still acted on); 2: usage; 3: foreign plist conflict. The per-slug exit codes are unchanged.
 
 ## Phases
 
