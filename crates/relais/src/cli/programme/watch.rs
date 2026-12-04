@@ -256,20 +256,38 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
         }
     };
     let host = Host::locate();
+    let acting = args.end_dead || args.resume;
     let mut listed: Vec<Listed> = Vec::new();
+    let mut failed = false;
     for (at, programme) in programmes.iter().enumerate() {
-        for watched in watched_now(&store, &programme.key, now)? {
-            listed.push(Listed {
-                programme: at,
-                row: observe(&host, &store, watched, now),
-            });
+        match watched_now(&store, &programme.key, now) {
+            Ok(rows) => {
+                for watched in rows {
+                    listed.push(Listed {
+                        programme: at,
+                        row: observe(&host, &store, watched, now),
+                    });
+                }
+            }
+            // One unreadable programme must not stop the others' resumes.
+            Err(error) if scope == Scope::All && acting => {
+                eprintln!("relais: {}: {error}", programme.slug);
+                failed = true;
+            }
+            Err(error) => return Err(error),
         }
     }
-    print_stdout(&render(&listed, &programmes, scope, args.format))?;
+    if let Err(error) = print_stdout(&render(&listed, &programmes, scope, args.format)) {
+        // A closed stdout must not skip the actions the job exists for.
+        if !acting {
+            return Err(error);
+        }
+        eprintln!("relais: could not write the listing: {error}");
+    }
     if listed.is_empty() && scope == Scope::One && args.format == Format::Text {
         eprintln!("no sessions hold a work claim in {}", programmes[0].slug);
     }
-    if !args.end_dead && !args.resume {
+    if !acting {
         return Ok(CliOutcome::Accepted);
     }
     let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
@@ -289,7 +307,6 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
         end_dead: args.end_dead,
         resume: args.resume,
     };
-    let mut failed = false;
     let mut log = Vec::new();
     for dead in dead_sessions(&listed) {
         // One session's error is that session's `failed` line: the others
@@ -505,7 +522,14 @@ impl Actor<'_> {
         if rules::opt_out_path(self.watch, &session).exists() {
             // Not resumed; a dead driver's claims are freed as any dead
             // session's, so the opt-out is said once.
-            return Ok((vec![Action::OptedOut { session }], true));
+            // Said (and logged) only when it frees: under `--resume` alone it
+            // would repeat every tick.
+            let said = if self.end_dead {
+                vec![Action::OptedOut { session }]
+            } else {
+                Vec::new()
+            };
+            return Ok((said, self.end_dead));
         }
         let stamp_file = rules::stamp_path(self.watch, &session);
         let stamp = rules::read_stamp(&stamp_file);

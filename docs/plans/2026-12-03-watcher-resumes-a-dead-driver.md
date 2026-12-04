@@ -87,13 +87,13 @@ role `driver` and a canonical uuid id:
    old.
    The read, the checks and the write run under an exclusive
    non-blocking lock on `resumed/<uuid>.lock`, so a manual run and the job
-   cannot both resume; a busy lock is `waiting`.
+   cannot both resume; a busy lock is `busy <uuid>: another watch is deciding its resume`, stderr only, never logged.
    - `<state>/watch/no-resume/<uuid>` exists (the person's opt-out, a
      plain `touch`): no resume; action `skipped <uuid>: no-resume`.
    - `last_at` under 10 minutes ago: no resume; `waiting <uuid>: resumed
      <n> min ago`, on stderr only, never in the log.
    - `count` already 3 within 24 h: no resume; `gave up <uuid>: resumed 3
-     times in 24 h`, logged once (the stamp records `gave_up_at`); with
+     times in 24 h; resume it with: claude --resume <uuid>`, logged once (the stamp records `gave_up_at`); with
      `--end-dead` its claims are then freed as a ticket's are.
    - otherwise the stamp is written first (atomically, before the spawn,
      so a crash after the spawn cannot resume twice; a spawn that then
@@ -128,14 +128,14 @@ role `driver` and a canonical uuid id:
    skill's Drive loop at step 0.`
 
 A dead driver row is never freed by `--end-dead` when `--resume` is
-given, except after `gave up` or `failed` above: freeing first would leave
+given, except after `gave up`, `failed` or the opt-out above: freeing first would leave
 the resume's SessionStart refresh nothing to refresh. Without `--resume`,
 `--end-dead` behaves as today.
 
 **Action log.** Every action of `--end-dead` or `--resume`, under a slug
 or `--all`, is also appended to `<state>/watch/actions.log` as one line:
 `<ISO 8601 UTC> <slug> <text>` (one line per slug), `<text>` being the stderr line (`freed`,
-`skipped`, `lock busy`, `failed`, `resumed`, `gave up`) with
+`skipped`, `lock busy` (the claim store's lock during a free), `failed`, `resumed`, `gave up`) with
 the session's ticket ids appended as `tickets=<a,b>`. `\n` and `\r` inside `<text>` (spawn errors, cwd) are escaped so a line is
 always one line. Opened with `O_APPEND`, one `write` per line. A tick with nothing to act on writes
 nothing. The line format is the contract f66 reads; stamps and
@@ -222,8 +222,8 @@ error, now naming both.
 - Phase 1: fake `claude` (`RELAIS_LAUNCHER`) on a driver whose registry file names a gone pid, `watch --all --end-dead --resume` → one spawn, cwd = the registry's, argv `-p <prompt> --resume <uuid> --output-format json --permission-mode bypassPermissions`, no `--session-id`/`-n`; claim kept; one `resumed` log line ending `tickets=t2`; `last-tick` touched → as expected (`a_dead_driver_is_resumed_once_then_waits_then_is_given_up_and_freed`).
 - Phase 1: second tick within 10 min → `waiting <uuid>: resumed 0 min ago` on stderr, no spawn, no new log line; stamp `count` 3 → `gave up` then `freed … 1 claims`, both logged → as expected (same test).
 - Phase 1: the 24 h window reset, `gave up` said once (`gave_up_at`), stamp round trip, log line escaping, pruning that spares locks → unit tests in `watch/resume.rs`, pass.
-- Phase 1: two watchers at once → not runnable: each one's `pgrep -f <uuid>` finds the other's `pgrep`, so both read the driver `alive` (safe). Replaced: a held `resumed/<uuid>.lock` → `waiting`, no spawn; released → one spawn, and the fake outlives the watcher (`pgrep` finds it after exit) → pass.
-- Phase 1: opt-out marker → `skipped <uuid>: no-resume`, no spawn, claim kept; no registry cwd and a cwd-less transcript → `failed <uuid>: no working directory; resume it with: claude --resume <uuid>`, exit 1, freed; no transcript → `failed <uuid>: no transcript to resume`, freed, no stamp → pass.
+- Phase 1: two watchers at once → not runnable: each one's `pgrep -f <uuid>` finds the other's `pgrep`, so both read the driver `alive` (safe). Replaced: a held `resumed/<uuid>.lock` → `busy`, no spawn; released → one spawn, and the fake outlives the watcher (`pgrep` finds it after exit) → pass.
+- Phase 1: opt-out marker → `skipped <uuid>: no-resume`, no spawn, claims freed under `--end-dead` (said and logged only then, so `--resume` alone does not repeat it every tick); no registry cwd and a cwd-less transcript → `failed <uuid>: no working directory; resume it with: claude --resume <uuid>`, exit 1, freed; no transcript → `failed <uuid>: no transcript to resume`, freed, stamped (the attempt counts) → pass.
 - Phase 1: `--all` text row → `p\t<session>\tdriver\talive\t-\tt2`, no stderr, no `watch/` written by a listing; per-slug JSON has no `programme` key; `--all p` and bare `watch` exit 2; t20's seven watch tests unchanged and passing → pass.
 - Phase 1: one `--all --end-dead --resume` tick over 20 programmes → first 10.6 s live, 34 s dead (load 11), from a walk of `~/.claude/projects` (7.2 GB, 1,397 dirs) per session read; after the review, one indexed walk per tick: 2.4 s live, 4.2 s dead (load 5: each before figure at load 11, each after at load 5, not like for like) → pass.
 - Phase 2: `install --watcher` preview, temp `HOME`, fake `RELAIS_LAUNCHCTL` → plist on stdout, the relais on `PATH`, commands with the uid expanded, last line `to apply, run: relais install --watcher --write`, no file, no launchctl call; `--write` → file written, `bootout` (fake exits 113) then `bootstrap`; foreign file → exit 3, untouched, no call; bootstrap exit 5 → exit 1; uninstall preview keeps it, `--write` boots out and removes it; bare `install` → exit 2 naming `--watcher`; `plutil -lint` passes → pass.

@@ -116,7 +116,7 @@ pub fn resumed(stamp: Option<&Stamp>, now: i64) -> Stamp {
     match current(stamp, now) {
         Some(stamp) => Stamp {
             last_at: now,
-            count: stamp.count + 1,
+            count: stamp.count.saturating_add(1),
             ..stamp
         },
         None => Stamp {
@@ -278,6 +278,11 @@ pub fn append_log(path: &Path, lines: &[String]) -> io::Result<()> {
 /// [`PRUNE_AFTER_SECS`] before `now`. Lock files and anything unreadable
 /// are left alone.
 pub fn prune(watch: &Path, now: i64) {
+    // The job's stderr takes a `waiting` line a tick: start it over past 1 MiB.
+    let err = watch.join("launchd.err");
+    if std::fs::metadata(&err).is_ok_and(|meta| meta.len() > 1 << 20) {
+        let _ = std::fs::write(&err, b""); // best effort: the next tick tries again
+    }
     for dir in [watch.join("resumed"), resumes_dir(watch)] {
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
