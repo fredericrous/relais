@@ -42,8 +42,6 @@ struct Row {
     epoch: u64,
     expires_at: i64,
     claimed_at: i64,
-    /// A `handoff` reservation, not a `work` hold.
-    handoff: bool,
 }
 
 #[derive(Debug, Default)]
@@ -247,7 +245,6 @@ impl FakeState {
             epoch: 0,
             expires_at: 0,
             claimed_at: now,
-            handoff: false,
         });
         if let Some(current) = &row.holder {
             if current != holder && row.expires_at > now {
@@ -477,55 +474,9 @@ impl SharedState for FakeState {
     }
 
     fn claim_ticket(&self, request: &TicketRequest) -> Result<TicketAnswer, SharedStateError> {
-        let resource = request.resource();
-        // A handoff reservation is taken over by the next session's work
-        // claim, whoever reserved it.
-        if let Some(row) = self.lock().rows.get_mut(&resource) {
-            if row.handoff {
-                row.holder = None;
-                row.expires_at = 0;
-            }
-        }
         Ok(
-            match self.try_acquire(resource.clone(), &request.holder, TICKET_TTL_SECS)? {
-                Ok(lease) => {
-                    if let Some(row) = self.lock().rows.get_mut(&resource) {
-                        row.handoff = false;
-                    }
-                    TicketAnswer::Granted(lease)
-                }
-                Err((holder, age_secs)) => TicketAnswer::Held { holder, age_secs },
-            },
-        )
-    }
-
-    fn reserve_handoff(&self, request: &TicketRequest) -> Result<TicketAnswer, SharedStateError> {
-        self.online()?;
-        let now = self.now();
-        let resource = request.resource();
-        // A held ticket is never reserved, except again by the holder of
-        // its own reservation (a retried `next --claim` whose claim file
-        // was never written): the claim file refuses the rest the same.
-        if let Some(row) = self.lock().rows.get(&resource) {
-            if let Some(holder) = &row.holder {
-                let own_reservation = row.handoff && *holder == request.holder;
-                if row.expires_at > now && !own_reservation {
-                    return Ok(TicketAnswer::Held {
-                        holder: holder.clone(),
-                        age_secs: (now - row.claimed_at).max(0) as u64,
-                    });
-                }
-            }
-        }
-        let ttl = crate::programme::claim::HANDOFF_HOLD_SECS;
-        Ok(
-            match self.try_acquire(resource.clone(), &request.holder, ttl)? {
-                Ok(lease) => {
-                    if let Some(row) = self.lock().rows.get_mut(&resource) {
-                        row.handoff = true;
-                    }
-                    TicketAnswer::Granted(lease)
-                }
+            match self.try_acquire(request.resource(), &request.holder, TICKET_TTL_SECS)? {
+                Ok(lease) => TicketAnswer::Granted(lease),
                 Err((holder, age_secs)) => TicketAnswer::Held { holder, age_secs },
             },
         )
@@ -537,7 +488,6 @@ impl SharedState for FakeState {
         let now = self.now();
         for (resource, row) in self.lock().rows.iter_mut() {
             if matches!(resource, ResourceId::Ticket { .. })
-                && !row.handoff
                 && row.holder.as_ref() == Some(holder)
                 && row.expires_at > now
             {
@@ -551,9 +501,7 @@ impl SharedState for FakeState {
         self.wait_if_slow();
         self.may_release()?;
         for (resource, row) in self.lock().rows.iter_mut() {
-            if matches!(resource, ResourceId::Ticket { .. })
-                && !row.handoff
-                && row.holder.as_ref() == Some(holder)
+            if matches!(resource, ResourceId::Ticket { .. }) && row.holder.as_ref() == Some(holder)
             {
                 row.holder = None;
                 row.expires_at = 0;
@@ -1413,28 +1361,7 @@ mod tests {
     }
 
     #[test]
-    fn a_retried_reservation_by_its_own_holder_is_granted_again() {
-        let state = FakeState::new();
-        let me = Principal::operator("session-me");
-        for attempt in ["first", "retry"] {
-            assert!(
-                matches!(
-                    state.reserve_handoff(&ticket("t1", &me)).expect("answered"),
-                    TicketAnswer::Granted(_)
-                ),
-                "{attempt}"
-            );
-        }
-        assert!(matches!(
-            state
-                .reserve_handoff(&ticket("t1", &Principal::operator("session-other")))
-                .expect("answered"),
-            TicketAnswer::Held { .. }
-        ));
-    }
-
-    #[test]
-    fn a_session_end_gives_back_the_shared_work_and_keeps_the_handoff() {
+    fn a_session_end_gives_back_the_shared_work_and_keeps_the_handoff_file() {
         use crate::programme::claim::{ClaimKey, Contest, Store, LOCK_WAIT};
         let dir = greenlift_core::test_support::temp_dir("fake-node-session");
         let store = Store::in_state_dir(&dir);
@@ -1461,9 +1388,9 @@ mod tests {
         )
         .expect("claimed");
         let lock = store.lock(&key, LOCK_WAIT, now).expect("lock");
-        assert!(
-            node::reserve_handoff(&*state, &lock, &key, "t2", &me, "/r", now).expect("reserve")
-        );
+        assert!(lock
+            .reserve_handoff("t2", &me.id, "/r", now)
+            .expect("reserve"));
         drop(lock);
         let pass = node::end_session(&state, &store, "session-me", now + 1, None);
         pass.shared.expect("given back");
@@ -1473,338 +1400,10 @@ mod tests {
             state.claim_ticket(&ticket("t1", &other)).expect("answered"),
             TicketAnswer::Granted(_)
         ));
-        assert!(
-            matches!(
-                state
-                    .reserve_handoff(&ticket("t2", &other))
-                    .expect("answered"),
-                TicketAnswer::Held { .. }
-            ),
-            "the reservation stays"
-        );
         let records = store.records(&key).expect("records");
         assert!(
             !records.contains_key("t1") && records.contains_key("t2"),
             "{records:?}"
-        );
-    }
-
-    #[test]
-    fn a_shared_handoff_hold_skips_the_ticket_and_the_claim_file_is_untouched() {
-        use crate::programme::claim::{ClaimKey, Store, LOCK_WAIT};
-        let dir = greenlift_core::test_support::temp_dir("fake-node-handoff");
-        let store = Store::in_state_dir(&dir);
-        let key = ClaimKey {
-            repo_key: "rk".into(),
-            slug: "programme".into(),
-        };
-        let state = FakeState::new();
-        // Another node holds t1.
-        state
-            .claim_ticket(&ticket("t1", &Principal::operator("elsewhere")))
-            .expect("held");
-        let now = crate::programme::claim::now_unix();
-        let lock = store.lock(&key, LOCK_WAIT, now).expect("lock");
-        let me = Principal::operator("session-me");
-        assert!(
-            !node::reserve_handoff(&state, &lock, &key, "t1", &me, "/r", now).expect("answered")
-        );
-        drop(lock);
-        assert!(store.records(&key).expect("records").is_empty());
-    }
-
-    #[test]
-    fn a_kept_handoff_moves_the_claim_files_end_to_the_retrys_lease() {
-        use crate::programme::claim::{ClaimKey, Store, HANDOFF_HOLD_SECS as HOLD, LOCK_WAIT};
-        let dir = greenlift_core::test_support::temp_dir("fake-node-kept-handoff");
-        let store = Store::in_state_dir(&dir);
-        let key = ClaimKey {
-            repo_key: "rk".into(),
-            slug: "programme".into(),
-        };
-        let state = FakeState::new();
-        let me = Principal::operator("session-me");
-        let other = Principal::operator("session-other");
-        let now = 1_000;
-        let lock = store.lock(&key, LOCK_WAIT, now).expect("lock");
-        assert!(node::reserve_handoff(&state, &lock, &key, "t1", &me, "/r", now).expect("first"));
-        state.advance(HOLD / 2);
-        let later = now + HOLD / 2;
-        assert!(
-            !node::reserve_handoff(&state, &lock, &key, "t1", &me, "/r", later).expect("again"),
-            "asking again is not a new reservation"
-        );
-        drop(lock);
-        // The file's hold now ends HOLD after the retry, as the lease does.
-        let held_at = |t: i64| store.holds(&key, t).expect("holds").contains_key("t1");
-        assert!(held_at(later + HOLD), "held up to the retry's end");
-        assert!(!held_at(later + HOLD + 1), "free after it");
-        let ask = |who: &Principal| state.reserve_handoff(&ticket("t1", who)).expect("answered");
-        state.advance(HOLD / 2 + 1);
-        assert!(
-            matches!(ask(&other), TicketAnswer::Held { .. }),
-            "the shared hold is kept past the first grant's end"
-        );
-        state.advance(HOLD / 2);
-        assert!(matches!(ask(&other), TicketAnswer::Granted(_)));
-    }
-
-    #[test]
-    fn an_empty_programmes_kept_handoff_keeps_its_shared_hold() {
-        use crate::programme::claim::{ClaimKey, EmptyProgramme, Store};
-        let dir = greenlift_core::test_support::temp_dir("fake-node-empty-kept");
-        let store = Store::in_state_dir(&dir);
-        let key = ClaimKey {
-            repo_key: "rk".into(),
-            slug: "programme".into(),
-        };
-        let state = FakeState::new();
-        let me = Principal::operator("session-me");
-        let other = Principal::operator("session-other");
-        let open: BTreeSet<String> = ["t1".to_string()].into();
-        let branch_held = BTreeSet::new();
-        let lock = store
-            .lock(&key, crate::programme::claim::LOCK_WAIT, 1_000)
-            .expect("lock");
-        let ask = |now: i64| {
-            node::reserve_in_empty_programme(
-                &state,
-                &lock,
-                &EmptyProgramme {
-                    key: &key,
-                    candidates: &["t1"],
-                    open: &open,
-                    branch_held: &branch_held,
-                    session: &me.id,
-                    repo_display: "/r",
-                    now,
-                },
-                &me,
-            )
-            .expect("answered")
-        };
-        assert_eq!(ask(1_000).as_deref(), Some("t1"));
-        assert_eq!(ask(1_060), None, "its own handoff holds the programme");
-        drop(lock);
-        assert!(
-            matches!(
-                state
-                    .reserve_handoff(&ticket("t1", &other))
-                    .expect("answered"),
-                TicketAnswer::Held { .. }
-            ),
-            "the shared hold stays"
-        );
-    }
-
-    /// What a failed renewal leaves behind (an-t30): the shared hold is
-    /// given back, so another holder is granted; the claim file keeps the
-    /// first grant's end, not the retry's; and the error names `path_part`.
-    fn assert_a_failed_renewal_gave_the_grant_back(
-        state: &FakeState,
-        store: &crate::programme::claim::Store,
-        key: &crate::programme::claim::ClaimKey,
-        err: NodeError,
-        path_part: &str,
-    ) {
-        use crate::programme::claim::HANDOFF_HOLD_SECS as HOLD;
-        assert!(
-            matches!(err, NodeError::Claim(_)),
-            "the claim error: {err:?}"
-        );
-        assert!(
-            err.to_string().contains(path_part),
-            "the error names {path_part}: {err}"
-        );
-        let held_at = |t: i64| store.holds(key, t).expect("holds").contains_key("t1");
-        assert!(
-            held_at(1_000 + HOLD),
-            "the file keeps the first grant's end"
-        );
-        assert!(
-            !held_at(1_000 + HOLD + 1),
-            "the retry's end was not written"
-        );
-        let other = Principal::operator("session-other");
-        assert!(
-            matches!(
-                state
-                    .reserve_handoff(&ticket("t1", &other))
-                    .expect("answered"),
-                TicketAnswer::Granted(_)
-            ),
-            "the lease was given back"
-        );
-    }
-
-    /// The store-wide claims log becomes a directory, so its append fails.
-    fn break_the_claims_log(dir: &greenlift_core::test_support::TempDir) {
-        let log = dir.join("claims").join("log.jsonl");
-        std::fs::remove_file(&log).expect("log exists");
-        std::fs::create_dir(&log).expect("directory in its place");
-    }
-
-    /// `t1` reserved by `session-me` at 1_000, the fake's clock moved half
-    /// a hold on: the state a retry finds.
-    fn a_reserved_handoff_to_retry(
-        name: &str,
-    ) -> (
-        greenlift_core::test_support::TempDir,
-        crate::programme::claim::Store,
-        crate::programme::claim::ClaimKey,
-        FakeState,
-    ) {
-        use crate::programme::claim::{ClaimKey, Store, HANDOFF_HOLD_SECS as HOLD, LOCK_WAIT};
-        let dir = greenlift_core::test_support::temp_dir(name);
-        let store = Store::in_state_dir(&dir);
-        let key = ClaimKey {
-            repo_key: "rk".into(),
-            slug: "programme".into(),
-        };
-        let state = FakeState::new();
-        let me = Principal::operator("session-me");
-        let lock = store.lock(&key, LOCK_WAIT, 1_000).expect("lock");
-        assert!(node::reserve_handoff(&state, &lock, &key, "t1", &me, "/r", 1_000).expect("first"));
-        drop(lock);
-        state.advance(HOLD / 2);
-        (dir, store, key, state)
-    }
-
-    #[test]
-    fn a_failed_renewal_log_gives_the_shared_grant_back() {
-        use crate::programme::claim::{HANDOFF_HOLD_SECS as HOLD, LOCK_WAIT};
-        let (dir, store, key, state) = a_reserved_handoff_to_retry("fake-node-renew-log");
-        let me = Principal::operator("session-me");
-        // The store-wide claims log becomes a directory: the append fails.
-        break_the_claims_log(&dir);
-        let lock = store.lock(&key, LOCK_WAIT, 1_000 + HOLD / 2).expect("lock");
-        let err = node::reserve_handoff(&state, &lock, &key, "t1", &me, "/r", 1_000 + HOLD / 2)
-            .expect_err("the renewal failed");
-        drop(lock);
-        assert_a_failed_renewal_gave_the_grant_back(&state, &store, &key, err, "log.jsonl");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_failed_renewal_write_gives_the_shared_grant_back() {
-        use crate::programme::claim::{HANDOFF_HOLD_SECS as HOLD, LOCK_WAIT};
-        use std::fs::Permissions;
-        use std::os::unix::fs::PermissionsExt;
-        struct Restore(std::path::PathBuf);
-        impl Drop for Restore {
-            fn drop(&mut self) {
-                let restored = std::fs::set_permissions(&self.0, Permissions::from_mode(0o755));
-                let _ = restored; // Drop cannot return it; a failed restore leaves a test temp dir
-            }
-        }
-        let (dir, store, key, state) = a_reserved_handoff_to_retry("fake-node-renew-write");
-        let me = Principal::operator("session-me");
-        let slug_dir = store.claims_dir_for_test(&key);
-        let _restore = Restore(slug_dir.clone());
-        // The lock file exists once the lock is taken; the directory then
-        // refuses a new file, so the log line lands and the write fails.
-        let lock = store.lock(&key, LOCK_WAIT, 1_000 + HOLD / 2).expect("lock");
-        std::fs::set_permissions(&slug_dir, std::fs::Permissions::from_mode(0o555)).expect("chmod");
-        if std::fs::write(slug_dir.join(".probe"), b"").is_ok() {
-            eprintln!("skipped: running as root, nothing is refused");
-            return;
-        }
-        let err = node::reserve_handoff(&state, &lock, &key, "t1", &me, "/r", 1_000 + HOLD / 2)
-            .expect_err("the renewal failed");
-        // The guard restores the mode on a panic; this resets it before the
-        // asserts read the directory.
-        std::fs::set_permissions(&slug_dir, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-        drop(lock);
-        assert_a_failed_renewal_gave_the_grant_back(&state, &store, &key, err, "t1.toml");
-        // The log line was written before the failed write: an attempt.
-        let log = std::fs::read_to_string(dir.join("claims").join("log.jsonl")).expect("log");
-        let last = log.lines().last().expect("a line");
-        assert!(
-            last.contains("\"event\":\"refresh\"") && last.contains("\"id\":\"t1\""),
-            "the last log line is the refresh attempt: {last}"
-        );
-    }
-
-    #[test]
-    fn an_empty_programmes_failed_renewal_gives_the_shared_grant_back() {
-        use crate::programme::claim::{EmptyProgramme, HANDOFF_HOLD_SECS as HOLD, LOCK_WAIT};
-        let (dir, store, key, state) = a_reserved_handoff_to_retry("fake-node-renew-empty");
-        let me = Principal::operator("session-me");
-        break_the_claims_log(&dir);
-        let open: BTreeSet<String> = ["t1".to_string()].into();
-        let branch_held = BTreeSet::new();
-        let now = 1_000 + HOLD / 2;
-        let lock = store.lock(&key, LOCK_WAIT, now).expect("lock");
-        let err = node::reserve_in_empty_programme(
-            &state,
-            &lock,
-            &EmptyProgramme {
-                key: &key,
-                candidates: &["t1"],
-                open: &open,
-                branch_held: &branch_held,
-                session: &me.id,
-                repo_display: "/r",
-                now,
-            },
-            &me,
-        )
-        .expect_err("the renewal failed");
-        drop(lock);
-        assert_a_failed_renewal_gave_the_grant_back(&state, &store, &key, err, "log.jsonl");
-    }
-
-    #[test]
-    fn a_file_that_is_not_my_handoff_gives_the_shared_grant_back() {
-        use crate::programme::claim::{ClaimKey, Contest, Store, LOCK_WAIT};
-        let dir = greenlift_core::test_support::temp_dir("fake-node-not-mine");
-        let store = Store::in_state_dir(&dir);
-        let key = ClaimKey {
-            repo_key: "rk".into(),
-            slug: "programme".into(),
-        };
-        let state = FakeState::new();
-        let me = Principal::operator("session-me");
-        let other = Principal::operator("session-other");
-        let now = 1_000;
-        let lock = store.lock(&key, LOCK_WAIT, now).expect("lock");
-        // The file holds another session's handoff; the shared half is free.
-        assert!(lock
-            .reserve_handoff("t1", "session-other", "/r", now)
-            .expect("file"));
-        assert!(
-            !node::reserve_handoff(&state, &lock, &key, "t1", &me, "/r", now).expect("answered"),
-            "the file refuses me"
-        );
-        assert!(
-            matches!(
-                state
-                    .reserve_handoff(&ticket("t1", &other))
-                    .expect("answered"),
-                TicketAnswer::Granted(_)
-            ),
-            "my shared grant was given back"
-        );
-        drop(lock);
-        // The file holds a `work` claim of another session: same rule.
-        let lock = store.lock(&key, LOCK_WAIT, now).expect("lock");
-        assert!(matches!(
-            lock.claim_work("t2", "session-other", "/r", Contest::Refuse, now)
-                .expect("work"),
-            crate::programme::claim::Taken::Claimed { .. }
-        ));
-        assert!(
-            !node::reserve_handoff(&state, &lock, &key, "t2", &me, "/r", now).expect("answered"),
-            "the file refuses me over a work claim"
-        );
-        assert!(
-            matches!(
-                state
-                    .reserve_handoff(&ticket("t2", &other))
-                    .expect("answered"),
-                TicketAnswer::Granted(_)
-            ),
-            "no shared hold is kept over another session's work"
         );
     }
 }

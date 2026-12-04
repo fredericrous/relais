@@ -288,11 +288,6 @@ impl SharedState for LocalState {
         Ok(())
     }
 
-    fn reserve_handoff(&self, _request: &TicketRequest) -> Result<TicketAnswer, SharedStateError> {
-        // The claim file decides; a handoff claim is never fenced.
-        Ok(TicketAnswer::NodeDecides)
-    }
-
     fn renew_tickets(&self, _holder: &Principal) -> Result<(), SharedStateError> {
         // Nothing expires here: the claim files keep their own times.
         Ok(())

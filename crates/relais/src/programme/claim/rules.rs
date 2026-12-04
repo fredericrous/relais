@@ -282,16 +282,6 @@ impl Contest {
     }
 }
 
-/// Whether `next` only looks or writes its choice down.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Intent<'a> {
-    Look,
-    /// The choice is written as a `handoff` claim for this session.
-    Reserve {
-        session: &'a str,
-    },
-}
-
 /// A ready ticket, as selection sees it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReadyTicket {
@@ -418,23 +408,4 @@ pub(super) fn order_destinations(mut destinations: Vec<Destination<'_>>) -> Vec<
         )
     });
     destinations
-}
-
-/// The ticket a live `handoff` claim of `session` already holds in a
-/// programme whose ticket is still open and not worked by a branch.
-pub(super) fn own_handoff<'a>(
-    state: &'a ProgrammeState,
-    records: &BTreeMap<String, ClaimRecord>,
-    session: &str,
-    now: i64,
-) -> Option<(&'a str, &'a str)> {
-    records.iter().find_map(|(id, record)| {
-        let ours = matches!(
-            record,
-            ClaimRecord::Parsed(Claim { session: holder, kind: Kind::Handoff, .. }) if holder == session
-        );
-        let (open_id, name) = state.open.get_key_value(id)?;
-        (ours && held(record, now) && !state.branch_held.contains(id))
-            .then_some((open_id.as_str(), name.as_str()))
-    })
 }
