@@ -187,9 +187,10 @@ pub fn ancestor_holds_slots(
 pub trait Sleeper: Send + Sync {
     fn sleep(&self, duration: Duration);
 
-    /// Time since an origin of the sleeper's own; it never goes back. By
-    /// default, since one process-wide `Instant`: the wait takes its start
-    /// from it, so a per-call origin would be wrong here.
+    /// Time since an origin of the sleeper's own; it never goes back, and an
+    /// implementor never resets its origin between calls. By default, since
+    /// one process-wide `Instant`: the wait takes its start from it, so a
+    /// per-call origin would be wrong here.
     fn monotonic(&self) -> Duration {
         static ORIGIN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
         ORIGIN.get_or_init(std::time::Instant::now).elapsed()
@@ -1625,8 +1626,9 @@ mod slots {
     //! The host slots, through greengate's `greenharness-slots` crate (amont ADR-0014):
     //! a waiter keeps its place across polls in the crate's one wait loop
     //! (`wait_in_line_clocked`, amont ADR-0022, on the sleeper's clock), and
-    //! relais owns the pause between polls through its own queue, so the coordinator lease keeps its
-    //! heartbeat and the wait is charged like any other.
+    //! relais owns the pause between polls through its own queue, so the
+    //! coordinator lease keeps its heartbeat and the wait is charged like any
+    //! other.
 
     use std::ops::ControlFlow;
     use std::path::{Path, PathBuf};

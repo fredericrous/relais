@@ -27,7 +27,7 @@ impl ManualClock {
     }
 
     fn millis(&self) -> u64 {
-        u64::try_from(self.0.load(Ordering::SeqCst)).unwrap_or(0)
+        u64::try_from(self.0.load(Ordering::SeqCst)).expect("the manual clock is never negative")
     }
 }
 
@@ -1988,10 +1988,18 @@ mod host_slots {
             greenlift_core::protocol::Wire::to(std::io::sink()),
         );
         with_slots.sleeper = Advancing::new(&clock);
+        let start = clock.millis();
         let stop = with_slots
             .admit(&ask(&BTreeMap::new(), 1))
             .err()
             .expect("a line that does not move ends the wait");
+        // The stall came on the manual clock: the 1 s window and a few 5 ms
+        // polls, not the many polls a real-time second would take.
+        let waited = clock.millis() - start;
+        assert!(
+            (1_000..=1_100).contains(&waited),
+            "the stall came after {waited} ms of the manual clock"
+        );
         assert!(
             matches!(
                 stop,
