@@ -1,0 +1,461 @@
+//! What the watcher does about a dead session (drive-only t22): whether a
+//! dead driver is resumed now, the stamp that bounds how often, the actions
+//! `watch --end-dead --resume` takes and the one line each writes to
+//! `<state>/watch/actions.log`. The process work (spawning `claude`,
+//! freeing claims) is the CLI's; this file decides and renders.
+
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+/// A driver is resumed at most once in this many seconds (t17).
+pub const RESUME_EVERY_SECS: i64 = 10 * 60;
+
+/// A driver is resumed at most this many times in [`RESUME_WINDOW_SECS`];
+/// then the watcher gives up on it.
+pub const MAX_RESUMES: u32 = 3;
+
+/// The window [`MAX_RESUMES`] counts in.
+pub const RESUME_WINDOW_SECS: i64 = 24 * 60 * 60;
+
+/// Stamps and resume outputs older than this are pruned by a tick.
+pub const PRUNE_AFTER_SECS: i64 = 7 * 24 * 60 * 60;
+
+/// `<state>/watch`.
+pub fn watch_dir(state_dir: &Path) -> PathBuf {
+    state_dir.join("watch")
+}
+
+/// `<state>/watch/resumed/<session>`: the session's resume stamp.
+pub fn stamp_path(watch: &Path, session: &str) -> PathBuf {
+    watch.join("resumed").join(session)
+}
+
+/// `<state>/watch/resumed/<session>.lock`, held across the stamp's read,
+/// the decision and its write.
+pub fn lock_path(watch: &Path, session: &str) -> PathBuf {
+    watch.join("resumed").join(format!("{session}.lock"))
+}
+
+/// `<state>/watch/no-resume/<session>`: the person's opt-out.
+pub fn opt_out_path(watch: &Path, session: &str) -> PathBuf {
+    watch.join("no-resume").join(session)
+}
+
+/// `<state>/watch/resumes`: each resume's stdout, stderr and exit files.
+pub fn resumes_dir(watch: &Path) -> PathBuf {
+    watch.join("resumes")
+}
+
+/// `<state>/watch/actions.log`.
+pub fn log_path(watch: &Path) -> PathBuf {
+    watch.join("actions.log")
+}
+
+/// `<state>/watch/last-tick`, touched by every acting tick.
+pub fn last_tick_path(watch: &Path) -> PathBuf {
+    watch.join("last-tick")
+}
+
+/// How often a session was resumed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Stamp {
+    /// The first resume of the current window.
+    pub first_at: i64,
+    /// The latest resume.
+    pub last_at: i64,
+    /// Resumes since `first_at`.
+    pub count: u32,
+    /// When the watcher said it gave up, so it says it once.
+    #[serde(default)]
+    pub gave_up_at: Option<i64>,
+}
+
+/// What to do about one dead driver.
+/// The person's opt-out (`no-resume/<session>`) is checked before: it is
+/// not a matter of the stamp.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Decision {
+    /// Resumed under [`RESUME_EVERY_SECS`] ago.
+    Waiting { minutes: i64 },
+    /// Resumed [`MAX_RESUMES`] times in the window; the stamp says whether
+    /// a tick already said so (`gave_up_at`).
+    GaveUp { stamp: Stamp },
+    /// Resume it now.
+    Resume,
+}
+
+/// The stamp as it counts at `now`: a window older than
+/// [`RESUME_WINDOW_SECS`] starts again.
+fn current(stamp: Option<&Stamp>, now: i64) -> Option<Stamp> {
+    stamp
+        .copied()
+        .filter(|stamp| now - stamp.first_at <= RESUME_WINDOW_SECS)
+}
+
+/// What to do about a dead driver with this stamp at `now`.
+pub fn decide(stamp: Option<&Stamp>, now: i64) -> Decision {
+    let Some(stamp) = current(stamp, now) else {
+        return Decision::Resume;
+    };
+    if stamp.count >= MAX_RESUMES {
+        return Decision::GaveUp { stamp };
+    }
+    let since = now - stamp.last_at;
+    if since < RESUME_EVERY_SECS {
+        return Decision::Waiting {
+            minutes: since.max(0) / 60,
+        };
+    }
+    Decision::Resume
+}
+
+/// The stamp to write before a resume at `now`.
+pub fn resumed(stamp: Option<&Stamp>, now: i64) -> Stamp {
+    match current(stamp, now) {
+        Some(stamp) => Stamp {
+            last_at: now,
+            count: stamp.count.saturating_add(1),
+            ..stamp
+        },
+        None => Stamp {
+            first_at: now,
+            last_at: now,
+            count: 1,
+            gave_up_at: None,
+        },
+    }
+}
+
+/// Reads a stamp; a missing or unparsable one is none. A stamp is written
+/// whole (renamed into place), so one that does not parse was damaged from
+/// outside; reading it as none restarts the count rather than stopping
+/// every resume of that driver for good.
+pub fn read_stamp(path: &Path) -> Option<Stamp> {
+    let text = std::fs::read_to_string(path).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+/// Writes a stamp atomically (a temporary file renamed over it).
+pub fn write_stamp(path: &Path, stamp: &Stamp) -> io::Result<()> {
+    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(dir)?;
+    let text = serde_json::to_string(stamp).map_err(io::Error::other)?;
+    let name = path
+        .file_name()
+        .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+    let staging = dir.join(format!(".{name}.{}.tmp", std::process::id()));
+    std::fs::write(&staging, text)?;
+    std::fs::rename(&staging, path)
+}
+
+/// One thing the watcher did, or decided not to do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Action {
+    /// `--end-dead` freed the session's claims.
+    Freed { session: String, claims: usize },
+    /// A `dead` row read again was no longer dead.
+    Skipped { session: String, why: String },
+    /// A programme lock stayed busy: the session is marked ended.
+    LockBusy { session: String },
+    /// A free or a resume failed; `next` is the command to run.
+    Failed {
+        session: String,
+        why: String,
+        next: String,
+    },
+    /// A driver was resumed.
+    Resumed {
+        session: String,
+        slugs: Vec<String>,
+        pid: u32,
+        cwd: PathBuf,
+    },
+    /// A driver resumed too recently: stderr only.
+    Waiting { session: String, minutes: i64 },
+    /// Another watch holds the driver's resume lock: stderr only.
+    Busy { session: String },
+    /// A driver resumed [`MAX_RESUMES`] times in the window.
+    GaveUp { session: String },
+    /// The person opted the driver out.
+    OptedOut { session: String },
+}
+
+impl Action {
+    /// The stderr line.
+    pub fn line(&self) -> String {
+        match self {
+            Self::Freed { session, claims } => format!("freed {session}: {claims} claims"),
+            Self::Skipped { session, why } => format!("skipped {session}: {why}"),
+            Self::LockBusy { session } => format!(
+                "lock busy: {session} marked ended; its claims go at the next locked write"
+            ),
+            Self::Failed { session, why, next } => format!("failed {session}: {why}; {next}"),
+            Self::Resumed {
+                session,
+                slugs,
+                pid,
+                cwd,
+            } => format!(
+                "resumed {session} ({}): pid {pid} in {}",
+                slugs.join(","),
+                cwd.display()
+            ),
+            Self::Waiting { session, minutes } => {
+                format!("waiting {session}: resumed {minutes} min ago")
+            }
+            Self::Busy { session } => {
+                format!("busy {session}: another watch is deciding its resume")
+            }
+            Self::GaveUp { session } => format!(
+                "gave up {session}: resumed {MAX_RESUMES} times in 24 h; resume it with: claude --resume {session}"
+            ),
+            Self::OptedOut { session } => format!("skipped {session}: no-resume"),
+        }
+    }
+
+    /// Whether the action goes to `actions.log` too: every one but
+    /// `waiting` and `busy`, which would add a line each tick.
+    pub fn logged(&self) -> bool {
+        !matches!(self, Self::Waiting { .. } | Self::Busy { .. })
+    }
+
+    /// Whether the action is a failure the command exits 1 on.
+    pub fn failed(&self) -> bool {
+        matches!(self, Self::Failed { .. })
+    }
+}
+
+/// One `actions.log` line: `<ISO 8601 UTC> <slug> <text> tickets=<a,b>`,
+/// a CR or LF inside the text written as `\r` or `\n`, so a line is one
+/// line. The format is a published contract: follow-up f66 counts the
+/// `freed` lines and the claims re-taken after them from this log, so a
+/// change to it is a change to f66's reader (pinned by a golden test).
+pub fn log_line(at: i64, slug: &str, action: &Action, tickets: &[String]) -> String {
+    let when = chrono::DateTime::from_timestamp(at, 0).map_or_else(
+        || at.to_string(),
+        |time| time.format("%Y-%m-%dT%H:%M:%SZ").to_string(),
+    );
+    let escape = |text: &str| text.replace('\r', "\\r").replace('\n', "\\n");
+    let tickets = if tickets.is_empty() {
+        "-".to_string()
+    } else {
+        tickets.join(",")
+    };
+    format!(
+        "{when} {} {} tickets={}\n",
+        escape(slug),
+        escape(&action.line()),
+        escape(&tickets)
+    )
+}
+
+/// Appends `lines` to the log, one `write` per line, the file opened for
+/// appending and created owner-only.
+pub fn append_log(path: &Path, lines: &[String]) -> io::Result<()> {
+    if lines.is_empty() {
+        return Ok(());
+    }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.append(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    for line in lines {
+        file.write_all(line.as_bytes())?;
+    }
+    Ok(())
+}
+
+/// Deletes the stamps and resume outputs last written more than
+/// [`PRUNE_AFTER_SECS`] before `now`. Lock files and anything unreadable
+/// are left alone.
+pub fn prune(watch: &Path, now: i64) {
+    // The job's stderr takes a `waiting` line a tick: start it over past 1 MiB.
+    let err = watch.join("launchd.err");
+    if std::fs::metadata(&err).is_ok_and(|meta| meta.len() > 1 << 20) {
+        let _ = std::fs::write(&err, b""); // best effort: the next tick tries again
+    }
+    for dir in [watch.join("resumed"), resumes_dir(watch)] {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().is_some_and(|ext| ext == "lock") {
+                continue;
+            }
+            let old = entry
+                .metadata()
+                .and_then(|meta| meta.modified())
+                .ok()
+                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                .and_then(|age| i64::try_from(age.as_secs()).ok())
+                .is_some_and(|at| now - at > PRUNE_AFTER_SECS);
+            if old && path.is_file() {
+                let _ = std::fs::remove_file(&path); // pruning is best effort: the next tick tries again
+            }
+        }
+    }
+}
+
+/// The prompt a resumed driver receives.
+pub fn prompt(slugs: &[String], at: i64) -> String {
+    let when = chrono::DateTime::from_timestamp(at, 0).map_or_else(
+        || at.to_string(),
+        |time| time.format("%Y-%m-%dT%H:%M:%SZ").to_string(),
+    );
+    let slugs = slugs.join(", ");
+    format!(
+        "relais watcher: this session drove {slugs} and its process was found dead at {when}; \
+         it is resumed headless (claude -p). Resume the drive: for each programme run \
+         relais programme launches <slug> --json and relais programme watch <slug> --json, \
+         wait on the running ticket sessions with relais programme wait, then continue the \
+         programme skill's Drive loop at step 0."
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NOW: i64 = 1_800_000_000;
+
+    fn stamp(first_at: i64, last_at: i64, count: u32) -> Stamp {
+        Stamp {
+            first_at,
+            last_at,
+            count,
+            gave_up_at: None,
+        }
+    }
+
+    #[test]
+    fn a_driver_is_resumed_once_per_10_minutes_and_3_times_a_day() {
+        assert_eq!(decide(None, NOW), Decision::Resume);
+        let once = resumed(None, NOW);
+        assert_eq!(once, stamp(NOW, NOW, 1));
+        assert_eq!(
+            decide(Some(&once), NOW + 9 * 60 + 59),
+            Decision::Waiting { minutes: 9 }
+        );
+        assert_eq!(decide(Some(&once), NOW + 600), Decision::Resume);
+        let third = stamp(NOW, NOW + 1200, 3);
+        assert_eq!(
+            decide(Some(&third), NOW + 1800),
+            Decision::GaveUp { stamp: third }
+        );
+        let said = Stamp {
+            gave_up_at: Some(NOW + 1800),
+            ..third
+        };
+        assert_eq!(
+            decide(Some(&said), NOW + 1860),
+            Decision::GaveUp { stamp: said }
+        );
+        // A window over 24 h old starts again.
+        let later = NOW + RESUME_WINDOW_SECS + 1;
+        assert_eq!(decide(Some(&said), later), Decision::Resume);
+        assert_eq!(resumed(Some(&said), later), stamp(later, later, 1));
+        assert_eq!(resumed(Some(&once), NOW + 600), stamp(NOW, NOW + 600, 2));
+    }
+
+    #[test]
+    fn a_stamp_round_trips_and_a_broken_one_is_none() {
+        let dir = greenlift_core::test_support::temp_dir("watch-stamp");
+        let path = stamp_path(&dir, "s");
+        write_stamp(&path, &stamp(1, 2, 3)).unwrap();
+        assert_eq!(read_stamp(&path), Some(stamp(1, 2, 3)));
+        std::fs::write(&path, "{").unwrap();
+        assert_eq!(read_stamp(&path), None);
+        assert_eq!(read_stamp(&dir.join("missing")), None);
+    }
+
+    #[test]
+    fn a_log_line_is_one_line_with_its_slug_and_tickets() {
+        let action = Action::Failed {
+            session: "s".into(),
+            why: "no\nsuch\rfile".into(),
+            next: "resume it with: claude --resume s".into(),
+        };
+        let line = log_line(NOW, "demo", &action, &["t1".into(), "t2".into()]);
+        assert_eq!(
+            line,
+            "2027-01-15T08:00:00Z demo failed s: no\\nsuch\\rfile; resume it with: claude --resume s tickets=t1,t2\n"
+        );
+        let freed = Action::Freed {
+            session: "s".into(),
+            claims: 2,
+        };
+        assert_eq!(
+            log_line(NOW, "demo", &freed, &[]),
+            "2027-01-15T08:00:00Z demo freed s: 2 claims tickets=-\n"
+        );
+        assert!(!Action::Waiting {
+            session: "s".into(),
+            minutes: 1
+        }
+        .logged());
+        assert!(!Action::Busy {
+            session: "s".into()
+        }
+        .logged());
+        assert!(freed.logged());
+        assert!(action.failed());
+    }
+
+    #[test]
+    fn the_log_appends_and_pruning_spares_fresh_files_and_locks() {
+        let dir = greenlift_core::test_support::temp_dir("watch-log");
+        let log = log_path(&dir);
+        append_log(&log, &["a\n".into()]).unwrap();
+        append_log(&log, &["b\n".into(), "c\n".into()]).unwrap();
+        append_log(&log, &[]).unwrap();
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "a\nb\nc\n");
+        let fresh = stamp_path(&dir, "fresh");
+        let old = stamp_path(&dir, "old");
+        let lock = lock_path(&dir, "old");
+        let output = resumes_dir(&dir).join("old-1.json");
+        for path in [&fresh, &old, &lock, &output] {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "{}").unwrap();
+        }
+        let now = i64::try_from(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs(),
+        )
+        .unwrap();
+        let long_ago = std::time::UNIX_EPOCH
+            + std::time::Duration::from_secs(u64::try_from(now - PRUNE_AFTER_SECS - 60).unwrap());
+        for path in [&old, &lock, &output] {
+            std::fs::File::options()
+                .write(true)
+                .open(path)
+                .and_then(|file| file.set_modified(long_ago))
+                .unwrap();
+        }
+        prune(&dir, now);
+        assert!(fresh.exists());
+        assert!(!old.exists());
+        assert!(lock.exists(), "a lock file is never pruned");
+        assert!(!output.exists());
+    }
+
+    #[test]
+    fn the_prompt_names_the_programmes_and_the_drive_loop() {
+        let text = prompt(&["drive-only".into(), "demo".into()], NOW);
+        assert!(text.contains("drove drive-only, demo"));
+        assert!(text.contains("2027-01-15T08:00:00Z"));
+        assert!(text.contains("Drive loop at step 0"));
+        assert!(!text.contains('\n'));
+    }
+}

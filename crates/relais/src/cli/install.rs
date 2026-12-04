@@ -465,3 +465,198 @@ pub(crate) fn print_unrenderable(verb: &str, reason: &str, paste_block: &str) ->
     }
     CliOutcome::NotFullyApplied
 }
+
+/// What `relais install` or `relais uninstall` was asked for. `claude` and
+/// `watcher` name the targets; `write` and `user` are the Claude target's
+/// own flags (the watcher's job is always the user's).
+pub(crate) struct InstallArgs {
+    pub(crate) claude: bool,
+    pub(crate) watcher: bool,
+    pub(crate) write: bool,
+    pub(crate) user: bool,
+    pub(crate) targets: Targets,
+}
+
+impl InstallArgs {
+    fn mode(&self) -> Mode {
+        match self.write {
+            true => Mode::Apply,
+            false => Mode::Preview,
+        }
+    }
+}
+
+/// `relais install` with its targets: the Claude integration, the watcher's
+/// job, or both.
+pub(crate) fn install_targets(args: &InstallArgs) -> Result<CliOutcome, CliError> {
+    if !args.claude && !args.watcher {
+        return Err(CliError::Usage {
+            detail: "install: name what to install (--claude, --watcher)".into(),
+        });
+    }
+    let mut outcome = CliOutcome::Accepted;
+    if args.claude {
+        outcome = worse_outcome(
+            outcome,
+            install_command(args.write, args.user, args.targets)?,
+        );
+    }
+    if args.watcher {
+        outcome = worse_outcome(outcome, install_watcher_command(args.mode())?);
+    }
+    Ok(outcome)
+}
+
+/// `relais uninstall` with its targets, as [`install_targets`].
+pub(crate) fn uninstall_targets(args: &InstallArgs) -> Result<CliOutcome, CliError> {
+    if !args.claude && !args.watcher {
+        return Err(CliError::Usage {
+            detail: "uninstall: name what to remove (--claude, --watcher)".into(),
+        });
+    }
+    let mut outcome = CliOutcome::Accepted;
+    if args.claude {
+        outcome = worse_outcome(
+            outcome,
+            uninstall_command(args.write, args.user, args.targets)?,
+        );
+    }
+    if args.watcher {
+        outcome = worse_outcome(outcome, uninstall_watcher_command(args.mode())?);
+    }
+    Ok(outcome)
+}
+
+/// `relais install --watcher` (drive-only t22): the launchd job that runs
+/// `relais programme watch --all --end-dead --resume` every minute. Preview
+/// first; `--write` writes the plist and reloads the job. A plist that is
+/// not relais's is left alone (exit 3); a failed load exits 1.
+pub(crate) fn install_watcher_command(mode: Mode) -> Result<CliOutcome, CliError> {
+    use relais::install::watcher;
+    if !cfg!(target_os = "macos") {
+        eprintln!(
+            "relais install --watcher: launchd is macOS only; schedule `relais {}` every {} s with cron or a systemd timer",
+            watcher::WATCH_ARGS.join(" "),
+            watcher::INTERVAL_SECS
+        );
+        return Ok(CliOutcome::InvalidInput);
+    }
+    let home = paths::home_dir().map_err(CliError::Home)?;
+    let state = paths::state_dir().map_err(CliError::Home)?;
+    let relais = match watcher::choose_relais(
+        std::env::var_os("PATH").as_deref(),
+        std::env::current_exe().ok(),
+    ) {
+        Ok(relais) => relais,
+        Err(why) => {
+            eprintln!("relais install --watcher: {why}");
+            return Ok(CliOutcome::InvalidInput);
+        }
+    };
+    let job = watcher::Job::from_environment(relais, &state);
+    let plist = watcher::plist_path(&home);
+    if watcher::present(&plist) == watcher::Present::Foreign {
+        eprintln!(
+            "relais install --watcher: {} exists and is not relais's (no `{}` line); left alone",
+            plist.display(),
+            watcher::OWNED_MARK
+        );
+        return Ok(CliOutcome::Blocked);
+    }
+    let text = watcher::render(&job);
+    let domain = watcher::domain();
+    let bootout = watcher::bootout_args(&domain);
+    let bootstrap = watcher::bootstrap_args(&domain, &plist);
+    let launchctl = watcher::launchctl();
+    let shown = |args: &[String]| format!("{} {}", launchctl.display(), args.join(" "));
+    if mode == Mode::Preview {
+        println!(
+            "relais install --watcher (launchd)\nwould write {}:\n{text}then run:\n  {}\n  {}\nto apply, run: relais install --watcher --write",
+            plist.display(),
+            shown(&bootout),
+            shown(&bootstrap)
+        );
+        return Ok(CliOutcome::Accepted);
+    }
+    let watch_dir = relais::programme::watch::resume::watch_dir(&state);
+    operational(std::fs::create_dir_all(&watch_dir), "install --watcher")?;
+    operational(watcher::write(&plist, &text), "install --watcher")?;
+    eprintln!("wrote {}", plist.display());
+    // Not loaded (113) is the usual answer of a first install.
+    let _unloaded = watcher::run_launchctl(&bootout);
+    match watcher::run_launchctl(&bootstrap) {
+        Ok(out) if out.status.success() => {}
+        Ok(out) => {
+            eprintln!(
+                "relais install --watcher: `{}` failed: {}",
+                shown(&bootstrap),
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
+            return Ok(CliOutcome::OperationalFailure);
+        }
+        Err(error) => {
+            eprintln!(
+                "relais install --watcher: `{}` did not run: {error}",
+                shown(&bootstrap)
+            );
+            return Ok(CliOutcome::OperationalFailure);
+        }
+    }
+    eprintln!(
+        "loaded {}: every {} s, {}",
+        watcher::LABEL,
+        watcher::INTERVAL_SECS,
+        job.command_line()
+    );
+    eprintln!(
+        "actions: tail -f {}",
+        relais::programme::watch::resume::log_path(&watch_dir).display()
+    );
+    eprintln!("errors: {}", job.stderr.display());
+    eprintln!(
+        "opt a driver out: touch {}/no-resume/<session>",
+        watch_dir.display()
+    );
+    Ok(CliOutcome::Accepted)
+}
+
+/// `relais uninstall --watcher`: unloads the job and removes its plist when
+/// it is relais's. Preview first.
+pub(crate) fn uninstall_watcher_command(mode: Mode) -> Result<CliOutcome, CliError> {
+    use relais::install::watcher;
+    let home = paths::home_dir().map_err(CliError::Home)?;
+    let plist = watcher::plist_path(&home);
+    match watcher::present(&plist) {
+        watcher::Present::Missing => {
+            eprintln!("nothing to do: {} is not installed", plist.display());
+            return Ok(CliOutcome::Accepted);
+        }
+        watcher::Present::Foreign => {
+            eprintln!(
+                "relais uninstall --watcher: {} is not relais's (no `{}` line); left alone",
+                plist.display(),
+                watcher::OWNED_MARK
+            );
+            return Ok(CliOutcome::Blocked);
+        }
+        watcher::Present::Ours(_) => {}
+    }
+    let bootout = watcher::bootout_args(&watcher::domain());
+    let shown = format!("{} {}", watcher::launchctl().display(), bootout.join(" "));
+    if mode == Mode::Preview {
+        println!(
+            "relais uninstall --watcher (launchd)\nwould run:\n  {shown}\nand remove {}\nto apply, run: relais uninstall --watcher --write",
+            plist.display()
+        );
+        return Ok(CliOutcome::Accepted);
+    }
+    // Not loaded is fine: the file goes either way.
+    let _unloaded = watcher::run_launchctl(&bootout);
+    operational(std::fs::remove_file(&plist), "uninstall --watcher")?;
+    eprintln!(
+        "unloaded {} and removed {}",
+        watcher::LABEL,
+        plist.display()
+    );
+    Ok(CliOutcome::Accepted)
+}

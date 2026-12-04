@@ -37,7 +37,7 @@ use self::doctor::{
 };
 use self::evidence::evidence_attach_command;
 use self::feedback::{feedback_command, FeedbackRequest};
-use self::install::{install_command, uninstall_command, Targets};
+use self::install::{install_targets, uninstall_targets, InstallArgs, Targets};
 use self::learn::{
     dataset_build_command, evaluate_command, export_classifier_command, export_tasks_command,
     import_task_types_command, judge_trial_command, learn_cycle_command, learn_last_command,
@@ -378,6 +378,11 @@ pub(crate) enum Command {
         /// Install the relais Claude Code plugin (the run tools, the pane, the `/relais` skill and the agents it dispatches) and the advisory agents and skills
         #[arg(long = "claude")]
         claude: bool,
+        /// Install the launchd job (macOS) that runs `relais programme
+        /// watch --all --end-dead --resume` every 60 s: it frees dead ticket
+        /// sessions' claims and resumes a dead driver
+        #[arg(long)]
+        watcher: bool,
         /// Also wire the live hook into settings.json (SPEC §23);
         /// requires --claude. settings.json is a file a person
         /// maintains by hand, so this is a separate, explicit ask.
@@ -395,6 +400,9 @@ pub(crate) enum Command {
         /// Remove the relais Claude Code plugin and the advisory agents and skills
         #[arg(long = "claude")]
         claude: bool,
+        /// Unload and remove the watcher's launchd job
+        #[arg(long)]
+        watcher: bool,
         /// Also remove relais's own commands from settings.json;
         /// requires --claude
         #[arg(long = "hooks", requires = "claude")]
@@ -694,17 +702,31 @@ pub(crate) enum ProgrammeCommand {
     /// <silent_min> <tickets>`, tab-separated, `-` for empty, no header;
     /// scripts read `--json`. `--end-dead` then frees the claims of each row
     /// still `dead` when read again, as SessionEnd would (in every programme
-    /// the session holds), one line each on stderr. Exit 0 with a listing, 1 when the programme cannot be read or
-    /// a free failed, 2 on a usage error.
+    /// the session holds), one line each on stderr. `--all` reads every
+    /// programme the claim store holds instead of one, each row led by its
+    /// programme's slug (`programme` in JSON). `--resume` resumes a `dead`
+    /// driver with `claude -p --resume <session>`, at most once per 10 min
+    /// and 3 times in 24 h, unless `<state>/watch/no-resume/<session>`
+    /// exists. Each action of `--end-dead` or `--resume` is also a line of
+    /// `<state>/watch/actions.log`. Exit 0 with a listing, 1 when the
+    /// programme cannot be read or a free or resume failed, 2 on a usage
+    /// error.
     Watch {
-        /// The programme's slug
-        slug: String,
+        /// The programme's slug (or `--all`)
+        #[arg(required_unless_present = "all")]
+        slug: Option<String>,
+        /// Every programme with claims, instead of one
+        #[arg(long, conflicts_with_all = ["slug", "dir"])]
+        all: bool,
         /// A directory inside the map's repository (default: the current one)
         #[arg(long)]
         dir: Option<PathBuf>,
         /// Free the claims of every `dead` session
         #[arg(long)]
         end_dead: bool,
+        /// Resume every `dead` driver with `claude -p --resume`
+        #[arg(long)]
+        resume: bool,
         /// Machine-readable output
         #[arg(long)]
         json: bool,
@@ -1812,26 +1834,30 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
         }),
         Command::Install {
             claude,
+            watcher,
             hooks,
             write,
             user,
-        } => match claude {
-            true => install_command(write, user, Targets::from_flag(hooks)),
-            false => Err(CliError::Usage {
-                detail: "install: name what to install (--claude)".into(),
-            }),
-        },
+        } => install_targets(&InstallArgs {
+            claude,
+            watcher,
+            write,
+            user,
+            targets: Targets::from_flag(hooks),
+        }),
         Command::Uninstall {
             claude,
+            watcher,
             hooks,
             write,
             user,
-        } => match claude {
-            true => uninstall_command(write, user, Targets::from_flag(hooks)),
-            false => Err(CliError::Usage {
-                detail: "uninstall: name what to remove (--claude)".into(),
-            }),
-        },
+        } => uninstall_targets(&InstallArgs {
+            claude,
+            watcher,
+            write,
+            user,
+            targets: Targets::from_flag(hooks),
+        }),
         Command::Coordinator { cmd } => coordinator_command(cmd),
         Command::Decide {
             run_id,
@@ -1956,13 +1982,16 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
             } => programme_wait_command(&slug, &id, dir.as_deref(), Format::from_json_flag(json)),
             ProgrammeCommand::Watch {
                 slug,
+                all: _,
                 dir,
                 end_dead,
+                resume,
                 json,
             } => programme_watch_command(&ProgrammeWatchArgs {
-                slug: &slug,
+                slug: slug.as_deref(),
                 dir: dir.as_deref(),
                 end_dead,
+                resume,
                 format: Format::from_json_flag(json),
             }),
             ProgrammeCommand::Capacity { dir, json } => {

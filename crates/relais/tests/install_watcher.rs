@@ -1,0 +1,204 @@
+//! `relais install --watcher` / `relais uninstall --watcher` (drive-only
+//! t22): the launchd job's plist, previewed, written and removed, through
+//! the real binary with a scratch `HOME`, state directory and a fake
+//! `launchctl` that records its calls.
+#![cfg(target_os = "macos")]
+
+use std::path::PathBuf;
+use std::process::{Command, Output};
+
+use greenlift_core::test_support::{short_temp_dir, TempDir};
+
+const BIN: &str = env!("CARGO_BIN_EXE_relais");
+
+/// A fake `launchctl`: appends its arguments to `$FAKE_LOG`, exits 113 on
+/// `bootout` (not loaded) and `$FAKE_BOOTSTRAP_EXIT` (default 0) on
+/// `bootstrap`.
+const FAKE_LAUNCHCTL: &str = "#!/bin/sh\n\
+    echo \"$*\" >> \"$FAKE_LOG\"\n\
+    case \"$1\" in\n\
+      bootout) echo 'Boot-out failed: 113: Could not find specified service' >&2; exit 113 ;;\n\
+      bootstrap) exit \"${FAKE_BOOTSTRAP_EXIT:-0}\" ;;\n\
+    esac\n";
+
+struct World {
+    _scratch: TempDir,
+    root: PathBuf,
+}
+
+impl World {
+    fn new(tag: &str) -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        let scratch = short_temp_dir(&format!("watcher-{tag}"));
+        let root = scratch.to_path_buf();
+        for dir in ["home", "state", "bin"] {
+            std::fs::create_dir_all(root.join(dir)).expect("dir");
+        }
+        let fake = root.join("launchctl");
+        std::fs::write(&fake, FAKE_LAUNCHCTL).expect("fake");
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        std::os::unix::fs::symlink(BIN, root.join("bin").join("relais")).expect("relais on PATH");
+        Self {
+            _scratch: scratch,
+            root,
+        }
+    }
+
+    fn plist(&self) -> PathBuf {
+        self.root
+            .join("home/Library/LaunchAgents/relais.programme-watch.plist")
+    }
+
+    fn calls(&self) -> String {
+        std::fs::read_to_string(self.root.join("launchctl.log")).unwrap_or_default()
+    }
+
+    fn run(&self, args: &[&str], bootstrap_exit: Option<&str>) -> Output {
+        let mut command = Command::new(BIN);
+        for (key, _) in std::env::vars_os() {
+            let name = key.to_string_lossy();
+            if name.starts_with("RELAIS_") || name.starts_with("CLAUDE") {
+                command.env_remove(&key);
+            }
+        }
+        command
+            .env("HOME", self.root.join("home"))
+            .env("RELAIS_STATE_DIR", self.root.join("state"))
+            .env("RELAIS_LAUNCHCTL", self.root.join("launchctl"))
+            .env("FAKE_LOG", self.root.join("launchctl.log"))
+            .env(
+                "PATH",
+                format!("{}:/usr/bin:/bin", self.root.join("bin").display()),
+            )
+            .args(args);
+        if let Some(code) = bootstrap_exit {
+            command.env("FAKE_BOOTSTRAP_EXIT", code);
+        }
+        command.output().expect("relais runs")
+    }
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+fn uid() -> String {
+    text(&Command::new("id").arg("-u").output().expect("id").stdout)
+        .trim()
+        .to_string()
+}
+
+#[test]
+fn a_preview_writes_nothing_and_says_how_to_apply() {
+    let world = World::new("preview");
+    let out = world.run(&["install", "--watcher"], None);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(
+        stdout.contains(&format!("would write {}", world.plist().display())),
+        "{stdout}"
+    );
+    assert!(stdout.contains("<!-- relais-owned -->"), "{stdout}");
+    assert!(
+        stdout.contains(&format!(
+            "<string>{}</string>",
+            world.root.join("bin").join("relais").display()
+        )),
+        "the job names the relais on PATH: {stdout}"
+    );
+    assert!(
+        stdout.contains(&format!("bootout gui/{}/relais.programme-watch", uid())),
+        "{stdout}"
+    );
+    assert!(
+        stdout
+            .trim_end()
+            .ends_with("to apply, run: relais install --watcher --write"),
+        "{stdout}"
+    );
+    assert!(!world.plist().exists());
+    assert_eq!(world.calls(), "");
+}
+
+#[test]
+fn write_loads_the_job_and_uninstall_removes_it() {
+    let world = World::new("write");
+    let out = world.run(&["install", "--watcher", "--write"], None);
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(
+        out.stdout.is_empty(),
+        "a write's messages are talk: {}",
+        text(&out.stdout)
+    );
+    let plist = std::fs::read_to_string(world.plist()).expect("plist written");
+    assert!(plist.contains("<string>--resume</string>"));
+    assert!(plist.contains(&format!(
+        "<string>{}</string>",
+        world.root.join("state/watch/launchd.err").display()
+    )));
+    assert_eq!(
+        world.calls(),
+        format!(
+            "bootout gui/{uid}/relais.programme-watch\nbootstrap gui/{uid} {}\n",
+            world.plist().display(),
+            uid = uid()
+        ),
+        "a bootout that finds nothing loaded (113) does not stop the load"
+    );
+    assert!(stderr.contains("tail -f "), "{stderr}");
+    assert!(stderr.contains("watch/no-resume/<session>"), "{stderr}");
+
+    let out = world.run(&["uninstall", "--watcher"], None);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(world.plist().exists(), "a preview removes nothing");
+    let out = world.run(&["uninstall", "--watcher", "--write"], None);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(!world.plist().exists());
+    assert!(world
+        .calls()
+        .ends_with(&format!("bootout gui/{}/relais.programme-watch\n", uid())));
+}
+
+#[test]
+fn a_foreign_plist_is_left_alone_and_a_failed_load_exits_1() {
+    let world = World::new("foreign");
+    std::fs::create_dir_all(world.plist().parent().expect("dir")).expect("dir");
+    std::fs::write(world.plist(), "<plist/>").expect("foreign");
+    let out = world.run(&["install", "--watcher", "--write"], None);
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stderr).contains("not relais's"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert_eq!(
+        std::fs::read_to_string(world.plist()).expect("kept"),
+        "<plist/>"
+    );
+    let out = world.run(&["uninstall", "--watcher", "--write"], None);
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    assert!(world.plist().exists());
+    assert_eq!(world.calls(), "");
+
+    std::fs::remove_file(world.plist()).expect("rm");
+    let out = world.run(&["install", "--watcher", "--write"], Some("5"));
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stderr).contains("bootstrap"),
+        "{}",
+        text(&out.stderr)
+    );
+}
+
+#[test]
+fn install_names_both_targets_when_given_none() {
+    let world = World::new("none");
+    let out = world.run(&["install"], None);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stderr).contains("--watcher"),
+        "{}",
+        text(&out.stderr)
+    );
+}

@@ -18,7 +18,7 @@ use serde_json::Value;
 
 mod claude_code;
 pub mod record;
-pub use claude_code::ClaudeCode;
+pub use claude_code::{ClaudeCode, Resume};
 
 /// The heading of the programme skill's section a ticket session follows.
 /// `claude-plugin/skills/programme/SKILL.md` must keep it: a unit test
@@ -164,6 +164,14 @@ pub trait Running {
     /// The session's local process, recorded so a later driver can tell
     /// whether it still runs; `None` for a launcher with no local process.
     fn pid(&self) -> Option<u32>;
+}
+
+/// Resumes an existing session detached (drive-only t22): what the
+/// watcher holds, so a test or another host can stand in for Claude Code.
+pub trait Resumer {
+    /// Starts the resume; returns the session's pid. An error means nothing
+    /// started.
+    fn resume(&self, resume: &Resume) -> io::Result<u32>;
 }
 
 /// Starts a ticket session. An error means nothing started. Whatever runs

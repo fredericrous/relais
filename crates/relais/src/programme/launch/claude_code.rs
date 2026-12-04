@@ -102,30 +102,50 @@ impl ClaudeCode {
 
     #[cfg(unix)]
     fn detached(&self, launch: &Launch) -> io::Result<Box<dyn Running>> {
-        use std::io::Read;
-        // The shell would start a missing program and report 127 later;
-        // a program that cannot run is a failed start, before anything runs.
-        executable(&self.program)?;
         let launches = launch
             .result_file
             .parent()
             .unwrap_or_else(|| Path::new("."));
-        // Created here, owner-only; the shell's `>` keeps each mode.
-        drop(create_result_file(&launch.result_file)?);
         let err_file = record::err_path(launches, &launch.session);
         let exit_file = record::exit_path(launches, &launch.session);
-        drop(create_result_file(&err_file)?);
-        drop(create_result_file(&exit_file)?);
+        let pid = self.spawn_detached(
+            [&launch.result_file, &err_file, &exit_file],
+            self.session_args(launch),
+            |shell| Self::with_environment(launch, shell),
+        )?;
+        Ok(Box::new(DetachedSession {
+            pid,
+            started: greenlift_core::procs::start_time(pid),
+            since: std::time::Instant::now(),
+            exit_file,
+        }))
+    }
+    /// Runs `args` through [`DETACH`], with stdout, stderr and the exit
+    /// status in `files`, each created owner-only first; returns the pid the
+    /// detaching shell printed.
+    #[cfg(unix)]
+    fn spawn_detached(
+        &self,
+        files: [&Path; 3],
+        args: Vec<std::ffi::OsString>,
+        environment: impl FnOnce(Command) -> Command,
+    ) -> io::Result<u32> {
+        use std::io::Read;
+        // The shell would start a missing program and report 127 later;
+        // a program that cannot run is a failed start, before anything runs.
+        executable(&self.program)?;
+        // Created here, owner-only; the shell's `>` keeps each mode.
+        for file in files {
+            drop(create_result_file(file)?);
+        }
         let mut shell = Command::new("/bin/sh");
         shell
             .arg("-c")
             .arg(DETACH)
             .arg("relais-launch")
-            .arg(&launch.result_file)
-            .arg(&err_file)
-            .arg(&exit_file)
-            .args(self.session_args(launch));
-        let mut command = Self::with_environment(launch, shell);
+            .args(files)
+            .args(args);
+        let mut command = environment(shell);
         command.stdout(Stdio::piped()).stderr(Stdio::inherit());
         let mut shell = greenlift_core::procs::own_session(command).spawn()?;
         let mut printed = String::new();
@@ -133,18 +153,82 @@ impl ClaudeCode {
             out.read_to_string(&mut printed)?;
         }
         let status = shell.wait()?;
-        let pid: u32 = printed.trim().parse().map_err(|_| {
+        printed.trim().parse().map_err(|_| {
             io::Error::other(format!(
                 "the detaching shell printed no pid (exit {}): {printed:?}",
                 exit_of(status)
             ))
-        })?;
-        Ok(Box::new(DetachedSession {
-            pid,
-            started: greenlift_core::procs::start_time(pid),
-            since: std::time::Instant::now(),
-            exit_file,
-        }))
+        })
+    }
+
+    /// Resumes an existing session detached, as a launch is started (drive-only
+    /// t22): `<program> -p <prompt> --resume <session> --output-format json
+    /// --permission-mode <mode>`, in `resume.cwd`, stdin `/dev/null`, the
+    /// caller's identity variables removed and `RELAIS_SESSION_ID` set to the
+    /// session. No `--session-id` and no `-n`: the session keeps its id and
+    /// its name. Returns the session's pid.
+    #[cfg(unix)]
+    fn resume_detached(&self, resume: &Resume) -> io::Result<u32> {
+        let mut args: Vec<std::ffi::OsString> = vec![self.program.clone().into_os_string()];
+        for arg in [
+            "-p",
+            &resume.prompt,
+            "--resume",
+            &resume.session,
+            "--output-format",
+            "json",
+            "--permission-mode",
+            &resume.permission_mode,
+        ] {
+            args.push(arg.into());
+        }
+        let files = resume.files();
+        self.spawn_detached([&files[0], &files[1], &files[2]], args, |mut command| {
+            for (name, _) in std::env::vars_os() {
+                if is_identity_variable(&name) {
+                    command.env_remove(&name);
+                }
+            }
+            command
+                .env("RELAIS_SESSION_ID", &resume.session)
+                .current_dir(&resume.cwd)
+                .stdin(Stdio::null());
+            command
+        })
+    }
+
+    /// A resume is a detached session; elsewhere it is not supported yet.
+    #[cfg(not(unix))]
+    fn resume_detached(&self, _resume: &Resume) -> io::Result<u32> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "resuming a session detached is Unix only",
+        ))
+    }
+}
+
+/// What [`ClaudeCode::resume`] resumes, and where its output goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Resume {
+    pub session: String,
+    pub cwd: PathBuf,
+    pub prompt: String,
+    pub permission_mode: String,
+    /// `<dir>/<session>-<unix secs>`: `.json` is stdout, `.err` stderr and
+    /// `.exit` the exit status.
+    pub output_stem: PathBuf,
+}
+
+impl Resume {
+    /// The stdout, stderr and exit-status files.
+    pub fn files(&self) -> [PathBuf; 3] {
+        ["json", "err", "exit"].map(|ext| self.output_stem.with_extension(ext))
+    }
+}
+
+impl super::Resumer for ClaudeCode {
+    fn resume(&self, resume: &Resume) -> io::Result<u32> {
+        self.resume_detached(resume)
     }
 }
 

@@ -509,6 +509,12 @@ impl Store {
         Ok(sessions)
     }
 
+    /// Every programme the store holds claims for, as `watch --all` reads
+    /// them: no programme directory, no fetch.
+    pub fn programmes(&self) -> Result<Vec<ClaimKey>, ClaimError> {
+        self.keys()
+    }
+
     fn keys(&self) -> Result<Vec<ClaimKey>, ClaimError> {
         let mut keys = Vec::new();
         let repos = match std::fs::read_dir(&self.dir) {

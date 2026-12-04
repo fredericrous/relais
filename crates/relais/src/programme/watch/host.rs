@@ -19,6 +19,8 @@ const SUPPORTED_PEER_PROTOCOL: u64 = 1;
 pub(crate) struct HostEntry {
     pub(crate) session: String,
     pub(crate) pid: u32,
+    /// The directory the session runs in, when the file names one.
+    pub(crate) cwd: Option<PathBuf>,
 }
 
 /// The registry as read.
@@ -86,10 +88,23 @@ fn parse_entry(text: &str) -> Option<HostEntry> {
     Some(HostEntry {
         session: registry_file.get("sessionId")?.as_str()?.to_owned(),
         pid: u32::try_from(registry_file.get("pid")?.as_u64()?).ok()?,
+        cwd: registry_file
+            .get("cwd")
+            .and_then(serde_json::Value::as_str)
+            .map(PathBuf::from),
     })
 }
 
 impl Registry {
+    /// The working directory a file naming `session` records, the first
+    /// one found.
+    pub fn cwd_of(&self, session: &str) -> Option<PathBuf> {
+        self.entries
+            .iter()
+            .filter(|entry| entry.session == session)
+            .find_map(|entry| entry.cwd.clone())
+    }
+
     /// What the registry says of `session`, `alive` answering for a pid.
     pub fn answer(&self, session: &str, alive: impl Fn(u32) -> bool) -> RegistryAnswer {
         let pids: Vec<u32> = self
@@ -150,13 +165,19 @@ pub fn probe_argv(session: &str) -> Argv {
 /// Unix seconds of the newest write to `session`'s transcripts under
 /// `projects`: its main `.jsonl` and its subagents'. `None` when none is
 /// found, or the id is not a uuid.
+/// A single lookup: it walks the whole tree. A reader of many sessions
+/// indexes them once with [`Transcripts`].
 pub fn transcript_at(projects: &Path, session: &str) -> Option<i64> {
     if !is_uuid(session) {
         return None;
     }
-    let main = greenlift_core::paths::find_transcript(projects, session)?;
-    let mut files = greenlift_core::paths::subagent_transcripts(&main);
-    files.push(main);
+    transcript_mtime(&greenlift_core::paths::find_transcript(projects, session)?)
+}
+
+/// The newest mtime of a main transcript and its `subagents/*.jsonl`.
+pub fn transcript_mtime(main: &Path) -> Option<i64> {
+    let mut files = greenlift_core::paths::subagent_transcripts(main);
+    files.push(main.to_path_buf());
     files
         .iter()
         .filter_map(|path| {
@@ -167,6 +188,96 @@ pub fn transcript_at(projects: &Path, session: &str) -> Option<i64> {
         .filter_map(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
         .filter_map(|since| i64::try_from(since.as_secs()).ok())
         .max()
+}
+
+/// Every main transcript under a `projects` directory, by session id,
+/// found in one walk: a tick that reads many sessions walks the tree once
+/// instead of once per read (the tree held 7.2 GB in 1,397 directories on
+/// 2026-12-03, about 0.4 s a walk under load). The first file found for a
+/// session wins, as [`greenlift_core::paths::find_transcript`] picks it.
+#[derive(Debug, Clone, Default)]
+pub struct Transcripts {
+    by_session: std::collections::HashMap<String, PathBuf>,
+}
+
+impl Transcripts {
+    /// Walks `projects` once. An unreadable directory is skipped, as
+    /// `find_transcript` skips it.
+    pub fn index(projects: &Path) -> Self {
+        let mut by_session = std::collections::HashMap::new();
+        let mut stack = vec![projects.to_path_buf()];
+        while let Some(dir) = stack.pop() {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                    stack.push(path);
+                    continue;
+                }
+                let Some(session) = path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .and_then(|name| name.strip_suffix(".jsonl"))
+                    .filter(|stem| is_uuid(stem))
+                else {
+                    continue;
+                };
+                by_session.entry(session.to_string()).or_insert(path);
+            }
+        }
+        Self { by_session }
+    }
+
+    /// The session's main transcript, when the walk found one.
+    pub fn path(&self, session: &str) -> Option<&Path> {
+        self.by_session.get(session).map(PathBuf::as_path)
+    }
+}
+
+/// How much of a transcript's end [`transcript_cwd`] reads.
+pub const TRANSCRIPT_TAIL_BYTES: u64 = 1024 * 1024;
+
+/// The `cwd` of the last line that names one in the last
+/// [`TRANSCRIPT_TAIL_BYTES`] of `session`'s transcript, read only. `None`
+/// for a non-uuid id, no transcript, an unreadable one, or no such line.
+/// A single lookup, as [`transcript_at`].
+pub fn transcript_cwd(projects: &Path, session: &str) -> Option<PathBuf> {
+    if !is_uuid(session) {
+        return None;
+    }
+    transcript_cwd_at(&greenlift_core::paths::find_transcript(projects, session)?)
+}
+
+/// [`transcript_cwd`] of a transcript already found.
+pub fn transcript_cwd_at(main: &Path) -> Option<PathBuf> {
+    tail_cwd(main, TRANSCRIPT_TAIL_BYTES)
+}
+
+/// The `cwd` of the last JSON line naming one, in the last `cap` bytes of
+/// `path`. The first line of a cut tail is partial and skipped.
+fn tail_cwd(path: &Path, cap: u64) -> Option<PathBuf> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    let start = len.saturating_sub(cap);
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut bytes = Vec::new();
+    file.take(cap).read_to_end(&mut bytes).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    let mut lines: Vec<&str> = text.lines().collect();
+    if start > 0 && !lines.is_empty() {
+        lines.remove(0);
+    }
+    lines.iter().rev().find_map(|line| {
+        let entry: serde_json::Value = serde_json::from_str(line).ok()?;
+        entry
+            .get("cwd")?
+            .as_str()
+            .filter(|cwd| !cwd.is_empty())
+            .map(PathBuf::from)
+    })
 }
 
 #[cfg(test)]
@@ -181,6 +292,7 @@ mod tests {
         let entry = |session: &str, pid| HostEntry {
             session: session.into(),
             pid,
+            cwd: None,
         };
         let registry = Registry {
             entries: vec![entry(S, 10), entry(S, 11), entry("other", 12)],
@@ -212,7 +324,7 @@ mod tests {
         let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
         write(
             "10.json",
-            &format!(r#"{{"pid":10,"sessionId":"{S}","peerProtocol":1}}"#),
+            &format!(r#"{{"pid":10,"sessionId":"{S}","peerProtocol":1,"cwd":"/w"}}"#),
         );
         // A key file that would not parse: reading it would make the registry incomplete.
         write("10.abcdef.key", "not json");
@@ -222,7 +334,8 @@ mod tests {
             Registry {
                 entries: vec![HostEntry {
                     session: S.into(),
-                    pid: 10
+                    pid: 10,
+                    cwd: Some(PathBuf::from("/w")),
                 }],
                 complete: true
             }
@@ -232,6 +345,30 @@ mod tests {
         assert!(!newer.complete, "a protocol-2 file is no evidence");
         assert_eq!(newer.entries.len(), 1);
         assert!(read_registry(&dir.join("missing")).complete);
+        assert_eq!(registry.cwd_of(S), Some(PathBuf::from("/w")));
+        assert_eq!(registry.cwd_of("x"), None);
+    }
+
+    #[test]
+    fn the_transcript_cwd_is_the_last_line_naming_one_in_the_tail() {
+        let projects = greenlift_core::test_support::temp_dir("watch-cwd");
+        let slug = projects.join("-r");
+        std::fs::create_dir_all(&slug).unwrap();
+        let main = slug.join(format!("{S}.jsonl"));
+        let lines = [
+            r#"{"cwd":"/first"}"#,
+            r#"{"cwd":"/last","type":"user"}"#,
+            r#"{"type":"summary"}"#,
+            "not json",
+        ];
+        std::fs::write(&main, lines.join("\n")).unwrap();
+        assert_eq!(transcript_cwd(&projects, S), Some(PathBuf::from("/last")));
+        assert_eq!(transcript_cwd(&projects, "s1"), None);
+        // A cut tail skips its partial first line and reads no further back.
+        let cut = u64::try_from(lines[1..].join("\n").len()).unwrap();
+        assert_eq!(tail_cwd(&main, cut), None);
+        assert_eq!(tail_cwd(&main, cut + 1), Some(PathBuf::from("/last")));
+        assert_eq!(tail_cwd(&slug.join("missing.jsonl"), cut), None);
     }
 
     #[test]
@@ -268,5 +405,13 @@ mod tests {
         set(&main, NOW - 3600);
         set(&agent, NOW - 60);
         assert_eq!(transcript_at(&projects, S), Some(NOW - 60));
+        let index = Transcripts::index(&projects);
+        assert_eq!(index.path(S), Some(main.as_path()));
+        assert_eq!(
+            index.path("agent-a1"),
+            None,
+            "a subagent file is not a session"
+        );
+        assert_eq!(transcript_mtime(&main), Some(NOW - 60));
     }
 }
