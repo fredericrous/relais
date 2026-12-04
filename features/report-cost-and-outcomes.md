@@ -1,0 +1,66 @@
+---
+id: report-cost-and-outcomes
+code:
+  - crates/relais/src/report/
+  - crates/relais/src/cli/report.rs
+  - crates/relais/src/cli/counter.rs
+  - crates/relais/src/seed.rs
+  - crates/relais/src/learn/summary.rs
+  - crates/relais/src/learn/drift.rs
+  - crates/relais/src/router/report.rs
+  - crates/relais/src/native_pricing.rs
+  - crates/greenlift-core/src/orchestration/
+  - crates/relais/src/cli/learn.rs:seed_command
+  - crates/relais/src/cli/learn.rs:report_seed_result
+  - crates/relais/src/cli/learn.rs:guard_failure
+---
+# Report cost, outcomes and counters over many runs
+
+## Scenarios
+
+### cli:relais report
+
+**Trigger.** A person asks for cost and outcome figures since a date.
+**Outcome.** Cost and outcome figures since the date are shown.
+
+### cli:relais report runs
+
+**Trigger.** A caller asks for when each run started and ended.
+**Outcome.** Each run's start and end are listed.
+
+### cli:relais counter
+
+**Trigger.** A person asks for the shared day counter, dropped spend and waiting settles.
+**Outcome.** The day counter, dropped spend and waiting settles are shown.
+
+### cli:relais usage import
+
+**Trigger.** A person or the report imports the usage the orchestrating session spent from its transcripts.
+**Outcome.** The session's usage is imported once and counted in the report.
+
+### cli:relais dataset seed
+
+**Trigger.** A person seeds a new ledger with a described set of runs to check the report.
+**Outcome.** The ledger is seeded with the described runs so the report can be checked.
+
+## Rules
+
+- Figures cover the runs since the date given and no others.
+- Usage the orchestrating session spent is included, apart from the runs' own cost.
+- Dropped spend and waiting settles are shown by the counter.
+- A report over a ledger with no runs says so rather than showing zeros as results.
+- A seeded ledger yields the figures its description implies.
+- The report's machine-readable form carries the same figures as its text.
+- Importing usage twice does not count it twice.
+
+## Notes
+
+Report cost, outcomes and counters over many runs since a date, including usage the orchestrating session spent.
+
+After, per Scenario (the source of `depends_on`):
+
+- `cli:relais report`: run-a-task-verified
+- `cli:relais report runs`: run-a-task-verified
+- `cli:relais counter`: -
+- `cli:relais usage import`: -
+- `cli:relais dataset seed`: -

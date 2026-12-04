@@ -1,0 +1,42 @@
+---
+id: watch-quiet-runs
+code:
+  - crates/relais/src/quiet.rs
+  - claude-plugin/hooks/quiet.ts
+  - claude-plugin/hooks/quiet-watch.ts
+  - crates/relais/src/cli/coordinator.rs:quiet_command
+---
+# Watch the runs another tool keeps quiet
+
+## Scenarios
+
+### cli:relais quiet watch
+
+**Trigger.** The plugin starts the watcher of the active-run directory for quiet runs.
+**Outcome.** The watcher follows the active-run directory and reports quiet runs.
+
+### plugin:session.start
+
+**Trigger.** A session starts and the plugin starts the quiet-run watcher.
+**Outcome.** The quiet-run watcher is running for the session.
+
+### plugin:ui.render Pane
+
+**Trigger.** Claude Code draws the pane and quiet runs are shown in it.
+**Outcome.** Active quiet runs are drawn in the pane.
+
+## Rules
+
+- Runs another tool keeps quiet are shown in the pane while they are active.
+- A quiet run's end removes it from the pane.
+- Watching never changes a quiet run; it only clears the registry entry of a run that ended or whose process is gone.
+
+## Notes
+
+Watch the runs that amont and amont-agent keep quiet and show them in the pane.
+
+After, per Scenario (the source of `depends_on`):
+
+- `cli:relais quiet watch`: -
+- `plugin:session.start`: -
+- `plugin:ui.render Pane`: -
