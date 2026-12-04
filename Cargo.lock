@@ -360,9 +360,9 @@ dependencies = [
 
 [[package]]
 name = "greenharness-slots"
-version = "6.2.0"
+version = "6.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1dc1f1e24f572b0d0087b99ac3657673da317d378912e9b58723bbbf2d9762e2"
+checksum = "6bb5ee83a878820f228218ccbbbaa536167ff8d8c34799d7c37448802ff9fd95"
 
 [[package]]
 name = "greenlift-core"

@@ -16,6 +16,19 @@ impl ManualClock {
     fn new() -> Arc<Self> {
         Arc::new(Self(AtomicI64::new(1_000_000)))
     }
+
+    /// A manual clock that starts at the real wall time: a test whose host
+    /// slot line must stall on it needs this, because the slot directory's
+    /// admission stamp is real wall time, and a clock at 1 000 000 ms would
+    /// count every admission as just now.
+    fn at_wall_now() -> Arc<Self> {
+        let now = i64::try_from(greenharness_slots::now_ms()).expect("the wall clock fits");
+        Arc::new(Self(AtomicI64::new(now)))
+    }
+
+    fn millis(&self) -> u64 {
+        u64::try_from(self.0.load(Ordering::SeqCst)).unwrap_or(0)
+    }
 }
 
 impl BudgetClock for ManualClock {
@@ -62,6 +75,15 @@ impl Sleeper for Advancing {
             Ordering::SeqCst,
         );
         (self.on_sleep)(number);
+    }
+
+    /// The manual clock, read without moving it: only `sleep` moves it.
+    fn monotonic(&self) -> Duration {
+        Duration::from_millis(self.clock.millis())
+    }
+
+    fn wall_ms(&self) -> u128 {
+        u128::from(self.clock.millis())
     }
 }
 
@@ -1951,7 +1973,9 @@ mod host_slots {
         let _held = other_holder(&slots_dir, "xcodebuild");
         let gate = Recording::new(gate_with(1));
         register(&gate.inner, "run-st");
-        let clock = ManualClock::new();
+        // The line's stall clock is this manual clock (f11), started at the
+        // real wall time so the other holder's admission stamp reads as past.
+        let clock = ManualClock::at_wall_now();
         let mut with_slots = admission(&gate, "run-st", 1, 4);
         with_slots.slots = Some(slots_dir.clone());
         with_slots.sizing = Some(greenharness_slots::Sizing::Fixed(1));
@@ -1963,13 +1987,7 @@ mod host_slots {
             &dir,
             greenlift_core::protocol::Wire::to(std::io::sink()),
         );
-        // deliberate: the crate's `Stall` reads the real clock (5.0.0 has no
-        // seam for its admitted-at term), so the 1 s window passes in real time.
-        // holds-until: greenharness-slots exposes admitted_at; then drive
-        // Stall::observe_at from the ManualClock and drop this sleep.
-        with_slots.sleeper = Advancing::then(&clock, |_| {
-            std::thread::sleep(Duration::from_millis(20));
-        });
+        with_slots.sleeper = Advancing::new(&clock);
         let stop = with_slots
             .admit(&ask(&BTreeMap::new(), 1))
             .err()
@@ -1979,7 +1997,8 @@ mod host_slots {
                 stop,
                 LeaseStop::SlotLine(super::super::SlotLineEnd::Stalled { window_s: 1, .. })
             ),
-            "{stop:?}"
+            "{stop:?}: the manual clock must start at the real now_ms(), since \
+             admitted-at stamps are wall time"
         );
         let journal = std::fs::read_to_string(slots_dir.join("waits.jsonl")).expect("waits.jsonl");
         assert!(journal.contains("\"outcome\":\"deferred\""), "{journal}");

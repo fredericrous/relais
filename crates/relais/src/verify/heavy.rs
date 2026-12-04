@@ -181,9 +181,38 @@ pub fn ancestor_holds_slots(
 }
 
 /// Waiting, made injectable: a queue sleeps through this, so a test that
-/// owns the clock moves it instead of waiting.
+/// owns the clock moves it instead of waiting. The same sleeper tells the
+/// host-slot line its time ([`LineClockOf`]), so a test that moves its clock
+/// on `sleep` moves the line's stall clock with it.
 pub trait Sleeper: Send + Sync {
     fn sleep(&self, duration: Duration);
+
+    /// Time since an origin of the sleeper's own; it never goes back. By
+    /// default, since one process-wide `Instant`: the wait takes its start
+    /// from it, so a per-call origin would be wrong here.
+    fn monotonic(&self) -> Duration {
+        static ORIGIN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+        ORIGIN.get_or_init(std::time::Instant::now).elapsed()
+    }
+
+    /// Milliseconds since the epoch, compared with the slot directory's
+    /// admission stamp. By default, the real wall clock.
+    fn wall_ms(&self) -> u128 {
+        greenharness_slots::now_ms()
+    }
+}
+
+/// A [`Sleeper`]'s clock, as the crate's wait in line reads it.
+struct LineClockOf<'s>(&'s dyn Sleeper);
+
+impl greenharness_slots::LineClock for LineClockOf<'_> {
+    fn monotonic(&self) -> Duration {
+        self.0.monotonic()
+    }
+
+    fn wall_ms(&self) -> u128 {
+        self.0.wall_ms()
+    }
 }
 
 /// The real thing: the thread sleeps.
@@ -1595,8 +1624,8 @@ impl Drop for Admitted<'_> {
 mod slots {
     //! The host slots, through greengate's `greenharness-slots` crate (amont ADR-0014):
     //! a waiter keeps its place across polls in the crate's one wait loop
-    //! (`wait_in_line_paced`, amont ADR-0022), and relais owns the pause
-    //! between polls through its own queue, so the coordinator lease keeps its
+    //! (`wait_in_line_clocked`, amont ADR-0022, on the sleeper's clock), and
+    //! relais owns the pause between polls through its own queue, so the coordinator lease keeps its
     //! heartbeat and the wait is charged like any other.
 
     use std::ops::ControlFlow;
@@ -1605,7 +1634,10 @@ mod slots {
 
     use greenharness_slots::{Ended, LineEnd, Pause, WaitBounds, WaitEnd};
 
-    use super::{Ask, Bound, Event, Gate, HeavyAdmission, Holding, LeaseStop, Queue, SlotLineEnd};
+    use super::{
+        Ask, Bound, Event, Gate, HeavyAdmission, Holding, LeaseStop, LineClockOf, Queue,
+        SlotLineEnd,
+    };
 
     /// Whether the slot directory can be used, before anything is queued
     /// for. `Ok(None)`: it cannot, which is said once and not fatal, the
@@ -1715,9 +1747,12 @@ mod slots {
             ceiling: Duration::MAX,
         };
         let mut joined_at: Option<usize> = None;
-        let ended = greenharness_slots::wait_in_line_paced(
+        // The line's stall clock is the sleeper's: real time in a run, the
+        // test's own clock in a test (f11).
+        let ended = greenharness_slots::wait_in_line_clocked(
             waiter,
             bounds,
+            &LineClockOf(admission.sleeper.as_ref()),
             |_| {},
             |step| {
                 let (position, behind) = match (step, joined_at) {
