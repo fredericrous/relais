@@ -117,6 +117,7 @@ release that drops it.
   copies of the decisions pack.
 
 - 2026-12-04 — `rules::own_handoff` and `SlugLock::held_ids` were removed too. Both were reached only by `Intent::Reserve` (step 0's re-pick and the reserve arm). The kept readers never called them, so "Non-goals" listed `own_handoff` among the readers by mistake.
+- 2026-12-04 — F4b delta: implementation-review flagged the `deprecated_claim: bool` parameter under `functions.no-flag-arguments`. The notice now prints in the CLI's `next` arm (`warn_next_claim_deprecated`), and `next_command` takes no flag. The full `cargo test -p relais` suite runs at the push gate; locally, only the filters listed under Outcome ran.
 - 2026-12-04 — F4b, round 1: all five approve-with-changes. Taken: SPEC's leftover `adopt` clause, the dead `held_ids`, stale comments, the `Reservation` enum replaced by a bool, the retry line no longer repeating `--claim`, the fixture-only note on `reserve_handoff`, the exit-code check on `programme --help`, the plugin test's dead assertion, and the README wrap. Not taken: filtering legacy `adopt` events out of the plugin's event list. The status counters skip unknown kinds, and the list scrolls them out at 200 entries.
 
 ## Verification

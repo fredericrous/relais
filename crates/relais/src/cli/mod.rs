@@ -53,6 +53,7 @@ use self::programme::{
     list_command as programme_list_command, next_command as programme_next_command,
     release_command as programme_release_command, session_command as programme_session_command,
     show_command as programme_show_command, wait_command as programme_wait_command,
+    warn_next_claim_deprecated as programme_warn_next_claim_deprecated,
     watch_command as programme_watch_command, Fetch, Format, LaunchArgs as ProgrammeLaunchArgs,
     LaunchesArgs as ProgrammeLaunchesArgs, Listing, WatchArgs as ProgrammeWatchArgs,
 };
@@ -2001,13 +2002,17 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 root,
                 session,
                 json,
-            } => programme_next_command(
-                from.as_deref(),
-                claim,
-                root.as_deref(),
-                session.as_deref(),
-                Format::from_json_flag(json),
-            ),
+            } => {
+                if claim {
+                    programme_warn_next_claim_deprecated();
+                }
+                programme_next_command(
+                    from.as_deref(),
+                    root.as_deref(),
+                    session.as_deref(),
+                    Format::from_json_flag(json),
+                )
+            }
         },
         Command::Evidence { cmd } => match cmd {
             EvidenceCommand::Attach {

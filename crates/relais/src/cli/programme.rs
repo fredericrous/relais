@@ -1886,11 +1886,20 @@ pub(crate) fn release_command(
     }
 }
 
-/// `deprecated_claim`: the hidden `--claim` was passed; it reserves nothing
-/// and only prints a notice on stderr.
+/// The notice for the hidden `next --claim`. A drive line names the programme
+/// and its ready tickets; the driver claims each ticket under the session it
+/// starts for it (ADR-0092), so `--claim` is read for old callers and
+/// reserves nothing.
+pub(crate) fn warn_next_claim_deprecated() {
+    // A closed stderr must not panic a deprecation notice.
+    let _ = writeln!(
+        std::io::stderr(),
+        "relais: next --claim is deprecated: it reserves nothing; claim each ticket with relais programme claim <slug> <id>"
+    );
+}
+
 pub(crate) fn next_command(
     from: Option<&str>,
-    deprecated_claim: bool,
     root: Option<&Path>,
     session: Option<&str>,
     format: Format,
@@ -1904,16 +1913,6 @@ pub(crate) fn next_command(
                 })
         })
         .transpose()?;
-    // A drive line names the programme and its ready tickets; the driver
-    // claims each ticket under the session it starts for it (ADR-0092), so
-    // `--claim` is read for old callers and reserves nothing.
-    if deprecated_claim {
-        // A closed stderr must not panic a deprecation notice.
-        let _ = writeln!(
-            std::io::stderr(),
-            "relais: next --claim is deprecated: it reserves nothing; claim each ticket with relais programme claim <slug> <id>"
-        );
-    }
     let root = match root {
         Some(root) => root.to_path_buf(),
         None => default_root()?,
