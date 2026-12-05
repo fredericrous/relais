@@ -1186,6 +1186,7 @@ fn execute_predicted(
         shared_state: &crate::shared_state::LocalState::new(),
         node_host: Some("test-node".into()),
         host_marker: &crate::verify::HostMarker::absent(),
+        bypass_session: false,
     })
     .expect("the fixture's id source mints identifiers")
 }

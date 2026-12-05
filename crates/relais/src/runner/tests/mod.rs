@@ -68,6 +68,8 @@ struct Fixture {
     home: greenlift_core::homeprint::HomeWatch,
     /// Where `execute_presented` runs; `Isolated` unless a test says so.
     workspace: crate::workspace::reuse::Workspace,
+    /// Whether `execute_shared` runs as a bypass-permissions session.
+    bypass_session: std::cell::Cell<bool>,
 }
 
 impl Fixture {
@@ -106,6 +108,7 @@ impl Fixture {
             ledger,
             ids: greenlift_core::ids::IdSource::new(std::time::SystemTime::now, std::process::id()),
             workspace: crate::workspace::reuse::Workspace::Isolated,
+            bypass_session: std::cell::Cell::new(false),
         }
     }
 
@@ -348,6 +351,7 @@ impl Fixture {
             shared_state: &crate::shared_state::LocalState::new(),
             node_host: Some("test-node".into()),
             host_marker: &crate::verify::HostMarker::absent(),
+            bypass_session: false,
         })
         .expect("the fixture's id source mints identifiers")
     }
@@ -375,6 +379,11 @@ impl Fixture {
     ) -> RunOutcome {
         let mut machine = self.machine_for(repo);
         machine.holdouts = holdouts;
+        // A bypass session runs on an ungranted repository.
+        if self.bypass_session.get() {
+            machine.trust.clear();
+            machine.trust_repos.clear();
+        }
         let resolver = |_: &str, _: Option<&str>| GreentopoVerdict::Active {
             adr: "ADR-0001".into(),
             choice: None,
@@ -409,6 +418,7 @@ impl Fixture {
             shared_state: &crate::shared_state::LocalState::new(),
             node_host: Some("test-node".into()),
             host_marker: &crate::verify::HostMarker::absent(),
+            bypass_session: self.bypass_session.get(),
         })
         .expect("the fixture's id source mints identifiers")
     }
@@ -452,6 +462,7 @@ impl Fixture {
             shared_state: &crate::shared_state::LocalState::new(),
             node_host: Some("test-node".into()),
             host_marker: &crate::verify::HostMarker::absent(),
+            bypass_session: false,
         })
         .expect("the fixture's id source mints identifiers")
     }
@@ -494,6 +505,7 @@ impl Fixture {
             shared_state: &crate::shared_state::LocalState::new(),
             node_host: Some("test-node".into()),
             host_marker: &crate::verify::HostMarker::absent(),
+            bypass_session: false,
         })
         .expect("the fixture's id source mints identifiers")
     }
@@ -584,6 +596,7 @@ impl Fixture {
             shared_state,
             node_host: Some("test-node".into()),
             host_marker: &crate::verify::HostMarker::absent(),
+            bypass_session: self.bypass_session.get(),
         })
         .expect("the fixture's id source mints identifiers")
     }
@@ -633,6 +646,7 @@ impl Fixture {
             shared_state: &crate::shared_state::LocalState::new(),
             node_host: Some("test-node".into()),
             host_marker: &crate::verify::HostMarker::absent(),
+            bypass_session: false,
         })
         .expect("the fixture's id source mints identifiers")
     }
@@ -726,6 +740,7 @@ impl Fixture {
             shared_state: state,
             node_host: Some("test-node".into()),
             host_marker: &crate::verify::HostMarker::absent(),
+            bypass_session: false,
         })
         .expect("the fixture's id source mints identifiers")
     }
@@ -1071,6 +1086,7 @@ fn a_driver_whose_run_was_ended_elsewhere_stops_without_writing() {
         shared_state: &crate::shared_state::LocalState::new(),
         node_host: Some("test-node".into()),
         host_marker: &crate::verify::HostMarker::absent(),
+        bypass_session: false,
     };
     let mut engine = RunEngine::new(&config, None).expect("engine");
     let run_id = engine.run_id.clone();
@@ -2260,6 +2276,7 @@ fn an_unreadable_working_tree_blocks_like_a_dirty_one() {
         shared_state: &crate::shared_state::LocalState::new(),
         node_host: Some("test-node".into()),
         host_marker: &crate::verify::HostMarker::absent(),
+        bypass_session: false,
     })
     .expect("the fixture's id source mints identifiers");
     let RunOutcome {
@@ -2611,6 +2628,60 @@ fn missing_trust_grant_blocks_preflight() {
         panic!("expected blocked, got {outcome:?}");
     };
     assert_eq!(code, BlockCode::MissingTrustGrant);
+    std::fs::remove_dir_all(&fixture.dir).ok(); // best-effort temp cleanup
+}
+
+/// A bypass-permissions session admits an ungranted repository for its
+/// own run: the run records `bypass_session`, says so once, and a normal
+/// run of the same repository is blocked again.
+#[test]
+fn a_bypass_session_admits_an_ungranted_repository_for_its_own_run() {
+    let fixture = Fixture::new();
+    let repo = fixture.repo_policy(vec![main_gone_check()], 3);
+    let mut machine = fixture.machine_for(&repo);
+    machine.trust.clear();
+    let backend = conditional_worker("relais task");
+    fixture.bypass_session.set(true);
+    let outcome =
+        fixture.execute_with_machine(&fixture.contract(Review::Off), &repo, &machine, &backend);
+    assert!(
+        matches!(outcome.terminal, Terminal::Accepted { .. }),
+        "{outcome:?}"
+    );
+    let run = RunId::from_stored(outcome.run_id());
+    let conn = rusqlite::Connection::open(fixture.dir.join("ledger.sqlite")).expect("ledger");
+    let status: Option<String> = conn
+        .query_row(
+            "SELECT trust_status FROM runs WHERE id = ?1",
+            [run.as_str()],
+            |row| row.get(0),
+        )
+        .expect("the run is on record");
+    assert_eq!(status.as_deref(), Some("bypass_session"));
+    let said = decisions_of(&fixture, &run)
+        .iter()
+        .filter(|what| *what == "trust_bypass_session")
+        .count();
+    assert_eq!(said, 1);
+    assert!(machine.trust.is_empty() && machine.trust_repos.is_empty());
+
+    fixture.bypass_session.set(false);
+    let blocked = fixture.execute_with_machine(
+        &fixture.contract(Review::Off),
+        &repo,
+        &machine,
+        &MockBackend::new(|_| panic!("no dispatch may happen")),
+    );
+    assert!(
+        matches!(
+            blocked.terminal,
+            Terminal::Blocked {
+                code: BlockCode::MissingTrustGrant,
+                ..
+            }
+        ),
+        "{blocked:?}"
+    );
     std::fs::remove_dir_all(&fixture.dir).ok(); // best-effort temp cleanup
 }
 
@@ -8228,6 +8299,7 @@ fn guidance_note_is_empty_without_a_gap_and_names_a_manifest_gap_or_a_reviewer_g
         shared_state: &crate::shared_state::LocalState::new(),
         node_host: Some("test-node".into()),
         host_marker: &crate::verify::HostMarker::absent(),
+        bypass_session: false,
     };
     let mut engine = RunEngine::new(&config, None).expect("engine");
     let clean = manifest_with(Vec::new());

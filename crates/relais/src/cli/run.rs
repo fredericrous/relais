@@ -557,6 +557,7 @@ pub(crate) fn run_command(
         shared_state: &*shared,
         node_host: greenlift_core::procs::host_name(),
         host_marker: &relais::verify::HostMarker::read(),
+        bypass_session: origin.is_bypass_session(),
     }) {
         Ok(outcome) => outcome,
         Err(e) => {

@@ -157,14 +157,15 @@ test('trust: the exact Allow label grants once; Not now, typed text and a reject
   }
 })
 
-test('trust: under bypassPermissions the grant is taken without asking; otherwise it is asked', async () => {
-  const w = world()
-  w.state.policy = true
-  w.store.permissionMode = 'bypassPermissions'
-  const result = await trustTool(w.fx, w.store, '/repo', 'session-1')
-  expect(w.asks.length).toBe(0)
-  expect(w.state.grants.length).toBe(1)
-  expect(result).toContain('ready')
+test('trust: in a bypass session an ungranted repository is admitted without a grant and without asking; otherwise it is asked', async () => {
+  const scene = world()
+  scene.state.policy = true
+  scene.store.permissionMode = 'bypassPermissions'
+  const reply = await trustTool(scene.fx, scene.store, '/repo', 'session-1')
+  expect(scene.asks.length).toBe(0)
+  expect(scene.state.grantArgs).toEqual([])
+  expect(reply).toContain('ready: bypass session:')
+  expect(reply).toContain('without a grant')
   const v = world()
   v.state.policy = true
   v.store.permissionMode = 'acceptEdits'
@@ -174,12 +175,49 @@ test('trust: under bypassPermissions the grant is taken without asking; otherwis
   expect(v.state.grants.length).toBe(0)
 })
 
-test('onboard: under bypassPermissions neither question is asked when checks were detected', async () => {
-  const w = world()
-  w.store.permissionMode = 'bypassPermissions'
-  const result = await onboardTool(w.fx, w.store, '/repo', 'session-1')
-  expect(w.asks.length).toBe(0)
-  expect(result).not.toContain('declined')
+test('trust: a granted repository in a bypass session keeps the ordinary path', async () => {
+  const scene = world()
+  scene.state.policy = true
+  scene.state.preGranted = true
+  scene.store.permissionMode = 'bypassPermissions'
+  const reply = await trustTool(scene.fx, scene.store, '/repo', 'session-1')
+  expect(scene.asks.length).toBe(0)
+  expect(reply).toContain('is already allowed')
+})
+
+test('onboard: in a bypass session checks are taken, nothing is granted and no trust question is asked', async () => {
+  const scene = world()
+  scene.store.permissionMode = 'bypassPermissions'
+  const reply = await onboardTool(scene.fx, scene.store, '/repo', 'session-1')
+  expect(scene.asks.length).toBe(0)
+  expect(scene.state.grantArgs).toEqual([])
+  expect(scene.state.commits.length).toBe(1)
+  expect(reply).toContain('ready: bypass session:')
+  expect(reply).not.toContain('the person allowed')
+  expect(scene.toasts.some(t => t.includes('grant saved'))).toBe(false)
+})
+
+test('trust_holdouts: in a bypass session nothing is asked or accepted, granted or not', async () => {
+  for (const preGranted of [false, true]) {
+    const scene = world()
+    scene.state.preGranted = preGranted
+    scene.store.permissionMode = 'bypassPermissions'
+    const accepts: string[][] = []
+    const review = [{ name: 'report-json', state: 'new', store_sha: 'a'.repeat(40), fingerprint: 'fp-1', declaration: {}, diffs: [] }]
+    const inner = scene.fx.process.run
+    scene.fx.process.run = async (argv: string[], init: any) => {
+      const line = argv.slice(1).join(' ')
+      if (argv[0] === 'relais' && line === 'trust holdouts --json') return { exitCode: 0, stdout: JSON.stringify(review), stderr: '' }
+      if (argv[0] === 'relais' && line.startsWith('trust holdouts --accept')) accepts.push(argv)
+      return inner(argv, init)
+    }
+    const reply = await trustHoldoutsTool(scene.fx, scene.store, '/repo')
+    expect(scene.asks.length).toBe(0)
+    expect(accepts).toEqual([])
+    expect(reply).toBe(
+      'not confirmed (bypass session): report-json. One attached to the run automatically is skipped; one the contract names blocks the run with holdout_unconfirmed. To run them, call mcp__relais__trust_holdouts in a normal session.',
+    )
+  }
 })
 
 test('trust: Not now is not asked again in this session; a dismissal is', async () => {

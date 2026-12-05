@@ -3447,6 +3447,42 @@ fn a_new_store_holdout_is_skipped_when_attached_refused_when_named_and_runs_once
     std::fs::remove_dir_all(&fixture.dir).ok(); // best-effort temp cleanup; a leftover dir fails nothing
 }
 
+// ADR-0016: a bypass session's admission sets aside the missing grant
+// only; an unconfirmed holdout is skipped when attached and still blocks
+// when named, as in any session.
+#[test]
+fn a_bypass_session_skips_an_attached_unconfirmed_holdout_and_blocks_a_named_one() {
+    let fixture = Fixture::new();
+    fixture.bypass_session.set(true);
+    let repo = repo_name_of(&fixture);
+    let marker = fixture.dir.join("ran");
+    let (store, _) = store_with(
+        &fixture,
+        &[
+            (&format!("{repo}/report/holdout.toml"), ATTACH_TO_FEATURES),
+            (
+                &format!("{repo}/report/check.sh"),
+                &marking_script(&marker, "v1"),
+            ),
+        ],
+    );
+    let outcome = run_attached(&fixture, &store);
+    assert_skipped_unconfirmed(&fixture, &outcome, &marker);
+
+    let mut acceptance = bare_acceptance();
+    acceptance.push(named_criterion("report"));
+    let backend = counting_worker(Arc::default(), Arc::default());
+    let named = fixture.execute_with_holdouts(
+        store_settings(&store),
+        &feature_contract(&fixture, acceptance),
+        &fixture.repo_policy(vec![passing_check()], 3),
+        &backend,
+    );
+    assert_eq!(blocked_code(named), BlockCode::HoldoutUnconfirmed);
+    assert!(!marker.exists(), "an unconfirmed command ran");
+    std::fs::remove_dir_all(&fixture.dir).ok(); // best-effort temp cleanup; a leftover dir fails nothing
+}
+
 #[test]
 fn any_change_to_a_confirmed_store_holdout_asks_again_before_it_can_execute() {
     let fixture = Fixture::new();

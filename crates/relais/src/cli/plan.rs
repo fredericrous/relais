@@ -400,7 +400,8 @@ pub(crate) fn plan_command(
         greenlift_policy::policy::TrustStatus::LegacyExact => {
             println!("trust grant: {} (in machine.toml)", authority.grant_key);
         }
-        greenlift_policy::policy::TrustStatus::Missing => {
+        greenlift_policy::policy::TrustStatus::Missing
+        | greenlift_policy::policy::TrustStatus::BypassSession => {
             println!(
                 "{}",
                 missing_grant_text(&authority.grant_key, &repo_identity)?

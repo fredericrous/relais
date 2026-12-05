@@ -37,6 +37,8 @@ keys:
     description: Whether a model advises a decision, how relais calls it, and whether its advice can gate an answer
   trust.scope:
     description: What a trust grant names (a repository or one exact policy), and what relais does when the commands it would run change
+  trust.bypass-session:
+    description: How a run started in a Claude Code bypass-permissions session is admitted without a grant, and what it may never write
   routing.task-type-research:
     description: Whether a change may run below the implementation tier, on what evidence, what keeps a Sonnet arm accruing beside it, and what rolls it back
   workspace.local-reuse:

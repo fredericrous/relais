@@ -5787,6 +5787,113 @@ fn trust_status_of(world: &World, run_id: &str) -> Option<String> {
     .expect("the run is on record")
 }
 
+const BYPASS_ENV: (&str, &str) = ("RELAIS_PERMISSION_MODE", "bypassPermissions");
+
+// A bypass-permissions session admits its own run without a grant and
+// writes nothing; the other runs of the same repository stay blocked.
+// The variables are set on the spawned `relais`, never on this process.
+#[test]
+fn a_bypass_session_run_is_admitted_without_a_grant_and_writes_nothing() {
+    let world = World::new("bypass-session");
+    // A check that fails when the plugin's mode leaks into a check's env.
+    world.write_policy_verifying(
+        3,
+        120,
+        &format!(
+            "{DEFAULT_CHECK}[[verification.profiles.default.commands]]\n\
+             argv = [\"sh\", \"-c\", \"test -z \\\"$RELAIS_PERMISSION_MODE\\\"\"]\n\
+             timeout_seconds = 30\n"
+        ),
+    );
+    let machine = world.config.join("machine.toml");
+    std::fs::write(
+        &machine,
+        format!("schema_version = 1\n{PRICING}\n{NO_DISK_FLOOR}"),
+    )
+    .expect("machine");
+    let before = std::fs::read(&machine).expect("machine");
+    let task = world.write_task("task.json", "off");
+    let task_arg = task.to_str().unwrap();
+
+    // Without the mode: blocked, as ever.
+    let plain = world.relais(&["run", "--task", task_arg]);
+    assert_eq!(plain.status.code(), Some(3), "{}", text(&plain.stderr));
+    assert!(text(&plain.stderr).contains("missing_trust_grant"));
+
+    // The mode without the plugin as host: not honoured, nothing runs.
+    let hostless = world
+        .command(&[BYPASS_ENV])
+        .args(["run", "--task", task_arg, "--protocol"])
+        .output()
+        .expect("relais runs");
+    assert_ne!(
+        hostless.status.code(),
+        Some(0),
+        "{}",
+        text(&hostless.stderr)
+    );
+    assert!(
+        !text(&hostless.stderr).contains("bypass"),
+        "{}",
+        text(&hostless.stderr)
+    );
+
+    // From the plugin, in a bypass session: admitted, recorded, silent on disk.
+    let admitted = world.relais_with_env(&["run", "--task", task_arg], &[BYPASS_ENV]);
+    assert_eq!(
+        admitted.status.code(),
+        Some(0),
+        "{}\n{}",
+        text(&admitted.stdout),
+        text(&admitted.stderr)
+    );
+    let run_id = World::run_id_of(&text(&admitted.stdout));
+    assert_eq!(
+        trust_status_of(&world, &run_id).as_deref(),
+        Some("bypass_session")
+    );
+    assert_eq!(std::fs::read(&machine).expect("machine"), before);
+    let decisions: Vec<_> = events_jsonl(&world.run_dir(&run_id))
+        .into_iter()
+        .filter(|entry| {
+            entry["event"]["kind"] == "decision" && entry["event"]["what"] == "trust_bypass_session"
+        })
+        .collect();
+    assert_eq!(decisions.len(), 1, "{decisions:?}");
+    let reason = decisions[0]["event"]["reason"].as_str().expect("a reason");
+    assert!(
+        reason.contains("this bypass-permissions session only"),
+        "{reason}"
+    );
+    assert!(!reason.contains("trust grant"), "{reason}");
+
+    // The next run without the mode meets an ungranted repository again.
+    let after = world.relais(&["run", "--task", task_arg]);
+    assert_eq!(after.status.code(), Some(3), "{}", text(&after.stderr));
+    assert!(text(&after.stderr).contains("missing_trust_grant"));
+}
+
+// Only the missing grant is set aside: a second blocker still stops a bypass run.
+#[test]
+fn a_bypass_session_run_still_stops_on_another_blocker() {
+    let world = World::new("bypass-other-blocker");
+    world.write_policy(3);
+    // No grant, and a model the machine does not allow.
+    std::fs::write(
+        world.config.join("machine.toml"),
+        format!("schema_version = 1\nallowed_models = [\"haiku\"]\n{PRICING}\n{NO_DISK_FLOOR}"),
+    )
+    .expect("machine");
+    let task = world.write_task("task.json", "off");
+    let run = world.relais_with_env(&["run", "--task", task.to_str().unwrap()], &[BYPASS_ENV]);
+    assert_eq!(run.status.code(), Some(3), "{}", text(&run.stderr));
+    assert!(
+        text(&run.stderr).contains("model_unavailable"),
+        "{}",
+        text(&run.stderr)
+    );
+}
+
 // ADR-0007: a repository is trusted once, written to `[trust_repos]` by
 // `trust grant` without a key (private, under the lock), and a change to
 // its commands runs, warns once on stderr and is recorded on the run.

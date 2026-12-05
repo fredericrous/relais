@@ -1653,9 +1653,19 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
             workspace,
         } => {
             let host = std::env::var("RELAIS_HOST").ok();
+            let permission_mode = std::env::var("RELAIS_PERMISSION_MODE").ok();
+            // Read once, then gone from this process before the run spawns
+            // any child: no check, hook or stamp of the run inherits the
+            // plugin's session mode (ADR-0016). A non-UTF-8 value reads as
+            // absent, so it is never a bypass. The only thread already
+            // running is `--protocol`'s stderr mirror, which reads its pipe
+            // and never the environment. Edition 2024 makes this `unsafe`:
+            // that invariant is its SAFETY argument.
+            std::env::remove_var("RELAIS_PERMISSION_MODE");
             let origin = greenlift_core::native::RunOrigin {
                 protocol,
                 host: host.as_deref(),
+                permission_mode: permission_mode.as_deref(),
             };
             let source = match (&task, &intent) {
                 (Some(task), None) => RunSource::Task(task),
@@ -1749,9 +1759,11 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 protocol,
             } => {
                 let host = std::env::var("RELAIS_HOST").ok();
+                // A replay never runs as a bypass session (ADR-0016).
                 let origin = greenlift_core::native::RunOrigin {
                     protocol,
                     host: host.as_deref(),
+                    permission_mode: None,
                 };
                 replay_command(&task, &recipe, dry_run, design.as_deref(), &origin)
             }
