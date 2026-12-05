@@ -163,7 +163,7 @@ impl<'a> RunEngine<'a> {
         let bypass_admits = self.config.bypass_session
             && authority.trust_status == greenlift_policy::policy::TrustStatus::Missing;
         if bypass_admits {
-            set_aside_missing_grant(&mut authority.blockers);
+            authority.blockers = without_missing_grant(std::mem::take(&mut authority.blockers));
         }
         if let Some(first) = authority.blockers.first() {
             let (code, detail) = (first.code, first.detail.clone());
@@ -187,7 +187,7 @@ impl<'a> RunEngine<'a> {
                 self.events.emit(Event::Decision {
                     what: "trust_bypass_session".into(),
                     reason: format!(
-                        "{this_repo_key} has no grant; admitted for this bypass-permissions \
+                        "{repo_identity} has no grant; admitted for this bypass-permissions \
                          session only, nothing was written"
                     ),
                 });
@@ -983,8 +983,13 @@ impl<'a> RunEngine<'a> {
 /// What a bypass session sets aside: a missing trust grant, and nothing
 /// else. Done on the authority itself, so routing, which reads the same
 /// blockers, does not block the run again.
-fn set_aside_missing_grant(blockers: &mut Vec<greenlift_policy::policy::Blocker>) {
-    blockers.retain(|blocker| blocker.code != BlockCode::MissingTrustGrant);
+fn without_missing_grant(
+    blockers: Vec<greenlift_policy::policy::Blocker>,
+) -> Vec<greenlift_policy::policy::Blocker> {
+    blockers
+        .into_iter()
+        .filter(|blocker| blocker.code != BlockCode::MissingTrustGrant)
+        .collect()
 }
 
 #[cfg(test)]
@@ -1008,13 +1013,10 @@ mod bypass_tests {
             vec![grant.clone(), other.clone()],
             vec![other.clone(), grant.clone(), other.clone()],
         ] {
-            let mut kept = list.clone();
-            set_aside_missing_grant(&mut kept);
-            assert!(kept.iter().all(|b| *b == other), "{kept:?}");
+            let kept = without_missing_grant(list.clone());
+            assert!(kept.iter().all(|kept_one| *kept_one == other), "{kept:?}");
             assert_eq!(kept.len(), list.len() - 1);
         }
-        let mut alone = vec![grant];
-        set_aside_missing_grant(&mut alone);
-        assert!(alone.is_empty());
+        assert!(without_missing_grant(vec![grant]).is_empty());
     }
 }

@@ -94,6 +94,16 @@ pub struct RunOrigin<'a> {
     pub protocol: bool,
     /// The value of `RELAIS_HOST`.
     pub host: Option<&'a str>,
+    /// The value of `RELAIS_PERMISSION_MODE`: the plugin's session mode.
+    pub permission_mode: Option<&'a str>,
+}
+
+impl RunOrigin<'_> {
+    /// Whether this run was started by the plugin in a bypass-permissions
+    /// session ([`bypass_session`]).
+    pub fn is_bypass_session(&self) -> bool {
+        bypass_session(self.host, self.permission_mode)
+    }
 }
 
 /// The value of `RELAIS_PERMISSION_MODE` the plugin sets in a session whose
@@ -283,20 +293,24 @@ mod tests {
         let plugin = RunOrigin {
             protocol: true,
             host: Some(MOD_HOST),
+            permission_mode: None,
         };
         assert_eq!(origin_refusal(&plugin), None);
         let refusals = [
             RunOrigin {
                 protocol: false,
                 host: Some(MOD_HOST),
+                permission_mode: None,
             },
             RunOrigin {
                 protocol: true,
                 host: None,
+                permission_mode: None,
             },
             RunOrigin {
                 protocol: true,
                 host: Some("terminal"),
+                permission_mode: None,
             },
         ];
         for origin in refusals {

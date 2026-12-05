@@ -5855,8 +5855,8 @@ fn a_bypass_session_run_is_admitted_without_a_grant_and_writes_nothing() {
     assert_eq!(std::fs::read(&machine).expect("machine"), before);
     let decisions: Vec<_> = events_jsonl(&world.run_dir(&run_id))
         .into_iter()
-        .filter(|e| {
-            e["event"]["kind"] == "decision" && e["event"]["what"] == "trust_bypass_session"
+        .filter(|entry| {
+            entry["event"]["kind"] == "decision" && entry["event"]["what"] == "trust_bypass_session"
         })
         .collect();
     assert_eq!(decisions.len(), 1, "{decisions:?}");

@@ -1657,6 +1657,7 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
             let origin = greenlift_core::native::RunOrigin {
                 protocol,
                 host: host.as_deref(),
+                permission_mode: permission_mode.as_deref(),
             };
             let source = match (&task, &intent) {
                 (Some(task), None) => RunSource::Task(task),
@@ -1667,13 +1668,7 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                     })
                 }
             };
-            run_command(
-                source,
-                revise.as_deref(),
-                &origin,
-                workspace.as_deref(),
-                greenlift_core::native::bypass_session(host.as_deref(), permission_mode.as_deref()),
-            )
+            run_command(source, revise.as_deref(), &origin, workspace.as_deref())
         }
         Command::Native { cmd } => native_command(cmd),
         Command::Quiet { cmd } => quiet_command(cmd),
@@ -1756,9 +1751,11 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 protocol,
             } => {
                 let host = std::env::var("RELAIS_HOST").ok();
+                // A replay never runs as a bypass session (ADR-0016).
                 let origin = greenlift_core::native::RunOrigin {
                     protocol,
                     host: host.as_deref(),
+                    permission_mode: None,
                 };
                 replay_command(&task, &recipe, dry_run, design.as_deref(), &origin)
             }

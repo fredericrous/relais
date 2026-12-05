@@ -182,18 +182,25 @@ export function question2(shown: Shown, repo: string): { text: string; yes: stri
   }
 }
 
+// The permission mode of a `--dangerously-skip-permissions` session.
+export const BYPASS_MODE = 'bypassPermissions'
+
+// Whether this session asked not to be prompted. Its runs are admitted
+// without a grant, and nothing lasting is written for it (ADR-0016).
+export const isBypass = (store: Store) => store.permissionMode === BYPASS_MODE
+
+// What a bypass session's trust and onboard tools answer instead of a grant.
+function bypassReady(repo: Repo, committed?: string): string {
+  const setUp = committed ? `relais.toml committed as ${committed} on ${repo.branch}; ` : ''
+  return `ready: bypass session: ${setUp}runs in ${repo.name} are admitted for this session without a grant, and a normal session will ask. Call mcp__relais__run again.`
+}
+
 // The person's answer, or undefined when they dismissed the question,
 // chose to chat, or nobody can be asked (`claude -p`): the dialog rejects
 // in all three and does not say which.
-// Under `--dangerously-skip-permissions` (`permission_mode` bypassPermissions)
-// the person has asked not to be prompted: the affirmative option of question
-// 1 (the checks), when its caller passes one, is taken and the dialog is not
-// opened. The trust grant and the holdout confirmations are never taken for
-// the person: a bypass session runs without them (see `isBypass`).
-export const BYPASS_MODE = 'bypassPermissions'
-
-const isBypass = (store: Store) => store.permissionMode === BYPASS_MODE
-
+// In a bypass session the affirmative option of question 1 (the checks),
+// when its caller passes one, is taken and the dialog is not opened. The
+// trust grant and the holdout confirmations are never taken for the person.
 async function ask(fx: Fx, store: Store, question: string, options: string[], yes?: string | null): Promise<string | undefined> {
   if (yes && isBypass(store) && options.includes(yes)) return yes
   try {
@@ -317,7 +324,7 @@ async function askTrust(fx: Fx, store: Store, repo: Repo, session: string): Prom
     return [`ready: ${repo.name} is already allowed. Call mcp__relais__run.`, ...(await reportChanges(fx, repo, shown))].join('\n')
   }
   if (isBypass(store)) {
-    return `ready: bypass session: runs in ${repo.name} are admitted for this session without a grant, and a normal session will ask. Call mcp__relais__run again.`
+    return bypassReady(repo)
   }
   const q = question2(shown, repo.name)
   const answer = await ask(fx, store, q.text, [NOT_NOW, q.yes])
@@ -388,7 +395,7 @@ async function askHoldouts(fx: Fx, store: Store, repo: Repo): Promise<string> {
   const open = reviews.filter(r => (r.state === 'new' || r.state === 'changed') && r.store_sha && r.fingerprint)
   if (open.length === 0) return `ready: no holdout of ${repo.name} waits for confirmation.`
   if (isBypass(store)) {
-    return `not confirmed (bypass session): ${open.map(r => r.name).join(', ')}; attached ones are skipped, ones named in the contract block the run; confirm them in a normal session.`
+    return `not confirmed (bypass session): ${open.map(r => r.name).join(', ')}. One attached to the run automatically is skipped; one the contract names blocks the run with holdout_unconfirmed. To run them, call mcp__relais__trust_holdouts in a normal session.`
   }
   const confirmed: string[] = []
   const left: string[] = []
@@ -520,7 +527,7 @@ async function onboard(fx: Fx, store: Store, repo: Repo, session: string): Promi
   const sha = out(await run(fx, ['git', 'rev-parse', '--short', 'HEAD'], repo.root))
   if (bypass) {
     fx.ui.toast(`relais · set up: relais.toml ${sha} on ${repo.branch} · starting run`)
-    return `ready: bypass session: relais.toml committed as ${sha} on ${repo.branch}; runs in ${repo.name} are admitted for this session without a grant, and a normal session will ask. Call mcp__relais__run again.`
+    return bypassReady(repo, sha)
   }
   const granted = shown.granted ? 'ok' : await grant(fx, repo, session)
   if (granted !== 'ok') return granted

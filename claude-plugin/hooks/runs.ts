@@ -24,7 +24,7 @@ import {
   type RunModel,
   reconcileStatus,
 } from './timeline.ts'
-import { BYPASS_MODE } from './consent.ts'
+import { BYPASS_MODE, isBypass } from './consent.ts'
 import { sendHello } from './callbacks.ts'
 import { onRunDone } from './routing.ts'
 import { detach, type Child, type PendingOutcome, type Store } from './store.ts'
@@ -377,7 +377,7 @@ async function startChild(fx: Fx, store: Store, argvOf: string[], cwd: string) {
     env: {
       RELAIS_HOST: 'claude-code-mod',
       RELAIS_SESSION_ID: session,
-      ...(store.permissionMode === BYPASS_MODE ? { RELAIS_PERMISSION_MODE: BYPASS_MODE } : {}),
+      ...(isBypass(store) ? { RELAIS_PERMISSION_MODE: BYPASS_MODE } : {}),
     },
   }
   const argv = JSON.stringify(request.argv)

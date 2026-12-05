@@ -2495,15 +2495,22 @@ fn check_command(
     stdout: std::fs::File,
     stderr: std::fs::File,
 ) -> Command {
-    let mut command = Command::new(&spec.argv[0]);
+    let mut command = repo_command(&spec.argv[0]);
     command
         .args(&spec.argv[1..])
         .current_dir(dir)
         .stdin(std::process::Stdio::null())
         .stdout(stdout)
         .stderr(stderr)
-        .env("RELAIS_CHECK", "1")
-        .env_remove(PERMISSION_MODE_ENV);
+        .env("RELAIS_CHECK", "1");
+    command
+}
+
+/// A command that runs the repository's code or tooling: it never inherits
+/// the plugin's session mode (ADR-0016). Every such spawn here starts from it.
+fn repo_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    let mut command = Command::new(program);
+    command.env_remove(PERMISSION_MODE_ENV);
     command
 }
 
@@ -2516,9 +2523,8 @@ pub fn amont_list(
     stage: Stage,
     cancel: Option<&AtomicBool>,
 ) -> Result<AmontInventory, InventoryError> {
-    let mut command = Command::new("amont");
+    let mut command = repo_command("amont");
     command.arg("list").arg("--json").current_dir(repo_dir);
-    command.env_remove(PERMISSION_MODE_ENV);
     match stage {
         Stage::Pushed => {
             command.arg("--pushed");
@@ -2736,9 +2742,8 @@ pub fn amont_attest_covered(
     // gate would read as covered whenever any other one was. Measured:
     // `amont attest covered zzz-not-a-gate` prints the full list and
     // exits 0. The name is matched against the list below instead.
-    let mut command = Command::new("amont");
+    let mut command = repo_command("amont");
     command.arg("attest").arg("covered").current_dir(dir);
-    command.env_remove(PERMISSION_MODE_ENV);
     let end = greenlift_core::procs::run_with_timeout(command, ATTEST_TIMEOUT, None, cancel)
         .map_err(|e| AttestError::NotRun {
             detail: e.to_string(),
@@ -3972,7 +3977,7 @@ mod tests {
         let built = check_command(&spec, &dir, log(), log());
         let env: std::collections::BTreeMap<_, _> = built
             .get_envs()
-            .map(|(key, value)| (key.to_string_lossy().into_owned(), value.is_some()))
+            .map(|(name, setting)| (name.to_string_lossy().into_owned(), setting.is_some()))
             .collect();
         assert_eq!(env.get(PERMISSION_MODE_ENV), Some(&false), "{env:?}");
         assert_eq!(env.get("RELAIS_CHECK"), Some(&true));
