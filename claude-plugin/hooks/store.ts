@@ -138,6 +138,10 @@ export type Store = {
   consent: Map<string, Promise<string>>
   // Repository roots the person answered Not now for in this session.
   declined: Set<string>
+  // The session's permission mode as the last classic hook input reported it
+  // (`bypassPermissions` under --dangerously-skip-permissions); consent.ts
+  // takes the affirmative option of its questions in that mode.
+  permissionMode: string | undefined
   // The outcome message this plugin is submitting, while its submit is in
   // flight, so `prompt.submit` does not take it for the person's own words.
   ownPrompts: Set<string>
@@ -233,6 +237,7 @@ export const createStore = (): Store => ({
   decisionToast: undefined,
   consent: new Map(),
   declined: new Set(),
+  permissionMode: undefined,
   ownPrompts: new Set(),
   pendingOutcomes: new Map(),
   isCurrentMissingNoted: false,
