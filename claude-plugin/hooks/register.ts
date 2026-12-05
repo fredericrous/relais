@@ -627,8 +627,16 @@ export function register(on: any) {
     }),
   )
 
+  // The permission mode rides every classic hook input; the prompt is the
+  // freshest reading before a consent tool runs (the mode can change mid-session).
+  on('classic.UserPromptSubmit', async ($: any, e: any, next: any) => {
+    if (typeof e.permission_mode === 'string') store.permissionMode = e.permission_mode
+    return next(e)
+  })
+
   // After /clear, /resume or /branch the module's buffers may be gone or stale.
   on('classic.SessionStart', async ($: any, e: any, next: any) => {
+    if (typeof e.permission_mode === 'string') store.permissionMode = e.permission_mode
     if (e.source === 'clear' || e.source === 'resume' || e.source === 'fork') {
       const fx = effects($)
       resetLiveTail(store)

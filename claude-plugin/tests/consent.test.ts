@@ -157,6 +157,31 @@ test('trust: the exact Allow label grants once; Not now, typed text and a reject
   }
 })
 
+test('trust: under bypassPermissions the grant is taken without asking; otherwise it is asked', async () => {
+  const w = world()
+  w.state.policy = true
+  w.store.permissionMode = 'bypassPermissions'
+  const result = await trustTool(w.fx, w.store, '/repo', 'session-1')
+  expect(w.asks.length).toBe(0)
+  expect(w.state.grants.length).toBe(1)
+  expect(result).toContain('ready')
+  const v = world()
+  v.state.policy = true
+  v.store.permissionMode = 'acceptEdits'
+  v.answers.push(NOT_NOW)
+  await trustTool(v.fx, v.store, '/repo', 'session-1')
+  expect(v.asks.length).toBe(1)
+  expect(v.state.grants.length).toBe(0)
+})
+
+test('onboard: under bypassPermissions neither question is asked when checks were detected', async () => {
+  const w = world()
+  w.store.permissionMode = 'bypassPermissions'
+  const result = await onboardTool(w.fx, w.store, '/repo', 'session-1')
+  expect(w.asks.length).toBe(0)
+  expect(result).not.toContain('declined')
+})
+
 test('trust: Not now is not asked again in this session; a dismissal is', async () => {
   const w = world()
   w.state.policy = true

@@ -142,6 +142,9 @@ up, and the person answers there.
      asks; an attached one that is not confirmed is skipped, not blocked.
    - Both ask the person themselves, in Claude Code's own dialog. Do not
      ask the same question first, and do not answer it for them.
+     In a `--dangerously-skip-permissions` session (permission mode
+     `bypassPermissions`) the plugin takes the affirmative option itself and
+     opens no dialog; a repository with no detected check still asks for one.
    - `ready`: call `mcp__relais__run` again.
    - `declined (not_now)`: do the task yourself, without relais, and say
      so in one line. Do not route work through relais in that repository

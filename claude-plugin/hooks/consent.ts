@@ -185,7 +185,13 @@ export function question2(shown: Shown, repo: string): { text: string; yes: stri
 // The person's answer, or undefined when they dismissed the question,
 // chose to chat, or nobody can be asked (`claude -p`): the dialog rejects
 // in all three and does not say which.
-async function ask(fx: Fx, question: string, options: string[]): Promise<string | undefined> {
+// Under `--dangerously-skip-permissions` (`permission_mode` bypassPermissions)
+// the person has asked not to be prompted: the affirmative option, when the
+// question has one, is taken and the dialog is not opened.
+export const BYPASS_MODE = 'bypassPermissions'
+
+async function ask(fx: Fx, store: Store, question: string, options: string[], yes?: string | null): Promise<string | undefined> {
+  if (yes && store.permissionMode === BYPASS_MODE && options.includes(yes)) return yes
   try {
     return await fx.ui.ask(question, options)
   } catch {
@@ -307,7 +313,7 @@ async function askTrust(fx: Fx, store: Store, repo: Repo, session: string): Prom
     return [`ready: ${repo.name} is already allowed. Call mcp__relais__run.`, ...(await reportChanges(fx, repo, shown))].join('\n')
   }
   const q = question2(shown, repo.name)
-  const answer = await ask(fx, q.text, [NOT_NOW, q.yes])
+  const answer = await ask(fx, store, q.text, [NOT_NOW, q.yes], q.yes)
   if (answer !== q.yes) return refuse(fx, store, repo, answer === NOT_NOW ? 'not_now' : 'dismissed')
   const granted = await grant(fx, repo, session)
   if (granted !== 'ok') return granted
@@ -364,10 +370,10 @@ export function holdoutQuestion(review: HoldoutReview, repo: string): { text: st
 export async function trustHoldoutsTool(fx: Fx, store: Store, cwd: string): Promise<string> {
   const repo = await repoOf(fx, cwd)
   if (typeof repo === 'string') return repo
-  return serialized(store, `${repo.root}\0holdouts`, () => askHoldouts(fx, repo))
+  return serialized(store, `${repo.root}\0holdouts`, () => askHoldouts(fx, store, repo))
 }
 
-async function askHoldouts(fx: Fx, repo: Repo): Promise<string> {
+async function askHoldouts(fx: Fx, store: Store, repo: Repo): Promise<string> {
   const review = await run(fx, ['relais', 'trust', 'holdouts', '--json'], repo.root)
   if (review.exitCode !== 0) return `not confirmed: relais trust holdouts failed: ${err(review)}`
   const reviews = parsed<HoldoutReview[]>(review)
@@ -378,7 +384,7 @@ async function askHoldouts(fx: Fx, repo: Repo): Promise<string> {
   const left: string[] = []
   for (const holdout of open) {
     const question = holdoutQuestion(holdout, repo.name)
-    const answer = await ask(fx, question.text, question.yes ? [NOT_NOW, question.yes] : [NOT_NOW])
+    const answer = await ask(fx, store, question.text, question.yes ? [NOT_NOW, question.yes] : [NOT_NOW], question.yes)
     if (question.yes === null || answer !== question.yes) {
       left.push(holdout.name)
       continue
@@ -448,10 +454,10 @@ async function onboard(fx: Fx, store: Store, repo: Repo, session: string): Promi
 
   let command: string | undefined
   if (proposal && proposal.commands.length > 0) {
-    const answer = await ask(fx, question1(proposal, repo.name, repo.branch), [USE_CHECKS, NOT_NOW])
+    const answer = await ask(fx, store, question1(proposal, repo.name, repo.branch), [USE_CHECKS, NOT_NOW], USE_CHECKS)
     if (answer !== USE_CHECKS) return refuse(fx, store, repo, answer === NOT_NOW ? 'not_now' : 'dismissed')
   } else {
-    const typed = await askCommand(fx, repo)
+    const typed = await askCommand(fx, store, repo)
     switch (typed.kind) {
       case 'failed':
         return typed.message
@@ -493,7 +499,7 @@ async function onboard(fx: Fx, store: Store, repo: Repo, session: string): Promi
   // A repository already trusted is not asked again (ADR-0007).
   if (!shown.granted) {
     const q = question2(shown, repo.name)
-    const answer = await ask(fx, q.text, [NOT_NOW, q.yes])
+    const answer = await ask(fx, store, q.text, [NOT_NOW, q.yes], q.yes)
     if (answer !== q.yes) return removeWritten(refuse(fx, store, repo, answer === NOT_NOW ? 'not_now' : 'dismissed'))
   }
 
@@ -522,10 +528,10 @@ export type TypedCommand =
 // and asked once more. Any other failure of relais is not the person's
 // command being refused: it comes back as `failed`, with the "not set up"
 // text to return.
-async function askCommand(fx: Fx, repo: Repo): Promise<TypedCommand> {
+async function askCommand(fx: Fx, store: Store, repo: Repo): Promise<TypedCommand> {
   let refusal: string | undefined
   for (let tries = 0; tries < 2; tries++) {
-    const answer = await ask(fx, question1Nothing(repo.name, repo.branch, refusal), [NO_COMMAND])
+    const answer = await ask(fx, store, question1Nothing(repo.name, repo.branch, refusal), [NO_COMMAND])
     if (answer === undefined) return { kind: 'dismissed' }
     if (answer === NO_COMMAND) return { kind: 'not_now' }
     const text = answer.trim()
