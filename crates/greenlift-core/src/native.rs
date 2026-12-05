@@ -96,6 +96,17 @@ pub struct RunOrigin<'a> {
     pub host: Option<&'a str>,
 }
 
+/// The value of `RELAIS_PERMISSION_MODE` the plugin sets in a session whose
+/// Claude Code permission mode bypasses permissions.
+const BYPASS_PERMISSION_MODE: &str = "bypassPermissions";
+
+/// Whether a run was started by the plugin in a bypass-permissions session:
+/// the host is the plugin and the mode is exactly `bypassPermissions`.
+/// Anything else, an unset or empty value included, is false.
+pub fn bypass_session(host: Option<&str>, permission_mode: Option<&str>) -> bool {
+    host == Some(MOD_HOST) && permission_mode == Some(BYPASS_PERMISSION_MODE)
+}
+
 /// Why a `relais run` started outside the relais plugin is refused, if it
 /// is. A guard against mistakes, not a security boundary.
 pub fn origin_refusal(origin: &RunOrigin<'_>) -> Option<String> {
@@ -250,6 +261,21 @@ mod tests {
         .expect("an unreadable version is unsupported");
         assert!(failed.contains("killed by signal 9"), "{failed}");
         assert!(!failed.contains("printed nothing"), "{failed}");
+    }
+
+    #[test]
+    fn only_the_plugin_with_the_exact_mode_is_a_bypass_session() {
+        assert!(bypass_session(Some(MOD_HOST), Some("bypassPermissions")));
+        for (host, mode) in [
+            (Some(MOD_HOST), None),
+            (Some(MOD_HOST), Some("")),
+            (Some(MOD_HOST), Some("acceptEdits")),
+            (Some(MOD_HOST), Some("bypasspermissions")),
+            (None, Some("bypassPermissions")),
+            (Some("terminal"), Some("bypassPermissions")),
+        ] {
+            assert!(!bypass_session(host, mode), "{host:?} {mode:?}");
+        }
     }
 
     #[test]

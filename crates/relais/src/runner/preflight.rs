@@ -152,18 +152,28 @@ impl<'a> RunEngine<'a> {
         // identity above was keyed on, resolved once at the top of this
         // function because this is where the run meets the disk; `policy`
         // decides from the value and looks at nothing.
-        let authority = effective_authority(
+        let mut authority = effective_authority(
             self.config.repo_policy,
             self.config.machine,
             self.config.contract,
             &repo_identity,
         );
+        // A bypass-permissions session admits its own run without a grant:
+        // only the missing grant is set aside, every other blocker stays.
+        let bypass_admits = self.config.bypass_session
+            && authority.trust_status == greenlift_policy::policy::TrustStatus::Missing;
+        if bypass_admits {
+            set_aside_missing_grant(&mut authority.blockers);
+        }
         if let Some(first) = authority.blockers.first() {
             let (code, detail) = (first.code, first.detail.clone());
             return Ok(Phase::Ended(self.fail_preflight(code, detail)?));
         }
         // Which grant admitted this run, kept on the run: `relais doctor`
         // counts the runs a legacy grant still admits (ADR-0007).
+        if bypass_admits {
+            authority.trust_status = greenlift_policy::policy::TrustStatus::BypassSession;
+        }
         ledger.set_run_trust_status(&self.run_id, authority.trust_status.as_str())?;
         // A pending command change is `relais run`'s to say: a replay
         // neither says nor records it, so a batch of replays does not
@@ -173,6 +183,15 @@ impl<'a> RunEngine<'a> {
             && self.config.purpose != Some(greenlift_core::lifecycle::RunPurpose::Replay)
         {
             self.say_command_changes(&this_repo_key);
+            if bypass_admits {
+                self.events.emit(Event::Decision {
+                    what: "trust_bypass_session".into(),
+                    reason: format!(
+                        "{this_repo_key} has no grant; admitted for this bypass-permissions \
+                         session only, nothing was written"
+                    ),
+                });
+            }
         }
         if self.config.workspace != crate::workspace::reuse::Workspace::Isolated {
             self.events.emit(Event::Decision {
@@ -958,5 +977,44 @@ impl<'a> RunEngine<'a> {
         gaps.extend(self.worker_code_rules_gap.clone());
         gaps.extend(self.reviewer_gap.clone());
         context::guidance::gap_line(&gaps)
+    }
+}
+
+/// What a bypass session sets aside: a missing trust grant, and nothing
+/// else. Done on the authority itself, so routing, which reads the same
+/// blockers, does not block the run again.
+fn set_aside_missing_grant(blockers: &mut Vec<greenlift_policy::policy::Blocker>) {
+    blockers.retain(|blocker| blocker.code != BlockCode::MissingTrustGrant);
+}
+
+#[cfg(test)]
+mod bypass_tests {
+    use super::*;
+    use greenlift_policy::policy::Blocker;
+
+    fn blocker(code: BlockCode) -> Blocker {
+        Blocker {
+            code,
+            detail: code.as_str().into(),
+        }
+    }
+
+    #[test]
+    fn a_bypass_session_sets_aside_only_the_missing_grant() {
+        let grant = blocker(BlockCode::MissingTrustGrant);
+        let other = blocker(BlockCode::ModelNotAllowed);
+        for list in [
+            vec![other.clone(), grant.clone()],
+            vec![grant.clone(), other.clone()],
+            vec![other.clone(), grant.clone(), other.clone()],
+        ] {
+            let mut kept = list.clone();
+            set_aside_missing_grant(&mut kept);
+            assert!(kept.iter().all(|b| *b == other), "{kept:?}");
+            assert_eq!(kept.len(), list.len() - 1);
+        }
+        let mut alone = vec![grant];
+        set_aside_missing_grant(&mut alone);
+        assert!(alone.is_empty());
     }
 }

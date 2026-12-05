@@ -437,6 +437,8 @@ pub(crate) fn replay_command(
     };
     eprintln!("{}", log.start_line());
     let outcome = execute(&RunConfig {
+        // A replay is never a bypass session: it is admitted by a grant.
+        bypass_session: false,
         workspace: relais::workspace::reuse::Workspace::Isolated,
         repo_dir: &checkout_dir,
         contract: &replay_contract,

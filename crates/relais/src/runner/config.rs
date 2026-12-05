@@ -89,6 +89,11 @@ pub struct RunConfig<'a> {
     /// judged once at the CLI's composition root; a child run uses its
     /// parent's (amont host-slot-admission t15).
     pub host_marker: &'a verify::HostMarker,
+    /// Whether the plugin started this run in a bypass-permissions
+    /// session: a repository with no trust grant is then admitted for this
+    /// run only, and nothing is written. A child run uses its parent's; a
+    /// replay is always false.
+    pub bypass_session: bool,
 }
 
 /// Where a run's program design comes from: the path its contract names,

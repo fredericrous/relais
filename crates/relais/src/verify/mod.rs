@@ -53,6 +53,9 @@ pub use heavy::{
 pub use holdout_run::{HoldoutAttempt, HoldoutRun, HoldoutTest, HoldoutVerdict};
 pub use junit::{parse_junit, parse_report, JunitArtifact, JunitError, JunitReport, TestOutcome};
 
+/// The variable the plugin sets in a bypass-permissions session.
+const PERMISSION_MODE_ENV: &str = "RELAIS_PERMISSION_MODE";
+
 /// Why verification could not be carried out as the policy declares it.
 /// Distinct from a check that RAN and failed: this is the plan itself
 /// being unusable, which blocks rather than fails (SPEC §10).
@@ -1460,14 +1463,7 @@ fn run_attempt(run: ObservedRun<'_>) -> Result<CheckOutcome, VerifyError> {
         .truncate(true)
         .write(true)
         .open(&log_path)?;
-    let mut command = Command::new(&spec.argv[0]);
-    command
-        .args(&spec.argv[1..])
-        .current_dir(dir)
-        .stdin(std::process::Stdio::null())
-        .stdout(log_file.try_clone()?)
-        .stderr(log_file)
-        .env("RELAIS_CHECK", "1");
+    let command = check_command(spec, dir, log_file.try_clone()?, log_file);
     // A check never reads a terminal: no stdin, no controlling terminal
     // (relais#383). A new session also makes it its own process group, so
     // the group kill and CPU sampling below are unchanged.
@@ -2490,6 +2486,27 @@ impl HookInventory for FixedInventory {
     }
 }
 
+/// The process a check runs as: its argv in the checked tree, output to the
+/// log, no stdin. The plugin's session mode never reaches it: the commands
+/// are the repository's.
+fn check_command(
+    spec: &CommandSpec,
+    dir: &Path,
+    stdout: std::fs::File,
+    stderr: std::fs::File,
+) -> Command {
+    let mut command = Command::new(&spec.argv[0]);
+    command
+        .args(&spec.argv[1..])
+        .current_dir(dir)
+        .stdin(std::process::Stdio::null())
+        .stdout(stdout)
+        .stderr(stderr)
+        .env("RELAIS_CHECK", "1")
+        .env_remove(PERMISSION_MODE_ENV);
+    command
+}
+
 /// Run `amont list --json` in a directory, bounded and cancellable. A
 /// probe that could not run, would not exit 0, or answered something
 /// unreadable says which it was: all three fail the gate, and an
@@ -2501,6 +2518,7 @@ pub fn amont_list(
 ) -> Result<AmontInventory, InventoryError> {
     let mut command = Command::new("amont");
     command.arg("list").arg("--json").current_dir(repo_dir);
+    command.env_remove(PERMISSION_MODE_ENV);
     match stage {
         Stage::Pushed => {
             command.arg("--pushed");
@@ -2720,6 +2738,7 @@ pub fn amont_attest_covered(
     // exits 0. The name is matched against the list below instead.
     let mut command = Command::new("amont");
     command.arg("attest").arg("covered").current_dir(dir);
+    command.env_remove(PERMISSION_MODE_ENV);
     let end = greenlift_core::procs::run_with_timeout(command, ATTEST_TIMEOUT, None, cancel)
         .map_err(|e| AttestError::NotRun {
             detail: e.to_string(),
@@ -3943,6 +3962,21 @@ mod tests {
             env: Default::default(),
             reuse: None,
         }
+    }
+
+    #[test]
+    fn a_check_never_inherits_the_plugins_permission_mode() {
+        let dir = greenlift_core::test_support::temp_dir("check-env");
+        let log = || std::fs::File::create(dir.join("log")).expect("log");
+        let spec = command(&["env"], 30);
+        let built = check_command(&spec, &dir, log(), log());
+        let env: std::collections::BTreeMap<_, _> = built
+            .get_envs()
+            .map(|(key, value)| (key.to_string_lossy().into_owned(), value.is_some()))
+            .collect();
+        assert_eq!(env.get(PERMISSION_MODE_ENV), Some(&false), "{env:?}");
+        assert_eq!(env.get("RELAIS_CHECK"), Some(&true));
+        std::fs::remove_dir_all(&dir).ok(); // best-effort temp cleanup
     }
 
     fn retrying(script: &str) -> CommandSpec {

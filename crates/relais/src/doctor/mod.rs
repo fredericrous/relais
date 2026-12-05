@@ -999,7 +999,8 @@ pub(crate) fn trust_finding(
                 ),
             }
         }
-        greenlift_policy::policy::TrustStatus::Missing => {
+        greenlift_policy::policy::TrustStatus::Missing
+        | greenlift_policy::policy::TrustStatus::BypassSession => {
             let others: Vec<String> = settings
                 .trust
                 .values()

@@ -1653,6 +1653,7 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
             workspace,
         } => {
             let host = std::env::var("RELAIS_HOST").ok();
+            let permission_mode = std::env::var("RELAIS_PERMISSION_MODE").ok();
             let origin = greenlift_core::native::RunOrigin {
                 protocol,
                 host: host.as_deref(),
@@ -1666,7 +1667,13 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                     })
                 }
             };
-            run_command(source, revise.as_deref(), &origin, workspace.as_deref())
+            run_command(
+                source,
+                revise.as_deref(),
+                &origin,
+                workspace.as_deref(),
+                greenlift_core::native::bypass_session(host.as_deref(), permission_mode.as_deref()),
+            )
         }
         Command::Native { cmd } => native_command(cmd),
         Command::Quiet { cmd } => quiet_command(cmd),

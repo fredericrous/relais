@@ -2666,7 +2666,7 @@ pub struct EffectiveAuthority {
 impl EffectiveAuthority {
     /// Whether any grant holds: the repository's, or a legacy exact one.
     pub fn trust_granted(&self) -> bool {
-        self.trust_status != TrustStatus::Missing
+        !matches!(self.trust_status, TrustStatus::Missing)
     }
 }
 
@@ -2681,6 +2681,9 @@ pub enum TrustStatus {
     LegacyExact,
     /// No grant: the run is blocked with `missing_trust_grant`.
     Missing,
+    /// No grant, admitted for one bypass-permissions session's run only.
+    /// Set by the run's preflight; [`trust_status`] never returns it.
+    BypassSession,
 }
 
 impl TrustStatus {
@@ -2689,6 +2692,7 @@ impl TrustStatus {
             Self::Repository => "repository",
             Self::LegacyExact => "legacy_exact",
             Self::Missing => "missing",
+            Self::BypassSession => "bypass_session",
         }
     }
 }

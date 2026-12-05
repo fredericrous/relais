@@ -110,7 +110,7 @@ new field would make any older relais binary fail to read `machine.toml`.
 
 ## Phases
 
-- [ ] Phase 1 — Rust: env read and run config, preflight admission, decision
+- [x] Phase 1 — Rust: env read and run config, preflight admission, decision
   event, tests: `crates/relais/src/cli/mod.rs`, `crates/relais/src/cli/run.rs`,
   `crates/relais/src/runner/mod.rs`, `crates/relais/src/runner/preflight.rs`,
   `crates/greenlift-policy/src/policy/mod.rs` (the variant),

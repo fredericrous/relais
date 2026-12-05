@@ -211,6 +211,7 @@ pub(crate) fn run_command(
     revise: Option<&str>,
     origin: &greenlift_core::native::RunOrigin<'_>,
     workspace_flag: Option<&str>,
+    bypass_session: bool,
 ) -> Result<CliOutcome, CliError> {
     if let Some(detail) = greenlift_core::native::origin_refusal(origin) {
         return Err(CliError::Usage { detail });
@@ -557,6 +558,7 @@ pub(crate) fn run_command(
         shared_state: &*shared,
         node_host: greenlift_core::procs::host_name(),
         host_marker: &relais::verify::HostMarker::read(),
+        bypass_session,
     }) {
         Ok(outcome) => outcome,
         Err(e) => {
