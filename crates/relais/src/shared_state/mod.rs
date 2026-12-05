@@ -185,34 +185,13 @@ pub trait SharedState: Send + Sync {
     /// Give a ticket hold back. Fenced.
     fn release_ticket(&self, lease: &LeaseToken) -> Result<(), SharedStateError>;
 
-    /// The shared half of a `handoff` reservation (`relais programme next
-    /// --claim`): the ticket is held for the next session until
-    /// [`crate::programme::claim::HANDOFF_HOLD_SECS`] after it was made,
-    /// and a later `work` claim of any session takes it over. The claim
-    /// file's rules run on the node in [`node::reserve_handoff`].
-    ///
-    /// A retry by the reservation's own holder (a `next --claim` whose
-    /// claim file was never written) is never `Held`: a primary grants it
-    /// at a higher epoch and moves the hold's end to `HANDOFF_HOLD_SECS`
-    /// after the retry. Another holder is
-    /// refused while the reservation lasts: a primary answers `Held`,
-    /// naming the reserver; a client with no shared half answers
-    /// `NodeDecides` and the claim file refuses.
-    /// Checked by `conformance::a_handoff_retried_by_its_holder_is_reserved_again`
-    /// and, for a primary, `conformance::a_primary_refuses_another_holders_reservation`
-    /// and `conformance::a_primary_ends_a_reservation_hold_from_its_last_grant`.
-    /// A node whose claim file already holds the holder's `handoff` keeps the
-    /// shared hold when the holder asks again
-    /// (`conformance::a_handoff_whose_claim_file_exists_keeps_its_shared_hold`).
-    fn reserve_handoff(&self, request: &TicketRequest) -> Result<TicketAnswer, SharedStateError>;
-
     /// Extend every live `work` hold `holder` has: the session is still
     /// working (a resumed session, a claim command). A hold already lapsed
     /// stays lapsed; nothing is refused.
     fn renew_tickets(&self, holder: &Principal) -> Result<(), SharedStateError>;
 
-    /// Give back every `work` hold `holder` has (its session ended); its
-    /// `handoff` holds stay, as the claim files keep them.
+    /// Give back every `work` hold `holder` has (its session ended). The
+    /// shared side holds no `handoff` any more; an older claim file's stays.
     fn release_tickets(&self, holder: &Principal) -> Result<(), SharedStateError>;
 
     /// The shared half of claiming a successor intent for `run`.

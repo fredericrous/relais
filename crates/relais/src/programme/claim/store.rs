@@ -666,15 +666,6 @@ impl SlugLock<'_> {
         }
     }
 
-    /// The ids this programme's claims hold at `now`, read under the lock.
-    pub fn held_ids(&self, now: i64) -> Result<BTreeSet<String>, ClaimError> {
-        Ok(read_all(&self.dir)?
-            .into_iter()
-            .filter(|(_, record)| held(record, now))
-            .map(|(id, _)| id)
-            .collect())
-    }
-
     /// Moves this programme's `work` claims of `session` to `now`.
     fn refresh_work(&self, session: &str, now: i64) -> Result<usize, ClaimError> {
         let mut refreshed = 0;
@@ -833,6 +824,8 @@ impl SlugLock<'_> {
     }
 
     /// Writes a `handoff` claim on `id` unless it is held; whether it was written.
+    /// No command writes this kind any more (drive-only t14): it is kept as the
+    /// fixture writer for the tests of the kind's readers, and goes with the kind.
     pub fn reserve_handoff(
         &self,
         id: &str,
@@ -857,62 +850,6 @@ impl SlugLock<'_> {
         self.write(id, &claim)?;
         self.log(Event::Create, id, Some((session, Kind::Handoff)), now)?;
         Ok(true)
-    }
-
-    /// Moves a live `handoff` claim of `session` on `id` to `now` (its
-    /// `claimed_at` and `refreshed_at`), so its hold ends
-    /// [`HANDOFF_HOLD_SECS`] after `now`; whether there was one. Another
-    /// session's claim, a `work` claim, an expired or an unparsed one is
-    /// left as it is.
-    pub fn renew_own_handoff(&self, id: &str, session: &str, now: i64) -> Result<bool, ClaimError> {
-        let Some(record) = read_all(&self.dir)?.remove(id) else {
-            return Ok(false);
-        };
-        if !held(&record, now) {
-            return Ok(false);
-        }
-        let ClaimRecord::Parsed(mut claim) = record else {
-            return Ok(false);
-        };
-        if claim.session != session || claim.kind != Kind::Handoff {
-            return Ok(false);
-        }
-        // The log line comes first: if it fails, nothing was written. If the
-        // write fails after the line, the file keeps its old end and the
-        // caller gives the shared lease back; the two halves then disagree
-        // until that old end (an-t30), as `node::keep_or_give_back` documents.
-        self.log(Event::Refresh, id, Some((session, Kind::Handoff)), now)?;
-        claim.claimed_at = now;
-        claim.refreshed_at = now;
-        self.write(id, &claim)?;
-        Ok(true)
-    }
-
-    /// Writes a `handoff` claim on the first of `candidates`, only when the
-    /// programme is empty: no open ticket held by a claim, none by a branch.
-    /// The check and the write are one step under the lock, so two callers
-    /// entering the same empty programme cannot both reserve a ticket there.
-    pub fn reserve_in_empty_programme(
-        &self,
-        candidates: &[&str],
-        open: &BTreeSet<String>,
-        branch_held: &BTreeSet<String>,
-        session: &str,
-        repo_display: &str,
-        now: i64,
-    ) -> Result<Option<String>, ClaimError> {
-        let Some(first) = candidates.first() else {
-            return Ok(None);
-        };
-        let claimed = read_all(&self.dir)?
-            .into_iter()
-            .any(|(id, record)| open.contains(&id) && held(&record, now));
-        if claimed || !branch_held.is_empty() {
-            return Ok(None);
-        }
-        Ok(self
-            .reserve_handoff(first, session, repo_display, now)?
-            .then(|| (*first).to_string()))
     }
 }
 

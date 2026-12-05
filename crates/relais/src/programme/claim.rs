@@ -16,7 +16,7 @@ use chrono::NaiveDate;
 
 pub use rules::{
     held, repo_key, resolve_session, Claim, ClaimKey, ClaimRecord, Claimant, Contest, Elsewhere,
-    Hold, Holder, Intent, Kind, Next, Pick, ProgrammeState, ReadyTicket, Resolution, SessionClaim,
+    Hold, Holder, Kind, Next, Pick, ProgrammeState, ReadyTicket, Resolution, SessionClaim,
     SessionClaims, Unreadable, FUTURE_SKEW_SECS, HANDOFF_HOLD_SECS, UNPARSEABLE_HOLD_SECS,
     WORK_HOLD_SECS,
 };
@@ -24,97 +24,32 @@ pub use store::{
     now_unix, Acquired, ClaimError, Event, Pass, Released, SlugLock, Store, Taken, LOCK_WAIT,
 };
 
-use rules::{eligible, order_destinations, own_handoff, unheld_afk, Destination};
-
-/// How [`next`] writes a `handoff` reservation. The CLI hands in the
-/// shared state's node half (`shared_state::node::NodeReservations`),
-/// which asks the shared half first and then writes the claim file.
-pub trait Reservations {
-    type Error: From<ClaimError>;
-
-    /// Reserve `id` for `session`'s next session (the rules of
-    /// [`SlugLock::reserve_handoff`]); whether it was reserved.
-    fn handoff(
-        &self,
-        lock: &SlugLock<'_>,
-        key: &ClaimKey,
-        id: &str,
-        session: &str,
-        repo_display: &str,
-        now: i64,
-    ) -> Result<bool, Self::Error>;
-
-    /// Reserve the first candidate of an empty programme (the rules of
-    /// [`SlugLock::reserve_in_empty_programme`]).
-    fn in_empty_programme(
-        &self,
-        lock: &SlugLock<'_>,
-        programme: &EmptyProgramme<'_>,
-    ) -> Result<Option<String>, Self::Error>;
-}
-
-/// A handoff reservation in a programme no ticket of which is held.
-#[derive(Debug, Clone, Copy)]
-pub struct EmptyProgramme<'a> {
-    pub key: &'a ClaimKey,
-    /// The eligible tickets, in order; the first is reserved.
-    pub candidates: &'a [&'a str],
-    pub open: &'a BTreeSet<String>,
-    pub branch_held: &'a BTreeSet<String>,
-    pub session: &'a str,
-    pub repo_display: &'a str,
-    pub now: i64,
-}
+use rules::{eligible, order_destinations, unheld_afk, Destination};
 
 /// Picks the next ticket for a session at a boundary.
 ///
 /// With a `from` programme (a session handing off from it), the choice never
 /// leaves it (ADR-0084):
 ///
-/// 0. With [`Intent::Reserve`], the ticket a live `handoff` claim of the
-///    session already holds in `from`, so a re-run names the same ticket.
-///    One it holds in another programme is left to expire.
 /// 1. The first unheld, eligible ready ticket of `from`.
 /// 2. Otherwise [`Next::Parked`], with the date of `from`'s soonest future
 ///    ticket and, read without a lock, the other programmes in which nothing
 ///    is held and some ticket is eligible ([`Next::Parked::elsewhere`]).
 ///
-/// Without `from`, no programme is being left: step 0 looks in every
-/// programme, then the first eligible ready ticket of a programme in which no
-/// ticket is held is chosen, programmes ordered like the root summary
-/// (soonest due, then most ready, then name), else [`Next::Parked`].
-///
-/// When reserving, the choice is written as a `handoff` claim; a lost race
-/// moves on to the following candidate. `from`'s lock is taken once and its
-/// claims swept once; a `from` lock not acquired within [`LOCK_WAIT`] is
-/// [`ClaimError::LockTimeout`]. A destination's lock not acquired in time
-/// counts as occupied. Each reservation goes through `reservations` (the
-/// CLI's asks the shared state first): a ticket it refuses is passed over
-/// like one the claim file holds.
-pub fn next<R: Reservations + ?Sized>(
-    reservations: &R,
+/// Without `from`, no programme is being left: the first eligible ready
+/// ticket of a programme in which no ticket is held is chosen, programmes
+/// ordered like the root summary (soonest due, then most ready, then name),
+/// else [`Next::Parked`]. Nothing is written.
+pub fn next(
     store: &Store,
     from: Option<&ProgrammeState>,
     others: &[ProgrammeState],
     today: NaiveDate,
     now: i64,
-    intent: Intent<'_>,
-) -> Result<Next, R::Error> {
-    if let Intent::Reserve { session } = intent {
-        let scope: Vec<&ProgrammeState> = match from {
-            Some(state) => vec![state],
-            None => others.iter().collect(),
-        };
-        for state in scope {
-            let records = store.records(&state.key)?;
-            if let Some((id, name)) = own_handoff(state, &records, session, now) {
-                return Ok(Next::Pick(pick_of(state, id, name)));
-            }
-        }
-    }
+) -> Result<Next, ClaimError> {
     match from {
-        Some(state) => next_in(reservations, store, state, others, today, now, intent),
-        None => next_anywhere(reservations, store, others, today, now, intent),
+        Some(state) => next_in(store, state, others, today, now),
+        None => next_anywhere(store, others, today, now),
     }
 }
 
@@ -149,52 +84,26 @@ fn soonest_future_due(tickets: &[&ReadyTicket], today: NaiveDate) -> Option<Naiv
 }
 
 /// Steps 1 and 2 with a `from` programme: its tickets only, else the park.
-fn next_in<R: Reservations + ?Sized>(
-    reservations: &R,
+fn next_in(
     store: &Store,
     state: &ProgrammeState,
     others: &[ProgrammeState],
     today: NaiveDate,
     now: i64,
-    intent: Intent<'_>,
-) -> Result<Next, R::Error> {
-    let wake = match intent {
-        Intent::Look => {
-            let held_ids = store.held_ids(&state.key, now)?;
-            let unheld = unheld_afk(state, &held_ids);
-            let startable: Vec<&ReadyTicket> = unheld
-                .iter()
-                .copied()
-                .filter(|t| eligible(t, today))
-                .collect();
-            if !startable.is_empty() {
-                return Ok(Next::Pick(drive_of(state, &startable)));
-            }
-            soonest_future_due(&unheld, today)
-        }
-        Intent::Reserve { session } => {
-            let lock = store.lock(&state.key, LOCK_WAIT, now)?;
-            lock.sweep(&state.closed, now)?;
-            let held_ids = lock.held_ids(now)?;
-            let unheld = unheld_afk(state, &held_ids);
-            for ticket in unheld.iter().filter(|t| eligible(t, today)) {
-                if reservations.handoff(
-                    &lock,
-                    &state.key,
-                    &ticket.id,
-                    session,
-                    &state.repo_path,
-                    now,
-                )? {
-                    return Ok(Next::Pick(pick_of(state, &ticket.id, &ticket.name)));
-                }
-            }
-            soonest_future_due(&unheld, today)
-        }
-    };
+) -> Result<Next, ClaimError> {
+    let held_ids = store.held_ids(&state.key, now)?;
+    let unheld = unheld_afk(state, &held_ids);
+    let startable: Vec<&ReadyTicket> = unheld
+        .iter()
+        .copied()
+        .filter(|t| eligible(t, today))
+        .collect();
+    if !startable.is_empty() {
+        return Ok(Next::Pick(drive_of(state, &startable)));
+    }
     let (elsewhere, unreadable) = ready_elsewhere(store, others, today, now);
     Ok(Next::Parked {
-        next_due: wake,
+        next_due: soonest_future_due(&unheld, today),
         elsewhere,
         unreadable,
     })
@@ -287,49 +196,18 @@ fn ready_elsewhere(
 
 /// Without a `from` programme: the first programme in which nothing is
 /// held, else the park.
-fn next_anywhere<R: Reservations + ?Sized>(
-    reservations: &R,
+fn next_anywhere(
     store: &Store,
     others: &[ProgrammeState],
     today: NaiveDate,
     now: i64,
-    intent: Intent<'_>,
-) -> Result<Next, R::Error> {
+) -> Result<Next, ClaimError> {
     let survey = survey(store, others, today, now);
     if let Some((_, error)) = survey.unreadable.into_iter().next() {
-        return Err(error.into());
+        return Err(error);
     }
-    for Destination { state, eligible } in &survey.destinations {
-        let first = eligible[0];
-        let Intent::Reserve { session } = intent else {
-            return Ok(Next::Pick(drive_of(state, eligible)));
-        };
-        let lock = match store.lock(&state.key, LOCK_WAIT, now) {
-            Ok(lock) => lock,
-            Err(ClaimError::LockTimeout { .. }) => continue,
-            Err(e) => return Err(e.into()),
-        };
-        lock.sweep(&state.closed, now)?;
-        let ids: Vec<&str> = eligible.iter().map(|t| t.id.as_str()).collect();
-        let open_ids: BTreeSet<String> = state.open.keys().cloned().collect();
-        if let Some(id) = reservations.in_empty_programme(
-            &lock,
-            &EmptyProgramme {
-                key: &state.key,
-                candidates: &ids,
-                open: &open_ids,
-                branch_held: &state.branch_held,
-                session,
-                repo_display: &state.repo_path,
-                now,
-            },
-        )? {
-            let name = eligible
-                .iter()
-                .find(|t| t.id == id)
-                .map_or(first.name.as_str(), |t| t.name.as_str());
-            return Ok(Next::Pick(pick_of(state, &id, name)));
-        }
+    if let Some(Destination { state, eligible }) = survey.destinations.first() {
+        return Ok(Next::Pick(drive_of(state, eligible)));
     }
     Ok(Next::Parked {
         next_due: survey.wake,
@@ -453,15 +331,11 @@ mod tests {
         let chosen = |from: Option<&ProgrammeState>| {
             picked(
                 &next(
-                    &crate::shared_state::node::NodeReservations(
-                        &crate::shared_state::LocalState::new(),
-                    ),
                     &fixture.store,
                     from,
                     std::slice::from_ref(&other),
                     day(19),
                     NOW,
-                    Intent::Look,
                 )
                 .unwrap(),
             )
@@ -476,21 +350,12 @@ mod tests {
         assert_eq!(chosen(Some(&from)), "a:own:t2");
     }
 
-    fn reserve(
+    fn look(
         fixture: &Fixture,
         from: Option<&ProgrammeState>,
         others: &[ProgrammeState],
-        session: &str,
-    ) -> Result<Next, crate::shared_state::node::NodeError> {
-        next(
-            &crate::shared_state::node::NodeReservations(&crate::shared_state::LocalState::new()),
-            &fixture.store,
-            from,
-            others,
-            day(19),
-            NOW,
-            Intent::Reserve { session },
-        )
+    ) -> Result<Next, ClaimError> {
+        next(&fixture.store, from, others, day(19), NOW)
     }
 
     #[test]
@@ -512,7 +377,7 @@ mod tests {
             .unwrap();
         let many = programme("d", "many", vec![afk("z1"), afk("z2")]);
         let others = [far.clone(), busy, many.clone()];
-        let parked = reserve(&fixture, Some(&from), &others, "s1").unwrap();
+        let parked = look(&fixture, Some(&from), &others).unwrap();
         let elsewhere = |repo: &str, slug: &str, ready: usize| Elsewhere {
             repo: repo.into(),
             slug: slug.into(),
@@ -531,56 +396,7 @@ mod tests {
         assert!(fixture.store.records(&many.key).unwrap().is_empty());
         assert!(fixture.store.records(&from.key).unwrap().is_empty());
         // Without a programme to leave, the same call still enters one.
-        assert_eq!(
-            picked(&reserve(&fixture, None, &others, "s1").unwrap()),
-            "d:many:z1"
-        );
-    }
-
-    #[test]
-    fn an_own_handoff_in_another_programme_is_not_returned_from_a_from_programme() {
-        let fixture = fixture("ownelse");
-        let from = programme("a", "own", Vec::new());
-        let far = programme("b", "far", vec![afk("x1")]);
-        fixture
-            .store
-            .lock(&far.key, LOCK_WAIT, NOW)
-            .unwrap()
-            .reserve_handoff("x1", "s1", "/r/b", NOW)
-            .unwrap();
-        let others = [far];
-        assert_eq!(
-            reserve(&fixture, Some(&from), &others, "s1").unwrap(),
-            Next::Parked {
-                next_due: None,
-                elsewhere: Vec::new(),
-                unreadable: Vec::new(),
-            }
-        );
-        assert_eq!(
-            picked(&reserve(&fixture, None, &others, "s1").unwrap()),
-            "b:far:x1"
-        );
-    }
-
-    #[test]
-    fn a_busy_from_lock_is_a_lock_timeout_not_a_way_into_another_programme() {
-        let fixture = fixture("busyfrom");
-        let from = programme("a", "own", vec![afk("t1")]);
-        let far = programme("b", "far", vec![afk("x1")]);
-        let held = fixture.store.lock(&from.key, LOCK_WAIT, NOW).unwrap();
-        let outcome = reserve(&fixture, Some(&from), std::slice::from_ref(&far), "s1");
-        drop(held);
-        assert!(
-            matches!(
-                outcome,
-                Err(crate::shared_state::node::NodeError::Claim(
-                    ClaimError::LockTimeout { .. }
-                ))
-            ),
-            "{outcome:?}"
-        );
-        assert!(fixture.store.records(&far.key).unwrap().is_empty());
+        assert_eq!(picked(&look(&fixture, None, &others).unwrap()), "d:many:z1");
     }
 
     #[test]
@@ -598,7 +414,7 @@ mod tests {
             elsewhere,
             unreadable,
             ..
-        } = reserve(&fixture, Some(&from), &others, "s1").unwrap()
+        } = look(&fixture, Some(&from), &others).unwrap()
         else {
             panic!("expected a park");
         };
@@ -617,7 +433,7 @@ mod tests {
             "{unreadable:?}"
         );
         // Without a programme to leave, an unreadable programme still fails.
-        assert!(reserve(&fixture, None, &others, "s1").is_err());
+        assert!(look(&fixture, None, &others).is_err());
     }
 
     #[test]
@@ -637,20 +453,7 @@ mod tests {
         let dated = programme("e", "dated", vec![ready("t1", Some(day(10)), Mode::Afk)]);
         let others = [busy, branch, few, many, dated];
         let chosen = |others: &[ProgrammeState]| {
-            picked(
-                &next(
-                    &crate::shared_state::node::NodeReservations(
-                        &crate::shared_state::LocalState::new(),
-                    ),
-                    &fixture.store,
-                    None,
-                    others,
-                    day(19),
-                    NOW,
-                    Intent::Look,
-                )
-                .unwrap(),
-            )
+            picked(&next(&fixture.store, None, others, day(19), NOW).unwrap())
         };
         assert_eq!(chosen(&others), "e:dated:t1", "soonest due first");
         assert_eq!(chosen(&others[..4]), "d:many:t1", "then most ready");
@@ -669,20 +472,7 @@ mod tests {
                 ready("person", None, Mode::Hitl),
             ],
         );
-        let run = |today| {
-            next(
-                &crate::shared_state::node::NodeReservations(
-                    &crate::shared_state::LocalState::new(),
-                ),
-                &fixture.store,
-                Some(&from),
-                &[],
-                today,
-                NOW,
-                Intent::Look,
-            )
-            .unwrap()
-        };
+        let run = |today| next(&fixture.store, Some(&from), &[], today, NOW).unwrap();
         assert_eq!(
             run(day(19)),
             Next::Parked {
@@ -694,18 +484,7 @@ mod tests {
         assert_eq!(picked(&run(day(21))), "a:own:soon");
         let only_person = programme("b", "p", vec![ready("p", None, Mode::Hitl)]);
         assert_eq!(
-            next(
-                &crate::shared_state::node::NodeReservations(
-                    &crate::shared_state::LocalState::new()
-                ),
-                &fixture.store,
-                None,
-                &[only_person],
-                day(19),
-                NOW,
-                Intent::Look
-            )
-            .unwrap(),
+            next(&fixture.store, None, &[only_person], day(19), NOW).unwrap(),
             Next::Parked {
                 next_due: None,
                 elsewhere: Vec::new(),
@@ -717,67 +496,6 @@ mod tests {
             Next::parked_line(Some(day(21))),
             "parked: next due 2026-11-21"
         );
-    }
-
-    #[test]
-    fn a_reserving_next_makes_a_handoff_claim_so_the_second_caller_takes_the_next_ticket() {
-        let fixture = fixture("reserve");
-        let from = programme("a", "own", vec![afk("t1"), afk("t2")]);
-        let take = |session: &str| {
-            picked(
-                &next(
-                    &crate::shared_state::node::NodeReservations(
-                        &crate::shared_state::LocalState::new(),
-                    ),
-                    &fixture.store,
-                    Some(&from),
-                    &[],
-                    day(19),
-                    NOW,
-                    Intent::Reserve { session },
-                )
-                .unwrap(),
-            )
-        };
-        assert_eq!(take("s1"), "a:own:t1");
-        assert_eq!(take("s2"), "a:own:t2");
-        assert_eq!(take("s3"), "parked");
-        let records = fixture.store.records(&from.key).unwrap();
-        assert!(
-            matches!(&records["t1"], ClaimRecord::Parsed(c) if c.kind == Kind::Handoff && c.session == "s1")
-        );
-        let log = std::fs::read_to_string(fixture.scratch.to_path_buf().join("claims/log.jsonl"))
-            .unwrap();
-        assert_eq!(log.lines().count(), 2);
-        assert!(log.contains("\"event\":\"create\""));
-    }
-
-    #[test]
-    fn two_callers_entering_one_empty_programme_reserve_at_most_one_ticket_there() {
-        let fixture = fixture("empty");
-        let destination = programme("z", "empty", vec![afk("t1"), afk("t2")]);
-        let one = next(
-            &crate::shared_state::node::NodeReservations(&crate::shared_state::LocalState::new()),
-            &fixture.store,
-            None,
-            std::slice::from_ref(&destination),
-            day(19),
-            NOW,
-            Intent::Reserve { session: "s1" },
-        )
-        .unwrap();
-        let two = next(
-            &crate::shared_state::node::NodeReservations(&crate::shared_state::LocalState::new()),
-            &fixture.store,
-            None,
-            std::slice::from_ref(&destination),
-            day(19),
-            NOW,
-            Intent::Reserve { session: "s2" },
-        )
-        .unwrap();
-        assert_eq!(picked(&one), "z:empty:t1");
-        assert_eq!(picked(&two), "parked");
     }
 
     #[test]

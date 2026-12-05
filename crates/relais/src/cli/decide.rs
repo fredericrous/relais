@@ -1167,12 +1167,6 @@ mod tests {
         ) -> Result<(), SharedStateError> {
             self.local.release_ticket(lease)
         }
-        fn reserve_handoff(
-            &self,
-            request: &relais::shared_state::TicketRequest,
-        ) -> Result<relais::shared_state::TicketAnswer, SharedStateError> {
-            self.local.reserve_handoff(request)
-        }
         fn renew_tickets(
             &self,
             holder: &relais::shared_state::Principal,

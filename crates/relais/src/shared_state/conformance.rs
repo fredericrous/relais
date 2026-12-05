@@ -9,9 +9,8 @@
 //! public, so a failing one can be run alone. The properties in [`run_all`]
 //! are the ones both a single node and a primary must hold;
 //! [`run_all_with_clock`] adds what only a primary holds (a decision grant
-//! lapses, another holder's reservation is `Held`, a reservation's hold ends
-//! `HANDOFF_HOLD_SECS` after its last grant). Expiry of `work` holds and a
-//! degraded mode stay tested on the fake itself.
+//! lapses). Expiry of `work` holds and a degraded mode stay tested on the
+//! fake itself.
 
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -71,7 +70,7 @@ pub type Check = fn(&dyn SharedState, &Fixture);
 
 /// Every check, each on a fresh implementation and fixture.
 pub fn run_all<S: SharedState>(make: impl Fn() -> S) {
-    let checks: [(&str, Check); 16] = [
+    let checks: [(&str, Check); 14] = [
         ("epoch_rises_on_every_acquire", epoch_rises_on_every_acquire),
         ("a_stale_epoch_is_lease_lost", a_stale_epoch_is_lease_lost),
         (
@@ -94,16 +93,8 @@ pub fn run_all<S: SharedState>(make: impl Fn() -> S) {
         ),
         ("a_rollback_compares_first", a_rollback_compares_first),
         (
-            "a_session_gives_back_its_work_and_keeps_its_handoff",
-            a_session_gives_back_its_work_and_keeps_its_handoff,
-        ),
-        (
-            "a_handoff_retried_by_its_holder_is_reserved_again",
-            a_handoff_retried_by_its_holder_is_reserved_again,
-        ),
-        (
-            "a_handoff_whose_claim_file_exists_keeps_its_shared_hold",
-            a_handoff_whose_claim_file_exists_keeps_its_shared_hold,
+            "a_session_gives_back_its_work",
+            a_session_gives_back_its_work,
         ),
         ("publish_replays_idempotently", publish_replays_idempotently),
         (
@@ -131,14 +122,6 @@ pub fn run_all_with_clock<S: SharedState>(make: impl Fn() -> S, advance: impl Fn
     let state = make();
     let fixture = Fixture::new("a_decision_grant_lapses");
     a_decision_grant_lapses(&state, &fixture, &|secs| advance(&state, secs));
-    let state = make();
-    let fixture = Fixture::new("a_primary_refuses_another_holders_reservation");
-    a_primary_refuses_another_holders_reservation(&state, &fixture);
-    let state = make();
-    let fixture = Fixture::new("a_primary_ends_a_reservation_hold_from_its_last_grant");
-    a_primary_ends_a_reservation_hold_from_its_last_grant(&state, &fixture, &|secs| {
-        advance(&state, secs)
-    });
 }
 
 fn holder(fixture: &Fixture, who: &str) -> Principal {
@@ -461,18 +444,13 @@ fn ticket(fixture: &Fixture, id: &str, who: &Principal) -> super::TicketRequest 
     }
 }
 
-/// A session's end gives back its `work` holds and keeps its `handoff`
-/// reservations; a reservation is not made over a held ticket, and the
-/// next session's `work` claim takes a reservation over.
-pub fn a_session_gives_back_its_work_and_keeps_its_handoff(
-    state: &dyn SharedState,
-    fixture: &Fixture,
-) {
+/// A session's end gives back its `work` holds, and the next claimant of
+/// the ticket is not refused.
+pub fn a_session_gives_back_its_work(state: &dyn SharedState, fixture: &Fixture) {
     use super::TicketAnswer;
     let me = holder(fixture, "a");
     let other = holder(fixture, "b");
     let held = |answer: &TicketAnswer| matches!(answer, TicketAnswer::Held { .. });
-    // `work` on t1, a reservation on t2.
     let work = state
         .claim_ticket(&ticket(fixture, "t1", &me))
         .expect("claim");
@@ -481,20 +459,6 @@ pub fn a_session_gives_back_its_work_and_keeps_its_handoff(
             .grant_ticket(&ticket(fixture, "t1", &me))
             .expect("fence");
     }
-    let reserved = state
-        .reserve_handoff(&ticket(fixture, "t2", &me))
-        .expect("reserve");
-    assert!(
-        !held(&reserved),
-        "a free ticket is reserved, got {reserved:?}"
-    );
-    let over_work = state
-        .reserve_handoff(&ticket(fixture, "t1", &other))
-        .expect("answered");
-    assert!(
-        !matches!(over_work, TicketAnswer::Granted(_)),
-        "a held ticket is never reserved, got {over_work:?}"
-    );
     state.renew_tickets(&me).expect("renew");
     state.release_tickets(&me).expect("release");
     let after = state
@@ -504,239 +468,9 @@ pub fn a_session_gives_back_its_work_and_keeps_its_handoff(
         !held(&after),
         "an ended session's work is free, got {after:?}"
     );
-    let again = state
-        .reserve_handoff(&ticket(fixture, "t2", &other))
-        .expect("answered");
-    assert!(
-        !matches!(again, TicketAnswer::Granted(_)),
-        "an ended session's reservation stays, got {again:?}"
-    );
-    let taken = state
-        .claim_ticket(&ticket(fixture, "t2", &other))
-        .expect("answered");
-    assert!(
-        !held(&taken),
-        "the next session's work claim takes a reservation over, got {taken:?}"
-    );
     state
         .release_tickets(&holder(fixture, "nobody"))
         .expect("nothing to give back");
-}
-
-/// A `handoff` reservation retried by its own holder is answered again,
-/// and the node completes it; another holder's reservation of it is
-/// refused while it lasts. The retry modelled is `next --claim` after a
-/// crash between the shared grant and the claim file: the shared half
-/// granted, no claim file was written. The case never retries the holder
-/// at the node once the file exists (the ticket is held then, and
-/// `next --claim` skips it).
-pub fn a_handoff_retried_by_its_holder_is_reserved_again(
-    state: &dyn SharedState,
-    fixture: &Fixture,
-) {
-    use super::TicketAnswer;
-    use crate::programme::claim::{now_unix, Holder, Kind, LOCK_WAIT};
-    const CHECK: &str = "a_handoff_retried_by_its_holder_is_reserved_again";
-    let me = holder(fixture, "a");
-    let other = holder(fixture, "b");
-    let first = state
-        .reserve_handoff(&ticket(fixture, "t1", &me))
-        .expect("reserve");
-    assert!(
-        !matches!(first, TicketAnswer::Held { .. }),
-        "{CHECK} step 1: a free ticket is reserved, got {first:?}"
-    );
-    let retry = state
-        .reserve_handoff(&ticket(fixture, "t1", &me))
-        .expect("retry");
-    assert!(
-        !matches!(retry, TicketAnswer::Held { .. }),
-        "{CHECK} step 2: a holder's own retry is never Held, got {retry:?}"
-    );
-    if let (TicketAnswer::Granted(first), TicketAnswer::Granted(retry)) = (&first, &retry) {
-        assert!(
-            retry.epoch > first.epoch,
-            "{CHECK} step 2: a retry is an acquire and bumps the epoch, got {} after {}",
-            retry.epoch,
-            first.epoch
-        );
-    }
-    let key = ClaimKey {
-        repo_key: fixture.name.clone(),
-        slug: "programme".into(),
-    };
-    let now = now_unix();
-    {
-        let lock = fixture.store.lock(&key, LOCK_WAIT, now).expect("lock");
-        assert!(
-            node::reserve_handoff(state, &lock, &key, "t1", &me, "/r", now).expect("answered"),
-            "{CHECK} step 3: the node completes its holder's retry"
-        );
-        let holds = fixture.store.holds(&key, now).expect("holds");
-        assert_eq!(
-            holds.get("t1").map(|hold| &hold.holder),
-            Some(&Holder::Session {
-                id: me.id.clone(),
-                kind: Kind::Handoff
-            }),
-            "{CHECK} step 3: the claim file names the holder's handoff"
-        );
-        assert!(
-            !node::reserve_handoff(state, &lock, &key, "t1", &other, "/r", now).expect("answered"),
-            "{CHECK} step 4: another holder's reservation is refused"
-        );
-    }
-    let over = state
-        .reserve_handoff(&ticket(fixture, "t1", &other))
-        .expect("answered");
-    match &over {
-        TicketAnswer::Granted(_) => {
-            panic!("{CHECK} step 5: another holder is never granted, got {over:?}")
-        }
-        TicketAnswer::Held { holder, .. } => {
-            assert_eq!(holder, &me, "{CHECK} step 5: a refusal names the reserver")
-        }
-        TicketAnswer::NodeDecides => {}
-    }
-}
-
-/// A primary's half of [`a_handoff_retried_by_its_holder_is_reserved_again`]:
-/// the shared half grants the reservation and refuses another holder with
-/// `Held`, naming the reserver, since the claim file of one node is not
-/// seen by another. [`super::LocalState`] answers `NodeDecides` and is not
-/// run through it.
-pub fn a_primary_refuses_another_holders_reservation(state: &dyn SharedState, fixture: &Fixture) {
-    use super::TicketAnswer;
-    const CHECK: &str = "a_primary_refuses_another_holders_reservation";
-    let me = holder(fixture, "a");
-    let other = holder(fixture, "b");
-    let first = state
-        .reserve_handoff(&ticket(fixture, "t1", &me))
-        .expect("reserve");
-    assert!(
-        matches!(first, TicketAnswer::Granted(_)),
-        "{CHECK} step 1: a primary grants a free ticket, got {first:?}"
-    );
-    let retry = state
-        .reserve_handoff(&ticket(fixture, "t1", &me))
-        .expect("retry");
-    assert!(
-        matches!(retry, TicketAnswer::Granted(_)),
-        "{CHECK} step 2: a primary grants its holder's retry, got {retry:?}"
-    );
-    let over = state
-        .reserve_handoff(&ticket(fixture, "t1", &other))
-        .expect("answered");
-    match &over {
-        TicketAnswer::Held { holder, .. } => {
-            assert_eq!(holder, &me, "{CHECK} step 5: a refusal names the reserver")
-        }
-        TicketAnswer::Granted(_) | TicketAnswer::NodeDecides => {
-            panic!("{CHECK} step 5: a primary refuses another holder with Held, got {over:?}")
-        }
-    }
-}
-
-/// A claim file that already holds its holder's `handoff` keeps the shared
-/// hold when the holder asks again: the shared half re-grants the holder's
-/// own reservation and the claim file answers "not reserved", and the node
-/// does not give the grant back (another holder is still refused). On a
-/// client with no shared half (`NodeDecides`) the file alone refuses.
-pub fn a_handoff_whose_claim_file_exists_keeps_its_shared_hold(
-    state: &dyn SharedState,
-    fixture: &Fixture,
-) {
-    use super::TicketAnswer;
-    use crate::programme::claim::{now_unix, Holder, Kind, LOCK_WAIT};
-    const CHECK: &str = "a_handoff_whose_claim_file_exists_keeps_its_shared_hold";
-    let me = holder(fixture, "a");
-    let other = holder(fixture, "b");
-    let key = ClaimKey {
-        repo_key: fixture.name.clone(),
-        slug: "programme".into(),
-    };
-    let now = now_unix();
-    {
-        let lock = fixture.store.lock(&key, LOCK_WAIT, now).expect("lock");
-        assert!(
-            node::reserve_handoff(state, &lock, &key, "t1", &me, "/r", now).expect("answered"),
-            "{CHECK} step 1: a free ticket is reserved"
-        );
-        assert!(
-            !node::reserve_handoff(state, &lock, &key, "t1", &me, "/r", now + 60)
-                .expect("answered"),
-            "{CHECK} step 2: asking again is not a new reservation"
-        );
-    }
-    let holds = fixture.store.holds(&key, now + 60).expect("holds");
-    assert_eq!(
-        holds.get("t1").map(|hold| &hold.holder),
-        Some(&Holder::Session {
-            id: me.id.clone(),
-            kind: Kind::Handoff
-        }),
-        "{CHECK} step 3: the claim file still names the holder's handoff"
-    );
-    let over = state
-        .reserve_handoff(&ticket(fixture, "t1", &other))
-        .expect("answered");
-    match &over {
-        TicketAnswer::Granted(_) => {
-            panic!("{CHECK} step 4: the shared hold is kept while the file holds, got {over:?}")
-        }
-        TicketAnswer::Held { holder, .. } => {
-            assert_eq!(holder, &me, "{CHECK} step 4: a refusal names the reserver")
-        }
-        TicketAnswer::NodeDecides => {}
-    }
-}
-
-/// A primary's hold on a reservation ends `HANDOFF_HOLD_SECS` after the
-/// holder's last grant, not after the first: a retry moves the end. Another
-/// holder is `Held`, naming the reserver, past the first grant's end and
-/// until the retry's. [`super::LocalState`] holds no shared ticket hold and
-/// is not run through it.
-pub fn a_primary_ends_a_reservation_hold_from_its_last_grant(
-    state: &dyn SharedState,
-    fixture: &Fixture,
-    advance: &dyn Fn(i64),
-) {
-    use super::TicketAnswer;
-    use crate::programme::claim::HANDOFF_HOLD_SECS as HOLD;
-    const CHECK: &str = "a_primary_ends_a_reservation_hold_from_its_last_grant";
-    let me = holder(fixture, "a");
-    let other = holder(fixture, "b");
-    let granted = |who: &Principal, step: &str| {
-        let answer = state
-            .reserve_handoff(&ticket(fixture, "t1", who))
-            .expect("answered");
-        assert!(
-            matches!(answer, TicketAnswer::Granted(_)),
-            "{CHECK} {step}: expected Granted, got {answer:?}"
-        );
-    };
-    let held_by_me = |step: &str| {
-        let answer = state
-            .reserve_handoff(&ticket(fixture, "t1", &other))
-            .expect("answered");
-        match &answer {
-            TicketAnswer::Held { holder, .. } => {
-                assert_eq!(holder, &me, "{CHECK} {step}: a refusal names the reserver")
-            }
-            TicketAnswer::Granted(_) | TicketAnswer::NodeDecides => {
-                panic!("{CHECK} {step}: another holder is Held, got {answer:?}")
-            }
-        }
-    };
-    granted(&me, "step 1 (first grant)");
-    advance(HOLD / 2);
-    granted(&me, "step 2 (the holder's retry)");
-    advance(HOLD / 2 + 1);
-    held_by_me("step 3 (past the first grant's end, inside the retry's)");
-    advance(HOLD / 2 - 2);
-    held_by_me("step 4 (just before the retry's end)");
-    advance(2);
-    granted(&other, "step 5 (past the retry's end)");
 }
 
 /// Publishing the same rows twice names the same high-water mark, and

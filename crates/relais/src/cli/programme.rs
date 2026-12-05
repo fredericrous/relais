@@ -991,7 +991,7 @@ struct Loaded {
 }
 
 /// Why a claim on a ticket of the map at `dir` is refused, as the line
-/// `claim` and `adopt` print: the reason and the next step, then where the
+/// `claim` prints: the reason and the next step, then where the
 /// map was read from when that was a ref, which a fetch may have outdated.
 fn claim_refusal_line(slug: &str, refusal: ClaimRefusal, dir: &Path, source: &Source) -> String {
     let reason = match refusal {
@@ -1286,7 +1286,7 @@ pub(crate) fn claim_command(
 }
 
 /// Claims `id` of `state` for `session` as `work`, through the shared state
-/// and then the claim file: the core `claim` and `adopt` share. It prints
+/// and then the claim file: the core `claim` runs. It prints
 /// nothing but the one line a shared hold that could not be given back
 /// earns. The inner error is a claim-store failure (a lock that stayed
 /// held, or I/O), which each caller reports its own way.
@@ -1454,136 +1454,6 @@ fn held_line(
         holder.short(),
         format_age(age_secs)
     )
-}
-
-/// `relais programme adopt`: every live `handoff` claim of `previous` (the
-/// session a `/clear` ended) becomes this session's `work`, through the same
-/// path as `relais programme claim`, so the relayed session holds its ticket
-/// whether or not its agent claims it (follow-ups f12). Each ticket is tried
-/// on its own; one line per ticket on stderr, nothing on stdout. A ticket
-/// that can never be adopted (closed, gone, its repository gone or another
-/// repository's) is a line
-/// and exit 0, since a retry cannot change it; exit 1 is kept for what a
-/// retry may fix (a lock that stayed held, a programme or store that could
-/// not be read).
-pub(crate) fn adopt_command(previous: &str, session: Option<&str>) -> Result<CliOutcome, CliError> {
-    let session = writing_session(session)?;
-    let previous = previous.trim();
-    if previous.is_empty() {
-        return Err(CliError::Usage {
-            detail: "--previous is empty; pass the session the /clear ended".to_string(),
-        });
-    }
-    if previous == session {
-        return Err(CliError::Usage {
-            detail: "--previous is this session; pass the session the /clear ended".to_string(),
-        });
-    }
-    let store = claim_store()?;
-    let now = now_unix();
-    let shared = super::ctx::shared_state();
-    let handoffs: Vec<claim::SessionClaim> = store
-        .claims_of(previous, now)
-        .map_err(claim_io)?
-        .live
-        .into_iter()
-        .filter(|found| found.claim.kind == claim::Kind::Handoff)
-        .collect();
-    let mut failed = false;
-    for found in &handoffs {
-        let (slug, id) = (found.key.slug.as_str(), found.id.as_str());
-        let recorded = Path::new(&found.claim.repo);
-        let named = format!("{} {slug} {id}", dir_name(recorded));
-        let Some(dir) = relais::learn::salvage::reachable_repo(recorded) else {
-            eprintln!(
-                "relais: {named} not adopted: its repository is not found ({})",
-                found.claim.repo
-            );
-            continue;
-        };
-        let (state, map, programme_dir, source) = match claim_target(slug, Some(&dir), &store, now)
-        {
-            Ok(loaded) if loaded.state.key == found.key => {
-                (loaded.state, loaded.map, loaded.dir, loaded.source)
-            }
-            Ok(_) => {
-                eprintln!(
-                    "relais: {named} not adopted: {} is not the repository that holds the claim",
-                    dir.display()
-                );
-                continue;
-            }
-            Err(error) => {
-                eprintln!("relais: {named} not adopted: its programme cannot be read: {error}");
-                failed = true;
-                continue;
-            }
-        };
-        if let Some(refusal) = map.claim_refusal() {
-            eprintln!(
-                "relais: {named} not adopted: {}",
-                claim_refusal_line(slug, refusal, &programme_dir, &source)
-            );
-            continue;
-        }
-        if !state.open.contains_key(id) {
-            let why = if state.closed.contains(id) {
-                "not adopted: the ticket is closed"
-            } else {
-                "not adopted: no such ticket"
-            };
-            eprintln!("relais: {} {slug} {id} {why}", state.repo);
-            continue;
-        }
-        // One state for the whole run; a state that could not be built is
-        // said for each ticket, which a retry may then take.
-        let taken = match &shared {
-            Ok(shared) => take_ticket(
-                &**shared,
-                &store,
-                &state,
-                id,
-                &session,
-                claim::Contest::Refuse,
-                now,
-            ),
-            Err(error) => {
-                eprintln!("relais: {} {slug} {id} not adopted: {error}", state.repo);
-                failed = true;
-                continue;
-            }
-        };
-        match taken {
-            Ok(Ok(claim::Taken::Claimed { how, from })) => {
-                eprintln!("relais: {}", claimed_line(&state, slug, id, how, from));
-            }
-            Ok(Ok(claim::Taken::Refused { holder, age_secs })) => {
-                // Said as a skip, so the relay reads it as one (f37): the
-                // ticket is held by another session, not adopted here.
-                eprintln!(
-                    "relais: {} {slug} {id} not adopted: held by {} ({} old)",
-                    state.repo,
-                    holder.short(),
-                    format_age(age_secs)
-                );
-            }
-            // A store failure and an operational one read alike to a person:
-            // the ticket was not adopted, and a retry may take it.
-            Ok(Err(error)) => {
-                eprintln!("relais: {} {slug} {id} not adopted: {error}", state.repo);
-                failed = true;
-            }
-            Err(error) => {
-                eprintln!("relais: {} {slug} {id} not adopted: {error}", state.repo);
-                failed = true;
-            }
-        }
-    }
-    Ok(if failed {
-        CliOutcome::OperationalFailure
-    } else {
-        CliOutcome::Accepted
-    })
 }
 
 /// Why the null answer of `programme session` has no programme.
@@ -2016,26 +1886,20 @@ pub(crate) fn release_command(
     }
 }
 
-/// Whether `next` only names a ticket or also claims it for the session.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Reservation {
-    Look,
-    Claim,
-}
-
-impl Reservation {
-    pub(crate) fn from_claim_flag(claim: bool) -> Self {
-        if claim {
-            Self::Claim
-        } else {
-            Self::Look
-        }
-    }
+/// The notice for the hidden `next --claim`. A drive line names the programme
+/// and its ready tickets; the driver claims each ticket under the session it
+/// starts for it (ADR-0092), so `--claim` is read for old callers and
+/// reserves nothing.
+pub(crate) fn warn_next_claim_deprecated() {
+    // A closed stderr must not panic a deprecation notice.
+    let _ = writeln!(
+        std::io::stderr(),
+        "relais: next --claim is deprecated: it reserves nothing; claim each ticket with relais programme claim <slug> <id>"
+    );
 }
 
 pub(crate) fn next_command(
     from: Option<&str>,
-    reservation: Reservation,
     root: Option<&Path>,
     session: Option<&str>,
     format: Format,
@@ -2049,16 +1913,6 @@ pub(crate) fn next_command(
                 })
         })
         .transpose()?;
-    // A drive line names the programme and its ready tickets; the driver
-    // claims each ticket under the session it starts for it (ADR-0092), so
-    // `--claim` is read for old callers and reserves nothing.
-    let intent = claim::Intent::Look;
-    if reservation == Reservation::Claim {
-        let _ = std::io::Write::write_all( // closed stderr must not panic a deprecation notice
-            &mut std::io::stderr(),
-            b"relais: next --claim is deprecated: it reserves nothing; claim each ticket with relais programme claim <slug> <id>\n",
-        );
-    }
     let root = match root {
         Some(root) => root.to_path_buf(),
         None => default_root()?,
@@ -2138,14 +1992,11 @@ pub(crate) fn next_command(
         }
         None => None,
     };
-    // The same command, so a pasted retry claims for the same session.
+    // The same command, without the deprecated `--claim`, so a pasted retry
+    // reads for the same session.
     let retry = format!(
-        "relais programme next{}{} --root {}{}{}",
+        "relais programme next{} --root {}{}{}",
         from.map_or_else(String::new, |(repo, slug)| format!(" --from {repo}:{slug}")),
-        match reservation {
-            Reservation::Claim => " --claim",
-            Reservation::Look => "",
-        },
         shell_quote(&root.to_string_lossy()),
         session.map_or_else(String::new, |id| format!(" --session {}", shell_quote(id))),
         match format {
@@ -2153,27 +2004,9 @@ pub(crate) fn next_command(
             Format::Text => "",
         }
     );
-    let shared = super::ctx::shared_state()?;
-    let reservations = relais::shared_state::node::NodeReservations(&*shared);
-    let chosen = claim::next(
-        &reservations,
-        &store,
-        from_state.as_ref(),
-        &states,
-        today,
-        now,
-        intent,
-    );
-    let chosen = match chosen {
+    let chosen = match claim::next(&store, from_state.as_ref(), &states, today, now) {
         Ok(chosen) => chosen,
-        Err(NodeError::Claim(error)) => return claim_outcome(error, &retry),
-        Err(
-            e @ (NodeError::Shared(_)
-            | NodeError::Lock { .. }
-            | NodeError::Ledger(_)
-            | NodeError::Registry(_)
-            | NodeError::Compensation { .. }),
-        ) => return Err(super::ctx::node_error("choosing the next ticket", e)),
+        Err(error) => return claim_outcome(error, &retry),
     };
     match chosen {
         claim::Next::Pick(pick) => {

@@ -47,15 +47,15 @@ use self::native::native_command;
 use self::outcome::{exit_code, CliError, CliOutcome};
 use self::plan::{plan_command, PlanFormat};
 use self::programme::{
-    adopt_command as programme_adopt_command, capacity_command as programme_capacity_command,
-    check_command as programme_check_command, claim_command as programme_claim_command,
-    frontier_command as programme_frontier_command, launch_command as programme_launch_command,
-    launches_command as programme_launches_command, list_command as programme_list_command,
-    next_command as programme_next_command, release_command as programme_release_command,
-    session_command as programme_session_command, show_command as programme_show_command,
-    wait_command as programme_wait_command, watch_command as programme_watch_command, Fetch,
-    Format, LaunchArgs as ProgrammeLaunchArgs, LaunchesArgs as ProgrammeLaunchesArgs, Listing,
-    Reservation as ProgrammeReservation, WatchArgs as ProgrammeWatchArgs,
+    capacity_command as programme_capacity_command, check_command as programme_check_command,
+    claim_command as programme_claim_command, frontier_command as programme_frontier_command,
+    launch_command as programme_launch_command, launches_command as programme_launches_command,
+    list_command as programme_list_command, next_command as programme_next_command,
+    release_command as programme_release_command, session_command as programme_session_command,
+    show_command as programme_show_command, wait_command as programme_wait_command,
+    warn_next_claim_deprecated as programme_warn_next_claim_deprecated,
+    watch_command as programme_watch_command, Fetch, Format, LaunchArgs as ProgrammeLaunchArgs,
+    LaunchesArgs as ProgrammeLaunchesArgs, Listing, WatchArgs as ProgrammeWatchArgs,
 };
 use self::protocol::{announce_unstarted, open_protocol};
 use self::recipe::{
@@ -767,25 +767,6 @@ pub(crate) enum ProgrammeCommand {
         #[arg(long)]
         session: Option<String>,
     },
-    /// Take over, as this session's `work`, every ticket the session a
-    /// `/clear` ended handed off to it
-    ///
-    /// Each live `handoff` claim of `--previous` is claimed for the session
-    /// as `relais programme claim` would. A ticket another session already
-    /// holds stays with it. One line per ticket on stderr, for people;
-    /// stdout stays empty. Exit 0 when every ticket was taken, is held by
-    /// another session, or can never be (closed, gone, its repository gone
-    /// or another repository's); exit 1 when a lock stayed held or a programme or the store
-    /// could not be read, after trying every ticket; exit 2 on a usage
-    /// error. A second run finds nothing and exits 0.
-    Adopt {
-        /// The session the `/clear` ended
-        #[arg(long)]
-        previous: String,
-        /// The session id (default: from the environment)
-        #[arg(long)]
-        session: Option<String>,
-    },
     /// Which programme ticket a session holds by claim, with that programme's
     /// tickets and standings; read-only
     ///
@@ -822,20 +803,19 @@ pub(crate) enum ProgrammeCommand {
     ///
     /// Without `--from`, the first programme with no ticket held. Tickets
     /// for the person (`hitl`) and tickets due later are never listed.
-    /// Nothing is reserved: the driver claims each ticket itself, so
-    /// `--claim` only remains for older callers.
+    /// Nothing is reserved: the driver claims each ticket itself.
     Next {
         /// The programme just left, as `<repo>:<slug>`
         #[arg(long)]
         from: Option<String>,
         /// Accepted for older callers; reserves nothing
-        #[arg(long)]
+        #[arg(long, hide = true)]
         claim: bool,
         /// Directory holding the repositories (default: the parent of the
         /// current repository's main checkout, else the current directory)
         #[arg(long)]
         root: Option<PathBuf>,
-        /// The session id for `--claim` (default: from the environment)
+        /// The session id (default: from the environment)
         #[arg(long)]
         session: Option<String>,
         /// Machine-readable output
@@ -2003,9 +1983,6 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 dir,
                 session,
             } => programme_release_command(&slug, &id, dir.as_deref(), session.as_deref()),
-            ProgrammeCommand::Adopt { previous, session } => {
-                programme_adopt_command(&previous, session.as_deref())
-            }
             ProgrammeCommand::Session {
                 session,
                 previous,
@@ -2025,13 +2002,17 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 root,
                 session,
                 json,
-            } => programme_next_command(
-                from.as_deref(),
-                ProgrammeReservation::from_claim_flag(claim),
-                root.as_deref(),
-                session.as_deref(),
-                Format::from_json_flag(json),
-            ),
+            } => {
+                if claim {
+                    programme_warn_next_claim_deprecated();
+                }
+                programme_next_command(
+                    from.as_deref(),
+                    root.as_deref(),
+                    session.as_deref(),
+                    Format::from_json_flag(json),
+                )
+            }
         },
         Command::Evidence { cmd } => match cmd {
             EvidenceCommand::Attach {

@@ -4,16 +4,13 @@
 //! here touches the real state directory.
 #![cfg(unix)]
 
-use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::{Arc, Barrier};
 
-use chrono::NaiveDate;
 use greenlift_core::git::git_command;
 use greenlift_core::test_support::{short_temp_dir, TempDir};
-use relais::programme::claim::{self, ClaimKey, Intent, Next, ProgrammeState, ReadyTicket, Store};
-use relais::programme::model::Mode;
+use relais::programme::claim::{self, ClaimKey, Store};
 
 const BIN: &str = env!("CARGO_BIN_EXE_relais");
 
@@ -196,9 +193,15 @@ fn next_names_the_drive_with_every_ready_ticket_no_claim_holds_and_reserves_noth
 
     // Twice, by two sessions, `--claim` or not: the same line, no claim written.
     let again = world.next("you", &["--from", "alpha:p", "--claim"]);
+    assert_eq!(again.status.code(), Some(0), "{}", text(&again.stderr));
     assert_eq!(text(&again.stdout), "alpha p drive\tt2 t3\n");
     assert!(
         text(&again.stderr).contains("next --claim is deprecated: it reserves nothing"),
+        "{}",
+        text(&again.stderr)
+    );
+    assert!(
+        text(&again.stderr).contains("relais programme claim <slug> <id>"),
         "{}",
         text(&again.stderr)
     );
@@ -466,160 +469,6 @@ fn two_concurrent_takeovers_of_one_handoff_claim_give_one_winner() {
     assert_eq!(codes, [Some(0), Some(3)]);
 }
 
-fn state_of(repo: &str, slug: &str, ids: &[&str]) -> ProgrammeState {
-    let ready: Vec<ReadyTicket> = ids
-        .iter()
-        .map(|id| ReadyTicket {
-            id: (*id).to_string(),
-            name: (*id).to_string(),
-            due: None,
-            mode: Mode::Afk,
-        })
-        .collect();
-    ProgrammeState {
-        repo: repo.to_string(),
-        repo_path: format!("/r/{repo}"),
-        slug: slug.to_string(),
-        key: ClaimKey {
-            repo_key: claim::repo_key(Path::new(repo)),
-            slug: slug.to_string(),
-        },
-        open: ready
-            .iter()
-            .map(|t| (t.id.clone(), t.name.clone()))
-            .collect(),
-        ready,
-        closed: BTreeSet::new(),
-        branch_held: BTreeSet::new(),
-    }
-}
-
-fn today() -> NaiveDate {
-    NaiveDate::from_ymd_opt(2026, 11, 19).expect("a date")
-}
-
-#[test]
-fn eight_threads_over_fifty_rounds_never_hand_one_ticket_to_two_sessions() {
-    let scratch = short_temp_dir("claims-race");
-    for round in 0..50 {
-        let state = scratch.to_path_buf().join(format!("round-{round}"));
-        let programme = Arc::new(state_of("a", "p", &["t1", "t2", "t3", "t4", "t5"]));
-        let barrier = Arc::new(Barrier::new(8));
-        let handles: Vec<_> = (0..8)
-            .map(|n| {
-                let (state, programme, barrier) =
-                    (state.clone(), Arc::clone(&programme), Arc::clone(&barrier));
-                std::thread::spawn(move || {
-                    // Each thread opens its own store, hence its own lock file description.
-                    let store = Store::in_state_dir(&state);
-                    barrier.wait();
-                    claim::next(
-                        &relais::shared_state::node::NodeReservations(
-                            &relais::shared_state::LocalState::new(),
-                        ),
-                        &store,
-                        Some(&programme),
-                        &[],
-                        today(),
-                        1_800_000_000,
-                        Intent::Reserve {
-                            session: &format!("s{n}"),
-                        },
-                    )
-                    .expect("next")
-                })
-            })
-            .collect();
-        let picks: Vec<String> = handles
-            .into_iter()
-            .filter_map(|handle| match handle.join().expect("thread") {
-                Next::Pick(pick) => Some(pick.id),
-                Next::Parked { .. } => None,
-            })
-            .collect();
-        let distinct: BTreeSet<&String> = picks.iter().collect();
-        assert_eq!(distinct.len(), picks.len(), "round {round}: {picks:?}");
-        assert_eq!(
-            picks.len(),
-            5,
-            "round {round}: every ticket goes to someone"
-        );
-    }
-}
-
-#[test]
-fn a_caller_from_an_exhausted_programme_reserves_nothing_in_an_empty_one() {
-    let scratch = short_temp_dir("claims-from-none");
-    let destination = state_of("z", "empty", &["t1", "t2"]);
-    let exhausted = state_of("x", "done", &[]);
-    let store = Store::in_state_dir(&scratch);
-    let chosen = claim::next(
-        &relais::shared_state::node::NodeReservations(&relais::shared_state::LocalState::new()),
-        &store,
-        Some(&exhausted),
-        std::slice::from_ref(&destination),
-        today(),
-        1_800_000_000,
-        Intent::Reserve { session: "x" },
-    )
-    .expect("next");
-    assert!(matches!(chosen, Next::Parked { .. }), "{chosen:?}");
-    assert!(store
-        .held_ids(&destination.key, 1_800_000_000)
-        .expect("held")
-        .is_empty());
-}
-
-#[test]
-fn two_callers_without_from_reserve_at_most_one_ticket_in_one_empty_one() {
-    let scratch = short_temp_dir("claims-dest");
-    for round in 0..20 {
-        let state = scratch.to_path_buf().join(format!("round-{round}"));
-        let destination = Arc::new(state_of("z", "empty", &["t1", "t2"]));
-        let barrier = Arc::new(Barrier::new(2));
-        let handles: Vec<_> = ["x", "y"]
-            .into_iter()
-            .map(|name| {
-                let (state, destination, barrier) = (
-                    state.clone(),
-                    Arc::clone(&destination),
-                    Arc::clone(&barrier),
-                );
-                std::thread::spawn(move || {
-                    let store = Store::in_state_dir(&state);
-                    barrier.wait();
-                    claim::next(
-                        &relais::shared_state::node::NodeReservations(
-                            &relais::shared_state::LocalState::new(),
-                        ),
-                        &store,
-                        None,
-                        std::slice::from_ref(&*destination),
-                        today(),
-                        1_800_000_000,
-                        Intent::Reserve { session: name },
-                    )
-                    .expect("next")
-                })
-            })
-            .collect();
-        let picks = handles
-            .into_iter()
-            .map(|handle| handle.join().expect("thread"))
-            .filter(|chosen| matches!(chosen, Next::Pick(_)))
-            .count();
-        assert_eq!(
-            picks, 1,
-            "round {round}: the empty programme is entered once"
-        );
-        let store = Store::in_state_dir(&state);
-        let held = store
-            .held_ids(&destination.key, 1_800_000_000)
-            .expect("held");
-        assert_eq!(held.len(), 1, "round {round}: {held:?}");
-    }
-}
-
 fn programme_dir(world: &World, repo: &str, slug: &str) -> String {
     world
         .root
@@ -805,7 +654,7 @@ fn a_from_programme_that_fails_to_load_exits_1_and_only_a_failed_load_without_fr
     assert_eq!(text(&would_park.stdout), "");
 }
 
-// --- f12: a relayed session holds its ticket (`relais programme adopt`) ---
+// --- claim files ---
 
 /// Every claim file under the state directory.
 fn claim_files(world: &World) -> Vec<PathBuf> {
@@ -832,204 +681,7 @@ fn claim_files(world: &World) -> Vec<PathBuf> {
     files
 }
 
-impl World {
-    /// Moves every claim `secs` into the past, as a clock moving forward
-    /// would: the CLI reads the wall clock, so the claims move instead.
-    fn age_claims(&self, secs: i64) {
-        for file in claim_files(self) {
-            let text = std::fs::read_to_string(&file).expect("claim");
-            let mut claim: toml::Table = toml::from_str(&text).expect("claim parses");
-            for field in ["claimed_at", "refreshed_at"] {
-                let at = claim[field].as_integer().expect("a timestamp");
-                claim.insert(field.to_string(), toml::Value::Integer(at - secs));
-            }
-            std::fs::write(&file, toml::to_string(&claim).expect("encodes")).expect("write");
-        }
-    }
-
-    fn adopt(&self, previous: &str, session: &str) -> Output {
-        self.run(&["adopt", "--previous", previous, "--session", session])
-    }
-}
-
-const OLD: &str = "aaaaaaaa-old-session";
-const NEW: &str = "bbbbbbbb-new-session";
-
-#[test]
-fn a_relayed_session_that_adopts_its_handoff_keeps_the_ticket_past_the_handoff_hold() {
-    let world = World::new("adopt-1121");
-    world.programme("alpha", "p", &[("t19", "afk", None), ("t20", "afk", None)]);
-    // 05:21: A reserves t19 for its successor and clears.
-    world.reserve("alpha", "p", "t19", OLD);
-    // 05:22: B starts on the relayed prompt; the plugin adopts, B's agent claims nothing.
-    let adopted = world.adopt(OLD, NEW);
-    assert_eq!(adopted.status.code(), Some(0), "{}", text(&adopted.stderr));
-    assert_eq!(text(&adopted.stdout), "");
-    assert_eq!(
-        text(&adopted.stderr),
-        "relais: took over alpha p t19 from aaaaaaaa\n"
-    );
-    // Three hours on, past the 2 h handoff hold.
-    world.age_claims(3 * 3600);
-    // 08:36: another session's boundary does not reserve t19.
-    let other = world.next("cccccccc-other", &["--from", "alpha:p"]);
-    assert_eq!(
-        text(&other.stdout),
-        "alpha p drive\tt20\n",
-        "{}",
-        text(&other.stderr)
-    );
-    // And a direct claim on t19 is refused: B holds it.
-    let refused = world.claim("alpha", "p", "t19", "dddddddd-relay");
-    assert_eq!(refused.status.code(), Some(3), "{}", text(&refused.stderr));
-    assert!(
-        text(&refused.stderr).contains("alpha p t19 is held by bbbbbbbb ("),
-        "{}",
-        text(&refused.stderr)
-    );
-}
-
-#[test]
-fn a_successor_that_claims_itself_still_takes_the_handoff_over_and_adopt_then_finds_nothing() {
-    let world = World::new("adopt-claim");
-    world.programme("alpha", "p", &[("t1", "afk", None)]);
-    world.reserve("alpha", "p", "t1", OLD);
-    let claimed = world.claim("alpha", "p", "t1", NEW);
-    assert_eq!(claimed.status.code(), Some(0), "{}", text(&claimed.stderr));
-    assert!(
-        text(&claimed.stderr).contains("relais: took over alpha p t1 from aaaaaaaa\n"),
-        "{}",
-        text(&claimed.stderr)
-    );
-    let adopted = world.adopt(OLD, NEW);
-    assert_eq!(adopted.status.code(), Some(0), "{}", text(&adopted.stderr));
-    assert_eq!(text(&adopted.stderr), "");
-    let again = world.claim("alpha", "p", "t1", NEW);
-    assert!(
-        text(&again.stderr).contains("refreshed your claim on alpha p t1"),
-        "{}",
-        text(&again.stderr)
-    );
-}
-
-#[test]
-fn a_handoff_another_session_took_over_stays_with_it_and_adopt_is_silent_twice() {
-    let world = World::new("adopt-taken");
-    world.programme("alpha", "p", &[("t1", "afk", None)]);
-    world.reserve("alpha", "p", "t1", OLD);
-    let taken = world.claim("alpha", "p", "t1", "eeeeeeee-first");
-    assert_eq!(taken.status.code(), Some(0), "{}", text(&taken.stderr));
-    for _ in 0..2 {
-        let adopted = world.adopt(OLD, NEW);
-        assert_eq!(adopted.status.code(), Some(0), "{}", text(&adopted.stderr));
-        assert_eq!(text(&adopted.stdout), "");
-        assert_eq!(text(&adopted.stderr), "");
-    }
-    let refused = world.claim("alpha", "p", "t1", NEW);
-    assert_eq!(refused.status.code(), Some(3), "{}", text(&refused.stderr));
-}
-
-/// A second handoff of `OLD` beside the first, as a copy of its claim file
-/// under `id`, with `repo` changed when one is given.
-fn copy_handoff(world: &World, id: &str, repo: Option<&Path>) {
-    let first = claim_files(world).pop().expect("one claim file");
-    let mut claim: toml::Table =
-        toml::from_str(&std::fs::read_to_string(&first).expect("claim")).expect("parses");
-    if let Some(repo) = repo {
-        claim.insert(
-            "repo".to_string(),
-            toml::Value::String(repo.to_str().expect("utf8").to_string()),
-        );
-    }
-    let path = first.with_file_name(format!("{id}.toml"));
-    std::fs::write(path, toml::to_string(&claim).expect("encodes")).expect("write");
-}
-
-#[test]
-fn adopt_takes_the_open_handoff_and_skips_the_one_on_a_closed_ticket() {
-    let world = World::new("adopt-closed");
-    world.programme("alpha", "p", &[("t1", "afk", None), ("t2", "afk", None)]);
-    world.reserve("alpha", "p", "t1", OLD);
-    copy_handoff(&world, "t2", None);
-    copy_handoff(&world, "t3", None);
-    let t1 = world.root.join("alpha/docs/programmes/p/t1.md");
-    let closed = std::fs::read_to_string(&t1)
-        .expect("ticket")
-        .replace("status = \"open\"", "status = \"closed\"");
-    std::fs::write(&t1, closed).expect("close t1");
-    let adopted = world.adopt(OLD, NEW);
-    assert_eq!(adopted.status.code(), Some(0), "{}", text(&adopted.stderr));
-    let stderr = text(&adopted.stderr);
-    assert!(
-        stderr.contains("relais: alpha p t1 not adopted: the ticket is closed\n"),
-        "{stderr}"
-    );
-    assert!(
-        stderr.contains("relais: alpha p t3 not adopted: no such ticket\n"),
-        "{stderr}"
-    );
-    assert!(
-        stderr.contains("relais: took over alpha p t2 from aaaaaaaa\n"),
-        "{stderr}"
-    );
-}
-
-#[test]
-fn a_handoff_recorded_in_a_removed_worktree_is_adopted_through_the_primary_checkout() {
-    let world = World::new("adopt-wt");
-    world.programme("alpha", "p", &[("t1", "afk", None), ("t2", "afk", None)]);
-    world.reserve("alpha", "p", "t1", OLD);
-    copy_handoff(&world, "t2", Some(&world.root.join("alpha-wt-gone")));
-    let adopted = world.adopt(OLD, NEW);
-    assert_eq!(adopted.status.code(), Some(0), "{}", text(&adopted.stderr));
-    let stderr = text(&adopted.stderr);
-    assert!(
-        stderr.contains("relais: took over alpha p t1 from aaaaaaaa\n"),
-        "{stderr}"
-    );
-    assert!(
-        stderr.contains("relais: took over alpha p t2 from aaaaaaaa\n"),
-        "{stderr}"
-    );
-}
-
-#[test]
-fn a_handoff_whose_repository_is_gone_is_not_adopted_and_adopt_exits_0() {
-    let world = World::new("adopt-gone");
-    world.programme("alpha", "p", &[("t1", "afk", None), ("t2", "afk", None)]);
-    world.reserve("alpha", "p", "t1", OLD);
-    copy_handoff(&world, "t2", Some(&world.root.join("nowhere")));
-    let adopted = world.adopt(OLD, NEW);
-    assert_eq!(adopted.status.code(), Some(0), "{}", text(&adopted.stderr));
-    let stderr = text(&adopted.stderr);
-    assert!(
-        stderr.contains("relais: took over alpha p t1 from aaaaaaaa\n"),
-        "{stderr}"
-    );
-    assert!(
-        stderr.contains("p t2 not adopted: its repository is not found"),
-        "{stderr}"
-    );
-}
-
-#[test]
-fn adopt_refuses_an_empty_previous_session_or_one_equal_to_its_own() {
-    let world = World::new("adopt-usage");
-    let empty = world.adopt("  ", NEW);
-    assert_eq!(empty.status.code(), Some(2));
-    assert!(
-        text(&empty.stderr).contains("--previous is empty"),
-        "{}",
-        text(&empty.stderr)
-    );
-    let out = world.adopt(NEW, NEW);
-    assert_eq!(out.status.code(), Some(2));
-    assert!(
-        text(&out.stderr).contains("--previous is this session"),
-        "{}",
-        text(&out.stderr)
-    );
-}
+impl World {}
 
 /// A `greenbelay` first on `PATH` that logs its arguments and prints a
 /// prepared board answer, so the claim's question to the board is exercised
@@ -1357,7 +1009,7 @@ fn a_bad_board_timeout_warns_and_a_slow_board_is_stopped_at_the_deadline_with_no
     );
 }
 
-// --- ADR-0095: a map's status gates claiming and adopting ---
+// --- ADR-0095: a map's status gates claiming ---
 
 impl World {
     /// Gives `slug`'s map the front matter `block` (the whole block, fences included).
@@ -1427,84 +1079,6 @@ fn a_claim_succeeds_on_done_legacy_approved_and_standing_maps() {
     }
 }
 
-/// Every file under `dir` with its bytes, so a refused command can be shown
-/// to have written nothing anywhere in the state.
-fn snapshot(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
-    let mut files = BTreeMap::new();
-    let mut pending = vec![dir.to_path_buf()];
-    while let Some(next) = pending.pop() {
-        let Ok(entries) = std::fs::read_dir(&next) else {
-            continue;
-        };
-        for entry in entries {
-            let path = entry.expect("entry").path();
-            if path.is_dir() {
-                pending.push(path);
-            } else {
-                let bytes = std::fs::read(&path).expect("file");
-                files.insert(path, bytes);
-            }
-        }
-    }
-    files
-}
-
-#[test]
-fn adopt_refuses_a_retained_handoff_of_a_proposed_abandoned_or_invalid_map_and_writes_nothing() {
-    let cases = [
-        (
-            "+++\nstatus = \"proposed\"\n+++\n",
-            "alpha p t1 not adopted: p is proposed: approve it first (programme skill, Chart step 5)\n",
-        ),
-        (
-            "+++\nstatus = \"abandoned\"\n+++\n",
-            "alpha p t1 not adopted: p is abandoned: file new work in the follow-ups map\n",
-        ),
-        (
-            "+++\nstatus = \"nope\"\n+++\n",
-            "alpha p t1 not adopted: p has invalid map status: run relais programme check ",
-        ),
-    ];
-    for (index, (block, expected)) in cases.into_iter().enumerate() {
-        let world = World::new(&format!("adopt-refused-{index}"));
-        world.programme("alpha", "p", &[("t1", "afk", None)]);
-        world.reserve("alpha", "p", "t1", OLD);
-        let before = snapshot(&world.state);
-        assert!(!before.is_empty(), "the handoff claim exists");
-        world.set_front_matter("alpha", "p", block);
-        let adopted = world.adopt(OLD, NEW);
-        assert_eq!(adopted.status.code(), Some(0), "{}", text(&adopted.stderr));
-        assert_eq!(text(&adopted.stdout), "");
-        assert!(
-            text(&adopted.stderr).contains(expected),
-            "{}",
-            text(&adopted.stderr)
-        );
-        assert_eq!(snapshot(&world.state), before, "nothing was written");
-    }
-}
-
-#[test]
-fn adopt_takes_a_retained_handoff_of_a_done_approved_or_standing_map() {
-    let blocks = [
-        "+++\nstatus = \"done\"\napproved = \"2026-12-03\"\n+++\n",
-        APPROVED,
-        "+++\nstatus = \"standing\"\n+++\n",
-    ];
-    for (index, block) in blocks.into_iter().enumerate() {
-        let world = World::new(&format!("adopt-allowed-{index}"));
-        world.programme("alpha", "p", &[("t1", "afk", None)]);
-        world.reserve("alpha", "p", "t1", OLD);
-        world.set_front_matter("alpha", "p", block);
-        let adopted = world.adopt(OLD, NEW);
-        assert_eq!(adopted.status.code(), Some(0), "{}", text(&adopted.stderr));
-        assert_eq!(
-            text(&adopted.stderr),
-            "relais: took over alpha p t1 from aaaaaaaa\n"
-        );
-    }
-}
-
 #[test]
 fn a_refusal_of_a_map_read_from_origin_says_which_ref_and_to_fetch() {
     let world = World::new("refused-from-ref");
@@ -1554,5 +1128,37 @@ fn next_leaves_out_a_proposed_map_and_parks_when_it_is_the_only_one() {
         text(&out.stderr).contains("p is proposed"),
         "{}",
         text(&out.stderr)
+    );
+}
+
+#[test]
+fn programme_adopt_is_gone_and_exits_2_as_an_unrecognized_subcommand() {
+    let world = World::new("adopt-gone");
+    let out = world.run(&["adopt", "--previous", "x"]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "");
+    assert!(
+        text(&out.stderr).contains("unrecognized subcommand"),
+        "{}",
+        text(&out.stderr)
+    );
+}
+
+#[test]
+fn next_help_hides_the_deprecated_claim_flag() {
+    let world = World::new("next-help");
+    let out = world.run(&["next", "--help"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(
+        !text(&out.stdout).contains("--claim"),
+        "{}",
+        text(&out.stdout)
+    );
+    let listing = world.run(&["--help"]);
+    assert_eq!(listing.status.code(), Some(0), "{}", text(&listing.stderr));
+    assert!(
+        !text(&listing.stdout).contains("adopt"),
+        "{}",
+        text(&listing.stdout)
     );
 }
