@@ -9,6 +9,33 @@ test('the run tool starts relais with the protocol flag, the host and the sessio
   expect(child.env).toEqual({ RELAIS_HOST: 'claude-code-mod', RELAIS_SESSION_ID: 'session-1' })
 })
 
+const spawnEnvIn = async ($: any, on: any, mode: string | undefined) => {
+  const engine = scriptedEngine(on)
+  on('classic.SessionStart', () => ({}))
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  await settle(engine)
+  if (mode) await $.classic.SessionStart({ source: 'startup', permission_mode: mode })
+  await $.tool.call({ tool: 'mcp__relais__run', task: 'fix-it.json', cwd: '/repo' })
+  await startQueued(engine)
+  return engine.calls.spawn[0].env
+}
+
+test('a bypass session passes RELAIS_PERMISSION_MODE to the run', async ($: any, on: any) => {
+  expect(await spawnEnvIn($, on, 'bypassPermissions')).toEqual({
+    RELAIS_HOST: 'claude-code-mod',
+    RELAIS_SESSION_ID: 'session-1',
+    RELAIS_PERMISSION_MODE: 'bypassPermissions',
+  })
+})
+
+test('acceptEdits adds no RELAIS_PERMISSION_MODE', async ($: any, on: any) => {
+  expect(await spawnEnvIn($, on, 'acceptEdits')).toEqual({ RELAIS_HOST: 'claude-code-mod', RELAIS_SESSION_ID: 'session-1' })
+})
+
+test('an unset permission mode adds no RELAIS_PERMISSION_MODE', async ($: any, on: any) => {
+  expect(await spawnEnvIn($, on, undefined)).toEqual({ RELAIS_HOST: 'claude-code-mod', RELAIS_SESSION_ID: 'session-1' })
+})
+
 // f26: a worker's `pkill -f relais-wt-f21` matched its own driver, whose
 // argv held the contract's absolute path inside the worktree. The run tool
 // asks relais for the path relative to the cwd and starts the driver with it.

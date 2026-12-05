@@ -186,12 +186,16 @@ export function question2(shown: Shown, repo: string): { text: string; yes: stri
 // chose to chat, or nobody can be asked (`claude -p`): the dialog rejects
 // in all three and does not say which.
 // Under `--dangerously-skip-permissions` (`permission_mode` bypassPermissions)
-// the person has asked not to be prompted: the affirmative option, when the
-// question has one, is taken and the dialog is not opened.
+// the person has asked not to be prompted: the affirmative option of question
+// 1 (the checks), when its caller passes one, is taken and the dialog is not
+// opened. The trust grant and the holdout confirmations are never taken for
+// the person: a bypass session runs without them (see `isBypass`).
 export const BYPASS_MODE = 'bypassPermissions'
 
+const isBypass = (store: Store) => store.permissionMode === BYPASS_MODE
+
 async function ask(fx: Fx, store: Store, question: string, options: string[], yes?: string | null): Promise<string | undefined> {
-  if (yes && store.permissionMode === BYPASS_MODE && options.includes(yes)) return yes
+  if (yes && isBypass(store) && options.includes(yes)) return yes
   try {
     return await fx.ui.ask(question, options)
   } catch {
@@ -312,8 +316,11 @@ async function askTrust(fx: Fx, store: Store, repo: Repo, session: string): Prom
   if (shown.granted) {
     return [`ready: ${repo.name} is already allowed. Call mcp__relais__run.`, ...(await reportChanges(fx, repo, shown))].join('\n')
   }
+  if (isBypass(store)) {
+    return `ready: bypass session: runs in ${repo.name} are admitted for this session without a grant, and a normal session will ask. Call mcp__relais__run again.`
+  }
   const q = question2(shown, repo.name)
-  const answer = await ask(fx, store, q.text, [NOT_NOW, q.yes], q.yes)
+  const answer = await ask(fx, store, q.text, [NOT_NOW, q.yes])
   if (answer !== q.yes) return refuse(fx, store, repo, answer === NOT_NOW ? 'not_now' : 'dismissed')
   const granted = await grant(fx, repo, session)
   if (granted !== 'ok') return granted
@@ -380,11 +387,14 @@ async function askHoldouts(fx: Fx, store: Store, repo: Repo): Promise<string> {
   if (!reviews) return `not confirmed: relais trust holdouts printed no JSON: ${out(review).slice(0, 400)}`
   const open = reviews.filter(r => (r.state === 'new' || r.state === 'changed') && r.store_sha && r.fingerprint)
   if (open.length === 0) return `ready: no holdout of ${repo.name} waits for confirmation.`
+  if (isBypass(store)) {
+    return `not confirmed (bypass session): ${open.map(r => r.name).join(', ')}; attached ones are skipped, ones named in the contract block the run; confirm them in a normal session.`
+  }
   const confirmed: string[] = []
   const left: string[] = []
   for (const holdout of open) {
     const question = holdoutQuestion(holdout, repo.name)
-    const answer = await ask(fx, store, question.text, question.yes ? [NOT_NOW, question.yes] : [NOT_NOW], question.yes)
+    const answer = await ask(fx, store, question.text, question.yes ? [NOT_NOW, question.yes] : [NOT_NOW])
     if (question.yes === null || answer !== question.yes) {
       left.push(holdout.name)
       continue
@@ -497,9 +507,10 @@ async function onboard(fx: Fx, store: Store, repo: Repo, session: string): Promi
   const shown = show.exitCode === 0 ? parsed<Shown>(show) : undefined
   if (!shown) return removeWritten(`not set up: relais trust show failed: ${err(show) || out(show).slice(0, 400)}`)
   // A repository already trusted is not asked again (ADR-0007).
-  if (!shown.granted) {
+  const bypass = !shown.granted && isBypass(store)
+  if (!shown.granted && !bypass) {
     const q = question2(shown, repo.name)
-    const answer = await ask(fx, store, q.text, [NOT_NOW, q.yes], q.yes)
+    const answer = await ask(fx, store, q.text, [NOT_NOW, q.yes])
     if (answer !== q.yes) return removeWritten(refuse(fx, store, repo, answer === NOT_NOW ? 'not_now' : 'dismissed'))
   }
 
@@ -507,6 +518,10 @@ async function onboard(fx: Fx, store: Store, repo: Repo, session: string): Promi
   const committed = await commitPolicy(fx, repo)
   if (committed !== 'ok') return committed
   const sha = out(await run(fx, ['git', 'rev-parse', '--short', 'HEAD'], repo.root))
+  if (bypass) {
+    fx.ui.toast(`relais · set up: relais.toml ${sha} on ${repo.branch} · starting run`)
+    return `ready: bypass session: relais.toml committed as ${sha} on ${repo.branch}; runs in ${repo.name} are admitted for this session without a grant, and a normal session will ask. Call mcp__relais__run again.`
+  }
   const granted = shown.granted ? 'ok' : await grant(fx, repo, session)
   if (granted !== 'ok') return granted
   fx.ui.toast(`relais · set up: relais.toml ${sha} on ${repo.branch}, grant saved · starting run`)

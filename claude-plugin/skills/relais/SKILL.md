@@ -143,8 +143,11 @@ up, and the person answers there.
    - Both ask the person themselves, in Claude Code's own dialog. Do not
      ask the same question first, and do not answer it for them.
      In a `--dangerously-skip-permissions` session (permission mode
-     `bypassPermissions`) the plugin takes the affirmative option itself and
-     opens no dialog; a repository with no detected check still asks for one.
+     `bypassPermissions`) runs are admitted per run and nothing is written:
+     the trust and holdout tools answer without asking and grant or confirm
+     nothing. Do not retry them and do not try to grant; call
+     `mcp__relais__run` again. Onboarding still takes "Use these checks"
+     itself; a repository with no detected check still asks for one.
    - `ready`: call `mcp__relais__run` again.
    - `declined (not_now)`: do the task yourself, without relais, and say
      so in one line. Do not route work through relais in that repository

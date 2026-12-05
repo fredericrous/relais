@@ -118,7 +118,7 @@ new field would make any older relais binary fail to read `machine.toml`.
   `crates/relais/src/cli/plan.rs`, `crates/relais/src/runner/live_trial.rs`
   (their match arms), `crates/relais/src/verify/mod.rs` (env removal),
   `crates/relais/tests/it/release_scenarios.rs`
-- [ ] Phase 2 — plugin: env on spawn, consent tool changes, tests:
+- [x] Phase 2 — plugin: env on spawn, consent tool changes, tests:
   `claude-plugin/hooks/runs.ts`, `claude-plugin/hooks/consent.ts`,
   `claude-plugin/skills/relais/SKILL.md`, `claude-plugin/tests/consent.test.ts`,
   `claude-plugin/tests/spawn.test.ts`
