@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: chore/t22-drop-aval-fallbacks
 repos: [relais]
 adrs: [ADR-0072]
@@ -118,7 +118,7 @@ says to rename the line, never a silent read.
   - `docs/SPEC.md` (the fallback, both-keys and "`aval` still works"
     text; absence names `greentopo` alone);
   - CHANGELOG Unreleased, marked breaking.
-- [ ] Phase 2 — release: `CHANGELOG.md`, `Cargo.toml`, `Cargo.lock`, after
+- [x] Phase 2 — release: `CHANGELOG.md`, `Cargo.toml`, `Cargo.lock`, after
   every repository's `relais.toml` on origin is free of an `aval` key
   (the Phase 1 build's `relais doctor`, with a scratch `RELAIS_STATE_DIR`,
   in every checkout: none refused; plus a TOML parse of `relais.toml` on
@@ -168,8 +168,26 @@ Observed 2026-11-27 on the branch build, every CLI row with a scratch
 | no fallback | `relais doctor` with only `aval` on a scratch PATH | `greentopo` not installed; no line says `aval` | `✗ greentopo    required by [integrations] and `greentopo` is not on PATH; every run is blocked on it: install …`; the one `aval` in the output is the `aval` repository's URL in the trust line |
 | broken install | dangling `greentopo` on a scratch PATH | blocks, not "not installed" | run probe: `a_dangling_greentopo_blocks_as_a_broken_install` ("found at … but it is not a runnable file"); spawn: `a_dangling_greentopo_is_a_tool_failure_not_absence`; doctor blocks but says "not on PATH" (deliberate, see review) |
 | declared bin | `greentopo = { mode = "required", bin = "tools/greentopo" }` with that file present | no `IntegrationMissing` | doctor `✓ greentopo    required — `…/tools/greentopo` greentopo 3.0.0`; relative name: `a_relative_name_with_a_path_is_checked_as_it_is` |
-| real repo | after install, `relais run` in one fleet repository with `[trust_repos]` | runs; commands-changed warning once, not on the second run | Phase 2 row, after the release |
+| real repo | after install, `relais run` in one fleet repository with `[trust_repos]` | runs; commands-changed warning once, not on the second run | Observed 2026-12-05 from the run ledger (0.92.0 shipped 2026-11-27): 113 runs in fleet repositories other than relais, 51 accepted, all admitted by a repository grant; one blocked on `missing_trust_grant` (website-builder, 2026-12-01, granted and accepted three minutes later), none on an integration cause. The first `decisions` run after the release that reached admission is `run-661cf01b4ca05-6932` (2026-12-04, accepted). The commands-changed warning goes to stderr and is not in the ledger, so its once-only print is not re-observed here. `relais doctor` in `decisions` shows `✓ greentopo required — greentopo 3.0.1` |
+| week count | ledger `transitions` and `outcomes` since 2026-11-27 (139 runs, 129 with `trust_status` repository) | 0 refusals of `aval =`, 0 greentopo-missing blocks | greentopo-missing: 0 (no transition carries `IntegrationMissing` or names greentopo). `aval =` refusals: not observable in the ledger, since a refused policy fails in `load_repo_policy` before any run or transition is written; so it is unverified here: it rests on the pre-release TOML parse of every org's `relais.toml` (Phase 2 precondition) and on no session report of a refusal. The 12 `blocked_preflight` rows are `acceptance_check_unknown` (6), `dirty_base` (3), `workspace_busy` (2), `missing_trust_grant` (1); the only `aval` text in any detail is a file name in a `scope_exceeded` diff (`run-661bd996dc7f1-2591`) |
 | pins | `cargo test -p relais --lib install::` and `policy::tests` | 0 failed, refusal tests in three spellings run | 596 passed, 0 failed over `policy:: tooling:: context:: doctor:: verify:: trust:: install::`; `install::` needed no change (no skill or agent text named aval) |
+
+## Phase 2 week count
+Read 2026-12-05 by decisions topo-spotter-rename t23 (eight days after the
+2026-11-27 release):
+- greentopo-missing blocks: 0, from the ledger. Refusals of an
+  `[integrations] aval` key: none reported, but the ledger cannot see one
+  (a refused policy fails before a run exists). The per-org TOML parse counts
+  of the pre-release check are not recorded in this plan.
+- One `missing_trust_grant` block, `run-661899ef409af-34d6` (2026-12-01,
+  website-builder): the person granted trust and the next run
+  (`run-66189bbb825ea-1866c`, three minutes later) was accepted. Its detail
+  is the generic missing-grant text, so whether a hash move or a first grant
+  caused it is undetermined (website-builder's runs of 2026-10-30 were also
+  blocked). It is not a refusal of `relais.toml` and not a missing greentopo.
+- Other blocked transitions in the window have nothing to do with the
+  rename: `disk_low` 9, `admission_wait_exhausted` 17, `env_missing` 3,
+  `relais_storage_full` 1, and the `blocked_preflight` rows in the table.
 
 ## Implementation review
 - implementation-review: approve-with-changes, then Delta approve-with-changes; guidance text and relative-bin test fixed; plan rows recorded here (81k+107k, 79+22 s).
