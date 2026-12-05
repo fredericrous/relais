@@ -379,6 +379,11 @@ impl Fixture {
     ) -> RunOutcome {
         let mut machine = self.machine_for(repo);
         machine.holdouts = holdouts;
+        // A bypass session runs on an ungranted repository.
+        if self.bypass_session.get() {
+            machine.trust.clear();
+            machine.trust_repos.clear();
+        }
         let resolver = |_: &str, _: Option<&str>| GreentopoVerdict::Active {
             adr: "ADR-0001".into(),
             choice: None,
@@ -413,7 +418,7 @@ impl Fixture {
             shared_state: &crate::shared_state::LocalState::new(),
             node_host: Some("test-node".into()),
             host_marker: &crate::verify::HostMarker::absent(),
-            bypass_session: false,
+            bypass_session: self.bypass_session.get(),
         })
         .expect("the fixture's id source mints identifiers")
     }
