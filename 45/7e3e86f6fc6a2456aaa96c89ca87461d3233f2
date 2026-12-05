@@ -1,0 +1,20 @@
+greengate-provenance-v1
+commit 457e3e86f6fc6a2456aaa96c89ca87461d3233f2
+tree bde0ddf0f86015efec63d9bd4c94382f6f5de62e
+canon a92ef15784a823a512968d5e12c4c2fe71a1bd62
+patch 536d6946e3302e503dc660ec835c17f5b1dd05fc
+plan docs/plans/2026-12-05-bypass-session-runs-without-grant.md 07405193140b20b25af3767b219e509580d16d53f0164f4320d7383e4b1c49c0
+review reviewed 510127486d03ac711ef8874447dc54728b5b45059ed0589d4cc616ee1ca6c34b
+code-review backend reviewed 510127486d03ac711ef8874447dc54728b5b45059ed0589d4cc616ee1ca6c34b
+code-review lang:rust reviewed 510127486d03ac711ef8874447dc54728b5b45059ed0589d4cc616ee1ca6c34b
+code-review lang:typescript reviewed 510127486d03ac711ef8874447dc54728b5b45059ed0589d4cc616ee1ca6c34b
+code-review tui reviewed 510127486d03ac711ef8874447dc54728b5b45059ed0589d4cc616ee1ca6c34b
+preview not-required
+producer greenbelay 6.23.2
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAAMoS90paVYIe/IPk/6Og9lWtq3o8J8i6DSaudNxFFJ
+IjHKmmhy8qnaBXTXbjWS5U6h3beXhvL8Cfa/RmBHfaAw==
+-----END SSH SIGNATURE-----
