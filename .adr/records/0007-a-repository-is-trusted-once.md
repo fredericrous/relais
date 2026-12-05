@@ -24,7 +24,7 @@ A repository is trusted once, by `policy::repo_key` of its identity, in `[trust_
 - The repository's contents are written by its committers. A malicious `relais.toml` arrives through a commit or a pull request the person merged, which a content hash never stopped: it asked the person to approve the same change twice.
 - A grant keyed by the origin URL also covers any other clone with the same origin on this machine (a fork's branch in a scratch directory).
 - What still blocks: a repository never granted, such as a fresh clone of someone else's project.
-- A session in bypass-permissions mode is outside this model, as before (SPEC §5).
+- A session in bypass-permissions mode is outside this model, as before (SPEC §5). Its runs are admitted without a grant and write none (ADR-0016, `trust.bypass-session`).
 
 ## Consequences
 

@@ -122,7 +122,7 @@ new field would make any older relais binary fail to read `machine.toml`.
   `claude-plugin/hooks/runs.ts`, `claude-plugin/hooks/consent.ts`,
   `claude-plugin/skills/relais/SKILL.md`, `claude-plugin/tests/consent.test.ts`,
   `claude-plugin/tests/spawn.test.ts`
-- [ ] Phase 3 — decision and docs: new `.adr/records/0016-a-bypass-session-runs-without-a-lasting-grant.md`
+- [x] Phase 3 — decision and docs: new `.adr/records/0016-a-bypass-session-runs-without-a-lasting-grant.md`
   (key `trust.bypass-session`), `.adr/records/HEADS.md` via `greentopo heads --write`,
   ADR-0007's threat-model bullet pointing to it, `docs/SPEC.md` §5 (the
   "bypass-permissions mode is outside this threat model" sentence at ~265),
