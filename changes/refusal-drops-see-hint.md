@@ -1,1 +1,0 @@
-A host-slot refusal on stderr no longer ends with `see: relais slots`, a command relais does not have (follow-ups f46). The line now comes from greenharness-slots 6.13's `refused_line_with("relais", None, …)`, so the dead-pid and bare-`held` hints state the reason alone.

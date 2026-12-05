@@ -8,6 +8,24 @@ missing here.
 
 ## Unreleased
 
+## v0.103.0
+
+A launchd job notices a dead programme driver and resumes it (programme drive-only t22). `relais install --watcher --write` (macOS) installs `~/Library/LaunchAgents/relais.programme-watch.plist`, which runs `relais programme watch --all --end-dead --resume` every 60 s; `relais uninstall --watcher --write` removes it. `watch --all` reads every programme in the claim store, each row led by its slug (`programme` in JSON). `--resume` resumes a `dead` driver with `claude -p <prompt> --resume <session> --permission-mode bypassPermissions` in the directory it ran in, detached, at most once per 10 min and 3 times in 24 h; a driver with no transcript, or nowhere to run, is not resumed and its claims are freed under `--end-dead`. A resumed driver runs headless with permission prompts off. Every free and resume is a line of `<state>/watch/actions.log`; `touch <state>/watch/no-resume/<session>` opts a driver out. A driver ended by SIGTERM runs SessionEnd and is not resumed.
+
+The single-ticket reservation path is removed (programme drive-only t14): claims now have one writer, `relais programme claim`. `relais programme adopt` is gone and exits 2, and the plugin no longer runs it after `/clear`, so the `ticket not adopted` note is gone too; the successor's read still passes `--previous`. `relais programme next --claim` is hidden and still accepted for one release: it reserves nothing and says so on stderr. Library breaks (0.x): `claim::Intent`, the `claim::Reservations` trait, `shared_state::node::NodeReservations`, `node::reserve_handoff`, `node::reserve_in_empty_programme`, `SlugLock::reserve_in_empty_programme` and the `SharedState::reserve_handoff` method are removed. Existing `handoff` claim files are still read until they expire.
+
+In a `--dangerously-skip-permissions` session (permission mode `bypassPermissions`), relais opens no setup dialog and writes no grant (ADR-0016).
+- **Admission:** the plugin starts `relais run` with `RELAIS_PERMISSION_MODE=bypassPermissions`. A repository with no grant is admitted for that run only, recorded as `trust_status = bypass_session`, and nothing is written to `machine.toml`.
+- **`mcp__relais__onboard`:** takes "Use these checks" and commits `relais.toml`, but asks no trust question.
+- **`mcp__relais__trust`:** asks nothing and grants nothing.
+- **`mcp__relais__trust_holdouts`:** confirms nothing. Attached holdouts are skipped, and named ones block.
+
+A later normal session in the same repository is asked as before. A repository with no detected check still asks for a command.
+
+The host-slot wait line names a held slot with no live record `N unrecorded`, the word `greengate slots` uses, instead of `N unknown (old client)`.
+
+A host-slot refusal on stderr no longer ends with `see: relais slots`, a command relais does not have (follow-ups f46). The line now comes from greenharness-slots 6.13's `refused_line_with("relais", None, …)`, so the dead-pid and bare-`held` hints state the reason alone.
+
 ## v0.102.0
 
 The `programme` skill's driver reads `relais programme watch` at every refill
