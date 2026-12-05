@@ -53,7 +53,9 @@ pub use heavy::{
 pub use holdout_run::{HoldoutAttempt, HoldoutRun, HoldoutTest, HoldoutVerdict};
 pub use junit::{parse_junit, parse_report, JunitArtifact, JunitError, JunitReport, TestOutcome};
 
-/// The variable the plugin sets in a bypass-permissions session.
+/// The variable the plugin sets in a bypass-permissions session. `relais
+/// run` already removes it from its own environment; verify removes it
+/// again for every caller that does not come through that entry.
 const PERMISSION_MODE_ENV: &str = "RELAIS_PERMISSION_MODE";
 
 /// Why verification could not be carried out as the policy declares it.
