@@ -8,7 +8,7 @@ members = ["crates/relais", "crates/greenlift-policy", "crates/greenlift-core"]
 # rust-toolchain.toml. The two numbers move independently and mean different
 # things.
 [workspace.package]
-version = "0.102.0"
+version = "0.103.0"
 rust-version = "1.89"
 license = "MIT"
 repository = "https://github.com/fredericrous/relais"
