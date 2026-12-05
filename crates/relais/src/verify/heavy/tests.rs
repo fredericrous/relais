@@ -1134,6 +1134,34 @@ fn a_host_marker_passes_an_accepted_value_on_unchanged() {
     assert_eq!(HostMarker::absent().judge(Some(&*dir)), said_nothing(None));
 }
 
+/// A refusal names no survey: relais has no `slots` subcommand (f46). The
+/// dead-pid and bare lines are pinned whole, with no `see:` hint.
+#[test]
+fn a_refusal_line_names_no_survey_command() {
+    use greenharness_slots::{Marker, MarkerLog, Refusal};
+    let refused = |reason| Marker::Refused {
+        given: "held:9-0".to_string(),
+        reason,
+    };
+    let said = |marker: &Marker| {
+        ancestor_holds_slots(marker, Some(&*temp_dir("no-survey")), &MarkerLog::new()).1
+    };
+    assert_eq!(
+        said(&refused(Refusal::DeadPid)).as_deref(),
+        Some(
+            "relais: GREENHARNESS_HOST_SLOT=held:9-0 names no live lease (dead_pid); queueing\n  \
+             its holder has ended"
+        )
+    );
+    assert_eq!(
+        said(&refused(Refusal::Bare)).as_deref(),
+        Some(
+            "relais: GREENHARNESS_HOST_SLOT=held:9-0 names no live lease (bare); queueing\n  \
+             its holder predates greengate 6.0 or relais 0.96"
+        )
+    );
+}
+
 /// A held marker is read by the slots crate's one reader (amont t15): a
 /// refused one, where the run would queue, is said once and journalled once,
 /// and the run queues; with no queue, nothing is said or written.

@@ -173,7 +173,7 @@ pub fn ancestor_holds_slots(
     // `record` appends the journal row: an action, so a match, not a filter.
     let said = match queues {
         Some(dir) if log.record(dir, "relais", marker) => {
-            greenharness_slots::refused_line("relais", marker)
+            greenharness_slots::refused_line_with("relais", None, marker)
         }
         _ => None,
     };
