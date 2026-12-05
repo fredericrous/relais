@@ -1654,6 +1654,10 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
         } => {
             let host = std::env::var("RELAIS_HOST").ok();
             let permission_mode = std::env::var("RELAIS_PERMISSION_MODE").ok();
+            // Read once, then gone from this process before anything is
+            // spawned: no check, hook, stamp or worker of the run inherits
+            // the plugin's session mode (ADR-0016).
+            std::env::remove_var("RELAIS_PERMISSION_MODE");
             let origin = greenlift_core::native::RunOrigin {
                 protocol,
                 host: host.as_deref(),
