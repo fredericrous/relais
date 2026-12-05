@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: feat/bypass-session-admission
 repos: [relais]
 adrs: [ADR-0007, ADR-0016]
@@ -140,12 +140,14 @@ phase, write scope as listed); Phase 3 is written directly.
 - 2026-12-05 — Holdouts are not confirmed in a bypass session, regardless of repository grant status, because a confirmation is as lasting as a grant. Unconfirmed automatically attached holdouts are skipped; explicitly named ones still block.
 
 ## Verification
-- Phase 1: env is set on the spawned `Command`, never on the test process. Integration test — a repository with no grant, `relais run` with `RELAIS_HOST=claude-code-mod RELAIS_PERMISSION_MODE=bypassPermissions` → admitted, `runs.trust_status = bypass_session`, `machine.toml` byte-identical, one `trust_bypass_session` decision → <result>
-- Phase 1: same without `RELAIS_PERMISSION_MODE`, and with it but without `RELAIS_HOST` → `blocked: missing_trust_grant` → <result>
-- Phase 1: bypass with a second blocker (e.g. an unknown acceptance check) → still blocked on that blocker → <result>
-- Phase 2: plugin tests — bypass: trust/onboard write no grant (`grantArgs` empty) and ask nothing; holdouts confirm nothing; `ask` never called for question 2 or holdouts; the two #718 bypass tests (consent.test.ts:163-179) are rewritten; spawn env carries the mode and is exact for unset/acceptEdits; normal mode: unchanged asks → <result>
-- Piloted: a scratch repository (`git init`, a `relais.toml` with `make check`), no grant, a `claude -p --permission-mode bypassPermissions` session asked to make a one-line change via relais → run accepted, no question, `relais trust show --json` still `granted: false` → <result>
+- Phase 1: env is set on the spawned `Command`, never on the test process. Integration test — a repository with no grant, `relais run` with `RELAIS_HOST=claude-code-mod RELAIS_PERMISSION_MODE=bypassPermissions` → admitted, `runs.trust_status = bypass_session`, `machine.toml` byte-identical, one `trust_bypass_session` decision → pass: `a_bypass_session_run_is_admitted_without_a_grant_and_writes_nothing` (release_scenarios) and `a_bypass_session_admits_an_ungranted_repository_for_its_own_run` (runner unit); a check running `test -z $RELAIS_PERMISSION_MODE` passes inside the admitted run, and `a_check_never_inherits_the_plugins_permission_mode` covers verify
+- Phase 1: same without `RELAIS_PERMISSION_MODE`, and with it but without `RELAIS_HOST` → `blocked: missing_trust_grant` → pass: the same integration test (plain run exit 3 `missing_trust_grant`; hostless run not admitted; a normal run after the bypass one blocked again); `only_the_plugin_with_the_exact_mode_is_a_bypass_session`. Standalone replay: observed, not tested — `cli/mod.rs:1655` reads the variable on `Command::Run` only, and `cli/replay.rs:441` sets `bypass_session: false`
+- Phase 1: bypass with a second blocker (e.g. an unknown acceptance check) → still blocked on that blocker → pass: `a_bypass_session_run_still_stops_on_another_blocker` (`model_unavailable`), `a_bypass_session_sets_aside_only_the_missing_grant` (blocker before and after), and `a_bypass_session_skips_an_attached_unconfirmed_holdout_and_blocks_a_named_one` (`holdout_unconfirmed` for the named one)
+- Phase 2: plugin tests — bypass: trust/onboard write no grant (`grantArgs` empty) and ask nothing; holdouts confirm nothing; `ask` never called for question 2 or holdouts; the two #718 bypass tests (consent.test.ts:163-179) are rewritten; spawn env carries the mode and is exact for unset/acceptEdits; normal mode: unchanged asks → pass: `claude plugin test` 605 pass, 0 fail; new consent tests cover trust (granted and ungranted), onboard, and trust_holdouts granted or not; spawn tests cover bypass, `acceptEdits` and unset
+- Piloted: a scratch repository (`git init`, a `relais.toml` with `make check`), no grant, a `claude -p --permission-mode bypassPermissions` session asked to make a one-line change via relais → run accepted, no question, `relais trust show --json` still `granted: false` → pass on admission (pilot 5, 2026-12-05): isolated `RELAIS_CONFIG_DIR`/`RELAIS_STATE_DIR`, the installed `relais@relais-local` disabled, a logging `relais` wrapper first on PATH set through `--settings env`. `relais run --protocol` received `RELAIS_HOST=claude-code-mod RELAIS_PERMISSION_MODE=bypassPermissions`; the run recorded `trust_status = bypass_session` and one `trust_bypass_session` decision; `machine.toml` sha unchanged; `trust show` `granted: False`; no holdout confirmation row; onboard (pilot 1) asked nothing and committed `relais.toml`. The run reached `prepared`, not `accepted`: the headless session ended before the worker finished. Pilots 1–4 ran the installed binary (the plugin's spawn does not take the shell's PATH, and an installed plugin loads beside `--plugin-dir`); they still showed the branch's consent tools granting nothing
 
 ## Outcome
+
+A bypass session's run is admitted for itself, recorded `bypass_session`, and leaves `machine.toml` and the holdout ledger untouched (ADR-0016). A normal session in the same repository is asked as before. Count them with the query in ADR-0016.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,lang:typescript,tui,unix,codex body-sha=c043753aefb2 -->
