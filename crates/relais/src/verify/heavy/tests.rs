@@ -1889,6 +1889,18 @@ mod host_slots {
         );
     }
 
+    /// f52: a held slot with no live record is "N unrecorded", the word
+    /// `greengate slots` uses since 6.13 (f32), not "unknown (old client)".
+    #[test]
+    fn a_held_slot_with_no_record_is_named_unrecorded() {
+        let queue = greenharness_slots::Queue {
+            unknown: 2,
+            ..Default::default()
+        };
+        assert_eq!(slots::behind(&queue).as_deref(), Some("2 unrecorded"));
+        assert_eq!(slots::behind(&greenharness_slots::Queue::default()), None);
+    }
+
     /// ADR-0015, amended 2026-11-28 (t33): with the default window of an
     /// 1800 s budget, a line at the head with no admission for more than
     /// 300 s has not stalled; it has at the budget. Driven through the

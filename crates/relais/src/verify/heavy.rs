@@ -1857,13 +1857,15 @@ mod slots {
         matches!(stop, LeaseStop::Exhausted(_)).then_some(greenharness_slots::WaitEnd::Ceiling)
     }
 
-    /// `relais: cargo test (amont-wt-x, 4m), 1 unknown (old client)`, or
-    /// nothing when no holder said who it is.
-    fn behind(queued: &greenharness_slots::Queue) -> Option<String> {
+    /// `relais: cargo test (amont-wt-x, 4m), 1 unrecorded`, or nothing when
+    /// no holder said who it is. `unrecorded` is greengate's word for a held
+    /// slot with no live record (`greengate slots`, f32); the library's
+    /// `unknown` count is that same case.
+    pub(super) fn behind(queued: &greenharness_slots::Queue) -> Option<String> {
         let now = greenharness_slots::now_ms();
         let mut who: Vec<String> = queued.holders.iter().map(|h| h.describe(now)).collect();
         if queued.unknown > 0 {
-            who.push(format!("{} unknown (old client)", queued.unknown));
+            who.push(format!("{} unrecorded", queued.unknown));
         }
         (!who.is_empty()).then(|| who.join(", "))
     }
