@@ -206,7 +206,7 @@ pub(crate) fn release_intent_without_run(
     }
 }
 
-// holds-until: 2027-03-01 — an existing function; the t17 cut only repointed one path in it
+// holds-until: 2027-03-01 — already over the 100-line limit before the cut (503 lines); the cut only repointed a path; the cli file-split story breaks it up
 pub(crate) fn run_command(
     source: RunSource<'_>,
     revise: Option<&str>,

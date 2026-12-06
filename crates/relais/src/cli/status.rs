@@ -141,7 +141,7 @@ pub(crate) fn status_command(run_id: Option<&str>) -> Result<CliOutcome, CliErro
     }
 }
 
-// holds-until: 2027-03-01 — an existing function; the t17 cut only repointed one path in it
+// holds-until: 2027-03-01 — already over the 100-line limit before the cut (137 lines); the cut only repointed a path; the cli file-split story breaks it up
 pub(crate) fn explain_command(run_id: &str) -> Result<CliOutcome, CliError> {
     let ledger = open_ledger()?;
     let run = RunId::from_stored(run_id);

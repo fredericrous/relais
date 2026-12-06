@@ -37,7 +37,7 @@ gist: `greenlift-report` holds `report` (with its seven children) on top of core
 The crate `greenlift-report` (`crates/greenlift-report`) holds the `report` module behind a `lib.rs` that lists it and a `version()`. Member dependencies are `greenlift-core`, `greenlift-policy`, `greenlift-admission`, `greenlift-ledger`, `greenlift-routing` and `greenlift-verify`; `cargo tree -p greenlift-report --depth 1 -e normal` adds only chrono, clap, serde and serde_json. relais reaches it as `greenlift_report::report::<item>`. Plan: `docs/plans/2026-12-06-cut-greenlift-report-crate.md`. PR: the branch `prog/relais-modularise/t17-crate-report`.
 
 - **One commit for the move and the repoint** (deviation, as t08 to t16 recorded): the move alone does not compile.
-- **No upward ties.** `report` already named only `greenlift_*` crates and `super`; no source line changed inside the moved files. `grep 'crate::' crates/greenlift-report/src` finds nothing.
+- **No upward ties.** `report` already named only `greenlift_*` crates and `super`; the only lines added to the moved files are three `holds-until:` comments on `mod.rs` (the size gate sees a moved file as new). `grep 'crate::' crates/greenlift-report/src` finds nothing.
 - **One tie kept on purpose:** `report::Dimension` derives `clap::ValueEnum` (the `--by` value of `relais report`), so the crate depends on `clap`, same version and features as relais. Follow-up: with a second consumer, move the derive to a mirror enum in `cli/report.rs` and drop `clap` here.
 - **Gate:** `check-module-cycles.py` reads the crate (`MEMBERS`): 54 modules, no cycle.
 - **Files over 700 non-blank production lines**, all over on `origin/main` too: `report/mod.rs` (4909 with its inline tests) and `report/harness.rs` (801). Neither grew.
