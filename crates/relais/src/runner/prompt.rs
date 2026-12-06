@@ -2,14 +2,12 @@
 
 use std::borrow::Cow;
 
-use crate::context::guidance::Checker;
-
 use super::{
     context, AttemptKind, ContextManifest, Guidance, GuidanceGap, GuidanceSource, RuleRef,
     TaskContract,
 };
 
-/// What the worker's full-text code rules may occupy, in bytes.
+/// What the worker's code-rule index lines may occupy, in bytes.
 pub(super) const WORKER_CODE_RULES_BUDGET_BYTES: usize = 64 * 1024;
 
 /// greentopo's precedence, as the worker and the reviewer are both told it.
@@ -270,7 +268,8 @@ pub(super) fn worker_rules() -> String {
 }
 
 /// One rule as a prompt prints it: the id, and the whole rendered text
-/// (statement, and for a code rule its body).
+/// (statement, and for a code rule given in full its body; for the
+/// worker's code-rule index, one `` `id`: statement `` line).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RenderedRule {
     pub id: String,
@@ -304,6 +303,18 @@ impl RenderedRule {
             text: format!("`{}`: {}\n{}", rule.id, rule.statement, rule.body)
                 .trim_end()
                 .to_string(),
+        })
+    }
+
+    /// A `governs: code` rule as the worker's index line (ADR-0096); none
+    /// when its statement is absent (a manifest read back from disk).
+    pub(in crate::runner) fn index_of(rule: &context::guidance::CodeRule) -> Option<Self> {
+        if rule.statement.is_empty() {
+            return None;
+        }
+        Some(Self {
+            id: rule.id.clone(),
+            text: tool_checked_line(rule),
         })
     }
 
@@ -368,7 +379,8 @@ pub(in crate::runner) fn fit_statements(
     (shown, Some(gap))
 }
 
-/// What a budget gap counts: full-text code rules or constraint statements.
+/// What a budget gap counts: code rules (index lines or full text) or
+/// constraint statements.
 #[derive(Clone, Copy)]
 pub(in crate::runner) enum RuleKind {
     CodeRules,
@@ -394,10 +406,10 @@ impl RuleKind {
     }
 }
 
-/// The full text of the `governs: code` rules for the worker, whole rules in
-/// the order greentopo listed them under `budget`, and the gap naming what did
-/// not fit, or that the text is not available (a manifest read back from
-/// disk keeps ids and hashes only), and the ids of the rules shown in full.
+/// Every `governs: code` rule for the worker as one index line (ADR-0096),
+/// whole lines in the order greentopo listed them under `budget`, the gap
+/// naming what did not fit, or that the rules are not available (a manifest
+/// read back from disk keeps ids and hashes only), and the ids indexed.
 /// Nothing when there are no code rules.
 pub(super) fn worker_code_rules_block(
     guidance: &Guidance,
@@ -409,16 +421,9 @@ pub(super) fn worker_code_rules_block(
     let rendered: Vec<RenderedRule> = guidance
         .code_rules
         .iter()
-        .filter(|rule| rule.checker() == Checker::Judge)
-        .filter_map(RenderedRule::full_text_of)
+        .filter_map(RenderedRule::index_of)
         .collect();
-    let indexed: Vec<String> = guidance
-        .code_rules
-        .iter()
-        .filter(|rule| rule.checker() == Checker::Tool)
-        .map(tool_checked_line)
-        .collect();
-    if rendered.is_empty() && indexed.is_empty() {
+    if rendered.is_empty() {
         let gap = GuidanceGap::new(
             GuidanceSource::CodeRules,
             context::guidance::GapCause::TextUnavailable,
@@ -435,12 +440,20 @@ pub(super) fn worker_code_rules_block(
     );
     let mut text = String::new();
     if !shown.is_empty() {
-        let texts: Vec<&str> = shown.iter().map(|rule| rule.text.as_str()).collect();
-        text.push_str("the code rules below are in force, in full; review blocks on them.\n");
-        text.push_str(&data_block("code rules in force", &texts.join("\n\n")));
+        text.push_str(
+            "the code rules below are in force; fetch a rule's full text with greentopo_rule \
+             before you rely on its detail.\n",
+        );
+        text.push_str(&greentopo_rule_instruction(
+            guidance,
+            "before you write code it governs",
+        ));
+        text.push('\n');
+        text.push_str(&data_list_block(
+            "code rules in force",
+            shown.iter().map(|rule| &rule.text),
+        ));
     }
-    let instruction = greentopo_rule_instruction(guidance, "before you write code it governs");
-    text.push_str(&tool_checked_block(&indexed, &instruction));
     let shown_ids = shown.iter().map(|rule| rule.id.clone()).collect();
     (text, gap, shown_ids)
 }
@@ -462,18 +475,15 @@ impl IndexedFor {
     }
 }
 
-/// The ids of the code rules a tool alone checks (ADR-0066): what the
-/// worker gets as index lines, and what relais journals for the run.
-pub(in crate::runner) fn tool_checked_ids(guidance: &Guidance) -> Vec<&str> {
-    guidance
-        .code_rules
-        .iter()
-        .filter(|rule| rule.checker() == Checker::Tool)
-        .map(|rule| rule.id.as_str())
-        .collect()
+/// The ids of the code rules the worker block shows as index lines
+/// (ADR-0096), judged and tool-checked alike, under the worker's budget:
+/// a rule the budget drops is in the gap, never here.
+pub(in crate::runner) fn indexed_ids(guidance: &Guidance) -> Vec<String> {
+    worker_code_rules_block(guidance, WORKER_CODE_RULES_BUDGET_BYTES).2
 }
 
-/// A code rule as one index line: `` `id`: statement ``.
+/// A code rule as one index line, `` `id`: statement ``: every rule in the
+/// worker's index (ADR-0096), and the reviewer's tool-checked lines.
 pub(in crate::runner) fn tool_checked_line(rule: &context::guidance::CodeRule) -> String {
     format!("`{}`: {}", rule.id, rule.statement)
 }
@@ -563,7 +573,8 @@ pub(super) fn fence_safe(text: &str) -> String {
 
 /// The decisions and rules greentopo ranked as relevant, in full. Advisory:
 /// only active decisions are listed. `skip_rules` leaves out rules the
-/// prompt already shows in full. Nothing when there is nothing to list.
+/// prompt already lists (in full, or as index lines). Nothing when there is
+/// nothing to list.
 pub(crate) fn relevant_block(guidance: &Guidance, skip_rules: &[&str]) -> String {
     let entries = guidance.relevant_entries(skip_rules);
     if entries.is_empty() {
