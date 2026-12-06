@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/relais-modularise/t17-crate-report
 repos: [relais]
 adrs: [ADR-0075, ADR-0076, ADR-0080]
@@ -61,5 +61,18 @@ dependency, `clap`, because `report::Dimension` derives `clap::ValueEnum` (the
 
 ## Full reviews (reference)
 Round 1 (sonnet): backend, rust, architect, po, tui approve-with-changes; unix approve. Shared asks: observable parity checks, clap tie, test count. po's `harness.rs` finding rejected: it lives in `report/` and moves. Round 2: all approve. Carried into implementation: backend's `crate::` grep over the new crate and the clearer wording of relais's dependency; unix's capture method and `[workspace.dependencies]` clap (the workspace has no such table; features are compared by `cargo tree -e features`).
+
+## Observed
+- `cargo check --workspace --all-targets`, `cargo fmt --all --check`: exit 0. `cargo clippy --workspace --all-targets -- -D warnings`: exit 0 (`clippy=0`).
+- Module-cycle script: 54 modules, no cycle. `cargo tree -p greenlift-report --depth 1 -e normal`: chrono, clap, serde, serde_json and the six member crates; no `relais`.
+- `cargo test -p greenlift-report`: 84 passed; `report::` tests on `origin/main`: 84. `git diff --text Cargo.lock`: only the new member and its entry under relais.
+- `grep 'crate::' crates/greenlift-report/src`, and for `crate::report` / `relais::report` under `crates`: no hit.
+- CLI parity (NO_COLOR=1 COLUMNS=80, piped): `report --help` exit 0, `--by nonsense` exit 2, `--by` exit 2; stdout, stderr and exit code identical between this branch's binary and the primary checkout's pre-cut binary (built 2026-12-03).
+- Workspace tests: see the pushed PR's checks and the pre-push gate (the local queue held them for hours).
+- Rebuild after a one-line edit in `verify/` and `runner/`: not measured (no quiet host); t18 re-measures.
+
+## Implementation review
+- implementation-review: round 1 approve-with-changes (parity unrun, no Observed, comment accuracy: fixed); delta approve-with-changes, the same two items fixed here.
+- backend: approve-with-changes, low (parity, holds-until wording): fixed or carried; delta approve. lang:rust: approve, low carried (clap tie, `version()`).
 
 <!-- panel: repos=relais adds=contract reviewers=backend,lang:rust,architect,po,tui,unix body-sha=d64274c05952 -->
