@@ -1,11 +1,11 @@
 //! Preflight: everything before the first worker launches.
 
-use crate::admission::RunRegistration;
 use crate::context::{self, ContextError, ContextManifest, GuidanceGap};
 use crate::ledger::EvidenceKind;
 use crate::route::{route, RouteInputs, Routed};
 use crate::verify;
-use crate::workspace;
+use greenlift_admission::admission::RunRegistration;
+use greenlift_admission::workspace;
 use greenlift_core::ids::derive_task_id;
 use greenlift_core::money::MicroUsd;
 use greenlift_core::protocol::Event;
@@ -116,7 +116,8 @@ impl<'a> RunEngine<'a> {
         // is part of the start snapshot, not a refusal (ADR-0008).
         // A verify applies a merge result into a tree of its own; it never
         // rewrites the person's worktree.
-        let in_place = self.config.workspace == crate::workspace::reuse::Workspace::InPlace
+        let in_place = self.config.workspace
+            == greenlift_admission::workspace::reuse::Workspace::InPlace
             && self.parent.is_none()
             && !self.config.contract.is_verify();
         match workspace::dirty_paths(self.config.repo_dir).map(|dirty| {
@@ -193,7 +194,7 @@ impl<'a> RunEngine<'a> {
                 });
             }
         }
-        if self.config.workspace != crate::workspace::reuse::Workspace::Isolated {
+        if self.config.workspace != greenlift_admission::workspace::reuse::Workspace::Isolated {
             self.events.emit(Event::Decision {
                 what: "workspace_resolved".into(),
                 reason: format!(
@@ -552,7 +553,13 @@ impl<'a> RunEngine<'a> {
         base_sha: &str,
         hint_tree: &str,
         capabilities: Option<&greenlift_policy::backend::Capabilities>,
-    ) -> Result<Phase<(ContextManifest, Vec<crate::holdout::ResolvedHoldout>)>, RunError> {
+    ) -> Result<
+        Phase<(
+            ContextManifest,
+            Vec<greenlift_admission::holdout::ResolvedHoldout>,
+        )>,
+        RunError,
+    > {
         // Read hints are fingerprinted from `hint_tree`; one that
         // resolves to nothing would point the worker at a path this
         // revision does not have, which is a preflight problem (V15).
@@ -590,11 +597,11 @@ impl<'a> RunEngine<'a> {
         // or unreachable holdout refuses the contract before any worker is
         // paid for. The manifest keeps only name, commit and digest.
         let repo_name = crate::repo::main_checkout_name(self.config.repo_dir).unwrap_or_default();
-        let machine_toml = crate::holdout::machine_toml_label();
+        let machine_toml = greenlift_admission::holdout::machine_toml_label();
         // The store is asked once: the commit it names is the one every
         // holdout of this run is read at and frozen at, and the holdouts it
         // declares join machine.toml's before anything is looked up.
-        let view = match crate::holdout::discover(
+        let view = match greenlift_admission::holdout::discover(
             &self.config.machine.holdouts,
             &repo_name,
             &super::config::holdout_root(&self.config.artifacts_dir).join("cache"),
@@ -628,7 +635,7 @@ impl<'a> RunEngine<'a> {
             .machine
             .holdouts
             .with_discovered(&repo_name, view.declared);
-        let lookup = crate::holdout::Lookup {
+        let lookup = greenlift_admission::holdout::Lookup {
             settings: &holdout_settings,
             repo: &repo_name,
             git: self.config.git,
@@ -653,17 +660,17 @@ impl<'a> RunEngine<'a> {
         };
         // A declared holdout's `attach` applies to a root run that is not a
         // successor; a work package is judged by its own contract.
-        let attached: Vec<crate::holdout::Attachment> = if intent.is_some() {
+        let attached: Vec<greenlift_admission::holdout::Attachment> = if intent.is_some() {
             carried
                 .iter()
-                .map(|holdout| crate::holdout::Attachment {
+                .map(|holdout| greenlift_admission::holdout::Attachment {
                     name: holdout.name.clone(),
                     rule: "retained from the predecessor".to_string(),
                     matched: None,
                 })
                 .collect()
         } else if self.parent.is_none() {
-            crate::holdout::attachments(
+            greenlift_admission::holdout::attachments(
                 &holdout_settings,
                 &repo_name,
                 self.config.contract,
@@ -672,17 +679,19 @@ impl<'a> RunEngine<'a> {
         } else {
             Vec::new()
         };
-        if let Some(block) = crate::holdout::attachment_collision(self.config.contract, &attached) {
+        if let Some(block) =
+            greenlift_admission::holdout::attachment_collision(self.config.contract, &attached)
+        {
             return Ok(Phase::Ended(self.fail_preflight(block.code, block.detail)?));
         }
         let attached_names: Vec<String> = attached
             .iter()
             .map(|attachment| attachment.name.clone())
             .collect();
-        let crate::holdout::AttachedResolution {
-            resolution: crate::holdout::Resolution { holdouts, changes },
+        let greenlift_admission::holdout::AttachedResolution {
+            resolution: greenlift_admission::holdout::Resolution { holdouts, changes },
             skipped,
-        } = match crate::holdout::resolve_with_attachments(
+        } = match greenlift_admission::holdout::resolve_with_attachments(
             &self.config.contract.acceptance,
             &attached_names,
             &lookup,
@@ -711,7 +720,8 @@ impl<'a> RunEngine<'a> {
         // A store holdout runs only on the fingerprint the person confirmed
         // (SPEC §4). An attached one that is not is skipped; a named one
         // refuses the run. Neither runs.
-        let named_in_contract = crate::holdout::holdout_names(&self.config.contract.acceptance);
+        let named_in_contract =
+            greenlift_admission::holdout::holdout_names(&self.config.contract.acceptance);
         let mut unconfirmed = Vec::new();
         let mut confirmed_holdouts = Vec::with_capacity(holdouts.len());
         for holdout in holdouts {
@@ -728,7 +738,7 @@ impl<'a> RunEngine<'a> {
                 None
             };
             if !from_store
-                || crate::holdout::is_confirmed(
+                || greenlift_admission::holdout::is_confirmed(
                     confirmation.as_ref(),
                     holdout.fingerprint.as_deref(),
                 )
@@ -779,8 +789,8 @@ impl<'a> RunEngine<'a> {
             )?));
         }
         let sourced: Vec<(
-            crate::holdout::ResolvedHoldout,
-            crate::holdout::HoldoutSource,
+            greenlift_admission::holdout::ResolvedHoldout,
+            greenlift_admission::holdout::HoldoutSource,
         )> = holdouts
             .iter()
             .map(|holdout| {
@@ -788,9 +798,9 @@ impl<'a> RunEngine<'a> {
                     .iter()
                     .any(|attachment| attachment.name == holdout.name)
                 {
-                    crate::holdout::HoldoutSource::Attached
+                    greenlift_admission::holdout::HoldoutSource::Attached
                 } else {
-                    crate::holdout::HoldoutSource::Named
+                    greenlift_admission::holdout::HoldoutSource::Named
                 };
                 (holdout.clone(), source)
             })
@@ -815,9 +825,9 @@ impl<'a> RunEngine<'a> {
                     label_kind: "attempt",
                     attempt_index: 0,
                     name: &gone.name,
-                    outcome: crate::holdout::SKIPPED_OUTCOME,
+                    outcome: greenlift_admission::holdout::SKIPPED_OUTCOME,
                     profile_green: false,
-                    source: crate::holdout::HoldoutSource::Attached.as_str(),
+                    source: greenlift_admission::holdout::HoldoutSource::Attached.as_str(),
                 },
             )?;
             self.events.emit(Event::Decision {
@@ -832,9 +842,9 @@ impl<'a> RunEngine<'a> {
                     label_kind: "attempt",
                     attempt_index: 0,
                     name,
-                    outcome: crate::holdout::UNCONFIRMED_OUTCOME,
+                    outcome: greenlift_admission::holdout::UNCONFIRMED_OUTCOME,
                     profile_green: false,
-                    source: crate::holdout::HoldoutSource::Attached.as_str(),
+                    source: greenlift_admission::holdout::HoldoutSource::Attached.as_str(),
                 },
             )?;
         }

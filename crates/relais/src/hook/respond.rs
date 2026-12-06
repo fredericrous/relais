@@ -15,14 +15,14 @@ use std::time::{Duration, Instant};
 
 use super::decide::{decide_or_silent, decide_session_start, CoordinatorAnswer, HookAnswer};
 use super::event::{self, HookEvent, ToolCallPhase};
-use crate::admission::{
-    Decision, DispatchRequest, DispatchSource, Gate, Provenance, Refusal, ResourceClass,
-    RunRegistration,
-};
 use crate::programme::claim;
 use crate::runner::ADMISSION_POLL;
 use crate::shared_state::node::{self, SessionPass};
 use crate::shared_state::SharedState;
+use greenlift_admission::admission::{
+    Decision, DispatchRequest, DispatchSource, Gate, Provenance, Refusal, ResourceClass,
+    RunRegistration,
+};
 use greenlift_core::ids;
 use greenlift_policy::policy::{HookAdmissionSettings, QueueBehaviour};
 
@@ -866,7 +866,7 @@ mod tests {
     fn handle(payload: &[u8], settings: &HookAdmissionSettings, gate: &dyn Gate) -> Handled {
         super::handle(payload, settings, gate, &local_claims())
     }
-    use crate::admission::{LocalGate, RunRegistration};
+    use greenlift_admission::admission::{LocalGate, RunRegistration};
     use greenlift_core::ids::{SessionId, ToolUseId};
     use greenlift_policy::policy::{ConcurrencyLimits, CoordinatorUnreachableBehavior};
 
@@ -1049,7 +1049,7 @@ mod tests {
         assert_eq!(handled.answer, HookAnswer::Silent);
         assert!(matches!(
             handled.coordinator,
-            Some(crate::admission::Decision::Granted)
+            Some(greenlift_admission::admission::Decision::Granted)
         ));
     }
 
@@ -1067,7 +1067,7 @@ mod tests {
             fn register_run(
                 &self,
                 registration: &RunRegistration,
-            ) -> Result<(), crate::admission::GateError> {
+            ) -> Result<(), greenlift_admission::admission::GateError> {
                 self.registrations
                     .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 self.inner.register_run(registration)
@@ -1075,14 +1075,17 @@ mod tests {
             fn admit(
                 &self,
                 request: &DispatchRequest,
-            ) -> Result<crate::admission::Decision, crate::admission::GateError> {
+            ) -> Result<
+                greenlift_admission::admission::Decision,
+                greenlift_admission::admission::GateError,
+            > {
                 // Passed through so the inner state still sees the
                 // request — the point of this stub is the ANSWER, not
                 // starving the state underneath it — and its own answer
                 // is dropped on purpose, because this gate exists to
                 // answer `UnknownRun` however often it is asked.
                 let _ = self.inner.admit(request);
-                Ok(crate::admission::Decision::Refused {
+                Ok(greenlift_admission::admission::Decision::Refused {
                     code: Refusal::UnknownRun,
                     detail: format!("run {} is not registered", request.run_id),
                 })
@@ -1092,52 +1095,69 @@ mod tests {
                 _: &str,
                 _: Option<&str>,
                 _: Option<u32>,
-            ) -> Result<crate::admission::BindOutcome, crate::admission::GateError> {
+            ) -> Result<
+                greenlift_admission::admission::BindOutcome,
+                greenlift_admission::admission::GateError,
+            > {
                 unreachable!()
             }
             fn heartbeat(
                 &self,
                 _: &str,
-            ) -> Result<crate::admission::HeartbeatStatus, crate::admission::GateError>
-            {
+            ) -> Result<
+                greenlift_admission::admission::HeartbeatStatus,
+                greenlift_admission::admission::GateError,
+            > {
                 unreachable!()
             }
             fn mark_waiting(
                 &self,
                 _: &str,
-            ) -> Result<crate::admission::WaitOutcome, crate::admission::GateError> {
+            ) -> Result<
+                greenlift_admission::admission::WaitOutcome,
+                greenlift_admission::admission::GateError,
+            > {
                 unreachable!()
             }
             fn resume(
                 &self,
                 _: &str,
-            ) -> Result<crate::admission::ResumeOutcome, crate::admission::GateError> {
+            ) -> Result<
+                greenlift_admission::admission::ResumeOutcome,
+                greenlift_admission::admission::GateError,
+            > {
                 unreachable!()
             }
             fn release(
                 &self,
                 _: &str,
-            ) -> Result<crate::admission::LifecycleOutcome, crate::admission::GateError>
-            {
+            ) -> Result<
+                greenlift_admission::admission::LifecycleOutcome,
+                greenlift_admission::admission::GateError,
+            > {
                 unreachable!()
             }
             fn settle(
                 &self,
                 _: &str,
                 _: Option<i64>,
-            ) -> Result<crate::admission::LifecycleOutcome, crate::admission::GateError>
-            {
+            ) -> Result<
+                greenlift_admission::admission::LifecycleOutcome,
+                greenlift_admission::admission::GateError,
+            > {
                 unreachable!()
             }
             fn withdraw(
                 &self,
                 dispatch_id: &str,
-            ) -> Result<crate::admission::WithdrawOutcome, crate::admission::GateError>
-            {
+            ) -> Result<
+                greenlift_admission::admission::WithdrawOutcome,
+                greenlift_admission::admission::GateError,
+            > {
                 self.inner.withdraw(dispatch_id)
             }
-            fn enforcement(&self) -> crate::admission::Enforcement {
-                crate::admission::Enforcement::InProcess
+            fn enforcement(&self) -> greenlift_admission::admission::Enforcement {
+                greenlift_admission::admission::Enforcement::InProcess
             }
         }
         let gate = AlwaysUnknownRun {
@@ -1178,8 +1198,10 @@ mod tests {
     }
 
     impl Unreachable {
-        fn unavailable<T>(operation: &'static str) -> Result<T, crate::admission::GateError> {
-            Err(crate::admission::GateError::Unavailable {
+        fn unavailable<T>(
+            operation: &'static str,
+        ) -> Result<T, greenlift_admission::admission::GateError> {
+            Err(greenlift_admission::admission::GateError::Unavailable {
                 operation,
                 socket: "test".into(),
                 cause: Box::new(std::io::Error::other("no daemon")),
@@ -1188,7 +1210,10 @@ mod tests {
     }
 
     impl Gate for Unreachable {
-        fn register_run(&self, _: &RunRegistration) -> Result<(), crate::admission::GateError> {
+        fn register_run(
+            &self,
+            _: &RunRegistration,
+        ) -> Result<(), greenlift_admission::admission::GateError> {
             self.registrations
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             match self.at {
@@ -1199,10 +1224,13 @@ mod tests {
         fn admit(
             &self,
             request: &DispatchRequest,
-        ) -> Result<crate::admission::Decision, crate::admission::GateError> {
+        ) -> Result<
+            greenlift_admission::admission::Decision,
+            greenlift_admission::admission::GateError,
+        > {
             match self.at {
                 OutageAt::FirstAdmit => Self::unavailable("admit"),
-                OutageAt::Registration => Ok(crate::admission::Decision::Refused {
+                OutageAt::Registration => Ok(greenlift_admission::admission::Decision::Refused {
                     code: Refusal::UnknownRun,
                     detail: format!("run {} is not registered", request.run_id),
                 }),
@@ -1213,38 +1241,56 @@ mod tests {
             _: &str,
             _: Option<&str>,
             _: Option<u32>,
-        ) -> Result<crate::admission::BindOutcome, crate::admission::GateError> {
+        ) -> Result<
+            greenlift_admission::admission::BindOutcome,
+            greenlift_admission::admission::GateError,
+        > {
             unreachable!()
         }
         fn heartbeat(
             &self,
             _: &str,
-        ) -> Result<crate::admission::HeartbeatStatus, crate::admission::GateError> {
+        ) -> Result<
+            greenlift_admission::admission::HeartbeatStatus,
+            greenlift_admission::admission::GateError,
+        > {
             unreachable!()
         }
         fn mark_waiting(
             &self,
             _: &str,
-        ) -> Result<crate::admission::WaitOutcome, crate::admission::GateError> {
+        ) -> Result<
+            greenlift_admission::admission::WaitOutcome,
+            greenlift_admission::admission::GateError,
+        > {
             unreachable!()
         }
         fn resume(
             &self,
             _: &str,
-        ) -> Result<crate::admission::ResumeOutcome, crate::admission::GateError> {
+        ) -> Result<
+            greenlift_admission::admission::ResumeOutcome,
+            greenlift_admission::admission::GateError,
+        > {
             unreachable!()
         }
         fn release(
             &self,
             _: &str,
-        ) -> Result<crate::admission::LifecycleOutcome, crate::admission::GateError> {
+        ) -> Result<
+            greenlift_admission::admission::LifecycleOutcome,
+            greenlift_admission::admission::GateError,
+        > {
             unreachable!()
         }
         fn settle(
             &self,
             _: &str,
             _: Option<i64>,
-        ) -> Result<crate::admission::LifecycleOutcome, crate::admission::GateError> {
+        ) -> Result<
+            greenlift_admission::admission::LifecycleOutcome,
+            greenlift_admission::admission::GateError,
+        > {
             unreachable!()
         }
         /// Answered rather than `unreachable!()`, and the difference
@@ -1257,11 +1303,14 @@ mod tests {
         fn withdraw(
             &self,
             _: &str,
-        ) -> Result<crate::admission::WithdrawOutcome, crate::admission::GateError> {
+        ) -> Result<
+            greenlift_admission::admission::WithdrawOutcome,
+            greenlift_admission::admission::GateError,
+        > {
             Self::unavailable("withdraw")
         }
-        fn enforcement(&self) -> crate::admission::Enforcement {
-            crate::admission::Enforcement::InProcess
+        fn enforcement(&self) -> greenlift_admission::admission::Enforcement {
+            greenlift_admission::admission::Enforcement::InProcess
         }
     }
     /// A coordinator that cannot be reached at all is never registered
@@ -1386,7 +1435,7 @@ mod tests {
         }
         assert!(matches!(
             handled.coordinator,
-            Some(crate::admission::Decision::Refused {
+            Some(greenlift_admission::admission::Decision::Refused {
                 code: Refusal::RunCancelled,
                 ..
             })
@@ -1408,7 +1457,7 @@ mod tests {
     /// the hook, so it is recorded here beside the answer it undoes.
     #[test]
     fn a_reaped_cancellation_leaves_the_run_unknown_again() {
-        use crate::admission::AdmissionState;
+        use greenlift_admission::admission::AdmissionState;
         use std::time::{Duration, Instant};
 
         let session = SessionId::new("session-reaped");
@@ -1613,13 +1662,16 @@ mod tests {
             fn register_run(
                 &self,
                 registration: &RunRegistration,
-            ) -> Result<(), crate::admission::GateError> {
+            ) -> Result<(), greenlift_admission::admission::GateError> {
                 self.inner.register_run(registration)
             }
             fn admit(
                 &self,
                 request: &DispatchRequest,
-            ) -> Result<crate::admission::Decision, crate::admission::GateError> {
+            ) -> Result<
+                greenlift_admission::admission::Decision,
+                greenlift_admission::admission::GateError,
+            > {
                 *self.last_caller_agent_id.lock().unwrap() = Some(request.caller_agent_id.clone());
                 self.inner.admit(request)
             }
@@ -1628,51 +1680,68 @@ mod tests {
                 dispatch_id: &str,
                 agent_id: Option<&str>,
                 pid: Option<u32>,
-            ) -> Result<crate::admission::BindOutcome, crate::admission::GateError> {
+            ) -> Result<
+                greenlift_admission::admission::BindOutcome,
+                greenlift_admission::admission::GateError,
+            > {
                 self.inner.bind(dispatch_id, agent_id, pid)
             }
             fn heartbeat(
                 &self,
                 dispatch_id: &str,
-            ) -> Result<crate::admission::HeartbeatStatus, crate::admission::GateError>
-            {
+            ) -> Result<
+                greenlift_admission::admission::HeartbeatStatus,
+                greenlift_admission::admission::GateError,
+            > {
                 self.inner.heartbeat(dispatch_id)
             }
             fn mark_waiting(
                 &self,
                 dispatch_id: &str,
-            ) -> Result<crate::admission::WaitOutcome, crate::admission::GateError> {
+            ) -> Result<
+                greenlift_admission::admission::WaitOutcome,
+                greenlift_admission::admission::GateError,
+            > {
                 self.inner.mark_waiting(dispatch_id)
             }
             fn resume(
                 &self,
                 dispatch_id: &str,
-            ) -> Result<crate::admission::ResumeOutcome, crate::admission::GateError> {
+            ) -> Result<
+                greenlift_admission::admission::ResumeOutcome,
+                greenlift_admission::admission::GateError,
+            > {
                 self.inner.resume(dispatch_id)
             }
             fn release(
                 &self,
                 dispatch_id: &str,
-            ) -> Result<crate::admission::LifecycleOutcome, crate::admission::GateError>
-            {
+            ) -> Result<
+                greenlift_admission::admission::LifecycleOutcome,
+                greenlift_admission::admission::GateError,
+            > {
                 self.inner.release(dispatch_id)
             }
             fn settle(
                 &self,
                 dispatch_id: &str,
                 spent_micros: Option<i64>,
-            ) -> Result<crate::admission::LifecycleOutcome, crate::admission::GateError>
-            {
+            ) -> Result<
+                greenlift_admission::admission::LifecycleOutcome,
+                greenlift_admission::admission::GateError,
+            > {
                 self.inner.settle(dispatch_id, spent_micros)
             }
             fn withdraw(
                 &self,
                 dispatch_id: &str,
-            ) -> Result<crate::admission::WithdrawOutcome, crate::admission::GateError>
-            {
+            ) -> Result<
+                greenlift_admission::admission::WithdrawOutcome,
+                greenlift_admission::admission::GateError,
+            > {
                 self.inner.withdraw(dispatch_id)
             }
-            fn enforcement(&self) -> crate::admission::Enforcement {
+            fn enforcement(&self) -> greenlift_admission::admission::Enforcement {
                 self.inner.enforcement()
             }
         }
@@ -1753,7 +1822,7 @@ mod tests {
         assert_eq!(handled.answer.stdout_payload(), None);
         assert!(matches!(
             handled.coordinator,
-            Some(crate::admission::Decision::Granted)
+            Some(greenlift_admission::admission::Decision::Granted)
         ));
     }
 
@@ -1772,13 +1841,16 @@ mod tests {
             fn register_run(
                 &self,
                 registration: &RunRegistration,
-            ) -> Result<(), crate::admission::GateError> {
+            ) -> Result<(), greenlift_admission::admission::GateError> {
                 self.inner.register_run(registration)
             }
             fn admit(
                 &self,
                 request: &DispatchRequest,
-            ) -> Result<crate::admission::Decision, crate::admission::GateError> {
+            ) -> Result<
+                greenlift_admission::admission::Decision,
+                greenlift_admission::admission::GateError,
+            > {
                 self.inner.admit(request)
             }
             fn bind(
@@ -1786,53 +1858,70 @@ mod tests {
                 dispatch_id: &str,
                 agent_id: Option<&str>,
                 pid: Option<u32>,
-            ) -> Result<crate::admission::BindOutcome, crate::admission::GateError> {
+            ) -> Result<
+                greenlift_admission::admission::BindOutcome,
+                greenlift_admission::admission::GateError,
+            > {
                 self.inner.bind(dispatch_id, agent_id, pid)
             }
             fn heartbeat(
                 &self,
                 dispatch_id: &str,
-            ) -> Result<crate::admission::HeartbeatStatus, crate::admission::GateError>
-            {
+            ) -> Result<
+                greenlift_admission::admission::HeartbeatStatus,
+                greenlift_admission::admission::GateError,
+            > {
                 self.inner.heartbeat(dispatch_id)
             }
             fn mark_waiting(
                 &self,
                 dispatch_id: &str,
-            ) -> Result<crate::admission::WaitOutcome, crate::admission::GateError> {
+            ) -> Result<
+                greenlift_admission::admission::WaitOutcome,
+                greenlift_admission::admission::GateError,
+            > {
                 self.inner.mark_waiting(dispatch_id)
             }
             fn resume(
                 &self,
                 dispatch_id: &str,
-            ) -> Result<crate::admission::ResumeOutcome, crate::admission::GateError> {
+            ) -> Result<
+                greenlift_admission::admission::ResumeOutcome,
+                greenlift_admission::admission::GateError,
+            > {
                 self.inner.resume(dispatch_id)
             }
             fn release(
                 &self,
                 dispatch_id: &str,
-            ) -> Result<crate::admission::LifecycleOutcome, crate::admission::GateError>
-            {
+            ) -> Result<
+                greenlift_admission::admission::LifecycleOutcome,
+                greenlift_admission::admission::GateError,
+            > {
                 self.inner.release(dispatch_id)
             }
             fn settle(
                 &self,
                 dispatch_id: &str,
                 spent_micros: Option<i64>,
-            ) -> Result<crate::admission::LifecycleOutcome, crate::admission::GateError>
-            {
+            ) -> Result<
+                greenlift_admission::admission::LifecycleOutcome,
+                greenlift_admission::admission::GateError,
+            > {
                 self.inner.settle(dispatch_id, spent_micros)
             }
             fn withdraw(
                 &self,
                 dispatch_id: &str,
-            ) -> Result<crate::admission::WithdrawOutcome, crate::admission::GateError>
-            {
+            ) -> Result<
+                greenlift_admission::admission::WithdrawOutcome,
+                greenlift_admission::admission::GateError,
+            > {
                 self.withdrawals
                     .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 self.inner.withdraw(dispatch_id)
             }
-            fn enforcement(&self) -> crate::admission::Enforcement {
+            fn enforcement(&self) -> greenlift_admission::admission::Enforcement {
                 self.inner.enforcement()
             }
         }
@@ -1872,13 +1961,19 @@ mod tests {
     /// and a `Gate` method added later would want editing three times.
     struct PanicsIfAsked;
     impl Gate for PanicsIfAsked {
-        fn register_run(&self, _: &RunRegistration) -> Result<(), crate::admission::GateError> {
+        fn register_run(
+            &self,
+            _: &RunRegistration,
+        ) -> Result<(), greenlift_admission::admission::GateError> {
             unreachable!()
         }
         fn admit(
             &self,
             _: &DispatchRequest,
-        ) -> Result<crate::admission::Decision, crate::admission::GateError> {
+        ) -> Result<
+            greenlift_admission::admission::Decision,
+            greenlift_admission::admission::GateError,
+        > {
             panic!("must not be asked")
         }
         fn bind(
@@ -1886,44 +1981,65 @@ mod tests {
             _: &str,
             _: Option<&str>,
             _: Option<u32>,
-        ) -> Result<crate::admission::BindOutcome, crate::admission::GateError> {
+        ) -> Result<
+            greenlift_admission::admission::BindOutcome,
+            greenlift_admission::admission::GateError,
+        > {
             unreachable!()
         }
         fn heartbeat(
             &self,
             _: &str,
-        ) -> Result<crate::admission::HeartbeatStatus, crate::admission::GateError> {
+        ) -> Result<
+            greenlift_admission::admission::HeartbeatStatus,
+            greenlift_admission::admission::GateError,
+        > {
             unreachable!()
         }
         fn mark_waiting(
             &self,
             _: &str,
-        ) -> Result<crate::admission::WaitOutcome, crate::admission::GateError> {
+        ) -> Result<
+            greenlift_admission::admission::WaitOutcome,
+            greenlift_admission::admission::GateError,
+        > {
             unreachable!()
         }
         fn resume(
             &self,
             _: &str,
-        ) -> Result<crate::admission::ResumeOutcome, crate::admission::GateError> {
+        ) -> Result<
+            greenlift_admission::admission::ResumeOutcome,
+            greenlift_admission::admission::GateError,
+        > {
             unreachable!()
         }
         fn release(
             &self,
             _: &str,
-        ) -> Result<crate::admission::LifecycleOutcome, crate::admission::GateError> {
+        ) -> Result<
+            greenlift_admission::admission::LifecycleOutcome,
+            greenlift_admission::admission::GateError,
+        > {
             unreachable!()
         }
         fn settle(
             &self,
             _: &str,
             _: Option<i64>,
-        ) -> Result<crate::admission::LifecycleOutcome, crate::admission::GateError> {
+        ) -> Result<
+            greenlift_admission::admission::LifecycleOutcome,
+            greenlift_admission::admission::GateError,
+        > {
             unreachable!()
         }
         fn withdraw(
             &self,
             _: &str,
-        ) -> Result<crate::admission::WithdrawOutcome, crate::admission::GateError> {
+        ) -> Result<
+            greenlift_admission::admission::WithdrawOutcome,
+            greenlift_admission::admission::GateError,
+        > {
             unreachable!()
         }
         fn bind_agent_lease(
@@ -1931,7 +2047,10 @@ mod tests {
             _: &str,
             _: &str,
             _: &Provenance,
-        ) -> Result<crate::admission::BindOutcome, crate::admission::GateError> {
+        ) -> Result<
+            greenlift_admission::admission::BindOutcome,
+            greenlift_admission::admission::GateError,
+        > {
             unreachable!()
         }
         fn settle_by_agent(
@@ -1939,11 +2058,14 @@ mod tests {
             _: &str,
             _: &str,
             _: Option<i64>,
-        ) -> Result<crate::admission::AgentSettleOutcome, crate::admission::GateError> {
+        ) -> Result<
+            greenlift_admission::admission::AgentSettleOutcome,
+            greenlift_admission::admission::GateError,
+        > {
             unreachable!()
         }
-        fn enforcement(&self) -> crate::admission::Enforcement {
-            crate::admission::Enforcement::InProcess
+        fn enforcement(&self) -> greenlift_admission::admission::Enforcement {
+            greenlift_admission::admission::Enforcement::InProcess
         }
     }
 
@@ -1991,13 +2113,19 @@ mod tests {
     fn a_panicking_gate_still_answers_silent_rather_than_unwinding() {
         struct PanickingGate;
         impl Gate for PanickingGate {
-            fn register_run(&self, _: &RunRegistration) -> Result<(), crate::admission::GateError> {
+            fn register_run(
+                &self,
+                _: &RunRegistration,
+            ) -> Result<(), greenlift_admission::admission::GateError> {
                 unreachable!()
             }
             fn admit(
                 &self,
                 _: &DispatchRequest,
-            ) -> Result<crate::admission::Decision, crate::admission::GateError> {
+            ) -> Result<
+                greenlift_admission::admission::Decision,
+                greenlift_admission::admission::GateError,
+            > {
                 panic!("the coordinator connection panicked")
             }
             fn bind(
@@ -2005,52 +2133,69 @@ mod tests {
                 _: &str,
                 _: Option<&str>,
                 _: Option<u32>,
-            ) -> Result<crate::admission::BindOutcome, crate::admission::GateError> {
+            ) -> Result<
+                greenlift_admission::admission::BindOutcome,
+                greenlift_admission::admission::GateError,
+            > {
                 unreachable!()
             }
             fn heartbeat(
                 &self,
                 _: &str,
-            ) -> Result<crate::admission::HeartbeatStatus, crate::admission::GateError>
-            {
+            ) -> Result<
+                greenlift_admission::admission::HeartbeatStatus,
+                greenlift_admission::admission::GateError,
+            > {
                 unreachable!()
             }
             fn mark_waiting(
                 &self,
                 _: &str,
-            ) -> Result<crate::admission::WaitOutcome, crate::admission::GateError> {
+            ) -> Result<
+                greenlift_admission::admission::WaitOutcome,
+                greenlift_admission::admission::GateError,
+            > {
                 unreachable!()
             }
             fn resume(
                 &self,
                 _: &str,
-            ) -> Result<crate::admission::ResumeOutcome, crate::admission::GateError> {
+            ) -> Result<
+                greenlift_admission::admission::ResumeOutcome,
+                greenlift_admission::admission::GateError,
+            > {
                 unreachable!()
             }
             fn release(
                 &self,
                 _: &str,
-            ) -> Result<crate::admission::LifecycleOutcome, crate::admission::GateError>
-            {
+            ) -> Result<
+                greenlift_admission::admission::LifecycleOutcome,
+                greenlift_admission::admission::GateError,
+            > {
                 unreachable!()
             }
             fn settle(
                 &self,
                 _: &str,
                 _: Option<i64>,
-            ) -> Result<crate::admission::LifecycleOutcome, crate::admission::GateError>
-            {
+            ) -> Result<
+                greenlift_admission::admission::LifecycleOutcome,
+                greenlift_admission::admission::GateError,
+            > {
                 unreachable!()
             }
             fn withdraw(
                 &self,
                 _: &str,
-            ) -> Result<crate::admission::WithdrawOutcome, crate::admission::GateError>
-            {
+            ) -> Result<
+                greenlift_admission::admission::WithdrawOutcome,
+                greenlift_admission::admission::GateError,
+            > {
                 unreachable!()
             }
-            fn enforcement(&self) -> crate::admission::Enforcement {
-                crate::admission::Enforcement::InProcess
+            fn enforcement(&self) -> greenlift_admission::admission::Enforcement {
+                greenlift_admission::admission::Enforcement::InProcess
             }
         }
         let payload = spawn_payload("session-panics", "tool-5");
@@ -2064,14 +2209,14 @@ mod tests {
 
         let payload = spawn_payload("session-j", "tool-j");
         let refusal = Refusal {
-            rule: RefusalRule::Admission(crate::admission::Refusal::UnknownRun),
+            rule: RefusalRule::Admission(greenlift_admission::admission::Refusal::UnknownRun),
             reason: "run r1 is not registered".into(),
             remedy: "restart the session that started it".into(),
         };
         let handled = Handled {
             event: event::parse(&payload),
-            coordinator: Some(crate::admission::Decision::Refused {
-                code: crate::admission::Refusal::UnknownRun,
+            coordinator: Some(greenlift_admission::admission::Decision::Refused {
+                code: greenlift_admission::admission::Refusal::UnknownRun,
                 detail: "run r1 is not registered".into(),
             }),
             answer: HookAnswer::Refuse {
@@ -2127,7 +2272,7 @@ mod tests {
         let payload = spawn_payload("session-wait", "tool-wait");
         let admitted = Handled {
             event: event::parse(&payload),
-            coordinator: Some(crate::admission::Decision::Granted),
+            coordinator: Some(greenlift_admission::admission::Decision::Granted),
             answer: HookAnswer::Silent,
             waited: Duration::from_millis(900),
             gather: Gather::NotAsked,
@@ -2138,7 +2283,7 @@ mod tests {
 
         let refused = Handled {
             event: event::parse(&payload),
-            coordinator: Some(crate::admission::Decision::Queued { position: 1 }),
+            coordinator: Some(greenlift_admission::admission::Decision::Queued { position: 1 }),
             answer: HookAnswer::Refuse {
                 refusal: super::super::decide::Refusal {
                     rule: super::super::decide::RefusalRule::QueueTimeout,

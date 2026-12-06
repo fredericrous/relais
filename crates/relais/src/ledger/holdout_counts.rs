@@ -113,8 +113,8 @@ impl Ledger {
             .query_map(
                 params![
                     run_id.as_str(),
-                    crate::holdout::SKIPPED_OUTCOME,
-                    crate::holdout::HoldoutSource::Attached.as_str()
+                    greenlift_admission::holdout::SKIPPED_OUTCOME,
+                    greenlift_admission::holdout::HoldoutSource::Attached.as_str()
                 ],
                 |row| row.get(0),
             )?
@@ -133,8 +133,8 @@ impl Ledger {
             .query_map(
                 params![
                     run_id.as_str(),
-                    crate::holdout::UNCONFIRMED_OUTCOME,
-                    crate::holdout::HoldoutSource::Attached.as_str()
+                    greenlift_admission::holdout::UNCONFIRMED_OUTCOME,
+                    greenlift_admission::holdout::HoldoutSource::Attached.as_str()
                 ],
                 |row| row.get(0),
             )?
@@ -149,8 +149,8 @@ impl Ledger {
             "SELECT COUNT(*) FROM holdout_outcomes WHERE run_id = ?1 AND outcome <> ?2 AND outcome <> ?3",
             params![
                 run_id.as_str(),
-                crate::holdout::SKIPPED_OUTCOME,
-                crate::holdout::UNCONFIRMED_OUTCOME
+                greenlift_admission::holdout::SKIPPED_OUTCOME,
+                greenlift_admission::holdout::UNCONFIRMED_OUTCOME
             ],
             |row| row.get(0),
         )?;
@@ -165,8 +165,8 @@ impl Ledger {
             params![
                 run_id.as_str(),
                 source,
-                crate::holdout::SKIPPED_OUTCOME,
-                crate::holdout::UNCONFIRMED_OUTCOME
+                greenlift_admission::holdout::SKIPPED_OUTCOME,
+                greenlift_admission::holdout::UNCONFIRMED_OUTCOME
             ],
             |row| row.get(0),
         )?;

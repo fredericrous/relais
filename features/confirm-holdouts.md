@@ -1,8 +1,8 @@
 ---
 id: confirm-holdouts
 code:
-  - crates/relais/src/holdout/confirmation.rs
-  - crates/relais/src/holdout/fingerprint.rs
+  - crates/greenlift-admission/src/holdout/confirmation.rs
+  - crates/greenlift-admission/src/holdout/fingerprint.rs
   - crates/relais/src/cli/trust.rs:trust_holdouts
 ---
 # Confirm a holdout at the commit and fingerprint shown

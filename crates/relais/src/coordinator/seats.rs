@@ -28,11 +28,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
-use crate::admission::{AdmissionState, Decision, Refusal};
 use crate::shared_state::{
     LeaseToken, Principal, PrincipalKind, Reservation, ResourceId, Selection, SharedState,
     SharedStateError, PRIMARY_UNREAD,
 };
+use greenlift_admission::admission::{AdmissionState, Decision, Refusal};
 use greenlift_core::money::MicroUsd;
 
 /// Where the book's lines go: the coordinator's stderr, or a test's buffer.

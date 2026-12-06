@@ -186,9 +186,9 @@ pub fn release_candidates(
     repo_dir: &Path,
     run: &RunId,
     artifacts_dir: &Path,
-) -> Result<crate::workspace::Released, ReleaseError> {
+) -> Result<greenlift_admission::workspace::Released, ReleaseError> {
     let pinned = ledger.pinned_candidates()?;
-    Ok(crate::workspace::forget_run_candidates(
+    Ok(greenlift_admission::workspace::forget_run_candidates(
         repo_dir,
         run.as_str(),
         artifacts_dir,
@@ -200,7 +200,7 @@ pub fn release_candidates(
 #[derive(Debug)]
 pub enum ReleaseError {
     Ledger(LedgerError),
-    Workspace(crate::workspace::WorkspaceError),
+    Workspace(greenlift_admission::workspace::WorkspaceError),
 }
 
 impl std::fmt::Display for ReleaseError {
@@ -220,8 +220,8 @@ impl From<LedgerError> for ReleaseError {
     }
 }
 
-impl From<crate::workspace::WorkspaceError> for ReleaseError {
-    fn from(e: crate::workspace::WorkspaceError) -> Self {
+impl From<greenlift_admission::workspace::WorkspaceError> for ReleaseError {
+    fn from(e: greenlift_admission::workspace::WorkspaceError) -> Self {
         Self::Workspace(e)
     }
 }

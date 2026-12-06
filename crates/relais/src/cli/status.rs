@@ -70,7 +70,7 @@ pub(crate) fn print_pending_intents(ledger: &Ledger) {
 /// The fence an in-place run's lost worker puts on its tree, as the refusal
 /// text says it: `None` when the run holds none, or its marker cannot be read.
 fn worker_fence_of_run(ledger: &Ledger, run: &RunId) -> Option<String> {
-    use relais::workspace::inplace;
+    use greenlift_admission::workspace::inplace;
     let workspace = ledger.run_workspace(run).ok().flatten()?;
     let git_dir = inplace::git_dir(&workspace.repo_path).ok()?;
     let marker = inplace::read_marker(&git_dir, run.as_str()).ok()?;
@@ -82,11 +82,11 @@ fn worker_fence_of_run(ledger: &Ledger, run: &RunId) -> Option<String> {
 
 /// The fences standing in the worktrees of the repository `status` runs from.
 fn worker_fences_here() -> Vec<String> {
-    use relais::workspace::inplace;
+    use greenlift_admission::workspace::inplace;
     let Ok(here) = super::ctx::project_dir() else {
         return Vec::new();
     };
-    let Ok(worktrees) = relais::workspace::worktree_paths(&here) else {
+    let Ok(worktrees) = greenlift_admission::workspace::worktree_paths(&here) else {
         return Vec::new();
     };
     let now = relais::ledger::now_rfc3339();

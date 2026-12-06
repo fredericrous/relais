@@ -219,7 +219,7 @@ fn a_later_failure_on_the_same_sha_runs_both_commands_again() {
 
 #[test]
 fn an_in_place_run_runs_every_command_and_says_why() {
-    use crate::workspace::reuse::Workspace;
+    use greenlift_admission::workspace::reuse::Workspace;
     let fixture = fixture_in_a_linked_worktree();
     let first = counted(&fixture, "first", &[1]);
     let second = counted(&fixture, "second", &[]);

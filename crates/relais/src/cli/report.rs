@@ -109,7 +109,7 @@ pub(crate) fn report_command(
             // fallback below is the other half of the same question, so
             // neither is a free-standing claim about enforcement.
             report::EnforcementReport::from_snapshot(
-                relais::admission::Enforcement::Coordinator,
+                greenlift_admission::admission::Enforcement::Coordinator,
                 &snapshot,
             )
         })

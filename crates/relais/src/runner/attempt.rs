@@ -963,9 +963,10 @@ impl<'a> RunEngine<'a> {
                 ));
             }
         };
-        if let Some((holdout, overlay)) =
-            crate::holdout::overlay_collision(&attempt_context.preflight.holdouts, &written)
-        {
+        if let Some((holdout, overlay)) = greenlift_admission::holdout::overlay_collision(
+            &attempt_context.preflight.holdouts,
+            &written,
+        ) {
             ledger.finish_attempt(attempt_id, State::Failed, None, Some(&sha))?;
             let detail = format!(
                 "the candidate wrote `{overlay}`, the overlay path of holdout `{}`; a holdout's \
@@ -1077,7 +1078,7 @@ impl<'a> RunEngine<'a> {
         // (ADR-0013).
         let touched_inputs = verify::classify_with_holdout_inputs(
             &authority.verification_profile,
-            &crate::holdout::protected_inputs(&ctx.preflight.holdouts),
+            &greenlift_admission::holdout::protected_inputs(&ctx.preflight.holdouts),
             &ctx.worktree.changed_paths_in(&candidate.sha)?,
         )?;
         if !touched_inputs.policy.is_empty() {

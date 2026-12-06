@@ -70,8 +70,8 @@ pub fn holdouts_report(
         if !ledger.unconfirmed_attached_holdouts(run)?.is_empty() {
             report.by_source.attached.unconfirmed += 1;
         }
-        let named = crate::holdout::HoldoutSource::Named.as_str();
-        let attached = crate::holdout::HoldoutSource::Attached.as_str();
+        let named = greenlift_admission::holdout::HoldoutSource::Named.as_str();
+        let attached = greenlift_admission::holdout::HoldoutSource::Attached.as_str();
         if ledger.run_ran_holdout_of_source(run, named)? {
             report.by_source.named.runs += 1;
             if ledger.run_holdout_of_source_caught(run, named)? {

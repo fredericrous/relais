@@ -279,7 +279,7 @@ fn trust_holdouts(
     let repo = relais::repo::main_checkout_name(root).unwrap_or_default();
     let cache =
         relais::runner::holdout_root(&paths::runs_dir().map_err(CliError::Home)?).join("cache");
-    let view = match relais::holdout::discover(
+    let view = match greenlift_admission::holdout::discover(
         &machine.holdouts,
         &repo,
         &cache,
@@ -329,7 +329,7 @@ fn trust_holdouts(
             );
             return Ok(CliOutcome::Blocked);
         }
-        let snapshot = match relais::holdout::accept(&view, name, sha, fingerprint) {
+        let snapshot = match greenlift_admission::holdout::accept(&view, name, sha, fingerprint) {
             Ok(snapshot) => snapshot,
             Err(refusal) => {
                 print_refusal_with(
@@ -383,7 +383,7 @@ fn trust_holdouts(
             confirmed.insert(name.clone(), held);
         }
     }
-    let reviews = match relais::holdout::review(&view, &shadowed, &confirmed) {
+    let reviews = match greenlift_admission::holdout::review(&view, &shadowed, &confirmed) {
         Ok(reviews) => reviews,
         Err(failed) => {
             print_refusal(

@@ -22,7 +22,7 @@ use crate::adapter::loopguard::{
     redacted_one_line, same_output_phrase, shown, Evidence, LoopFired, LoopGuard,
     DEFAULT_LOOP_THRESHOLD,
 };
-use crate::admission::{
+use greenlift_admission::admission::{
     AgentStatus, AgentUsage, Gate, GateError, NativeAsk, NativeProgress, NativeState,
     RegisterOutcome, StoppedReport, ADMISSION_POLL,
 };
@@ -1983,7 +1983,7 @@ mod tests {
     #[test]
     fn the_agent_keeps_its_spawn_effort_across_continuations() {
         let harness = crate::adapter::mock::MockBackend::new(|_| panic!("no launch"));
-        let gate = crate::admission::LocalGate::new(
+        let gate = greenlift_admission::admission::LocalGate::new(
             greenlift_policy::policy::ConcurrencyLimits::default(),
             crate::ledger::now_rfc3339,
         );
@@ -2018,7 +2018,7 @@ mod tests {
     #[test]
     fn a_failed_or_killed_agent_has_no_result_and_is_not_continued() {
         let harness = crate::adapter::mock::MockBackend::new(|_| panic!("no launch"));
-        let gate = crate::admission::LocalGate::new(
+        let gate = greenlift_admission::admission::LocalGate::new(
             greenlift_policy::policy::ConcurrencyLimits::default(),
             crate::ledger::now_rfc3339,
         );
@@ -2051,7 +2051,7 @@ mod tests {
     #[test]
     fn a_stopped_agent_is_not_continued() {
         let harness = crate::adapter::mock::MockBackend::new(|_| panic!("no launch"));
-        let gate = crate::admission::LocalGate::new(
+        let gate = greenlift_admission::admission::LocalGate::new(
             greenlift_policy::policy::ConcurrencyLimits::default(),
             crate::ledger::now_rfc3339,
         );
@@ -2077,7 +2077,7 @@ mod tests {
     #[test]
     fn an_agents_transcript_gives_its_message_ids() {
         let harness = crate::adapter::mock::MockBackend::new(|_| panic!("no launch"));
-        let gate = crate::admission::LocalGate::new(
+        let gate = greenlift_admission::admission::LocalGate::new(
             greenlift_policy::policy::ConcurrencyLimits::default(),
             crate::ledger::now_rfc3339,
         );
@@ -2192,7 +2192,7 @@ mod tests {
             Some(&format!("{WORKER_LINE}\n{WORKER_LINE}\n")),
         );
         let harness = crate::adapter::mock::MockBackend::new(|_| panic!("no launch"));
-        let gate = crate::admission::LocalGate::new(
+        let gate = greenlift_admission::admission::LocalGate::new(
             greenlift_policy::policy::ConcurrencyLimits::default(),
             crate::ledger::now_rfc3339,
         );
@@ -2301,7 +2301,7 @@ mod tests {
             )
             .expect("second dispatch");
         let harness = crate::adapter::mock::MockBackend::new(|_| panic!("no launch"));
-        let gate = crate::admission::LocalGate::new(
+        let gate = greenlift_admission::admission::LocalGate::new(
             greenlift_policy::policy::ConcurrencyLimits::default(),
             crate::ledger::now_rfc3339,
         );
@@ -2321,7 +2321,7 @@ mod tests {
     fn an_unpriced_advisor_call_is_booked_unknown_and_noted() {
         let (_dir, _ledger, db, projects) = advisor_world("native-adv3", Some(WORKER_LINE));
         let harness = crate::adapter::mock::MockBackend::new(|_| panic!("no launch"));
-        let gate = crate::admission::LocalGate::new(
+        let gate = greenlift_admission::admission::LocalGate::new(
             greenlift_policy::policy::ConcurrencyLimits::default(),
             crate::ledger::now_rfc3339,
         );
@@ -2336,7 +2336,7 @@ mod tests {
     fn an_advisor_call_that_cannot_be_booked_is_an_error_not_a_pricing_note() {
         let (_dir, _ledger, db, projects) = advisor_world("native-adv4", Some(WORKER_LINE));
         let harness = crate::adapter::mock::MockBackend::new(|_| panic!("no launch"));
-        let gate = crate::admission::LocalGate::new(
+        let gate = greenlift_admission::admission::LocalGate::new(
             greenlift_policy::policy::ConcurrencyLimits::default(),
             crate::ledger::now_rfc3339,
         );
@@ -2354,7 +2354,7 @@ mod tests {
     fn a_missing_transcript_books_executor_usage_as_before() {
         let (_dir, _ledger, db, projects) = advisor_world("native-adv4", None);
         let harness = crate::adapter::mock::MockBackend::new(|_| panic!("no launch"));
-        let gate = crate::admission::LocalGate::new(
+        let gate = greenlift_admission::admission::LocalGate::new(
             greenlift_policy::policy::ConcurrencyLimits::default(),
             crate::ledger::now_rfc3339,
         );

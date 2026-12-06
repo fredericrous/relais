@@ -22,7 +22,7 @@ enum Heavy {
 /// A gate that answers like a `LocalGate` until the scripted moment, then
 /// leaves the request `Queued` for good.
 struct QueueingGate {
-    inner: crate::admission::LocalGate,
+    inner: greenlift_admission::admission::LocalGate,
     heavy: Heavy,
     model_work_allowed: usize,
     model_work_granted: AtomicUsize,
@@ -32,7 +32,7 @@ struct QueueingGate {
 impl QueueingGate {
     fn new(heavy: Heavy, model_work_allowed: usize) -> Self {
         Self {
-            inner: crate::admission::LocalGate::new(
+            inner: greenlift_admission::admission::LocalGate::new(
                 ConcurrencyLimits::default(),
                 crate::ledger::now_rfc3339,
             ),
@@ -80,7 +80,7 @@ impl Gate for QueueingGate {
         dispatch_id: &str,
         agent_id: Option<&str>,
         pid: Option<u32>,
-    ) -> Result<crate::admission::BindOutcome, GateError> {
+    ) -> Result<greenlift_admission::admission::BindOutcome, GateError> {
         self.inner.bind(dispatch_id, agent_id, pid)
     }
     fn bind_group(
@@ -88,29 +88,44 @@ impl Gate for QueueingGate {
         dispatch_id: &str,
         runner: u32,
         pgid: u32,
-    ) -> Result<crate::admission::BindOutcome, GateError> {
+    ) -> Result<greenlift_admission::admission::BindOutcome, GateError> {
         self.inner.bind_group(dispatch_id, runner, pgid)
     }
-    fn heartbeat(&self, dispatch_id: &str) -> Result<crate::admission::HeartbeatStatus, GateError> {
+    fn heartbeat(
+        &self,
+        dispatch_id: &str,
+    ) -> Result<greenlift_admission::admission::HeartbeatStatus, GateError> {
         self.inner.heartbeat(dispatch_id)
     }
-    fn mark_waiting(&self, dispatch_id: &str) -> Result<crate::admission::WaitOutcome, GateError> {
+    fn mark_waiting(
+        &self,
+        dispatch_id: &str,
+    ) -> Result<greenlift_admission::admission::WaitOutcome, GateError> {
         self.inner.mark_waiting(dispatch_id)
     }
-    fn resume(&self, dispatch_id: &str) -> Result<crate::admission::ResumeOutcome, GateError> {
+    fn resume(
+        &self,
+        dispatch_id: &str,
+    ) -> Result<greenlift_admission::admission::ResumeOutcome, GateError> {
         self.inner.resume(dispatch_id)
     }
-    fn release(&self, dispatch_id: &str) -> Result<crate::admission::LifecycleOutcome, GateError> {
+    fn release(
+        &self,
+        dispatch_id: &str,
+    ) -> Result<greenlift_admission::admission::LifecycleOutcome, GateError> {
         self.inner.release(dispatch_id)
     }
     fn settle(
         &self,
         dispatch_id: &str,
         spent_micros: Option<i64>,
-    ) -> Result<crate::admission::LifecycleOutcome, GateError> {
+    ) -> Result<greenlift_admission::admission::LifecycleOutcome, GateError> {
         self.inner.settle(dispatch_id, spent_micros)
     }
-    fn withdraw(&self, dispatch_id: &str) -> Result<crate::admission::WithdrawOutcome, GateError> {
+    fn withdraw(
+        &self,
+        dispatch_id: &str,
+    ) -> Result<greenlift_admission::admission::WithdrawOutcome, GateError> {
         self.inner.withdraw(dispatch_id)
     }
     fn acquire_write(
@@ -133,7 +148,7 @@ impl Gate for QueueingGate {
     fn run_cancelled(&self, run_id: &str) -> Result<bool, GateError> {
         self.inner.run_cancelled(run_id)
     }
-    fn enforcement(&self) -> crate::admission::Enforcement {
+    fn enforcement(&self) -> greenlift_admission::admission::Enforcement {
         self.inner.enforcement()
     }
 }

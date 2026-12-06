@@ -751,7 +751,11 @@ struct FakeCoordinator {
 }
 
 impl FakeCoordinator {
-    fn start(socket: &Path, protocol: u32, decision: relais::admission::TrainingDecision) -> Self {
+    fn start(
+        socket: &Path,
+        protocol: u32,
+        decision: greenlift_admission::admission::TrainingDecision,
+    ) -> Self {
         use relais::coordinator::{Request, Response};
         use std::io::{BufRead, BufReader};
         use std::sync::atomic::Ordering;
@@ -858,8 +862,8 @@ fn a_refused_training_lease_follows_the_json_error_contract() {
         let fake = FakeCoordinator::start(
             &scratch.dir.join("state/relais.sock"),
             relais::coordinator::PROTOCOL_VERSION,
-            relais::admission::TrainingDecision::Refused {
-                code: relais::admission::Refusal::DepthExceeded,
+            greenlift_admission::admission::TrainingDecision::Refused {
+                code: greenlift_admission::admission::Refusal::DepthExceeded,
                 detail: "depth 9 is over 8".into(),
             },
         );
@@ -886,7 +890,7 @@ fn a_busy_lease_with_no_recorded_holder_is_exit_20_and_the_error_object() {
     let _fake = FakeCoordinator::start(
         &scratch.dir.join("state/relais.sock"),
         relais::coordinator::PROTOCOL_VERSION,
-        relais::admission::TrainingDecision::Busy { holder: None },
+        greenlift_admission::admission::TrainingDecision::Busy { holder: None },
     );
     for args in [&["learn", "cycle"][..], &["learn", "cycle", "--json"][..]] {
         let out = scratch.relais(args, "");
@@ -905,7 +909,7 @@ fn a_coordinator_of_another_protocol_follows_the_json_error_contract() {
         let _fake = FakeCoordinator::start(
             &scratch.dir.join("state/relais.sock"),
             relais::coordinator::PROTOCOL_VERSION + 1,
-            relais::admission::TrainingDecision::Granted,
+            greenlift_admission::admission::TrainingDecision::Granted,
         );
         let mut args = vec!["learn", "cycle"];
         if json {
@@ -942,7 +946,7 @@ fn a_policy_failure_gives_the_training_lease_back_once() {
         let fake = FakeCoordinator::start(
             &scratch.dir.join("state/relais.sock"),
             relais::coordinator::PROTOCOL_VERSION,
-            relais::admission::TrainingDecision::Granted,
+            greenlift_admission::admission::TrainingDecision::Granted,
         );
         let mut args = vec!["learn", "cycle"];
         if json {

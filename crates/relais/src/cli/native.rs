@@ -14,19 +14,19 @@ use super::outcome::CliOutcome;
 use super::router_source;
 use super::status::{intent_json, listed_intents};
 use super::NativeCommand;
+use greenlift_admission::admission::BoundOutcome;
+use greenlift_admission::admission::Gate;
+use greenlift_admission::admission::GateError;
+use greenlift_admission::admission::StoppedOutcome;
+use greenlift_admission::admission::StoppedReport;
+use greenlift_admission::workspace;
 use greenlift_core::contract::TaskContract;
 use greenlift_core::ids::RunId;
 use greenlift_core::paths;
-use relais::admission::BoundOutcome;
-use relais::admission::Gate;
-use relais::admission::GateError;
-use relais::admission::StoppedOutcome;
-use relais::admission::StoppedReport;
 use relais::context;
 use relais::ledger::Ledger;
 use relais::resume;
 use relais::runner::State;
-use relais::workspace;
 use std::path::Path;
 use std::path::PathBuf;
 
@@ -1134,7 +1134,10 @@ mod tests {
         )
         .expect("parses");
         assert_eq!(report.agent_id, "a1");
-        assert_eq!(report.status, relais::admission::AgentStatus::Killed);
+        assert_eq!(
+            report.status,
+            greenlift_admission::admission::AgentStatus::Killed
+        );
         assert_eq!(report.usage.and_then(|usage| usage.input_tokens), Some(3));
         assert!(read_stopped_report(r#"{"agent":"a1","status":"exploded"}"#).is_err());
     }

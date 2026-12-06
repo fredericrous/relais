@@ -1248,7 +1248,7 @@ fn exit_codes_follow_the_documented_table() {
             training_when_idle: true,
         },
         None,
-        relais::admission::DEFAULT_AGENT_LEASE_TTL,
+        greenlift_admission::admission::DEFAULT_AGENT_LEASE_TTL,
         std::sync::Arc::new(relais::shared_state::LocalState::new()),
         relais::shared_state::Principal::node("test"),
     )

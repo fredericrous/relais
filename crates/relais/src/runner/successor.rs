@@ -10,7 +10,7 @@ use std::path::Path;
 
 use crate::ledger::{IntentReview, Ledger, LedgerError, NewIntent};
 use crate::verify::classify_verification_inputs;
-use crate::workspace::is_protected_path;
+use greenlift_admission::workspace::is_protected_path;
 use greenlift_core::contract::{ContractError, Review, TaskContract};
 use greenlift_core::ids::RunId;
 use greenlift_core::lifecycle::{Reason, State};

@@ -1344,8 +1344,8 @@ fn merge_tree_finding(support: Result<(), String>) -> Finding {
             level: Level::Ok,
             detail: format!(
                 "git {}.{} or newer: `kind: verify` can apply a candidate",
-                crate::workspace::MERGE_TREE_MIN_GIT.0,
-                crate::workspace::MERGE_TREE_MIN_GIT.1
+                greenlift_admission::workspace::MERGE_TREE_MIN_GIT.0,
+                greenlift_admission::workspace::MERGE_TREE_MIN_GIT.1
             ),
         },
         Err(detail) => Finding {
@@ -1383,7 +1383,9 @@ pub fn doctor(
     }
 
     check_command("git", &["--version"], &mut findings, "git");
-    findings.push(merge_tree_finding(crate::workspace::merge_tree_supported()));
+    findings.push(merge_tree_finding(
+        greenlift_admission::workspace::merge_tree_supported(),
+    ));
 
     // A probe that errored says so: "not found", "did not answer" and
     // "answered and refused" are different things to fix.
@@ -1674,7 +1676,7 @@ pub(crate) fn workspace_finding(
     cow: &CowProbe,
     scan: &LeftoverScan,
 ) -> Finding {
-    use crate::workspace::reuse::{resolve, ModeInputs, ModeRefusal, Workspace};
+    use greenlift_admission::workspace::reuse::{resolve, ModeInputs, ModeRefusal, Workspace};
     let inputs = ModeInputs {
         flag: None,
         env_workspace: facts.env_workspace.as_deref(),
@@ -1793,12 +1795,12 @@ fn workspace_finding_on_disk(
         linked_worktree: crate::repo::is_linked_worktree(repo_dir),
     };
     let mut scan = LeftoverScan::default();
-    match crate::workspace::worktree_paths(repo_dir) {
+    match greenlift_admission::workspace::worktree_paths(repo_dir) {
         Ok(paths) => {
             for path in paths {
-                match crate::workspace::inplace::git_dir(&path)
-                    .and_then(|git_dir| crate::workspace::inplace::leftover_markers(&git_dir))
-                {
+                match greenlift_admission::workspace::inplace::git_dir(&path).and_then(|git_dir| {
+                    greenlift_admission::workspace::inplace::leftover_markers(&git_dir)
+                }) {
                     Ok(left) => {
                         scan.runs
                             .extend(left.markers.into_iter().map(|m| (m.run, path.clone())));
@@ -2455,7 +2457,9 @@ fn worktrees_finding_on_disk() -> Finding {
             }
         }
     };
-    worktrees_finding(crate::workspace::retained_worktrees(&state_dir))
+    worktrees_finding(greenlift_admission::workspace::retained_worktrees(
+        &state_dir,
+    ))
 }
 
 /// The verdict on the retained worktrees, given what the scan found.
@@ -2467,7 +2471,10 @@ fn worktrees_finding_on_disk() -> Finding {
 /// nothing about them stops a run. A scan that could not run is a
 /// failure to say so, not a clean state.
 pub(crate) fn worktrees_finding(
-    retained: Result<Vec<crate::workspace::RetainedWorktree>, crate::workspace::WorkspaceError>,
+    retained: Result<
+        Vec<greenlift_admission::workspace::RetainedWorktree>,
+        greenlift_admission::workspace::WorkspaceError,
+    >,
 ) -> Finding {
     match retained {
         Ok(retained) if retained.is_empty() => Finding {
@@ -2611,7 +2618,7 @@ pub fn count_strays(root: &Path) -> std::io::Result<(u64, u64)> {
             || name.starts_with(LEGACY_SCRATCH_PREFIX);
         if stray && file_type.is_dir() {
             count += 1;
-            bytes += crate::workspace::dir_size(&entry.path()).unwrap_or(0);
+            bytes += greenlift_admission::workspace::dir_size(&entry.path()).unwrap_or(0);
         } else if stray && file_type.is_symlink() && !entry.path().exists() {
             // A sandbox `TmpLink` a killed relais never removed: its scratch is gone.
             count += 1;
@@ -3088,7 +3095,7 @@ mod tests {
     /// never a blocker; none is a pass; a scan that could not run says so.
     #[test]
     fn retained_worktrees_are_a_warning_naming_the_sweep() {
-        use crate::workspace::{RetainedWorktree, WorkspaceError};
+        use greenlift_admission::workspace::{RetainedWorktree, WorkspaceError};
         let none = worktrees_finding(Ok(Vec::new()));
         assert_eq!(none.level, Level::Ok, "{}", none.detail);
         let some = worktrees_finding(Ok(vec![

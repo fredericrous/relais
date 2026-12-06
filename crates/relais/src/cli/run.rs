@@ -14,6 +14,9 @@ use super::outcome::CliError;
 use super::outcome::CliOutcome;
 use super::plan::task_identity;
 use super::protocol::refuse_run;
+use greenlift_admission::admission::Gate;
+use greenlift_admission::admission::GateError;
+use greenlift_admission::workspace;
 use greenlift_core::contract::TaskContract;
 use greenlift_core::ids::RunId;
 use greenlift_core::lifecycle::RunPurpose;
@@ -21,8 +24,6 @@ use greenlift_core::paths;
 use greenlift_policy::backend::Harness;
 use greenlift_policy::policy::MachineSettings;
 use greenlift_policy::policy::RepoPolicy;
-use relais::admission::Gate;
-use relais::admission::GateError;
 use relais::learn::predict::RegistryPredictor;
 use relais::ledger::Ledger;
 use relais::report;
@@ -32,7 +33,6 @@ use relais::runner::live_trial;
 use relais::runner::RunConfig;
 use relais::runner::Terminal;
 use relais::shared_state::SharedState;
-use relais::workspace;
 use std::path::Path;
 
 /// Why this `relais run` must not start, if it must not: it comes from the
@@ -78,8 +78,8 @@ pub(crate) fn run_workspace(
     root: &Path,
     machine: &MachineSettings,
     repo: &RepoPolicy,
-) -> Result<Result<relais::workspace::reuse::Workspace, String>, CliError> {
-    use relais::workspace::reuse::{resolve, ModeInputs, ModeRefusal, Requested};
+) -> Result<Result<greenlift_admission::workspace::reuse::Workspace, String>, CliError> {
+    use greenlift_admission::workspace::reuse::{resolve, ModeInputs, ModeRefusal, Requested};
     let flag = flag
         .map(Requested::parse)
         .transpose()
@@ -266,7 +266,7 @@ pub(crate) fn run_command(
     };
     // The three tools a run talks to, each behind the port this crate
     // owns: git, the decision corpus and the check inventory.
-    let git = relais::workspace::SystemGit;
+    let git = greenlift_admission::workspace::SystemGit;
     let greentopo_resolver = relais::context::GreentopoCli::new(root.clone()).with_bin(
         repo.integrations
             .greentopo
@@ -941,8 +941,10 @@ mod tests {
     #[test]
     fn a_run_is_refused_without_a_recent_hello_or_on_a_claude_code_outside_the_range() {
         use relais::adapter::claude::ProbeFailure;
-        let gate =
-            relais::admission::LocalGate::new(Default::default(), relais::ledger::now_rfc3339);
+        let gate = greenlift_admission::admission::LocalGate::new(
+            Default::default(),
+            relais::ledger::now_rfc3339,
+        );
         let supported = Some("2.1.291 (Claude Code)");
         let silent = run_refusal("relais run", &gate, "s1", supported, None)
             .expect("answers")
@@ -985,8 +987,10 @@ mod tests {
 
     #[test]
     fn a_timed_out_probe_continues_on_a_fresh_hello_and_is_refused_on_a_stale_one() {
-        let gate =
-            relais::admission::LocalGate::new(Default::default(), relais::ledger::now_rfc3339);
+        let gate = greenlift_admission::admission::LocalGate::new(
+            Default::default(),
+            relais::ledger::now_rfc3339,
+        );
         let late = relais::adapter::claude::ProbeFailure::TimedOut {
             args: "--version".into(),
             after: std::time::Duration::from_secs(30),

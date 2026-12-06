@@ -8,7 +8,7 @@ use crate::context::GuidanceGap;
 use crate::ledger::{EvidenceKind, Ledger, UsageEvent};
 use crate::route::RungIndex;
 use crate::verify;
-use crate::workspace;
+use greenlift_admission::workspace;
 use greenlift_core::money::MicroUsd;
 use greenlift_core::procs::Ended;
 use greenlift_core::protocol::{AgentKind, Event};
@@ -254,18 +254,19 @@ impl<'a> RunEngine<'a> {
         else {
             return;
         };
-        let recorded = crate::workspace::tree_of(self.config.repo_dir, request.candidate_sha)
-            .map_err(|e| e.to_string())
-            .and_then(|tree| {
-                self.config
-                    .ledger
-                    .record_review_clearance(
-                        dispatch_id,
-                        &tree,
-                        &super::rules_sha256(&request.manifest.guidance),
-                    )
-                    .map_err(|e| e.to_string())
-            });
+        let recorded =
+            greenlift_admission::workspace::tree_of(self.config.repo_dir, request.candidate_sha)
+                .map_err(|e| e.to_string())
+                .and_then(|tree| {
+                    self.config
+                        .ledger
+                        .record_review_clearance(
+                            dispatch_id,
+                            &tree,
+                            &super::rules_sha256(&request.manifest.guidance),
+                        )
+                        .map_err(|e| e.to_string())
+                });
         if let Err(e) = recorded {
             self.events.emit(Event::EnvironmentWarning {
                 what: "review_clearance_not_recorded".to_string(),

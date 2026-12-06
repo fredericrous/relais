@@ -1,9 +1,9 @@
 use super::*;
-use crate::admission::{
+use crate::verify::{run_observed_within, ObservedRun};
+use greenlift_admission::admission::{
     Enforcement, HeartbeatStatus, LifecycleOutcome, LocalGate, ReleaseWriteOutcome, ResumeOutcome,
     RunRegistration, WaitOutcome, WithdrawOutcome, WriteLeaseOutcome,
 };
-use crate::verify::{run_observed_within, ObservedRun};
 use greenlift_policy::policy::{BudgetClock, BudgetLimits, CommandSpec, ConcurrencyLimits};
 use std::path::Path;
 use std::sync::atomic::AtomicI64;

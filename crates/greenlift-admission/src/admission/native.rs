@@ -815,6 +815,12 @@ impl AdmissionState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The wall clock in the format ledger's `SystemClock` stamps; `ledger`
+    /// sits above this crate, so the tests carry their own.
+    fn now_rfc3339() -> String {
+        chrono::Utc::now().to_rfc3339()
+    }
     use crate::admission::{
         AgentSettleOutcome, Decision, DispatchRequest, DispatchSource, ResourceClass,
         RunRegistration,
@@ -1307,7 +1313,7 @@ mod tests {
         let dir = greenlift_core::test_support::temp_dir("orphan-release");
         let marker = orphan_marker(&dir);
         let journal = dir.join("inplace-orphans.json");
-        let gate = LocalGate::new(ConcurrencyLimits::default(), crate::ledger::now_rfc3339)
+        let gate = LocalGate::new(ConcurrencyLimits::default(), now_rfc3339)
             .with_orphan_fence(std::sync::Arc::new(crate::workspace::inplace::MarkerFence));
         {
             let mut state = gate.admission();

@@ -10,8 +10,8 @@ use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::verify::SetupGate;
-use crate::workspace::inplace;
-use crate::workspace::reuse::{
+use greenlift_admission::workspace::inplace;
+use greenlift_admission::workspace::reuse::{
     self, decide_skip, step_key, RunReason, SkipDecision, StampStore, StepKey,
 };
 use greenlift_core::protocol::{Event, Events};

@@ -907,12 +907,12 @@ impl OrchestrationSummary {
 
 /// The same enforcement summary `relais coordinator status` prints (SPEC
 /// §23), carried as structured data: the counts by
-/// [`crate::admission::DispatchSource`] the sentence is computed from,
+/// [`greenlift_admission::admission::DispatchSource`] the sentence is computed from,
 /// alongside the sentence itself, so a later reader never has to
 /// re-derive it and risk disagreeing with what a person saw.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct EnforcementReport {
-    pub enforcement: crate::admission::Enforcement,
+    pub enforcement: greenlift_admission::admission::Enforcement,
     pub active_by_source: std::collections::BTreeMap<String, u32>,
     pub admitted_by_source: std::collections::BTreeMap<String, u32>,
     pub expired_hook_leases: u32,
@@ -925,21 +925,21 @@ impl EnforcementReport {
     /// up as one of the other two.
     pub fn observed() -> Self {
         Self::from_snapshot(
-            crate::admission::Enforcement::Observed,
-            &crate::admission::StatusSnapshot::default(),
+            greenlift_admission::admission::Enforcement::Observed,
+            &greenlift_admission::admission::StatusSnapshot::default(),
         )
     }
 
     pub fn from_snapshot(
-        enforcement: crate::admission::Enforcement,
-        snapshot: &crate::admission::StatusSnapshot,
+        enforcement: greenlift_admission::admission::Enforcement,
+        snapshot: &greenlift_admission::admission::StatusSnapshot,
     ) -> Self {
         Self {
             enforcement,
             active_by_source: snapshot.active_by_source.clone(),
             admitted_by_source: snapshot.admitted_by_source.clone(),
             expired_hook_leases: snapshot.expired_hook_leases,
-            sentence: crate::admission::enforcement_line(enforcement, snapshot),
+            sentence: greenlift_admission::admission::enforcement_line(enforcement, snapshot),
         }
     }
 }
@@ -1833,7 +1833,7 @@ mod tests {
         let observed = EnforcementReport::observed();
         assert_eq!(
             observed.enforcement,
-            crate::admission::Enforcement::Observed
+            greenlift_admission::admission::Enforcement::Observed
         );
         let lower = observed.sentence.to_lowercase();
         assert!(lower.contains("nothing is capped"), "{}", observed.sentence);

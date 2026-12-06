@@ -26,7 +26,7 @@ pub(crate) enum CoordinatorStatusDocument {
     /// A daemon answered.
     Serving {
         socket: String,
-        snapshot: Box<relais::admission::StatusSnapshot>,
+        snapshot: Box<greenlift_admission::admission::StatusSnapshot>,
     },
     /// Nothing answered on the socket. `cause` is the client's own
     /// error, which distinguishes "no socket" from "connection refused".
@@ -97,9 +97,9 @@ pub(crate) fn coordinator_status_command(
                 // unnoticed until it was measured.
                 println!(
                     "{}",
-                    relais::admission::enforcement_line(
-                        relais::admission::Enforcement::Observed,
-                        &relais::admission::StatusSnapshot::default(),
+                    greenlift_admission::admission::enforcement_line(
+                        greenlift_admission::admission::Enforcement::Observed,
+                        &greenlift_admission::admission::StatusSnapshot::default(),
                     )
                 );
             }
@@ -185,13 +185,13 @@ pub(crate) fn coordinator_status_command(
     }
     println!(
         "{}",
-        relais::admission::enforcement_line(
+        greenlift_admission::admission::enforcement_line(
             // This snapshot came back, so a coordinator is serving and
             // its caps bind across every tab of this user. Read off the
             // answer rather than named as a constant here: the absent
             // branch above reaches the same function with `Observed`,
             // and the two must not be able to drift into agreeing.
-            relais::admission::Enforcement::Coordinator,
+            greenlift_admission::admission::Enforcement::Coordinator,
             &snapshot,
         )
     );
@@ -424,7 +424,7 @@ mod tests {
 
         let serving = CoordinatorStatusDocument::Serving {
             socket: "/run/relais.sock".into(),
-            snapshot: Box::new(relais::admission::StatusSnapshot::default()),
+            snapshot: Box::new(greenlift_admission::admission::StatusSnapshot::default()),
         };
         let value: serde_json::Value = serde_json::to_value(&serving).expect("serializes");
         assert_eq!(value["coordinator"], "serving");

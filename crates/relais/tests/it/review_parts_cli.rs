@@ -82,8 +82,8 @@ impl World {
         let candidate = git(&repo, &["rev-parse", "HEAD"]);
         git(&repo, &["reset", "-q", "--hard", &base]);
 
-        let patch =
-            relais::workspace::derive_patch(&repo, &base, &candidate).expect("derive the patch");
+        let patch = greenlift_admission::workspace::derive_patch(&repo, &base, &candidate)
+            .expect("derive the patch");
         let run_dir = state.join("runs").join("run-1");
         std::fs::create_dir_all(&run_dir).expect("run dir");
         std::fs::write(run_dir.join("candidate-1.patch"), &patch).expect("patch");

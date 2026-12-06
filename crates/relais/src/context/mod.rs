@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, OnceLock};
 
-use crate::workspace::Git;
+use greenlift_admission::workspace::Git;
 use greenlift_core::contract::TaskContract;
 use greenlift_core::ids::sha256_hex;
 use greenlift_policy::policy::{DependencyMode, RepoPolicy};
@@ -1039,7 +1039,7 @@ pub struct ContextManifest {
     /// (ADR-0045): name, store commit and digest, never the store, path
     /// or overlay.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub holdouts: Vec<crate::holdout::HoldoutRecord>,
+    pub holdouts: Vec<greenlift_admission::holdout::HoldoutRecord>,
     /// Decision keys the task depends on that were not checked because
     /// greentopo is not installed and not required (ADR-0047). Reported through
     /// a guidance gap; never read as resolved.
@@ -1102,7 +1102,7 @@ pub struct ContextInputs<'a> {
     /// worktree's directory), as greentopo's corpus names the repository.
     pub repo_name: Option<String>,
     /// Holdouts resolved at preflight; recorded in the manifest.
-    pub holdouts: Vec<crate::holdout::HoldoutRecord>,
+    pub holdouts: Vec<greenlift_admission::holdout::HoldoutRecord>,
 }
 
 /// Assemble the context manifest. Fails on contradiction (blocked), on
@@ -2234,13 +2234,13 @@ mod tests {
     /// the base revision does not have and nothing said so.
     #[test]
     fn an_unresolvable_read_hint_is_a_preflight_problem() {
-        let git = crate::workspace::FakeGit::new(|_dir, args| {
+        let git = greenlift_admission::workspace::FakeGit::new(|_dir, args| {
             match args.last().copied() {
                 Some("src") => Ok("100644 blob abc123\tsrc/main.rs\n".to_string()),
                 // `ls-tree` on a path that is not in the tree prints
                 // nothing and exits 0; a git that fails is an error.
                 Some("gone") => Ok(String::new()),
-                _ => Err(crate::workspace::WorkspaceError::Git(
+                _ => Err(greenlift_admission::workspace::WorkspaceError::Git(
                     "fatal: not a tree object".to_string(),
                 )),
             }
@@ -2268,7 +2268,7 @@ mod tests {
     /// resolves in the merged tree, and the fingerprint is that tree's blob.
     #[test]
     fn a_hint_resolves_in_the_tree_it_is_given_not_the_base() {
-        let git = crate::workspace::FakeGit::new(|_dir, args| match args {
+        let git = greenlift_admission::workspace::FakeGit::new(|_dir, args| match args {
             ["ls-tree", "-r", "merged", "--", "parent_only.rs"] => {
                 Ok("100644 blob parentblob\tparent_only.rs\n".to_string())
             }
@@ -2290,7 +2290,8 @@ mod tests {
         let listing: String = (0..FINGERPRINT_CAP + 10)
             .map(|i| format!("100644 blob deadbeef{i}\tsrc/file{i}.rs\n"))
             .collect();
-        let git = crate::workspace::FakeGit::new(move |_dir, _args| Ok(listing.clone()));
+        let git =
+            greenlift_admission::workspace::FakeGit::new(move |_dir, _args| Ok(listing.clone()));
         let resolved = fingerprint_hints(&git, Path::new("."), "base", &["src".to_string()])
             .expect("resolves");
         assert_eq!(resolved.files().len(), FINGERPRINT_CAP);
@@ -2558,7 +2559,7 @@ mod tests {
     }
 
     fn git_in(dir: &Path, args: &[&str]) {
-        crate::workspace::SystemGit
+        greenlift_admission::workspace::SystemGit
             .run(dir, args)
             .unwrap_or_else(|e| panic!("git {args:?}: {e}"));
     }
@@ -2583,7 +2584,7 @@ mod tests {
         std::fs::write(repo.join("docs/design.md"), committed).expect("write");
         git_in(&repo, &["add", "-A"]);
         git_in(&repo, &["commit", "-q", "-m", "base"]);
-        let sha = crate::workspace::SystemGit
+        let sha = greenlift_admission::workspace::SystemGit
             .run(&repo, &["rev-parse", "HEAD"])
             .expect("sha")
             .trim()
@@ -2596,8 +2597,13 @@ mod tests {
     fn a_design_is_read_from_the_base_sha_not_the_working_tree() {
         let committed = "# design\n".to_string() + &"x".repeat(10 * 1024) + "\n";
         let (_dir, repo, sha) = repo_with_design(&committed);
-        let design = read_design(&crate::workspace::SystemGit, &repo, &sha, "docs/design.md")
-            .expect("reads");
+        let design = read_design(
+            &greenlift_admission::workspace::SystemGit,
+            &repo,
+            &sha,
+            "docs/design.md",
+        )
+        .expect("reads");
         assert_eq!(design.text, committed);
     }
 
@@ -2605,7 +2611,7 @@ mod tests {
     fn a_missing_or_oversized_design_is_refused() {
         let big = "y".repeat(20 * 1024);
         let (_dir, repo, sha) = repo_with_design(&big);
-        let git = crate::workspace::SystemGit;
+        let git = greenlift_admission::workspace::SystemGit;
         assert!(matches!(
             read_design(&git, &repo, &sha, "docs/design.md"),
             Err(DesignError::TooLarge { bytes, .. }) if bytes == 20 * 1024

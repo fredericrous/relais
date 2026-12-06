@@ -13,7 +13,7 @@ use serde::Serialize;
 
 use crate::ledger::{Actor, Ledger, LedgerError};
 use crate::verify::test_tree_matcher;
-use crate::workspace::is_protected_path;
+use greenlift_admission::workspace::is_protected_path;
 use greenlift_core::ids::RunId;
 use greenlift_core::lifecycle::{Reason, State};
 

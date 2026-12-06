@@ -52,7 +52,7 @@ struct Presented {
 struct Shared<'a> {
     state: &'a dyn crate::shared_state::SharedState,
     run_id: Option<RunId>,
-    workspace: crate::workspace::reuse::Workspace,
+    workspace: greenlift_admission::workspace::reuse::Workspace,
 }
 
 struct Fixture {
@@ -67,7 +67,7 @@ struct Fixture {
     /// A scratch home, `dir/home`: no test run reads the real one.
     home: greenlift_core::homeprint::HomeWatch,
     /// Where `execute_presented` runs; `Isolated` unless a test says so.
-    workspace: crate::workspace::reuse::Workspace,
+    workspace: greenlift_admission::workspace::reuse::Workspace,
     /// Whether `execute_shared` runs as a bypass-permissions session.
     bypass_session: std::cell::Cell<bool>,
 }
@@ -107,7 +107,7 @@ impl Fixture {
             artifacts,
             ledger,
             ids: greenlift_core::ids::IdSource::new(std::time::SystemTime::now, std::process::id()),
-            workspace: crate::workspace::reuse::Workspace::Isolated,
+            workspace: greenlift_admission::workspace::reuse::Workspace::Isolated,
             bypass_session: std::cell::Cell::new(false),
         }
     }
@@ -323,7 +323,7 @@ impl Fixture {
             reason: None,
         };
         execute(&RunConfig {
-            workspace: crate::workspace::reuse::Workspace::Isolated,
+            workspace: greenlift_admission::workspace::reuse::Workspace::Isolated,
             repo_dir: &self.repo,
             contract,
             repo_policy: repo,
@@ -332,7 +332,7 @@ impl Fixture {
             ids: &self.ids,
             home: &self.home,
             backend,
-            git: &crate::workspace::SystemGit,
+            git: &greenlift_admission::workspace::SystemGit,
             hooks: &crate::verify::FixedInventory(None),
             attest: &crate::verify::FixedAttest::default(),
             artifacts_dir: self.artifacts.clone(),
@@ -390,7 +390,7 @@ impl Fixture {
             reason: None,
         };
         execute(&RunConfig {
-            workspace: crate::workspace::reuse::Workspace::Isolated,
+            workspace: greenlift_admission::workspace::reuse::Workspace::Isolated,
             repo_dir: &self.repo,
             contract,
             repo_policy: repo,
@@ -399,7 +399,7 @@ impl Fixture {
             ids: &self.ids,
             home: &self.home,
             backend,
-            git: &crate::workspace::SystemGit,
+            git: &greenlift_admission::workspace::SystemGit,
             hooks: &crate::verify::FixedInventory(None),
             attest: &crate::verify::FixedAttest::default(),
             artifacts_dir: self.artifacts.clone(),
@@ -434,7 +434,7 @@ impl Fixture {
     ) -> RunOutcome {
         let machine = self.machine_for(repo);
         execute(&RunConfig {
-            workspace: crate::workspace::reuse::Workspace::Isolated,
+            workspace: greenlift_admission::workspace::reuse::Workspace::Isolated,
             repo_dir: &self.repo,
             contract,
             repo_policy: repo,
@@ -443,7 +443,7 @@ impl Fixture {
             ids: &self.ids,
             home: &self.home,
             backend,
-            git: &crate::workspace::SystemGit,
+            git: &greenlift_admission::workspace::SystemGit,
             hooks: &crate::verify::FixedInventory(None),
             attest: &crate::verify::FixedAttest::default(),
             artifacts_dir: self.artifacts.clone(),
@@ -477,7 +477,7 @@ impl Fixture {
     ) -> RunOutcome {
         let machine = self.machine_for(repo);
         execute(&RunConfig {
-            workspace: crate::workspace::reuse::Workspace::Isolated,
+            workspace: greenlift_admission::workspace::reuse::Workspace::Isolated,
             repo_dir: &self.repo,
             contract,
             repo_policy: repo,
@@ -486,7 +486,7 @@ impl Fixture {
             ids: &self.ids,
             home: &self.home,
             backend,
-            git: &crate::workspace::SystemGit,
+            git: &greenlift_admission::workspace::SystemGit,
             hooks: &crate::verify::FixedInventory(None),
             attest: &crate::verify::FixedAttest::default(),
             artifacts_dir: self.artifacts.clone(),
@@ -518,7 +518,7 @@ impl Fixture {
         backend: &dyn Backend,
     ) -> RunOutcome {
         self.execute_in(
-            crate::workspace::reuse::Workspace::Isolated,
+            greenlift_admission::workspace::reuse::Workspace::Isolated,
             contract,
             repo,
             machine,
@@ -528,7 +528,7 @@ impl Fixture {
 
     fn execute_in(
         &self,
-        workspace: crate::workspace::reuse::Workspace,
+        workspace: greenlift_admission::workspace::reuse::Workspace,
         contract: &TaskContract,
         repo: &RepoPolicy,
         machine: &MachineSettings,
@@ -577,7 +577,7 @@ impl Fixture {
             ids: &self.ids,
             home: &self.home,
             backend,
-            git: &crate::workspace::SystemGit,
+            git: &greenlift_admission::workspace::SystemGit,
             hooks: &crate::verify::FixedInventory(None),
             attest: &crate::verify::FixedAttest::default(),
             artifacts_dir: self.artifacts.clone(),
@@ -618,7 +618,7 @@ impl Fixture {
             reason: None,
         };
         execute(&RunConfig {
-            workspace: crate::workspace::reuse::Workspace::Isolated,
+            workspace: greenlift_admission::workspace::reuse::Workspace::Isolated,
             repo_dir: &self.repo,
             contract,
             repo_policy: repo,
@@ -627,7 +627,7 @@ impl Fixture {
             ids: &self.ids,
             home: &self.home,
             backend,
-            git: &crate::workspace::SystemGit,
+            git: &greenlift_admission::workspace::SystemGit,
             hooks: &crate::verify::FixedInventory(None),
             attest: &crate::verify::FixedAttest::default(),
             artifacts_dir: self.artifacts.clone(),
@@ -721,7 +721,7 @@ impl Fixture {
             ids: &self.ids,
             home: &self.home,
             backend,
-            git: &crate::workspace::SystemGit,
+            git: &greenlift_admission::workspace::SystemGit,
             hooks: &crate::verify::FixedInventory(None),
             attest: &crate::verify::FixedAttest::default(),
             artifacts_dir: self.artifacts.clone(),
@@ -1058,7 +1058,7 @@ fn a_driver_whose_run_was_ended_elsewhere_stops_without_writing() {
         reason: None,
     };
     let config = RunConfig {
-        workspace: crate::workspace::reuse::Workspace::Isolated,
+        workspace: greenlift_admission::workspace::reuse::Workspace::Isolated,
         repo_dir: &fixture.repo,
         contract: &contract,
         repo_policy: &repo,
@@ -1067,7 +1067,7 @@ fn a_driver_whose_run_was_ended_elsewhere_stops_without_writing() {
         ids: &fixture.ids,
         home: &fixture.home,
         backend: &backend,
-        git: &crate::workspace::SystemGit,
+        git: &greenlift_admission::workspace::SystemGit,
         hooks: &crate::verify::FixedInventory(None),
         attest: &crate::verify::FixedAttest::default(),
         artifacts_dir: fixture.artifacts.clone(),
@@ -2248,7 +2248,7 @@ fn an_unreadable_working_tree_blocks_like_a_dirty_one() {
     let not_a_repo = fixture.dir.join("not-a-repo");
     std::fs::create_dir_all(&not_a_repo).expect("mkdir");
     let outcome = execute(&RunConfig {
-        workspace: crate::workspace::reuse::Workspace::Isolated,
+        workspace: greenlift_admission::workspace::reuse::Workspace::Isolated,
         repo_dir: &not_a_repo,
         contract: &contract,
         repo_policy: &repo,
@@ -2257,7 +2257,7 @@ fn an_unreadable_working_tree_blocks_like_a_dirty_one() {
         ids: &fixture.ids,
         home: &fixture.home,
         backend: &backend,
-        git: &crate::workspace::SystemGit,
+        git: &greenlift_admission::workspace::SystemGit,
         hooks: &crate::verify::FixedInventory(None),
         attest: &crate::verify::FixedAttest::default(),
         artifacts_dir: fixture.artifacts.clone(),
@@ -4631,7 +4631,7 @@ fn a_writing_dispatch_holds_the_worktree_lease_while_it_runs_and_gives_it_back()
     let fixture = Fixture::new();
     let repo = fixture.repo_policy(vec![main_gone_check()], 3);
     let machine = fixture.machine_for(&repo);
-    let gate = std::sync::Arc::new(crate::admission::LocalGate::new(
+    let gate = std::sync::Arc::new(greenlift_admission::admission::LocalGate::new(
         ConcurrencyLimits::default(),
         crate::ledger::now_rfc3339,
     ));
@@ -4694,7 +4694,7 @@ fn a_straggling_writer_holds_up_the_snapshot_until_the_clock_runs_out() {
     // Short clock: the wait ends at the run's deadline, interrupted.
     repo.execution.max_wall_seconds = 3;
     let machine = fixture.machine_for(&repo);
-    let gate = std::sync::Arc::new(crate::admission::LocalGate::new(
+    let gate = std::sync::Arc::new(greenlift_admission::admission::LocalGate::new(
         ConcurrencyLimits::default(),
         crate::ledger::now_rfc3339,
     ));
@@ -4765,7 +4765,7 @@ fn managed_run_registers_admits_and_settles_through_the_gate() {
     let repo = fixture.repo_policy(vec![main_gone_check()], 3);
     let mut machine = fixture.machine_for(&repo);
     machine.spending.per_run_micros = Some(MicroUsd::from_micros(1_000));
-    let gate = crate::admission::LocalGate::new(
+    let gate = greenlift_admission::admission::LocalGate::new(
         ConcurrencyLimits {
             max_active_agents: Some(1),
             max_active_agents_per_session: Some(1),
@@ -4891,7 +4891,7 @@ fn a_run_cancelled_while_its_check_runs_stops_the_check_and_ends_cancelled() {
     };
     let repo = fixture.repo_policy(vec![hanging], 3);
     let machine = fixture.machine_for(&repo);
-    let gate = Arc::new(crate::admission::LocalGate::new(
+    let gate = Arc::new(greenlift_admission::admission::LocalGate::new(
         ConcurrencyLimits::default(),
         crate::ledger::now_rfc3339,
     ));
@@ -4966,7 +4966,7 @@ fn a_run_cancelled_while_the_base_runs_on_demand_keeps_the_candidate() {
         3,
     );
     let machine = fixture.machine_for(&repo);
-    let gate = Arc::new(crate::admission::LocalGate::new(
+    let gate = Arc::new(greenlift_admission::admission::LocalGate::new(
         ConcurrencyLimits::default(),
         crate::ledger::now_rfc3339,
     ));
@@ -5013,7 +5013,7 @@ fn cancellation_through_the_gate_stops_the_worker_and_preserves_the_worktree() {
     let fixture = Fixture::new();
     let repo = fixture.repo_policy(vec![passing_check()], 3);
     let machine = fixture.machine_for(&repo);
-    let gate = Arc::new(crate::admission::LocalGate::new(
+    let gate = Arc::new(greenlift_admission::admission::LocalGate::new(
         ConcurrencyLimits::default(),
         crate::ledger::now_rfc3339,
     ));
@@ -5108,7 +5108,7 @@ fn queued_admission_counts_against_the_admission_wait_budget() {
     let repo = fixture.repo_policy(vec![passing_check()], 3);
     let mut machine = fixture.machine_for(&repo);
     machine.resources.admission_wait_seconds = Some(1);
-    let gate = crate::admission::LocalGate::new(
+    let gate = greenlift_admission::admission::LocalGate::new(
         ConcurrencyLimits {
             max_active_agents: Some(1),
             ..ConcurrencyLimits::default()
@@ -6306,7 +6306,7 @@ fn in_place_policy(fixture: &Fixture) -> (RepoPolicy, MachineSettings) {
 /// uncommitted work, and nothing is left behind.
 #[test]
 fn an_accepted_in_place_run_leaves_its_change_applied_beside_the_persons_work() {
-    use crate::workspace::reuse::Workspace;
+    use greenlift_admission::workspace::reuse::Workspace;
     let fixture = fixture_in_a_linked_worktree();
     let (repo, machine) = in_place_policy(&fixture);
     let outcome = fixture.execute_in(
@@ -6336,9 +6336,9 @@ fn an_accepted_in_place_run_leaves_its_change_applied_beside_the_persons_work() 
         !fixture.worktree(&run_id).exists(),
         "no fork was made for an in-place run"
     );
-    let gd = crate::workspace::inplace::git_dir(&fixture.repo).expect("git dir");
+    let gd = greenlift_admission::workspace::inplace::git_dir(&fixture.repo).expect("git dir");
     assert!(
-        crate::workspace::inplace::leftover_markers(&gd)
+        greenlift_admission::workspace::inplace::leftover_markers(&gd)
             .expect("ls")
             .is_empty(),
         "a finished run leaves no marker"
@@ -6351,7 +6351,7 @@ fn an_accepted_in_place_run_leaves_its_change_applied_beside_the_persons_work() 
 /// the person's uncommitted work included.
 #[test]
 fn a_failed_in_place_run_restores_the_worktree_as_it_was_found() {
-    use crate::workspace::reuse::Workspace;
+    use greenlift_admission::workspace::reuse::Workspace;
     let fixture = fixture_in_a_linked_worktree();
     let (repo, machine) = in_place_policy(&fixture);
     let before = std::fs::read_to_string(fixture.repo.join("src/main.rs")).expect("main");
@@ -6379,10 +6379,12 @@ fn a_failed_in_place_run_restores_the_worktree_as_it_was_found() {
         std::fs::read_to_string(fixture.repo.join("notes.txt")).expect("notes"),
         "the person's own work\n"
     );
-    let gd = crate::workspace::inplace::git_dir(&fixture.repo).expect("git dir");
-    assert!(crate::workspace::inplace::leftover_markers(&gd)
-        .expect("ls")
-        .is_empty());
+    let gd = greenlift_admission::workspace::inplace::git_dir(&fixture.repo).expect("git dir");
+    assert!(
+        greenlift_admission::workspace::inplace::leftover_markers(&gd)
+            .expect("ls")
+            .is_empty()
+    );
     std::fs::remove_dir_all(&fixture.dir).ok(); // best-effort temp cleanup
 }
 
@@ -6390,8 +6392,8 @@ fn a_failed_in_place_run_restores_the_worktree_as_it_was_found() {
 /// started on top of until it is retired.
 #[test]
 fn a_held_or_interrupted_worktree_blocks_the_next_in_place_run_with_its_remedy() {
-    use crate::workspace::inplace::{head, Lease, Marker, Stage};
-    use crate::workspace::reuse::Workspace;
+    use greenlift_admission::workspace::inplace::{head, Lease, Marker, Stage};
+    use greenlift_admission::workspace::reuse::Workspace;
     let fixture = fixture_in_a_linked_worktree();
     let (repo, machine) = in_place_policy(&fixture);
     let run = |fixture: &Fixture| {
@@ -6504,9 +6506,10 @@ fn lost_worker(
     }
 }
 
-fn marker_of(fixture: &Fixture, run_id: &RunId) -> crate::workspace::inplace::Marker {
-    let git_dir = crate::workspace::inplace::git_dir(&fixture.repo).expect("git dir");
-    crate::workspace::inplace::read_marker(&git_dir, run_id.as_str()).expect("the marker stays")
+fn marker_of(fixture: &Fixture, run_id: &RunId) -> greenlift_admission::workspace::inplace::Marker {
+    let git_dir = greenlift_admission::workspace::inplace::git_dir(&fixture.repo).expect("git dir");
+    greenlift_admission::workspace::inplace::read_marker(&git_dir, run_id.as_str())
+        .expect("the marker stays")
 }
 
 /// A run in place whose worker is lost keeps no candidate and verifies
@@ -6515,16 +6518,18 @@ fn marker_of(fixture: &Fixture, run_id: &RunId) -> crate::workspace::inplace::Ma
 /// coordinator sees the agent's stop.
 #[test]
 fn a_lost_in_place_worker_fences_the_tree_until_its_stop_is_seen() {
-    use crate::admission::{Gate, LocalGate};
-    use crate::workspace::inplace::{StoppedBy, WORKER_MAY_RUN};
+    use greenlift_admission::admission::{Gate, LocalGate};
+    use greenlift_admission::workspace::inplace::{StoppedBy, WORKER_MAY_RUN};
     let mut fixture = fixture_in_a_linked_worktree();
-    fixture.workspace = crate::workspace::reuse::Workspace::InPlace;
+    fixture.workspace = greenlift_admission::workspace::reuse::Workspace::InPlace;
     let (repo, machine) = in_place_policy(&fixture);
     let gate = LocalGate::new(
         greenlift_policy::policy::ConcurrencyLimits::default(),
         crate::ledger::now_rfc3339,
     )
-    .with_orphan_fence(Arc::new(crate::workspace::inplace::MarkerFence));
+    .with_orphan_fence(Arc::new(
+        greenlift_admission::workspace::inplace::MarkerFence,
+    ));
     let backend = lost_worker(Some("agent-9"), || {});
     let contract = fixture.contract(Review::Off);
     let RunOutcome {
@@ -6605,17 +6610,19 @@ fn a_lost_in_place_worker_fences_the_tree_until_its_stop_is_seen() {
 /// tree at registration.
 #[test]
 fn a_stop_seen_before_the_orphan_is_reported_frees_the_tree_at_once() {
-    use crate::admission::{Gate, LocalGate};
+    use greenlift_admission::admission::{Gate, LocalGate};
     use std::sync::Arc;
     let mut fixture = fixture_in_a_linked_worktree();
-    fixture.workspace = crate::workspace::reuse::Workspace::InPlace;
+    fixture.workspace = greenlift_admission::workspace::reuse::Workspace::InPlace;
     let (repo, machine) = in_place_policy(&fixture);
     let gate = Arc::new(
         LocalGate::new(
             greenlift_policy::policy::ConcurrencyLimits::default(),
             crate::ledger::now_rfc3339,
         )
-        .with_orphan_fence(Arc::new(crate::workspace::inplace::MarkerFence)),
+        .with_orphan_fence(Arc::new(
+            greenlift_admission::workspace::inplace::MarkerFence,
+        )),
     );
     let early = Arc::clone(&gate);
     let backend = lost_worker(Some("agent-9"), move || {
@@ -6651,7 +6658,7 @@ fn decisions_of(fixture: &Fixture, run_id: &RunId) -> Vec<String> {
 /// and seeds nothing, however many ignored dependencies the caller has.
 #[test]
 fn an_isolated_run_says_nothing_about_workspaces_and_seeds_nothing() {
-    use crate::workspace::reuse::Workspace;
+    use greenlift_admission::workspace::reuse::Workspace;
     let fixture = fixture_with_installed_deps();
     let repo = fixture.repo_policy_with_setup(Vec::new(), vec![versionable_main_gone_check()], 3);
     let machine = fixture.machine_for(&repo);
@@ -6683,7 +6690,7 @@ fn an_isolated_run_says_nothing_about_workspaces_and_seeds_nothing() {
 /// listing, no copy left behind, and a decision that says so.
 #[test]
 fn a_worker_that_stages_into_the_real_index_finds_it_restored_when_the_run_ends() {
-    use crate::workspace::reuse::Workspace;
+    use greenlift_admission::workspace::reuse::Workspace;
     let fixture = fixture_in_a_linked_worktree();
     let (repo, machine) = in_place_policy(&fixture);
     let listing_before = git(&fixture.repo, &["ls-files", "-s"]);
@@ -6718,7 +6725,7 @@ fn a_worker_that_stages_into_the_real_index_finds_it_restored_when_the_run_ends(
     else {
         panic!("{outcome:?}");
     };
-    let gd = crate::workspace::inplace::git_dir(&fixture.repo).expect("git dir");
+    let gd = greenlift_admission::workspace::inplace::git_dir(&fixture.repo).expect("git dir");
     assert_eq!(
         git(&fixture.repo, &["ls-files", "-s"]),
         listing_before,
@@ -6807,7 +6814,7 @@ fn cow_here(fixture: &Fixture) -> bool {
 /// does not, so the same policy blocks there.
 #[test]
 fn a_fork_seeds_the_callers_dependencies_and_isolated_does_not() {
-    use crate::workspace::reuse::Workspace;
+    use greenlift_admission::workspace::reuse::Workspace;
     let fixture = fixture_with_installed_deps();
     let repo = fixture.repo_policy_with_setup(
         vec![bash_step("test -f node_modules/dep/index.js")],
@@ -6867,7 +6874,7 @@ fn a_fork_seeds_the_callers_dependencies_and_isolated_does_not() {
 /// policy (a step that needs the caller's `node_modules`) cannot pass.
 #[test]
 fn a_fork_does_not_seed_from_a_source_an_in_place_run_holds() {
-    use crate::workspace::reuse::Workspace;
+    use greenlift_admission::workspace::reuse::Workspace;
     let fixture = fixture_with_installed_deps();
     let markers = fixture.repo.join(".git/relais-inplace");
     std::fs::create_dir_all(&markers).expect("mkdir");
@@ -6922,9 +6929,15 @@ fn stamp_the_callers_workspace(fixture: &Fixture, step: &CommandSpec) {
     let shell = if cfg!(windows) { "sh" } else { "bash" };
     let version = greenlift_policy::tooling::program_version(shell, None).expect("shell");
     let toolchain = format!("{} {}", version.program, version.version);
-    let key = crate::workspace::reuse::step_key(&fixture.repo, step, reuse, &toolchain, &[])
-        .expect("key");
-    crate::workspace::reuse::StampStore::new(&fixture.dir)
+    let key = greenlift_admission::workspace::reuse::step_key(
+        &fixture.repo,
+        step,
+        reuse,
+        &toolchain,
+        &[],
+    )
+    .expect("key");
+    greenlift_admission::workspace::reuse::StampStore::new(&fixture.dir)
         .put(&fixture.repo, 0, key, 1)
         .expect("stamp");
 }
@@ -6934,7 +6947,7 @@ fn stamp_the_callers_workspace(fixture: &Fixture, step: &CommandSpec) {
 /// since the recorded result is.
 #[test]
 fn a_fork_skips_a_step_only_when_it_proved_its_result() {
-    use crate::workspace::reuse::Workspace;
+    use greenlift_admission::workspace::reuse::Workspace;
     let fixture = fixture_with_installed_deps();
     if !cow_here(&fixture) {
         return;
@@ -7463,7 +7476,7 @@ fn decomposed_change_assembles_packages_and_verifies_the_integrated_candidate() 
         &fixture.repo,
         &[
             "rev-parse",
-            &crate::workspace::candidate_ref(run_id.as_str(), 0),
+            &greenlift_admission::workspace::candidate_ref(run_id.as_str(), 0),
         ],
     )
     .trim()
@@ -8271,7 +8284,7 @@ fn guidance_note_is_empty_without_a_gap_and_names_a_manifest_gap_or_a_reviewer_g
     let backend = MockBackend::new(|_| unreachable!("no dispatch"));
     let resolver = |_: &str, _: Option<&str>| GreentopoVerdict::Unknown;
     let config = RunConfig {
-        workspace: crate::workspace::reuse::Workspace::Isolated,
+        workspace: greenlift_admission::workspace::reuse::Workspace::Isolated,
         repo_dir: &fixture.repo,
         contract: &contract,
         repo_policy: &repo,
@@ -8280,7 +8293,7 @@ fn guidance_note_is_empty_without_a_gap_and_names_a_manifest_gap_or_a_reviewer_g
         ids: &fixture.ids,
         home: &fixture.home,
         backend: &backend,
-        git: &crate::workspace::SystemGit,
+        git: &greenlift_admission::workspace::SystemGit,
         hooks: &crate::verify::FixedInventory(None),
         attest: &crate::verify::FixedAttest::default(),
         artifacts_dir: fixture.artifacts.clone(),
@@ -8763,7 +8776,7 @@ enum Fault {
 
 /// A gate that answers like a `LocalGate` on every call but one.
 struct FaultyGate {
-    inner: crate::admission::LocalGate,
+    inner: greenlift_admission::admission::LocalGate,
     fault: Fault,
     calls: std::sync::atomic::AtomicUsize,
     /// Every settle offered with a cost, in order.
@@ -8773,7 +8786,7 @@ struct FaultyGate {
 impl FaultyGate {
     fn new(fault: Fault) -> Self {
         Self {
-            inner: crate::admission::LocalGate::new(
+            inner: greenlift_admission::admission::LocalGate::new(
                 ConcurrencyLimits::default(),
                 crate::ledger::now_rfc3339,
             ),
@@ -8821,7 +8834,7 @@ impl Gate for FaultyGate {
         dispatch_id: &str,
         agent_id: Option<&str>,
         pid: Option<u32>,
-    ) -> Result<crate::admission::BindOutcome, GateError> {
+    ) -> Result<greenlift_admission::admission::BindOutcome, GateError> {
         self.inner.bind(dispatch_id, agent_id, pid)
     }
     fn bind_group(
@@ -8829,10 +8842,13 @@ impl Gate for FaultyGate {
         dispatch_id: &str,
         runner: u32,
         pgid: u32,
-    ) -> Result<crate::admission::BindOutcome, GateError> {
+    ) -> Result<greenlift_admission::admission::BindOutcome, GateError> {
         self.inner.bind_group(dispatch_id, runner, pgid)
     }
-    fn heartbeat(&self, dispatch_id: &str) -> Result<crate::admission::HeartbeatStatus, GateError> {
+    fn heartbeat(
+        &self,
+        dispatch_id: &str,
+    ) -> Result<greenlift_admission::admission::HeartbeatStatus, GateError> {
         match self.fault {
             Fault::Heartbeat => Err(self.refuse("heartbeat", dispatch_id)),
             Fault::ReleaseWrite
@@ -8842,20 +8858,29 @@ impl Gate for FaultyGate {
             | Fault::SettleUnknownFirst => self.inner.heartbeat(dispatch_id),
         }
     }
-    fn mark_waiting(&self, dispatch_id: &str) -> Result<crate::admission::WaitOutcome, GateError> {
+    fn mark_waiting(
+        &self,
+        dispatch_id: &str,
+    ) -> Result<greenlift_admission::admission::WaitOutcome, GateError> {
         self.inner.mark_waiting(dispatch_id)
     }
-    fn resume(&self, dispatch_id: &str) -> Result<crate::admission::ResumeOutcome, GateError> {
+    fn resume(
+        &self,
+        dispatch_id: &str,
+    ) -> Result<greenlift_admission::admission::ResumeOutcome, GateError> {
         self.inner.resume(dispatch_id)
     }
-    fn release(&self, dispatch_id: &str) -> Result<crate::admission::LifecycleOutcome, GateError> {
+    fn release(
+        &self,
+        dispatch_id: &str,
+    ) -> Result<greenlift_admission::admission::LifecycleOutcome, GateError> {
         self.inner.release(dispatch_id)
     }
     fn settle(
         &self,
         dispatch_id: &str,
         spent_micros: Option<i64>,
-    ) -> Result<crate::admission::LifecycleOutcome, GateError> {
+    ) -> Result<greenlift_admission::admission::LifecycleOutcome, GateError> {
         // A heavy check settles at zero through the same gate; only the
         // worker's settle, which carries a cost, meets the fault.
         if spent_micros == Some(0) {
@@ -8877,11 +8902,16 @@ impl Gate for FaultyGate {
             }
             Fault::SettleUnavailable => Err(Self::lost("settle")),
             Fault::SettleRefused => Err(self.refuse("settle", dispatch_id)),
-            Fault::SettleUnknownFirst if first => Ok(crate::admission::LifecycleOutcome::Unknown),
+            Fault::SettleUnknownFirst if first => {
+                Ok(greenlift_admission::admission::LifecycleOutcome::Unknown)
+            }
             Fault::SettleUnknownFirst => self.inner.settle(dispatch_id, spent_micros),
         }
     }
-    fn withdraw(&self, dispatch_id: &str) -> Result<crate::admission::WithdrawOutcome, GateError> {
+    fn withdraw(
+        &self,
+        dispatch_id: &str,
+    ) -> Result<greenlift_admission::admission::WithdrawOutcome, GateError> {
         self.inner.withdraw(dispatch_id)
     }
     fn acquire_write(
@@ -8911,7 +8941,7 @@ impl Gate for FaultyGate {
     fn run_cancelled(&self, run_id: &str) -> Result<bool, GateError> {
         self.inner.run_cancelled(run_id)
     }
-    fn enforcement(&self) -> crate::admission::Enforcement {
+    fn enforcement(&self) -> greenlift_admission::admission::Enforcement {
         self.inner.enforcement()
     }
 }
@@ -10864,7 +10894,7 @@ fn event_kinds(fixture: &Fixture, run_id: &RunId) -> Vec<(String, Option<String>
 /// waiting: its writers ended, so the freshly written file is there.
 #[test]
 fn a_fork_seeds_its_verification_tree_from_a_fresh_task_tree_without_waiting() {
-    use crate::workspace::reuse::Workspace;
+    use greenlift_admission::workspace::reuse::Workspace;
     let fixture = fixture_with_installed_deps();
     let repo = fixture.repo_policy_with_setup(
         vec![bash_step("true")],
@@ -10940,7 +10970,7 @@ fn a_fork_seeds_its_verification_tree_from_a_fresh_task_tree_without_waiting() {
 /// happens, unwaited.
 #[test]
 fn an_in_place_runs_base_is_never_seeded_from_the_edited_tree() {
-    use crate::workspace::reuse::Workspace;
+    use greenlift_admission::workspace::reuse::Workspace;
     let fixture = fixture_in_a_linked_worktree();
     std::fs::write(fixture.repo.join(".gitignore"), "node_modules/\n").expect("ignore");
     std::fs::write(fixture.repo.join("package-lock.json"), "{\"base\": true}\n").expect("lock");
@@ -11053,7 +11083,7 @@ fn seeding_from_a_fresh_source_waits_through_the_injected_sleep() {
 /// sets the verification tree up like a clean one.
 #[test]
 fn a_partial_seed_that_setup_repairs_verifies_like_a_clean_tree() {
-    use crate::workspace::reuse::Workspace;
+    use greenlift_admission::workspace::reuse::Workspace;
     let fixture = fixture_with_installed_deps();
     let repo = fixture.repo_policy_with_setup(
         vec![bash_step(
@@ -11090,7 +11120,7 @@ fn a_partial_seed_that_setup_repairs_verifies_like_a_clean_tree() {
 /// verification check starts after it.
 #[test]
 fn a_partial_seed_that_setup_cannot_repair_is_a_gap_and_runs_no_check() {
-    use crate::workspace::reuse::Workspace;
+    use greenlift_admission::workspace::reuse::Workspace;
     let fixture = fixture_with_installed_deps();
     let repo = fixture.repo_policy_with_setup(
         vec![bash_step("test \"$(cat node_modules/dep/index.js)\" = ok")],

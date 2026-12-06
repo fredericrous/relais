@@ -7,7 +7,7 @@ use super::{
     Refusal, ReleaseWriteOutcome, ResourceClass, RunEngine, RunError, Terminal, UsageEvent,
     WaitKind, WriteLeaseOutcome, ADMISSION_POLL, HEARTBEAT_FAILURES_ALLOWED,
 };
-use crate::admission::LifecycleOutcome;
+use greenlift_admission::admission::LifecycleOutcome;
 
 impl<'a> RunEngine<'a> {
     /// Marks a dispatch row `native_run`, with the agent once one is bound:

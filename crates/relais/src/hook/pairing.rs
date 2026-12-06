@@ -10,7 +10,7 @@
 //! — it takes an already-typed stream of [`HookEvent`]s and says which
 //! spawn each start belongs to.
 
-use crate::admission::Provenance;
+use greenlift_admission::admission::Provenance;
 use greenlift_core::ids::{AgentId, ToolUseId};
 
 use super::event::{HookEvent, ToolCallPhase};

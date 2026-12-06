@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use super::*;
 use crate::adapter::native::{Link, NativeBackend, Waits};
-use crate::admission::{
+use greenlift_admission::admission::{
     AgentStatus, AgentUsage, BoundOutcome, LocalGate, StoppedOutcome, StoppedReport,
 };
 use greenlift_core::orchestration::{ModelPrice, PriceTable};

@@ -610,7 +610,7 @@ pub(crate) fn learn_cycle_command(
     log: Option<&Path>,
     quiet: bool,
 ) -> Result<CliOutcome, CliError> {
-    use relais::admission::TrainingDecision;
+    use greenlift_admission::admission::TrainingDecision;
     let mut out = CycleOut::open(log, quiet, Format::from_json_flag(json))?;
     let ledger = open_ledger()?;
     // One state for the machine settings and the registry pointers

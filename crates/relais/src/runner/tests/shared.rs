@@ -19,7 +19,7 @@ fn the_daily_ceiling_reads_the_shared_counter_before_dispatch() {
         Shared {
             state: &state,
             run_id: None,
-            workspace: crate::workspace::reuse::Workspace::Isolated,
+            workspace: greenlift_admission::workspace::reuse::Workspace::Isolated,
         },
         &fixture.contract(Review::Off),
         &repo,
@@ -57,7 +57,7 @@ fn widened_run(state: &dyn SharedState, run: &RunId) -> (Fixture, RunOutcome) {
         Shared {
             state,
             run_id: Some(run.clone()),
-            workspace: crate::workspace::reuse::Workspace::Isolated,
+            workspace: greenlift_admission::workspace::reuse::Workspace::Isolated,
         },
         &fixture.contract(Review::Optional),
         &repo,
@@ -144,7 +144,7 @@ fn the_review_check_reads_the_shared_counter_too() {
         Shared {
             state: &state,
             run_id: None,
-            workspace: crate::workspace::reuse::Workspace::Isolated,
+            workspace: greenlift_admission::workspace::reuse::Workspace::Isolated,
         },
         &fixture.contract(Review::Required),
         &repo,
@@ -198,7 +198,7 @@ fn a_run_with_no_gate_books_its_cost_to_the_shared_counter() {
         Shared {
             state: &state,
             run_id: None,
-            workspace: crate::workspace::reuse::Workspace::Isolated,
+            workspace: greenlift_admission::workspace::reuse::Workspace::Isolated,
         },
         &fixture.contract(Review::Off),
         &repo,
@@ -230,7 +230,7 @@ fn a_run_under_a_gate_leaves_the_counter_to_the_coordinator() {
     let repo = fixture.repo_policy(vec![passing_check()], 3);
     let machine = fixture.machine_for(&repo);
     let state = FakeState::new();
-    let gate = crate::admission::LocalGate::new(
+    let gate = greenlift_admission::admission::LocalGate::new(
         greenlift_policy::policy::ConcurrencyLimits::default(),
         crate::ledger::now_rfc3339,
     );

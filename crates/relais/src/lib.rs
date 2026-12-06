@@ -6,12 +6,10 @@
 //! semantic correctness, or a worker's completion message with acceptance.
 
 pub mod adapter;
-pub mod admission;
 pub mod context;
 pub mod coordinator;
 pub mod doctor;
 pub mod exhaustion;
-pub mod holdout;
 pub mod hook;
 pub mod install;
 pub mod ipc;
@@ -33,7 +31,6 @@ pub mod seed;
 pub mod shared_state;
 pub mod trust;
 pub mod verify;
-pub mod workspace;
 
 /// Crate version as reported by `relais --version`.
 pub fn version() -> &'static str {

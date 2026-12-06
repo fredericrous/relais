@@ -9,8 +9,8 @@ use super::engine::budget_limits;
 use super::*;
 
 /// A gate whose only agent seat another tab holds, so this run queues.
-fn gate_with_the_seat_taken() -> crate::admission::LocalGate {
-    let gate = crate::admission::LocalGate::new(
+fn gate_with_the_seat_taken() -> greenlift_admission::admission::LocalGate {
+    let gate = greenlift_admission::admission::LocalGate::new(
         ConcurrencyLimits {
             max_active_agents: Some(1),
             ..ConcurrencyLimits::default()
@@ -616,7 +616,7 @@ fn an_escalation_is_extended_to_its_own_floor() {
 /// charged only when the grant lands, so it spends the admission budget
 /// without the queue loop ending the run first.
 struct LateGrantGate {
-    inner: crate::admission::LocalGate,
+    inner: greenlift_admission::admission::LocalGate,
     skew: Arc<std::sync::atomic::AtomicI64>,
     jump_seconds: i64,
     model_work_requests: std::sync::atomic::AtomicUsize,
@@ -643,7 +643,7 @@ impl Gate for LateGrantGate {
         dispatch_id: &str,
         agent_id: Option<&str>,
         pid: Option<u32>,
-    ) -> Result<crate::admission::BindOutcome, GateError> {
+    ) -> Result<greenlift_admission::admission::BindOutcome, GateError> {
         self.inner.bind(dispatch_id, agent_id, pid)
     }
     fn bind_group(
@@ -651,29 +651,44 @@ impl Gate for LateGrantGate {
         dispatch_id: &str,
         runner: u32,
         pgid: u32,
-    ) -> Result<crate::admission::BindOutcome, GateError> {
+    ) -> Result<greenlift_admission::admission::BindOutcome, GateError> {
         self.inner.bind_group(dispatch_id, runner, pgid)
     }
-    fn heartbeat(&self, dispatch_id: &str) -> Result<crate::admission::HeartbeatStatus, GateError> {
+    fn heartbeat(
+        &self,
+        dispatch_id: &str,
+    ) -> Result<greenlift_admission::admission::HeartbeatStatus, GateError> {
         self.inner.heartbeat(dispatch_id)
     }
-    fn mark_waiting(&self, dispatch_id: &str) -> Result<crate::admission::WaitOutcome, GateError> {
+    fn mark_waiting(
+        &self,
+        dispatch_id: &str,
+    ) -> Result<greenlift_admission::admission::WaitOutcome, GateError> {
         self.inner.mark_waiting(dispatch_id)
     }
-    fn resume(&self, dispatch_id: &str) -> Result<crate::admission::ResumeOutcome, GateError> {
+    fn resume(
+        &self,
+        dispatch_id: &str,
+    ) -> Result<greenlift_admission::admission::ResumeOutcome, GateError> {
         self.inner.resume(dispatch_id)
     }
-    fn release(&self, dispatch_id: &str) -> Result<crate::admission::LifecycleOutcome, GateError> {
+    fn release(
+        &self,
+        dispatch_id: &str,
+    ) -> Result<greenlift_admission::admission::LifecycleOutcome, GateError> {
         self.inner.release(dispatch_id)
     }
     fn settle(
         &self,
         dispatch_id: &str,
         spent_micros: Option<i64>,
-    ) -> Result<crate::admission::LifecycleOutcome, GateError> {
+    ) -> Result<greenlift_admission::admission::LifecycleOutcome, GateError> {
         self.inner.settle(dispatch_id, spent_micros)
     }
-    fn withdraw(&self, dispatch_id: &str) -> Result<crate::admission::WithdrawOutcome, GateError> {
+    fn withdraw(
+        &self,
+        dispatch_id: &str,
+    ) -> Result<greenlift_admission::admission::WithdrawOutcome, GateError> {
         self.inner.withdraw(dispatch_id)
     }
     fn acquire_write(
@@ -696,7 +711,7 @@ impl Gate for LateGrantGate {
     fn run_cancelled(&self, run_id: &str) -> Result<bool, GateError> {
         self.inner.run_cancelled(run_id)
     }
-    fn enforcement(&self) -> crate::admission::Enforcement {
+    fn enforcement(&self) -> greenlift_admission::admission::Enforcement {
         self.inner.enforcement()
     }
 }
@@ -707,7 +722,7 @@ fn a_queued_worker_is_launched_with_no_more_than_the_total_has_left() {
     let repo = floored_repo(&fixture);
     let machine = fixture.machine_for(&repo);
     let gate = LateGrantGate {
-        inner: crate::admission::LocalGate::new(
+        inner: greenlift_admission::admission::LocalGate::new(
             ConcurrencyLimits::default(),
             crate::ledger::now_rfc3339,
         ),
@@ -739,8 +754,10 @@ fn a_gated_reviewer_keeps_its_own_floor_when_the_total_is_low() {
     let (fixture, skew) = skewed_fixture();
     let repo = floored_repo(&fixture);
     let machine = fixture.machine_for(&repo);
-    let gate =
-        crate::admission::LocalGate::new(ConcurrencyLimits::default(), crate::ledger::now_rfc3339);
+    let gate = greenlift_admission::admission::LocalGate::new(
+        ConcurrencyLimits::default(),
+        crate::ledger::now_rfc3339,
+    );
     let review_walls = Arc::new(std::sync::Mutex::new(Vec::new()));
     let record = Arc::clone(&review_walls);
     let backend = MockBackend::new(move |spec| {
@@ -810,7 +827,7 @@ fn a_spent_admission_wait_blocks_the_repair_even_though_the_total_covers_its_flo
     let mut machine = fixture.machine_for(&repo);
     machine.resources.admission_wait_seconds = Some(60);
     let gate = LateGrantGate {
-        inner: crate::admission::LocalGate::new(
+        inner: greenlift_admission::admission::LocalGate::new(
             ConcurrencyLimits::default(),
             crate::ledger::now_rfc3339,
         ),
@@ -1019,7 +1036,7 @@ fn with_running_engine<R>(fixture: &Fixture, then: impl FnOnce(&mut RunEngine<'_
         reason: None,
     };
     let config = RunConfig {
-        workspace: crate::workspace::reuse::Workspace::Isolated,
+        workspace: greenlift_admission::workspace::reuse::Workspace::Isolated,
         repo_dir: &fixture.repo,
         contract: &contract,
         repo_policy: &repo,
@@ -1028,7 +1045,7 @@ fn with_running_engine<R>(fixture: &Fixture, then: impl FnOnce(&mut RunEngine<'_
         ids: &fixture.ids,
         home: &fixture.home,
         backend: &backend,
-        git: &crate::workspace::SystemGit,
+        git: &greenlift_admission::workspace::SystemGit,
         hooks: &crate::verify::FixedInventory(None),
         attest: &crate::verify::FixedAttest::default(),
         artifacts_dir: fixture.artifacts.clone(),

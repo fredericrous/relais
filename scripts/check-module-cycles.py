@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Architecture gates over `crates/relais/src`, `crates/greenlift-policy/src`
-and `crates/greenlift-core/src`, run by `make lint` and CI.
+"""Architecture gates over `crates/relais/src`, `crates/greenlift-admission/src`,
+`crates/greenlift-policy/src` and `crates/greenlift-core/src`, run by
+`make lint` and CI.
 
 Two properties that a compiler cannot state and a reviewer cannot keep in
 their head:
@@ -25,7 +26,9 @@ their head:
 
 The graph is built from `use crate::X` and `crate::X::` in non-test code:
 test modules may reach anywhere, since a cycle through a test is not a
-cycle in the shipped design. Python 3 rather than shell because both the
+cycle in the shipped design. The graph is within each crate: a path into
+another member (`greenlift_core::`) is not an edge, and the order between
+members is Cargo's, which refuses a cycle. Python 3 rather than shell because both the
 macOS workstation and the ubuntu CI runner have it, and neither has a
 portable way to do this in bash 3.2.
 """
@@ -37,10 +40,10 @@ import sys
 from pathlib import Path
 
 CRATES = Path(__file__).resolve().parent.parent / "crates"
-# Every member's `src`: a module that moved into `greenlift-policy` or
-# `greenlift-core` keeps its purity claim, and a gate that read only
+# Every member's `src`: a module that moved into `greenlift-admission`,
+# `greenlift-policy` or `greenlift-core` keeps its purity claim, and a gate that read only
 # `relais/src` would drop it silently.
-MEMBERS = ["relais", "greenlift-policy", "greenlift-core"]
+MEMBERS = ["relais", "greenlift-admission", "greenlift-policy", "greenlift-core"]
 SRCS = [CRATES / member / "src" for member in MEMBERS]
 
 

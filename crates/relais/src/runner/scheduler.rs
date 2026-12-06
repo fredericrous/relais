@@ -26,7 +26,7 @@ use crate::context::ContextManifest;
 use crate::ledger::UsageEvent;
 use crate::route::{Recipe, Route, RungIndex};
 use crate::verify::{self, Receipt, VerificationReport};
-use crate::workspace::{self, WorkspaceError};
+use greenlift_admission::workspace::{self, WorkspaceError};
 use greenlift_core::contract::WorkPackage;
 use greenlift_core::contract::{Decomposition, DecompositionMode, Kind, TaskContract, WorkPlan};
 use greenlift_core::lifecycle::UsagePhase;
@@ -72,7 +72,7 @@ pub(crate) struct RootContext<'a> {
     pub logs_dir: &'a Path,
     /// The holdouts the root contract names (ADR-0045): their overlay paths
     /// are reserved and their inputs protected on the assembled candidate.
-    pub holdouts: &'a [crate::holdout::ResolvedHoldout],
+    pub holdouts: &'a [greenlift_admission::holdout::ResolvedHoldout],
 }
 
 pub(crate) enum Decomposed {
@@ -415,7 +415,8 @@ fn execute_waves(
                 Ok(written) => written,
                 Err(e) => return engine.fail_preflight(BlockCode::ScopeCheckFailed, e.to_string()),
             };
-        if let Some((holdout, overlay)) = crate::holdout::overlay_collision(root.holdouts, &written)
+        if let Some((holdout, overlay)) =
+            greenlift_admission::holdout::overlay_collision(root.holdouts, &written)
         {
             let detail = format!(
                 "the assembled candidate wrote `{overlay}`, the overlay path of holdout `{}`; a \
@@ -440,7 +441,7 @@ fn execute_waves(
                     Observation::ScopeViolation(
                         paths
                             .iter()
-                            .map(|path| crate::workspace::OutOfScope::bare(path))
+                            .map(|path| greenlift_admission::workspace::OutOfScope::bare(path))
                             .collect(),
                     ),
                 );
@@ -544,7 +545,7 @@ fn execute_waves(
             integration.export_patch(&assembly.head, &patch_path)?;
             let touched_inputs = verify::classify_with_holdout_inputs(
                 &root.authority.verification_profile,
-                &crate::holdout::protected_inputs(root.holdouts),
+                &greenlift_admission::holdout::protected_inputs(root.holdouts),
                 &integration.changed_paths_in(&assembly.head)?,
             )?;
             return accept_integrated(
@@ -783,7 +784,7 @@ fn run_package(
             .map_or(remaining_agents, |cap| cap.min(remaining_agents)),
     );
     let child_config = RunConfig {
-        workspace: crate::workspace::reuse::Workspace::Isolated,
+        workspace: greenlift_admission::workspace::reuse::Workspace::Isolated,
         ids: engine.config.ids,
         home: engine.config.home,
         repo_dir: engine.config.repo_dir,
