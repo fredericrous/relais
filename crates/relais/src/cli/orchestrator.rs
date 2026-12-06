@@ -84,8 +84,16 @@ fn start(state_dir: &Path, ceiling_micros: Option<i64>) -> Result<CliOutcome, Cl
     // a person's stop must not wait on it. Only the lifted stop and the lift
     // record are written under the lock.
     let needed = ceiling_micros.is_some() || orch::stopped(state_dir).is_some();
+    // A spend that cannot be measured never keeps a stop in place: the
+    // person's way out is at least as tolerant as the tick.
     let spend = if needed {
-        Some(current_spend(state_dir, load_price_table)?)
+        match current_spend(state_dir, load_price_table) {
+            Ok(spend) => Some(spend),
+            Err(error) => {
+                eprintln!("relais: spend unread ({error}); lifting with the recorded spend");
+                orch::read_spend(state_dir).filter(|spend| spend.day == today)
+            }
+        }
     } else {
         None
     };
@@ -128,9 +136,10 @@ fn start(state_dir: &Path, ceiling_micros: Option<i64>) -> Result<CliOutcome, Cl
     if let Some(last) = orch::read_spend(state_dir) {
         let age = chrono::DateTime::parse_from_rfc3339(&last.at)
             .map(|at| (chrono::Utc::now() - at.with_timezone(&chrono::Utc)).num_seconds())
-            .unwrap_or(-1);
+            .map(|seconds| seconds.max(0).to_string() + "s")
+            .unwrap_or_else(|_| "unknown".to_string());
         println!(
-            "last spend USD {:.2} (complete: {}, age {age}s)",
+            "last spend USD {:.2} (complete: {}, age {age})",
             orch::usd(last.spend_micros),
             last.complete,
         );
@@ -181,9 +190,12 @@ pub(crate) fn measure(state_dir: &Path, prices: PriceLoader) -> Result<Spend, Cl
     let ledger = open_ledger()?;
     let price_table = prices()?;
     let projects_dir = paths::claude_projects_dir().map_err(CliError::Home)?;
-    let sessions = launched_sessions(state_dir);
+    let (sessions, mut complete) = launched_sessions(state_dir);
     for session in &sessions {
-        import_session(&ledger, &projects_dir, &price_table, session)?;
+        if let Err(error) = import_session(&ledger, &projects_dir, &price_table, session) {
+            eprintln!("relais: session {session} not imported, not counted: {error}");
+            complete = false;
+        }
     }
     let (total, completeness) = operational(
         ledger.orchestration_spend_for_sessions_since(&sessions, &format!("{today}T00:00:00")),
@@ -192,23 +204,25 @@ pub(crate) fn measure(state_dir: &Path, prices: PriceLoader) -> Result<Spend, Cl
     Ok(Spend {
         day: today,
         spend_micros: total.to_micros(),
-        complete: completeness == CostCompleteness::Actual,
+        complete: complete && completeness == CostCompleteness::Actual,
         at: orch::now_rfc3339(),
     })
 }
 
 /// The sessions of launch records written in the last two days. A record is
 /// kept until its ticket closes and then for a week, so a session resumed
-/// across midnight is still counted.
-fn launched_sessions(state_dir: &Path) -> Vec<String> {
+/// across midnight is still counted. The flag is false when a record could
+/// not be read, so the sum is then a lower bound.
+fn launched_sessions(state_dir: &Path) -> (Vec<String>, bool) {
     let launches = record::launches_dir(state_dir);
     let cutoff = SystemTime::now()
         .checked_sub(Duration::from_secs(2 * 24 * 3600))
         .unwrap_or(SystemTime::UNIX_EPOCH);
     let Ok(entries) = std::fs::read_dir(&launches) else {
-        return Vec::new();
+        return (Vec::new(), true);
     };
     let mut sessions = Vec::new();
+    let mut complete = true;
     for entry in entries.flatten() {
         let path: PathBuf = entry.path();
         if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
@@ -221,14 +235,20 @@ fn launched_sessions(state_dir: &Path) -> Vec<String> {
         if !recent {
             continue;
         }
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            continue;
-        };
-        if let Ok(launch) = serde_json::from_str::<LaunchRecord>(&text) {
-            sessions.push(launch.session);
+        let launch = std::fs::read_to_string(&path)
+            .map_err(|error| error.to_string())
+            .and_then(|text| {
+                serde_json::from_str::<LaunchRecord>(&text).map_err(|error| error.to_string())
+            });
+        match launch {
+            Ok(launch) => sessions.push(launch.session),
+            Err(error) => {
+                eprintln!("relais: launch record {} unread: {error}", path.display());
+                complete = false;
+            }
         }
     }
-    sessions
+    (sessions, complete)
 }
 
 /// The tick's ceiling step, run by `programme watch` before any resume. It
@@ -267,9 +287,13 @@ pub(crate) fn tick_ceiling(state_dir: &Path, prices: PriceLoader) {
     if !orch::trips(spend.spend_micros, limit, lift.as_ref()) {
         return;
     }
+    let limit_in_force = lift
+        .as_ref()
+        .and_then(|lift| lift.ceiling_micros)
+        .unwrap_or(limit);
     let stop = orch::ceiling_stop(
         spend.spend_micros,
-        limit,
+        limit_in_force,
         orch::now_rfc3339(),
         spend.day.clone(),
     );
@@ -277,7 +301,9 @@ pub(crate) fn tick_ceiling(state_dir: &Path, prices: PriceLoader) {
         eprintln!("relais: could not append the kill-switch event: {error}");
     }
     if let Err(error) = orch::write_stop(state_dir, &stop) {
-        eprintln!("relais: could not write the stop file: {error}");
+        eprintln!(
+            "relais: spend is over the ceiling but the stop was NOT written ({error}); run: relais orchestrator stop"
+        );
         return;
     }
     eprintln!("orchestrator stopped (ceiling): {}", stop.reason);

@@ -903,3 +903,33 @@ fn a_dead_driver_of_a_paused_programme_is_not_resumed_until_the_pause_lifts() {
         "{stderr}"
     );
 }
+
+#[test]
+fn a_stopped_orchestrator_frees_a_dead_driver_but_does_not_resume_it() {
+    if !pgrep_works() {
+        eprintln!("skipped: no working pgrep");
+        return;
+    }
+    let world = World::new("stopped");
+    world.claim_aged();
+    world.register_in(World::gone_pid(), world.s(), &world.root.join("alpha"));
+    world.transcript(3600);
+    let orchestrator = world.state.join("orchestrator");
+    std::fs::create_dir_all(&orchestrator).expect("dir");
+    // A corrupt stop file fails closed: it is a stop too.
+    std::fs::write(orchestrator.join("stop.json"), "{not json").expect("stop");
+    let (out, _) = world.watch_all(&["--end-dead", "--resume"], None);
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(!stderr.contains("resumed"), "{stderr}");
+    assert!(world.fake_runs(0).is_empty());
+    assert!(
+        stderr.contains("skipped 1 dead driver(s): orchestrator stopped (unreadable)"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains(&format!("freed {}: 1 claims", world.s())),
+        "claim freeing is bookkeeping, never gated: {stderr}"
+    );
+    assert!(world.claim_file().is_none());
+}

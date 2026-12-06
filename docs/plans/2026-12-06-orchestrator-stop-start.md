@@ -25,7 +25,7 @@ plan-id: p-01M95AZC5455SKVKEBMAYJYMT7
  <state>/orchestrator/stop.json <-----     spend over limit? then stop
         ^                                  and event
         |  stopped() gate               2. resume a dead driver only
-        +-- programme launch (exit 5)     when not stopped
+        +-- programme launch (exit 3)     when not stopped
                                        3. free claims (never gated)
  <state>/orchestrator/events.jsonl <-- one line per stop or trip
 ```
@@ -102,7 +102,7 @@ transcripts (`relais usage import`, `relais report`).
   freeing is bookkeeping). The tick prints one summary line per tick:
   `skipped N dead driver(s): orchestrator stopped (<source>); lift with:
   relais orchestrator start`, naming sessions only the first time. (2)
-  `programme launch` refuses before it hands the claim on: exit 5, stderr
+  `programme launch` refuses before it hands the claim on: exit 3, stderr
   `orchestrator stopped (<source>): <reason>` then `lift with: relais
   orchestrator start`; nothing started. `wait` and running sessions are not
   gated.
@@ -153,7 +153,7 @@ transcripts (`relais usage import`, `relais report`).
   query, then the pure decision) before the acts; the resume gate in
   `ActionCtx::act`.
 - `crates/relais/src/cli/programme/launch.rs`: the refusal, exit 5.
-- `claude-plugin/skills/programme/SKILL.md`: launch exit 5 and the resume skip
+- `claude-plugin/skills/programme/SKILL.md`: launch exit 3 and the resume skip
   line, in the exit tables.
 - `docs/SPEC.md`: the stop file, the ceiling and its lower bound, one short
   section.
@@ -184,7 +184,7 @@ lines beside t13's skip check, and rebases on t13 when it lands.
    prints its stderr line. Two more ticks add no event.
 4. Integration: `start` after that trip, then a tick, does not re-trip; more
    spend does re-trip, with one more event.
-5. Integration: with a stop present, `programme launch` exits 5 with the two
+5. Integration: with a stop present, `programme launch` exits 3 with the two
    stderr lines and starts no session; a corrupt `stop.json` skips the resume;
    a missing ledger prints one stderr line, writes no stop, and the resume still
    runs; a concurrent person `stop` during a trip is not overwritten.
@@ -216,6 +216,10 @@ lines beside t13's skip check, and rebases on t13 when it lands.
   not the 5 this plan first named. The exit table in `cli/outcome.rs` is
   one-to-one and 5 is `BudgetExhausted`. The skill's driver already stops on a
   bare 3 and reports its stderr, which is the right reading of a kill switch.
+
+## Review follow-up (F4b)
+
+After review: `start` lifts on a recorded spend when measuring fails; a failed import or unreadable launch record is skipped and marks the spend incomplete; a trip names the lift's limit in force. Not done, filed as follow-ups: a `checking daily spend...` line, a second trip-with-real-transcript integration test (5b), a `cli/spend.rs` split, one query function for both spend filters.
 
 ## Handoff
 
