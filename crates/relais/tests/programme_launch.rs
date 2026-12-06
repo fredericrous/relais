@@ -471,3 +471,28 @@ fn a_killed_launcher_leaves_the_session_running_with_its_claim() {
         std::thread::sleep(Duration::from_millis(50));
     }
 }
+
+#[test]
+fn a_launcher_program_records_the_session_as_an_actor_with_its_resume_command() {
+    let world = World::new("actor");
+    world.claim("t2", DRIVER);
+    world.result("DONE https://example.com/pull/8", false);
+    let out = world.launch(
+        &[],
+        &[("RELAIS_LAUNCHER_RESUME", "kubectl-ate resume {session}")],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let session = session_of(&world.argv());
+    let file = world
+        .state
+        .join("launches")
+        .join(format!("{session}.launch.json"));
+    let record: Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).expect("record")).expect("json");
+    assert_eq!(record["actor"], true, "{record}");
+    assert_eq!(
+        record["resume"],
+        format!("kubectl-ate resume {session}"),
+        "{record}"
+    );
+}

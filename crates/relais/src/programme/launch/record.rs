@@ -43,6 +43,17 @@ pub struct LaunchRecord {
     pub launcher_pid: Option<u32>,
     /// Unix seconds.
     pub launched_at: i64,
+    /// The session runs in a cluster actor: no registry entry, no
+    /// transcript and no process on this host. `watch` never judges it
+    /// `dead` (a missing record reads `false`).
+    #[serde(default)]
+    pub actor: bool,
+    /// For an actor: the command that continues it, from
+    /// `RELAIS_LAUNCHER_RESUME` at launch with `{session}` replaced. `watch`
+    /// prints it on an `unknown` row; there is no default, since `claude
+    /// --resume` finds no transcript on this host.
+    #[serde(default)]
+    pub resume: Option<String>,
 }
 
 /// `<state dir>/launches`: each launch's record, result, stderr and exit
@@ -203,6 +214,38 @@ pub fn read_programme(
             ))
     });
     Ok(found)
+}
+
+/// The sessions every record under `launches` marks as running in a
+/// cluster actor, each with its recorded resume command. A missing directory
+/// is none; any other read failure, or a record that does not read, is an
+/// error, since a session read as no actor would be judged `dead` and freed.
+pub fn read_actors(
+    launches: &Path,
+) -> io::Result<std::collections::BTreeMap<String, Option<String>>> {
+    let mut actors = std::collections::BTreeMap::new();
+    let entries = match std::fs::read_dir(launches) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(actors),
+        Err(e) => return Err(e),
+    };
+    for entry in entries {
+        let path = entry?.path();
+        let is_record = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| !name.starts_with('.') && name.ends_with(".launch.json"));
+        if !is_record {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path)?;
+        let record: LaunchRecord = serde_json::from_str(&text)
+            .map_err(|e| io::Error::other(format!("{}: {e}", path.display())))?;
+        if record.actor {
+            actors.insert(record.session, record.resume);
+        }
+    }
+    Ok(actors)
 }
 
 /// The session's result file: `None` when there is none yet; any other
@@ -381,6 +424,8 @@ mod tests {
             started: None,
             launcher_pid: None,
             launched_at: 1_000,
+            actor: false,
+            resume: None,
         }
     }
 

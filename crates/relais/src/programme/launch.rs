@@ -29,9 +29,14 @@ pub const TICKET_PROTOCOL_HEADING: &str = "### The ticket protocol";
 /// another.
 pub const CLAUDE_PROGRAM: &str = "claude";
 
-/// A test seam: the program run instead of `claude`, so tests stand a fake
-/// launcher in. Read from the environment only.
+/// The program run instead of `claude`: a test's fake launcher, or a wrapper
+/// that runs the session in a cluster actor. A launch with it set is recorded
+/// as an actor (`watch` never judges one `dead`). Read from the environment
+/// only.
 pub const LAUNCHER_ENV: &str = "RELAIS_LAUNCHER";
+
+/// The command that continues an actor's session, `{session}` replaced.
+pub const LAUNCHER_RESUME_ENV: &str = "RELAIS_LAUNCHER_RESUME";
 
 /// The variable that carries the driver's session id into the session.
 pub const DRIVER_ENV: &str = "RELAIS_DRIVER_SESSION";
