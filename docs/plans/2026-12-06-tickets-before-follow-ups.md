@@ -213,25 +213,28 @@ starting.
 
 All on the task branch before the push (2026-12-06):
 
+Test suites (listings, not checks): `cargo test -p relais --lib -- wants capacity`, `--test programme_capacity`, `--test it programme_skill` and the install pin all pass, and clippy is clean, after the review fixes.
+
 | Check | Input | Expected | Actual |
 |---|---|---|---|
-| unit | `cargo test -p relais --lib -- wants capacity` | pass | pass (31 s) |
-| integration | `cargo test -p relais --test programme_capacity` | pass | pass (21 s) |
-| skill pins | `cargo test -p relais --test it programme_skill`, install pin | pass | pass |
-| pre-commit gate | 25 checks, clippy and cargo-test included | pass | pass |
-| fixture, no demand | standing map, cap 4, no record | free 4, demand 0, cushion 0 | as expected |
-| fixture, demand | tickets `--ready 3`, then standing | record `ready: 3`; standing free 1, demand 3, cushion 1, `yielded_to: ["tickets"]` | as expected |
+| fixture, no demand | standing map, cap 4, no record | free 4, demand 0, cushion 0 | free 4, demand 0, cushion 0, `priority: "standing"` |
+| fixture, demand | tickets `--ready 3`, then standing | record `ready: 3`; standing free 1, demand 3, cushion 1, `yielded_to: ["tickets"]` | record `ready: 3`; standing free 1, demand 3, cushion 1, `yielded_to: ["tickets"]` |
 | fixture, max not sum | tickets `--ready 1`, then standing | free 3 | free 3 |
-| fixture, standing `--ready` | `--ready 2` on follow-ups | warning, nothing written | warning, record unchanged |
-| fixture, not runnable | proposed map `--ready 2` | warning, nothing written | warning, no record |
+| fixture, standing `--ready` | `--ready 2` on follow-ups | warning, nothing written | `is standing and records no demand; omit --ready`, record unchanged |
+| fixture, not runnable | proposed map `--ready 2` | warning, nothing written | `has status proposed, so it records no demand`, no record |
 | fixture, clear | tickets `--ready 0` | record deleted | directory empty |
-| fixture, corrupt young | `{broken` record | warning with `rm`, counts 1, also with `--json` | demand 2, warning on stderr |
+| fixture, corrupt young | `{broken` record beside a `ready: 1` record | warning with a quoted `rm`, counts 1, also with `--json` | demand 2 (1 + 1), warning on stderr |
+| fixture, corrupt alone | `{broken` record, want directory otherwise empty | demand 1, free 3 | demand 1, free 3, `yielded_to: ["zz-corrupt"]` |
+| fixture, record format | the written record | versioned, name per key | `{"v":1,"slug":"tickets",…}` in `aa91602f41a3.tickets.json` |
 
 The live check and the 7-day measurement come after the release (the due ticket in `docs/programmes/follow-ups/`).
 
 ## Decision log
 
-- 2026-12-06: the want records are flat files named `<repo_key>-<slug>.json` (characters outside `[A-Za-z0-9_-]` replaced), not the claim store's `<repo_key>/<slug>` directories; `repo_key` is hex, so the name stays unambiguous.
+- 2026-12-06: the want records are flat files named `<repo_key>.<slug>.json`, each byte outside `[A-Za-z0-9_-]` written `%XX` so two keys never share a file (review: backend, architect, rust), not the claim store's `<repo_key>/<slug>` directories. Records carry `v: 1`.
+- 2026-12-06: on a standing map `--ready` is ignored with a warning and keeps no record of its own (Phase 1), where Behaviour's "any other status deletes" reads wider; the code follows Phase 1. A proposed, abandoned, done or invalid map warns and deletes its record.
+- 2026-12-06: Phase 2's "every capacity call" means a ticket map's drive; a standing map passes no `--ready` (SKILL step 2 says so).
+- 2026-12-06: the cushion is derived inside `judge` from a live driver (`Demand` carries `ready` and `from` only), so one place owns the rule.
 - 2026-12-06: the drive clears its demand at step 7 only; a clear (step 6) keeps the record, since the next driver refreshes it at once.
 - 2026-12-06: `cli/mod.rs` carries two `holds-until: 2027-01-06` size waivers (the file's 30-day growth and `dispatch`'s length were over the limits before this change).
 - 2026-12-06: the ADR-0095 amendment is filed in the decisions inbox.
@@ -239,3 +242,9 @@ The live check and the 7-day measurement come after the release (the due ticket 
 ## Outcome
 
 Phases 1 and 2 implemented in one commit (Phase 1 by relais run run-661f041c45545-127ba, accepted; the standing-map warning, the temporary sweep and Phase 2 by hand). ADR-0017 records the decision.
+
+## Implementation review
+
+- implementation-review (opus): round 1 approve-with-changes, Delta approve-with-changes (low: the table and Phase 2 wording, fixed here; the silent root skip in the read-only test kept deliberate, its comment says why); round 1 fixed the flag argument (blocking: `record_want` split from `refuse_want`), the standing `--ready` test, the verification rows and the comment; 93k, 59 s.
+- backend, architect (sonnet): approve at Delta; lang:rust approve-with-changes at Delta (low: error strings, per-byte format, deliberate). Round 1 fixed the name collision, the record version, the cushion's single owner, `Demand` by value, the root-safe test, the crash note. Deliberate: `fresh` fails open on a listing error (a warning says so).
+- unix, tui (sonnet): approve at Delta. Round 1 approve-with-changes; fixed the wording (`slots left`, `omit --ready`, the status named, a quoted `rm`), the help text and the skill's warning line. Deliberate: a failed write exits 0 with a warning, no JSON field (the plan's choice; the skill reports it).
