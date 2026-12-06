@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/relais-modularise/t13-crate-admission
 repos: [relais]
 adrs: [ADR-0075, ADR-0076, ADR-0040, ADR-0089, ADR-0080]
@@ -106,7 +106,7 @@ The seams, handled on purpose:
   (t11), and an afk drive has no person to sign.
 
 ## Phases
-- [ ] Phase 1: move, repoint and close the ticket. Paths: `crates/greenlift-admission/**`, `crates/relais/src/**`, `crates/relais/tests/**`, `crates/relais/Cargo.toml`, `Cargo.toml`, `Cargo.lock`, `scripts/check-module-cycles.py`, `docs/programmes/relais-modularise/t13-crate-admission.md`, plus comment-only edits wherever a path names a moved file.
+- [x] Phase 1: move, repoint and close the ticket. Paths: `crates/greenlift-admission/**`, `crates/relais/src/**`, `crates/relais/tests/**`, `crates/relais/Cargo.toml`, `Cargo.toml`, `Cargo.lock`, `scripts/check-module-cycles.py`, `docs/programmes/relais-modularise/t13-crate-admission.md`, plus comment-only edits wherever a path names a moved file.
 
 ## Decision log
 - 2026-12-06: DEVIATION from t13's "one commit per concern", as in t08 and
@@ -118,6 +118,9 @@ The seams, handled on purpose:
 - 2026-12-06: no plan-mode approval. This is an afk ticket under the
   approved programme (ADR-0080); the panel's recorded verdict is the audit
   record.
+- 2026-12-06: DEVIATION, three paths outside Phase 1. The `relais.toml` `[[risk]]` path `crates/relais/src/admission/**` follows its module to `crates/greenlift-admission/src/admission/**`. A stale path would let an admission contract route below the floor. The pinned authority hash in greenlift-policy's `the_authority_hash_survives_effort_becoming_data` moves on purpose with it (tenth move). Trust grants are per repository, so none dies. The `code:` globs of four `features/*.md` files follow the move.
+- 2026-12-06: DEVIATION. `holdout.rs` grows by 2 production lines (1029 → 1031): the `cfg` line and the `pub mod fetch_count;` declaration. The counter's body left the file.
+- 2026-12-06: the rebuild was not measured. At 08:58 the host was at load 177 with 5 jobs queued, and the probe got no slot in 90 s. t18 re-measures on a quiet host.
 
 ## Verification
 - `cargo build -p greenlift-admission` builds alone, and
@@ -165,5 +168,36 @@ The seams, handled on purpose:
   report names t18 for the quiet re-measure. The expectation is a rebuild
   below the 19 s baseline; a load-run result that is not lower is reported
   to the driver as a finding, with the reason.
+
+## Outcome
+Shipped: `greenlift-admission` holds `admission`, `workspace` and `holdout`, on top of greenlift-core and greenlift-policy. relais reaches them as `greenlift_admission::`, with no shim. The full rows are in the t13 Resolution (`docs/programmes/relais-modularise/t13-crate-admission.md`).
+
+Observed (input → expected → actual):
+- Tests: `cargo test` at the root (the commit gate) → 0 failed → 3477 passed, 0 failed, 5 ignored over 18 suites.
+- Test names: `--list` on `origin/main` against this tree → same names → 3482 = 3482, no diff.
+- Crate alone: `cargo test -p greenlift-admission` → passes → 170 passed, 1 ignored. `cargo build -p greenlift-admission` passes.
+- Dependencies: `cargo tree -p greenlift-admission --depth 1 -e normal` → listed dependencies only → chrono, globset, greenlift-core, greenlift-policy, serde, serde_json, toml.
+- `testing` in the release graph: `cargo tree -p relais -e normal,features -i greenlift-admission` → none → 0 lines. The `-e all,features` control shows it.
+- Lints: clippy `-D warnings` and fmt → clean → clean.
+- rustdoc: unresolved links → no more than before → 5 and 5.
+- Repoint greps → no hit → both exit 1. The `module_path!`/`file!`/`type_name` grep → no hit.
+- Fetch counter: `runner::tests::holdouts` ×3 → 3 passes → 68 passed each time. One planted `record` removal → fails → `preflights_at_one_commit_…` failed.
+- Module gate → exit 0, same count → 55 modules. On a temp copy:
+  - `features` on the normal entry → exit 1, stderr only;
+  - a `MEMBERS` drop → exit 1, stderr only.
+- `relais --help` → byte-identical → `cmp` 0.
+- `Cargo.lock` → new package and relais's edge only → as expected.
+- Widened to `pub`, as `cargo check` forced:
+  - the 8 `admission` items `coordinator` uses;
+  - `holdout::digest_of` and `digest_with`, which the runner holdout tests call.
+- Over 700 non-blank production lines, all pre-existing: `admission/mod.rs` 3868, `workspace/mod.rs` 1480, `holdout.rs` 1031 (+2), `workspace/inplace.rs` 1021, `admission/native.rs` 764.
+- Rebuild → measured on a quiet host → not measured (load 177); t18.
+
+## Implementation review
+- implementation-review (opus): approve-with-changes. The plan record is fixed here: Phase ticked, and the deviations are in the Decision log. 21 candidates ruled fine (82k, 112 s).
+- backend: approve-with-changes, all low. The 3x run and the `cargo tree` check are recorded. Deliberate: the `expect` on a poisoned counter lock, moved verbatim and test-only (46k, 52 s).
+- lang:rust: approve-with-changes, all low. Deliberate: `record`/`record_ask` docs and the poisoned-lock `expect`. Both moved verbatim, and test-only code is not worth another full gate (42k, 49 s).
+- architect: approve-with-changes, all low. Deliberate: the inline `greenlift_admission::` paths in `hook/respond.rs` (a mechanical repoint, kept reviewable). The widened items are listed in the Resolution (45k, 49 s).
+- unix: approve. The `println!` lines in `reuse.rs` are inside its test module (47k, 48 s).
 
 <!-- panel: repos=relais adds=contract reviewers=architect,backend,lang:python,lang:rust,po,tui,unix body-sha=db154754d162 -->
