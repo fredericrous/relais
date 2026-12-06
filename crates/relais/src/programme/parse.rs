@@ -758,6 +758,7 @@ mod tests {
             "pause = { reason = \"x\", until = 2026-12-20 }",
             "pause = { reason = \"x\", until = \"repo:slug\" }",
             "pause = { reason = \"x\", until = \"repo:../id\" }",
+            "pause = { reason = \"x\", until = \"repo:slug/a..b\" }",
             "pause = { reason = \"x\", until = \"2026-12-20\", note = 1 }",
             "pause = { reason = \"a\\tb\", until = \"2026-12-20\" }",
         ] {

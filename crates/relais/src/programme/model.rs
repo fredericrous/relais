@@ -206,8 +206,8 @@ impl Until {
         let (slug, id) = rest.split_once('/')?;
         let word = |part: &str| {
             !part.is_empty()
+                && !part.contains("..")
                 && part != "."
-                && part != ".."
                 && !part.contains(['/', ':', '\\'])
                 && !part.chars().any(char::is_whitespace)
         };

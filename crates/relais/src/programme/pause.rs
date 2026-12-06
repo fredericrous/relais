@@ -22,7 +22,7 @@ pub struct Held {
 }
 
 impl Held {
-    /// `paused: <reason> (until <until>)`, with the unreadable note after.
+    /// `<reason> (until <until>)`, with the unreadable note after.
     pub fn line(&self) -> String {
         let note = self.unreadable.as_ref().map_or_else(String::new, |why| {
             format!("; {} cannot be read: {why}", self.until)

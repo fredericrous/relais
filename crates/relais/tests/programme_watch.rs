@@ -880,7 +880,7 @@ fn a_dead_driver_of_a_paused_programme_is_not_resumed_until_the_pause_lifts() {
         )
     };
     std::fs::write(&map, with("2999-01-01")).expect("pause");
-    let (out, _) = world.watch_all(&["--end-dead", "--resume"], None);
+    let (out, _) = world.watch_all(&["--resume"], None);
     let stderr = text(&out.stderr);
     assert_eq!(out.status.code(), Some(0), "{stderr}");
     assert!(

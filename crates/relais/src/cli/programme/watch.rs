@@ -413,9 +413,9 @@ struct Actor<'a> {
 }
 
 /// The `(repo_key, slug)` of each of `wanted` whose map's pause holds today.
-/// A claim names its map's repository, so only that repository is read; a
-/// programme that cannot be read is not paused here (the resume goes on as
-/// it always did).
+/// A claim names its map's repository, so only that repository is read. A
+/// programme that cannot be read is held, as an unreadable `until` is, and
+/// the cause goes to stderr; a claim that names no repository is not.
 fn paused_among(
     store: &claim::Store,
     wanted: &[&claim::ClaimKey],
@@ -424,29 +424,36 @@ fn paused_among(
     let today = chrono::Local::now().date_naive();
     let mut paused = std::collections::BTreeSet::new();
     for key in wanted {
-        let Ok(records) = store.records(key) else {
-            continue;
+        let held = || {
+            let records = store.records(key).map_err(|e| e.to_string())?;
+            let repo = records.values().find_map(|record| match record {
+                ClaimRecord::Parsed(claim) if !claim.repo.is_empty() => {
+                    Some(PathBuf::from(&claim.repo))
+                }
+                ClaimRecord::Parsed(_) | ClaimRecord::Unparsed { .. } => None,
+            });
+            let Some(repo) = repo else {
+                return Ok(false);
+            };
+            let listed = load::programmes_of(&repo).map_err(|e| e.to_string())?;
+            let Some(found) = listed.found.iter().find(|found| found.slug == key.slug) else {
+                return Err(format!("{} has no {}", repo.display(), key.slug));
+            };
+            let programme = found.load().map_err(|e| e.to_string())?;
+            Ok::<bool, String>(programme.paused(today).is_some())
         };
-        let repo = records.values().find_map(|record| match record {
-            ClaimRecord::Parsed(claim) if !claim.repo.is_empty() => {
-                Some(PathBuf::from(&claim.repo))
+        match held() {
+            Ok(false) => {}
+            Ok(true) => {
+                paused.insert((key.repo_key.clone(), key.slug.clone()));
             }
-            ClaimRecord::Parsed(_) | ClaimRecord::Unparsed { .. } => None,
-        });
-        let Some(repo) = repo else {
-            continue;
-        };
-        let Ok(listed) = load::programmes_of(&repo) else {
-            continue;
-        };
-        let held = listed
-            .found
-            .iter()
-            .filter(|found| found.slug == key.slug)
-            .filter_map(|found| found.load().ok())
-            .any(|programme| programme.paused(today).is_some());
-        if held {
-            paused.insert((key.repo_key.clone(), key.slug.clone()));
+            Err(why) => {
+                eprintln!(
+                    "relais: {}: cannot tell whether it is paused ({why}); held",
+                    key.slug
+                );
+                paused.insert((key.repo_key.clone(), key.slug.clone()));
+            }
         }
     }
     paused
@@ -471,13 +478,15 @@ impl Actor<'_> {
     /// watcher gave up on the driver, found nowhere to resume it, or was
     /// told not to.
     fn act(&self, dead: &Dead) -> Result<Vec<Action>, CliError> {
-        if self.resume && self.in_paused_programme(dead) {
-            return Ok(vec![Action::Paused {
-                session: dead.session.clone(),
-            }]);
-        }
         let mut actions = Vec::new();
-        let free = if self.resume && dead.driver && watch::is_uuid(&dead.session) {
+        let paused = self.resume && self.in_paused_programme(dead);
+        if paused {
+            // Nothing is resumed; a dead session's claims are still freed.
+            actions.push(Action::Paused {
+                session: dead.session.clone(),
+            });
+        }
+        let free = if !paused && self.resume && dead.driver && watch::is_uuid(&dead.session) {
             let (taken, free) = self.resume_driver(dead)?;
             actions.extend(taken);
             free
