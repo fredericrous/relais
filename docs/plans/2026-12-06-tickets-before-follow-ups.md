@@ -238,6 +238,7 @@ The live check and the 7-day measurement come after the release (the due ticket 
 - 2026-12-06: the drive clears its demand at step 7 only; a clear (step 6) keeps the record, since the next driver refreshes it at once.
 - 2026-12-06: `cli/mod.rs` carries two `holds-until: 2027-01-06` size waivers (the file's 30-day growth and `dispatch`'s length were over the limits before this change).
 - 2026-12-06: the ADR-0095 amendment is filed in the decisions inbox.
+- 2026-12-06: the release note lives in `changes/standing-yields-ticket-demand.md` (the changelog gate refuses edits under `## Unreleased`).
 
 ## Outcome
 
