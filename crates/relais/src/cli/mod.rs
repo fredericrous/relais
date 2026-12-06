@@ -1171,8 +1171,9 @@ pub(crate) enum NativeCommand {
     SessionState {
         #[arg(long)]
         session: String,
-        #[arg(long)]
-        state: String,
+        #[arg(long, value_enum)]
+        state: relais::programme::session_state::State,
+        /// What a `waiting` session waits for; only valid with `--state waiting`
         #[arg(long)]
         kind: Option<String>,
         /// The session's working directory, when the hook knows it
