@@ -24,9 +24,11 @@ use serde_json::{json, Value};
 use super::outcome::{CliError, CliOutcome};
 
 mod capacity;
+mod drive;
 mod launch;
 mod launches;
 pub(crate) use capacity::capacity_command;
+pub(crate) use drive::{drive_command, tick_command, DriveArgs};
 pub(crate) use launch::{launch_command, LaunchArgs};
 mod watch;
 pub(crate) use launches::{launches_command, wait_command, LaunchesArgs};
@@ -781,6 +783,7 @@ type ListRow = (
     Option<relais::programme::pause::Held>,
 );
 
+// holds-until: 2027-03-01 — `list` is split into its read, its rows and its print once the fleet-orchestrator tickets settle
 pub(crate) fn list_command(
     root: Option<&Path>,
     format: Format,

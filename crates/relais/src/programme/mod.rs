@@ -7,6 +7,7 @@
 pub mod analysis;
 pub mod capacity;
 pub mod claim;
+pub mod drive;
 pub mod frontier;
 pub mod launch;
 pub mod load;

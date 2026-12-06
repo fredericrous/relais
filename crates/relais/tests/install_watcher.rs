@@ -132,7 +132,7 @@ fn write_loads_the_job_and_uninstall_removes_it() {
         text(&out.stdout)
     );
     let plist = std::fs::read_to_string(world.plist()).expect("plist written");
-    assert!(plist.contains("<string>--resume</string>"));
+    assert!(plist.contains("<string>tick</string>"));
     assert!(plist.contains(&format!(
         "<string>{}</string>",
         world.root.join("state/watch/launchd.err").display()

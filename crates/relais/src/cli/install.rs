@@ -534,7 +534,7 @@ pub(crate) fn uninstall_targets(args: &InstallArgs) -> Result<CliOutcome, CliErr
 }
 
 /// `relais install --watcher` (drive-only t22): the launchd job that runs
-/// `relais programme watch --all --end-dead --resume` every minute. Preview
+/// `relais programme tick` every minute: the watch, then the drive. Preview
 /// first; `--write` writes the plist and reloads the job. A plist that is
 /// not relais's is left alone (exit 3); a failed load exits 1.
 pub(crate) fn install_watcher_command(mode: Mode) -> Result<CliOutcome, CliError> {
@@ -542,7 +542,7 @@ pub(crate) fn install_watcher_command(mode: Mode) -> Result<CliOutcome, CliError
     if !cfg!(target_os = "macos") {
         eprintln!(
             "relais install --watcher: launchd is macOS only; schedule `relais {}` every {} s with cron or a systemd timer",
-            watcher::WATCH_ARGS.join(" "),
+            watcher::TICK_ARGS.join(" "),
             watcher::INTERVAL_SECS
         );
         return Ok(CliOutcome::InvalidInput);

@@ -1,0 +1,438 @@
+//! The tick's drive of one programme (fleet-orchestrator t27): the pure
+//! decisions of one pass, and the state it keeps between passes.
+//!
+//! A pass moves the programme skill's drive loop out of a model: it reads
+//! the launches, claims and starts the ready tickets, and turns what needs
+//! judgement into an **event**. A model runs only for an event, as one
+//! fresh `claude -p`, started detached. The command that runs a pass is
+//! `cli/programme/drive.rs`; this file holds what can be tested without a
+//! process: event keys, the model each event gets, the event store, the
+//! caps, and the brief.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::io;
+use std::path::{Path, PathBuf};
+
+use greenlift_core::fsutil::write_atomic_with_mode;
+use serde::{Deserialize, Serialize};
+
+/// The environment variable that names the model for a clean `DONE`.
+pub const SMALL_MODEL_ENV: &str = "RELAIS_DRIVE_SMALL_MODEL";
+/// The environment variable that names the model for everything else.
+pub const LARGE_MODEL_ENV: &str = "RELAIS_DRIVE_LARGE_MODEL";
+/// The small model when nothing overrides it.
+pub const SMALL_MODEL: &str = "haiku";
+/// The larger model when nothing overrides it.
+pub const LARGE_MODEL: &str = "opus";
+
+/// Model runs one pass starts at most.
+pub const RUNS_PER_PASS: usize = 3;
+/// Model runs a programme gets in a rolling 24 hours at most.
+pub const RUNS_PER_DAY: usize = 20;
+/// A started run older than this is reported as stale.
+pub const STALE_SECS: i64 = 6 * 60 * 60;
+const DAY_SECS: i64 = 24 * 60 * 60;
+
+/// What needs judgement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EventKind {
+    /// A ticket's session reported `DONE <PR>`: fold the closure.
+    Done,
+    /// A ticket's session reported `HELD <reason>`.
+    Held,
+    /// A ticket's session ended without a report.
+    Ended,
+    /// Nothing runs and nothing is ready: write the closing Handoff.
+    Drained,
+}
+
+impl EventKind {
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Done => "done",
+            Self::Held => "held",
+            Self::Ended => "ended",
+            Self::Drained => "drained",
+        }
+    }
+
+    /// Which model the event gets: the small one for a clean report, the
+    /// larger one for anything that needs a judgement.
+    pub fn small(self) -> bool {
+        matches!(self, Self::Done)
+    }
+}
+
+/// One event of a pass.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Event {
+    /// Unique per occurrence: a launch's session id, or the drained set.
+    pub key: String,
+    pub kind: EventKind,
+    pub ticket: Option<String>,
+    /// The report line, the reason, or what drained.
+    pub detail: String,
+}
+
+/// The event a launch that is no longer running makes, if it makes one.
+/// `ticket_open` is whether the ticket still reads open on origin: a
+/// closed ticket needs nothing folded.
+pub fn launch_event(
+    session: &str,
+    ticket: &str,
+    state: &str,
+    report_kind: Option<&str>,
+    detail: &str,
+    ticket_open: bool,
+) -> Option<Event> {
+    if !ticket_open {
+        return None;
+    }
+    let kind = match (state, report_kind) {
+        ("done", _) | (_, Some("done")) => EventKind::Done,
+        ("held", _) | (_, Some("held")) => EventKind::Held,
+        ("ended", _) => EventKind::Ended,
+        _ => return None,
+    };
+    Some(Event {
+        key: session.to_string(),
+        kind,
+        ticket: Some(ticket.to_string()),
+        detail: detail.to_string(),
+    })
+}
+
+/// The drained event's key: the open and closed ticket sets, so it fires
+/// once per state of the map.
+pub fn drained_key(open: &BTreeSet<String>, closed: &BTreeSet<String>) -> String {
+    let join = |set: &BTreeSet<String>| set.iter().cloned().collect::<Vec<_>>().join(",");
+    format!("drained:{}|{}", join(open), join(closed))
+}
+
+/// A model name that can be passed as `--model` without surprise.
+pub fn valid_model(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '[' | ']'))
+}
+
+/// The model for `kind`, from `env` (a lookup) or the defaults; an invalid
+/// override is an error naming its variable.
+pub fn model_for(kind: EventKind, env: &dyn Fn(&str) -> Option<String>) -> Result<String, String> {
+    let (variable, default) = if kind.small() {
+        (SMALL_MODEL_ENV, SMALL_MODEL)
+    } else {
+        (LARGE_MODEL_ENV, LARGE_MODEL)
+    };
+    match env(variable).filter(|value| !value.is_empty()) {
+        None => Ok(default.to_string()),
+        Some(value) if valid_model(&value) => Ok(value),
+        Some(value) => Err(format!("{variable} is not a model name: {value:?}")),
+    }
+}
+
+/// One event's record in `events.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Entry {
+    /// The model run's session id, allocated before the spawn.
+    pub session: String,
+    /// `pending` until the spawn returned, then `started`.
+    pub state: RunState,
+    pub kind: EventKind,
+    pub ticket: Option<String>,
+    /// Unix seconds the run was started (or was about to be).
+    pub started_at: i64,
+    pub pid: Option<u32>,
+    pub process_start: Option<String>,
+    /// The `ticket_held` line was appended.
+    #[serde(default)]
+    pub emitted: bool,
+    /// The stale report was written.
+    #[serde(default)]
+    pub stale_said: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunState {
+    Pending,
+    Started,
+}
+
+/// What a pass does with an event, given what the store holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Decision {
+    /// A run was started: nothing more.
+    Skip,
+    /// Start a run (no key, or a `pending` key that never spawned).
+    Run,
+}
+
+/// A `pending` key whose process is not alive is an unstarted crash
+/// leftover; anything else present is final.
+pub fn decide(entry: Option<&Entry>, alive: &dyn Fn(&Entry) -> bool) -> Decision {
+    match entry {
+        None => Decision::Run,
+        Some(entry) if entry.state == RunState::Pending && !alive(entry) => Decision::Run,
+        Some(_) => Decision::Skip,
+    }
+}
+
+/// Whether the entry's run has not ended: its process is alive.
+pub fn unfinished(entry: &Entry, alive: &dyn Fn(&Entry) -> bool) -> bool {
+    alive(entry)
+}
+
+/// How many runs the store holds that started within the last 24 hours.
+pub fn runs_in_day(entries: &BTreeMap<String, Entry>, now: i64) -> usize {
+    entries
+        .values()
+        .filter(|entry| now - entry.started_at < DAY_SECS)
+        .count()
+}
+
+/// The `events.json` of one programme.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Store {
+    pub events: BTreeMap<String, Entry>,
+}
+
+impl Store {
+    /// Reads the store: an absent file is empty, a corrupt one an error
+    /// (a pass that cannot trust it starts nothing).
+    pub fn read(path: &Path) -> io::Result<Self> {
+        match std::fs::read_to_string(path) {
+            Ok(text) => serde_json::from_str(&text).map_err(io::Error::other),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Writes it atomically: a temp file in the directory, then a rename.
+    pub fn write(&self, path: &Path) -> io::Result<()> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let text = serde_json::to_string_pretty(self).map_err(io::Error::other)?;
+        write_atomic_with_mode(path, &text, Some(0o600))
+    }
+}
+
+/// `<state>/drive`.
+pub fn dir(state_dir: &Path) -> PathBuf {
+    state_dir.join("drive")
+}
+
+/// The pass lock of a programme, beside its state directory.
+pub fn lock_path(state_dir: &Path, repo_key: &str, slug: &str) -> PathBuf {
+    dir(state_dir).join(format!("{}.lock", stem(repo_key, slug)))
+}
+
+/// A programme's state directory: `events.json`, `pass.log`, `runs/`.
+pub fn programme_dir(state_dir: &Path, repo_key: &str, slug: &str) -> PathBuf {
+    dir(state_dir).join(stem(repo_key, slug))
+}
+
+fn stem(repo_key: &str, slug: &str) -> String {
+    let clean = |text: &str| {
+        text.chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect::<String>()
+    };
+    format!("{}-{}", clean(repo_key), clean(slug))
+}
+
+/// The brief of an event's model run: the ticket file and the event are its
+/// whole context.
+pub fn brief(event: &Event, repo: &Path, slug: &str, ticket_file: &str, session: &str) -> String {
+    let repo = repo.display();
+    let id = event.ticket.as_deref().unwrap_or("?");
+    let task = match event.kind {
+        EventKind::Done => format!(
+            "The session of ticket {} reported `{}`. Read the PR; when it is merged and the ticket \
+file on origin/main reads closed, there is nothing to fold unless a follow-up it names needs a ticket. \
+File each follow-up as a ticket of the follow-ups map of the repository concerned, in your own PR, and \
+check `relais programme check` exits 0.",
+            event.ticket.as_deref().unwrap_or("?"),
+            event.detail
+        ),
+        EventKind::Held | EventKind::Ended => format!(
+            "The session of ticket {id} {what}: {detail}. Read its branch prog/{slug}/{id} and its PR, then decide: \
+when it can continue, relaunch it: `relais programme claim {slug} {id} --session {session}` then \
+`relais programme launch {slug} {id} --driver {session} --detach` (its branch holds the work; the new \
+session continues there); when it is finished, close its ticket; \
+when it needs a secret, sudo or a physical step, hold it: leave the ticket open and record `held: <reason>` in its `## Handoff` through a PR, and do not retry what you could not do. The pass reads a ticket still held after your run and records it.",
+            what = if event.kind == EventKind::Held {
+                "reported HELD"
+            } else {
+                "ended without a report"
+            },
+            detail = event.detail,
+        ),
+        EventKind::Drained => format!(
+            "Programme {slug} drained: nothing runs and nothing is ready ({}). Write the map's \
+`## Handoff` (done, held with reasons, the person's steps) in one PR and merge it; when every ticket \
+is closed or out of scope, set `status = \"done\"` in the same PR and keep its `approved` date.",
+            event.detail
+        ),
+    };
+    format!(
+        "You are a model run of the relais tick for programme {slug} (repo {repo}), session {session}. \
+Your whole context is this event and the ticket file ({ticket_file}); read the map's Destination and Notes \
+in docs/programmes/{slug}/map.md only as far as you need. Do not enter plan mode, never pass --steal, \
+touch no other programme, and file findings you make in the follow-ups map of the repository concerned.\n\n\
+Event: {kind}.\n{task}\n\nEnd your final answer with one line: `DONE <PR or none>` or `HELD <reason>`.",
+        kind = event.kind.word()
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(state: RunState, at: i64) -> Entry {
+        Entry {
+            session: "s".into(),
+            state,
+            kind: EventKind::Done,
+            ticket: Some("t1".into()),
+            started_at: at,
+            pid: None,
+            process_start: None,
+            emitted: false,
+            stale_said: false,
+        }
+    }
+
+    fn no_env(_: &str) -> Option<String> {
+        None
+    }
+
+    #[test]
+    fn a_done_report_of_an_open_ticket_is_one_event_and_a_closed_ticket_none() {
+        let open = launch_event("s1", "t1", "done", Some("done"), "DONE 5", true).unwrap();
+        assert_eq!(open.kind, EventKind::Done);
+        assert_eq!(open.key, "s1");
+        assert!(launch_event("s1", "t1", "done", Some("done"), "DONE 5", false).is_none());
+        assert!(launch_event("s1", "t1", "running", None, "", true).is_none());
+    }
+
+    #[test]
+    fn held_and_ended_launches_are_events() {
+        assert_eq!(
+            launch_event("s", "t", "held", Some("held"), "HELD x", true)
+                .unwrap()
+                .kind,
+            EventKind::Held
+        );
+        assert_eq!(
+            launch_event("s", "t", "ended", None, "no report", true)
+                .unwrap()
+                .kind,
+            EventKind::Ended
+        );
+    }
+
+    #[test]
+    fn the_drained_key_changes_with_the_ticket_sets() {
+        let a: BTreeSet<String> = ["t1".to_string()].into();
+        let b: BTreeSet<String> = ["t2".to_string()].into();
+        let none = BTreeSet::new();
+        assert_ne!(drained_key(&a, &b), drained_key(&none, &b));
+        assert_eq!(drained_key(&a, &b), drained_key(&a, &b));
+    }
+
+    #[test]
+    fn the_small_model_is_for_done_and_a_bad_override_names_its_variable() {
+        assert_eq!(model_for(EventKind::Done, &no_env).unwrap(), "haiku");
+        assert_eq!(model_for(EventKind::Held, &no_env).unwrap(), "opus");
+        assert_eq!(model_for(EventKind::Drained, &no_env).unwrap(), "opus");
+        let env = |name: &str| (name == LARGE_MODEL_ENV).then(|| "sonnet-5-5".to_string());
+        assert_eq!(model_for(EventKind::Ended, &env).unwrap(), "sonnet-5-5");
+        let bad = |name: &str| (name == SMALL_MODEL_ENV).then(|| "no way; rm".to_string());
+        let error = model_for(EventKind::Done, &bad).unwrap_err();
+        assert!(error.contains(SMALL_MODEL_ENV), "{error}");
+    }
+
+    #[test]
+    fn a_present_key_starts_nothing_but_a_dead_pending_one_runs_again() {
+        let dead = |_: &Entry| false;
+        let live = |_: &Entry| true;
+        assert_eq!(decide(None, &dead), Decision::Run);
+        let started = entry(RunState::Started, 0);
+        assert_eq!(decide(Some(&started), &dead), Decision::Skip);
+        let pending = entry(RunState::Pending, 0);
+        assert_eq!(decide(Some(&pending), &dead), Decision::Run);
+        assert_eq!(decide(Some(&pending), &live), Decision::Skip);
+    }
+
+    #[test]
+    fn runs_in_a_rolling_day_count_only_the_recent() {
+        let mut events = BTreeMap::new();
+        events.insert("a".into(), entry(RunState::Started, 100));
+        events.insert("b".into(), entry(RunState::Started, 100 + DAY_SECS));
+        assert_eq!(runs_in_day(&events, 200 + DAY_SECS), 1);
+        assert_eq!(runs_in_day(&events, 200), 2);
+    }
+
+    #[test]
+    fn the_store_round_trips_atomically_and_an_absent_file_is_empty() {
+        let dir = std::env::temp_dir().join(format!("relais-drive-store-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("p").join("events.json");
+        assert_eq!(Store::read(&path).unwrap(), Store::default());
+        let mut store = Store::default();
+        store.events.insert("k".into(), entry(RunState::Pending, 7));
+        store.write(&path).unwrap();
+        assert_eq!(Store::read(&path).unwrap(), store);
+        std::fs::write(&path, "{ not json").unwrap();
+        assert!(Store::read(&path).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn state_paths_are_one_flat_name_per_programme() {
+        let state = Path::new("/s");
+        assert_eq!(
+            lock_path(state, "repo/x", "a b"),
+            Path::new("/s/drive/repo_x-a_b.lock")
+        );
+        assert_eq!(programme_dir(state, "r", "p"), Path::new("/s/drive/r-p"));
+    }
+
+    #[test]
+    fn the_brief_names_the_event_and_the_ticket_and_ends_with_the_report_line() {
+        let event = Event {
+            key: "s1".into(),
+            kind: EventKind::Ended,
+            ticket: Some("t3".into()),
+            detail: "no report".into(),
+        };
+        let text = brief(
+            &event,
+            Path::new("/r"),
+            "prog",
+            "docs/programmes/prog/t3.md",
+            "sess",
+        );
+        assert!(text.contains("t3"));
+        assert!(text.contains("ended without a report"));
+        assert!(text.contains("DONE <PR or none>"));
+        let drained = Event {
+            key: "d".into(),
+            kind: EventKind::Drained,
+            ticket: None,
+            detail: "open: none".into(),
+        };
+        assert!(brief(&drained, Path::new("/r"), "prog", "map.md", "sess").contains("## Handoff"));
+    }
+}

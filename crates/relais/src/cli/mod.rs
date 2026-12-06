@@ -50,14 +50,16 @@ use self::outcome::{exit_code, CliError, CliOutcome};
 use self::plan::{plan_command, PlanFormat};
 use self::programme::{
     capacity_command as programme_capacity_command, check_command as programme_check_command,
-    claim_command as programme_claim_command, frontier_command as programme_frontier_command,
-    launch_command as programme_launch_command, launches_command as programme_launches_command,
-    list_command as programme_list_command, next_command as programme_next_command,
-    release_command as programme_release_command, session_command as programme_session_command,
-    show_command as programme_show_command, wait_command as programme_wait_command,
+    claim_command as programme_claim_command, drive_command as programme_drive_command,
+    frontier_command as programme_frontier_command, launch_command as programme_launch_command,
+    launches_command as programme_launches_command, list_command as programme_list_command,
+    next_command as programme_next_command, release_command as programme_release_command,
+    session_command as programme_session_command, show_command as programme_show_command,
+    tick_command as programme_tick_command, wait_command as programme_wait_command,
     warn_next_claim_deprecated as programme_warn_next_claim_deprecated,
-    watch_command as programme_watch_command, Fetch, Format, LaunchArgs as ProgrammeLaunchArgs,
-    LaunchesArgs as ProgrammeLaunchesArgs, Listing, WatchArgs as ProgrammeWatchArgs,
+    watch_command as programme_watch_command, DriveArgs as ProgrammeDriveArgs, Fetch, Format,
+    LaunchArgs as ProgrammeLaunchArgs, LaunchesArgs as ProgrammeLaunchesArgs, Listing,
+    WatchArgs as ProgrammeWatchArgs,
 };
 use self::protocol::{announce_unstarted, open_protocol};
 use self::recipe::{
@@ -645,6 +647,11 @@ pub(crate) enum ProgrammeCommand {
         /// is found here, and `--end-dead` never frees its claim
         #[arg(long)]
         actor: bool,
+        /// Start the session and return at once, printing `started <id>`:
+        /// nothing waits, and the claim stays with the session until
+        /// `drive` (or `wait`) reads its end
+        #[arg(long)]
+        detach: bool,
         /// Machine-readable output
         #[arg(long)]
         json: bool,
@@ -775,6 +782,51 @@ pub(crate) enum ProgrammeCommand {
         /// priority, demand, cushion, yielded_to}
         #[arg(long)]
         json: bool,
+    },
+    /// One pass of the drive loop over a programme (or `--all`), as the tick
+    /// runs it: claim and start the ready tickets detached, and start one
+    /// fresh model run per event
+    ///
+    /// Holds the programme's drive lock for the pass (a busy lock skips it).
+    /// Starts nothing while `relais orchestrator stop` is in force, the map
+    /// is not approved or standing, or its `pause` holds. A pass that finds
+    /// no free slot does nothing. `--all` runs every eligible map under the
+    /// root in the tick's order. Exit 0 for a pass or a refusal, 1 when a
+    /// pass failed, 2 on a usage error.
+    Drive {
+        /// The programme's slug (or `--all`)
+        #[arg(required_unless_present = "all")]
+        slug: Option<String>,
+        /// Every eligible programme under the root, instead of one
+        #[arg(long, conflicts_with_all = ["slug", "dir"])]
+        all: bool,
+        /// With `--all`: the directory whose repositories hold the maps
+        /// (default: `RELAIS_PROGRAMME_ROOT`, else the current repository's
+        /// parent)
+        #[arg(long, requires = "all")]
+        root: Option<PathBuf>,
+        /// A directory inside the map's repository (default: the current one)
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// Read origin as the last fetch left it
+        #[arg(long)]
+        no_fetch: bool,
+        /// Print what a pass would do; start nothing and write nothing
+        #[arg(long)]
+        dry_run: bool,
+        /// Machine-readable output
+        #[arg(long)]
+        json: bool,
+    },
+    /// What the launchd job runs: `watch --all --end-dead --resume`, then
+    /// `drive --all` even if the watch failed
+    Tick {
+        /// The directory whose repositories hold the maps
+        #[arg(long)]
+        root: Option<PathBuf>,
+        /// Print what the drive would do; the watch still acts
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Delete this session's claim on a ticket
     Release {
@@ -1981,6 +2033,7 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 model,
                 permission_mode,
                 actor,
+                detach,
                 json,
             } => programme_launch_command(&ProgrammeLaunchArgs {
                 slug: &slug,
@@ -1990,6 +2043,7 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 model: model.as_deref(),
                 permission_mode: &permission_mode,
                 actor,
+                detach,
                 format: Format::from_json_flag(json),
             }),
             ProgrammeCommand::Launches {
@@ -2029,6 +2083,25 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
             }),
             ProgrammeCommand::Capacity { dir, ready, json } => {
                 programme_capacity_command(dir.as_deref(), ready, Format::from_json_flag(json))
+            }
+            ProgrammeCommand::Drive {
+                slug,
+                all: _,
+                root,
+                dir,
+                no_fetch,
+                dry_run,
+                json,
+            } => programme_drive_command(&ProgrammeDriveArgs {
+                slug: slug.as_deref(),
+                root: root.as_deref(),
+                dir: dir.as_deref(),
+                fetch: Fetch::from_no_fetch_flag(no_fetch),
+                dry_run,
+                format: Format::from_json_flag(json),
+            }),
+            ProgrammeCommand::Tick { root, dry_run } => {
+                programme_tick_command(root.as_deref(), dry_run)
             }
             ProgrammeCommand::Release {
                 slug,

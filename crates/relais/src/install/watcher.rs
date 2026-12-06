@@ -1,6 +1,7 @@
-//! The launchd job that runs `relais programme watch --all --end-dead
-//! --resume` every minute (drive-only t22): its plist, where it goes, which
-//! `relais` it names, and the `launchctl` calls that load and unload it.
+//! The launchd job that runs `relais programme tick` every minute (drive-only
+//! t22, fleet-orchestrator t27): the watch, then the drive of every eligible
+//! map. Its plist, where it goes, which `relais` it names, and the
+//! `launchctl` calls that load and unload it.
 //! macOS only; the CLI refuses elsewhere and names what to schedule.
 
 use std::ffi::OsStr;
@@ -19,14 +20,19 @@ pub const OWNED_MARK: &str = "<!-- relais-owned -->";
 pub const LAUNCHCTL_ENV: &str = "RELAIS_LAUNCHCTL";
 
 /// What the job runs after the `relais` binary.
-pub const WATCH_ARGS: [&str; 5] = ["programme", "watch", "--all", "--end-dead", "--resume"];
+pub const TICK_ARGS: [&str; 2] = ["programme", "tick"];
 
 /// How often launchd starts the job.
 pub const INTERVAL_SECS: u32 = 60;
 
 /// The variables the job keeps from the install's environment, when set,
 /// after `PATH`: launchd starts a job with almost none of them.
-pub const KEPT_ENV: [&str; 3] = ["RELAIS_STATE_DIR", "CLAUDE_CONFIG_DIR", "RELAIS_LAUNCHER"];
+pub const KEPT_ENV: [&str; 4] = [
+    "RELAIS_STATE_DIR",
+    "CLAUDE_CONFIG_DIR",
+    "RELAIS_LAUNCHER",
+    "RELAIS_PROGRAMME_ROOT",
+];
 
 /// `~/Library/LaunchAgents/relais.programme-watch.plist`.
 pub fn plist_path(home: &Path) -> PathBuf {
@@ -65,7 +71,7 @@ impl Job {
     /// The command line the job runs, for messages.
     pub fn command_line(&self) -> String {
         std::iter::once(self.relais.display().to_string())
-            .chain(WATCH_ARGS.iter().map(|arg| (*arg).to_string()))
+            .chain(TICK_ARGS.iter().map(|arg| (*arg).to_string()))
             .collect::<Vec<_>>()
             .join(" ")
     }
@@ -94,7 +100,7 @@ pub fn render(job: &Job) -> String {
         "    <string>{}</string>\n",
         xml(&job.relais.to_string_lossy())
     ));
-    for arg in WATCH_ARGS {
+    for arg in TICK_ARGS {
         out.push_str(&format!("    <string>{arg}</string>\n"));
     }
     out.push_str("  </array>\n");
@@ -287,7 +293,7 @@ mod tests {
         assert!(text.contains(OWNED_MARK));
         assert!(text.contains("<string>relais.programme-watch</string>"));
         assert!(text.contains(
-            "    <string>/usr/local/bin/relais</string>\n    <string>programme</string>\n    <string>watch</string>\n    <string>--all</string>\n    <string>--end-dead</string>\n    <string>--resume</string>\n"
+            "    <string>/usr/local/bin/relais</string>\n    <string>programme</string>\n    <string>tick</string>\n"
         ));
         assert!(text.contains("<key>StartInterval</key>\n  <integer>60</integer>"));
         assert!(text.contains("<key>AbandonProcessGroup</key>\n  <true/>"));
@@ -299,10 +305,7 @@ mod tests {
             text.contains("<string>/s &amp; &lt;t&gt;</string>"),
             "{text}"
         );
-        assert_eq!(
-            job().command_line(),
-            "/usr/local/bin/relais programme watch --all --end-dead --resume"
-        );
+        assert_eq!(job().command_line(), "/usr/local/bin/relais programme tick");
         let plutil = Path::new("/usr/bin/plutil");
         if plutil.exists() {
             let dir = greenlift_core::test_support::temp_dir("watcher-plist");

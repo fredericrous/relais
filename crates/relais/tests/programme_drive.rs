@@ -1,0 +1,409 @@
+//! `relais programme drive`: one pass of the drive loop, through the real
+//! binary on a fixture repository with a bare origin and a fake `claude` on
+//! `PATH` (never `RELAIS_LAUNCHER`, which would make every session an
+//! actor). Every run pins `RELAIS_STATE_DIR`, `RELAIS_CONFIG_DIR`,
+//! `GREENGATE_HOST_SLOTS` and `GREENHARNESS_SLOT_DIR` to scratch values.
+#![cfg(unix)]
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::time::{Duration, Instant};
+
+use greenlift_core::git::git_command;
+use greenlift_core::test_support::{short_temp_dir, TempDir};
+use serde_json::Value;
+
+const BIN: &str = env!("CARGO_BIN_EXE_relais");
+
+const MAP: &str = "+++\nstatus = \"approved\"\napproved = \"2026-12-06\"\n+++\n# Demo\n\n## Destination\n\nShip it.\n\n## Notes\n\nNone.\n\n## Decisions so far\n\nNone.\n\n## Not yet specified\n\nNone.\n\n## Out of scope\n\nNone.\n";
+
+/// The fake `claude`: a ticket session answers by its ticket id (t1 `DONE`,
+/// t2 no report, t3 `HELD`); a model run of the tick records its model and
+/// event and answers `DONE none`.
+const FAKE: &str = r#"#!/bin/sh
+brief=""
+model=""
+sid=""
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "-p" ]; then brief="$a"; fi
+  if [ "$prev" = "--model" ]; then model="$a"; fi
+  if [ "$prev" = "--session-id" ]; then sid="$a"; fi
+  prev="$a"
+done
+case "$brief" in
+  "You are a model run of the relais tick"*)
+    printf '%s\t%s\n' "$model" "$(printf '%s' "$brief" | sed -n 's/^Event: \([a-z]*\)\..*/\1/p' | head -1)" >> "$FAKE_DIR/runs"
+    printf '{"type":"result","is_error":false,"session_id":"%s","result":"done\\nDONE none"}\n' "$sid"
+    ;;
+  *"Do ticket t1 "*) printf '{"type":"result","is_error":false,"session_id":"%s","result":"finished\\nDONE 11"}\n' "$sid" ;;
+  *"Do ticket t3 "*) printf '{"type":"result","is_error":false,"session_id":"%s","result":"stuck\\nHELD needs a secret"}\n' "$sid" ;;
+  *) printf '{"type":"result","is_error":false,"session_id":"%s","result":"I stopped"}\n' "$sid" ;;
+esac
+exit 0
+"#;
+
+fn git(dir: &Path, args: &[&str]) {
+    let out = git_command(dir)
+        .args([
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .output()
+        .expect("git runs");
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+fn ticket(status: &str, blocked_by: &str, name: &str) -> String {
+    format!(
+        "+++\ntype = \"task\"\nmode = \"afk\"\nstatus = \"{status}\"\nblocked_by = [{blocked_by}]\n+++\n# {name}\n\n## Question\n\nWhich?\n"
+    )
+}
+
+struct World {
+    _scratch: TempDir,
+    root: PathBuf,
+    state: PathBuf,
+    bin_dir: PathBuf,
+    out: PathBuf,
+}
+
+impl World {
+    fn new(tag: &str) -> Self {
+        let scratch = short_temp_dir(&format!("drive-{tag}"));
+        let root = scratch.to_path_buf();
+        let state = root.join("state");
+        for sub in ["state", "config", "slots", "bin", "fake-out"] {
+            std::fs::create_dir_all(root.join(sub)).expect("scratch dir");
+        }
+        std::fs::set_permissions(root.join("slots"), std::fs::Permissions::from_mode(0o700))
+            .expect("slot dir mode");
+        let repo = root.join("alpha");
+        let dir = repo.join("docs/programmes/p");
+        std::fs::create_dir_all(&dir).expect("programme dir");
+        git(&repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(dir.join("map.md"), MAP).expect("map");
+        for (id, text) in [
+            ("t1", ticket("open", "", "One")),
+            ("t2", ticket("open", "", "Two")),
+            ("t3", ticket("open", "", "Three")),
+            ("t4", ticket("open", "\"t1\"", "Four, blocked by One")),
+        ] {
+            std::fs::write(dir.join(format!("{id}.md")), text).expect("ticket");
+        }
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-q", "-m", "init"]);
+        let origin = root.join("origin.git");
+        git(
+            &root,
+            &[
+                "clone",
+                "-q",
+                "--bare",
+                repo.to_str().expect("utf8"),
+                origin.to_str().expect("utf8"),
+            ],
+        );
+        git(
+            &repo,
+            &["remote", "add", "origin", origin.to_str().expect("utf8")],
+        );
+        git(&repo, &["fetch", "-q", "origin"]);
+        git(&repo, &["remote", "set-head", "origin", "main"]);
+        let fake = root.join("bin/claude");
+        std::fs::write(&fake, FAKE).expect("fake");
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        Self {
+            out: root.join("fake-out"),
+            bin_dir: root.join("bin"),
+            _scratch: scratch,
+            root,
+            state,
+        }
+    }
+
+    fn repo(&self) -> PathBuf {
+        self.root.join("alpha")
+    }
+
+    fn map_dir(&self) -> PathBuf {
+        self.repo().join("docs/programmes/p")
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(BIN);
+        for (key, _) in std::env::vars_os() {
+            let name = key.to_string_lossy();
+            if name.starts_with("RELAIS_") || name.starts_with("CLAUDE") {
+                command.env_remove(&key);
+            }
+        }
+        let path = format!(
+            "{}:{}",
+            self.bin_dir.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        command
+            .current_dir(self.repo())
+            .env("PATH", path)
+            .env("RELAIS_STATE_DIR", &self.state)
+            .env("RELAIS_CONFIG_DIR", self.root.join("config"))
+            .env("GREENGATE_HOST_SLOTS", "4")
+            .env("GREENHARNESS_SLOT_DIR", self.root.join("slots"))
+            .env("FAKE_DIR", &self.out)
+            .arg("programme")
+            .args(args);
+        command
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        self.command(args).output().expect("relais runs")
+    }
+
+    fn drive(&self, extra: &[&str]) -> Output {
+        let dir = self.map_dir();
+        let mut args = vec!["drive", "p", "--dir", dir.to_str().expect("utf8")];
+        args.extend_from_slice(extra);
+        self.run(&args)
+    }
+
+    /// Waits until `count` launch results exist and their sessions ended.
+    fn wait_for_results(&self, count: usize) {
+        let launches = self.state.join("launches");
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let done = std::fs::read_dir(&launches)
+                .map(|entries| {
+                    entries
+                        .flatten()
+                        .filter(|e| e.path().extension().is_some_and(|x| x == "exit"))
+                        .count()
+                })
+                .unwrap_or(0);
+            if done >= count {
+                return;
+            }
+            assert!(Instant::now() < deadline, "the fake sessions did not end");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    fn runs(&self) -> String {
+        std::fs::read_to_string(self.out.join("runs")).unwrap_or_default()
+    }
+
+    fn wait_for_runs(&self, lines: usize) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while self.runs().lines().count() < lines {
+            assert!(Instant::now() < deadline, "no model run: {:?}", self.runs());
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+#[test]
+fn a_pass_launches_the_ready_tickets_and_leaves_the_blocked_one() {
+    let world = World::new("launch");
+    let out = world.drive(&[]);
+    let stdout = text(&out.stdout);
+    assert!(out.status.success(), "{stdout}\n{}", text(&out.stderr));
+    for id in ["t1", "t2", "t3"] {
+        assert!(stdout.contains(&format!("launched {id}")), "{stdout}");
+    }
+    assert!(!stdout.contains("t4"), "t4 is blocked: {stdout}");
+    assert!(stdout.contains("pass: 3 launched"), "{stdout}");
+}
+
+#[test]
+fn the_stop_file_starts_nothing() {
+    let world = World::new("stop");
+    let mut orchestrator = Command::new(BIN);
+    orchestrator
+        .env("RELAIS_STATE_DIR", &world.state)
+        .env("RELAIS_CONFIG_DIR", world.root.join("config"))
+        .args(["orchestrator", "stop", "--reason", "test"]);
+    assert!(orchestrator.output().expect("stop").status.success());
+    let out = world.drive(&[]);
+    let stdout = text(&out.stdout);
+    assert!(out.status.success(), "{stdout}");
+    assert!(stdout.contains("idle: stopped"), "{stdout}");
+    assert!(!stdout.contains("launched"), "{stdout}");
+    assert!(
+        !world.state.join("launches").exists()
+            || std::fs::read_dir(world.state.join("launches"))
+                .expect("dir")
+                .next()
+                .is_none()
+    );
+}
+
+#[test]
+fn a_pause_and_a_proposed_map_start_nothing() {
+    let world = World::new("pause");
+    let map = world.map_dir().join("map.md");
+    let text_now = std::fs::read_to_string(&map).expect("map");
+    std::fs::write(
+        &map,
+        text_now.replace(
+            "approved = \"2026-12-06\"\n",
+            "approved = \"2026-12-06\"\npause = { reason = \"wait\", until = \"2099-01-01\" }\n",
+        ),
+    )
+    .expect("pause");
+    git(&world.repo(), &["commit", "-q", "-am", "pause"]);
+    git(&world.repo(), &["push", "-q", "origin", "main"]);
+    let out = world.drive(&[]);
+    let stdout = text(&out.stdout);
+    assert!(stdout.contains("idle: paused"), "{stdout}");
+    assert!(!stdout.contains("launched"), "{stdout}");
+}
+
+#[test]
+fn a_second_pass_while_the_lock_is_held_does_nothing() {
+    let world = World::new("lock");
+    // Take the lock the way a pass does, then drive.
+    let launches_probe = world.drive(&["--dry-run"]);
+    assert!(launches_probe.status.success());
+    let drive_dir = world.state.join("drive");
+    let lock = std::fs::read_dir(&drive_dir)
+        .expect("the first pass created the drive directory")
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.extension().is_some_and(|x| x == "lock"))
+        .expect("a lock file");
+    let held = greenlift_core::procs::LockFile::try_acquire_private(&lock)
+        .expect("lock io")
+        .expect("free");
+    let out = world.drive(&[]);
+    let stdout = text(&out.stdout);
+    assert!(out.status.success(), "{stdout}");
+    assert!(stdout.contains("idle: busy"), "{stdout}");
+    drop(held);
+}
+
+#[test]
+fn reports_and_an_ended_session_become_one_model_run_each_and_only_once() {
+    let world = World::new("events");
+    let first = world.drive(&[]);
+    assert!(first.status.success(), "{}", text(&first.stderr));
+    world.wait_for_results(3);
+    // t1 reported DONE (still open on origin: nobody merged it), t2 ended
+    // without a report, t3 reported HELD: three events, three runs.
+    let second = world.drive(&[]);
+    let stdout = text(&second.stdout);
+    assert!(
+        second.status.success(),
+        "{stdout}\n{}",
+        text(&second.stderr)
+    );
+    assert!(stdout.contains("event done t1 -> haiku"), "{stdout}");
+    assert!(stdout.contains("event ended t2 -> opus"), "{stdout}");
+    assert!(stdout.contains("event held t3 -> opus"), "{stdout}");
+    world.wait_for_runs(3);
+    let runs = world.runs();
+    assert_eq!(
+        runs.lines().filter(|l| l.starts_with("haiku")).count(),
+        1,
+        "{runs}"
+    );
+    assert_eq!(
+        runs.lines().filter(|l| l.starts_with("opus")).count(),
+        2,
+        "{runs}"
+    );
+    // A third pass over the same launches starts no further run.
+    let third = world.drive(&[]);
+    assert!(
+        text(&third.stdout).contains("idle") || !text(&third.stdout).contains("event "),
+        "{}",
+        text(&third.stdout)
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(world.runs().lines().count(), 3, "{}", world.runs());
+}
+
+#[test]
+fn a_pending_key_with_no_process_is_retried_once() {
+    let world = World::new("pending");
+    let first = world.drive(&[]);
+    assert!(first.status.success());
+    world.wait_for_results(3);
+    // Seed a pending key for t1's launch by hand, as a crash would leave it.
+    let launches = world.state.join("launches");
+    let t1_session = std::fs::read_dir(&launches)
+        .expect("launches")
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+        .find(|e| std::fs::read_to_string(e.path()).is_ok_and(|t| t.contains("DONE 11")))
+        .map(|e| {
+            e.path()
+                .file_stem()
+                .expect("stem")
+                .to_string_lossy()
+                .into_owned()
+        })
+        .expect("t1's result");
+    let drive_dir = std::fs::read_dir(world.state.join("drive"))
+        .expect("drive")
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.is_dir())
+        .expect("programme state dir");
+    let store = serde_json::json!({"events": {
+        t1_session.clone(): {
+            "session": "00000000-0000-4000-8000-000000000001",
+            "state": "pending", "kind": "done", "ticket": "t1",
+            "started_at": 0, "pid": null, "process_start": null
+        }
+    }});
+    std::fs::write(drive_dir.join("events.json"), store.to_string()).expect("seed");
+    let out = world.drive(&[]);
+    assert!(
+        text(&out.stdout).contains("event done t1"),
+        "{}",
+        text(&out.stdout)
+    );
+    world.wait_for_runs(1);
+    let again = world.drive(&[]);
+    assert!(
+        !text(&again.stdout).contains("event done t1"),
+        "{}",
+        text(&again.stdout)
+    );
+    let value: Value = serde_json::from_str(
+        &std::fs::read_to_string(drive_dir.join("events.json")).expect("store"),
+    )
+    .expect("json");
+    assert_eq!(value["events"][&t1_session]["state"], "started", "{value}");
+}
+
+#[test]
+fn a_bad_model_override_refuses_naming_the_variable() {
+    let world = World::new("model");
+    let dir = world.map_dir();
+    let mut command = world.command(&["drive", "p", "--dir", dir.to_str().expect("utf8")]);
+    command.env("RELAIS_DRIVE_LARGE_MODEL", "not a model");
+    let out = command.output().expect("runs");
+    assert!(!out.status.success());
+    assert!(
+        text(&out.stderr).contains("RELAIS_DRIVE_LARGE_MODEL"),
+        "{}",
+        text(&out.stderr)
+    );
+}

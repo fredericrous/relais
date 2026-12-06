@@ -173,7 +173,7 @@ Resolution.
 
 ## Resume a programme
 
-A programme is run only by a driver. A request to work a ticket,
+A programme is run only by the tick's drive. A request to work a ticket,
 to say what is next or to resume a programme drives that programme: there is
 no session that works one ticket on its own, and no `next:` prompt names one
 ticket. A ticket the person names starts first among the ready ones.
@@ -189,254 +189,55 @@ ticket. A ticket the person names starts first among the ready ones.
    `git show <ref>:docs/programmes/<slug>/map.md` in the repository, since
    the file may be absent on disk. Done when the Destination, Notes and
    Handoff are read.
-2. **Drive it.** Run the loop below from its step 0. Every line that
-   resumes work names the programme to drive, as `resume <repo> <slug>
-   drive: <ticket ids>`.
+2. **Drive it.** Run `relais programme drive <slug> --dir <dir>`, as the
+   tick does. Every line that resumes work names the programme to drive, as
+   `resume <repo> <slug> drive: <ticket ids>`.
 
 ## Drive a programme
 
 Once the person approves a programme, that approval covers its tickets: no
 ticket plan is approved again, and no `next:` prompt waits for the person.
-One **driver** session runs the map: it claims, starts each
-ready ticket as its own independent session with `relais programme launch`,
-folds what the sessions report into the map, and clears itself whenever its
-context passes a bound, with sessions still running. A ticket session is
-never the driver's subagent: it outlives the driver and has its own working
-directory. The panel and the implementation review still run on every
-ticket; their recorded verdicts are the audit record.
+Relais drives it. The tick, a launchd job that runs `relais programme tick`
+every minute, runs `relais programme drive` over every approved or standing,
+unpaused map, so no driver session exists: no lease, no capacity wait and no
+200k clear. A person who drives by hand runs the same command, the same code
+and the same lock:
 
-### The loop
+```bash
+relais programme drive <slug> --dir <dir>      # one pass; --all for every map
+relais programme drive <slug> --dry-run        # what a pass would do
+```
 
-0. **Check the source.** Run `relais programme list --json`. The map's
-   `source` must be a ref, not `working-tree`: a checkout with local
-   programme work ignores the closures on origin. Otherwise stop with one
-   line, `cannot drive <map dir>: local programme work in <checkout>; land
-   or push it, then drive again`.
+One pass, under the programme's drive lock (a busy lock skips the pass):
 
-   Also refuse, before any claim, a map whose `relais programme list --json`
-   `status` is not approved, standing or legacy: stop with one line naming
-   the status, `cannot drive <map dir>: map is <status>` (proposed and
-   abandoned are the usual ones). A paused map is the same refusal:
-   `relais programme next --from <repo>:<slug>` prints `parked: paused`
-   (it wins over `parked: next due <date>`) and the driver stops with
-   `safe to /clear; parked: paused`; the watcher resumes nothing of it.
+- it starts nothing while `relais orchestrator stop` is in force, when the
+  map is not approved or standing (a map with no front matter stays a hand
+  drive), when its `pause` holds, or when the map's `source` is the working
+  tree instead of a ref;
+- it reads the launches, releases the claim of each ended one, and turns a
+  `DONE <PR>`, a `HELD <reason>` or a session that ended with no report into
+  one event;
+- it reads the frontier and `relais programme capacity`, claims each ready
+  ticket the capacity allows and starts it with `relais programme launch
+  --detach`. A pass that finds no free slot does nothing; the next tick tries
+  again. A ticket session is never a subagent: it outlives the pass and has
+  its own working directory. The panel and the implementation review still
+  run on every ticket; their recorded verdicts are the audit record;
+- a model runs only for an event, as one fresh `claude -p` with the ticket
+  file and the event as its whole context: a `DONE` goes to the small model
+  (fold the closure, file the follow-ups), a `HELD`, a session that ended with
+  no report and a drained map go to the larger one (read the branch and the PR,
+  then relaunch, close or hold with a reason; write the closing `## Handoff`
+  PR and, when every ticket is closed, `status = "done"`). Both are named by
+  `RELAIS_DRIVE_SMALL_MODEL` and `RELAIS_DRIVE_LARGE_MODEL`. At most 3 model
+  runs a pass and 20 a day per programme;
+- a ticket still held after its run is appended as `ticket_held` to
+  `<state>/orchestrator/events.jsonl`, which pages the person.
 
-   Then adopt what runs: `relais programme launches <slug> --dir <dir>
-   --json --prune` lists the sessions `relais programme launch` started for
-   this programme, whichever driver started them, newest per ticket (the
-   driver's own claims are left out), and afterwards deletes the files of
-   closed tickets and of launches that ended with no report over 7 days ago.
-   Read each row's `state`:
-   - `running`: this driver's session from now on. It counts against
-     capacity (step 2) and gets one background `relais programme wait
-     <slug> <id> --dir <dir>` call, read like a launch's end (step 3);
-   - `done` or `held`: fold the report as a launch's (step 4);
-   - `ended`: list the ticket as held, with the row's `reason` and
-     `claude --resume <session>`;
-   - `unrecorded`: a live claim no launch record explains. Count it against
-     capacity and list it as held, `unrecorded, claim held`; step 1's
-     `relais programme watch` frees it once its session is dead.
-1. **Watch, then read the frontier.** A claim holds 8 hours after its last
-   refresh; `watch` spares the driver that wait for a session that is gone.
-   At every refill, first run, in a fresh `tmp=$(mktemp -d)` removed at the
-   end of the refill:
-
-   ```bash
-   relais programme watch <slug> --dir <dir> --json --end-dead >"$tmp/watch.json" 2>"$tmp/watch.err"; rc=$?
-   ```
-
-   Parse the rows from `watch.json` only, and read the `freed` and
-   `skipped` lines from `watch.err` only. Read each `ticket` row (skip a
-   `driver` row) and print one status line per ticket, the session id in
-   full and the resume command last:
-   - `dead`: relaunch only on a `freed <session>` stderr line with no
-     `failed <session>` line beside it, never on the row's `state` alone.
-     Its tickets then have no claim: each one with no merged PR is claimed
-     and launched again (steps 2 and 3), even with a `prog/` branch, and its
-     new session continues on that branch. Under the kill switch (t23)
-     `skipped N dead driver(s): orchestrator stopped (<source>)` replaces
-     every resume, once per change, and the dead drivers are freed as usual.
-     `skipped <session>: now <state>`
-     reads as that state; `skipped <session>: now holds no claim` relaunches
-     nothing this refill (its claim went elsewhere). Any other line for it
-     (`failed`, `lock busy`), or none, prints `<ticket name>: held: watch
-     unknown (claude --resume <session>)`;
-   - `silent`: print `<ticket name>: held: silent <silent_min> min (claude
-     --resume <session>)`. Its claim stays and still counts against
-     capacity; kill nothing;
-   - `alive`: its claim stands. This is the only session whose claim the
-     driver waits out, up to its 8 hours;
-   - `unknown`: print `<ticket name>: held: watch unknown (claude --resume
-     <session>)`, for the person; never relaunch it. A row with `actor:
-     true` runs in a cluster actor (no process on this host is not its
-     death): print its `resume` field instead of `claude --resume`, or
-     `no resume command recorded`;
-   - `ended`: no line here; step 0's `launches` row reports it.
-
-   `rc` 1: report the stderr lines. When `watch.json` parses, read its rows
-   as above, so only a `freed` session is relaunched; otherwise print
-   `<ticket name>: held: watch failed, <stderr line>` for each ticket a
-   claim holds and relaunch nothing. `rc` 2: a usage error in this command;
-   report it and relaunch nothing. Either way go on to the frontier: a
-   wrong `dead` would start a second session on a live ticket, a missed one
-   costs only the wait.
-
-   Then run `relais programme frontier <dir> --json`,
-   without `--no-fetch`, and parse stdout only (`[]` is nothing ready).
-   Keep the open tickets with every `blocked_by` closed, no `prog/` branch
-   (or one `watch` freed this refill) and no live claim. Skip a ticket
-   whose `due` is after today (compare the
-   date; `overdue: false` does not tell today from later), and one the
-   map's `## Handoff` or step 0 lists as held.
-2. **Claim what can start now.** Run `relais programme capacity --dir
-   <dir> --ready <n> --json` (on a standing map, without `--ready`),
-   where `<n>` counts the step 1 tickets this driver could start now and
-   has not claimed, and read `free`: the host's slot cap less the programme's
-   tickets in flight (its live claims) and the slots other sessions hold;
-   with no host slots it is 1 less the tickets in flight. A session waiting
-   on a review still holds its claim, so it still counts. `free` already
-   counts every running ticket session, launched or adopted, since each
-   holds its ticket's claim: subtract nothing more. Any other exit than 0:
-   report its stderr line and stop. Start every ready ticket the capacity
-   allows, now: never hold one back for a later clear, to avoid a
-   release-note conflict, or because a
-   Handoff names a lower cap than this rule gives. Claim only that many,
-   each with
-   `relais programme claim <slug> <id> --dir <dir>`. One session may hold
-   several claims. Read each exit status, and its stderr, since exits 1 and
-   3 each carry more than one cause:
-   - 0: launch its session (step 3).
-   - 3 with `is held by` on stderr: another live session holds it; skip it.
-   - 1 with `stayed held for` on stderr: the lock timed out; retry once,
-     then skip it this round.
-   - 2: no session id, or the ticket is not open; stop the loop and report
-     it.
-   - 8: the map is not approved (proposed, abandoned or invalid status) or
-     is paused (its `pause` key has not lifted);
-     skip the ticket, never retry.
-   - any other exit, or a 1 or 3 without those words: report the stderr
-     line and stop.
-
-   Never start a ticket whose claim did not exit 0.
-
-   **Ticket demand.** `--ready <n>` records this map's unclaimed ready
-   count as a want record, which a standing map (the follow-ups) reads: it
-   leaves that many slots free, and keeps 1 slot free while any ticket
-   driver is live with ready work (at a cap of 2 or more). A record not
-   refreshed for 5 minutes stops counting.
-   - After this round's claims, run capacity again with `--ready` set to
-     what is still unclaimed, so a launched ticket stops counting as
-     demand.
-   - While unclaimed ready work remains, rerun it every 2 minutes, also
-     while launched sessions run and past the 30-minute wait below: a
-     record left unrefreshed ages out.
-   - When the drive stops (step 7), run `relais programme capacity --dir
-     <dir> --ready 0` so its demand clears at once. A clear (step 6) keeps
-     the record: the next driver refreshes it.
-   - An exit 2 with `unexpected argument` on stderr means an older relais:
-     rerun without `--ready`, and print `ticket demand not recorded (upgrade
-     relais)` once per drive.
-   - A `relais: warning: --ready` line means the demand was not recorded
-     (the answer still holds): report it once and go on.
-   - On a standing map, `--ready` is ignored with a warning: pass none. Its
-     `--json` names the maps it leaves slots to in `yielded_to`.
-
-   With capacity 0 and ready tickets left, wait (recheck every 2 minutes,
-   at most 30 minutes, printing `waiting: <n> ready, 0 slots free`, and on
-   a standing map whose `yielded_to` is not empty, `waiting: <n> ready, 0
-   slots free (leaving slots to <slugs>)`), then report: no capacity is
-   not the end of the programme.
-3. **Launch the sessions**, one `relais programme launch <slug> <id>
-   --dir <dir>` per claimed ticket, each as its own background Bash call in
-   one message, so they run together. The command hands the driver's claim
-   to a fresh session id, starts `claude -p` on the ticket with the ticket
-   protocol below as its brief, waits, and prints the session's last
-   `DONE <PR>` or `HELD <reason>` line: its exit is the end signal. A launch
-   whose session runs in a cluster actor (a `RELAIS_LAUNCHER` program, or
-   `--actor`) is recorded as one: `watch` never judges it `dead`.
-   Read it:
-   - 0: the report is the line it printed;
-   - 1: when stderr has a `next: relais programme claim` line, nothing ran and the claim is
-     released: claim again and launch once more, then list the ticket as
-     held. When it says `lost sight of session`, the session may still run:
-     do not retry, list it as held with its `claude --resume <id>` line.
-     Any other 1: report the stderr line and list the ticket as held;
-   - 2: usage; fix the command, never retry unchanged;
-   - 3: the claim is not the driver's; nothing started, do not retry.
-     Also 3 with `orchestrator stopped (<source>)` on stderr (the kill
-     switch, t23): nothing started and the claim stays with this driver.
-     Report the stderr lines and stop the drive; `relais orchestrator
-     start` lifts the switch, and a later drive launches the ticket;
-   - 4: the session ended without a report; read the lines it printed,
-     check the branch and PR they name before the ticket is claimed or
-     launched again, and decide; `claude --resume <id>` continues it.
-
-   `relais programme wait` exits as `launch` does (0, 1, 2, 4) for a session
-   this driver did not launch, and 10 when the ticket has no launch record:
-   run `launches` again.
-
-   Print `<ticket name>: started` as each launch goes out, and one status
-   line when it ends (`closed <PR>`, or `held: <reason>` carrying the
-   `claude --resume <id>` command for exit 4). Never kill a launch's Bash
-   call, except at a clear (step 6): the session goes on and keeps the
-   claim, and the launcher's death only loses the wait.
-
-   A killed launcher leaves its session running with its result in
-   `launches/<id>.json`. Never enter plan mode while a drive runs: the
-   driver would stop.
-4. **Report and refill.** Print one status line, never a question, at each
-   change: `<ticket name>: started | closed <PR> | held: <reason>`. When an
-   session reports, fold its closure into the map (below), run step 1
-   again and start what became ready. A ticket never waits for a slower sibling: each
-   closure frees its own dependents.
-5. **Resume.** A driver after a clear adopts and never relaunches: the
-   sessions step 0 lists as `running` are waited on, never claimed or
-   launched again, and a claim on them exits 3. A ticket held by another
-   session's claim is waited on only while step 1's `watch` reports that
-   session `alive`: a `dead` one is freed and launched again, a `silent` or
-   `unknown` one is listed as held. An open ticket with a
-   `prog/` branch, no live claim, no running launch and no merged PR is
-   listed as held, with its branch, never restarted unseen. One whose
-   ticket file on that branch has a `## Handoff` (a size handoff) is claimed
-   and launched again: the new session continues from that handoff.
-6. **Clear at the bound.** When this driver's context passes 200k tokens,
-   clear at the next status line, whatever is running. There are no waves:
-   never wait for every session to report, and never hold a ready ticket
-   back for a clear.
-   - Fold what has reported, then stop each of this driver's own `relais
-     programme launch` and `relais programme wait` background calls with
-     `TaskStop`. The sessions run on and keep their claims. A call left
-     running ends during the clear-relay's countdown, starts a turn, and the
-     relay disarms;
-   - write no Handoff and open no pull request for the clear: the launch
-     records, the claims and the `prog/` branches carry the state, and the
-     next driver reads them at step 0;
-   - when the session started less than 2 minutes ago, wait until it is
-     2 minutes old: the clear-relay does not fire twice within 120 s;
-   - end the answer with the line, last:
-
-     ```
-     safe to /clear; next: `resume <repo> <slug> drive: <running and ready ticket ids>`
-     ```
-
-   The clear-relay clears and submits it; the fresh session starts this
-   loop at step 0 and adopts what runs.
-7. **Stop** when nothing is running and nothing ready is left, after the
-   reconcile. Write the Handoff in one PR, then send **one** summary: the
-   decisions the sessions took, the held tickets and why, the steps only the
-   person can run, the tickets waiting on a due date, and the programmes
-   `relais programme next --from <repo>:<slug>` lists under
-   `ready elsewhere:`, which the driver does not start: starting one is the
-   person's call. Each line names the
-   ticket by its `# ` name, its file (`docs/programmes/<slug>/<id>.md`),
-   and the exact command or edit the person runs. End with exactly one
-   closing line: work left for the person → ``safe to /clear; next: `resume <repo> <slug> drive: <ticket ids>` ``; only
-   tickets not yet due → `safe to /clear; parked: next due <date>`; the
-   map done → none. With the map done, set `status = "done"` in the
-   driver's last Handoff PR and keep the map's `approved` date. A map with
-   no front matter has none: write `approved` as the date of the map's first
-   commit (`git log --diff-filter=A --format=%as -- <map dir>/map.md`), so
-   the block passes `relais programme check`.
+The person's controls are `relais orchestrator stop` and `start`, the spend
+ceiling, and a map's `pause` key. A session with a terminal attached is the
+person's: the tick never touches it. Never enter plan mode while a drive
+runs.
 
 ### The ticket protocol
 
@@ -446,8 +247,8 @@ launch` builds its brief from this section:
 - **research**: the session runs the inspect run and lands its Resolution
   with `status = "closed"` and a `gist:` line in its Resolution, in its own
   PR, by the code protocol below with no plan: the launcher prints only the
-  session's last line, so the Resolution text cannot travel back. The driver
-  then runs step 1, so the dependents start in this drive.
+  session's last line, so the Resolution text cannot travel back. The next
+  pass then reads the closure, so the dependents start in this drive.
 - **a code or config change**: the session runs the whole `worktree-task`
   loop itself, in its own transcript, and reports only at the end. The claim
   was handed to it: it runs `relais programme claim <slug> <id> --dir <map
@@ -508,13 +309,13 @@ A ticket agent writes only its ticket file: the Decisions list is built by
 do not conflict in the map. This needs a relais newer than v0.99.0: an
 older `check` still asks for a `(<id>.md)` line under Decisions so far, and
 the agent adds it. A map's hand-written lines stay valid and are listed
-under Map notes. The driver writes
+under Map notes. The event's model run writes
 every other section. It **reconciles** each report in its own worktree:
 new tickets for the follow-ups, clarified fog removed from Not yet
 specified, tickets past the Destination ruled out with their dependents
 updated. A new ticket within the Destination runs in this drive, at most 5
 per drive; the rest are filed and listed in the summary. Then
-`relais programme check <dir>` exits 0, and step 1 runs again. An empty
+`relais programme check <dir>` exits 0. An empty
 frontier does not end the drive while fog or follow-ups are unfiled:
 fog that stays unresolved is held or ruled out of scope, with its reason.
 
