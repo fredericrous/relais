@@ -355,6 +355,9 @@ mod tests {
             None,
             "kill -9: pid gone"
         );
+        if cfg!(windows) {
+            return; // no start-time reader on Windows: only the pid check applies
+        }
         // Same pid, another process start.
         let path = file(&state_dir, SESSION).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
