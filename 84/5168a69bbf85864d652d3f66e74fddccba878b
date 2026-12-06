@@ -1,0 +1,20 @@
+greengate-provenance-v1
+commit 845168a69bbf85864d652d3f66e74fddccba878b
+tree c77eb61431d1c57fb1c20bfbd0341473ce1aae15
+canon 306bb1c5cff55bd0bf73474c18c8efee01701b30
+patch 229b750b241c546b91be3d71ac31c10d988ded3f
+plan docs/plans/2026-12-06-cut-greenlift-admission-crate.md 3024587e593ae4731d885d38da4818b2c2ac097b6ab652c0120e5c25a5bfb2db
+review reviewed e23844383d2bfabc6b7794fbe7bb0c3a47ba2eddd9a0fbaa5dd4ca775e60aa91
+code-review backend reviewed e23844383d2bfabc6b7794fbe7bb0c3a47ba2eddd9a0fbaa5dd4ca775e60aa91
+code-review lang:rust reviewed e23844383d2bfabc6b7794fbe7bb0c3a47ba2eddd9a0fbaa5dd4ca775e60aa91
+code-review architect reviewed e23844383d2bfabc6b7794fbe7bb0c3a47ba2eddd9a0fbaa5dd4ca775e60aa91
+code-review unix reviewed e23844383d2bfabc6b7794fbe7bb0c3a47ba2eddd9a0fbaa5dd4ca775e60aa91
+preview not-required
+producer greenbelay 6.23.2
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAo1JXT5hlCSpqXYfeMpAiPyynRuzifJgeTneeDoJuzI
+1l226Nw9Bax8fVQVbgurTTes53os4Wv1rTtzfFZnFiCQ==
+-----END SSH SIGNATURE-----
