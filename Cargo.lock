@@ -366,7 +366,7 @@ checksum = "d8fd01e9ba1d3a1415867a27f7bd3b181e3b660ad81ff636004fc743b5c53145"
 
 [[package]]
 name = "greenlift-core"
-version = "0.103.0"
+version = "0.104.0"
 dependencies = [
  "chrono",
  "globset",
@@ -381,7 +381,7 @@ dependencies = [
 
 [[package]]
 name = "greenlift-policy"
-version = "0.103.0"
+version = "0.104.0"
 dependencies = [
  "chrono",
  "greenlift-core",
@@ -670,7 +670,7 @@ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
 name = "relais"
-version = "0.103.0"
+version = "0.104.0"
 dependencies = [
  "amont-quiet",
  "chrono",
