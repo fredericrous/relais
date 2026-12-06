@@ -105,24 +105,25 @@ Each finding, and where rubric v8 sends it:
 
 ## Phases
 
-- [ ] Phase 1 — edit the feature files: `features/work-programme-tickets.md`, `features/set-up-relais.md`, `features/run-a-task-verified.md`, `features/confirm-holdouts.md`
+- [x] Phase 1 — edit the feature files: `features/work-programme-tickets.md`, `features/set-up-relais.md`, `features/run-a-task-verified.md`, `features/confirm-holdouts.md`
 - [ ] Phase 2 — close the ticket in decisions: `docs/programmes/feature-map/t20-relais-surface-drift.md`
 
 ## Verification
 
-- `greencrag check -C <relais worktree>` (greencrag built from its
-  `origin/main`, `8c50fc6`) → `ok`, exit 0.
-- `greencrag check -C <relais worktree> --surfaces <list>`, the list being the
-  P6 list with its `cli:` keys regenerated on relais `main` by
-  `surfaces_cli.py` (71 keys, identical to the pin's; `git diff 81714901f
-  origin/main` touches one docs file only) → `ok`, exit 0.
-- Same check before the edit → the 7 findings, exit 1 (the red run).
-- Independently review the three event Scenarios and affected tool Scenarios
-  and Rules against current consent code: bypass onboarding accepts proposed
-  checks, bypass trust writes no grant, and bypass holdouts remain unconfirmed.
-  Record code evidence for each; surface-key coverage alone cannot establish
-  that the documented outcomes are true.
-- Immediately before merge, regenerate the list on the then-current relais `origin/main` and re-run the check → `ok`, exit 0.
+Observed 2026-12-06, greencrag built from its `origin/main` `8c50fc6`, relais
+`origin/main` `ae585a1d7` (the branch base), input → expected → actual:
+
+- `greencrag check -C <relais worktree>` → `ok`, exit 0 → `ok`, exit 0.
+- `greencrag check -C <relais worktree> --surfaces <list>`, the list being the P6 list with its `cli:` keys regenerated on relais `origin/main` by `surfaces_cli.py` (71 keys, identical to the pin's; `git diff 81714901f origin/main` touches one docs file only) → `ok`, exit 0 → `ok`, exit 0 on the reviewed tree `f688a054`.
+- Same check before the edit → the 7 findings, exit 1 → exactly the 7, exit 1.
+- The three bypass outcomes against current code → each holds: onboarding takes the proposed checks without a dialog and commits the policy with no grant (`consent.ts:205`, `:517-530`), and with no proposed check the dialog still opens (`:553-556`); trust writes no grant (`:326-327`, `bypassReady` `:193`); holdouts stay unconfirmed, an automatic one skipped and a named one blocking (`:397-398`, `crates/relais/src/runner/preflight.rs:748`).
+- The programme Rules → backed by `relais programme launch --help` (the session keeps its claim when the waiting stops), `watch --help` (`--end-dead` frees dead claims as SessionEnd would) and `launches --help` (`--prune` deletes finished records only).
+
+The merge-time re-check on the then-current relais `origin/main` is a pull-request step, in its body.
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes, round 1 then Delta; fixed the ambiguous refusal Rule (`7d31ca503`); Verification and Phase 1 recorded here. 58k + 19k tokens, 34 s + 17 s.
 
 ## Decision log
 
