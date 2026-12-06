@@ -199,5 +199,6 @@ Observed (input → expected → actual):
 - lang:rust: approve-with-changes, all low. Deliberate: `record`/`record_ask` docs and the poisoned-lock `expect`. Both moved verbatim, and test-only code is not worth another full gate (42k, 49 s).
 - architect: approve-with-changes, all low. Deliberate: the inline `greenlift_admission::` paths in `hook/respond.rs` (a mechanical repoint, kept reviewable). The widened items are listed in the Resolution (45k, 49 s).
 - unix: approve. The `println!` lines in `reuse.rs` are inside its test module (47k, 48 s).
+- Delta after the rebase onto #730 (only `features/*.md` blob index lines moved): all 5 approve; 21 candidates fine again.
 
 <!-- panel: repos=relais adds=contract reviewers=architect,backend,lang:python,lang:rust,po,tui,unix body-sha=db154754d162 -->
