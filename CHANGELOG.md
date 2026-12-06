@@ -8,6 +8,10 @@ missing here.
 
 ## Unreleased
 
+## v0.104.0
+
+The relais worker prompt carries every active code rule, judged and tool-checked alike, as one `` `id`: statement `` index line in a single "code rules in force" block (ADR-0096), under the existing 64 KiB budget, instead of the judged rules in full; the worker fetches a rule's body with `greentopo_rule` before relying on its detail. A rule with no statement still records the text-unavailable gap, no rule id appears twice in the worker prompt, and the `guidance_index` event now lists every indexed id. The reviewer's rule rendering is unchanged.
+
 ## v0.103.0
 
 A launchd job notices a dead programme driver and resumes it (programme drive-only t22). `relais install --watcher --write` (macOS) installs `~/Library/LaunchAgents/relais.programme-watch.plist`, which runs `relais programme watch --all --end-dead --resume` every 60 s; `relais uninstall --watcher --write` removes it. `watch --all` reads every programme in the claim store, each row led by its slug (`programme` in JSON). `--resume` resumes a `dead` driver with `claude -p <prompt> --resume <session> --permission-mode bypassPermissions` in the directory it ran in, detached, at most once per 10 min and 3 times in 24 h; a driver with no transcript, or nowhere to run, is not resumed and its claims are freed under `--end-dead`. A resumed driver runs headless with permission prompts off. Every free and resume is a line of `<state>/watch/actions.log`; `touch <state>/watch/no-resume/<session>` opts a driver out. A driver ended by SIGTERM runs SessionEnd and is not resumed.
