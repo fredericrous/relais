@@ -174,7 +174,7 @@ ticket here until it is resolved or moved into a programme of its own.
 
 ## Handoff
 
-**Paused 2026-12-05 (the person).** Start no new drive wave here until homelab agents-many-nodes an-t39 (the Substrate install) and blue-factory t54 (the beacon-expect key) have merged. The laptop is saturated (14 sessions, load 56 to 332), which also keeps the quiet-host tickets (blue-factory t53, relais t18) from closing. Tickets already in flight finish as usual. A driver that reads this reports `parked: paused` and stops. Lift the pause by deleting this paragraph.
+**Paused 2026-12-05 (the person).** Start no new drive wave here until homelab agents-many-nodes an-t05 (relais runs headless in a Substrate actor) has closed. Extended 2026-12-06 by the person: an-t39 and t54, the first condition, have both merged. The laptop is saturated (14 sessions, load 56 to 332), which also keeps the quiet-host tickets (blue-factory t53, relais t18) from closing. Tickets already in flight finish as usual. A driver that reads this reports `parked: paused` and stops. Lift the pause by deleting this paragraph.
 
 2026-11-29, boundary 3 (f36 closed): greengate #564 (23296b1b) pins
 greentopo 3.0.1 and refreshes the pack; its CI passed on the first push.
