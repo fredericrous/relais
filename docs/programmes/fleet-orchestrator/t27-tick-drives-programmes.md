@@ -50,3 +50,17 @@ its blocker closes, and hands a ticket whose session ends without a report
 to a larger-model run that relaunches or holds it with a reason. Once the
 map drains, a model run opens the closing Handoff PR. Nothing starts while
 the stop file is present or the map is paused.
+
+## Handoff
+
+2026-12-06, held after the implementation-review delta said `rework`; nothing is pushed (the push check needs a passed review of the tree).
+
+State: branch `prog/fleet-orchestrator/t27-tick-drives-programmes` in the worktree `../relais-wt-t27`, four commits ahead of origin/main (plan, `programme drive|tick` and `launch --detach`, a drained-map test, review fixes). `cargo test -p relais --test programme_drive` passes (10 tests, fake `claude` on PATH). The pre-commit gate passed on each commit.
+
+What the delta still wants:
+- The plan promises SIGINT/SIGTERM handling and a release of the pass's own claims at the end of the pass; the code has neither. Either implement them (flag-checked between tickets, exit 130/143) or the person approves dropping them from the plan. The expected fallback: a killed pass leaves a claim under a dead pass session id, which `watch --end-dead` should free; not yet proven by a test.
+- Five `let _ =` discards remain in `cli/programme/drive.rs` (release after a failed launch, the capacity refresh, `pass_log`) and two in the unit tests: report each to `self.report` or stderr, and have `pass_log` return `io::Result`.
+- A failed pass returns `Report::default()`, so its `claimed` lines and the `failed:` pass.log line are lost: return the report together with the error.
+- Low: weak names (`value`, `a`, `b`), the `a_started_child_does_not_hold_the_drive_lock` test should assert no `launched` line, typed rows (`LaunchRow`, `LaunchState`), `ModelError`.
+
+Not done: the live proof on a real scratch programme with real `claude -p`; the tests use a fake `claude`. The plan's record (phases ticked, verification results, implementation review) is not written. Pager (t19) and the waiting-session event (t21) are not built, as planned. After the fixes, run F4b again as a fresh round 1, then `amont land`, and re-run `relais install --watcher --write` afterwards (the plist now runs `programme tick`).
