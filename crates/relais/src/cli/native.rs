@@ -1120,7 +1120,6 @@ fn session_state_command(
     let pid = identity
         .as_ref()
         .map(|found| found.0)
-        .or_else(parent_pid)
         .or((state == "ended").then_some(0));
     let Some(pid) = pid else {
         eprintln!("relais native session-state: no pid for session {session}");
@@ -1150,18 +1149,6 @@ fn session_state_command(
             Ok(CliOutcome::OperationalFailure)
         }
     }
-}
-
-/// The process that ran this hook's command: the session, when the
-/// registry does not name it.
-#[cfg(unix)]
-fn parent_pid() -> Option<u32> {
-    Some(std::os::unix::process::parent_id())
-}
-
-#[cfg(not(unix))]
-fn parent_pid() -> Option<u32> {
-    None
 }
 
 #[cfg(test)]

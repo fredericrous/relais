@@ -58,8 +58,8 @@ impl Marker {
 /// The wait kind a Notification's `notification_type` names.
 pub fn wait_kind(notification_type: &str) -> WaitKind {
     match notification_type {
-        "permission_prompt" | "permission" => WaitKind::Permission,
-        "idle_prompt" | "idle" => WaitKind::Idle,
+        "permission_prompt" => WaitKind::Permission,
+        "idle_prompt" => WaitKind::Idle,
         "question" | "elicitation_dialog" => WaitKind::Question,
         _ => WaitKind::Other,
     }
@@ -92,6 +92,8 @@ pub struct HookLine<'a> {
     pub entrypoint: Option<&'a str>,
 }
 
+// holds-until: 2027-03-01 — files grow by one ~200-byte line per event and are
+// not pruned; the tick's ticket (t27) prunes ended sessions' files.
 /// Appends one line for `session`. A session id that is not a uuid, or a
 /// state not in the vocabulary, is an error and writes nothing.
 pub fn append(
@@ -155,7 +157,7 @@ pub fn marker(state_dir: &Path, session: &str, alive: impl Fn(u32) -> bool) -> O
         return Some(Marker::Ended);
     }
     let pid = u32::try_from(line.get("pid")?.as_u64()?).ok()?;
-    if !alive(pid) {
+    if pid == 0 || !alive(pid) {
         return None;
     }
     if let (Some(written), Some(now)) = (
@@ -274,6 +276,30 @@ mod tests {
     }
 
     #[test]
+    fn pid_0_is_never_a_live_session() {
+        let tmp = greenlift_core::test_support::temp_dir("session-state");
+        put(&tmp, "working", None, 0);
+        assert_eq!(marker(&tmp, S, |_| true), None);
+    }
+
+    #[test]
+    fn the_registry_names_the_pid_cwd_and_entrypoint_of_a_session() {
+        let tmp = greenlift_core::test_support::temp_dir("session-state-registry");
+        std::fs::write(
+            tmp.join("7.json"),
+            format!(
+                r#"{{"pid":7,"sessionId":"{S}","cwd":"/w","entrypoint":"cli","peerProtocol":1}}"#
+            ),
+        )
+        .unwrap();
+        assert_eq!(
+            registry_identity(&tmp, S),
+            Some((7, Some("/w".into()), Some("cli".into())))
+        );
+        assert_eq!(registry_identity(&tmp, "other"), None);
+    }
+
+    #[test]
     fn an_id_that_is_not_a_uuid_writes_nothing() {
         let tmp = greenlift_core::test_support::temp_dir("session-state");
         let line = HookLine {
@@ -296,6 +322,7 @@ mod tests {
     fn notification_kinds_name_what_the_session_waits_for() {
         assert_eq!(wait_kind("permission_prompt"), WaitKind::Permission);
         assert_eq!(wait_kind("idle_prompt"), WaitKind::Idle);
+        assert_eq!(wait_kind("elicitation_dialog"), WaitKind::Question);
         assert_eq!(wait_kind("something_new"), WaitKind::Other);
     }
 }

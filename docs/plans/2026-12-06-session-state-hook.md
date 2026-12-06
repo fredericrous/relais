@@ -55,14 +55,14 @@ reads `ended`.
   working|idle|waiting|ended [--kind K] [--cwd D]`. It appends
   `{at,state,kind,pid,procStart,cwd,entrypoint}` to
   `<state dir>/sessions/<S>.state`; `pid` and `entrypoint` come from the
-  host registry file naming S, else the parent pid. A non-uuid session id or
+  host registry file naming S, else nothing. A non-uuid session id or
   an unknown state writes nothing and exits 2; an I/O failure exits 1 with `cannot write <path>: <reason>`. Silent on success. The plugin discards stderr and never lets the command's exit reach the hook (a hook exit 2 blocks Claude Code).
 - `programme::session_state::marker` reads the last line (tail read as bytes, lossy UTF-8). A non-ended line
   counts only while its pid runs and its `procStart` still matches; a gone or
   reused pid is no line (a `kill -9` writes no `ended`).
 - `judge`: a hook `ended` is `ended`; a live hook line is `alive` whatever the
   transcript's age; no line falls to the existing rules. `watch --json` rows
-  carry `hook` (`working`, `waiting: permission`, `waiting: idle`, `waiting: question`, ...). The wait kinds map from `notification_type`: `permission_prompt` to permission, `idle_prompt` to idle (the ticket names it; `waiting: idle` is judged `alive`, as `idle` is), `elicitation_dialog` and `AskUserQuestion` to question. The parent-pid fallback, used when no registry file names the session, is the hook runner: its line reads as no line, so `watch` falls back to the old rules.
+  carry `hook` (`working`, `waiting: permission`, `waiting: idle`, `waiting: question`, ...). The wait kinds map from `notification_type`: `permission_prompt` to permission, `idle_prompt` to idle (the ticket names it; `waiting: idle` is judged `alive`, as `idle` is), `elicitation_dialog` and `AskUserQuestion` to question. With no registry file naming the session the command writes nothing (exit 1) except an `ended` line (pid 0); the reader never trusts pid 0. `SessionEnd` waits at most 2 s for queued lines.
 - Plugin: `classic.SessionStart` (idle), `UserPromptSubmit` (working), `Stop`
   (idle), `Notification` (waiting, its `notification_type`), `PreToolUse` on
   `AskUserQuestion` (waiting: question), `PostToolUse` (working, unless the last line written was `working`; after a

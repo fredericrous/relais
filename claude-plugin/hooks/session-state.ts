@@ -38,6 +38,11 @@ export function lineOf(event: string, e: any, last: string | undefined): StateLi
 
 const lastBySession = new Map<string, string>()
 
+// Writes that failed in this module's life, for a test or a debugger to read.
+export let failures = 0
+// The longest the session's end waits for the lines still queued.
+const END_WAIT_MS = 2_000
+
 // Writes the line for one hook event; a failure is never the session's.
 export async function noteState(fx: Fx, event: string, e: any) {
   try {
@@ -48,11 +53,15 @@ export async function noteState(fx: Fx, event: string, e: any) {
     if (line.kind) argv.push('--kind', line.kind)
     if (typeof e?.cwd === 'string' && e.cwd !== '') argv.push('--cwd', e.cwd)
     const result = await fx.process.run(argv, { ...(await homeCwd(fx)), timeoutMs: CALL_TIMEOUT_MS })
-    if (result.exitCode !== 0) return
+    if (result.exitCode !== 0) {
+      failures += 1
+      return
+    }
     if (line.state === 'ended') lastBySession.delete(session)
     else lastBySession.set(session, line.state)
   } catch {
-    // A state line not written leaves watch on its other signals.
+    // A state line not written leaves watch on its other signals; the count says how often.
+    failures += 1
   }
 }
 
@@ -66,6 +75,6 @@ export const queueState = (fx: Fx, event: string, e: any) => (chain = chain.then
 
 export async function noteStateEvent(fx: Fx, event: string, e: any, next: (e: any) => any) {
   queueState(fx, event, e)
-  if (event === 'SessionEnd') await chain
+  if (event === 'SessionEnd') await Promise.race([chain, new Promise<void>(done => fx.clock.after(END_WAIT_MS, done))])
   return next(e)
 }
