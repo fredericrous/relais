@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 plan-id: p-01M94VFFZ1BWM1TDVB0QE8HY1X
 branch: feat/standing-yields-ticket-demand
 repos: [relais]
@@ -208,3 +208,34 @@ starting.
    `docs/programmes/follow-ups/`.
 
 <!-- panel: repos=relais adds=contract reviewers=backend,lang:rust,architect,po,tui,unix,codex body-sha=1d13f9aec19d -->
+
+## Verification record
+
+All on the task branch before the push (2026-12-06):
+
+| Check | Input | Expected | Actual |
+|---|---|---|---|
+| unit | `cargo test -p relais --lib -- wants capacity` | pass | pass (31 s) |
+| integration | `cargo test -p relais --test programme_capacity` | pass | pass (21 s) |
+| skill pins | `cargo test -p relais --test it programme_skill`, install pin | pass | pass |
+| pre-commit gate | 25 checks, clippy and cargo-test included | pass | pass |
+| fixture, no demand | standing map, cap 4, no record | free 4, demand 0, cushion 0 | as expected |
+| fixture, demand | tickets `--ready 3`, then standing | record `ready: 3`; standing free 1, demand 3, cushion 1, `yielded_to: ["tickets"]` | as expected |
+| fixture, max not sum | tickets `--ready 1`, then standing | free 3 | free 3 |
+| fixture, standing `--ready` | `--ready 2` on follow-ups | warning, nothing written | warning, record unchanged |
+| fixture, not runnable | proposed map `--ready 2` | warning, nothing written | warning, no record |
+| fixture, clear | tickets `--ready 0` | record deleted | directory empty |
+| fixture, corrupt young | `{broken` record | warning with `rm`, counts 1, also with `--json` | demand 2, warning on stderr |
+
+The live check and the 7-day measurement come after the release (the due ticket in `docs/programmes/follow-ups/`).
+
+## Decision log
+
+- 2026-12-06: the want records are flat files named `<repo_key>-<slug>.json` (characters outside `[A-Za-z0-9_-]` replaced), not the claim store's `<repo_key>/<slug>` directories; `repo_key` is hex, so the name stays unambiguous.
+- 2026-12-06: the drive clears its demand at step 7 only; a clear (step 6) keeps the record, since the next driver refreshes it at once.
+- 2026-12-06: `cli/mod.rs` carries two `holds-until: 2027-01-06` size waivers (the file's 30-day growth and `dispatch`'s length were over the limits before this change).
+- 2026-12-06: the ADR-0095 amendment is filed in the decisions inbox.
+
+## Outcome
+
+Phases 1 and 2 implemented in one commit (Phase 1 by relais run run-661f041c45545-127ba, accepted; the standing-map warning, the temporary sweep and Phase 2 by hand). ADR-0017 records the decision.
