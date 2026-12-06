@@ -771,6 +771,16 @@ fn ref_tag(source: &Source) -> String {
 }
 
 // holds-until: 2027-03-01 — the programme command surface is split into a module per command once the fleet-orchestrator tickets settle
+/// One `list` row: map path, destination, counts, source, status, pause.
+type ListRow = (
+    PathBuf,
+    String,
+    Counts,
+    String,
+    &'static str,
+    Option<relais::programme::pause::Held>,
+);
+
 pub(crate) fn list_command(
     root: Option<&Path>,
     format: Format,
@@ -793,14 +803,7 @@ pub(crate) fn list_command(
         Fetch::Origin => fetch_all(&repos),
         Fetch::LastFetch => {}
     }
-    let mut rows: Vec<(
-        PathBuf,
-        String,
-        Counts,
-        String,
-        &'static str,
-        Option<relais::programme::pause::Held>,
-    )> = Vec::new();
+    let mut rows: Vec<ListRow> = Vec::new();
     let mut outcome = CliOutcome::Accepted;
     let mut found_all = Vec::new();
     for (repo, found) in repos

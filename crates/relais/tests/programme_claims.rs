@@ -1225,7 +1225,10 @@ fn a_held_pause_is_listed_by_no_reader_and_a_lifted_one_changes_nothing() {
         "{}",
         text(&out.stderr)
     );
-    assert!(claim_files(&world).is_empty());
+    assert!(
+        !world.state.join("claims").exists() || claim_files(&world).is_empty(),
+        "a refused claim writes no claim file"
+    );
 
     // Once the date passes the programme is whole again.
     world.set_front_matter("alpha", "p", PAUSE_LIFTED_2000);
