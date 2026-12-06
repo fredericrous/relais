@@ -1,0 +1,140 @@
+//! A map's `pause` key, resolved to held or lifted: the one rule every
+//! reader of a programme uses. A day lifts on that day; a ticket lifts when
+//! its file reads `status = "closed"` on its repository's origin. A ticket
+//! that cannot be read keeps the pause and says why (it fails closed).
+
+use std::path::Path;
+
+use chrono::NaiveDate;
+
+use super::load::read_at_origin;
+use super::model::{Pause, Status, Until};
+use super::parse::parse_ticket;
+
+/// A pause that has not lifted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Held {
+    pub reason: String,
+    /// `until` as the key writes it.
+    pub until: String,
+    /// Why the `until` ticket could not be read, when that is what holds it.
+    pub unreadable: Option<String>,
+}
+
+impl Held {
+    /// `<reason> (until <until>)`, with the unreadable note after.
+    pub fn line(&self) -> String {
+        let note = self.unreadable.as_ref().map_or_else(String::new, |why| {
+            format!("; {} cannot be read: {why}", self.until)
+        });
+        format!("{} (until {}{note})", self.reason, self.until)
+    }
+}
+
+/// `Some` while `pause` holds on `today`; `root` is the directory whose
+/// children are the repositories (the map's repository's parent).
+pub fn held(pause: &Pause, root: &Path, today: NaiveDate) -> Option<Held> {
+    let held = |unreadable| Held {
+        reason: pause.reason.clone(),
+        until: pause.until.label(),
+        unreadable,
+    };
+    match &pause.until {
+        Until::Date(day) => (today < *day).then(|| held(None)),
+        Until::Ticket { repo, slug, id } => {
+            let path = format!("docs/programmes/{slug}/{id}.md");
+            match read_at_origin(&root.join(repo), &path) {
+                Err(why) => Some(held(Some(why))),
+                Ok(text) => match parse_ticket(id, &text).0 {
+                    Some(ticket) if ticket.status == Status::Closed => None,
+                    Some(_) => Some(held(None)),
+                    None => Some(held(Some(format!("{path} does not parse")))),
+                },
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn day(text: &str) -> NaiveDate {
+        NaiveDate::parse_from_str(text, "%Y-%m-%d").unwrap()
+    }
+
+    fn pause(until: &str) -> Pause {
+        Pause {
+            reason: "wait".into(),
+            until: Until::parse(until).unwrap(),
+        }
+    }
+
+    fn git(dir: &Path, args: &[&str]) {
+        let out = greenlift_core::git::git_command(dir)
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}");
+    }
+
+    /// `<root>/<repo>` with a ticket of the given status committed on a
+    /// branch published as `origin/main`.
+    fn repo_with_ticket(root: &Path, repo: &str, status: &str) {
+        let dir = root.join(repo);
+        let tickets = dir.join("docs/programmes/prog");
+        std::fs::create_dir_all(&tickets).unwrap();
+        git(&dir, &["init", "-q", "-b", "main"]);
+        std::fs::write(
+            tickets.join("t1.md"),
+            format!("+++\ntype = \"task\"\nmode = \"afk\"\nstatus = \"{status}\"\n+++\n# T\n"),
+        )
+        .unwrap();
+        git(&dir, &["add", "."]);
+        git(&dir, &["commit", "-q", "-m", "x"]);
+        git(&dir, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    }
+
+    #[test]
+    fn a_day_holds_until_it_arrives() {
+        let root = Path::new("/nonexistent");
+        let p = pause("2026-12-20");
+        assert!(held(&p, root, day("2026-12-19")).is_some());
+        assert_eq!(held(&p, root, day("2026-12-20")), None);
+        assert_eq!(held(&p, root, day("2027-01-01")), None);
+    }
+
+    #[test]
+    fn a_ticket_holds_while_open_and_lifts_when_closed_on_its_origin() {
+        let temp = greenlift_core::test_support::short_temp_dir("pause");
+        repo_with_ticket(&temp, "other", "open");
+        let p = pause("other:prog/t1");
+        let h = held(&p, &temp, day("2026-12-06")).unwrap();
+        assert_eq!(h.unreadable, None);
+        assert_eq!(h.line(), "wait (until other:prog/t1)");
+        repo_with_ticket(&temp.join("two"), "other", "closed");
+        let p = pause("other:prog/t1");
+        assert_eq!(held(&p, &temp.join("two"), day("2026-12-06")), None);
+    }
+
+    #[test]
+    fn an_unreadable_repository_or_ticket_holds_and_says_why() {
+        let temp = greenlift_core::test_support::short_temp_dir("pause");
+        let missing = held(&pause("nowhere:prog/t1"), &temp, day("2026-12-06")).unwrap();
+        assert!(missing.unreadable.is_some());
+        assert!(missing.line().contains("cannot be read"));
+        repo_with_ticket(&temp, "other", "closed");
+        let absent = held(&pause("other:prog/t9"), &temp, day("2026-12-06")).unwrap();
+        assert!(absent.unreadable.is_some());
+    }
+}

@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = ["t03-pause-is-machine-readable"]
 repos = ["relais"]
 +++
@@ -32,3 +32,11 @@ skill learns the parked line.
 A merged change with tests for each `until` form, a malformed key and an
 unreadable repository, and a scratch map with a held pause that no reader
 lists as ready and the watcher does not resume, until its `until` passes.
+
+## Resolution
+
+gist: a map's `pause = { reason, until }` key is parsed and checked, resolved once per call by `programme/pause.rs` (a day, or a ticket read closed on its origin ref; unreadable holds), and honoured by frontier, the session-start hint, list, next, claim (exit 8) and `watch --resume`.
+
+- Plan: `docs/plans/2026-12-06-programme-pause-key.md`. Tests cover each `until` form, nine malformed keys, an unreadable repository, and a scratch map whose held pause no reader lists and the watcher does not resume, until its `until` passes.
+- `watch --resume` finds a programme's checkout from the repo path its claims record; a programme whose claims record none is not seen as paused there (resume goes on as before).
+- Follow-up for t16: move the follow-ups prose pauses into the key once this release is pinned.

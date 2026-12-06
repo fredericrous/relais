@@ -1514,6 +1514,7 @@ mod tests {
             "ready elsewhere:",
             "which the driver does not start: starting one is the person's call",
             "safe to /clear; parked: next due <date>",
+            "`parked: paused`",
             // ADR-0091: a plan names its ticket.
             "`ticket: <map-repo>:<slug>/<id>` in its front matter",
         ] {

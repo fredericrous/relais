@@ -1,3 +1,4 @@
+// holds-until: 2027-03-01 — the programme command surface is split into a module per command once the fleet-orchestrator tickets settle
 //! Reading a programme from disk or from origin's default branch, choosing
 //! between them (SPEC §31), and its branches from git. The one module of
 //! this crate area that does I/O; it never writes a map, and its one write
@@ -297,6 +298,13 @@ impl Programme {
         ))
     }
 
+    /// What holds the programme back, when its map's `pause` has not
+    /// lifted today: `None` for a map with no pause or a lifted one. Reads
+    /// a ticket `until` on its origin each call, so a command calls it once.
+    pub fn paused(&self, today: chrono::NaiveDate) -> Option<super::pause::Held> {
+        super::pause::held(self.map.pause.as_ref()?, &self.root, today)
+    }
+
     /// The key that names this programme's claims.
     pub fn claim_key(&self) -> Result<claim::ClaimKey, ProgrammeError> {
         let common = git_common_dir(&self.repo_dir)?;
@@ -561,6 +569,17 @@ fn origin_default(repo: &Path) -> Option<String> {
     .map(|s| s.trim().to_string())
     .filter(|s| !s.is_empty() && resolves(s));
     head.or_else(|| Some("origin/main".to_string()).filter(|main| resolves(main)))
+}
+
+/// The text of `path` in `repo`'s origin default ref, or why it cannot be
+/// read: no repository, no origin ref, no such file.
+pub(super) fn read_at_origin(repo: &Path, path: &str) -> Result<String, String> {
+    if !repo.is_dir() {
+        return Err(format!("{} is not a checkout", repo.display()));
+    }
+    let rev = origin_default(repo).ok_or_else(|| "it has no origin default ref".to_string())?;
+    git_stdout(repo, &["show", &format!("{rev}:{path}")])
+        .map_err(|e| format!("{path} cannot be read on {rev}: {e}"))
 }
 
 /// The slugs of `docs/programmes/*/map.md` in the commit `rev`, sorted.
@@ -1597,6 +1616,43 @@ mod tests {
         let trees = raw_trees(&printed);
         assert_eq!(trees.keys().collect::<Vec<_>>(), vec!["alpha"]);
         assert_eq!(trees["alpha"], BTreeSet::from([a1, a2]));
+    }
+
+    #[test]
+    fn a_held_pause_keeps_a_programme_out_of_ready_until_its_day() {
+        let scratch = greenlift_core::test_support::short_temp_dir("load-pause");
+        let repo = scratch.to_path_buf();
+        git(&repo, &["init", "-q"]);
+        let ticket = "+++\ntype = \"task\"\nmode = \"afk\"\nstatus = \"open\"\n+++\n# T\n\n## Question\n\nq\n";
+        let body = "# M\n\n## Destination\n\nx\n";
+        for (slug, until) in [("held", "2999-01-01"), ("lifted", "2000-01-01")] {
+            let dir = programme_path(&repo, slug);
+            std::fs::create_dir_all(&dir).expect("dir");
+            std::fs::write(
+                dir.join(MAP_FILE),
+                format!(
+                    "+++\nstatus = \"standing\"\npause = {{ reason = \"r\", until = \"{until}\" }}\n+++\n{body}"
+                ),
+            )
+            .expect("map");
+            std::fs::write(dir.join("t1.md"), ticket).expect("ticket");
+        }
+        git(&repo, &["add", "-A"]);
+        git(&repo, &["commit", "-q", "-m", "maps"]);
+        let found = |slug: &str| Found {
+            repo: repo.clone(),
+            checkout: repo.clone(),
+            slug: slug.to_string(),
+            source: Source::WorkingTree,
+        };
+        let ready = super::super::frontier::ready(
+            vec![found("held"), found("lifted")],
+            Vec::new(),
+            None,
+            0,
+        );
+        let slugs: Vec<&str> = ready.rows.iter().map(|row| row.slug.as_str()).collect();
+        assert_eq!(slugs, ["lifted"]);
     }
 
     #[test]

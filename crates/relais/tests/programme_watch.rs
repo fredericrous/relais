@@ -861,3 +861,45 @@ fn all_lists_every_programme_with_its_slug_and_takes_no_slug() {
     let out = world.run(&["watch"]);
     assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
 }
+
+#[test]
+fn a_dead_driver_of_a_paused_programme_is_not_resumed_until_the_pause_lifts() {
+    if !pgrep_works() {
+        eprintln!("skipped: no working pgrep");
+        return;
+    }
+    let world = World::new("paused");
+    world.claim_aged();
+    world.register_in(World::gone_pid(), world.s(), &world.root.join("alpha"));
+    world.transcript(3600);
+    let map = world.root.join("alpha/docs/programmes/p/map.md");
+    let body = std::fs::read_to_string(&map).expect("map");
+    let with = |until: &str| {
+        format!(
+            "+++\nstatus = \"approved\"\napproved = \"2026-12-03\"\npause = {{ reason = \"wait\", until = \"{until}\" }}\n+++\n{body}"
+        )
+    };
+    std::fs::write(&map, with("2999-01-01")).expect("pause");
+    let (out, _) = world.watch_all(&["--resume"], None);
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(
+        stderr.contains(&format!("skipped {}: paused", world.s())),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("resumed"), "{stderr}");
+    assert!(world.fake_runs(0).is_empty());
+    assert!(world.claim_file().is_some(), "nothing was freed");
+    assert!(
+        !world.log().contains("paused"),
+        "a paused tick is not logged"
+    );
+
+    std::fs::write(&map, with("2000-01-01")).expect("lift");
+    let (out, _) = world.watch_all(&["--end-dead", "--resume"], None);
+    let stderr = text(&out.stderr);
+    assert!(
+        stderr.contains(&format!("resumed {} (p): pid ", world.s())),
+        "{stderr}"
+    );
+}

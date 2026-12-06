@@ -45,7 +45,11 @@ status = "proposed"
 The front matter's key: `status` is proposed | approved | standing |
 abandoned | done; `approved = "YYYY-MM-DD"` is required for approved and
 done. A map with no block is legacy and runs as approved; a present but
-invalid block authorises nothing.
+invalid block authorises nothing. An optional `pause = { reason = "why",
+until = "YYYY-MM-DD" }` key holds the programme back: `until` is a day, or a
+ticket as `<repo>:<slug>/<id>` that lifts the pause when it reads closed on
+its origin (a repository that cannot be read keeps it). While it holds, no
+tool lists the programme as ready, `claim` exits 8, and `next --from` parks.
 
 A ticket, `<id>.md` (the id is the file stem, for example `t03-storage`):
 
@@ -212,7 +216,10 @@ ticket; their recorded verdicts are the audit record.
    Also refuse, before any claim, a map whose `relais programme list --json`
    `status` is not approved, standing or legacy: stop with one line naming
    the status, `cannot drive <map dir>: map is <status>` (proposed and
-   abandoned are the usual ones).
+   abandoned are the usual ones). A paused map is the same refusal:
+   `relais programme next --from <repo>:<slug>` prints `parked: paused`
+   (it wins over `parked: next due <date>`) and the driver stops with
+   `safe to /clear; parked: paused`; the watcher resumes nothing of it.
 
    Then adopt what runs: `relais programme launches <slug> --dir <dir>
    --json --prune` lists the sessions `relais programme launch` started for
@@ -298,7 +305,8 @@ ticket; their recorded verdicts are the audit record.
      then skip it this round.
    - 2: no session id, or the ticket is not open; stop the loop and report
      it.
-   - 8: the map is not approved (proposed, abandoned or invalid status);
+   - 8: the map is not approved (proposed, abandoned or invalid status) or
+     is paused (its `pause` key has not lifted);
      skip the ticket, never retry.
    - any other exit, or a 1 or 3 without those words: report the stderr
      line and stop.

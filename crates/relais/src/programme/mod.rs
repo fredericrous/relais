@@ -12,6 +12,7 @@ pub mod launch;
 pub mod load;
 pub mod model;
 pub mod parse;
+pub mod pause;
 pub mod plan_holder;
 pub mod wants;
 pub mod watch;

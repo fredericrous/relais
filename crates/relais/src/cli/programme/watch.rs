@@ -20,6 +20,7 @@ use super::{
     claim_io, claim_store, claim_target, now_unix, print_stdout, CliError, CliOutcome, Format,
     Loaded,
 };
+use relais::programme::load;
 
 /// What `watch` was asked for.
 pub(crate) struct WatchArgs<'a> {
@@ -230,6 +231,7 @@ enum Scope {
     All,
 }
 
+// holds-until: 2027-03-01 — the programme command surface is split into a module per command once the fleet-orchestrator tickets settle
 pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError> {
     let store = claim_store()?;
     let now = now_unix();
@@ -306,6 +308,7 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
         watch: &watch_dir,
         end_dead: args.end_dead,
         resume: args.resume,
+        paused: std::cell::OnceCell::new(),
     };
     let mut log = Vec::new();
     for dead in dead_sessions(&listed) {
@@ -404,16 +407,86 @@ struct Actor<'a> {
     watch: &'a Path,
     end_dead: bool,
     resume: bool,
+    /// The paused programmes among those a dead session holds claims in,
+    /// resolved once per tick, the first time a resume needs them.
+    paused: std::cell::OnceCell<std::collections::BTreeSet<(String, String)>>,
+}
+
+/// The `(repo_key, slug)` of each of `wanted` whose map's pause holds today.
+/// A claim names its map's repository, so only that repository is read. A
+/// programme that cannot be read is held, as an unreadable `until` is, and
+/// the cause goes to stderr; a claim that names no repository is not.
+fn paused_among(
+    store: &claim::Store,
+    wanted: &[&claim::ClaimKey],
+) -> std::collections::BTreeSet<(String, String)> {
+    use relais::programme::claim::ClaimRecord;
+    let today = chrono::Local::now().date_naive();
+    let mut paused = std::collections::BTreeSet::new();
+    for key in wanted {
+        let held = || {
+            let records = store.records(key).map_err(|e| e.to_string())?;
+            let repo = records.values().find_map(|record| match record {
+                ClaimRecord::Parsed(claim) if !claim.repo.is_empty() => {
+                    Some(PathBuf::from(&claim.repo))
+                }
+                ClaimRecord::Parsed(_) | ClaimRecord::Unparsed { .. } => None,
+            });
+            let Some(repo) = repo else {
+                return Ok(false);
+            };
+            let listed = load::programmes_of(&repo).map_err(|e| e.to_string())?;
+            let Some(found) = listed.found.iter().find(|found| found.slug == key.slug) else {
+                return Err(format!("{} has no {}", repo.display(), key.slug));
+            };
+            let programme = found.load().map_err(|e| e.to_string())?;
+            Ok::<bool, String>(programme.paused(today).is_some())
+        };
+        match held() {
+            Ok(false) => {}
+            Ok(true) => {
+                paused.insert((key.repo_key.clone(), key.slug.clone()));
+            }
+            Err(why) => {
+                eprintln!(
+                    "relais: {}: cannot tell whether it is paused ({why}); held",
+                    key.slug
+                );
+                paused.insert((key.repo_key.clone(), key.slug.clone()));
+            }
+        }
+    }
+    paused
 }
 
 impl Actor<'_> {
+    /// Whether the dead session holds claims in a paused programme.
+    fn in_paused_programme(&self, dead: &Dead) -> bool {
+        let paused = self.paused.get_or_init(|| {
+            let wanted: Vec<&claim::ClaimKey> =
+                self.programmes.iter().map(|one| &one.key).collect();
+            paused_among(self.store, &wanted)
+        });
+        dead.seen.iter().any(|(at, _)| {
+            let key = &self.programmes[*at].key;
+            paused.contains(&(key.repo_key.clone(), key.slug.clone()))
+        })
+    }
+
     /// The actions taken on one dead session: a resume for a driver under
     /// `--resume`, a free under `--end-dead` otherwise, or after the
     /// watcher gave up on the driver, found nowhere to resume it, or was
     /// told not to.
     fn act(&self, dead: &Dead) -> Result<Vec<Action>, CliError> {
         let mut actions = Vec::new();
-        let free = if self.resume && dead.driver && watch::is_uuid(&dead.session) {
+        let paused = self.resume && self.in_paused_programme(dead);
+        if paused {
+            // Nothing is resumed; a dead session's claims are still freed.
+            actions.push(Action::Paused {
+                session: dead.session.clone(),
+            });
+        }
+        let free = if !paused && self.resume && dead.driver && watch::is_uuid(&dead.session) {
             let (taken, free) = self.resume_driver(dead)?;
             actions.extend(taken);
             free

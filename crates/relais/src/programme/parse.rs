@@ -3,8 +3,8 @@
 //! stops the parse of the rest.
 
 use super::model::{
-    MapDoc, MapMetadata, MapStatus, Mode, Problem, Status, Ticket, TicketType, MAP_FILE,
-    MAP_SECTIONS,
+    MapDoc, MapMetadata, MapStatus, Mode, Pause, Problem, Status, Ticket, TicketType, Until,
+    MAP_FILE, MAP_SECTIONS,
 };
 
 const FENCE_OF_FRONTMATTER: &str = "+++";
@@ -102,6 +102,7 @@ fn parse_due(raw_due: &toml::Value) -> Result<chrono::NaiveDate, &'static str> {
 
 const DUE_NOT_A_DATE: &str = "due must be a date as \"YYYY-MM-DD\"";
 
+// holds-until: 2027-03-01 — the programme command surface is split into a module per command once the fleet-orchestrator tickets settle
 /// The ticket `id` read from `text`. The ticket is `None` when its
 /// frontmatter cannot be read or its type, mode or status is missing or
 /// unknown: nothing else about it can be trusted then.
@@ -287,14 +288,15 @@ pub fn parse_ticket(id: &str, text: &str) -> (Option<Ticket>, Vec<Problem>) {
     (Some(ticket), problems)
 }
 
+// holds-until: 2027-03-01 — the programme command surface is split into a module per command once the fleet-orchestrator tickets settle
 /// The optional leading `+++` block of `map.md`: its status and approval
 /// date, or that the block is absent (legacy) or present but invalid.
-fn parse_map_front_matter(lines: &[&str]) -> (MapMetadata, Vec<Problem>) {
+fn parse_map_front_matter(lines: &[&str]) -> (MapMetadata, Option<Pause>, Vec<Problem>) {
     if lines.first().map(|l| l.trim_end()) != Some(FENCE_OF_FRONTMATTER) {
-        return (MapMetadata::Legacy, Vec::new());
+        return (MapMetadata::Legacy, None, Vec::new());
     }
     let mut problems = Vec::new();
-    let invalid = |problems: Vec<Problem>| (MapMetadata::Invalid, problems);
+    let invalid = |problems: Vec<Problem>| (MapMetadata::Invalid, None, problems);
     let Some(close) = lines
         .iter()
         .skip(1)
@@ -326,7 +328,7 @@ fn parse_map_front_matter(lines: &[&str]) -> (MapMetadata, Vec<Problem>) {
     };
     let key_line = |key: &str| key_line_in(frontmatter_lines, key);
     for key in table.keys() {
-        if !["status", "approved"].contains(&key.as_str()) {
+        if !["status", "approved", "pause"].contains(&key.as_str()) {
             problems.push(problem(
                 MAP_FILE,
                 key_line(key),
@@ -389,18 +391,59 @@ fn parse_map_front_matter(lines: &[&str]) -> (MapMetadata, Vec<Problem>) {
             "an approved or done map needs `approved = \"YYYY-MM-DD\"`",
         ));
     }
+    let pause = table.get("pause").and_then(|raw| {
+        parse_pause(raw)
+            .map_err(|why| problems.push(problem(MAP_FILE, key_line("pause"), why)))
+            .ok()
+    });
     let metadata = match status {
         Some(status) if problems.is_empty() => MapMetadata::Set { status, approved },
         Some(_) | None => MapMetadata::Invalid,
     };
-    (metadata, problems)
+    (metadata, pause, problems)
+}
+
+const PAUSE_SHAPE: &str = "`pause` must be `{ reason = \"why\", until = \"YYYY-MM-DD\" }`, where `until` is a day or a ticket as `<repo>:<slug>/<id>`";
+
+/// The `pause` key's table: a non-empty `reason` and an `until`, nothing else.
+fn parse_pause(raw: &toml::Value) -> Result<Pause, String> {
+    let toml::Value::Table(table) = raw else {
+        return Err(PAUSE_SHAPE.to_string());
+    };
+    if let Some(key) = table
+        .keys()
+        .find(|k| !["reason", "until"].contains(&k.as_str()))
+    {
+        return Err(format!("unknown `pause` key `{key}`: {PAUSE_SHAPE}"));
+    }
+    let reason = match table.get("reason") {
+        Some(toml::Value::String(text))
+            if !text.trim().is_empty() && !text.chars().any(char::is_control) =>
+        {
+            text.trim().to_string()
+        }
+        _ => {
+            return Err(format!(
+                "`pause` needs a non-empty one-line `reason`: {PAUSE_SHAPE}"
+            ))
+        }
+    };
+    let until = match table.get("until") {
+        Some(toml::Value::String(text)) => Until::parse(text).ok_or_else(|| {
+            format!(
+                "`pause` `until` `{text}` is neither a day nor `<repo>:<slug>/<id>`: {PAUSE_SHAPE}"
+            )
+        })?,
+        _ => return Err(format!("`pause` needs an `until` string: {PAUSE_SHAPE}")),
+    };
+    Ok(Pause { reason, until })
 }
 
 /// `map.md` read from `text`: the text of the sections the commands use,
 /// and a problem for each section missing, repeated or out of order.
 pub fn parse_map(text: &str) -> (MapDoc, Vec<Problem>) {
     let lines: Vec<&str> = text.lines().collect();
-    let (metadata, mut problems) = parse_map_front_matter(&lines);
+    let (metadata, pause, mut problems) = parse_map_front_matter(&lines);
     let headings: Vec<(usize, String)> = prose_lines(&lines, 0)
         .into_iter()
         .filter_map(|(index, l)| {
@@ -454,6 +497,7 @@ pub fn parse_map(text: &str) -> (MapDoc, Vec<Problem>) {
         decisions: section_text("Decisions so far"),
         out_of_scope: section_text("Out of scope"),
         metadata,
+        pause,
     };
     (doc, problems)
 }
@@ -669,6 +713,65 @@ mod tests {
         // `## Notes` repeats on the file's own last line, block included.
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert_eq!(problems[0].line, text.lines().count());
+    }
+
+    fn pause_of(key: &str) -> (Option<Pause>, Vec<Problem>) {
+        let text = format!("+++\nstatus = \"standing\"\n{key}\n+++\n{MAP_BODY}");
+        let (doc, problems) = parse_map(&text);
+        (doc.pause, problems)
+    }
+
+    #[test]
+    fn a_pause_key_is_read_with_each_form_of_until() {
+        let (pause, problems) =
+            pause_of("pause = { reason = \"saturated\", until = \"2026-12-20\" }");
+        assert_eq!(problems, []);
+        let pause = pause.expect("a pause");
+        assert_eq!(pause.reason, "saturated");
+        assert_eq!(
+            pause.until,
+            Until::Date(chrono::NaiveDate::from_ymd_opt(2026, 12, 20).unwrap())
+        );
+        let (pause, problems) =
+            pause_of("pause = { reason = \"gate\", until = \"homelab:agents-many-nodes/an-t05\" }");
+        assert_eq!(problems, []);
+        assert_eq!(
+            pause.expect("a pause").until,
+            Until::Ticket {
+                repo: "homelab".into(),
+                slug: "agents-many-nodes".into(),
+                id: "an-t05".into()
+            }
+        );
+        let (doc, _) = parse_map(MAP_BODY);
+        assert_eq!(doc.pause, None);
+    }
+
+    #[test]
+    fn a_malformed_pause_key_is_a_problem_on_its_own_line_and_the_map_is_invalid() {
+        for bad in [
+            "pause = true",
+            "pause = { reason = \"x\" }",
+            "pause = { until = \"2026-12-20\" }",
+            "pause = { reason = \" \", until = \"2026-12-20\" }",
+            "pause = { reason = \"x\", until = \"2026-02-30\" }",
+            "pause = { reason = \"x\", until = 2026-12-20 }",
+            "pause = { reason = \"x\", until = \"repo:slug\" }",
+            "pause = { reason = \"x\", until = \"repo:../id\" }",
+            "pause = { reason = \"x\", until = \"repo:slug/a..b\" }",
+            "pause = { reason = \"x\", until = \"2026-12-20\", note = 1 }",
+            "pause = { reason = \"a\\tb\", until = \"2026-12-20\" }",
+        ] {
+            let (pause, problems) = pause_of(bad);
+            assert_eq!(pause, None, "{bad}");
+            assert_eq!(problems.len(), 1, "{bad}: {problems:?}");
+            assert_eq!(problems[0].line, 3, "{bad}");
+            assert!(problems[0].message.contains("pause"), "{bad}");
+            let (doc, _) = parse_map(&format!(
+                "+++\nstatus = \"standing\"\n{bad}\n+++\n{MAP_BODY}"
+            ));
+            assert!(doc.is_invalid() && !doc.runnable(), "{bad}");
+        }
     }
 
     #[test]
