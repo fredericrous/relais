@@ -1116,15 +1116,15 @@ fn a_user_diff_config_does_not_change_the_candidate_digest() {
 /// a route that consulted it carries estimates.
 struct CountingPredictor(AtomicUsize);
 
-impl crate::route::RoutePredictor for CountingPredictor {
+impl greenlift_routing::route::RoutePredictor for CountingPredictor {
     fn estimate(
         &self,
         _contract: &TaskContract,
         _authority: &greenlift_policy::policy::EffectiveAuthority,
-        arms: &[crate::route::Arm],
-    ) -> Option<crate::route::Estimates> {
+        arms: &[greenlift_routing::route::Arm],
+    ) -> Option<greenlift_routing::route::Estimates> {
         self.0.fetch_add(1, Ordering::SeqCst);
-        Some(crate::route::Estimates {
+        Some(greenlift_routing::route::Estimates {
             artifact_id: "artifact-verify-test".into(),
             input_hash: "in".into(),
             acceptance: arms.iter().map(|arm| (arm.clone(), 0.9)).collect(),
@@ -1148,7 +1148,7 @@ fn execute_predicted(
     contract: &TaskContract,
     repo: &RepoPolicy,
     backend: &dyn Backend,
-    predictor: &dyn crate::route::RoutePredictor,
+    predictor: &dyn greenlift_routing::route::RoutePredictor,
 ) -> RunOutcome {
     let mut machine = fixture.machine_for(repo);
     machine.routing.learned_enabled = true;
@@ -1182,7 +1182,7 @@ fn execute_predicted(
         run_id: None,
         wire: Wire::process(),
         design: DesignSource::Contract,
-        declarations: &crate::trust::NoHistory,
+        declarations: &greenlift_routing::trust::NoHistory,
         shared_state: &crate::shared_state::LocalState::new(),
         node_host: Some("test-node".into()),
         host_marker: &crate::verify::HostMarker::absent(),

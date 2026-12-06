@@ -1,7 +1,6 @@
 //! Preflight: everything before the first worker launches.
 
 use crate::context::{self, ContextError, ContextManifest, GuidanceGap};
-use crate::route::{route, RouteInputs, Routed};
 use crate::verify;
 use greenlift_admission::admission::RunRegistration;
 use greenlift_admission::workspace;
@@ -10,6 +9,7 @@ use greenlift_core::money::MicroUsd;
 use greenlift_core::protocol::Event;
 use greenlift_ledger::EvidenceKind;
 use greenlift_policy::policy::{effective_authority, repo_key, BlockCode, EffectiveAuthority};
+use greenlift_routing::route::{route, RouteInputs, Routed};
 
 use super::{
     admission_block, candidate, effort_str, harness_reading, CandidateConflicts, DesignSource,
@@ -343,14 +343,14 @@ impl<'a> RunEngine<'a> {
 
         // Route (SPEC §6). The catalogs are resolved here, from the probe
         // and machine.toml, so `route` stays pure.
-        let catalogs = crate::route::resolve_catalogs(
+        let catalogs = greenlift_routing::route::resolve_catalogs(
             self.config.repo_policy,
             &authority,
             self.config.machine,
             capabilities.as_ref().map(|c| &c.accepted_efforts),
         );
         let decision = match route(RouteInputs {
-            draw_key: task.as_ref().map(|task| crate::route::DrawKey {
+            draw_key: task.as_ref().map(|task| greenlift_routing::route::DrawKey {
                 task: task.as_str(),
                 run: self.run_id.as_str(),
             }),
@@ -358,9 +358,9 @@ impl<'a> RunEngine<'a> {
             has_design: self.config.design.is_present(self.config.contract),
             admission: if self.config.purpose == Some(greenlift_core::lifecycle::RunPurpose::Replay)
             {
-                crate::route::Admission::Replay
+                greenlift_routing::route::Admission::Replay
             } else {
-                crate::route::Admission::Live
+                greenlift_routing::route::Admission::Live
             },
             contract: self.config.contract,
             repo: self.config.repo_policy,

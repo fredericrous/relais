@@ -71,33 +71,6 @@ impl std::fmt::Display for StateError {
 
 impl std::error::Error for StateError {}
 
-/// The repository root (for project agent definitions) and its policy,
-/// when there is a valid one. An invalid `relais.toml` is said on stderr
-/// and served as absent: the router falls back to the default tiers.
-fn repo_context(cwd: &Path) -> (PathBuf, Option<RepoPolicy>) {
-    use crate::repo::LocateError;
-    match crate::repo::locate_repo_root(cwd) {
-        Ok(root) => {
-            let path = root.join("relais.toml");
-            let policy = std::fs::read_to_string(&path)
-                .map_err(|e| e.to_string())
-                .and_then(|text| RepoPolicy::from_toml_str(&text).map_err(|e| e.to_string()));
-            match policy {
-                Ok(policy) => (root, Some(policy)),
-                Err(e) => {
-                    eprintln!(
-                        "relais native router-state: warning: {} is not used ({e}); serving the default tiers",
-                        path.display()
-                    );
-                    (root, None)
-                }
-            }
-        }
-        Err(LocateError::RepoWithoutPolicy(root)) => (root, None),
-        Err(LocateError::NotInRepository(start)) => (start, None),
-    }
-}
-
 /// The user-scope agent directory: `$CLAUDE_CONFIG_DIR/agents`, else
 /// `$HOME/.claude/agents`.
 fn user_agents_dir() -> Option<PathBuf> {
@@ -217,11 +190,11 @@ fn exploration_stopped(path: &Path, epsilon_in_force: bool) -> bool {
 /// (absent is the defaults; an error is said as `machine.toml: …`).
 pub fn router_state(
     session: &str,
-    cwd: &Path,
+    repo_context: (PathBuf, Option<RepoPolicy>),
     machine: Result<MachineSettings, String>,
 ) -> Result<state::RouterState, StateError> {
     let machine = machine.map_err(StateError::Machine)?;
-    let (root, repo) = repo_context(cwd);
+    let (root, repo) = repo_context;
     let ledger_path = greenlift_core::paths::ledger_path().map_err(StateError::Home)?;
     let completed_task_tokens = completed_task_tokens(&ledger_path);
     let mut dirs: Vec<PathBuf> = user_agents_dir().into_iter().collect();
@@ -390,10 +363,11 @@ pub fn set_off(text: &str, off: &RoutingOff) -> Result<String, GrantError> {
 
 /// Write the envelope to machine.toml (locked, atomic, comments and mode
 /// kept: the same writer as `trust grant`).
-pub(crate) fn write_envelope(
-    machine_path: &Path,
-    envelope: &RoutingEnvelope,
-) -> Result<(), GrantError> {
+///
+/// Internal to relais's shared state, its one caller: not a stable interface.
+// holds-until: 2027-03-01 — pub only for relais's shared_state; the writers then sit behind that seam and go back to pub(crate)
+#[doc(hidden)]
+pub fn write_envelope(machine_path: &Path, envelope: &RoutingEnvelope) -> Result<(), GrantError> {
     crate::trust::edit_machine(machine_path, |text, _| {
         set_envelope(text, envelope).map(Some)
     })?;
@@ -404,7 +378,11 @@ pub(crate) fn write_envelope(
 /// `off` tombstone, under the same lock as the check: an envelope the
 /// person recorded is never replaced, and routing they turned off stays
 /// off. Whether it was written.
-pub(crate) fn write_envelope_if_absent(
+///
+/// Internal to relais's shared state, its one caller: not a stable interface.
+// holds-until: 2027-03-01 — pub only for relais's shared_state; the writers then sit behind that seam and go back to pub(crate)
+#[doc(hidden)]
+pub fn write_envelope_if_absent(
     machine_path: &Path,
     envelope: &RoutingEnvelope,
 ) -> Result<bool, GrantError> {
@@ -420,7 +398,11 @@ pub(crate) fn write_envelope_if_absent(
 /// Turn routing off in machine.toml (the same locked writer): the
 /// envelope removed, the tombstone recorded. Whether an envelope was
 /// removed.
-pub(crate) fn write_off(machine_path: &Path, off: &RoutingOff) -> Result<bool, GrantError> {
+///
+/// Internal to relais's shared state, its one caller: not a stable interface.
+// holds-until: 2027-03-01 — pub only for relais's shared_state; the writers then sit behind that seam and go back to pub(crate)
+#[doc(hidden)]
+pub fn write_off(machine_path: &Path, off: &RoutingOff) -> Result<bool, GrantError> {
     let mut had_envelope = false;
     crate::trust::edit_machine(machine_path, |text, current| {
         had_envelope = current.session_routing.envelope.is_some();

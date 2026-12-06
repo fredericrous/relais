@@ -17,7 +17,6 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::learn::drift::{alias_switches, AliasSwitch};
 use crate::runner::live_trial;
 use greenlift_core::orchestration::PriceTable;
 use greenlift_core::paths;
@@ -28,6 +27,7 @@ use greenlift_policy::policy::{
     Dependency, DependencyMode, EffortId, EffortSettings, MachineSettings, ModelProfile,
     RepoPolicy, TrialEnvelope,
 };
+use greenlift_routing::learn::drift::{alias_switches, AliasSwitch};
 
 /// How bad one finding is. An enum rather than a string plus a parallel
 /// `ok` flag: the two disagreed (an `ok: true` line at `warn`, an
@@ -1084,8 +1084,14 @@ pub(crate) fn pending_commands_finding(
 ) -> Option<Finding> {
     let key = greenlift_policy::policy::repo_key(&crate::repo::identity(root));
     let seen = match ledger {
-        Some(ledger) => crate::trust::observe(&crate::trust::Reader(ledger), &key, policy),
-        None => crate::trust::observe(&crate::trust::NoHistory, &key, policy),
+        Some(ledger) => greenlift_routing::trust::observe(
+            &greenlift_routing::trust::Reader(ledger),
+            &key,
+            policy,
+        ),
+        None => {
+            greenlift_routing::trust::observe(&greenlift_routing::trust::NoHistory, &key, policy)
+        }
     };
     match seen {
         Ok(Some(change)) => Some(Finding {

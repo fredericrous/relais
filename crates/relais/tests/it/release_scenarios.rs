@@ -6573,7 +6573,7 @@ fn deciding_salvaged_with_a_contained_candidate_records_the_landing() {
     // The person lands the worker's change (the deletion) as it is.
     let ledger =
         greenlift_ledger::Ledger::open(&world.state.join("ledger.sqlite")).expect("open ledger");
-    let patch = relais::learn::salvage::latest_candidate_patch(
+    let patch = greenlift_routing::learn::salvage::latest_candidate_patch(
         &ledger,
         &greenlift_core::ids::RunId::from_stored(&run_id),
     )

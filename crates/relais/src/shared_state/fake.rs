@@ -314,33 +314,34 @@ impl SharedState for FakeState {
         let (edited, removed) = match edit {
             SettingsEdit::GrantTrust { key, record } => (
                 (!current.trust.contains_key(key))
-                    .then(|| crate::trust::add_grant_to(&text, "trust", key, record)),
+                    .then(|| greenlift_routing::trust::add_grant_to(&text, "trust", key, record)),
                 false,
             ),
             SettingsEdit::GrantRepository { repo_key, record } => (
-                (!current.trust_repos.contains_key(repo_key))
-                    .then(|| crate::trust::add_grant_to(&text, "trust_repos", repo_key, record)),
+                (!current.trust_repos.contains_key(repo_key)).then(|| {
+                    greenlift_routing::trust::add_grant_to(&text, "trust_repos", repo_key, record)
+                }),
                 false,
             ),
             SettingsEdit::SetAutoPromote { grant, when } => (
                 (*when == SettingsWhen::Always
                     || (current.learning.auto_promote.is_none() && current.learning.off.is_none()))
-                .then(|| crate::learn::envelope::set_auto_promote(&text, grant)),
+                .then(|| greenlift_routing::learn::envelope::set_auto_promote(&text, grant)),
                 false,
             ),
             SettingsEdit::AutoPromoteOff(off) => (
-                Some(crate::learn::envelope::set_off(&text, off)),
+                Some(greenlift_routing::learn::envelope::set_off(&text, off)),
                 current.learning.auto_promote.is_some(),
             ),
             SettingsEdit::SetRoutingEnvelope { envelope, when } => (
                 (*when == SettingsWhen::Always
                     || (current.session_routing.envelope.is_none()
                         && current.session_routing.off.is_none()))
-                .then(|| crate::router::set_envelope(&text, envelope)),
+                .then(|| greenlift_routing::router::set_envelope(&text, envelope)),
                 false,
             ),
             SettingsEdit::RoutingOff(off) => (
-                Some(crate::router::set_off(&text, off)),
+                Some(greenlift_routing::router::set_off(&text, off)),
                 current.session_routing.envelope.is_some(),
             ),
         };
@@ -1135,8 +1136,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_failed_local_promote_puts_the_shared_pointer_back() {
-        use crate::learn::fixtures::{artifact, evaluation};
-        use crate::learn::registry::Registry;
+        use greenlift_routing::learn::fixtures::{artifact, evaluation};
+        use greenlift_routing::learn::registry::Registry;
         let dir = greenlift_core::test_support::temp_dir("fake-node-promote");
         let registry_dir = dir.join("registry");
         let registry = Registry::open(&registry_dir).expect("registry");
@@ -1168,12 +1169,12 @@ mod tests {
         );
     }
 
-    use crate::learn::registry::Registry;
+    use greenlift_routing::learn::registry::Registry;
 
     /// A registry with `art-z` promoted then `art-a` (so `art-a` is active
     /// and `art-z` previous) and `art-b` stored, all with passing evidence.
     fn three_artifacts(label: &str) -> (Registry, greenlift_core::test_support::TempDir) {
-        use crate::learn::fixtures::{artifact, evaluation};
+        use greenlift_routing::learn::fixtures::{artifact, evaluation};
         let dir = greenlift_core::test_support::temp_dir(label);
         let registry = Registry::open(&dir.join("registry")).expect("registry");
         for id in ["art-z", "art-a", "art-b"] {

@@ -23,7 +23,6 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::context::ContextManifest;
-use crate::route::{Recipe, Route, RungIndex};
 use crate::verify::{self, Receipt, VerificationReport};
 use greenlift_admission::workspace::{self, WorkspaceError};
 use greenlift_core::contract::WorkPackage;
@@ -35,6 +34,7 @@ use greenlift_core::protocol::AgentKind;
 use greenlift_ledger::UsageEvent;
 use greenlift_policy::backend::LaunchSpec;
 use greenlift_policy::policy::{BlockCode, EffectiveAuthority, MachineSettings, Tier};
+use greenlift_routing::route::{Recipe, Route, RungIndex};
 
 use super::carry::CheckReuse;
 use super::{
@@ -265,7 +265,7 @@ struct Assembly {
     /// The ladder each accepted package's own run resolved, by package id:
     /// what the root's receipt records, since the root dispatches no worker
     /// rungs itself.
-    ladders: std::collections::BTreeMap<String, Vec<crate::route::Rung>>,
+    ladders: std::collections::BTreeMap<String, Vec<greenlift_routing::route::Rung>>,
 }
 
 /// The plan this run executes, or the end it reached instead.

@@ -624,7 +624,8 @@ fn a_finished_row_then_an_interrupted_one_keeps_if_due_by_the_finished_age() {
             .expect("close");
         let last = ledger.last_cycle_started().expect("last").expect("row");
         assert_eq!(last.action, LearningAction::Interrupted);
-        let report = relais::learn::summary::learning_report(&ledger, None).expect("report");
+        let report =
+            greenlift_routing::learn::summary::learning_report(&ledger, None).expect("report");
         let reason = report.nothing_learned.clone().expect("nothing learned");
         assert!(
             reason.contains("interrupted before it finished"),
@@ -689,10 +690,11 @@ fn learn_last_prints_the_latest_row_and_never_creates_or_migrates_the_ledger() {
 
 #[test]
 fn rollback_returns_to_the_previous_artifact_and_records_a_person_row() {
-    use relais::learn::fixtures::{artifact, evaluation};
+    use greenlift_routing::learn::fixtures::{artifact, evaluation};
     let world = World::new("rollback");
     let registry =
-        relais::learn::registry::Registry::open(&world.state.join("registry")).expect("registry");
+        greenlift_routing::learn::registry::Registry::open(&world.state.join("registry"))
+            .expect("registry");
     for id in ["art-a", "art-b"] {
         registry
             .store(&artifact(id, Some(evaluation(id, true))))

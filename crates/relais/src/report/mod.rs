@@ -869,11 +869,11 @@ pub struct Report {
     /// `None`; `relais report` fills it from the router's tables and
     /// `[pricing]`, and it stays `None` when no routed task started in
     /// the window.
-    pub session_routing: Option<crate::router::report::SessionRoutingReport>,
+    pub session_routing: Option<greenlift_routing::router::report::SessionRoutingReport>,
     /// What the learning loop did (SPEC §17). `runs_report` leaves it
     /// `None`; `relais report` fills it from the ledger and the registry,
     /// always: with nothing learned it is a sentence saying why.
-    pub learning: Option<crate::learn::summary::LearningReport>,
+    pub learning: Option<greenlift_routing::learn::summary::LearningReport>,
     /// The plan-review panel's reviewers, per class. `runs_report` leaves
     /// it `None`; `relais report` fills it from the ledger, always: with
     /// nothing ingested it is the empty state.

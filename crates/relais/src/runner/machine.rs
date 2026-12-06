@@ -13,10 +13,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::route::RungIndex;
 use greenlift_admission::workspace::OutOfScope;
 use greenlift_core::lifecycle::{Reason, State, UsagePhase};
 use greenlift_policy::policy::{BlockCode, Tier};
+use greenlift_routing::route::RungIndex;
 
 /// What kind of attempt is being dispatched (SPEC §9: initial, one
 /// repair, one stronger attempt).

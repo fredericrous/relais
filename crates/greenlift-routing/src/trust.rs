@@ -570,7 +570,11 @@ const MACHINE_FILE_MODE: u32 = 0o600;
 
 /// Add `[trust."<key>"]` to the machine settings at `path`, creating the
 /// file (and its directory) when there is none, through [`edit_machine`].
-pub(crate) fn grant(path: &Path, key: &str, record: &TrustGrant) -> Result<Granted, GrantError> {
+///
+/// Internal to relais's shared state, its one caller: not a stable interface.
+// holds-until: 2027-03-01 — pub only for relais's shared_state; the writers then sit behind that seam and go back to pub(crate)
+#[doc(hidden)]
+pub fn grant(path: &Path, key: &str, record: &TrustGrant) -> Result<Granted, GrantError> {
     let written = edit_machine(path, |text, current| {
         if current.trust.contains_key(key) {
             return Ok(None);
@@ -587,7 +591,11 @@ pub(crate) fn grant(path: &Path, key: &str, record: &TrustGrant) -> Result<Grant
 /// Add `[trust_repos."<repo_key>"]` to the machine settings at `path`: the
 /// repository is trusted once (ADR-0007). Through [`edit_machine`], so
 /// under the lock, atomic, and 0600 for a new file.
-pub(crate) fn grant_repository(
+///
+/// Internal to relais's shared state, its one caller: not a stable interface.
+// holds-until: 2027-03-01 — pub only for relais's shared_state; the writers then sit behind that seam and go back to pub(crate)
+#[doc(hidden)]
+pub fn grant_repository(
     path: &Path,
     repo_key: &str,
     record: &TrustGrant,
@@ -681,7 +689,11 @@ fn existing_mode(path: &Path) -> u32 {
 
 /// `text` with one more `[<section>."<key>"]` table, everything else as it
 /// was.
-pub(crate) fn add_grant_to(
+///
+/// Internal to relais's shared state, its one caller: not a stable interface.
+// holds-until: 2027-03-01 — pub only for relais's shared_state; the writers then sit behind that seam and go back to pub(crate)
+#[doc(hidden)]
+pub fn add_grant_to(
     text: &str,
     section: &str,
     key: &str,

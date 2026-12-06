@@ -446,7 +446,11 @@ impl<'a> RunEngine<'a> {
     /// fails is said and the run goes on, since a warning that cannot be
     /// kept must not stop work.
     pub(super) fn say_command_changes(&self, repo_key: &str) {
-        match crate::trust::observe(self.config.declarations, repo_key, self.config.repo_policy) {
+        match greenlift_routing::trust::observe(
+            self.config.declarations,
+            repo_key,
+            self.config.repo_policy,
+        ) {
             Ok(Some(change)) => {
                 eprintln!("{}", change.text());
                 self.events.emit(Event::Decision {

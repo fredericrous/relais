@@ -11,7 +11,7 @@ use greenlift_core::paths;
 use greenlift_ledger::Ledger;
 use greenlift_policy::backend::Harness;
 use greenlift_policy::policy::{MachineSettings, RepoPolicy};
-use relais::route;
+use greenlift_routing::route;
 use relais::shared_state::node::NodeError;
 use relais::shared_state::{SharedState, SharedStateError};
 
@@ -277,10 +277,10 @@ pub(crate) fn id_source() -> IdSource {
     IdSource::new(std::time::SystemTime::now, std::process::id())
 }
 
-pub(crate) fn registry() -> Result<relais::learn::registry::Registry, CliError> {
+pub(crate) fn registry() -> Result<greenlift_routing::learn::registry::Registry, CliError> {
     let dir = paths::registry_dir().map_err(CliError::Home)?;
     operational(
-        relais::learn::registry::Registry::open(&dir),
+        greenlift_routing::learn::registry::Registry::open(&dir),
         "the artifact registry is unavailable",
     )
 }
@@ -632,12 +632,12 @@ mod home_drift_warning_tests {
                 CliOutcome::OperationalFailure,
             ),
             (
-                NodeError::Registry(relais::learn::registry::ArtifactError::Malformed(
+                NodeError::Registry(greenlift_routing::learn::registry::ArtifactError::Malformed(
                     "no json".into(),
                 )),
                 format!(
                     "claiming: {}",
-                    relais::learn::registry::ArtifactError::Malformed("no json".into())
+                    greenlift_routing::learn::registry::ArtifactError::Malformed("no json".into())
                 ),
                 CliOutcome::OperationalFailure,
             ),

@@ -174,7 +174,9 @@ pub(crate) fn install_routing_envelope(shared: &InstallState) {
         granted_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
         by: "relais install".to_string(),
         epsilon_max: 0.1,
-        source: relais::router::Source::Install.as_str().to_string(),
+        source: greenlift_routing::router::Source::Install
+            .as_str()
+            .to_string(),
     };
     let edit = relais::shared_state::SettingsEdit::SetRoutingEnvelope {
         envelope: envelope.clone(),
@@ -218,7 +220,9 @@ pub(crate) fn install_learning_envelope(shared: &InstallState) {
     let grant = greenlift_policy::policy::AutoPromote {
         granted_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
         by: "relais install".to_string(),
-        source: relais::router::Source::Install.as_str().to_string(),
+        source: greenlift_routing::router::Source::Install
+            .as_str()
+            .to_string(),
     };
     let edit = relais::shared_state::SettingsEdit::SetAutoPromote {
         grant: grant.clone(),

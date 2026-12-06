@@ -16,8 +16,6 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::route::trial::{assign_trial, CandidateArm, DailyUsage, TrialAssignment, TrialInputs};
-use crate::route::{self, budget_rule, BudgetRule, CandidateRecipe};
 use greenlift_core::contract::TaskContract;
 use greenlift_core::ids::{IdError, IdSource, RunId, TaskId, TrialId};
 use greenlift_core::money::CostCompleteness;
@@ -27,6 +25,10 @@ use greenlift_ledger::{
 use greenlift_policy::policy::{
     grant_key, MachineSettings, RepoIdentity, RepoPolicy, TrialEnvelope,
 };
+use greenlift_routing::route::trial::{
+    assign_trial, CandidateArm, DailyUsage, TrialAssignment, TrialInputs,
+};
+use greenlift_routing::route::{self, budget_rule, BudgetRule, CandidateRecipe};
 
 use super::machine::{BudgetCause, Terminal, SUSPEND_THRESHOLD_MS};
 use super::{utc_day_start, RunOutcome};

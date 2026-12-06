@@ -1201,7 +1201,6 @@ mod tests {
     use super::*;
     use crate::learn::dataset::LABEL_POLICY_VERSION;
     use crate::learn::fixtures::{artifact, evaluation};
-    use crate::shared_state::SharedState;
     use greenlift_core::ids::{DispatchId, TaskId};
     use greenlift_core::lifecycle::{State, UsagePhase};
     use greenlift_ledger::RoutedBy;
@@ -1411,13 +1410,105 @@ argv = ["true"]
         .expect("contract")
     }
 
+    /// The node half of the pointer writes, as `shared_state::node::NodePointers`
+    /// does them, without the shared state (it lives above this crate): the
+    /// node's own active pointer decides, or, when `shared` is set, a shared
+    /// pointer that has moved first. The real thing is tested where it lives.
+    /// It does not model `Compensated`.
+    #[derive(Default)]
+    struct TestPointers {
+        shared: Option<String>,
+    }
+
+    impl TestPointers {
+        fn following(shared: &str) -> Self {
+            Self {
+                shared: Some(shared.into()),
+            }
+        }
+
+        /// Complete a promote that stopped between its halves, or refuse
+        /// when this node cannot.
+        fn heal(&self, registry: &Registry) -> Result<(), PointerRefusal> {
+            let Some(shared) = &self.shared else {
+                return Ok(());
+            };
+            let local = registry
+                .active_id()
+                .map_err(|e| PointerRefusal::Failed(Box::new(e)))?;
+            if local.as_deref() == Some(shared.as_str()) {
+                return Ok(());
+            }
+            match registry.evaluated(shared) {
+                Ok(evaluated) => registry
+                    .promote(&evaluated)
+                    .map_err(|e| PointerRefusal::Failed(Box::new(e))),
+                Err(why) => Err(PointerRefusal::Refused(format!(
+                    "the shared registry pointer names {shared}, which this node cannot make \
+                     active ({why}); nothing changed, and nothing run here moves past it until \
+                     {shared} is stored here with its evidence or another node moves the shared \
+                     pointer"
+                ))),
+            }
+        }
+
+        fn compare(
+            &self,
+            registry: &Registry,
+            expected: Option<&str>,
+        ) -> Result<(), PointerRefusal> {
+            let found = registry
+                .active_id()
+                .map_err(|e| PointerRefusal::Failed(Box::new(e)))?;
+            if found.as_deref() == expected {
+                Ok(())
+            } else {
+                Err(PointerRefusal::Superseded { found })
+            }
+        }
+    }
+
+    impl PointerWrites for TestPointers {
+        fn promote(
+            &self,
+            registry: &Registry,
+            expected: Option<&str>,
+            evaluated: &EvaluatedArtifact,
+        ) -> Result<(), PointerRefusal> {
+            self.heal(registry)?;
+            self.compare(registry, expected)?;
+            registry
+                .promote(evaluated)
+                .map_err(|e| PointerRefusal::Failed(Box::new(e)))
+        }
+
+        fn roll_back(
+            &self,
+            registry: &Registry,
+            expected: &str,
+        ) -> Result<Option<String>, PointerRefusal> {
+            self.heal(registry)?;
+            self.compare(registry, Some(expected))?;
+            if registry
+                .previous_id()
+                .map_err(|e| PointerRefusal::Failed(Box::new(e)))?
+                .is_none_or(|id| id == expected)
+            {
+                return Ok(None);
+            }
+            registry
+                .rollback()
+                .map_err(|e| PointerRefusal::Failed(Box::new(e)))
+        }
+    }
+
     struct World {
         /// Removes the directory when the test ends.
         _dir: greenlift_core::test_support::TempDir,
         datasets: PathBuf,
         ledger: Ledger,
         registry: Registry,
-        pointers: crate::shared_state::node::NodePointers,
+        pointers: TestPointers,
     }
 
     impl World {
@@ -1430,9 +1521,7 @@ argv = ["true"]
                 _dir: dir,
                 ledger,
                 registry,
-                pointers: crate::shared_state::node::NodePointers(std::sync::Arc::new(
-                    crate::shared_state::LocalState::new(),
-                )),
+                pointers: TestPointers::default(),
             }
         }
 
@@ -2036,10 +2125,7 @@ argv = ["true"]
         );
         // Another promotion of art-c won the shared pointer after the
         // cycle judged art-b; this node completes it before comparing.
-        let fake = crate::shared_state::fake::FakeState::new();
-        fake.swap_registry_pointer(None, Some("art-c"))
-            .expect("ahead");
-        world.pointers = crate::shared_state::node::NodePointers(std::sync::Arc::new(fake));
+        world.pointers = TestPointers::following("art-c");
         let repo = repo_policy();
         let report = run_cycle(&world.inputs(&repo, true), &mut silent()).expect("cycle");
         assert_eq!(report.action, LearningAction::None, "{report:?}");
@@ -2070,10 +2156,7 @@ argv = ["true"]
         stored_candidate(&world, "art-new", "fp-new");
         stored_candidate(&world, "art-other", "fp-other");
         // Another node's promote of art-other won the shared pointer.
-        let fake = crate::shared_state::fake::FakeState::new();
-        fake.swap_registry_pointer(None, Some("art-other"))
-            .expect("moved");
-        world.pointers = crate::shared_state::node::NodePointers(std::sync::Arc::new(fake));
+        world.pointers = TestPointers::following("art-other");
         let report = promote_it(&world, true, "art-new");
         assert_eq!(report.action, LearningAction::AwaitingPromotion);
         assert_eq!(
@@ -2098,10 +2181,7 @@ argv = ["true"]
     fn a_promote_against_a_shared_pointer_this_node_cannot_follow_waits_with_no_hint() {
         let mut world = World::new("promote-not-held");
         stored_candidate(&world, "art-new", "fp-new");
-        let fake = crate::shared_state::fake::FakeState::new();
-        fake.swap_registry_pointer(None, Some("art-elsewhere"))
-            .expect("moved");
-        world.pointers = crate::shared_state::node::NodePointers(std::sync::Arc::new(fake));
+        world.pointers = TestPointers::following("art-elsewhere");
         let report = promote_it(&world, true, "art-new");
         assert_eq!(report.action, LearningAction::None);
         assert_eq!(report.promote_hint, None, "a promote would be refused too");
@@ -2110,13 +2190,6 @@ argv = ["true"]
             note.starts_with(
                 "promotion of art-new withheld: the shared registry pointer names art-elsewhere, \
                  which this node cannot make active ("
-            ),
-            "{note}"
-        );
-        assert!(
-            note.contains(
-                "nothing changed, and nothing run here moves past it until art-elsewhere is \
-                 stored here with its evidence or another node moves the shared pointer"
             ),
             "{note}"
         );

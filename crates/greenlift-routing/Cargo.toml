@@ -1,0 +1,42 @@
+[package]
+name = "greenlift-routing"
+description = "Routing and learning for relais: route, router, trust, review outcomes and the learner"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+# The layers below: ids, lifecycle, contract and money (core); policy; the
+# holdout records trust reads (admission); the ledger the router and learner
+# read and write.
+greenlift-core = { path = "../greenlift-core" }
+greenlift-policy = { path = "../greenlift-policy" }
+greenlift-admission = { path = "../greenlift-admission" }
+greenlift-ledger = { path = "../greenlift-ledger" }
+# Routing envelopes, learning artifacts and wire payloads derive Serialize/Deserialize.
+serde = { version = "1", features = ["derive"] }
+# Artifacts, router state and payloads are JSON; hashing goes through `Value`.
+serde_json = "1"
+# machine.toml and relais.toml fragments the router and trust modules parse.
+toml = "0.8"
+# The writers of machine.toml's tables edit the file a person also edits by hand, so comments and ordering must survive.
+toml_edit = "0.22"
+# Dataset fingerprints and artifact evidence hashes.
+sha2 = "0.10"
+# The learner reads ledger rows through the ledger's own types; the cycle opens SQLite errors.
+rusqlite = { version = "0.41", features = ["bundled"] }
+# Timestamps and report windows.
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+
+[dev-dependencies]
+# The same crate again with its `testing` feature on, for the tests only.
+greenlift-core = { path = "../greenlift-core", features = ["testing"] }
+# Property tests for the pure invariants the learner rests on.
+proptest = "1.11"
+
+[lints]
+workspace = true

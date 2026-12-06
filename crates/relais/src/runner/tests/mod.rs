@@ -347,7 +347,7 @@ impl Fixture {
             run_id,
             wire,
             design: DesignSource::Contract,
-            declarations: &crate::trust::NoHistory,
+            declarations: &greenlift_routing::trust::NoHistory,
             shared_state: &crate::shared_state::LocalState::new(),
             node_host: Some("test-node".into()),
             host_marker: &crate::verify::HostMarker::absent(),
@@ -414,7 +414,7 @@ impl Fixture {
             run_id,
             wire: Wire::process(),
             design: DesignSource::Contract,
-            declarations: &crate::trust::NoHistory,
+            declarations: &greenlift_routing::trust::NoHistory,
             shared_state: &crate::shared_state::LocalState::new(),
             node_host: Some("test-node".into()),
             host_marker: &crate::verify::HostMarker::absent(),
@@ -458,7 +458,7 @@ impl Fixture {
             run_id,
             wire: Wire::process(),
             design: DesignSource::Contract,
-            declarations: &crate::trust::NoHistory,
+            declarations: &greenlift_routing::trust::NoHistory,
             shared_state: &crate::shared_state::LocalState::new(),
             node_host: Some("test-node".into()),
             host_marker: &crate::verify::HostMarker::absent(),
@@ -501,7 +501,7 @@ impl Fixture {
             run_id: None,
             wire: Wire::process(),
             design: DesignSource::Contract,
-            declarations: &crate::trust::NoHistory,
+            declarations: &greenlift_routing::trust::NoHistory,
             shared_state: &crate::shared_state::LocalState::new(),
             node_host: Some("test-node".into()),
             host_marker: &crate::verify::HostMarker::absent(),
@@ -592,7 +592,7 @@ impl Fixture {
             run_id,
             wire: Wire::process(),
             design: DesignSource::Contract,
-            declarations: &crate::trust::NoHistory,
+            declarations: &greenlift_routing::trust::NoHistory,
             shared_state,
             node_host: Some("test-node".into()),
             host_marker: &crate::verify::HostMarker::absent(),
@@ -606,7 +606,7 @@ impl Fixture {
     fn execute_declared(
         &self,
         purpose: Option<greenlift_core::lifecycle::RunPurpose>,
-        declarations: &dyn crate::trust::DeclarationStore,
+        declarations: &dyn greenlift_routing::trust::DeclarationStore,
         contract: &TaskContract,
         repo: &RepoPolicy,
         backend: &dyn Backend,
@@ -736,7 +736,7 @@ impl Fixture {
             run_id: None,
             wire,
             design: DesignSource::Contract,
-            declarations: &crate::trust::NoHistory,
+            declarations: &greenlift_routing::trust::NoHistory,
             shared_state: state,
             node_host: Some("test-node".into()),
             host_marker: &crate::verify::HostMarker::absent(),
@@ -998,14 +998,14 @@ fn said_commands_changed(fixture: &Fixture, run_id: &RunId) -> bool {
 /// replays does not repeat the warning; the next plain run says it.
 #[test]
 fn a_replay_neither_says_nor_records_a_pending_command_change() {
-    use crate::trust::DeclarationStore;
+    use greenlift_routing::trust::DeclarationStore;
     let fixture = Fixture::new();
     let before = fixture.repo_policy(vec![passing_check()], 1);
     let after = fixture.repo_policy(vec![passing_check(), main_gone_check()], 1);
     let key = repo_key(&crate::repo::identity(&fixture.repo));
-    let store = crate::trust::Recorder(&fixture.ledger);
+    let store = greenlift_routing::trust::Recorder(&fixture.ledger);
     store
-        .record(&key, &crate::trust::commands_of(&before))
+        .record(&key, &greenlift_routing::trust::commands_of(&before))
         .expect("the earlier commands are stored");
     let stored_hash = || {
         fixture
@@ -1082,7 +1082,7 @@ fn a_driver_whose_run_was_ended_elsewhere_stops_without_writing() {
         run_id: None,
         wire: Wire::process(),
         design: DesignSource::Contract,
-        declarations: &crate::trust::NoHistory,
+        declarations: &greenlift_routing::trust::NoHistory,
         shared_state: &crate::shared_state::LocalState::new(),
         node_host: Some("test-node".into()),
         host_marker: &crate::verify::HostMarker::absent(),
@@ -1796,7 +1796,7 @@ fn a_repair_is_dispatched_at_the_ladders_next_effort() {
     assert_eq!(recorded.len(), 3);
     assert_eq!(
         recorded[1].effort,
-        crate::route::EffortRequest::Explicit(EffortId::parse("high").expect("valid"))
+        greenlift_routing::route::EffortRequest::Explicit(EffortId::parse("high").expect("valid"))
     );
     // The receipt names the efforts the attempts requested, first use
     // first: the initial attempt and the repair, each once.
@@ -2272,7 +2272,7 @@ fn an_unreadable_working_tree_blocks_like_a_dirty_one() {
         run_id: None,
         wire: Wire::process(),
         design: DesignSource::Contract,
-        declarations: &crate::trust::NoHistory,
+        declarations: &greenlift_routing::trust::NoHistory,
         shared_state: &crate::shared_state::LocalState::new(),
         node_host: Some("test-node".into()),
         host_marker: &crate::verify::HostMarker::absent(),
@@ -8308,7 +8308,7 @@ fn guidance_note_is_empty_without_a_gap_and_names_a_manifest_gap_or_a_reviewer_g
         run_id: None,
         wire: Wire::process(),
         design: DesignSource::Contract,
-        declarations: &crate::trust::NoHistory,
+        declarations: &greenlift_routing::trust::NoHistory,
         shared_state: &crate::shared_state::LocalState::new(),
         node_host: Some("test-node".into()),
         host_marker: &crate::verify::HostMarker::absent(),

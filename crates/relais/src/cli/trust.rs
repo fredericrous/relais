@@ -20,8 +20,8 @@ use greenlift_core::paths;
 use greenlift_ledger::Ledger;
 use greenlift_policy::policy::RepoIdentity;
 use greenlift_policy::policy::RepoPolicy;
+use greenlift_routing::trust::RecordedOn;
 use relais::shared_state::Selection;
-use relais::trust::RecordedOn;
 
 /// Where a grant is recorded, from the state's selection (an-t33): the one
 /// place the command maps the built state's `Selection` onto `RecordedOn`.
@@ -78,7 +78,7 @@ pub(crate) fn trust_command(cmd: TrustCommand) -> Result<CliOutcome, CliError> {
             // consulted only if it already exists, so `show` never creates
             // the state directory.
             let previous = previous_grant_steps(&repo_key);
-            let mut shown = relais::trust::show(
+            let mut shown = greenlift_routing::trust::show(
                 &policy,
                 &identity,
                 &machine,
@@ -122,7 +122,7 @@ pub(crate) fn trust_command(cmd: TrustCommand) -> Result<CliOutcome, CliError> {
             source,
             json,
         } => {
-            let shown = relais::trust::show(
+            let shown = greenlift_routing::trust::show(
                 &policy,
                 &identity,
                 &machine,
@@ -404,7 +404,7 @@ fn trust_holdouts(
     }
     for review in &reviews {
         for line in operational(
-            relais::trust::holdout_review_lines(review),
+            greenlift_routing::trust::holdout_review_lines(review),
             "rendering the review",
         )? {
             println!("{line}");
@@ -416,7 +416,7 @@ fn trust_holdouts(
 /// The steps the latest recorded grant for this repository authorized,
 /// when the ledger exists and holds one. Best effort: a ledger that
 /// cannot be read only costs the change marks.
-pub(crate) fn previous_grant_steps(repo_key: &str) -> Option<Vec<relais::trust::Step>> {
+pub(crate) fn previous_grant_steps(repo_key: &str) -> Option<Vec<greenlift_routing::trust::Step>> {
     let path = paths::ledger_path().ok()?;
     if !path.exists() {
         return None;
@@ -449,7 +449,7 @@ pub(crate) fn previous_grant_steps(repo_key: &str) -> Option<Vec<relais::trust::
 /// The ledger row of a grant just written: who, from where, and the steps
 /// it authorized.
 pub(crate) struct GrantRecord<'a> {
-    pub(crate) shown: &'a relais::trust::Shown,
+    pub(crate) shown: &'a greenlift_routing::trust::Shown,
     pub(crate) key: &'a str,
     pub(crate) repo_key: &'a str,
     pub(crate) identity: &'a RepoIdentity,
@@ -490,10 +490,10 @@ pub(crate) fn record_grant(grant: &GrantRecord<'_>) -> Result<(), CliError> {
         // A repository grant starts the declaration the command warning
         // compares against, so the first change after it is the first said.
         GrantScope::Repository => {
-            use relais::trust::DeclarationStore;
+            use greenlift_routing::trust::DeclarationStore;
             operational(
-                relais::trust::Recorder(&ledger)
-                    .record(repo_key, &relais::trust::commands_of(policy))
+                greenlift_routing::trust::Recorder(&ledger)
+                    .record(repo_key, &greenlift_routing::trust::commands_of(policy))
                     .map_err(std::io::Error::other),
                 "recording the starting declaration in the ledger",
             )
@@ -506,8 +506,8 @@ pub(crate) fn record_grant(grant: &GrantRecord<'_>) -> Result<(), CliError> {
 
 /// `relais trust show` for a person: the key on a line of its own, then
 /// the commands with their change marks, the models and integrations.
-pub(crate) fn trust_show_text(shown: &relais::trust::Shown) -> String {
-    use relais::trust::{display_argv, escape_display, Change};
+pub(crate) fn trust_show_text(shown: &greenlift_routing::trust::Shown) -> String {
+    use greenlift_routing::trust::{display_argv, escape_display, Change};
     let mut out = String::new();
     match &shown.repository_grant {
         Some(grant) => out.push_str(&format!(
@@ -646,7 +646,7 @@ mod tests {
                 .expect("machine");
         let path = Path::new("/home/p/.config/relais/settings-file");
         let shown = |selection| {
-            relais::trust::show(
+            greenlift_routing::trust::show(
                 &policy,
                 &identity,
                 &machine,

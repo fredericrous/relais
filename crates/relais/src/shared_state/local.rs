@@ -18,10 +18,10 @@ use super::types::{
     Settlement, Slice, Swap, TicketAnswer, TicketRequest,
 };
 use super::{Selection, SharedState, SharedStateError};
-use crate::trust::Granted;
 use greenlift_core::ids::RunId;
 use greenlift_core::money::MicroUsd;
 use greenlift_policy::policy::MachineSettings;
+use greenlift_routing::trust::Granted;
 
 /// The settings write's principal check, one sentence for every
 /// implementation (an-t20; an-t12: operators only).
@@ -150,44 +150,50 @@ impl SharedState for LocalState {
     ) -> Result<SettingsWrite, SharedStateError> {
         require_operator(writer)?;
         let path = self.settings_path()?;
-        let failed =
-            |e: crate::trust::GrantError| SharedStateError::SettingsWrite { cause: Box::new(e) };
+        let failed = |e: greenlift_routing::trust::GrantError| SharedStateError::SettingsWrite {
+            cause: Box::new(e),
+        };
         let written = |written: bool| SettingsWrite {
             written,
             removed: false,
         };
         match edit {
             SettingsEdit::GrantTrust { key, record } => {
-                crate::trust::grant(&path, key, record).map(|g| written(g == Granted::Written))
+                greenlift_routing::trust::grant(&path, key, record)
+                    .map(|g| written(g == Granted::Written))
             }
             SettingsEdit::GrantRepository { repo_key, record } => {
-                crate::trust::grant_repository(&path, repo_key, record)
+                greenlift_routing::trust::grant_repository(&path, repo_key, record)
                     .map(|g| written(g == Granted::Written))
             }
             SettingsEdit::SetAutoPromote {
                 grant,
                 when: SettingsWhen::IfAbsent,
-            } => crate::learn::envelope::write_auto_promote_if_absent(&path, grant).map(written),
+            } => greenlift_routing::learn::envelope::write_auto_promote_if_absent(&path, grant)
+                .map(written),
             SettingsEdit::SetAutoPromote {
                 grant,
                 when: SettingsWhen::Always,
-            } => crate::learn::envelope::write_auto_promote(&path, grant).map(|()| written(true)),
+            } => greenlift_routing::learn::envelope::write_auto_promote(&path, grant)
+                .map(|()| written(true)),
             SettingsEdit::AutoPromoteOff(off) => {
-                crate::learn::envelope::write_off(&path, off).map(|removed| SettingsWrite {
-                    written: true,
-                    removed,
+                greenlift_routing::learn::envelope::write_off(&path, off).map(|removed| {
+                    SettingsWrite {
+                        written: true,
+                        removed,
+                    }
                 })
             }
             SettingsEdit::SetRoutingEnvelope {
                 envelope,
                 when: SettingsWhen::IfAbsent,
-            } => crate::router::write_envelope_if_absent(&path, envelope).map(written),
+            } => greenlift_routing::router::write_envelope_if_absent(&path, envelope).map(written),
             SettingsEdit::SetRoutingEnvelope {
                 envelope,
                 when: SettingsWhen::Always,
-            } => crate::router::write_envelope(&path, envelope).map(|()| written(true)),
+            } => greenlift_routing::router::write_envelope(&path, envelope).map(|()| written(true)),
             SettingsEdit::RoutingOff(off) => {
-                crate::router::write_off(&path, off).map(|removed| SettingsWrite {
+                greenlift_routing::router::write_off(&path, off).map(|removed| SettingsWrite {
                     written: true,
                     removed,
                 })

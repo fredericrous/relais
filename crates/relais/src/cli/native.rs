@@ -456,6 +456,36 @@ pub(crate) fn native_command(cmd: NativeCommand) -> Result<CliOutcome, CliError>
     }
 }
 
+/// The repository root (for project agent definitions) and its policy,
+/// when there is a valid one. An invalid `relais.toml` is said on stderr
+/// and served as absent: the router falls back to the default tiers.
+fn repo_context(cwd: &Path) -> (PathBuf, Option<greenlift_policy::policy::RepoPolicy>) {
+    use relais::repo::LocateError;
+    match relais::repo::locate_repo_root(cwd) {
+        Ok(root) => {
+            let path = root.join("relais.toml");
+            let policy = std::fs::read_to_string(&path)
+                .map_err(|e| e.to_string())
+                .and_then(|text| {
+                    greenlift_policy::policy::RepoPolicy::from_toml_str(&text)
+                        .map_err(|e| e.to_string())
+                });
+            match policy {
+                Ok(policy) => (root, Some(policy)),
+                Err(e) => {
+                    eprintln!(
+                        "relais native router-state: warning: {} is not used ({e}); serving the default tiers",
+                        path.display()
+                    );
+                    (root, None)
+                }
+            }
+        }
+        Err(LocateError::RepoWithoutPolicy(root)) => (root, None),
+        Err(LocateError::NotInRepository(start)) => (start, None),
+    }
+}
+
 /// The coordinator the plugin's callbacks talk to. A callback never starts
 /// one: with none running there is no dispatch to tell it about.
 /// `relais native router-state` (SPEC §30). Its own exits, per the wire
@@ -469,7 +499,16 @@ pub(crate) fn router_state_command(session: &str) -> CliOutcome {
     let answered = cwd()
         .map_err(|e| e.to_string())
         .and_then(|cwd| {
-            relais::router::router_state(session, &cwd, super::ctx::machine_for_router())
+            // A bad machine.toml is the error and nothing else is said first:
+            // the repository policy is read (and its warning printed) only
+            // once the machine settings are known to be good.
+            let machine = super::ctx::machine_for_router();
+            let context = if machine.is_ok() {
+                repo_context(&cwd)
+            } else {
+                (cwd, None)
+            };
+            greenlift_routing::router::router_state(session, context, machine)
                 .map_err(|e| e.to_string())
         })
         .and_then(|state| serde_json::to_string(&state).map_err(|e| e.to_string()));
@@ -495,7 +534,7 @@ pub(crate) fn gate_stamp_command(repo: &std::path::Path) -> CliOutcome {
         );
         return CliOutcome::InvalidInput;
     }
-    match relais::router::gate::read(repo)
+    match greenlift_routing::router::gate::read(repo)
         .map_err(|e| e.to_string())
         .and_then(|stamp| serde_json::to_string(&stamp).map_err(|e| e.to_string()))
     {
@@ -517,8 +556,8 @@ pub(crate) fn gate_stamp_command(repo: &std::path::Path) -> CliOutcome {
 pub(crate) fn review_outcome_labels(
     ledger: Option<PathBuf>,
     plan_root: Option<PathBuf>,
-) -> Result<Option<relais::review_outcome::Labelled>, CliOutcome> {
-    use relais::review_outcome::{read, IngestError, Settings};
+) -> Result<Option<greenlift_routing::review_outcome::Labelled>, CliOutcome> {
+    use greenlift_routing::review_outcome::{read, IngestError, Settings};
     let settings = Settings::resolve(ledger, plan_root).map_err(|e| {
         eprintln!("relais native review-outcome: {e}");
         CliOutcome::InvalidInput
@@ -601,21 +640,21 @@ pub(crate) fn router_observe_command() -> CliOutcome {
         }
     };
     let policy = match paths::state_dir() {
-        Ok(state_dir) => relais::router::capture_policy(
+        Ok(state_dir) => greenlift_routing::router::capture_policy(
             super::ctx::machine_for_router(),
             &state_dir,
-            std::env::var(relais::router::mode::MODE_ENV)
+            std::env::var(greenlift_routing::router::mode::MODE_ENV)
                 .ok()
                 .as_deref(),
             chrono::Utc::now(),
         ),
         // The ledger path resolved from the same home, so this does not
         // happen; were it to, nothing is kept.
-        Err(_) => relais::router::capture::CapturePolicy::Off,
+        Err(_) => greenlift_routing::router::capture::CapturePolicy::Off,
     };
-    match relais::router::observe(&ledger_path, &payload, &policy) {
+    match greenlift_routing::router::observe(&ledger_path, &payload, &policy) {
         Ok(_) => CliOutcome::Accepted,
-        Err(e @ relais::router::ObserveError::Payload(_)) => {
+        Err(e @ greenlift_routing::router::ObserveError::Payload(_)) => {
             eprintln!("relais native router-observe: {e}");
             CliOutcome::InvalidInput
         }
@@ -632,7 +671,7 @@ pub(crate) fn router_observe_command() -> CliOutcome {
 pub(crate) fn router_envelope_command(
     by: &str,
     epsilon_max: f64,
-    source: relais::router::Source,
+    source: greenlift_routing::router::Source,
 ) -> Result<CliOutcome, CliError> {
     if by.trim().is_empty() {
         eprintln!("relais native router-envelope: --by is empty; name who granted it");
@@ -683,7 +722,7 @@ pub(crate) fn router_envelope_command(
 /// `off` tombstone recorded in machine.toml, then the provenance row.
 pub(crate) fn router_off_command(
     by: &str,
-    source: relais::router::Source,
+    source: greenlift_routing::router::Source,
 ) -> Result<CliOutcome, CliError> {
     if by.trim().is_empty() {
         eprintln!("relais native router-envelope: --by is empty; name who turned routing off");

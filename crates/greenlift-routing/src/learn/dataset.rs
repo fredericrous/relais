@@ -1101,8 +1101,10 @@ mod tests {
     }
 
     /// Settle a replay of `task` whose arm run made one extra attempt in
-    /// `extra_phase` (none for a single attempt) through the gate's own
-    /// mapping; returns the trial's recorded flag and the dataset row's
+    /// `extra_phase` (none for a single attempt) with the flags the live
+    /// settle path records (pinned by `runner::live_trial`'s tests
+    /// `a_budget_stop_settles_by_its_cause_under_the_new_rule_and_errored_under_the_old`
+    /// and its accepted-run cases); returns the trial's recorded flag and the dataset row's
     /// flag for that same run.
     fn settled_replay_flags(name: &str, extra_phase: Option<UsagePhase>) -> (Option<bool>, bool) {
         let fixture = LedgerFixture::open(name);
@@ -1143,13 +1145,11 @@ mod tests {
             .ledger
             .escalation_attempted(&run_id("run-rep"))
             .expect("escalation read");
-        let (trial_outcome, accepted_without_escalation) =
-            crate::runner::live_trial::trial_outcome_of(
-                &crate::runner::Terminal::Accepted(Box::new(accepted_receipt("run-rep"))),
-                escalated,
-                crate::route::BudgetRule::ByCause,
-            );
-        assert_eq!(trial_outcome, TrialOutcome::Accepted);
+        // What the live settle path makes of an accepted run
+        // (`runner::live_trial::trial_outcome_of`): accepted, and without
+        // escalation when none was attempted.
+        let trial_outcome = TrialOutcome::Accepted;
+        let accepted_without_escalation = !escalated;
         fixture
             .ledger
             .settle_trial(
@@ -1174,57 +1174,6 @@ mod tests {
             .expect("replay example")
             .accepted_without_escalation;
         (trial_flag, row_flag)
-    }
-
-    fn accepted_receipt(run: &str) -> crate::verify::Receipt {
-        use crate::verify::{LadderRecord, ReviewNotRun, ReviewRecord, VerificationReport};
-        crate::verify::Receipt {
-            run_id: run.into(),
-            candidate_sha: "cand".into(),
-            base_sha: "base".into(),
-            contract_hash: "ch".into(),
-            policy_hash: "ph".into(),
-            outcome: State::Accepted.as_str().into(),
-            verification: VerificationReport {
-                candidate_sha: "cand".into(),
-                base_sha: "base".into(),
-                contract_hash: "ch".into(),
-                policy_hash: "ph".into(),
-                checks: Vec::new(),
-                gaps: Vec::new(),
-                gaps_not_judged: Vec::new(),
-                notes: Vec::new(),
-                baseline_failures: Vec::new(),
-                amont_bypasses: Vec::new(),
-                amont_downgrades: Vec::new(),
-                verification_inputs_changed: Vec::new(),
-                integration_gaps: Vec::new(),
-                baseline_cached: false,
-                baseline_cache_refused: None,
-                baseline_proven: false,
-                baseline_deferred: false,
-            },
-            kind: greenlift_core::contract::Kind::Change,
-            candidate: None,
-            predecessor: None,
-            models_used: Vec::new(),
-            attempts: 2,
-            cost_completeness: greenlift_core::money::CostCompleteness::Actual,
-            cost: MicroUsd::from_micros(1),
-            criteria: Vec::new(),
-            mandatory_evidence_independence: None,
-            recipe: greenlift_policy::policy::RecipeRecord::NotRecorded,
-            verification_profile_hash: "vph".into(),
-            review_level: None,
-            review: ReviewRecord::NotRun(ReviewNotRun::OverBudget {
-                patch_bytes: 1,
-                budget_bytes: 1,
-            }),
-            ladder: LadderRecord::NotRecorded,
-            efforts_used: Vec::new(),
-            candidates: crate::verify::CandidatesRecord::NotRecorded,
-            holdouts: Vec::new(),
-        }
     }
 
     /// A same-tier repair is not escalation: the gate's trial and the

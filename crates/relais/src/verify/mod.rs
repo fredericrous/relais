@@ -3363,9 +3363,9 @@ pub enum LadderRecord {
     #[default]
     NotRecorded,
     /// The one run's ladder, initial rung first.
-    Single(Vec<crate::route::Rung>),
+    Single(Vec<greenlift_routing::route::Rung>),
     /// A decomposed run: each package's own ladder, keyed by package id.
-    PerPackage(BTreeMap<String, Vec<crate::route::Rung>>),
+    PerPackage(BTreeMap<String, Vec<greenlift_routing::route::Rung>>),
 }
 
 impl LadderRecord {

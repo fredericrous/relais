@@ -25,9 +25,9 @@ use greenlift_ledger::Ledger;
 use greenlift_policy::backend::Harness;
 use greenlift_policy::policy::MachineSettings;
 use greenlift_policy::policy::RepoPolicy;
-use relais::learn::predict::RegistryPredictor;
+use greenlift_routing::learn::predict::RegistryPredictor;
+use greenlift_routing::route;
 use relais::report;
-use relais::route;
 use relais::runner::execute;
 use relais::runner::live_trial;
 use relais::runner::RunConfig;
@@ -553,7 +553,7 @@ pub(crate) fn run_command(
         design: relais::runner::DesignSource::Contract,
         // Only `run` consumes a pending change to the repository's
         // commands (ADR-0007).
-        declarations: &relais::trust::Recorder(&ledger),
+        declarations: &greenlift_routing::trust::Recorder(&ledger),
         shared_state: &*shared,
         node_host: greenlift_core::procs::host_name(),
         host_marker: &relais::verify::HostMarker::read(),

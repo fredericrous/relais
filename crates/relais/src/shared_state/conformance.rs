@@ -21,8 +21,6 @@ use super::types::{
     DECISION_GRANT_TTL_SECS,
 };
 use super::{SharedState, SharedStateError, TicketClaim};
-use crate::learn::fixtures::{artifact, evaluation};
-use crate::learn::registry::Registry;
 use crate::programme::claim::{ClaimKey, Contest, Store, Taken};
 use greenlift_core::ids::{RunId, TaskId};
 use greenlift_core::lifecycle::{Reason, State};
@@ -31,6 +29,8 @@ use greenlift_core::test_support::TempDir;
 use greenlift_ledger::{
     Actor, Claim, DecisionAnswer, Ledger, NewIntent, RecordedVia, SuccessorProcess, Transition,
 };
+use greenlift_routing::learn::fixtures::{artifact, evaluation};
+use greenlift_routing::learn::registry::Registry;
 
 /// The node-local handles a check passes: a ledger, a claim store and a
 /// registry under one scratch directory, and a name unique in the process

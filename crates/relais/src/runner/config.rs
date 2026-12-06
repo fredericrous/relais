@@ -73,7 +73,7 @@ pub struct RunConfig<'a> {
     /// whether this run updates them: `relais run` passes a recording
     /// store, so only `run` consumes a pending command change (ADR-0007).
     /// A replay never reads it: it neither says nor records a change.
-    pub declarations: &'a dyn crate::trust::DeclarationStore,
+    pub declarations: &'a dyn greenlift_routing::trust::DeclarationStore,
     /// The shared half of the state several nodes agree on (an-t16): the
     /// daily spend count and the answer to a decision relais settles
     /// itself. `LocalState` says the node decides, so one node behaves as

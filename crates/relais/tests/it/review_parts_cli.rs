@@ -234,7 +234,8 @@ fn a_patch_that_cuts_into_parts_records_one_intent_with_review_parts() {
     assert!(stored.scope_delta.is_empty());
 
     // The answer judged nothing, so the learning labels leave it out.
-    let labelled = relais::learn::decision_label::label_decisions(&world.ledger()).expect("labels");
+    let labelled =
+        greenlift_routing::learn::decision_label::label_decisions(&world.ledger()).expect("labels");
     let label = &labelled
         .iter()
         .find(|decision| decision.run.as_str() == "run-1")
@@ -243,7 +244,7 @@ fn a_patch_that_cuts_into_parts_records_one_intent_with_review_parts() {
     assert!(
         matches!(
             label,
-            relais::learn::decision_label::DecisionLabel::Excluded(_)
+            greenlift_routing::learn::decision_label::DecisionLabel::Excluded(_)
         ),
         "{label:?}"
     );
