@@ -869,7 +869,7 @@ mod tests {
         assert_eq!(row_text(&row), "s\tticket\tsilent\t31\tt1,t2\n");
         assert_eq!(
             row_json(&row),
-            json!({"session": "s", "role": "ticket", "state": "silent", "silent_min": 31, "tickets": ["t1", "t2"], "pid": 42})
+            json!({"session": "s", "role": "ticket", "state": "silent", "silent_min": 31, "tickets": ["t1", "t2"], "pid": 42, "hook": null})
         );
     }
 }
