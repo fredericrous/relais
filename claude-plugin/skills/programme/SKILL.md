@@ -449,7 +449,9 @@ launch` builds its brief from this section:
      `docs/plans/<date>-<slug>.md`, without plan mode, with
      `ticket: <map-repo>:<slug>/<id>` in its front matter. When that
      branch already exists (a relaunch after a dead session), it continues
-     in the branch's worktree (`git worktree list`) instead of a new one;
+     in the branch's worktree (`git worktree list`) instead of a new one; with
+     none on this node, it runs `git fetch origin` and makes the worktree
+     from `origin/prog/<slug>/<id>`, tracking it;
   2. runs the `plan-review` skill on that file. A `rework` that survives
      round 2 holds the ticket;
   3. lands the plan commit, implements, verifies, and writes the ticket's
@@ -466,6 +468,16 @@ launch` builds its brief from this section:
      the new tree before the push;
   6. reports once: `DONE <PR>` or `HELD <reason>`, the fog its answer made
      precise, its follow-ups, and anything now outside the Destination.
+
+  A **size handoff** (worktree-task's size boundary, a ticket's own
+  `## Handoff`) is always pushed: after committing it, the session runs
+  `git push origin prog/<slug>/<id>` (through `amont land` when the push
+  gate asks for it), no PR. A session cannot tell which node relaunches the
+  ticket, and an unpushed branch is invisible to any node but its own; the
+  push costs one commit. `relais programme frontier` and `launch` already
+  see an `origin/prog/...` branch, so they read a pushed handoff like a
+  local one.
+
 - **grilling**: the session takes its recommended option and lands the
   decision and why as research does.
 - **prototype**: the session picks its recommended approach, then builds the

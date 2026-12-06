@@ -8,6 +8,8 @@ missing here.
 
 ## Unreleased
 
+A programme ticket's size handoff is now pushed with its `prog/` branch, so a session that moves to another node finds it. The programme skill's ticket protocol says so; `frontier` and `launch` needed no change.
+
 ## v0.105.0
 
 Tickets now come before follow-ups (ADR-0017). `relais programme capacity --ready <n>` records a ticket map's unclaimed ready tickets as demand. A standing map such as follow-ups then leaves those slots free, and keeps 1 slot free while a ticket driver is live (at a cap of 2 or more). It uses the whole host when no ticket driver is live. The record ages out 5 minutes after its last refresh, and `--ready 0` clears it. `--json` gains `priority`, `demand`, `cushion` and `yielded_to`. With `--ready`, the command writes a file for the first time; a write that fails only warns. The programme skill's drive passes the flag, refreshes it every 2 minutes, and clears it when the drive stops. Running sessions are never stopped.
