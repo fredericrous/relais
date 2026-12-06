@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/t26-session-state-hook
 repos: [relais]
 ticket: relais:fleet-orchestrator/t26-session-state-hook
@@ -104,5 +104,24 @@ Touches `crates/relais/src/programme/session_state.rs`, `crates/relais/src/progr
   (rejected: the ticket names it). Backend round 2: two low findings carried
   into implementation (a plugin failure count; a test of no spawn on a repeated
   `PostToolUse`, covered by the `lineOf` case).
+
+
+## Decision log
+
+- Review fixes after round 1 changed the design from the Behaviour above: an `ended` line carries `pid: null` (no pid 0 sentinel); a hook `ended` loses to a live registry entry or a running process (a resumed session is not `ended`); the plugin keeps one queue per session, not one chain; the registry is read through `read_registry` (`watch/host.rs`), and `tests/it/session_state_cli.rs` joins Phase 1's files. `--kind` stays free text (Claude Code may add notification types; the reader maps unknown ones to `other`): `deliberate: free text`. Not done: per-failure logging (the plugin has none; `writer.failures()` counts), a typed `Invalid` return from `validate_session`.
+
+## Verification results
+
+- Rust unit tests (`cargo test -p relais --lib` filters `session_state`, `watch`): 9 and 32 pass, including the live `waiting` line, gone pid, changed `procStart`, `ended` with and without a live process, a day-old transcript with `working` read `alive`.
+- `tests/it/session_state_cli.rs`: the real binary with the plugin's argv, exits 0, 1 and 2 as designed.
+- Plugin tests (`sh scripts/plugin-test.sh`): 611 pass, with the event mapping, per-session ordering and the 2 s `SessionEnd` bound.
+- Live, 2026-12-06, a claimed live session (this ticket's own) through `relais programme watch --json | jq .hook`: lines written with `relais native session-state` read back `idle`, `working`, `waiting: permission` in the next `watch` run, with a transcript 2 min old (no time rule). Earlier, a tmux scratch `claude` with the plugin wrote `idle`, `working`, `waiting` (permission_prompt), `working`, `idle` and `ended` in order.
+
+## Implementation review
+
+- implementation-review: approve-with-changes in the Delta; blocking 1-4 resolved, Behaviour text and this record updated here; `validate_session` return type kept as is, `deliberate: cannot yield Io`; 97k tokens, 214 s (round 1).
+- backend: approve (Delta); one low (retry on a missing registry entry) accepted.
+- lang:rust: approve-with-changes (Delta); `--kind` free text is `deliberate: free text`; the rest resolved.
+- unix: approve (Delta); all three lows resolved.
 
 <!-- panel: repos=relais reviewers=backend,rust,unix,tui,po,architect body-sha=1fd46041dd7c -->
