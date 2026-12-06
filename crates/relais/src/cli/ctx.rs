@@ -734,6 +734,7 @@ mod home_drift_warning_tests {
             ("learn.rs", include_str!("learn.rs")),
             ("mod.rs", include_str!("mod.rs")),
             ("native.rs", include_str!("native.rs")),
+            ("orchestrator.rs", include_str!("orchestrator.rs")),
             ("outcome.rs", include_str!("outcome.rs")),
             ("plan.rs", include_str!("plan.rs")),
             ("programme.rs", include_str!("programme.rs")),

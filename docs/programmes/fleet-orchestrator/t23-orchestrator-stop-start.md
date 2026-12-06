@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = ["t04-when-it-starts-a-drive"]
 repos = ["relais"]
 +++
@@ -29,3 +29,11 @@ the work; follow-ups f51's interactive spawn cap is the precedent.
 A merged change; with the stop file present a killed scratch session is not
 resumed, and is within one tick of `start`; a ceiling set below a scratch
 run's cost writes the stop file with its reason.
+
+## Resolution
+
+gist: `relais orchestrator stop|start` writes and lifts `<state>/orchestrator/stop.json`; the tick (`programme watch`) and `programme launch` read it, and a UTC-day spend ceiling (default USD 25, `RELAIS_ORCHESTRATOR_DAILY_CEILING_MICROS`) summed from imported `orchestration_usage` rows of launched sessions writes the stop and an `events.jsonl` line.
+
+- Figure: `orchestration_usage.cost_micros` of the sessions in launch records (live or started in the last two days), imported each acting tick; a lower bound, as the runner's `per_day_micros`.
+- A stop skips resumes of dead drivers (claims are still freed) and makes `launch` exit 3 before the claim moves; running sessions are untouched. `start` records a lift so spend already allowed does not re-trip.
+- t19 reads `events.jsonl` (`kill_switch_tripped`) to page.

@@ -13,6 +13,7 @@ pub(crate) mod feedback;
 pub(crate) mod install;
 pub(crate) mod learn;
 pub(crate) mod native;
+pub(crate) mod orchestrator;
 pub(crate) mod outcome;
 pub(crate) mod plan;
 pub(crate) mod programme;
@@ -497,6 +498,14 @@ pub(crate) enum Command {
     Programme {
         #[command(subcommand)]
         cmd: ProgrammeCommand,
+    },
+    /// The orchestrator's kill switch (ticket t23): `stop` halts every
+    /// tick-driven session start and resume, `start` lifts it. Running
+    /// sessions and their claims are left alone. The daily spend ceiling
+    /// trips the same switch.
+    Orchestrator {
+        #[command(subcommand)]
+        cmd: orchestrator::OrchestratorCommand,
     },
     /// Read one Claude Code hook payload on stdin and answer it (SPEC
     /// §23): silence, or a refusal a person can act on. With `--probe
@@ -1894,6 +1903,7 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
             json,
             proof_stdin,
         }),
+        Command::Orchestrator { cmd } => orchestrator::orchestrator_command(&cmd),
         Command::Programme { cmd } => match cmd {
             ProgrammeCommand::List {
                 root,

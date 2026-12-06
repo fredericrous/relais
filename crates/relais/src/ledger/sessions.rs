@@ -261,6 +261,45 @@ impl Ledger {
 }
 
 impl Ledger {
+    /// Orchestration spend of the named sessions, windowed like
+    /// [`Self::orchestration_spend_since`]. The ids are filtered here, not in
+    /// SQL, so the list has no size bound.
+    pub fn orchestration_spend_for_sessions_since(
+        &self,
+        sessions: &[String],
+        since: &str,
+    ) -> Result<(MicroUsd, CostCompleteness)> {
+        let wanted: std::collections::HashSet<&str> = sessions.iter().map(String::as_str).collect();
+        let mut stmt = self.conn.prepare(
+            "SELECT session_id, cost_micros, completeness FROM orchestration_usage WHERE at >= ?1",
+        )?;
+        let rows = stmt.query_map([since], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Option<i64>>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?;
+        let mut total = MicroUsd::ZERO;
+        let mut parts = Vec::new();
+        for row in rows {
+            let (session, cost_micros, completeness) = row?;
+            if !wanted.contains(session.as_str()) {
+                continue;
+            }
+            let completeness: CostCompleteness =
+                serde_json::from_str(&completeness).map_err(|e| LedgerError::Corrupt {
+                    what: "an orchestration usage row's completeness".into(),
+                    detail: e.to_string(),
+                })?;
+            parts.push(completeness);
+            if let Some(micros) = cost_micros {
+                total = total.saturating_add(MicroUsd::from_micros(micros));
+            }
+        }
+        Ok((total, CostCompleteness::worst(parts)))
+    }
+
     pub fn predictions(&self, run_id: &RunId) -> Result<Vec<(String, String, serde_json::Value)>> {
         let mut stmt = self.conn.prepare(
             "SELECT artifact_id, input_hash, result_json FROM predictions WHERE run_id = ?1 ORDER BY id",

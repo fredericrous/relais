@@ -327,8 +327,16 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
     if args.resume {
         rules::prune(&watch_dir, now);
     }
+    // The kill switch (t23): the day's spend is measured and the ceiling
+    // tripped before any resume, so a trip this tick holds this tick's resumes.
+    crate::cli::orchestrator::tick_ceiling(&state_dir, crate::cli::ctx::load_price_table);
+    let stop = relais::programme::orchestrator::stopped(&state_dir);
+    if args.resume {
+        skip_summary(&state_dir, &dead_sessions(&listed), stop.as_ref());
+    }
     let resumer = ClaudeCode::from_environment();
     let actor = Actor {
+        stopped: stop.is_some(),
         store: &store,
         host: &host,
         resumer: &resumer,
@@ -378,6 +386,43 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
     } else {
         CliOutcome::Accepted
     })
+}
+
+/// The resumes the kill switch holds back, reported once per change: a
+/// line every tick would repeat for as long as the stop lasts.
+fn skip_summary(
+    state_dir: &Path,
+    dead: &[Dead],
+    stop: Option<&relais::programme::orchestrator::Stop>,
+) {
+    let file = relais::programme::orchestrator::dir(state_dir).join("skipped.txt");
+    let mut held: Vec<&str> = match stop {
+        Some(_) => dead
+            .iter()
+            .filter(|dead| dead.driver && watch::is_uuid(&dead.session))
+            .map(|dead| dead.session.as_str())
+            .collect(),
+        None => Vec::new(),
+    };
+    held.sort_unstable();
+    let text = held.join("\n");
+    let before = std::fs::read_to_string(&file).unwrap_or_default();
+    if text == before {
+        return;
+    }
+    if let (Some(stop), false) = (stop, held.is_empty()) {
+        eprintln!(
+            "skipped {} dead driver(s): orchestrator stopped ({}); lift with: relais orchestrator start",
+            held.len(),
+            stop.source.word()
+        );
+    }
+    // A marker that cannot be written only repeats the line next tick: say so.
+    let written = relais::programme::orchestrator::ensure_dir(state_dir)
+        .and_then(|_| std::fs::write(&file, text));
+    if let Err(error) = written {
+        eprintln!("relais: could not write {}: {error}", file.display());
+    }
 }
 
 /// One stderr line for each listed session that runs in a cluster actor and
@@ -455,6 +500,8 @@ struct Actor<'a> {
     watch: &'a Path,
     end_dead: bool,
     resume: bool,
+    /// The kill switch is in place (t23): a dead driver is freed, not resumed.
+    stopped: bool,
     /// The paused programmes among those a dead session holds claims in,
     /// resolved once per tick, the first time a resume needs them.
     paused: std::cell::OnceCell<std::collections::BTreeSet<(String, String)>>,
@@ -534,7 +581,12 @@ impl Actor<'_> {
                 session: dead.session.clone(),
             });
         }
-        let free = if !paused && self.resume && dead.driver && watch::is_uuid(&dead.session) {
+        let free = if !paused
+            && self.resume
+            && dead.driver
+            && watch::is_uuid(&dead.session)
+            && !self.stopped
+        {
             let (taken, free) = self.resume_driver(dead)?;
             actions.extend(taken);
             free

@@ -226,6 +226,17 @@ pub(crate) fn launch_command(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliErr
         .get(id)
         .map_or("task", |ticket| ticket.kind.as_str());
     let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
+    // The kill switch (t23): refused before the claim moves, so the driver
+    // still holds the ticket and reports the refusal, and nothing starts.
+    if let Some(stop) = relais::programme::orchestrator::stopped(&state_dir) {
+        eprintln!(
+            "orchestrator stopped ({}): {}",
+            stop.source.word(),
+            stop.reason
+        );
+        eprintln!("lift with: relais orchestrator start");
+        return Ok(CliOutcome::Blocked);
+    }
     let target = Target {
         slug,
         id,

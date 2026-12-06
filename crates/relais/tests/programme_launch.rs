@@ -473,6 +473,48 @@ fn a_killed_launcher_leaves_the_session_running_with_its_claim() {
 }
 
 #[test]
+fn a_stopped_orchestrator_refuses_a_launch_and_keeps_the_claim() {
+    let world = World::new("stopped");
+    world.claim("t2", DRIVER);
+    let mut command = Command::new(BIN);
+    command.env("RELAIS_STATE_DIR", &world.state).args([
+        "orchestrator",
+        "stop",
+        "--reason",
+        "maintenance",
+    ]);
+    let out = command.output().expect("relais runs");
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(text(&out.stdout).contains("orchestrator stopped (person)"));
+
+    let out = world.launch(&[], &[]);
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    let stderr = text(&out.stderr);
+    assert!(
+        stderr.contains("orchestrator stopped (person): maintenance"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("lift with: relais orchestrator start"),
+        "{stderr}"
+    );
+    assert!(!world.fake_ran());
+    assert_eq!(world.holds(DRIVER)["programme"]["ticket"], "t2");
+
+    let out = Command::new(BIN)
+        .env("RELAIS_STATE_DIR", &world.state)
+        .args(["orchestrator", "start"])
+        .output()
+        .expect("relais runs");
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(text(&out.stdout).contains("orchestrator started"));
+    let events =
+        std::fs::read_to_string(world.state.join("orchestrator/events.jsonl")).expect("events");
+    assert_eq!(events.lines().count(), 1, "{events}");
+    assert!(events.contains("kill_switch_tripped"));
+}
+
+#[test]
 fn a_launcher_program_records_the_session_as_an_actor_with_its_resume_command() {
     let world = World::new("actor");
     world.claim("t2", DRIVER);
