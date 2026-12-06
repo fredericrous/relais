@@ -136,8 +136,9 @@ fn yielding_lines(answer: &Capacity) -> Vec<String> {
         if more > 0 {
             slugs.push_str(&format!(", +{more} more"));
         }
+        let noun = if answer.demand == 1 { "slot" } else { "slots" };
         lines.push(format!(
-            "relais: {} left for ticket demand ({slugs})",
+            "relais: {} {noun} left for ticket demand ({slugs})",
             answer.demand
         ));
     }
@@ -187,21 +188,24 @@ fn explain(answer: &Capacity, no_slots: Option<&NoSlots>) -> Vec<String> {
 /// A standing map's yield to the ticket maps' demand: their fresh want
 /// records. A record that cannot be listed yields nothing, with a warning.
 fn read_demand(key: &ClaimKey) -> Demand {
-    let Ok(state) = greenlift_core::paths::state_dir() else {
-        return Demand::default(); // claim_store() already failed on this before we got here
+    let wants = match want_store() {
+        Ok(wants) => wants,
+        Err(error) => {
+            eprintln!("relais: warning: {error}; leaving no slots for ticket demand");
+            return Demand::default();
+        }
     };
-    match Wants::in_state_dir(&state).fresh(key, now_unix()) {
+    match wants.fresh(key, now_unix()) {
         Ok(fresh) => {
             for path in &fresh.unreadable {
                 eprintln!(
-                    "relais: warning: {}: unreadable want record; delete it with: rm {}",
+                    "relais: warning: {}: unreadable want record; delete it with: rm '{}'",
                     path.display(),
                     path.display()
                 );
             }
             Demand {
                 ready: fresh.ready,
-                cushion: u32::from(!fresh.slugs.is_empty()),
                 from: fresh.slugs,
             }
         }
@@ -212,30 +216,39 @@ fn read_demand(key: &ClaimKey) -> Demand {
     }
 }
 
-/// Record, or clear, this ticket map's want. A map that is not runnable
-/// records nothing and loses any record it had. A failure warns and the
-/// answer still prints.
-fn record_want(key: &ClaimKey, runnable: bool, ready: u32) {
-    let wants = match greenlift_core::paths::state_dir() {
-        Ok(state) => Wants::in_state_dir(&state),
-        Err(error) => {
-            eprintln!("relais: warning: --ready: {error}; no want recorded");
-            return;
-        }
-    };
-    let outcome = if !runnable {
-        eprintln!(
-            "relais: warning: --ready {ready}: map `{}` is not approved, so it records no demand",
-            key.slug
-        );
-        wants.clear(key)
-    } else if ready == 0 {
-        wants.clear(key)
-    } else {
-        wants.write(key, ready, now_unix())
+fn want_store() -> Result<Wants, String> {
+    greenlift_core::paths::state_dir()
+        .map(|state| Wants::in_state_dir(&state))
+        .map_err(|error| error.to_string())
+}
+
+/// Record this runnable ticket map's want: `ready` unclaimed ready tickets,
+/// or none (`0` deletes the record). A failure warns and the answer still
+/// prints.
+fn record_want(key: &ClaimKey, ready: u32) {
+    let outcome = match want_store() {
+        Ok(wants) if ready == 0 => wants.clear(key).map_err(|error| error.to_string()),
+        Ok(wants) => wants
+            .write(key, ready, now_unix())
+            .map_err(|error| error.to_string()),
+        Err(error) => Err(error),
     };
     if let Err(error) = outcome {
-        eprintln!("relais: warning: {error}; the want record is unchanged");
+        eprintln!("relais: warning: --ready: {error}; ticket demand not recorded");
+    }
+}
+
+/// A map that may not run records no demand: warn, and delete any record
+/// it had while it was runnable.
+fn refuse_want(key: &ClaimKey, status: &str, ready: u32) {
+    eprintln!(
+        "relais: warning: --ready {ready}: map `{}` has status {status}, so it records no demand",
+        key.slug
+    );
+    let cleared =
+        want_store().and_then(|wants| wants.clear(key).map_err(|error| error.to_string()));
+    if let Err(error) = cleared {
+        eprintln!("relais: warning: --ready: {error}; its old record may remain");
     }
 }
 
@@ -271,15 +284,21 @@ pub(crate) fn capacity_command(
         Priority::Standing => {
             if let Some(ready) = ready {
                 eprintln!(
-                    "relais: warning: --ready {ready}: map `{}` is standing; it reads ticket demand and records none",
+                    "relais: warning: --ready {ready}: map `{}` is standing and records no demand; omit --ready",
                     key.slug
                 );
             }
             read_demand(&key)
         }
         Priority::Ticket => {
-            if let Some(ready) = ready {
-                record_want(&key, programme.map.runnable(), ready);
+            match ready {
+                Some(ready) if programme.map.runnable() => record_want(&key, ready),
+                Some(ready) => refuse_want(
+                    &key,
+                    programme.map.status().map_or("invalid", MapStatus::as_str),
+                    ready,
+                ),
+                None => {}
             }
             Demand::default()
         }
@@ -288,7 +307,7 @@ pub(crate) fn capacity_command(
         &flight,
         slots.as_ref().map_err(NoSlots::why),
         priority,
-        &demand,
+        demand,
     );
     // stderr first, so on a terminal the number is the last line. With
     // `--json` stderr carries only what a caller must not miss: the

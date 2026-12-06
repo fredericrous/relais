@@ -518,7 +518,7 @@ fn a_ticket_maps_ready_count_is_demand_for_a_standing_map() {
     assert_eq!(answer["free"], 1);
     let out = world.capacity_in(&standing, &[]);
     assert!(
-        text(&out.stderr).contains("relais: 3 left for ticket demand (p)"),
+        text(&out.stderr).contains("relais: 3 slots left for ticket demand (p)"),
         "{}",
         text(&out.stderr)
     );
@@ -563,6 +563,20 @@ fn a_map_that_is_not_runnable_writes_nothing_and_warns() {
 }
 
 #[test]
+fn a_standing_map_given_ready_writes_nothing_and_warns() {
+    let world = World::new("standing-ready");
+    let standing = world.add_programme("f", STANDING);
+    let out = world.capacity_in(&standing, &["--ready", "2"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(world.want_files().is_empty());
+    assert!(
+        text(&out.stderr).contains("is standing and records no demand; omit --ready"),
+        "{}",
+        text(&out.stderr)
+    );
+}
+
+#[test]
 fn an_approved_or_legacy_map_writes_and_a_done_map_does_not() {
     let world = World::new("statuses");
     let approved = world.add_programme(
@@ -587,6 +601,9 @@ fn a_read_only_want_directory_still_answers() {
     std::fs::create_dir_all(world.wants_dir()).expect("dir");
     std::fs::set_permissions(world.wants_dir(), std::fs::Permissions::from_mode(0o500))
         .expect("chmod");
+    if std::fs::write(world.wants_dir().join("probe"), "x").is_ok() {
+        return; // root ignores the mode: nothing to check here
+    }
     let out = world.capacity(&["--ready", "2"]);
     std::fs::set_permissions(world.wants_dir(), std::fs::Permissions::from_mode(0o700))
         .expect("chmod back");

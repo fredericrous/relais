@@ -751,9 +751,10 @@ pub(crate) enum ProgrammeCommand {
         /// current directory)
         #[arg(long)]
         dir: Option<PathBuf>,
-        /// Record this map's unclaimed ready ticket count as demand, so a
-        /// standing map leaves slots for it; 0 clears it. The command's only
-        /// write; ignored on a standing map
+        /// Record this ticket map's unclaimed ready ticket count as demand,
+        /// so a standing map leaves slots for it; 0 clears it. The command's
+        /// only write. A standing or unapproved map records nothing and
+        /// warns; the answer still prints, exit 0
         #[arg(long, value_name = "N")]
         ready: Option<u32>,
         /// Machine-readable output: {free, held_by_driver, fallback, pools,

@@ -26,8 +26,14 @@ const WANTS_DIR: &str = "programme-wants";
 const RECORD_SUFFIX: &str = ".json";
 const DIR_MODE: u32 = 0o700;
 
+/// The record's format. A later version must stay readable by this one:
+/// a reader that cannot parse a record counts it as 1 ready until it ages.
+const RECORD_VERSION: u32 = 1;
+
 #[derive(Debug, Serialize, Deserialize)]
 struct Record {
+    #[serde(default = "first_version")]
+    v: u32,
     slug: String,
     ready: u32,
     refreshed: i64,
@@ -87,21 +93,26 @@ pub struct Wants {
     dir: PathBuf,
 }
 
-/// The record's file stem: the key's two parts, any character outside
-/// `[A-Za-z0-9_-]` replaced, so it is one safe file name.
+fn first_version() -> u32 {
+    RECORD_VERSION
+}
+
+/// The record's file stem: the key's two parts joined by `.`, each byte
+/// outside `[A-Za-z0-9_-]` written `%XX`, so it is one safe file name and
+/// two keys never share it (`.` never survives inside a part).
 fn stem(key: &ClaimKey) -> String {
-    let safe = |text: &str| -> String {
-        text.chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                    c
-                } else {
-                    '_'
-                }
-            })
-            .collect()
+    let encode = |text: &str| -> String {
+        let mut out = String::with_capacity(text.len());
+        for byte in text.bytes() {
+            if byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_' {
+                out.push(char::from(byte));
+            } else {
+                out.push_str(&format!("%{byte:02X}"));
+            }
+        }
+        out
     };
-    format!("{}-{}", safe(&key.repo_key), safe(&key.slug))
+    format!("{}.{}", encode(&key.repo_key), encode(&key.slug))
 }
 
 impl Wants {
@@ -117,6 +128,8 @@ impl Wants {
 
     /// Record that `key`'s map has `ready` unclaimed ready tickets at `now`
     /// (Unix seconds): written beside the record and renamed into place.
+    /// No fsync: after a crash a truncated record reads as unparseable and
+    /// counts 1 ready until its file ages out, which fails safe.
     pub fn write(&self, key: &ClaimKey, ready: u32, now: i64) -> Result<(), WantError> {
         self.create_dir()?;
         self.sweep_stale_temporaries(now);
@@ -127,6 +140,7 @@ impl Wants {
             std::process::id()
         ));
         let record = Record {
+            v: RECORD_VERSION,
             slug: key.slug.clone(),
             ready,
             refreshed: now,
@@ -347,12 +361,19 @@ mod tests {
     }
 
     #[test]
+    fn keys_that_differ_only_in_unsafe_characters_get_their_own_records() {
+        assert_ne!(stem(&key("a.b")), stem(&key("a_b")));
+        assert_ne!(stem(&key("a/b")), stem(&key("a%2Fb")));
+        assert_eq!(stem(&key("follow-ups")), "abc123.follow-ups");
+    }
+
+    #[test]
     fn a_write_sweeps_temporaries_older_than_an_hour() {
         let (_dir, wants) = scratch("sweep");
         let stale = plant(&wants, ".r-a.json.1.tmp", "x");
         let young = plant(&wants, ".r-b.json.2.tmp", "x");
-        // The planted files are new; a write two hours ahead sees `stale`
-        // and `young` as old, so judge `young` at the real clock instead.
+        // Both planted files are new: a write now keeps them, and a write
+        // judged more than an hour later sweeps them.
         wants.write(&key("a"), 1, now_unix()).expect("write");
         assert!(young.exists() && stale.exists(), "young temporaries stay");
         wants

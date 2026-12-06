@@ -115,10 +115,9 @@ pub enum Priority {
 pub struct Demand {
     /// The sum of the ready counts of the fresh records of other maps.
     pub ready: u32,
-    /// 1 when at least one fresh record exists (a ticket driver is live),
-    /// else 0. [`judge`] applies it only where the cap is 2 or more.
-    pub cushion: u32,
-    /// The slugs of those records, for `yielded_to`.
+    /// The slugs of those records, for `yielded_to`. Any slug means a
+    /// ticket driver is live, which earns the cushion of 1 slot where the
+    /// cap is 2 or more ([`judge`] owns that rule).
     pub from: Vec<String>,
 }
 
@@ -174,16 +173,16 @@ pub fn judge(
     flight: &InFlight,
     slots: Result<&Slots, &str>,
     priority: Priority,
-    demand: &Demand,
+    demand: Demand,
 ) -> Capacity {
     let cap = slots.map_or(FALLBACK_CAP, |slots| slots.cap);
     let (ready, cushion, yielded_to) = match priority {
         Priority::Ticket => (0, 0, Vec::new()),
-        Priority::Standing => (
-            demand.ready,
-            if cap >= 2 { demand.cushion.min(1) } else { 0 },
-            demand.from.clone(),
-        ),
+        Priority::Standing => {
+            let live = !demand.from.is_empty();
+            let cushion = u32::from(live && cap >= 2);
+            (demand.ready, cushion, demand.from)
+        }
     };
     let reserved = ready.max(cushion);
     let slots = match slots {
@@ -294,7 +293,7 @@ mod tests {
             &flight,
             Ok(&slots(3, &["", "X"], 1)),
             Priority::Ticket,
-            &Demand::default(),
+            Demand::default(),
         );
         assert_eq!(answer.pools[0].held_by_others, 3);
         assert_eq!(answer.free, 0);
@@ -308,7 +307,7 @@ mod tests {
             &flight,
             Ok(&slots(3, &["S"], 0)),
             Priority::Ticket,
-            &Demand::default(),
+            Demand::default(),
         );
         assert_eq!(answer.pools[0].held_by_others, 0);
         assert_eq!(answer.free, 2);
@@ -325,7 +324,7 @@ mod tests {
             &flight,
             Ok(&slots(3, &["D", "D", "D"], 0)),
             Priority::Ticket,
-            &Demand::default(),
+            Demand::default(),
         );
         assert_eq!(answer.pools[0].held_by_driver, 2);
         assert_eq!(answer.pools[0].held_by_others, 1);
@@ -343,7 +342,7 @@ mod tests {
             &flight,
             Ok(&slots(1, &["X", "Y"], 0)),
             Priority::Ticket,
-            &Demand::default(),
+            Demand::default(),
         );
         assert_eq!(answer.free, 0);
         assert_eq!(answer.fallback, None);
@@ -356,7 +355,7 @@ mod tests {
             &none,
             Err("GREENGATE_HOST_SLOTS=0 turns them off"),
             Priority::Ticket,
-            &Demand::default(),
+            Demand::default(),
         );
         assert_eq!(answer.free, 1);
         assert!(answer.pools.is_empty());
@@ -367,20 +366,20 @@ mod tests {
         let holds = BTreeMap::from([("t1".to_string(), hold("S", Kind::Work))]);
         let one = in_flight(&holds, &open(&["t1"]));
         assert_eq!(
-            judge(&one, Err("off"), Priority::Ticket, &Demand::default()).free,
+            judge(&one, Err("off"), Priority::Ticket, Demand::default()).free,
             0
         );
     }
 
-    fn demand(ready: u32, cushion: u32) -> Demand {
+    /// The demand of one live ticket driver with `ready` unclaimed tickets.
+    fn demand(ready: u32) -> Demand {
         Demand {
             ready,
-            cushion,
             from: vec!["tickets".to_string()],
         }
     }
 
-    fn standing(flight: &InFlight, cap: u32, sessions: &[&str], asked: &Demand) -> Capacity {
+    fn standing(flight: &InFlight, cap: u32, sessions: &[&str], asked: Demand) -> Capacity {
         judge(
             flight,
             Ok(&slots(cap, sessions, 0)),
@@ -392,12 +391,7 @@ mod tests {
     #[test]
     fn a_ticket_maps_answer_ignores_demand() {
         let flight = InFlight::default();
-        let answer = judge(
-            &flight,
-            Ok(&slots(4, &[], 0)),
-            Priority::Ticket,
-            &demand(3, 1),
-        );
+        let answer = judge(&flight, Ok(&slots(4, &[], 0)), Priority::Ticket, demand(3));
         assert_eq!(answer.free, 4);
         assert_eq!(answer.demand, 0);
         assert_eq!(answer.cushion, 0);
@@ -410,9 +404,9 @@ mod tests {
         let holds = BTreeMap::from([("t1".to_string(), hold("S", Kind::Work))]);
         let flight = in_flight(&holds, &open(&["t1"]));
         // cap 4, 1 in flight, 1 held by another: 4 - 1 - 1 - max(2, 1) = 0.
-        let answer = standing(&flight, 4, &["S", "X"], &demand(2, 1));
+        let answer = standing(&flight, 4, &["S", "X"], demand(2));
         assert_eq!(answer.free, 0);
-        let answer = standing(&InFlight::default(), 4, &[], &demand(2, 1));
+        let answer = standing(&InFlight::default(), 4, &[], demand(2));
         assert_eq!(answer.free, 2);
         assert_eq!(answer.demand, 2);
         assert_eq!(answer.cushion, 1);
@@ -422,7 +416,7 @@ mod tests {
     #[test]
     fn standing_with_no_demand_and_no_cushion_is_todays_answer() {
         let flight = InFlight::default();
-        let answer = standing(&flight, 3, &["X"], &Demand::default());
+        let answer = standing(&flight, 3, &["X"], Demand::default());
         assert_eq!(answer.free, 2);
         assert_eq!(answer.demand, 0);
         assert_eq!(answer.cushion, 0);
@@ -431,7 +425,7 @@ mod tests {
 
     #[test]
     fn standing_at_cap_2_with_a_cushion_leaves_one() {
-        let answer = standing(&InFlight::default(), 2, &[], &demand(0, 1));
+        let answer = standing(&InFlight::default(), 2, &[], demand(0));
         assert_eq!(answer.free, 1);
         assert_eq!(answer.cushion, 1);
     }
@@ -439,13 +433,13 @@ mod tests {
     #[test]
     fn at_cap_1_or_in_fallback_only_demand_counts() {
         let none = InFlight::default();
-        assert_eq!(standing(&none, 1, &[], &demand(0, 1)).free, 1);
-        assert_eq!(standing(&none, 1, &[], &demand(0, 1)).cushion, 0);
-        assert_eq!(standing(&none, 1, &[], &demand(1, 1)).free, 0);
-        let fallback = |asked: &Demand| judge(&none, Err("off"), Priority::Standing, asked);
-        assert_eq!(fallback(&demand(0, 1)).free, 1);
-        assert_eq!(fallback(&demand(0, 1)).cushion, 0);
-        assert_eq!(fallback(&demand(1, 1)).free, 0);
-        assert_eq!(fallback(&demand(1, 1)).demand, 1);
+        assert_eq!(standing(&none, 1, &[], demand(0)).free, 1);
+        assert_eq!(standing(&none, 1, &[], demand(0)).cushion, 0);
+        assert_eq!(standing(&none, 1, &[], demand(1)).free, 0);
+        let fallback = |asked: Demand| judge(&none, Err("off"), Priority::Standing, asked);
+        assert_eq!(fallback(demand(0)).free, 1);
+        assert_eq!(fallback(demand(0)).cushion, 0);
+        assert_eq!(fallback(demand(1)).free, 0);
+        assert_eq!(fallback(demand(1)).demand, 1);
     }
 }

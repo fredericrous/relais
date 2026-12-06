@@ -276,8 +276,9 @@ ticket; their recorded verdicts are the audit record.
    date; `overdue: false` does not tell today from later), and one the
    map's `## Handoff` or step 0 lists as held.
 2. **Claim what can start now.** Run `relais programme capacity --dir
-   <dir> --ready <n> --json`, where `<n>` counts the step 1 tickets this
-   driver could start now and has not claimed, and read `free`: the host's slot cap less the programme's
+   <dir> --ready <n> --json` (on a standing map, without `--ready`),
+   where `<n>` counts the step 1 tickets this driver could start now and
+   has not claimed, and read `free`: the host's slot cap less the programme's
    tickets in flight (its live claims) and the slots other sessions hold;
    with no host slots it is 1 less the tickets in flight. A session waiting
    on a review still holds its claim, so it still counts. `free` already
@@ -321,6 +322,8 @@ ticket; their recorded verdicts are the audit record.
    - An exit 2 with `unexpected argument` on stderr means an older relais:
      rerun without `--ready`, and print `ticket demand not recorded (upgrade
      relais)` once per drive.
+   - A `relais: warning: --ready` line means the demand was not recorded
+     (the answer still holds): report it once and go on.
    - On a standing map, `--ready` is ignored with a warning: pass none. Its
      `--json` names the maps it leaves slots to in `yielded_to`.
 
