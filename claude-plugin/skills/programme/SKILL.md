@@ -464,6 +464,14 @@ launch` builds its brief from this section:
   5. pushes with `amont land` and runs `merge-when-green`. When a sibling
      merged first and the rebase changes the tree, it runs step 4 again on
      the new tree before the push;
+  A **size handoff** (worktree-task's size boundary, a ticket's own
+  `## Handoff`) is always pushed: after committing it, the session runs
+  `git push origin prog/<slug>/<id>` (through `amont land` when the push
+  gate asks for it), no PR. A session cannot tell which node relaunches the
+  ticket, and an unpushed branch is invisible to any node but its own; the
+  push costs one commit. `relais programme frontier` and `launch` already
+  see an `origin/prog/...` branch, so they read a pushed handoff like a
+  local one.
   6. reports once: `DONE <PR>` or `HELD <reason>`, the fog its answer made
      precise, its follow-ups, and anything now outside the Destination.
 - **grilling**: the session takes its recommended option and lands the
