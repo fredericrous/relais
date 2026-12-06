@@ -2,7 +2,7 @@
 type = "task"
 mode = "afk"
 status = "open"
-blocked_by = ["t08-alert-channel", "t02-what-it-may-do-to-a-root-session"]
+blocked_by = ["t08-alert-channel", "t02-what-it-may-do-to-a-root-session", "t23-orchestrator-stop-start", "t27-tick-drives-programmes"]
 repos = ["relais", "homelab"]
 +++
 # relais posts a daily digest and pages only what nothing else can do
@@ -16,7 +16,8 @@ what neither a rule nor a model run can settle: a ticket still `HELD`
 after its model run, a session given up after its retries, the kill switch
 tripped (by hand or by the spend ceiling). Once a day it posts a digest
 written by code from the action log: what started, closed, was held,
-resumed and relayed, and the day's spend. No macOS banner.
+resumed and relayed, the attached sessions left waiting or idle, and the
+day's spend. No macOS banner.
 
 ## Look at
 

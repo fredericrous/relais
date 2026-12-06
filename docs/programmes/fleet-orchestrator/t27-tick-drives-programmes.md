@@ -23,7 +23,10 @@ model choice, with the ticket file and the event as its whole context:
 - a `DONE <PR>` report: fold the closure into the map (small model);
 - a `HELD` report or a launch that ended without one: read the branch and
   PR, then relaunch, close or hold with a reason (larger model);
-- a headless session found waiting (t21).
+- a headless session found waiting (t21);
+- the map drained (nothing running, nothing ready): write the closing
+  `## Handoff` PR and, when every ticket is closed, `status = "done"`
+  (skill step 7).
 Findings a run makes go to the follow-ups map of the repository concerned.
 A ticket still held after its run is paged (t19).
 
@@ -40,8 +43,10 @@ person driving by hand runs the same code and lock as the tick.
 
 ## Answer looks like
 
-A merged change and a live proof on a scratch programme of three tickets
-with one dependency: the tick launches the two ready ones within one tick,
-folds each `DONE` through a model run, launches the third when its blocker
-closes, and starts nothing while the stop file is present or the map is
-paused.
+A merged change and a live proof on a scratch programme of four tickets,
+one blocked by another: the tick launches the ready ones within one tick,
+folds each `DONE` through a small-model run, launches the blocked one when
+its blocker closes, and hands a ticket whose session ends without a report
+to a larger-model run that relaunches or holds it with a reason. Once the
+map drains, a model run opens the closing Handoff PR. Nothing starts while
+the stop file is present or the map is paused.

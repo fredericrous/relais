@@ -15,7 +15,8 @@ per programme holds by practice. Write the ADR that replaces those parts of
 `work.programme-map` with the revised t02, t04 and t07: the relais tick
 drives every approved or standing, unpaused programme with no person gate;
 a model runs per event; attached sessions are the person's; the kill
-switch and spend ceiling are the person's only controls. Restate the key
+switch, the spend ceiling and a map's pause key are the person's only
+controls. Restate the key
 whole, as ADR-0092 did.
 
 ## Look at
@@ -24,7 +25,7 @@ whole, as ADR-0092 did.
   ADR-0091 (`replaces:`).
 - The Revised parts of t02, t04 and t07.
 - The skill text that names the person as a gate: drive step 7 ("starting
-  one is the person's call"), step 2's capacity wait, `--steal`.
+  one is the person's call") and step 2's capacity wait.
 
 ## Answer looks like
 

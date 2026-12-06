@@ -14,7 +14,8 @@ relais state directory that the tick reads before any session start,
 resume or model run; pages still go out; running sessions are untouched.
 Add a daily spend ceiling for everything the tick starts, read from
 relais's own run accounting: when the day's spend passes it, the tick
-writes the stop file with the reason and pages once. Which figure relais
+writes the stop file with the reason and logs an at-once event, which t19
+pages once it lands. Which figure relais
 already records per session, and what the ceiling defaults to, is part of
 the work; follow-ups f51's interactive spawn cap is the precedent.
 

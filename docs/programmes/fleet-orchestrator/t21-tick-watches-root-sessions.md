@@ -2,7 +2,7 @@
 type = "task"
 mode = "afk"
 status = "open"
-blocked_by = ["t02-what-it-may-do-to-a-root-session", "t26-session-state-hook"]
+blocked_by = ["t02-what-it-may-do-to-a-root-session", "t26-session-state-hook", "t27-tick-drives-programmes"]
 repos = ["relais"]
 +++
 # The tick watches root sessions and acts by the revised t02
@@ -13,7 +13,7 @@ repos = ["relais"]
 from t26's state lines, with `procStart` as identity and `entrypoint` or tty
 to tell an attached session, and act by the revised t02: resume a dead
 detached one headless (at once, after 1 min, after 5 min, then give up and
-page); start one fresh headless session on a stuck relay of a dead or
+log an at-once event, which t19 pages once it lands); start one fresh headless session on a stuck relay of a dead or
 detached one; hand a headless session found waiting to a model run (t27's
 event call); leave an attached session alone and list it in the digest.
 

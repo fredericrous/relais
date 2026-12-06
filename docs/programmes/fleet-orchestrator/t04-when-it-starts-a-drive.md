@@ -55,7 +55,9 @@ decided-by: person, 2026-12-06 (re-chart toward full autonomy).
 
 gist: no driver sessions to count: the tick drives every eligible programme in t04's order and starts ticket sessions while `greengate slots` has room; the load rule is dropped; the kill switch stays and gains a spend ceiling.
 
-- **Eligible and order:** unchanged.
+- **Eligible:** as above, except that "no live driver lease" becomes "no
+  other drive pass holds the programme lock" (no lease is built, t09).
+- **Order:** unchanged.
 - **Concurrency:** the tick is the driver, so "1 orchestrator driver on
   the laptop" is moot. Ticket sessions start while `relais programme
   capacity` reports free slots, in t04's order across programmes. The

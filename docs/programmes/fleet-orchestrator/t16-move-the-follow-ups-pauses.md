@@ -22,4 +22,6 @@ an-t41 has closed by then.
 ## Answer looks like
 
 Two merged PRs; `relais programme list` shows both maps paused, and the
-session-start hint no longer lists them ready.
+session-start hint no longer lists them ready. If an-t41 has closed first,
+the two PRs delete the pause paragraphs instead, and `relais programme
+list` shows both maps ready.

@@ -70,5 +70,5 @@ pause = { reason = "laptop saturated; follow-ups wait for the cluster", until = 
   reads the key as invalid, which holds the drive.
 
 Tickets: [t13](t13-pause-key-and-resolver.md) (parser, resolver and every
-reader, re-charted 2026-12-06 from t13 to t15),
+reader; t13 to t15 merged into t13 on 2026-12-06),
 [t16](t16-move-the-follow-ups-pauses.md).
