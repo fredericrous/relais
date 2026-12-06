@@ -111,17 +111,15 @@ fn alive(entry: &Entry) -> bool {
         .is_some_and(|pid| greenlift_core::procs::same_process(pid, entry.process_start.as_deref()))
 }
 
-/// Writes one JSON line to `<state>/orchestrator/events.jsonl`.
-fn append_event(state_dir: &Path, value: &Value) {
-    let _ = relais::programme::orchestrator::ensure_dir(state_dir);
+/// Appends one JSON line to `<state>/orchestrator/events.jsonl`.
+fn append_event(state_dir: &Path, value: &Value) -> std::io::Result<()> {
+    relais::programme::orchestrator::ensure_dir(state_dir)?;
     let path = relais::programme::orchestrator::events_path(state_dir);
-    if let Ok(mut file) = std::fs::OpenOptions::new()
+    let mut file = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(path)
-    {
-        let _ = writeln!(file, "{value}");
-    }
+        .open(path)?;
+    writeln!(file, "{value}")
 }
 
 /// What one pass knows while it runs.
@@ -143,6 +141,7 @@ struct Pass<'a> {
     pending: Vec<Event>,
     ready: Vec<String>,
     launched: usize,
+    report: Report,
 }
 
 fn command(parts: &[&str], tail: &[&str]) -> Vec<String> {
@@ -159,15 +158,15 @@ fn pass(
     dir: &Path,
     args: &DriveArgs<'_>,
     relais: &dyn Relais,
-    report: &mut Report,
-) -> Result<(), CliError> {
+) -> Result<Report, CliError> {
+    let mut report = Report::default();
     let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
     if let Some(stop) = relais::programme::orchestrator::stopped(&state_dir) {
         report.skipped = Some(format!(
             "stopped ({}): run 'relais orchestrator start' to lift",
             stop.source.word()
         ));
-        return Ok(());
+        return Ok(report);
     }
     let store = super::claim_store()?;
     let now = now_unix();
@@ -185,17 +184,17 @@ fn pass(
             "map is {} (the tick drives approved or standing maps; a hand drive runs the rest)",
             map.status_label()
         ));
-        return Ok(());
+        return Ok(report);
     }
     if let Some(held) = paused {
         report.skipped = Some(format!("paused: {}", held.line()));
-        return Ok(());
+        return Ok(report);
     }
     if matches!(source, Source::WorkingTree) {
         report.skipped = Some(format!(
             "local programme work in the checkout of {slug}: land or push it"
         ));
-        return Ok(());
+        return Ok(report);
     }
     // Models are validated before anything starts, so a typo never shows up
     // as a failed detached run nobody reads.
@@ -209,7 +208,7 @@ fn pass(
     }
     let Some(_lock) = LockFile::try_acquire_private(&lock_path).map_err(io_error)? else {
         report.skipped = Some(format!("busy: another pass holds {}", lock_path.display()));
-        return Ok(());
+        return Ok(report);
     };
     let own_dir = drive::programme_dir(&state_dir, &state.key.repo_key, slug);
     report.own_dir = Some(own_dir.clone());
@@ -232,16 +231,18 @@ fn pass(
         pending: Vec::new(),
         ready: Vec::new(),
         launched: 0,
+        report,
     };
-    pass.read_launches(report)?;
+    pass.read_launches()?;
     pass.read_frontier()?;
-    pass.start_ready(report)?;
+    pass.start_ready()?;
     pass.add_drained();
     let programme = resolve_dir(&programme_dir, Fetch::LastFetch)?
         .load()
         .map_err(programme_error)?;
-    pass.run_events(&programme.repo_dir, report)?;
-    pass.settle(report)
+    pass.run_events(&programme.repo_dir)?;
+    pass.settle()?;
+    Ok(pass.report)
 }
 
 impl Pass<'_> {
@@ -249,15 +250,34 @@ impl Pass<'_> {
         self.relais.run(&command(parts, tail)).map_err(io_error)
     }
 
+    /// Runs one of relais's own read commands and parses its JSON stdout; a
+    /// non-zero exit or an unreadable answer is an error, never an empty list.
+    fn ask<T: serde::de::DeserializeOwned>(
+        &self,
+        parts: &[&str],
+        tail: &[&str],
+    ) -> Result<T, CliError> {
+        let ran = self.run(parts, tail)?;
+        let what = parts.last().copied().unwrap_or("command");
+        if ran.code != 0 {
+            let line = ran.stderr.lines().next().unwrap_or("no message");
+            return Err(io_error(format!(
+                "programme {what} exited {}: {line}",
+                ran.code
+            )));
+        }
+        serde_json::from_str(ran.stdout.trim())
+            .map_err(|error| io_error(format!("programme {what}: unreadable answer: {error}")))
+    }
+
     /// What the launches are now: release what ended, make its events.
-    fn read_launches(&mut self, _report: &mut Report) -> Result<(), CliError> {
+    fn read_launches(&mut self) -> Result<(), CliError> {
         let mut tail = vec![self.slug, "--dir", &self.dir_arg, "--json", "--no-fetch"];
         tail.extend(["--driver", &self.pass_session]);
         if !self.args.dry_run {
             tail.push("--prune");
         }
-        let listed = self.run(&["programme", "launches"], &tail)?;
-        let rows: Vec<Value> = serde_json::from_str(listed.stdout.trim()).unwrap_or_default();
+        let rows: Vec<Value> = self.ask(&["programme", "launches"], &tail)?;
         for row in &rows {
             let ticket = row["ticket"].as_str().unwrap_or_default();
             let session_id = row["session"].as_str().unwrap_or_default();
@@ -283,13 +303,15 @@ impl Pass<'_> {
                 .as_str()
                 .or_else(|| row["reason"].as_str())
                 .unwrap_or_default();
+            if !self.open.contains(ticket) {
+                continue;
+            }
             if let Some(event) = drive::launch_event(
                 session_id,
                 ticket,
                 state_word,
                 row["report"]["kind"].as_str(),
                 detail,
-                self.open.contains(ticket),
             ) {
                 self.pending.push(event);
             }
@@ -302,7 +324,7 @@ impl Pass<'_> {
     /// is left to that run, which relaunches, closes or holds it, and the
     /// pass never starts what it just saw end.
     fn read_frontier(&mut self) -> Result<(), CliError> {
-        let frontier = self.run(
+        let rows: Vec<Value> = self.ask(
             &["programme", "frontier"],
             &[&self.dir_arg, "--json", "--no-fetch"],
         )?;
@@ -314,7 +336,7 @@ impl Pass<'_> {
             .filter_map(|entry| entry.ticket.clone())
             .chain(self.pending.iter().filter_map(|event| event.ticket.clone()))
             .collect();
-        for row in serde_json::from_str::<Vec<Value>>(frontier.stdout.trim()).unwrap_or_default() {
+        for row in rows {
             let id = row["id"].as_str().unwrap_or_default().to_string();
             let due_later = row["due"].as_str().is_some_and(|due| due > today.as_str());
             if id.is_empty() || due_later || evented.contains(&id) || self.running.contains(&id) {
@@ -326,7 +348,7 @@ impl Pass<'_> {
     }
 
     /// Capacity, then claim and start each ticket it allows.
-    fn start_ready(&mut self, report: &mut Report) -> Result<(), CliError> {
+    fn start_ready(&mut self) -> Result<(), CliError> {
         if self.ready.is_empty() {
             return Ok(());
         }
@@ -335,15 +357,14 @@ impl Pass<'_> {
         if !self.args.dry_run {
             tail.extend(["--ready", &count]);
         }
-        let capacity = self.run(&["programme", "capacity"], &tail)?;
-        let answer: Value = serde_json::from_str(capacity.stdout.trim()).unwrap_or(Value::Null);
+        let answer: Value = self.ask(&["programme", "capacity"], &tail)?;
         let free = usize::try_from(answer["free"].as_u64().unwrap_or(0)).unwrap_or(0);
         for id in self.ready.clone().iter().take(free) {
             if self.args.dry_run {
-                report.say(format!("would launch {id}"));
-                report.launched += 1;
+                self.report.say(format!("would launch {id}"));
+                self.report.launched += 1;
             } else {
-                self.start_one(id, report)?;
+                self.start_one(id)?;
             }
         }
         if self.launched > 0 {
@@ -356,7 +377,7 @@ impl Pass<'_> {
         Ok(())
     }
 
-    fn start_one(&mut self, id: &str, report: &mut Report) -> Result<(), CliError> {
+    fn start_one(&mut self, id: &str) -> Result<(), CliError> {
         let (slug, dir, session_id) = (self.slug, &self.dir_arg, &self.pass_session);
         let claimed = self.run(
             &["programme", "claim"],
@@ -364,10 +385,10 @@ impl Pass<'_> {
         )?;
         if claimed.code != 0 {
             let reason = claimed.stderr.lines().next().unwrap_or("not claimed");
-            report.say(format!("skipped {id}: {reason}"));
+            self.report.say(format!("skipped {id}: {reason}"));
             return Ok(());
         }
-        report.say(format!("claimed {id}"));
+        self.report.say(format!("claimed {id}"));
         let started = self.run(
             &["programme", "launch"],
             &[slug, id, "--dir", dir, "--driver", session_id, "--detach"],
@@ -375,8 +396,8 @@ impl Pass<'_> {
         match started {
             Ok(ran) if ran.code == 0 => {
                 self.launched += 1;
-                report.launched += 1;
-                report.say(format!(
+                self.report.launched += 1;
+                self.report.say(format!(
                     "launched {id} {}",
                     ran.stdout.trim().trim_start_matches("started ")
                 ));
@@ -396,7 +417,7 @@ impl Pass<'_> {
                     &["programme", "release"],
                     &[slug, id, "--dir", dir, "--session", session_id],
                 );
-                report.say(format!("failed {id}: {why}"));
+                self.report.say(format!("failed {id}: {why}"));
             }
         }
         Ok(())
@@ -408,7 +429,7 @@ impl Pass<'_> {
             .events
             .events
             .values()
-            .any(|entry| entry.ticket.is_some());
+            .any(|entry| entry.ticket.is_some() && alive(entry));
         let drained = self.running.is_empty()
             && self.ready.is_empty()
             && self.pending.is_empty()
@@ -433,18 +454,22 @@ impl Pass<'_> {
     }
 
     /// One model run per event, at most RUNS_PER_PASS and RUNS_PER_DAY.
-    fn run_events(&mut self, repo_dir: &Path, report: &mut Report) -> Result<(), CliError> {
+    fn run_events(&mut self, repo_dir: &Path) -> Result<(), CliError> {
         let env = |name: &str| std::env::var(name).ok();
         let launcher = ClaudeCode::from_environment();
         let mut started_now = 0usize;
         for event in std::mem::take(&mut self.pending) {
-            if drive::decide(self.events.events.get(&event.key), &alive) == Decision::Skip {
+            let spawned = |entry: &Entry| {
+                alive(entry)
+                    || record::result_path(&self.own_dir.join("runs"), &entry.session).exists()
+            };
+            if drive::decide(self.events.events.get(&event.key), &spawned) == Decision::Skip {
                 continue;
             }
             if started_now >= drive::RUNS_PER_PASS
                 || drive::runs_in_day(&self.events.events, self.now) >= drive::RUNS_PER_DAY
             {
-                report.say(format!(
+                self.report.say(format!(
                     "event {} {}: over the run cap",
                     event.kind.word(),
                     event.key
@@ -453,16 +478,16 @@ impl Pass<'_> {
             }
             let model =
                 drive::model_for(event.kind, &env).map_err(|detail| CliError::Usage { detail })?;
-            report.events += 1;
+            self.report.events += 1;
             if self.args.dry_run {
-                report.say(format!(
+                self.report.say(format!(
                     "would run {} {} on {model}",
                     event.kind.word(),
                     event.key
                 ));
                 continue;
             }
-            if self.start_run(&launcher, &event, &model, repo_dir, report)? {
+            if self.start_run(&launcher, &event, &model, repo_dir)? {
                 started_now += 1;
             }
         }
@@ -477,7 +502,6 @@ impl Pass<'_> {
         event: &Event,
         model: &str,
         repo_dir: &Path,
-        report: &mut Report,
     ) -> Result<bool, CliError> {
         let slug = self.slug;
         let run_session = session::new_session_id().map_err(io_error)?;
@@ -520,7 +544,7 @@ impl Pass<'_> {
                     entry.process_start = entry.pid.and_then(greenlift_core::procs::start_time);
                 }
                 self.events.write(&self.store_path).map_err(io_error)?;
-                report.say(format!(
+                self.report.say(format!(
                     "event {} {} -> {model} {run_session}",
                     event.kind.word(),
                     event.ticket.as_deref().unwrap_or(slug)
@@ -530,7 +554,8 @@ impl Pass<'_> {
             Err(error) => {
                 self.events.events.remove(&event.key);
                 self.events.write(&self.store_path).map_err(io_error)?;
-                report.say(format!("failed event {}: {error}", event.key));
+                self.report
+                    .say(format!("failed event {}: {error}", event.key));
                 Ok(false)
             }
         }
@@ -538,7 +563,7 @@ impl Pass<'_> {
 
     /// A ticket still held after its run is recorded once, a stale run
     /// once, and old finished entries leave the store.
-    fn settle(&mut self, report: &mut Report) -> Result<(), CliError> {
+    fn settle(&mut self) -> Result<(), CliError> {
         let (now, dry_run) = (self.now, self.args.dry_run);
         let ready: BTreeSet<&String> = self.ready.iter().collect();
         let mut changed = false;
@@ -564,20 +589,23 @@ impl Pass<'_> {
                 && !self.running.contains(&ticket)
                 && !ready.contains(&ticket);
             if held && !dry_run {
-                append_event(
-                    &self.state_dir,
-                    &json!({
-                        "at": relais::programme::orchestrator::now_rfc3339(),
-                        "kind": "ticket_held",
-                        "programme": self.slug,
-                        "ticket": ticket,
-                        "event": key,
-                    }),
-                );
-                entry.emitted = true;
-                changed = true;
-                report.held += 1;
-                report.say(format!("held {ticket}"));
+                let line = json!({
+                    "at": relais::programme::orchestrator::now_rfc3339(),
+                    "kind": "ticket_held",
+                    "programme": self.slug,
+                    "ticket": ticket,
+                    "event": key,
+                });
+                match append_event(&self.state_dir, &line) {
+                    Ok(()) => {
+                        entry.emitted = true;
+                        changed = true;
+                        self.report.held += 1;
+                        self.report.say(format!("held {ticket}"));
+                    }
+                    // Not emitted: the next pass appends it again.
+                    Err(error) => eprintln!("relais: could not append ticket_held: {error}"),
+                }
             }
         }
         let before = self.events.events.len();
@@ -703,15 +731,17 @@ pub(crate) fn drive_with(
     let mut objects: Vec<Value> = Vec::new();
     let mut out = String::new();
     for (slug, dir) in &targets {
-        let mut report = Report::default();
-        let result = pass(slug, dir, args, relais, &mut report);
+        let (report, failure) = match pass(slug, dir, args, relais) {
+            Ok(report) => (report, None),
+            Err(error) => (Report::default(), Some(error)),
+        };
         let prefix = if many {
             format!("{slug}: ")
         } else {
             String::new()
         };
-        match &result {
-            Ok(()) => {
+        match &failure {
+            None => {
                 for line in &report.lines {
                     out.push_str(&format!("{prefix}{line}\n"));
                 }
@@ -720,14 +750,14 @@ pub(crate) fn drive_with(
                     eprintln!("{prefix}skipped: {reason}");
                 }
             }
-            Err(error) => {
+            Some(error) => {
                 failed.push(slug.clone());
                 eprintln!("{prefix}drive failed: {error}\nnext: relais programme drive {slug}");
             }
         }
         if let (Some(own), false) = (report.own_dir.clone(), args.dry_run) {
-            let line = match &result {
-                Ok(()) => format!(
+            let line = match &failure {
+                None => format!(
                     "{} launched={} events={} held={}",
                     report
                         .skipped
@@ -737,16 +767,16 @@ pub(crate) fn drive_with(
                     report.events,
                     report.held
                 ),
-                Err(error) => format!("failed: {error}"),
+                Some(error) => format!("failed: {error}"),
             };
             pass_log(&own, &line);
         }
         objects.push(json!({
             "programme": slug,
-            "result": match (&result, &report.skipped) {
-                (Err(_), _) => "failed",
-                (Ok(()), Some(_)) => "skipped",
-                (Ok(()), None) => "pass",
+            "result": match (&failure, &report.skipped) {
+                (Some(_), _) => "failed",
+                (None, Some(_)) => "skipped",
+                (None, None) => "pass",
             },
             "reason": report.skipped,
             "launched": report.launched,
@@ -776,7 +806,12 @@ pub(crate) fn drive_with(
 
 /// `relais programme tick`: `watch --all --end-dead --resume`, then `drive
 /// --all`, even when the watch failed. The launchd job runs it.
-pub(crate) fn tick_command(root: Option<&Path>, dry_run: bool) -> Result<CliOutcome, CliError> {
+pub(crate) struct TickArgs<'a> {
+    pub(crate) root: Option<&'a Path>,
+    pub(crate) dry_run: bool,
+}
+
+pub(crate) fn tick_command(args: &TickArgs<'_>) -> Result<CliOutcome, CliError> {
     let watched = super::watch_command(&super::WatchArgs {
         slug: None,
         dir: None,
@@ -786,19 +821,28 @@ pub(crate) fn tick_command(root: Option<&Path>, dry_run: bool) -> Result<CliOutc
     });
     let driven = drive_command(&DriveArgs {
         slug: None,
-        root,
+        root: args.root,
         dir: None,
         fetch: Fetch::Origin,
-        dry_run,
+        dry_run: args.dry_run,
         format: Format::Text,
     });
     match (watched, driven) {
         (Ok(CliOutcome::Accepted), Ok(CliOutcome::Accepted)) => Ok(CliOutcome::Accepted),
-        (Err(error), Ok(_)) => {
-            eprintln!("watch failed: {error}");
-            Ok(CliOutcome::OperationalFailure)
+        (watch, Ok(drive)) => {
+            if let Err(error) = &watch {
+                eprintln!("watch failed: {error}");
+            }
+            Ok(match drive {
+                CliOutcome::Accepted => CliOutcome::OperationalFailure,
+                other => other,
+            })
         }
-        (_, Err(error)) => Err(error),
-        (Ok(_), Ok(other)) => Ok(other),
+        (watch, Err(error)) => {
+            if let Err(first) = watch {
+                eprintln!("watch failed: {first}");
+            }
+            Err(error)
+        }
     }
 }

@@ -316,9 +316,20 @@ pub(crate) fn launch_command(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliErr
         &launch,
         &launches,
         args.format,
-        args.detach,
+        if args.detach {
+            Completion::Detach
+        } else {
+            Completion::Wait
+        },
         now,
     )
+}
+
+/// Whether `launch` waits for the session or returns once it started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Completion {
+    Wait,
+    Detach,
 }
 
 /// `None` when the ticket's live claim is the driver's `work` claim; else
@@ -403,7 +414,7 @@ fn run(
     launch: &Launch,
     launches: &Path,
     format: Format,
-    detach: bool,
+    completion: Completion,
     now: i64,
 ) -> Result<CliOutcome, CliError> {
     let (slug, id, session_id) = (target.slug, target.id, &launch.session);
@@ -431,7 +442,7 @@ fn run(
         started.started = greenlift_core::procs::start_time(pid);
         write_record(launches, &started);
     }
-    if detach {
+    if completion == Completion::Detach {
         // The session is its own: this command ends, the claim stays with
         // the session id, and the next pass reads the end from its record.
         let line = format!(

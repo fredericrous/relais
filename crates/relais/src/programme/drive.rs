@@ -75,8 +75,8 @@ pub struct Event {
     pub detail: String,
 }
 
-/// The event a launch that is no longer running makes, if it makes one.
-/// `ticket_open` is whether the ticket still reads open on origin: a
+/// The event a launch that is no longer running makes, if it makes one. The
+/// caller passes only launches of tickets that still read open on origin: a
 /// closed ticket needs nothing folded.
 pub fn launch_event(
     session: &str,
@@ -84,11 +84,7 @@ pub fn launch_event(
     state: &str,
     report_kind: Option<&str>,
     detail: &str,
-    ticket_open: bool,
 ) -> Option<Event> {
-    if !ticket_open {
-        return None;
-    }
     let kind = match (state, report_kind) {
         ("done", _) | (_, Some("done")) => EventKind::Done,
         ("held", _) | (_, Some("held")) => EventKind::Held,
@@ -318,24 +314,23 @@ mod tests {
     }
 
     #[test]
-    fn a_done_report_of_an_open_ticket_is_one_event_and_a_closed_ticket_none() {
-        let open = launch_event("s1", "t1", "done", Some("done"), "DONE 5", true).unwrap();
+    fn a_done_report_is_one_event_and_a_running_launch_none() {
+        let open = launch_event("s1", "t1", "done", Some("done"), "DONE 5").unwrap();
         assert_eq!(open.kind, EventKind::Done);
         assert_eq!(open.key, "s1");
-        assert!(launch_event("s1", "t1", "done", Some("done"), "DONE 5", false).is_none());
-        assert!(launch_event("s1", "t1", "running", None, "", true).is_none());
+        assert!(launch_event("s1", "t1", "running", None, "").is_none());
     }
 
     #[test]
     fn held_and_ended_launches_are_events() {
         assert_eq!(
-            launch_event("s", "t", "held", Some("held"), "HELD x", true)
+            launch_event("s", "t", "held", Some("held"), "HELD x")
                 .unwrap()
                 .kind,
             EventKind::Held
         );
         assert_eq!(
-            launch_event("s", "t", "ended", None, "no report", true)
+            launch_event("s", "t", "ended", None, "no report")
                 .unwrap()
                 .kind,
             EventKind::Ended

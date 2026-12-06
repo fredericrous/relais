@@ -59,7 +59,7 @@ use self::programme::{
     warn_next_claim_deprecated as programme_warn_next_claim_deprecated,
     watch_command as programme_watch_command, DriveArgs as ProgrammeDriveArgs, Fetch, Format,
     LaunchArgs as ProgrammeLaunchArgs, LaunchesArgs as ProgrammeLaunchesArgs, Listing,
-    WatchArgs as ProgrammeWatchArgs,
+    TickArgs as ProgrammeTickArgs, WatchArgs as ProgrammeWatchArgs,
 };
 use self::protocol::{announce_unstarted, open_protocol};
 use self::recipe::{
@@ -2101,7 +2101,10 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 format: Format::from_json_flag(json),
             }),
             ProgrammeCommand::Tick { root, dry_run } => {
-                programme_tick_command(root.as_deref(), dry_run)
+                programme_tick_command(&ProgrammeTickArgs {
+                    root: root.as_deref(),
+                    dry_run,
+                })
             }
             ProgrammeCommand::Release {
                 slug,

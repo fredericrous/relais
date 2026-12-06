@@ -28,7 +28,7 @@ mod drive;
 mod launch;
 mod launches;
 pub(crate) use capacity::capacity_command;
-pub(crate) use drive::{drive_command, tick_command, DriveArgs};
+pub(crate) use drive::{drive_command, tick_command, DriveArgs, TickArgs};
 pub(crate) use launch::{launch_command, LaunchArgs};
 mod watch;
 pub(crate) use launches::{launches_command, wait_command, LaunchesArgs};

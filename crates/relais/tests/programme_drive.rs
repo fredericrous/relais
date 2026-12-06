@@ -22,6 +22,7 @@ const MAP: &str = "+++\nstatus = \"approved\"\napproved = \"2026-12-06\"\n+++\n#
 /// t2 no report, t3 `HELD`); a model run of the tick records its model and
 /// event and answers `DONE none`.
 const FAKE: &str = r#"#!/bin/sh
+if [ -n "$FAKE_SLEEP" ]; then sleep "$FAKE_SLEEP"; fi
 brief=""
 model=""
 sid=""
@@ -439,4 +440,44 @@ fn a_drained_map_gets_one_closing_run_on_the_larger_model() {
         "{}",
         text(&again.stdout)
     );
+}
+
+#[test]
+fn a_started_child_does_not_hold_the_drive_lock() {
+    let world = World::new("child");
+    let dir = world.map_dir();
+    let mut slow = world.command(&["drive", "p", "--dir", dir.to_str().expect("utf8")]);
+    slow.env("FAKE_SLEEP", "5");
+    let first = slow.output().expect("runs");
+    assert!(
+        text(&first.stdout).contains("pass: 3 launched"),
+        "{}",
+        text(&first.stdout)
+    );
+    // The three sessions still sleep: the next pass takes the lock at once.
+    let second = world.drive(&[]);
+    let stdout = text(&second.stdout);
+    assert!(second.status.success(), "{stdout}");
+    assert!(!stdout.contains("busy"), "{stdout}");
+}
+
+#[test]
+fn a_launch_that_fails_to_start_leaves_no_claim() {
+    let world = World::new("nolaunch");
+    let dir = world.map_dir();
+    let mut broken = world.command(&["drive", "p", "--dir", dir.to_str().expect("utf8")]);
+    broken.env("PATH", "/usr/bin:/bin");
+    let first = broken.output().expect("runs");
+    let stdout = text(&first.stdout);
+    assert!(
+        stdout.contains("failed t1"),
+        "{stdout}\n{}",
+        text(&first.stderr)
+    );
+    // Had a claim been left, the next pass would skip the ticket as held.
+    let second = world.drive(&[]);
+    let stdout = text(&second.stdout);
+    for id in ["t1", "t2", "t3"] {
+        assert!(stdout.contains(&format!("launched {id}")), "{stdout}");
+    }
 }
