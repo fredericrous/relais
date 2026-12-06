@@ -43,11 +43,6 @@ code:
 **Trigger.** A session deletes its claim on a ticket.
 **Outcome.** The session's claim on the ticket is deleted.
 
-### cli:relais programme adopt
-
-**Trigger.** A session takes over the tickets a cleared session handed off.
-**Outcome.** The handed-off tickets are claimed by the adopting session.
-
 ### cli:relais programme session
 
 **Trigger.** A caller asks which ticket a session holds and the standings of its programme.
@@ -57,6 +52,31 @@ code:
 
 **Trigger.** A caller asks for the next ticket to hand off to.
 **Outcome.** The next ticket to hand off to is named.
+
+### cli:relais programme launch
+
+**Trigger.** A driver starts a ticket it claimed as an independent session and waits for its report.
+**Outcome.** The ticket's claim passes to a new session working the ticket, and its report line is printed when it ends.
+
+### cli:relais programme launches
+
+**Trigger.** A driver lists the sessions started on a programme's tickets and what each is now.
+**Outcome.** Each ticket's newest launched session is listed with its state, and with prune the finished launch records are deleted.
+
+### cli:relais programme wait
+
+**Trigger.** A driver waits for a session another driver started on a ticket.
+**Outcome.** The session's report line is printed when it ends, and a claim it still holds is released.
+
+### cli:relais programme watch
+
+**Trigger.** A driver asks which sessions holding a programme's claims are alive, silent, dead or ended.
+**Outcome.** Each session is shown with its state, and on request a dead session's claims are freed.
+
+### cli:relais programme capacity
+
+**Trigger.** A driver asks how many ready tickets it may start now.
+**Outcome.** The number of tickets it may start is printed, from the host's free slots less the tickets in flight.
 
 ### hook:relais hook SessionStart
 
@@ -99,6 +119,8 @@ code:
 - A ticket a session claims is not offered to another session while the claim holds; a claim lapses unless refreshed.
 - Releasing a claim deletes it, and only the session that holds it can release it.
 - A cleared session's claims are handed off or dropped, never left held.
+- A launched ticket session holds the ticket's claim, and keeps it when the launcher stops waiting.
+- A dead session's claims are freed only on request, as its SessionEnd would.
 - The check lists every problem in a map and its tickets, each with its file.
 - A session started empty is told the ready tickets.
 - A programme map that does not follow the layout is reported, never silently read.
@@ -115,9 +137,13 @@ After, per Scenario (the source of `depends_on`):
 - `cli:relais programme check`: -
 - `cli:relais programme claim`: -
 - `cli:relais programme release`: -
-- `cli:relais programme adopt`: -
 - `cli:relais programme session`: -
 - `cli:relais programme next`: -
+- `cli:relais programme launch`: -
+- `cli:relais programme launches`: -
+- `cli:relais programme wait`: -
+- `cli:relais programme watch`: -
+- `cli:relais programme capacity`: -
 - `hook:relais hook SessionStart`: -
 - `hook:relais hook SessionEnd`: -
 - `plugin:session.start`: -

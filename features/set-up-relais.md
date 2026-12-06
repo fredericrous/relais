@@ -36,7 +36,12 @@ code:
 ### tool:onboard
 
 **Trigger.** The model calls the onboard tool after a run reported no policy.
-**Outcome.** The person is offered a policy for the repository and the run can be retried.
+**Outcome.** The person is offered a policy for the repository, or in a bypass session its proposed checks are taken without a dialog, and the run can be retried.
+
+### plugin:classic.UserPromptSubmit
+
+**Trigger.** A person submits a prompt and the session's permission mode is read again.
+**Outcome.** The next onboard call asks the person, or in a bypass session takes the proposed checks without a dialog, by the mode now in force.
 
 ## Rules
 
@@ -45,6 +50,7 @@ code:
 - The diagnosis names every failing component and the step that fixes it.
 - The install is previewed before it changes any machine setting.
 - A repository with no policy is offered a proposal drawn from its own files.
+- In a bypass session the proposed checks are taken without a dialog and the policy is committed, but no trust grant is written; a repository with no proposed check is still asked for a command.
 
 ## Notes
 
@@ -57,3 +63,4 @@ After, per Scenario (the source of `depends_on`):
 - `cli:relais install`: -
 - `cli:relais uninstall`: -
 - `tool:onboard`: run-a-task-verified
+- `plugin:classic.UserPromptSubmit`: -
