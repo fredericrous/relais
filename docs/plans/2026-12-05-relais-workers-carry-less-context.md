@@ -12,7 +12,7 @@ release.
 
 ## Code review
 
-- relais: backend, lang:rust, lang:python (unix, tui left out: no command-line output or flag change, only the worker prompt text and a measurement script)
+- relais: backend, lang:rust (lang:python left out of this PR: its only Python file, the measurement script, is Phase 3's PR, which seats it; unix, tui left out: no command-line output or flag change, only the worker prompt text)
 
 ## Decision log
 
