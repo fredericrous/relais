@@ -217,14 +217,20 @@ pub fn read_programme(
 }
 
 /// The sessions every record under `launches` marks as running in a
-/// cluster actor, each with its recorded resume command. A missing
-/// directory, or a record that does not read, adds nothing.
-pub fn read_actors(launches: &Path) -> std::collections::BTreeMap<String, Option<String>> {
+/// cluster actor, each with its recorded resume command. A missing directory
+/// is none; any other read failure, or a record that does not read, is an
+/// error, since a session read as no actor would be judged `dead` and freed.
+pub fn read_actors(
+    launches: &Path,
+) -> io::Result<std::collections::BTreeMap<String, Option<String>>> {
     let mut actors = std::collections::BTreeMap::new();
-    let Ok(entries) = std::fs::read_dir(launches) else {
-        return actors;
+    let entries = match std::fs::read_dir(launches) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(actors),
+        Err(e) => return Err(e),
     };
-    for path in entries.flatten().map(|entry| entry.path()) {
+    for entry in entries {
+        let path = entry?.path();
         let is_record = path
             .file_name()
             .and_then(|name| name.to_str())
@@ -232,14 +238,14 @@ pub fn read_actors(launches: &Path) -> std::collections::BTreeMap<String, Option
         if !is_record {
             continue;
         }
-        let record = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|text| serde_json::from_str::<LaunchRecord>(&text).ok());
-        if let Some(record) = record.filter(|record| record.actor) {
+        let text = std::fs::read_to_string(&path)?;
+        let record: LaunchRecord = serde_json::from_str(&text)
+            .map_err(|e| io::Error::other(format!("{}: {e}", path.display())))?;
+        if record.actor {
             actors.insert(record.session, record.resume);
         }
     }
-    actors
+    Ok(actors)
 }
 
 /// The session's result file: `None` when there is none yet; any other

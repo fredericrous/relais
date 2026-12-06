@@ -48,15 +48,23 @@ struct Host {
 }
 
 impl Host {
-    fn locate() -> Self {
-        Self {
+    fn locate() -> Result<Self, CliError> {
+        let state = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
+        // Unreadable launch records stop the watch: a session read as no
+        // actor would be judged dead and freed.
+        let actors =
+            launch_record::read_actors(&launch_record::launches_dir(&state)).map_err(|cause| {
+                CliError::Operational {
+                    operation: "programme watch: the launch records",
+                    cause: Box::new(cause),
+                }
+            })?;
+        Ok(Self {
             registry: watch::registry_dir(),
             projects: greenlift_core::paths::claude_projects_dir().ok(),
             transcripts: std::cell::OnceCell::new(),
-            actors: greenlift_core::paths::state_dir()
-                .map(|state| launch_record::read_actors(&launch_record::launches_dir(&state)))
-                .unwrap_or_default(),
-        }
+            actors,
+        })
     }
 
     /// The session's main transcript, from the tick's index.
@@ -277,7 +285,7 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
             (Scope::All, every)
         }
     };
-    let host = Host::locate();
+    let host = Host::locate()?;
     let acting = args.end_dead || args.resume;
     let mut listed: Vec<Listed> = Vec::new();
     let mut failed = false;
@@ -299,20 +307,7 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
             Err(error) => return Err(error),
         }
     }
-    for listing in listed
-        .iter()
-        .filter(|listing| listing.row.actor && listing.row.state == State::Unknown)
-    {
-        eprintln!(
-            "unknown {}: runs in a cluster actor, no process here; never freed or relaunched; resume: {}",
-            printable(&listing.row.watched.session),
-            listing
-                .row
-                .resume
-                .as_deref()
-                .map_or_else(|| "none recorded".to_string(), printable)
-        );
-    }
+    say_unknown_actors(&listed);
     if let Err(error) = print_stdout(&render(&listed, &programmes, scope, args.format)) {
         // A closed stdout must not skip the actions the job exists for.
         if !acting {
@@ -383,6 +378,25 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
     } else {
         CliOutcome::Accepted
     })
+}
+
+/// One stderr line for each listed session that runs in a cluster actor and
+/// reads `unknown`: it is never freed or relaunched.
+fn say_unknown_actors(listed: &[Listed]) {
+    for listing in listed
+        .iter()
+        .filter(|listing| listing.row.actor && listing.row.state == State::Unknown)
+    {
+        eprintln!(
+            "unknown {}: runs in a cluster actor, no process here; never freed or relaunched; resume: {}",
+            printable(&listing.row.watched.session),
+            listing
+                .row
+                .resume
+                .as_deref()
+                .map_or_else(|| "none recorded".to_string(), printable)
+        );
+    }
 }
 
 /// The listing: as `watch <slug>` prints it, and under `--all` with the
@@ -772,6 +786,8 @@ mod tests {
             state: State::Ended,
             silent_min: None,
             pid: None,
+            actor: false,
+            resume: None,
         };
         assert_eq!(row_text(&row), "a b c\tdriver\tended\t-\t-\n");
         let row = Row {
@@ -784,6 +800,8 @@ mod tests {
             state: State::Silent,
             silent_min: Some(31),
             pid: Some(42),
+            actor: false,
+            resume: None,
         };
         assert_eq!(row_text(&row), "s\tticket\tsilent\t31\tt1,t2\n");
         assert_eq!(

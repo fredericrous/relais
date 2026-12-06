@@ -259,6 +259,13 @@ pub(crate) fn launch_command(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliErr
     // Recorded before the claim moves, so a launcher killed from here on
     // leaves a record the next driver reads.
     write_record(&launches, &target.record(&session_id, now));
+    if target.actor && !record::record_path(&launches, &session_id).exists() {
+        // Without its record an actor would be judged dead and freed.
+        return Err(CliError::Operational {
+            operation: "programme launch: the actor's launch record",
+            cause: Box::new(std::io::Error::other("the record was not written")),
+        });
+    }
     match hand_over(&target, &session_id, now) {
         Ok(HandOver::Session) => {}
         Ok(HandOver::Refused(refused)) => {

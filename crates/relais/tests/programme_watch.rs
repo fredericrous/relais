@@ -903,3 +903,57 @@ fn a_dead_driver_of_a_paused_programme_is_not_resumed_until_the_pause_lifts() {
         "{stderr}"
     );
 }
+
+#[test]
+fn a_recorded_actor_with_no_process_is_unknown_and_end_dead_frees_nothing() {
+    if !pgrep_works() {
+        eprintln!("skipped: no working pgrep");
+        return;
+    }
+    let world = World::new("actor");
+    world.claim_aged();
+    world.register(World::gone_pid(), world.s());
+    let (_, rows) = world.watch(&[]);
+    assert_eq!(row(&rows, world.s())["state"], "dead", "without the record");
+
+    let launches = world.state.join("launches");
+    std::fs::create_dir_all(&launches).expect("launches");
+    let record = serde_json::json!({
+        "version": 1, "repo": "alpha", "repo_key": "k", "slug": "p",
+        "ticket": "t2", "session": world.s(), "driver": OTHER,
+        "pid": null, "started": null, "launcher_pid": null,
+        "launched_at": now() - 600, "actor": true,
+        "resume": format!("kubectl-ate resume {}", world.s()),
+    });
+    let file = launches.join(format!("{}.launch.json", world.s()));
+    std::fs::write(&file, record.to_string()).expect("record");
+
+    let (out, rows) = world.watch(&["--end-dead"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let actor = row(&rows, world.s());
+    assert_eq!(actor["state"], "unknown");
+    assert_eq!(actor["actor"], true);
+    assert_eq!(actor["resume"], format!("kubectl-ate resume {}", world.s()));
+    let stderr = text(&out.stderr);
+    assert!(
+        !stderr.contains(&format!("freed {}", world.s())),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains(&format!("unknown {}", world.s())),
+        "{stderr}"
+    );
+    assert!(
+        world.claim_file().is_some(),
+        "an actor's claim is never freed"
+    );
+
+    // An unreadable record stops the watch: nothing is judged or freed.
+    std::fs::write(&file, "{").expect("corrupt");
+    let out = world.run(&["watch", "p", "--dir", &world.repo(), "--end-dead"]);
+    assert_ne!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(
+        world.claim_file().is_some(),
+        "nothing freed on a bad record"
+    );
+}
