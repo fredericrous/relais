@@ -8,8 +8,6 @@ missing here.
 
 ## Unreleased
 
-Tickets now come before follow-ups (ADR-0017). `relais programme capacity --ready <n>` records a ticket map's unclaimed ready tickets as demand. A standing map such as follow-ups then leaves those slots free, and keeps 1 slot free while a ticket driver is live (at a cap of 2 or more). It uses the whole host when no ticket driver is live. The record ages out 5 minutes after its last refresh, and `--ready 0` clears it. `--json` gains `priority`, `demand`, `cushion` and `yielded_to`. With `--ready`, the command writes a file for the first time; a write that fails only warns. The programme skill's drive passes the flag, refreshes it every 2 minutes, and clears it when the drive stops. Running sessions are never stopped.
-
 ## v0.104.0
 
 The relais worker prompt carries every active code rule, judged and tool-checked alike, as one `` `id`: statement `` index line in a single "code rules in force" block (ADR-0096), under the existing 64 KiB budget, instead of the judged rules in full; the worker fetches a rule's body with `greentopo_rule` before relying on its detail. A rule with no statement still records the text-unavailable gap, no rule id appears twice in the worker prompt, and the `guidance_index` event now lists every indexed id. The reviewer's rule rendering is unchanged.
