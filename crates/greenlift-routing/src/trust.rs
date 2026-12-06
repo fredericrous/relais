@@ -572,6 +572,7 @@ const MACHINE_FILE_MODE: u32 = 0o600;
 /// file (and its directory) when there is none, through [`edit_machine`].
 ///
 /// Internal to relais's shared state, its one caller: not a stable interface.
+// holds-until: 2027-03-01 — pub only for relais's shared_state; the writers then sit behind that seam and go back to pub(crate)
 #[doc(hidden)]
 pub fn grant(path: &Path, key: &str, record: &TrustGrant) -> Result<Granted, GrantError> {
     let written = edit_machine(path, |text, current| {
@@ -592,6 +593,7 @@ pub fn grant(path: &Path, key: &str, record: &TrustGrant) -> Result<Granted, Gra
 /// under the lock, atomic, and 0600 for a new file.
 ///
 /// Internal to relais's shared state, its one caller: not a stable interface.
+// holds-until: 2027-03-01 — pub only for relais's shared_state; the writers then sit behind that seam and go back to pub(crate)
 #[doc(hidden)]
 pub fn grant_repository(
     path: &Path,
@@ -689,6 +691,7 @@ fn existing_mode(path: &Path) -> u32 {
 /// was.
 ///
 /// Internal to relais's shared state, its one caller: not a stable interface.
+// holds-until: 2027-03-01 — pub only for relais's shared_state; the writers then sit behind that seam and go back to pub(crate)
 #[doc(hidden)]
 pub fn add_grant_to(
     text: &str,

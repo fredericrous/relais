@@ -1101,8 +1101,10 @@ mod tests {
     }
 
     /// Settle a replay of `task` whose arm run made one extra attempt in
-    /// `extra_phase` (none for a single attempt) through the gate's own
-    /// mapping; returns the trial's recorded flag and the dataset row's
+    /// `extra_phase` (none for a single attempt) with the flags the live
+    /// settle path records (pinned by `runner::live_trial`'s tests
+    /// `a_budget_stop_settles_by_its_cause_under_the_new_rule_and_errored_under_the_old`
+    /// and its accepted-run cases); returns the trial's recorded flag and the dataset row's
     /// flag for that same run.
     fn settled_replay_flags(name: &str, extra_phase: Option<UsagePhase>) -> (Option<bool>, bool) {
         let fixture = LedgerFixture::open(name);
@@ -1148,7 +1150,6 @@ mod tests {
         // escalation when none was attempted.
         let trial_outcome = TrialOutcome::Accepted;
         let accepted_without_escalation = !escalated;
-        assert_eq!(trial_outcome, TrialOutcome::Accepted);
         fixture
             .ledger
             .settle_trial(

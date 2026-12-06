@@ -365,6 +365,7 @@ pub fn set_off(text: &str, off: &RoutingOff) -> Result<String, GrantError> {
 /// kept: the same writer as `trust grant`).
 ///
 /// Internal to relais's shared state, its one caller: not a stable interface.
+// holds-until: 2027-03-01 — pub only for relais's shared_state; the writers then sit behind that seam and go back to pub(crate)
 #[doc(hidden)]
 pub fn write_envelope(machine_path: &Path, envelope: &RoutingEnvelope) -> Result<(), GrantError> {
     crate::trust::edit_machine(machine_path, |text, _| {
@@ -379,6 +380,7 @@ pub fn write_envelope(machine_path: &Path, envelope: &RoutingEnvelope) -> Result
 /// off. Whether it was written.
 ///
 /// Internal to relais's shared state, its one caller: not a stable interface.
+// holds-until: 2027-03-01 — pub only for relais's shared_state; the writers then sit behind that seam and go back to pub(crate)
 #[doc(hidden)]
 pub fn write_envelope_if_absent(
     machine_path: &Path,
@@ -398,6 +400,7 @@ pub fn write_envelope_if_absent(
 /// removed.
 ///
 /// Internal to relais's shared state, its one caller: not a stable interface.
+// holds-until: 2027-03-01 — pub only for relais's shared_state; the writers then sit behind that seam and go back to pub(crate)
 #[doc(hidden)]
 pub fn write_off(machine_path: &Path, off: &RoutingOff) -> Result<bool, GrantError> {
     let mut had_envelope = false;

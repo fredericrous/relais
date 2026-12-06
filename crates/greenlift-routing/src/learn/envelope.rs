@@ -74,6 +74,7 @@ pub fn set_off(text: &str, off: &AutoPromoteOff) -> Result<String, GrantError> {
 /// Write the grant to machine.toml (locked, atomic, comments and mode kept).
 ///
 /// Internal to relais's shared state, its one caller: not a stable interface.
+// holds-until: 2027-03-01 — pub only for relais's shared_state; the writers then sit behind that seam and go back to pub(crate)
 #[doc(hidden)]
 pub fn write_auto_promote(machine_path: &Path, grant: &AutoPromote) -> Result<(), GrantError> {
     crate::trust::edit_machine(machine_path, |text, _| {
@@ -88,6 +89,7 @@ pub fn write_auto_promote(machine_path: &Path, grant: &AutoPromote) -> Result<()
 /// Whether it was written.
 ///
 /// Internal to relais's shared state, its one caller: not a stable interface.
+// holds-until: 2027-03-01 — pub only for relais's shared_state; the writers then sit behind that seam and go back to pub(crate)
 #[doc(hidden)]
 pub fn write_auto_promote_if_absent(
     machine_path: &Path,
@@ -105,6 +107,7 @@ pub fn write_auto_promote_if_absent(
 /// removed, the tombstone recorded. Whether a grant was removed.
 ///
 /// Internal to relais's shared state, its one caller: not a stable interface.
+// holds-until: 2027-03-01 — pub only for relais's shared_state; the writers then sit behind that seam and go back to pub(crate)
 #[doc(hidden)]
 pub fn write_off(machine_path: &Path, off: &AutoPromoteOff) -> Result<bool, GrantError> {
     let mut had_grant = false;

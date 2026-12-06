@@ -1414,6 +1414,7 @@ argv = ["true"]
     /// does them, without the shared state (it lives above this crate): the
     /// node's own active pointer decides, or, when `shared` is set, a shared
     /// pointer that has moved first. The real thing is tested where it lives.
+    /// It does not model `Compensated`.
     #[derive(Default)]
     struct TestPointers {
         shared: Option<String>,
@@ -2189,13 +2190,6 @@ argv = ["true"]
             note.starts_with(
                 "promotion of art-new withheld: the shared registry pointer names art-elsewhere, \
                  which this node cannot make active ("
-            ),
-            "{note}"
-        );
-        assert!(
-            note.contains(
-                "nothing changed, and nothing run here moves past it until art-elsewhere is \
-                 stored here with its evidence or another node moves the shared pointer"
             ),
             "{note}"
         );

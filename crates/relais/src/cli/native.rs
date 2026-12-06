@@ -499,12 +499,17 @@ pub(crate) fn router_state_command(session: &str) -> CliOutcome {
     let answered = cwd()
         .map_err(|e| e.to_string())
         .and_then(|cwd| {
-            greenlift_routing::router::router_state(
-                session,
-                repo_context(&cwd),
-                super::ctx::machine_for_router(),
-            )
-            .map_err(|e| e.to_string())
+            // A bad machine.toml is the error and nothing else is said first:
+            // the repository policy is read (and its warning printed) only
+            // once the machine settings are known to be good.
+            let machine = super::ctx::machine_for_router();
+            let context = if machine.is_ok() {
+                repo_context(&cwd)
+            } else {
+                (cwd, None)
+            };
+            greenlift_routing::router::router_state(session, context, machine)
+                .map_err(|e| e.to_string())
         })
         .and_then(|state| serde_json::to_string(&state).map_err(|e| e.to_string()));
     match answered {
