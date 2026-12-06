@@ -117,7 +117,7 @@ pub(crate) fn holdouts_finding(state: Option<&dyn SharedState>) -> Option<doctor
     let ledger = paths::ledger_path()
         .ok()
         .filter(|path| path.exists())
-        .and_then(|path| relais::ledger::Ledger::open(&path).ok());
+        .and_then(|path| greenlift_ledger::Ledger::open(&path).ok());
     let mut confirmed = std::collections::BTreeMap::new();
     if let Some(ledger) = &ledger {
         for name in view.declared.keys() {
@@ -204,7 +204,7 @@ fn measure_runs(
     if !ledger_path.exists() {
         return RunsHealth::NotChecked;
     }
-    let ledger = match relais::ledger::Ledger::open(&ledger_path) {
+    let ledger = match greenlift_ledger::Ledger::open(&ledger_path) {
         Ok(ledger) => ledger,
         Err(e) => {
             return unmeasured(

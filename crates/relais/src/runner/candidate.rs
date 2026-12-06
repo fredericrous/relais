@@ -11,11 +11,11 @@
 
 use std::path::Path;
 
-use crate::ledger::Ledger;
 use greenlift_admission::workspace;
 use greenlift_core::contract::{CandidateRef, ResolvedCandidate};
 use greenlift_core::ids::{sha256_hex, RunId};
 use greenlift_core::lifecycle::Reason;
+use greenlift_ledger::Ledger;
 
 use super::RunError;
 

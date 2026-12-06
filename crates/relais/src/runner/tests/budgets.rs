@@ -15,7 +15,7 @@ fn gate_with_the_seat_taken() -> greenlift_admission::admission::LocalGate {
             max_active_agents: Some(1),
             ..ConcurrencyLimits::default()
         },
-        crate::ledger::now_rfc3339,
+        greenlift_ledger::now_rfc3339,
     );
     gate.register_run(&RunRegistration {
         run_id: "other-run".into(),
@@ -177,7 +177,7 @@ struct SkewClock {
     after_marker: Option<(PathBuf, i64)>,
 }
 
-impl crate::ledger::Clock for SkewClock {
+impl greenlift_ledger::Clock for SkewClock {
     fn now_rfc3339(&self) -> String {
         let base = chrono::DateTime::parse_from_rfc3339("2026-09-20T12:00:00+00:00")
             .expect("a fixed instant");
@@ -274,7 +274,7 @@ struct SleepingClock {
     asleep: Arc<std::sync::atomic::AtomicI64>,
 }
 
-impl crate::ledger::Clock for SleepingClock {
+impl greenlift_ledger::Clock for SleepingClock {
     fn now_rfc3339(&self) -> String {
         let base = chrono::DateTime::parse_from_rfc3339("2026-09-20T12:00:00+00:00")
             .expect("a fixed instant");
@@ -724,7 +724,7 @@ fn a_queued_worker_is_launched_with_no_more_than_the_total_has_left() {
     let gate = LateGrantGate {
         inner: greenlift_admission::admission::LocalGate::new(
             ConcurrencyLimits::default(),
-            crate::ledger::now_rfc3339,
+            greenlift_ledger::now_rfc3339,
         ),
         skew: Arc::clone(&skew),
         jump_seconds: 80,
@@ -756,7 +756,7 @@ fn a_gated_reviewer_keeps_its_own_floor_when_the_total_is_low() {
     let machine = fixture.machine_for(&repo);
     let gate = greenlift_admission::admission::LocalGate::new(
         ConcurrencyLimits::default(),
-        crate::ledger::now_rfc3339,
+        greenlift_ledger::now_rfc3339,
     );
     let review_walls = Arc::new(std::sync::Mutex::new(Vec::new()));
     let record = Arc::clone(&review_walls);
@@ -829,7 +829,7 @@ fn a_spent_admission_wait_blocks_the_repair_even_though_the_total_covers_its_flo
     let gate = LateGrantGate {
         inner: greenlift_admission::admission::LocalGate::new(
             ConcurrencyLimits::default(),
-            crate::ledger::now_rfc3339,
+            greenlift_ledger::now_rfc3339,
         ),
         skew: Arc::clone(&skew),
         jump_seconds: 100,

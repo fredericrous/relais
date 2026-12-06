@@ -314,7 +314,7 @@ impl Ledger {
         )?;
         let stored = read_intent(&tx, &intent_id)?;
         tx.commit()?;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "testing"))]
         super::failpoint::hit(super::failpoint::AFTER_DECIDE_COMMIT);
         Ok(stored)
     }
@@ -391,7 +391,7 @@ impl Ledger {
         };
         let after = read_intent(&tx, intent_id)?;
         tx.commit()?;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "testing"))]
         if took == 1 {
             super::failpoint::hit(super::failpoint::AFTER_CLAIM);
         }
@@ -593,8 +593,8 @@ fn read_intent(conn: &rusqlite::Connection, intent_id: &str) -> Result<Option<Su
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ledger::failpoint;
-    use crate::ledger::{Actor, Clock, RecordedVia};
+    use crate::failpoint;
+    use crate::{Actor, Clock, RecordedVia};
     use greenlift_core::lifecycle::Reason;
     use std::sync::atomic::{AtomicI64, Ordering};
     use std::sync::Arc;
@@ -685,7 +685,7 @@ mod tests {
             )
             .expect("run");
         ledger
-            .record_transition(&crate::ledger::Transition {
+            .record_transition(&crate::Transition {
                 run_id: run("run-a"),
                 attempt_id: None,
                 from_state: None,
@@ -837,7 +837,7 @@ mod tests {
             )
             .expect("run");
         ledger
-            .record_transition_as_driver(&crate::ledger::Transition {
+            .record_transition_as_driver(&crate::Transition {
                 run_id: run("run-1"),
                 attempt_id: None,
                 from_state: None,
@@ -923,7 +923,7 @@ mod tests {
             )
             .expect("run");
         ledger
-            .record_transition_as_driver(&crate::ledger::Transition {
+            .record_transition_as_driver(&crate::Transition {
                 run_id: run("run-1"),
                 attempt_id: None,
                 from_state: None,

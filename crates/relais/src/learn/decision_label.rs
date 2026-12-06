@@ -8,9 +8,9 @@
 //! decision rule changes without re-fingerprinting the run dataset.
 //! [`label_decisions`] is the thin reader that feeds it from the ledger.
 
-use crate::ledger::{IntentReview, Ledger, LedgerError};
 use greenlift_core::ids::{RunId, TaskId};
 use greenlift_core::lifecycle::{Reason, State};
+use greenlift_ledger::{IntentReview, Ledger, LedgerError};
 use greenlift_policy::outcome::{OutcomeKind, SOURCE_ORCHESTRATOR};
 
 use super::dataset::outcome_stands;

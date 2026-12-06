@@ -12,8 +12,8 @@ use greenlift_core::orchestration;
 use greenlift_core::orchestration::PriceTable;
 use greenlift_core::orchestration::TranscriptSource;
 use greenlift_core::paths;
-use relais::ledger::Ledger;
-use relais::ledger::OrchestrationUsageRow;
+use greenlift_ledger::Ledger;
+use greenlift_ledger::OrchestrationUsageRow;
 use relais::report;
 use std::io::Write;
 use std::path::Path;
@@ -353,7 +353,7 @@ pub(crate) fn usage_import_command(
 mod tests {
     use super::*;
     use crate::cli::tests::temp_ledger;
-    use relais::ledger::Ledger;
+    use greenlift_ledger::Ledger;
     use std::path::PathBuf;
 
     /// A session transcript: one assistant message with this id.
@@ -430,7 +430,7 @@ mod tests {
                 None,
                 &serde_json::json!({}),
                 0,
-                relais::route::RoutedBy::ConservativeBaseline,
+                greenlift_ledger::RoutedBy::ConservativeBaseline,
             )
             .expect("dispatch");
         ledger
@@ -462,7 +462,7 @@ mod tests {
         let dir = greenlift_core::test_support::short_temp_dir("main-orch-window");
         let ledger = Ledger::open_with_clock(
             &dir.join("ledger.sqlite"),
-            Box::new(relais::ledger::FixedClock::new([
+            Box::new(greenlift_ledger::FixedClock::new([
                 "2026-09-30T23:00:00+00:00",
             ])),
         )
@@ -513,7 +513,7 @@ mod tests {
     fn import_leaves_a_native_workers_messages_to_the_run_that_booked_them() {
         use greenlift_core::ids::{RunId, TaskId};
         use greenlift_core::money::CostKind;
-        use relais::ledger::UsageEvent;
+        use greenlift_ledger::UsageEvent;
         let (ledger, dir) = temp_ledger("import-native");
         let run = RunId::from_stored("run-n");
         ledger

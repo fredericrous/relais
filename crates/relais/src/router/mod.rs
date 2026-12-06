@@ -28,8 +28,8 @@ pub mod wire;
 
 use std::path::{Path, PathBuf};
 
-use crate::ledger::{Ledger, LedgerError};
 use crate::trust::GrantError;
+use greenlift_ledger::{Ledger, LedgerError};
 use greenlift_policy::policy::{MachineSettings, RepoPolicy, RoutingEnvelope, RoutingOff};
 
 /// Where a write came from. The CLI cannot tell a person's shell from the
@@ -191,7 +191,7 @@ fn exploration_stopped(path: &Path, epsilon_in_force: bool) -> bool {
         let strata = explore::strata(&ledger.router_exploration_tasks()?);
         let check = explore::stop_check(&strata);
         if check.stop {
-            ledger.record_router_exploration_stop(&crate::ledger::RouterExplorationStop {
+            ledger.record_router_exploration_stop(&greenlift_ledger::RouterExplorationStop {
                 at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
                 drawn: check.drawn,
                 drawn_bad: check.drawn_bad,
@@ -310,9 +310,9 @@ pub fn observe(
     let mut batch = wire::parse_batch(payload).map_err(ObserveError::Payload)?;
     match policy {
         capture::CapturePolicy::Off => {
-            batch
-                .records
-                .retain(|record| !matches!(record, crate::ledger::RouterRecord::Classification(_)));
+            batch.records.retain(|record| {
+                !matches!(record, greenlift_ledger::RouterRecord::Classification(_))
+            });
             batch.inputs.clear();
         }
         capture::CapturePolicy::On { dir, now } => {

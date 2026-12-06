@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::process::Output;
 
 use greenlift_core::test_support::short_temp_dir;
-use relais::ledger::Ledger;
+use greenlift_ledger::Ledger;
 use serde_json::{json, Value};
 
 const BIN: &str = env!("CARGO_BIN_EXE_relais");
@@ -420,7 +420,7 @@ fn a_row_whose_body_was_never_saved_parses_and_borrows_the_plans_repos() {
 /// A router task row with outcome `unknown`, as the plugin records a
 /// routed subagent spawn, keyed by the agent id amont-agent also carries.
 fn seed_router_task(ledger: &Ledger, session: &str, task_id: &str, agent_id: &str) {
-    use relais::ledger::{RouterRecord, RouterTaskRow};
+    use greenlift_ledger::{RouterRecord, RouterTaskRow};
     ledger
         .record_router_batch(
             session,

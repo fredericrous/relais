@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/relais", "crates/greenlift-admission", "crates/greenlift-policy", "crates/greenlift-core"]
+members = ["crates/relais", "crates/greenlift-admission", "crates/greenlift-ledger", "crates/greenlift-policy", "crates/greenlift-core"]
 
 # Shared release metadata, so the crate cannot disagree with the workspace
 # about who it is. The floor `rust-version` is what the `msrv` job in CI

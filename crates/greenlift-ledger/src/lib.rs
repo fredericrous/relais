@@ -1,4 +1,6 @@
-//! The machine-local ledger (SPEC §12).
+//! greenlift-ledger: the machine-local ledger (SPEC §12). It depends only on
+//! `greenlift-core`, `greenlift-policy` and `greenlift-admission`, and is
+//! internal to relais (`publish = false`).
 //!
 //! SQLite for records (runs, contract revisions, attempts, transitions,
 //! evidence, usage events, dispatch intents), an artifact directory per
@@ -19,7 +21,8 @@ mod check_timings;
 mod clock;
 mod error;
 mod evidence;
-pub(crate) mod failpoint;
+#[cfg(any(test, feature = "testing"))]
+pub mod failpoint;
 mod holdout_confirmations;
 mod holdout_counts;
 mod holdout_definitions;
@@ -27,7 +30,8 @@ mod learning;
 mod outcomes;
 mod review;
 mod review_parts;
-pub(crate) mod router;
+mod routed_by;
+mod router;
 mod runs;
 mod schema;
 mod sessions;
@@ -38,6 +42,7 @@ mod transitions;
 mod trials;
 mod trust;
 mod usage;
+
 pub use admission::{GroupBindingRow, LedgerGrowth};
 pub use check_timings::{CheckTimingRow, CheckTimingStats};
 pub use clock::{now_rfc3339, Clock, FixedClock, SystemClock};
@@ -50,6 +55,7 @@ pub use learning::{
     LearningAction, LearningCycleFinish, LearningCycleRow, LearningSource, LearningVerdict, LiveRun,
 };
 pub use outcomes::{RevertCandidate, RevertedReport, StoredOutcome};
+pub use routed_by::RoutedBy;
 pub use runs::{
     CandidatePublication, ChildOf, ChildRun, ModelObservation, ModelPair, ReviewDispatch,
     RunWorkspace, TaskOrigin, TaskRow, WorkerAttempt, EFFORT_NOT_REQUESTED, EFFORT_NO_CONTROL,
@@ -79,9 +85,9 @@ pub use review::{MergeTotals, ReviewBasis, ReviewClassTotals, ReviewOutcomeRow};
 pub use review_parts::{PartResult, PartStatus, PlannedPart, ReviewPartRow};
 pub use router::{
     corrections_charged_away, ChargeRead, CorrectionCharge, CorrectionCharges, ExplorationTask,
-    RouterCheck, RouterClass, RouterClassificationRow, RouterDecisionRow, RouterExplorationStop,
-    RouterProvenance, RouterReassessRow, RouterRecord, RouterTaskOutcomeRow, RouterTaskRow,
-    RouterUsageRow, RouterWindow, TaskKey, OWN_SOURCE, UNMATCHED_CHECKS_MAX,
+    RankZeroOutcome, RouterCheck, RouterClass, RouterClassificationRow, RouterDecisionRow,
+    RouterExplorationStop, RouterProvenance, RouterReassessRow, RouterRecord, RouterTaskOutcomeRow,
+    RouterTaskRow, RouterUsageRow, RouterWindow, TaskKey, OWN_SOURCE, UNMATCHED_CHECKS_MAX,
 };
 pub use task_types::{
     ExportedTasks, ImportedTaskTypes, StoredTaskType, TaskExportRow, TaskTypeSource,
@@ -304,7 +310,7 @@ impl Ledger {
 mod tests {
     use super::test_support::{dispatch, event, run, task, temp_dir, temp_ledger};
     use super::*;
-    use crate::route::RoutedBy;
+    use crate::RoutedBy;
     use greenlift_core::ids::Pid;
     use greenlift_core::lifecycle::{Reason, State, UsagePhase};
     use greenlift_core::money::{CostCompleteness, MicroUsd};
@@ -888,9 +894,13 @@ mod tests {
         // The same function the negative controls below run on fixture
         // trees, so what they prove holds for this check too.
         // The contract tree moved to `greenlift-core`: the boundary reads it there.
+        // The CLI tree stayed in `relais` and this crate holds the ledger
+        // tree: the boundary reads all three where they live.
         let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let relais = manifest.join("../relais");
         let contract = manifest.join("../greenlift-core/src/contract");
-        if let Err(e) = check_arm_boundary_with(manifest, &contract) {
+        let ledger = manifest.join("src");
+        if let Err(e) = check_arm_boundary_with(&relais, &contract, &ledger) {
             panic!("{e}");
         }
     }
@@ -1008,7 +1018,7 @@ mod tests {
             .collect();
         let [(path, text)] = holders.as_slice() else {
             return Err(format!(
-                "NewReplayTrial must be declared in exactly one file under src/ledger/, found {}",
+                "NewReplayTrial must be declared in exactly one file under the ledger crate's src/, found {}",
                 holders.len()
             ));
         };
@@ -1045,17 +1055,18 @@ mod tests {
 
     /// Both checks over the crate (or fixture) rooted at `dir`.
     fn check_arm_boundary(dir: &std::path::Path) -> std::result::Result<(), String> {
-        check_arm_boundary_with(dir, &dir.join("src/contract"))
+        check_arm_boundary_with(dir, &dir.join("src/contract"), &dir.join("src/ledger"))
     }
 
     fn check_arm_boundary_with(
         dir: &std::path::Path,
         contract_root: &std::path::Path,
+        ledger_root: &std::path::Path,
     ) -> std::result::Result<(), String> {
         let src = dir.join("src");
         let cli = read_rs_tree(&src, &cli_roots(&src), "the binary CLI tree")?;
         let contract = read_rs_tree(&src, &[contract_root.to_path_buf()], "the contract tree")?;
-        let ledger = read_rs_tree(&src, &[src.join("ledger")], "the ledger tree")?;
+        let ledger = read_rs_tree(&src, &[ledger_root.to_path_buf()], "the ledger tree")?;
         check_unreachable_identifiers(&cli, &contract)?;
         check_replay_trial_declaration(&ledger)
     }

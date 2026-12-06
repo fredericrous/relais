@@ -498,7 +498,7 @@ pub(crate) fn replay_command(
             eprintln!("relais dataset replay: could not remove the replay checkout: {e}");
         }
     }
-    let new_trial = relais::ledger::NewReplayTrial {
+    let new_trial = greenlift_ledger::NewReplayTrial {
         trial_id: &replay_id,
         task_id: &task_id,
         source_run_id: &source_run,
@@ -561,7 +561,7 @@ pub(crate) fn replay_command(
     let recorded = record_replay_trial(
         &ledger,
         &outcome,
-        &relais::ledger::NewReplayTrial {
+        &greenlift_ledger::NewReplayTrial {
             arm_run_id: &outcome.run_id,
             ..new_trial
         },
@@ -629,7 +629,7 @@ impl<'a> ReplayArm<'a> {
 pub(crate) struct SettledReplay {
     verdict: live_trial::ReplayVerdict,
     dispatched_model: Option<String>,
-    cost: relais::ledger::TrialCost,
+    cost: greenlift_ledger::TrialCost,
 }
 
 impl SettledReplay {
@@ -647,9 +647,9 @@ impl SettledReplay {
 /// than the arm's, or a design that disagrees with the arm's recipe, is
 /// recorded `invalid`, never as the arm's result.
 pub(crate) fn record_replay_trial(
-    ledger: &relais::ledger::Ledger,
+    ledger: &greenlift_ledger::Ledger,
     outcome: &relais::runner::RunOutcome,
-    trial: &relais::ledger::NewReplayTrial<'_>,
+    trial: &greenlift_ledger::NewReplayTrial<'_>,
     arm: &ReplayArm<'_>,
 ) -> Result<SettledReplay, CliError> {
     let dispatched_model = operational(
@@ -688,7 +688,7 @@ pub(crate) fn record_replay_trial(
     operational(
         ledger.insert_settled_replay_trial(
             trial,
-            &relais::ledger::TrialSettlement {
+            &greenlift_ledger::TrialSettlement {
                 outcome: verdict.outcome,
                 accepted_without_escalation: verdict.accepted_without_escalation,
                 cost,
@@ -723,7 +723,7 @@ pub(crate) struct ReplayEnd<'a> {
     /// What the first attempt dispatched; `None` when nothing was.
     dispatched_model: Option<&'a str>,
     /// `None` when no trial was settled to carry a figure.
-    cost: Option<relais::ledger::TrialCost>,
+    cost: Option<greenlift_ledger::TrialCost>,
 }
 
 impl ReplayEnd<'_> {
@@ -801,9 +801,9 @@ fn records_an_errored_trial(error: &relais::runner::RunError) -> bool {
 /// Write `trial` and settle it `errored`, with what figures the arm run
 /// left; the end line it logs.
 fn record_errored_replay_trial(
-    ledger: &relais::ledger::Ledger,
-    trial: &relais::ledger::NewReplayTrial<'_>,
-) -> Result<ReplayEnd<'static>, relais::ledger::LedgerError> {
+    ledger: &greenlift_ledger::Ledger,
+    trial: &greenlift_ledger::NewReplayTrial<'_>,
+) -> Result<ReplayEnd<'static>, greenlift_ledger::LedgerError> {
     let (cost, duration_ms) = match live_trial::settled_figures(ledger, trial.arm_run_id) {
         Ok(figures) => figures,
         Err(cause) => {
@@ -813,20 +813,20 @@ fn record_errored_replay_trial(
                 "relais dataset replay: the errored trial's cost is unknown: {cause}; \
                  the trial is recorded as errored"
             );
-            (relais::ledger::TrialCost::UNKNOWN, 0)
+            (greenlift_ledger::TrialCost::UNKNOWN, 0)
         }
     };
     ledger.insert_settled_replay_trial(
         trial,
-        &relais::ledger::TrialSettlement {
-            outcome: relais::ledger::TrialOutcome::Errored,
+        &greenlift_ledger::TrialSettlement {
+            outcome: greenlift_ledger::TrialOutcome::Errored,
             accepted_without_escalation: false,
             cost,
             duration_ms,
         },
     )?;
     Ok(ReplayEnd {
-        outcome: relais::ledger::TrialOutcome::Errored.as_str(),
+        outcome: greenlift_ledger::TrialOutcome::Errored.as_str(),
         dispatched_model: None,
         cost: Some(cost),
     })
@@ -835,7 +835,7 @@ fn record_errored_replay_trial(
 /// The dry run's line naming what settled the source run's receipt: a
 /// person's approval of a stop (the receipt was sealed from the run's
 /// snapshot), or the runner's own acceptance.
-fn settled_by_line(decision: Option<&relais::ledger::DecisionRecord>) -> String {
+fn settled_by_line(decision: Option<&greenlift_ledger::DecisionRecord>) -> String {
     match decision {
         Some(decision) if decision.resolution == Some(relais::runner::Reason::DecisionApproved) => {
             format!("source settled by: decision ({})", decision.raised_reason)
@@ -848,8 +848,8 @@ fn settled_by_line(decision: Option<&relais::ledger::DecisionRecord>) -> String 
 mod tests {
     use super::*;
 
-    fn decision(resolution: Option<relais::runner::Reason>) -> relais::ledger::DecisionRecord {
-        relais::ledger::DecisionRecord {
+    fn decision(resolution: Option<relais::runner::Reason>) -> greenlift_ledger::DecisionRecord {
+        greenlift_ledger::DecisionRecord {
             run: greenlift_core::ids::RunId::from_stored("run-a"),
             task: TaskId::from_stored("task-abc"),
             raised_at: "2026-11-20T00:00:00Z".into(),
@@ -884,7 +884,7 @@ mod tests {
         }));
 
         let dir = greenlift_core::test_support::short_temp_dir("replay-errored");
-        let ledger = relais::ledger::Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
+        let ledger = greenlift_ledger::Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
         let task = TaskId::from_stored("task-abc");
         let source = greenlift_core::ids::RunId::from_stored("source-a");
         ledger
@@ -894,7 +894,7 @@ mod tests {
         let arm_run = greenlift_core::ids::RunId::from_stored("arm-e");
         let end = record_errored_replay_trial(
             &ledger,
-            &relais::ledger::NewReplayTrial {
+            &greenlift_ledger::NewReplayTrial {
                 trial_id: &trial_id,
                 task_id: &task,
                 source_run_id: &source,
@@ -912,7 +912,10 @@ mod tests {
         assert_eq!(end.outcome, "errored");
         let rows = ledger.trials_by_task(&task).expect("trials");
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].outcome, Some(relais::ledger::TrialOutcome::Errored));
+        assert_eq!(
+            rows[0].outcome,
+            Some(greenlift_ledger::TrialOutcome::Errored)
+        );
     }
 
     #[test]
@@ -946,7 +949,7 @@ mod tests {
             log.start_line(),
             "relais dataset replay: start type=feature task=task-abc model=haiku load=3.50"
         );
-        let cost = relais::ledger::TrialCost::new(
+        let cost = greenlift_ledger::TrialCost::new(
             Some(greenlift_core::money::MicroUsd::from_micros(300_000)),
             greenlift_core::money::CostCompleteness::Actual,
         )

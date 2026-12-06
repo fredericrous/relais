@@ -878,7 +878,7 @@ impl<'a> RunEngine<'a> {
         let held_worktree = attempt_context.worktree_path.to_string_lossy().into_owned();
         self.config
             .ledger
-            .publish_candidate(&crate::ledger::CandidatePublication {
+            .publish_candidate(&greenlift_ledger::CandidatePublication {
                 run_id: &self.run_id,
                 attempt_id,
                 state: end,

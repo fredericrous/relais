@@ -10,8 +10,8 @@ use chrono::{DateTime, Duration, Utc};
 use serde::Serialize;
 
 use super::outcome::TaskOutcome;
-pub use crate::ledger::ExplorationTask;
-use crate::ledger::OWN_SOURCE;
+pub use greenlift_ledger::ExplorationTask;
+use greenlift_ledger::OWN_SOURCE;
 
 /// Drawn tasks with a strong outcome the stop rule waits for, and the
 /// count a stratum must reach before the learner may use it (Phase 8).

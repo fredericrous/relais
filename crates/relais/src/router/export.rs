@@ -11,7 +11,7 @@ use serde::Serialize;
 
 use super::capture::DayLine;
 use super::table::CapabilityTable;
-use crate::ledger::RouterClassificationRow;
+use greenlift_ledger::RouterClassificationRow;
 
 /// The share of the newest calls held out as `test`, and the next share as
 /// `calibration`, in percent. The rest is `train`.

@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 
 use greenlift_core::test_support::short_temp_dir;
-use relais::ledger::{Ledger, RouterProvenance};
+use greenlift_ledger::{Ledger, RouterProvenance};
 
 const BIN: &str = env!("CARGO_BIN_EXE_relais");
 

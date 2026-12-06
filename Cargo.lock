@@ -393,6 +393,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "greenlift-ledger"
+version = "0.105.0"
+dependencies = [
+ "chrono",
+ "greenlift-admission",
+ "greenlift-core",
+ "greenlift-policy",
+ "rusqlite",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "greenlift-policy"
 version = "0.105.0"
 dependencies = [
@@ -692,6 +705,7 @@ dependencies = [
  "greenharness-slots",
  "greenlift-admission",
  "greenlift-core",
+ "greenlift-ledger",
  "greenlift-policy",
  "libc",
  "proptest",

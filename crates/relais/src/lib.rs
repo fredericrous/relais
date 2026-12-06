@@ -14,7 +14,6 @@ pub mod hook;
 pub mod install;
 pub mod ipc;
 pub mod learn;
-pub mod ledger;
 pub mod native_pricing;
 pub mod programme;
 pub mod prune;

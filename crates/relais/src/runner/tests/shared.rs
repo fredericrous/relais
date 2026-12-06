@@ -232,7 +232,7 @@ fn a_run_under_a_gate_leaves_the_counter_to_the_coordinator() {
     let state = FakeState::new();
     let gate = greenlift_admission::admission::LocalGate::new(
         greenlift_policy::policy::ConcurrencyLimits::default(),
-        crate::ledger::now_rfc3339,
+        greenlift_ledger::now_rfc3339,
     );
     let backend = MockBackend::new(|spec| {
         if spec.prompt.contains("semantic reviewer") {

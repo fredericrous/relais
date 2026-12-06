@@ -8,12 +8,12 @@
 
 use std::path::Path;
 
-use crate::ledger::{IntentReview, Ledger, LedgerError, NewIntent};
 use crate::verify::classify_verification_inputs;
 use greenlift_admission::workspace::is_protected_path;
 use greenlift_core::contract::{ContractError, Review, TaskContract};
 use greenlift_core::ids::RunId;
 use greenlift_core::lifecycle::{Reason, State};
+use greenlift_ledger::{IntentReview, Ledger, LedgerError, NewIntent};
 use greenlift_policy::policy::VerificationProfile;
 
 use super::candidate::{self, Refusal, Resolution, Source};
@@ -70,7 +70,7 @@ impl From<LedgerError> for PlanError {
 fn raising_transition(
     ledger: &Ledger,
     run: &RunId,
-) -> Result<crate::ledger::Transition, PlanError> {
+) -> Result<greenlift_ledger::Transition, PlanError> {
     ledger
         .transitions(run)?
         .into_iter()
@@ -86,7 +86,7 @@ fn raising_transition(
 fn interrupted_transition(
     ledger: &Ledger,
     run: &RunId,
-) -> Result<crate::ledger::Transition, PlanError> {
+) -> Result<greenlift_ledger::Transition, PlanError> {
     ledger
         .transitions(run)?
         .into_iter()
@@ -377,7 +377,7 @@ pub fn is_relais_successor(ledger: &Ledger, run: &RunId) -> Result<bool, PlanErr
     Ok(ledger
         .decision_of_run(&intent.predecessor)?
         .and_then(|decision| decision.actor)
-        .is_some_and(|actor| actor == crate::ledger::Actor::Relais.as_str()))
+        .is_some_and(|actor| actor == greenlift_ledger::Actor::Relais.as_str()))
 }
 
 /// The contract `--widen-scope` builds: the decided run's own, as a

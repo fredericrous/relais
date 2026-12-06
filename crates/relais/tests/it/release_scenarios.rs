@@ -1060,7 +1060,7 @@ fn explain_shows_each_runs_own_outcome_note_not_a_later_runs() {
     let first_run = World::run_id_of(&text(&first.stdout));
 
     let ledger =
-        relais::ledger::Ledger::open(&world.state.join("ledger.sqlite")).expect("open ledger");
+        greenlift_ledger::Ledger::open(&world.state.join("ledger.sqlite")).expect("open ledger");
     let task_id = ledger
         .task_of_run(&greenlift_core::ids::RunId::from_stored(first_run.clone()))
         .expect("query task")
@@ -1232,7 +1232,7 @@ fn a_revised_run_joins_its_declared_tasks_cost() {
     let first_run = World::run_id_of(&first_stdout);
 
     let ledger =
-        relais::ledger::Ledger::open(&world.state.join("ledger.sqlite")).expect("open ledger");
+        greenlift_ledger::Ledger::open(&world.state.join("ledger.sqlite")).expect("open ledger");
     let task_id = ledger
         .task_of_run(&greenlift_core::ids::RunId::from_stored(first_run.clone()))
         .expect("query task")
@@ -1337,7 +1337,7 @@ fn revise_disagreement_and_unknown_task_are_refused_before_dispatch() {
     let first = world.relais(&["run", "--task", task.to_str().unwrap()]);
     let first_run = World::run_id_of(&text(&first.stdout));
     let ledger =
-        relais::ledger::Ledger::open(&world.state.join("ledger.sqlite")).expect("open ledger");
+        greenlift_ledger::Ledger::open(&world.state.join("ledger.sqlite")).expect("open ledger");
     let real_task = ledger
         .task_of_run(&greenlift_core::ids::RunId::from_stored(first_run))
         .expect("query task")
@@ -2480,7 +2480,8 @@ fn a_small_source_overflow_prints_its_own_code_and_the_successor_command() {
         !stderr.contains("widened the scope to the test paths"),
         "{stderr}"
     );
-    let ledger = relais::ledger::Ledger::open(&world.state.join("ledger.sqlite")).expect("ledger");
+    let ledger =
+        greenlift_ledger::Ledger::open(&world.state.join("ledger.sqlite")).expect("ledger");
     let decisions = ledger.answered_decisions().expect("decisions");
     assert_eq!(decisions.len(), 1, "{stderr}");
     assert_eq!(decisions[0].actor.as_deref(), Some("relais"));
@@ -2511,7 +2512,8 @@ fn a_tests_only_overflow_prints_the_successor_intent_and_the_command_to_run_it()
         stderr.contains("cancelled (scope_widened_for_tests)"),
         "{stderr}"
     );
-    let ledger = relais::ledger::Ledger::open(&world.state.join("ledger.sqlite")).expect("ledger");
+    let ledger =
+        greenlift_ledger::Ledger::open(&world.state.join("ledger.sqlite")).expect("ledger");
     assert_eq!(
         ledger
             .run_status(&greenlift_core::ids::RunId::from_stored(
@@ -2546,7 +2548,8 @@ fn a_cancelled_run_with_a_registered_candidate_names_it_in_the_footer() {
     let run = world.relais(&["run", "--task", path.to_str().unwrap()]);
     let stderr = text(&run.stderr);
     assert_eq!(run.status.code(), Some(7), "{stderr}");
-    let ledger = relais::ledger::Ledger::open(&world.state.join("ledger.sqlite")).expect("ledger");
+    let ledger =
+        greenlift_ledger::Ledger::open(&world.state.join("ledger.sqlite")).expect("ledger");
     let registered = ledger
         .candidate_attempts(&greenlift_core::ids::RunId::from_stored(
             world.only_run_id(),
@@ -2591,7 +2594,8 @@ fn a_cancelled_run_with_no_registered_candidate_gives_a_generic_footer() {
     });
     let stderr = text(&run.stderr);
     assert_eq!(run.status.code(), Some(7), "{stderr}");
-    let ledger = relais::ledger::Ledger::open(&world.state.join("ledger.sqlite")).expect("ledger");
+    let ledger =
+        greenlift_ledger::Ledger::open(&world.state.join("ledger.sqlite")).expect("ledger");
     let registered = ledger
         .candidate_attempts(&greenlift_core::ids::RunId::from_stored(
             world.only_run_id(),
@@ -3833,18 +3837,18 @@ fn resume_retire_with_no_id_finishes_an_interrupted_in_place_run() {
 // and its worktree retired; one silent for less is kept.
 fn make_non_terminal(world: &World, run_id: &str, events_age: std::time::Duration) {
     let ledger =
-        relais::ledger::Ledger::open(&world.state.join("ledger.sqlite")).expect("open ledger");
+        greenlift_ledger::Ledger::open(&world.state.join("ledger.sqlite")).expect("open ledger");
     let run = greenlift_core::ids::RunId::from_stored(run_id);
     let from = ledger.run_status(&run).expect("status");
     ledger
-        .record_transition(&relais::ledger::Transition {
+        .record_transition(&greenlift_ledger::Transition {
             run_id: run.clone(),
             attempt_id: None,
             from_state: from,
             to_state: greenlift_core::lifecycle::State::Running,
             reason: "worker_dispatched".into(),
             detail: None,
-            at: relais::ledger::now_rfc3339(),
+            at: greenlift_ledger::now_rfc3339(),
         })
         .expect("running");
     let events = world.run_dir(run_id).join("events.jsonl");
@@ -3910,7 +3914,7 @@ fn an_orphaned_run_is_interrupted_and_its_worktree_retired() {
     let explained = text(&world.relais(&["explain", &run_id]).stdout);
     assert!(explained.contains("driver_gone"), "{explained}");
     let ledger =
-        relais::ledger::Ledger::open(&world.state.join("ledger.sqlite")).expect("open ledger");
+        greenlift_ledger::Ledger::open(&world.state.join("ledger.sqlite")).expect("open ledger");
     assert_eq!(
         ledger
             .run_status(&greenlift_core::ids::RunId::from_stored(&run_id))
@@ -3948,7 +3952,7 @@ fn an_orphan_whose_events_cannot_be_written_is_still_interrupted_and_retired() {
     );
     assert!(!leftover.exists(), "the worktree is retired: {out}");
     let ledger =
-        relais::ledger::Ledger::open(&world.state.join("ledger.sqlite")).expect("open ledger");
+        greenlift_ledger::Ledger::open(&world.state.join("ledger.sqlite")).expect("open ledger");
     assert_eq!(
         ledger
             .run_status(&greenlift_core::ids::RunId::from_stored(&run_id))
@@ -4380,7 +4384,7 @@ fn cancel_of_a_run_with_no_bound_worker_cancels_it() {
         "{out}"
     );
     let ledger =
-        relais::ledger::Ledger::open(&world.state.join("ledger.sqlite")).expect("open ledger");
+        greenlift_ledger::Ledger::open(&world.state.join("ledger.sqlite")).expect("open ledger");
     assert_eq!(
         ledger
             .run_status(&greenlift_core::ids::RunId::from_stored(&run_id))
@@ -4404,7 +4408,7 @@ fn driver_took_the_run_ago(world: &World, run_id: &str, ago: std::time::Duration
 }
 
 fn run_state(world: &World, run_id: &str) -> Option<greenlift_core::lifecycle::State> {
-    relais::ledger::Ledger::open(&world.state.join("ledger.sqlite"))
+    greenlift_ledger::Ledger::open(&world.state.join("ledger.sqlite"))
         .expect("open ledger")
         .run_status(&greenlift_core::ids::RunId::from_stored(run_id))
         .expect("status")
@@ -4419,7 +4423,7 @@ fn launched_dispatch(
     native_session: Option<&str>,
 ) {
     let ledger =
-        relais::ledger::Ledger::open(&world.state.join("ledger.sqlite")).expect("open ledger");
+        greenlift_ledger::Ledger::open(&world.state.join("ledger.sqlite")).expect("open ledger");
     let run = greenlift_core::ids::RunId::from_stored(run_id);
     let id = greenlift_core::ids::DispatchId::from_stored(dispatch.to_string());
     ledger
@@ -4429,7 +4433,7 @@ fn launched_dispatch(
             None,
             &serde_json::json!({}),
             0,
-            relais::route::RoutedBy::ConservativeBaseline,
+            greenlift_ledger::RoutedBy::ConservativeBaseline,
         )
         .expect("intent");
     if native_session.is_some() {
@@ -4842,8 +4846,8 @@ impl TrialWorld {
         panic!("no seed in 0..200 drew `{wanted}`");
     }
 
-    fn ledger(&self) -> relais::ledger::Ledger {
-        relais::ledger::Ledger::open(&self.world.state.join("ledger.sqlite")).expect("ledger")
+    fn ledger(&self) -> greenlift_ledger::Ledger {
+        greenlift_ledger::Ledger::open(&self.world.state.join("ledger.sqlite")).expect("ledger")
     }
 
     fn trials_created(&self) -> u32 {
@@ -4859,7 +4863,7 @@ impl TrialWorld {
     /// run's record and the trial row never disagree about it. FALSIFIED:
     /// with `relais run` passing `purpose: None` the purpose assertion
     /// read `None`; restored.
-    fn assert_row_names_its_own_run(&self, row: &relais::ledger::TrialRow, run_stdout: &str) {
+    fn assert_row_names_its_own_run(&self, row: &greenlift_ledger::TrialRow, run_stdout: &str) {
         assert_eq!(
             row.source_run_id.as_str(),
             World::run_id_of(run_stdout),
@@ -4882,7 +4886,7 @@ impl TrialWorld {
         );
     }
 
-    fn settled_trials(&self) -> Vec<relais::ledger::TrialRow> {
+    fn settled_trials(&self) -> Vec<greenlift_ledger::TrialRow> {
         let ids = std::collections::BTreeSet::from([
             self.incumbent_recipe.clone(),
             self.candidate_recipe.clone(),
@@ -5037,7 +5041,7 @@ fn a_drawn_candidate_runs_under_its_own_policy_and_settles_one_row() {
     assert_eq!(row.seed, seed);
     assert_eq!(row.workspace_isolation, "live_worktree");
     tw.assert_row_names_its_own_run(row, &text(&run.stdout));
-    assert_eq!(row.outcome, Some(relais::ledger::TrialOutcome::Accepted));
+    assert_eq!(row.outcome, Some(greenlift_ledger::TrialOutcome::Accepted));
     assert_eq!(
         tw.ledger().trial_arms(&row.trial_id).expect("arms"),
         Some(vec![
@@ -5148,7 +5152,7 @@ fn world_with_accepted_run(name: &str) -> (World, String, PathBuf) {
     );
     let run_id = World::run_id_of(&text(&accepted.stdout));
     let ledger =
-        relais::ledger::Ledger::open(&world.state.join("ledger.sqlite")).expect("open ledger");
+        greenlift_ledger::Ledger::open(&world.state.join("ledger.sqlite")).expect("open ledger");
     let task_id = ledger
         .task_of_run(&greenlift_core::ids::RunId::from_stored(run_id))
         .expect("query task")
@@ -5618,7 +5622,7 @@ fn world_with_typed_accepted_run(name: &str) -> (World, String, PathBuf) {
     );
     let run_id = World::run_id_of(&text(&accepted.stdout));
     let ledger =
-        relais::ledger::Ledger::open(&world.state.join("ledger.sqlite")).expect("open ledger");
+        greenlift_ledger::Ledger::open(&world.state.join("ledger.sqlite")).expect("open ledger");
     let task_id = ledger
         .task_of_run(&greenlift_core::ids::RunId::from_stored(run_id))
         .expect("query task")
@@ -6478,12 +6482,13 @@ fn a_run_intent_refused_by_a_preflight_leaves_the_intent_pending_with_the_refusa
     let refused = world.relais(&["run", "--intent", &intent_id]);
     assert_eq!(refused.status.code(), Some(3), "{}", text(&refused.stderr));
 
-    let ledger = relais::ledger::Ledger::open(&world.state.join("ledger.sqlite")).expect("ledger");
+    let ledger =
+        greenlift_ledger::Ledger::open(&world.state.join("ledger.sqlite")).expect("ledger");
     let intent = ledger
         .successor_intent(&intent_id)
         .expect("read")
         .expect("the intent");
-    assert_eq!(intent.state, relais::ledger::IntentState::Pending);
+    assert_eq!(intent.state, greenlift_ledger::IntentState::Pending);
     assert_eq!(intent.run_id, None, "no claim names a run without a row");
     let refusal = ledger
         .intent_refusal(&intent_id)
@@ -6500,7 +6505,7 @@ fn a_run_intent_refused_by_a_preflight_leaves_the_intent_pending_with_the_refusa
     // backoff its refusal earned: it is listed with its refusal, not
     // launchable.
     std::fs::write(&machine, priced).expect("machine.toml");
-    let gone = |_: u32| relais::ledger::SuccessorProcess::Gone;
+    let gone = |_: u32| greenlift_ledger::SuccessorProcess::Gone;
     assert_eq!(ledger.listed_intents(&gone).expect("list").len(), 1);
     assert!(ledger.launchable_intents(&gone).expect("list").is_empty());
 
@@ -6536,12 +6541,12 @@ fn a_run_intent_refused_by_a_preflight_leaves_the_intent_pending_with_the_refusa
     // Past the backoff the same intent is launchable again: a ledger whose
     // clock stands 61 s on sees it.
     struct Later;
-    impl relais::ledger::Clock for Later {
+    impl greenlift_ledger::Clock for Later {
         fn now_rfc3339(&self) -> String {
             (chrono::Utc::now() + chrono::Duration::seconds(61)).to_rfc3339()
         }
     }
-    let later = relais::ledger::Ledger::open_with_clock(
+    let later = greenlift_ledger::Ledger::open_with_clock(
         &world.state.join("ledger.sqlite"),
         Box::new(Later),
     )
@@ -6567,7 +6572,7 @@ fn deciding_salvaged_with_a_contained_candidate_records_the_landing() {
 
     // The person lands the worker's change (the deletion) as it is.
     let ledger =
-        relais::ledger::Ledger::open(&world.state.join("ledger.sqlite")).expect("open ledger");
+        greenlift_ledger::Ledger::open(&world.state.join("ledger.sqlite")).expect("open ledger");
     let patch = relais::learn::salvage::latest_candidate_patch(
         &ledger,
         &greenlift_core::ids::RunId::from_stored(&run_id),

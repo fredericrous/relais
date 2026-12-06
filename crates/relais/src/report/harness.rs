@@ -33,10 +33,10 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 
 use super::repairs::window_repairs;
-use crate::ledger::{Ledger, LedgerError, UnitUsage};
 use greenlift_core::ids::RunId;
 use greenlift_core::lifecycle::{Reason, State, UsagePhase};
 use greenlift_core::money::CostCompleteness;
+use greenlift_ledger::{Ledger, LedgerError, UnitUsage};
 
 /// The model label of a step no usage row named a model for.
 const UNKNOWN_MODEL: &str = "unknown";
@@ -327,11 +327,11 @@ impl HarnessReport {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ledger::{now_rfc3339, ChildOf, Transition, UsageEvent};
-    use crate::route::RoutedBy;
     use greenlift_core::ids::PackageId;
     use greenlift_core::ids::{DispatchId, TaskId};
     use greenlift_core::money::{CostKind, MicroUsd};
+    use greenlift_ledger::RoutedBy;
+    use greenlift_ledger::{now_rfc3339, ChildOf, Transition, UsageEvent};
 
     use serde_json::json;
 
@@ -681,7 +681,7 @@ mod tests {
     /// the final row, both keyed by the dispatch id) is read back whole.
     #[test]
     fn usage_booked_through_record_usage_delta_is_read_back_whole() {
-        use crate::ledger::Booking;
+        use greenlift_ledger::Booking;
         let (ledger, _dir) = open("harness-cost-booked");
         let run = new_run(&ledger, "run-b");
         review_dispatch(&ledger, &run, "d-b");

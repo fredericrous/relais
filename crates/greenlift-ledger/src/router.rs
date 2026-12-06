@@ -1,7 +1,7 @@
 //! The session router's tables (ledger step v20, SPEC §30): what `relais
 //! native router-observe` writes and what `router-state` and `relais
 //! report` read back. What a record means, and how one outcome ranks
-//! against another, is `crate::router`'s; a task row arrives here carrying
+//! against another, is `relais::router`'s; a task row arrives here carrying
 //! its rank. The one rule this module owns is the rank-0 merge: between
 //! `answered` and `unknown`, `unknown` wins in either arrival order, and a
 //! task with files is never `answered`.
@@ -313,14 +313,14 @@ fn union(mut list: Vec<String>, extra: &[String]) -> Vec<String> {
 /// once from the `outcome` column; a stronger outcome never reaches the
 /// rank-0 rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RankZeroOutcome {
+pub enum RankZeroOutcome {
     Answered,
     Unknown,
 }
 
 impl RankZeroOutcome {
     /// The rank-0 outcome the merge rules cover for `text`, if any.
-    pub(crate) fn parse(text: &str) -> Option<Self> {
+    pub fn parse(text: &str) -> Option<Self> {
         match text {
             "answered" => Some(Self::Answered),
             "unknown" => Some(Self::Unknown),

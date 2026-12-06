@@ -3,8 +3,8 @@
 // The fingerprint never changes how a run ends: it adds evidence rows.
 
 use super::*;
-use crate::ledger::EvidenceKind;
 use greenlift_core::homeprint::{Cause, Change, Drift};
+use greenlift_ledger::EvidenceKind;
 use greenlift_policy::policy::MachineSettings;
 use std::collections::BTreeMap;
 
@@ -155,7 +155,7 @@ fn a_superseded_run_still_records_the_home_drift() {
             .expect("the run exists");
         let reaper = Ledger::open(&ledger_path).expect("second connection");
         reaper
-            .record_transition(&crate::ledger::Transition {
+            .record_transition(&greenlift_ledger::Transition {
                 run_id: greenlift_core::ids::RunId::from_stored(&run),
                 attempt_id: None,
                 from_state: Some(State::Running),

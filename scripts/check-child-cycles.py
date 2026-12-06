@@ -1,5 +1,5 @@
 """The dependency graph between the child modules of one module directory
-(crates/relais/src/ledger, crates/relais/src/runner), and its cycles.
+(crates/greenlift-ledger/src, crates/relais/src/runner), and its cycles.
 
 scripts/check-module-cycles.py stops at the top-level module, so a cycle
 between two children of `ledger` is invisible to it. This reads each
@@ -8,7 +8,7 @@ resolves what it names to the child that defines it:
 
 - a module is keyed by its path below the directory (`engine`,
   `review::engine`), never by its file name alone;
-- `super::…` and `crate::<dir>::…` paths resolve to the module they name;
+- `super::…` and `crate::<dir>::…` paths (`crate::…` in a crate's own `src`) resolve to the module they name;
 - a name imported through a parent's re-exports resolves to the child that
   defines it;
 - `tests/` and `test_support` are test code and are not read;
@@ -25,12 +25,15 @@ import re, pathlib, sys
 
 root = pathlib.Path(sys.argv[1])
 root_name = root.name
+# A crate's `src` (it holds lib.rs): lib.rs is the facade and `crate::X` names
+# an item of it, not a module below the directory.
+FLAT = (root / 'lib.rs').exists()
 
 
 def key_of(path):
     rel = path.relative_to(root).with_suffix('')
     parts = list(rel.parts)
-    if parts[-1] == 'mod':
+    if parts[-1] == 'mod' or (FLAT and parts == ['lib']):
         parts = parts[:-1]
     return '::'.join(parts)  # '' is the directory's own mod.rs, the facade
 
@@ -76,9 +79,12 @@ def resolve(key, path):
     and the item it ends in (or None when it names a module)."""
     segs = path.split('::')
     if segs[0] == 'crate':
-        if len(segs) < 2 or segs[1] != root_name:
+        if FLAT:
+            base, segs = '', segs[1:]
+        elif len(segs) < 2 or segs[1] != root_name:
             return None, None
-        base, segs = '', segs[2:]
+        else:
+            base, segs = '', segs[2:]
     else:
         base = key
         while segs and segs[0] in ('super', 'self'):
@@ -104,7 +110,7 @@ for key, text in sources.items():
     for prefix, tail in USE.findall(text):
         if tail == '*':
             target, _ = resolve(key, prefix)
-            if target is not None and (prefix.startswith('super') or prefix.startswith(f'crate::{root_name}')):
+            if target is not None and (prefix.startswith('super') or prefix.startswith(f'crate::{root_name}') or (FLAT and prefix == 'crate')):
                 globs.append(f"{mods[key]}: `use {prefix}::*;`")
             continue
         names = re.findall(r'\b(\w+)\b', tail.strip('{}'))

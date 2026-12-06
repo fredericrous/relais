@@ -13,7 +13,7 @@ use super::programme::Format;
 use chrono::NaiveDate;
 use greenlift_core::money::MicroUsd;
 use greenlift_core::paths;
-use relais::ledger::Ledger;
+use greenlift_ledger::Ledger;
 use relais::shared_state::SharedState;
 use std::collections::BTreeMap;
 use std::io::Read;

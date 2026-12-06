@@ -15,11 +15,11 @@ use super::holdout_exposure::{scan_transcript, Markers};
 use super::setup_gate;
 use super::workspace_ops::SetupWithin;
 use super::{AttemptLabel, HoldoutStop, RunEngine, RunError, VerifyFailure};
-use crate::ledger::HoldoutOutcomeRow;
 use crate::verify::{self, HoldoutRun, JunitReport};
 use greenlift_admission::holdout::{self, ResolvedHoldout};
 use greenlift_core::protocol::Event;
 use greenlift_core::protocol::Events;
+use greenlift_ledger::HoldoutOutcomeRow;
 use greenlift_policy::policy::{CommandSpec, EffectiveAuthority};
 
 impl<'a> RunEngine<'a> {
@@ -47,7 +47,8 @@ impl<'a> RunEngine<'a> {
     /// attached holdout, read from the ledger the run froze them in.
     pub(super) fn effective_acceptance(
         &self,
-    ) -> Result<Vec<greenlift_core::acceptance::AcceptanceEntry>, crate::ledger::LedgerError> {
+    ) -> Result<Vec<greenlift_core::acceptance::AcceptanceEntry>, greenlift_ledger::LedgerError>
+    {
         self.config
             .ledger
             .effective_acceptance(&self.run_id, self.config.contract)
@@ -722,7 +723,7 @@ pub(super) fn split_holdout_gaps(
 }
 
 /// Remove the holdout directory of every run the ledger records as ended.
-pub fn sweep_ended_holdouts(root: &Path, ledger: &crate::ledger::Ledger) {
+pub fn sweep_ended_holdouts(root: &Path, ledger: &greenlift_ledger::Ledger) {
     holdout::sweep_ended(root, &|name| {
         let run = greenlift_core::ids::RunId::from_stored(name);
         match ledger.run_status(&run) {

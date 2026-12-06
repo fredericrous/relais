@@ -69,7 +69,7 @@ jobs:
       # The fourth and fifth: no cycle between the children of the two
       # split modules, which check-module-cycles.py cannot see (it stops at
       # the top-level module).
-      - run: python3 scripts/check-child-cycles.py crates/relais/src/ledger
+      - run: python3 scripts/check-child-cycles.py crates/greenlift-ledger/src
       - run: python3 scripts/check-child-cycles.py crates/relais/src/runner
       - run: python3 scripts/check-child-cycles.py crates/relais/src/cli
       # The deletion check's pure logic, on fixtures (no cargo, no network).

@@ -13,7 +13,7 @@ use super::programme::Format;
 use super::FeedbackOutcome;
 use greenlift_core::ids::RunId;
 use greenlift_core::ids::TaskId;
-use relais::ledger::Ledger;
+use greenlift_ledger::Ledger;
 use relais::runner::State;
 /// The run a `relais feedback` invocation is about: the one named
 /// directly, or the task's accepted run when `--task` is given instead.
@@ -60,7 +60,7 @@ pub(crate) struct Recorded {
     pub(crate) run: RunId,
     pub(crate) task: TaskId,
     pub(crate) outcome: &'static str,
-    pub(crate) actor: relais::ledger::Actor,
+    pub(crate) actor: greenlift_ledger::Actor,
     pub(crate) source: &'static str,
 }
 
@@ -102,10 +102,10 @@ pub(crate) fn feedback_command(request: FeedbackRequest) -> Result<CliOutcome, C
 
 /// The `source` an outcome is stored with: `orchestrator` only when the
 /// plugin's nonce verified, `cli` for every other call.
-pub(crate) fn feedback_source(via: relais::ledger::RecordedVia) -> &'static str {
+pub(crate) fn feedback_source(via: greenlift_ledger::RecordedVia) -> &'static str {
     match via {
-        relais::ledger::RecordedVia::Plugin => greenlift_policy::outcome::SOURCE_ORCHESTRATOR,
-        relais::ledger::RecordedVia::Cli => greenlift_policy::outcome::SOURCE_CLI,
+        greenlift_ledger::RecordedVia::Plugin => greenlift_policy::outcome::SOURCE_ORCHESTRATOR,
+        greenlift_ledger::RecordedVia::Cli => greenlift_policy::outcome::SOURCE_CLI,
     }
 }
 
@@ -124,7 +124,7 @@ pub(crate) fn feedback_inner(
         json: _,
         proof_stdin,
     } = request;
-    let actor = match relais::ledger::Actor::parse(&actor) {
+    let actor = match greenlift_ledger::Actor::parse(&actor) {
         Ok(actor) => actor,
         Err(message) => return Ok(refusal(CliOutcome::InvalidInput, message)),
     };
@@ -142,7 +142,7 @@ pub(crate) fn feedback_inner(
             ledger.verify_decide_nonce(&proof.session, &proof.nonce),
             "feedback",
         )?,
-        None => relais::ledger::RecordedVia::Cli,
+        None => greenlift_ledger::RecordedVia::Cli,
     };
     let run = match feedback_run(&ledger, run_id.as_deref(), task.as_deref())? {
         Ok(run) => run,
@@ -344,7 +344,7 @@ pub(crate) fn open_verification_gaps(
 mod tests {
     use super::*;
     use crate::cli::tests::temp_ledger;
-    use relais::ledger::Transition;
+    use greenlift_ledger::Transition;
     use relais::runner::Reason;
 
     /// `decide --answer approve` reads the gaps a `VerificationGap`
@@ -367,7 +367,7 @@ mod tests {
                 to_state: State::NeedsDecision,
                 reason: Reason::VerificationGap.as_str().into(),
                 detail: Some(serde_json::json!({ "gaps": ["declared-check: status `inert`"] })),
-                at: relais::ledger::now_rfc3339(),
+                at: greenlift_ledger::now_rfc3339(),
             })
             .expect("transition");
         // What every real run does next: the runner retires the worktree
@@ -386,7 +386,7 @@ mod tests {
                     "worktree": "/state/worktrees/run-gaps/task",
                     "reference": "refs/relais/candidates/run-gaps/final",
                 })),
-                at: relais::ledger::now_rfc3339(),
+                at: greenlift_ledger::now_rfc3339(),
             })
             .expect("retirement transition");
         let gaps = open_verification_gaps(&ledger, &run).expect("gaps read");
@@ -419,7 +419,7 @@ mod tests {
                 to_state: State::NeedsDecision,
                 reason: Reason::ScopeExceeded.as_str().into(),
                 detail: Some(serde_json::json!({ "paths": ["docs/x.md"] })),
-                at: relais::ledger::now_rfc3339(),
+                at: greenlift_ledger::now_rfc3339(),
             })
             .expect("transition");
         let gaps = open_verification_gaps(&ledger, &run).expect("gaps read");
@@ -465,11 +465,11 @@ mod tests {
         assert!(ledger
             .resolve_decision(
                 &revised,
-                &relais::ledger::DecisionAnswer {
+                &greenlift_ledger::DecisionAnswer {
                     resolution: Reason::DecisionRevised,
-                    actor: relais::ledger::Actor::Person,
+                    actor: greenlift_ledger::Actor::Person,
                     person_quote: None,
-                    recorded_via: relais::ledger::RecordedVia::Cli,
+                    recorded_via: greenlift_ledger::RecordedVia::Cli,
                     note: None,
                     successor_run: None,
                     from_state: State::NeedsReview,
@@ -494,7 +494,7 @@ mod tests {
             })
             .expect("transition");
         ledger
-            .record_salvage(&salvaged, "deadbeef", relais::ledger::Actor::Person, None)
+            .record_salvage(&salvaged, "deadbeef", greenlift_ledger::Actor::Person, None)
             .expect("salvage")
             .expect("a terminal run with no prior decision salvages");
 

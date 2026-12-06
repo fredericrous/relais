@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use crate::ledger::Ledger;
+use greenlift_ledger::Ledger;
 use greenlift_policy::policy::{
     grant_key, repo_key, MachineSettings, PolicyError, RepoIdentity, RepoPolicy, TrustGrant,
     MACHINE_SCHEMA_VERSION,

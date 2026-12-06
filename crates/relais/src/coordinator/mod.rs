@@ -22,7 +22,6 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::ipc::{Listener, Stream};
-use crate::ledger::{GroupBindingRow, Ledger};
 use crate::shared_state::{Principal, SharedState};
 use greenlift_admission::admission::read_orphan_journal;
 use greenlift_admission::admission::{
@@ -38,6 +37,7 @@ use greenlift_admission::admission::{
 /// lease expiry never proves a worker died). Re-exported for `resume`.
 pub use greenlift_core::procs::alive as process_alive;
 use greenlift_core::procs::{kill, terminate, LockFile};
+use greenlift_ledger::{GroupBindingRow, Ledger};
 use greenlift_policy::policy::ConcurrencyLimits;
 
 mod seats;
@@ -256,7 +256,9 @@ pub enum CoordinatorError {
     /// read. A coordinator that cannot see what is already running must
     /// not start granting seats: every seat would be handed out twice
     /// and every reservation lost (A1).
-    LiveSetUnreadable { cause: crate::ledger::LedgerError },
+    LiveSetUnreadable {
+        cause: greenlift_ledger::LedgerError,
+    },
 }
 
 impl std::fmt::Display for CoordinatorError {
@@ -1126,7 +1128,7 @@ fn reconcile_loop(
         sweep_tick(ledger_path, &mut ledger);
         let orphan_effects =
             greenlift_admission::admission::lock_releasing_orphans(state).take_orphan_effects();
-        orphan_effects.apply(&crate::ledger::now_rfc3339());
+        orphan_effects.apply(&greenlift_ledger::now_rfc3339());
         let now = Instant::now();
         let report = {
             let mut state = lock_state(state);
@@ -1657,7 +1659,7 @@ fn handle_connection(
     // A lost worker's stop confirmation is on its marker before the caller
     // hears of it, written with the admission lock released.
     if !orphan_effects.is_empty() {
-        orphan_effects.apply(&crate::ledger::now_rfc3339());
+        orphan_effects.apply(&greenlift_ledger::now_rfc3339());
     }
     served.timings.flush = phase.elapsed();
     let payload = serde_json::to_string(&response).map_err(|e| CoordinatorError::Protocol {
@@ -3172,8 +3174,8 @@ pub fn effective_limits(configured: &ConcurrencyLimits) -> ConcurrencyLimits {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::route::RoutedBy;
     use greenlift_core::ids::{DispatchId, Pid, RunId};
+    use greenlift_ledger::RoutedBy;
 
     fn temp_dir(tag: &str) -> greenlift_core::test_support::TempDir {
         greenlift_core::test_support::short_temp_dir(tag)
@@ -5087,14 +5089,14 @@ mod tests {
             )
             .expect("run");
         ledger
-            .record_transition(&crate::ledger::Transition {
+            .record_transition(&greenlift_ledger::Transition {
                 run_id: run.clone(),
                 attempt_id: None,
                 from_state: Some(greenlift_core::lifecycle::State::Prepared),
                 to_state: greenlift_core::lifecycle::State::Running,
                 reason: "start".into(),
                 detail: None,
-                at: crate::ledger::now_rfc3339(),
+                at: greenlift_ledger::now_rfc3339(),
             })
             .expect("running");
         rusqlite::Connection::open(ledger_path)

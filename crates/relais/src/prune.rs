@@ -126,7 +126,7 @@ pub fn sweep_empty_verify_dirs(
 /// [`sweep_empty_verify_dirs`] judged by the ledger: a terminal run has
 /// ended, a non-terminal one is live, a name with no row is unknown (and
 /// goes only after a day untouched).
-pub fn sweep_ended_verify_dirs(root: &Path, ledger: &crate::ledger::Ledger) -> Vec<PathBuf> {
+pub fn sweep_ended_verify_dirs(root: &Path, ledger: &greenlift_ledger::Ledger) -> Vec<PathBuf> {
     sweep_empty_verify_dirs(
         root,
         &|name| {
@@ -516,13 +516,13 @@ pub fn finish_interrupted(runs: &Path) -> Vec<FailedDir> {
 /// ledger's pinned candidates and every baseline-cache file once, when it
 /// is loaded; a source it could not read keeps every run.
 pub struct RunJudge<'a> {
-    ledger: &'a crate::ledger::Ledger,
+    ledger: &'a greenlift_ledger::Ledger,
     pinned: Result<std::collections::BTreeSet<(String, u32)>, String>,
     cache_texts: Result<Vec<String>, String>,
 }
 
 impl<'a> RunJudge<'a> {
-    pub fn load(ledger: &'a crate::ledger::Ledger, cache_dir: &Path) -> Self {
+    pub fn load(ledger: &'a greenlift_ledger::Ledger, cache_dir: &Path) -> Self {
         Self {
             ledger,
             pinned: ledger.pinned_candidates().map_err(|e| e.to_string()),
@@ -926,7 +926,7 @@ pub fn try_lock_prune(
 /// look at the stamp again, write it, then finish leftovers, judge and
 /// hand the plan to `apply`.
 pub fn auto_prune(
-    ledger: &crate::ledger::Ledger,
+    ledger: &greenlift_ledger::Ledger,
     state_dir: &Path,
     age: Duration,
     now: SystemTime,
@@ -942,7 +942,7 @@ pub fn auto_prune(
     if stamp_is_fresh(&stamp, now) {
         return Ok(AutoPrune::Throttled);
     }
-    std::fs::write(&stamp, format!("{}\n", crate::ledger::now_rfc3339()))
+    std::fs::write(&stamp, format!("{}\n", greenlift_ledger::now_rfc3339()))
         .map_err(|error| PruneFailure::new(PruneStep::Stamp, &stamp, error))?;
     let runs = state_dir.join(greenlift_core::paths::RUNS_DIR);
     let mut failed: Vec<PruneFailure> = finish_interrupted(&runs)
@@ -1158,8 +1158,8 @@ mod tests {
         std::fs::remove_dir_all(&cache).ok(); // best-effort scratch cleanup
     }
 
-    fn ledger_in(dir: &Path) -> crate::ledger::Ledger {
-        crate::ledger::Ledger::open(&dir.join("ledger.sqlite")).expect("open ledger")
+    fn ledger_in(dir: &Path) -> greenlift_ledger::Ledger {
+        greenlift_ledger::Ledger::open(&dir.join("ledger.sqlite")).expect("open ledger")
     }
 
     #[test]

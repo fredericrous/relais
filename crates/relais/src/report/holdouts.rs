@@ -14,9 +14,9 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-use crate::ledger::{Ledger, LedgerError};
 use greenlift_core::ids::RunId;
 use greenlift_core::lifecycle::State;
+use greenlift_ledger::{Ledger, LedgerError};
 
 /// The `holdouts` section.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]

@@ -110,7 +110,7 @@ mod tests {
     fn every_rank_zero_outcome_is_covered_by_the_ledgers_rank_zero_merge() {
         for outcome in ALL {
             assert_eq!(
-                crate::ledger::router::RankZeroOutcome::parse(outcome.as_str()).is_some(),
+                greenlift_ledger::RankZeroOutcome::parse(outcome.as_str()).is_some(),
                 outcome.rank() == 0,
                 "{outcome:?}"
             );

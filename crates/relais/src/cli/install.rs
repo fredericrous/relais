@@ -184,12 +184,14 @@ pub(crate) fn install_routing_envelope(shared: &InstallState) {
         Ok(done) if done.written => {
             let recorded = open_ledger().and_then(|ledger| {
                 operational(
-                    ledger.record_router_provenance(&relais::ledger::RouterProvenance::Envelope {
-                        by: envelope.by.clone(),
-                        epsilon_max: envelope.epsilon_max,
-                        source: envelope.source.clone(),
-                        at: envelope.granted_at.clone(),
-                    }),
+                    ledger.record_router_provenance(
+                        &greenlift_ledger::RouterProvenance::Envelope {
+                            by: envelope.by.clone(),
+                            epsilon_max: envelope.epsilon_max,
+                            source: envelope.source.clone(),
+                            at: envelope.granted_at.clone(),
+                        },
+                    ),
                     "recording the envelope in the ledger",
                 )
             });

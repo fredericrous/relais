@@ -913,8 +913,8 @@ fn a_change_without_from_candidate_still_blocks_on_a_hint_missing_at_base() {
 
 #[test]
 fn a_widened_scope_verify_names_the_source_run_and_its_receipt_carries_the_delta() {
-    use crate::ledger::DecisionAnswer;
     use crate::runner::successor;
+    use greenlift_ledger::DecisionAnswer;
 
     let fixture = Fixture::new();
     let mut repo = fixture.repo_policy(vec![passing_check()], 3);
@@ -991,9 +991,9 @@ fn a_widened_scope_verify_names_the_source_run_and_its_receipt_carries_the_delta
             &decided,
             &DecisionAnswer {
                 resolution: Reason::DecisionRevised,
-                actor: crate::ledger::Actor::Orchestrator,
+                actor: greenlift_ledger::Actor::Orchestrator,
                 person_quote: None,
-                recorded_via: crate::ledger::RecordedVia::Cli,
+                recorded_via: greenlift_ledger::RecordedVia::Cli,
                 note: None,
                 successor_run: None,
                 from_state: State::NeedsDecision,
@@ -1010,10 +1010,10 @@ fn a_widened_scope_verify_names_the_source_run_and_its_receipt_carries_the_delta
         fixture
             .ledger
             .claim_intent(&stored.intent_id, &new_run, &|_| {
-                crate::ledger::SuccessorProcess::Alive { started: None }
+                greenlift_ledger::SuccessorProcess::Alive { started: None }
             })
             .expect("claim"),
-        crate::ledger::Claim::Claimed(_)
+        greenlift_ledger::Claim::Claimed(_)
     ));
     let contract = TaskContract::from_json_str(&stored.contract_json).expect("the stored contract");
     let seen = launches();
@@ -1254,8 +1254,8 @@ fn runs_with_a_row<'a>(ledger: &Ledger, launched: &[&'a RunId]) -> Vec<&'a RunId
 
 #[test]
 fn a_launch_that_dies_before_its_id_is_returned_leaves_exactly_one_successor_run() {
-    use crate::ledger::{failpoint, Claim, DecisionAnswer, SuccessorProcess};
     use crate::runner::successor;
+    use greenlift_ledger::{failpoint, Claim, DecisionAnswer, SuccessorProcess};
 
     let fixture = Fixture::new();
     let repo = fixture.repo_policy(vec![passing_check()], 3);
@@ -1297,9 +1297,9 @@ fn a_launch_that_dies_before_its_id_is_returned_leaves_exactly_one_successor_run
             &decided,
             &DecisionAnswer {
                 resolution: Reason::DecisionRevised,
-                actor: crate::ledger::Actor::Orchestrator,
+                actor: greenlift_ledger::Actor::Orchestrator,
                 person_quote: None,
-                recorded_via: crate::ledger::RecordedVia::Cli,
+                recorded_via: greenlift_ledger::RecordedVia::Cli,
                 note: None,
                 successor_run: None,
                 from_state: State::NeedsDecision,
@@ -1565,10 +1565,10 @@ fn the_successors_reviewer_prompt_names_the_widened_test_path() {
         fixture
             .ledger
             .claim_intent(&intent.intent_id, &new_run, &|_| {
-                crate::ledger::SuccessorProcess::Alive { started: None }
+                greenlift_ledger::SuccessorProcess::Alive { started: None }
             })
             .expect("claim"),
-        crate::ledger::Claim::Claimed(_)
+        greenlift_ledger::Claim::Claimed(_)
     ));
     let contract = TaskContract::from_json_str(&intent.contract_json).expect("the contract");
     let prompts = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -1615,10 +1615,10 @@ fn the_successor_of_a_review_off_small_widen_still_dispatches_a_reviewer() {
         fixture
             .ledger
             .claim_intent(&intent.intent_id, &new_run, &|_| {
-                crate::ledger::SuccessorProcess::Alive { started: None }
+                greenlift_ledger::SuccessorProcess::Alive { started: None }
             })
             .expect("claim"),
-        crate::ledger::Claim::Claimed(_)
+        greenlift_ledger::Claim::Claimed(_)
     ));
     let contract = TaskContract::from_json_str(&intent.contract_json).expect("the contract");
     let prompts = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -2258,7 +2258,7 @@ fn a_cleared_successor_reviewed_in_parts_reads_the_full_patch_against_the_base()
     );
     assert_eq!(
         fixture.ledger.review_basis(&new_run).expect("basis"),
-        Some(crate::ledger::ReviewBasis::AgainstBase)
+        Some(greenlift_ledger::ReviewBasis::AgainstBase)
     );
     std::fs::remove_dir_all(&fixture.dir).ok(); // best-effort cleanup of a test temp dir
 }

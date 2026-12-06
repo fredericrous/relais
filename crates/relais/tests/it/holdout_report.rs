@@ -6,7 +6,7 @@ use crate::common;
 
 use greenlift_core::ids::{RunId, TaskId};
 use greenlift_core::test_support::short_temp_dir;
-use relais::ledger::{HoldoutOutcomeRow, Ledger};
+use greenlift_ledger::{HoldoutOutcomeRow, Ledger};
 use serde_json::Value;
 
 const BIN: &str = env!("CARGO_BIN_EXE_relais");

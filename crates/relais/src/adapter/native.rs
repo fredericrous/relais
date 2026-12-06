@@ -644,17 +644,17 @@ pub enum TurnBooked {
 /// already holds for it, in one transaction: the same booking `stopped`
 /// ends with, so the two never count a token twice.
 pub fn book_turn_usage(
-    ledger: &crate::ledger::Ledger,
+    ledger: &greenlift_ledger::Ledger,
     dispatch: &str,
     report: &TurnReport,
     prices: Option<&PriceTable>,
-) -> Result<TurnBooked, crate::ledger::LedgerError> {
+) -> Result<TurnBooked, greenlift_ledger::LedgerError> {
     let Some(context) = ledger.dispatch_booking(dispatch)? else {
         return Ok(TurnBooked::NoSuchDispatch);
     };
     let booked = usage_of_report(report.usage.as_ref(), prices);
     let usage = &booked.usage;
-    let event = crate::ledger::UsageEvent {
+    let event = greenlift_ledger::UsageEvent {
         event_id: dispatch.to_string(),
         run_id: context.run_id.clone(),
         attempt_id: context.attempt_id,
@@ -679,7 +679,7 @@ pub fn book_turn_usage(
         match ledger.record_usage_delta(
             &event,
             &report.message_ids,
-            crate::ledger::Booking::Turn,
+            greenlift_ledger::Booking::Turn,
         )? {
             None => TurnBooked::Nothing,
             Some(delta) => TurnBooked::Booked {
@@ -697,11 +697,11 @@ pub fn book_turn_usage(
 #[derive(Debug)]
 pub enum AdvisorBookingError {
     NoSuchDispatch(String),
-    Ledger(crate::ledger::LedgerError),
+    Ledger(greenlift_ledger::LedgerError),
 }
 
-impl From<crate::ledger::LedgerError> for AdvisorBookingError {
-    fn from(e: crate::ledger::LedgerError) -> Self {
+impl From<greenlift_ledger::LedgerError> for AdvisorBookingError {
+    fn from(e: greenlift_ledger::LedgerError) -> Self {
         Self::Ledger(e)
     }
 }
@@ -724,7 +724,7 @@ impl std::fmt::Display for AdvisorBookingError {
 /// that cannot be priced is booked with an unknown cost and named in the
 /// returned pricing notes; a call that cannot be booked at all is the error.
 pub fn book_advisor_usage(
-    ledger: &crate::ledger::Ledger,
+    ledger: &greenlift_ledger::Ledger,
     dispatch: &str,
     advisors: &[UsageRecord],
     prices: Option<&PriceTable>,
@@ -747,10 +747,10 @@ pub fn book_advisor_usage(
         } else {
             (usage.cost, priced.unpriced)
         };
-        let event = crate::ledger::UsageEvent {
+        let event = greenlift_ledger::UsageEvent {
             event_id: format!(
                 "{}{}",
-                crate::ledger::ADVISOR_EVENT_PREFIX,
+                greenlift_ledger::ADVISOR_EVENT_PREFIX,
                 record.message_id
             ),
             run_id: context.run_id.clone(),
@@ -1380,7 +1380,7 @@ impl<'a> NativeBackend<'a> {
         if advisors.is_empty() {
             return Ok(Vec::new());
         }
-        let ledger = crate::ledger::Ledger::open(path)?;
+        let ledger = greenlift_ledger::Ledger::open(path)?;
         book_advisor_usage(&ledger, dispatch, &advisors, self.prices.as_ref())
     }
 
@@ -1985,7 +1985,7 @@ mod tests {
         let harness = crate::adapter::mock::MockBackend::new(|_| panic!("no launch"));
         let gate = greenlift_admission::admission::LocalGate::new(
             greenlift_policy::policy::ConcurrencyLimits::default(),
-            crate::ledger::now_rfc3339,
+            greenlift_ledger::now_rfc3339,
         );
         let backend = backend_in(&harness, &gate, None);
         let stop = |asked: &str| {
@@ -2020,7 +2020,7 @@ mod tests {
         let harness = crate::adapter::mock::MockBackend::new(|_| panic!("no launch"));
         let gate = greenlift_admission::admission::LocalGate::new(
             greenlift_policy::policy::ConcurrencyLimits::default(),
-            crate::ledger::now_rfc3339,
+            greenlift_ledger::now_rfc3339,
         );
         let backend = backend_in(&harness, &gate, None);
         for (status, word) in [
@@ -2053,7 +2053,7 @@ mod tests {
         let harness = crate::adapter::mock::MockBackend::new(|_| panic!("no launch"));
         let gate = greenlift_admission::admission::LocalGate::new(
             greenlift_policy::policy::ConcurrencyLimits::default(),
-            crate::ledger::now_rfc3339,
+            greenlift_ledger::now_rfc3339,
         );
         let backend = backend_in(&harness, &gate, None);
         let worker = spec("sonnet", None);
@@ -2079,7 +2079,7 @@ mod tests {
         let harness = crate::adapter::mock::MockBackend::new(|_| panic!("no launch"));
         let gate = greenlift_admission::admission::LocalGate::new(
             greenlift_policy::policy::ConcurrencyLimits::default(),
-            crate::ledger::now_rfc3339,
+            greenlift_ledger::now_rfc3339,
         );
         let dir = greenlift_core::test_support::short_temp_dir("native-ids");
         let subagents = dir.join("-slug").join("s1").join("subagents");
@@ -2112,14 +2112,14 @@ mod tests {
         transcript: Option<&str>,
     ) -> (
         greenlift_core::test_support::TempDir,
-        crate::ledger::Ledger,
+        greenlift_ledger::Ledger,
         PathBuf,
         Option<PathBuf>,
     ) {
         use greenlift_core::ids::{DispatchId, RunId, TaskId};
         let dir = greenlift_core::test_support::short_temp_dir(tag);
         let db = dir.join("ledger.sqlite");
-        let ledger = crate::ledger::Ledger::open(&db).expect("ledger");
+        let ledger = greenlift_ledger::Ledger::open(&db).expect("ledger");
         let run = RunId::from_stored("run-n");
         ledger
             .insert_run(
@@ -2137,7 +2137,7 @@ mod tests {
                 None,
                 &serde_json::json!({ "kind": "initial", "model": "sonnet-x" }),
                 0,
-                crate::route::RoutedBy::RiskFloor,
+                greenlift_ledger::RoutedBy::RiskFloor,
             )
             .expect("dispatch");
         let projects = dir.join("projects");
@@ -2194,7 +2194,7 @@ mod tests {
         let harness = crate::adapter::mock::MockBackend::new(|_| panic!("no launch"));
         let gate = greenlift_admission::admission::LocalGate::new(
             greenlift_policy::policy::ConcurrencyLimits::default(),
-            crate::ledger::now_rfc3339,
+            greenlift_ledger::now_rfc3339,
         );
         let mut backend = backend_in(&harness, &gate, projects).with_advisor_ledger(db.clone());
         backend.prices = Some(advisor_prices());
@@ -2237,7 +2237,7 @@ mod tests {
                 None,
                 &serde_json::json!({ "kind": "plan", "model": "sonnet-x" }),
                 0,
-                crate::route::RoutedBy::RiskFloor,
+                greenlift_ledger::RoutedBy::RiskFloor,
             )
             .expect("planner dispatch");
         let prices = advisor_prices();
@@ -2251,7 +2251,7 @@ mod tests {
             .expect("booking")
             .expect("some");
         assert_eq!(booking.phase, None, "`plan` is no usage phase");
-        let final_row = crate::ledger::UsageEvent {
+        let final_row = greenlift_ledger::UsageEvent {
             event_id: "p1".into(),
             run_id: run.clone(),
             attempt_id: booking.attempt_id,
@@ -2273,7 +2273,7 @@ mod tests {
             harness: None,
         };
         ledger
-            .record_usage_delta(&final_row, &[], crate::ledger::Booking::Final)
+            .record_usage_delta(&final_row, &[], greenlift_ledger::Booking::Final)
             .expect("final booking");
         let by_phase = ledger.run_cost_by_phase(&run).expect("by phase");
         let cost_of = |phase: Option<UsagePhase>| {
@@ -2297,13 +2297,13 @@ mod tests {
                 None,
                 &serde_json::json!({ "kind": "initial", "model": "sonnet-x" }),
                 0,
-                crate::route::RoutedBy::RiskFloor,
+                greenlift_ledger::RoutedBy::RiskFloor,
             )
             .expect("second dispatch");
         let harness = crate::adapter::mock::MockBackend::new(|_| panic!("no launch"));
         let gate = greenlift_admission::admission::LocalGate::new(
             greenlift_policy::policy::ConcurrencyLimits::default(),
-            crate::ledger::now_rfc3339,
+            greenlift_ledger::now_rfc3339,
         );
         let mut backend = backend_in(&harness, &gate, projects).with_advisor_ledger(db.clone());
         backend.prices = Some(advisor_prices());
@@ -2323,7 +2323,7 @@ mod tests {
         let harness = crate::adapter::mock::MockBackend::new(|_| panic!("no launch"));
         let gate = greenlift_admission::admission::LocalGate::new(
             greenlift_policy::policy::ConcurrencyLimits::default(),
-            crate::ledger::now_rfc3339,
+            greenlift_ledger::now_rfc3339,
         );
         let mut backend = backend_in(&harness, &gate, projects).with_advisor_ledger(db.clone());
         backend.prices = Some(table());
@@ -2338,7 +2338,7 @@ mod tests {
         let harness = crate::adapter::mock::MockBackend::new(|_| panic!("no launch"));
         let gate = greenlift_admission::admission::LocalGate::new(
             greenlift_policy::policy::ConcurrencyLimits::default(),
-            crate::ledger::now_rfc3339,
+            greenlift_ledger::now_rfc3339,
         );
         let mut backend = backend_in(&harness, &gate, projects).with_advisor_ledger(db.clone());
         backend.prices = Some(advisor_prices());
@@ -2356,7 +2356,7 @@ mod tests {
         let harness = crate::adapter::mock::MockBackend::new(|_| panic!("no launch"));
         let gate = greenlift_admission::admission::LocalGate::new(
             greenlift_policy::policy::ConcurrencyLimits::default(),
-            crate::ledger::now_rfc3339,
+            greenlift_ledger::now_rfc3339,
         );
         let mut backend = backend_in(&harness, &gate, projects).with_advisor_ledger(db.clone());
         backend.prices = Some(advisor_prices());

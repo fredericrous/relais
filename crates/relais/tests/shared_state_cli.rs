@@ -361,7 +361,7 @@ fn a_json_trust_show_says_where_settings_live() {
 #[test]
 fn a_salvage_under_an_absent_external_layer_is_refused_and_records_nothing() {
     use greenlift_core::ids::{RunId, TaskId};
-    use relais::ledger::{Ledger, Transition};
+    use greenlift_ledger::{Ledger, Transition};
     use relais::runner::{Reason, State};
     for json in [false, true] {
         let scratch = Scratch::with_machine_toml(
@@ -567,7 +567,7 @@ fn a_refusal_under_json_is_one_stdout_object_and_one_stderr_line() {
 #[test]
 fn a_json_approval_with_no_receipt_warns_on_stderr_and_keeps_one_object() {
     use greenlift_core::ids::{RunId, TaskId};
-    use relais::ledger::{Ledger, Transition};
+    use greenlift_ledger::{Ledger, Transition};
     use relais::runner::{Reason, State};
     let scratch =
         Scratch::with_machine_toml("shared-state-receipt-skipped", "schema_version = 1\n");

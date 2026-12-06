@@ -21,11 +21,11 @@ use greenlift_core::contract::TaskContract;
 use greenlift_core::ids::RunId;
 use greenlift_core::lifecycle::RunPurpose;
 use greenlift_core::paths;
+use greenlift_ledger::Ledger;
 use greenlift_policy::backend::Harness;
 use greenlift_policy::policy::MachineSettings;
 use greenlift_policy::policy::RepoPolicy;
 use relais::learn::predict::RegistryPredictor;
-use relais::ledger::Ledger;
 use relais::report;
 use relais::route;
 use relais::runner::execute;
@@ -159,13 +159,13 @@ pub(crate) fn intent_contract(
 
 /// What the host says of a driver pid, with the start time of the process
 /// that holds it now: the ledger compares it with the one recorded.
-pub(crate) fn successor_process(pid: u32) -> relais::ledger::SuccessorProcess {
+pub(crate) fn successor_process(pid: u32) -> greenlift_ledger::SuccessorProcess {
     if relais::coordinator::process_alive(pid) {
-        relais::ledger::SuccessorProcess::Alive {
+        greenlift_ledger::SuccessorProcess::Alive {
             started: greenlift_core::procs::start_time(pid),
         }
     } else {
-        relais::ledger::SuccessorProcess::Gone
+        greenlift_ledger::SuccessorProcess::Gone
     }
 }
 
@@ -345,15 +345,15 @@ pub(crate) fn run_command(
             &successor_process,
         );
         match claimed {
-            Ok(relais::ledger::Claim::Claimed(_)) => {}
-            Ok(relais::ledger::Claim::AlreadyClaimed { run }) => {
+            Ok(greenlift_ledger::Claim::Claimed(_)) => {}
+            Ok(greenlift_ledger::Claim::AlreadyClaimed { run }) => {
                 return Ok(refuse_run(
                     "intent_already_claimed",
                     format!("intent {intent} is already claimed by run {run}"),
                     CliOutcome::Blocked,
                 ))
             }
-            Ok(relais::ledger::Claim::Unknown) => {
+            Ok(greenlift_ledger::Claim::Unknown) => {
                 return Ok(refuse_run(
                     "intent_unavailable",
                     format!("unknown successor intent {intent}"),
@@ -712,7 +712,7 @@ pub(crate) fn run_command(
 
 /// The line that launches the successor relais recorded when it settled a
 /// run itself; the `cancelled (<code>)` line above it already says why.
-fn launch_line(intent: &relais::ledger::SuccessorIntent) -> String {
+fn launch_line(intent: &greenlift_ledger::SuccessorIntent) -> String {
     format!("run it with: relais run --intent {}", intent.intent_id)
 }
 
@@ -736,12 +736,12 @@ pub(crate) fn keep_ballast(artifacts_dir: &Path) {
 mod tests {
     use super::*;
     use greenlift_core::ids::TaskId;
-    use relais::ledger::{Ledger, Transition};
+    use greenlift_ledger::{Ledger, Transition};
 
     /// A ledger holding one pending successor intent, and its id.
     fn ledger_with_intent(tag: &str) -> (Ledger, String, greenlift_core::test_support::TempDir) {
         use greenlift_core::lifecycle::{Reason, State};
-        use relais::ledger::{Actor, DecisionAnswer, NewIntent, RecordedVia};
+        use greenlift_ledger::{Actor, DecisionAnswer, NewIntent, RecordedVia};
         let dir = greenlift_core::test_support::temp_dir(tag);
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
         let decided = RunId::from_stored("run-a");
@@ -845,7 +845,7 @@ mod tests {
         tag: &str,
     ) -> (Ledger, String, greenlift_core::test_support::TempDir) {
         use greenlift_core::lifecycle::{Reason, State};
-        use relais::ledger::{Actor, DecisionAnswer, NewIntent, RecordedVia};
+        use greenlift_ledger::{Actor, DecisionAnswer, NewIntent, RecordedVia};
         let dir = greenlift_core::test_support::temp_dir(tag);
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
         let decided = RunId::from_stored("run-a");
@@ -893,7 +893,7 @@ mod tests {
 
     #[test]
     fn a_failure_before_the_run_row_exists_leaves_the_intent_pending() {
-        use relais::ledger::{Claim, IntentState};
+        use greenlift_ledger::{Claim, IntentState};
         let (ledger, id, _dir) = ledger_with_intent("intent-release");
         let run_id = RunId::from_stored("run-new");
         assert!(matches!(
@@ -917,7 +917,7 @@ mod tests {
 
     #[test]
     fn a_failure_after_the_run_row_exists_keeps_the_claim() {
-        use relais::ledger::IntentState;
+        use greenlift_ledger::IntentState;
         let (ledger, id, _dir) = ledger_with_intent("intent-keep");
         let run_id = RunId::from_stored("run-new");
         ledger
@@ -943,7 +943,7 @@ mod tests {
         use relais::adapter::claude::ProbeFailure;
         let gate = greenlift_admission::admission::LocalGate::new(
             Default::default(),
-            relais::ledger::now_rfc3339,
+            greenlift_ledger::now_rfc3339,
         );
         let supported = Some("2.1.291 (Claude Code)");
         let silent = run_refusal("relais run", &gate, "s1", supported, None)
@@ -989,7 +989,7 @@ mod tests {
     fn a_timed_out_probe_continues_on_a_fresh_hello_and_is_refused_on_a_stale_one() {
         let gate = greenlift_admission::admission::LocalGate::new(
             Default::default(),
-            relais::ledger::now_rfc3339,
+            greenlift_ledger::now_rfc3339,
         );
         let late = relais::adapter::claude::ProbeFailure::TimedOut {
             args: "--version".into(),

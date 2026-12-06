@@ -7,10 +7,10 @@ use super::{
     review_record_of, AttemptContext, Candidate, PendingEvidence, Progress, Reason, RunEngine,
     RunError, RunOutcome, State, Terminal, ADMISSION_POLL,
 };
-use crate::ledger::{EvidenceKind, LedgerError};
 use crate::route::Recipe;
 use crate::verify::{self, Receipt, VerificationReport};
 use greenlift_admission::workspace::{self};
+use greenlift_ledger::{EvidenceKind, LedgerError};
 
 impl<'a> RunEngine<'a> {
     /// Judge every dispatch the ledger still records as live for this
@@ -84,7 +84,7 @@ impl<'a> RunEngine<'a> {
                 let Some(timing) = timing else { continue };
                 self.config.ledger.record_check_timing(
                     &self.run_id,
-                    &crate::ledger::CheckTimingRow {
+                    &greenlift_ledger::CheckTimingRow {
                         phase,
                         label: &outcome.label,
                         attempt_index: u32::try_from(index).unwrap_or(u32::MAX),

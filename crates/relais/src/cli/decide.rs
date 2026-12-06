@@ -24,7 +24,7 @@ use super::DecideAnswer;
 use greenlift_core::acceptance::Evidence;
 use greenlift_core::ids::RunId;
 use greenlift_core::paths;
-use relais::ledger::Ledger;
+use greenlift_ledger::Ledger;
 use relais::runner::approval;
 use relais::runner::approval::seals_on_approve;
 use relais::runner::Reason;
@@ -118,8 +118,8 @@ pub(crate) const UNPROVED_SIGNOFF: &str =
 pub(crate) fn check_decide_arguments(
     request: &DecideRequest<'_>,
     stdin_is_terminal: bool,
-) -> Result<relais::ledger::Actor, Refusal> {
-    use relais::ledger::Actor;
+) -> Result<greenlift_ledger::Actor, Refusal> {
+    use greenlift_ledger::Actor;
     let actor = match Actor::parse(request.actor) {
         Ok(actor) => actor,
         Err(message) => return refusal(CliOutcome::InvalidInput, message),
@@ -249,7 +249,7 @@ fn standing_worker_fence(
         .ok()
         .and_then(|marker| marker.orphan)
         .filter(|orphan| orphan.standing())
-        .map(|orphan| orphan.fence_text(run.as_str(), &relais::ledger::now_rfc3339())))
+        .map(|orphan| orphan.fence_text(run.as_str(), &greenlift_ledger::now_rfc3339())))
 }
 
 fn free_after_answer(
@@ -396,11 +396,11 @@ fn record_answer(
             ledger.verify_decide_nonce(&proof.session, &proof.nonce),
             "decide",
         )?,
-        None => relais::ledger::RecordedVia::Cli,
+        None => greenlift_ledger::RecordedVia::Cli,
     };
     if criterion.is_some()
-        && actor == relais::ledger::Actor::PersonViaOrchestrator
-        && recorded_via != relais::ledger::RecordedVia::Plugin
+        && actor == greenlift_ledger::Actor::PersonViaOrchestrator
+        && recorded_via != greenlift_ledger::RecordedVia::Plugin
     {
         return Ok(refusal(CliOutcome::InvalidInput, UNPROVED_SIGNOFF));
     }
@@ -457,7 +457,7 @@ fn record_answer(
             state,
             request,
             &locations.runs,
-            relais::ledger::Answerer {
+            greenlift_ledger::Answerer {
                 actor,
                 person_quote,
                 recorded_via,
@@ -495,7 +495,7 @@ fn record_answer(
                 &locations.runs,
                 &run,
                 state,
-                relais::ledger::Answerer {
+                greenlift_ledger::Answerer {
                     actor,
                     person_quote,
                     recorded_via,
@@ -598,7 +598,7 @@ fn record_answer(
         &*shared()?,
         &ledger,
         &run,
-        &relais::ledger::DecisionAnswer {
+        &greenlift_ledger::DecisionAnswer {
             resolution,
             actor,
             person_quote,
@@ -646,7 +646,7 @@ fn approve_stopped_review(
     runs_dir: &Path,
     run: &RunId,
     state: State,
-    answerer: relais::ledger::Answerer<'_>,
+    answerer: greenlift_ledger::Answerer<'_>,
     note: Option<&str>,
 ) -> Result<Decision, CliError> {
     if state.awaits_a_person() {
@@ -662,7 +662,7 @@ fn approve_stopped_review(
             ));
         }
     }
-    let answer = relais::ledger::DecisionAnswer {
+    let answer = greenlift_ledger::DecisionAnswer {
         resolution: Reason::DecisionApproved,
         actor: answerer.actor,
         person_quote: answerer.person_quote,
@@ -752,7 +752,7 @@ pub(crate) fn successor_decide(
     state: State,
     request: &DecideRequest<'_>,
     runs_dir: &Path,
-    answerer: relais::ledger::Answerer<'_>,
+    answerer: greenlift_ledger::Answerer<'_>,
 ) -> Result<Decision, CliError> {
     use relais::runner::successor;
     let in_parts = request.answer == DecideAnswer::ReviewParts;
@@ -760,20 +760,21 @@ pub(crate) fn successor_decide(
         Some(path) => Some(load_contract(path)?),
         None => None,
     };
-    let decided =
-        |intent: relais::ledger::SuccessorIntent, sentence: String| -> Result<Decision, CliError> {
-            Ok(Ok(Decided {
-                run: run.to_string(),
-                resolution: Reason::DecisionRevised,
-                actor: answerer.actor,
-                from_state: state,
-                to_state: DecideAnswer::Revise.terminal_state(),
-                advice: operational(ledger.decision_advice(run), "decide")?,
-                sentence,
-                successor_intent: Some(intent_json(ledger, &intent)),
-                receipt_skipped: None,
-            }))
-        };
+    let decided = |intent: greenlift_ledger::SuccessorIntent,
+                   sentence: String|
+     -> Result<Decision, CliError> {
+        Ok(Ok(Decided {
+            run: run.to_string(),
+            resolution: Reason::DecisionRevised,
+            actor: answerer.actor,
+            from_state: state,
+            to_state: DecideAnswer::Revise.terminal_state(),
+            advice: operational(ledger.decision_advice(run), "decide")?,
+            sentence,
+            successor_intent: Some(intent_json(ledger, &intent)),
+            receipt_skipped: None,
+        }))
+    };
     // Repeated: the decision is answered and its intent exists.
     if let Some(existing) = operational(ledger.intent_of_decision(run), "decide")? {
         if let Some(contract) = &supplied {
@@ -788,7 +789,7 @@ pub(crate) fn successor_decide(
                 ));
             }
         }
-        if in_parts != (existing.review == Some(relais::ledger::IntentReview::Parts)) {
+        if in_parts != (existing.review == Some(greenlift_ledger::IntentReview::Parts)) {
             return Ok(refusal(
                 CliOutcome::InvalidInput,
                 format!(
@@ -849,7 +850,7 @@ pub(crate) fn successor_decide(
         &*shared()?,
         ledger,
         run,
-        &relais::ledger::DecisionAnswer {
+        &greenlift_ledger::DecisionAnswer {
             resolution: Reason::DecisionRevised,
             actor: answerer.actor,
             person_quote: answerer.person_quote,
@@ -885,7 +886,7 @@ mod tests {
     use crate::cli::outcome::exit_code;
     use greenlift_core::ids::TaskId;
     use greenlift_core::money::{CostCompleteness, MicroUsd};
-    use relais::ledger::{Transition, VerificationSnapshot};
+    use greenlift_ledger::{Transition, VerificationSnapshot};
     use relais::shared_state::node::NodeError;
     use relais::shared_state::SharedStateError;
     use relais::verify::{LadderRecord, Receipt, ReviewNotRun, ReviewRecord, VerificationReport};

@@ -17,9 +17,9 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use crate::ledger::{Ledger, LedgerError, ReviewOutcomeRow};
 use crate::router::outcome::TaskOutcome;
 use greenlift_core::paths;
+use greenlift_ledger::{Ledger, LedgerError, ReviewOutcomeRow};
 
 /// The `schema` values an outcome row may carry.
 const ROW_SCHEMA: &str = "greenbelay-review-outcome-v1";

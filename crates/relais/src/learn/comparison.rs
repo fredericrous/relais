@@ -33,11 +33,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use super::drift::{model_caveats, ModelCaveat};
-use crate::ledger::{Ledger, LedgerError, TrialCost, TrialOutcome, TrialRow, LIVE_WORKTREE};
 use greenlift_core::ids::TaskId;
 use greenlift_core::lifecycle::State;
 use greenlift_core::money::MicroUsd;
 use greenlift_core::rng::SplitMix64;
+use greenlift_ledger::{Ledger, LedgerError, TrialCost, TrialOutcome, TrialRow, LIVE_WORKTREE};
 use greenlift_policy::policy::{RecipeSpec, RepoPolicy};
 
 /// Below this many paired tasks, a comparison is a proof of mechanism,
@@ -1223,10 +1223,10 @@ fn bootstrap_paired_interval(pairs: &[PairedTask], seed: u64, resamples: usize) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ledger::{ChildOf, NewReplayTrial, UsageEvent};
     use greenlift_core::ids::{PackageId, RunId, TrialId};
     use greenlift_core::lifecycle::RunPurpose;
     use greenlift_core::money::{CostCompleteness, CostKind};
+    use greenlift_ledger::{ChildOf, NewReplayTrial, UsageEvent};
 
     /// A settled trial row for one task, with only the fields the pairing
     /// logic reads left variable.
@@ -1619,7 +1619,7 @@ mod tests {
     /// Settled, accepted replay trials for `arm`, one per task, in a fresh
     /// ledger.
     fn ledger_with_replays(arm: &str, replays: usize) -> (Ledger, std::path::PathBuf) {
-        use crate::ledger::NewReplayTrial;
+        use greenlift_ledger::NewReplayTrial;
         let dir = greenlift_core::test_support::short_temp_dir("cmp-live").to_path_buf();
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger opens");
         for n in 0..replays {
@@ -1666,7 +1666,7 @@ mod tests {
     }
 
     fn insert_live(ledger: &Ledger, row: &LiveRow<'_>) {
-        use crate::ledger::NewTrial;
+        use greenlift_ledger::NewTrial;
         let trial_id = TrialId::from_stored(format!("live-{}", row.name));
         let task_id = TaskId::from_stored(format!("task-{}", row.name));
         let run_id = RunId::from_stored(format!("run-{}", row.name));
@@ -1679,7 +1679,7 @@ mod tests {
         // as the incumbent's accepted result and move the figures.
         if row.outcome == TrialOutcome::Accepted {
             ledger
-                .record_transition(&crate::ledger::Transition {
+                .record_transition(&greenlift_ledger::Transition {
                     run_id: run_id.clone(),
                     attempt_id: None,
                     from_state: Some(State::Prepared),
@@ -2267,7 +2267,7 @@ mod tests {
             cost_kind: CostKind::ApiSpend,
             completeness: CostCompleteness::Unknown,
             inclusive: false,
-            at: crate::ledger::now_rfc3339(),
+            at: greenlift_ledger::now_rfc3339(),
             phase: None,
             duration_ms: None,
             requested_model: Some(requested.into()),

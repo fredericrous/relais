@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-use crate::ledger::{Ledger, MergeTotals, ReviewClassTotals};
+use greenlift_ledger::{Ledger, MergeTotals, ReviewClassTotals};
 
 /// Classes shown; the rest count under `more`.
 const TOP_CLASSES: usize = 5;

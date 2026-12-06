@@ -12,7 +12,7 @@ use std::process::{Output, Stdio};
 use greenlift_core::ids::{RunId, TaskId};
 use greenlift_core::lifecycle::{Reason, State, UsagePhase};
 use greenlift_core::test_support::short_temp_dir;
-use relais::ledger::{IntentReview, Ledger, Transition};
+use greenlift_ledger::{IntentReview, Ledger, Transition};
 
 const BIN: &str = env!("CARGO_BIN_EXE_relais");
 

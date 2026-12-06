@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::ledger::{ModelObservation, ModelPair};
+use greenlift_ledger::{ModelObservation, ModelPair};
 
 /// Fewest events a model needs before it can supersede another. One event
 /// is a stray, not a new resolution of the alias.

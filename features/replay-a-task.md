@@ -36,7 +36,7 @@ code:
 
 Replay a task's accepted run under a candidate recipe in a scratch checkout, recording one arm's trial, and judge a rejected trial.
 
-Rule check: the code cannot establish "A replay of the same task and recipe is recorded once". `replay_command` in crates/relais/src/cli/replay.rs mints a fresh trial id per replay (`mint_replay_trial`) and `insert_settled_replay_trial` in crates/relais/src/ledger/trials.rs writes each trial once, but no check refuses or merges a second replay of the same task and recipe.
+Rule check: the code cannot establish "A replay of the same task and recipe is recorded once". `replay_command` in crates/relais/src/cli/replay.rs mints a fresh trial id per replay (`mint_replay_trial`) and `insert_settled_replay_trial` in crates/greenlift-ledger/src/trials.rs writes each trial once, but no check refuses or merges a second replay of the same task and recipe.
 
 After, per Scenario (the source of `depends_on`):
 

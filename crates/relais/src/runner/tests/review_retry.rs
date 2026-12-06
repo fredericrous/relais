@@ -257,7 +257,7 @@ struct Movable {
     skew: Arc<AtomicI64>,
 }
 
-impl crate::ledger::Clock for Movable {
+impl greenlift_ledger::Clock for Movable {
     fn now_rfc3339(&self) -> String {
         let base = chrono::DateTime::parse_from_rfc3339("2026-09-20T12:00:00+00:00")
             .expect("a fixed instant");

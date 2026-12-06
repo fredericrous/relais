@@ -15,11 +15,11 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Duration, Utc};
 use serde::Serialize;
 
-use crate::ledger::{
-    LearningAction, LearningCycleFinish, LearningSource, LearningVerdict, Ledger, LedgerError,
-};
 use crate::router::stats::clopper_pearson_upper;
 use greenlift_core::ids::RunId;
+use greenlift_ledger::{
+    LearningAction, LearningCycleFinish, LearningSource, LearningVerdict, Ledger, LedgerError,
+};
 use greenlift_policy::outcome::OutcomeKind;
 use greenlift_policy::policy::RepoPolicy;
 
@@ -558,7 +558,7 @@ pub fn train_artifact(
         label_policy_version: dataset.label_policy_version,
         dataset_fingerprint: dataset.fingerprint.clone(),
         solver: settings.solver,
-        trained_at: crate::ledger::now_rfc3339(),
+        trained_at: greenlift_ledger::now_rfc3339(),
         relais_version: crate::version().into(),
         evaluation: Some(
             serde_json::to_value(&outcome.report)
@@ -1201,10 +1201,10 @@ mod tests {
     use super::*;
     use crate::learn::dataset::LABEL_POLICY_VERSION;
     use crate::learn::fixtures::{artifact, evaluation};
-    use crate::route::RoutedBy;
     use crate::shared_state::SharedState;
     use greenlift_core::ids::{DispatchId, TaskId};
     use greenlift_core::lifecycle::{State, UsagePhase};
+    use greenlift_ledger::RoutedBy;
     use greenlift_policy::outcome::{Outcome, OutcomeDetail, Strategy};
     use greenlift_policy::policy::Tier;
 
@@ -1536,12 +1536,12 @@ argv = ["true"]
         }
 
         fn ended(&self, name: &str, state: State) {
-            self.ended_at(name, state, &crate::ledger::now_rfc3339());
+            self.ended_at(name, state, &greenlift_ledger::now_rfc3339());
         }
 
         fn ended_at(&self, name: &str, state: State, stamp: &str) {
             self.ledger
-                .record_transition(&crate::ledger::Transition {
+                .record_transition(&greenlift_ledger::Transition {
                     run_id: RunId::from_stored(name),
                     attempt_id: None,
                     from_state: Some(State::Verifying),
@@ -1567,7 +1567,7 @@ argv = ["true"]
             self.ended_at(name, State::Failed, "2999-01-01T00:00:00+00:00");
         }
 
-        fn rows(&self) -> Vec<crate::ledger::LearningCycleRow> {
+        fn rows(&self) -> Vec<greenlift_ledger::LearningCycleRow> {
             self.ledger.learning_cycles().expect("rows")
         }
     }

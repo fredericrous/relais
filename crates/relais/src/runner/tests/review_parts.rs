@@ -7,13 +7,13 @@
 
 use std::sync::Mutex;
 
-use crate::ledger::{
-    Actor, DecisionAnswer, IntentReview, PartResult, PartStatus, PlannedPart, RecordedVia,
-};
 use crate::runner::approval::approve_from_snapshot;
 use crate::runner::review::REVIEW_PATCH_BUDGET_BYTES;
 use crate::runner::successor;
 use crate::verify::{ReviewPartRecord, ReviewRecord};
+use greenlift_ledger::{
+    Actor, DecisionAnswer, IntentReview, PartResult, PartStatus, PlannedPart, RecordedVia,
+};
 use greenlift_policy::backend::{BackendError, Harness};
 
 use super::*;
@@ -203,10 +203,10 @@ pub(super) fn answer_review_parts(
         fixture
             .ledger
             .claim_intent(&stored.intent_id, &new_run, &|_| {
-                crate::ledger::SuccessorProcess::Alive { started: None }
+                greenlift_ledger::SuccessorProcess::Alive { started: None }
             })
             .expect("claim"),
-        crate::ledger::Claim::Claimed(_)
+        greenlift_ledger::Claim::Claimed(_)
     ));
     (
         TaskContract::from_json_str(&stored.contract_json).expect("the stored contract"),
@@ -219,7 +219,7 @@ fn sha_of_file(path: &str) -> String {
 }
 
 /// Reopen the ledger and check every recorded artifact against its hash.
-fn manifest(fixture: &Fixture, run: &RunId) -> Vec<crate::ledger::ReviewPartRow> {
+fn manifest(fixture: &Fixture, run: &RunId) -> Vec<greenlift_ledger::ReviewPartRow> {
     let rows = Ledger::open(&fixture.dir.join("ledger.sqlite"))
         .expect("reopen")
         .review_parts(run)

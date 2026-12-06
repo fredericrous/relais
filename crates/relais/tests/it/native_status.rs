@@ -12,7 +12,7 @@ use std::process::Output;
 use greenlift_core::ids::{RunId, TaskId};
 use greenlift_core::lifecycle::{Reason, State};
 use greenlift_core::test_support::short_temp_dir;
-use relais::ledger::{DecisionAnswer, Ledger, Transition};
+use greenlift_ledger::{DecisionAnswer, Ledger, Transition};
 
 const BIN: &str = env!("CARGO_BIN_EXE_relais");
 
@@ -116,9 +116,9 @@ fn approve(ledger: &Ledger, run: &str) {
             &RunId::from_stored(run),
             &DecisionAnswer {
                 resolution: Reason::DecisionApproved,
-                actor: relais::ledger::Actor::Person,
+                actor: greenlift_ledger::Actor::Person,
                 person_quote: None,
-                recorded_via: relais::ledger::RecordedVia::Cli,
+                recorded_via: greenlift_ledger::RecordedVia::Cli,
                 note: None,
                 successor_run: None,
                 from_state: State::NeedsDecision,

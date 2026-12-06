@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-use crate::ledger::{LearningAction, LearningCycleRow, LearningSource, Ledger, LedgerError};
+use greenlift_ledger::{LearningAction, LearningCycleRow, LearningSource, Ledger, LedgerError};
 
 use super::dataset::CounterfactualGap;
 use super::evaluate::{EvalReport, SweepPoint};
