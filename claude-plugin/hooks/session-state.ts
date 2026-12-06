@@ -55,6 +55,7 @@ export async function noteState(fx: Fx, event: string, e: any) {
     const result = await fx.process.run(argv, { ...(await homeCwd(fx)), timeoutMs: CALL_TIMEOUT_MS })
     if (result.exitCode !== 0) {
       failures += 1
+      lastBySession.delete(session)
       return
     }
     if (line.state === 'ended') lastBySession.delete(session)

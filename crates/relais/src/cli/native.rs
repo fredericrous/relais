@@ -1112,6 +1112,14 @@ fn session_state_command(
     cwd: Option<&str>,
 ) -> Result<CliOutcome, CliError> {
     use relais::programme::{session_state, watch};
+    // A usage error is reported as one before any lookup can fail.
+    if let Err(
+        session_state::AppendError::Invalid(reason) | session_state::AppendError::Io(reason),
+    ) = session_state::validate(session, state)
+    {
+        eprintln!("relais native session-state: {reason}");
+        return Ok(CliOutcome::InvalidInput);
+    }
     let state_dir = paths::state_dir().map_err(CliError::Home)?;
     let identity =
         watch::registry_dir().and_then(|dir| session_state::registry_identity(&dir, session));

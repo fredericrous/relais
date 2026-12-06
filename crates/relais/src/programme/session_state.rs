@@ -92,6 +92,20 @@ pub struct HookLine<'a> {
     pub entrypoint: Option<&'a str>,
 }
 
+/// Whether `session` and `state` are in the vocabulary: checked before any
+/// lookup, so a usage error is never reported as an operational one.
+pub fn validate(session: &str, state: &str) -> Result<(), AppendError> {
+    if !is_uuid(session) {
+        return Err(AppendError::Invalid(format!("not a session id: {session}")));
+    }
+    if !matches!(state, "working" | "idle" | "waiting" | "ended") {
+        return Err(AppendError::Invalid(format!(
+            "invalid --state '{state}' (expected working|idle|waiting|ended)"
+        )));
+    }
+    Ok(())
+}
+
 // holds-until: 2027-03-01 — files grow by one ~200-byte line per event and are
 // not pruned; the tick's ticket (t27) prunes ended sessions' files.
 /// Appends one line for `session`. A session id that is not a uuid, or a
@@ -102,14 +116,9 @@ pub fn append(
     line: &HookLine<'_>,
     now: i64,
 ) -> Result<(), AppendError> {
+    validate(session, line.state)?;
     let path = file(state_dir, session)
         .ok_or_else(|| AppendError::Invalid(format!("not a session id: {session}")))?;
-    if !matches!(line.state, "working" | "idle" | "waiting" | "ended") {
-        return Err(AppendError::Invalid(format!(
-            "invalid --state '{}' (expected working|idle|waiting|ended)",
-            line.state
-        )));
-    }
     let value = json!({
         "at": now,
         "state": line.state,
@@ -311,6 +320,8 @@ mod tests {
         };
         assert!(append(&tmp, "../x", &line, 1).is_err());
         assert!(!dir(&tmp).exists());
+        assert!(validate(S, "napping").is_err());
+        assert!(validate(S, "idle").is_ok());
         let bad = HookLine {
             state: "napping",
             ..line
