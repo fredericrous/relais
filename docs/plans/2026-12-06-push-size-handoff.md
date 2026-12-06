@@ -14,4 +14,4 @@ ticket: homelab:agents-many-nodes/an-t44-push-size-handoff-to-move
 
 ## Verification
 
-`relais programme check`; skill text read.
+`relais programme check` (exit 0). The size-handoff paragraph read against `load.rs` `branch_tips` (reads `refs/remotes/origin/prog/<slug>/`): a pushed branch is seen by `frontier`. Step 1 now covers a node with no local worktree.
