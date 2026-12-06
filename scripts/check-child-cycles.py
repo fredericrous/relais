@@ -1,5 +1,5 @@
 """The dependency graph between the child modules of one module directory
-(crates/relais/src/ledger, crates/relais/src/runner), and its cycles.
+(crates/greenlift-ledger/src, crates/relais/src/runner), and its cycles.
 
 scripts/check-module-cycles.py stops at the top-level module, so a cycle
 between two children of `ledger` is invisible to it. This reads each

@@ -27,13 +27,13 @@
 //! review-rejected replay a person judged `pass` against the source work
 //! (`relais dataset judge-trial`, plan D9) counts as a success.
 
-use crate::ledger::{GroundTruthVerdict, Ledger, LedgerError, TrialOutcome, TrialRow};
 use crate::route::{
     is_typed_research_change, validity_floor_rule, FloorRule, TypedGateCount, TypedGateEvidence,
     ValidityFloor, TYPED_GATE_TRIALS,
 };
 use greenlift_core::contract::TaskType;
 use greenlift_core::ids::{TaskId, TrialId};
+use greenlift_ledger::{GroundTruthVerdict, Ledger, LedgerError, TrialOutcome, TrialRow};
 use greenlift_policy::policy::{RecipeSpec, RepoPolicy};
 
 /// The gate's name, as the ledger records it beside the trials it counted.
@@ -330,7 +330,7 @@ fn facts_of(ledger: &Ledger, recipe_id: &str) -> Result<Vec<TrialFacts>, LedgerE
 /// Record the trials that authorised a promotion, once it is written.
 pub fn record(ledger: &Ledger, assessment: &Assessment) -> Result<(), LedgerError> {
     for authorisation in &assessment.authorisations {
-        ledger.record_recipe_promotion(&crate::ledger::NewRecipePromotion {
+        ledger.record_recipe_promotion(&greenlift_ledger::NewRecipePromotion {
             recipe_id: &authorisation.recipe_id,
             recipe_name: &authorisation.name,
             revision: authorisation.revision,
@@ -345,13 +345,13 @@ pub fn record(ledger: &Ledger, assessment: &Assessment) -> Result<(), LedgerErro
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ledger::{NewReplayTrial, TrialCost};
     use crate::route::{
         validate_candidate, CandidateAdmission, CandidateRejection, TypedGateCount,
         TYPED_GATE_ACCEPTED,
     };
     use crate::router::stats::{wilson, Z95};
     use greenlift_core::ids::RunId;
+    use greenlift_ledger::{NewReplayTrial, TrialCost};
 
     const INCUMBENT: &str = r#"schema_version = 1
 [models.research]
@@ -415,7 +415,7 @@ tier = "research"
         reads: std::sync::atomic::AtomicI64,
     }
 
-    impl crate::ledger::Clock for Ticking {
+    impl greenlift_ledger::Clock for Ticking {
         fn now_rfc3339(&self) -> String {
             let n = self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             (self.start + chrono::Duration::seconds(n)).to_rfc3339()
@@ -522,7 +522,7 @@ tier = "research"
                     None,
                     &serde_json::json!({ "model": spec.model }),
                     0,
-                    crate::route::RoutedBy::DeterministicRecipe,
+                    greenlift_ledger::RoutedBy::DeterministicRecipe,
                 )
                 .expect("dispatch");
             self.ledger
@@ -764,7 +764,7 @@ tier = "research"
 
     #[test]
     fn judge_ignores_a_ground_truth_on_any_other_outcome() {
-        let truth = crate::ledger::GroundTruth {
+        let truth = greenlift_ledger::GroundTruth {
             verdict: GroundTruthVerdict::Pass,
             note: "n".into(),
             at: "then".into(),
@@ -1090,7 +1090,7 @@ tier = "research"
                 None,
                 &serde_json::json!({ "model": Spec::tweaked(|_| {}).model }),
                 0,
-                crate::route::RoutedBy::DeterministicRecipe,
+                greenlift_ledger::RoutedBy::DeterministicRecipe,
             )
             .expect("dispatch");
         let outcome = crate::runner::RunOutcome {

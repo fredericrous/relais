@@ -74,13 +74,13 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        Self::with_clock(Box::new(crate::ledger::SystemClock))
+        Self::with_clock(Box::new(greenlift_ledger::SystemClock))
     }
 
     /// A world whose ledger stamps a time the test chooses, so a
     /// ceiling measured over "today" is assertable rather than
     /// whenever the suite happened to run.
-    fn with_clock(clock: Box<dyn crate::ledger::Clock>) -> Self {
+    fn with_clock(clock: Box<dyn greenlift_ledger::Clock>) -> Self {
         let dir = greenlift_core::test_support::temp_dir("run");
         let repo = dir.join("repo");
         std::fs::create_dir_all(&repo).expect("mkdir");
@@ -767,7 +767,7 @@ impl Harness for TranscriptBackend {
 impl Backend for TranscriptBackend {
     fn launch(&self, spec: &LaunchSpec) -> Result<LaunchResult, BackendError> {
         let launched = self.inner.launch(spec)?;
-        let ledger = crate::ledger::Ledger::open(&self.ledger_path).expect("ledger");
+        let ledger = greenlift_ledger::Ledger::open(&self.ledger_path).expect("ledger");
         ledger
             .record_native_dispatch(
                 &greenlift_core::ids::DispatchId::from_stored(spec.dispatch_id.clone()),
@@ -2590,7 +2590,7 @@ fn a_legacy_spelled_same_model_transition_is_a_same_model_review() {
     assert_eq!(renamed_to, Reason::ReviewerSameModel);
     fixture
         .ledger
-        .record_transition(&crate::ledger::Transition {
+        .record_transition(&greenlift_ledger::Transition {
             run_id: run.clone(),
             attempt_id: None,
             from_state: None,
@@ -4006,7 +4006,7 @@ fn stopped_after_per_turn_usage_books_only_the_rest_in_one_phase() {
                     harness: None,
                 },
                 &[],
-                crate::ledger::Booking::Turn,
+                greenlift_ledger::Booking::Turn,
             )
             .expect("per-turn booking");
         *seen.lock().expect("lock") = Some(spec.dispatch_id.clone());
@@ -4520,7 +4520,7 @@ fn the_runner_writes_timing_rows_for_runs_and_for_reused_outcomes() {
         Ran,
         Reused,
     }
-    let rows = |stats: &[crate::ledger::CheckTimingStats], step: Step, source: Source| {
+    let rows = |stats: &[greenlift_ledger::CheckTimingStats], step: Step, source: Source| {
         stats
             .iter()
             .filter(|s| {
@@ -4633,7 +4633,7 @@ fn a_writing_dispatch_holds_the_worktree_lease_while_it_runs_and_gives_it_back()
     let machine = fixture.machine_for(&repo);
     let gate = std::sync::Arc::new(greenlift_admission::admission::LocalGate::new(
         ConcurrencyLimits::default(),
-        crate::ledger::now_rfc3339,
+        greenlift_ledger::now_rfc3339,
     ));
     let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
     let observer = std::sync::Arc::clone(&gate);
@@ -4696,7 +4696,7 @@ fn a_straggling_writer_holds_up_the_snapshot_until_the_clock_runs_out() {
     let machine = fixture.machine_for(&repo);
     let gate = std::sync::Arc::new(greenlift_admission::admission::LocalGate::new(
         ConcurrencyLimits::default(),
-        crate::ledger::now_rfc3339,
+        greenlift_ledger::now_rfc3339,
     ));
     let intruder = std::sync::Arc::clone(&gate);
     let backend = MockBackend::new(move |spec| {
@@ -4771,7 +4771,7 @@ fn managed_run_registers_admits_and_settles_through_the_gate() {
             max_active_agents_per_session: Some(1),
             ..ConcurrencyLimits::default()
         },
-        crate::ledger::now_rfc3339,
+        greenlift_ledger::now_rfc3339,
     );
     let backend = conditional_worker("relais task");
     let outcome = fixture.execute_managed(
@@ -4893,7 +4893,7 @@ fn a_run_cancelled_while_its_check_runs_stops_the_check_and_ends_cancelled() {
     let machine = fixture.machine_for(&repo);
     let gate = Arc::new(greenlift_admission::admission::LocalGate::new(
         ConcurrencyLimits::default(),
-        crate::ledger::now_rfc3339,
+        greenlift_ledger::now_rfc3339,
     ));
     let launches = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let backend = counting_worker(Arc::clone(&launches));
@@ -4968,7 +4968,7 @@ fn a_run_cancelled_while_the_base_runs_on_demand_keeps_the_candidate() {
     let machine = fixture.machine_for(&repo);
     let gate = Arc::new(greenlift_admission::admission::LocalGate::new(
         ConcurrencyLimits::default(),
-        crate::ledger::now_rfc3339,
+        greenlift_ledger::now_rfc3339,
     ));
     let launches = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let backend = changing_worker(Arc::clone(&launches));
@@ -5015,7 +5015,7 @@ fn cancellation_through_the_gate_stops_the_worker_and_preserves_the_worktree() {
     let machine = fixture.machine_for(&repo);
     let gate = Arc::new(greenlift_admission::admission::LocalGate::new(
         ConcurrencyLimits::default(),
-        crate::ledger::now_rfc3339,
+        greenlift_ledger::now_rfc3339,
     ));
     let cancel_via = Arc::clone(&gate);
     let backend = MockBackend::new(move |spec| {
@@ -5113,7 +5113,7 @@ fn queued_admission_counts_against_the_admission_wait_budget() {
             max_active_agents: Some(1),
             ..ConcurrencyLimits::default()
         },
-        crate::ledger::now_rfc3339,
+        greenlift_ledger::now_rfc3339,
     );
     // Another tab holds the only seat.
     gate.register_run(&RunRegistration {
@@ -6525,7 +6525,7 @@ fn a_lost_in_place_worker_fences_the_tree_until_its_stop_is_seen() {
     let (repo, machine) = in_place_policy(&fixture);
     let gate = LocalGate::new(
         greenlift_policy::policy::ConcurrencyLimits::default(),
-        crate::ledger::now_rfc3339,
+        greenlift_ledger::now_rfc3339,
     )
     .with_orphan_fence(Arc::new(
         greenlift_admission::workspace::inplace::MarkerFence,
@@ -6618,7 +6618,7 @@ fn a_stop_seen_before_the_orphan_is_reported_frees_the_tree_at_once() {
     let gate = Arc::new(
         LocalGate::new(
             greenlift_policy::policy::ConcurrencyLimits::default(),
-            crate::ledger::now_rfc3339,
+            greenlift_ledger::now_rfc3339,
         )
         .with_orphan_fence(Arc::new(
             greenlift_admission::workspace::inplace::MarkerFence,
@@ -8526,7 +8526,7 @@ fn utc_day_start_is_the_day_the_ledger_clock_is_in() {
 /// counting every run on the machine, not just this one.
 #[test]
 fn the_daily_ceiling_counts_the_whole_machine_and_stops_dispatch() {
-    let fixture = Fixture::with_clock(Box::new(crate::ledger::FixedClock::new([
+    let fixture = Fixture::with_clock(Box::new(greenlift_ledger::FixedClock::new([
         "2026-09-20T12:00:00+00:00",
     ])));
     let no_tick0 = CommandSpec {
@@ -8788,7 +8788,7 @@ impl FaultyGate {
         Self {
             inner: greenlift_admission::admission::LocalGate::new(
                 ConcurrencyLimits::default(),
-                crate::ledger::now_rfc3339,
+                greenlift_ledger::now_rfc3339,
             ),
             fault,
             calls: std::sync::atomic::AtomicUsize::new(0),

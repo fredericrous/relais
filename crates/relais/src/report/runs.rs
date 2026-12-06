@@ -7,7 +7,7 @@
 
 use serde::Serialize;
 
-use crate::ledger::{Ledger, LedgerError, RunWindow};
+use greenlift_ledger::{Ledger, LedgerError, RunWindow};
 
 /// The version of [`RunsDocument`]. A reader that sees another number
 /// treats the document as one from a tool it does not know.

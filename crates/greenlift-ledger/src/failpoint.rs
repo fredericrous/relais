@@ -1,10 +1,10 @@
 //! Test-only crash points for the successor outbox. A test arms a name on
 //! its own thread, the code under test reaches `hit(name)` and "crashes"
 //! (panics) there, and the test then runs recovery on a fresh connection.
-//! Compiled only under `cfg(test)`: no env var or flag reaches a release
+//! Compiled only under `cfg(test)` or the `testing` feature: no env var reaches a release
 //! binary.
 
-#![cfg(test)]
+#![cfg(any(test, feature = "testing"))]
 
 use std::cell::RefCell;
 

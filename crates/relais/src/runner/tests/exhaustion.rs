@@ -508,7 +508,7 @@ fn storage_full_at_the_ledger_with_the_ballast_gone_exits_distinctly_and_resume_
             to_state: State::Interrupted,
             reason: Reason::ReconciledInterrupted.as_str().to_string(),
             detail: Some(serde_json::json!({ "detail": "resume" })),
-            at: crate::ledger::now_rfc3339(),
+            at: greenlift_ledger::now_rfc3339(),
         })
         .expect("resume writes once space is back");
     assert_eq!(

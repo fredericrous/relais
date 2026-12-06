@@ -96,7 +96,7 @@ impl<'a> RunEngine<'a> {
             budgets: Budgets::unbounded(),
             work_bound: WorkBound::default(),
             heavy_tries: verify::Tries::for_epoch(epoch),
-            growth: crate::ledger::LedgerGrowth::of(config.ledger),
+            growth: greenlift_ledger::LedgerGrowth::of(config.ledger),
             registration: None,
             events,
         })
@@ -477,11 +477,11 @@ impl<'a> RunEngine<'a> {
             config.shared_state,
             config.ledger,
             &self.run_id,
-            &crate::ledger::DecisionAnswer {
+            &greenlift_ledger::DecisionAnswer {
                 resolution: Reason::DecisionRevised,
-                actor: crate::ledger::Actor::Relais,
+                actor: greenlift_ledger::Actor::Relais,
                 person_quote: None,
-                recorded_via: crate::ledger::RecordedVia::Cli,
+                recorded_via: greenlift_ledger::RecordedVia::Cli,
                 note: Some(&note),
                 successor_run: None,
                 from_state: State::NeedsDecision,
@@ -933,11 +933,11 @@ impl<'a> RunEngine<'a> {
             config.shared_state,
             config.ledger,
             &self.run_id,
-            &crate::ledger::DecisionAnswer {
+            &greenlift_ledger::DecisionAnswer {
                 resolution: Reason::DecisionRevised,
-                actor: crate::ledger::Actor::Relais,
+                actor: greenlift_ledger::Actor::Relais,
                 person_quote: None,
-                recorded_via: crate::ledger::RecordedVia::Cli,
+                recorded_via: greenlift_ledger::RecordedVia::Cli,
                 note: Some(super::successor::TIMED_OUT_NOTE),
                 successor_run: None,
                 from_state: State::Interrupted,
@@ -1301,7 +1301,7 @@ impl<'a> RunEngine<'a> {
 /// What the pane says of a baseline: how many checks ran and how many
 /// were already red on the base.
 /// The ledger's clock, read as the budgets' (ADR-0010).
-struct LedgerBudgetClock(Arc<dyn crate::ledger::Clock>);
+struct LedgerBudgetClock(Arc<dyn greenlift_ledger::Clock>);
 
 impl BudgetClock for LedgerBudgetClock {
     fn now_millis(&self) -> i64 {

@@ -7,9 +7,9 @@
 
 use std::sync::atomic::AtomicBool;
 
-use crate::ledger::{Actor, DecisionAnswer, EvidenceKind, RecordedVia};
 use crate::runner::approval::{approve_from_snapshot, ApprovalError};
 use crate::verify::{ReviewNotRun, ReviewRecord};
+use greenlift_ledger::{Actor, DecisionAnswer, EvidenceKind, RecordedVia};
 use greenlift_policy::backend::{BackendError, Harness};
 
 use super::*;
@@ -454,7 +454,7 @@ fn approval_refuses_a_snapshot_for_another_candidate_or_stop() {
         .verification_snapshot(&run)
         .expect("read")
         .expect("saved");
-    let attempt = |snapshot: &crate::ledger::VerificationSnapshot| {
+    let attempt = |snapshot: &greenlift_ledger::VerificationSnapshot| {
         fixture
             .ledger
             .save_verification_snapshot(&run, snapshot)

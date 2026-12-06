@@ -5,13 +5,13 @@ use std::time::Instant;
 
 use crate::context::candidates::parse_rulings;
 use crate::context::GuidanceGap;
-use crate::ledger::{EvidenceKind, Ledger, UsageEvent};
 use crate::route::RungIndex;
 use crate::verify;
 use greenlift_admission::workspace;
 use greenlift_core::money::MicroUsd;
 use greenlift_core::procs::Ended;
 use greenlift_core::protocol::{AgentKind, Event};
+use greenlift_ledger::{EvidenceKind, Ledger, UsageEvent};
 use greenlift_policy::backend::{LaunchResult, LaunchSpec};
 
 use super::candidates::{
@@ -229,9 +229,9 @@ impl<'a> RunEngine<'a> {
         };
         let basis = match &request.basis {
             PatchBasis::Base => return,
-            PatchBasis::InheritedBase { .. } => crate::ledger::ReviewBasis::AgainstBase,
+            PatchBasis::InheritedBase { .. } => greenlift_ledger::ReviewBasis::AgainstBase,
             PatchBasis::Predecessor { cleared_by, .. } => {
-                crate::ledger::ReviewBasis::SuccessorOnly {
+                greenlift_ledger::ReviewBasis::SuccessorOnly {
                     cleared_by: cleared_by.clone(),
                 }
             }
@@ -1018,10 +1018,11 @@ mod spend_read_tests {
 
     #[test]
     fn a_ledger_failure_stays_a_ledger_error() {
-        let failure = spend_read_failure(NodeError::Ledger(crate::ledger::LedgerError::Corrupt {
-            what: "usage".into(),
-            detail: "disk".into(),
-        }));
+        let failure =
+            spend_read_failure(NodeError::Ledger(greenlift_ledger::LedgerError::Corrupt {
+                what: "usage".into(),
+                detail: "disk".into(),
+            }));
         assert!(matches!(failure, RunError::Ledger(_)), "{failure:?}");
         assert!(failure.to_string().starts_with("ledger: "), "{failure}");
     }

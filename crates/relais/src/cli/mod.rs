@@ -2075,7 +2075,7 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use relais::ledger::Ledger;
+    use greenlift_ledger::Ledger;
     pub(crate) fn temp_ledger(label: &str) -> (Ledger, greenlift_core::test_support::TempDir) {
         // Through the shared helper, not a hand-rolled path: this one
         // built its own `relais-main-test-*` directory under the

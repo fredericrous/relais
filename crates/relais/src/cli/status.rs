@@ -7,7 +7,7 @@ use super::outcome::CliOutcome;
 use super::run::successor_process;
 use greenlift_core::ids::RunId;
 use greenlift_core::paths;
-use relais::ledger::Ledger;
+use greenlift_ledger::Ledger;
 use relais::report;
 
 /// The successor intents a status shows: every pending one (a refused one
@@ -17,7 +17,7 @@ use relais::report;
 /// An intent as `decide --json` and `native status` print it.
 pub(crate) fn intent_json(
     ledger: &Ledger,
-    intent: &relais::ledger::SuccessorIntent,
+    intent: &greenlift_ledger::SuccessorIntent,
 ) -> serde_json::Value {
     // Where the plugin starts the run: the repository the decided run
     // worked in.
@@ -35,14 +35,14 @@ pub(crate) fn intent_json(
         "state": intent.state.as_str(),
         "run_id": intent.run_id.as_ref().map(RunId::as_str),
         "scope_delta": intent.scope_delta,
-        "review": intent.review.map(relais::ledger::IntentReview::as_str),
+        "review": intent.review.map(greenlift_ledger::IntentReview::as_str),
         "refusal": intent.refusal,
         "refusal_count": intent.refusal_count,
         "retry_after": intent.retry_after(),
     })
 }
 
-pub(crate) fn listed_intents(ledger: &Ledger) -> Vec<relais::ledger::SuccessorIntent> {
+pub(crate) fn listed_intents(ledger: &Ledger) -> Vec<greenlift_ledger::SuccessorIntent> {
     ledger
         .listed_intents(&successor_process)
         .unwrap_or_else(|e| {
@@ -77,7 +77,7 @@ fn worker_fence_of_run(ledger: &Ledger, run: &RunId) -> Option<String> {
     marker
         .orphan
         .filter(inplace::OrphanedWorker::standing)
-        .map(|orphan| orphan.fence_text(run.as_str(), &relais::ledger::now_rfc3339()))
+        .map(|orphan| orphan.fence_text(run.as_str(), &greenlift_ledger::now_rfc3339()))
 }
 
 /// The fences standing in the worktrees of the repository `status` runs from.
@@ -89,7 +89,7 @@ fn worker_fences_here() -> Vec<String> {
     let Ok(worktrees) = greenlift_admission::workspace::worktree_paths(&here) else {
         return Vec::new();
     };
-    let now = relais::ledger::now_rfc3339();
+    let now = greenlift_ledger::now_rfc3339();
     worktrees
         .iter()
         .filter_map(|path| inplace::git_dir(path).ok())

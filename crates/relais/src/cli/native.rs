@@ -23,8 +23,8 @@ use greenlift_admission::workspace;
 use greenlift_core::contract::TaskContract;
 use greenlift_core::ids::RunId;
 use greenlift_core::paths;
+use greenlift_ledger::Ledger;
 use relais::context;
-use relais::ledger::Ledger;
 use relais::resume;
 use relais::runner::State;
 use std::path::Path;
@@ -660,7 +660,7 @@ pub(crate) fn router_envelope_command(
     }
     let recorded = open_ledger().and_then(|ledger| {
         operational(
-            ledger.record_router_provenance(&relais::ledger::RouterProvenance::Envelope {
+            ledger.record_router_provenance(&greenlift_ledger::RouterProvenance::Envelope {
                 by: envelope.by.clone(),
                 epsilon_max,
                 source: envelope.source.clone(),
@@ -704,7 +704,7 @@ pub(crate) fn router_off_command(
     };
     let recorded = open_ledger().and_then(|ledger| {
         operational(
-            ledger.record_router_provenance(&relais::ledger::RouterProvenance::EnvelopeRemoved {
+            ledger.record_router_provenance(&greenlift_ledger::RouterProvenance::EnvelopeRemoved {
                 source: off.source.clone(),
                 at: off.at.clone(),
             }),
@@ -964,7 +964,7 @@ pub(crate) fn open_status_ledger() -> Result<(Ledger, StatusAccess), CurrentUnkn
 pub(crate) enum CurrentUnknown {
     Home(paths::HomeUnset),
     NoLedger(std::path::PathBuf),
-    Ledger(relais::ledger::LedgerError),
+    Ledger(greenlift_ledger::LedgerError),
     /// The ledger was not opened, for the reason already given.
     Unavailable(String),
     Other(String),

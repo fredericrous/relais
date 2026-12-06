@@ -13,10 +13,12 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::ledger::{FixedClock, HoldoutOutcomeRow, Ledger, LedgerError, Transition, UsageEvent};
 use greenlift_core::ids::{RunId, TaskId};
 use greenlift_core::lifecycle::{Reason, State, UsagePhase};
 use greenlift_core::money::{CostCompleteness, CostKind, MicroUsd};
+use greenlift_ledger::{
+    FixedClock, HoldoutOutcomeRow, Ledger, LedgerError, Transition, UsageEvent,
+};
 
 use greenlift_core::paths::{LEDGER_FILE, SHM_SUFFIX, WAL_SUFFIX};
 

@@ -16,8 +16,8 @@ use crate::learn::decision_label::{
     DECISION_LABEL_POLICY_VERSION,
 };
 use crate::learn::revert;
-use crate::ledger::{Ledger, LedgerError, RevertedReport};
 use greenlift_core::ids::TaskId;
+use greenlift_ledger::{Ledger, LedgerError, RevertedReport};
 use greenlift_policy::outcome::SOURCE_ORCHESTRATOR;
 
 /// Yes and no rows the test split must hold, each (plan 4c).

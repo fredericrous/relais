@@ -27,15 +27,15 @@ use super::types::{
 use super::{SharedState, SharedStateError};
 use crate::learn::cycle::{PointerRefusal, PointerWrites};
 use crate::learn::registry::{ArtifactError, EvaluatedArtifact, Registry};
-use crate::ledger::{
-    Claim, DecisionAnswer, IntentState, Ledger, NewIntent, SuccessorIntent, SuccessorProcess,
-};
 use crate::programme::claim::{
     ClaimError, ClaimKey, Contest, Holder, Kind, Pass, Store, Taken, LOCK_WAIT,
 };
 use greenlift_core::ids::RunId;
 use greenlift_core::money::MicroUsd;
 use greenlift_core::procs::LockFile;
+use greenlift_ledger::{
+    Claim, DecisionAnswer, IntentState, Ledger, NewIntent, SuccessorIntent, SuccessorProcess,
+};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
@@ -57,7 +57,7 @@ pub enum NodeError {
         cause: std::io::Error,
     },
     /// The node's own ledger.
-    Ledger(crate::ledger::LedgerError),
+    Ledger(greenlift_ledger::LedgerError),
     /// The programme claim store.
     Claim(crate::programme::claim::ClaimError),
     /// The learned-artifact registry.
@@ -108,8 +108,8 @@ impl From<SharedStateError> for NodeError {
     }
 }
 
-impl From<crate::ledger::LedgerError> for NodeError {
-    fn from(e: crate::ledger::LedgerError) -> Self {
+impl From<greenlift_ledger::LedgerError> for NodeError {
+    fn from(e: greenlift_ledger::LedgerError) -> Self {
         NodeError::Ledger(e)
     }
 }
@@ -869,7 +869,7 @@ mod daily_spent_tests {
             )
             .expect("run");
         ledger
-            .record_usage(&crate::ledger::UsageEvent {
+            .record_usage(&greenlift_ledger::UsageEvent {
                 event_id: "today".into(),
                 run_id: RunId::from_stored("earlier-today"),
                 attempt_id: None,

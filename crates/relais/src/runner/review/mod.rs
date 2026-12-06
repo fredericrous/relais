@@ -430,9 +430,9 @@ pub(in crate::runner) fn rules_sha256(guidance: &Guidance) -> String {
 /// recorded the review: none ran, it ran from another model, or the model
 /// that wrote the candidate reviewed it (`Reason::ReviewerSameModel`).
 pub(crate) fn review_record_of(
-    ledger: &crate::ledger::Ledger,
+    ledger: &greenlift_ledger::Ledger,
     run_id: &RunId,
-) -> Result<verify::ReviewRecord, crate::ledger::LedgerError> {
+) -> Result<verify::ReviewRecord, greenlift_ledger::LedgerError> {
     let parts = ledger.review_parts(run_id)?;
     if parts.is_empty() && !ledger.review_dispatched(run_id)? {
         return Ok(verify::ReviewRecord::NoReview);
@@ -459,13 +459,13 @@ pub(crate) fn review_record_of(
         });
     }
     Ok(match ledger.review_basis(run_id)? {
-        Some(crate::ledger::ReviewBasis::SuccessorOnly { cleared_by }) => {
+        Some(greenlift_ledger::ReviewBasis::SuccessorOnly { cleared_by }) => {
             verify::ReviewRecord::SuccessorOnly {
                 same_model,
                 cleared_by,
             }
         }
-        Some(crate::ledger::ReviewBasis::AgainstBase) => {
+        Some(greenlift_ledger::ReviewBasis::AgainstBase) => {
             verify::ReviewRecord::AgainstBase { same_model }
         }
         None if same_model => verify::ReviewRecord::SameModel,

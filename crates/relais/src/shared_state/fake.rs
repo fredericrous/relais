@@ -760,11 +760,11 @@ mod tests {
     // release when the local step refuses.
 
     use super::super::node::{self, NodeError};
-    use crate::ledger::{
+    use greenlift_core::lifecycle::{Reason, State};
+    use greenlift_ledger::{
         Actor, Claim, Clock, DecisionAnswer, Ledger, NewIntent, RecordedVia, SuccessorProcess,
         Transition, CLAIM_GRACE_SECONDS,
     };
-    use greenlift_core::lifecycle::{Reason, State};
     use std::sync::atomic::AtomicI64;
 
     /// A ledger clock a test moves by hand.

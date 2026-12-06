@@ -20,9 +20,9 @@
 
 use std::time::Duration;
 
-use crate::ledger::LiveDispatch;
 use greenlift_admission::admission::RunStatus;
 use greenlift_core::ids::{DispatchId, Pid};
+use greenlift_ledger::LiveDispatch;
 
 /// An attempt's wall time when neither the contract nor the policy names one.
 pub const DEFAULT_WALL_SECONDS: u64 = 2700;

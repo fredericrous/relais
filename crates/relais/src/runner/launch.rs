@@ -36,7 +36,7 @@ impl<'a> RunEngine<'a> {
         let booked = self.config.ledger.record_usage_delta(
             event,
             &result.booked_message_ids,
-            crate::ledger::Booking::Final,
+            greenlift_ledger::Booking::Final,
         )?;
         if let Some(booked) = booked {
             self.events.emit(cost_booked(&booked, &result.unpriced));

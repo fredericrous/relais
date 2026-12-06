@@ -18,9 +18,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::ledger::{DecisionRecord, EvidenceKind, Ledger, LedgerError};
 use greenlift_core::ids::RunId;
 use greenlift_core::lifecycle::{Reason, State};
+use greenlift_ledger::{DecisionRecord, EvidenceKind, Ledger, LedgerError};
 
 /// What the ledger says about a run's salvage, read before labelling.
 /// Closed, so every labelling site must decide what each case means.

@@ -78,8 +78,8 @@ impl Ledger {
 
     /// The `(phase, label)` of every timing row of one run: what a test of
     /// which checks ran where reads.
-    #[cfg(test)]
-    pub(crate) fn check_timing_phases(&self, run_id: &RunId) -> Result<Vec<(String, String)>> {
+    #[cfg(any(test, feature = "testing"))]
+    pub fn check_timing_phases(&self, run_id: &RunId) -> Result<Vec<(String, String)>> {
         let mut stmt = self.conn.prepare(
             "SELECT phase, label FROM check_timings WHERE run_id = ?1 ORDER BY phase, label",
         )?;
@@ -93,8 +93,8 @@ impl Ledger {
 
     /// The (phase, label, `carried_from`) of every timing row of one run, by
     /// phase, label and attempt index: what a test of a carried row reads.
-    #[cfg(test)]
-    pub(crate) fn check_timing_carries(
+    #[cfg(any(test, feature = "testing"))]
+    pub fn check_timing_carries(
         &self,
         run_id: &RunId,
     ) -> Result<Vec<(String, String, Option<String>)>> {

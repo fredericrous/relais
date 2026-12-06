@@ -11,11 +11,11 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::ledger::{Ledger, LedgerError, Transition};
 use crate::resume::{self, DispatchVerdict, OrphanVerdict};
 use greenlift_core::ids::{Pid, RunId};
 use greenlift_core::lifecycle::{Reason, State};
 use greenlift_core::protocol::{self, Event};
+use greenlift_ledger::{Ledger, LedgerError, Transition};
 use greenlift_policy::policy::RepoPolicy;
 
 /// How a reaped run ends.
@@ -137,7 +137,7 @@ pub fn reap(
             to_state: to,
             reason: reason.as_str().to_string(),
             detail: Some(serde_json::json!({ "detail": detail, "driver_pid": driver_pid, "evidence": extra })),
-            at: crate::ledger::now_rfc3339(),
+            at: greenlift_ledger::now_rfc3339(),
         },
     )?;
     if !moved {
@@ -498,7 +498,7 @@ mod tests {
                 to_state: State::Running,
                 reason: "start".into(),
                 detail: None,
-                at: crate::ledger::now_rfc3339(),
+                at: greenlift_ledger::now_rfc3339(),
             })
             .expect("running");
         let path = dir.join("ledger.sqlite");

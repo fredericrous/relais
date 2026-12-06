@@ -12,8 +12,8 @@ use std::process::{Output, Stdio};
 use greenlift_core::ids::{RunId, TaskId};
 use greenlift_core::lifecycle::{Reason, State, UsagePhase};
 use greenlift_core::test_support::short_temp_dir;
-use relais::ledger::Ledger;
-use relais::ledger::Transition;
+use greenlift_ledger::Ledger;
+use greenlift_ledger::Transition;
 
 const BIN: &str = env!("CARGO_BIN_EXE_relais");
 
@@ -215,7 +215,7 @@ fn widen_scope_writes_the_answer_and_one_intent_and_a_repeat_returns_the_same() 
         .successor_intent(&intent_id)
         .expect("read")
         .expect("the row exists");
-    assert_eq!(stored.state, relais::ledger::IntentState::Pending);
+    assert_eq!(stored.state, greenlift_ledger::IntentState::Pending);
     assert_eq!(
         ledger
             .decision_of_run(&RunId::from_stored("run-1"))

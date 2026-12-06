@@ -417,7 +417,7 @@ pub(crate) struct GateRefusal {
 /// assessment, or the refusal.
 pub(crate) fn gated_candidate(
     command: RecipeCommand,
-    ledger: &relais::ledger::Ledger,
+    ledger: &greenlift_ledger::Ledger,
     incumbent: &RepoPolicy,
     candidate_policy: &RepoPolicy,
     bounds: &route::TuningBounds,
@@ -739,11 +739,11 @@ tier = "research"
     #[test]
     fn evaluate_refuses_a_held_arm_with_blocked() {
         use greenlift_core::ids::{DispatchId, RunId, TaskId, TrialId};
-        use relais::ledger::{NewReplayTrial, TrialCost, TrialOutcome};
+        use greenlift_ledger::{NewReplayTrial, TrialCost, TrialOutcome};
         let dir = greenlift_core::test_support::short_temp_dir("recipe-held");
-        let ledger = relais::ledger::Ledger::open_with_clock(
+        let ledger = greenlift_ledger::Ledger::open_with_clock(
             &dir.join("ledger.sqlite"),
-            Box::new(relais::ledger::FixedClock::new([
+            Box::new(greenlift_ledger::FixedClock::new([
                 "2026-12-01T00:00:00+00:00",
             ])),
         )
@@ -789,7 +789,7 @@ tier = "research"
                     None,
                     &serde_json::json!({ "model": "haiku" }),
                     0,
-                    route::RoutedBy::DeterministicRecipe,
+                    greenlift_ledger::RoutedBy::DeterministicRecipe,
                 )
                 .expect("dispatch");
             // The first five errored, the fifteen after them accepted.

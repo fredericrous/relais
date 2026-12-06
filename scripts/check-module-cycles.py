@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Architecture gates over `crates/relais/src`, `crates/greenlift-admission/src`,
+"""Architecture gates over `crates/relais/src`, `crates/greenlift-ledger/src`,
+`crates/greenlift-admission/src`,
 `crates/greenlift-policy/src` and `crates/greenlift-core/src`, run by
 `make lint` and CI.
 
@@ -43,8 +44,14 @@ CRATES = Path(__file__).resolve().parent.parent / "crates"
 # Every member's `src`: a module that moved into `greenlift-admission`,
 # `greenlift-policy` or `greenlift-core` keeps its purity claim, and a gate that read only
 # `relais/src` would drop it silently.
-MEMBERS = ["relais", "greenlift-admission", "greenlift-policy", "greenlift-core"]
+MEMBERS = ["relais", "greenlift-ledger", "greenlift-admission", "greenlift-policy", "greenlift-core"]
 SRCS = [CRATES / member / "src" for member in MEMBERS]
+# A member whose modules sit flat under its `src` and share names with other
+# members' modules (`greenlift-ledger` has an `admission` and a `router`):
+# the graph here is keyed by module name, so its files are not read for
+# edges. Its children are checked by `scripts/check-child-cycles.py`, and its
+# place above the crates it names is Cargo's.
+FLAT_MEMBERS = {"greenlift-ledger"}
 
 
 def read_manifest(path: Path, shown_as: str) -> dict:
@@ -113,6 +120,8 @@ def source_files() -> list[Path]:
         files.extend(found)
     owner: dict[str, Path] = {}
     for path in files:
+        if is_flat(path):
+            continue
         name = rel(path).parts[0].removesuffix(".rs")
         if name in ROOTS_STEMS:
             continue
@@ -127,6 +136,10 @@ def source_files() -> list[Path]:
 
 def root_of(path: Path) -> Path:
     return next(root for root in SRCS if root in path.parents)
+
+
+def is_flat(path: Path) -> bool:
+    return root_of(path).parent.name in FLAT_MEMBERS
 
 
 def rel(path: Path) -> Path:
@@ -286,7 +299,7 @@ def build_graph() -> dict[str, dict[str, set[str]]]:
     """module -> imported module -> the files that import it."""
     graph: dict[str, dict[str, set[str]]] = {}
     for path in source_files():
-        if path.name in ROOTS and path.parent == root_of(path):
+        if is_flat(path) or (path.name in ROOTS and path.parent == root_of(path)):
             continue
         module = module_of(path)
         edges = graph.setdefault(module, {})

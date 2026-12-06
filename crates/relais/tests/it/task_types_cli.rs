@@ -11,7 +11,7 @@ use std::process::{Output, Stdio};
 use greenlift_core::contract::{TaskContract, TaskType};
 use greenlift_core::ids::{RunId, TaskId};
 use greenlift_core::test_support::short_temp_dir;
-use relais::ledger::{Ledger, TaskTypeSource};
+use greenlift_ledger::{Ledger, TaskTypeSource};
 
 const BIN: &str = env!("CARGO_BIN_EXE_relais");
 
@@ -340,7 +340,7 @@ fn an_import_labels_history_once_and_never_overwrites_a_declared_type() {
 fn settled_replay(
     world: &World,
     name: &str,
-    outcome: relais::ledger::TrialOutcome,
+    outcome: greenlift_ledger::TrialOutcome,
 ) -> greenlift_core::ids::TrialId {
     use greenlift_core::ids::TrialId;
     let ledger = world.ledger();
@@ -348,7 +348,7 @@ fn settled_replay(
     let trial_id = TrialId::from_stored(format!("trial-{name}"));
     let arm_run = RunId::from_stored(format!("arm-{name}"));
     ledger
-        .insert_replay_trial(&relais::ledger::NewReplayTrial {
+        .insert_replay_trial(&greenlift_ledger::NewReplayTrial {
             trial_id: &trial_id,
             task_id: &TaskId::from_stored(format!("task-{name}")),
             source_run_id: &RunId::from_stored(format!("run-{name}")),
@@ -367,7 +367,7 @@ fn settled_replay(
             &trial_id,
             outcome,
             false,
-            relais::ledger::TrialCost::UNKNOWN,
+            greenlift_ledger::TrialCost::UNKNOWN,
             1,
         )
         .expect("settle");
@@ -377,7 +377,7 @@ fn settled_replay(
 fn stored_truth(
     world: &World,
     trial: &greenlift_core::ids::TrialId,
-) -> Option<relais::ledger::GroundTruth> {
+) -> Option<greenlift_ledger::GroundTruth> {
     world
         .ledger()
         .trial(trial)
@@ -389,7 +389,7 @@ fn stored_truth(
 #[test]
 fn judge_trial_records_a_verdict_and_the_same_verdict_again_is_a_no_op() {
     let world = World::new("judge");
-    let trial = settled_replay(&world, "r", relais::ledger::TrialOutcome::Rejected);
+    let trial = settled_replay(&world, "r", greenlift_ledger::TrialOutcome::Rejected);
     let out = world.run(&[
         "judge-trial",
         "trial-r",
@@ -417,7 +417,7 @@ fn judge_trial_records_a_verdict_and_the_same_verdict_again_is_a_no_op() {
 
 #[test]
 fn judge_trial_refusals_exit_2_naming_the_trial_and_write_nothing() {
-    use relais::ledger::TrialOutcome;
+    use greenlift_ledger::TrialOutcome;
     let world = World::new("judge-no");
     let rejected = settled_replay(&world, "r", TrialOutcome::Rejected);
     let accepted = settled_replay(&world, "a", TrialOutcome::Accepted);

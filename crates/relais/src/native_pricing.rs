@@ -9,8 +9,8 @@
 
 use std::path::Path;
 
-use crate::ledger::ModelObservation;
 use greenlift_core::orchestration::PriceTable;
+use greenlift_ledger::ModelObservation;
 
 /// Where a model's current rates are published.
 const RATES_URL: &str = "https://platform.claude.com/docs/en/about-claude/pricing";

@@ -10,7 +10,7 @@ use greenlift_admission::admission::Gate;
 use greenlift_admission::workspace;
 use greenlift_core::ids::RunId;
 use greenlift_core::paths;
-use relais::ledger::Ledger;
+use greenlift_ledger::Ledger;
 use relais::resume;
 use relais::runner::Reason;
 use relais::runner::State;
@@ -39,7 +39,11 @@ pub(crate) fn resume_logged(log: &Path) -> Result<CliOutcome, CliError> {
     };
     let attempt = || -> std::io::Result<std::process::ExitStatus> {
         let mut file = open()?;
-        writeln!(file, "--- {} relais resume", relais::ledger::now_rfc3339())?;
+        writeln!(
+            file,
+            "--- {} relais resume",
+            greenlift_ledger::now_rfc3339()
+        )?;
         let mut args = std::env::args_os().skip(1);
         let mut kept = Vec::new();
         while let Some(arg) = args.next() {
@@ -130,7 +134,7 @@ fn attest_worker_stopped(ledger: &Ledger, run: &RunId) -> Result<Option<CliOutco
     let Some(orphan) = marker.orphan.filter(|orphan| orphan.standing()) else {
         return nothing("the run lost no worker that is still unconfirmed");
     };
-    let now = relais::ledger::now_rfc3339();
+    let now = greenlift_ledger::now_rfc3339();
     let path = inplace::marker_file(&git_dir, run.as_str());
     operational(
         inplace::confirm_stopped(&path, &orphan.dispatch, StoppedBy::Person, &now),
@@ -138,7 +142,7 @@ fn attest_worker_stopped(ledger: &Ledger, run: &RunId) -> Result<Option<CliOutco
     )?;
     let state = operational(ledger.run_status(run), "resume")?.unwrap_or(State::Interrupted);
     operational(
-        ledger.record_transition(&relais::ledger::Transition {
+        ledger.record_transition(&greenlift_ledger::Transition {
             run_id: run.clone(),
             attempt_id: None,
             from_state: Some(state),
@@ -259,14 +263,14 @@ pub(crate) fn record_resume_interruption(
     detail: &str,
 ) -> Result<(), CliError> {
     operational(
-        ledger.record_transition_as_driver(&relais::ledger::Transition {
+        ledger.record_transition_as_driver(&greenlift_ledger::Transition {
             run_id: run.clone(),
             attempt_id: None,
             from_state: Some(from),
             to_state: State::Interrupted,
             reason: Reason::ReconciledInterrupted.as_str().to_string(),
             detail: Some(serde_json::json!({ "detail": detail })),
-            at: relais::ledger::now_rfc3339(),
+            at: greenlift_ledger::now_rfc3339(),
         }),
         "resume",
     )
@@ -356,7 +360,7 @@ pub(crate) fn interrupt_orphan(
 pub(crate) fn run_live_dispatches(
     ledger: &Ledger,
     run: &RunId,
-) -> Result<Vec<relais::ledger::LiveDispatch>, CliError> {
+) -> Result<Vec<greenlift_ledger::LiveDispatch>, CliError> {
     Ok(operational(ledger.live_dispatches(), "resume")?
         .into_iter()
         .filter(|live| live.run == *run)
@@ -497,7 +501,7 @@ fn auto_prune_command(ledger: &Ledger, state_dir: &Path, days: u64) -> CliOutcom
     }
     println!(
         "auto-prune {}: pruned {} of {} older than {days}d ({})",
-        relais::ledger::now_rfc3339(),
+        greenlift_ledger::now_rfc3339(),
         report.removed.len(),
         report.listed,
         human_bytes(bytes)
@@ -800,7 +804,7 @@ pub(crate) fn retire_in_place_saying(
     if let Some(orphan) = marker.orphan.as_ref().filter(|orphan| orphan.standing()) {
         say(format!(
             "{run}: kept, {}",
-            orphan.fence_text(run.as_str(), &relais::ledger::now_rfc3339())
+            orphan.fence_text(run.as_str(), &greenlift_ledger::now_rfc3339())
         ));
         return Ok(Some(CliOutcome::ResumeRefusedLive));
     }
@@ -1195,14 +1199,14 @@ pub(crate) fn retire_worktree(
         }
     };
     operational(
-        ledger.record_transition(&relais::ledger::Transition {
+        ledger.record_transition(&greenlift_ledger::Transition {
             run_id: run.clone(),
             attempt_id: None,
             from_state: Some(state),
             to_state: state,
             reason: reason.as_str().to_string(),
             detail: Some(detail),
-            at: relais::ledger::now_rfc3339(),
+            at: greenlift_ledger::now_rfc3339(),
         }),
         "resume",
     )?;

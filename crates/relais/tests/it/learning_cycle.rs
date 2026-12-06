@@ -21,9 +21,9 @@ use greenlift_admission::admission::{
     DispatchRequest, DispatchSource, ResourceClass, RunRegistration,
 };
 use greenlift_core::test_support::short_temp_dir;
+use greenlift_ledger::{LearningAction, LearningSource, Ledger};
 use greenlift_policy::policy::ConcurrencyLimits;
 use relais::coordinator::{Client, Coordinator, Request};
-use relais::ledger::{LearningAction, LearningSource, Ledger};
 
 const BIN: &str = env!("CARGO_BIN_EXE_relais");
 
@@ -102,7 +102,7 @@ impl World {
         self.state.join("ledger.sqlite")
     }
 
-    fn rows(&self) -> Vec<relais::ledger::LearningCycleRow> {
+    fn rows(&self) -> Vec<greenlift_ledger::LearningCycleRow> {
         if !self.ledger_path().is_file() {
             return Vec::new();
         }

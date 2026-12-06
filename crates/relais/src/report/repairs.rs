@@ -11,10 +11,10 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-use crate::ledger::{Ledger, LedgerError, Transition, UnitUsage};
 use greenlift_core::ids::RunId;
 use greenlift_core::lifecycle::{Reason, State, UsagePhase};
 use greenlift_core::money::MicroUsd;
+use greenlift_ledger::{Ledger, LedgerError, Transition, UnitUsage};
 
 /// Why a repair's own verification has no verdict.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -375,8 +375,8 @@ impl EffortRepairs {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::route::RoutedBy;
     use greenlift_core::ids::{DispatchId, TaskId};
+    use greenlift_ledger::RoutedBy;
 
     fn go(ledger: &Ledger, run: &RunId, to_state: State, reason: &str) {
         ledger
@@ -387,7 +387,7 @@ mod tests {
                 to_state,
                 reason: reason.into(),
                 detail: None,
-                at: crate::ledger::now_rfc3339(),
+                at: greenlift_ledger::now_rfc3339(),
             })
             .expect("transition");
     }

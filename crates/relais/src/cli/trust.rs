@@ -17,9 +17,9 @@ use super::GrantScope;
 use super::GrantSource;
 use super::TrustCommand;
 use greenlift_core::paths;
+use greenlift_ledger::Ledger;
 use greenlift_policy::policy::RepoIdentity;
 use greenlift_policy::policy::RepoPolicy;
-use relais::ledger::Ledger;
 use relais::shared_state::Selection;
 use relais::trust::RecordedOn;
 
@@ -348,7 +348,7 @@ fn trust_holdouts(
         let snapshot_json =
             operational(serde_json::to_string(&snapshot), "rendering the snapshot")?;
         operational(
-            ledger.confirm_holdout(&relais::ledger::ConfirmationRecord {
+            ledger.confirm_holdout(&greenlift_ledger::ConfirmationRecord {
                 store: &store,
                 repo: &repo,
                 name,
@@ -476,7 +476,7 @@ pub(crate) fn record_grant(grant: &GrantRecord<'_>) -> Result<(), CliError> {
     )?;
     let ledger = open_ledger()?;
     operational(
-        ledger.record_trust_grant(&relais::ledger::TrustGrantRecord {
+        ledger.record_trust_grant(&greenlift_ledger::TrustGrantRecord {
             grant_key: key,
             repo_key,
             repo: identity.label(),

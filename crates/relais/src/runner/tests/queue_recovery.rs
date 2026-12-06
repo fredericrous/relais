@@ -34,7 +34,7 @@ impl QueueingGate {
         Self {
             inner: greenlift_admission::admission::LocalGate::new(
                 ConcurrencyLimits::default(),
-                crate::ledger::now_rfc3339,
+                greenlift_ledger::now_rfc3339,
             ),
             heavy,
             model_work_allowed,

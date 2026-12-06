@@ -18,10 +18,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::learn::drift::{alias_switches, AliasSwitch};
-use crate::ledger::Ledger;
 use crate::runner::live_trial;
 use greenlift_core::orchestration::PriceTable;
 use greenlift_core::paths;
+use greenlift_ledger::Ledger;
 use greenlift_policy::backend::Capabilities;
 use greenlift_policy::catalog::{self, Admissible, EffortCatalog, EffortSet, Fact};
 use greenlift_policy::policy::{
@@ -2310,7 +2310,7 @@ fn ledger_finding() -> Finding {
 /// a test that needs no database on disk.
 pub(crate) fn ledger_schema_finding(
     path: &Path,
-    schema: Result<u64, crate::ledger::LedgerError>,
+    schema: Result<u64, greenlift_ledger::LedgerError>,
 ) -> Finding {
     match schema {
         Ok(version) => Finding {
@@ -2940,7 +2940,7 @@ mod tests {
                     })
                     .collect(),
             },
-            usage: crate::ledger::TrialUsage {
+            usage: greenlift_ledger::TrialUsage {
                 trials: 2,
                 spend_micros: 30,
             },
@@ -3032,7 +3032,7 @@ mod tests {
 
         let bad = ledger_schema_finding(
             path,
-            Err(crate::ledger::LedgerError::Corrupt {
+            Err(greenlift_ledger::LedgerError::Corrupt {
                 what: "the migration count".into(),
                 detail: "no such table: schema_migrations".into(),
             }),

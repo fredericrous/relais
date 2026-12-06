@@ -23,14 +23,14 @@ use super::types::{
 use super::{SharedState, SharedStateError, TicketClaim};
 use crate::learn::fixtures::{artifact, evaluation};
 use crate::learn::registry::Registry;
-use crate::ledger::{
-    Actor, Claim, DecisionAnswer, Ledger, NewIntent, RecordedVia, SuccessorProcess, Transition,
-};
 use crate::programme::claim::{ClaimKey, Contest, Store, Taken};
 use greenlift_core::ids::{RunId, TaskId};
 use greenlift_core::lifecycle::{Reason, State};
 use greenlift_core::money::MicroUsd;
 use greenlift_core::test_support::TempDir;
+use greenlift_ledger::{
+    Actor, Claim, DecisionAnswer, Ledger, NewIntent, RecordedVia, SuccessorProcess, Transition,
+};
 
 /// The node-local handles a check passes: a ledger, a claim store and a
 /// registry under one scratch directory, and a name unique in the process
@@ -495,7 +495,7 @@ pub fn publish_replays_idempotently(state: &dyn SharedState, fixture: &Fixture) 
         );
     }
     state
-        .announce_schema(&fixture.name, crate::ledger::LEDGER_SCHEMA_VERSION)
+        .announce_schema(&fixture.name, greenlift_ledger::LEDGER_SCHEMA_VERSION)
         .expect("announce");
 }
 

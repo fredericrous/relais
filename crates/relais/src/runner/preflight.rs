@@ -1,7 +1,6 @@
 //! Preflight: everything before the first worker launches.
 
 use crate::context::{self, ContextError, ContextManifest, GuidanceGap};
-use crate::ledger::EvidenceKind;
 use crate::route::{route, RouteInputs, Routed};
 use crate::verify;
 use greenlift_admission::admission::RunRegistration;
@@ -9,6 +8,7 @@ use greenlift_admission::workspace;
 use greenlift_core::ids::derive_task_id;
 use greenlift_core::money::MicroUsd;
 use greenlift_core::protocol::Event;
+use greenlift_ledger::EvidenceKind;
 use greenlift_policy::policy::{effective_authority, repo_key, BlockCode, EffectiveAuthority};
 
 use super::{
@@ -80,7 +80,7 @@ impl<'a> RunEngine<'a> {
                 // The run is launched (its row exists) and nothing has
                 // told the caller its id yet.
                 #[cfg(test)]
-                crate::ledger::failpoint::hit(crate::ledger::failpoint::AFTER_LAUNCH);
+                greenlift_ledger::failpoint::hit(greenlift_ledger::failpoint::AFTER_LAUNCH);
             }
             Some((parent_run, package_id, _role)) => {
                 // A work package is not a task of its own (SPEC §19): it
@@ -96,7 +96,7 @@ impl<'a> RunEngine<'a> {
                     &self.run_id,
                     &self.config.repo_dir.to_string_lossy(),
                     Some(&self.config.session_id),
-                    crate::ledger::ChildOf {
+                    greenlift_ledger::ChildOf {
                         parent_run,
                         package_id,
                     },
@@ -821,7 +821,7 @@ impl<'a> RunEngine<'a> {
         for gone in &skipped {
             self.config.ledger.record_holdout_outcome(
                 &self.run_id,
-                &crate::ledger::HoldoutOutcomeRow {
+                &greenlift_ledger::HoldoutOutcomeRow {
                     label_kind: "attempt",
                     attempt_index: 0,
                     name: &gone.name,
@@ -838,7 +838,7 @@ impl<'a> RunEngine<'a> {
         for name in &unconfirmed_skipped {
             self.config.ledger.record_holdout_outcome(
                 &self.run_id,
-                &crate::ledger::HoldoutOutcomeRow {
+                &greenlift_ledger::HoldoutOutcomeRow {
                     label_kind: "attempt",
                     attempt_index: 0,
                     name,

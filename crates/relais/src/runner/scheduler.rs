@@ -23,7 +23,6 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::context::ContextManifest;
-use crate::ledger::UsageEvent;
 use crate::route::{Recipe, Route, RungIndex};
 use crate::verify::{self, Receipt, VerificationReport};
 use greenlift_admission::workspace::{self, WorkspaceError};
@@ -33,6 +32,7 @@ use greenlift_core::lifecycle::UsagePhase;
 use greenlift_core::money::MicroUsd;
 use greenlift_core::procs::Ended;
 use greenlift_core::protocol::AgentKind;
+use greenlift_ledger::UsageEvent;
 use greenlift_policy::backend::LaunchSpec;
 use greenlift_policy::policy::{BlockCode, EffectiveAuthority, MachineSettings, Tier};
 

@@ -26,8 +26,7 @@ use std::time::{Duration, Instant};
 
 use crate::context::{self, ContextManifest, Guidance, GuidanceGap, GuidanceSource, RuleRef};
 use crate::exhaustion;
-use crate::ledger::{EvidenceKind, Ledger, LedgerError, Transition, UsageEvent};
-use crate::route::{Recipe, RoutePredictor, RoutedBy, RungIndex};
+use crate::route::{Recipe, RoutePredictor, RungIndex};
 use crate::verify::{self};
 use greenlift_admission::admission::{
     Decision, DispatchRequest, DispatchSource, Gate, GateError, Refusal, ReleaseWriteOutcome,
@@ -40,6 +39,8 @@ use greenlift_core::lifecycle::UsagePhase;
 use greenlift_core::money::{CostCompleteness, CostKind, MicroUsd};
 use greenlift_core::procs::Ended;
 use greenlift_core::protocol::{AgentKind, Event, Events, Request, Summary, Wire};
+use greenlift_ledger::RoutedBy;
+use greenlift_ledger::{EvidenceKind, Ledger, LedgerError, Transition, UsageEvent};
 use greenlift_policy::backend::{Backend, LaunchResult, LaunchSpec};
 use greenlift_policy::policy::{
     BlockCode, BudgetClock, BudgetLimits, Budgets, EffectiveAuthority, EffortId, Exhausted,
@@ -252,7 +253,7 @@ pub(crate) type Launched = Result<LaunchResult, RunOutcome>;
 
 pub(crate) struct RunEngine<'a> {
     /// Where commands keep their measured disk growth.
-    pub(crate) growth: crate::ledger::LedgerGrowth,
+    pub(crate) growth: greenlift_ledger::LedgerGrowth,
     pub(crate) config: &'a RunConfig<'a>,
     pub(crate) run_id: RunId,
     pub(crate) artifacts: PathBuf,

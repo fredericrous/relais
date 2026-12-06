@@ -14,9 +14,9 @@ use serde::Serialize;
 use super::explore::{self, ExplorationTask, Projection, StratumCounts};
 use super::outcome::TaskOutcome;
 use super::stats::cluster_bootstrap_ratio;
-use crate::ledger::{RouterExplorationStop, RouterUsageRow, RouterWindow};
 use greenlift_core::money::MicroUsd;
 use greenlift_core::orchestration::{price, CacheWrites, PriceTable, Speed, UsageRecord};
+use greenlift_ledger::{RouterExplorationStop, RouterUsageRow, RouterWindow};
 
 /// The bootstrap's fixed seed: the same ledger always prints the same
 /// interval.
@@ -611,8 +611,8 @@ impl SessionRoutingReport {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ledger::RouterTaskRow;
     use greenlift_core::orchestration::ModelPrice;
+    use greenlift_ledger::RouterTaskRow;
 
     fn pricing() -> PriceTable {
         PriceTable {
@@ -767,7 +767,7 @@ mod tests {
     fn answered_is_reported_apart_and_is_not_unknown() {
         let mut fixture = window();
         let mut question = task("e", "answered");
-        question.class = Some(crate::ledger::RouterClass {
+        question.class = Some(greenlift_ledger::RouterClass {
             kind: "question".into(),
             difficulty: 1,
             scope: "file".into(),

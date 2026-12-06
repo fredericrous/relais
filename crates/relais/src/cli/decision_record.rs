@@ -21,7 +21,7 @@ use relais::shared_state::node::NodeError;
 pub(crate) struct Decided {
     pub(crate) run: String,
     pub(crate) resolution: Reason,
-    pub(crate) actor: relais::ledger::Actor,
+    pub(crate) actor: greenlift_ledger::Actor,
     pub(crate) from_state: State,
     pub(crate) to_state: State,
     pub(crate) advice: serde_json::Value,

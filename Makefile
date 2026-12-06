@@ -28,7 +28,7 @@ lint:
 	$(CARGO) fmt --all --check
 	$(CARGO) clippy --all-targets -- -D warnings
 	python3 scripts/check-module-cycles.py
-	python3 scripts/check-child-cycles.py crates/relais/src/ledger
+	python3 scripts/check-child-cycles.py crates/greenlift-ledger/src
 	python3 scripts/check-child-cycles.py crates/relais/src/runner
 	python3 scripts/check-child-cycles.py crates/relais/src/cli
 

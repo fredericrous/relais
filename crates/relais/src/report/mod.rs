@@ -31,10 +31,10 @@ pub use repairs::{EffortRepairs, RepairCost};
 pub use reviewers::{reviewer_report, ReviewerClass, ReviewerReport};
 pub use runs::{runs_document, RunSpan, RunsDocument, RUNS_SCHEMA};
 
-use crate::ledger::{DecisionRecord, Ledger, PhaseCost, TaskOrigin};
-use crate::route::RoutedBy;
 use greenlift_core::lifecycle::{Reason, RunPurpose, State};
 use greenlift_core::money::{CostCompleteness, MicroUsd};
+use greenlift_ledger::RoutedBy;
+use greenlift_ledger::{DecisionRecord, Ledger, PhaseCost, TaskOrigin};
 use greenlift_policy::outcome::OutcomeKind;
 
 /// Whether the transition that landed this run in `Accepted` carries a
@@ -57,7 +57,7 @@ use greenlift_policy::outcome::OutcomeKind;
 fn accepted_by_person(
     ledger: &Ledger,
     run_id: &greenlift_core::ids::RunId,
-) -> Result<bool, crate::ledger::LedgerError> {
+) -> Result<bool, greenlift_ledger::LedgerError> {
     Ok(ledger
         .transitions(run_id)?
         .iter()
@@ -157,7 +157,7 @@ struct CohortTaskRow {
     /// The arms the task's runs ran as; filled for `--by task-type` only.
     arms: Vec<ArmSeen>,
     /// The task's settled replay trials; filled for `--by task-type` only.
-    replays: Vec<crate::ledger::TrialRow>,
+    replays: Vec<greenlift_ledger::TrialRow>,
 }
 
 /// One run of a task, as an arm: the tier it dispatched at, whether it was
@@ -219,7 +219,7 @@ struct ReplayTally {
 /// The settled replay trials of a cohort, one entry per arm and design
 /// presence: the two arms of one type stay apart.
 fn replay_arms(rows: &[CohortTaskRow]) -> Vec<ReplayArm> {
-    use crate::ledger::{GroundTruthVerdict, TrialOutcome};
+    use greenlift_ledger::{GroundTruthVerdict, TrialOutcome};
     let mut by_arm: std::collections::BTreeMap<(&str, bool), ReplayArm> =
         std::collections::BTreeMap::new();
     for trial in rows.iter().flat_map(|row| &row.replays) {
@@ -463,8 +463,8 @@ pub struct CohortReport {
 fn cohort_key(
     ledger: &Ledger,
     dimension: Dimension,
-    task_row: &crate::ledger::TaskRow,
-) -> Result<String, crate::ledger::LedgerError> {
+    task_row: &greenlift_ledger::TaskRow,
+) -> Result<String, greenlift_ledger::LedgerError> {
     const UNKNOWN: &str = "unknown";
     Ok(match dimension {
         Dimension::Repository => task_row.repo_key.clone(),
@@ -508,7 +508,7 @@ fn cohort_key(
 fn arms_seen(
     ledger: &Ledger,
     runs: &[greenlift_core::ids::RunId],
-) -> Result<Vec<ArmSeen>, crate::ledger::LedgerError> {
+) -> Result<Vec<ArmSeen>, greenlift_ledger::LedgerError> {
     let mut arms = Vec::new();
     for run in runs {
         let Some((_, tier)) = ledger.run_contract_and_tier(run)? else {
@@ -560,9 +560,9 @@ fn recipe_label(intent: Option<&serde_json::Value>, routed_by: Option<RoutedBy>)
 fn cohort_runs(
     ledger: &Ledger,
     dimension: Dimension,
-    task_row: &crate::ledger::TaskRow,
+    task_row: &greenlift_ledger::TaskRow,
     runs: &[greenlift_core::ids::RunId],
-) -> Result<Vec<greenlift_core::ids::RunId>, crate::ledger::LedgerError> {
+) -> Result<Vec<greenlift_core::ids::RunId>, greenlift_ledger::LedgerError> {
     match dimension {
         Dimension::Recipe => {
             let trial_task = ledger.run_purpose(&task_row.first_run)? == Some(RunPurpose::TrialArm);
@@ -616,7 +616,7 @@ fn spend_line(
     ledger: &Ledger,
     since: &str,
     purpose: RunPurpose,
-) -> Result<SpendLine, crate::ledger::LedgerError> {
+) -> Result<SpendLine, greenlift_ledger::LedgerError> {
     let (cost, cost_completeness, runs) = ledger.purpose_spend_since(since, purpose)?;
     Ok(SpendLine {
         cost,
@@ -881,7 +881,7 @@ pub struct Report {
     /// Per check label, how long it ran and waited for admission, split by
     /// whether the outcome was reused (t09). `runs_report` leaves it `None`;
     /// `relais report` fills it from `check_timings`.
-    pub check_timings: Option<Vec<crate::ledger::CheckTimingStats>>,
+    pub check_timings: Option<Vec<greenlift_ledger::CheckTimingStats>>,
 }
 
 /// Orchestration spend imported from Claude Code session transcripts
@@ -992,7 +992,7 @@ pub fn runs_report(
     ledger: &Ledger,
     since: &str,
     by: Option<Dimension>,
-) -> Result<Report, crate::ledger::LedgerError> {
+) -> Result<Report, greenlift_ledger::LedgerError> {
     let mut runs = Vec::new();
     // The window's runs with the status each ended in: what the repair
     // section attributes a repair's run to.
@@ -1009,7 +1009,7 @@ pub fn runs_report(
     }
     for (run_id, _repo, status, _created) in ledger.runs_since(since)? {
         let status =
-            State::parse(&status).map_err(|unknown| crate::ledger::LedgerError::Corrupt {
+            State::parse(&status).map_err(|unknown| greenlift_ledger::LedgerError::Corrupt {
                 what: format!("status of run {run_id}"),
                 detail: unknown.to_string(),
             })?;
@@ -1179,7 +1179,7 @@ pub fn runs_report(
             // read would let an accepted replay make an ordinary cohort's
             // task count as accepted (or standing) on the replay's merit.
             let mut cohort_accepted = false;
-            let mut cohort_outcome: Option<crate::ledger::StoredOutcome> = None;
+            let mut cohort_outcome: Option<greenlift_ledger::StoredOutcome> = None;
             for run_id in &cohort_counts {
                 if ledger.run_status(run_id)?.is_some_and(State::is_accepted) {
                     cohort_accepted = true;
@@ -1230,7 +1230,9 @@ pub fn runs_report(
                     ledger
                         .trials_by_task(&task_row.task_id)?
                         .into_iter()
-                        .filter(|trial| trial.workspace_isolation != crate::ledger::LIVE_WORKTREE)
+                        .filter(|trial| {
+                            trial.workspace_isolation != greenlift_ledger::LIVE_WORKTREE
+                        })
                         .collect()
                 } else {
                     Vec::new()
@@ -1708,7 +1710,7 @@ impl Report {
 /// The per-check timing section: one line per label (and `cached` split),
 /// run time and admission wait at p50/p90, and the retry count. A carried
 /// label is one count line without timings: they are the source attempt's.
-fn render_check_timings(timings: &[crate::ledger::CheckTimingStats]) -> String {
+fn render_check_timings(timings: &[greenlift_ledger::CheckTimingStats]) -> String {
     let mut out = String::from("\ncheck timings (run p50/p90 · slot wait p50/p90):\n");
     if timings.is_empty() {
         out.push_str("  none recorded in the window\n");
@@ -1791,7 +1793,7 @@ mod tests {
     /// and says so when the window recorded none.
     #[test]
     fn the_check_timings_section_reads_per_label() {
-        let stats = crate::ledger::CheckTimingStats {
+        let stats = greenlift_ledger::CheckTimingStats {
             label: "make test".into(),
             cached: true,
             carried: false,
@@ -1802,7 +1804,7 @@ mod tests {
             slot_wait_ms_p50: 12_300,
             slot_wait_ms_p90: 61_000,
         };
-        let carried = crate::ledger::CheckTimingStats {
+        let carried = greenlift_ledger::CheckTimingStats {
             label: "make build".into(),
             carried: true,
             runs: 1,
@@ -2113,8 +2115,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    use crate::ledger::{now_rfc3339, Transition};
     use greenlift_core::lifecycle::UsagePhase;
+    use greenlift_ledger::{now_rfc3339, Transition};
 
     /// A test directory nobody else can collide with, pre-cleaned so a
     /// crashed earlier run cannot decide this one. The pid alone is not
@@ -2392,7 +2394,7 @@ mod tests {
                 .insert_run(&run, "/repo", None, &task, "rk")
                 .expect("run");
             ledger
-                .record_usage(&crate::ledger::UsageEvent {
+                .record_usage(&greenlift_ledger::UsageEvent {
                     event_id: format!("e-{run_id}"),
                     run_id: run.clone(),
                     attempt_id: None,
@@ -2489,7 +2491,7 @@ mod tests {
                 .insert_run(&run, "/repo", None, &task, "rk")
                 .expect("run");
             ledger
-                .record_usage(&crate::ledger::UsageEvent {
+                .record_usage(&greenlift_ledger::UsageEvent {
                     event_id: format!("e-{run_id}"),
                     run_id: run.clone(),
                     attempt_id: None,
@@ -2606,7 +2608,7 @@ mod tests {
         let dir = temp_dir("orchestration-spend");
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
         ledger
-            .record_orchestration_usage(&crate::ledger::OrchestrationUsageRow {
+            .record_orchestration_usage(&greenlift_ledger::OrchestrationUsageRow {
                 message_id: "msg-in-window".into(),
                 session_id: "sess-1".into(),
                 transcript: greenlift_core::orchestration::TranscriptSource::Main,
@@ -2624,7 +2626,7 @@ mod tests {
             })
             .expect("in-window row");
         ledger
-            .record_orchestration_usage(&crate::ledger::OrchestrationUsageRow {
+            .record_orchestration_usage(&greenlift_ledger::OrchestrationUsageRow {
                 message_id: "msg-before-window".into(),
                 session_id: "sess-1".into(),
                 transcript: greenlift_core::orchestration::TranscriptSource::Main,
@@ -2666,7 +2668,7 @@ mod tests {
         // forever: the migrations at open consume clock reads too, so a
         // list of times would have to know how many steps there are.
         let day = |at: &'static str| {
-            Ledger::open_with_clock(&path, Box::new(crate::ledger::FixedClock::new([at])))
+            Ledger::open_with_clock(&path, Box::new(greenlift_ledger::FixedClock::new([at])))
                 .expect("ledger")
         };
 
@@ -2693,7 +2695,7 @@ mod tests {
                 .insert_run(&run, "/repo", None, &task, "rk")
                 .expect("run");
             ledger
-                .record_usage(&crate::ledger::UsageEvent {
+                .record_usage(&greenlift_ledger::UsageEvent {
                     event_id: format!("e-{run_id}"),
                     run_id: run.clone(),
                     attempt_id: None,
@@ -2775,11 +2777,11 @@ mod tests {
         ledger
             .resolve_decision(
                 &run,
-                &crate::ledger::DecisionAnswer {
+                &greenlift_ledger::DecisionAnswer {
                     resolution: Reason::DecisionApproved,
-                    actor: crate::ledger::Actor::Person,
+                    actor: greenlift_ledger::Actor::Person,
                     person_quote: None,
-                    recorded_via: crate::ledger::RecordedVia::Cli,
+                    recorded_via: greenlift_ledger::RecordedVia::Cli,
                     note: None,
                     successor_run: None,
                     from_state: State::NeedsDecision,
@@ -2853,11 +2855,11 @@ mod tests {
         ledger
             .resolve_decision(
                 &run,
-                &crate::ledger::DecisionAnswer {
+                &greenlift_ledger::DecisionAnswer {
                     resolution: greenlift_core::lifecycle::Reason::DecisionRevised,
-                    actor: crate::ledger::Actor::Person,
+                    actor: greenlift_ledger::Actor::Person,
                     person_quote: None,
-                    recorded_via: crate::ledger::RecordedVia::Cli,
+                    recorded_via: greenlift_ledger::RecordedVia::Cli,
                     note: None,
                     successor_run: None,
                     from_state: State::NeedsReview,
@@ -2904,7 +2906,7 @@ mod tests {
             .insert_attempt(&run, revision, 1, "implementation", UsagePhase::Initial)
             .expect("attempt");
         ledger
-            .record_usage(&crate::ledger::UsageEvent {
+            .record_usage(&greenlift_ledger::UsageEvent {
                 event_id: "worker".into(),
                 run_id: run.clone(),
                 attempt_id: Some(attempt),
@@ -2927,7 +2929,7 @@ mod tests {
             })
             .expect("worker usage");
         ledger
-            .record_usage(&crate::ledger::UsageEvent {
+            .record_usage(&greenlift_ledger::UsageEvent {
                 event_id: "reviewer".into(),
                 run_id: run.clone(),
                 attempt_id: None,
@@ -3043,7 +3045,7 @@ mod tests {
                 Some(attempt),
                 &serde_json::json!({}),
                 0,
-                crate::route::RoutedBy::ConservativeBaseline,
+                greenlift_ledger::RoutedBy::ConservativeBaseline,
             )
             .expect("dispatch intent");
         // The session ends mid-dispatch: no usage event ever arrives.
@@ -3106,11 +3108,11 @@ mod tests {
                 Some(attempt),
                 &serde_json::json!({}),
                 0,
-                crate::route::RoutedBy::ConservativeBaseline,
+                greenlift_ledger::RoutedBy::ConservativeBaseline,
             )
             .expect("worker dispatch");
         ledger
-            .record_usage(&crate::ledger::UsageEvent {
+            .record_usage(&greenlift_ledger::UsageEvent {
                 event_id: worker.as_str().to_string(),
                 run_id: run.clone(),
                 attempt_id: Some(attempt),
@@ -3129,7 +3131,7 @@ mod tests {
                 requested_model: None,
                 requested_effort: None,
                 harness: None,
-                at: crate::ledger::now_rfc3339(),
+                at: greenlift_ledger::now_rfc3339(),
             })
             .expect("worker usage");
         // The reviewer goes out with no attempt of its own, and the
@@ -3141,7 +3143,7 @@ mod tests {
                 None,
                 &serde_json::json!({"kind": "review"}),
                 0,
-                crate::route::RoutedBy::ConservativeBaseline,
+                greenlift_ledger::RoutedBy::ConservativeBaseline,
             )
             .expect("reviewer dispatch");
 
@@ -3182,11 +3184,11 @@ mod tests {
         ledger
             .resolve_decision(
                 &revised,
-                &crate::ledger::DecisionAnswer {
+                &greenlift_ledger::DecisionAnswer {
                     resolution: Reason::DecisionRevised,
-                    actor: crate::ledger::Actor::Person,
+                    actor: greenlift_ledger::Actor::Person,
                     person_quote: None,
-                    recorded_via: crate::ledger::RecordedVia::Cli,
+                    recorded_via: greenlift_ledger::RecordedVia::Cli,
                     note: None,
                     successor_run: None,
                     from_state: State::NeedsReview,
@@ -3211,7 +3213,7 @@ mod tests {
             })
             .expect("transition");
         ledger
-            .record_salvage(&salvaged, "deadbeef", crate::ledger::Actor::Person, None)
+            .record_salvage(&salvaged, "deadbeef", greenlift_ledger::Actor::Person, None)
             .expect("salvage")
             .expect("a terminal run with no prior decision salvages");
 
@@ -3255,7 +3257,7 @@ mod tests {
                 .expect("dispatch");
         }
         ledger
-            .record_usage(&crate::ledger::UsageEvent {
+            .record_usage(&greenlift_ledger::UsageEvent {
                 event_id: format!("e-{run_id}"),
                 run_id: run.clone(),
                 attempt_id: None,
@@ -3427,7 +3429,7 @@ mod tests {
             Some(RunPurpose::Replay),
         );
         ledger
-            .record_transition(&crate::ledger::Transition {
+            .record_transition(&greenlift_ledger::Transition {
                 run_id: replay.clone(),
                 attempt_id: None,
                 from_state: Some(State::Prepared),
@@ -3668,7 +3670,7 @@ mod tests {
             .expect("dispatch");
         if let Some((cost, requested_effort)) = spec.usage {
             ledger
-                .record_usage(&crate::ledger::UsageEvent {
+                .record_usage(&greenlift_ledger::UsageEvent {
                     event_id: format!("e-{}-{index}", run.as_str()),
                     run_id: run.clone(),
                     attempt_id: Some(attempt_id),
@@ -3813,8 +3815,8 @@ mod tests {
     /// each arm apart by recipe and design presence.
     #[test]
     fn by_task_type_counts_replays_per_arm_and_design() {
-        use crate::ledger::{NewReplayTrial, TrialCost, TrialOutcome};
         use greenlift_core::contract::TaskType;
+        use greenlift_ledger::{NewReplayTrial, TrialCost, TrialOutcome};
         let dir = temp_dir("task-type-replays");
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
         let run = greenlift_core::ids::RunId::from_stored("run-src");
@@ -3897,8 +3899,8 @@ mod tests {
     /// within 80 columns, and is no longer counted as failed.
     #[test]
     fn by_task_type_shows_rejected_replays_judged_pass() {
-        use crate::ledger::{GroundTruthVerdict, NewReplayTrial, TrialCost, TrialOutcome};
         use greenlift_core::contract::TaskType;
+        use greenlift_ledger::{GroundTruthVerdict, NewReplayTrial, TrialCost, TrialOutcome};
         let dir = temp_dir("task-type-ground-truth");
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
         let run = greenlift_core::ids::RunId::from_stored("run-src");
@@ -4088,7 +4090,7 @@ mod tests {
         // A review's usage row never answers for the worker attempt.
         let reviewed = record_attempt(&ledger, &run, 8, &with_intent(serde_json::json!({}), None));
         ledger
-            .record_usage(&crate::ledger::UsageEvent {
+            .record_usage(&greenlift_ledger::UsageEvent {
                 event_id: "e-review".into(),
                 run_id: run.clone(),
                 attempt_id: Some(reviewed),
@@ -4225,7 +4227,7 @@ mod tests {
                 &child,
                 "/repo",
                 None,
-                crate::ledger::ChildOf {
+                greenlift_ledger::ChildOf {
                     parent_run: &root,
                     package_id: &greenlift_core::ids::PackageId::from_stored("p1"),
                 },
@@ -4500,11 +4502,11 @@ mod tests {
         assert!(ledger
             .resolve_decision(
                 &run,
-                &crate::ledger::DecisionAnswer {
+                &greenlift_ledger::DecisionAnswer {
                     resolution: Reason::DecisionRevised,
-                    actor: crate::ledger::Actor::Person,
+                    actor: greenlift_ledger::Actor::Person,
                     person_quote: None,
-                    recorded_via: crate::ledger::RecordedVia::Cli,
+                    recorded_via: greenlift_ledger::RecordedVia::Cli,
                     note: None,
                     successor_run: None,
                     from_state: State::NeedsReview,
@@ -4523,7 +4525,7 @@ mod tests {
         phase: UsagePhase,
     ) {
         ledger
-            .record_usage(&crate::ledger::UsageEvent {
+            .record_usage(&greenlift_ledger::UsageEvent {
                 event_id: event_id.into(),
                 run_id: run.clone(),
                 attempt_id,
@@ -4634,11 +4636,11 @@ mod tests {
         assert!(ledger
             .resolve_decision(
                 &run,
-                &crate::ledger::DecisionAnswer {
+                &greenlift_ledger::DecisionAnswer {
                     resolution: Reason::DecisionRevised,
-                    actor: crate::ledger::Actor::Person,
+                    actor: greenlift_ledger::Actor::Person,
                     person_quote: None,
-                    recorded_via: crate::ledger::RecordedVia::Cli,
+                    recorded_via: greenlift_ledger::RecordedVia::Cli,
                     note: None,
                     successor_run: None,
                     from_state: State::NeedsDecision,
@@ -4681,11 +4683,11 @@ mod tests {
         assert!(ledger
             .resolve_decision(
                 &run,
-                &crate::ledger::DecisionAnswer {
+                &greenlift_ledger::DecisionAnswer {
                     resolution: Reason::DecisionRevised,
-                    actor: crate::ledger::Actor::Person,
+                    actor: greenlift_ledger::Actor::Person,
                     person_quote: None,
-                    recorded_via: crate::ledger::RecordedVia::Cli,
+                    recorded_via: greenlift_ledger::RecordedVia::Cli,
                     note: None,
                     successor_run: None,
                     from_state: State::NeedsReview,
@@ -4766,11 +4768,11 @@ mod tests {
         assert!(ledger
             .resolve_decision(
                 &run,
-                &crate::ledger::DecisionAnswer {
+                &greenlift_ledger::DecisionAnswer {
                     resolution: Reason::DecisionApproved,
-                    actor: crate::ledger::Actor::Person,
+                    actor: greenlift_ledger::Actor::Person,
                     person_quote: None,
-                    recorded_via: crate::ledger::RecordedVia::Cli,
+                    recorded_via: greenlift_ledger::RecordedVia::Cli,
                     note: None,
                     successor_run: None,
                     from_state: State::NeedsReview,
@@ -4938,7 +4940,7 @@ mod tests {
     fn settled_by(
         ledger: &Ledger,
         name: &str,
-        actor: crate::ledger::Actor,
+        actor: greenlift_ledger::Actor,
         note: &str,
         delta: &[&str],
         successor_end: State,
@@ -4946,7 +4948,7 @@ mod tests {
         let run = new_run(ledger, name);
         go(ledger, &run, State::Running, "worker_dispatched");
         go(ledger, &run, State::NeedsDecision, "scope_exceeded");
-        let intent = crate::ledger::NewIntent {
+        let intent = greenlift_ledger::NewIntent {
             predecessor: run.clone(),
             contract_digest: "digest".into(),
             contract_json: "{}".into(),
@@ -4957,11 +4959,11 @@ mod tests {
         let stored = ledger
             .resolve_decision_with_intent(
                 &run,
-                &crate::ledger::DecisionAnswer {
+                &greenlift_ledger::DecisionAnswer {
                     resolution: Reason::DecisionRevised,
                     actor,
                     person_quote: None,
-                    recorded_via: crate::ledger::RecordedVia::Cli,
+                    recorded_via: greenlift_ledger::RecordedVia::Cli,
                     note: Some(note),
                     successor_run: None,
                     from_state: State::NeedsDecision,
@@ -4974,7 +4976,7 @@ mod tests {
         let successor = new_run(ledger, &format!("{name}-successor"));
         ledger
             .claim_intent(&stored.intent_id, &successor, &|_| {
-                crate::ledger::SuccessorProcess::Gone
+                greenlift_ledger::SuccessorProcess::Gone
             })
             .expect("claim");
         go(ledger, &successor, State::Running, "worker_dispatched");
@@ -4983,7 +4985,7 @@ mod tests {
 
     #[test]
     fn auto_settled_counts_relais_settles_by_intent_not_by_note() {
-        use crate::ledger::Actor;
+        use greenlift_ledger::Actor;
         let dir = temp_dir("auto-settled");
         let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
         // Notes are deliberately misleading: only the intent decides.

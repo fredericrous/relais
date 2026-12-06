@@ -1,0 +1,41 @@
+[package]
+name = "greenlift-ledger"
+description = "The machine-local ledger of relais: SQLite records of runs, attempts, transitions, evidence, usage and learning"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+# Every dependency below is one `crates/relais` already argues in its own
+# manifest and already compiles (same version, same features), so nothing new
+# enters the resolved tree by this cut.
+[dependencies]
+# The layers below: ids, lifecycle, contract, money (core); policy; and the
+# holdout and workspace records the ledger stores (admission).
+greenlift-core = { path = "../greenlift-core" }
+greenlift-policy = { path = "../greenlift-policy" }
+greenlift-admission = { path = "../greenlift-admission" }
+# Row types derive Serialize/Deserialize; `RoutedBy` is a wire name.
+serde = { version = "1", features = ["derive"] }
+# Payload columns are JSON.
+serde_json = "1"
+# The ledger is SQLite. Bundled: hermetic, no system SQLite to drift against.
+rusqlite = { version = "0.41", features = ["bundled"] }
+# Timestamps are RFC3339 strings.
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+
+[dev-dependencies]
+# `test_support` scratch directories for the moved tests.
+greenlift-core = { path = "../greenlift-core", features = ["testing"] }
+
+[lints]
+workspace = true
+
+[features]
+default = []
+# The crash points the successor outbox tests arm (`failpoint`), for relais's
+# runner tests; never enabled in a release build.
+testing = []

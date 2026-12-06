@@ -1,9 +1,9 @@
 //! Holdout criteria at preflight and at verification (ADR-0045 phases 2, 3a).
 
 use super::*;
-use crate::ledger::{Actor, DecisionAnswer, RecordedVia};
 use crate::runner::approval::{approve_from_snapshot, ApprovalError};
 use crate::runner::prompt::RepairFailure;
+use greenlift_ledger::{Actor, DecisionAnswer, RecordedVia};
 use greenlift_policy::policy::{HoldoutDecl, HoldoutSettings};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -1129,8 +1129,8 @@ fn claimed_successor(
     decided: &RunId,
     added: Option<&str>,
 ) -> (RunId, TaskContract) {
-    use crate::ledger::DecisionAnswer;
     use crate::runner::successor;
+    use greenlift_ledger::DecisionAnswer;
 
     let (original, _) = fixture
         .ledger
@@ -1164,9 +1164,9 @@ fn claimed_successor(
             decided,
             &DecisionAnswer {
                 resolution: Reason::DecisionRevised,
-                actor: crate::ledger::Actor::Orchestrator,
+                actor: greenlift_ledger::Actor::Orchestrator,
                 person_quote: None,
-                recorded_via: crate::ledger::RecordedVia::Cli,
+                recorded_via: greenlift_ledger::RecordedVia::Cli,
                 note: None,
                 successor_run: None,
                 from_state: State::NeedsDecision,
@@ -1181,10 +1181,10 @@ fn claimed_successor(
         fixture
             .ledger
             .claim_intent(&stored.intent_id, &new_run, &|_| {
-                crate::ledger::SuccessorProcess::Alive { started: None }
+                greenlift_ledger::SuccessorProcess::Alive { started: None }
             })
             .expect("claim"),
-        crate::ledger::Claim::Claimed(_)
+        greenlift_ledger::Claim::Claimed(_)
     ));
     let contract = TaskContract::from_json_str(&stored.contract_json).expect("the contract");
     (new_run, contract)
@@ -1836,7 +1836,7 @@ fn claimed_intent(
     fixture: &Fixture,
     decided: &RunId,
     contract: &TaskContract,
-    review: Option<crate::ledger::IntentReview>,
+    review: Option<greenlift_ledger::IntentReview>,
 ) -> (RunId, TaskContract) {
     use crate::runner::successor;
 
@@ -1855,9 +1855,9 @@ fn claimed_intent(
             decided,
             &DecisionAnswer {
                 resolution: Reason::DecisionRevised,
-                actor: crate::ledger::Actor::Orchestrator,
+                actor: greenlift_ledger::Actor::Orchestrator,
                 person_quote: None,
-                recorded_via: crate::ledger::RecordedVia::Cli,
+                recorded_via: greenlift_ledger::RecordedVia::Cli,
                 note: None,
                 successor_run: None,
                 from_state: State::NeedsDecision,
@@ -1872,10 +1872,10 @@ fn claimed_intent(
         fixture
             .ledger
             .claim_intent(&stored.intent_id, &new_run, &|_| {
-                crate::ledger::SuccessorProcess::Alive { started: None }
+                greenlift_ledger::SuccessorProcess::Alive { started: None }
             })
             .expect("claim"),
-        crate::ledger::Claim::Claimed(_)
+        greenlift_ledger::Claim::Claimed(_)
     ));
     let claimed = fixture
         .ledger
@@ -1906,8 +1906,8 @@ fn edited_settings(fixture: &Fixture, store: &str) -> HoldoutSettings {
 
 #[test]
 fn a_successor_of_each_kind_reaches_its_intent_and_is_judged_by_the_frozen_definition() {
-    use crate::ledger::IntentReview;
     use crate::runner::successor;
+    use greenlift_ledger::IntentReview;
 
     // rerun-verify and review-parts answer with the decided run's own
     // contract as a verify; successor-contract supplies one. The preconditions
@@ -3361,7 +3361,7 @@ fn record_confirmation(
     let snapshot_json = serde_json::to_string(snapshot).expect("snapshot");
     fixture
         .ledger
-        .confirm_holdout(&crate::ledger::ConfirmationRecord {
+        .confirm_holdout(&greenlift_ledger::ConfirmationRecord {
             store: settings.store.as_deref().expect("a store"),
             repo: &repo_name_of(fixture),
             name,

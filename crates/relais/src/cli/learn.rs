@@ -17,9 +17,9 @@ use super::JudgeVerdict;
 use greenlift_core::contract::TaskContract;
 use greenlift_core::ids::RunId;
 use greenlift_core::paths;
+use greenlift_ledger::Ledger;
 use greenlift_policy::backend::Harness;
 use greenlift_policy::policy::MachineSettings;
-use relais::ledger::Ledger;
 use relais::shared_state::node::NodeError;
 use std::path::Path;
 /// The registry, when learned routing is on and the registry opens; a
@@ -155,7 +155,7 @@ pub(crate) fn dataset_build_command() -> Result<CliOutcome, CliError> {
     // arrives here is already a value or already an error.
     let contract_of = |run_id: &str| -> Result<
         Option<(TaskContract, String, String)>,
-        relais::ledger::LedgerError,
+        greenlift_ledger::LedgerError,
     > {
         let run = RunId::from_stored(run_id);
         let Some((contract, tier)) = ledger.run_contract_and_tier(&run)? else {
@@ -308,7 +308,7 @@ pub(crate) fn train_command() -> Result<CliOutcome, CliError> {
         label_policy_version: dataset.label_policy_version,
         dataset_fingerprint: dataset.fingerprint,
         solver: settings.solver,
-        trained_at: relais::ledger::now_rfc3339(),
+        trained_at: greenlift_ledger::now_rfc3339(),
         relais_version: relais::version().into(),
         evaluation: Some(
             serde_json::to_value(&outcome.report)
@@ -632,7 +632,7 @@ pub(crate) fn learn_cycle_command(
         }
     };
     let session = relais::coordinator::resolve_session();
-    let started_at = relais::ledger::now_rfc3339();
+    let started_at = greenlift_ledger::now_rfc3339();
     let lease = match client.acquire_training(&session.id, std::process::id(), &started_at) {
         Ok(lease) => lease,
         Err(e) => {
@@ -734,8 +734,8 @@ pub(crate) fn learn_cycle_command(
             operational(
                 ledger.finish_learning_cycle(
                     id,
-                    &relais::ledger::LearningCycleFinish {
-                        action: Some(relais::ledger::LearningAction::Error),
+                    &greenlift_ledger::LearningCycleFinish {
+                        action: Some(greenlift_ledger::LearningAction::Error),
                         error: Some(message.clone()),
                         ..Default::default()
                     },
@@ -836,7 +836,7 @@ pub(crate) fn learn_cycle_command(
         }
     }
     Ok(match report.action {
-        relais::ledger::LearningAction::Error => CliOutcome::OperationalFailure,
+        greenlift_ledger::LearningAction::Error => CliOutcome::OperationalFailure,
         _ => CliOutcome::Accepted,
     })
 }
@@ -1184,7 +1184,7 @@ pub(crate) fn judge_trial_command(
     note: &str,
     json: bool,
 ) -> Result<CliOutcome, CliError> {
-    use relais::ledger::{GroundTruthVerdict, JudgeRefusal, Judged};
+    use greenlift_ledger::{GroundTruthVerdict, JudgeRefusal, Judged};
     let verdict = match verdict {
         JudgeVerdict::Pass => GroundTruthVerdict::Pass,
         JudgeVerdict::Fail => GroundTruthVerdict::Fail,
@@ -1254,7 +1254,7 @@ pub(crate) fn rollback_command(json: bool) -> Result<CliOutcome, CliError> {
         &pointers,
         &ledger,
         &reg,
-        relais::ledger::LearningSource::Person,
+        greenlift_ledger::LearningSource::Person,
         "rolled back by a person",
         None,
         None,

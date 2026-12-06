@@ -27,11 +27,11 @@
 
 use chrono::{DateTime, Utc};
 
-use crate::ledger::{Ledger, LedgerError, LiveRun};
 use crate::route::is_typed_research_change;
 use crate::router::stats::{median, wilson, Z95};
 use greenlift_core::contract::TaskType;
 use greenlift_core::ids::RunId;
+use greenlift_ledger::{Ledger, LedgerError, LiveRun};
 use greenlift_policy::policy::{select_highest_enabled_revision, RecipeSpec, RepoPolicy, Tier};
 
 /// Fewer live runs than this are no evidence of anything.
@@ -332,9 +332,9 @@ pub fn due_rollbacks(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ledger::UsageEvent;
     use greenlift_core::ids::{DispatchId, TaskId};
     use greenlift_core::money::{CostCompleteness, CostKind, MicroUsd};
+    use greenlift_ledger::UsageEvent;
 
     fn runs(accepted: usize, failed: usize, cost: i64) -> Vec<Observed> {
         let one = |accepted| Observed {
@@ -473,11 +473,11 @@ tier = "research"
 
     impl World {
         fn new() -> Self {
-            Self::on_clock(Box::new(crate::ledger::SystemClock))
+            Self::on_clock(Box::new(greenlift_ledger::SystemClock))
         }
 
         /// A world whose ledger stamps every row from `clock`.
-        fn on_clock(clock: Box<dyn crate::ledger::Clock>) -> Self {
+        fn on_clock(clock: Box<dyn greenlift_ledger::Clock>) -> Self {
             let dir = greenlift_core::test_support::short_temp_dir("typed-rollback");
             Self {
                 ledger: Ledger::open_with_clock(&dir.join("ledger.sqlite"), clock).expect("ledger"),
@@ -492,12 +492,12 @@ tier = "research"
         fn promoted_at(&self, recipe: usize, at: &str) {
             let other = Ledger::open_with_clock(
                 &self._dir.join("ledger.sqlite"),
-                Box::new(crate::ledger::FixedClock::new([at])),
+                Box::new(greenlift_ledger::FixedClock::new([at])),
             )
             .expect("second connection");
             let spec = &self.repo.recipes[recipe];
             other
-                .record_recipe_promotion(&crate::ledger::NewRecipePromotion {
+                .record_recipe_promotion(&greenlift_ledger::NewRecipePromotion {
                     recipe_id: &spec.recipe_id(),
                     recipe_name: &spec.name,
                     revision: spec.revision,
@@ -561,7 +561,7 @@ tier = "research"
                     None,
                     intent,
                     0,
-                    crate::route::RoutedBy::DeterministicRecipe,
+                    greenlift_ledger::RoutedBy::DeterministicRecipe,
                 )
                 .expect("dispatch");
             self.ledger
@@ -579,7 +579,7 @@ tier = "research"
                     cost_kind: CostKind::ApiSpend,
                     completeness: CostCompleteness::Actual,
                     inclusive: false,
-                    at: crate::ledger::now_rfc3339(),
+                    at: greenlift_ledger::now_rfc3339(),
                     phase: None,
                     duration_ms: None,
                     requested_model: None,
@@ -725,14 +725,14 @@ tier = "research"
     fn promotion_and_run_stamps_are_compared_as_times_not_text() {
         // As text, `10:00:00.5+00:00` sorts before `10:00:00Z`; as times
         // the runs come half a second after the promotion and count.
-        let mut w = World::on_clock(Box::new(crate::ledger::FixedClock::new([
+        let mut w = World::on_clock(Box::new(greenlift_ledger::FixedClock::new([
             "2026-10-14T10:00:00.5+00:00",
         ])));
         w.promoted_at(2, "2026-10-14T10:00:00Z");
         w.research(2, TaskType::Ui, [0, 20, 0], 1);
         assert_eq!(w.due().len(), 1, "runs after the promotion count");
         // The same runs a second before a later promotion do not.
-        let mut w = World::on_clock(Box::new(crate::ledger::FixedClock::new([
+        let mut w = World::on_clock(Box::new(greenlift_ledger::FixedClock::new([
             "2026-10-14T10:00:00.5+00:00",
         ])));
         w.promoted_at(2, "2026-10-14T10:00:01Z");
@@ -763,7 +763,7 @@ tier = "research"
         w.ledger
             .finish_learning_cycle(
                 cycle,
-                &crate::ledger::LearningCycleFinish {
+                &greenlift_ledger::LearningCycleFinish {
                     note: Some(format!("something else; {note}")),
                     ..Default::default()
                 },

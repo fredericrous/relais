@@ -12,9 +12,9 @@ use super::transcript_calls::{
     is_writing_tool, tool_uses, writes, TargetKind, ToolUse, WriteTarget, WriteWorld,
 };
 use super::RunEngine;
-use crate::ledger::{EvidenceKind, Ledger};
 use greenlift_core::homeprint::{self, Drift, RepoConfig, Snapshot, Watch, WorkerCall};
 use greenlift_core::ids::RunId;
+use greenlift_ledger::{EvidenceKind, Ledger};
 
 /// The watched files when the run started, and when that was: a worker call
 /// older than the snapshot cannot have caused a change after it.

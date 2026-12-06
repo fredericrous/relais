@@ -8,9 +8,9 @@ use greenlift_core::contract::TaskContract;
 use greenlift_core::ids::{IdSource, RunId, TaskId};
 use greenlift_core::orchestration::PriceTable;
 use greenlift_core::paths;
+use greenlift_ledger::Ledger;
 use greenlift_policy::backend::Harness;
 use greenlift_policy::policy::{MachineSettings, RepoPolicy};
-use relais::ledger::Ledger;
 use relais::route;
 use relais::shared_state::node::NodeError;
 use relais::shared_state::{SharedState, SharedStateError};
@@ -390,7 +390,7 @@ pub(crate) fn pricing_preflight(
     who: &str,
     policy: &greenlift_policy::policy::RepoPolicy,
     prices: &greenlift_core::orchestration::PriceTable,
-    ledger: &relais::ledger::Ledger,
+    ledger: &greenlift_ledger::Ledger,
 ) -> Result<Option<CliOutcome>, CliError> {
     let refusals = pricing_refusals(policy, prices, ledger)?;
     if refusals.is_empty() {
@@ -407,7 +407,7 @@ pub(crate) fn pricing_preflight(
 pub(crate) fn pricing_refusals(
     policy: &greenlift_policy::policy::RepoPolicy,
     prices: &greenlift_core::orchestration::PriceTable,
-    ledger: &relais::ledger::Ledger,
+    ledger: &greenlift_ledger::Ledger,
 ) -> Result<Vec<String>, CliError> {
     let mut aliases: Vec<String> = policy.models.values().map(|m| m.id.clone()).collect();
     aliases.sort();
@@ -658,10 +658,10 @@ mod home_drift_warning_tests {
                 CliOutcome::OperationalFailure,
             ),
             (
-                NodeError::Ledger(relais::ledger::LedgerError::Io(io())),
+                NodeError::Ledger(greenlift_ledger::LedgerError::Io(io())),
                 format!(
                     "claiming: {}",
-                    relais::ledger::LedgerError::Io(io())
+                    greenlift_ledger::LedgerError::Io(io())
                 ),
                 CliOutcome::OperationalFailure,
             ),

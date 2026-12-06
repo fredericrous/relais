@@ -1676,7 +1676,7 @@ fn write_appending_candidate(world: &World, base: &str) -> (PathBuf, String) {
 /// task.
 fn settle_accepted_replays(world: &World, arm_recipe_id: &str, count: usize) {
     use greenlift_core::ids::{RunId, TaskId, TrialId};
-    use relais::ledger::{Ledger, NewReplayTrial, TrialCost, TrialOutcome};
+    use greenlift_ledger::{Ledger, NewReplayTrial, TrialCost, TrialOutcome};
     let ledger = Ledger::open(&world.state.join("ledger.sqlite")).expect("ledger opens");
     for n in 0..count {
         let trial_id = TrialId::from_stored(format!("trial-{n}"));
@@ -1753,7 +1753,7 @@ fn promote_refuses_a_three_task_comparison_and_writes_nothing() {
 /// every one a live draw at p = 0.5 between the incumbent and the arm.
 fn settle_accepted_live_draws(world: &World, arm_recipe_id: &str, per_arm: usize) {
     use greenlift_core::ids::{RunId, TaskId, TrialId};
-    use relais::ledger::{Ledger, NewTrial, TrialCost, TrialOutcome, LIVE_WORKTREE};
+    use greenlift_ledger::{Ledger, NewTrial, TrialCost, TrialOutcome, LIVE_WORKTREE};
     let ledger = Ledger::open(&world.state.join("ledger.sqlite")).expect("ledger opens");
     let arms_json = serde_json::to_string(&["incumbent", arm_recipe_id]).expect("arms");
     for n in 0..per_arm {
@@ -2252,8 +2252,8 @@ fn a_ledger_holding_headless_era_rows_still_reads() {
     use greenlift_core::ids::{DispatchId, RunId, TaskId};
     use greenlift_core::lifecycle::State;
     use greenlift_core::money::{CostCompleteness, CostKind, MicroUsd};
-    use relais::ledger::{Ledger, Transition, UsageEvent};
-    use relais::route::RoutedBy;
+    use greenlift_ledger::RoutedBy;
+    use greenlift_ledger::{Ledger, Transition, UsageEvent};
 
     let world = World::new("headless-ledger");
     let ledger = Ledger::open(&world.state.join("ledger.sqlite")).expect("ledger opens");

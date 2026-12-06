@@ -17,11 +17,11 @@ use super::features::{
     TaskFeatures, TrainingExample,
 };
 use super::salvage::{salvage_evidence_of, SalvageEvidence};
-use crate::ledger::{Ledger, LedgerError, TrialOutcome};
-use crate::route::RoutedBy;
 use greenlift_core::ids::{sha256_hex, RunId, TaskId};
 use greenlift_core::lifecycle::{Reason, RunPurpose, State};
 use greenlift_core::money::MicroUsd;
+use greenlift_ledger::RoutedBy;
+use greenlift_ledger::{Ledger, LedgerError, TrialOutcome};
 use greenlift_policy::outcome::OutcomeKind;
 use greenlift_policy::policy::{RepoPolicy, Tier};
 
@@ -608,7 +608,7 @@ pub fn build(
         records,
         exclusions,
         fingerprint,
-        built_at: crate::ledger::now_rfc3339(),
+        built_at: greenlift_ledger::now_rfc3339(),
         route_coverage: RouteCoverage {
             by_route: route_by_route,
             excluded: route_excluded,
@@ -690,7 +690,7 @@ impl Reading<'_> {
         let decision = read_of(run_id, "decision", ledger.decision_of_run(run_id))?;
         let salvage = salvage_evidence_of(decision.as_ref());
         let by_orchestrator = decision.as_ref().and_then(|record| record.actor.as_deref())
-            == Some(crate::ledger::Actor::Orchestrator.as_str());
+            == Some(greenlift_ledger::Actor::Orchestrator.as_str());
         // Infrastructure and unresolved outcomes are excluded, not
         // relabelled (SPEC §17).
         let (accepted, label_source) = match labelling_of(state, outcome_kind, salvage) {
@@ -1125,7 +1125,7 @@ mod tests {
         let trial_id = greenlift_core::ids::TrialId::from_stored("trial-rep");
         fixture
             .ledger
-            .insert_replay_trial(&crate::ledger::NewReplayTrial {
+            .insert_replay_trial(&greenlift_ledger::NewReplayTrial {
                 trial_id: &trial_id,
                 task_id: &TaskId::from_stored("task-t"),
                 source_run_id: &run_id("run-src"),
@@ -1156,7 +1156,7 @@ mod tests {
                 &trial_id,
                 trial_outcome,
                 accepted_without_escalation,
-                crate::ledger::TrialCost::UNKNOWN,
+                greenlift_ledger::TrialCost::UNKNOWN,
                 1,
             )
             .expect("settle");
@@ -1522,7 +1522,7 @@ argv = ["true"]
     /// Everything a dataset-worthy run records: a contract revision, an
     /// attempt, a dispatch intent naming the model, and usage.
     struct LedgerFixture {
-        ledger: crate::ledger::Ledger,
+        ledger: greenlift_ledger::Ledger,
         contract: greenlift_core::contract::TaskContract,
         contract_json: String,
         dir: greenlift_core::test_support::TempDir,
@@ -1531,7 +1531,8 @@ argv = ["true"]
     impl LedgerFixture {
         fn open(name: &str) -> Self {
             let dir = temp_dir(name);
-            let ledger = crate::ledger::Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
+            let ledger =
+                greenlift_ledger::Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
             let contract = contract();
             let contract_json = serde_json::to_string(&contract.canonical_value()).expect("json");
             Self {
@@ -1550,9 +1551,9 @@ argv = ["true"]
             times: I,
         ) -> Self {
             let dir = temp_dir(name);
-            let ledger = crate::ledger::Ledger::open_with_clock(
+            let ledger = greenlift_ledger::Ledger::open_with_clock(
                 &dir.join("ledger.sqlite"),
-                Box::new(crate::ledger::FixedClock::new(times)),
+                Box::new(greenlift_ledger::FixedClock::new(times)),
             )
             .expect("ledger");
             let contract = contract();
@@ -1643,7 +1644,7 @@ argv = ["true"]
         ) {
             use greenlift_core::money::{CostKind, MicroUsd};
             self.ledger
-                .record_usage(&crate::ledger::UsageEvent {
+                .record_usage(&greenlift_ledger::UsageEvent {
                     event_id: event.into(),
                     run_id: run_id(run),
                     attempt_id: None,
@@ -1657,7 +1658,7 @@ argv = ["true"]
                     cost_kind: CostKind::ApiSpend,
                     completeness,
                     inclusive: false,
-                    at: crate::ledger::now_rfc3339(),
+                    at: greenlift_ledger::now_rfc3339(),
                     phase: None,
                     duration_ms: None,
                     requested_model: None,
@@ -1669,14 +1670,14 @@ argv = ["true"]
 
         fn settle(&self, run: &str, state: State) {
             self.ledger
-                .record_transition(&crate::ledger::Transition {
+                .record_transition(&greenlift_ledger::Transition {
                     run_id: run_id(run),
                     attempt_id: None,
                     from_state: Some(State::Verifying),
                     to_state: state,
                     reason: "test".into(),
                     detail: None,
-                    at: crate::ledger::now_rfc3339(),
+                    at: greenlift_ledger::now_rfc3339(),
                 })
                 .expect("transition");
         }
@@ -1701,7 +1702,7 @@ argv = ["true"]
             };
             let trial_id = greenlift_core::ids::TrialId::from_stored(format!("trial-{run}"));
             self.ledger
-                .insert_replay_trial(&crate::ledger::NewReplayTrial {
+                .insert_replay_trial(&greenlift_ledger::NewReplayTrial {
                     trial_id: &trial_id,
                     task_id: &TaskId::from_stored(task),
                     source_run_id: &run_id(source),
@@ -1720,7 +1721,7 @@ argv = ["true"]
                     &trial_id,
                     outcome,
                     outcome == TrialOutcome::Accepted,
-                    crate::ledger::TrialCost::UNKNOWN,
+                    greenlift_ledger::TrialCost::UNKNOWN,
                     1,
                 )
                 .expect("settle");
@@ -1954,25 +1955,25 @@ argv = ["true"]
         fixture.dispatched("run-a", "implementation", "initial");
         fixture
             .ledger
-            .record_transition(&crate::ledger::Transition {
+            .record_transition(&greenlift_ledger::Transition {
                 run_id: run_id("run-a"),
                 attempt_id: None,
                 from_state: Some(State::Verifying),
                 to_state: State::NeedsDecision,
                 reason: "worker_dispatched".into(),
                 detail: None,
-                at: crate::ledger::now_rfc3339(),
+                at: greenlift_ledger::now_rfc3339(),
             })
             .expect("transition into needs_decision opens a decision");
         fixture
             .ledger
             .resolve_decision(
                 &run_id("run-a"),
-                &crate::ledger::DecisionAnswer {
+                &greenlift_ledger::DecisionAnswer {
                     resolution: greenlift_core::lifecycle::Reason::DecisionApproved,
-                    actor: crate::ledger::Actor::Person,
+                    actor: greenlift_ledger::Actor::Person,
                     person_quote: None,
-                    recorded_via: crate::ledger::RecordedVia::Cli,
+                    recorded_via: greenlift_ledger::RecordedVia::Cli,
                     note: None,
                     successor_run: None,
                     from_state: State::NeedsDecision,
@@ -1997,25 +1998,25 @@ argv = ["true"]
         fixture.dispatched("run-a", "implementation", "initial");
         fixture
             .ledger
-            .record_transition(&crate::ledger::Transition {
+            .record_transition(&greenlift_ledger::Transition {
                 run_id: run_id("run-a"),
                 attempt_id: None,
                 from_state: Some(State::Verifying),
                 to_state: State::NeedsDecision,
                 reason: "worker_dispatched".into(),
                 detail: None,
-                at: crate::ledger::now_rfc3339(),
+                at: greenlift_ledger::now_rfc3339(),
             })
             .expect("transition into needs_decision opens a decision");
         fixture
             .ledger
             .resolve_decision(
                 &run_id("run-a"),
-                &crate::ledger::DecisionAnswer {
+                &greenlift_ledger::DecisionAnswer {
                     resolution: greenlift_core::lifecycle::Reason::DecisionApproved,
-                    actor: crate::ledger::Actor::Orchestrator,
+                    actor: greenlift_ledger::Actor::Orchestrator,
                     person_quote: None,
-                    recorded_via: crate::ledger::RecordedVia::Cli,
+                    recorded_via: greenlift_ledger::RecordedVia::Cli,
                     note: None,
                     successor_run: None,
                     from_state: State::NeedsDecision,
@@ -2051,7 +2052,7 @@ argv = ["true"]
             raised,
             reason,
             contained,
-            crate::ledger::Actor::Person,
+            greenlift_ledger::Actor::Person,
         );
     }
 
@@ -2062,17 +2063,17 @@ argv = ["true"]
         raised: State,
         reason: &str,
         contained: Option<bool>,
-        actor: crate::ledger::Actor,
+        actor: greenlift_ledger::Actor,
     ) {
         fixture.dispatched(run, "implementation", "initial");
-        let transition = |from: State, to: State, reason: &str| crate::ledger::Transition {
+        let transition = |from: State, to: State, reason: &str| greenlift_ledger::Transition {
             run_id: run_id(run),
             attempt_id: None,
             from_state: Some(from),
             to_state: to,
             reason: reason.into(),
             detail: None,
-            at: crate::ledger::now_rfc3339(),
+            at: greenlift_ledger::now_rfc3339(),
         };
         fixture
             .ledger
@@ -2087,10 +2088,10 @@ argv = ["true"]
             .record_salvage_contained(
                 &run_id(run),
                 "abc123",
-                crate::ledger::Answerer {
+                greenlift_ledger::Answerer {
                     actor,
                     person_quote: None,
-                    recorded_via: crate::ledger::RecordedVia::Cli,
+                    recorded_via: greenlift_ledger::RecordedVia::Cli,
                 },
                 None,
                 contained,
@@ -2131,7 +2132,7 @@ argv = ["true"]
             State::NeedsReview,
             "review_findings",
             Some(true),
-            crate::ledger::Actor::Orchestrator,
+            greenlift_ledger::Actor::Orchestrator,
         );
         let record = only_record(&fixture).expect("a record");
         assert!(record.accepted_without_escalation);
@@ -2322,25 +2323,25 @@ argv = ["true"]
         fixture.dispatched("run-a", "implementation", "initial");
         fixture
             .ledger
-            .record_transition(&crate::ledger::Transition {
+            .record_transition(&greenlift_ledger::Transition {
                 run_id: run_id("run-a"),
                 attempt_id: None,
                 from_state: Some(State::Verifying),
                 to_state: State::NeedsReview,
                 reason: "review_findings".into(),
                 detail: None,
-                at: crate::ledger::now_rfc3339(),
+                at: greenlift_ledger::now_rfc3339(),
             })
             .expect("raise");
         fixture
             .ledger
             .resolve_decision(
                 &run_id("run-a"),
-                &crate::ledger::DecisionAnswer {
+                &greenlift_ledger::DecisionAnswer {
                     resolution: Reason::DecisionApproved,
-                    actor: crate::ledger::Actor::Person,
+                    actor: greenlift_ledger::Actor::Person,
                     person_quote: None,
-                    recorded_via: crate::ledger::RecordedVia::Cli,
+                    recorded_via: greenlift_ledger::RecordedVia::Cli,
                     note: None,
                     successor_run: None,
                     from_state: State::NeedsReview,

@@ -10,8 +10,8 @@ use std::process::{Output, Stdio};
 
 use greenlift_core::ids::{DispatchId, RunId, TaskId};
 use greenlift_core::test_support::short_temp_dir;
-use relais::ledger::Ledger;
-use relais::route::RoutedBy;
+use greenlift_ledger::Ledger;
+use greenlift_ledger::RoutedBy;
 
 const BIN: &str = env!("CARGO_BIN_EXE_relais");
 const DISPATCH: &str = "d-1";
@@ -169,7 +169,7 @@ fn stopped_after_usage_books_only_the_remaining_delta() {
     // What the runner books when `stopped` arrives (the runner's own path
     // is `runner::tests::stopped_after_per_turn_usage_books_only_the_rest_in_one_phase`):
     // the dispatch's whole usage, under the dispatch's own id.
-    let template = relais::ledger::UsageEvent {
+    let template = greenlift_ledger::UsageEvent {
         event_id: DISPATCH.into(),
         run_id: RunId::from_stored("run-u"),
         attempt_id: None,
@@ -191,7 +191,7 @@ fn stopped_after_usage_books_only_the_remaining_delta() {
         harness: None,
     };
     let delta = ledger
-        .record_usage_delta(&template, &[], relais::ledger::Booking::Final)
+        .record_usage_delta(&template, &[], greenlift_ledger::Booking::Final)
         .expect("book")
         .expect("something new");
     assert_eq!(delta.input_tokens, Some(40));
@@ -201,7 +201,7 @@ fn stopped_after_usage_books_only_the_remaining_delta() {
     );
     assert_eq!(world.booked_input(), 100);
     assert!(ledger
-        .record_usage_delta(&template, &[], relais::ledger::Booking::Final)
+        .record_usage_delta(&template, &[], greenlift_ledger::Booking::Final)
         .expect("book")
         .is_none());
 }

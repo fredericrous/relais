@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use rusqlite::{params, OptionalExtension, Transaction};
 
-use crate::route::RoutedBy;
+use crate::RoutedBy;
 use greenlift_core::contract::TaskContract;
 use greenlift_core::ids::{PackageId, RunId, TaskId, TrialId};
 use greenlift_core::lifecycle::{RunPurpose, State, UsagePhase};
@@ -15,6 +15,14 @@ use super::error::{parse_routed_by, parse_run_purpose, parse_state, parse_tier};
 use super::task_types;
 use super::transitions::{stamp_driver, PROJECTED_STATUS};
 use super::{Ledger, LedgerError, Result};
+
+/// The one field of a stored receipt the ledger reads: the policy hash. The
+/// receipt itself belongs to `verify`, a crate above this one, so the read
+/// names the field and ignores the rest of the JSON.
+#[derive(serde::Deserialize)]
+struct ReceiptPolicyHash {
+    policy_hash: String,
+}
 
 /// How a task's row came to exist: minted for a fresh task, or
 /// reconstructed for a run that predates the task spine.
@@ -518,7 +526,7 @@ impl Ledger {
         self.record_evidence(
             published.run_id,
             Some(published.attempt_id),
-            crate::ledger::EvidenceKind::CandidatePatch,
+            crate::EvidenceKind::CandidatePatch,
             published.patch_path,
             Some(published.patch_sha256),
         )?;
@@ -841,8 +849,8 @@ impl Ledger {
 
     /// Every attempt of a run with the state it finished in and the
     /// candidate it kept, by attempt index: what a test of an ending reads.
-    #[cfg(test)]
-    pub(crate) fn attempt_endings(&self, id: &RunId) -> Result<Vec<(u32, String, Option<String>)>> {
+    #[cfg(any(test, feature = "testing"))]
+    pub fn attempt_endings(&self, id: &RunId) -> Result<Vec<(u32, String, Option<String>)>> {
         let mut statement = self.conn.prepare(
             "SELECT attempt_index, state, candidate_sha FROM attempts
               WHERE run_id = ?1 ORDER BY attempt_index, id",
@@ -1224,7 +1232,7 @@ impl Ledger {
             .optional()?;
         receipt_json
             .map(|json| {
-                serde_json::from_str::<crate::verify::Receipt>(&json)
+                serde_json::from_str::<ReceiptPolicyHash>(&json)
                     .map(|receipt| receipt.policy_hash)
                     .map_err(|e| LedgerError::Corrupt {
                         what: format!("the receipt of task {task_id}"),

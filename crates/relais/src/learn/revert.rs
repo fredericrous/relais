@@ -34,7 +34,7 @@ use std::time::{Duration, Instant};
 use chrono::{DateTime, TimeDelta, Utc};
 
 use crate::learn::salvage::{self, Containment, Direction};
-use crate::ledger::{Ledger, LedgerError, RevertCandidate};
+use greenlift_ledger::{Ledger, LedgerError, RevertCandidate};
 use greenlift_policy::outcome::{Outcome, OutcomeDetail, OutcomeKind, Strategy};
 
 /// Runs that ended longer ago than this are not looked at.
@@ -683,9 +683,9 @@ fn inspect_candidate(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ledger::{EvidenceKind, Transition};
     use greenlift_core::ids::{RunId, TaskId};
     use greenlift_core::lifecycle::{Reason, State, UsagePhase};
+    use greenlift_ledger::{EvidenceKind, Transition};
     use std::path::PathBuf;
 
     fn inspect(repo: &Path, patch: &Path, ended_at: DateTime<Utc>, meter: &mut Meter) -> Finding {
@@ -829,7 +829,7 @@ mod tests {
             self.commit(date, "land the candidate")
         }
 
-        fn reverted_rows(&self) -> Vec<crate::ledger::StoredOutcome> {
+        fn reverted_rows(&self) -> Vec<greenlift_ledger::StoredOutcome> {
             self.ledger
                 .outcomes_since("2000-01-01T00:00:00+00:00")
                 .unwrap()

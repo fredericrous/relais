@@ -84,8 +84,8 @@ impl Ledger {
 
     /// When the run's snapshot was saved: what a test orders it by against
     /// the run's transitions.
-    #[cfg(test)]
-    pub(crate) fn verification_snapshot_saved_at(&self, run_id: &RunId) -> Result<Option<String>> {
+    #[cfg(any(test, feature = "testing"))]
+    pub fn verification_snapshot_saved_at(&self, run_id: &RunId) -> Result<Option<String>> {
         Ok(self
             .conn
             .query_row(

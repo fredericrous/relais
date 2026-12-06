@@ -9,19 +9,19 @@ use super::outcome::operational;
 use super::outcome::CliError;
 use super::outcome::CliOutcome;
 use greenlift_core::ids::RunId;
+use greenlift_ledger::Ledger;
 use relais::learn::salvage::Containment;
-use relais::ledger::Ledger;
 use relais::runner::Reason;
 use relais::runner::State;
 use relais::shared_state::node;
 use relais::shared_state::SharedState;
 use std::sync::Arc;
 /// The CLI flags `--answer salvaged` reads, grouped because they answer
-/// one decision together (mirrors [`relais::ledger::DecisionAnswer`]).
+/// one decision together (mirrors [`greenlift_ledger::DecisionAnswer`]).
 pub(crate) struct SalvageAnswer<'a> {
-    pub(crate) actor: relais::ledger::Actor,
+    pub(crate) actor: greenlift_ledger::Actor,
     pub(crate) person_quote: Option<&'a str>,
-    pub(crate) recorded_via: relais::ledger::RecordedVia,
+    pub(crate) recorded_via: greenlift_ledger::RecordedVia,
     pub(crate) note: Option<&'a str>,
     pub(crate) criterion: Option<&'a str>,
     pub(crate) successor: Option<&'a str>,
@@ -93,7 +93,7 @@ pub(crate) fn salvage_command(
             ledger.record_salvage_contained(
                 run,
                 candidate_sha,
-                relais::ledger::Answerer {
+                greenlift_ledger::Answerer {
                     actor: answer.actor,
                     person_quote: answer.person_quote,
                     recorded_via: answer.recorded_via,

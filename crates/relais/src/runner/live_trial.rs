@@ -16,14 +16,14 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::ledger::{
-    Ledger, LedgerError, NewTrial, TrialCost, TrialOutcome, TrialUsage, LIVE_WORKTREE,
-};
 use crate::route::trial::{assign_trial, CandidateArm, DailyUsage, TrialAssignment, TrialInputs};
 use crate::route::{self, budget_rule, BudgetRule, CandidateRecipe};
 use greenlift_core::contract::TaskContract;
 use greenlift_core::ids::{IdError, IdSource, RunId, TaskId, TrialId};
 use greenlift_core::money::CostCompleteness;
+use greenlift_ledger::{
+    Ledger, LedgerError, NewTrial, TrialCost, TrialOutcome, TrialUsage, LIVE_WORKTREE,
+};
 use greenlift_policy::policy::{
     grant_key, MachineSettings, RepoIdentity, RepoPolicy, TrialEnvelope,
 };
@@ -1198,7 +1198,7 @@ mod tests {
         }
         let trial_id = TrialId::from_stored("trial-arm");
         ledger
-            .insert_replay_trial(&crate::ledger::NewReplayTrial {
+            .insert_replay_trial(&greenlift_ledger::NewReplayTrial {
                 trial_id: &trial_id,
                 task_id: &task,
                 source_run_id: &source,

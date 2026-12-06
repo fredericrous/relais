@@ -313,14 +313,14 @@ fn union(mut list: Vec<String>, extra: &[String]) -> Vec<String> {
 /// once from the `outcome` column; a stronger outcome never reaches the
 /// rank-0 rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RankZeroOutcome {
+pub enum RankZeroOutcome {
     Answered,
     Unknown,
 }
 
 impl RankZeroOutcome {
     /// The rank-0 outcome the merge rules cover for `text`, if any.
-    pub(crate) fn parse(text: &str) -> Option<Self> {
+    pub fn parse(text: &str) -> Option<Self> {
         match text {
             "answered" => Some(Self::Answered),
             "unknown" => Some(Self::Unknown),

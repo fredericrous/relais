@@ -1,6 +1,6 @@
 /// Additive migrations, in order. Existing steps are never edited; a new
 /// step appends. `schema_migrations` records what applied.
-pub(in crate::ledger) const MIGRATIONS: &[(&str, &str)] = &[
+pub(crate) const MIGRATIONS: &[(&str, &str)] = &[
     (
         "v1",
         r#"
