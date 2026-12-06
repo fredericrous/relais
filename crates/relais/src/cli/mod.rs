@@ -1,3 +1,4 @@
+// holds-until: 2027-01-06 — clap's single Command tree and its dispatch grow with each subcommand; splitting them is its own refactor, not this flag's
 //! The binary's module tree. Not part of the library.
 
 pub(crate) mod coordinator;
@@ -750,7 +751,14 @@ pub(crate) enum ProgrammeCommand {
         /// current directory)
         #[arg(long)]
         dir: Option<PathBuf>,
-        /// Machine-readable output: {free, held_by_driver, fallback, pools}
+        /// Record this ticket map's unclaimed ready ticket count as demand,
+        /// so a standing map leaves slots for it; 0 clears it. The command's
+        /// only write. A standing or unapproved map records nothing and
+        /// warns; the answer still prints, exit 0
+        #[arg(long, value_name = "N")]
+        ready: Option<u32>,
+        /// Machine-readable output: {free, held_by_driver, fallback, pools,
+        /// priority, demand, cushion, yielded_to}
         #[arg(long)]
         json: bool,
     },
@@ -1603,6 +1611,7 @@ pub(crate) fn main() {
 
 /// Route one parsed invocation to its handler. Every handler returns the
 /// same pair, so the exit code is decided in exactly one place.
+// holds-until: 2027-01-06 — one match arm per subcommand; a split is its own refactor
 pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
     match command {
         Command::Doctor {
@@ -1986,8 +1995,8 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 resume,
                 format: Format::from_json_flag(json),
             }),
-            ProgrammeCommand::Capacity { dir, json } => {
-                programme_capacity_command(dir.as_deref(), Format::from_json_flag(json))
+            ProgrammeCommand::Capacity { dir, ready, json } => {
+                programme_capacity_command(dir.as_deref(), ready, Format::from_json_flag(json))
             }
             ProgrammeCommand::Release {
                 slug,

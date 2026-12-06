@@ -390,7 +390,19 @@ fn errors_and_json_contract() {
         .map(String::as_str)
         .collect();
     keys.sort_unstable();
-    assert_eq!(keys, ["fallback", "free", "held_by_driver", "pools"]);
+    assert_eq!(
+        keys,
+        [
+            "cushion",
+            "demand",
+            "fallback",
+            "free",
+            "held_by_driver",
+            "pools",
+            "priority",
+            "yielded_to"
+        ]
+    );
     let mut pool_keys: Vec<&str> = pool(&answer)
         .as_object()
         .expect("pool")
@@ -436,4 +448,188 @@ fn errors_and_json_contract() {
         text(&out.stderr)
     );
     assert!(out.stdout.is_empty());
+}
+
+impl World {
+    /// A second programme of the repository with `front_matter` on its map
+    /// and one open ticket, committed.
+    fn add_programme(&self, slug: &str, front_matter: &str) -> PathBuf {
+        let repo = self.root.join("alpha");
+        let dir = repo.join("docs/programmes").join(slug);
+        std::fs::create_dir_all(&dir).expect("programme dir");
+        std::fs::write(dir.join("map.md"), format!("{front_matter}{MAP}")).expect("map");
+        std::fs::write(dir.join("t1.md"), ticket("open", "Only")).expect("ticket");
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-q", "-m", slug]);
+        dir
+    }
+
+    fn capacity_in(&self, dir: &Path, extra: &[&str]) -> Output {
+        let mut args = vec!["capacity", "--dir", dir.to_str().expect("utf8")];
+        args.extend_from_slice(extra);
+        self.run(&args)
+    }
+
+    fn json_in(&self, dir: &Path) -> Value {
+        let out = self.capacity_in(dir, &["--json"]);
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+        serde_json::from_slice(&out.stdout).expect("stdout alone is the JSON object")
+    }
+
+    fn wants_dir(&self) -> PathBuf {
+        self.root.join("state/programme-wants")
+    }
+
+    fn want_files(&self) -> Vec<PathBuf> {
+        match std::fs::read_dir(self.wants_dir()) {
+            Ok(entries) => entries.map(|entry| entry.expect("entry").path()).collect(),
+            Err(_) => Vec::new(),
+        }
+    }
+}
+
+const STANDING: &str = "+++\nstatus = \"standing\"\n+++\n";
+
+#[test]
+fn a_ticket_maps_ready_count_is_demand_for_a_standing_map() {
+    let mut world = World::new("want");
+    world.cap = "4".to_string();
+    let standing = world.add_programme("f", STANDING);
+    let out = world.capacity(&["--ready", "3", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let answer: Value = serde_json::from_slice(&out.stdout).expect("json");
+    assert_eq!(answer["free"], 4, "a ticket map takes the host first");
+    assert_eq!(answer["priority"], "ticket");
+    assert_eq!(answer["demand"], 0);
+    assert_eq!(answer["cushion"], 0);
+    assert_eq!(answer["yielded_to"], serde_json::json!([]));
+    let files = world.want_files();
+    assert_eq!(files.len(), 1, "{files:?}");
+    let record: Value =
+        serde_json::from_str(&std::fs::read_to_string(&files[0]).expect("record")).expect("json");
+    assert_eq!(record["slug"], "p");
+    assert_eq!(record["ready"], 3);
+
+    let answer = world.json_in(&standing);
+    assert_eq!(answer["priority"], "standing");
+    assert_eq!(answer["demand"], 3);
+    assert_eq!(answer["cushion"], 1);
+    assert_eq!(answer["yielded_to"], serde_json::json!(["p"]));
+    assert_eq!(answer["free"], 1);
+    let out = world.capacity_in(&standing, &[]);
+    assert!(
+        text(&out.stderr).contains("relais: 3 slots left for ticket demand (p)"),
+        "{}",
+        text(&out.stderr)
+    );
+}
+
+#[test]
+fn a_standing_map_with_no_record_has_the_whole_host() {
+    let world = World::new("nowant");
+    let standing = world.add_programme("f", STANDING);
+    let answer = world.json_in(&standing);
+    assert_eq!(answer["free"], 3);
+    assert_eq!(answer["demand"], 0);
+    assert_eq!(answer["cushion"], 0);
+    assert_eq!(answer["yielded_to"], serde_json::json!([]));
+}
+
+#[test]
+fn ready_zero_deletes_the_record() {
+    let world = World::new("zero");
+    let out = world.capacity(&["--ready", "2"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(world.want_files().len(), 1);
+    let out = world.capacity(&["--ready", "0"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(world.want_files().is_empty());
+}
+
+#[test]
+fn a_map_that_is_not_runnable_writes_nothing_and_warns() {
+    let world = World::new("proposed");
+    for status in ["proposed", "abandoned"] {
+        let dir = world.add_programme(status, &format!("+++\nstatus = \"{status}\"\n+++\n"));
+        let out = world.capacity_in(&dir, &["--ready", "2"]);
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+        assert!(world.want_files().is_empty(), "{status}");
+        assert!(
+            text(&out.stderr).contains("records no demand"),
+            "{status}: {}",
+            text(&out.stderr)
+        );
+    }
+}
+
+#[test]
+fn a_standing_map_given_ready_writes_nothing_and_warns() {
+    let world = World::new("standing-ready");
+    let standing = world.add_programme("f", STANDING);
+    let out = world.capacity_in(&standing, &["--ready", "2"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(world.want_files().is_empty());
+    assert!(
+        text(&out.stderr).contains("is standing and records no demand; omit --ready"),
+        "{}",
+        text(&out.stderr)
+    );
+}
+
+#[test]
+fn an_approved_or_legacy_map_writes_and_a_done_map_does_not() {
+    let world = World::new("statuses");
+    let approved = world.add_programme(
+        "ap",
+        "+++\nstatus = \"approved\"\napproved = \"2026-12-06\"\n+++\n",
+    );
+    let done = world.add_programme(
+        "dn",
+        "+++\nstatus = \"done\"\napproved = \"2026-12-06\"\n+++\n",
+    );
+    world.capacity(&["--ready", "1"]);
+    world.capacity_in(&approved, &["--ready", "1"]);
+    assert_eq!(world.want_files().len(), 2);
+    let out = world.capacity_in(&done, &["--ready", "1"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(world.want_files().len(), 2);
+}
+
+#[test]
+fn a_read_only_want_directory_still_answers() {
+    let world = World::new("readonly");
+    std::fs::create_dir_all(world.wants_dir()).expect("dir");
+    std::fs::set_permissions(world.wants_dir(), std::fs::Permissions::from_mode(0o500))
+        .expect("chmod");
+    if std::fs::write(world.wants_dir().join("probe"), "x").is_ok() {
+        return; // root ignores the mode: nothing to check here
+    }
+    let out = world.capacity(&["--ready", "2"]);
+    std::fs::set_permissions(world.wants_dir(), std::fs::Permissions::from_mode(0o700))
+        .expect("chmod back");
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "3\n");
+    assert!(
+        text(&out.stderr).contains("relais: warning:"),
+        "{}",
+        text(&out.stderr)
+    );
+}
+
+#[test]
+fn a_corrupt_young_record_warns_even_with_json() {
+    let world = World::new("corrupt");
+    let standing = world.add_programme("f", STANDING);
+    std::fs::create_dir_all(world.wants_dir()).expect("dir");
+    let record = world.wants_dir().join("x-broken.json");
+    std::fs::write(&record, "{").expect("record");
+    let out = world.capacity_in(&standing, &["--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let stderr = text(&out.stderr);
+    assert!(
+        stderr.contains("unreadable want record; delete it with: rm "),
+        "{stderr}"
+    );
+    let answer: Value = serde_json::from_slice(&out.stdout).expect("json");
+    assert_eq!(answer["demand"], 1);
 }

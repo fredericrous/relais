@@ -61,3 +61,16 @@ fn drive_step_stop_keeps_the_approved_date_when_it_sets_done() {
     assert!(stop.contains("approved"), "{stop}");
     assert!(stop.contains("git log --diff-filter=A"), "{stop}");
 }
+
+#[test]
+fn drive_step_two_records_ticket_demand_and_clears_it() {
+    let step = between(
+        SKILL,
+        "2. **Claim what can start now.**",
+        "3. **Launch the sessions**",
+    );
+    assert!(step.contains("--ready <n>"), "step 2 passes --ready");
+    assert!(step.contains("--ready 0"), "the drive clears its demand");
+    assert!(step.contains("unexpected argument"), "older relais retry");
+    assert!(step.contains("yielded_to"), "step 2 reads yielded_to");
+}
