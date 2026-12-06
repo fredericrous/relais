@@ -69,7 +69,6 @@ pause = { reason = "laptop saturated; follow-ups wait for the cluster", until = 
   decisions, then move the two prose pauses into the key. An older binary
   reads the key as invalid, which holds the drive.
 
-Tickets: [t13](t13-pause-key-and-resolver.md),
-[t14](t14-readers-honour-a-pause.md),
-[t15](t15-watcher-holds-a-paused-driver.md),
+Tickets: [t13](t13-pause-key-and-resolver.md) (parser, resolver and every
+reader, re-charted 2026-12-06 from t13 to t15),
 [t16](t16-move-the-follow-ups-pauses.md).

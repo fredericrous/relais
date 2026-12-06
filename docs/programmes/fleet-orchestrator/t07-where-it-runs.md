@@ -39,4 +39,24 @@ gist: both: a deterministic relais tick (the watcher grown) acts on every rule t
 - **Restart:** launchd's interval on the laptop, a Deployment on the
   cluster; a stale `last-tick` shows in the digest.
 
-Build: [t24](t24-loop-judge-session.md), [t25](t25-orchestrator-in-a-pod.md).
+Build: t24 (dropped 2026-12-06), t25 (dropped 2026-12-06).
+
+### Revised 2026-12-06
+
+decided-by: person, 2026-12-06 ("use the model efficiently and do not code
+what we do not need").
+
+gist: the tick alone, no `/loop` session: the relais tick is the driver of every programme and calls one short fresh `claude -p` per event that needs judgement, through relais's model choice; the digest is plain code; launchd on the laptop, the cluster later.
+
+- **The tick:** everything t07 gave it, plus the drive loop's bookkeeping
+  (t27).
+- **The model:** a fresh `claude -p` per event (a report to fold, a session
+  that ended without one, a headless session found waiting), with the
+  ticket and the event as its whole context, small model for a clean
+  `DONE`, larger for `HELD` or no report. No long-lived session, so no
+  restart, no 20 min poll and no context hand-off.
+- **Digest:** a summary of the action log written by code.
+- **Where:** launchd on the laptop. The pod is fog until the cluster
+  programmes land.
+
+Build: [t27](t27-tick-drives-programmes.md).

@@ -56,4 +56,9 @@ gist: a per-programme driver lease, `<claims>/<repo>/<slug>/driver.lease`, taken
 - **Limit:** the lease is host-local; drivers on two hosts (cluster) are not
   covered: see fog.
 
-Ticket: [t17](t17-driver-lease.md).
+Ticket: t17 (dropped 2026-12-06).
+
+Superseded 2026-12-06 (re-chart): the tick is the only driver, under the
+programme lock it already takes, and the skill's drive runs the same tick
+code for one map, so no lease is built (t17 dropped). See
+[t27](t27-tick-drives-programmes.md).

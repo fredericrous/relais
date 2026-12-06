@@ -5,21 +5,26 @@ status = "open"
 blocked_by = ["t04-when-it-starts-a-drive"]
 repos = ["relais"]
 +++
-# relais orchestrator stop and start
+# relais orchestrator stop and start, and a spend ceiling that trips stop
 
 ## Question
 
 Add `relais orchestrator stop` and `start` (t04): a stop file under the
-relais state directory that the tick reads before any drive start or
-resume; alerts still flow; running sessions are untouched. `relais
-orchestrator status` says stopped or running, since when, and by whom.
+relais state directory that the tick reads before any session start,
+resume or model run; pages still go out; running sessions are untouched.
+Add a daily spend ceiling for everything the tick starts, read from
+relais's own run accounting: when the day's spend passes it, the tick
+writes the stop file with the reason and pages once. Which figure relais
+already records per session, and what the ceiling defaults to, is part of
+the work; follow-ups f51's interactive spawn cap is the precedent.
 
 ## Look at
 
 - t04's Resolution; `crates/relais/src/cli/` for the subcommand layout;
-  `cli/programme/watch.rs` `resume_driver`.
+  relais's cost accounting; follow-ups f51.
 
 ## Answer looks like
 
-A merged change; with the stop file present, a killed scratch driver is not
-resumed and is resumed within a minute of `start`.
+A merged change; with the stop file present a killed scratch session is not
+resumed, and is within one tick of `start`; a ceiling set below a scratch
+run's cost writes the stop file with its reason.

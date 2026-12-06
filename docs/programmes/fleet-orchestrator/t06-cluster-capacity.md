@@ -45,6 +45,6 @@ gist: the host has all three (capacity, launch, watch); the cluster has none yet
 Gaps and owners: pod launcher, homelab-offload t02 (open); cluster
 liveness, homelab-offload t16 (open); cross-node claims, an-t09 (open);
 trust bootstrap for ephemeral containers, an-t33. Unowned, filed here:
-[t11](t11-cluster-capacity-at-runtime.md) and
-[t12](t12-headless-onboarding-refusal.md). `capacity.rs` cites "drive-only
+t11 (dropped 2026-12-06) and
+t12 (dropped 2026-12-06). `capacity.rs` cites "drive-only
 t12" for the pod launcher; the owner is homelab-offload t02 (inferred).

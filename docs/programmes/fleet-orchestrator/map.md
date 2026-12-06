@@ -6,55 +6,76 @@ approved = "2026-12-06"
 
 ## Destination
 
-A supervisor outside any Claude session keeps every Claude session moving,
-on this host and on the homelab cluster. It notices a dead, silent or
-waiting driver or root session, resumes or relays what is safe to, and
-alerts the person on the rest. When slots free up, here or on the cluster,
-it starts the next ready drive itself, unless a programme is paused, under
-an ADR that replaces ADR-0092's "starting a programme is the person's call".
+Every programme drives itself with no person in the loop. A relais tick,
+deterministic and outside any Claude session, is the driver of every
+approved or standing, unpaused programme: it refills ticket sessions from
+the frontier as slots free, frees and resumes dead sessions, and relays
+stuck `next:` lines. A model runs only when an event needs judgement (a
+ticket's report to fold into its map, a session that ended without one),
+as one short fresh `claude -p` with that ticket as its context. Session
+state comes from hooks, so nothing waits out a timer to learn it. The
+person reads one daily digest, is paged only for what nothing else can
+do, and holds a kill switch and a spend ceiling. An ADR replaces
+ADR-0092's "starting a programme is the person's call".
 
 ## Notes
 
 - Asked by the person on 2026-12-06: "an agent that is the orchestrator and
-  babysits all Claude sessions", root sessions included. The person chose
-  the full orchestrator (it starts drives), the cluster in scope, and this
-  map in relais.
-- Read first: ADR-0092 (`decisions/docs/adr/0092-drive-is-the-only-mode.md`),
-  the "Drive a programme" section of `claude-plugin/skills/programme/SKILL.md`,
-  and drive-only t17 and t22 (`docs/programmes/drive-only/`).
+  babysits all Claude sessions", root sessions included.
+- Re-charted 2026-12-06 at the person's request ("goal is full autonomy
+  without human, no need for so many or so long timers, use the model
+  efficiently, do not code what we do not need"). What changed:
+  - The drive loop's steps 0 to 3 and 5 to 7 (watch, frontier, capacity,
+    claim, launch, exit codes) are bookkeeping a model was executing from
+    prose. The tick runs them; a model is called per event (t27). This
+    drops the driver lease (t17), the long-lived headless driver and its
+    200k relay (t18), the tick-starts-a-driver ticket (t22) and the `/loop`
+    judge session (t24).
+  - Sessions with a terminal attached are left to the person, so the
+    clear-relay's outside submit (t20) is dropped.
+  - Session state is read from hooks (t26) instead of transcript age and
+    waits; t01 had read only signals from outside the process.
+  - The pause tickets t13 to t15 are one ticket (t13).
+  - The cluster tickets (t11, t12, t25) wait in `## Not yet specified`
+    until homelab agents-many-nodes an-t41 and homelab-offload t02 and t16
+    land.
+  - Dropped ids (t11, t12, t14, t15, t17, t18, t20, t22, t24, t25) are not
+    reused.
+- Read first: ADR-0092 (`decisions/docs/adr/0092-drive-is-the-only-mode.md`)
+  and the "Drive a programme" section of `claude-plugin/skills/programme/SKILL.md`.
 - What exists: the watcher of drive-only t22, a launchd job
   (`relais install --watcher --write`) that runs
-  `relais programme watch --all --end-dead --resume` every 60 s. It frees the
-  claims of dead sessions and resumes a dead driver at most once per 10 min.
-  It sees only sessions that hold a claim; root sessions hold none. It was
-  installed on this host on 2026-12-06 with relais 0.104.0 (the host had
-  run 0.102.0, without it).
+  `relais programme watch --all --end-dead --resume` every 60 s. It frees
+  the claims of dead sessions and resumes a dead driver. It sees only
+  sessions that hold a claim. It is the tick this map grows.
 - A pause today is prose at the top of a map's `## Handoff` (the relais
   and decisions follow-ups drives are paused until homelab
-  agents-many-nodes an-t05 closes). No tool reads it. An orchestrator that
-  starts drives must read a pause first, so [t03](t03-pause-is-machine-readable.md)
-  blocks any drive start.
-- Load: on 2026-12-05 the laptop ran 14 claude processes at load 56 to 332.
-  An orchestrator that starts work must not make that worse; capacity on
-  the cluster is the way out (agents-many-nodes, homelab-offload).
+  agents-many-nodes an-t41 closes). No tool reads it, so the tick cannot
+  start a drive before [t13](t13-pause-key-and-resolver.md) lands.
+- Load: on 2026-12-05 the laptop ran 14 claude processes at load 56 to
+  332. `greengate slots` is the one capacity figure; no second load rule.
 - Open follow-ups that sit in this space and stay where they are:
   follow-ups f68 (a failed resume is logged, SIGTERM'd drivers) and f69
   (launch status in the pane).
 
 ## Decisions so far
 
+- t02, t04, t07 revised by the person on 2026-12-06 (see each
+  Resolution's "Revised" part): the tick drives, a model runs per event,
+  attached sessions are the person's, no load rule beside slots.
+
 ## Not yet specified
 
-- The spend ceiling across drives the orchestrator starts: follow-ups f51
-  caps interactive spawns; whether that cap or a new one bounds a whole
-  fleet of drives is open until t04 says how many drives run at once.
-- The driver lease of t17 is host-local: what the orchestrator does when two hosts (this laptop and a cluster pod)
-  both see the same dead session.
-- Which map the `/loop` session (t24) files its findings in: this one, the
-  repository's follow-ups, or the map of the programme concerned.
+- The cluster as a second target: a runtime capacity figure (was t11),
+  trust for a fresh headless session in a container (was t12, also
+  agents-many-nodes an-t33), and a tick in a pod (was t25). Re-chart once
+  agents-many-nodes an-t41 and homelab-offload t02 (pod launcher) and t16
+  (cluster liveness) close; the launcher trait is already the seam.
+- With a tick on two hosts, which one owns a programme.
 
 ## Out of scope
 
 - Sessions of other agents than Claude Code (Codex, local models).
 - Supervisors for Linux or Windows hosts: launchd on this Mac, and the
-  cluster's own scheduler, are the two places it runs.
+  cluster's own scheduler later, are the places it runs.
+- A long-lived Claude session that supervises the fleet.

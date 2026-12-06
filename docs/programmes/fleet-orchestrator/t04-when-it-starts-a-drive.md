@@ -47,4 +47,20 @@ gist: it starts a drive for an approved or standing, unpaused map with a ready d
   target reads: no new drive, no resume, alerts still flow; `relais
   orchestrator start` lifts it. Running sessions are left alone.
 
-Build: [t22](t22-tick-starts-drives.md), [t23](t23-orchestrator-stop-start.md).
+Build: t22 (dropped 2026-12-06), [t23](t23-orchestrator-stop-start.md).
+
+### Revised 2026-12-06
+
+decided-by: person, 2026-12-06 (re-chart toward full autonomy).
+
+gist: no driver sessions to count: the tick drives every eligible programme in t04's order and starts ticket sessions while `greengate slots` has room; the load rule is dropped; the kill switch stays and gains a spend ceiling.
+
+- **Eligible and order:** unchanged.
+- **Concurrency:** the tick is the driver, so "1 orchestrator driver on
+  the laptop" is moot. Ticket sessions start while `relais programme
+  capacity` reports free slots, in t04's order across programmes. The
+  "none above 2x cores load" rule is dropped: slots are the one figure.
+- **Kill switch:** unchanged, plus a spend ceiling that trips it
+  ([t23](t23-orchestrator-stop-start.md)).
+
+Build: [t27](t27-tick-drives-programmes.md), [t23](t23-orchestrator-stop-start.md).

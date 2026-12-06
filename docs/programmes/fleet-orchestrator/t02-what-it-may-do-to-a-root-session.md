@@ -30,7 +30,7 @@ gist: an attached session is acted on only after 60 min idle with a pending `nex
   (nothing outside can type into a terminal session), and logs it to the
   digest. Otherwise an attached session is only alerted on. The person chose
   this over "never act" (recommended). How the plugin receives the request
-  is [t20](t20-clear-relay-takes-an-outside-submit.md).
+  is t20 (dropped 2026-12-06).
 - **Stuck relay, source session dead or detached:** start a fresh headless
   `claude -p` on the `next:` prompt in the same cwd, at most once per line,
   and post it to the digest.
@@ -44,5 +44,26 @@ gist: an attached session is acted on only after 60 min idle with a pending `nex
   `disarm`) is read before any submit or fresh start; a line already
   submitted, or disarmed by a `turn-started`, is left alone.
 
-Build: [t20](t20-clear-relay-takes-an-outside-submit.md),
+Build: t20 (dropped 2026-12-06),
 [t21](t21-tick-watches-root-sessions.md).
+
+### Revised 2026-12-06
+
+decided-by: person, 2026-12-06 ("goal is full autonomy without human, no
+need for so many or so long timers").
+
+gist: a session with a terminal attached is the person's and is never acted on or paged for; a dead root session is resumed headless at once, then after 1 and 5 min, then given up; a stuck relay of a dead or detached session starts one fresh headless session; a headless session never waits on the person.
+
+- **Attached terminal:** left alone; its state goes to the digest only.
+  The 60 min idle submit and t20 are dropped.
+- **Dead root session:** resume headless at once, retry after 1 min and
+  5 min, then stop and page once. Replaces "once per 10 min, 3 in 24 h".
+- **Stuck relay, source dead or detached:** unchanged: one fresh headless
+  session per `next:` line, read against the clear-relay log first.
+- **Waiting on the person:** a headless session the tick starts runs with
+  bypass permissions under greenbelay's guards and no `AskUserQuestion`,
+  so it cannot wait. A headless root session found waiting (t26's hook) is
+  handed to a model run that answers it or holds it. The 15 and 30 min
+  alert waits are dropped.
+
+Build: [t21](t21-tick-watches-root-sessions.md), [t26](t26-session-state-hook.md).

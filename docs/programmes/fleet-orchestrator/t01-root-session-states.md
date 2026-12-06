@@ -67,3 +67,9 @@ gist: registry + transcript tail + clear-relay log tell apart working, idle, sil
 - Not read: greenbelay's own registry reader
   (`greenbelay-guard/src/host_session.rs`); t02 should read it before
   choosing a second reader.
+
+Revised 2026-12-06 (re-chart): this read only signals from outside the
+process and missed Claude Code's own hooks. A Stop, Notification,
+UserPromptSubmit and SessionEnd hook can write each state as it happens,
+which also separates a permission prompt from a long tool call. Build:
+[t26](t26-session-state-hook.md).

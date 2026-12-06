@@ -61,4 +61,9 @@ gist: a `claude -p` process waits for its background tasks and starts a new turn
 - Odd but immaterial: the probe's assistant messages named sonnet while
   `modelUsage` named haiku.
 
-Ticket: [t18](t18-headless-driver-relay.md).
+Ticket: t18 (dropped 2026-12-06).
+
+Superseded 2026-12-06 (re-chart): no driver session stays alive; the tick
+drives and a model runs once per event, so the 200k relay is not built
+(t18 dropped). The measurement still holds for any headless session. See
+[t27](t27-tick-drives-programmes.md).
