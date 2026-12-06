@@ -42,5 +42,6 @@ The crate `greenlift-verify` (`crates/greenlift-verify`) holds `verify` (with `h
 - **Gate:** `check-module-cycles.py` reads the crate (`MEMBERS`): no cycle.
 - **Files over 700 non-blank production lines**, all listed in t01 and unchanged: `verify/mod.rs` (3451), `verify/heavy.rs` (1761); `verify/heavy/tests.rs` (3232) is test-only.
 - **Rebuild after a one-line edit** (`cargo build -p relais --tests`, comment appended, `greengate slots` showing 0 of 3 held, load about 5): `verify/mod.rs` 9.8 s then 9.8 s, `runner/mod.rs` 9.0 s. All at or under the 10 s target, on a host that was quiet by the slot measure but not idle; t18 re-measures on a truly quiet host.
-- **Tests:** the commit gate ran the whole suite green (32 checks passed); `greenspotter-size` reports the moved functions' lengths as a warning only, as on main.
+- **Checks:** `cargo check --workspace --all-targets` exit 0; `cargo test -p greenlift-verify --doc` 1 passed (the `end.rs` `compile_fail`); the key test `tool_versions_key_a_baseline_as_their_json_object_does` passed; the commit gate's `cargo-test`, clippy and fmt checks passed on the cut commit (32 checks; the suite ran inside it). `greenspotter-size` reports the moved functions' lengths as a warning only, as on main.
+- **Dependencies:** `quick-xml` and `globset` left relais's manifest with their last caller.
 - **Not done:** a live before/after capture of a `relais verify` run; the moved files differ from main only in the `baseline_key` signature and the repointed paths. A literal key captured from `origin/main` was not pinned.

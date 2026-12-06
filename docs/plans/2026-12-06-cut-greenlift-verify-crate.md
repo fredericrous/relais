@@ -65,4 +65,14 @@ on top of crates 1-5. relais reaches it as `greenlift_verify::<module>::<item>`.
 ## Full reviews (reference)
 Round 1 (sonnet): all six approve-with-changes; shared asks: pin baseline_key bytes, state the rebuild pass rule, fix the end.rs doctest path. Round 2 backend: approve-with-changes; carried into implementation: a literal key captured from origin/main (the old and new code serialise the same Value, so the equivalence test stands in), tidy the Changes step 1 sentence.
 
+## Observed
+- `cargo check --workspace --all-targets` exit 0; `cargo build -p greenlift-verify` exit 0; `cargo fmt --all` clean; module-cycle script: no cycle. `cargo tree -p greenlift-verify --depth 1`: core, policy, admission, ledger, routing, chrono, globset, greenharness-slots, quick-xml, serde, serde_json, toml; no `relais`.
+- The commit gate ran the suite green (clippy, fmt, cargo-test). `cargo test -p greenlift-verify --doc`: 1 passed. The key test passed.
+- Rebuild after a one-line edit (`cargo build -p relais --tests`, 0 of 3 slots held, load about 5): `verify/mod.rs` 9.8 s, 9.8 s; `runner/mod.rs` 9.0 s.
+
+## Implementation review
+- implementation-review: round 1 approve-with-changes (relais still carried `quick-xml` and `globset`, `chrono` lacked a comment, verification recorded loosely: fixed).
+- backend, lang:rust, architect: approve, low findings only (literal key from origin/main, the extra `version()`, a doc line on `baseline_key`): carried, deliberate.
+
+
 <!-- panel: repos=relais adds=contract reviewers=backend,lang:rust,architect,po,tui,unix body-sha=3e5d168d5094 -->
