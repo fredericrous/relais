@@ -276,7 +276,8 @@ ticket; their recorded verdicts are the audit record.
    date; `overdue: false` does not tell today from later), and one the
    map's `## Handoff` or step 0 lists as held.
 2. **Claim what can start now.** Run `relais programme capacity --dir
-   <dir> --json` and read `free`: the host's slot cap less the programme's
+   <dir> --ready <n> --json`, where `<n>` counts the step 1 tickets this
+   driver could start now and has not claimed, and read `free`: the host's slot cap less the programme's
    tickets in flight (its live claims) and the slots other sessions hold;
    with no host slots it is 1 less the tickets in flight. A session waiting
    on a review still holds its claim, so it still counts. `free` already
@@ -301,10 +302,33 @@ ticket; their recorded verdicts are the audit record.
    - any other exit, or a 1 or 3 without those words: report the stderr
      line and stop.
 
-   Never start a ticket whose claim did not exit 0. With capacity 0 and
-   ready tickets left, wait (recheck every 2 minutes, at most 30 minutes,
-   printing `waiting: <n> ready, 0 slots free`), then report: no capacity
-   is not the end of the programme.
+   Never start a ticket whose claim did not exit 0.
+
+   **Ticket demand.** `--ready <n>` records this map's unclaimed ready
+   count as a want record, which a standing map (the follow-ups) reads: it
+   leaves that many slots free, and keeps 1 slot free while any ticket
+   driver is live with ready work (at a cap of 2 or more). A record not
+   refreshed for 5 minutes stops counting.
+   - After this round's claims, run capacity again with `--ready` set to
+     what is still unclaimed, so a launched ticket stops counting as
+     demand.
+   - While unclaimed ready work remains, rerun it every 2 minutes, also
+     while launched sessions run and past the 30-minute wait below: a
+     record left unrefreshed ages out.
+   - When the drive stops (step 7), run `relais programme capacity --dir
+     <dir> --ready 0` so its demand clears at once. A clear (step 6) keeps
+     the record: the next driver refreshes it.
+   - An exit 2 with `unexpected argument` on stderr means an older relais:
+     rerun without `--ready`, and print `ticket demand not recorded (upgrade
+     relais)` once per drive.
+   - On a standing map, `--ready` is ignored with a warning: pass none. Its
+     `--json` names the maps it leaves slots to in `yielded_to`.
+
+   With capacity 0 and ready tickets left, wait (recheck every 2 minutes,
+   at most 30 minutes, printing `waiting: <n> ready, 0 slots free`, and on
+   a standing map whose `yielded_to` is not empty, `waiting: <n> ready, 0
+   slots free (leaving slots to <slugs>)`), then report: no capacity is
+   not the end of the programme.
 3. **Launch the sessions**, one `relais programme launch <slug> <id>
    --dir <dir>` per claimed ticket, each as its own background Bash call in
    one message, so they run together. The command hands the driver's claim

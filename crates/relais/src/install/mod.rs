@@ -1552,7 +1552,8 @@ mod tests {
             "Skip a ticket whose `due` is after today",
             "never hold one back for a later clear",
             // drive-only t24: the host's own number, no constant 3.
-            "Run `relais programme capacity --dir <dir> --json` and read `free`",
+            "Run `relais programme capacity --dir <dir> --ready <n> --json`",
+            "and read `free`",
             "subtract nothing more",
             "relais programme launch <slug> <id> --dir <dir>",
             "A ticket session is never the driver's subagent",

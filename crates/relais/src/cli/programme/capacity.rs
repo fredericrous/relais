@@ -3,13 +3,17 @@
 //! the host slots relais's heavy commands queue on, and the judgement
 //! lives in [`relais::programme::capacity`]. It claims, writes to no
 //! programme and fetches nothing; the slots crate may create its own empty
-//! private slot directory, as every reader of it does.
+//! private slot directory, as every reader of it does. Its one write is
+//! `--ready <n>`: a ticket map's want record, which a standing map's answer
+//! reads ([`relais::programme::wants`]).
 
 use std::path::Path;
 
 use greenlift_policy::policy::MachineSettings;
-use relais::programme::capacity::{self, Capacity, Slots};
-use relais::programme::model::Status;
+use relais::programme::capacity::{self, Capacity, Demand, Priority, Slots};
+use relais::programme::claim::ClaimKey;
+use relais::programme::model::{MapStatus, Status};
+use relais::programme::wants::Wants;
 use relais::verify::{host_plan, host_queue_for, HostQueue};
 
 use super::{
@@ -120,6 +124,29 @@ fn read_slots(settings: &SlotSettings) -> Result<Slots, NoSlots> {
         .map_err(|error| NoSlots::Unusable(format!("reading {}: {error}", dir.display())))
 }
 
+/// At most this many slugs are named in the yielding line.
+const SLUGS_SHOWN: usize = 3;
+
+fn yielding_lines(answer: &Capacity) -> Vec<String> {
+    let mut lines = Vec::new();
+    if answer.demand > 0 {
+        let shown = answer.yielded_to.iter().take(SLUGS_SHOWN);
+        let mut slugs = shown.cloned().collect::<Vec<_>>().join(", ");
+        let more = answer.yielded_to.len().saturating_sub(SLUGS_SHOWN);
+        if more > 0 {
+            slugs.push_str(&format!(", +{more} more"));
+        }
+        lines.push(format!(
+            "relais: {} left for ticket demand ({slugs})",
+            answer.demand
+        ));
+    }
+    if answer.cushion > answer.demand {
+        lines.push("relais: 1 slot cushion for ready tickets".to_string());
+    }
+    lines
+}
+
 fn explain(answer: &Capacity, no_slots: Option<&NoSlots>) -> Vec<String> {
     if let Some(no_slots) = no_slots {
         let mut lines = vec![format!(
@@ -135,9 +162,10 @@ fn explain(answer: &Capacity, no_slots: Option<&NoSlots>) -> Vec<String> {
                 greenharness_slots::host::SLOTS_ENV
             ));
         }
+        lines.extend(yielding_lines(answer));
         return lines;
     }
-    answer
+    let mut lines: Vec<String> = answer
         .pools
         .iter()
         .map(|pool| {
@@ -151,10 +179,71 @@ fn explain(answer: &Capacity, no_slots: Option<&NoSlots>) -> Vec<String> {
                 pool.free
             )
         })
-        .collect()
+        .collect();
+    lines.extend(yielding_lines(answer));
+    lines
 }
 
-pub(crate) fn capacity_command(dir: Option<&Path>, format: Format) -> Result<CliOutcome, CliError> {
+/// A standing map's yield to the ticket maps' demand: their fresh want
+/// records. A record that cannot be listed yields nothing, with a warning.
+fn read_demand(key: &ClaimKey) -> Demand {
+    let Ok(state) = greenlift_core::paths::state_dir() else {
+        return Demand::default(); // claim_store() already failed on this before we got here
+    };
+    match Wants::in_state_dir(&state).fresh(key, now_unix()) {
+        Ok(fresh) => {
+            for path in &fresh.unreadable {
+                eprintln!(
+                    "relais: warning: {}: unreadable want record; delete it with: rm {}",
+                    path.display(),
+                    path.display()
+                );
+            }
+            Demand {
+                ready: fresh.ready,
+                cushion: u32::from(!fresh.slugs.is_empty()),
+                from: fresh.slugs,
+            }
+        }
+        Err(error) => {
+            eprintln!("relais: warning: {error}; leaving no slots for ticket demand");
+            Demand::default()
+        }
+    }
+}
+
+/// Record, or clear, this ticket map's want. A map that is not runnable
+/// records nothing and loses any record it had. A failure warns and the
+/// answer still prints.
+fn record_want(key: &ClaimKey, runnable: bool, ready: u32) {
+    let wants = match greenlift_core::paths::state_dir() {
+        Ok(state) => Wants::in_state_dir(&state),
+        Err(error) => {
+            eprintln!("relais: warning: --ready: {error}; no want recorded");
+            return;
+        }
+    };
+    let outcome = if !runnable {
+        eprintln!(
+            "relais: warning: --ready {ready}: map `{}` is not approved, so it records no demand",
+            key.slug
+        );
+        wants.clear(key)
+    } else if ready == 0 {
+        wants.clear(key)
+    } else {
+        wants.write(key, ready, now_unix())
+    };
+    if let Err(error) = outcome {
+        eprintln!("relais: warning: {error}; the want record is unchanged");
+    }
+}
+
+pub(crate) fn capacity_command(
+    dir: Option<&Path>,
+    ready: Option<u32>,
+    format: Format,
+) -> Result<CliOutcome, CliError> {
     let dir = match dir {
         Some(dir) => dir.to_path_buf(),
         None => std::env::current_dir().map_err(CliError::Cwd)?,
@@ -173,7 +262,34 @@ pub(crate) fn capacity_command(dir: Option<&Path>, format: Format) -> Result<Cli
     let flight = capacity::in_flight(&holds, &open);
     let (settings, settings_warning) = slot_settings();
     let slots = read_slots(&settings);
-    let answer = capacity::judge(&flight, slots.as_ref().map_err(NoSlots::why));
+    let priority = if programme.map.status() == Some(MapStatus::Standing) {
+        Priority::Standing
+    } else {
+        Priority::Ticket
+    };
+    let demand = match priority {
+        Priority::Standing => {
+            if let Some(ready) = ready {
+                eprintln!(
+                    "relais: warning: --ready {ready}: map `{}` is standing; it reads ticket demand and records none",
+                    key.slug
+                );
+            }
+            read_demand(&key)
+        }
+        Priority::Ticket => {
+            if let Some(ready) = ready {
+                record_want(&key, programme.map.runnable(), ready);
+            }
+            Demand::default()
+        }
+    };
+    let answer = capacity::judge(
+        &flight,
+        slots.as_ref().map_err(NoSlots::why),
+        priority,
+        &demand,
+    );
     // stderr first, so on a terminal the number is the last line. With
     // `--json` stderr carries only what a caller must not miss: the
     // fallback, and a machine.toml that could not be read.
