@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "done"
+status = "closed"
 blocked_by = ["t10-adr-0014-cap-amendment"]
 repos = ["relais"]
 +++
@@ -35,3 +35,15 @@ and lease liveness ride on it; only its count cap goes. This lands before the
 - No other class (model, indexing, training, remote) changes behaviour.
 - The Resolution says what the person accepted: the unsafe-directory case
   (t12) is still only a warning until t12 lands.
+
+## Resolution
+
+gist: the `HeavyLocal` count cap is gone; heavy runs share the host-slot queue.
+
+Merged in relais#678 (merge 564e94fa). The cap is removed and the
+`HeavyLocal` request stays. The host-slots-off heavy test now asserts both runs
+start with no wait; the coordinator test kept `HeavyLocal`. The only
+`Cargo.lock` change was the greenlift-policy 0.98.0 refresh, which the person
+signed off as a verification input. ADR-0021's two history lines were updated
+in greengate (greenharness/greengate#587, merge 5933a3d2). The unsafe-directory
+case stayed a warning until t12 (relais#679) made it loud.
