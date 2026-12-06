@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/relais-modularise/t16-crate-verify
 repos: [relais]
 adrs: [ADR-0075, ADR-0076, ADR-0080]
@@ -72,7 +72,7 @@ Round 1 (sonnet): all six approve-with-changes; shared asks: pin baseline_key by
 
 ## Implementation review
 - implementation-review: round 1 approve-with-changes (relais still carried `quick-xml` and `globset`, `chrono` lacked a comment, verification recorded loosely: fixed).
-- backend, lang:rust, architect: approve, low findings only (literal key from origin/main, the extra `version()`, a doc line on `baseline_key`): carried, deliberate.
+- backend, lang:rust, architect: approve, low findings only (literal key from origin/main, the extra `version()`, a doc line on `baseline_key`): carried, deliberate. Delta: approve (the lost `quick-xml` rationale comment is carried, optional).
 
 
 <!-- panel: repos=relais adds=contract reviewers=backend,lang:rust,architect,po,tui,unix body-sha=3e5d168d5094 -->
