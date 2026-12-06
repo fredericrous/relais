@@ -407,3 +407,36 @@ fn a_bad_model_override_refuses_naming_the_variable() {
         text(&out.stderr)
     );
 }
+
+#[test]
+fn a_drained_map_gets_one_closing_run_on_the_larger_model() {
+    let world = World::new("drained");
+    let dir = world.map_dir();
+    for id in ["t1", "t2", "t3", "t4"] {
+        let path = dir.join(format!("{id}.md"));
+        let text = std::fs::read_to_string(&path).expect("ticket");
+        std::fs::write(
+            &path,
+            text.replace("status = \"open\"", "status = \"closed\""),
+        )
+        .expect("close");
+    }
+    git(&world.repo(), &["commit", "-q", "-am", "close all"]);
+    git(&world.repo(), &["push", "-q", "origin", "main"]);
+    let out = world.drive(&[]);
+    let stdout = text(&out.stdout);
+    assert!(out.status.success(), "{stdout}\n{}", text(&out.stderr));
+    assert!(stdout.contains("event drained"), "{stdout}");
+    world.wait_for_runs(1);
+    assert!(
+        world.runs().starts_with("opus\tdrained"),
+        "{}",
+        world.runs()
+    );
+    let again = world.drive(&[]);
+    assert!(
+        !text(&again.stdout).contains("event drained"),
+        "{}",
+        text(&again.stdout)
+    );
+}
