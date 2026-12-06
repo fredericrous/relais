@@ -53,10 +53,10 @@ fn stop(state_dir: &Path, reason: Option<&str>) -> Result<CliOutcome, CliError> 
     let reason = orch::sanitize_reason(reason.unwrap_or("stopped by the person"));
     // The event first: a crash after it leaves an event and no stop, and the
     // next trip writes the stop again.
-    operational(
-        orch::append_event(state_dir, Source::Person, &reason),
-        "orchestrator stop: the events file",
-    )?;
+    // A failed append never holds the stop back: the switch engages first.
+    if let Err(error) = orch::append_event(state_dir, Source::Person, &reason) {
+        eprintln!("relais: could not append the kill-switch event: {error}");
+    }
     let stop = Stop {
         source: Source::Person,
         reason: reason.clone(),
@@ -99,8 +99,11 @@ fn start(state_dir: &Path, ceiling_micros: Option<i64>) -> Result<CliOutcome, Cl
     };
     let _lock = operational(orch::lock(state_dir), "orchestrator start: the lock")?;
     let Some(stop) = orch::stopped(state_dir) else {
-        if let (Some(limit), Some(spend)) = (ceiling_micros, spend) {
-            write_lift(state_dir, &today, spend.spend_micros, Some(limit))?;
+        if let Some(limit) = ceiling_micros {
+            // Spend unread: the lift records 0, so the ceiling is applied and
+            // a measured spend over it trips at the next tick.
+            let recorded = spend.map_or(0, |spend| spend.spend_micros);
+            write_lift(state_dir, &today, recorded, Some(limit))?;
             println!("not stopped");
             println!("ceiling for today: USD {:.2}", orch::usd(limit));
         } else {
@@ -298,7 +301,9 @@ pub(crate) fn tick_ceiling(state_dir: &Path, prices: PriceLoader) {
         spend.day.clone(),
     );
     if let Err(error) = orch::append_event(state_dir, Source::Ceiling, &stop.reason) {
-        eprintln!("relais: could not append the kill-switch event: {error}");
+        eprintln!(
+            "relais: could not append the kill-switch event ({error}): t19 will not see this trip"
+        );
     }
     if let Err(error) = orch::write_stop(state_dir, &stop) {
         eprintln!(
