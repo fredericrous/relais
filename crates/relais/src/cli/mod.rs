@@ -262,7 +262,7 @@ pub(crate) enum Command {
         /// `task-type` groups by the task's type (what kind of work it
         /// is); it is not `task-class`, which is the verification profile
         #[arg(long, value_enum)]
-        by: Option<relais::report::Dimension>,
+        by: Option<greenlift_report::report::Dimension>,
         /// Skip importing orchestration usage before rendering: the
         /// figure printed is whatever a previous `relais usage import`
         /// already put in the ledger, not a fresh pass over transcripts

@@ -4161,7 +4161,7 @@ fn unreported_usage_is_unknown_in_the_receipt_not_zero() {
         CostCompleteness::Unknown
     );
     assert_eq!(
-        crate::report::cost_line(receipt.cost, receipt.cost_completeness),
+        greenlift_report::report::cost_line(receipt.cost, receipt.cost_completeness),
         "at least $0.00004 (unknown: some usage was not reported)"
     );
     std::fs::remove_dir_all(&fixture.dir).ok(); // best-effort temp cleanup
@@ -5243,8 +5243,9 @@ fn changing_verification_inputs_is_reviewed_only_under_required() {
         "no transition explains a forced review: {reasons:?}"
     );
     // The report reads the same facts off the stored receipt.
-    let report = crate::report::runs_report(&fixture.ledger, "1970-01-01T00:00:00Z", None)
-        .expect("a report");
+    let report =
+        greenlift_report::report::runs_report(&fixture.ledger, "1970-01-01T00:00:00Z", None)
+            .expect("a report");
     assert!(
         report
             .render()

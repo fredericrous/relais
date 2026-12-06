@@ -397,7 +397,8 @@ fn report_counts_runs_over_budget() {
     let fixture = Fixture::new();
     let (_run, _) = over_budget_run(&fixture, Arc::new(AtomicBool::new(false)));
     let report =
-        crate::report::runs_report(&fixture.ledger, "1970-01-01T00:00:00Z", None).expect("report");
+        greenlift_report::report::runs_report(&fixture.ledger, "1970-01-01T00:00:00Z", None)
+            .expect("report");
     assert_eq!(report.review_over_budget, 1);
     assert!(report.render().contains("review over budget: 1 run(s)"));
     std::fs::remove_dir_all(&fixture.dir).ok();

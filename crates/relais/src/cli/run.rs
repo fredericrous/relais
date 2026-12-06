@@ -25,9 +25,9 @@ use greenlift_ledger::Ledger;
 use greenlift_policy::backend::Harness;
 use greenlift_policy::policy::MachineSettings;
 use greenlift_policy::policy::RepoPolicy;
+use greenlift_report::report;
 use greenlift_routing::learn::predict::RegistryPredictor;
 use greenlift_routing::route;
-use relais::report;
 use relais::runner::execute;
 use relais::runner::live_trial;
 use relais::runner::RunConfig;
@@ -206,6 +206,7 @@ pub(crate) fn release_intent_without_run(
     }
 }
 
+// holds-until: 2027-03-01 — an existing function; the t17 cut only repointed one path in it
 pub(crate) fn run_command(
     source: RunSource<'_>,
     revise: Option<&str>,
@@ -677,7 +678,7 @@ pub(crate) fn run_command(
                     // The code comes from the intent's scope delta, as the
                     // report counts it, never from the decision's note; one
                     // that cannot be read is said, never guessed.
-                    match relais::report::settle_code_of_intent(&intent.scope_delta) {
+                    match greenlift_report::report::settle_code_of_intent(&intent.scope_delta) {
                         Ok(code) => eprintln!("cancelled ({code}): {detail}"),
                         Err(e) => {
                             eprintln!("cancelled: {detail}");
@@ -804,7 +805,7 @@ mod tests {
     /// test paths alone a test widen, anything else the small rule.
     #[test]
     fn a_settled_run_names_its_rule_from_the_intent_not_the_note() {
-        use relais::report::settle_code_of_intent;
+        use greenlift_report::report::settle_code_of_intent;
         let delta = |paths: &[&str]| paths.iter().map(|p| p.to_string()).collect::<Vec<_>>();
         assert_eq!(
             settle_code_of_intent(&[]).expect("reads"),

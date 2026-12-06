@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = ["t16-crate-verify"]
 repos = ["relais"]
 +++
@@ -29,3 +29,17 @@ then the repointed callers.
 - No cycle: the new crate names none of the crates above it; `cargo tree -p greenlift-report` shows only its listed dependencies.
 - One-line-edit rebuild time in `verify/` and `runner/` re-measured with t01's method on a quiet host (`greengate slots` shows no holder), added to the Resolution against the 10 s target.
 - The full test suite passes; the Resolution lists what moved and the PR.
+
+## Resolution
+
+gist: `greenlift-report` holds `report` (with its seven children) on top of core, policy, admission, ledger, routing and verify; relais reaches it with no shim.
+
+The crate `greenlift-report` (`crates/greenlift-report`) holds the `report` module behind a `lib.rs` that lists it and a `version()`. Member dependencies are `greenlift-core`, `greenlift-policy`, `greenlift-admission`, `greenlift-ledger`, `greenlift-routing` and `greenlift-verify`; `cargo tree -p greenlift-report --depth 1 -e normal` adds only chrono, clap, serde and serde_json. relais reaches it as `greenlift_report::report::<item>`. Plan: `docs/plans/2026-12-06-cut-greenlift-report-crate.md`. PR: the branch `prog/relais-modularise/t17-crate-report`.
+
+- **One commit for the move and the repoint** (deviation, as t08 to t16 recorded): the move alone does not compile.
+- **No upward ties.** `report` already named only `greenlift_*` crates and `super`; no source line changed inside the moved files. `grep 'crate::' crates/greenlift-report/src` finds nothing.
+- **One tie kept on purpose:** `report::Dimension` derives `clap::ValueEnum` (the `--by` value of `relais report`), so the crate depends on `clap`, same version and features as relais. Follow-up: with a second consumer, move the derive to a mirror enum in `cli/report.rs` and drop `clap` here.
+- **Gate:** `check-module-cycles.py` reads the crate (`MEMBERS`): 54 modules, no cycle.
+- **Files over 700 non-blank production lines**, all over on `origin/main` too: `report/mod.rs` (4909 with its inline tests) and `report/harness.rs` (801). Neither grew.
+- **Checks:** the `report::` test count is 84 on `origin/main` and 84 in the crate; `Cargo.lock` gains only the new member; no `crate::report` or `relais::report` path is left. CLI parity: the `Dimension` derive and `cli/report.rs` are byte-identical to `origin/main` apart from the path of the type, and the `it` target's report tests pass; a binary-against-binary diff of `--help` was not run.
+- **Rebuild after a one-line edit in `verify/` and `runner/`: not measured** (see the plan's Observed); [t18](t18-quiet-rebuild-remeasure.md) re-measures the post-cut tree on a quiet host. The result does not gate this merge.

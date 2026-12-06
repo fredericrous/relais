@@ -1,0 +1,36 @@
+[package]
+name = "greenlift-report"
+description = "Reports for relais: the run, harness, holdout, reviewer and repair reports read from the ledger"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+# The layers below: ids and money (core), outcomes (policy), the protected-path
+# check (admission), the ledger, decision labels (routing) and the test-tree
+# matcher (verify).
+greenlift-core = { path = "../greenlift-core" }
+greenlift-policy = { path = "../greenlift-policy" }
+greenlift-admission = { path = "../greenlift-admission" }
+greenlift-ledger = { path = "../greenlift-ledger" }
+greenlift-routing = { path = "../greenlift-routing" }
+greenlift-verify = { path = "../greenlift-verify" }
+# Every report is a serde document.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Window and timestamp arithmetic; moved from relais, nothing new pulled.
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+# `Dimension` is a `--by` value of `relais report`, so it derives `ValueEnum`.
+clap = { version = "4", features = ["derive"] }
+
+[dev-dependencies]
+# `temp_dir` for the ledger fixtures the report tests open.
+greenlift-core = { path = "../greenlift-core", features = ["testing"] }
+greenlift-ledger = { path = "../greenlift-ledger", features = ["testing"] }
+
+[lints]
+workspace = true

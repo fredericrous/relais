@@ -189,7 +189,8 @@ fn a_clean_verify_dispatches_no_worker_and_persists_the_resolved_candidate() {
     assert!(!tree.contains("src/main.rs"), "{tree}");
 
     // `report` counts it as its own kind.
-    let report = crate::report::runs_report(&fixture.ledger, "1970-01-01", None).expect("report");
+    let report =
+        greenlift_report::report::runs_report(&fixture.ledger, "1970-01-01", None).expect("report");
     assert_eq!(report.runs.iter().filter(|run| run.verify).count(), 1);
     assert!(report.render().contains("verify runs: 1 of 2"));
     assert!(report

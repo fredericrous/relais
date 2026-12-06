@@ -266,8 +266,8 @@ fn a_running_run_counts_hours_to_the_given_now() {
     let now = chrono::DateTime::parse_from_rfc3339("2026-11-14T10:40:00+00:00")
         .expect("now")
         .with_timezone(&chrono::Utc);
-    let doc =
-        relais::report::runs_document(&ledger, "2026-11-01T00:00:00+00:00", now).expect("document");
+    let doc = greenlift_report::report::runs_document(&ledger, "2026-11-01T00:00:00+00:00", now)
+        .expect("document");
     let live = doc
         .runs
         .iter()
@@ -277,7 +277,7 @@ fn a_running_run_counts_hours_to_the_given_now() {
     let before = chrono::DateTime::parse_from_rfc3339("2026-11-14T08:00:00+00:00")
         .expect("before")
         .with_timezone(&chrono::Utc);
-    let doc = relais::report::runs_document(&ledger, "2026-11-01T00:00:00+00:00", before)
+    let doc = greenlift_report::report::runs_document(&ledger, "2026-11-01T00:00:00+00:00", before)
         .expect("document");
     let live = doc
         .runs

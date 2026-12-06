@@ -14,7 +14,7 @@ use greenlift_core::orchestration::TranscriptSource;
 use greenlift_core::paths;
 use greenlift_ledger::Ledger;
 use greenlift_ledger::OrchestrationUsageRow;
-use relais::report;
+use greenlift_report::report;
 use std::io::Write;
 use std::path::Path;
 

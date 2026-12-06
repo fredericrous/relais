@@ -8,7 +8,7 @@ use super::run::successor_process;
 use greenlift_core::ids::RunId;
 use greenlift_core::paths;
 use greenlift_ledger::Ledger;
-use relais::report;
+use greenlift_report::report;
 
 /// The successor intents a status shows: every pending one (a refused one
 /// carries its refusal and retry time, and the plugin waits for that time),
@@ -141,6 +141,7 @@ pub(crate) fn status_command(run_id: Option<&str>) -> Result<CliOutcome, CliErro
     }
 }
 
+// holds-until: 2027-03-01 — an existing function; the t17 cut only repointed one path in it
 pub(crate) fn explain_command(run_id: &str) -> Result<CliOutcome, CliError> {
     let ledger = open_ledger()?;
     let run = RunId::from_stored(run_id);
