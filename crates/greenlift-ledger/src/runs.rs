@@ -1343,6 +1343,39 @@ mod tests {
     use super::super::ModelPair;
     use super::*;
 
+    /// The policy hash reads one field of the stored receipt: extra fields
+    /// are tolerated, a receipt without the field is corrupt, and a task
+    /// with no receipt has no policy.
+    #[test]
+    fn task_policy_hash_reads_only_the_policy_hash_field() {
+        let (ledger, _dir) = temp_ledger();
+        let t = task("policy");
+        assert_eq!(ledger.task_policy_hash(&t).expect("none"), None);
+        ledger
+            .insert_run(&run("p-1"), "/r", None, &t, "rk")
+            .expect("run");
+        let put = |json: &str, at: &str| {
+            ledger
+                .conn
+                .execute(
+                    "INSERT OR REPLACE INTO receipts (run_id, receipt_json, hash, at)
+                     VALUES ('p-1', ?1, 'h', ?2)",
+                    [json, at],
+                )
+                .expect("receipt");
+        };
+        put(r#"{"policy_hash":"p","extra":1}"#, "2026-01-01T00:00:00Z");
+        assert_eq!(
+            ledger.task_policy_hash(&t).expect("hash"),
+            Some("p".to_string())
+        );
+        put("{}", "2026-01-02T00:00:00Z");
+        assert!(matches!(
+            ledger.task_policy_hash(&t),
+            Err(LedgerError::Corrupt { .. })
+        ));
+    }
+
     /// SPEC's task spine: a package run is not a task of its own, it
     /// inherits its root's — exercised through the public `insert_run`/
     /// `insert_child_run` API rather than a raw migration this time.

@@ -1,7 +1,7 @@
 //! The session router's tables (ledger step v20, SPEC §30): what `relais
 //! native router-observe` writes and what `router-state` and `relais
 //! report` read back. What a record means, and how one outcome ranks
-//! against another, is `crate::router`'s; a task row arrives here carrying
+//! against another, is `relais::router`'s; a task row arrives here carrying
 //! its rank. The one rule this module owns is the rank-0 merge: between
 //! `answered` and `unknown`, `unknown` wins in either arrival order, and a
 //! task with files is never `answered`.
