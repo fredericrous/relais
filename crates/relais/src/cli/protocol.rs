@@ -78,8 +78,12 @@ impl CliError {
     /// `relais run --protocol` before any run exists (SPEC §29).
     pub(crate) fn wire_code(&self) -> &'static str {
         match self {
-            CliError::Locate(relais::repo::LocateError::RepoWithoutPolicy(_)) => "no_policy",
-            CliError::Locate(relais::repo::LocateError::NotInRepository(_)) => "not_in_repository",
+            CliError::Locate(greenlift_verify::repo::LocateError::RepoWithoutPolicy(_)) => {
+                "no_policy"
+            }
+            CliError::Locate(greenlift_verify::repo::LocateError::NotInRepository(_)) => {
+                "not_in_repository"
+            }
             CliError::Read { what, .. } | CliError::Invalid { what, .. } => match *what {
                 "the repository policy" => "invalid_policy",
                 "the machine settings" => "invalid_machine_settings",

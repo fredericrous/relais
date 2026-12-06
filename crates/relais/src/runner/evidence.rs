@@ -7,10 +7,10 @@ use super::{
     review_record_of, AttemptContext, Candidate, PendingEvidence, Progress, Reason, RunEngine,
     RunError, RunOutcome, State, Terminal, ADMISSION_POLL,
 };
-use crate::verify::{self, Receipt, VerificationReport};
 use greenlift_admission::workspace::{self};
 use greenlift_ledger::{EvidenceKind, LedgerError};
 use greenlift_routing::route::Recipe;
+use greenlift_verify::verify::{self, Receipt, VerificationReport};
 
 impl<'a> RunEngine<'a> {
     /// Judge every dispatch the ledger still records as live for this

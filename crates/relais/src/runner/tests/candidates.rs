@@ -8,7 +8,7 @@ use std::sync::Mutex;
 
 use crate::context::candidates::{Candidate, CandidateList};
 use crate::context::GreentopoCli;
-use crate::verify::CandidatesRecord;
+use greenlift_verify::verify::CandidatesRecord;
 
 use super::review_parts::{answer_review_parts, parts_backend, run_stopped_over_budget};
 use super::*;
@@ -98,14 +98,17 @@ fn ruling_backend(
     (backend, prompts)
 }
 
-fn accepted(outcome: RunOutcome) -> Box<crate::verify::Receipt> {
+fn accepted(outcome: RunOutcome) -> Box<greenlift_verify::verify::Receipt> {
     let Terminal::Accepted(receipt) = outcome.terminal else {
         panic!("expected acceptance after the review, got {outcome:?}");
     };
     receipt
 }
 
-fn rulings_lines(fixture: &Fixture, receipt: &crate::verify::Receipt) -> Vec<serde_json::Value> {
+fn rulings_lines(
+    fixture: &Fixture,
+    receipt: &greenlift_verify::verify::Receipt,
+) -> Vec<serde_json::Value> {
     let path = fixture
         .artifacts
         .join(&receipt.run_id)
@@ -489,7 +492,7 @@ fn a_candidates_block_before_the_findings_line_changes_neither_verdict_nor_sever
 
 #[test]
 fn a_receipt_without_the_candidates_field_still_parses() {
-    let receipt = crate::verify::Receipt {
+    let receipt = greenlift_verify::verify::Receipt {
         candidates: CandidatesRecord::NotRecorded,
         holdouts: Vec::new(),
         ..sample_receipt()
@@ -497,7 +500,7 @@ fn a_receipt_without_the_candidates_field_still_parses() {
     let mut json = serde_json::to_value(&receipt).expect("serializes");
     assert!(json.get("candidates").is_none(), "{json}");
     json.as_object_mut().expect("object").remove("candidates");
-    let back: crate::verify::Receipt = serde_json::from_value(json).expect("parses");
+    let back: greenlift_verify::verify::Receipt = serde_json::from_value(json).expect("parses");
     assert_eq!(back.candidates, CandidatesRecord::NotRecorded);
     let counted = CandidatesRecord::Counted {
         listed: 3,
@@ -513,9 +516,9 @@ fn a_receipt_without_the_candidates_field_still_parses() {
     );
 }
 
-fn sample_receipt() -> crate::verify::Receipt {
-    use crate::verify::{LadderRecord, ReviewRecord, VerificationReport};
-    crate::verify::Receipt {
+fn sample_receipt() -> greenlift_verify::verify::Receipt {
+    use greenlift_verify::verify::{LadderRecord, ReviewRecord, VerificationReport};
+    greenlift_verify::verify::Receipt {
         run_id: "run-1".into(),
         candidate_sha: "abc".into(),
         base_sha: "def".into(),

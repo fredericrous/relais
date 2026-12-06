@@ -189,7 +189,7 @@ amont_agent = "off"
     fn write_machine(&self, authority_hash: &str, extra: &str) {
         let key = greenlift_policy::policy::grant_key(
             authority_hash,
-            &relais::repo::identity(&self.repo),
+            &greenlift_verify::repo::identity(&self.repo),
         );
         std::fs::write(
             self.config.join("machine.toml"),
@@ -4790,7 +4790,7 @@ impl TrialWorld {
     /// machine.toml granting the incumbent, and the candidate when
     /// `grant_candidate`, with the given `[trials]` body.
     fn write_machine(&self, trials: &str, grant_candidate: GrantCandidate) {
-        let identity = relais::repo::identity(&self.world.repo);
+        let identity = greenlift_verify::repo::identity(&self.world.repo);
         let grant = |hash: &str| {
             format!(
                 "[trust.\"{}\"]\ngranted_at = \"2026-09-18\"\nreviewed_by = \"the release suite\"\n",
@@ -5431,7 +5431,8 @@ fn grant_candidate(world: &World, candidate: &str) {
     let hash = RepoPolicy::from_toml_str(candidate)
         .expect("valid candidate")
         .authority_hash();
-    let key = greenlift_policy::policy::grant_key(&hash, &relais::repo::identity(&world.repo));
+    let key =
+        greenlift_policy::policy::grant_key(&hash, &greenlift_verify::repo::identity(&world.repo));
     let machine = world.config.join("machine.toml");
     let mut text = std::fs::read_to_string(&machine).expect("machine.toml");
     text.push_str(&format!(

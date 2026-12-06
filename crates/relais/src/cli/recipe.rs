@@ -552,7 +552,7 @@ pub(crate) fn present_amendment(
     println!("recipe revision(s) to append to {subject}:\n\n{fragment}");
     let resulting = amendment.resulting_policy(incumbent);
     let authority_hash = resulting.authority_hash();
-    let repo_identity = relais::repo::identity(root);
+    let repo_identity = greenlift_verify::repo::identity(root);
     println!(
         "policy hash after this change: {authority_hash}\n{}",
         missing_grant_text(&grant_key(&authority_hash, &repo_identity), &repo_identity)?

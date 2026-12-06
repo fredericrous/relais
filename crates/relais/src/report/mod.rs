@@ -698,7 +698,9 @@ fn review_facts(
     let reviewed = receipt
         .get("review")
         .cloned()
-        .and_then(|value| serde_json::from_value::<crate::verify::ReviewRecord>(value).ok())
+        .and_then(|value| {
+            serde_json::from_value::<greenlift_verify::verify::ReviewRecord>(value).ok()
+        })
         .and_then(|record| record.reviewed());
     let level = receipt
         .get("review_level")
@@ -1411,7 +1413,7 @@ impl Report {
             if let Some(detail) = &run.final_detail {
                 out.push_str(&format!("    {}\n", truncate_chars(detail, 120)));
             }
-            if let Some(line) = crate::verify::unreviewed_test_edits_line(
+            if let Some(line) = greenlift_verify::verify::unreviewed_test_edits_line(
                 &run.verification_inputs_changed,
                 run.reviewed,
                 run.review_level,

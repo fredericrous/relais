@@ -83,7 +83,7 @@ pub(crate) struct ReviewRequest<'r> {
     pub(crate) base_sha: &'r str,
     /// How each holdout ended on this candidate: the reviewer is given
     /// the name, the outcome and the test ids, nothing else (ADR-0045).
-    pub(crate) holdouts: &'r [crate::verify::HoldoutRun],
+    pub(crate) holdouts: &'r [greenlift_verify::verify::HoldoutRun],
     /// The candidate a reviewer admission that expires keeps and names;
     /// `None` where no candidate is kept (integration).
     pub(crate) candidate: Option<crate::runner::KeptCandidate>,

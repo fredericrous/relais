@@ -468,8 +468,8 @@ pub(crate) fn native_command(cmd: NativeCommand) -> Result<CliOutcome, CliError>
 /// when there is a valid one. An invalid `relais.toml` is said on stderr
 /// and served as absent: the router falls back to the default tiers.
 fn repo_context(cwd: &Path) -> (PathBuf, Option<greenlift_policy::policy::RepoPolicy>) {
-    use relais::repo::LocateError;
-    match relais::repo::locate_repo_root(cwd) {
+    use greenlift_verify::repo::LocateError;
+    match greenlift_verify::repo::locate_repo_root(cwd) {
         Ok(root) => {
             let path = root.join("relais.toml");
             let policy = std::fs::read_to_string(&path)

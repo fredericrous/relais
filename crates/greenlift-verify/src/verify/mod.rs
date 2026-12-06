@@ -2922,7 +2922,7 @@ pub fn resolve_toolchain(
 pub fn baseline_key(
     base_tree: &str,
     profile: &VerificationProfile,
-    tools: &crate::context::ToolVersions,
+    tools: &impl serde::Serialize,
     toolchain: &Toolchain,
 ) -> String {
     sha256_hex(
@@ -4759,12 +4759,12 @@ mod tests {
     fn an_entry_written_under_meaning_version_four_is_not_read() {
         assert_eq!(BASELINE_MEANING_VERSION, 5);
         let profile = VerificationProfile::default();
-        let tools = crate::context::ToolVersions {
-            relais: "0.1.0".into(),
-            greentopo: None,
-            amont: None,
-            claude_code: None,
-        };
+        let tools = serde_json::json!({
+            "relais": "0.1.0",
+            "greentopo": null,
+            "amont": null,
+            "claude_code": null,
+        });
         let toolchain = Toolchain {
             programs: Vec::new(),
             os: "linux".into(),
@@ -4831,12 +4831,12 @@ mod tests {
             inputs: Vec::new(),
             cache_baseline: true,
         };
-        let tools = crate::context::ToolVersions {
-            relais: "0.1.0".into(),
-            greentopo: None,
-            amont: Some("amont 1.36.1".into()),
-            claude_code: None,
-        };
+        let tools = serde_json::json!({
+            "relais": "0.1.0",
+            "greentopo": null,
+            "amont": "amont 1.36.1",
+            "claude_code": null,
+        });
         let toolchain = Toolchain {
             programs: vec![ProgramVersion {
                 program: "cargo".into(),
@@ -5109,12 +5109,12 @@ mod tests {
             inputs: Vec::new(),
             cache_baseline: true,
         };
-        let tools = crate::context::ToolVersions {
-            relais: "0.2.0".into(),
-            greentopo: None,
-            amont: None,
-            claude_code: None,
-        };
+        let tools = serde_json::json!({
+            "relais": "0.2.0",
+            "greentopo": null,
+            "amont": null,
+            "claude_code": null,
+        });
         let probe_with = |version: &'static str| {
             move |program: &str| {
                 Ok(ProgramVersion {

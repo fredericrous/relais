@@ -25,8 +25,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::context::{self, ContextManifest, Guidance, GuidanceGap, GuidanceSource, RuleRef};
-use crate::exhaustion;
-use crate::verify::{self};
 use greenlift_admission::admission::{
     Decision, DispatchRequest, DispatchSource, Gate, GateError, Refusal, ReleaseWriteOutcome,
     ResourceClass, RunRegistration, WriteLeaseOutcome,
@@ -46,6 +44,8 @@ use greenlift_policy::policy::{
     MachineSettings, RepoPolicy, Tier, VerificationProfile, WaitKind,
 };
 use greenlift_routing::route::{Recipe, RoutePredictor, RungIndex};
+use greenlift_verify::exhaustion;
+use greenlift_verify::verify::{self};
 
 pub mod approval;
 mod attempt;

@@ -9,7 +9,6 @@ pub mod adapter;
 pub mod context;
 pub mod coordinator;
 pub mod doctor;
-pub mod exhaustion;
 pub mod hook;
 pub mod install;
 pub mod ipc;
@@ -18,13 +17,11 @@ pub mod programme;
 pub mod prune;
 pub mod quiet;
 pub mod reap;
-pub mod repo;
 pub mod report;
 pub mod resume;
 pub mod runner;
 pub mod seed;
 pub mod shared_state;
-pub mod verify;
 
 /// Crate version as reported by `relais --version`.
 pub fn version() -> &'static str {

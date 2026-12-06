@@ -85,6 +85,9 @@ greenlift-ledger = { path = "../greenlift-ledger" }
 # Routing and learning (route, router, learn, trust, review_outcome), cut out of
 # this crate by relais-modularise t15.
 greenlift-routing = { path = "../greenlift-routing" }
+# Verification (verify, repo, exhaustion), cut out of this crate by
+# relais-modularise t16.
+greenlift-verify = { path = "../greenlift-verify" }
 
 
 [target.'cfg(unix)'.dev-dependencies]

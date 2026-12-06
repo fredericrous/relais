@@ -10,8 +10,8 @@ use serde::Serialize;
 use crate::context::candidates::{Candidate, CandidateList, Ruling, Verdict};
 use crate::context::GuidanceGap;
 use crate::runner::{data_list_block, RunEngine};
-use crate::verify::CandidatesRecord;
 use greenlift_core::ids::sha256_hex;
+use greenlift_verify::verify::CandidatesRecord;
 
 /// The format token of a line of `rulings.jsonl`.
 const RULING_FORMAT: &str = "greenspotter.ruling/1";

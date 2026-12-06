@@ -385,8 +385,8 @@ pub(crate) fn replay_command(
             .as_ref()
             .and_then(|topo| topo.bin()),
     );
-    let hooks = relais::verify::AmontCli::new();
-    let attest = relais::verify::AmontCli::new();
+    let hooks = greenlift_verify::verify::AmontCli::new();
+    let attest = greenlift_verify::verify::AmontCli::new();
     let prices = price_table_of(&*shared)?;
     if let Some(blocked) = pricing_preflight(
         "relais dataset replay",
@@ -473,7 +473,7 @@ pub(crate) fn replay_command(
         declarations: &greenlift_routing::trust::NoHistory,
         shared_state: &*shared,
         node_host: greenlift_core::procs::host_name(),
-        host_marker: &relais::verify::HostMarker::read(),
+        host_marker: &greenlift_verify::verify::HostMarker::read(),
     });
     // Bring the replay's own refs into the live repository BEFORE the
     // checkout goes. The runner names its candidate and snapshot refs in

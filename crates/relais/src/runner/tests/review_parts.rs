@@ -10,11 +10,11 @@ use std::sync::Mutex;
 use crate::runner::approval::approve_from_snapshot;
 use crate::runner::review::REVIEW_PATCH_BUDGET_BYTES;
 use crate::runner::successor;
-use crate::verify::{ReviewPartRecord, ReviewRecord};
 use greenlift_ledger::{
     Actor, DecisionAnswer, IntentReview, PartResult, PartStatus, PlannedPart, RecordedVia,
 };
 use greenlift_policy::backend::{BackendError, Harness};
+use greenlift_verify::verify::{ReviewPartRecord, ReviewRecord};
 
 use super::*;
 
@@ -752,7 +752,8 @@ fn approving_a_failed_parts_successor_seals_a_receipt_listing_every_part() {
     )
     .expect("approved");
     let body = std::fs::read_to_string(&sealed.artifact).expect("the artifact");
-    let receipt: crate::verify::Receipt = serde_json::from_str(&body).expect("a receipt");
+    let receipt: greenlift_verify::verify::Receipt =
+        serde_json::from_str(&body).expect("a receipt");
     assert_eq!(receipt.outcome, "accepted");
     let ReviewRecord::Parts { parts, .. } = &receipt.review else {
         panic!("the sealed receipt lists the parts: {:?}", receipt.review);

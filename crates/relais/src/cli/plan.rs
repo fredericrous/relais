@@ -254,7 +254,7 @@ pub(crate) fn plan_command(
             return Ok(CliOutcome::Blocked);
         }
     }
-    let repo_identity = relais::repo::identity(&root);
+    let repo_identity = greenlift_verify::repo::identity(&root);
     let authority = effective_authority(&repo, &machine, &contract, &repo_identity);
     let probe = harness_identity();
     let harness = probe.identity;
@@ -268,7 +268,7 @@ pub(crate) fn plan_command(
         (Some(task), None) => operational(open_ledger()?.routing_type(task, None), "plan")?,
         (None, None) => None,
     };
-    let repo_name = relais::repo::main_checkout_name(&root).unwrap_or_default();
+    let repo_name = greenlift_verify::repo::main_checkout_name(&root).unwrap_or_default();
     let view = match greenlift_admission::holdout::discover(
         &machine.holdouts,
         &repo_name,
@@ -399,7 +399,9 @@ pub(crate) fn plan_command(
     // The same line `relais doctor` prints, on stderr so the plan's
     // stdout stays what it was: a lockfile with no setup declared is
     // worth knowing before a run spends a baseline on exit 127.
-    if let Some(finding) = relais::doctor::setup_finding(&repo, &relais::repo::lockfiles(&root)) {
+    if let Some(finding) =
+        relais::doctor::setup_finding(&repo, &greenlift_verify::repo::lockfiles(&root))
+    {
         if finding.level == relais::doctor::Level::Warn {
             eprintln!("relais plan: warning: {}", finding.detail);
         }

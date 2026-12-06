@@ -100,7 +100,7 @@ pub(crate) fn run_workspace(
         ci: ci.as_deref(),
         machine: machine.workspace.mode,
         repo_opts_out_of_in_place: repo.workspace.in_place == Some(false),
-        linked_worktree: relais::repo::is_linked_worktree(root),
+        linked_worktree: greenlift_verify::repo::is_linked_worktree(root),
     };
     Ok(match resolve(inputs) {
         Ok(workspace) => Ok(workspace),
@@ -273,8 +273,8 @@ pub(crate) fn run_command(
             .as_ref()
             .and_then(|topo| topo.bin()),
     );
-    let hooks = relais::verify::AmontCli::new();
-    let attest = relais::verify::AmontCli::new();
+    let hooks = greenlift_verify::verify::AmontCli::new();
+    let attest = greenlift_verify::verify::AmontCli::new();
     // Managed dispatch is the only path `relais run` takes: a missing
     // coordinator blocks the run rather than launching unmanaged
     // (SPEC §23).
@@ -441,7 +441,7 @@ pub(crate) fn run_command(
     // without reading a candidate or touching the ledger, `lines` is
     // empty and `record` writes nothing: the run below is the run it
     // always was.
-    let repo_identity = relais::repo::identity(&root);
+    let repo_identity = greenlift_verify::repo::identity(&root);
     let task_id = task_identity(task_override.clone(), &repo_identity, &contract);
     let trial = match operational(
         live_trial::decide(&live_trial::Environment {
@@ -556,7 +556,7 @@ pub(crate) fn run_command(
         declarations: &greenlift_routing::trust::Recorder(&ledger),
         shared_state: &*shared,
         node_host: greenlift_core::procs::host_name(),
-        host_marker: &relais::verify::HostMarker::read(),
+        host_marker: &greenlift_verify::verify::HostMarker::read(),
         bypass_session: origin.is_bypass_session(),
     }) {
         Ok(outcome) => outcome,
@@ -615,7 +615,7 @@ pub(crate) fn run_command(
                 report::cost_line(receipt.cost, receipt.cost_completeness)
             );
             println!("run:     {}", outcome.run_id());
-            if let Some(line) = relais::verify::unreviewed_test_edits_line(
+            if let Some(line) = greenlift_verify::verify::unreviewed_test_edits_line(
                 &receipt.verification.verification_inputs_changed,
                 receipt.review.reviewed(),
                 receipt.review_level,

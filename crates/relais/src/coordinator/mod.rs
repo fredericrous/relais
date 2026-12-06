@@ -3020,9 +3020,12 @@ fn resolve_session_id(
     let id = match parent {
         Some(parent) => format!(
             "{}ppid-{parent}",
-            crate::verify::UNATTRIBUTED_SESSION_PREFIX
+            greenlift_verify::verify::UNATTRIBUTED_SESSION_PREFIX
         ),
-        None => format!("{}pid-{own}", crate::verify::UNATTRIBUTED_SESSION_PREFIX),
+        None => format!(
+            "{}pid-{own}",
+            greenlift_verify::verify::UNATTRIBUTED_SESSION_PREFIX
+        ),
     };
     ResolvedSessionId {
         id,
@@ -3156,7 +3159,9 @@ pub fn effective_limits(configured: &ConcurrencyLimits) -> ConcurrencyLimits {
             .max_active_agents_per_session
             .or(DEFAULT_LIMITS.max_active_agents_per_session),
         max_heavy_commands: configured.max_heavy_commands.or(Some(
-            crate::verify::default_heavy_commands(crate::verify::logical_cores()),
+            greenlift_verify::verify::default_heavy_commands(
+                greenlift_verify::verify::logical_cores(),
+            ),
         )),
         max_training_jobs: configured
             .max_training_jobs

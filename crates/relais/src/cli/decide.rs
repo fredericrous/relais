@@ -887,9 +887,11 @@ mod tests {
     use greenlift_core::ids::TaskId;
     use greenlift_core::money::{CostCompleteness, MicroUsd};
     use greenlift_ledger::{Transition, VerificationSnapshot};
+    use greenlift_verify::verify::{
+        LadderRecord, Receipt, ReviewNotRun, ReviewRecord, VerificationReport,
+    };
     use relais::shared_state::node::NodeError;
     use relais::shared_state::SharedStateError;
-    use relais::verify::{LadderRecord, Receipt, ReviewNotRun, ReviewRecord, VerificationReport};
 
     fn receipt(run: &str) -> Receipt {
         Receipt {
@@ -936,7 +938,7 @@ mod tests {
             }),
             ladder: LadderRecord::NotRecorded,
             efforts_used: Vec::new(),
-            candidates: relais::verify::CandidatesRecord::NotRecorded,
+            candidates: greenlift_verify::verify::CandidatesRecord::NotRecorded,
             holdouts: Vec::new(),
         }
     }

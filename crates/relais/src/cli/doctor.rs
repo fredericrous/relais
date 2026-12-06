@@ -85,7 +85,7 @@ pub(crate) fn holdouts_finding(state: Option<&dyn SharedState>) -> Option<doctor
     let (Ok(root), Some(Ok(machine))) = (project_dir(), state.map(machine_of)) else {
         return None;
     };
-    let repo = relais::repo::main_checkout_name(&root).unwrap_or_default();
+    let repo = greenlift_verify::repo::main_checkout_name(&root).unwrap_or_default();
     let Ok(runs) = paths::runs_dir() else {
         return None;
     };
@@ -400,7 +400,7 @@ pub(crate) fn init_command() -> Result<CliOutcome, CliError> {
     // At the repository root, not the shell's cwd: a policy written in a
     // subdirectory would govern nothing.
     let path = project_dir()?.join("relais.toml");
-    match relais::repo::write_init_template(&path) {
+    match greenlift_verify::repo::write_init_template(&path) {
         Ok(true) => {
             println!("{}", init_written_hint(&path));
             Ok(CliOutcome::Accepted)
@@ -446,18 +446,20 @@ pub(crate) fn init_detect_command(
         );
         return Ok(CliOutcome::OperationalFailure);
     }
-    let mut proposal = relais::repo::detect_policy(&root);
+    let mut proposal = greenlift_verify::repo::detect_policy(&root);
     // Diagnostics, on stderr: stdout stays the proposal alone.
     for note in &proposal.notes {
         eprintln!(
             "relais init --detect: {}",
-            relais::repo::escape_control(note)
+            greenlift_verify::repo::escape_control(note)
         );
     }
     if let Some(text) = command {
-        let checked = relais::repo::parse_command_text(text).and_then(|argv| {
-            relais::repo::check_command_program(&argv, |program| program_exists(&root, program))
-                .map(|()| argv)
+        let checked = greenlift_verify::repo::parse_command_text(text).and_then(|argv| {
+            greenlift_verify::repo::check_command_program(&argv, |program| {
+                program_exists(&root, program)
+            })
+            .map(|()| argv)
         });
         match checked {
             Ok(argv) => proposal = proposal.with_command(argv, "--command"),
@@ -485,7 +487,7 @@ pub(crate) fn init_detect_command(
     }
     let path = root.join("relais.toml");
     if write {
-        match relais::repo::write_new_policy(&path, &proposal.toml) {
+        match greenlift_verify::repo::write_new_policy(&path, &proposal.toml) {
             Ok(true) => {}
             Ok(false) => {
                 eprintln!(
@@ -519,7 +521,7 @@ pub(crate) fn init_detect_command(
 /// source, then what was seen and not proposed. At most 80 columns where
 /// the argv allows it: a source that does not fit goes on its own line.
 /// Repository text is escaped, so a crafted name cannot draw a line.
-pub(crate) fn proposal_lines(proposal: &relais::repo::Proposal) -> Vec<String> {
+pub(crate) fn proposal_lines(proposal: &greenlift_verify::repo::Proposal) -> Vec<String> {
     const WIDTH: usize = 80;
     let mut lines = Vec::new();
     let rows = proposal
@@ -528,8 +530,8 @@ pub(crate) fn proposal_lines(proposal: &relais::repo::Proposal) -> Vec<String> {
         .map(|step| ("setup", step))
         .chain(proposal.commands.iter().map(|check| ("check", check)));
     for (kind, item) in rows {
-        let argv = relais::repo::escape_control(&item.argv.join(" "));
-        let source = relais::repo::escape_control(&item.source);
+        let argv = greenlift_verify::repo::escape_control(&item.argv.join(" "));
+        let source = greenlift_verify::repo::escape_control(&item.source);
         let head = format!("  {kind}  {argv}");
         let one_line = format!("{head}   {source}");
         if one_line.chars().count() <= WIDTH {
@@ -543,15 +545,15 @@ pub(crate) fn proposal_lines(proposal: &relais::repo::Proposal) -> Vec<String> {
     lines
 }
 
-pub(crate) fn skipped_lines(proposal: &relais::repo::Proposal) -> Vec<String> {
+pub(crate) fn skipped_lines(proposal: &greenlift_verify::repo::Proposal) -> Vec<String> {
     proposal
         .skipped
         .iter()
         .map(|skip| {
             format!(
                 "Skipped: {} ({})",
-                relais::repo::escape_control(&skip.what),
-                relais::repo::escape_control(&skip.reason)
+                greenlift_verify::repo::escape_control(&skip.what),
+                greenlift_verify::repo::escape_control(&skip.reason)
             )
         })
         .collect()

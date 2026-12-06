@@ -11,10 +11,10 @@ use greenlift_core::paths;
 use greenlift_ledger::EvidenceKind;
 use greenlift_ledger::EvidenceOrigin;
 use greenlift_ledger::Ledger;
+use greenlift_verify::verify::independence_summary;
+use greenlift_verify::verify::Receipt;
+use greenlift_verify::verify::SettledVia;
 use relais::runner::State;
-use relais::verify::independence_summary;
-use relais::verify::Receipt;
-use relais::verify::SettledVia;
 use std::path::Path;
 /// Record one piece of evidence produced by another tool, against a run
 /// and, optionally, the acceptance criterion it answers. This decides
@@ -172,7 +172,7 @@ pub(crate) fn reseal_receipt_in(
     receipt
         .verification
         .gaps
-        .retain(|gap| relais::verify::sign_off_gap_criterion(gap) != Some(criterion_id));
+        .retain(|gap| greenlift_verify::verify::sign_off_gap_criterion(gap) != Some(criterion_id));
     if receipt.accepted_by_settlement() {
         receipt.outcome = State::Accepted.as_str().to_string();
     }
@@ -226,7 +226,7 @@ mod tests {
     /// waiting on `read`.
     fn pending_receipt(kind: greenlift_core::contract::Kind, extra_gap: bool) -> Receipt {
         let criterion = |id: &str, evidence: Option<Evidence>, met: bool, via| {
-            relais::verify::CriterionOutcome {
+            greenlift_verify::verify::CriterionOutcome {
                 id: id.into(),
                 statement: id.into(),
                 mandatory: true,
@@ -247,7 +247,7 @@ mod tests {
             contract_hash: "ch".into(),
             policy_hash: "ph".into(),
             outcome: State::NeedsDecision.as_str().into(),
-            verification: relais::verify::VerificationReport {
+            verification: greenlift_verify::verify::VerificationReport {
                 candidate_sha: "abc".into(),
                 base_sha: "def".into(),
                 contract_hash: "ch".into(),
@@ -283,15 +283,15 @@ mod tests {
                 ),
             ],
             mandatory_evidence_independence: Some(
-                relais::verify::IndependenceSummary::PartlyIndependent,
+                greenlift_verify::verify::IndependenceSummary::PartlyIndependent,
             ),
             recipe: greenlift_policy::policy::RecipeRecord::NotRecorded,
             verification_profile_hash: "vph".into(),
             review_level: None,
-            review: relais::verify::ReviewRecord::NoReview,
-            ladder: relais::verify::LadderRecord::NotRecorded,
+            review: greenlift_verify::verify::ReviewRecord::NoReview,
+            ladder: greenlift_verify::verify::LadderRecord::NotRecorded,
             efforts_used: Vec::new(),
-            candidates: relais::verify::CandidatesRecord::NotRecorded,
+            candidates: greenlift_verify::verify::CandidatesRecord::NotRecorded,
             holdouts: Vec::new(),
         }
     }

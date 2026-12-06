@@ -288,12 +288,13 @@ pub fn run_policy_wall(ledger: &Ledger, run: &RunId) -> Result<u64, String> {
         .run_repo_path(run)
         .map_err(|e| format!("the run's repository could not be read from the ledger ({e})"))?
         .ok_or_else(|| "the run records no repository".to_string())?;
-    let root = crate::repo::locate_repo_root(&run_policy_root(&repo_path)).map_err(|e| {
-        format!(
-            "the policy of {} could not be located ({e})",
-            repo_path.display()
-        )
-    })?;
+    let root =
+        greenlift_verify::repo::locate_repo_root(&run_policy_root(&repo_path)).map_err(|e| {
+            format!(
+                "the policy of {} could not be located ({e})",
+                repo_path.display()
+            )
+        })?;
     let path = root.join("relais.toml");
     let text = std::fs::read_to_string(&path)
         .map_err(|e| format!("{} could not be read ({e})", path.display()))?;

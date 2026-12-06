@@ -333,10 +333,12 @@ pub(crate) fn open_verification_gaps(
         .collect();
     Ok(raised
         .into_iter()
-        .filter(|gap| match relais::verify::sign_off_gap_criterion(gap) {
-            Some(criterion_id) => !signed_off.iter().any(|signed| signed == criterion_id),
-            None => true,
-        })
+        .filter(
+            |gap| match greenlift_verify::verify::sign_off_gap_criterion(gap) {
+                Some(criterion_id) => !signed_off.iter().any(|signed| signed == criterion_id),
+                None => true,
+            },
+        )
         .collect())
 }
 

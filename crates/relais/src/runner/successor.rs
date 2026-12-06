@@ -8,13 +8,13 @@
 
 use std::path::Path;
 
-use crate::verify::classify_verification_inputs;
 use greenlift_admission::workspace::is_protected_path;
 use greenlift_core::contract::{ContractError, Review, TaskContract};
 use greenlift_core::ids::RunId;
 use greenlift_core::lifecycle::{Reason, State};
 use greenlift_ledger::{IntentReview, Ledger, LedgerError, NewIntent};
 use greenlift_policy::policy::VerificationProfile;
+use greenlift_verify::verify::classify_verification_inputs;
 
 use super::candidate::{self, Refusal, Resolution, Source};
 use super::RunError;
@@ -178,7 +178,7 @@ pub fn out_of_scope_paths(ledger: &Ledger, run: &RunId) -> Result<Vec<String>, P
 }
 
 /// Whether `path` is a test-tree path (the globs of
-/// [`crate::verify::TEST_TREE_INPUTS`]) that is neither one of the profile's
+/// [`greenlift_verify::verify::TEST_TREE_INPUTS`]) that is neither one of the profile's
 /// own verification inputs nor under a protected prefix. A pattern that
 /// cannot be compiled makes no path a test.
 fn is_test_path(profile: &VerificationProfile, path: &str) -> bool {

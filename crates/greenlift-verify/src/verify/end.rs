@@ -12,7 +12,7 @@
 //!
 //! ```compile_fail
 //! // The field is private, so no live code can name the unrecorded end.
-//! let _ = relais::verify::CheckEnd(None);
+//! let _ = greenlift_verify::verify::CheckEnd(None);
 //! ```
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};

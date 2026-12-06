@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 
 use super::{AttemptKind, Budget, KeptCandidate, Launched, RunOutcome};
 use crate::context::ContextManifest;
-use crate::verify::{self};
 use greenlift_admission::workspace::{self, TaskWorktree, WorkspaceError};
 use greenlift_core::lifecycle::UsagePhase;
 use greenlift_core::money::MicroUsd;
@@ -15,6 +14,7 @@ use greenlift_ledger::UsageEvent;
 use greenlift_policy::backend::{LaunchResult, LaunchSpec};
 use greenlift_policy::policy::{EffectiveAuthority, Tier};
 use greenlift_routing::route::Route;
+use greenlift_verify::verify::{self};
 
 /// What a child run IS to its parent: an ordinary work package, or the
 /// repair of an assembled candidate that failed verification. The
