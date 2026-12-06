@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/t23-orchestrator-stop-start
 repos: [relais]
 adrs: []

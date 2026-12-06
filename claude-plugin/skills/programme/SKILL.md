@@ -253,7 +253,10 @@ ticket; their recorded verdicts are the audit record.
      `failed <session>` line beside it, never on the row's `state` alone.
      Its tickets then have no claim: each one with no merged PR is claimed
      and launched again (steps 2 and 3), even with a `prog/` branch, and its
-     new session continues on that branch. `skipped <session>: now <state>`
+     new session continues on that branch. Under the kill switch (t23)
+     `skipped N dead driver(s): orchestrator stopped (<source>)` replaces
+     every resume, once per change, and the dead drivers are freed as usual.
+     `skipped <session>: now <state>`
      reads as that state; `skipped <session>: now holds no claim` relaunches
      nothing this refill (its claim went elsewhere). Any other line for it
      (`failed`, `lock busy`), or none, prints `<ticket name>: held: watch
@@ -354,7 +357,11 @@ ticket; their recorded verdicts are the audit record.
      do not retry, list it as held with its `claude --resume <id>` line.
      Any other 1: report the stderr line and list the ticket as held;
    - 2: usage; fix the command, never retry unchanged;
-   - 3: the claim is not the driver's; nothing started, do not retry;
+   - 3: the claim is not the driver's; nothing started, do not retry.
+     Also 3 with `orchestrator stopped (<source>)` on stderr (the kill
+     switch, t23): nothing started and the claim stays with this driver.
+     Report the stderr lines and stop the drive; `relais orchestrator
+     start` lifts the switch, and a later drive launches the ticket;
    - 4: the session ended without a report; read the lines it printed,
      check the branch and PR they name before the ticket is claimed or
      launched again, and decide; `claude --resume <id>` continues it.
