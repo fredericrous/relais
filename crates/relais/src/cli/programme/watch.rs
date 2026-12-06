@@ -388,8 +388,11 @@ fn skip_summary(
             stop.source.word()
         );
     }
-    if relais::programme::orchestrator::ensure_dir(state_dir).is_ok() {
-        let _ = std::fs::write(&file, text);
+    // A marker that cannot be written only repeats the line next tick: say so.
+    let written = relais::programme::orchestrator::ensure_dir(state_dir)
+        .and_then(|_| std::fs::write(&file, text));
+    if let Err(error) = written {
+        eprintln!("relais: could not write {}: {error}", file.display());
     }
 }
 
