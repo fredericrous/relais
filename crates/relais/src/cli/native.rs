@@ -25,6 +25,8 @@ use greenlift_core::ids::RunId;
 use greenlift_core::paths;
 use greenlift_ledger::Ledger;
 use relais::context;
+use relais::programme::session_state;
+use relais::programme::watch;
 use relais::resume;
 use relais::runner::State;
 use std::path::Path;
@@ -388,6 +390,12 @@ pub(crate) fn native_command(cmd: NativeCommand) -> Result<CliOutcome, CliError>
             }
             Ok(CliOutcome::Accepted)
         }
+        NativeCommand::SessionState {
+            session,
+            state,
+            kind,
+            cwd,
+        } => session_state_command(&session, state, kind.as_deref(), cwd.as_deref()),
         NativeCommand::Hello { session } => {
             let socket = relais::coordinator::socket_path().map_err(CliError::Home)?;
             // The first call of a session may find no daemon: start one, as
@@ -1095,6 +1103,62 @@ pub(crate) fn reap_for_status(
         }
     }
     Ok(operational(ledger.run_status(run), "native status")?.unwrap_or(state))
+}
+
+/// `relais native session-state`: one hook's line. Silent on success; a
+/// hook must never print into the session.
+fn session_state_command(
+    session: &str,
+    state: session_state::State,
+    kind: Option<&str>,
+    cwd: Option<&str>,
+) -> Result<CliOutcome, CliError> {
+    // A usage error is reported as one before any lookup can fail.
+    if let Err(session_state::AppendError::Invalid(reason)) =
+        session_state::validate_session(session)
+    {
+        eprintln!("relais native session-state: {reason}");
+        return Ok(CliOutcome::InvalidInput);
+    }
+    if kind.is_some() && state != session_state::State::Waiting {
+        eprintln!("relais native session-state: --kind is only valid with --state waiting");
+        return Ok(CliOutcome::InvalidInput);
+    }
+    let state_dir = paths::state_dir().map_err(CliError::Home)?;
+    let identity = watch::registry_dir().and_then(|dir| {
+        session_state::registry_identity(&dir, session, greenlift_core::procs::alive)
+    });
+    // An ended session's registry file may be gone already: its line needs
+    // no pid.
+    if identity.is_none() && state != session_state::State::Ended {
+        eprintln!("relais native session-state: no live registry entry for session {session}");
+        return Ok(CliOutcome::OperationalFailure);
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|since| i64::try_from(since.as_secs()).ok())
+        .unwrap_or(0);
+    let line = session_state::HookLine {
+        state,
+        kind,
+        pid: identity.as_ref().map(|found| found.pid),
+        cwd: cwd.or(identity.as_ref().and_then(|found| found.cwd.as_deref())),
+        entrypoint: identity
+            .as_ref()
+            .and_then(|found| found.entrypoint.as_deref()),
+    };
+    match session_state::append(&state_dir, session, &line, now) {
+        Ok(()) => Ok(CliOutcome::Accepted),
+        Err(failure @ session_state::AppendError::Invalid(_)) => {
+            eprintln!("relais native session-state: {failure}");
+            Ok(CliOutcome::InvalidInput)
+        }
+        Err(failure @ session_state::AppendError::Io { .. }) => {
+            eprintln!("relais native session-state: {failure}");
+            Ok(CliOutcome::OperationalFailure)
+        }
+    }
 }
 
 #[cfg(test)]

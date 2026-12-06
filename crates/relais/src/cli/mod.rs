@@ -1165,6 +1165,21 @@ pub(crate) enum NativeCommand {
         #[arg(long)]
         end: bool,
     },
+    /// Append one line to the session's own state file, as its hook sees a
+    /// change (fleet-orchestrator t26): `working`, `idle`, `waiting` with
+    /// `--kind` (a Notification's type, or `question`), or `ended`
+    SessionState {
+        #[arg(long)]
+        session: String,
+        #[arg(long, value_enum)]
+        state: relais::programme::session_state::State,
+        /// What a `waiting` session waits for; only valid with `--state waiting`
+        #[arg(long)]
+        kind: Option<String>,
+        /// The session's working directory, when the hook knows it
+        #[arg(long)]
+        cwd: Option<String>,
+    },
     /// The session's plugin is alive
     Hello {
         #[arg(long)]

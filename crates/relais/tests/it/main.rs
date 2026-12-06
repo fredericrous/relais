@@ -30,6 +30,8 @@ mod report_runs;
 mod review_outcome;
 mod review_parts_cli;
 mod session_router;
+#[cfg(unix)]
+mod session_state_cli;
 mod successor_intent;
 mod task_type_pin;
 mod task_types_cli;
