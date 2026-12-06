@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 
 use super::transcript_calls::tool_uses;
-use crate::holdout::ResolvedHoldout;
+use greenlift_admission::holdout::ResolvedHoldout;
 
 /// A kind of location a holdout hides.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

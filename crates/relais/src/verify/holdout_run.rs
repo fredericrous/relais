@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{Attempt, CheckEnd, CheckOutcome, JunitReport, TestOutcome};
-use crate::holdout::HoldoutSource;
+use greenlift_admission::holdout::HoldoutSource;
 use greenlift_core::procs::Ended;
 
 /// How a holdout ended.

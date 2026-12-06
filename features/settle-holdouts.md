@@ -4,8 +4,8 @@ code:
   - crates/relais/src/runner/holdouts.rs
   - crates/relais/src/runner/holdout_exposure.rs
   - crates/relais/src/runner/tests/holdouts.rs
-  - crates/relais/src/holdout.rs
-  - crates/relais/src/holdout/discovery.rs
+  - crates/greenlift-admission/src/holdout.rs
+  - crates/greenlift-admission/src/holdout/discovery.rs
   - crates/relais/src/verify/holdout_run.rs
 ---
 # Settle a confirmed holdout from a command result

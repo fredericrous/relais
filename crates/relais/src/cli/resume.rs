@@ -6,14 +6,14 @@ use super::outcome::operational;
 use super::outcome::CliError;
 use super::outcome::CliOutcome;
 use super::status::print_pending_intents;
+use greenlift_admission::admission::Gate;
+use greenlift_admission::workspace;
 use greenlift_core::ids::RunId;
 use greenlift_core::paths;
-use relais::admission::Gate;
 use relais::ledger::Ledger;
 use relais::resume;
 use relais::runner::Reason;
 use relais::runner::State;
-use relais::workspace;
 use std::path::Path;
 use std::path::PathBuf;
 
@@ -109,7 +109,7 @@ impl WorkerStopped {
 /// orphan (already confirmed, or none lost) is said on stderr and the
 /// command goes on with the retire.
 fn attest_worker_stopped(ledger: &Ledger, run: &RunId) -> Result<Option<CliOutcome>, CliError> {
-    use relais::workspace::inplace::{self, StoppedBy};
+    use greenlift_admission::workspace::inplace::{self, StoppedBy};
     if operational(ledger.run_status(run), "resume")?.is_none() {
         eprintln!("relais resume: unknown run {run}");
         return Ok(Some(CliOutcome::UnknownRun));
@@ -641,8 +641,8 @@ pub(crate) fn in_place_leftovers() -> InPlaceScan {
     };
     let mut found = InPlaceScan::default();
     for path in worktrees {
-        match relais::workspace::inplace::git_dir(&path)
-            .and_then(|git_dir| relais::workspace::inplace::leftover_markers(&git_dir))
+        match greenlift_admission::workspace::inplace::git_dir(&path)
+            .and_then(|git_dir| greenlift_admission::workspace::inplace::leftover_markers(&git_dir))
         {
             Ok(left) => {
                 found.runs.extend(
@@ -781,7 +781,9 @@ pub(crate) fn retire_in_place_saying(
     runs_dir: &Path,
     say: &mut dyn FnMut(String),
 ) -> Result<Option<CliOutcome>, CliError> {
-    use relais::workspace::inplace::{self, Lease, LeaseRefusal, Outcome, Target, TargetKind};
+    use greenlift_admission::workspace::inplace::{
+        self, Lease, LeaseRefusal, Outcome, Target, TargetKind,
+    };
     let Some(workspace) = operational(ledger.run_workspace(run), "resume")? else {
         return Ok(None);
     };
@@ -1239,9 +1241,9 @@ mod tests {
     fn repo_with_lost_worker(
         dir: &std::path::Path,
         run: &str,
-        stopped: Option<relais::workspace::inplace::StopConfirmation>,
+        stopped: Option<greenlift_admission::workspace::inplace::StopConfirmation>,
     ) -> std::path::PathBuf {
-        use relais::workspace::inplace::{self, Lease, Marker, OrphanedWorker, Stage};
+        use greenlift_admission::workspace::inplace::{self, Lease, Marker, OrphanedWorker, Stage};
         let repo = dir.join("repo");
         std::fs::create_dir_all(&repo).expect("mkdir");
         let init = std::process::Command::new("git")
@@ -1321,8 +1323,8 @@ mod tests {
         let repo = repo_with_lost_worker(
             &dir,
             "run-done",
-            Some(relais::workspace::inplace::StopConfirmation {
-                by: relais::workspace::inplace::StoppedBy::Person,
+            Some(greenlift_admission::workspace::inplace::StopConfirmation {
+                by: greenlift_admission::workspace::inplace::StoppedBy::Person,
                 at: "2026-01-01T11:00:00+00:00".into(),
             }),
         );

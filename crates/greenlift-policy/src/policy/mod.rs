@@ -4192,14 +4192,15 @@ timeout_seconds = 60
             .expect("this repository's own relais.toml parses");
         assert_eq!(
             own.authority_hash(),
-            "bc14c309ac79541fbfe93c1bfd9e307f972fd9f493fb73f91126f3a2dfc82d36",
-            "the hash of this repository's own policy must not move (it moved deliberately nine \
+            "1fa09018b2134af938261d321c77e7f0fd753ff119d44a4201b08bbd40589e79",
+            "the hash of this repository's own policy must not move (it moved deliberately ten \
 times: when the per-type recipes were seeded, when `cache_baseline` was turned on, when \
 `make check` was split into one check per gate, when the `make test` and `make msrv` \
 limits were raised, when `make msrv` and `make audit` were left to CI, sixth: commands \
 run through amont gates, seventh: the `cli` child-cycle gate joined them, and eighth: \
-`max_wall_seconds` went from 2700 to 3600, and ninth: the checks' busy variable became \
-greengate 4.0's `GREENGATE_ON_BUSY`)"
+`max_wall_seconds` went from 2700 to 3600, ninth: the checks' busy variable became \
+greengate 4.0's `GREENGATE_ON_BUSY`, and tenth: the admission risk floor followed its \
+module into greenlift-admission)"
         );
         let tiered = RepoPolicy::from_toml_str(REPO_TOML).expect("parses");
         assert_eq!(

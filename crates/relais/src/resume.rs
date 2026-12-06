@@ -20,8 +20,8 @@
 
 use std::time::Duration;
 
-use crate::admission::RunStatus;
 use crate::ledger::LiveDispatch;
+use greenlift_admission::admission::RunStatus;
 use greenlift_core::ids::{DispatchId, Pid};
 
 /// An attempt's wall time when neither the contract nor the policy names one.

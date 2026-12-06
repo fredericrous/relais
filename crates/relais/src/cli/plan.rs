@@ -11,6 +11,7 @@ use super::outcome::operational;
 use super::outcome::CliError;
 use super::outcome::CliOutcome;
 use super::recipe::missing_grant_text;
+use greenlift_admission::workspace;
 use greenlift_core::contract::TaskContract;
 use greenlift_core::ids::TaskId;
 use greenlift_core::paths;
@@ -23,7 +24,6 @@ use relais::learn::predict::RegistryPredictor;
 use relais::ledger::Ledger;
 use relais::route;
 use relais::runner::live_trial;
-use relais::workspace;
 use std::collections::BTreeMap;
 use std::path::Path;
 /// A change to the repository's commands that no `relais run` has said
@@ -101,9 +101,9 @@ pub(crate) fn plan_json(
     decision: &route::Routed,
     authority: &EffectiveAuthority,
     contract: &TaskContract,
-    attached: &[relais::holdout::Attachment],
-    skipped: &[relais::holdout::SkippedAttachment],
-    confirmations: &BTreeMap<String, relais::holdout::ConfirmationState>,
+    attached: &[greenlift_admission::holdout::Attachment],
+    skipped: &[greenlift_admission::holdout::SkippedAttachment],
+    confirmations: &BTreeMap<String, greenlift_admission::holdout::ConfirmationState>,
 ) -> Result<CliOutcome, CliError> {
     let (mut value, outcome) = match decision {
         route::Routed::Route(routed) => (
@@ -150,7 +150,7 @@ pub(crate) fn plan_json(
                     });
                     if let Some(state) = confirmations.get(&attachment.name) {
                         entry["unconfirmed"] =
-                            (*state != relais::holdout::ConfirmationState::Confirmed).into();
+                            (*state != greenlift_admission::holdout::ConfirmationState::Confirmed).into();
                         entry["confirmation"] = state.as_str().into();
                     }
                     entry
@@ -223,7 +223,7 @@ pub(crate) fn plan_command(
     // path this tree does not have, and `plan` should refuse it exactly
     // as `run` does rather than route a candidate `run` would then block.
     if let Err(unresolvable) = relais::context::fingerprint_hints(
-        &relais::workspace::SystemGit,
+        &greenlift_admission::workspace::SystemGit,
         &root,
         &base_sha,
         &contract.read_hints,
@@ -236,9 +236,12 @@ pub(crate) fn plan_command(
     // And the design: `run` refuses a contract whose design is missing,
     // oversized or not text at the base revision, so `plan` does too.
     if let Some(design) = &contract.design {
-        if let Err(e) =
-            relais::context::read_design(&relais::workspace::SystemGit, &root, &base_sha, design)
-        {
+        if let Err(e) = relais::context::read_design(
+            &greenlift_admission::workspace::SystemGit,
+            &root,
+            &base_sha,
+            design,
+        ) {
             eprintln!("relais plan: blocked (design_unreadable): {e} (base {base_sha})");
             return Ok(CliOutcome::Blocked);
         }
@@ -258,7 +261,7 @@ pub(crate) fn plan_command(
         (None, None) => None,
     };
     let repo_name = relais::repo::main_checkout_name(&root).unwrap_or_default();
-    let view = match relais::holdout::discover(
+    let view = match greenlift_admission::holdout::discover(
         &machine.holdouts,
         &repo_name,
         &relais::runner::holdout_root(&paths::runs_dir().map_err(CliError::Home)?).join("cache"),
@@ -276,16 +279,20 @@ pub(crate) fn plan_command(
     let holdout_settings = machine
         .holdouts
         .with_discovered(&repo_name, view.declared.clone());
-    let attached =
-        relais::holdout::attachments(&holdout_settings, &repo_name, &contract, task_type);
+    let attached = greenlift_admission::holdout::attachments(
+        &holdout_settings,
+        &repo_name,
+        &contract,
+        task_type,
+    );
     // And the holdouts: `run` refuses a holdout criterion it cannot resolve,
     // with the same codes; an attached one whose store is unreachable is
     // skipped, as `run` skips it.
-    let machine_toml = relais::holdout::machine_toml_label();
-    let lookup = relais::holdout::Lookup {
+    let machine_toml = greenlift_admission::holdout::machine_toml_label();
+    let lookup = greenlift_admission::holdout::Lookup {
         settings: &holdout_settings,
         repo: &repo_name,
-        git: &relais::workspace::SystemGit,
+        git: &greenlift_admission::workspace::SystemGit,
         repo_dir: &root,
         base_sha: &base_sha,
         machine_toml: &machine_toml,
@@ -295,7 +302,7 @@ pub(crate) fn plan_command(
         .iter()
         .map(|attachment| attachment.name.clone())
         .collect();
-    let skipped = match relais::holdout::resolve_with_attachments(
+    let skipped = match greenlift_admission::holdout::resolve_with_attachments(
         &contract.acceptance,
         &attached_names,
         &lookup,
@@ -310,7 +317,7 @@ pub(crate) fn plan_command(
             return Ok(CliOutcome::Blocked);
         }
     };
-    let attached: Vec<relais::holdout::Attachment> = attached
+    let attached: Vec<greenlift_admission::holdout::Attachment> = attached
         .into_iter()
         .filter(|attachment| !skipped.iter().any(|gone| gone.name == attachment.name))
         .collect();
@@ -360,10 +367,9 @@ pub(crate) fn plan_command(
                 "holdout {} attached: task type {}, path {}",
                 attachment.name, matched.task_type, matched.path
             );
-            if let Some(state) = confirmations
-                .get(&attachment.name)
-                .filter(|state| **state != relais::holdout::ConfirmationState::Confirmed)
-            {
+            if let Some(state) = confirmations.get(&attachment.name).filter(|state| {
+                **state != greenlift_admission::holdout::ConfirmationState::Confirmed
+            }) {
                 println!(
                     "holdout {} unconfirmed ({}): skipped until `relais trust holdouts` accepts it",
                     attachment.name,
@@ -453,10 +459,10 @@ pub(crate) fn plan_command(
 fn store_confirmations(
     machine: &MachineSettings,
     repo_name: &str,
-    view: &relais::holdout::StoreView,
+    view: &greenlift_admission::holdout::StoreView,
     effective: &greenlift_policy::policy::HoldoutSettings,
-    attached: &[relais::holdout::Attachment],
-) -> BTreeMap<String, relais::holdout::ConfirmationState> {
+    attached: &[greenlift_admission::holdout::Attachment],
+) -> BTreeMap<String, greenlift_admission::holdout::ConfirmationState> {
     let store = machine.holdouts.store.clone().unwrap_or_default();
     let ledger = paths::ledger_path()
         .ok()
@@ -475,7 +481,7 @@ fn store_confirmations(
                     .ok()
                     .flatten()
             });
-            let state = relais::holdout::state_of(
+            let state = greenlift_admission::holdout::state_of(
                 held.as_ref(),
                 view.fingerprints.get(&attachment.name).map(String::as_str),
             );

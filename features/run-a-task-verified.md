@@ -48,7 +48,7 @@ code:
   - crates/relais/src/context/guidance.rs
   - crates/relais/src/context/mod.rs
   - crates/relais/src/context/candidates.rs
-  - crates/relais/src/workspace/
+  - crates/greenlift-admission/src/workspace/
   - crates/relais/src/repo.rs
   - crates/relais/src/exhaustion.rs
   - crates/relais/src/reap.rs

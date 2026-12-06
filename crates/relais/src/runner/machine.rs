@@ -14,7 +14,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::route::RungIndex;
-use crate::workspace::OutOfScope;
+use greenlift_admission::workspace::OutOfScope;
 use greenlift_core::lifecycle::{Reason, State, UsagePhase};
 use greenlift_policy::policy::{BlockCode, Tier};
 

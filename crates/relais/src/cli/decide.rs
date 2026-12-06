@@ -236,7 +236,7 @@ fn standing_worker_fence(
     locate: &dyn Fn() -> Result<StateLocations, CliError>,
     run_id: &str,
 ) -> Result<Option<String>, CliError> {
-    use relais::workspace::inplace;
+    use greenlift_admission::workspace::inplace;
     let locations = locate()?;
     let ledger = operational(Ledger::open(&locations.ledger), "the ledger is unavailable")?;
     let run = RunId::from_stored(run_id);
@@ -277,7 +277,7 @@ fn free_kept_in_place(
     state: State,
     runs_dir: &Path,
 ) -> Result<Option<String>, CliError> {
-    use relais::workspace::inplace;
+    use greenlift_admission::workspace::inplace;
     let Some(workspace) = operational(ledger.run_workspace(run), "decide")? else {
         return Ok(None);
     };
@@ -348,7 +348,7 @@ fn free_kept_in_place(
 /// Whether the working tree (untracked non-ignored files included) is the
 /// start snapshot's tree. Any failure to tell answers no: the marker stays.
 fn tree_equals_start(root: &Path, git_dir: &Path, run: &RunId, start: &str) -> bool {
-    use relais::workspace::inplace;
+    use greenlift_admission::workspace::inplace;
     let index = git_dir.join(format!("relais-decide-{run}.index"));
     let now = inplace::working_tree(root, &index);
     let _ = std::fs::remove_file(&index); // scratch index; `working_tree` deletes a stale one before it rebuilds
@@ -2040,7 +2040,7 @@ mod tests {
     /// the lease released, and the ledger holds the run waiting as
     /// `interrupted` with the worktree as its workspace.
     fn interrupted_in_place(dir: &Path, name: &str) -> (Ledger, PathBuf) {
-        use relais::workspace::inplace::{Lease, Marker, Stage};
+        use greenlift_admission::workspace::inplace::{Lease, Marker, Stage};
         let live = dir.join("live");
         std::fs::create_dir_all(&live).expect("mkdir");
         git(&live, &["init", "-q", "-b", "main"]);
@@ -2069,7 +2069,7 @@ mod tests {
             ],
         );
         let lease = Lease::acquire(&worktree, name).expect("lease");
-        let start = relais::workspace::inplace::start_snapshot(&lease).expect("start");
+        let start = greenlift_admission::workspace::inplace::start_snapshot(&lease).expect("start");
         lease
             .write_marker(&Marker {
                 run: name.to_string(),
@@ -2128,7 +2128,7 @@ mod tests {
     }
 
     fn marker_exists(worktree: &Path, run: &str) -> bool {
-        let git_dir = relais::workspace::inplace::git_dir(worktree).expect("git dir");
+        let git_dir = greenlift_admission::workspace::inplace::git_dir(worktree).expect("git dir");
         git_dir
             .join("relais-inplace")
             .join(format!("{run}.json"))
@@ -2143,7 +2143,7 @@ mod tests {
     /// The marker of `run` in `worktree` says its worker was lost on 2026-01-01,
     /// well past the escalation point, and nobody has confirmed it stopped.
     fn lose_worker(worktree: &Path, run: &str) {
-        use relais::workspace::inplace::{self, OrphanedWorker};
+        use greenlift_admission::workspace::inplace::{self, OrphanedWorker};
         let git_dir = inplace::git_dir(worktree).expect("git dir");
         let mut marker = inplace::read_marker(&git_dir, run).expect("marker");
         marker.orphan = OrphanedWorker::lost_at(
@@ -2201,7 +2201,7 @@ mod tests {
         assert!(
             refused
                 .message
-                .starts_with(relais::workspace::inplace::WORKER_MAY_RUN),
+                .starts_with(greenlift_admission::workspace::inplace::WORKER_MAY_RUN),
             "{}",
             refused.message
         );
@@ -2247,7 +2247,7 @@ mod tests {
 
     #[test]
     fn the_persons_word_frees_a_lost_worker_and_the_abandon_goes_through() {
-        use relais::workspace::inplace::{self, StoppedBy};
+        use greenlift_admission::workspace::inplace::{self, StoppedBy};
         let dir = greenlift_core::test_support::short_temp_dir("decide-inplace-orphan-word");
         let (_ledger, worktree) = interrupted_in_place(&dir, "run-lost");
         lose_worker(&worktree, "run-lost");
@@ -2272,7 +2272,7 @@ mod tests {
         let decided = answer_with(&dir, "run-moved", DecideAnswer::Salvaged);
         assert!(decided.sentence.contains("kept"), "{}", decided.sentence);
         assert!(!marker_exists(&worktree, "run-moved"));
-        relais::workspace::inplace::Lease::acquire(&worktree, "run-next")
+        greenlift_admission::workspace::inplace::Lease::acquire(&worktree, "run-next")
             .unwrap_or_else(|_| panic!("a new run is not refused"));
     }
 
@@ -2283,7 +2283,7 @@ mod tests {
         move_head(&worktree);
         answer_with(&dir, "run-moved", DecideAnswer::Abandon);
         assert!(!marker_exists(&worktree, "run-moved"));
-        relais::workspace::inplace::Lease::acquire(&worktree, "run-next")
+        greenlift_admission::workspace::inplace::Lease::acquire(&worktree, "run-next")
             .unwrap_or_else(|_| panic!("a new run is not refused"));
     }
 
@@ -2343,7 +2343,7 @@ mod tests {
     fn a_corrupt_marker_is_reported_and_the_answer_still_recorded() {
         let dir = greenlift_core::test_support::short_temp_dir("decide-inplace-corrupt");
         let (ledger, worktree) = interrupted_in_place(&dir, "run-corrupt");
-        let git_dir = relais::workspace::inplace::git_dir(&worktree).expect("git dir");
+        let git_dir = greenlift_admission::workspace::inplace::git_dir(&worktree).expect("git dir");
         std::fs::write(
             git_dir.join("relais-inplace").join("run-corrupt.json"),
             "not json",
@@ -2370,7 +2370,7 @@ mod tests {
     fn an_unreadable_head_is_reported_instead_of_claiming_it_did_not_move() {
         let dir = greenlift_core::test_support::short_temp_dir("decide-inplace-head");
         let (_ledger, worktree) = interrupted_in_place(&dir, "run-head");
-        let git_dir = relais::workspace::inplace::git_dir(&worktree).expect("git dir");
+        let git_dir = greenlift_admission::workspace::inplace::git_dir(&worktree).expect("git dir");
         let branch = git(&worktree, &["symbolic-ref", "HEAD"]);
         let reference = git_dir
             .parent()

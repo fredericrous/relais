@@ -98,7 +98,7 @@ pub(crate) fn holdouts_finding(state: Option<&dyn SharedState>) -> Option<doctor
     if !configured {
         return None;
     }
-    let view = match relais::holdout::discover(
+    let view = match greenlift_admission::holdout::discover(
         &machine.holdouts,
         &repo,
         &relais::runner::holdout_root(&runs).join("cache"),
@@ -126,7 +126,7 @@ pub(crate) fn holdouts_finding(state: Option<&dyn SharedState>) -> Option<doctor
             }
         }
     }
-    let listed = relais::holdout::listing(&machine.holdouts, &repo, &view, &confirmed);
+    let listed = greenlift_admission::holdout::listing(&machine.holdouts, &repo, &view, &confirmed);
     let mut lines = Vec::new();
     let mut level = doctor::Level::Ok;
     if let Some(cause) = &view.unread {
@@ -141,7 +141,8 @@ pub(crate) fn holdouts_finding(state: Option<&dyn SharedState>) -> Option<doctor
     for holdout in &listed {
         if matches!(
             holdout.state,
-            relais::holdout::ConfirmationState::New | relais::holdout::ConfirmationState::Changed
+            greenlift_admission::holdout::ConfirmationState::New
+                | greenlift_admission::holdout::ConfirmationState::Changed
         ) && level == doctor::Level::Ok
         {
             level = doctor::Level::Warn;

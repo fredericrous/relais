@@ -375,7 +375,7 @@ fn run_to_the_end(fill: &Fill, run_id: Option<RunId>) -> Result<RunOutcome, RunE
         reason: None,
     };
     execute(&RunConfig {
-        workspace: crate::workspace::reuse::Workspace::Isolated,
+        workspace: greenlift_admission::workspace::reuse::Workspace::Isolated,
         repo_dir: &fixture.repo,
         contract: &contract,
         repo_policy: &repo,
@@ -384,7 +384,7 @@ fn run_to_the_end(fill: &Fill, run_id: Option<RunId>) -> Result<RunOutcome, RunE
         ids: &fixture.ids,
         home: &fixture.home,
         backend: &backend,
-        git: &crate::workspace::SystemGit,
+        git: &greenlift_admission::workspace::SystemGit,
         hooks: &crate::verify::FixedInventory(None),
         attest: &crate::verify::FixedAttest::default(),
         artifacts_dir: fixture.artifacts.clone(),

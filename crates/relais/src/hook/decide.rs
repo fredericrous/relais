@@ -34,7 +34,7 @@
 use std::time::Duration;
 
 use super::event::{HookEvent, SessionStart, ToolCallPhase};
-use crate::admission::{Decision, Refusal as AdmissionRefusal};
+use greenlift_admission::admission::{Decision, Refusal as AdmissionRefusal};
 use greenlift_policy::policy::{CoordinatorUnreachableBehavior, HookAdmissionSettings};
 
 /// Which rule produced a refusal. Spans both this module's own rules — a

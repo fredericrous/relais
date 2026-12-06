@@ -415,7 +415,8 @@ impl<'a> RunEngine<'a> {
             // in-place run's checkout is the tree the worker edited, so the
             // base is never seeded from it: its dependencies would be the
             // candidate's, not the base's.
-            let seed = (self.config.workspace != crate::workspace::reuse::Workspace::InPlace)
+            let seed = (self.config.workspace
+                != greenlift_admission::workspace::reuse::Workspace::InPlace)
                 .then_some(setup_gate::SeedSource {
                     path: self.config.repo_dir,
                     wait: setup_gate::SeedWait::QuietFor(setup_gate::Quiet::CALLER),

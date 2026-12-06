@@ -76,6 +76,9 @@ greenlift-core = { path = "../greenlift-core" }
 # The policy layer (policy, catalog, outcome, tooling, backend), cut out of
 # this crate by relais-modularise t09.
 greenlift-policy = { path = "../greenlift-policy" }
+# Host scheduling, workspaces and holdouts (admission, workspace, holdout), cut
+# out of this crate by relais-modularise t13.
+greenlift-admission = { path = "../greenlift-admission" }
 
 
 [target.'cfg(unix)'.dev-dependencies]
@@ -84,6 +87,8 @@ libc = "0.2"
 
 [dev-dependencies]
 greenlift-core = { path = "../greenlift-core", features = ["testing"] }
+# The holdout fetch counter `runner::tests::holdouts` reads.
+greenlift-admission = { path = "../greenlift-admission", features = ["testing"] }
 # Property tests for the pure invariants the learner rests on: the
 # feature transform is a function of the record SET, standardization is
 # invertible on the data it was fitted to, and selection never returns a

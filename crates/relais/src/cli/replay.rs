@@ -12,6 +12,7 @@ use super::outcome::operational;
 use super::outcome::CliError;
 use super::outcome::CliOutcome;
 use super::run::run_refusal;
+use greenlift_admission::workspace;
 use greenlift_core::contract::TaskContract;
 use greenlift_core::ids::TaskId;
 use greenlift_core::lifecycle::RunPurpose;
@@ -25,7 +26,6 @@ use relais::runner::live_trial;
 use relais::runner::worktree_root;
 use relais::runner::RunConfig;
 use relais::runner::State;
-use relais::workspace;
 use std::path::Path;
 /// The `done` line of a replay, sent once its trial is recorded (or could
 /// not be): the plugin's verdict names the trial, and never precedes it.
@@ -180,7 +180,7 @@ pub(crate) fn replay_command(
         (None, None) => None,
         (None, Some(path)) => {
             match relais::context::read_design(
-                &relais::workspace::SystemGit,
+                &greenlift_admission::workspace::SystemGit,
                 &root,
                 &base_sha,
                 path,
@@ -376,7 +376,7 @@ pub(crate) fn replay_command(
         ..source_contract.clone()
     };
 
-    let git = relais::workspace::SystemGit;
+    let git = greenlift_admission::workspace::SystemGit;
     let greentopo_resolver = relais::context::GreentopoCli::new(checkout_dir.clone()).with_bin(
         candidate
             .policy()
@@ -439,7 +439,7 @@ pub(crate) fn replay_command(
     let outcome = execute(&RunConfig {
         // A replay is never a bypass session: it is admitted by a grant.
         bypass_session: false,
-        workspace: relais::workspace::reuse::Workspace::Isolated,
+        workspace: greenlift_admission::workspace::reuse::Workspace::Isolated,
         repo_dir: &checkout_dir,
         contract: &replay_contract,
         repo_policy: candidate.policy(),
@@ -481,7 +481,7 @@ pub(crate) fn replay_command(
     // `candidate_sha` and the run's `repo_path` point into it — so
     // deleting it first left the ledger describing objects that no longer
     // existed, and an arm that "earned its result" had nothing to show.
-    let fetched = relais::workspace::fetch_candidate_refs(&root, &checkout_dir);
+    let fetched = greenlift_admission::workspace::fetch_candidate_refs(&root, &checkout_dir);
     if let Err(e) = &fetched {
         eprintln!(
             "relais dataset replay: could not bring the replay's refs into {}: {e}. Leaving the \

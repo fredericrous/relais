@@ -1,10 +1,10 @@
 use super::*;
-use crate::admission::{
-    DispatchRequest, DispatchSource, ResourceClass, RunRegistration, WithdrawOutcome,
-};
 use crate::coordinator::{answer_after_seats, Response};
 use crate::shared_state::fake::FakeState;
 use crate::shared_state::{LocalState, Slice};
+use greenlift_admission::admission::{
+    DispatchRequest, DispatchSource, ResourceClass, RunRegistration, WithdrawOutcome,
+};
 use greenlift_policy::policy::ConcurrencyLimits;
 
 fn limits(agents: u32) -> ConcurrencyLimits {
@@ -324,7 +324,7 @@ fn local_state_grants_as_before() {
 /// primary is unreachable reads `Queued`, then `Granted` once it is back.
 #[test]
 fn the_coordinator_answers_a_refused_shared_seat_as_queued() {
-    use crate::admission::Gate;
+    use greenlift_admission::admission::Gate;
     let dir = greenlift_core::test_support::short_temp_dir("seat-sock");
     let socket = dir.join("relais.sock");
     let fake = FakeState::new();
@@ -333,7 +333,7 @@ fn the_coordinator_answers_a_refused_shared_seat_as_queued() {
         &socket,
         limits(2),
         None,
-        crate::admission::DEFAULT_AGENT_LEASE_TTL,
+        greenlift_admission::admission::DEFAULT_AGENT_LEASE_TTL,
         Arc::new(fake.clone()),
         Principal::node("node-a"),
     )

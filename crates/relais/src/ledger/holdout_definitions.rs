@@ -6,7 +6,7 @@
 
 use rusqlite::params;
 
-use crate::holdout::{HoldoutSource, ResolvedHoldout};
+use greenlift_admission::holdout::{HoldoutSource, ResolvedHoldout};
 use greenlift_core::acceptance::AcceptanceEntry;
 use greenlift_core::ids::RunId;
 
@@ -81,7 +81,7 @@ impl Ledger {
             self.attached_holdout_definitions(run_id)?
                 .iter()
                 .filter(|holdout| !skipped.contains(&holdout.name))
-                .map(|holdout| crate::holdout::attached_criterion(&holdout.name)),
+                .map(|holdout| greenlift_admission::holdout::attached_criterion(&holdout.name)),
         );
         Ok(entries)
     }

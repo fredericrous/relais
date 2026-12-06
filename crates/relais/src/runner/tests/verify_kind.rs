@@ -1158,7 +1158,7 @@ fn execute_predicted(
         reason: None,
     };
     execute(&RunConfig {
-        workspace: crate::workspace::reuse::Workspace::Isolated,
+        workspace: greenlift_admission::workspace::reuse::Workspace::Isolated,
         repo_dir: &fixture.repo,
         contract,
         repo_policy: repo,
@@ -1167,7 +1167,7 @@ fn execute_predicted(
         ids: &fixture.ids,
         home: &fixture.home,
         backend,
-        git: &crate::workspace::SystemGit,
+        git: &greenlift_admission::workspace::SystemGit,
         hooks: &crate::verify::FixedInventory(None),
         attest: &crate::verify::FixedAttest::default(),
         artifacts_dir: fixture.artifacts.clone(),
@@ -2009,9 +2009,9 @@ fn successor_run(
         .ledger
         .review_cleared(
             &source.run_id,
-            &crate::workspace::tree_of(
+            &greenlift_admission::workspace::tree_of(
                 &fixture.repo,
-                &crate::workspace::candidate_ref(source.run_id.as_str(), 1),
+                &greenlift_admission::workspace::candidate_ref(source.run_id.as_str(), 1),
             )
             .expect("the source candidate's tree"),
             &greenlift_core::ids::sha256_hex(b""),

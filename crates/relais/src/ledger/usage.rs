@@ -1063,7 +1063,7 @@ impl Ledger {
              WHERE dispatch_id = ?1",
             params![
                 dispatch_id.as_str(),
-                crate::admission::DispatchSource::NativeRun.as_str(),
+                greenlift_admission::admission::DispatchSource::NativeRun.as_str(),
                 agent_id,
                 self.now()
             ],

@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::workspace::{Git, WorkspaceError};
+use greenlift_admission::workspace::{Git, WorkspaceError};
 use greenlift_core::acceptance::{independent, AcceptanceEntry, Evidence};
 use greenlift_core::contract::Kind;
 use greenlift_core::ids::{canonical_json_hash, sha256_hex};
@@ -5530,7 +5530,7 @@ mod tests {
         git(&["add", "-A"]);
         git(&["commit", "-q", "-m", "base"]);
         let head = git(&["rev-parse", "HEAD"]);
-        let system = crate::workspace::SystemGit;
+        let system = greenlift_admission::workspace::SystemGit;
         let path = dir.join("verify/verify-1");
         {
             // The caller releases it and sees what git said; releasing
@@ -5583,7 +5583,7 @@ mod tests {
         git(&["add", "-A"]);
         git(&["commit", "-q", "-m", "base"]);
         let head = git(&["rev-parse", "HEAD"]);
-        let system = crate::workspace::SystemGit;
+        let system = greenlift_admission::workspace::SystemGit;
 
         let overlay = "tests/holdout.rs";
         let mut first_copy =
@@ -5598,7 +5598,8 @@ mod tests {
         ] {
             let source = stores.join(content.trim());
             std::fs::write(&source, content).expect("store file");
-            crate::holdout::copy_into(&source, &copy.path().join(overlay)).expect("overlay");
+            greenlift_admission::holdout::copy_into(&source, &copy.path().join(overlay))
+                .expect("overlay");
         }
 
         first_copy.release().expect("released");

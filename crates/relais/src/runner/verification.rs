@@ -391,9 +391,10 @@ impl<'a> RunEngine<'a> {
         prepared: &super::types::PreparedCandidate,
     ) -> Result<Option<(std::path::PathBuf, String)>, RunError> {
         let preflight = attempt.preflight;
-        let Ok(tree) =
-            crate::workspace::tree_of(self.config.repo_dir, &prepared.resolved.candidate_commit)
-        else {
+        let Ok(tree) = greenlift_admission::workspace::tree_of(
+            self.config.repo_dir,
+            &prepared.resolved.candidate_commit,
+        ) else {
             return Ok(None);
         };
         if tree != prepared.tree {
@@ -407,8 +408,11 @@ impl<'a> RunEngine<'a> {
         else {
             return Ok(None);
         };
-        let own =
-            crate::workspace::derive_patch(attempt.worktree_path, &prepared.tree, &candidate.sha)?;
+        let own = greenlift_admission::workspace::derive_patch(
+            attempt.worktree_path,
+            &prepared.tree,
+            &candidate.sha,
+        )?;
         if own.trim().is_empty() {
             return Ok(None);
         }
@@ -536,7 +540,11 @@ impl<'a> RunEngine<'a> {
             .map_or(ctx.preflight.base_sha.as_str(), |prepared| {
                 prepared.tree.as_str()
             });
-        let patch = crate::workspace::derive_patch(ctx.worktree_path, lower_bound, candidate_sha)?;
+        let patch = greenlift_admission::workspace::derive_patch(
+            ctx.worktree_path,
+            lower_bound,
+            candidate_sha,
+        )?;
         Ok(verify::PatchAddsTest::of_patch(&patch))
     }
 
@@ -787,7 +795,7 @@ impl<'a> RunEngine<'a> {
         logs_dir: &Path,
         label: AttemptLabel,
         reuse: CheckReuse<'_>,
-        resolved_holdouts: &[crate::holdout::ResolvedHoldout],
+        resolved_holdouts: &[greenlift_admission::holdout::ResolvedHoldout],
     ) -> Result<verify::Verified, VerifyFailure> {
         // amont's effective inventory (SPEC §10): consulted whenever the
         // integration is on, for the bypasses and downgrades it declares

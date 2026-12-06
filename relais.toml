@@ -168,7 +168,7 @@ inputs = ["amont.conf"]
 # docs/AUDIT-2026-09-20.md, A10). The adapter and the coordinator are
 # the authority-bearing code here.
 [[risk]]
-paths = ["crates/relais/src/adapter/**", "crates/relais/src/coordinator/**", "crates/relais/src/admission/**"]
+paths = ["crates/relais/src/adapter/**", "crates/relais/src/coordinator/**", "crates/greenlift-admission/src/admission/**"]
 minimum_tier = "implementation"
 review = "required"
 

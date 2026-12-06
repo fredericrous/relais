@@ -10,7 +10,7 @@ use super::{
 use crate::ledger::{EvidenceKind, LedgerError};
 use crate::route::Recipe;
 use crate::verify::{self, Receipt, VerificationReport};
-use crate::workspace::{self};
+use greenlift_admission::workspace::{self};
 
 impl<'a> RunEngine<'a> {
     /// Judge every dispatch the ledger still records as live for this

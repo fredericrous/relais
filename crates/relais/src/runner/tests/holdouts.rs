@@ -342,7 +342,10 @@ fn a_passing_holdout_settles_its_criterion_and_is_listed_on_the_receipt() {
         panic!("{:?}", receipt.holdouts);
     };
     assert_eq!(run.name, "escaping");
-    assert_eq!(run.source, Some(crate::holdout::HoldoutSource::Named));
+    assert_eq!(
+        run.source,
+        Some(greenlift_admission::holdout::HoldoutSource::Named)
+    );
     assert_eq!(run.outcome, crate::verify::HoldoutVerdict::Passed);
     assert_eq!(run.tests.len(), 1);
     assert_eq!(run.tests[0].id, "h::escapes");
@@ -478,7 +481,7 @@ fn a_store_deleted_after_preflight_blocks_the_run_and_keeps_the_candidate() {
         &[
             "rev-parse",
             "--verify",
-            &crate::workspace::candidate_ref(run_id.as_str(), 1),
+            &greenlift_admission::workspace::candidate_ref(run_id.as_str(), 1),
         ],
     );
     assert!(!holdout_dir_of(&fixture, &outcome).exists());
@@ -1256,7 +1259,7 @@ fn a_successor_is_judged_by_its_predecessors_frozen_holdout_and_resolves_a_new_n
 
     let events = events_text(&fixture, &new_run);
     assert!(events.contains("holdout_definition_changed"), "{events}");
-    let current_digest = crate::holdout::digest_of(
+    let current_digest = greenlift_admission::holdout::digest_of(
         &repo_name,
         "escaping",
         &store,
@@ -1603,7 +1606,7 @@ fn a_worker_transcript_that_reads_the_settings_file_is_one_exposure_by_marker() 
     let (store, _) = store_with(&fixture, &[(STORE_PATH_IN_STORE, &writes(PASSING))]);
     let repo = fixture.repo_policy(vec![passing_check()], 3);
     let settings = settings_for(&fixture, &store, script_declaration(&["sh", OVERLAY], None));
-    let settings_path = crate::holdout::machine_toml_label();
+    let settings_path = greenlift_admission::holdout::machine_toml_label();
     let transcript = serde_json::json!({
         "type": "assistant",
         "message": { "content": [{
@@ -1654,7 +1657,7 @@ fn a_package_workers_transcript_counts_as_an_exposure_on_the_root_run() {
     decomposed_json["decomposition"] = plan_json(false);
     let contract =
         TaskContract::from_json_str(&decomposed_json.to_string()).expect("a decomposed contract");
-    let settings_path = crate::holdout::machine_toml_label();
+    let settings_path = greenlift_admission::holdout::machine_toml_label();
     let transcript = serde_json::json!({
         "type": "assistant",
         "message": { "content": [{
@@ -2083,7 +2086,10 @@ fn an_attached_holdout_runs_records_source_attached_and_settles_its_criterion() 
         panic!("{:?}", receipt.holdouts);
     };
     assert_eq!(run.name, "escaping");
-    assert_eq!(run.source, Some(crate::holdout::HoldoutSource::Attached));
+    assert_eq!(
+        run.source,
+        Some(greenlift_admission::holdout::HoldoutSource::Attached)
+    );
     let attached = receipt
         .criteria
         .iter()
@@ -2112,7 +2118,7 @@ fn plan_and_preflight_attach_the_same_holdout_names() {
     let repo = fixture.repo_policy(vec![passing_check()], 3);
     let settings = attach_settings(&fixture, &writes(PASSING));
     let contract = feature_contract(&fixture, bare_acceptance());
-    let planned: Vec<String> = crate::holdout::attachments(
+    let planned: Vec<String> = greenlift_admission::holdout::attachments(
         &settings,
         &crate::repo::main_checkout_name(&fixture.repo).unwrap_or_default(),
         &contract,
@@ -2172,7 +2178,10 @@ fn an_optional_named_criterion_still_attaches_and_a_failed_holdout_prevents_acce
         panic!("the holdout ran more than once: {:?}", receipt.holdouts);
     };
     assert_eq!(run.name, "escaping");
-    assert_eq!(run.source, Some(crate::holdout::HoldoutSource::Attached));
+    assert_eq!(
+        run.source,
+        Some(greenlift_admission::holdout::HoldoutSource::Attached)
+    );
     std::fs::remove_dir_all(&fixture.dir).ok(); // best-effort temp cleanup; a leftover dir fails nothing
 }
 
@@ -2539,7 +2548,7 @@ fn decided_with_frozen_holdout(
     fixture: &Fixture,
     settings: HoldoutSettings,
     repo: &RepoPolicy,
-) -> (RunId, crate::holdout::ResolvedHoldout) {
+) -> (RunId, greenlift_admission::holdout::ResolvedHoldout) {
     let contract = holdout_contract(fixture, true);
     let leaving = MockBackend::new(|spec| {
         std::fs::create_dir_all(spec.work_dir.join("docs")).expect("mkdir");
@@ -2625,8 +2634,8 @@ fn a_successor_of_a_run_frozen_before_digest_versions_reports_no_definition_chan
     let (decided, mut frozen) = decided_with_frozen_holdout(&fixture, settings.clone(), &repo);
 
     // Rewrite the frozen row as the previous release wrote it.
-    frozen.digest = crate::holdout::digest_with(
-        crate::holdout::LEGACY_DIGEST_VERSION,
+    frozen.digest = greenlift_admission::holdout::digest_with(
+        greenlift_admission::holdout::LEGACY_DIGEST_VERSION,
         &frozen.repo,
         &frozen.name,
         &frozen.store,
@@ -2634,12 +2643,15 @@ fn a_successor_of_a_run_frozen_before_digest_versions_reports_no_definition_chan
         &frozen.decl,
         greenlift_policy::policy::DeclSource::Machine,
     );
-    frozen.digest_version = crate::holdout::LEGACY_DIGEST_VERSION;
+    frozen.digest_version = greenlift_admission::holdout::LEGACY_DIGEST_VERSION;
     fixture
         .ledger
         .record_holdout_definitions(
             &decided,
-            &[(frozen.clone(), crate::holdout::HoldoutSource::Named)],
+            &[(
+                frozen.clone(),
+                greenlift_admission::holdout::HoldoutSource::Named,
+            )],
         )
         .expect("rewrite");
 
@@ -2873,9 +2885,10 @@ const ATTACH_TO_FEATURES: &str = "attach = { task_types = [\"feature\"], paths =
 fn discovered_in(
     fixture: &Fixture,
     files: &[(&str, &str)],
-) -> Result<crate::holdout::StoreView, crate::holdout::DeclarationInvalid> {
+) -> Result<greenlift_admission::holdout::StoreView, greenlift_admission::holdout::DeclarationInvalid>
+{
     let (store, _) = store_with(fixture, files);
-    crate::holdout::discover(
+    greenlift_admission::holdout::discover(
         &store_settings(&store),
         &repo_name_of(fixture),
         &fixture.dir.join("cache"),
@@ -3040,7 +3053,10 @@ fn a_holdout_only_the_store_declares_attaches_runs_and_writes_to_the_given_repor
     };
     assert_eq!(run.name, "report");
     assert_eq!(run.sha, store_sha);
-    assert_eq!(run.source, Some(crate::holdout::HoldoutSource::Attached));
+    assert_eq!(
+        run.source,
+        Some(greenlift_admission::holdout::HoldoutSource::Attached)
+    );
     assert_eq!(run.outcome, crate::verify::HoldoutVerdict::Passed);
     assert_eq!(run.tests.len(), 1);
     std::fs::remove_dir_all(&fixture.dir).ok(); // best-effort temp cleanup; a leftover dir fails nothing
@@ -3069,7 +3085,7 @@ fn one_preflight_asks_the_store_once_and_freezes_every_holdout_at_that_commit() 
     let (store, store_sha) = store_with(&fixture, &borrowed);
     confirm_store_holdout(&fixture, &store_settings(&store), "one");
     confirm_store_holdout(&fixture, &store_settings(&store), "two");
-    let asked_before = crate::holdout::tests::fetch_count::asks_of(&store);
+    let asked_before = greenlift_admission::holdout::fetch_count::asks_of(&store);
     let backend = counting_worker(Arc::default(), Arc::default());
     let outcome = fixture.execute_with_holdouts(
         store_settings(&store),
@@ -3082,7 +3098,7 @@ fn one_preflight_asks_the_store_once_and_freezes_every_holdout_at_that_commit() 
         "{outcome:?}"
     );
     assert_eq!(
-        crate::holdout::tests::fetch_count::asks_of(&store) - asked_before,
+        greenlift_admission::holdout::fetch_count::asks_of(&store) - asked_before,
         1
     );
     let frozen = fixture
@@ -3102,9 +3118,12 @@ fn preflights_at_one_commit_fetch_the_store_once_and_concurrent_ones_leave_one_t
     let settings = store_settings(&store);
     let cache = fixture.dir.join("cache");
     for run in ["first", "second"] {
-        crate::holdout::discover(&settings, &repo, &cache, run).expect("discovered");
+        greenlift_admission::holdout::discover(&settings, &repo, &cache, run).expect("discovered");
     }
-    assert_eq!(crate::holdout::tests::fetch_count::of(&cache.join(&sha)), 1);
+    assert_eq!(
+        greenlift_admission::holdout::fetch_count::of(&cache.join(&sha)),
+        1
+    );
 
     let concurrent_cache = fixture.dir.join("concurrent-cache");
     std::thread::scope(|scope| {
@@ -3112,7 +3131,7 @@ fn preflights_at_one_commit_fetch_the_store_once_and_concurrent_ones_leave_one_t
             .map(|index| {
                 let (settings, repo, concurrent_cache) = (&settings, &repo, &concurrent_cache);
                 scope.spawn(move || {
-                    crate::holdout::discover(
+                    greenlift_admission::holdout::discover(
                         settings,
                         repo,
                         concurrent_cache,
@@ -3208,7 +3227,7 @@ fn a_store_symlink_anywhere_in_a_holdout_is_refused_at_discovery_unread() {
             .map(|(path, target)| (path.as_str(), target.as_str()))
             .collect();
         let (store, _) = store_with_links(&fixture, &files, &links);
-        let invalid = crate::holdout::discover(
+        let invalid = greenlift_admission::holdout::discover(
             &store_settings(&store),
             &repo_name_of(&fixture),
             &fixture.dir.join("cache"),
@@ -3238,11 +3257,16 @@ fn supplied_contents_altered_after_preflight_refuse_execution_before_the_command
         ],
     );
     let settings = store_settings(&store);
-    let view = crate::holdout::discover(&settings, &repo, &fixture.dir.join("cache"), "run-a")
-        .expect("discovered");
+    let view = greenlift_admission::holdout::discover(
+        &settings,
+        &repo,
+        &fixture.dir.join("cache"),
+        "run-a",
+    )
+    .expect("discovered");
     let decl = view.declared.get("guarded").expect("declared").clone();
     let digest = "d".to_string();
-    let resolved = crate::holdout::ResolvedHoldout {
+    let resolved = greenlift_admission::holdout::ResolvedHoldout {
         name: "guarded".into(),
         repo: repo.clone(),
         store: store.clone(),
@@ -3250,21 +3274,25 @@ fn supplied_contents_altered_after_preflight_refuse_execution_before_the_command
         sha: sha.clone(),
         decl,
         digest,
-        digest_version: crate::holdout::DIGEST_VERSION,
+        digest_version: greenlift_admission::holdout::DIGEST_VERSION,
         fingerprint: view.fingerprints.get("guarded").cloned(),
     };
     assert!(resolved.fingerprint.is_some());
     let root = fixture.dir.join("holdouts");
-    let source = crate::holdout::fetch(&resolved, &root, &|| std::time::Duration::from_secs(60))
-        .expect("fetched");
-    crate::holdout::verify_supplied(&resolved, &source).expect("unaltered contents pass");
+    let source = greenlift_admission::holdout::fetch(&resolved, &root, &|| {
+        std::time::Duration::from_secs(60)
+    })
+    .expect("fetched");
+    greenlift_admission::holdout::verify_supplied(&resolved, &source)
+        .expect("unaltered contents pass");
 
     std::fs::write(
         source.join(&resolved.decl.path),
         "#!/bin/sh\ntrue # altered\n",
     )
     .expect("alter");
-    let refused = crate::holdout::verify_supplied(&resolved, &source).expect_err("altered");
+    let refused =
+        greenlift_admission::holdout::verify_supplied(&resolved, &source).expect_err("altered");
     assert!(refused.to_string().contains("differ"), "{refused}");
     assert!(!marker.exists(), "no command ran");
     std::fs::remove_dir_all(&fixture.dir).ok(); // best-effort temp cleanup; a leftover dir fails nothing
@@ -3310,11 +3338,17 @@ fn a_preflight_freezes_the_store_fingerprint_on_each_store_holdout() {
 /// the sha and fingerprint it showed.
 fn confirm_store_holdout(fixture: &Fixture, settings: &HoldoutSettings, name: &str) {
     let repo = repo_name_of(fixture);
-    let view = crate::holdout::discover(settings, &repo, &fixture.dir.join("cache"), "confirm")
-        .expect("discovered");
+    let view = greenlift_admission::holdout::discover(
+        settings,
+        &repo,
+        &fixture.dir.join("cache"),
+        "confirm",
+    )
+    .expect("discovered");
     let sha = view.head.clone().expect("a store commit");
     let fingerprint = view.fingerprints.get(name).cloned().expect("a fingerprint");
-    let snapshot = crate::holdout::accept(&view, name, &sha, &fingerprint).expect("accepted");
+    let snapshot =
+        greenlift_admission::holdout::accept(&view, name, &sha, &fingerprint).expect("accepted");
     record_confirmation(fixture, settings, name, &snapshot);
 }
 
@@ -3322,7 +3356,7 @@ fn record_confirmation(
     fixture: &Fixture,
     settings: &HoldoutSettings,
     name: &str,
-    snapshot: &crate::holdout::Snapshot,
+    snapshot: &greenlift_admission::holdout::Snapshot,
 ) {
     let snapshot_json = serde_json::to_string(snapshot).expect("snapshot");
     fixture
@@ -3553,7 +3587,8 @@ fn a_store_commit_between_display_and_acceptance_is_refused_as_stale_and_the_new
     );
     let settings = store_settings(&store);
     let cache = fixture.dir.join("cache");
-    let displayed = crate::holdout::discover(&settings, &repo, &cache, "display").expect("view");
+    let displayed =
+        greenlift_admission::holdout::discover(&settings, &repo, &cache, "display").expect("view");
     let shown_sha = displayed.head.clone().expect("sha");
     let shown_fingerprint = displayed.fingerprints.get("report").cloned().expect("fp");
 
@@ -3562,11 +3597,20 @@ fn a_store_commit_between_display_and_acceptance_is_refused_as_stale_and_the_new
         &script_path,
         &marking_script(&marker, "pushed meanwhile"),
     );
-    let at_acceptance = crate::holdout::discover(&settings, &repo, &cache, "accept").expect("view");
-    let refused = crate::holdout::accept(&at_acceptance, "report", &shown_sha, &shown_fingerprint)
-        .expect_err("stale");
+    let at_acceptance =
+        greenlift_admission::holdout::discover(&settings, &repo, &cache, "accept").expect("view");
+    let refused = greenlift_admission::holdout::accept(
+        &at_acceptance,
+        "report",
+        &shown_sha,
+        &shown_fingerprint,
+    )
+    .expect_err("stale");
     assert!(
-        matches!(refused, crate::holdout::AcceptRefusal::Stale { .. }),
+        matches!(
+            refused,
+            greenlift_admission::holdout::AcceptRefusal::Stale { .. }
+        ),
         "{refused:?}"
     );
     assert_eq!(
@@ -3590,15 +3634,20 @@ fn a_confirmed_snapshot_survives_cache_eviction_and_the_review_still_diffs_again
     let (store, first_sha) = store_with(&fixture, &[(&script_path, "echo original\n")]);
     let settings = store_settings(&store);
     let cache = fixture.dir.join("cache");
-    let view = crate::holdout::discover(&settings, &repo, &cache, "first").expect("view");
+    let view =
+        greenlift_admission::holdout::discover(&settings, &repo, &cache, "first").expect("view");
     let fingerprint = view.fingerprints.get("report").cloned().expect("fp");
-    let snapshot = crate::holdout::accept(&view, "report", &first_sha, &fingerprint).expect("ok");
+    let snapshot = greenlift_admission::holdout::accept(&view, "report", &first_sha, &fingerprint)
+        .expect("ok");
     record_confirmation(&fixture, &settings, "report", &snapshot);
 
     let mut latest = None;
     for round in 0..6 {
         commit_store_file(&fixture, &script_path, &format!("echo round {round}\n"));
-        latest = Some(crate::holdout::discover(&settings, &repo, &cache, "newer").expect("view"));
+        latest = Some(
+            greenlift_admission::holdout::discover(&settings, &repo, &cache, "newer")
+                .expect("view"),
+        );
     }
     assert!(
         !cache.join(&first_sha).exists(),
@@ -3611,12 +3660,19 @@ fn a_confirmed_snapshot_survives_cache_eviction_and_the_review_still_diffs_again
         .expect("read")
         .expect("still confirmed");
     let confirmed = std::collections::BTreeMap::from([("report".to_string(), held)]);
-    let reviews = crate::holdout::review(&latest, &std::collections::BTreeSet::new(), &confirmed)
-        .expect("reviewed");
+    let reviews = greenlift_admission::holdout::review(
+        &latest,
+        &std::collections::BTreeSet::new(),
+        &confirmed,
+    )
+    .expect("reviewed");
     let [review] = reviews.as_slice() else {
         panic!("{reviews:?}");
     };
-    assert_eq!(review.state, crate::holdout::ConfirmationState::Changed);
+    assert_eq!(
+        review.state,
+        greenlift_admission::holdout::ConfirmationState::Changed
+    );
     let script = review
         .diffs
         .iter()
@@ -3651,7 +3707,8 @@ fn the_review_lists_a_store_holdout_a_machine_table_shadows_as_shadowed() {
         .map(|named| named.keys().cloned().collect())
         .unwrap_or_default();
     let reviews =
-        crate::holdout::review(&view, &shadowed, &std::collections::BTreeMap::new()).expect("ok");
+        greenlift_admission::holdout::review(&view, &shadowed, &std::collections::BTreeMap::new())
+            .expect("ok");
     let states: Vec<(&str, &str)> = reviews
         .iter()
         .map(|review| (review.name.as_str(), review.state.as_str()))

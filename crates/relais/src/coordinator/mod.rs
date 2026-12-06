@@ -4,7 +4,7 @@
 //! atomically over a permission-restricted local endpoint (`crate::ipc`:
 //! a Unix socket, or its loopback-and-nonce equivalent on Windows). It
 //! serves the
-//! admission state machine in `crate::admission`: registrations,
+//! admission state machine in `greenlift_admission::admission`: registrations,
 //! admission, resource leases and aggregate budget reservations. A CLI
 //! process exiting never cancels an ongoing run; the coordinator holds no
 //! database transaction across anything — callers write the ledger in
@@ -21,8 +21,11 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use crate::admission::read_orphan_journal;
-use crate::admission::{
+use crate::ipc::{Listener, Stream};
+use crate::ledger::{GroupBindingRow, Ledger};
+use crate::shared_state::{Principal, SharedState};
+use greenlift_admission::admission::read_orphan_journal;
+use greenlift_admission::admission::{
     AdmissionState, AgentSettleOutcome, Attribution, BindNativeOutcome, BindOutcome, BoundOutcome,
     ClaimOutcome, Decision, DispatchRequest, DispatchSource, Enforcement, Gate, GateError,
     GroupBinding, GroupChange, HeartbeatStatus, LifecycleOutcome, NativeAnswer, NativeAsk,
@@ -31,9 +34,6 @@ use crate::admission::{
     StatusSnapshot, StopNativeOutcome, StoppedOutcome, StoppedReport, TrainingDecision,
     WaitOutcome, WithdrawOutcome, WorktreeOutcome, WriteLeaseOutcome, GROUP_KILL_AFTER,
 };
-use crate::ipc::{Listener, Stream};
-use crate::ledger::{GroupBindingRow, Ledger};
-use crate::shared_state::{Principal, SharedState};
 /// Liveness without a signal that could terminate anything (SPEC §23:
 /// lease expiry never proves a worker died). Re-exported for `resume`.
 pub use greenlift_core::procs::alive as process_alive;
@@ -824,7 +824,9 @@ impl Coordinator {
             .unwrap_or_else(|| Path::new("."))
             .join("coordinator.lock");
         let mut state = AdmissionState::new(limits);
-        state.set_orphan_fence(Arc::new(crate::workspace::inplace::MarkerFence));
+        state.set_orphan_fence(Arc::new(
+            greenlift_admission::workspace::inplace::MarkerFence,
+        ));
         // The machine's `binding_lease_secs` governs the lease a
         // hook-admitted agent is held on (SPEC §23): read here, at the
         // one place an `AdmissionState` is constructed for real, rather
@@ -923,10 +925,15 @@ impl Coordinator {
         // whose marker still says nobody confirmed them stopped.
         if let Some(ledger) = ledger {
             let path = orphan_journal_path(ledger.path());
-            let fence = crate::workspace::inplace::MarkerFence;
+            let fence = greenlift_admission::workspace::inplace::MarkerFence;
             let standing = read_orphan_journal(&path)
                 .into_iter()
-                .filter(|held| crate::admission::OrphanFence::still_standing(&fence, &held.report))
+                .filter(|held| {
+                    greenlift_admission::admission::OrphanFence::still_standing(
+                        &fence,
+                        &held.report,
+                    )
+                })
                 .collect();
             state.adopt_orphans(path, standing);
         }
@@ -1117,7 +1124,8 @@ fn reconcile_loop(
     while wait_for_tick(shutdown) {
         // Ledger and file I/O happen here, before the admission lock.
         sweep_tick(ledger_path, &mut ledger);
-        let orphan_effects = crate::admission::lock_releasing_orphans(state).take_orphan_effects();
+        let orphan_effects =
+            greenlift_admission::admission::lock_releasing_orphans(state).take_orphan_effects();
         orphan_effects.apply(&crate::ledger::now_rfc3339());
         let now = Instant::now();
         let report = {
@@ -1606,7 +1614,7 @@ fn handle_connection(
                     request,
                     Request::ReportOrphan { .. } | Request::SettleByAgent { .. }
                 ) {
-                    crate::admission::lock_releasing_orphans(state)
+                    greenlift_admission::admission::lock_releasing_orphans(state)
                 } else {
                     lock_state(state)
                 };
@@ -3801,7 +3809,7 @@ mod tests {
             &socket,
             limits(),
             None,
-            crate::admission::DEFAULT_AGENT_LEASE_TTL,
+            greenlift_admission::admission::DEFAULT_AGENT_LEASE_TTL,
             local_state(),
             test_holder(),
         )
@@ -3934,7 +3942,7 @@ mod tests {
             &socket,
             limits(),
             None,
-            crate::admission::DEFAULT_AGENT_LEASE_TTL,
+            greenlift_admission::admission::DEFAULT_AGENT_LEASE_TTL,
             local_state(),
             test_holder(),
         )
@@ -4010,7 +4018,7 @@ mod tests {
     /// that arrives after the restart writes its confirmation.
     #[test]
     fn a_lost_worker_reported_before_a_restart_is_freed_by_a_stop_after_it() {
-        use crate::workspace::inplace::{Marker, OrphanedWorker, Stage};
+        use greenlift_admission::workspace::inplace::{Marker, OrphanedWorker, Stage};
         let dir = greenlift_core::test_support::short_temp_dir("orphan-restart-wire");
         let git_dir = dir.join("git");
         std::fs::create_dir_all(git_dir.join("relais-inplace")).expect("markers dir");
@@ -4046,7 +4054,7 @@ mod tests {
             &socket,
             limits(),
             Some(&ledger),
-            crate::admission::DEFAULT_AGENT_LEASE_TTL,
+            greenlift_admission::admission::DEFAULT_AGENT_LEASE_TTL,
             local_state(),
             test_holder(),
         )
@@ -4083,7 +4091,7 @@ mod tests {
             &socket,
             limits(),
             Some(&ledger),
-            crate::admission::DEFAULT_AGENT_LEASE_TTL,
+            greenlift_admission::admission::DEFAULT_AGENT_LEASE_TTL,
             local_state(),
             test_holder(),
         )
@@ -4110,7 +4118,7 @@ mod tests {
             &socket,
             limits(),
             None,
-            crate::admission::DEFAULT_AGENT_LEASE_TTL,
+            greenlift_admission::admission::DEFAULT_AGENT_LEASE_TTL,
             local_state(),
             test_holder(),
         )
@@ -4169,7 +4177,7 @@ mod tests {
         assert!(matches!(
             gate.native_status("d-n").expect("status"),
             NativeProgress::Known {
-                state: crate::admission::NativeState::Stopped { .. }
+                state: greenlift_admission::admission::NativeState::Stopped { .. }
             }
         ));
         gate.settle("d-n", Some(1)).expect("settle");
@@ -4213,7 +4221,7 @@ mod tests {
             &socket,
             limits,
             None,
-            crate::admission::DEFAULT_AGENT_LEASE_TTL,
+            greenlift_admission::admission::DEFAULT_AGENT_LEASE_TTL,
             local_state(),
             test_holder(),
         )
@@ -4381,7 +4389,7 @@ mod tests {
             &socket,
             limits(),
             Some(&ledger),
-            crate::admission::DEFAULT_AGENT_LEASE_TTL,
+            greenlift_admission::admission::DEFAULT_AGENT_LEASE_TTL,
             local_state(),
             test_holder(),
         )
@@ -4450,7 +4458,7 @@ mod tests {
             &socket,
             limits(),
             Some(&ledger),
-            crate::admission::DEFAULT_AGENT_LEASE_TTL,
+            greenlift_admission::admission::DEFAULT_AGENT_LEASE_TTL,
             local_state(),
             test_holder(),
         )
@@ -4836,7 +4844,7 @@ mod tests {
                 dispatch_id: id(),
                 report: StoppedReport {
                     agent_id: agent(),
-                    status: crate::admission::AgentStatus::Completed,
+                    status: greenlift_admission::admission::AgentStatus::Completed,
                     usage: None,
                     answer: None,
                 },
@@ -5045,7 +5053,7 @@ mod tests {
             &socket,
             limits(),
             Some(&ledger),
-            crate::admission::DEFAULT_AGENT_LEASE_TTL,
+            greenlift_admission::admission::DEFAULT_AGENT_LEASE_TTL,
             local_state(),
             test_holder(),
         )
@@ -5115,7 +5123,7 @@ mod tests {
             &socket,
             limits(),
             Some(&ledger),
-            crate::admission::DEFAULT_AGENT_LEASE_TTL,
+            greenlift_admission::admission::DEFAULT_AGENT_LEASE_TTL,
             local_state(),
             test_holder(),
         )
@@ -5180,7 +5188,7 @@ mod tests {
             &socket,
             limits(),
             Some(&ledger),
-            crate::admission::DEFAULT_AGENT_LEASE_TTL,
+            greenlift_admission::admission::DEFAULT_AGENT_LEASE_TTL,
             local_state(),
             test_holder(),
         );

@@ -9,7 +9,7 @@ use crate::context::ContextManifest;
 use crate::ledger::UsageEvent;
 use crate::route::Route;
 use crate::verify::{self};
-use crate::workspace::{self, TaskWorktree, WorkspaceError};
+use greenlift_admission::workspace::{self, TaskWorktree, WorkspaceError};
 use greenlift_core::lifecycle::UsagePhase;
 use greenlift_core::money::MicroUsd;
 use greenlift_core::protocol::{CostFigure, Event, TokenUsage};
@@ -113,7 +113,7 @@ pub(super) struct Preflight {
     /// The holdouts the contract names, resolved at preflight. Kept
     /// whole for verification; never serialized into the manifest or any
     /// prompt (ADR-0045).
-    pub(super) holdouts: Vec<crate::holdout::ResolvedHoldout>,
+    pub(super) holdouts: Vec<greenlift_admission::holdout::ResolvedHoldout>,
     pub(super) decision: Route,
     /// The candidate a `kind: verify` run applies, or a `kind: change` run
     /// continues from, resolved and merge-checked in preflight; `None`

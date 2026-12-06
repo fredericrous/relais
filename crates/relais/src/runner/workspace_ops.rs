@@ -5,7 +5,8 @@ use super::{
     retirement_detail, AtomicBool, BlockCode, Event, InPlaceRun, Path, PathBuf, Reason, RunEngine,
     RunError, RunOutcome, TaskWorktree, Terminal, WorktreeEnd,
 };
-use crate::{verify, workspace};
+use crate::verify;
+use greenlift_admission::workspace;
 
 /// What a tree's setup runs under: the run's cancel flag, and the budgets
 /// its steps draw on (an on-demand base's draw on the total only).
@@ -23,7 +24,7 @@ impl<'a> RunEngine<'a> {
         &mut self,
         base_sha: String,
     ) -> Result<String, (BlockCode, String)> {
-        use crate::workspace::inplace::{start_snapshot, Lease, LeaseRefusal};
+        use greenlift_admission::workspace::inplace::{start_snapshot, Lease, LeaseRefusal};
         let lease = Lease::acquire(self.config.repo_dir, self.run_id.as_str()).map_err(|e| match e {
             LeaseRefusal::Busy { holder } => (
                 BlockCode::WorkspaceBusy,
@@ -101,12 +102,12 @@ impl<'a> RunEngine<'a> {
     /// dispatch's native record, which settling drops.
     pub(super) fn fence_lost_worker(
         &self,
-        gate: &(dyn crate::admission::Gate + Sync),
+        gate: &(dyn greenlift_admission::admission::Gate + Sync),
         dispatch_id: &str,
         launched: &greenlift_policy::backend::LaunchResult,
     ) {
-        use crate::admission::{OrphanRegistration, OrphanReport};
-        use crate::workspace::inplace::OrphanedWorker;
+        use greenlift_admission::admission::{OrphanRegistration, OrphanReport};
+        use greenlift_admission::workspace::inplace::OrphanedWorker;
         let lost = launched.lost_worker.as_ref();
         let Some(lease) = self.inplace.as_ref().and_then(|state| state.lease.as_ref()) else {
             return;
@@ -169,7 +170,7 @@ impl<'a> RunEngine<'a> {
     /// before anything can edit the tree, so a run that dies from now on
     /// is found and finished by `resume --retire`.
     pub(super) fn take_in_place_worktree(&mut self) -> Option<Result<TaskWorktree, String>> {
-        use crate::workspace::inplace::{Marker, Stage};
+        use greenlift_admission::workspace::inplace::{Marker, Stage};
         let state = self.inplace.as_ref()?;
         let lease = state.lease.as_ref()?;
         let start = &state.start;
@@ -206,7 +207,7 @@ impl<'a> RunEngine<'a> {
         worktree: &TaskWorktree,
         outcome: &RunOutcome,
     ) -> Result<(), RunError> {
-        use crate::workspace::inplace::{
+        use greenlift_admission::workspace::inplace::{
             finalize, ApplyError, IndexOutcome, IndexPolicy, Outcome, Target, TargetKind,
             Unrestored,
         };
@@ -333,10 +334,10 @@ impl<'a> RunEngine<'a> {
     /// Say, as a decision on the run, what became of the person's git index.
     pub(super) fn say_index(
         &self,
-        index: &crate::workspace::inplace::IndexOutcome,
+        index: &greenlift_admission::workspace::inplace::IndexOutcome,
         worktree: &TaskWorktree,
     ) {
-        use crate::workspace::inplace::{IndexOutcome, Unrestored};
+        use greenlift_admission::workspace::inplace::{IndexOutcome, Unrestored};
         let (what, reason) = match index {
             IndexOutcome::Untouched => return,
             IndexOutcome::Restored => (
@@ -391,7 +392,7 @@ impl<'a> RunEngine<'a> {
         within: SetupWithin<'_>,
     ) -> Result<Vec<verify::CheckOutcome>, verify::VerifyError> {
         let SetupWithin { cancel, budgets } = within;
-        use crate::workspace::reuse::{StampStore, Workspace};
+        use greenlift_admission::workspace::reuse::{StampStore, Workspace};
         if self.config.workspace == Workspace::Isolated {
             return verify::run_setup_gated_within(verify::SetupRun {
                 dir,

@@ -719,7 +719,7 @@ pub(crate) fn add_grant_to(
 /// sequence in a store script must not erase or redraw a line the person is
 /// reading before they accept its fingerprint.
 pub fn holdout_review_lines(
-    review: &crate::holdout::HoldoutReview,
+    review: &greenlift_admission::holdout::HoldoutReview,
 ) -> Result<Vec<String>, serde_json::Error> {
     let shown = escape_display;
     let mut lines = vec![format!(
@@ -742,7 +742,8 @@ pub fn holdout_review_lines(
     }
     if matches!(
         review.state,
-        crate::holdout::ConfirmationState::New | crate::holdout::ConfirmationState::Changed
+        greenlift_admission::holdout::ConfirmationState::New
+            | greenlift_admission::holdout::ConfirmationState::Changed
     ) {
         lines.push(format!(
             "  accept: relais trust holdouts --accept {} --sha {} --fingerprint {}",
@@ -760,13 +761,13 @@ mod tests {
 
     #[test]
     fn a_review_escapes_control_characters_in_store_text() {
-        let review = crate::holdout::HoldoutReview {
+        let review = greenlift_admission::holdout::HoldoutReview {
             name: "report\x1b[2K".to_string(),
-            state: crate::holdout::ConfirmationState::New,
+            state: greenlift_admission::holdout::ConfirmationState::New,
             store_sha: Some("abc".to_string()),
             fingerprint: Some("v1:f".to_string()),
             declaration: None,
-            diffs: vec![crate::holdout::FileDiff {
+            diffs: vec![greenlift_admission::holdout::FileDiff {
                 path: "check.sh\r".to_string(),
                 change: "added",
                 text: "+echo ok\x1b[1A\x1b[2K\r+rm -rf hidden\n".to_string(),

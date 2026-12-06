@@ -1213,7 +1213,7 @@ pub struct AdmissionState {
 /// shared state (an-t17): a `model_work` dispatch whose lifecycle holds a
 /// seat.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SharedSeat {
+pub struct SharedSeat {
     pub dispatch_id: String,
     /// What the dispatch reserves, in micro-USD, never below zero.
     pub reserve_micros: i64,
@@ -1225,7 +1225,7 @@ pub(crate) struct SharedSeat {
 /// What a settle booked for one agent dispatch: the spend reported, or the
 /// reservation when usage was unknown.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SpendBooked {
+pub struct SpendBooked {
     pub dispatch_id: String,
     pub booked_micros: i64,
 }
@@ -1284,12 +1284,12 @@ impl AdmissionState {
 
     /// Start journalling what agent dispatches settle, for the coordinator
     /// to hand to the shared state ([`Self::take_spend_journal`]).
-    pub(crate) fn track_shared_spend(&mut self) {
+    pub fn track_shared_spend(&mut self) {
         self.spend_journal.get_or_insert_with(Vec::new);
     }
 
     /// The settles journalled since the last call.
-    pub(crate) fn take_spend_journal(&mut self) -> Vec<SpendBooked> {
+    pub fn take_spend_journal(&mut self) -> Vec<SpendBooked> {
         self.spend_journal
             .as_mut()
             .map(std::mem::take)
@@ -1299,7 +1299,7 @@ impl AdmissionState {
     /// The agent dispatches that hold a seat, for the shared state to
     /// mirror. Local classes (heavy, indexing, training) bound this
     /// machine only and are not listed.
-    pub(crate) fn shared_seats(&self) -> Vec<SharedSeat> {
+    pub fn shared_seats(&self) -> Vec<SharedSeat> {
         self.dispatches
             .iter()
             .filter(|(_, d)| d.class.is_agent() && d.lifecycle.holds_seat())
@@ -1312,7 +1312,7 @@ impl AdmissionState {
     }
 
     /// Whether `dispatch_id` is still an entry (any lifecycle).
-    pub(crate) fn has_dispatch(&self, dispatch_id: &str) -> bool {
+    pub fn has_dispatch(&self, dispatch_id: &str) -> bool {
         self.dispatches.contains_key(dispatch_id)
     }
 
@@ -1321,7 +1321,7 @@ impl AdmissionState {
     /// admission, which keeps its local seat, stays withdrawable and asks
     /// again at the caller's next poll. Acts only on a claimed dispatch
     /// that nothing is bound to yet; answers whether it did.
-    pub(crate) fn unclaim(&mut self, dispatch_id: &str, now: Instant) -> bool {
+    pub fn unclaim(&mut self, dispatch_id: &str, now: Instant) -> bool {
         let Some(dispatch) = self.dispatches.get_mut(dispatch_id) else {
             return false;
         };
@@ -1341,7 +1341,7 @@ impl AdmissionState {
     /// withdrawal does, without remembering the id as finished. Acts only
     /// on a claimed dispatch nothing is bound to yet; answers whether it
     /// did.
-    pub(crate) fn revoke_grant(&mut self, dispatch_id: &str, now: Instant) -> bool {
+    pub fn revoke_grant(&mut self, dispatch_id: &str, now: Instant) -> bool {
         let unlaunched = self.dispatches.get(dispatch_id).is_some_and(|dispatch| {
             dispatch.lifecycle == Lifecycle::Claimed
                 && matches!(dispatch.binding, Binding::Unbound { .. })
@@ -4095,6 +4095,12 @@ impl Gate for LocalGate {
 mod tests {
     use super::*;
 
+    /// The wall clock in the format ledger's `SystemClock` stamps; `ledger`
+    /// sits above this crate, so the tests carry their own.
+    fn now_rfc3339() -> String {
+        chrono::Utc::now().to_rfc3339()
+    }
+
     /// ADR-0010 added `[resources]` to the machine settings and
     /// `limits.total_seconds` to the contract. Both are optional, so a file
     /// written before them parses to the same values and is written back
@@ -6248,7 +6254,7 @@ mod tests {
 
     #[test]
     fn local_gate_round_trips_through_the_trait() {
-        let gate = LocalGate::new(limits(), crate::ledger::now_rfc3339);
+        let gate = LocalGate::new(limits(), now_rfc3339);
         gate.register_run(&RunRegistration {
             run_id: "run-a".into(),
             session_id: "tab-a".into(),

@@ -17,9 +17,11 @@ use std::time::Duration;
 
 use crate::common;
 
+use greenlift_admission::admission::{
+    DispatchRequest, DispatchSource, ResourceClass, RunRegistration,
+};
 use greenlift_core::test_support::short_temp_dir;
 use greenlift_policy::policy::ConcurrencyLimits;
-use relais::admission::{DispatchRequest, DispatchSource, ResourceClass, RunRegistration};
 use relais::coordinator::{Client, Coordinator, Request};
 use relais::ledger::{LearningAction, LearningSource, Ledger};
 
@@ -145,7 +147,7 @@ impl Daemon {
                 training_when_idle,
             },
             None,
-            relais::admission::DEFAULT_AGENT_LEASE_TTL,
+            greenlift_admission::admission::DEFAULT_AGENT_LEASE_TTL,
             std::sync::Arc::new(relais::shared_state::LocalState::new()),
             relais::shared_state::Principal::node("test"),
         )
@@ -223,7 +225,7 @@ fn a_held_training_lease_refuses_the_cycle_with_exit_20_naming_the_holder() {
         .expect("lease");
     assert_eq!(
         holder.decision,
-        relais::admission::TrainingDecision::Granted
+        greenlift_admission::admission::TrainingDecision::Granted
     );
 
     let out = world.relais(&["learn", "cycle"]);

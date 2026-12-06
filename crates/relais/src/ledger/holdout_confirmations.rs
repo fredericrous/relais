@@ -6,7 +6,7 @@
 
 use rusqlite::{params, OptionalExtension};
 
-use crate::holdout::HoldoutConfirmation;
+use greenlift_admission::holdout::HoldoutConfirmation;
 
 use super::{Ledger, Result};
 

@@ -8,7 +8,7 @@ use super::{
 pub struct RunConfig<'a> {
     pub repo_dir: &'a Path,
     /// Where this run works (ADR-0008). `Isolated` is today's behaviour.
-    pub workspace: crate::workspace::reuse::Workspace,
+    pub workspace: greenlift_admission::workspace::reuse::Workspace,
     pub contract: &'a TaskContract,
     pub repo_policy: &'a RepoPolicy,
     pub machine: &'a MachineSettings,

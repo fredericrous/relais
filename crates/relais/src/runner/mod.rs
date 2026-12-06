@@ -24,16 +24,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::admission::{
-    Decision, DispatchRequest, DispatchSource, Gate, GateError, Refusal, ReleaseWriteOutcome,
-    ResourceClass, RunRegistration, WriteLeaseOutcome,
-};
 use crate::context::{self, ContextManifest, Guidance, GuidanceGap, GuidanceSource, RuleRef};
 use crate::exhaustion;
 use crate::ledger::{EvidenceKind, Ledger, LedgerError, Transition, UsageEvent};
 use crate::route::{Recipe, RoutePredictor, RoutedBy, RungIndex};
 use crate::verify::{self};
-use crate::workspace::{self, TaskWorktree, WorkspaceError};
+use greenlift_admission::admission::{
+    Decision, DispatchRequest, DispatchSource, Gate, GateError, Refusal, ReleaseWriteOutcome,
+    ResourceClass, RunRegistration, WriteLeaseOutcome,
+};
+use greenlift_admission::workspace::{self, TaskWorktree, WorkspaceError};
 use greenlift_core::contract::TaskContract;
 use greenlift_core::ids::{DispatchId, PackageId, RunId};
 use greenlift_core::lifecycle::UsagePhase;
@@ -76,12 +76,12 @@ mod verification;
 mod workspace_ops;
 
 pub use crate::prune::sweep_ended_verify_dirs;
-pub use crate::workspace::OutOfScope;
 use baseline::{baseline_summary, setup_failure_detail, BaseMemo};
 pub use config::{holdout_root, verify_root, worktree_root, DesignSource, RunConfig};
 use config::{retirement_detail, state_sibling};
 use error::Finish;
 pub use error::RunError;
+pub use greenlift_admission::workspace::OutOfScope;
 pub use holdouts::sweep_ended_holdouts;
 use launch::admission_block;
 pub use launch::SETTLE_RETRY_PAUSE;
@@ -175,7 +175,7 @@ impl From<WorkspaceError> for VerifyFailure {
 /// than inventing a second one beside it. It lives with the coordinator's
 /// types (`admission`), so the native backend polls at the same cadence
 /// without depending on the runner.
-pub(crate) use crate::admission::ADMISSION_POLL;
+pub(crate) use greenlift_admission::admission::ADMISSION_POLL;
 
 /// How many consecutive unanswered heartbeats make a coordinator
 /// unreachable rather than slow (R6). Cancellation travels on the

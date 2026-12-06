@@ -4,6 +4,7 @@ use super::ctx::open_ledger;
 use super::outcome::operational;
 use super::outcome::CliError;
 use super::outcome::CliOutcome;
+use greenlift_admission::workspace;
 use greenlift_core::acceptance::Evidence;
 use greenlift_core::ids::RunId;
 use greenlift_core::paths;
@@ -14,7 +15,6 @@ use relais::runner::State;
 use relais::verify::independence_summary;
 use relais::verify::Receipt;
 use relais::verify::SettledVia;
-use relais::workspace;
 use std::path::Path;
 /// Record one piece of evidence produced by another tool, against a run
 /// and, optionally, the acceptance criterion it answers. This decides

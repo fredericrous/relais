@@ -130,7 +130,7 @@ impl RunningCoordinator {
             socket,
             limits,
             None,
-            relais::admission::DEFAULT_AGENT_LEASE_TTL,
+            greenlift_admission::admission::DEFAULT_AGENT_LEASE_TTL,
             std::sync::Arc::new(relais::shared_state::LocalState::new()),
             relais::shared_state::Principal::node("test"),
         )
@@ -156,7 +156,7 @@ impl RunningCoordinator {
     fn register_run(&self, run_id: &str, session_id: &str) {
         self.client
             .request(&Request::RegisterRun {
-                registration: relais::admission::RunRegistration {
+                registration: greenlift_admission::admission::RunRegistration {
                     run_id: run_id.to_string(),
                     session_id: session_id.to_string(),
                     budget_micros: None,

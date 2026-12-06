@@ -1,0 +1,45 @@
+[package]
+name = "greenlift-admission"
+description = "The host-scheduling layer of relais: admission (leases, slots, orphan fencing), task workspaces and holdouts"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+# Every dependency below is one `crates/relais` already argues in its own
+# manifest and already compiles (same version, same features), so nothing new
+# enters the resolved tree by this cut; each line says what the moved modules
+# use it for.
+[dependencies]
+# The layers below: ids, contract, acceptance, procs, git, paths (core) and
+# the repository and machine policy (policy). No features: `testing`
+# belongs to [dev-dependencies] only.
+greenlift-core = { path = "../greenlift-core" }
+greenlift-policy = { path = "../greenlift-policy" }
+# Admission requests, leases, workspace markers and holdout records derive
+# Serialize/Deserialize.
+serde = { version = "1", features = ["derive"] }
+# Dispatch requests, orphan journals and workspace markers are JSON lines.
+serde_json = "1"
+# A holdout store declares itself in TOML.
+toml = "0.8"
+# Orphan-marker ages and the escalation clock (`workspace::inplace`).
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+# Reuse inputs are glob patterns (`workspace::reuse`).
+globset = "0.4"
+
+[dev-dependencies]
+# `test_support` scratch directories for the moved tests.
+greenlift-core = { path = "../greenlift-core", features = ["testing"] }
+
+[features]
+default = []
+# The holdout fetch counter, for the tests of the crate above (relais's
+# runner holdout tests); never enabled in a release build.
+testing = []
+
+[lints]
+workspace = true
