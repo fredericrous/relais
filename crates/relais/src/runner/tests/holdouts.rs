@@ -1524,8 +1524,8 @@ fn a_decomposed_run_whose_assembled_candidate_wrote_the_overlay_leaves_no_attemp
     std::fs::remove_dir_all(&fixture.dir).ok(); // best-effort temp cleanup; a leftover dir fails nothing
 }
 
-fn holdout_counts(fixture: &Fixture) -> crate::report::HoldoutsReport {
-    crate::report::runs_report(&fixture.ledger, "1970-01-01T00:00:00Z", None)
+fn holdout_counts(fixture: &Fixture) -> greenlift_report::report::HoldoutsReport {
+    greenlift_report::report::runs_report(&fixture.ledger, "1970-01-01T00:00:00Z", None)
         .expect("a report")
         .holdouts
 }
@@ -1751,11 +1751,12 @@ fn the_report_json_carries_the_holdout_counts_under_holdouts() {
     let fixture = Fixture::new();
     let outcome = run_script(&fixture, &writes(FAILING), None);
     assert!(!matches!(outcome.terminal, Terminal::Accepted(_)));
-    let report = crate::report::runs_report(&fixture.ledger, "1970-01-01T00:00:00Z", None)
-        .expect("a report");
+    let report =
+        greenlift_report::report::runs_report(&fixture.ledger, "1970-01-01T00:00:00Z", None)
+            .expect("a report");
     let json = serde_json::to_value(&report).expect("json");
     assert_eq!(json["schema_version"], 20);
-    assert_eq!(crate::report::REPORT_SCHEMA_VERSION, 20);
+    assert_eq!(greenlift_report::report::REPORT_SCHEMA_VERSION, 20);
     assert_eq!(json["holdouts"]["holdout_runs"], 1);
     assert_eq!(json["holdouts"]["holdout_catches"], 1);
     assert_eq!(json["holdouts"]["holdout_exposures"]["runs"], 0);

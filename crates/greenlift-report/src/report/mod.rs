@@ -1,3 +1,4 @@
+// holds-until: 2027-03-01 — the module moved whole from relais by the t17 cut; the file split story shrinks it
 //! Cost and outcome reporting (SPEC §11, §20).
 //!
 //! Requested and effective model, token categories, provider-reported
@@ -990,6 +991,7 @@ fn reviews_not_had_line(failures: &std::collections::BTreeMap<String, usize>) ->
     Some(format!("reviews not had: {}\n", causes.join(", ")))
 }
 
+// holds-until: 2027-03-01 — moved whole from relais by the t17 cut; the file split story breaks `runs_report` up
 pub fn runs_report(
     ledger: &Ledger,
     since: &str,
@@ -1369,6 +1371,7 @@ pub fn runs_report(
 }
 
 impl Report {
+    // holds-until: 2027-03-01 — moved whole from relais by the t17 cut; the file split story breaks `render` up
     /// Human-readable output. Every cost line carries its completeness
     /// label: actual, estimated, incomplete lower bound, or unknown
     /// (SPEC §11: reports distinguish them; unknown is never zero).

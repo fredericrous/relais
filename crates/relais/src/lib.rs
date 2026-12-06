@@ -17,7 +17,6 @@ pub mod programme;
 pub mod prune;
 pub mod quiet;
 pub mod reap;
-pub mod report;
 pub mod resume;
 pub mod runner;
 pub mod seed;

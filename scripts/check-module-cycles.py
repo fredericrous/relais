@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Architecture gates over `crates/relais/src`, `crates/greenlift-verify/src`, `crates/greenlift-routing/src`, `crates/greenlift-ledger/src`,
+"""Architecture gates over `crates/relais/src`, `crates/greenlift-report/src`, `crates/greenlift-verify/src`, `crates/greenlift-routing/src`, `crates/greenlift-ledger/src`,
 `crates/greenlift-admission/src`,
 `crates/greenlift-policy/src` and `crates/greenlift-core/src`, run by
 `make lint` and CI.
@@ -44,7 +44,7 @@ CRATES = Path(__file__).resolve().parent.parent / "crates"
 # Every member's `src`: a module that moved into `greenlift-admission`,
 # `greenlift-policy` or `greenlift-core` keeps its purity claim, and a gate that read only
 # `relais/src` would drop it silently.
-MEMBERS = ["relais", "greenlift-verify", "greenlift-routing", "greenlift-ledger", "greenlift-admission", "greenlift-policy", "greenlift-core"]
+MEMBERS = ["relais", "greenlift-report", "greenlift-verify", "greenlift-routing", "greenlift-ledger", "greenlift-admission", "greenlift-policy", "greenlift-core"]
 SRCS = [CRATES / member / "src" for member in MEMBERS]
 # A member whose modules sit flat under its `src` and share names with other
 # members' modules (`greenlift-ledger` has an `admission` and a `router`):
