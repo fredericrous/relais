@@ -10344,7 +10344,7 @@ fn the_worker_prompt_carries_code_rule_index_lines_before_the_task_line() {
 }
 
 #[test]
-fn a_ranked_code_rule_shown_in_full_is_rendered_once_and_the_planner_keeps_it() {
+fn a_ranked_code_rule_indexed_is_rendered_once_and_the_planner_keeps_it() {
     let fixture = Fixture::new();
     let contract = fixture.contract(Review::Off);
     let mut manifest = guided_manifest(&["errors.typed-values"], &[]);
@@ -10704,6 +10704,13 @@ fn a_worker_code_rule_over_budget_is_a_run_event_and_a_receipt_guidance_line() {
         .find(|line| line.contains("code rules missing"))
         .expect("a guidance gap event");
     assert!(event.contains("omitted: b.huge"), "{event}");
+    assert!(
+        events
+            .lines()
+            .filter(|line| line.contains("guidance_index"))
+            .all(|line| !line.contains("b.huge")),
+        "a rule the budget dropped is not journalled as given: {events}"
+    );
     let note = receipt
         .verification
         .notes
@@ -11179,7 +11186,9 @@ fn prompt_rule_bytes_before_and_after_on_this_repository() {
     let relevant = relevant_block(&guidance, &[]).len();
     let (worker_after, _, _) = prompt::worker_code_rules_block(&guidance, 64 * 1024);
     let tool = tool_checked_ids(&guidance).len();
-    assert!(worker_after.len() < 12000, "{} B", worker_after.len());
+    // 16.2k on 2026-12-06 (55 rules, median line 230 B), against about 47k
+    // of full text before ADR-0096; the bound catches a return to bodies.
+    assert!(worker_after.len() < 20000, "{} B", worker_after.len());
     assert!(
         guidance
             .code_rules

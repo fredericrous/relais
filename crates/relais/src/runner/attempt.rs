@@ -329,8 +329,9 @@ impl<'a> RunEngine<'a> {
             self.emit_guidance_gap(gap);
         }
         // The run's record of the code rules the worker got as one line
-        // each (ADR-0066).
+        // each (ADR-0096): the ids the budget kept, as the prompt shows them.
         let indexed = super::prompt::indexed_ids(&ctx.preflight.manifest.guidance);
+        let indexed: Vec<&str> = indexed.iter().map(String::as_str).collect();
         self.emit_index_lines(super::prompt::IndexedFor::Worker, &indexed);
         // Like `reviewer_gap`, this gap lives outside the manifest: the
         // manifest is built before the prompt, so the receipt reads it from here.
