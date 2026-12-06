@@ -21,6 +21,7 @@ import { DENY_MESSAGE, isRelaisNotification, isRelaisType, relaisAddresses, task
 import { cancelRun, childOf, contractPath, onChunk, pump, reconcileIntents, reloadTimeline, startReplay, startRun, statusOf, workspaceOf } from './runs.ts'
 import { onboardTool, onPersonPrompt, trustHoldoutsTool, trustTool, withRoutingSection } from './consent.ts'
 import { decideGuard, learningEnvelopeGuard, machineSettingsGuard, routerEnvelopeGuard } from './guards.ts'
+import { noteStateEvent, queueState } from './session-state.ts'
 import { ensureWatcher } from './quiet-watch.ts'
 import { freezeTail, hideTail, readLiveTail, resetLiveTail, restoreTail } from './clear-tail.ts'
 import { eventsLine } from './events.ts'
@@ -630,12 +631,21 @@ export function register(on: any) {
   // The permission mode rides every classic hook input; the prompt is the
   // freshest reading before a consent tool runs (the mode can change mid-session).
   on('classic.UserPromptSubmit', async ($: any, e: any, next: any) => {
+    queueState(effects($), 'UserPromptSubmit', e)
     if (typeof e.permission_mode === 'string') store.permissionMode = e.permission_mode
     return next(e)
   })
 
+  // The session's own state, for `relais programme watch` (t26).
+  on('classic.Stop', async ($: any, e: any, next: any) => noteStateEvent(effects($), 'Stop', e, next))
+  on('classic.Notification', async ($: any, e: any, next: any) => noteStateEvent(effects($), 'Notification', e, next))
+  on('classic.PreToolUse', async ($: any, e: any, next: any) => noteStateEvent(effects($), 'PreToolUse', e, next))
+  on('classic.PostToolUse', async ($: any, e: any, next: any) => noteStateEvent(effects($), 'PostToolUse', e, next))
+  on('classic.SessionEnd', async ($: any, e: any, next: any) => noteStateEvent(effects($), 'SessionEnd', e, next))
+
   // After /clear, /resume or /branch the module's buffers may be gone or stale.
   on('classic.SessionStart', async ($: any, e: any, next: any) => {
+    queueState(effects($), 'SessionStart', e)
     if (typeof e.permission_mode === 'string') store.permissionMode = e.permission_mode
     if (e.source === 'clear' || e.source === 'resume' || e.source === 'fork') {
       const fx = effects($)

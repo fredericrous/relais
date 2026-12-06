@@ -14,6 +14,7 @@
 use std::collections::BTreeMap;
 
 use super::claim::{held, Claim, ClaimRecord, Kind};
+pub use super::session_state::Marker;
 
 mod host;
 pub mod resume;
@@ -183,9 +184,14 @@ pub struct Evidence {
     /// Its launch record says it runs in a cluster actor: nothing on this
     /// host can show it gone.
     pub actor: bool,
+    /// What the session's own hooks last wrote, when that line still names
+    /// a running process (or says `ended`): see [`session_state`].
+    pub hook: Option<Marker>,
 }
 
-/// Judges one session, first match wins: a tombstone is `ended`; a live
+/// Judges one session, first match wins: a tombstone, or a hook line
+/// `ended`, is `ended`; a hook line naming a running process is `alive`
+/// whatever the transcript's age; a live
 /// process, or a claim refreshed within [`HANDOVER_GRACE_SECS`], is
 /// `alive` or `silent` by its transcript's age; with no process found and
 /// both probes answering, a killed registry entry is `dead`, and a session
@@ -205,8 +211,12 @@ pub fn judge(watched: &Watched, evidence: &Evidence, now: i64) -> State {
 }
 
 fn judge_here(watched: &Watched, evidence: &Evidence, now: i64) -> State {
-    if evidence.tombstone {
+    if evidence.tombstone || evidence.hook == Some(Marker::Ended) {
         return State::Ended;
+    }
+    // The session said it is running: no timer decides it is silent.
+    if evidence.hook.is_some() {
+        return State::Alive;
     }
     let transcript_stale = evidence
         .transcript_at
@@ -288,6 +298,7 @@ mod tests {
             transcript_at,
             tombstone: false,
             actor: false,
+            hook: None,
         }
     }
 
@@ -349,6 +360,24 @@ mod tests {
         );
         records.insert("t3".into(), ClaimRecord::Unparsed { modified_at: NOW });
         assert!(sessions(&records, NOW).is_empty());
+    }
+
+    #[test]
+    fn a_hook_line_decides_before_the_transcript_age() {
+        let mut seen = evidence(RegistryAnswer::Nowhere, Argv::NoMatch, Some(NOW - 9_000));
+        seen.hook = Some(Marker::Waiting(
+            super::super::session_state::WaitKind::Permission,
+        ));
+        let watched = holder(NOW - 7_000);
+        assert_eq!(judge(&watched, &seen, NOW), State::Alive, "no silent timer");
+        seen.hook = Some(Marker::Ended);
+        assert_eq!(judge(&watched, &seen, NOW), State::Ended);
+        seen.hook = None;
+        assert_eq!(
+            judge(&watched, &seen, NOW),
+            State::Dead,
+            "no line: t01's signals"
+        );
     }
 
     #[test]

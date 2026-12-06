@@ -22,6 +22,7 @@ use super::{
     Loaded,
 };
 use relais::programme::load;
+use relais::programme::session_state;
 
 /// What `watch` was asked for.
 pub(crate) struct WatchArgs<'a> {
@@ -93,6 +94,9 @@ impl Host {
                 .and_then(|main| watch::transcript_mtime(&main)),
             tombstone: store.ended_at(session).is_some(),
             actor: self.actors.contains_key(session),
+            hook: greenlift_core::paths::state_dir().ok().and_then(|state| {
+                session_state::marker(&state, session, greenlift_core::procs::alive)
+            }),
         }
     }
 
@@ -117,6 +121,8 @@ struct Row {
     actor: bool,
     /// The recorded command that continues an actor.
     resume: Option<String>,
+    /// What the session's own hooks last wrote, when it still holds.
+    hook: Option<watch::Marker>,
 }
 
 fn observe(host: &Host, store: &claim::Store, watched: Watched, now: i64) -> Row {
@@ -131,6 +137,7 @@ fn observe(host: &Host, store: &claim::Store, watched: Watched, now: i64) -> Row
         pid,
         actor: evidence.actor,
         resume: host.actors.get(&watched.session).cloned().flatten(),
+        hook: evidence.hook,
         watched,
     }
 }
@@ -143,6 +150,7 @@ fn row_json(row: &Row) -> Value {
         "silent_min": row.silent_min,
         "tickets": row.watched.tickets,
         "pid": row.pid,
+        "hook": row.hook.map(watch::Marker::as_str),
     });
     if row.actor {
         value["actor"] = json!(true);
@@ -809,6 +817,7 @@ mod tests {
             pid: None,
             actor: false,
             resume: None,
+            hook: None,
         }
     }
 
@@ -840,6 +849,7 @@ mod tests {
             pid: None,
             actor: false,
             resume: None,
+            hook: None,
         };
         assert_eq!(row_text(&row), "a b c\tdriver\tended\t-\t-\n");
         let row = Row {
@@ -854,6 +864,7 @@ mod tests {
             pid: Some(42),
             actor: false,
             resume: None,
+            hook: None,
         };
         assert_eq!(row_text(&row), "s\tticket\tsilent\t31\tt1,t2\n");
         assert_eq!(

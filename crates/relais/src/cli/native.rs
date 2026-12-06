@@ -388,6 +388,12 @@ pub(crate) fn native_command(cmd: NativeCommand) -> Result<CliOutcome, CliError>
             }
             Ok(CliOutcome::Accepted)
         }
+        NativeCommand::SessionState {
+            session,
+            state,
+            kind,
+            cwd,
+        } => session_state_command(&session, &state, kind.as_deref(), cwd.as_deref()),
         NativeCommand::Hello { session } => {
             let socket = relais::coordinator::socket_path().map_err(CliError::Home)?;
             // The first call of a session may find no daemon: start one, as
@@ -1095,6 +1101,67 @@ pub(crate) fn reap_for_status(
         }
     }
     Ok(operational(ledger.run_status(run), "native status")?.unwrap_or(state))
+}
+
+/// `relais native session-state`: one hook's line. Silent on success; a
+/// hook must never print into the session.
+fn session_state_command(
+    session: &str,
+    state: &str,
+    kind: Option<&str>,
+    cwd: Option<&str>,
+) -> Result<CliOutcome, CliError> {
+    use relais::programme::{session_state, watch};
+    let state_dir = paths::state_dir().map_err(CliError::Home)?;
+    let identity =
+        watch::registry_dir().and_then(|dir| session_state::registry_identity(&dir, session));
+    // An ended session's registry file may be gone already: its line needs
+    // no pid.
+    let pid = identity
+        .as_ref()
+        .map(|found| found.0)
+        .or_else(parent_pid)
+        .or((state == "ended").then_some(0));
+    let Some(pid) = pid else {
+        eprintln!("relais native session-state: no pid for session {session}");
+        return Ok(CliOutcome::OperationalFailure);
+    };
+    let (registry_cwd, entrypoint) = identity.map_or((None, None), |found| (found.1, found.2));
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|since| i64::try_from(since.as_secs()).ok())
+        .unwrap_or(0);
+    let line = session_state::HookLine {
+        state,
+        kind,
+        pid,
+        cwd: cwd.or(registry_cwd.as_deref()),
+        entrypoint: entrypoint.as_deref(),
+    };
+    match session_state::append(&state_dir, session, &line, now) {
+        Ok(()) => Ok(CliOutcome::Accepted),
+        Err(session_state::AppendError::Invalid(reason)) => {
+            eprintln!("relais native session-state: {reason}");
+            Ok(CliOutcome::InvalidInput)
+        }
+        Err(session_state::AppendError::Io(reason)) => {
+            eprintln!("relais native session-state: {reason}");
+            Ok(CliOutcome::OperationalFailure)
+        }
+    }
+}
+
+/// The process that ran this hook's command: the session, when the
+/// registry does not name it.
+#[cfg(unix)]
+fn parent_pid() -> Option<u32> {
+    Some(std::os::unix::process::parent_id())
+}
+
+#[cfg(not(unix))]
+fn parent_pid() -> Option<u32> {
+    None
 }
 
 #[cfg(test)]
