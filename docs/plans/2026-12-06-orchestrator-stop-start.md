@@ -220,18 +220,19 @@ lines beside t13's skip check, and rebases on t13 when it lands.
 ## Handoff
 
 2026-12-06 mid-phase at about 60k: the implementation is written, not built.
-Uncommitted in this worktree: `crates/relais/src/programme/orchestrator.rs`
+Status update: `cargo build -p relais` finished (exit 0, 9 min) before the
+last two compile fixes (`CliError` import, `.json` extension test); the
+unit tests are queued in the slot queue (`/tmp/t23-test.log`) and have not
+run yet. Uncommitted in this worktree: `crates/relais/src/programme/orchestrator.rs`
 (new, with unit tests), `crates/relais/src/cli/orchestrator.rs` (new),
 `crates/relais/src/cli/mod.rs`, `cli/programme/watch.rs` (tick ceiling step,
 resume gate, skip summary), `cli/programme/launch.rs` (refusal),
 `ledger/sessions.rs` (`orchestration_spend_for_sessions_since`),
 `programme/mod.rs`, `claude-plugin/skills/programme/SKILL.md`, `docs/SPEC.md`
-and `changes/orchestrator-stop-start.md`. Not yet done: a compile (`cargo build
--p relais` never ran: the host slot queue stalled at load 350), the unit
-tests, the integration cases in the Verification section, and the PR.
-Next action: `greengate slot run --max-wait 900 -- cargo build -p relais`, fix
-what the compiler reports, then `cargo test -p relais orchestrator`, then the
-integration cases. Before the push, the plan's Review panel and body-sha need a
+and `changes/orchestrator-stop-start.md`. Not yet done: a compile of the final code,
+the unit tests, the integration cases in the Verification section, and the PR.
+Next action: `greengate slot run -- cargo test -p relais --lib orchestrator`,
+fix what it reports, then the integration cases. Before the push, the plan's Review panel and body-sha need a
 check: the body was reviewed at `cbec9400cd52` and has not changed since.
 
 <!-- panel: repos=relais adds=cli,contract reviewers=backend,lang:rust,architect,po,tui,unix body-sha=cbec9400cd52 -->
