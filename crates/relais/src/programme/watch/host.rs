@@ -21,6 +21,8 @@ pub(crate) struct HostEntry {
     pub(crate) pid: u32,
     /// The directory the session runs in, when the file names one.
     pub(crate) cwd: Option<PathBuf>,
+    /// How the session was started (`cli`, `sdk-cli`...), when the file names it.
+    pub(crate) entrypoint: Option<String>,
 }
 
 /// The registry as read.
@@ -92,6 +94,10 @@ fn parse_entry(text: &str) -> Option<HostEntry> {
             .get("cwd")
             .and_then(serde_json::Value::as_str)
             .map(PathBuf::from),
+        entrypoint: registry_file
+            .get("entrypoint")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned),
     })
 }
 
@@ -103,6 +109,13 @@ impl Registry {
             .iter()
             .filter(|entry| entry.session == session)
             .find_map(|entry| entry.cwd.clone())
+    }
+
+    /// The first file naming `session` with this `pid`.
+    pub(crate) fn entry_of(&self, session: &str, pid: u32) -> Option<&HostEntry> {
+        self.entries
+            .iter()
+            .find(|entry| entry.session == session && entry.pid == pid)
     }
 
     /// What the registry says of `session`, `alive` answering for a pid.
@@ -293,6 +306,7 @@ mod tests {
             session: session.into(),
             pid,
             cwd: None,
+            entrypoint: None,
         };
         let registry = Registry {
             entries: vec![entry(S, 10), entry(S, 11), entry("other", 12)],
@@ -336,6 +350,7 @@ mod tests {
                     session: S.into(),
                     pid: 10,
                     cwd: Some(PathBuf::from("/w")),
+                    entrypoint: None,
                 }],
                 complete: true
             }

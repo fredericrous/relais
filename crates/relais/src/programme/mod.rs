@@ -15,6 +15,7 @@ pub mod orchestrator;
 pub mod parse;
 pub mod pause;
 pub mod plan_holder;
+pub mod session_state;
 pub mod wants;
 pub mod watch;
 

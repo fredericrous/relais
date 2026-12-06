@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = ["t01-root-session-states"]
 repos = ["relais"]
 +++
@@ -33,3 +33,25 @@ A merged change and a live proof on scratch sessions: a session at a
 permission prompt reads `waiting: permission`, one at rest reads `idle`,
 one that exits reads `ended`, each within one tick and with no time
 threshold involved.
+
+## Resolution
+
+gist: hooks append one state line per change to `<state>/sessions/<session>.state`; `watch` reads the last line first (alive or ended, no timer), and falls back to t01's signals when none holds.
+
+Built by `relais native session-state` (the writer), `programme::session_state`
+(the reader, `watch --json` rows carry `hook`) and the plugin's `classic.*`
+handlers in `claude-plugin/hooks/session-state.ts`. Plan:
+`docs/plans/2026-12-06-session-state-hook.md`.
+
+Live proof, 2026-12-06, an interactive scratch `claude` in tmux with the
+worktree's plugin and binary, state dir scratch: the session wrote `idle`
+(start), `working` (prompt), `waiting` with `kind: permission_prompt` (at the
+Bash prompt), `working` (after Yes), `idle` (Stop) and `ended` (`/exit`), each
+with pid, procStart and cwd. No time threshold is involved. A headless
+`claude -p` session writes `idle`, `working`, `idle`, `ended`.
+
+Follow-ups left out: the human `watch` table does not show the hook text (the
+JSON row does); `sessions/*.state` files are not pruned (about 200 bytes per
+event); a denied permission leaves `waiting` until `Stop`; t27's tick reads the
+same file.
+

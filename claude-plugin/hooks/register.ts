@@ -21,6 +21,7 @@ import { DENY_MESSAGE, isRelaisNotification, isRelaisType, relaisAddresses, task
 import { cancelRun, childOf, contractPath, onChunk, pump, reconcileIntents, reloadTimeline, startReplay, startRun, statusOf, workspaceOf } from './runs.ts'
 import { onboardTool, onPersonPrompt, trustHoldoutsTool, trustTool, withRoutingSection } from './consent.ts'
 import { decideGuard, learningEnvelopeGuard, machineSettingsGuard, routerEnvelopeGuard } from './guards.ts'
+import { sessionStateWriter } from './session-state.ts'
 import { ensureWatcher } from './quiet-watch.ts'
 import { freezeTail, hideTail, readLiveTail, resetLiveTail, restoreTail } from './clear-tail.ts'
 import { eventsLine } from './events.ts'
@@ -111,6 +112,8 @@ function relaisSpawn(store: Store, e: any, isOurs: boolean) {
 
 export function register(on: any) {
   const store = createStore()
+  // The session's own state (t26): the last state written and the queues live here.
+  const sessionState = sessionStateWriter()
 
   // The timer that writes the pane's state and sends the verdicts as prompts.
   // Made in `session.start`: a prompt cannot be submitted from under a tool hook.
@@ -630,12 +633,21 @@ export function register(on: any) {
   // The permission mode rides every classic hook input; the prompt is the
   // freshest reading before a consent tool runs (the mode can change mid-session).
   on('classic.UserPromptSubmit', async ($: any, e: any, next: any) => {
+    sessionState.queue(effects($), 'UserPromptSubmit', e)
     if (typeof e.permission_mode === 'string') store.permissionMode = e.permission_mode
     return next(e)
   })
 
+  // The session's own state, for `relais programme watch` (t26).
+  on('classic.Stop', async ($: any, e: any, next: any) => sessionState.onEvent(effects($), 'Stop', e, next))
+  on('classic.Notification', async ($: any, e: any, next: any) => sessionState.onEvent(effects($), 'Notification', e, next))
+  on('classic.PreToolUse', async ($: any, e: any, next: any) => sessionState.onEvent(effects($), 'PreToolUse', e, next))
+  on('classic.PostToolUse', async ($: any, e: any, next: any) => sessionState.onEvent(effects($), 'PostToolUse', e, next))
+  on('classic.SessionEnd', async ($: any, e: any, next: any) => sessionState.onEvent(effects($), 'SessionEnd', e, next))
+
   // After /clear, /resume or /branch the module's buffers may be gone or stale.
   on('classic.SessionStart', async ($: any, e: any, next: any) => {
+    sessionState.queue(effects($), 'SessionStart', e)
     if (typeof e.permission_mode === 'string') store.permissionMode = e.permission_mode
     if (e.source === 'clear' || e.source === 'resume' || e.source === 'fork') {
       const fx = effects($)
