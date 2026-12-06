@@ -366,7 +366,7 @@ checksum = "d8fd01e9ba1d3a1415867a27f7bd3b181e3b660ad81ff636004fc743b5c53145"
 
 [[package]]
 name = "greenlift-admission"
-version = "0.104.0"
+version = "0.105.0"
 dependencies = [
  "chrono",
  "globset",
