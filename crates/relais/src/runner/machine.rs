@@ -55,7 +55,7 @@ impl From<AttemptKind> for UsagePhase {
 /// travels with acceptance and nothing else.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Terminal {
-    Accepted(Box<crate::verify::Receipt>),
+    Accepted(Box<greenlift_verify::verify::Receipt>),
     NeedsDecision {
         reason: Reason,
         detail: String,
@@ -391,7 +391,7 @@ pub enum Observation {
     /// repair is bought (plan C1).
     PreexistingTestFailures {
         failures: Vec<String>,
-        tests: Vec<crate::verify::PreexistingTests>,
+        tests: Vec<greenlift_verify::verify::PreexistingTests>,
     },
     /// A required check is a gap: skipped, inert, unavailable, untrusted.
     VerificationGap(Vec<String>),
@@ -1125,7 +1125,7 @@ mod tests {
             &budget(0, Some(Tier::Escalation)),
             Observation::PreexistingTestFailures {
                 failures: vec!["make@1".into()],
-                tests: vec![crate::verify::PreexistingTests {
+                tests: vec![greenlift_verify::verify::PreexistingTests {
                     check: "make@1".into(),
                     base: vec!["a".into(), "b".into()],
                     candidate: vec!["a".into()],

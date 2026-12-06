@@ -248,7 +248,7 @@ impl Fixture {
         trust.insert(
             greenlift_policy::policy::grant_key(
                 &repo.authority_hash(),
-                &crate::repo::identity(&self.repo),
+                &greenlift_verify::repo::identity(&self.repo),
             ),
             greenlift_policy::policy::TrustGrant {
                 granted_at: "2026-09-18".into(),
@@ -333,8 +333,8 @@ impl Fixture {
             home: &self.home,
             backend,
             git: &greenlift_admission::workspace::SystemGit,
-            hooks: &crate::verify::FixedInventory(None),
-            attest: &crate::verify::FixedAttest::default(),
+            hooks: &greenlift_verify::verify::FixedInventory(None),
+            attest: &greenlift_verify::verify::FixedAttest::default(),
             artifacts_dir: self.artifacts.clone(),
             greentopo_resolver: &resolver,
             predictor: None,
@@ -350,7 +350,7 @@ impl Fixture {
             declarations: &greenlift_routing::trust::NoHistory,
             shared_state: &crate::shared_state::LocalState::new(),
             node_host: Some("test-node".into()),
-            host_marker: &crate::verify::HostMarker::absent(),
+            host_marker: &greenlift_verify::verify::HostMarker::absent(),
             bypass_session: false,
         })
         .expect("the fixture's id source mints identifiers")
@@ -400,8 +400,8 @@ impl Fixture {
             home: &self.home,
             backend,
             git: &greenlift_admission::workspace::SystemGit,
-            hooks: &crate::verify::FixedInventory(None),
-            attest: &crate::verify::FixedAttest::default(),
+            hooks: &greenlift_verify::verify::FixedInventory(None),
+            attest: &greenlift_verify::verify::FixedAttest::default(),
             artifacts_dir: self.artifacts.clone(),
             greentopo_resolver: &resolver,
             predictor: None,
@@ -417,7 +417,7 @@ impl Fixture {
             declarations: &greenlift_routing::trust::NoHistory,
             shared_state: &crate::shared_state::LocalState::new(),
             node_host: Some("test-node".into()),
-            host_marker: &crate::verify::HostMarker::absent(),
+            host_marker: &greenlift_verify::verify::HostMarker::absent(),
             bypass_session: self.bypass_session.get(),
         })
         .expect("the fixture's id source mints identifiers")
@@ -444,8 +444,8 @@ impl Fixture {
             home: &self.home,
             backend,
             git: &greenlift_admission::workspace::SystemGit,
-            hooks: &crate::verify::FixedInventory(None),
-            attest: &crate::verify::FixedAttest::default(),
+            hooks: &greenlift_verify::verify::FixedInventory(None),
+            attest: &greenlift_verify::verify::FixedAttest::default(),
             artifacts_dir: self.artifacts.clone(),
             greentopo_resolver: resolver,
             predictor: None,
@@ -461,7 +461,7 @@ impl Fixture {
             declarations: &greenlift_routing::trust::NoHistory,
             shared_state: &crate::shared_state::LocalState::new(),
             node_host: Some("test-node".into()),
-            host_marker: &crate::verify::HostMarker::absent(),
+            host_marker: &greenlift_verify::verify::HostMarker::absent(),
             bypass_session: false,
         })
         .expect("the fixture's id source mints identifiers")
@@ -487,8 +487,8 @@ impl Fixture {
             home: &self.home,
             backend,
             git: &greenlift_admission::workspace::SystemGit,
-            hooks: &crate::verify::FixedInventory(None),
-            attest: &crate::verify::FixedAttest::default(),
+            hooks: &greenlift_verify::verify::FixedInventory(None),
+            attest: &greenlift_verify::verify::FixedAttest::default(),
             artifacts_dir: self.artifacts.clone(),
             greentopo_resolver: resolver,
             predictor: None,
@@ -504,7 +504,7 @@ impl Fixture {
             declarations: &greenlift_routing::trust::NoHistory,
             shared_state: &crate::shared_state::LocalState::new(),
             node_host: Some("test-node".into()),
-            host_marker: &crate::verify::HostMarker::absent(),
+            host_marker: &greenlift_verify::verify::HostMarker::absent(),
             bypass_session: false,
         })
         .expect("the fixture's id source mints identifiers")
@@ -578,8 +578,8 @@ impl Fixture {
             home: &self.home,
             backend,
             git: &greenlift_admission::workspace::SystemGit,
-            hooks: &crate::verify::FixedInventory(None),
-            attest: &crate::verify::FixedAttest::default(),
+            hooks: &greenlift_verify::verify::FixedInventory(None),
+            attest: &greenlift_verify::verify::FixedAttest::default(),
             artifacts_dir: self.artifacts.clone(),
             greentopo_resolver: &resolver,
             predictor: None,
@@ -595,7 +595,7 @@ impl Fixture {
             declarations: &greenlift_routing::trust::NoHistory,
             shared_state,
             node_host: Some("test-node".into()),
-            host_marker: &crate::verify::HostMarker::absent(),
+            host_marker: &greenlift_verify::verify::HostMarker::absent(),
             bypass_session: self.bypass_session.get(),
         })
         .expect("the fixture's id source mints identifiers")
@@ -628,8 +628,8 @@ impl Fixture {
             home: &self.home,
             backend,
             git: &greenlift_admission::workspace::SystemGit,
-            hooks: &crate::verify::FixedInventory(None),
-            attest: &crate::verify::FixedAttest::default(),
+            hooks: &greenlift_verify::verify::FixedInventory(None),
+            attest: &greenlift_verify::verify::FixedAttest::default(),
             artifacts_dir: self.artifacts.clone(),
             greentopo_resolver: &resolver,
             predictor: None,
@@ -645,7 +645,7 @@ impl Fixture {
             declarations,
             shared_state: &crate::shared_state::LocalState::new(),
             node_host: Some("test-node".into()),
-            host_marker: &crate::verify::HostMarker::absent(),
+            host_marker: &greenlift_verify::verify::HostMarker::absent(),
             bypass_session: false,
         })
         .expect("the fixture's id source mints identifiers")
@@ -722,8 +722,8 @@ impl Fixture {
             home: &self.home,
             backend,
             git: &greenlift_admission::workspace::SystemGit,
-            hooks: &crate::verify::FixedInventory(None),
-            attest: &crate::verify::FixedAttest::default(),
+            hooks: &greenlift_verify::verify::FixedInventory(None),
+            attest: &greenlift_verify::verify::FixedAttest::default(),
             artifacts_dir: self.artifacts.clone(),
             greentopo_resolver: &resolver,
             predictor: None,
@@ -739,7 +739,7 @@ impl Fixture {
             declarations: &greenlift_routing::trust::NoHistory,
             shared_state: state,
             node_host: Some("test-node".into()),
-            host_marker: &crate::verify::HostMarker::absent(),
+            host_marker: &greenlift_verify::verify::HostMarker::absent(),
             bypass_session: false,
         })
         .expect("the fixture's id source mints identifiers")
@@ -1002,7 +1002,7 @@ fn a_replay_neither_says_nor_records_a_pending_command_change() {
     let fixture = Fixture::new();
     let before = fixture.repo_policy(vec![passing_check()], 1);
     let after = fixture.repo_policy(vec![passing_check(), main_gone_check()], 1);
-    let key = repo_key(&crate::repo::identity(&fixture.repo));
+    let key = repo_key(&greenlift_verify::repo::identity(&fixture.repo));
     let store = greenlift_routing::trust::Recorder(&fixture.ledger);
     store
         .record(&key, &greenlift_routing::trust::commands_of(&before))
@@ -1068,8 +1068,8 @@ fn a_driver_whose_run_was_ended_elsewhere_stops_without_writing() {
         home: &fixture.home,
         backend: &backend,
         git: &greenlift_admission::workspace::SystemGit,
-        hooks: &crate::verify::FixedInventory(None),
-        attest: &crate::verify::FixedAttest::default(),
+        hooks: &greenlift_verify::verify::FixedInventory(None),
+        attest: &greenlift_verify::verify::FixedAttest::default(),
         artifacts_dir: fixture.artifacts.clone(),
         greentopo_resolver: &resolver,
         predictor: None,
@@ -1085,7 +1085,7 @@ fn a_driver_whose_run_was_ended_elsewhere_stops_without_writing() {
         declarations: &greenlift_routing::trust::NoHistory,
         shared_state: &crate::shared_state::LocalState::new(),
         node_host: Some("test-node".into()),
-        host_marker: &crate::verify::HostMarker::absent(),
+        host_marker: &greenlift_verify::verify::HostMarker::absent(),
         bypass_session: false,
     };
     let mut engine = RunEngine::new(&config, None).expect("engine");
@@ -2258,8 +2258,8 @@ fn an_unreadable_working_tree_blocks_like_a_dirty_one() {
         home: &fixture.home,
         backend: &backend,
         git: &greenlift_admission::workspace::SystemGit,
-        hooks: &crate::verify::FixedInventory(None),
-        attest: &crate::verify::FixedAttest::default(),
+        hooks: &greenlift_verify::verify::FixedInventory(None),
+        attest: &greenlift_verify::verify::FixedAttest::default(),
         artifacts_dir: fixture.artifacts.clone(),
         greentopo_resolver: &resolver,
         predictor: None,
@@ -2275,7 +2275,7 @@ fn an_unreadable_working_tree_blocks_like_a_dirty_one() {
         declarations: &greenlift_routing::trust::NoHistory,
         shared_state: &crate::shared_state::LocalState::new(),
         node_host: Some("test-node".into()),
-        host_marker: &crate::verify::HostMarker::absent(),
+        host_marker: &greenlift_verify::verify::HostMarker::absent(),
         bypass_session: false,
     })
     .expect("the fixture's id source mints identifiers");
@@ -5731,7 +5731,7 @@ fn seed_baseline_cache(
     fixture: &Fixture,
     repo: &RepoPolicy,
     run_id: &RunId,
-    checks: &[crate::verify::CheckOutcome],
+    checks: &[greenlift_verify::verify::CheckOutcome],
 ) {
     let manifest: crate::context::ContextManifest = serde_json::from_str(
         &std::fs::read_to_string(
@@ -5748,13 +5748,17 @@ fn seed_baseline_cache(
         &["rev-parse", &format!("{}^{{tree}}", manifest.base_sha)],
     );
     let profile = repo.verification.profiles.get("profile").expect("profile");
-    let toolchain = crate::verify::resolve_toolchain(profile, &|program| {
+    let toolchain = greenlift_verify::verify::resolve_toolchain(profile, &|program| {
         greenlift_policy::tooling::program_version(program, None)
     })
     .expect("a versionable toolchain");
-    let key =
-        crate::verify::baseline_key(tree.trim(), profile, &manifest.tool_versions, &toolchain);
-    let stored = crate::verify::BaselineCache::new(
+    let key = greenlift_verify::verify::baseline_key(
+        tree.trim(),
+        profile,
+        &manifest.tool_versions,
+        &toolchain,
+    );
+    let stored = greenlift_verify::verify::BaselineCache::new(
         &fixture
             .artifacts
             .parent()
@@ -5762,7 +5766,7 @@ fn seed_baseline_cache(
             .join("baseline-cache"),
     )
     .put(&key, &[], checks);
-    assert_eq!(stored, crate::verify::Stored::WithOutcomes);
+    assert_eq!(stored, greenlift_verify::verify::Stored::WithOutcomes);
 }
 
 /// How many entries the baseline cache holds.
@@ -6027,7 +6031,7 @@ fn a_red_candidate_runs_only_its_red_checks_on_the_base() {
     let fixture = Fixture::new();
     let counter = fixture.dir.join("base-runs");
     let red = red_everywhere_counting_base_runs(&counter);
-    let red_label = crate::verify::check_label(&red);
+    let red_label = greenlift_verify::verify::check_label(&red);
     let repo = fixture.repo_policy(vec![passing_check(), red], 3);
     let launches = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let outcome = fixture.execute(
@@ -6155,7 +6159,7 @@ fn an_identical_tree_inspection_on_a_red_base_is_accepted_without_a_base_run() {
     let fixture = Fixture::new();
     let counter = fixture.dir.join("base-runs");
     let red = red_everywhere_counting_base_runs(&counter);
-    let label = crate::verify::check_label(&red);
+    let label = greenlift_verify::verify::check_label(&red);
     let repo = fixture.repo_policy(vec![red], 3);
     let (backend, launches) = inspecting_backend("DONE: the check is red at the base", "unused");
     let outcome = fixture.execute(&inspect_contract(), &repo, &backend);
@@ -8294,8 +8298,8 @@ fn guidance_note_is_empty_without_a_gap_and_names_a_manifest_gap_or_a_reviewer_g
         home: &fixture.home,
         backend: &backend,
         git: &greenlift_admission::workspace::SystemGit,
-        hooks: &crate::verify::FixedInventory(None),
-        attest: &crate::verify::FixedAttest::default(),
+        hooks: &greenlift_verify::verify::FixedInventory(None),
+        attest: &greenlift_verify::verify::FixedAttest::default(),
         artifacts_dir: fixture.artifacts.clone(),
         greentopo_resolver: &resolver,
         predictor: None,
@@ -8311,7 +8315,7 @@ fn guidance_note_is_empty_without_a_gap_and_names_a_manifest_gap_or_a_reviewer_g
         declarations: &greenlift_routing::trust::NoHistory,
         shared_state: &crate::shared_state::LocalState::new(),
         node_host: Some("test-node".into()),
-        host_marker: &crate::verify::HostMarker::absent(),
+        host_marker: &greenlift_verify::verify::HostMarker::absent(),
         bypass_session: false,
     };
     let mut engine = RunEngine::new(&config, None).expect("engine");

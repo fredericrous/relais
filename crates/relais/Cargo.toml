@@ -35,21 +35,12 @@ clap = { version = "4", features = ["derive"] }
 # Contract / policy / candidate / log hashes. The ledger keys evidence by
 # content, and trust grants are content-bound (SPEC §5).
 sha2 = "0.10"
-# write_scope and risk path patterns. Scope checking runs on the actual
-# diff against these patterns, never on the prompt's word for it.
-globset = "0.4"
 # Machine-local ledger (SPEC §12). Bundled: hermetic, no system SQLite to
 # drift against. rusqlite is the maintained standard; a ledger is the one
 # place a dependency is clearly cheaper than hand-rolling.
 rusqlite = { version = "0.41", features = ["bundled"] }
 # Timestamps and report windows; stored as RFC3339 strings / unix seconds.
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-# Per-test results from a verification command's JUnit XML report (SPEC
-# §10, #51). JUnit is XML with entity escapes, CDATA and nesting that
-# differ between nextest, pytest and vitest; hand-rolling a parser for it
-# is the wrong trade. Default features only: no serde, no async, no
-# encoding support — the reader is pure over bytes.
-quick-xml = "0.42"
 # The quiet-run active directory (`quiet.rs` `active_dir`): amont owns the
 # contract and `amont-quiet` is its one implementation, which amont and
 # amont-agent write through (decisions ADR-0039). What it pulls: one std-only
@@ -85,6 +76,9 @@ greenlift-ledger = { path = "../greenlift-ledger" }
 # Routing and learning (route, router, learn, trust, review_outcome), cut out of
 # this crate by relais-modularise t15.
 greenlift-routing = { path = "../greenlift-routing" }
+# Verification (verify, repo, exhaustion), cut out of this crate by
+# relais-modularise t16.
+greenlift-verify = { path = "../greenlift-verify" }
 
 
 [target.'cfg(unix)'.dev-dependencies]

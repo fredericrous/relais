@@ -117,7 +117,7 @@ fn decisions<'a>(events: &'a [serde_json::Value], what: &str) -> Vec<&'a serde_j
         .collect()
 }
 
-fn accepted(outcome: RunOutcome) -> (RunId, crate::verify::Receipt) {
+fn accepted(outcome: RunOutcome) -> (RunId, greenlift_verify::verify::Receipt) {
     let RunOutcome {
         run_id,
         terminal: Terminal::Accepted(receipt),

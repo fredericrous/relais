@@ -385,8 +385,8 @@ fn run_to_the_end(fill: &Fill, run_id: Option<RunId>) -> Result<RunOutcome, RunE
         home: &fixture.home,
         backend: &backend,
         git: &greenlift_admission::workspace::SystemGit,
-        hooks: &crate::verify::FixedInventory(None),
-        attest: &crate::verify::FixedAttest::default(),
+        hooks: &greenlift_verify::verify::FixedInventory(None),
+        attest: &greenlift_verify::verify::FixedAttest::default(),
         artifacts_dir: fixture.artifacts.clone(),
         greentopo_resolver: &resolver,
         predictor: None,
@@ -402,7 +402,7 @@ fn run_to_the_end(fill: &Fill, run_id: Option<RunId>) -> Result<RunOutcome, RunE
         declarations: &greenlift_routing::trust::NoHistory,
         shared_state: &crate::shared_state::LocalState::new(),
         node_host: Some("test-node".into()),
-        host_marker: &crate::verify::HostMarker::absent(),
+        host_marker: &greenlift_verify::verify::HostMarker::absent(),
         bypass_session: false,
     })
 }

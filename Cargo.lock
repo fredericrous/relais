@@ -436,6 +436,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "greenlift-verify"
+version = "0.105.0"
+dependencies = [
+ "chrono",
+ "globset",
+ "greenharness-slots",
+ "greenlift-admission",
+ "greenlift-core",
+ "greenlift-ledger",
+ "greenlift-policy",
+ "greenlift-routing",
+ "quick-xml",
+ "serde",
+ "serde_json",
+ "toml",
+]
+
+[[package]]
 name = "hashbrown"
 version = "0.17.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -719,16 +737,15 @@ dependencies = [
  "amont-quiet",
  "chrono",
  "clap",
- "globset",
  "greenharness-slots",
  "greenlift-admission",
  "greenlift-core",
  "greenlift-ledger",
  "greenlift-policy",
  "greenlift-routing",
+ "greenlift-verify",
  "libc",
  "proptest",
- "quick-xml",
  "rusqlite",
  "serde",
  "serde_json",

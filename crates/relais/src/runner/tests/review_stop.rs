@@ -8,9 +8,9 @@
 use std::sync::atomic::AtomicBool;
 
 use crate::runner::approval::{approve_from_snapshot, ApprovalError};
-use crate::verify::{ReviewNotRun, ReviewRecord};
 use greenlift_ledger::{Actor, DecisionAnswer, EvidenceKind, RecordedVia};
 use greenlift_policy::backend::{BackendError, Harness};
+use greenlift_verify::verify::{ReviewNotRun, ReviewRecord};
 
 use super::*;
 
@@ -211,7 +211,8 @@ fn approving_each_review_stop_seals_a_receipt_from_its_snapshot() {
         let ledger = reopened(&fixture);
         let (row, hash) = ledger.receipt(run).expect("read").expect("a receipt row");
         assert_eq!(row["outcome"], "accepted");
-        let receipt: crate::verify::Receipt = serde_json::from_value(row).expect("parses");
+        let receipt: greenlift_verify::verify::Receipt =
+            serde_json::from_value(row).expect("parses");
         assert_eq!(hash, receipt.hash(), "the row stores Receipt::hash()");
         assert_eq!(hash, sealed.receipt_hash);
         // The content address stays the artifact's sha256 on the evidence row.
@@ -436,7 +437,7 @@ fn an_inspection_whose_report_review_is_unavailable_is_approvable() {
         .expect("read")
         .expect("a receipt row");
     assert_eq!(row["outcome"], "accepted");
-    let receipt: crate::verify::Receipt = serde_json::from_value(row).expect("parses");
+    let receipt: greenlift_verify::verify::Receipt = serde_json::from_value(row).expect("parses");
     assert!(
         matches!(receipt.review, ReviewRecord::Unavailable { .. }),
         "{:?}",
@@ -882,7 +883,7 @@ fn a_review_findings_stop_is_not_reviewed_in_parts_and_its_approval_keeps_the_fi
         .expect("read")
         .expect("a receipt row");
     assert_eq!(row["outcome"], "accepted");
-    let receipt: crate::verify::Receipt = serde_json::from_value(row).expect("parses");
+    let receipt: greenlift_verify::verify::Receipt = serde_json::from_value(row).expect("parses");
     let ReviewRecord::Findings { detail, review } = &receipt.review else {
         panic!("{:?}", receipt.review);
     };

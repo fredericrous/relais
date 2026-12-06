@@ -11,12 +11,12 @@ use super::{
     PatchBasis, PendingEvidence, Progress, Reason, RepairFailure, ReviewOutcome, ReviewRequest,
     RunEngine, RunError, RunOutcome, State, Step, Terminal, Verified, VerifyFailure,
 };
-use crate::verify::{self, amont_gaps, Receipt, VerificationReport};
 use greenlift_core::acceptance::Evidence;
 use greenlift_core::contract::Kind;
 use greenlift_ledger::{EvidenceKind, EvidenceOrigin, IntentReview, VerificationSnapshot};
 use greenlift_policy::policy::EffectiveAuthority;
 use greenlift_routing::route::Recipe;
+use greenlift_verify::verify::{self, amont_gaps, Receipt, VerificationReport};
 
 /// What `candidate_receipt` builds a receipt from.
 struct CandidateReceiptInput<'a> {

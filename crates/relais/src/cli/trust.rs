@@ -67,7 +67,7 @@ pub(crate) fn trust_command(cmd: TrustCommand) -> Result<CliOutcome, CliError> {
     // Where grants live, from the state already built: no second read of
     // machine.toml that an edit between the two could make disagree.
     let place = recorded_on(shared.selection());
-    let identity = relais::repo::identity(&root);
+    let identity = greenlift_verify::repo::identity(&root);
     let repo_key = greenlift_policy::policy::repo_key(&identity);
     match cmd {
         TrustCommand::Show {
@@ -276,7 +276,7 @@ fn trust_holdouts(
     format: super::programme::Format,
 ) -> Result<CliOutcome, CliError> {
     let json = format == super::programme::Format::Json;
-    let repo = relais::repo::main_checkout_name(root).unwrap_or_default();
+    let repo = greenlift_verify::repo::main_checkout_name(root).unwrap_or_default();
     let cache =
         relais::runner::holdout_root(&paths::runs_dir().map_err(CliError::Home)?).join("cache");
     let view = match greenlift_admission::holdout::discover(

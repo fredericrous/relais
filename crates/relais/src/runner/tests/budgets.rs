@@ -1046,8 +1046,8 @@ fn with_running_engine<R>(fixture: &Fixture, then: impl FnOnce(&mut RunEngine<'_
         home: &fixture.home,
         backend: &backend,
         git: &greenlift_admission::workspace::SystemGit,
-        hooks: &crate::verify::FixedInventory(None),
-        attest: &crate::verify::FixedAttest::default(),
+        hooks: &greenlift_verify::verify::FixedInventory(None),
+        attest: &greenlift_verify::verify::FixedAttest::default(),
         artifacts_dir: fixture.artifacts.clone(),
         greentopo_resolver: &resolver,
         predictor: None,
@@ -1063,7 +1063,7 @@ fn with_running_engine<R>(fixture: &Fixture, then: impl FnOnce(&mut RunEngine<'_
         declarations: &greenlift_routing::trust::NoHistory,
         shared_state: &crate::shared_state::LocalState::new(),
         node_host: Some("test-node".into()),
-        host_marker: &crate::verify::HostMarker::absent(),
+        host_marker: &greenlift_verify::verify::HostMarker::absent(),
         bypass_session: false,
     };
     let mut engine = RunEngine::new(&config, None).expect("engine");

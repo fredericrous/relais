@@ -32,7 +32,7 @@ pub(super) fn settings_for(
     store: &str,
     declared: HoldoutDecl,
 ) -> HoldoutSettings {
-    let repo_name = crate::repo::main_checkout_name(&fixture.repo).expect("repo name");
+    let repo_name = greenlift_verify::repo::main_checkout_name(&fixture.repo).expect("repo name");
     let mut settings = HoldoutSettings {
         store: Some(store.into()),
         ..HoldoutSettings::default()
@@ -346,7 +346,10 @@ fn a_passing_holdout_settles_its_criterion_and_is_listed_on_the_receipt() {
         run.source,
         Some(greenlift_admission::holdout::HoldoutSource::Named)
     );
-    assert_eq!(run.outcome, crate::verify::HoldoutVerdict::Passed);
+    assert_eq!(
+        run.outcome,
+        greenlift_verify::verify::HoldoutVerdict::Passed
+    );
     assert_eq!(run.tests.len(), 1);
     assert_eq!(run.tests[0].id, "h::escapes");
     assert!(receipt.criteria.iter().all(|criterion| criterion.met));
@@ -1229,7 +1232,7 @@ fn a_successor_is_judged_by_its_predecessors_frozen_holdout_and_resolves_a_new_n
         &store,
         script_declaration(&["sh", "src/other_overlay.rs"], None),
     );
-    let repo_name = crate::repo::main_checkout_name(&fixture.repo).expect("repo name");
+    let repo_name = greenlift_verify::repo::main_checkout_name(&fixture.repo).expect("repo name");
     let mut changed = script_declaration(&["sh", "src/other_overlay.rs"], None);
     changed.overlay = "src/other_overlay.rs".into();
     let edited_declaration = changed.clone();
@@ -1896,7 +1899,7 @@ fn edited_settings(fixture: &Fixture, store: &str) -> HoldoutSettings {
         store,
         script_declaration(&["sh", "src/other_overlay.rs"], None),
     );
-    let repo_name = crate::repo::main_checkout_name(&fixture.repo).expect("repo name");
+    let repo_name = greenlift_verify::repo::main_checkout_name(&fixture.repo).expect("repo name");
     let declared = edited.repos.get_mut(&repo_name).expect("repo");
     let mut changed = script_declaration(&["sh", "src/other_overlay.rs"], None);
     changed.overlay = "src/other_overlay.rs".into();
@@ -2120,7 +2123,7 @@ fn plan_and_preflight_attach_the_same_holdout_names() {
     let contract = feature_contract(&fixture, bare_acceptance());
     let planned: Vec<String> = greenlift_admission::holdout::attachments(
         &settings,
-        &crate::repo::main_checkout_name(&fixture.repo).unwrap_or_default(),
+        &greenlift_verify::repo::main_checkout_name(&fixture.repo).unwrap_or_default(),
         &contract,
         contract.task_type,
     )
@@ -2216,7 +2219,7 @@ fn a_successor_of_an_attached_run_runs_the_frozen_holdout_once_as_attached() {
 
     // The person removed `attach`: the successor still keeps the frozen holdout.
     let mut without_attach = settings.clone();
-    let repo_name = crate::repo::main_checkout_name(&fixture.repo).expect("repo name");
+    let repo_name = greenlift_verify::repo::main_checkout_name(&fixture.repo).expect("repo name");
     without_attach
         .repos
         .get_mut(&repo_name)
@@ -2320,7 +2323,7 @@ fn settings_with(
     store: &str,
     declared: Vec<(&str, HoldoutDecl)>,
 ) -> HoldoutSettings {
-    let repo_name = crate::repo::main_checkout_name(&fixture.repo).expect("repo name");
+    let repo_name = greenlift_verify::repo::main_checkout_name(&fixture.repo).expect("repo name");
     let mut settings = HoldoutSettings {
         store: Some(store.into()),
         ..HoldoutSettings::default()
@@ -2866,7 +2869,7 @@ fn a_holdout_that_times_out_then_passes_is_flaky_and_keeps_both_attempts() {
 // Holdouts the store declares for itself.
 
 fn repo_name_of(fixture: &Fixture) -> String {
-    crate::repo::main_checkout_name(&fixture.repo).expect("repo name")
+    greenlift_verify::repo::main_checkout_name(&fixture.repo).expect("repo name")
 }
 
 fn store_settings(store: &str) -> HoldoutSettings {
@@ -3057,7 +3060,10 @@ fn a_holdout_only_the_store_declares_attaches_runs_and_writes_to_the_given_repor
         run.source,
         Some(greenlift_admission::holdout::HoldoutSource::Attached)
     );
-    assert_eq!(run.outcome, crate::verify::HoldoutVerdict::Passed);
+    assert_eq!(
+        run.outcome,
+        greenlift_verify::verify::HoldoutVerdict::Passed
+    );
     assert_eq!(run.tests.len(), 1);
     std::fs::remove_dir_all(&fixture.dir).ok(); // best-effort temp cleanup; a leftover dir fails nothing
 }

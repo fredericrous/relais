@@ -23,7 +23,6 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::context::ContextManifest;
-use crate::verify::{self, Receipt, VerificationReport};
 use greenlift_admission::workspace::{self, WorkspaceError};
 use greenlift_core::contract::WorkPackage;
 use greenlift_core::contract::{Decomposition, DecompositionMode, Kind, TaskContract, WorkPlan};
@@ -35,6 +34,7 @@ use greenlift_ledger::UsageEvent;
 use greenlift_policy::backend::LaunchSpec;
 use greenlift_policy::policy::{BlockCode, EffectiveAuthority, MachineSettings, Tier};
 use greenlift_routing::route::{Recipe, Route, RungIndex};
+use greenlift_verify::verify::{self, Receipt, VerificationReport};
 
 use super::carry::CheckReuse;
 use super::{
@@ -63,7 +63,7 @@ pub(crate) struct RootContext<'a> {
     pub integration_gaps: &'a [String],
     pub baseline_cached: bool,
     /// Why the baseline could not be cached, when it could not (V2).
-    pub baseline_cache_refused: &'a Option<crate::verify::CacheRefused>,
+    pub baseline_cache_refused: &'a Option<greenlift_verify::verify::CacheRefused>,
     /// The base was proven by amont's stamps and not run (t04).
     pub baseline_proven: bool,
     /// The base was neither cached nor proven, so nothing ran up front
@@ -1007,7 +1007,7 @@ fn fast_forward(integration_path: &Path, candidate_sha: &str) -> Result<String, 
 
 /// What the integrated candidate's verification established.
 struct Assembled {
-    checks: Vec<crate::verify::CheckOutcome>,
+    checks: Vec<greenlift_verify::verify::CheckOutcome>,
     amont_bypasses: Vec<String>,
     amont_downgrades: Vec<String>,
     touched_inputs: verify::TouchedInputs,
@@ -1149,7 +1149,7 @@ fn accept_integrated(
                         super::review::finding_severities(&detail),
                     ),
                     &|engine| {
-                        let review = crate::verify::ReviewRecord::Findings {
+                        let review = greenlift_verify::verify::ReviewRecord::Findings {
                             detail: detail.clone(),
                             review: Box::new(super::review_record_of(ledger, &engine.run_id)?),
                         };

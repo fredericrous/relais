@@ -5,8 +5,8 @@ use super::{
     retirement_detail, AtomicBool, BlockCode, Event, InPlaceRun, Path, PathBuf, Reason, RunEngine,
     RunError, RunOutcome, TaskWorktree, Terminal, WorktreeEnd,
 };
-use crate::verify;
 use greenlift_admission::workspace;
+use greenlift_verify::verify;
 
 /// What a tree's setup runs under: the run's cancel flag, and the budgets
 /// its steps draw on (an on-demand base's draw on the total only).

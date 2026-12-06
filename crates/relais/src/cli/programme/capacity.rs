@@ -10,11 +10,11 @@
 use std::path::Path;
 
 use greenlift_policy::policy::MachineSettings;
+use greenlift_verify::verify::{host_plan, host_queue_for, HostQueue};
 use relais::programme::capacity::{self, Capacity, Demand, Priority, Slots};
 use relais::programme::claim::ClaimKey;
 use relais::programme::model::{MapStatus, Status};
 use relais::programme::wants::Wants;
-use relais::verify::{host_plan, host_queue_for, HostQueue};
 
 use super::{
     claim_io, claim_store, now_unix, print_stdout, programme_error, resolve_dir, CliError,

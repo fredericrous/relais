@@ -1117,7 +1117,7 @@ mod tests {
     }
 
     fn accepted_outcome(run: &str, attempts: u32) -> RunOutcome {
-        use crate::verify::{
+        use greenlift_verify::verify::{
             LadderRecord, Receipt, ReviewNotRun, ReviewRecord, VerificationReport,
         };
         let receipt = Receipt {
@@ -1164,7 +1164,7 @@ mod tests {
             }),
             ladder: LadderRecord::NotRecorded,
             efforts_used: Vec::new(),
-            candidates: crate::verify::CandidatesRecord::NotRecorded,
+            candidates: greenlift_verify::verify::CandidatesRecord::NotRecorded,
             holdouts: Vec::new(),
         };
         RunOutcome {

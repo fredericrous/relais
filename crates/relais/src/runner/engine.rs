@@ -212,7 +212,7 @@ impl<'a> RunEngine<'a> {
         &mut self,
         budget: &Budget,
         observation: Observation,
-        build: &dyn Fn(&Self) -> Result<crate::verify::Receipt, RunError>,
+        build: &dyn Fn(&Self) -> Result<greenlift_verify::verify::Receipt, RunError>,
     ) -> Result<Next, RunError> {
         let decision = decide(budget, observation);
         // Only a stop for the findings themselves can be approved from its
@@ -1092,7 +1092,7 @@ impl<'a> RunEngine<'a> {
             jitter: Arc::new(verify::SeededJitter::for_process(self.run_id.as_str())),
             registration: self.registration.clone(),
             tries: self.heavy_tries.clone(),
-            exhausted: |ended, tail| crate::exhaustion::classify(ended, tail).is_some(),
+            exhausted: |ended, tail| greenlift_verify::exhaustion::classify(ended, tail).is_some(),
             disk: greenlift_core::disk::DiskCheck {
                 floor: self.config.machine.resources.min_free_bytes(),
                 probe: Arc::new(greenlift_core::disk::StatvfsProbe),
@@ -1424,11 +1424,13 @@ mod host_slot_dir_tests {
     use super::{host_queue, host_slot_dir};
     use std::path::PathBuf;
 
-    fn plan(sizing: Option<greenharness_slots::Sizing>) -> crate::verify::HostPlan {
-        crate::verify::HostPlan {
+    fn plan(sizing: Option<greenharness_slots::Sizing>) -> greenlift_verify::verify::HostPlan {
+        greenlift_verify::verify::HostPlan {
             slots: match sizing {
-                Some(sizing) => crate::verify::HostSlots::On(sizing),
-                None => crate::verify::HostSlots::Off(crate::verify::HostSlotsOff::GitGlobal),
+                Some(sizing) => greenlift_verify::verify::HostSlots::On(sizing),
+                None => greenlift_verify::verify::HostSlots::Off(
+                    greenlift_verify::verify::HostSlotsOff::GitGlobal,
+                ),
             },
             machine: greenharness_slots::Machine { cores: 6 },
             warnings: Vec::new(),

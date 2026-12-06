@@ -9,13 +9,13 @@
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::verify::SetupGate;
 use greenlift_admission::workspace::inplace;
 use greenlift_admission::workspace::reuse::{
     self, decide_skip, step_key, RunReason, SkipDecision, StampStore, StepKey,
 };
 use greenlift_core::protocol::{Event, Events};
 use greenlift_policy::policy::{CommandSpec, RepoPolicy};
+use greenlift_verify::verify::SetupGate;
 
 /// How long a source's dependency tree must have been still before it is
 /// cloned, how often to look, and how long to wait for that at most. A
@@ -221,7 +221,7 @@ fn source_is_free(source: &Path, own_run: Option<&str>, events: &Events) -> bool
     }
 }
 
-/// The gate [`crate::verify::run_setup_gated`] consults for a seeded tree.
+/// The gate [`greenlift_verify::verify::run_setup_gated`] consults for a seeded tree.
 pub struct ReuseGate<'a> {
     pub tree: &'a Path,
     /// The workspace the tree was seeded from, whose recorded results a

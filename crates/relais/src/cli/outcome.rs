@@ -155,7 +155,7 @@ pub(crate) enum CliError {
     /// the process, which is what a worktree teardown does (C14).
     Cwd(std::io::Error),
     /// The cwd is not somewhere a repository-level command can act.
-    Locate(relais::repo::LocateError),
+    Locate(greenlift_verify::repo::LocateError),
     /// A file the invocation named could not be read.
     Read {
         what: &'static str,

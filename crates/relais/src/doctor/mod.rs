@@ -351,7 +351,7 @@ pub(crate) fn slots_unavailable_finding(
     host: &greenharness_slots::host::HostSizing,
     problem: impl Fn(&std::path::Path) -> Option<String>,
 ) -> Option<Finding> {
-    let plan = crate::verify::host_plan(host, settings.resources.host_slots);
+    let plan = greenlift_verify::verify::host_plan(host, settings.resources.host_slots);
     plan.slots.sizing()?;
     let dir = match settings.resources.shared_host_slots.as_deref() {
         Some("off") => return None,
@@ -377,7 +377,7 @@ pub(crate) fn slots_unavailable_finding(
 ///   directory unless `[resources] shared_host_slots` names another or says
 ///   `"off"`): information;
 /// - how many jobs a command of weight 1 runs at a time, in words, from the
-///   same rule the admission applies ([`crate::verify::host_share`]):
+///   same rule the admission applies ([`greenlift_verify::verify::host_share`]):
 ///   information;
 /// - a `host_slots` in machine.toml, deprecated: a warning that says which
 ///   value is in effect;
@@ -392,11 +392,11 @@ pub(crate) fn heavy_findings(
     host: &greenharness_slots::host::HostSizing,
     legacy: &Result<Vec<(String, String)>, LegacyReadError>,
 ) -> Vec<Finding> {
-    use crate::verify::{HostSlots, Placement};
     use greenharness_slots::Sizing;
+    use greenlift_verify::verify::{HostSlots, Placement};
     let configured = settings.concurrency.max_heavy_commands;
-    let cap = crate::verify::heavy_cap(configured, logical_cores);
-    let plan = crate::verify::host_plan(host, settings.resources.host_slots);
+    let cap = greenlift_verify::verify::heavy_cap(configured, logical_cores);
+    let plan = greenlift_verify::verify::host_plan(host, settings.resources.host_slots);
     let source = if configured.is_some() {
         "machine.toml"
     } else {
@@ -424,8 +424,8 @@ pub(crate) fn heavy_findings(
     };
     let placement = Placement::from_held(shared != Some("off") && plan.slots.sizing().is_some());
     let (shares, counted) =
-        crate::verify::host_share(plan.machine, plan.slots.sizing(), placement, cap);
-    let jobs = crate::verify::parallelism(1, plan.machine.cores, shares);
+        greenlift_verify::verify::host_share(plan.machine, plan.slots.sizing(), placement, cap);
+    let jobs = greenlift_verify::verify::parallelism(1, plan.machine.cores, shares);
     let mut findings = vec![
         Finding {
             component: "heavy",
@@ -972,7 +972,7 @@ pub(crate) fn trust_finding(
                 .into(),
         };
     };
-    let identity = crate::repo::identity(root);
+    let identity = greenlift_verify::repo::identity(root);
     let key = greenlift_policy::policy::grant_key(&policy.authority_hash(), &identity);
     match greenlift_policy::policy::trust_status(settings, &identity, &key) {
         greenlift_policy::policy::TrustStatus::Repository => {
@@ -1082,7 +1082,7 @@ pub(crate) fn pending_commands_finding(
     root: &std::path::Path,
     ledger: Option<&Ledger>,
 ) -> Option<Finding> {
-    let key = greenlift_policy::policy::repo_key(&crate::repo::identity(root));
+    let key = greenlift_policy::policy::repo_key(&greenlift_verify::repo::identity(root));
     let seen = match ledger {
         Some(ledger) => greenlift_routing::trust::observe(
             &greenlift_routing::trust::Reader(ledger),
@@ -1119,7 +1119,7 @@ pub(crate) fn pending_commands_finding(
 /// Shared with `relais plan`, so the two say the same thing.
 pub fn setup_finding(
     policy: &RepoPolicy,
-    lockfiles: &[&crate::repo::Ecosystem],
+    lockfiles: &[&greenlift_verify::repo::Ecosystem],
 ) -> Option<Finding> {
     if lockfiles.is_empty() {
         return None;
@@ -1197,7 +1197,7 @@ pub(crate) fn trials_finding(
         .ok()
         .filter(|path| path.exists())
         .and_then(|path| Ledger::open(&path).ok());
-    let identity = crate::repo::identity(repo_dir);
+    let identity = greenlift_verify::repo::identity(repo_dir);
     match live_trial::status(repo_dir, policy, settings, &identity, ledger.as_ref()) {
         Ok(status) => trials_status_line(&settings.trials, &status),
         Err(e) => Finding {
@@ -1465,7 +1465,9 @@ pub fn doctor(
                         detail: "no verification profiles; acceptance has nothing to run".into(),
                     });
                 }
-                if let Some(finding) = setup_finding(&policy, &crate::repo::lockfiles(repo_dir)) {
+                if let Some(finding) =
+                    setup_finding(&policy, &greenlift_verify::repo::lockfiles(repo_dir))
+                {
                     findings.push(finding);
                 }
                 Some(policy)
@@ -1552,7 +1554,7 @@ pub fn doctor(
                         greenharness_slots::host::from_host(greenharness_slots::detect_cores());
                     findings.extend(heavy_findings(
                         &settings,
-                        crate::verify::logical_cores(),
+                        greenlift_verify::verify::logical_cores(),
                         &host,
                         &legacy_host_rows(),
                     ));
@@ -1798,7 +1800,7 @@ fn workspace_finding_on_disk(
         env_workspace: std::env::var("RELAIS_WORKSPACE").ok(),
         ci: std::env::var("CI").ok(),
         repo_opts_out_of_in_place: policy.is_some_and(|p| p.workspace.in_place == Some(false)),
-        linked_worktree: crate::repo::is_linked_worktree(repo_dir),
+        linked_worktree: greenlift_verify::repo::is_linked_worktree(repo_dir),
     };
     let mut scan = LeftoverScan::default();
     match greenlift_admission::workspace::worktree_paths(repo_dir) {
@@ -2889,7 +2891,7 @@ mod tests {
             setup_finding(&policy, &[]).is_none(),
             "a Cargo or Go repository has nothing to install and gets no line"
         );
-        let npm = crate::repo::ECOSYSTEMS
+        let npm = greenlift_verify::repo::ECOSYSTEMS
             .iter()
             .find(|e| e.lockfile == "package-lock.json")
             .expect("npm is an ecosystem");

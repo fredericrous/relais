@@ -1362,6 +1362,36 @@ mod tests {
     use super::*;
     use greenlift_policy::policy::ArchitectureConfig;
 
+    /// `baseline_key` takes any `Serialize` since the verify cut: a real
+    /// `ToolVersions` must key exactly as its four-field JSON object does, or
+    /// every cached baseline would be retired silently.
+    #[test]
+    fn tool_versions_key_a_baseline_as_their_json_object_does() {
+        let tools = ToolVersions {
+            relais: "0.1.0".into(),
+            greentopo: None,
+            amont: Some("amont 1.36.1".into()),
+            claude_code: None,
+        };
+        let object = serde_json::json!({
+            "relais": "0.1.0",
+            "greentopo": null,
+            "amont": "amont 1.36.1",
+            "claude_code": null,
+        });
+        let profile = greenlift_policy::policy::VerificationProfile::default();
+        let toolchain = greenlift_verify::verify::Toolchain {
+            programs: Vec::new(),
+            os: "linux".into(),
+            arch: "x86_64".into(),
+        };
+        let real = greenlift_verify::verify::baseline_key("t", &profile, &tools, &toolchain);
+        assert_eq!(
+            real,
+            greenlift_verify::verify::baseline_key("t", &profile, &object, &toolchain)
+        );
+    }
+
     #[test]
     fn the_candidates_program_defaults_to_greenspotter() {
         assert_eq!(candidates::GREENSPOTTER_ENV, "RELAIS_GREENSPOTTER");

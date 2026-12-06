@@ -31,9 +31,9 @@ pub(crate) fn cwd() -> Result<PathBuf, CliError> {
 /// there.
 pub(crate) fn project_dir() -> Result<PathBuf, CliError> {
     let cwd = cwd()?;
-    Ok(match relais::repo::locate_repo_root(&cwd) {
-        Ok(root) | Err(relais::repo::LocateError::RepoWithoutPolicy(root)) => root,
-        Err(relais::repo::LocateError::NotInRepository(start)) => start,
+    Ok(match greenlift_verify::repo::locate_repo_root(&cwd) {
+        Ok(root) | Err(greenlift_verify::repo::LocateError::RepoWithoutPolicy(root)) => root,
+        Err(greenlift_verify::repo::LocateError::NotInRepository(start)) => start,
     })
 }
 
@@ -43,7 +43,7 @@ pub(crate) fn project_dir() -> Result<PathBuf, CliError> {
 /// on the repository's policy; a directory outside any repository is
 /// refused by name rather than guessed at.
 pub(crate) fn load_repo_policy() -> Result<(PathBuf, RepoPolicy), CliError> {
-    let root = relais::repo::locate_repo_root(&cwd()?).map_err(CliError::Locate)?;
+    let root = greenlift_verify::repo::locate_repo_root(&cwd()?).map_err(CliError::Locate)?;
     let path = root.join("relais.toml");
     let text = std::fs::read_to_string(&path).map_err(|cause| CliError::Read {
         what: "the repository policy",

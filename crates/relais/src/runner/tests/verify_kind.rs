@@ -7,7 +7,7 @@
 use std::sync::atomic::AtomicUsize;
 use std::sync::Mutex;
 
-use crate::verify::Receipt;
+use greenlift_verify::verify::Receipt;
 
 use super::*;
 
@@ -65,7 +65,7 @@ fn verify_contract(source: &RunId, index: Option<u32>) -> TaskContract {
 }
 
 fn repo_key_of(fixture: &Fixture) -> String {
-    repo_key(&crate::repo::identity(&fixture.repo))
+    repo_key(&greenlift_verify::repo::identity(&fixture.repo))
 }
 
 /// A run row of the fixture's repository (or another's), left in the state
@@ -1168,8 +1168,8 @@ fn execute_predicted(
         home: &fixture.home,
         backend,
         git: &greenlift_admission::workspace::SystemGit,
-        hooks: &crate::verify::FixedInventory(None),
-        attest: &crate::verify::FixedAttest::default(),
+        hooks: &greenlift_verify::verify::FixedInventory(None),
+        attest: &greenlift_verify::verify::FixedAttest::default(),
         artifacts_dir: fixture.artifacts.clone(),
         greentopo_resolver: &resolver,
         predictor: Some(predictor),
@@ -1185,7 +1185,7 @@ fn execute_predicted(
         declarations: &greenlift_routing::trust::NoHistory,
         shared_state: &crate::shared_state::LocalState::new(),
         node_host: Some("test-node".into()),
-        host_marker: &crate::verify::HostMarker::absent(),
+        host_marker: &greenlift_verify::verify::HostMarker::absent(),
         bypass_session: false,
     })
     .expect("the fixture's id source mints identifiers")

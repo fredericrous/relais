@@ -15,12 +15,12 @@ use super::holdout_exposure::{scan_transcript, Markers};
 use super::setup_gate;
 use super::workspace_ops::SetupWithin;
 use super::{AttemptLabel, HoldoutStop, RunEngine, RunError, VerifyFailure};
-use crate::verify::{self, HoldoutRun, JunitReport};
 use greenlift_admission::holdout::{self, ResolvedHoldout};
 use greenlift_core::protocol::Event;
 use greenlift_core::protocol::Events;
 use greenlift_ledger::HoldoutOutcomeRow;
 use greenlift_policy::policy::{CommandSpec, EffectiveAuthority};
+use greenlift_verify::verify::{self, HoldoutRun, JunitReport};
 
 impl<'a> RunEngine<'a> {
     /// The run's holdout directory: the store is fetched into it once and

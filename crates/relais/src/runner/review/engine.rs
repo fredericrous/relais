@@ -5,7 +5,6 @@ use std::time::Instant;
 
 use crate::context::candidates::parse_rulings;
 use crate::context::GuidanceGap;
-use crate::verify;
 use greenlift_admission::workspace;
 use greenlift_core::money::MicroUsd;
 use greenlift_core::procs::Ended;
@@ -13,6 +12,7 @@ use greenlift_core::protocol::{AgentKind, Event};
 use greenlift_ledger::{EvidenceKind, Ledger, UsageEvent};
 use greenlift_policy::backend::{LaunchResult, LaunchSpec};
 use greenlift_routing::route::RungIndex;
+use greenlift_verify::verify;
 
 use super::candidates::{
     append_rulings, candidates_block, candidates_unavailable_line, utc_seconds, CandidatesRun,
@@ -519,7 +519,7 @@ impl<'a> RunEngine<'a> {
                 .ok_or_else(|| std::io::Error::other("the ledger clock is not RFC 3339"))?;
             // The main checkout's name, so a linked worktree's rulings carry
             // the repository's name and not the worktree directory's.
-            let repo = crate::repo::main_checkout_name(self.config.repo_dir)
+            let repo = greenlift_verify::repo::main_checkout_name(self.config.repo_dir)
                 .or_else(|| {
                     self.config
                         .repo_dir

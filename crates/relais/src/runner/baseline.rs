@@ -14,8 +14,8 @@ use super::{
     Event, EvidenceKind, Exhausted, KeptCandidate, Path, Phase, Preflight, Reason, RunEngine,
     RunError, RunOutcome, State, Terminal, VerificationProfile,
 };
-use crate::verify;
 use greenlift_policy::policy::Budgets;
+use greenlift_verify::verify;
 
 /// What the base checked on demand has established in this run
 /// (ADR-0013). One per engine: the engine is borrowed mutably for the
@@ -49,8 +49,8 @@ enum BaseEnding {
     /// A failed base check or setup step showed exhaustion.
     Exhaustion(
         String,
-        crate::exhaustion::Exhaustion,
-        crate::exhaustion::Measured,
+        greenlift_verify::exhaustion::Exhaustion,
+        greenlift_verify::exhaustion::Measured,
     ),
     /// Blocked, with the block code and what it says.
     Blocked(BlockCode, String),
@@ -600,10 +600,16 @@ impl<'a> RunEngine<'a> {
             BaseEnding::Exhaustion(label, found, measured) => {
                 let detail = format!(
                     "{} {paid} Free the resource, then {verify}",
-                    crate::exhaustion::baseline_on_demand_text(&label, &found, &measured)
+                    greenlift_verify::exhaustion::baseline_on_demand_text(
+                        &label, &found, &measured
+                    )
                 );
-                let mut json =
-                    crate::exhaustion::detail_json(&label, &found, &measured, Some(&candidate.sha));
+                let mut json = greenlift_verify::exhaustion::detail_json(
+                    &label,
+                    &found,
+                    &measured,
+                    Some(&candidate.sha),
+                );
                 json["kept"] = kept_json;
                 self.finish(
                     Reason::BaselineResourceExhausted,
@@ -788,7 +794,7 @@ pub(super) fn unrunnable_baseline_detail(
         return detail;
     }
     if profile.setup.is_empty() {
-        let found = crate::repo::lockfiles(repo_dir);
+        let found = greenlift_verify::repo::lockfiles(repo_dir);
         if found.is_empty() {
             detail.push_str(
                 " The profile declares no setup; if the commands need dependencies installed \

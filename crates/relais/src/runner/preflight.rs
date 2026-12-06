@@ -1,7 +1,6 @@
 //! Preflight: everything before the first worker launches.
 
 use crate::context::{self, ContextError, ContextManifest, GuidanceGap};
-use crate::verify;
 use greenlift_admission::admission::RunRegistration;
 use greenlift_admission::workspace;
 use greenlift_core::ids::derive_task_id;
@@ -10,6 +9,7 @@ use greenlift_core::protocol::Event;
 use greenlift_ledger::EvidenceKind;
 use greenlift_policy::policy::{effective_authority, repo_key, BlockCode, EffectiveAuthority};
 use greenlift_routing::route::{route, RouteInputs, Routed};
+use greenlift_verify::verify;
 
 use super::{
     admission_block, candidate, effort_str, harness_reading, CandidateConflicts, DesignSource,
@@ -45,7 +45,7 @@ impl<'a> RunEngine<'a> {
         // `RepoIdentity`, hashed the way a trust grant is): resolved
         // here, ahead of `insert_run`/`insert_child_run`, because both
         // need it to place the run under its task.
-        let repo_identity = crate::repo::identity(self.config.repo_dir);
+        let repo_identity = greenlift_verify::repo::identity(self.config.repo_dir);
         let this_repo_key = repo_key(&repo_identity);
         match &self.parent {
             None => {
@@ -596,7 +596,8 @@ impl<'a> RunEngine<'a> {
         // Holdout criteria are resolved here too: an undeclared, unusable
         // or unreachable holdout refuses the contract before any worker is
         // paid for. The manifest keeps only name, commit and digest.
-        let repo_name = crate::repo::main_checkout_name(self.config.repo_dir).unwrap_or_default();
+        let repo_name =
+            greenlift_verify::repo::main_checkout_name(self.config.repo_dir).unwrap_or_default();
         let machine_toml = greenlift_admission::holdout::machine_toml_label();
         // The store is asked once: the commit it names is the one every
         // holdout of this run is read at and frozen at, and the holdouts it
@@ -889,7 +890,7 @@ impl<'a> RunEngine<'a> {
             turn_ceiling,
             resolver: self.config.greentopo_resolver,
             design,
-            repo_name: crate::repo::main_checkout_name(self.config.repo_dir),
+            repo_name: greenlift_verify::repo::main_checkout_name(self.config.repo_dir),
             holdouts: holdouts.iter().map(|holdout| holdout.record()).collect(),
         });
         match assembled {
