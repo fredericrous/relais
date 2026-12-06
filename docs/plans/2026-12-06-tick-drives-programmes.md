@@ -1,0 +1,139 @@
+---
+status: active
+branch: prog/fleet-orchestrator/t27-tick-drives-programmes
+repos: [relais]
+adrs: [ADR-0097]
+ticket: relais:fleet-orchestrator/t27-tick-drives-programmes
+plan-id: p-01M968BC50KJXR65V43WZFHFDJ
+---
+# The tick drives programmes
+
+## Review panel
+
+👉 **Decide:** none — approve if one `drive` pass plus a model run per event replaces the driver session.
+📍 relais · 3 phases · 3 steps for you · next: Phase 1. Panel: backend, lang:rust, tui, unix (sonnet).
+**Changed by review:** a `programme tick` command wires launchd; the event key is written `pending` before the spawn; `--dry-run` and an order for the person's steps.
+**Verdicts:** 4 approve-with-changes; 9 medium or low carried into implementation; words 716 → 1290 (×1.8, additions fix blockers); remove 0, merge 0.
+📄 Full reviews: [2026-12-06-tick-drives-programmes.reviews.md](2026-12-06-tick-drives-programmes.reviews.md)
+
+## Picture
+
+```
+launchd tick -> watch --all -> drive <slug> (flock, one pass)
+   launches -> events | frontier -> capacity -> claim -> launch
+   event -> one `claude -p` (small: DONE; large: HELD, ended, drained)
+```
+
+The tick runs one pass per map and starts a model only on an event.
+
+## Goal
+
+Move the programme skill's drive loop (steps 0 to 3, 5 to 7: adopt, watch,
+frontier, capacity, claim, launch, exit codes, stop) out of a model reading
+prose and into `relais programme drive <slug> --dir <dir>`: one pass under a
+per-programme drive lock. The launchd tick runs it over every eligible map in
+t04's order. A model runs only on an event, as one fresh `claude -p` with the
+ticket file and the event as its whole context.
+
+## Non-goals
+
+- Paging a held ticket (t19): the pass appends a `ticket_held` line to
+  `<state>/orchestrator/events.jsonl`, the seam t23 made, and pages nothing.
+- The "headless session found waiting" event (t21 is open): not built.
+- The cluster, a second host, the daily digest.
+- Changing the claim store, `capacity`, `frontier` or `watch` behaviour.
+
+## Code review
+
+- relais: backend, lang:rust, unix (tui left out: no screen changes)
+
+## Behaviour
+
+- `relais programme launch --detach` (reuses `Launcher::detached`, no second
+  spawn path): starts the session, writes its record with the pid, prints
+  `started <session> (log: <path>)` and returns 0 without waiting or releasing
+  the claim. The child has its own session, stdin /dev/null, its output in a
+  per-session log and no inherited lock fd. Without the flag nothing changes.
+- `relais programme drive <slug>|--all [--dir D] [--no-fetch] [--dry-run] [--json]`
+  (`--dry-run` prints the action lines, starts nothing, writes no state), one
+  pass (`--all`: every eligible map, in t04's order). Exit 0 for a pass or a
+  refusal, 1 for a pass error, 2 for usage. Stdout: one line per action
+  (`claimed t03`, `launched t03 <session>`, `event done t02 -> small <session>`,
+  `held t05`), then `pass: N launched, N events, N held`, or `idle: <reason>`;
+  under `--all` every line is prefixed `<repo>/<slug>: ` and `--json` prints one list, one object per map; for one slug `--json` prints one object and nothing else. A closed stdout (EPIPE) is ignored: the pass finishes and writes pass.log, never aborting between a claim and its launch. On SIGINT or SIGTERM the pass starts nothing new, releases its own pass-session claims and exits 130 or 143. Diagnostics go to stderr; each
+  pass appends one line (counts, refusal) to `<state>/drive/<repo>-<slug>/pass.log`.
+  1. Refuses (exit 0, nothing started, `idle: <reason>` on stdout, the next
+     command on stderr, `{"result":"skipped","reason":...}` under `--json`) when the stop
+     file is present, the map status is not approved or standing (a legacy map
+     with no block stays a hand drive), the map is paused, the source is the
+     working tree, or another pass holds the drive lock (non-blocking flock on
+     `<state>/drive/<repo>-<slug>.lock`, separate from the claim store's lock,
+     close-on-exec; a test shows a second pass gets it while a started child
+     lives).
+  2. Reads the launch records (as `launches --prune`). For each launch that is
+     no longer running: releases its leftover claim; a `done` report, a `held`
+     report or an `ended` launch with an open ticket becomes one event, keyed
+     by the launch's session id, handled at most once. A claim whose launch
+     failed to start is released at once, and at the end of the pass a claim
+     held under the pass's own session id with no launch record is released.
+  3. Reads the frontier, asks `capacity --ready n`, claims each ticket the
+     capacity allows (skipping any ticket with an unfinished event run) under a fresh pass session id and launches it with
+     `--detach`. A pass that finds no free slot does nothing.
+  4. When nothing is running, ready or evented and the map is not standing, a
+     `drained` event keyed by the open and closed ticket sets.
+  5. Starts at most one model run per event, detached, through `Launcher`:
+     DONE → small model (`haiku`), HELD, ended or drained → larger (`opus`);
+     overridable by `RELAIS_DRIVE_SMALL_MODEL` and `RELAIS_DRIVE_LARGE_MODEL`
+     (validated at the start of a pass, a bad value refuses naming the
+     variable). The brief is the ticket file, the event and the instructions;
+     the run reads no stdin. State is `<state>/drive/<repo>-<slug>/events.json`
+     (key → session, started): the key is written atomically (temp file and
+     rename), with a pre-allocated session id and state `pending`, under the
+     drive lock before the spawn, and completed after. A failed spawn clears
+     it so the next tick retries. A `pending` key whose session has a launch
+     record or a live pid counts as started; one with neither is cleared and
+     retried (test: seed `pending` by hand, one pass, exactly one run). Any
+     other key starts nothing. At most 3 model runs per pass and 20 per day per
+     map (one tick a minute; a map's worst case is 20 opus runs a day). A
+     started run older than 6 hours is reported once per key in `pass.log`.
+  6. A ticket whose event run was started and which is still open and held is
+     appended once as `ticket_held` to `events.jsonl`, keyed by ticket and
+     event key, with an `emitted` flag in its `events.json` entry set after the append.
+- `relais programme tick` runs `watch --all --end-dead --resume`, then `drive
+  --all` even if watch failed; each map is independent (`watch` and `drive` are called as functions; a failing watch still runs drive and exits non-zero), errors are collected,
+  the exit is non-zero if any failed. `watch` itself never starts a session.
+  The launchd job (`install/watcher.rs`, `WATCH_ARGS` becomes `TICK_ARGS`, with its plist test, and `cli/install.rs`) runs
+  `tick` instead; an installed plist is rewritten by `relais install --watcher
+  --write`.
+- The skill's Drive section becomes "run `relais programme drive <slug>`" plus
+  what a person sees; the `### The ticket protocol` heading and body stay
+  verbatim (`launch` builds the brief from it).
+
+## Verification
+
+Checks, input → expected: stop file present → exit 0, zero launches; the same DONE launch over two passes → one model run; a crash between the event key and the spawn → one run on the next tick; a started child alive → a second pass takes the lock and starts nothing new; a pass with a failed launch → no leftover claim.
+
+Unit tests of the pure decision functions (eligibility, event keys, ordering,
+model choice, brief). A test with a fake `claude` on PATH for `launch
+--detach` and one drive pass: four tickets with one blocked launch the three
+ready ones, the stop file and a pause start nothing, a second pass with a held
+lock does nothing, a DONE and an ended launch each produce one model run once.
+A live pass on a scratch programme with a fake `claude` for the proof.
+
+## Phases
+
+- [ ] Phase 1 — detached start: `crates/relais/src/cli/programme/launch.rs`, `crates/relais/src/cli/mod.rs`
+- [ ] Phase 2 — the drive pass and its events: `crates/relais/src/programme/drive.rs`, `crates/relais/src/programme/mod.rs`, `crates/relais/src/cli/programme/drive.rs`, `crates/relais/src/cli/programme.rs`, `crates/relais/src/cli/mod.rs`, `crates/relais/tests/programme_drive.rs`
+- [ ] Phase 3 — tick wiring and the skill: `crates/relais/src/cli/programme/tick.rs`, `crates/relais/src/install/watcher.rs`, `crates/relais/src/cli/install.rs`, `claude-plugin/skills/programme/SKILL.md`, `changes/tick-drives-programmes.md`
+
+Rollback: the stop file halts the tick; reverting phase 3 and running
+`relais install --watcher --write` restores the old plist.
+
+### 🧑 Your steps
+
+- `relais orchestrator stop` (if no stop file is present) — first, so the tick starts nothing when the plist loads.
+- `relais programme drive <slug> --dry-run` — first, to see what a pass would do; it starts nothing.
+- `relais install --watcher --write` — the launchd job now runs `programme tick`, and an installed plist keeps the old command until rewritten.
+- `relais orchestrator start` — last: the tick reads the stop file; lift it only when you want the tick to start sessions.
+
+<!-- panel: repos=relais reviewers=backend,language,tui,unix body-sha=2e8de14f3b6e -->
