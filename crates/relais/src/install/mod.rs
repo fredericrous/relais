@@ -1051,11 +1051,11 @@ mod tests {
     #[test]
     fn the_router_reads_the_review_agent_as_pinned_to_opus() {
         assert_eq!(
-            crate::router::pins::parse_definition("relais-review", &agent_review()),
-            Ok(Some(crate::router::pins::DefinitionPin {
+            greenlift_routing::router::pins::parse_definition("relais-review", &agent_review()),
+            Ok(Some(greenlift_routing::router::pins::DefinitionPin {
                 agent: "relais-review".to_string(),
                 model: "opus".to_string(),
-                source: crate::router::pins::PinSource::Preferred,
+                source: greenlift_routing::router::pins::PinSource::Preferred,
             }))
         );
     }

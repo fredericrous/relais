@@ -32,7 +32,7 @@ use std::path::Path;
 /// stderr before routing falls back.
 pub(crate) fn learned_registry(
     machine: &MachineSettings,
-) -> Option<relais::learn::registry::Registry> {
+) -> Option<greenlift_routing::learn::registry::Registry> {
     if !machine.routing.learned_enabled {
         return None;
     }
@@ -46,7 +46,7 @@ pub(crate) fn learned_registry(
             return None;
         }
     };
-    match relais::learn::registry::Registry::open(&dir) {
+    match greenlift_routing::learn::registry::Registry::open(&dir) {
         Ok(registry) => Some(registry),
         Err(e) => {
             eprintln!(
@@ -99,7 +99,7 @@ pub(crate) struct HarnessProbe {
     pub(crate) efforts: Option<greenlift_policy::catalog::EffortSet>,
 }
 
-pub(crate) fn latest_dataset() -> Result<relais::learn::dataset::Dataset, CliError> {
+pub(crate) fn latest_dataset() -> Result<greenlift_routing::learn::dataset::Dataset, CliError> {
     let dir = datasets_dir()?;
     let newest = match std::fs::read_dir(&dir) {
         // Nothing built yet is the ordinary case, and it has its own
@@ -139,13 +139,16 @@ pub(crate) fn dataset_build_command() -> Result<CliOutcome, CliError> {
     // Salvages recorded before containment was computed get it once, while
     // their repository and candidate patch are still on disk; the rest
     // stay unknown and are excluded.
-    let backfill = operational(relais::learn::salvage::backfill(&ledger), "dataset build")?;
+    let backfill = operational(
+        greenlift_routing::learn::salvage::backfill(&ledger),
+        "dataset build",
+    )?;
     // Then the reverts git shows, before the dataset is read: one flips its
     // task's label to a failure.
     let detection =
-        relais::learn::revert::RevertDetection::from_settings(&load_machine()?.learning);
+        greenlift_routing::learn::revert::RevertDetection::from_settings(&load_machine()?.learning);
     let reverts = operational(
-        relais::learn::revert::detect_if(detection, &ledger, chrono::Utc::now()),
+        greenlift_routing::learn::revert::detect_if(detection, &ledger, chrono::Utc::now()),
         "dataset build",
     )?;
     // A stored contract revision that does not parse is a corrupt ledger
@@ -165,7 +168,7 @@ pub(crate) fn dataset_build_command() -> Result<CliOutcome, CliError> {
         Ok(Some((contract, objective, tier.as_str().to_string())))
     };
     let dataset = operational(
-        relais::learn::dataset::build(&ledger, &contract_of, &repo),
+        greenlift_routing::learn::dataset::build(&ledger, &contract_of, &repo),
         "dataset build",
     )?;
     let distribution = dataset.acceptance_labels();
@@ -193,9 +196,10 @@ pub(crate) fn dataset_build_command() -> Result<CliOutcome, CliError> {
             .filter(|record| record.label_source == source)
             .count()
     };
-    let by_person = count_of(relais::learn::features::LabelSource::PersonSalvageContained);
+    let by_person =
+        count_of(greenlift_routing::learn::features::LabelSource::PersonSalvageContained);
     let by_orchestrator =
-        count_of(relais::learn::features::LabelSource::OrchestratorSalvageContained);
+        count_of(greenlift_routing::learn::features::LabelSource::OrchestratorSalvageContained);
     println!(
         "label sources: runner {}, person_salvage_contained {by_person}, \
          orchestrator_salvage_contained {by_orchestrator}",
@@ -210,8 +214,8 @@ pub(crate) fn dataset_build_command() -> Result<CliOutcome, CliError> {
     };
     println!(
         "examples by origin: live {}, replay {}",
-        origin_count(relais::learn::features::Origin::Live),
-        origin_count(relais::learn::features::Origin::Replay)
+        origin_count(greenlift_routing::learn::features::Origin::Live),
+        origin_count(greenlift_routing::learn::features::Origin::Replay)
     );
     for line in dataset.counterfactual_gap.render_lines() {
         println!("{line}");
@@ -260,13 +264,13 @@ pub(crate) fn train_command() -> Result<CliOutcome, CliError> {
         .map(|machine| machine.routing)
         .unwrap_or_default();
     let artifact_id = format!("artifact-{}", chrono::Utc::now().format("%Y%m%dT%H%M%S"));
-    let settings = relais::learn::evaluate::EvalSettings {
+    let settings = greenlift_routing::learn::evaluate::EvalSettings {
         artifact_id: artifact_id.clone(),
-        solver: relais::learn::learner::SolverSettings::default(),
+        solver: greenlift_routing::learn::learner::SolverSettings::default(),
         quality_floor: routing
             .quality_floor
-            .unwrap_or(relais::learn::evaluate::DEFAULT_QUALITY_FLOOR),
-        min_records_per_tier: relais::learn::evaluate::DEFAULT_MIN_RECORDS_PER_TIER,
+            .unwrap_or(greenlift_routing::learn::evaluate::DEFAULT_QUALITY_FLOOR),
+        min_records_per_tier: greenlift_routing::learn::evaluate::DEFAULT_MIN_RECORDS_PER_TIER,
         min_supported_test_records: routing.min_supported_test_records,
         max_abstention_rate: routing.max_abstention_rate,
     };
@@ -275,7 +279,8 @@ pub(crate) fn train_command() -> Result<CliOutcome, CliError> {
         dataset.records.len(),
         settings.solver.seed
     );
-    let outcome = match relais::learn::evaluate::train_and_evaluate(&dataset, &settings) {
+    let outcome = match greenlift_routing::learn::evaluate::train_and_evaluate(&dataset, &settings)
+    {
         Ok(outcome) => outcome,
         Err(e) => {
             eprintln!("relais train: {e}");
@@ -283,22 +288,22 @@ pub(crate) fn train_command() -> Result<CliOutcome, CliError> {
             // build cares whether there is nothing yet, not enough of one
             // tier, or a solver that ran away.
             return Ok(match e {
-                relais::learn::evaluate::TrainError::NoTrainingRecords { .. } => {
+                greenlift_routing::learn::evaluate::TrainError::NoTrainingRecords { .. } => {
                     CliOutcome::NoTrainingRecords
                 }
-                relais::learn::evaluate::TrainError::NoTierCoverage { .. } => {
+                greenlift_routing::learn::evaluate::TrainError::NoTierCoverage { .. } => {
                     CliOutcome::NoTierCoverage
                 }
-                relais::learn::evaluate::TrainError::SolverDiverged { .. } => {
+                greenlift_routing::learn::evaluate::TrainError::SolverDiverged { .. } => {
                     CliOutcome::SolverDiverged
                 }
             });
         }
     };
-    let artifact = relais::learn::registry::Artifact {
-        schema_version: relais::learn::registry::ARTIFACT_SCHEMA_VERSION,
+    let artifact = greenlift_routing::learn::registry::Artifact {
+        schema_version: greenlift_routing::learn::registry::ARTIFACT_SCHEMA_VERSION,
         artifact_id: artifact_id.clone(),
-        feature_schema: relais::learn::features::FeatureSchema::standard(),
+        feature_schema: greenlift_routing::learn::features::FeatureSchema::standard(),
         standardization: outcome.standardization,
         acceptance: outcome.acceptance,
         cost: outcome.cost,
@@ -342,7 +347,7 @@ pub(crate) fn evaluate_command(artifact_id: &str) -> Result<CliOutcome, CliError
     };
     // A stored evaluation is registry data on disk, possibly written by
     // another version: unreadable is an error to print, not an abort.
-    let report: relais::learn::evaluate::EvalReport =
+    let report: greenlift_routing::learn::evaluate::EvalReport =
         match serde_json::from_value(evaluation.clone()) {
             Ok(report) => report,
             Err(e) => {
@@ -433,7 +438,7 @@ fn compensation_lines(
     command: &str,
     local: &dyn std::fmt::Display,
     release: &dyn std::fmt::Display,
-    registry: &relais::learn::registry::Registry,
+    registry: &greenlift_routing::learn::registry::Registry,
     state: &dyn relais::shared_state::SharedState,
 ) {
     let here = registry.active_id().ok().flatten();
@@ -457,7 +462,7 @@ fn compensation_lines(
 /// one append-only file relais opens itself (0600, rotated at 1 MiB, one old
 /// file kept). `-q` silences progress lines only.
 pub(crate) struct CycleOut {
-    log: Option<relais::learn::cycle::CycleLog>,
+    log: Option<greenlift_routing::learn::cycle::CycleLog>,
     quiet: bool,
     format: Format,
 }
@@ -483,13 +488,15 @@ struct DeferredObject<'a> {
 impl CycleOut {
     pub(crate) fn open(log: Option<&Path>, quiet: bool, format: Format) -> Result<Self, CliError> {
         let log = match log {
-            Some(path) => Some(relais::learn::cycle::CycleLog::open(path).map_err(|cause| {
-                CliError::Read {
-                    what: "the learning cycle log",
-                    path: path.to_path_buf(),
-                    cause,
-                }
-            })?),
+            Some(path) => Some(
+                greenlift_routing::learn::cycle::CycleLog::open(path).map_err(|cause| {
+                    CliError::Read {
+                        what: "the learning cycle log",
+                        path: path.to_path_buf(),
+                        cause,
+                    }
+                })?,
+            ),
             None => None,
         };
         Ok(Self { log, quiet, format })
@@ -548,7 +555,9 @@ impl CycleOut {
                 CliOutcome::Accepted
             }
             (Format::Text, Deferred::NotDue { detail, next_due }) => {
-                self.say(&relais::learn::cycle::not_due_line(detail, next_due));
+                self.say(&greenlift_routing::learn::cycle::not_due_line(
+                    detail, next_due,
+                ));
                 CliOutcome::Accepted
             }
         }
@@ -556,10 +565,13 @@ impl CycleOut {
 
     /// What `--if-due` does when the cycle is not due: the outcome of
     /// deferring it, or `None` when it is due and nothing was printed.
-    fn defer_if_not_due(&mut self, due: &relais::learn::cycle::Due) -> Option<CliOutcome> {
+    fn defer_if_not_due(
+        &mut self,
+        due: &greenlift_routing::learn::cycle::Due,
+    ) -> Option<CliOutcome> {
         match due {
-            relais::learn::cycle::Due::Yes => None,
-            relais::learn::cycle::Due::No { reason, next_due } => {
+            greenlift_routing::learn::cycle::Due::Yes => None,
+            greenlift_routing::learn::cycle::Due::No { reason, next_due } => {
                 Some(self.defer(Deferred::NotDue {
                     detail: reason,
                     next_due,
@@ -645,7 +657,7 @@ pub(crate) fn learn_cycle_command(
             return Ok(CliOutcome::OperationalFailure);
         }
     };
-    let due = |ledger: &Ledger| -> Result<relais::learn::cycle::Due, CliError> {
+    let due = |ledger: &Ledger| -> Result<greenlift_routing::learn::cycle::Due, CliError> {
         let last = operational(ledger.last_cycle_for_due_check(), "learn cycle")?;
         let terminal = match &last {
             Some(row) => operational(
@@ -654,7 +666,7 @@ pub(crate) fn learn_cycle_command(
             )?,
             None => 0,
         };
-        Ok(relais::learn::cycle::due(
+        Ok(greenlift_routing::learn::cycle::due(
             last.as_ref().map(|row| row.started_at.as_str()),
             terminal,
             chrono::Utc::now(),
@@ -755,25 +767,28 @@ pub(crate) fn learn_cycle_command(
     let registry = registry()?;
     let datasets = datasets_dir()?;
     let pointers = relais::shared_state::node::NodePointers(shared);
-    let inputs = relais::learn::cycle::CycleInputs {
+    let inputs = greenlift_routing::learn::cycle::CycleInputs {
         ledger: &ledger,
         registry: &registry,
         pointers: &pointers,
         repo: &repo,
         datasets_dir: &datasets,
-        gates: relais::learn::cycle::GateSettings {
+        gates: greenlift_routing::learn::cycle::GateSettings {
             quality_floor: machine
                 .routing
                 .quality_floor
-                .unwrap_or(relais::learn::evaluate::DEFAULT_QUALITY_FLOOR),
+                .unwrap_or(greenlift_routing::learn::evaluate::DEFAULT_QUALITY_FLOOR),
             min_supported_test_records: machine.routing.min_supported_test_records,
             max_abstention_rate: machine.routing.max_abstention_rate,
         },
         auto_promote: machine.learning.auto_promote.is_some(),
-        revert_detection: relais::learn::revert::RevertDetection::from_settings(&machine.learning),
+        revert_detection: greenlift_routing::learn::revert::RevertDetection::from_settings(
+            &machine.learning,
+        ),
         classifier_dir: paths::state_dir().ok().map(|dir| dir.join("classifier")),
         review_outcomes: Some(
-            relais::review_outcome::Settings::resolve(None, None).map_err(|e| e.to_string()),
+            greenlift_routing::review_outcome::Settings::resolve(None, None)
+                .map_err(|e| e.to_string()),
         ),
         now: chrono::Utc::now(),
     };
@@ -781,7 +796,7 @@ pub(crate) fn learn_cycle_command(
     let report = {
         let out = &mut out;
         operational(
-            relais::learn::cycle::run_cycle(&inputs, &mut |stage| {
+            greenlift_routing::learn::cycle::run_cycle(&inputs, &mut |stage| {
                 stage_number += 1;
                 out.progress(&format!(
                     "relais learn cycle: [{stage_number}/4] {}",
@@ -900,16 +915,16 @@ pub(crate) fn export_classifier_command(
         .map_err(CliError::Home)?
         .join("classifier");
     let (lines, skipped) = operational(
-        relais::router::capture::read_lines(&dir),
+        greenlift_routing::router::capture::read_lines(&dir),
         "export-classifier",
     )?;
     if skipped > 0 {
         eprintln!("relais router export-classifier: {skipped} unreadable day-file line(s) skipped");
     }
-    let export = relais::router::export::build(
+    let export = greenlift_routing::router::export::build(
         rows,
         &lines,
-        &relais::router::table::default_table(),
+        &greenlift_routing::router::table::default_table(),
         all,
         parsed,
     );
@@ -1250,7 +1265,7 @@ pub(crate) fn rollback_command(json: bool) -> Result<CliOutcome, CliError> {
     let reg = registry()?;
     let ledger = open_ledger()?;
     let pointers = relais::shared_state::node::NodePointers(super::ctx::shared_state()?);
-    let outcome = relais::learn::cycle::roll_back_active(
+    let outcome = greenlift_routing::learn::cycle::roll_back_active(
         &pointers,
         &ledger,
         &reg,
@@ -1260,7 +1275,7 @@ pub(crate) fn rollback_command(json: bool) -> Result<CliOutcome, CliError> {
         None,
     );
     let rolled_back = match outcome {
-        Err(relais::learn::cycle::CycleError::Compensated { local, release }) => {
+        Err(greenlift_routing::learn::cycle::CycleError::Compensated { local, release }) => {
             compensation_lines("rollback", &local, &release, &reg, &*pointers.0);
             return Ok(CliOutcome::OperationalFailure);
         }
@@ -1276,7 +1291,7 @@ pub(crate) fn rollback_command(json: bool) -> Result<CliOutcome, CliError> {
             Ok(CliOutcome::Accepted)
         }
         Err(nothing) => {
-            use relais::learn::cycle::NothingToRollBack;
+            use greenlift_routing::learn::cycle::NothingToRollBack;
             // A lost race or a refusal is said on stderr under `--json`
             // too: the document carries the reason, the person reads it.
             let said_under_json = match &nothing {
@@ -1303,7 +1318,7 @@ pub(crate) fn rollback_command(json: bool) -> Result<CliOutcome, CliError> {
 /// envelope).
 pub(crate) fn learning_envelope_command(
     by: &str,
-    source: relais::router::Source,
+    source: greenlift_routing::router::Source,
 ) -> Result<CliOutcome, CliError> {
     if by.trim().is_empty() {
         eprintln!("relais native learning-envelope: --by is empty; name who granted it");
@@ -1330,7 +1345,7 @@ pub(crate) fn learning_envelope_command(
 /// `off` tombstone recorded.
 pub(crate) fn learning_off_command(
     by: &str,
-    source: relais::router::Source,
+    source: greenlift_routing::router::Source,
 ) -> Result<CliOutcome, CliError> {
     if by.trim().is_empty() {
         eprintln!("relais native learning-envelope: --by is empty; name who turned it off");

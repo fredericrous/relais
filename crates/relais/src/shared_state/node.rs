@@ -25,8 +25,6 @@ use super::types::{
     DecisionGrant, IntentAnswer, LeaseToken, Pointer, Principal, Swap, TicketAnswer, TicketRequest,
 };
 use super::{SharedState, SharedStateError};
-use crate::learn::cycle::{PointerRefusal, PointerWrites};
-use crate::learn::registry::{ArtifactError, EvaluatedArtifact, Registry};
 use crate::programme::claim::{
     ClaimError, ClaimKey, Contest, Holder, Kind, Pass, Store, Taken, LOCK_WAIT,
 };
@@ -36,6 +34,8 @@ use greenlift_core::procs::LockFile;
 use greenlift_ledger::{
     Claim, DecisionAnswer, IntentState, Ledger, NewIntent, SuccessorIntent, SuccessorProcess,
 };
+use greenlift_routing::learn::cycle::{PointerRefusal, PointerWrites};
+use greenlift_routing::learn::registry::{ArtifactError, EvaluatedArtifact, Registry};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
@@ -61,7 +61,7 @@ pub enum NodeError {
     /// The programme claim store.
     Claim(crate::programme::claim::ClaimError),
     /// The learned-artifact registry.
-    Registry(crate::learn::registry::ArtifactError),
+    Registry(greenlift_routing::learn::registry::ArtifactError),
     /// The local step failed after a shared grant, and giving the shared
     /// hold back failed too. `local` is what the caller would have seen
     /// alone; `release` is why the shared hold is still there.
@@ -120,8 +120,8 @@ impl From<crate::programme::claim::ClaimError> for NodeError {
     }
 }
 
-impl From<crate::learn::registry::ArtifactError> for NodeError {
-    fn from(e: crate::learn::registry::ArtifactError) -> Self {
+impl From<greenlift_routing::learn::registry::ArtifactError> for NodeError {
+    fn from(e: greenlift_routing::learn::registry::ArtifactError) -> Self {
         NodeError::Registry(e)
     }
 }

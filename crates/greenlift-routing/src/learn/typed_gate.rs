@@ -1078,8 +1078,10 @@ tier = "research"
     }
 
     /// A trial of the plain candidate on `task-<n>` that ended on a work
-    /// stop with no suspend, settled through the live settle path.
-    fn work_stop_settled_live(world: &World, task: usize) {
+    /// stop with no suspend, settled as the live settle path settles it:
+    /// `Rejected` under the cause rule, `Errored` under the grandfathered
+    /// one (`runner::live_trial`'s own tests pin that mapping).
+    fn work_stop_settled(world: &World, task: usize, outcome: TrialOutcome) {
         world.pending(task, &format!("{task:03}"));
         // The research model dispatched first, as a qualifying trial's is.
         world
@@ -1093,26 +1095,23 @@ tier = "research"
                 greenlift_ledger::RoutedBy::DeterministicRecipe,
             )
             .expect("dispatch");
-        let outcome = crate::runner::RunOutcome {
-            run_id: RunId::from_stored(format!("arm-{task:03}")),
-            terminal: crate::runner::Terminal::BudgetExhausted {
-                detail: "the work budget is exhausted (spent by the run)".into(),
-                cause: crate::runner::BudgetCause::Work { suspended_ms: 0 },
-            },
-        };
-        crate::runner::live_trial::settle(
-            &world.ledger,
-            &TrialId::from_stored(format!("trial-{task:03}")),
-            &outcome,
-        )
-        .expect("settles");
+        world
+            .ledger
+            .settle_trial(
+                &TrialId::from_stored(format!("trial-{task:03}")),
+                outcome,
+                false,
+                greenlift_ledger::TrialCost::UNKNOWN,
+                0,
+            )
+            .expect("settles");
     }
 
     #[test]
     fn a_work_stop_breaks_the_streak_under_the_cause_rule_and_only_costs_validity_before_it() {
         let by_cause = world();
         by_cause.qualifying(0, 14, 0);
-        work_stop_settled_live(&by_cause, 100);
+        work_stop_settled(&by_cause, 100, TrialOutcome::Rejected);
         let count = by_cause.count();
         assert_eq!(
             (count.qualifying, count.accepted),
@@ -1122,7 +1121,7 @@ tier = "research"
 
         let grandfathered = world_from("2026-11-20T00:00:00+00:00");
         grandfathered.qualifying(0, 14, 0);
-        work_stop_settled_live(&grandfathered, 100);
+        work_stop_settled(&grandfathered, 100, TrialOutcome::Errored);
         let count = grandfathered.count();
         assert_eq!(
             (count.qualifying, count.accepted),

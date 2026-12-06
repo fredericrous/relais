@@ -82,6 +82,9 @@ greenlift-admission = { path = "../greenlift-admission" }
 # The machine-local ledger (SPEC §12), cut out of this crate by
 # relais-modularise t14.
 greenlift-ledger = { path = "../greenlift-ledger" }
+# Routing and learning (route, router, learn, trust, review_outcome), cut out of
+# this crate by relais-modularise t15.
+greenlift-routing = { path = "../greenlift-routing" }
 
 
 [target.'cfg(unix)'.dev-dependencies]

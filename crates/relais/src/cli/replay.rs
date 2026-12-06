@@ -19,8 +19,8 @@ use greenlift_core::lifecycle::RunPurpose;
 use greenlift_core::paths;
 use greenlift_policy::policy::RecipeSpec;
 use greenlift_policy::policy::RepoPolicy;
-use relais::learn::typed_gate;
-use relais::route;
+use greenlift_routing::learn::typed_gate;
+use greenlift_routing::route;
 use relais::runner::execute;
 use relais::runner::live_trial;
 use relais::runner::worktree_root;
@@ -470,7 +470,7 @@ pub(crate) fn replay_command(
         // A replay neither says nor records a pending command change: the
         // runner skips it for a replay, and `plan`, `doctor` and `trust
         // show` report it.
-        declarations: &relais::trust::NoHistory,
+        declarations: &greenlift_routing::trust::NoHistory,
         shared_state: &*shared,
         node_host: greenlift_core::procs::host_name(),
         host_marker: &relais::verify::HostMarker::read(),

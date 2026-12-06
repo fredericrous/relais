@@ -10,7 +10,7 @@ use super::outcome::CliError;
 use super::outcome::CliOutcome;
 use greenlift_core::ids::RunId;
 use greenlift_ledger::Ledger;
-use relais::learn::salvage::Containment;
+use greenlift_routing::learn::salvage::Containment;
 use relais::runner::Reason;
 use relais::runner::State;
 use relais::shared_state::node;
@@ -125,7 +125,7 @@ pub(crate) fn salvage_command(
         let recorded = ledger.run_workspace(run).and_then(|workspace| {
             workspace
                 .map(|w| {
-                    relais::learn::salvage::record_salvage_landing(
+                    greenlift_routing::learn::salvage::record_salvage_landing(
                         ledger,
                         run,
                         &w.repo_path,
@@ -180,7 +180,7 @@ fn salvage_containment(
     let workspace = operational(ledger.run_workspace(run), "decide")?;
     Ok(match workspace {
         Some(workspace) => operational(
-            relais::learn::salvage::containment_of_run(
+            greenlift_routing::learn::salvage::containment_of_run(
                 ledger,
                 run,
                 &workspace.repo_path,

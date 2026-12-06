@@ -179,11 +179,11 @@ pub(crate) enum CliError {
     /// No dataset has been built yet.
     NoDataset { dir: PathBuf },
     /// A recipe amendment could not be built.
-    Amend(relais::learn::promote::AmendError),
+    Amend(greenlift_routing::learn::promote::AmendError),
     /// A built amendment could not be appended to the repository policy:
     /// opening relais.toml for append, or writing to it, failed.
     AppendPolicy {
-        operation: relais::learn::promote::Operation,
+        operation: greenlift_routing::learn::promote::Operation,
         path: PathBuf,
         cause: std::io::Error,
     },

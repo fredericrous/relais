@@ -21,8 +21,8 @@ use greenlift_policy::policy::EffectiveAuthority;
 use greenlift_policy::policy::MachineSettings;
 use greenlift_policy::policy::RepoIdentity;
 use greenlift_policy::policy::RepoPolicy;
-use relais::learn::predict::RegistryPredictor;
-use relais::route;
+use greenlift_routing::learn::predict::RegistryPredictor;
+use greenlift_routing::route;
 use relais::runner::live_trial;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -35,7 +35,7 @@ pub(crate) fn pending_command_change(
     command: &str,
     repo_key: &str,
     policy: &RepoPolicy,
-) -> Option<relais::trust::CommandsChanged> {
+) -> Option<greenlift_routing::trust::CommandsChanged> {
     command_change(repo_key, policy, Seeing::Reading).unwrap_or_else(|unreported| {
         eprintln!("relais {command}: warning: {unreported}");
         None
@@ -59,7 +59,7 @@ pub(crate) fn command_change(
     repo_key: &str,
     policy: &RepoPolicy,
     seeing: Seeing,
-) -> Result<Option<relais::trust::CommandsChanged>, String> {
+) -> Result<Option<greenlift_routing::trust::CommandsChanged>, String> {
     let ledger = paths::ledger_path()
         .ok()
         .filter(|path| path.exists())
@@ -72,13 +72,21 @@ pub(crate) fn command_change(
             )
         })?;
     match (&ledger, seeing) {
-        (Some(ledger), Seeing::Reading) => {
-            relais::trust::observe(&relais::trust::Reader(ledger), repo_key, policy)
-        }
-        (Some(ledger), Seeing::Reporting) => {
-            relais::trust::observe(&relais::trust::Recorder(ledger), repo_key, policy)
-        }
-        (None, _) => relais::trust::observe(&relais::trust::NoHistory, repo_key, policy),
+        (Some(ledger), Seeing::Reading) => greenlift_routing::trust::observe(
+            &greenlift_routing::trust::Reader(ledger),
+            repo_key,
+            policy,
+        ),
+        (Some(ledger), Seeing::Reporting) => greenlift_routing::trust::observe(
+            &greenlift_routing::trust::Recorder(ledger),
+            repo_key,
+            policy,
+        ),
+        (None, _) => greenlift_routing::trust::observe(
+            &greenlift_routing::trust::NoHistory,
+            repo_key,
+            policy,
+        ),
     }
     .map_err(|e| {
         format!(

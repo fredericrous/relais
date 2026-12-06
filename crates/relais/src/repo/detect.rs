@@ -422,7 +422,7 @@ fn comment(text: &str) -> String {
 pub fn escape_control(text: &str) -> String {
     // One escaper for every place repository text is shown to a person:
     // the trust question uses the same one.
-    crate::trust::escape_display(text)
+    greenlift_routing::trust::escape_display(text)
 }
 
 /// The template up to its `[integrations]` comment: schema version, the

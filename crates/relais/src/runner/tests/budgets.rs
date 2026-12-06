@@ -1060,7 +1060,7 @@ fn with_running_engine<R>(fixture: &Fixture, then: impl FnOnce(&mut RunEngine<'_
         run_id: None,
         wire: Wire::process(),
         design: DesignSource::Contract,
-        declarations: &crate::trust::NoHistory,
+        declarations: &greenlift_routing::trust::NoHistory,
         shared_state: &crate::shared_state::LocalState::new(),
         node_host: Some("test-node".into()),
         host_marker: &crate::verify::HostMarker::absent(),

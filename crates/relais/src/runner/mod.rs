@@ -26,7 +26,6 @@ use std::time::{Duration, Instant};
 
 use crate::context::{self, ContextManifest, Guidance, GuidanceGap, GuidanceSource, RuleRef};
 use crate::exhaustion;
-use crate::route::{Recipe, RoutePredictor, RungIndex};
 use crate::verify::{self};
 use greenlift_admission::admission::{
     Decision, DispatchRequest, DispatchSource, Gate, GateError, Refusal, ReleaseWriteOutcome,
@@ -46,6 +45,7 @@ use greenlift_policy::policy::{
     BlockCode, BudgetClock, BudgetLimits, Budgets, EffectiveAuthority, EffortId, Exhausted,
     MachineSettings, RepoPolicy, Tier, VerificationProfile, WaitKind,
 };
+use greenlift_routing::route::{Recipe, RoutePredictor, RungIndex};
 
 pub mod approval;
 mod attempt;

@@ -79,15 +79,15 @@ pub(crate) fn report_command(
     }
     let mut report = operational(report::runs_report(&ledger, &since, by), "report")?;
     report.session_routing = operational(
-        relais::router::report_section(&ledger, &since, &price_table),
+        greenlift_routing::router::report_section(&ledger, &since, &price_table),
         "the session-routing section",
     )?;
     // Best-effort: a registry that will not open reads as no active artifact.
     let registry_for_report = paths::registry_dir()
         .ok()
-        .and_then(|dir| relais::learn::registry::Registry::open(&dir).ok());
+        .and_then(|dir| greenlift_routing::learn::registry::Registry::open(&dir).ok());
     report.learning = Some(operational(
-        relais::learn::summary::learning_report(&ledger, registry_for_report.as_ref()),
+        greenlift_routing::learn::summary::learning_report(&ledger, registry_for_report.as_ref()),
         "the learning section",
     )?);
     report.review_outcomes = Some(report::reviewer_report(&ledger));

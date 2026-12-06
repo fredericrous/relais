@@ -1325,10 +1325,10 @@ pub(crate) fn read_auto_prune_env() -> Option<String> {
         .map(|raw| raw.to_string_lossy().into_owned())
 }
 
-pub(crate) fn router_source(source: Option<RouterSource>) -> relais::router::Source {
+pub(crate) fn router_source(source: Option<RouterSource>) -> greenlift_routing::router::Source {
     match source {
-        Some(RouterSource::PluginAsk) => relais::router::Source::PluginAsk,
-        None => relais::router::Source::Cli,
+        Some(RouterSource::PluginAsk) => greenlift_routing::router::Source::PluginAsk,
+        None => greenlift_routing::router::Source::Cli,
     }
 }
 

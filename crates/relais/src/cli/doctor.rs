@@ -8,8 +8,8 @@ use super::outcome::CliError;
 use super::outcome::CliOutcome;
 use greenlift_core::paths;
 use greenlift_policy::backend::Harness;
+use greenlift_routing::route;
 use relais::doctor;
-use relais::route;
 use relais::shared_state::SharedState;
 use std::path::Path;
 
