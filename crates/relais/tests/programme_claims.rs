@@ -1162,3 +1162,154 @@ fn next_help_hides_the_deprecated_claim_flag() {
         text(&listing.stdout)
     );
 }
+
+// --- fleet-orchestrator t13: a map's `pause` key ---
+
+const PAUSED_UNTIL_2999: &str = "+++\nstatus = \"approved\"\napproved = \"2026-12-03\"\npause = { reason = \"laptop saturated\", until = \"2999-01-01\" }\n+++\n";
+const PAUSE_LIFTED_2000: &str = "+++\nstatus = \"approved\"\napproved = \"2026-12-03\"\npause = { reason = \"laptop saturated\", until = \"2000-01-01\" }\n+++\n";
+
+#[test]
+fn a_held_pause_is_listed_by_no_reader_and_a_lifted_one_changes_nothing() {
+    let world = World::new("pause-readers");
+    world.programme("alpha", "p", &[("t1", "afk", None)]);
+    world.programme("alpha", "q", &[("t2", "afk", None)]);
+    world.set_front_matter("alpha", "p", PAUSED_UNTIL_2999);
+    let dir = programme_dir(&world, "alpha", "p");
+
+    // frontier: nothing ready, and it says why.
+    let out = world.run(&["frontier", &dir, "--no-fetch"]);
+    assert_eq!(text(&out.stdout), "", "{}", text(&out.stderr));
+    assert!(
+        text(&out.stderr).contains("p is paused: laptop saturated (until 2999-01-01)"),
+        "{}",
+        text(&out.stderr)
+    );
+
+    // list: the reason and `until` show.
+    let root = world.root.to_str().expect("utf8");
+    let out = world.run(&["list", "--root", root, "--no-fetch"]);
+    assert!(
+        text(&out.stdout).contains("paused: laptop saturated (until 2999-01-01)"),
+        "{}",
+        text(&out.stdout)
+    );
+    let out = world.run(&["list", "--root", root, "--no-fetch", "--json"]);
+    let rows: serde_json::Value = serde_json::from_slice(&out.stdout).expect("json");
+    let paused: Vec<_> = rows
+        .as_array()
+        .expect("rows")
+        .iter()
+        .filter(|row| !row["paused"].is_null())
+        .collect();
+    assert_eq!(paused.len(), 1);
+    assert_eq!(paused[0]["paused"]["until"], "2999-01-01");
+
+    // next: the paused programme is never picked; asked by name it parks.
+    let out = world.next("aaaaaaaa-session", &[]);
+    assert_eq!(text(&out.stdout), "alpha q drive\tt2\n");
+    let out = world.next("aaaaaaaa-session", &["--from", "alpha:p"]);
+    assert_eq!(out.status.code(), Some(22), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "parked: paused\n");
+    assert!(
+        text(&out.stderr).contains("p is paused"),
+        "{}",
+        text(&out.stderr)
+    );
+
+    // claim: refused with exit 8, nothing written.
+    let out = world.claim("alpha", "p", "t1", "aaaaaaaa-session");
+    assert_eq!(out.status.code(), Some(8), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "");
+    assert!(
+        text(&out.stderr).starts_with("p is paused: laptop saturated (until 2999-01-01)"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert!(claim_files(&world).is_empty());
+
+    // Once the date passes the programme is whole again.
+    world.set_front_matter("alpha", "p", PAUSE_LIFTED_2000);
+    let out = world.run(&["frontier", &dir, "--no-fetch"]);
+    assert!(
+        text(&out.stdout).starts_with("t1\t"),
+        "{}",
+        text(&out.stdout)
+    );
+    let out = world.claim("alpha", "p", "t1", "aaaaaaaa-session");
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+}
+
+#[test]
+fn check_reports_a_malformed_pause_key_and_a_good_one_passes() {
+    let world = World::new("pause-check");
+    world.programme("alpha", "p", &[("t1", "afk", None)]);
+    let dir = programme_dir(&world, "alpha", "p");
+    world.set_front_matter("alpha", "p", PAUSED_UNTIL_2999);
+    let out = world.run(&["check", &dir]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    for (index, bad) in [
+        "pause = \"later\"",
+        "pause = { reason = \"x\" }",
+        "pause = { until = \"2999-01-01\" }",
+        "pause = { reason = \"x\", until = \"someday\" }",
+        "pause = { reason = \"x\", until = \"a:b\" }",
+        "pause = { reason = \"x\", until = \"2999-01-01\", extra = 1 }",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        world.set_front_matter(
+            "alpha",
+            "p",
+            &format!("+++\nstatus = \"approved\"\napproved = \"2026-12-03\"\n{bad}\n+++\n"),
+        );
+        let out = world.run(&["check", &dir]);
+        assert_ne!(out.status.code(), Some(0), "case {index}: {bad}");
+        let all = format!("{}{}", text(&out.stdout), text(&out.stderr));
+        assert!(all.contains("pause"), "case {index}: {all}");
+    }
+}
+
+#[test]
+fn a_pause_until_a_ticket_holds_while_it_is_open_and_when_its_repository_is_unreadable() {
+    let world = World::new("pause-ticket");
+    world.programme("alpha", "p", &[("t1", "afk", None)]);
+    world.programme("beta", "gate", &[("g1", "afk", None)]);
+    let beta = world.root.join("beta");
+    git(&beta, &["add", "docs"]);
+    git(&beta, &["commit", "-q", "-m", "chart gate"]);
+    git(&beta, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    let held = |until: &str| {
+        format!("+++\nstatus = \"approved\"\napproved = \"2026-12-03\"\npause = {{ reason = \"wait\", until = \"{until}\" }}\n+++\n")
+    };
+    let dir = programme_dir(&world, "alpha", "p");
+    world.set_front_matter("alpha", "p", &held("beta:gate/g1"));
+    let out = world.claim("alpha", "p", "t1", "aaaaaaaa-session");
+    assert_eq!(out.status.code(), Some(8), "{}", text(&out.stderr));
+
+    // An unreadable repository keeps the pause and names the cause.
+    world.set_front_matter("alpha", "p", &held("nowhere:gate/g1"));
+    let out = world.run(&["frontier", &dir, "--no-fetch"]);
+    assert_eq!(text(&out.stdout), "");
+    assert!(
+        text(&out.stderr).contains("cannot be read"),
+        "{}",
+        text(&out.stderr)
+    );
+
+    // Closing the ticket on origin lifts it.
+    let closed = ticket("afk", None, "g1").replace("status = \"open\"", "status = \"closed\"");
+    std::fs::write(beta.join("docs/programmes/gate/g1.md"), closed).expect("close");
+    git(&beta, &["add", "docs"]);
+    git(&beta, &["commit", "-q", "-m", "close g1"]);
+    git(&beta, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    world.set_front_matter("alpha", "p", &held("beta:gate/g1"));
+    let out = world.claim("alpha", "p", "t1", "aaaaaaaa-session");
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+}

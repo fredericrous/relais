@@ -180,6 +180,8 @@ pub enum Action {
     GaveUp { session: String },
     /// The person opted the driver out.
     OptedOut { session: String },
+    /// A programme the session holds claims in is paused: stderr only.
+    Paused { session: String },
 }
 
 impl Action {
@@ -212,13 +214,17 @@ impl Action {
                 "gave up {session}: resumed {MAX_RESUMES} times in 24 h; resume it with: claude --resume {session}"
             ),
             Self::OptedOut { session } => format!("skipped {session}: no-resume"),
+            Self::Paused { session } => format!("skipped {session}: paused"),
         }
     }
 
     /// Whether the action goes to `actions.log` too: every one but
-    /// `waiting` and `busy`, which would add a line each tick.
+    /// `waiting`, `busy` and `paused`, which would add a line each tick.
     pub fn logged(&self) -> bool {
-        !matches!(self, Self::Waiting { .. } | Self::Busy { .. })
+        !matches!(
+            self,
+            Self::Waiting { .. } | Self::Busy { .. } | Self::Paused { .. }
+        )
     }
 
     /// Whether the action is a failure the command exits 1 on.

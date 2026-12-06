@@ -360,6 +360,9 @@ pub struct Elsewhere {
 }
 
 impl Next {
+    /// The line `next --from` prints when the programme is paused.
+    pub const PAUSED_LINE: &'static str = "parked: paused";
+
     /// The line `next` prints when it parks.
     pub fn parked_line(next_due: Option<NaiveDate>) -> String {
         match next_due {

@@ -138,6 +138,7 @@ pub fn ready(
     let mut unreadable = unlisted;
     let mut handoffs = BTreeSet::new();
     let mut awaiting_approval = Vec::new();
+    let today = chrono::Local::now().date_naive();
     // Each load spawns several git processes (about 40 ms each); one thread
     // per programme keeps a repository with many programmes inside the
     // session-start deadline. Results are read back in `found`'s order.
@@ -168,6 +169,10 @@ pub fn ready(
                     unreadable.push(one.dir());
                 }
                 if !programme.map.runnable() {
+                    continue;
+                }
+                // A paused programme lists nothing ready, as one not runnable.
+                if programme.paused(today).is_some() {
                     continue;
                 }
                 if programme.handoff {

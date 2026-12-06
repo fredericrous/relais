@@ -173,9 +173,64 @@ pub enum MapMetadata {
     },
 }
 
+/// When a map's pause lifts: on a day, or when a ticket reads closed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Until {
+    /// Lifted on this day.
+    Date(chrono::NaiveDate),
+    /// Lifted when `docs/programmes/<slug>/<id>.md` of `repo` reads
+    /// `status = "closed"` on its origin.
+    Ticket {
+        repo: String,
+        slug: String,
+        id: String,
+    },
+}
+
+impl Until {
+    /// `2026-12-20` or `<repo>:<slug>/<id>`: how the key and `list` write it.
+    pub fn label(&self) -> String {
+        match self {
+            Self::Date(day) => day.format("%Y-%m-%d").to_string(),
+            Self::Ticket { repo, slug, id } => format!("{repo}:{slug}/{id}"),
+        }
+    }
+
+    /// `until` read from the key's text: a `YYYY-MM-DD` day, or a ticket
+    /// key `<repo>:<slug>/<id>` as a plan's `ticket:` writes it.
+    pub fn parse(text: &str) -> Option<Self> {
+        if let Ok(day) = chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d") {
+            return (day.format("%Y-%m-%d").to_string() == text).then_some(Self::Date(day));
+        }
+        let (repo, rest) = text.split_once(':')?;
+        let (slug, id) = rest.split_once('/')?;
+        let word = |part: &str| {
+            !part.is_empty()
+                && part != "."
+                && part != ".."
+                && !part.contains(['/', ':', '\\'])
+                && !part.chars().any(char::is_whitespace)
+        };
+        (word(repo) && word(slug) && word(id)).then(|| Self::Ticket {
+            repo: repo.to_string(),
+            slug: slug.to_string(),
+            id: id.to_string(),
+        })
+    }
+}
+
+/// A map's `pause = { reason, until }` key: the programme is not driven
+/// until `until` lifts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pause {
+    pub reason: String,
+    pub until: Until,
+}
+
 /// The parts of `map.md` the commands read.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MapDoc {
+    pub pause: Option<Pause>,
     pub destination: String,
     pub decisions: String,
     pub out_of_scope: String,

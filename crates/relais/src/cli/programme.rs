@@ -1,3 +1,4 @@
+// holds-until: 2027-03-01 — the programme command surface is split into a module per command once the fleet-orchestrator tickets settle
 //! `relais programme list|frontier|show|check` (SPEC §31): queries over
 //! programme maps. They open no ledger, no coordinator and no machine
 //! config, and never write a map; the one thing they write is the
@@ -302,11 +303,12 @@ pub(crate) fn frontier_command(
         .standings(view_store().as_ref(), now)
         .map_err(programme_error)?;
     let today = chrono::Local::now().date_naive();
+    let paused = programme.paused(today);
     let mut shown: Vec<(&Ticket, Option<Tip<'_>>)> = programme
         .tickets
         .values()
         .filter_map(|ticket| match (&standings[&ticket.id], listing) {
-            (standing, _) if is_ready(standing) => Some((ticket, None)),
+            (standing, _) if is_ready(standing) && paused.is_none() => Some((ticket, None)),
             (standing @ Standing::InFlight { .. }, Listing::WithInFlight) => {
                 Some((ticket, tip_of(standing, now)))
             }
@@ -318,7 +320,9 @@ pub(crate) fn frontier_command(
         })
         .collect();
     order_frontier(&mut shown, |(ticket, _)| ticket.due);
-    if shown.is_empty() {
+    if let (true, Some(held)) = (shown.is_empty(), &paused) {
+        eprintln!("{} is paused: {}", programme.slug, held.line());
+    } else if shown.is_empty() {
         let counts = analysis::counts(&standings);
         eprintln!(
             "no open ticket is ready: {} blocked, {} in flight",
@@ -362,6 +366,7 @@ pub(crate) fn frontier_command(
     Ok(CliOutcome::Accepted)
 }
 
+// holds-until: 2027-03-01 — the programme command surface is split into a module per command once the fleet-orchestrator tickets settle
 pub(crate) fn show_command(
     dir: &Path,
     format: Format,
@@ -553,6 +558,7 @@ fn fit_line(head: &str, text: &str) -> String {
     format!("{kept}...")
 }
 
+// holds-until: 2027-03-01 — the programme command surface is split into a module per command once the fleet-orchestrator tickets settle
 pub(crate) fn check_command(
     dir: &Path,
     format: Format,
@@ -764,6 +770,7 @@ fn ref_tag(source: &Source) -> String {
     }
 }
 
+// holds-until: 2027-03-01 — the programme command surface is split into a module per command once the fleet-orchestrator tickets settle
 pub(crate) fn list_command(
     root: Option<&Path>,
     format: Format,
@@ -786,7 +793,14 @@ pub(crate) fn list_command(
         Fetch::Origin => fetch_all(&repos),
         Fetch::LastFetch => {}
     }
-    let mut rows: Vec<(PathBuf, String, Counts, String, &'static str)> = Vec::new();
+    let mut rows: Vec<(
+        PathBuf,
+        String,
+        Counts,
+        String,
+        &'static str,
+        Option<relais::programme::pause::Held>,
+    )> = Vec::new();
     let mut outcome = CliOutcome::Accepted;
     let mut found_all = Vec::new();
     for (repo, found) in repos
@@ -813,6 +827,7 @@ pub(crate) fn list_command(
     }
     let store = view_store();
     let now = now_unix();
+    let today = chrono::Local::now().date_naive();
     let loaded_all = par_map(&found_all, |found| {
         found.load().and_then(|programme| {
             programme
@@ -837,6 +852,7 @@ pub(crate) fn list_command(
                     analysis::counts(&standings),
                     found.source.label().to_string(),
                     programme.map.status_label(),
+                    programme.paused(today),
                 ));
             }
             Err(error) => {
@@ -849,7 +865,7 @@ pub(crate) fn list_command(
         Format::Json => {
             let items: Vec<Value> = rows
                 .iter()
-                .map(|(path, destination, counts, source, status)| {
+                .map(|(path, destination, counts, source, status, paused)| {
                     json!({
                         "path": path.display().to_string(),
                         "destination": destination,
@@ -858,6 +874,11 @@ pub(crate) fn list_command(
                         "closed": counts.closed,
                         "source": source,
                         "status": status,
+                        "paused": paused.as_ref().map(|held| json!({
+                            "reason": held.reason,
+                            "until": held.until,
+                            "unreadable": held.unreadable,
+                        })),
                     })
                 })
                 .collect();
@@ -865,9 +886,13 @@ pub(crate) fn list_command(
         }
         Format::Text => rows
             .iter()
-            .map(|(path, destination, counts, source, status)| {
+            .map(|(path, destination, counts, source, status, paused)| {
+                // A paused programme adds a sixth field: its reason and `until`.
+                let pause = paused
+                    .as_ref()
+                    .map_or_else(String::new, |held| format!("\tpaused: {}", held.line()));
                 format!(
-                    "{}\t{destination}\topen {} frontier {} closed {}\t{source}\t{status}\n",
+                    "{}\t{destination}\topen {} frontier {} closed {}\t{source}\t{status}{pause}\n",
                     path.display(),
                     counts.open,
                     counts.frontier,
@@ -987,6 +1012,7 @@ struct Loaded {
     ticket_repos: TicketRepos,
     dir: PathBuf,
     map: MapDoc,
+    paused: Option<relais::programme::pause::Held>,
     source: Source,
 }
 
@@ -1011,6 +1037,11 @@ fn claim_refusal_line(slug: &str, refusal: ClaimRefusal, dir: &Path, source: &So
     }
 }
 
+/// Why a paused programme starts nothing: its reason and `until`.
+fn paused_line(slug: &str, held: &relais::programme::pause::Held) -> String {
+    format!("{slug} is paused: {}", held.line())
+}
+
 fn invalid_map_line(slug: &str, dir: &Path) -> String {
     format!(
         "{slug} has invalid map status: run relais programme check {}",
@@ -1032,11 +1063,22 @@ enum SkipKind {
     Invalid,
     Proposed,
     Finished,
+    Paused,
 }
 
-fn skipped(slug: &str, map: &MapDoc, dir: &Path, source: &Source) -> Option<Skipped> {
+fn skipped(
+    slug: &str,
+    map: &MapDoc,
+    paused: Option<&relais::programme::pause::Held>,
+    dir: &Path,
+    source: &Source,
+) -> Option<Skipped> {
     if map.runnable() {
-        return None;
+        return paused.map(|held| Skipped {
+            line: paused_line(slug, held),
+            outcome: CliOutcome::Parked,
+            kind: SkipKind::Paused,
+        });
     }
     let parked = |line: String, kind: SkipKind| Skipped {
         line,
@@ -1074,9 +1116,18 @@ fn programme_state(
     found: &Found,
     store: &claim::Store,
     now: i64,
-) -> Result<(claim::ProgrammeState, TicketRepos, MapDoc), CliError> {
+) -> Result<
+    (
+        claim::ProgrammeState,
+        TicketRepos,
+        MapDoc,
+        Option<relais::programme::pause::Held>,
+    ),
+    CliError,
+> {
     use relais::programme::model::Status;
     let programme = found.load().map_err(programme_error)?;
+    let paused = programme.paused(chrono::Local::now().date_naive());
     let standings = programme
         .standings(Some(store), now)
         .map_err(programme_error)?;
@@ -1084,8 +1135,8 @@ fn programme_state(
     let mut ready: Vec<&Ticket> =
         relais::programme::frontier::ready_tickets(&programme, &standings).collect();
     order_frontier(&mut ready, |ticket| ticket.due);
-    // A map that is not runnable offers nothing to `next`.
-    let runnable = programme.map.runnable();
+    // A map that is not runnable, or is paused, offers nothing to `next`.
+    let runnable = programme.map.runnable() && paused.is_none();
     let ticket_repos: TicketRepos = programme
         .tickets
         .values()
@@ -1138,7 +1189,7 @@ fn programme_state(
             .map(|(id, _)| id.clone())
             .collect(),
     };
-    Ok((state, ticket_repos, programme.map))
+    Ok((state, ticket_repos, programme.map, paused))
 }
 
 /// The programme `slug` of the repository `dir` is inside (default: the
@@ -1172,16 +1223,18 @@ fn claim_target_read(
         .find(|candidate| candidate.is_dir())
         .unwrap_or(&candidates[1]);
     let found = resolve_dir(programme_dir, fetch)?;
-    let (state, ticket_repos, map) = programme_state(&found, store, now)?;
+    let (state, ticket_repos, map, paused) = programme_state(&found, store, now)?;
     Ok(Loaded {
         state,
         ticket_repos,
         dir: programme_dir.clone(),
         map,
+        paused,
         source: found.source,
     })
 }
 
+// holds-until: 2027-03-01 — the programme command surface is split into a module per command once the fleet-orchestrator tickets settle
 pub(crate) fn claim_command(
     slug: &str,
     id: &str,
@@ -1197,6 +1250,7 @@ pub(crate) fn claim_command(
         ticket_repos,
         dir: programme_dir,
         map,
+        paused,
         source,
     } = claim_target(slug, dir, &store, now)?;
     if let Some(refusal) = map.claim_refusal() {
@@ -1204,6 +1258,10 @@ pub(crate) fn claim_command(
             "{}",
             claim_refusal_line(slug, refusal, &programme_dir, &source)
         );
+        return Ok(CliOutcome::NeedsDecision);
+    }
+    if let Some(held) = paused {
+        eprintln!("{}", paused_line(slug, &held));
         return Ok(CliOutcome::NeedsDecision);
     }
     let repo = &state.repo;
@@ -1719,6 +1777,7 @@ fn json_line<T: Serialize>(answer: &T) -> Result<String, CliError> {
         })
 }
 
+// holds-until: 2027-03-01 — the programme command surface is split into a module per command once the fleet-orchestrator tickets settle
 /// `relais programme session`: which programme ticket `session` holds by
 /// claim, with the programme's tickets, for the plugin's pane. Read-only:
 /// no claim is swept, refreshed or written.
@@ -1898,6 +1957,7 @@ pub(crate) fn warn_next_claim_deprecated() {
     );
 }
 
+// holds-until: 2027-03-01 — the programme command surface is split into a module per command once the fleet-orchestrator tickets settle
 pub(crate) fn next_command(
     from: Option<&str>,
     root: Option<&Path>,
@@ -1953,8 +2013,14 @@ pub(crate) fn next_command(
         programme_state(found, &store, now)
     })) {
         match state {
-            Ok((state, _, map)) => {
-                if let Some(skip) = skipped(&state.slug, &map, &found.dir(), &found.source) {
+            Ok((state, _, map, paused)) => {
+                if let Some(skip) = skipped(
+                    &state.slug,
+                    &map,
+                    paused.as_ref(),
+                    &found.dir(),
+                    &found.source,
+                ) {
                     not_runnable.insert((state.repo.clone(), state.slug.clone()), skip);
                 }
                 states.push(state);
@@ -1986,6 +2052,9 @@ pub(crate) fn next_command(
             };
             if let Some(skip) = not_runnable.get(&(repo.to_string(), slug.to_string())) {
                 eprintln!("{}", skip.line);
+                if skip.kind == SkipKind::Paused {
+                    print_stdout(&paused_output(format))?;
+                }
                 return Ok(skip.outcome);
             }
             Some(states.remove(position))
@@ -2068,6 +2137,7 @@ pub(crate) fn next_command(
                 let shown = match skip.kind {
                     SkipKind::Invalid => true,
                     SkipKind::Proposed => from.is_none(),
+                    SkipKind::Paused => true,
                     SkipKind::Finished => false,
                 };
                 if shown {
@@ -2076,6 +2146,15 @@ pub(crate) fn next_command(
             }
             Ok(CliOutcome::Parked)
         }
+    }
+}
+
+/// What `next --from` prints for a paused programme: `parked: paused`,
+/// which wins over `next due`; with `--json`, one object.
+fn paused_output(format: Format) -> String {
+    match format {
+        Format::Json => format!("{}\n", json!({"parked": true, "paused": true})),
+        Format::Text => format!("{}\n", claim::Next::PAUSED_LINE),
     }
 }
 
