@@ -1,5 +1,6 @@
 +++
-status = "proposed"
+status = "approved"
+approved = "2026-12-06"
 +++
 # Fleet orchestrator
 
@@ -47,12 +48,10 @@ an ADR that replaces ADR-0092's "starting a programme is the person's call".
 - The spend ceiling across drives the orchestrator starts: follow-ups f51
   caps interactive spawns; whether that cap or a new one bounds a whole
   fleet of drives is open until t04 says how many drives run at once.
-- How the person stops the orchestrator at once (a kill switch), and how
-  that differs from pausing one programme.
 - The driver lease of t17 is host-local: what the orchestrator does when two hosts (this laptop and a cluster pod)
   both see the same dead session.
-- Whether the orchestrator files its own findings (a session that keeps
-  dying, a ticket held for days) as tickets, and in which map.
+- Which map the `/loop` session (t24) files its findings in: this one, the
+  repository's follow-ups, or the map of the programme concerned.
 
 ## Out of scope
 
