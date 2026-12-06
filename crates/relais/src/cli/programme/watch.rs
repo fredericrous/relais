@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use greenlift_core::procs::LockFile;
 use relais::programme::claim;
 use relais::programme::launch::printable;
+use relais::programme::launch::record as launch_record;
 use relais::programme::launch::{ClaudeCode, Resume, Resumer};
 use relais::programme::watch::resume::{self as rules, Action, Decision};
 use relais::programme::watch::{self, Evidence, RegistryAnswer, Role, State, Watched};
@@ -42,15 +43,28 @@ struct Host {
     registry: Option<PathBuf>,
     projects: Option<PathBuf>,
     transcripts: std::cell::OnceCell<watch::Transcripts>,
+    /// Sessions whose launch record says a cluster actor runs them.
+    actors: std::collections::BTreeMap<String, Option<String>>,
 }
 
 impl Host {
-    fn locate() -> Self {
-        Self {
+    fn locate() -> Result<Self, CliError> {
+        let state = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
+        // Unreadable launch records stop the watch: a session read as no
+        // actor would be judged dead and freed.
+        let actors =
+            launch_record::read_actors(&launch_record::launches_dir(&state)).map_err(|cause| {
+                CliError::Operational {
+                    operation: "programme watch: the launch records",
+                    cause: Box::new(cause),
+                }
+            })?;
+        Ok(Self {
             registry: watch::registry_dir(),
             projects: greenlift_core::paths::claude_projects_dir().ok(),
             transcripts: std::cell::OnceCell::new(),
-        }
+            actors,
+        })
     }
 
     /// The session's main transcript, from the tick's index.
@@ -78,6 +92,7 @@ impl Host {
                 .transcript(session)
                 .and_then(|main| watch::transcript_mtime(&main)),
             tombstone: store.ended_at(session).is_some(),
+            actor: self.actors.contains_key(session),
         }
     }
 
@@ -98,6 +113,10 @@ struct Row {
     state: State,
     silent_min: Option<i64>,
     pid: Option<u32>,
+    /// Its launch record says a cluster actor runs it.
+    actor: bool,
+    /// The recorded command that continues an actor.
+    resume: Option<String>,
 }
 
 fn observe(host: &Host, store: &claim::Store, watched: Watched, now: i64) -> Row {
@@ -110,19 +129,28 @@ fn observe(host: &Host, store: &claim::Store, watched: Watched, now: i64) -> Row
         state: watch::judge(&watched, &evidence, now),
         silent_min: watch::silent_minutes(&evidence, now),
         pid,
+        actor: evidence.actor,
+        resume: host.actors.get(&watched.session).cloned().flatten(),
         watched,
     }
 }
 
 fn row_json(row: &Row) -> Value {
-    json!({
+    let mut value = json!({
         "session": row.watched.session,
         "role": row.watched.role.as_str(),
         "state": row.state.as_str(),
         "silent_min": row.silent_min,
         "tickets": row.watched.tickets,
         "pid": row.pid,
-    })
+    });
+    if row.actor {
+        value["actor"] = json!(true);
+        if row.state == State::Unknown {
+            value["resume"] = json!(row.resume);
+        }
+    }
+    value
 }
 
 /// One text row: five tab-separated fields, `-` for an empty one; a tab,
@@ -257,7 +285,7 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
             (Scope::All, every)
         }
     };
-    let host = Host::locate();
+    let host = Host::locate()?;
     let acting = args.end_dead || args.resume;
     let mut listed: Vec<Listed> = Vec::new();
     let mut failed = false;
@@ -279,6 +307,7 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
             Err(error) => return Err(error),
         }
     }
+    say_unknown_actors(&listed);
     if let Err(error) = print_stdout(&render(&listed, &programmes, scope, args.format)) {
         // A closed stdout must not skip the actions the job exists for.
         if !acting {
@@ -393,6 +422,25 @@ fn skip_summary(
         .and_then(|_| std::fs::write(&file, text));
     if let Err(error) = written {
         eprintln!("relais: could not write {}: {error}", file.display());
+    }
+}
+
+/// One stderr line for each listed session that runs in a cluster actor and
+/// reads `unknown`: it is never freed or relaunched.
+fn say_unknown_actors(listed: &[Listed]) {
+    for listing in listed
+        .iter()
+        .filter(|listing| listing.row.actor && listing.row.state == State::Unknown)
+    {
+        eprintln!(
+            "unknown {}: runs in a cluster actor, no process here; never freed or relaunched; resume: {}",
+            printable(&listing.row.watched.session),
+            listing
+                .row
+                .resume
+                .as_deref()
+                .map_or_else(|| "none recorded".to_string(), printable)
+        );
     }
 }
 
@@ -759,6 +807,8 @@ mod tests {
             state,
             silent_min: None,
             pid: None,
+            actor: false,
+            resume: None,
         }
     }
 
@@ -788,6 +838,8 @@ mod tests {
             state: State::Ended,
             silent_min: None,
             pid: None,
+            actor: false,
+            resume: None,
         };
         assert_eq!(row_text(&row), "a b c\tdriver\tended\t-\t-\n");
         let row = Row {
@@ -800,6 +852,8 @@ mod tests {
             state: State::Silent,
             silent_min: Some(31),
             pid: Some(42),
+            actor: false,
+            resume: None,
         };
         assert_eq!(row_text(&row), "s\tticket\tsilent\t31\tt1,t2\n");
         assert_eq!(

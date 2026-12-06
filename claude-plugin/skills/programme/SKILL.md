@@ -267,7 +267,10 @@ ticket; their recorded verdicts are the audit record.
    - `alive`: its claim stands. This is the only session whose claim the
      driver waits out, up to its 8 hours;
    - `unknown`: print `<ticket name>: held: watch unknown (claude --resume
-     <session>)`, for the person; never relaunch it;
+     <session>)`, for the person; never relaunch it. A row with `actor:
+     true` runs in a cluster actor (no process on this host is not its
+     death): print its `resume` field instead of `claude --resume`, or
+     `no resume command recorded`;
    - `ended`: no line here; step 0's `launches` row reports it.
 
    `rc` 1: report the stderr lines. When `watch.json` parses, read its rows
@@ -348,8 +351,10 @@ ticket; their recorded verdicts are the audit record.
    one message, so they run together. The command hands the driver's claim
    to a fresh session id, starts `claude -p` on the ticket with the ticket
    protocol below as its brief, waits, and prints the session's last
-   `DONE <PR>` or `HELD <reason>` line: its exit is the end signal. Read
-   it:
+   `DONE <PR>` or `HELD <reason>` line: its exit is the end signal. A launch
+   whose session runs in a cluster actor (a `RELAIS_LAUNCHER` program, or
+   `--actor`) is recorded as one: `watch` never judges it `dead`.
+   Read it:
    - 0: the report is the line it printed;
    - 1: when stderr has a `next: relais programme claim` line, nothing ran and the claim is
      released: claim again and launch once more, then list the ticket as

@@ -31,6 +31,7 @@ pub(crate) struct LaunchArgs<'a> {
     pub(crate) driver: Option<&'a str>,
     pub(crate) model: Option<&'a str>,
     pub(crate) permission_mode: &'a str,
+    pub(crate) actor: bool,
     pub(crate) format: Format,
 }
 
@@ -58,6 +59,8 @@ struct Target<'a> {
     retry: String,
     /// The command that claims the ticket for the driver again.
     reclaim: String,
+    /// The session runs in a cluster actor.
+    actor: bool,
 }
 
 impl Target<'_> {
@@ -133,8 +136,18 @@ impl Target<'_> {
             started: None,
             launcher_pid: Some(std::process::id()),
             launched_at: now,
+            actor: self.actor,
+            resume: self.actor.then(|| actor_resume(session)).flatten(),
         }
     }
+}
+
+/// The resume command an actor's launcher declared, for `session`.
+fn actor_resume(session: &str) -> Option<String> {
+    std::env::var(relais::programme::launch::LAUNCHER_RESUME_ENV)
+        .ok()
+        .filter(|template| !template.is_empty())
+        .map(|template| template.replace("{session}", session))
 }
 
 /// Deletes `session`'s claim on ticket `id`, best effort: whether one was
@@ -240,6 +253,11 @@ pub(crate) fn launch_command(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliErr
         store,
         state,
         shared: shared_state()?,
+        // A launcher other than `claude` runs the session elsewhere (a
+        // cluster actor): this host's registry and `pgrep` cannot see it.
+        actor: args.actor
+            || std::env::var_os(relais::programme::launch::LAUNCHER_ENV)
+                .is_some_and(|value| !value.is_empty()),
     };
     if let Some(refused) = drivers_claim(&target, now)? {
         return Ok(refused);
@@ -252,6 +270,13 @@ pub(crate) fn launch_command(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliErr
     // Recorded before the claim moves, so a launcher killed from here on
     // leaves a record the next driver reads.
     write_record(&launches, &target.record(&session_id, now));
+    if target.actor && !record::record_path(&launches, &session_id).exists() {
+        // Without its record an actor would be judged dead and freed.
+        return Err(CliError::Operational {
+            operation: "programme launch: the actor's launch record",
+            cause: Box::new(std::io::Error::other("the record was not written")),
+        });
+    }
     match hand_over(&target, &session_id, now) {
         Ok(HandOver::Session) => {}
         Ok(HandOver::Refused(refused)) => {
