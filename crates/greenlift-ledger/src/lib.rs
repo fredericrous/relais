@@ -2,7 +2,6 @@
 //! `greenlift-core`, `greenlift-policy` and `greenlift-admission`, and is
 //! internal to relais (`publish = false`).
 //!
-//!
 //! SQLite for records (runs, contract revisions, attempts, transitions,
 //! evidence, usage events, dispatch intents), an artifact directory per
 //! run, explicit payload schema versions with additive migrations.
@@ -32,7 +31,7 @@ mod outcomes;
 mod review;
 mod review_parts;
 mod routed_by;
-pub mod router;
+mod router;
 mod runs;
 mod schema;
 mod sessions;
@@ -86,9 +85,9 @@ pub use review::{MergeTotals, ReviewBasis, ReviewClassTotals, ReviewOutcomeRow};
 pub use review_parts::{PartResult, PartStatus, PlannedPart, ReviewPartRow};
 pub use router::{
     corrections_charged_away, ChargeRead, CorrectionCharge, CorrectionCharges, ExplorationTask,
-    RouterCheck, RouterClass, RouterClassificationRow, RouterDecisionRow, RouterExplorationStop,
-    RouterProvenance, RouterReassessRow, RouterRecord, RouterTaskOutcomeRow, RouterTaskRow,
-    RouterUsageRow, RouterWindow, TaskKey, OWN_SOURCE, UNMATCHED_CHECKS_MAX,
+    RankZeroOutcome, RouterCheck, RouterClass, RouterClassificationRow, RouterDecisionRow,
+    RouterExplorationStop, RouterProvenance, RouterReassessRow, RouterRecord, RouterTaskOutcomeRow,
+    RouterTaskRow, RouterUsageRow, RouterWindow, TaskKey, OWN_SOURCE, UNMATCHED_CHECKS_MAX,
 };
 pub use task_types::{
     ExportedTasks, ImportedTaskTypes, StoredTaskType, TaskExportRow, TaskTypeSource,

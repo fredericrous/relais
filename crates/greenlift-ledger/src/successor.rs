@@ -314,7 +314,7 @@ impl Ledger {
         )?;
         let stored = read_intent(&tx, &intent_id)?;
         tx.commit()?;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "testing"))]
         super::failpoint::hit(super::failpoint::AFTER_DECIDE_COMMIT);
         Ok(stored)
     }
@@ -391,7 +391,7 @@ impl Ledger {
         };
         let after = read_intent(&tx, intent_id)?;
         tx.commit()?;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "testing"))]
         if took == 1 {
             super::failpoint::hit(super::failpoint::AFTER_CLAIM);
         }

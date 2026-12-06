@@ -7221,6 +7221,12 @@ mod tests {
             candidates: CandidatesRecord::NotRecorded,
             holdouts: Vec::new(),
         };
+        // greenlift-ledger's `task_policy_hash` reads this top-level field by
+        // name from the stored receipt; renaming or nesting it breaks `--by policy`.
+        assert_eq!(
+            serde_json::to_value(&receipt).expect("receipt serialises")["policy_hash"],
+            "ph"
+        );
         let hash = receipt.hash();
         let mut other = receipt.clone();
         other.candidate_sha = "different".into();
