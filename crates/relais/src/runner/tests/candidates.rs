@@ -610,7 +610,7 @@ fn no_corpus_run() -> (Vec<&'static str>, Vec<String>) {
         {
             let inner = conditional_worker("relais task");
             MockBackend::new(move |spec| {
-                if spec.prompt.contains("BODY-OF-NAMES-REVEAL-INTENT") {
+                if spec.prompt.contains("STATEMENT-OF-NAMES-REVEAL-INTENT") {
                     worker_log.lock().expect("log").push("worker");
                 }
                 (inner.behavior)(spec)
@@ -636,7 +636,7 @@ fn no_corpus_run() -> (Vec<&'static str>, Vec<String>) {
 }
 
 #[test]
-fn a_repository_without_a_corpus_gives_worker_and_reviewer_the_same_fleet_rules() {
+fn a_repository_without_a_corpus_gives_the_worker_fleet_rules_as_lines_and_the_reviewer_in_full() {
     let fixture = Fixture::new();
     let repo = fixture.repo_policy(vec![main_gone_check()], 3);
     let log = Arc::new(Mutex::new(Vec::new()));
@@ -673,19 +673,22 @@ fn a_repository_without_a_corpus_gives_worker_and_reviewer_the_same_fleet_rules(
     )
     .expect("the reviewer's code rules");
     assert!(
-        worker_rules.contains("BODY-OF-NAMES-REVEAL-INTENT"),
+        worker_rules.contains("`names.reveal-intent`: STATEMENT-OF-NAMES-REVEAL-INTENT"),
         "{worker_rules}"
     );
     assert!(
-        worker_rules.contains("STATEMENT-OF-NAMES-REVEAL-INTENT"),
+        !worker_rules.contains("BODY-OF-NAMES-REVEAL-INTENT"),
         "{worker_rules}"
     );
-    assert_eq!(worker_rules, reviewer_rules);
+    assert!(
+        reviewer_rules.contains("BODY-OF-NAMES-REVEAL-INTENT"),
+        "{reviewer_rules}"
+    );
     std::fs::remove_dir_all(&fixture.dir).ok(); // best-effort cleanup of a scratch directory
 }
 
 #[test]
-fn a_match_made_by_the_candidate_follows_a_worker_prompt_that_already_had_the_rule() {
+fn a_match_made_by_the_candidate_follows_a_worker_prompt_that_already_had_the_rule_line() {
     let (events, reviewer) = no_corpus_run();
     assert_eq!(events, ["worker", "candidates"]);
     let prompt = reviewer.first().expect("a reviewer prompt");

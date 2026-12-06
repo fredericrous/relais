@@ -10324,7 +10324,7 @@ fn code_rule(id: &str, body: &str) -> context::guidance::CodeRule {
 }
 
 #[test]
-fn the_worker_prompt_carries_code_rule_bodies_before_the_task_line() {
+fn the_worker_prompt_carries_code_rule_index_lines_before_the_task_line() {
     let fixture = Fixture::new();
     let contract = fixture.contract(Review::Off);
     let mut manifest = guided_manifest(&["errors.typed-values"], &[]);
@@ -10335,7 +10335,8 @@ fn the_worker_prompt_carries_code_rule_bodies_before_the_task_line() {
     let prompt = build_prompt(&contract, &manifest, 1, None, AttemptKind::Initial).0;
     let block = fenced(&prompt, "code rules in force").expect("code rules");
     assert!(block.contains("`names.reveal-intent`: the statement of names.reveal-intent"));
-    assert!(block.contains("a name says what it is for; no single letters"));
+    assert!(!block.contains("a name says what it is for; no single letters"));
+    assert!(!prompt.contains("a name says what it is for; no single letters"));
     let task = prompt.find("[relais task]").expect("task line");
     assert!(prompt.find("--- begin code rules in force").expect("block") < task);
     let index = fenced(&prompt, "constraint index").expect("index");
@@ -10379,7 +10380,7 @@ fn a_ranked_code_rule_without_text_stays_in_the_ranking() {
 }
 
 #[test]
-fn a_code_rule_body_over_the_budget_is_dropped_whole_and_named() {
+fn a_code_rule_line_over_the_budget_is_dropped_whole_and_named() {
     let guidance = Guidance {
         code_rules: vec![
             code_rule("a.small", "short"),
@@ -10387,7 +10388,7 @@ fn a_code_rule_body_over_the_budget_is_dropped_whole_and_named() {
         ],
         ..Guidance::default()
     };
-    let (text, gap, _) = prompt::worker_code_rules_block(&guidance, 100);
+    let (text, gap, _) = prompt::worker_code_rules_block(&guidance, 60);
     assert!(text.contains("a.small") && !text.contains("xxx") && !text.contains("b.huge"));
     let gap = gap.expect("a gap");
     assert_eq!(gap.source, GuidanceSource::CodeRules);
@@ -10533,10 +10534,10 @@ fn the_reviewer_reads_a_tool_checked_rule_in_full_only_when_its_candidate_fires(
     );
 }
 
-/// ADR-0066: the worker reads a rule with a judge part in full, and a rule a
-/// tool alone checks as one line with how to fetch it.
+/// ADR-0096: the worker gets every code rule, judged or tool-checked, as one
+/// index line and fetches the body with greentopo_rule.
 #[test]
-fn the_worker_reads_judged_rules_in_full_and_tool_checked_rules_as_lines() {
+fn the_worker_reads_every_code_rule_as_an_index_line() {
     let mut guidance = guided_manifest(&[], &[]).guidance;
     guidance.repo_name = Some("relais".into());
     guidance.code_rules = vec![
@@ -10549,20 +10550,50 @@ fn the_worker_reads_judged_rules_in_full_and_tool_checked_rules_as_lines() {
             "TOOLED-BODY\n\n**Checked by:** exact (cargo-fmt).",
         ),
     ];
-    let (text, gap, _) = prompt::worker_code_rules_block(&guidance, 64 * 1024);
+    let (text, gap, shown) = prompt::worker_code_rules_block(&guidance, 64 * 1024);
     assert_eq!(gap, None);
-    let full = fenced(&text, "code rules in force").expect("code rules");
+    assert_eq!(shown, vec!["a.judged".to_string(), "b.tooled".to_string()]);
+    let lines = fenced(&text, "code rules in force").expect("code rules");
     assert!(
-        full.contains("JUDGED-BODY") && !full.contains("TOOLED-BODY"),
-        "{full}"
+        lines.contains("`a.judged`: the statement of a.judged"),
+        "{lines}"
     );
-    let lines = fenced(&text, "code rules a tool checks").expect("tool lines");
     assert!(
         lines.contains("`b.tooled`: the statement of b.tooled"),
         "{lines}"
     );
+    assert!(
+        !text.contains("JUDGED-BODY") && !text.contains("TOOLED-BODY"),
+        "{text}"
+    );
+    assert!(
+        fenced(&text, "code rules a tool checks").is_none(),
+        "{text}"
+    );
+    assert!(
+        text.contains("fetch a rule's full text with greentopo_rule before you rely on its detail"),
+        "{text}"
+    );
     assert!(text.contains("passing `repo: \"relais\"`"), "{text}");
-    assert_eq!(prompt::tool_checked_ids(&guidance), vec!["b.tooled"]);
+    assert_eq!(prompt::indexed_ids(&guidance), vec!["a.judged", "b.tooled"]);
+    assert_eq!(tool_checked_ids(&guidance), vec!["b.tooled"]);
+}
+
+#[test]
+fn an_indexed_code_rule_is_not_repeated_in_the_ranked_rules() {
+    let fixture = Fixture::new();
+    let contract = fixture.contract(Review::Off);
+    let mut manifest = guided_manifest(&[], &[]);
+    manifest.guidance.code_rules = vec![code_rule("a.judged", "**Checked by:** judge.")];
+    manifest.guidance.relevant_rules = vec![RuleRef {
+        id: "a.judged".into(),
+        level: "constraint".into(),
+        statement: "RANKED-COPY".into(),
+    }];
+    let prompt = build_prompt(&contract, &manifest, 1, None, AttemptKind::Initial).0;
+    assert_eq!(prompt.matches("`a.judged`").count(), 1, "{prompt}");
+    assert!(!prompt.contains("RANKED-COPY"), "{prompt}");
+    std::fs::remove_dir_all(&fixture.dir).ok(); // best-effort temp cleanup
 }
 
 /// A resolver whose `governs: code` rules are the ones given.
@@ -10651,7 +10682,11 @@ fn a_worker_code_rule_over_budget_is_a_run_event_and_a_receipt_guidance_line() {
     let repo = fixture.repo_policy(vec![main_gone_check()], 3);
     let backend = conditional_worker("relais task");
     let huge = "x".repeat(prompt::WORKER_CODE_RULES_BUDGET_BYTES + 1);
-    let resolver = StatedCodeRules(vec![code_rule("b.huge", &huge)]);
+    let resolver = StatedCodeRules(vec![context::guidance::CodeRule::new(
+        "b.huge".into(),
+        huge,
+        String::new(),
+    )]);
     let outcome =
         fixture.execute_resolving(&resolver, &fixture.contract(Review::Off), &repo, &backend);
     let Terminal::Accepted(receipt) = &outcome.terminal else {
@@ -10679,8 +10714,7 @@ fn a_worker_code_rule_over_budget_is_a_run_event_and_a_receipt_guidance_line() {
 }
 
 /// ADR-0066: a run journals the code rules its worker got as one line each
-/// as a `guidance_index` decision event, naming the tool-checked rule and not
-/// the judged one, with the rules supplied by the test, not the machine.
+/// as a `guidance_index` decision event, naming the judged and the tool-checked rule, with the rules supplied by the test, not the machine.
 #[test]
 fn a_run_journals_the_rules_its_worker_got_as_lines() {
     let fixture = Fixture::new();
@@ -10706,8 +10740,7 @@ fn a_run_journals_the_rules_its_worker_got_as_lines() {
     assert!(!index.is_empty(), "a guidance_index event: {events}");
     for line in &index {
         assert!(
-            line.contains("rules given to the worker as one line each: b.tooled")
-                && !line.contains("a.judged"),
+            line.contains("rules given to the worker as one line each: a.judged b.tooled"),
             "{line}"
         );
     }
@@ -11145,7 +11178,16 @@ fn prompt_rule_bytes_before_and_after_on_this_repository() {
     );
     let relevant = relevant_block(&guidance, &[]).len();
     let (worker_after, _, _) = prompt::worker_code_rules_block(&guidance, 64 * 1024);
-    let tool = prompt::tool_checked_ids(&guidance).len();
+    let tool = tool_checked_ids(&guidance).len();
+    assert!(worker_after.len() < 12000, "{} B", worker_after.len());
+    assert!(
+        guidance
+            .code_rules
+            .iter()
+            .filter(|rule| !rule.body.is_empty())
+            .all(|rule| !worker_after.contains(rule.body.trim())),
+        "no rule body text in the worker block"
+    );
     println!(
         "code rules {} ({} tool-checked), process rules {}",
         guidance.code_rules.len(),
@@ -11162,4 +11204,14 @@ fn prompt_rule_bytes_before_and_after_on_this_repository() {
         code_before,
         worker_after.len()
     );
+}
+
+/// The ids of the code rules a tool alone checks (ADR-0066).
+fn tool_checked_ids(guidance: &Guidance) -> Vec<&str> {
+    guidance
+        .code_rules
+        .iter()
+        .filter(|rule| rule.checker() == crate::context::guidance::Checker::Tool)
+        .map(|rule| rule.id.as_str())
+        .collect()
 }

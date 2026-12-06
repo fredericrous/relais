@@ -2,8 +2,6 @@
 
 use std::borrow::Cow;
 
-use crate::context::guidance::Checker;
-
 use super::{
     context, AttemptKind, ContextManifest, Guidance, GuidanceGap, GuidanceSource, RuleRef,
     TaskContract,
@@ -307,6 +305,18 @@ impl RenderedRule {
         })
     }
 
+    /// A `governs: code` rule as the worker's index line (ADR-0096); none
+    /// when its statement is absent (a manifest read back from disk).
+    pub(in crate::runner) fn index_of(rule: &context::guidance::CodeRule) -> Option<Self> {
+        if rule.statement.is_empty() {
+            return None;
+        }
+        Some(Self {
+            id: rule.id.clone(),
+            text: tool_checked_line(rule),
+        })
+    }
+
     pub(in crate::runner) fn bytes(&self) -> usize {
         self.text.len() + 1
     }
@@ -394,10 +404,10 @@ impl RuleKind {
     }
 }
 
-/// The full text of the `governs: code` rules for the worker, whole rules in
-/// the order greentopo listed them under `budget`, and the gap naming what did
-/// not fit, or that the text is not available (a manifest read back from
-/// disk keeps ids and hashes only), and the ids of the rules shown in full.
+/// Every `governs: code` rule for the worker as one index line (ADR-0096),
+/// whole lines in the order greentopo listed them under `budget`, the gap
+/// naming what did not fit, or that the rules are not available (a manifest
+/// read back from disk keeps ids and hashes only), and the ids indexed.
 /// Nothing when there are no code rules.
 pub(super) fn worker_code_rules_block(
     guidance: &Guidance,
@@ -409,16 +419,9 @@ pub(super) fn worker_code_rules_block(
     let rendered: Vec<RenderedRule> = guidance
         .code_rules
         .iter()
-        .filter(|rule| rule.checker() == Checker::Judge)
-        .filter_map(RenderedRule::full_text_of)
+        .filter_map(RenderedRule::index_of)
         .collect();
-    let indexed: Vec<String> = guidance
-        .code_rules
-        .iter()
-        .filter(|rule| rule.checker() == Checker::Tool)
-        .map(tool_checked_line)
-        .collect();
-    if rendered.is_empty() && indexed.is_empty() {
+    if rendered.is_empty() {
         let gap = GuidanceGap::new(
             GuidanceSource::CodeRules,
             context::guidance::GapCause::TextUnavailable,
@@ -435,12 +438,18 @@ pub(super) fn worker_code_rules_block(
     );
     let mut text = String::new();
     if !shown.is_empty() {
-        let texts: Vec<&str> = shown.iter().map(|rule| rule.text.as_str()).collect();
-        text.push_str("the code rules below are in force, in full; review blocks on them.\n");
-        text.push_str(&data_block("code rules in force", &texts.join("\n\n")));
+        let lines: Vec<String> = shown.iter().map(|rule| rule.text.clone()).collect();
+        text.push_str(
+            "the code rules below are in force; fetch a rule's full text with greentopo_rule \
+             before you rely on its detail.\n",
+        );
+        text.push_str(&greentopo_rule_instruction(
+            guidance,
+            "before you write code it governs",
+        ));
+        text.push('\n');
+        text.push_str(&data_list_block("code rules in force", &lines));
     }
-    let instruction = greentopo_rule_instruction(guidance, "before you write code it governs");
-    text.push_str(&tool_checked_block(&indexed, &instruction));
     let shown_ids = shown.iter().map(|rule| rule.id.clone()).collect();
     (text, gap, shown_ids)
 }
@@ -462,13 +471,13 @@ impl IndexedFor {
     }
 }
 
-/// The ids of the code rules a tool alone checks (ADR-0066): what the
-/// worker gets as index lines, and what relais journals for the run.
-pub(in crate::runner) fn tool_checked_ids(guidance: &Guidance) -> Vec<&str> {
+/// The ids of every code rule the worker block renders as an index line
+/// (ADR-0096), judged and tool-checked alike.
+pub(in crate::runner) fn indexed_ids(guidance: &Guidance) -> Vec<&str> {
     guidance
         .code_rules
         .iter()
-        .filter(|rule| rule.checker() == Checker::Tool)
+        .filter(|rule| !rule.statement.is_empty())
         .map(|rule| rule.id.as_str())
         .collect()
 }
