@@ -180,6 +180,9 @@ pub struct Evidence {
     pub transcript_at: Option<i64>,
     /// `claims/ended/<session>` exists.
     pub tombstone: bool,
+    /// Its launch record says it runs in a cluster actor: nothing on this
+    /// host can show it gone.
+    pub actor: bool,
 }
 
 /// Judges one session, first match wins: a tombstone is `ended`; a live
@@ -189,8 +192,19 @@ pub struct Evidence {
 /// the registry names nowhere is `dead` when it holds a claim, has a uuid
 /// id and its transcript is absent or older than [`SILENT_AFTER_SECS`]
 /// (else `unknown`), or `ended` when it holds nothing; anything else is
-/// `unknown`.
+/// `unknown`. A session recorded as a cluster actor is never `dead`: where
+/// the rules above say `dead` it is `unknown`.
 pub fn judge(watched: &Watched, evidence: &Evidence, now: i64) -> State {
+    match judge_here(watched, evidence, now) {
+        // A cluster actor leaves no trace on this host, so no process found
+        // here does not show it gone: a waiter that died must not free the
+        // claim of a session that may still work.
+        State::Dead if evidence.actor => State::Unknown,
+        state => state,
+    }
+}
+
+fn judge_here(watched: &Watched, evidence: &Evidence, now: i64) -> State {
     if evidence.tombstone {
         return State::Ended;
     }
@@ -273,6 +287,7 @@ mod tests {
             argv,
             transcript_at,
             tombstone: false,
+            actor: false,
         }
     }
 
@@ -416,6 +431,23 @@ mod tests {
             judge(&driver, &evidence(nowhere, Argv::NoMatch, fresh), NOW),
             State::Ended
         );
+    }
+
+    #[test]
+    fn a_recorded_actor_with_no_process_is_unknown_never_dead() {
+        let old = holder(NOW - 3600);
+        for (registry, argv) in [
+            (RegistryAnswer::Nowhere, Argv::NoMatch),
+            (RegistryAnswer::Killed(9), Argv::NoMatch),
+        ] {
+            let mut seen = evidence(registry, argv, None);
+            assert_eq!(judge(&old, &seen, NOW), State::Dead);
+            seen.actor = true;
+            assert_eq!(judge(&old, &seen, NOW), State::Unknown);
+        }
+        let mut running = evidence(RegistryAnswer::Nowhere, Argv::Running, None);
+        running.actor = true;
+        assert_eq!(judge(&old, &running, NOW), State::Alive);
     }
 
     #[test]

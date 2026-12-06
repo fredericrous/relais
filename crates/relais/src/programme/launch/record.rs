@@ -43,6 +43,17 @@ pub struct LaunchRecord {
     pub launcher_pid: Option<u32>,
     /// Unix seconds.
     pub launched_at: i64,
+    /// The session runs in a cluster actor: no registry entry, no
+    /// transcript and no process on this host. `watch` never judges it
+    /// `dead` (a missing record reads `false`).
+    #[serde(default)]
+    pub actor: bool,
+    /// For an actor: the command that continues it, from
+    /// `RELAIS_LAUNCHER_RESUME` at launch with `{session}` replaced. `watch`
+    /// prints it on an `unknown` row; there is no default, since `claude
+    /// --resume` finds no transcript on this host.
+    #[serde(default)]
+    pub resume: Option<String>,
 }
 
 /// `<state dir>/launches`: each launch's record, result, stderr and exit
@@ -203,6 +214,32 @@ pub fn read_programme(
             ))
     });
     Ok(found)
+}
+
+/// The sessions every record under `launches` marks as running in a
+/// cluster actor, each with its recorded resume command. A missing
+/// directory, or a record that does not read, adds nothing.
+pub fn read_actors(launches: &Path) -> std::collections::BTreeMap<String, Option<String>> {
+    let mut actors = std::collections::BTreeMap::new();
+    let Ok(entries) = std::fs::read_dir(launches) else {
+        return actors;
+    };
+    for path in entries.flatten().map(|entry| entry.path()) {
+        let is_record = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| !name.starts_with('.') && name.ends_with(".launch.json"));
+        if !is_record {
+            continue;
+        }
+        let record = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<LaunchRecord>(&text).ok());
+        if let Some(record) = record.filter(|record| record.actor) {
+            actors.insert(record.session, record.resume);
+        }
+    }
+    actors
 }
 
 /// The session's result file: `None` when there is none yet; any other
@@ -381,6 +418,8 @@ mod tests {
             started: None,
             launcher_pid: None,
             launched_at: 1_000,
+            actor: false,
+            resume: None,
         }
     }
 

@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use greenlift_core::procs::LockFile;
 use relais::programme::claim;
 use relais::programme::launch::printable;
+use relais::programme::launch::record as launch_record;
 use relais::programme::launch::{ClaudeCode, Resume, Resumer};
 use relais::programme::watch::resume::{self as rules, Action, Decision};
 use relais::programme::watch::{self, Evidence, RegistryAnswer, Role, State, Watched};
@@ -42,6 +43,8 @@ struct Host {
     registry: Option<PathBuf>,
     projects: Option<PathBuf>,
     transcripts: std::cell::OnceCell<watch::Transcripts>,
+    /// Sessions whose launch record says a cluster actor runs them.
+    actors: std::collections::BTreeMap<String, Option<String>>,
 }
 
 impl Host {
@@ -50,6 +53,9 @@ impl Host {
             registry: watch::registry_dir(),
             projects: greenlift_core::paths::claude_projects_dir().ok(),
             transcripts: std::cell::OnceCell::new(),
+            actors: greenlift_core::paths::state_dir()
+                .map(|state| launch_record::read_actors(&launch_record::launches_dir(&state)))
+                .unwrap_or_default(),
         }
     }
 
@@ -78,6 +84,7 @@ impl Host {
                 .transcript(session)
                 .and_then(|main| watch::transcript_mtime(&main)),
             tombstone: store.ended_at(session).is_some(),
+            actor: self.actors.contains_key(session),
         }
     }
 
@@ -98,6 +105,10 @@ struct Row {
     state: State,
     silent_min: Option<i64>,
     pid: Option<u32>,
+    /// Its launch record says a cluster actor runs it.
+    actor: bool,
+    /// The recorded command that continues an actor.
+    resume: Option<String>,
 }
 
 fn observe(host: &Host, store: &claim::Store, watched: Watched, now: i64) -> Row {
@@ -110,19 +121,28 @@ fn observe(host: &Host, store: &claim::Store, watched: Watched, now: i64) -> Row
         state: watch::judge(&watched, &evidence, now),
         silent_min: watch::silent_minutes(&evidence, now),
         pid,
+        actor: evidence.actor,
+        resume: host.actors.get(&watched.session).cloned().flatten(),
         watched,
     }
 }
 
 fn row_json(row: &Row) -> Value {
-    json!({
+    let mut value = json!({
         "session": row.watched.session,
         "role": row.watched.role.as_str(),
         "state": row.state.as_str(),
         "silent_min": row.silent_min,
         "tickets": row.watched.tickets,
         "pid": row.pid,
-    })
+    });
+    if row.actor {
+        value["actor"] = json!(true);
+        if row.state == State::Unknown {
+            value["resume"] = json!(row.resume);
+        }
+    }
+    value
 }
 
 /// One text row: five tab-separated fields, `-` for an empty one; a tab,
@@ -278,6 +298,20 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
             }
             Err(error) => return Err(error),
         }
+    }
+    for listing in listed
+        .iter()
+        .filter(|listing| listing.row.actor && listing.row.state == State::Unknown)
+    {
+        eprintln!(
+            "unknown {}: runs in a cluster actor, no process here; never freed or relaunched; resume: {}",
+            printable(&listing.row.watched.session),
+            listing
+                .row
+                .resume
+                .as_deref()
+                .map_or_else(|| "none recorded".to_string(), printable)
+        );
     }
     if let Err(error) = print_stdout(&render(&listed, &programmes, scope, args.format)) {
         // A closed stdout must not skip the actions the job exists for.
@@ -707,6 +741,8 @@ mod tests {
             state,
             silent_min: None,
             pid: None,
+            actor: false,
+            resume: None,
         }
     }
 

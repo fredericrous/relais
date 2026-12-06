@@ -631,6 +631,11 @@ pub(crate) enum ProgrammeCommand {
         /// answer a permission prompt
         #[arg(long, default_value = "bypassPermissions")]
         permission_mode: String,
+        /// The session runs in a cluster actor, not on this host: recorded,
+        /// so `watch` judges it `unknown` and never `dead` when no process
+        /// is found here, and `--end-dead` never frees its claim
+        #[arg(long)]
+        actor: bool,
         /// Machine-readable output
         #[arg(long)]
         json: bool,
@@ -1950,6 +1955,7 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 driver,
                 model,
                 permission_mode,
+                actor,
                 json,
             } => programme_launch_command(&ProgrammeLaunchArgs {
                 slug: &slug,
@@ -1958,6 +1964,7 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 driver: driver.as_deref(),
                 model: model.as_deref(),
                 permission_mode: &permission_mode,
+                actor,
                 format: Format::from_json_flag(json),
             }),
             ProgrammeCommand::Launches {

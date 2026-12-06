@@ -33,6 +33,9 @@ pub const CLAUDE_PROGRAM: &str = "claude";
 /// launcher in. Read from the environment only.
 pub const LAUNCHER_ENV: &str = "RELAIS_LAUNCHER";
 
+/// The command that continues an actor's session, `{session}` replaced.
+pub const LAUNCHER_RESUME_ENV: &str = "RELAIS_LAUNCHER_RESUME";
+
 /// The variable that carries the driver's session id into the session.
 pub const DRIVER_ENV: &str = "RELAIS_DRIVER_SESSION";
 
