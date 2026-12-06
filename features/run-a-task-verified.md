@@ -182,7 +182,7 @@ code:
 - A run changes files only inside the task's write scope.
 - A run that stops for a decision, a review or an interruption is kept and shown, never dropped.
 - A stopped run is answered once; a second answer to the same question is refused.
-- A repository with no trust grant, outside a bypass session, or with no policy, is refused with a message that names the step that fixes it.
+- A repository with no policy, or with no trust grant outside a bypass session, is refused with a message that names the step that fixes it.
 - A bypass session's runs are admitted for that session without a grant, and no grant is written; a normal session still needs one.
 - A run left without a live driver is reconciled as interrupted, and ended runs untouched for 30 days (RELAIS_AUTO_PRUNE_DAYS) are pruned from the state directory, the sweep running at most once a day.
 - A cancelled run, one agent subtree or one session, stops its agents and is reported cancelled.
