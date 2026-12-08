@@ -140,7 +140,7 @@ cap/eligibility conflict before dispatch. Preserve the full eligible set
 for choosing the ladder's one escalation rung above the capped start.
 Test a floor above the cap and an unavailable capped tier; neither may
 silently bypass eligibility. A capped run whose escalation attempt also fails prints
-`held: budget cap; retry after 00:00 UTC` on stderr only, beside its usual
+`held: budget cap reached; the driver relaunches after 00:00 UTC` (wording from the review; first `held: budget cap; retry after 00:00 UTC`) on stderr only, beside its usual
 terminal line, and keeps the run's own exit code (exit 5 means the spending ceiling
 was reached, a different state, and is not reused). The cap is parsed at the `cli/run.rs` boundary and passed through
 `runner/config.rs`'s `RunConfig` to `runner/preflight.rs`'s `RouteInputs`
@@ -224,10 +224,11 @@ when an estimate was used.
   re-measuring the day's step (a person's new figure is the person's
   decision for the day), but now appends a line for each step it enters and
   says the move on stderr, and its write failure is an operational exit.
-- 2026-12-08 — implementation review: a torn `budget.json` takes the
-  measured step at the next tick, as planned (Behaviour): the tick
-  re-measures every 60 s, and the drive pass reads a torn file as a
-  downshift until then.
+- 2026-12-08 — implementation review: a torn `budget.json` reads as at
+  least `downshift` at the tick too (it first took the measured step,
+  which could be `normal`, against the Behaviour's "never resets to
+  `normal`"); `start --ceiling-micros` on a torn file sets the step and
+  pages nothing, and skips the `over` line on real spend as the tick does.
 - 2026-12-08 — implementation review: a budget hold waits from the UTC day
   it was first seen, not the launch's day: the pass sees the report, not
   when the session ran out; Verification reworded.
@@ -278,6 +279,7 @@ After the implementation review (round 1):
 | Resume argv | `a_resume_names_the_model_only_when_the_budget_moves_it` | `--model sonnet` only when moved | pass |
 | Failed append | `a_failed_append_keeps_the_step_below_until_the_line_is_written` | step stays `normal`; next tick writes `warn`, `downshift` | pass |
 | Tick path | tick tests now call `tick_measured`, the path `tick_budget` runs | unchanged results | pass |
+| Hold decision (round 2) | `a_capped_run_holds_only_once_its_escalation_also_failed` on `holds_on_budget(cap, Escalation, terminal)` | held only capped + attempted + failed | pass |
 
 Not piloted: a step rise on the live tick (a scratch state has no priced
 sessions); the tick tests drive it with a seeded ledger instead.

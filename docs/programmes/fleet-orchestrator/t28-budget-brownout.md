@@ -97,8 +97,8 @@ gist: The spend ceiling is a graded budget: `budget_warn` at 70%, ticket session
 - The cap reaches routing as `RELAIS_BUDGET_CAP` → `RunConfig.tier_cap`: the
   start is clamped to the implementation tier, the one escalation rung
   stays, and a floor above the cap blocks as `model_unavailable`. A capped
-  run whose escalation fails prints `held: budget cap; retry after 00:00
-  UTC`; the session reports `HELD budget`, the drive pass logs `budget_held`
+  run whose escalation fails prints `held: budget cap reached; the
+  driver relaunches after 00:00 UTC`; the session reports `HELD budget`, the drive pass logs `budget_held`
   and relaunches once on a later UTC day, and a second budget hold is an
   ordinary held event.
 - Unknown costs: an unimported session or an unpriced row adds the median

@@ -184,17 +184,29 @@ pub(crate) use greenlift_admission::admission::ADMISSION_POLL;
 /// supervised and ends rather than carrying on unheard.
 const HEARTBEAT_FAILURES_ALLOWED: u32 = 3;
 
-/// Whether a run's end can hold its ticket on the budget
-/// (fleet-orchestrator t28): it failed. A capped run whose one escalation
-/// above the cap was attempted and that ends this way waits for a new UTC
-/// day rather than spend more; the caller checks the cap and the
-/// escalation. A run that was accepted, blocked, cancelled or interrupted
-/// is not a budget hold.
-pub fn ends_in_budget_hold(terminal: &Terminal) -> bool {
-    matches!(
+/// Whether a run climbed one rung above its start, read from its ledger.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Escalation {
+    Attempted,
+    NotAttempted,
+}
+
+/// Whether a run holds its ticket on the budget (fleet-orchestrator t28):
+/// it ran under a budget cap, its one escalation above the cap was
+/// attempted, and it still failed. Such a run waits for a new UTC day
+/// rather than spend more. An uncapped run, a capped run that has not
+/// climbed yet, and a run that was accepted, blocked, cancelled or
+/// interrupted are not budget holds.
+pub fn holds_on_budget(
+    cap: Option<greenlift_policy::policy::Tier>,
+    escalation: Escalation,
+    terminal: &Terminal,
+) -> bool {
+    let failed = matches!(
         terminal,
         Terminal::Failed { .. } | Terminal::BudgetExhausted { .. } | Terminal::NeedsDecision { .. }
-    )
+    );
+    cap.is_some() && escalation == Escalation::Attempted && failed
 }
 
 /// The supervised execution path (SPEC §3): preflight, route, then a

@@ -255,14 +255,15 @@ pub enum Stored {
 
 /// The step after a measure, and the steps entered on the way (each one
 /// event). Within a day the step only rises; a new day starts at `normal`.
-/// An unreadable record takes the measured step and enters nothing, so a
-/// torn file neither resets a step nor pages again.
+/// An unreadable record reads as at least `downshift` (as its readers read
+/// it) and enters nothing, so a torn file neither resets a step to `normal`
+/// nor pages again.
 pub fn advance(stored: &Stored, day: &str, measured: Step) -> (Step, Vec<Step>) {
     let base = match stored {
         Stored::Absent => Step::Normal,
         Stored::Read(state) if state.day == day => state.step,
         Stored::Read(_) => Step::Normal,
-        Stored::Unreadable(_) => return (measured, Vec::new()),
+        Stored::Unreadable(_) => return (measured.max(Step::Downshift), Vec::new()),
     };
     let step = base.max(measured);
     let entered = Step::ALL
@@ -602,7 +603,7 @@ mod tests {
             pairs
                 .iter()
                 .find(|(key, _)| *key == name)
-                .map(|(_, value)| value.to_string())
+                .map(|(_, configured)| configured.to_string())
         }
     }
 
@@ -646,7 +647,8 @@ mod tests {
     #[test]
     fn a_torn_record_neither_resets_nor_pages() {
         let torn = Stored::Unreadable("eof".into());
-        assert_eq!(advance(&torn, "d", Step::Warn), (Step::Warn, vec![]));
+        assert_eq!(advance(&torn, "d", Step::Warn), (Step::Downshift, vec![]));
+        assert_eq!(advance(&torn, "d", Step::Over), (Step::Over, vec![]));
         let state = std::env::temp_dir().join(format!("relais-budget-torn-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&state); // absent on a first run
         orchestrator::ensure_dir(&state).expect("dir");

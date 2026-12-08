@@ -630,14 +630,15 @@ pub(crate) fn run_command(
     if tier_cap.is_some() {
         // An unread ledger cannot show the climb: no hold line, so the
         // ticket's failure goes to a model run as an ordinary held end.
-        let escalated = match ledger.escalation_attempted(&outcome.run_id) {
-            Ok(escalated) => escalated,
+        let escalation = match ledger.escalation_attempted(&outcome.run_id) {
+            Ok(true) => relais::runner::Escalation::Attempted,
+            Ok(false) => relais::runner::Escalation::NotAttempted,
             Err(error) => {
                 eprintln!("relais run: escalation unread ({error}); not a budget hold");
-                false
+                relais::runner::Escalation::NotAttempted
             }
         };
-        if escalated && relais::runner::ends_in_budget_hold(&outcome.terminal) {
+        if relais::runner::holds_on_budget(tier_cap, escalation, &outcome.terminal) {
             // Beside the terminal line, on stderr: the run keeps its exit
             // code, and the ticket session reports `HELD budget`.
             eprintln!("{BUDGET_HELD_LINE}");

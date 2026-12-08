@@ -1237,18 +1237,23 @@ fn the_limits_of_a_run_come_from_the_repository_the_machine_and_the_contract() {
     );
 }
 
-/// A capped run's failure can hold its ticket on the budget; an
-/// interruption never does (fleet-orchestrator t28).
+/// A capped run holds its ticket on the budget only once its escalation
+/// also failed; uncapped, unclimbed or interrupted runs never do
+/// (fleet-orchestrator t28).
 #[test]
-fn only_a_failed_end_can_be_a_budget_hold() {
+fn a_capped_run_holds_only_once_its_escalation_also_failed() {
+    use crate::runner::{holds_on_budget, Escalation};
+    let cap = Some(Tier::Implementation);
     let failed = Terminal::Failed {
         detail: "verification failed".into(),
     };
-    assert!(crate::runner::ends_in_budget_hold(&failed));
+    assert!(holds_on_budget(cap, Escalation::Attempted, &failed));
+    assert!(!holds_on_budget(cap, Escalation::NotAttempted, &failed));
+    assert!(!holds_on_budget(None, Escalation::Attempted, &failed));
     let interrupted = Terminal::Interrupted {
         detail: "signal".into(),
     };
-    assert!(!crate::runner::ends_in_budget_hold(&interrupted));
+    assert!(!holds_on_budget(cap, Escalation::Attempted, &interrupted));
 }
 
 /// A programme's budget cap reaches the route through `RunConfig`: a task

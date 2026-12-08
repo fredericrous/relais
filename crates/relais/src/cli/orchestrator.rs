@@ -107,10 +107,7 @@ fn start(state_dir: &Path, ceiling_micros: Option<i64>) -> Result<CliOutcome, Cl
             write_lift(state_dir, &today, recorded, Some(limit))?;
             println!("not stopped");
             println!("ceiling for today: USD {:.2}", orch::usd(limit));
-            operational(
-                reset_step(state_dir, &today, recorded, limit),
-                "orchestrator start: budget.json",
-            )?;
+            reset_or_say(state_dir, &today, recorded, limit)?;
         } else {
             println!("not stopped");
         }
@@ -141,10 +138,7 @@ fn start(state_dir: &Path, ceiling_micros: Option<i64>) -> Result<CliOutcome, Cl
     }
     if let Some(limit) = ceiling_micros {
         println!("ceiling for today: USD {:.2}", orch::usd(limit));
-        operational(
-            reset_step(state_dir, &today, measured, limit),
-            "orchestrator start: budget.json",
-        )?;
+        reset_or_say(state_dir, &today, measured, limit)?;
     }
     print_budget(state_dir, &today);
     if let Some(last) = orch::read_spend(state_dir) {
@@ -168,24 +162,37 @@ fn start(state_dir: &Path, ceiling_micros: Option<i64>) -> Result<CliOutcome, Cl
     Ok(CliOutcome::Accepted)
 }
 
+/// `reset_step` for `start`: a failure is an operational exit that says the
+/// lift already holds, so running `start` again is safe.
+fn reset_or_say(state_dir: &Path, day: &str, spend: i64, limit: i64) -> Result<(), CliError> {
+    let reset = reset_step(state_dir, day, spend, limit);
+    if reset.is_err() {
+        eprintln!(
+            "relais: the new figure is in force, but today's step was not reset; run start again"
+        );
+    }
+    operational(reset, "orchestrator start: budget.json")
+}
+
 /// A person's new figure for the day replaces the day's step: the step is
 /// measured again against it, so a raised budget lifts a downshift and a
 /// lowered one enters its steps at once, each with its `events.jsonl` line.
 /// The move is said on stderr. The caller holds the lock.
 fn reset_step(state_dir: &Path, day: &str, spend: i64, limit: i64) -> std::io::Result<()> {
     let deployment = budget::deployment(&|name| std::env::var(name).ok());
-    let (before, warned) = match budget::read_state(state_dir) {
-        budget::Stored::Read(state) if state.day == day => (state.step, state.warned),
-        budget::Stored::Read(state) => (budget::Step::Normal, state.warned),
-        // Nothing to keep: the new figure decides the step.
-        budget::Stored::Absent | budget::Stored::Unreadable(_) => (budget::Step::Normal, None),
+    // A torn record pages nothing: the new figure sets the step silently.
+    let (before, warned, pages) = match budget::read_state(state_dir) {
+        budget::Stored::Read(state) if state.day == day => (state.step, state.warned, true),
+        budget::Stored::Read(state) => (budget::Step::Normal, state.warned, true),
+        budget::Stored::Absent => (budget::Step::Normal, None, true),
+        budget::Stored::Unreadable(_) => (budget::Step::Normal, None, false),
     };
     let after = budget::step_for(spend, limit);
     if after != before {
         eprintln!(
-            "budget step: {} -> {} (USD {:.2} of USD {:.2})",
-            before.describe(),
-            after.describe(),
+            "budget step: {} -> {} (USD {:.2} of {:.2})",
+            before.word(),
+            after.word(),
             orch::usd(spend),
             orch::usd(limit)
         );
@@ -196,8 +203,12 @@ fn reset_step(state_dir: &Path, day: &str, spend: i64, limit: i64) -> std::io::R
     };
     for entered in budget::Step::ALL
         .into_iter()
-        .filter(|step| *step > before && *step <= after)
+        .filter(|step| pages && *step > before && *step <= after)
     {
+        // As in the tick: `over` on real spend is the stop's own line.
+        if entered == budget::Step::Over && in_force.billing == budget::Billing::Real {
+            continue;
+        }
         if let Some(event) = budget::step_event(entered, spend, &in_force) {
             orch::append_json(state_dir, &event)?;
         }
