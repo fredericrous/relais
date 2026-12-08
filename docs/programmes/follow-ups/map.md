@@ -1,5 +1,6 @@
 +++
 status = "standing"
+pause = { reason = "the laptop is saturated and ticket sessions still launch on it", until = "homelab:agents-many-nodes/an-t42-launch-ticket-session-in-actor" }
 +++
 # Follow-ups
 
@@ -173,8 +174,6 @@ ticket here until it is resolved or moved into a programme of its own.
   names a pin that differs from the running binary.
 
 ## Handoff
-
-**Paused 2026-12-05 (the person).** Start no new drive wave here until homelab agents-many-nodes an-t05 (relais runs headless in a Substrate actor) has closed. Extended 2026-12-06 by the person: an-t39 and t54, the first condition, have both merged. Extended again 2026-12-06 by the person: an-t05 closed, but no worker runs in an actor yet, so the pause held until homelab agents-many-nodes an-t41 (a worker run in an actor) closed. an-t41 closed the same day, but `relais programme launch` still starts every ticket session on the laptop, so the person extended it a third time: it now holds until homelab agents-many-nodes an-t42 (a programme ticket session launched in a cluster actor) has closed. The laptop is saturated (14 sessions, load 56 to 332), which also keeps the quiet-host tickets (blue-factory t53, relais t18) from closing. Tickets already in flight finish as usual. A driver that reads this reports `parked: paused` and stops. Lift the pause by deleting this paragraph.
 
 2026-11-29, boundary 3 (f36 closed): greengate #564 (23296b1b) pins
 greentopo 3.0.1 and refreshes the pack; its CI passed on the first push.
