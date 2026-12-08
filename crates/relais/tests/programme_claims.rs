@@ -1316,3 +1316,250 @@ fn a_pause_until_a_ticket_holds_while_it_is_open_and_when_its_repository_is_unre
     let out = world.claim("alpha", "p", "t1", "aaaaaaaa-session");
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
 }
+
+// --- fleet-orchestrator t29: a holder's refresh passes a paused map ---
+
+/// The `refreshed_at` of the world's one claim file (claims are TOML).
+fn refreshed_at_of(world: &World) -> i64 {
+    let files = claim_files(world);
+    assert_eq!(files.len(), 1, "{files:?}");
+    let text = std::fs::read_to_string(&files[0]).expect("read claim");
+    text.lines()
+        .find_map(|line| line.strip_prefix("refreshed_at = "))
+        .expect("refreshed_at line")
+        .trim()
+        .parse()
+        .expect("refreshed_at number")
+}
+
+/// Moves every claim file's `refreshed_at` back by `secs`.
+fn backdate_claims(world: &World, secs: i64) {
+    for file in claim_files(world) {
+        let text = std::fs::read_to_string(&file).expect("read claim");
+        let mut moved = String::new();
+        for line in text.lines() {
+            match line.strip_prefix("refreshed_at = ") {
+                Some(at) => {
+                    let at: i64 = at.trim().parse().expect("refreshed_at number");
+                    moved.push_str(&format!("refreshed_at = {}\n", at - secs));
+                }
+                None => {
+                    moved.push_str(line);
+                    moved.push('\n');
+                }
+            }
+        }
+        std::fs::write(&file, moved).expect("write claim");
+    }
+}
+
+/// The bytes of every claim file, in path order.
+fn claim_bytes(world: &World) -> Vec<Vec<u8>> {
+    claim_files(world)
+        .iter()
+        .map(|file| std::fs::read(file).expect("read claim"))
+        .collect()
+}
+
+const PAUSED_ALPHA_UNTIL_2999: &str = "+++\nstatus = \"approved\"\napproved = \"2026-12-03\"\npause = { reason = \"laptop saturated\", until = \"2999-01-01\" }\n+++\n";
+
+#[test]
+fn a_holders_refresh_passes_a_paused_map_and_every_other_claim_is_refused() {
+    let world = World::new("pause-holder");
+    world.programme("alpha", "p", &[("t1", "afk", None), ("t2", "afk", None)]);
+    let dir = world.root.join("alpha");
+    let dir = dir.to_str().expect("utf8").to_string();
+    assert_eq!(world.claim("alpha", "p", "t1", "s1").status.code(), Some(0));
+    backdate_claims(&world, 100);
+    let backdated = refreshed_at_of(&world);
+    let before = claim_bytes(&world);
+    world.set_front_matter("alpha", "p", PAUSED_ALPHA_UNTIL_2999);
+
+    // The holder refreshes: exit 0, the existing refresh line, nothing on
+    // stdout, no pause line, and the claim's refresh time moves.
+    let out = world.claim("alpha", "p", "t1", "s1");
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "");
+    let stderr = text(&out.stderr);
+    assert!(
+        stderr.contains("relais: refreshed your claim on alpha p t1\n"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("is paused"), "{stderr}");
+    let refreshed = refreshed_at_of(&world);
+    assert!(refreshed > backdated, "{refreshed} <= {backdated}");
+
+    // Another session on the same ticket: exit 8, and the holder's claim
+    // stays byte-for-byte, with and without --steal.
+    let before_refused = claim_bytes(&world);
+    let refused = world.claim("alpha", "p", "t1", "s2");
+    assert_eq!(refused.status.code(), Some(8), "{}", text(&refused.stderr));
+    assert!(
+        text(&refused.stderr).starts_with("p is paused:"),
+        "{}",
+        text(&refused.stderr)
+    );
+    let steal = world.run(&[
+        "claim",
+        "p",
+        "t1",
+        "--dir",
+        &dir,
+        "--session",
+        "s2",
+        "--steal",
+    ]);
+    assert_eq!(steal.status.code(), Some(8), "{}", text(&steal.stderr));
+    assert!(
+        text(&steal.stderr).starts_with("p is paused:"),
+        "{}",
+        text(&steal.stderr)
+    );
+    assert_eq!(claim_bytes(&world), before_refused);
+
+    // The holder's claim of another ticket is a new claim: refused, nothing written.
+    let other = world.claim("alpha", "p", "t2", "s1");
+    assert_eq!(other.status.code(), Some(8), "{}", text(&other.stderr));
+    assert!(
+        text(&other.stderr).starts_with("p is paused:"),
+        "{}",
+        text(&other.stderr)
+    );
+    assert_eq!(claim_files(&world).len(), 1);
+    assert_ne!(claim_bytes(&world), before, "the refresh did write");
+
+    // The holder's --steal on its own ticket is a refresh too.
+    let own_steal = world.run(&[
+        "claim",
+        "p",
+        "t1",
+        "--dir",
+        &dir,
+        "--session",
+        "s1",
+        "--steal",
+    ]);
+    assert_eq!(
+        own_steal.status.code(),
+        Some(0),
+        "{}",
+        text(&own_steal.stderr)
+    );
+    assert!(
+        text(&own_steal.stderr).contains("relais: refreshed your claim on alpha p t1\n"),
+        "{}",
+        text(&own_steal.stderr)
+    );
+}
+
+#[test]
+fn a_held_handoff_on_a_paused_map_is_refused_not_taken_over() {
+    let world = World::new("pause-handoff");
+    world.programme("alpha", "p", &[("t1", "afk", None)]);
+    world.reserve("alpha", "p", "t1", "s1");
+    world.set_front_matter("alpha", "p", PAUSED_ALPHA_UNTIL_2999);
+    let before = claim_bytes(&world);
+    let out = world.claim("alpha", "p", "t1", "s1");
+    assert_eq!(out.status.code(), Some(8), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stderr).starts_with("p is paused:"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert!(
+        !text(&out.stderr).contains("took over"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert_eq!(claim_bytes(&world), before);
+}
+
+#[test]
+fn a_holder_whose_claim_is_older_than_the_hold_is_refused_on_a_paused_map() {
+    let world = World::new("pause-stale");
+    world.programme("alpha", "p", &[("t1", "afk", None)]);
+    assert_eq!(world.claim("alpha", "p", "t1", "s1").status.code(), Some(0));
+    backdate_claims(&world, relais::programme::claim::WORK_HOLD_SECS + 60);
+    world.set_front_matter("alpha", "p", PAUSED_ALPHA_UNTIL_2999);
+    let out = world.claim("alpha", "p", "t1", "s1");
+    assert_eq!(out.status.code(), Some(8), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stderr).starts_with("p is paused:"),
+        "{}",
+        text(&out.stderr)
+    );
+}
+
+#[test]
+fn a_session_that_ended_is_not_revived_by_a_paused_map() {
+    let world = World::new("pause-ended");
+    world.programme("alpha", "p", &[("t1", "afk", None)]);
+    assert_eq!(world.claim("alpha", "p", "t1", "s1").status.code(), Some(0));
+    let store = Store::in_state_dir(&world.state);
+    store
+        .mark_ended("s1", claim::now_unix())
+        .expect("tombstone");
+    world.set_front_matter("alpha", "p", PAUSED_ALPHA_UNTIL_2999);
+    let before = claim_bytes(&world);
+    let out = world.claim("alpha", "p", "t1", "s1");
+    assert_eq!(out.status.code(), Some(8), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stderr).starts_with("p is paused:"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert_eq!(claim_bytes(&world), before);
+    assert!(store.ended_at("s1").is_some(), "the tombstone stays");
+}
+
+#[test]
+fn a_held_ticket_closed_since_gives_the_usage_error_on_a_paused_map() {
+    let world = World::new("pause-closed");
+    world.programme("alpha", "p", &[("t1", "afk", None)]);
+    assert_eq!(world.claim("alpha", "p", "t1", "s1").status.code(), Some(0));
+    world.set_front_matter("alpha", "p", PAUSED_ALPHA_UNTIL_2999);
+    let ticket = world.root.join("alpha/docs/programmes/p/t1.md");
+    let closed = std::fs::read_to_string(&ticket)
+        .expect("ticket")
+        .replace("status = \"open\"", "status = \"closed\"");
+    std::fs::write(&ticket, closed).expect("close");
+    let out = world.claim("alpha", "p", "t1", "s1");
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{stderr}");
+    assert!(stderr.contains("no open ticket"), "{stderr}");
+    assert!(!stderr.contains("is paused"), "{stderr}");
+}
+
+#[test]
+fn an_abandoned_map_gives_its_status_refusal_to_a_holder_not_the_pause_line() {
+    let world = World::new("pause-abandoned");
+    world.programme("alpha", "p", &[("t1", "afk", None)]);
+    assert_eq!(world.claim("alpha", "p", "t1", "s1").status.code(), Some(0));
+    world.set_front_matter(
+        "alpha",
+        "p",
+        "+++\nstatus = \"abandoned\"\npause = { reason = \"laptop saturated\", until = \"2999-01-01\" }\n+++\n",
+    );
+    let out = world.claim("alpha", "p", "t1", "s1");
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(8), "{stderr}");
+    assert!(!stderr.contains("is paused"), "{stderr}");
+}
+
+#[test]
+fn a_claim_held_in_another_programme_does_not_pass_a_paused_map() {
+    let world = World::new("pause-other");
+    world.programme("alpha", "q", &[("t1", "afk", None)]);
+    world.programme("alpha", "p", &[("t1", "afk", None)]);
+    assert_eq!(world.claim("alpha", "q", "t1", "s1").status.code(), Some(0));
+    world.set_front_matter("alpha", "p", PAUSED_ALPHA_UNTIL_2999);
+    let before = claim_bytes(&world);
+    let out = world.claim("alpha", "p", "t1", "s1");
+    assert_eq!(out.status.code(), Some(8), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stderr).starts_with("p is paused:"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert_eq!(claim_bytes(&world), before);
+}
