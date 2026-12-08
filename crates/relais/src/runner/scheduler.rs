@@ -785,6 +785,7 @@ fn run_package(
     );
     let child_config = RunConfig {
         workspace: greenlift_admission::workspace::reuse::Workspace::Isolated,
+        tier_cap: engine.config.tier_cap,
         ids: engine.config.ids,
         home: engine.config.home,
         repo_dir: engine.config.repo_dir,

@@ -638,6 +638,11 @@ pub(crate) enum ProgrammeCommand {
         /// The model of the ticket session (default: Claude Code's)
         #[arg(long)]
         model: Option<String>,
+        /// Cap the ticket session's own relais runs at this tier: they start
+        /// at most there and escalate once (the tick passes it under a
+        /// budget downshift)
+        #[arg(long, value_parser = ["implementation"])]
+        budget_cap: Option<String>,
         /// The ticket session's permission mode; a headless session cannot
         /// answer a permission prompt
         #[arg(long, default_value = "bypassPermissions")]
@@ -2031,6 +2036,7 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 dir,
                 driver,
                 model,
+                budget_cap,
                 permission_mode,
                 actor,
                 detach,
@@ -2041,6 +2047,7 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 dir: dir.as_deref(),
                 driver: driver.as_deref(),
                 model: model.as_deref(),
+                budget_cap: budget_cap.as_deref(),
                 permission_mode: &permission_mode,
                 actor,
                 detach,

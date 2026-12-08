@@ -30,6 +30,7 @@ pub(crate) struct LaunchArgs<'a> {
     pub(crate) dir: Option<&'a Path>,
     pub(crate) driver: Option<&'a str>,
     pub(crate) model: Option<&'a str>,
+    pub(crate) budget_cap: Option<&'a str>,
     pub(crate) permission_mode: &'a str,
     pub(crate) actor: bool,
     /// Start the session and return: the caller does not wait, and the
@@ -306,6 +307,7 @@ pub(crate) fn launch_command(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliErr
             driver: &target.driver,
         }),
         model: args.model.map(str::to_string),
+        budget_cap: args.budget_cap.map(str::to_string),
         permission_mode: args.permission_mode.to_string(),
         result_file: record::result_path(&launches, &session_id),
     };

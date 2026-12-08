@@ -1037,6 +1037,7 @@ fn with_running_engine<R>(fixture: &Fixture, then: impl FnOnce(&mut RunEngine<'_
     };
     let config = RunConfig {
         workspace: greenlift_admission::workspace::reuse::Workspace::Isolated,
+        tier_cap: None,
         repo_dir: &fixture.repo,
         contract: &contract,
         repo_policy: &repo,
@@ -1234,4 +1235,57 @@ fn the_limits_of_a_run_come_from_the_repository_the_machine_and_the_contract() {
         budget_limits(&authority, &contract.limits, &resources).total,
         Duration::from_secs(90)
     );
+}
+
+/// A capped run holds its ticket on the budget only once its escalation
+/// also failed; uncapped, unclimbed or interrupted runs never do
+/// (fleet-orchestrator t28).
+#[test]
+fn a_capped_run_holds_only_once_its_escalation_also_failed() {
+    use crate::runner::{holds_on_budget, Escalation};
+    let cap = Some(Tier::Implementation);
+    let failed = Terminal::Failed {
+        detail: "verification failed".into(),
+    };
+    assert!(holds_on_budget(cap, Escalation::Attempted, &failed));
+    assert!(!holds_on_budget(cap, Escalation::NotAttempted, &failed));
+    assert!(!holds_on_budget(None, Escalation::Attempted, &failed));
+    let interrupted = Terminal::Interrupted {
+        detail: "signal".into(),
+    };
+    assert!(!holds_on_budget(cap, Escalation::Attempted, &interrupted));
+}
+
+/// A programme's budget cap reaches the route through `RunConfig`: a task
+/// whose risk floor is above the cap blocks before any model is called,
+/// rather than start below its floor (fleet-orchestrator t28).
+#[test]
+fn a_floor_above_the_budget_cap_blocks_the_run_before_any_model() {
+    let fixture = Fixture::new();
+    let mut repo = fixture.repo_policy(vec![main_gone_check()], 3);
+    repo.risk.push(RiskRule {
+        paths: vec!["src/**".into()],
+        minimum_tier: Tier::Escalation,
+        review: None,
+        minimum_effort: None,
+    });
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = Arc::clone(&calls);
+    let backend = MockBackend::new(move |_| {
+        seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        MockOutcome::default()
+    });
+    let outcome = fixture.execute_capped(
+        Wire::process(),
+        None,
+        &fixture.contract(Review::Off),
+        &repo,
+        &backend,
+        Some(Tier::Implementation),
+    );
+    let Terminal::Blocked { code, detail } = &outcome.terminal else {
+        panic!("expected a block, got {outcome:?}");
+    };
+    assert_eq!(*code, BlockCode::ModelUnavailable, "{detail}");
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
 }

@@ -12,6 +12,10 @@ pub struct RunConfig<'a> {
     pub contract: &'a TaskContract,
     pub repo_policy: &'a RepoPolicy,
     pub machine: &'a MachineSettings,
+    /// The highest tier the run may start at: `RELAIS_BUDGET_CAP`, which a
+    /// programme sets on a session it launched under a budget downshift
+    /// (fleet-orchestrator t28), read once by `relais run`.
+    pub tier_cap: Option<greenlift_policy::policy::Tier>,
     pub ledger: &'a Ledger,
     /// Where run and dispatch identifiers come from (clock, process id,
     /// sequence), built once at a boundary and passed in.

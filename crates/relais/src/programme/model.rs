@@ -109,6 +109,9 @@ pub struct Ticket {
     /// `key_line` does for every key).
     pub due_line: usize,
     pub heading_line: usize,
+    /// `model_floor` and `budget_downshift` (t28): what a budget downshift
+    /// may not move.
+    pub overrides: crate::programme::budget::Overrides,
 }
 
 /// Where a programme map stands, from its optional front matter. A map
@@ -235,6 +238,9 @@ pub struct MapDoc {
     pub decisions: String,
     pub out_of_scope: String,
     pub metadata: MapMetadata,
+    /// `model_floor` and `budget_downshift` for every ticket of the map
+    /// (t28); a ticket's own key beats it.
+    pub overrides: crate::programme::budget::Overrides,
 }
 
 impl MapDoc {

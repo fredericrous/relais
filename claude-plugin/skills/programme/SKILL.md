@@ -302,7 +302,10 @@ launch` builds its brief from this section:
   `decided-by: agent (ADR-0080); reopen: set status = "open" in docs/programmes/<slug>/<id>.md`.
 - **Held, not failed**: a ticket is held when it needs a secret, `sudo` or
   a physical step, or when a rework survives its delta. Its dependents wait;
-  the rest of the map runs. A UI ticket is not held for a preview: the
+  the rest of the map runs. A `relais run` that prints `held: budget cap`
+  (its capped attempt and its one escalation failed under a budget
+  downshift) holds the ticket too: report `HELD budget: <what failed>`, and
+  the tick starts it again on a later UTC day. A UI ticket is not held for a preview: the
   person's approval of the programme covers it, and it ships with the guide
   and screenshots in its pull request (ADR-0098).
 

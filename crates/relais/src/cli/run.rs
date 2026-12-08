@@ -28,12 +28,35 @@ use greenlift_policy::policy::RepoPolicy;
 use greenlift_report::report;
 use greenlift_routing::learn::predict::RegistryPredictor;
 use greenlift_routing::route;
+use relais::programme::budget;
 use relais::runner::execute;
 use relais::runner::live_trial;
 use relais::runner::RunConfig;
 use relais::runner::Terminal;
 use relais::shared_state::SharedState;
 use std::path::Path;
+
+/// What a capped run prints when it holds its ticket on the budget: under
+/// 80 columns, plain text, and who acts next.
+const BUDGET_HELD_LINE: &str = "held: budget cap reached; the driver relaunches after 00:00 UTC";
+
+/// `RELAIS_BUDGET_CAP`: the tier a programme launched this session under
+/// (`implementation`). Any other value is a warning and no cap: a typo must
+/// not stop a run.
+fn budget_cap(cap_env: Option<&str>) -> Option<greenlift_policy::policy::Tier> {
+    match cap_env.map(str::trim) {
+        None | Some("") => None,
+        Some(budget::CAP_TIER) => Some(greenlift_policy::policy::Tier::Implementation),
+        Some(other) => {
+            eprintln!(
+                "relais run: warning: {}={other:?} is not {}; no budget cap",
+                budget::CAP_ENV,
+                budget::CAP_TIER
+            );
+            None
+        }
+    }
+}
 
 /// Why this `relais run` must not start, if it must not: it comes from the
 /// relais plugin, whose session said hello recently, on a Claude Code the
@@ -522,8 +545,10 @@ pub(crate) fn run_command(
     // The ballast is made at start when space allows, and made again on
     // the next start after a full disk freed it (SPEC §10).
     keep_ballast(&artifacts_dir);
+    let tier_cap = budget_cap(std::env::var(budget::CAP_ENV).ok().as_deref());
     let outcome = match execute(&RunConfig {
         workspace,
+        tier_cap,
         repo_dir: &root,
         contract: &contract,
         repo_policy: run_policy,
@@ -602,6 +627,23 @@ pub(crate) fn run_command(
         eprintln!("{line}");
     }
     let run_dir = artifacts_dir.join(outcome.run_id());
+    if tier_cap.is_some() {
+        // An unread ledger cannot show the climb: no hold line, so the
+        // ticket's failure goes to a model run as an ordinary held end.
+        let escalation = match ledger.escalation_attempted(&outcome.run_id) {
+            Ok(true) => relais::runner::Escalation::Attempted,
+            Ok(false) => relais::runner::Escalation::NotAttempted,
+            Err(error) => {
+                eprintln!("relais run: escalation unread ({error}); not a budget hold");
+                relais::runner::Escalation::NotAttempted
+            }
+        };
+        if relais::runner::holds_on_budget(tier_cap, escalation, &outcome.terminal) {
+            // Beside the terminal line, on stderr: the run keeps its exit
+            // code, and the ticket session reports `HELD budget`.
+            eprintln!("{BUDGET_HELD_LINE}");
+        }
+    }
     let result = match &outcome.terminal {
         Terminal::Accepted(receipt) => {
             println!("accepted: {}", receipt.candidate_sha);
@@ -736,6 +778,20 @@ pub(crate) fn keep_ballast(artifacts_dir: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_budget_cap_reads_implementation_and_ignores_anything_else() {
+        use greenlift_policy::policy::Tier;
+        assert_eq!(budget_cap(None), None);
+        assert_eq!(budget_cap(Some("")), None);
+        assert_eq!(
+            budget_cap(Some("implementation")),
+            Some(Tier::Implementation)
+        );
+        assert_eq!(budget_cap(Some("opus")), None);
+        assert!(BUDGET_HELD_LINE.len() < 80);
+        assert!(BUDGET_HELD_LINE.starts_with("held: budget"));
+    }
     use greenlift_core::ids::TaskId;
     use greenlift_ledger::{Ledger, Transition};
 

@@ -368,6 +368,7 @@ impl<'a> RunEngine<'a> {
             authority: &authority,
             predictor: self.config.predictor,
             catalogs: &catalogs,
+            tier_cap: self.config.tier_cap,
         }) {
             Routed::Route(route) => route,
             Routed::Blocked(blocked) => {

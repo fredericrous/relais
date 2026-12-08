@@ -300,6 +300,48 @@ impl Ledger {
         Ok((total, CostCompleteness::worst(parts)))
     }
 
+    /// [`Self::orchestration_spend_for_sessions_since`], per session: each
+    /// named session that has rows in the window, with its priced total and
+    /// the worst completeness of its rows. A session with no rows is absent.
+    pub fn orchestration_spend_by_session_since(
+        &self,
+        sessions: &[String],
+        since: &str,
+    ) -> Result<std::collections::BTreeMap<String, (MicroUsd, CostCompleteness)>> {
+        let wanted: std::collections::HashSet<&str> = sessions.iter().map(String::as_str).collect();
+        let mut stmt = self.conn.prepare(
+            "SELECT session_id, cost_micros, completeness FROM orchestration_usage WHERE at >= ?1",
+        )?;
+        let rows = stmt.query_map([since], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Option<i64>>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?;
+        let mut by_session: std::collections::BTreeMap<String, (MicroUsd, CostCompleteness)> =
+            std::collections::BTreeMap::new();
+        for row in rows {
+            let (session, cost_micros, completeness) = row?;
+            if !wanted.contains(session.as_str()) {
+                continue;
+            }
+            let completeness: CostCompleteness =
+                serde_json::from_str(&completeness).map_err(|e| LedgerError::Corrupt {
+                    what: "an orchestration usage row's completeness".into(),
+                    detail: e.to_string(),
+                })?;
+            let entry = by_session
+                .entry(session)
+                .or_insert((MicroUsd::ZERO, CostCompleteness::Actual));
+            entry.1 = CostCompleteness::worst([entry.1, completeness]);
+            if let Some(micros) = cost_micros {
+                entry.0 = entry.0.saturating_add(MicroUsd::from_micros(micros));
+            }
+        }
+        Ok(by_session)
+    }
+
     pub fn predictions(&self, run_id: &RunId) -> Result<Vec<(String, String, serde_json::Value)>> {
         let mut stmt = self.conn.prepare(
             "SELECT artifact_id, input_hash, result_json FROM predictions WHERE run_id = ?1 ORDER BY id",
@@ -469,5 +511,26 @@ mod tests {
             "only the later one"
         );
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn spend_by_session_keeps_only_the_named_sessions_with_rows() {
+        let (ledger, dir) = temp_ledger();
+        for (id, session) in [("m1", "sess-1"), ("m2", "sess-1"), ("m3", "sess-2")] {
+            ledger
+                .record_orchestration_usage(&usage_row(id, session, "2026-09-20T00:00:00Z"))
+                .expect("insert");
+        }
+        let wanted = vec!["sess-1".to_string(), "sess-3".to_string()];
+        let by_session = ledger
+            .orchestration_spend_by_session_since(&wanted, "2026-09-01T00:00:00Z")
+            .expect("by session");
+        assert_eq!(
+            by_session.len(),
+            1,
+            "sess-2 is not named, sess-3 has no rows"
+        );
+        assert_eq!(by_session["sess-1"].0, MicroUsd::from_micros(2_000));
+        std::fs::remove_dir_all(&dir).ok(); // a leftover temp dir fails nothing
     }
 }

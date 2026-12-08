@@ -170,6 +170,11 @@ pub struct RouteInputs<'a> {
     /// and machine.toml so this function stays pure. A model with no
     /// catalog here has every fact unknown.
     pub catalogs: &'a EffortCatalogs,
+    /// The highest tier the run may START at, set by the programme that
+    /// launched its session under a budget downshift (fleet-orchestrator
+    /// t28). The ladder's one escalation rung still climbs above it.
+    /// `None`: no cap.
+    pub tier_cap: Option<Tier>,
 }
 
 /// One reason the router gives for what it did: a stable id the ledger
@@ -683,6 +688,7 @@ pub fn route(inputs: RouteInputs<'_>) -> Routed {
         authority,
         predictor,
         catalogs,
+        tier_cap,
     } = inputs;
     let facts = TaskFacts {
         task_type,
@@ -867,6 +873,45 @@ pub fn route(inputs: RouteInputs<'_>) -> Routed {
             "cold start: conservative configured baseline",
         ));
         (cheapest_eligible, RoutedBy::ConservativeBaseline)
+    };
+
+    // A budget cap (t28) lowers the start to the highest eligible tier at or
+    // below it; the eligible set is kept whole for the escalation rung. No
+    // eligible tier at or below the cap is a block, never a silent pass.
+    let (selected, covering_spec) = match tier_cap {
+        Some(cap) if selected.0 > cap => {
+            let Some(&capped) = eligible.iter().rev().find(|tier| **tier <= cap) else {
+                let detail = format!(
+                    "the budget cap allows at most the {} tier, and no eligible tier is at or \
+                     below it (floor {})",
+                    cap.as_str(),
+                    floor.as_str()
+                );
+                reasons.push(RouteReason::new("budget_cap_conflict", detail.clone()));
+                return Routed::Blocked(Blocked::new(
+                    Blocker {
+                        code: BlockCode::ModelUnavailable,
+                        detail,
+                    },
+                    Vec::new(),
+                    review,
+                    reasons,
+                ));
+            };
+            reasons.push(RouteReason::new(
+                "budget_cap",
+                format!(
+                    "budget cap: starts at the {} tier instead of {}; one escalation above it stays",
+                    capped.as_str(),
+                    selected.0.as_str()
+                ),
+            ));
+            // A recipe names its own tier's profile: a capped start is not
+            // that recipe's.
+            let covering_spec = covering_spec.filter(|spec| spec.tier == capped);
+            ((capped, selected.1), covering_spec)
+        }
+        _ => (selected, covering_spec),
     };
 
     let escalation_tier = ladder::escalation_target(&eligible, selected.0);
@@ -1250,6 +1295,7 @@ mod tests {
             authority: &authority,
             predictor: None,
             catalogs,
+            tier_cap: None,
         })
     }
 
@@ -1621,6 +1667,7 @@ mod tests {
             authority: &authority,
             predictor: Some(&predictor),
             catalogs: &EffortCatalogs::default(),
+            tier_cap: None,
         }));
         assert_eq!(d.tier, Tier::Implementation);
         assert_eq!(d.routed_by, RoutedBy::LearnedArtifact);
@@ -1651,6 +1698,7 @@ mod tests {
             authority: &authority,
             predictor: Some(&predictor),
             catalogs: &EffortCatalogs::default(),
+            tier_cap: None,
         }));
         assert_eq!(d.tier, Tier::Implementation);
         assert_eq!(d.routed_by, RoutedBy::ConservativeBaseline);
@@ -1885,6 +1933,81 @@ mod tests {
         }
     }
 
+    fn capped(contract: &TaskContract, repo: &RepoPolicy, cap: Tier, favoured: Tier) -> Routed {
+        let machine = machine_for(repo);
+        let authority = effective_authority(repo, &machine, contract, &identity());
+        let catalogs = EffortCatalogs::default();
+        let offered = learner_arms(&[favoured], &repo.models, None, &[], &catalogs);
+        let predictor = FavouringPredictor {
+            favoured: offered
+                .first()
+                .expect("an arm at the favoured tier")
+                .clone(),
+        };
+        route(RouteInputs {
+            draw_key: None,
+            task_type: None,
+            has_design: false,
+            admission: Admission::Live,
+            contract,
+            repo,
+            machine: &machine,
+            authority: &authority,
+            predictor: Some(&predictor),
+            catalogs: &catalogs,
+            tier_cap: Some(cap),
+        })
+    }
+
+    /// A budget cap (fleet-orchestrator t28) lowers the start the learner
+    /// chose, and the ladder keeps its one escalation above the cap.
+    #[test]
+    fn a_budget_cap_lowers_the_start_and_keeps_one_escalation() {
+        let repo = repo_policy();
+        let contract = change_contract(&["crates/amont/**"]);
+        let uncapped = capped(&contract, &repo, Tier::Escalation, Tier::Escalation);
+        let uncapped = expect_route(uncapped);
+        assert_eq!(uncapped.tier, Tier::Escalation, "the learner's own pick");
+        let held_down = expect_route(capped(
+            &contract,
+            &repo,
+            Tier::Implementation,
+            Tier::Escalation,
+        ));
+        assert_eq!(held_down.tier, Tier::Implementation);
+        assert_eq!(held_down.escalation_tier, Some(Tier::Escalation));
+        assert!(
+            held_down
+                .reasons
+                .iter()
+                .any(|reason| reason.id == "budget_cap"),
+            "{:?}",
+            held_down.reasons
+        );
+    }
+
+    /// A floor above the cap is a block naming the conflict, never a start
+    /// below the task's floor.
+    #[test]
+    fn a_floor_above_the_budget_cap_blocks() {
+        let mut repo = repo_policy();
+        repo.risk.push(RiskRule {
+            paths: vec!["**/trust/**".into()],
+            minimum_tier: Tier::Escalation,
+            review: None,
+            minimum_effort: None,
+        });
+        let contract = change_contract(&["crates/amont/trust/**"]);
+        let blocked = expect_blocked(capped(
+            &contract,
+            &repo,
+            Tier::Implementation,
+            Tier::Escalation,
+        ));
+        assert_eq!(blocked.first().code, BlockCode::ModelUnavailable);
+        assert!(blocked.first().detail.contains("budget cap"));
+    }
+
     #[test]
     fn a_learned_arm_starts_the_ladder_at_its_effort() {
         let repo = repo_policy();
@@ -1907,6 +2030,7 @@ mod tests {
             authority: &authority,
             predictor: Some(&predictor),
             catalogs: &catalogs,
+            tier_cap: None,
         }));
         assert_eq!(d.routed_by, RoutedBy::LearnedArtifact);
         assert_eq!(d.tier, Tier::Implementation);
@@ -1951,6 +2075,7 @@ mod tests {
             authority: &authority,
             predictor: Some(&predictor),
             catalogs: &catalogs,
+            tier_cap: None,
         }));
         assert_eq!(d.routed_by, RoutedBy::LearnedArtifact);
         assert_eq!(d.tier, Tier::Implementation);
@@ -2018,6 +2143,7 @@ mod tests {
             authority: &authority,
             predictor: Some(&Abstainer),
             catalogs: &EffortCatalogs::default(),
+            tier_cap: None,
         }));
         assert_eq!(d.tier, Tier::Implementation);
         assert_eq!(d.routed_by, RoutedBy::ConservativeBaseline);
@@ -2197,6 +2323,7 @@ mod tests {
             authority: &authority,
             predictor: None,
             catalogs: &EffortCatalogs::default(),
+            tier_cap: None,
         }))
     }
 
@@ -2308,6 +2435,7 @@ mod tests {
             authority: &authority,
             predictor: None,
             catalogs: &EffortCatalogs::default(),
+            tier_cap: None,
         }))
     }
 
@@ -3063,6 +3191,7 @@ mod tests {
             authority: &authority,
             predictor: None,
             catalogs: &catalogs,
+            tier_cap: None,
         }));
         assert_eq!(d.ladder.escalation(), None);
         assert_eq!(d.escalation_tier, None);

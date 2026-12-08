@@ -5,6 +5,7 @@
 //! filesystem and git, and nothing here opens the ledger.
 
 pub mod analysis;
+pub mod budget;
 pub mod capacity;
 pub mod claim;
 pub mod drive;

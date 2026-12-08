@@ -1160,6 +1160,7 @@ fn execute_predicted(
     };
     execute(&RunConfig {
         workspace: greenlift_admission::workspace::reuse::Workspace::Isolated,
+        tier_cap: None,
         repo_dir: &fixture.repo,
         contract,
         repo_policy: repo,
