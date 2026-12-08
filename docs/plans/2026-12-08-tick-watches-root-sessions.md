@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/t21-tick-watches-root-sessions
 repos: [relais]
 adrs: [ADR-0092, ADR-0097]
@@ -223,5 +223,11 @@ command exit 1, as a driver's does today.
   the next tick, id kept, second step after 1 min; stuck relay one fresh
   session; attached tmux session untouched alive and dead; one
   `actions.log` line each → as expected. Details in the ticket Resolution.
+
+## Implementation review
+
+- implementation-review (opus) + backend, lang:rust, unix, tui (sonnet), 3 rounds; final: 3 approve, 2 approve-with-changes, no blocker.
+- Fixed: attached-unknown left alone, `Attachment` enum, exhaustive matches, failures said once, give-up page retried, unrecorded run counted, wait and spawn-retry tests.
+- Carried (low): `start_one` returns `(Action, bool)` not an enum; the spent-attempts `next` is a resume hint even for a relay or wait run; a disk-full store write after a spawn may still start a second run (the line says so).
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=48566089cf00 -->
