@@ -18,9 +18,9 @@ use serde_json::json;
 use super::super::ctx::shared_state;
 
 use super::{
-    claim_io, claim_outcome, claim_store, claim_target, dir_argument, now_unix, print_stdout,
-    programme_error, resolve_dir, take_ticket, writing_session, CliError, CliOutcome, Fetch,
-    Format, Loaded,
+    claim_io, claim_outcome, claim_store, claim_target, dir_argument, now_unix, paused_line,
+    print_stdout, programme_error, resolve_dir, take_ticket, writing_session, CliError, CliOutcome,
+    Fetch, Format, Loaded,
 };
 
 /// What `launch` was asked for.
@@ -210,6 +210,7 @@ pub(crate) fn launch_command(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliErr
     let Loaded {
         state,
         dir: programme_dir,
+        paused,
         ..
     } = claim_target(slug, dir, &store, now)?;
     if !state.open.contains_key(id) {
@@ -220,6 +221,12 @@ pub(crate) fn launch_command(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliErr
                 super::shell_quote(&programme_dir.to_string_lossy())
             ),
         });
+    }
+    // A pause stops new work (fleet-orchestrator t30): read before the kill
+    // switch and before the claim moves, so nothing starts and no claim is
+    // left to a session that never ran.
+    if let Some(held) = paused {
+        return Ok(refuse_paused(&store, &state, slug, id, &driver, &held, now));
     }
     let programme = resolve_dir(&programme_dir, Fetch::LastFetch)?
         .load()
@@ -325,6 +332,32 @@ pub(crate) fn launch_command(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliErr
         },
         now,
     )
+}
+
+/// The refusal of a launch on a paused map: the `claim` pause line first
+/// (a caller that reads one line reads the reason), then the driver's own
+/// claim on the ticket released, then what happened. A claim another
+/// session holds, a running ticket session's, is left alone.
+fn refuse_paused(
+    store: &claim::Store,
+    state: &claim::ProgrammeState,
+    slug: &str,
+    id: &str,
+    driver: &str,
+    held: &relais::programme::pause::Held,
+    now: i64,
+) -> CliOutcome {
+    eprintln!("{}", paused_line(slug, held));
+    let released = if release_claim(store, &state.key, id, driver, now) {
+        format!("; released the claim of {driver}")
+    } else {
+        String::new()
+    };
+    eprintln!(
+        "relais: {} {slug} {id}: nothing started{released}; do not retry until the pause lifts",
+        state.repo
+    );
+    CliOutcome::NeedsDecision
 }
 
 /// Whether `launch` waits for the session or returns once it started.
