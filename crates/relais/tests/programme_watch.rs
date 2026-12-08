@@ -1335,3 +1335,43 @@ fn a_relay_whose_spawn_fails_is_retried_three_times_then_said_once() {
         "{store}"
     );
 }
+
+#[test]
+fn past_downshift_all_the_root_runs_move_to_the_cheaper_model() {
+    let mut world = World::new("root-budget");
+    let Some(pid) = world.detached_pid() else {
+        eprintln!("skipped: no detached process (perl)");
+        return;
+    };
+    let orchestrator = world.state.join("orchestrator");
+    std::fs::create_dir_all(&orchestrator).expect("dir");
+    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    let budget = serde_json::json!({"day": today, "step": "downshift_all"});
+    std::fs::write(orchestrator.join("budget.json"), budget.to_string()).expect("budget");
+    let start = greenlift_core::procs::start_time(pid).expect("start time");
+    world.register_in(pid, world.s(), &world.root.join("alpha"));
+    let dir = world.state.join("sessions");
+    std::fs::create_dir_all(&dir).expect("sessions dir");
+    let line = serde_json::json!({
+        "at": now(), "state": "waiting", "kind": "permission_prompt", "pid": pid,
+        "procStart": start, "cwd": world.root.join("alpha"), "entrypoint": "sdk-cli",
+    });
+    std::fs::write(
+        dir.join(format!("{}.state", world.s())),
+        format!("{line}\n"),
+    )
+    .expect("state");
+    world.stuck_relay("1a2b3c4d-5e6f-4a1b-8c2d-3e4f5a6b7c8d", "implement x");
+
+    let (out, _) = world.watch_all(&["--end-dead", "--resume"], None);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let runs = world.fake_runs(2);
+    assert_eq!(runs.len(), 2, "{runs:?}");
+    for run in &runs {
+        let model = run
+            .iter()
+            .position(|arg| arg == "--model")
+            .expect("--model");
+        assert_eq!(run[model + 1], "sonnet", "{run:?}");
+    }
+}

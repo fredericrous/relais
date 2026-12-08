@@ -208,8 +208,9 @@ command exit 1, as a driver's does today.
 - 2026-12-08 — The wait runs' model is resolved once per pass: a bad
   setting fails once and holds back only the wait runs.
 - 2026-12-08 — Rebased on t28's budget brownout: past `DownshiftAll` a
-  root resume and a wait run move to the cheaper model, as the driver's
-  do; root launches carry no relais tier cap, as t27's event runs.
+  root resume, relay and wait run move to the cheaper model, as the
+  driver's do (no map, so no override holds them back); root launches
+  carry no relais tier cap, as t27's event runs.
 
 ## Record
 
@@ -221,7 +222,8 @@ command exit 1, as a driver's does today.
   relay one fresh session, drive line skipped once; stop prints `would`
   once and starts nothing; give-up said and appended once; a waiting
   headless session handed to one `opus` run; a failing spawn retried 3
-  times then said once → pass.
+  times then said once; past `DownshiftAll` the wait and relay runs on
+  `sonnet` → pass.
 - Live (scratch state, real `claude`): killed headless session resumed on
   the next tick, id kept, second step after 1 min; stuck relay one fresh
   session; attached tmux session untouched alive and dead; one

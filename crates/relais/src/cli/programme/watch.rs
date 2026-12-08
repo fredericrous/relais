@@ -600,7 +600,7 @@ fn paused_among(
 /// else the cheaper one. A driver holds claims across programmes, so no
 /// one map's override applies to it; the overrides hold its tickets and
 /// their event runs back.
-fn driver_model(step: relais::programme::budget::Step) -> Option<String> {
+pub(super) fn driver_model(step: relais::programme::budget::Step) -> Option<String> {
     use relais::programme::budget;
     step.moves_all()
         .then(|| budget::moved_model(step, budget::DEFAULT_MODEL, &budget::Resolved::default()).0)

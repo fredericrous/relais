@@ -30,8 +30,9 @@ pub(super) struct RootTick<'a> {
     pub(super) resumer: &'a dyn Resumer,
     pub(super) launcher: &'a dyn Launcher,
     pub(super) now: i64,
-    /// The day's budget step (t28): past `DownshiftAll`, resumes and wait
-    /// runs move to the cheaper model, as the driver's do.
+    /// The day's budget step (t28): past `DownshiftAll`, resumes, relays
+    /// and wait runs move to the cheaper model, as the driver's do. A root
+    /// session has no map, so no map's override holds it back.
     pub(super) budget_step: budget::Step,
 }
 
@@ -411,14 +412,7 @@ fn spawn_resume(pass: &RootTick<'_>, session: &str, cwd: Option<PathBuf>) -> Vec
         cwd: cwd.clone(),
         prompt: roots::resume_prompt(pass.now),
         // The session's own model, unless the budget moves every model.
-        model: pass.budget_step.moves_all().then(|| {
-            budget::moved_model(
-                pass.budget_step,
-                budget::DEFAULT_MODEL,
-                &budget::Resolved::default(),
-            )
-            .0
-        }),
+        model: super::driver_model(pass.budget_step),
         permission_mode: "bypassPermissions".into(),
         output_stem: outputs.join(format!("{session}-{}", pass.now)),
     };
@@ -639,7 +633,8 @@ fn start_runs(pass: &RootTick<'_>, judged: &[Judged], relays: &[Relay]) -> Vec<A
             continue;
         }
         let model = match candidate.purpose {
-            Purpose::Relay => None,
+            // Claude's default, unless the budget moves every model.
+            Purpose::Relay => super::driver_model(pass.budget_step),
             Purpose::Wait { .. } => wait_model.clone(),
         };
         let (action, spawned) =
