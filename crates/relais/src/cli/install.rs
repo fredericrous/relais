@@ -559,7 +559,24 @@ pub(crate) fn install_watcher_command(mode: Mode) -> Result<CliOutcome, CliError
             return Ok(CliOutcome::InvalidInput);
         }
     };
-    let job = watcher::Job::from_environment(relais, &state);
+    let mut job = watcher::Job::from_environment(relais, &state);
+    // launchd starts the tick in `/`, where no repository is: the root the
+    // tick searches for maps is fixed now, from where the install runs.
+    if !job
+        .env
+        .iter()
+        .any(|(name, _)| name == "RELAIS_PROGRAMME_ROOT")
+    {
+        let root = crate::cli::programme::default_root()?;
+        eprintln!(
+            "relais install --watcher: the tick drives the maps under {} (set RELAIS_PROGRAMME_ROOT to choose another)",
+            root.display()
+        );
+        job.env.push((
+            "RELAIS_PROGRAMME_ROOT".to_string(),
+            root.to_string_lossy().into_owned(),
+        ));
+    }
     let plist = watcher::plist_path(&home);
     if watcher::present(&plist) == watcher::Present::Foreign {
         eprintln!(

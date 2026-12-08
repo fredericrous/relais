@@ -665,7 +665,7 @@ pub(crate) fn check_command(
 
 /// The directory `list` searches when `--root` is not given: the parent of
 /// the current repository's main checkout, else the working directory itself.
-fn default_root() -> Result<PathBuf, CliError> {
+pub(crate) fn default_root() -> Result<PathBuf, CliError> {
     let cwd = std::env::current_dir().map_err(CliError::Cwd)?;
     Ok(main_checkout(&cwd)
         .ok()

@@ -231,8 +231,11 @@ One pass, under the programme's drive lock (a busy lock skips the pass):
   PR and, when every ticket is closed, `status = "done"`). Both are named by
   `RELAIS_DRIVE_SMALL_MODEL` and `RELAIS_DRIVE_LARGE_MODEL`. At most 3 model
   runs a pass and 20 a day per programme, and their cost counts toward the
-  spend ceiling;
-- a ticket still held after its run is appended as `ticket_held` to
+  spend ceiling. A run that fails is retried up to 3 times, then reported;
+  each run works in its own worktree;
+- a ticket held by its run stays held until someone launches it by hand
+  (`relais programme claim` then `launch`); a ticket still held after its
+  run is appended as `ticket_held` to
   `<state>/orchestrator/events.jsonl`, the file the notifier reads to page
   the person.
 

@@ -29,6 +29,9 @@ pub const LARGE_MODEL: &str = "opus";
 pub const RUNS_PER_PASS: usize = 3;
 /// Model runs a programme gets in a rolling 24 hours at most.
 pub const RUNS_PER_DAY: usize = 20;
+/// Starts an event gets at most: a run that failed (no result, an error
+/// result, a non-zero exit) is started again until this many.
+pub const MAX_ATTEMPTS: u32 = 3;
 /// A started run older than this is reported as stale.
 pub const STALE_SECS: i64 = 6 * 60 * 60;
 const DAY_SECS: i64 = 24 * 60 * 60;
@@ -224,6 +227,16 @@ pub struct Entry {
     /// The stale report was written.
     #[serde(default)]
     pub stale_said: bool,
+    /// How many runs this event was given (1 for the first).
+    #[serde(default = "one")]
+    pub attempts: u32,
+    /// The give-up report was written.
+    #[serde(default)]
+    pub failed_said: bool,
+}
+
+fn one() -> u32 {
+    1
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -236,19 +249,48 @@ pub enum RunState {
 /// What a pass does with an event, given what the store holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decision {
-    /// A run was started: nothing more.
+    /// A run was started and has not failed, or the attempts are spent.
     Skip,
-    /// Start a run (no key, or a `pending` key that never spawned).
+    /// Start a run: no key, or a `pending` key that never spawned.
     Run,
+    /// Start another run: the last one failed and attempts are left.
+    Retry,
 }
 
-/// A `pending` key whose process is not alive is an unstarted crash
-/// leftover; anything else present is final.
-pub fn decide(entry: Option<&Entry>, alive: &dyn Fn(&Entry) -> bool) -> Decision {
-    match entry {
-        None => Decision::Run,
-        Some(entry) if entry.state == RunState::Pending && !alive(entry) => Decision::Run,
-        Some(_) => Decision::Skip,
+/// What is known of an entry's run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunSeen {
+    /// No sign the run ever executed: no process, exit or result.
+    NeverRan,
+    /// It runs, or it ended with a usable result.
+    Fine,
+    /// It ended with no result, an error result or a non-zero exit.
+    Failed,
+}
+
+/// A `pending` key that never ran is a crash leftover; a run that failed
+/// is retried while attempts are left; anything else is final.
+pub fn decide(entry: Option<&Entry>, seen: &dyn Fn(&Entry) -> RunSeen) -> Decision {
+    let Some(entry) = entry else {
+        return Decision::Run;
+    };
+    match (entry.state, seen(entry)) {
+        (RunState::Pending, RunSeen::NeverRan) => Decision::Run,
+        (_, RunSeen::Failed) if entry.attempts < MAX_ATTEMPTS => Decision::Retry,
+        _ => Decision::Skip,
+    }
+}
+
+/// Whether a run that ended failed: an exit other than 0, or a result that
+/// is missing or an error. `exit` is `None` while the run has not ended.
+pub fn run_failed(exit: Option<i32>, result: Option<&[u8]>, session: &str) -> bool {
+    match exit {
+        None => false,
+        Some(0) => result.is_none_or(|bytes| {
+            let read = crate::programme::launch::read_result(bytes, session);
+            read.problem.is_some() || read.result.is_none()
+        }),
+        Some(_) => true,
     }
 }
 
@@ -405,7 +447,9 @@ ticket is closed or out of scope, set `status = \"done\"` in the same PR and kee
         "You are a model run of the relais tick for programme {slug} (repo {repo}), session {session}. \
 Your whole context is this event and the ticket file ({ticket_file}); read the map's Destination and Notes \
 in docs/programmes/{slug}/map.md only as far as you need. Do not enter plan mode, never pass --steal, \
-touch no other programme, and file findings you make in the follow-ups map of the repository concerned.\n\n\
+touch no other programme, and file findings you make in the follow-ups map of the repository concerned. \
+Make every edit in a worktree of your own from origin/main (`git worktree add`), never in the checkout at {repo}, \
+and remove the worktree when you are done: other runs share that checkout.\n\n\
 Event: {kind}.\n{task}{answer}\n\nEnd your final answer with one line: `DONE <PR or none>` or `HELD <reason>`.",
         kind = event.kind.word()
     )
@@ -426,6 +470,8 @@ mod tests {
             process_start: None,
             emitted: false,
             stale_said: false,
+            attempts: 1,
+            failed_said: false,
         }
     }
 
@@ -502,14 +548,34 @@ mod tests {
 
     #[test]
     fn a_present_key_starts_nothing_but_a_dead_pending_one_runs_again() {
-        let dead = |_: &Entry| false;
-        let live = |_: &Entry| true;
-        assert_eq!(decide(None, &dead), Decision::Run);
+        let never = |_: &Entry| RunSeen::NeverRan;
+        let fine = |_: &Entry| RunSeen::Fine;
+        assert_eq!(decide(None, &never), Decision::Run);
         let started = entry(RunState::Started, 0);
-        assert_eq!(decide(Some(&started), &dead), Decision::Skip);
+        assert_eq!(decide(Some(&started), &fine), Decision::Skip);
         let pending = entry(RunState::Pending, 0);
-        assert_eq!(decide(Some(&pending), &dead), Decision::Run);
-        assert_eq!(decide(Some(&pending), &live), Decision::Skip);
+        assert_eq!(decide(Some(&pending), &never), Decision::Run);
+        assert_eq!(decide(Some(&pending), &fine), Decision::Skip);
+    }
+
+    #[test]
+    fn a_failed_run_is_retried_until_its_attempts_are_spent() {
+        let failed = |_: &Entry| RunSeen::Failed;
+        let mut started = entry(RunState::Started, 0);
+        assert_eq!(decide(Some(&started), &failed), Decision::Retry);
+        started.attempts = MAX_ATTEMPTS;
+        assert_eq!(decide(Some(&started), &failed), Decision::Skip);
+    }
+
+    #[test]
+    fn a_run_failed_on_a_bad_exit_or_result_and_not_while_it_runs() {
+        let good = br#"{"type":"result","is_error":false,"session_id":"s","result":"DONE none"}"#;
+        let bad = br#"{"type":"result","is_error":true,"session_id":"s","result":"rate limited"}"#;
+        assert!(!run_failed(None, None, "s"));
+        assert!(!run_failed(Some(0), Some(good), "s"));
+        assert!(run_failed(Some(0), Some(bad), "s"));
+        assert!(run_failed(Some(0), None, "s"));
+        assert!(run_failed(Some(1), Some(good), "s"));
     }
 
     #[test]

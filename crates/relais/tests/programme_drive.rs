@@ -36,6 +36,10 @@ done
 case "$brief" in
   "You are a model run of the relais tick"*)
     printf '%s\t%s\n' "$model" "$(printf '%s' "$brief" | sed -n 's/^Event: \([a-z]*\)\..*/\1/p' | head -1)" >> "$FAKE_DIR/runs"
+    if [ -n "$FAKE_FAIL_RUNS" ]; then
+      printf '{"type":"result","is_error":true,"session_id":"%s","result":"rate limited"}\n' "$sid"
+      exit 1
+    fi
     printf '{"type":"result","is_error":false,"session_id":"%s","result":"done\\nDONE none"}\n' "$sid"
     ;;
   *"Do ticket t1 "*) printf '{"type":"result","is_error":false,"session_id":"%s","result":"finished\\nDONE 11"}\n' "$sid" ;;
@@ -144,6 +148,13 @@ impl World {
     }
 
     fn command(&self, args: &[&str]) -> Command {
+        let mut command = self.relais();
+        command.arg("programme").args(args);
+        command
+    }
+
+    /// The binary with a scrubbed environment and the scratch directories.
+    fn relais(&self) -> Command {
         let mut command = Command::new(BIN);
         for (key, _) in std::env::vars_os() {
             let name = key.to_string_lossy();
@@ -163,9 +174,7 @@ impl World {
             .env("RELAIS_CONFIG_DIR", self.root.join("config"))
             .env("GREENGATE_HOST_SLOTS", "4")
             .env("GREENHARNESS_SLOT_DIR", self.root.join("slots"))
-            .env("FAKE_DIR", &self.out)
-            .arg("programme")
-            .args(args);
+            .env("FAKE_DIR", &self.out);
         command
     }
 
@@ -212,6 +221,38 @@ impl World {
             std::thread::sleep(Duration::from_millis(100));
         }
     }
+
+    /// Waits until `count` model runs wrote their exit status.
+    fn wait_for_run_exits(&self, count: usize) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let ended = std::fs::read_dir(self.state.join("drive"))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter_map(|dir| std::fs::read_dir(dir.path().join("runs")).ok())
+                .flatten()
+                .flatten()
+                .filter(|file| {
+                    file.path().extension().is_some_and(|x| x == "exit")
+                        && std::fs::metadata(file.path()).is_ok_and(|meta| meta.len() > 0)
+                })
+                .count();
+            if ended >= count {
+                return;
+            }
+            assert!(Instant::now() < deadline, "the model runs did not end");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    fn held_lines(&self) -> usize {
+        std::fs::read_to_string(self.state.join("orchestrator/events.jsonl"))
+            .unwrap_or_default()
+            .lines()
+            .filter(|line| line.contains("\"ticket_held\""))
+            .count()
+    }
 }
 
 fn text(bytes: &[u8]) -> String {
@@ -234,11 +275,8 @@ fn a_pass_launches_the_ready_tickets_and_leaves_the_blocked_one() {
 #[test]
 fn the_stop_file_starts_nothing() {
     let world = World::new("stop");
-    let mut orchestrator = Command::new(BIN);
-    orchestrator
-        .env("RELAIS_STATE_DIR", &world.state)
-        .env("RELAIS_CONFIG_DIR", world.root.join("config"))
-        .args(["orchestrator", "stop", "--reason", "test"]);
+    let mut orchestrator = world.relais();
+    orchestrator.args(["orchestrator", "stop", "--reason", "test"]);
     assert!(orchestrator.output().expect("stop").status.success());
     let out = world.drive(&[]);
     let stdout = text(&out.stdout);
@@ -345,6 +383,12 @@ fn reports_and_an_ended_session_become_one_model_run_each_and_only_once() {
     }
     world.wait_for_runs(4);
     assert_eq!(world.runs().lines().count(), 4, "{}", world.runs());
+    // t1 (its DONE never merged here), t2 and t3 stay open after their
+    // runs: each is recorded held once.
+    world.wait_for_run_exits(4);
+    let again = world.drive(&[]);
+    assert!(again.status.success(), "{}", text(&again.stderr));
+    assert_eq!(world.held_lines(), 3, "{}", text(&again.stdout));
 }
 
 #[test]
@@ -521,4 +565,75 @@ fn the_done_report_of_a_closed_ticket_is_folded_once_and_frees_its_dependent() {
         "{}",
         text(&third.stdout)
     );
+}
+
+#[test]
+fn a_proposed_map_starts_nothing() {
+    let world = World::new("proposed");
+    let map = world.map_dir().join("map.md");
+    let approved = std::fs::read_to_string(&map).expect("map");
+    std::fs::write(
+        &map,
+        approved
+            .replace("status = \"approved\"", "status = \"proposed\"")
+            .replace("approved = \"2026-12-06\"\n", ""),
+    )
+    .expect("propose");
+    git(&world.repo(), &["commit", "-q", "-am", "propose"]);
+    git(&world.repo(), &["push", "-q", "origin", "main"]);
+    let out = world.drive(&[]);
+    let stdout = text(&out.stdout);
+    assert!(out.status.success(), "{stdout}\n{}", text(&out.stderr));
+    assert!(stdout.contains("idle: map is proposed"), "{stdout}");
+    assert!(!stdout.contains("launched t"), "{stdout}");
+}
+
+#[test]
+fn a_failed_model_run_is_retried_then_given_up_once() {
+    let world = World::new("retry");
+    let dir = world.map_dir();
+    for id in ["t1", "t2", "t3", "t4"] {
+        let path = dir.join(format!("{id}.md"));
+        let open = std::fs::read_to_string(&path).expect("ticket");
+        std::fs::write(
+            &path,
+            open.replace("status = \"open\"", "status = \"closed\""),
+        )
+        .expect("close");
+    }
+    git(&world.repo(), &["commit", "-q", "-am", "close all"]);
+    git(&world.repo(), &["push", "-q", "origin", "main"]);
+    let failing = |world: &World| {
+        let dir = world.map_dir();
+        let mut command = world.command(&["drive", "p", "--dir", dir.to_str().expect("utf8")]);
+        command.env("FAKE_FAIL_RUNS", "1");
+        command.output().expect("runs")
+    };
+    let first = failing(&world);
+    assert!(
+        text(&first.stdout).contains("event drained"),
+        "{}",
+        text(&first.stdout)
+    );
+    for attempt in 2..=3 {
+        world.wait_for_run_exits(attempt - 1);
+        let out = failing(&world);
+        let stdout = text(&out.stdout);
+        assert!(
+            stdout.contains("the last run failed, starting another"),
+            "{stdout}"
+        );
+    }
+    world.wait_for_run_exits(3);
+    let given_up = failing(&world);
+    assert!(!given_up.status.success());
+    assert!(
+        text(&given_up.stdout).contains("3 runs failed"),
+        "{}",
+        text(&given_up.stdout)
+    );
+    let quiet = failing(&world);
+    assert!(quiet.status.success(), "{}", text(&quiet.stdout));
+    assert!(!text(&quiet.stdout).contains("runs failed"));
+    assert_eq!(world.runs().lines().count(), 3, "{}", world.runs());
 }

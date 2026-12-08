@@ -2331,8 +2331,11 @@ pub mod interrupt {
         Term,
     }
 
-    /// Records `SIGINT` and `SIGTERM` from now on instead of dying of them. On a
-    /// platform without signals it does nothing, and [`pending`] stays `None`.
+    /// Records `SIGINT` and `SIGTERM` from now on instead of dying of them. The
+    /// handler resets itself, so a second signal of the same kind kills as
+    /// usual (a step that hangs can still be stopped), and a signal the
+    /// process inherited as ignored stays ignored. On a platform without
+    /// signals it does nothing, and [`pending`] stays `None`.
     pub fn defer() -> io::Result<()> {
         imp::defer()
     }
@@ -2355,16 +2358,23 @@ pub mod interrupt {
             for signal in [libc::SIGINT, libc::SIGTERM] {
                 // SAFETY: a zeroed sigaction is a valid starting value; the
                 // handler only stores an atomic, which is async-signal-safe.
-                let installed = unsafe {
+                // `previous` is read only after `sigaction` filled it.
+                unsafe {
                     let mut action: libc::sigaction = std::mem::zeroed();
+                    let mut previous: libc::sigaction = std::mem::zeroed();
                     action.sa_sigaction =
                         record as extern "C" fn(libc::c_int) as libc::sighandler_t;
-                    action.sa_flags = libc::SA_RESTART;
-                    libc::sigemptyset(&mut action.sa_mask);
-                    libc::sigaction(signal, &action, std::ptr::null_mut())
-                };
-                if installed != 0 {
-                    return Err(io::Error::last_os_error());
+                    action.sa_flags = libc::SA_RESTART | libc::SA_RESETHAND;
+                    if libc::sigemptyset(&mut action.sa_mask) != 0
+                        || libc::sigaction(signal, &action, &mut previous) != 0
+                    {
+                        return Err(io::Error::last_os_error());
+                    }
+                    if previous.sa_sigaction == libc::SIG_IGN
+                        && libc::sigaction(signal, &previous, std::ptr::null_mut()) != 0
+                    {
+                        return Err(io::Error::last_os_error());
+                    }
                 }
             }
             Ok(())

@@ -84,7 +84,7 @@ ticket file and the event as its whole context.
   5. Starts at most one model run per event, detached, through `Launcher`:
      DONE → small model (`haiku`), HELD, ended or drained → larger (`opus`);
      overridable by `RELAIS_DRIVE_SMALL_MODEL` and `RELAIS_DRIVE_LARGE_MODEL`
-     (validated at the start of a pass, a bad value refuses naming the
+     (validated at the start of a pass, a bad value exits 2 naming the
      variable). The brief is the ticket file, the event and the instructions;
      the run reads no stdin. State is `<state>/drive/<repo>-<slug>/events.json`
      (key → session, started): the key is written atomically (temp file and
@@ -148,10 +148,47 @@ Rollback: the stop file halts the tick; reverting phase 3 and running
   summed, so the spend ceiling counts both. The ceiling no longer reads result
   files as launch records, which had made every day's sum incomplete. The
   drained key is kept past the 7-day sweep.
-- Verification: `cargo test -p relais --test programme_drive` (12 tests, fake
-  `claude`), the unit tests of `programme::drive`, `cli::programme::drive`
-  (signal paths) and `procs::interrupt`, plus `install_watcher`,
-  `programme_launch`, `programme_watch` and `programme_capacity`.
+- F4b round 1 on the rebased tree (2026-12-08): implementation-review,
+  backend, lang:rust and unix, all approve-with-changes. Fixed in this PR:
+  - an event stays on record while its launch is listed, so a held ticket's
+    run no longer fires again each week;
+  - a ticket is left to an event only for its newest launch: a launch made
+    by hand starts it again;
+  - a failed model run (error result, no result, non-zero exit) is retried up
+    to 3 attempts, then reported once and exits 1;
+  - a `pending` key counts as started only on proof of execution (an exit, a
+    non-empty result, or its id in a process's argv);
+  - the brief makes each run work in its own worktree;
+  - `events.jsonl` gets one `write_all` per line;
+  - a failed launch, an unreadable map and a broken repository are named on
+    stderr and exit 1;
+  - a bad `RELAIS_DRIVE_*_MODEL` is checked before any pass and exits 2 (a
+    usage error, not a refusal: the Behaviour's "refuses" now reads so);
+  - `--all` lines name `<repo>/<slug>`;
+  - signals reset after the first (a second Ctrl-C kills a hung step) and
+    an ignored signal stays ignored;
+  - `tick` defers signals before its watch, skips the drive when a signal
+    came, and under `--dry-run` skips the watch;
+  - routine skips under `--all` stay off stderr (launchd.err);
+  - `relais install --watcher` writes `RELAIS_PROGRAMME_ROOT` into the plist
+    (launchd starts the tick in `/`);
+  - due dates are parsed as dates.
+- Not taken, with why:
+  - the step name in each `io_error` label: the error text already names the
+    command;
+  - a separate test binary for the signal test: no other test in
+    greenlift-core signals itself;
+  - dropping `#[serde(default)]` on `claim_held`: `launches` has always
+    written it;
+  - a test for the per-pass and per-day caps: they are covered by the unit
+    test of `runs_in_day`, and a pass test would need 4 simultaneous events.
+  Carried as a follow-up: when the watch fails before its ceiling step,
+  `drive` still runs (the stop file is still read).
+- Verification after round 1: `cargo test -p relais --test programme_drive`
+  (14 passed), `--test install_watcher` (passed), `--lib programme::drive`
+  (13 passed), `--bin relais -- programme::drive orchestrator install`
+  (passed), `-p greenlift-core interrupt` (1 passed); clippy `-D warnings`
+  clean.
 - Live proof, 2026-12-08, with real `claude -p` on a scratch programme
   (`/private/tmp/claude-501/t27-live`, its own state and slot directories,
   a local bare origin, hand passes of the built binary with
