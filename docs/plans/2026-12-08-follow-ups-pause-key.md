@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/t16-move-the-follow-ups-pauses
 repos: [relais, decisions]
 ticket: relais:fleet-orchestrator/t16-move-the-follow-ups-pauses
@@ -52,9 +52,9 @@ The key also refuses a session already on a ticket when it refreshes its claim
 finish. So each map is edited only while `relais programme watch follow-ups`
 on it lists no ticket session; both listed none on 2026-12-08.
 
-- [ ] Phase 1 — decisions: `docs/programmes/follow-ups/map.md`,
+- [x] Phase 1 — decisions: `docs/programmes/follow-ups/map.md`,
   `docs/plans/2026-12-08-follow-ups-pause-key.md` (a pointer plan)
-- [ ] Phase 2 — relais: `docs/programmes/follow-ups/map.md`,
+- [x] Phase 2 — relais: `docs/programmes/follow-ups/map.md`,
   `docs/programmes/fleet-orchestrator/t16-move-the-follow-ups-pauses.md`
 
 The relais map already has front matter (`status = "standing"`). The decisions
@@ -88,5 +88,24 @@ ticket.
 - A new session's start hint in relais and in decisions does not list
   follow-ups as ready.
 - After the merges, the same on `origin/main`.
+
+## Outcome
+
+Observed 2026-12-08, input → expected → actual:
+
+- `relais programme check`, both follow-ups directories and fleet-orchestrator
+  → exit 0 → exit 0.
+- `relais programme list --json` → paused, nothing unreadable → both so; after
+  decisions#548 merged, its row reads `source = "origin/main"`.
+- `relais programme frontier` → no ticket, paused line → so, both.
+- `relais programme next --from` → `parked: paused`, exit 22 → so, both.
+- Session-start hook payload piped to `relais hook` → no follow-ups line →
+  none, both repositories.
+- `relais programme watch follow-ups` → no ticket session → none, both.
+
+## Implementation review
+
+- relais, implementation-review (opus, 50k, 31 s): approve-with-changes; phases ticked, results recorded, follow-up filed in the inbox.
+- decisions, implementation-review (opus, 44k, 22 s): approve-with-changes; results recorded in its pointer plan.
 
 <!-- panel: repos=relais,decisions reviewers=backend body-sha=d183ec5e25a8 -->
