@@ -85,8 +85,9 @@ on a paused map is still refused with exit 8.
   is `holds_live_work_claim`, a separate match on `Store::claims_of` for a live
   `Kind::Work` claim of this session on this ticket. `holds_own_claim` is
   unchanged, because it also matches a `handoff` and decides whether the board
-  is asked. The lock window is named here and in the ticket Resolution; the
-  code comment does not repeat it (implementation review: deliberate).
+  is asked. The lock window is named here, in the ticket Resolution, and in a
+  `holds-until:` comment at the check, which the fix commit `0acd12eca` added
+  after the round-1 implementation review.
 
 ## Verification
 - Phase 1: `cargo test -p relais --test programme_claims`:
@@ -101,13 +102,14 @@ on a paused map is still refused with exit 8.
   - the holder's `--steal` on its own ticket exits 0;
   - the holder's `handoff` claim on a paused map exits 8;
   - the holder's claim backdated past `WORK_HOLD_SECS` exits 8;
-  - on an abandoned map the holder gets the status refusal, not the pause line.
-  → observed: 35 passed, 0 failed, the six new cases among them; each refusal
-  left the claim files byte-identical.
-- Phase 1: `cargo test -p relais` (full crate) passes. → observed: clippy with
-  `-D warnings` and `cargo test -p relais` exit 0; 2057 tests passed, 0
-  failed. The pre-commit gate on `ac16ead67` ran clippy and the crate's tests
-  on the committed tree: 32 checks passed.
+  - on an abandoned map the holder gets the status refusal, not the pause line;
+  - s1 holds `q/t1` (unpaused) and claims `p/t1` on the paused `p`: exit 8,
+    the `p is paused:` line, claim files unchanged.
+  → observed: 36 passed, 0 failed, the seven new cases among them, on the
+  fix commit `0acd12eca`; each refusal left the claim files byte-identical.
+- Phase 1: `cargo test -p relais` (full crate) passes. → observed on the fix
+  commit `0acd12eca`: clippy with `-D warnings` and `cargo test -p relais` exit
+  0; 2058 tests passed, 0 failed. The earlier run on `ac16ead67` had 2057.
 - Phase 2: `relais programme check --with-ref origin/main
   docs/programmes/fleet-orchestrator` exits 0 after the Resolution. → observed:
   `relais programme check docs/programmes/fleet-orchestrator` exits 0 in the
@@ -121,9 +123,15 @@ changes fragment). The ticket closed as a `task`.
 
 ## Implementation review
 - approve-with-changes, round 1, `opus`, tree `81f7eeec`: four findings.
-  Fixed: phases ticked, verification observed, Decision log corrected. Deliberate:
-  the lock window gets no code comment (named in the Decision log and Resolution).
-  47.3k tokens, 45 s.
+  Fixed: phases ticked, verification observed, Decision log corrected, and a
+  `holds-until:` comment at the lock window (fix commit `0acd12eca`). 47.3k
+  tokens, 45 s.
+- Delta, tree `54adce85`: `rust`, `unix`, `tui` approve; `backend` and the
+  implementation review approve-with-changes on record wording only, fixed in
+  the ticket Resolution, this plan, and the seven-case count. Deliberate, with
+  reasons: an I/O error reading another programme's claims fails closed (non-zero
+  exit, nothing written); no `next:` line after a pause refusal, because `next
+  --from` parks on the same paused map.
 
 ## Full reviews (reference)
 - Round 1 (first body): tui approve-with-changes (22.6k tokens, 49 s); backend approve-with-changes (50.8k, 73 s); unix approve-with-changes (33.5k, 76 s); rust approve-with-changes (49.0k, 84 s). Findings accepted and applied; the high was the docs exit-8 sentence.
