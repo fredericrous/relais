@@ -381,8 +381,14 @@ struct Candidate {
 }
 
 /// The relay starts and wait runs, under the root store's lock and caps.
-fn start_runs(pass: &RootTick<'_>, judged: &[Judged], relays: &[Relay]) -> Vec<Action> {
-    let mut actions = Vec::new();
+/// The runs this tick may start: each stuck relay that is not a drive
+/// line (a drive line is said once, in `actions`), then each wait.
+fn candidates(
+    pass: &RootTick<'_>,
+    judged: &[Judged],
+    relays: &[Relay],
+    actions: &mut Vec<Action>,
+) -> Vec<Candidate> {
     let mut candidates = Vec::new();
     let skipped = roots_watch_dir(pass.state_dir).join("skipped");
     for relay in relays {
@@ -451,6 +457,12 @@ fn start_runs(pass: &RootTick<'_>, judged: &[Judged], relays: &[Relay]) -> Vec<A
             wait_kind: Some(kind.clone()),
         });
     }
+    candidates
+}
+
+fn start_runs(pass: &RootTick<'_>, judged: &[Judged], relays: &[Relay]) -> Vec<Action> {
+    let mut actions = Vec::new();
+    let candidates = candidates(pass, judged, relays, &mut actions);
     if candidates.is_empty() {
         return actions;
     }
