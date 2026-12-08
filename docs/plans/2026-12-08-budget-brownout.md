@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/t28-budget-brownout
 repos: [relais]
 adrs: [ADR-0097]
@@ -285,5 +285,46 @@ Not piloted: a step rise on the live tick (a scratch state has no priced
 sessions); the tick tests drive it with a seeded ledger instead.
 
 ## Outcome
+
+The orchestrator's ceiling is a graded budget. It warns at 70%; at 85% it
+moves new ticket sessions to sonnet, with their runs capped at the
+implementation tier; at 95% it moves the driver and the large event model;
+at 100% it stops only on billed spend. The local host's budget is USD 370
+of priced tokens a day. Overrides, the budget hold with a next-day retry,
+and cost estimates are built and tested. All phases shipped in this branch.
+Carried, not built: a rate-limit signal; interactive spawns in the spend
+(follow-ups f51); a live step rise on the real tick (the tests seed one
+instead).
+
+## Implementation review
+
+Implementation review (opus) plus the declared profiles backend, lang:rust,
+unix and tui (sonnet), in four rounds on the committed tree.
+
+- Round 1 (tree 1ee0fec2): every reviewer said approve-with-changes.
+  - Implementation review raised blockers: the plan record, untested
+    claims, doc comments on the wrong items, a flag argument, swallowed
+    errors, wildcard matches, an output parameter and placeholder names.
+    It also raised reset_step against the step-only-rises rule.
+  - Backend: a lost page on a failed append, and tests that bypassed
+    `tick_budget`.
+  - TUI: wording and width. Unix: the env-var case and the reset error.
+  - All fixed in d06233a16.
+- Round 2 (tree 96ecd628): rust and backend approved. Implementation
+  review and tui approved with changes: the hold decision as one pure
+  function with a test of every case, one name, `over` on real spend in
+  reset_step, the torn record against the Behaviour, and quotes. Fixed in
+  the round-2 commit.
+- Round 3 (tree 2d742ff0): implementation review, rust and unix approved.
+  Backend and tui approved, with three stderr messages that no longer
+  matched the code; fixed in the next commit.
+- Round 4 (tree f5d77125): all five approved, with no findings.
+- Carried as low, not changed: the `o` closure name in `Resolved::of`;
+  drive and resume read a torn record as downshift silently (the tick's
+  line is the notice); the unreadable-file line passes 80 columns once it
+  holds a path.
+- For the person: `start --ceiling-micros` may lower a step mid-day. That
+  is an exception to "a step is undone only by the day changing", recorded
+  in the Decision log; the PR raises it.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix,codex body-sha=5eedfbe41161 -->
