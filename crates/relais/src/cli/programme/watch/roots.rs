@@ -45,10 +45,11 @@ fn roots_watch_dir(state_dir: &Path) -> PathBuf {
     rules::watch_dir(state_dir).join("roots")
 }
 
-/// A pass-level failure: it names no session, and makes the tick exit 1.
+/// A pass-level failure: it names no session (the line reads `failed
+/// root pass: …`), and makes the tick exit 1.
 fn pass_failed(why: String) -> Action {
     Action::Failed {
-        session: "-".into(),
+        session: "root pass".into(),
         why,
         next: "the next tick tries again".into(),
     }
@@ -86,6 +87,8 @@ pub(super) fn tick(pass: &RootTick<'_>) -> Vec<Action> {
         );
         return actions;
     }
+    // Running again: a later stop says its lines afresh.
+    let _ = std::fs::remove_file(roots_watch_dir(pass.state_dir).join("would.txt"));
     for one in judged.iter().filter(|one| one.plan == Plan::Resume) {
         actions.extend(resume(pass, one));
     }
@@ -338,8 +341,9 @@ fn resume(pass: &RootTick<'_>, one: &Judged) -> Vec<Action> {
         Decision::Waiting { .. } => Vec::new(),
         Decision::GaveUp { stamp } if stamp.gave_up_at.is_some() => Vec::new(),
         Decision::GaveUp { mut stamp } => {
-            // The stamp first: a crash before the append loses the page,
-            // and the give-up is never said twice.
+            // The stamp first, so the give-up is never said twice; an
+            // append that fails takes it back, so the next tick pages.
+            let before = stamp;
             stamp.gave_up_at = Some(pass.now);
             if let Err(error) = rules::write_stamp(&stamp_file, &stamp) {
                 return failed(error.to_string());
@@ -355,9 +359,11 @@ fn resume(pass: &RootTick<'_>, one: &Judged) -> Vec<Action> {
                 &session,
                 &reason,
             ) {
-                actions.extend(failed(format!(
-                    "session_given_up not appended, so not paged: {error}"
-                )));
+                let restored = rules::write_stamp(&stamp_file, &before);
+                actions.extend(failed(match restored {
+                    Ok(()) => format!("not paged, retried next tick: {error}"),
+                    Err(again) => format!("not paged, and not retried: {error}; {again}"),
+                }));
             }
             actions
         }
@@ -518,6 +524,8 @@ fn skip_once(state_dir: &Path, key: &str) -> bool {
     }
     match std::fs::create_dir_all(&skipped).and_then(|()| std::fs::write(&marker, "")) {
         Ok(()) => true,
+        // Said again next tick, deliberately: a failure that lasts stays
+        // in sight.
         Err(error) => {
             eprintln!("relais: could not write {}: {error}", marker.display());
             true
@@ -582,10 +590,11 @@ fn start_runs(pass: &RootTick<'_>, judged: &[Judged], relays: &[Relay]) -> Vec<A
                         actions.push(Action::Failed {
                             session: candidate.session.clone(),
                             why: format!(
-                                "{} spawns failed for {}; nothing starts it again",
-                                entry.attempts, candidate.key
+                                "its {} run failed to start {} times; nothing starts it again",
+                                candidate.event_kind().word(),
+                                entry.attempts
                             ),
-                            next: format!("look at {}", store_path.display()),
+                            next: resume_hint(&candidate.session, Some(&candidate.cwd)),
                         });
                         if let Err(error) = store.write(&store_path) {
                             actions.push(pass_failed(format!("{}: {error}", store_path.display())));
@@ -599,15 +608,20 @@ fn start_runs(pass: &RootTick<'_>, judged: &[Judged], relays: &[Relay]) -> Vec<A
         if started >= drive::RUNS_PER_PASS
             || drive::runs_in_day(&store.events, pass.now) >= drive::RUNS_PER_DAY
         {
-            capped.push(format!("root run {}: over the run cap", candidate.key));
+            capped.push(format!(
+                "held back {} run for {}: over the run cap",
+                candidate.event_kind().word(),
+                candidate.session
+            ));
             continue;
         }
         let model = match candidate.purpose {
             Purpose::Relay => None,
             Purpose::Wait { .. } => wait_model.clone(),
         };
-        let action = start_one(pass, &mut store, &store_path, &candidate, attempts, model);
-        if !action.failed() {
+        let (action, spawned) =
+            start_one(pass, &mut store, &store_path, &candidate, attempts, model);
+        if spawned {
             started += 1;
         }
         actions.push(action);
@@ -617,7 +631,7 @@ fn start_runs(pass: &RootTick<'_>, judged: &[Judged], relays: &[Relay]) -> Vec<A
 }
 
 /// Writes the candidate's key `pending` (counting this attempt), then
-/// spawns its run.
+/// spawns its run. Returns the action, and whether a run was spawned.
 fn start_one(
     pass: &RootTick<'_>,
     store: &mut Store,
@@ -625,11 +639,14 @@ fn start_one(
     candidate: &Candidate,
     attempts: u32,
     model: Option<String>,
-) -> Action {
-    let failed = |why: String| Action::Failed {
-        session: candidate.session.clone(),
-        why,
-        next: format!("{} is retried next tick", candidate.key),
+) -> (Action, bool) {
+    let failed = |why: String| {
+        let action = Action::Failed {
+            session: candidate.session.clone(),
+            why,
+            next: "retried next tick".into(),
+        };
+        (action, false)
     };
     let run = match session::new_session_id() {
         Ok(run) => run,
@@ -685,20 +702,21 @@ fn start_one(
         entry.pid = running.pid();
         entry.process_start = entry.pid.and_then(greenlift_core::procs::start_time);
     }
-    if let Err(error) = store.write(store_path) {
-        // The run started but reads pending: the next tick would start a
-        // second one. Say which run started.
-        return Action::Failed {
+    // Written twice at most: a run that started but reads pending would be
+    // started again by the next tick.
+    if let Err(error) = store.write(store_path).or_else(|_| store.write(store_path)) {
+        let action = Action::Failed {
             session: candidate.session.clone(),
             why: format!("run {run} started but was not recorded: {error}"),
             next: format!(
-                "mark {} started in {} by hand",
+                "the next tick may start a second run; set {:?} to \"started\" in {}",
                 candidate.key,
                 store_path.display()
             ),
         };
+        return (action, true);
     }
-    match &candidate.purpose {
+    let action = match &candidate.purpose {
         Purpose::Wait { kind } => Action::Handed {
             session: candidate.session.clone(),
             kind: kind.clone(),
@@ -709,5 +727,6 @@ fn start_one(
             run,
             cwd: candidate.cwd.clone(),
         },
-    }
+    };
+    (action, true)
 }

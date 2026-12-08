@@ -1316,9 +1316,12 @@ fn a_relay_whose_spawn_fails_is_retried_three_times_then_said_once() {
     let out = tick();
     let stderr = text(&out.stderr);
     assert!(
-        stderr.contains("3 spawns failed for relay:"),
+        stderr.contains(&format!(
+            "failed {relay}: its relay run failed to start 3 times; nothing starts it again"
+        )),
         "given up once: {stderr}"
     );
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
     let out = tick();
     assert!(
         !text(&out.stderr).contains(relay),

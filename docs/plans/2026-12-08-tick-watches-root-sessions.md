@@ -120,8 +120,8 @@ one `would <action> <id>` stderr line each, never in `actions.log`):
   person's). A prompt `resume <repo> <slug> drive: …` is skipped and said
   once (`skipped relay <id>: a drive line, the tick drives it`): t27's
   `drive --all` drives every approved programme, so a second driver would
-  duplicate it. The skip is keyed `relay:<id>:<failure time>` in the root
-  store too, so it is said once. Any other prompt starts one fresh `claude -p <prompt>` in the
+  duplicate it. A marker named for `relay:<id>:<failure time>` under
+  `watch/roots/skipped/` marks the skip said, outside the root store. Any other prompt starts one fresh `claude -p <prompt>` in the
   failure's cwd, with bypass permissions, detached, keyed
   `relay:<id>:<failure time>` in the root store, so once per line.
 - **Alive, detached, `waiting`:** one model run (the large model, as for a
