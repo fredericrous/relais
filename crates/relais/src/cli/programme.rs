@@ -1267,8 +1267,12 @@ pub(crate) fn claim_command(
         return Ok(CliOutcome::NeedsDecision);
     }
     if let Some(held) = paused {
-        eprintln!("{}", paused_line(slug, &held));
-        return Ok(CliOutcome::NeedsDecision);
+        // A pause stops new work. A session already on its ticket refreshes
+        // its own live work claim and goes on (fleet-orchestrator t29).
+        if !holds_live_work_claim(&store, &state, id, &session, now)? {
+            eprintln!("{}", paused_line(slug, &held));
+            return Ok(CliOutcome::NeedsDecision);
+        }
     }
     let repo = &state.repo;
     if !state.open.contains_key(id) {
@@ -1438,6 +1442,25 @@ fn holds_own_claim(
     Ok(holds.get(id).is_some_and(|hold| {
         matches!(&hold.holder, claim::Holder::Session { id: holder, .. } if holder == session)
     }))
+}
+
+/// Whether `session` holds ticket `id` of `state`'s programme as a live `work`
+/// claim that no session's end has released. `claims_of` ignores the work
+/// claims of an ended session, so a tombstone keeps a paused map from
+/// reviving them. `holds_own_claim` is left as it is: it also matches a
+/// `handoff` and decides whether the board is asked.
+fn holds_live_work_claim(
+    store: &claim::Store,
+    state: &claim::ProgrammeState,
+    id: &str,
+    session: &str,
+    now: i64,
+) -> Result<bool, CliError> {
+    let claims = store.claims_of(session, now).map_err(claim_io)?;
+    Ok(claims
+        .live
+        .iter()
+        .any(|live| live.key == state.key && live.id == id && live.claim.kind == claim::Kind::Work))
 }
 
 /// Asks greenbelay's board, once, who works on `keys` (see

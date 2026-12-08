@@ -49,7 +49,8 @@ invalid block authorises nothing. An optional `pause = { reason = "why",
 until = "YYYY-MM-DD" }` key holds the programme back: `until` is a day, or a
 ticket as `<repo>:<slug>/<id>` that lifts the pause when it reads closed on
 its origin (a repository that cannot be read keeps it). While it holds, no
-tool lists the programme as ready, `claim` exits 8, and `next --from` parks.
+tool lists the programme as ready, `claim` exits 8 except for a session's
+refresh of its own live work claim, which exits 0, and `next --from` parks.
 
 A ticket, `<id>.md` (the id is the file stem, for example `t03-storage`):
 
