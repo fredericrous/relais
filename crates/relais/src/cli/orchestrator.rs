@@ -167,9 +167,8 @@ fn start(state_dir: &Path, ceiling_micros: Option<i64>) -> Result<CliOutcome, Cl
 fn reset_or_say(state_dir: &Path, day: &str, spend: i64, limit: i64) -> Result<(), CliError> {
     let reset = reset_step(state_dir, day, spend, limit);
     if reset.is_err() {
-        eprintln!(
-            "relais: the new figure is in force, but today's step was not reset; run start again"
-        );
+        eprintln!("relais: the new figure is in force, but today's step was not reset");
+        eprintln!("run again: relais orchestrator start --ceiling-micros {limit}");
     }
     operational(reset, "orchestrator start: budget.json")
 }
@@ -188,7 +187,14 @@ fn reset_step(state_dir: &Path, day: &str, spend: i64, limit: i64) -> std::io::R
         budget::Stored::Unreadable(_) => (budget::Step::Normal, None, false),
     };
     let after = budget::step_for(spend, limit);
-    if after != before {
+    if !pages {
+        eprintln!(
+            "budget step: reset to {} (USD {:.2} of {:.2})",
+            after.word(),
+            orch::usd(spend),
+            orch::usd(limit)
+        );
+    } else if after != before {
         eprintln!(
             "budget step: {} -> {} (USD {:.2} of {:.2})",
             before.word(),
@@ -476,7 +482,7 @@ fn step_budget(state_dir: &Path, deployment: &budget::Deployment, spend: &Spend,
     }
     if let budget::Stored::Unreadable(why) = &stored {
         eprintln!(
-            "relais: {} unreadable ({why}); today's step is measured again, no alert sent",
+            "relais: {} unreadable ({why}); today's step holds at downshift or higher, no alert sent",
             budget::state_path(state_dir).display()
         );
     }
