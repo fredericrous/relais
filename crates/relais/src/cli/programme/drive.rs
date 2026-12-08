@@ -1674,6 +1674,7 @@ mod tests {
             now: 0,
             open: ["t1", "t2", "t3"].map(str::to_string).into(),
             closed: BTreeSet::new(),
+            titles: BTreeMap::new(),
             status: Some(MapStatus::Approved),
             running: BTreeSet::new(),
             evented: BTreeSet::new(),
