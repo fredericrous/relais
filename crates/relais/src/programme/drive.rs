@@ -289,8 +289,15 @@ pub fn decide(entry: Option<&Entry>, seen: &dyn Fn(&Entry) -> RunSeen) -> Decisi
     };
     match (entry.state, seen(entry)) {
         (RunState::Pending, RunSeen::NeverRan) => Decision::Run,
-        (_, RunSeen::Failed) if entry.attempts < MAX_ATTEMPTS => Decision::Retry,
-        _ => Decision::Skip,
+        (RunState::Pending | RunState::Started, RunSeen::Failed)
+            if entry.attempts < MAX_ATTEMPTS =>
+        {
+            Decision::Retry
+        }
+        // Attempts spent, a run that is fine, or a started run read as never
+        // run (which `seen` reports as failed instead).
+        (RunState::Pending | RunState::Started, RunSeen::Failed | RunSeen::Fine)
+        | (RunState::Started, RunSeen::NeverRan) => Decision::Skip,
     }
 }
 
@@ -581,6 +588,9 @@ mod tests {
         let pending = entry(RunState::Pending, 0);
         assert_eq!(decide(Some(&pending), &never), Decision::Run);
         assert_eq!(decide(Some(&pending), &fine), Decision::Skip);
+        // A pending run that did execute and failed is retried like a started one.
+        let failed = |_: &Entry| RunSeen::Failed;
+        assert_eq!(decide(Some(&pending), &failed), Decision::Retry);
     }
 
     #[test]

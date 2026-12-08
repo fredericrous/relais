@@ -800,3 +800,94 @@ fn a_retry_whose_spawn_fails_keeps_its_count() {
         assert_eq!(entry["state"], "started", "{store}");
     }
 }
+
+/// The session id of t1's launch, and the programme's state directory.
+fn t1_launch(world: &World) -> (String, PathBuf) {
+    let launches = world.state.join("launches");
+    let session = std::fs::read_dir(&launches)
+        .expect("launches")
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+        .find(|e| std::fs::read_to_string(e.path()).is_ok_and(|t| t.contains("DONE 11")))
+        .map(|e| {
+            e.path()
+                .file_stem()
+                .expect("stem")
+                .to_string_lossy()
+                .into_owned()
+        })
+        .expect("t1's result");
+    let state_dir = std::fs::read_dir(world.state.join("drive"))
+        .expect("drive")
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.is_dir())
+        .expect("programme state dir");
+    (session, state_dir)
+}
+
+#[test]
+fn a_pending_run_that_executed_is_marked_started_and_not_rerun() {
+    let world = World::new("promote");
+    assert!(world.drive(&[]).status.success());
+    world.wait_for_results(3);
+    let (t1, state_dir) = t1_launch(&world);
+    let run = "00000000-0000-4000-8000-0000000000aa";
+    let runs = state_dir.join("runs");
+    std::fs::create_dir_all(&runs).expect("runs dir");
+    std::fs::write(runs.join(format!("{run}.exit")), "0\n").expect("exit");
+    std::fs::write(
+        runs.join(format!("{run}.json")),
+        format!(
+            r#"{{"type":"result","is_error":false,"session_id":"{run}","result":"DONE none"}}"#
+        ),
+    )
+    .expect("result");
+    edit_store(&world, |store| {
+        store["events"][&t1] = serde_json::json!({
+            "session": run, "state": "pending", "kind": "done", "ticket": "t1",
+            "started_at": 0, "pid": null, "process_start": null
+        });
+    });
+    let out = world.drive(&[]);
+    assert!(
+        !text(&out.stdout).contains("event done t1"),
+        "{}",
+        text(&out.stdout)
+    );
+    let store: Value = serde_json::from_str(
+        &std::fs::read_to_string(state_dir.join("events.json")).expect("store"),
+    )
+    .expect("json");
+    assert_eq!(store["events"][&t1]["state"], "started", "{store}");
+}
+
+#[test]
+fn a_started_run_with_no_end_and_no_process_is_retried() {
+    let world = World::new("noend");
+    assert!(world.drive(&[]).status.success());
+    world.wait_for_results(3);
+    let (t1, state_dir) = t1_launch(&world);
+    let lost = "00000000-0000-4000-8000-0000000000bb";
+    edit_store(&world, |store| {
+        store["events"][&t1] = serde_json::json!({
+            "session": lost, "state": "started", "kind": "done", "ticket": "t1",
+            "started_at": 0, "pid": null, "process_start": null
+        });
+    });
+    let out = world.drive(&[]);
+    let stdout = text(&out.stdout);
+    assert!(
+        stdout.contains("the last run failed, starting another"),
+        "{stdout}"
+    );
+    let store: Value = serde_json::from_str(
+        &std::fs::read_to_string(state_dir.join("events.json")).expect("store"),
+    )
+    .expect("json");
+    assert_eq!(store["events"][&t1]["attempts"], 2, "{store}");
+    assert_eq!(
+        store["events"][&t1]["earlier"][0]["session"], lost,
+        "{store}"
+    );
+}

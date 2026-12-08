@@ -222,6 +222,16 @@ Rollback: the stop file halts the tick; reverting phase 3 and running
   - earlier runs are stored as named `{session, started_at}` objects.
   Noted: nothing deletes a run's files under `runs/`, so a started entry
   always finds them until the 7-day sweep drops it.
+- F4b delta 3: implementation-review and unix approve; backend and
+  lang:rust approve-with-changes. Fixed: the `Decision` matches list every
+  arm; a `pending` key whose run executed is marked started at the start of
+  a pass. New tests cover that, a pending run that failed (retried), and a
+  started run with no end and no process (retried, its session kept in
+  `earlier`). Carried: a failed `defer` must not be retried (both callers
+  return its error); a spawn that errs after its shell ran could leave an
+  uncounted child (`spawn_detached` reports no pid only when the shell
+  printed none). Verification: `--test programme_drive` 19 passed, `--lib
+  programme::drive` passed.
 - Live proof, 2026-12-08, with real `claude -p` on a scratch programme
   (`/private/tmp/claude-501/t27-live`, its own state and slot directories,
   a local bare origin, hand passes of the built binary with

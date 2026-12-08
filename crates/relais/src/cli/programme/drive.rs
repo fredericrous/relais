@@ -336,12 +336,34 @@ fn pass(
 
 impl Pass<'_> {
     fn steps(&mut self, repo_dir: &Path) -> Result<(), CliError> {
+        self.promote_executed()?;
         self.read_launches()?;
         self.read_frontier()?;
         self.start_ready()?;
         self.add_drained();
         self.run_events(repo_dir)?;
         self.settle()
+    }
+
+    /// A `pending` key whose run did execute (the pass died, or its write
+    /// failed, after the spawn) is marked started, so it is judged, held and
+    /// swept like any started run.
+    fn promote_executed(&mut self) -> Result<(), CliError> {
+        if self.dry_run {
+            return Ok(());
+        }
+        let runs_dir = self.own_dir.join("runs");
+        let mut promoted = false;
+        for entry in self.events.events.values_mut() {
+            if entry.state == RunState::Pending && run_seen(entry, &runs_dir) != RunSeen::NeverRan {
+                entry.state = RunState::Started;
+                promoted = true;
+            }
+        }
+        if promoted {
+            self.events.write(&self.store_path).map_err(io_error)?;
+        }
+        Ok(())
     }
 
     fn run(&self, parts: &[&str], tail: &[&str]) -> Result<Ran, CliError> {
@@ -732,7 +754,9 @@ impl Pass<'_> {
                 });
                 (entry.attempts + 1, earlier)
             }
-            (Some(entry), _) => (entry.attempts, entry.earlier.clone()),
+            (Some(entry), Decision::Run | Decision::Skip) => {
+                (entry.attempts, entry.earlier.clone())
+            }
         };
         self.events.events.insert(
             event.key.clone(),
