@@ -87,14 +87,15 @@ fn one(files: &Files, answers: Vec<Posted>) -> (Ran, Vec<Value>) {
 /// another test spawns at that moment holds a copy of the descriptor until
 /// it execs (see `LockFile`), so a released lock can briefly read as busy.
 fn unbusy(mut notify: impl FnMut() -> Ran) -> Ran {
-    for _ in 0..100 {
+    // The window is a fork-to-exec: yielding outlasts it, no clock needed.
+    for _ in 0..100_000 {
         let ran = notify();
         if !ran.busy {
             return ran;
         }
-        std::thread::sleep(std::time::Duration::from_millis(10));
+        std::thread::yield_now();
     }
-    panic!("the notify lock stayed busy for a second")
+    panic!("the notify lock stayed busy")
 }
 
 fn offset(files: &Files) -> u64 {
