@@ -78,9 +78,23 @@ fn one(files: &Files, answers: Vec<Posted>) -> (Ran, Vec<Value>) {
         })
     };
     let webhook = Webhook::Ready(WebhookUrl(URL.into()));
-    let ran = run(files, &webhook, &make, clock(), &args(), None);
+    let ran = unbusy(|| run(files, &webhook, &make, clock(), &args(), None));
     let posted = bodies.borrow().clone();
     (ran, posted)
+}
+
+/// Runs `notify` until it takes its lock. The lock is a `flock`: a process
+/// another test spawns at that moment holds a copy of the descriptor until
+/// it execs (see `LockFile`), so a released lock can briefly read as busy.
+fn unbusy(mut notify: impl FnMut() -> Ran) -> Ran {
+    for _ in 0..100 {
+        let ran = notify();
+        if !ran.busy {
+            return ran;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("the notify lock stayed busy for a second")
 }
 
 fn offset(files: &Files) -> u64 {
@@ -384,7 +398,7 @@ fn curl_pages_once_through_run_and_a_500_keeps_the_cursor() {
     let make =
         move |_url: WebhookUrl| -> Box<dyn Poster> { Box::new(loopback(&url, bodies.clone())) };
     let webhook = Webhook::Ready(WebhookUrl(URL.into()));
-    let tick = |files: &Files| run(files, &webhook, &make, clock(), &args(), None);
+    let tick = |files: &Files| unbusy(|| run(files, &webhook, &make, clock(), &args(), None));
     tick(&files);
     append(&files, &held("t1", "2026-12-08T10:00:00+00:00"));
     assert_eq!(tick(&files).paged, 1, "one POST");
@@ -396,7 +410,7 @@ fn curl_pages_once_through_run_and_a_500_keeps_the_cursor() {
     assert!(ran.failed && ran.paged == 0);
     assert_eq!(offset(&files), before, "the 500 keeps the cursor");
     let day = NaiveDate::from_ymd_opt(2026, 12, 6).expect("day");
-    let forced = run(&files, &webhook, &make, clock(), &args(), Some(day));
+    let forced = unbusy(|| run(&files, &webhook, &make, clock(), &args(), Some(day)));
     assert_eq!(forced.paged, 1, "the kept line pages first");
     assert_eq!(forced.digest, DigestOutcome::Posted);
     let state = read_state(&files.state).expect("read").expect("state");
