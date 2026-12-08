@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use greenlift_core::fsutil::write_atomic;
 use greenlift_core::procs::LockFile;
+use relais::programme::budget;
 use relais::programme::drive::{self, Entry, EventKind, RunState, Store};
 use relais::programme::launch::{self as session, record, Launch, Launcher, Resume, Resumer};
 use relais::programme::session_state::{self, Marker, Record};
@@ -29,6 +30,9 @@ pub(super) struct RootTick<'a> {
     pub(super) resumer: &'a dyn Resumer,
     pub(super) launcher: &'a dyn Launcher,
     pub(super) now: i64,
+    /// The day's budget step (t28): past `DownshiftAll`, resumes and wait
+    /// runs move to the cheaper model, as the driver's do.
+    pub(super) budget_step: budget::Step,
 }
 
 /// One judged root session.
@@ -406,6 +410,15 @@ fn spawn_resume(pass: &RootTick<'_>, session: &str, cwd: Option<PathBuf>) -> Vec
         session: session.to_string(),
         cwd: cwd.clone(),
         prompt: roots::resume_prompt(pass.now),
+        // The session's own model, unless the budget moves every model.
+        model: pass.budget_step.moves_all().then(|| {
+            budget::moved_model(
+                pass.budget_step,
+                budget::DEFAULT_MODEL,
+                &budget::Resolved::default(),
+            )
+            .0
+        }),
         permission_mode: "bypassPermissions".into(),
         output_stem: outputs.join(format!("{session}-{}", pass.now)),
     };
@@ -552,7 +565,11 @@ fn start_runs(pass: &RootTick<'_>, judged: &[Judged], relays: &[Relay]) -> Vec<A
     {
         let env = |name: &str| std::env::var(name).ok();
         match drive::model_for(EventKind::Waiting, &env) {
-            Ok(model) => wait_model = Some(model),
+            Ok(model) => {
+                wait_model = Some(
+                    budget::moved_model(pass.budget_step, &model, &budget::Resolved::default()).0,
+                );
+            }
             Err(error) => {
                 actions.push(pass_failed(format!("no model for the wait runs: {error}")));
                 candidates.retain(|candidate| matches!(candidate.purpose, Purpose::Relay));
@@ -694,6 +711,8 @@ fn start_one(
         cwd: candidate.cwd.clone(),
         brief: candidate.brief.clone(),
         model,
+        // No relais tier cap, as for t27's event runs.
+        budget_cap: None,
         permission_mode: "bypassPermissions".into(),
         result_file: record::result_path(&runs, &run),
     };

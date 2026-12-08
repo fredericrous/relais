@@ -405,6 +405,7 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
             resumer: &resumer,
             launcher: &resumer,
             now,
+            budget_step,
         };
         for action in roots::tick(&pass) {
             eprintln!("{}", action.line());

@@ -207,6 +207,9 @@ command exit 1, as a driver's does today.
   no run cap and no spend.
 - 2026-12-08 — The wait runs' model is resolved once per pass: a bad
   setting fails once and holds back only the wait runs.
+- 2026-12-08 — Rebased on t28's budget brownout: past `DownshiftAll` a
+  root resume and a wait run move to the cheaper model, as the driver's
+  do; root launches carry no relais tier cap, as t27's event runs.
 
 ## Record
 
