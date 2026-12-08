@@ -1215,26 +1215,39 @@ fn a_root_session_resumed_on_every_step_is_given_up_once() {
     assert_eq!(world.log().lines().count(), 1);
 }
 
-/// A `sleep` with no controlling terminal (a new session, by perl's
-/// `setsid`), as a headless `claude -p` runs; killed when the world drops.
-fn detached_sleep(world: &mut World) -> Option<u32> {
-    let child = Command::new("perl")
-        .args(["-MPOSIX", "-e", "POSIX::setsid(); exec 'sleep', '300'"])
-        .stdin(Stdio::null())
-        .spawn()
-        .ok()?;
-    let pid = child.id();
-    world.children.push(child);
-    // Wait for the exec, so the start time read is the sleep's.
-    std::thread::sleep(Duration::from_millis(200));
-    Some(pid)
+impl World {
+    /// A `sleep` with no controlling terminal (a new session, by perl's
+    /// `setsid`), as a headless `claude -p` runs; killed when the world
+    /// drops. `None` when perl is missing or the process never execs.
+    fn detached_pid(&mut self) -> Option<u32> {
+        let child = Command::new("perl")
+            .args(["-MPOSIX", "-e", "POSIX::setsid(); exec 'sleep', '300'"])
+            .stdin(Stdio::null())
+            .spawn()
+            .ok()?;
+        let pid = child.id();
+        self.children.push(child);
+        // Polls until the exec, which comes after the setsid.
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while std::time::Instant::now() < deadline {
+            let comm = Command::new("ps")
+                .args(["-o", "comm=", "-p", &pid.to_string()])
+                .output()
+                .ok()?;
+            if text(&comm.stdout).trim().ends_with("sleep") {
+                return Some(pid);
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        None
+    }
 }
 
 #[test]
 fn a_waiting_headless_session_is_handed_to_one_model_run() {
     let mut world = World::new("root-wait");
-    let Some(pid) = detached_sleep(&mut world) else {
-        eprintln!("skipped: no perl");
+    let Some(pid) = world.detached_pid() else {
+        eprintln!("skipped: no detached process (perl)");
         return;
     };
     let start = greenlift_core::procs::start_time(pid).expect("start time");
