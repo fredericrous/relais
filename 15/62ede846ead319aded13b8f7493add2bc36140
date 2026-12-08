@@ -1,0 +1,20 @@
+greengate-provenance-v1
+commit 4fbd088d74c4a47386071df413e45c18475e325d
+tree 1562ede846ead319aded13b8f7493add2bc36140
+canon 18ca918f4917f7bb241dc9e0dd63202bb85068ae
+patch 4e823a852f74d447f28a349b76d5a9840ff093a8
+plan docs/plans/2026-12-08-tick-watches-root-sessions.md 2423d4d8ca7bfa6f4ea581b0183bf58e86aa50617a4bc30202332195b2f22d74
+review reviewed 2ce1b71627b798bf5cb734e8da43c694d339f9f92945bc8ed5783f1966b748ce
+code-review backend reviewed 2ce1b71627b798bf5cb734e8da43c694d339f9f92945bc8ed5783f1966b748ce
+code-review lang:rust reviewed 2ce1b71627b798bf5cb734e8da43c694d339f9f92945bc8ed5783f1966b748ce
+code-review unix reviewed 2ce1b71627b798bf5cb734e8da43c694d339f9f92945bc8ed5783f1966b748ce
+code-review tui reviewed 2ce1b71627b798bf5cb734e8da43c694d339f9f92945bc8ed5783f1966b748ce
+preview not-required
+producer greenbelay 6.27.1
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABA7ngk1zbI6J85wb/DFLZhPtIBgwY87edCYJdd3uXeod
+k/sbREYX8nVP59gY5b+Ljr9jwY6RIBkXr5L+XsxeKKCw==
+-----END SSH SIGNATURE-----
