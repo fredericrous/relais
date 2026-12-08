@@ -74,11 +74,15 @@ pub fn judge(record: &Record, probes: &Probes) -> Liveness {
     }
 }
 
-/// Whether a terminal is attached: the line's `entrypoint` is `cli`; any
-/// other entrypoint is detached; with none, `tty` answers (a live process's
-/// controlling terminal), and with no answer it counts as attached, so it is
-/// left alone.
+/// Whether a terminal is attached: the line's `entrypoint` is `cli`, or a
+/// live process has a controlling terminal (`tty`; a `claude` started in a
+/// terminal from a shell that inherited `CLAUDE_CODE_ENTRYPOINT=sdk-cli`
+/// registers as `sdk-cli`); any other entrypoint is detached; with no
+/// entrypoint and no tty answer it counts as attached, so it is left alone.
 pub fn attached(record: &Record, tty: Option<bool>) -> bool {
+    if tty == Some(true) {
+        return true;
+    }
     match record.entrypoint.as_deref() {
         Some(entrypoint) => entrypoint == "cli",
         None => tty.unwrap_or(true),
@@ -324,7 +328,12 @@ mod tests {
     #[test]
     fn a_terminal_is_attached_by_entrypoint_then_tty() {
         assert!(attached(&record("idle", Some("cli")), Some(false)));
-        assert!(!attached(&record("idle", Some("sdk-cli")), Some(true)));
+        assert!(
+            attached(&record("idle", Some("sdk-cli")), Some(true)),
+            "a tty wins over an inherited entrypoint"
+        );
+        assert!(!attached(&record("idle", Some("sdk-cli")), Some(false)));
+        assert!(!attached(&record("idle", Some("sdk-cli")), None));
         assert!(!attached(&record("idle", None), Some(false)));
         assert!(attached(&record("idle", None), Some(true)));
         assert!(

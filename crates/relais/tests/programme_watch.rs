@@ -1168,3 +1168,49 @@ fn a_stopped_orchestrator_starts_nothing_for_a_root_session() {
     let (out, _) = world.watch_all(&["--end-dead", "--resume"], None);
     assert!(!text(&out.stderr).contains("would"), "said once per stop");
 }
+
+#[test]
+fn a_root_session_resumed_on_every_step_is_given_up_once() {
+    if !pgrep_works() {
+        eprintln!("skipped: no working pgrep");
+        return;
+    }
+    let world = World::new("root-gave-up");
+    let gone = World::gone_pid();
+    world.register_in(gone, world.s(), &world.root.join("alpha"));
+    world.state_line(world.s(), "working", gone, "sdk-cli");
+    world.transcript(60);
+    let resumed = world.watch_dir().join("roots/resumed");
+    std::fs::create_dir_all(&resumed).expect("dir");
+    let ago = now() - 600;
+    let stamp = serde_json::json!({"first_at": ago - 400, "last_at": ago, "count": 3});
+    std::fs::write(resumed.join(world.s()), stamp.to_string()).expect("stamp");
+
+    let (out, _) = world.watch_all(&["--end-dead", "--resume"], None);
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    let cwd = world.root.join("alpha");
+    assert!(
+        stderr.contains(&format!(
+            "gave up root {}: resumed 3 times; resume it with: cd {} && claude --resume {}",
+            world.s(),
+            cwd.display(),
+            world.s()
+        )),
+        "{stderr}"
+    );
+    assert!(world.fake_runs(0).is_empty());
+    let events = world.state.join("orchestrator/events.jsonl");
+    let read_events = || std::fs::read_to_string(&events).unwrap_or_default();
+    let first = read_events();
+    assert_eq!(first.lines().count(), 1, "{first}");
+    let line: Value = serde_json::from_str(first.trim()).expect("event json");
+    assert_eq!(line["kind"], "session_given_up");
+    assert_eq!(line["source"], "root");
+    assert_eq!(line["session"], world.s());
+
+    let (out, _) = world.watch_all(&["--end-dead", "--resume"], None);
+    assert!(!text(&out.stderr).contains("gave up"), "said once");
+    assert_eq!(read_events(), first, "appended once");
+    assert_eq!(world.log().lines().count(), 1);
+}

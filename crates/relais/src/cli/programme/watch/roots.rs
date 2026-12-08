@@ -111,8 +111,10 @@ fn judge_one(session: String, record: Record, registry: Option<&watch::Registry>
             },
         )
     };
-    let tty = match (record.entrypoint.as_deref(), record.pid) {
-        (None, Some(pid)) if same_process => has_tty(pid),
+    // Only a live process has a terminal to read; a dead one is judged by
+    // its line's entrypoint alone.
+    let tty = match record.pid {
+        Some(pid) if same_process && record.entrypoint.as_deref() != Some("cli") => has_tty(pid),
         _ => None,
     };
     let attached = roots::attached(&record, tty);

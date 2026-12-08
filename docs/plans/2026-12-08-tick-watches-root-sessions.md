@@ -165,8 +165,8 @@ command exit 1, as a driver's does today.
 
 ## Phases
 
-- [ ] Phase 1 — rules, readers and acting, one commit series: `crates/relais/src/programme/watch/roots.rs` (root judgement over probe answers, attached, relay cycle parse, drive-line test, root brief and prompt), `crates/relais/src/programme/watch/resume.rs` (ladder parameter, root actions and lines), `crates/relais/src/programme/session_state.rs` (`last_record`), `crates/relais/src/programme/watch.rs` (module), `crates/relais/src/programme/drive.rs` (root store path), `crates/relais/src/programme/orchestrator.rs` (`append_event`), `crates/relais/src/cli/programme/watch.rs` (gather, exclude, act, snapshot), `crates/relais/src/cli/programme/drive.rs` (uses the moved `append_event`); unit tests in those files and integration tests in `crates/relais/tests/programme_watch.rs` with the fake `claude`.
-- [ ] Phase 2 — live proof on scratch sessions (scratch `RELAIS_STATE_DIR` and `XDG_STATE_HOME`, the worktree's binary and plugin); docs: `claude-plugin/skills/programme/SKILL.md` if it names what the tick watches, the ticket's Resolution `docs/programmes/fleet-orchestrator/t21-tick-watches-root-sessions.md`, a release fragment under `changes/`.
+- [x] Phase 1 — rules, readers and acting, one commit series: `crates/relais/src/programme/watch/roots.rs` (root judgement over probe answers, attached, relay cycle parse, drive-line test, root brief and prompt), `crates/relais/src/programme/watch/resume.rs` (ladder parameter, root actions and lines), `crates/relais/src/programme/session_state.rs` (`last_record`), `crates/relais/src/programme/watch.rs` (module), `crates/relais/src/programme/drive.rs` (root store path), `crates/relais/src/programme/orchestrator.rs` (`append_event`), `crates/relais/src/cli/programme/watch.rs` (gather, exclude, act, snapshot), `crates/relais/src/cli/programme/drive.rs` (uses the moved `append_event`); unit tests in those files and integration tests in `crates/relais/tests/programme_watch.rs` with the fake `claude`.
+- [x] Phase 2 — live proof on scratch sessions (scratch `RELAIS_STATE_DIR` and `XDG_STATE_HOME`, the worktree's binary and plugin); docs: `claude-plugin/skills/programme/SKILL.md` if it names what the tick watches, the ticket's Resolution `docs/programmes/fleet-orchestrator/t21-tick-watches-root-sessions.md`, a release fragment under `changes/`.
 
 ## Verification
 
@@ -194,7 +194,28 @@ command exit 1, as a driver's does today.
   tick drives every approved programme each minute.
 - 2026-12-08 — `pgrep -f <id>` also matches a tick run whose brief names
   the id (a wait run): the session reads alive while it runs, which is safe.
+- 2026-12-08 — A live process with a tty is attached whatever its
+  entrypoint: measured, a terminal `claude` started from a shell that
+  inherited `CLAUDE_CODE_ENTRYPOINT=sdk-cli` registers as `sdk-cli`.
+- 2026-12-08 — The CLI side lives in a new `cli/programme/watch/roots.rs`
+  beside `watch.rs`, which was already 875 lines; the skill needs no
+  change (it names no watcher scope).
 - 2026-12-08 — Root rows go to `watch/roots.json`, not `watch`'s stdout,
   so the drive skill's and the tests' row parsing is unchanged.
+
+
+## Record
+
+- Unit: `programme::watch::roots` (judgement table, attached, plan, relay
+  cycle, drive line, relay dir, quoting), `resume.rs` (root ladder 59/60 s
+  and 299/300 s, driver ladder unchanged, golden root lines) → pass.
+- Integration `tests/programme_watch.rs`: dead detached root resumed once
+  then silent in its first minute; attached untouched and listed; stuck
+  relay one fresh session, drive line skipped once; stop prints `would`
+  once and starts nothing; give-up said and appended once → 22 pass.
+- Live (scratch state, real `claude`): killed headless session resumed on
+  the next tick, id kept, second step after 1 min; stuck relay one fresh
+  session; attached tmux session untouched alive and dead; one
+  `actions.log` line each → as expected. Details in the ticket Resolution.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=48566089cf00 -->

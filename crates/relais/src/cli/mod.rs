@@ -751,7 +751,10 @@ pub(crate) enum ProgrammeCommand {
         /// Free the claims of every `dead` session
         #[arg(long)]
         end_dead: bool,
-        /// Resume every `dead` driver with `claude -p --resume`
+        /// Resume every `dead` driver with `claude -p --resume`; with
+        /// `--all`, also act on root sessions (no claim): resume a dead
+        /// detached one, relay a stuck `next:` line, hand a waiting one to a
+        /// model run; an attached one is only listed in `watch/roots.json`
         #[arg(long)]
         resume: bool,
         /// Machine-readable output
