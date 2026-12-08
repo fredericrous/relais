@@ -210,6 +210,18 @@ Rollback: the stop file halts the tick; reverting phase 3 and running
   `--lib programme::drive`, `--bin relais -- programme::drive orchestrator
   install`, `greenlift-core interrupt` and `it programme_skill` passed;
   clippy `-D warnings` clean.
+- F4b delta 2, all four approve-with-changes. Fixed:
+  - a retry whose spawn fails puts its key back as it was (tested);
+  - the decision, not the key's state, says whether a run executed, so a
+    `pending` run that did run and failed is counted;
+  - the retention test runs a second pass;
+  - `defer` records itself only once both handlers are installed;
+  - `tick` prints no watch line when the watch succeeded, and reports a
+    watch error even when a signal stops it;
+  - `run_seen` reads the late exit directly;
+  - earlier runs are stored as named `{session, started_at}` objects.
+  Noted: nothing deletes a run's files under `runs/`, so a started entry
+  always finds them until the 7-day sweep drops it.
 - Live proof, 2026-12-08, with real `claude -p` on a scratch programme
   (`/private/tmp/claude-501/t27-live`, its own state and slot directories,
   a local bare origin, hand passes of the built binary with

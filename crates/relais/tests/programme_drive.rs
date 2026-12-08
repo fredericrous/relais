@@ -747,11 +747,56 @@ fn an_old_event_is_kept_while_its_launch_is_listed() {
             entry["started_at"] = serde_json::json!(0);
         }
     });
-    let out = world.drive(&[]);
-    let stdout = text(&out.stdout);
-    for word in ["event done", "event ended", "event held"] {
-        assert!(!stdout.contains(word), "{stdout}");
+    // Two passes: the first sweeps (old keys go unless still listed), the
+    // second would start the events again had their keys gone.
+    for _ in 0..2 {
+        let out = world.drive(&[]);
+        let stdout = text(&out.stdout);
+        for word in ["event done", "event ended", "event held"] {
+            assert!(!stdout.contains(word), "{stdout}");
+        }
     }
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!(world.ticket_runs(), 3, "{}", world.runs());
+}
+
+#[test]
+fn a_retry_whose_spawn_fails_keeps_its_count() {
+    let world = World::new("respawn");
+    assert!(world.drive(&[]).status.success());
+    world.wait_for_results(3);
+    let dir = world.map_dir();
+    let mut failing = world.command(&["drive", "p", "--dir", dir.to_str().expect("utf8")]);
+    failing.env("FAKE_FAIL_RUNS", "1");
+    assert!(failing.output().expect("runs").status.success());
+    world.wait_for_run_exits(3);
+    // No `claude` to spawn: every retry fails to start.
+    let mut broken = world.command(&["drive", "p", "--dir", dir.to_str().expect("utf8")]);
+    broken.env("PATH", "/usr/bin:/bin");
+    let out = broken.output().expect("runs");
+    assert!(
+        text(&out.stdout).contains("failed event"),
+        "{}",
+        text(&out.stdout)
+    );
+    let store_dir = std::fs::read_dir(world.state.join("drive"))
+        .expect("drive")
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.is_dir())
+        .expect("programme state dir");
+    let store: Value = serde_json::from_str(
+        &std::fs::read_to_string(store_dir.join("events.json")).expect("store"),
+    )
+    .expect("json");
+    let events = store["events"].as_object().expect("events");
+    let tickets: Vec<&Value> = events
+        .values()
+        .filter(|entry| !entry["ticket"].is_null())
+        .collect();
+    assert_eq!(tickets.len(), 3, "{store}");
+    for entry in tickets {
+        assert_eq!(entry["attempts"], 1, "{store}");
+        assert_eq!(entry["state"], "started", "{store}");
+    }
 }

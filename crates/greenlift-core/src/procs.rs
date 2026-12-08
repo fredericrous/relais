@@ -2361,7 +2361,7 @@ pub mod interrupt {
         }
 
         pub(super) fn defer() -> io::Result<()> {
-            if DEFERRED.swap(true, Ordering::SeqCst) {
+            if DEFERRED.load(Ordering::SeqCst) {
                 return Ok(());
             }
             for signal in [libc::SIGINT, libc::SIGTERM] {
@@ -2389,6 +2389,7 @@ pub mod interrupt {
                     }
                 }
             }
+            DEFERRED.store(true, Ordering::SeqCst);
             Ok(())
         }
 

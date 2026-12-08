@@ -17,7 +17,7 @@ use std::process::Command;
 
 use relais::programme::claim;
 use relais::programme::drive::{
-    self, Decision, Entry, Event, EventKind, LaunchRow, RunSeen, RunState, Store,
+    self, Decision, Entry, Event, EventKind, LaunchRow, PastRun, RunSeen, RunState, Store,
 };
 use relais::programme::launch::record;
 use relais::programme::launch::{self as session, ClaudeCode, Launch, Launcher};
@@ -166,13 +166,18 @@ fn run_seen(entry: &Entry, runs_dir: &Path) -> RunSeen {
             return RunSeen::Fine;
         }
         // It may have ended between the reads: look once more.
-        if record::read_exit(&exit_file).is_none() {
+        let Some(late_exit) = record::read_exit(&exit_file) else {
             return match entry.state {
                 RunState::Pending => RunSeen::NeverRan,
                 RunState::Started => RunSeen::Failed,
             };
-        }
-        return run_seen(entry, runs_dir);
+        };
+        let late_result = std::fs::read(record::result_path(runs_dir, &entry.session)).ok();
+        return if drive::run_failed(Some(late_exit), late_result.as_deref(), &entry.session) {
+            RunSeen::Failed
+        } else {
+            RunSeen::Fine
+        };
     }
     if drive::run_failed(exit.or(Some(0)), result.as_deref(), &entry.session) {
         RunSeen::Failed
@@ -653,7 +658,7 @@ impl Pass<'_> {
                     event.key
                 ));
             }
-            if self.start_run(&launcher, &event, &model, repo_dir)? {
+            if self.start_run(&launcher, &event, decision, &model, repo_dir)? {
                 started_now += 1;
             }
         }
@@ -699,12 +704,13 @@ impl Pass<'_> {
         }
     }
 
-    /// Writes the event's key, then spawns the run; a failed spawn clears
-    /// the key so the next tick retries.
+    /// Writes the event's key, then spawns the run; a failed spawn puts the
+    /// key back as it was, so the next tick retries with the same count.
     fn start_run(
         &mut self,
         launcher: &ClaudeCode,
         event: &Event,
+        decision: Decision,
         model: &str,
         repo_dir: &Path,
     ) -> Result<bool, CliError> {
@@ -713,18 +719,20 @@ impl Pass<'_> {
         let run_session = session::new_session_id().map_err(io_error)?;
         let runs_dir = self.own_dir.join("runs");
         std::fs::create_dir_all(&runs_dir).map_err(io_error)?;
-        // A retry counts one more attempt and keeps the failed run's session;
-        // a `pending` key that never ran keeps its count.
-        let (attempts, earlier) = match self.events.events.get(&event.key) {
-            None => (1, Vec::new()),
-            Some(entry) if entry.state == RunState::Pending => {
-                (entry.attempts, entry.earlier.clone())
-            }
-            Some(entry) => {
+        // A retry (the last run executed and failed) counts one more attempt
+        // and keeps that run's session; a key that never ran keeps its count.
+        let previous = self.events.events.get(&event.key).cloned();
+        let (attempts, earlier) = match (&previous, decision) {
+            (None, _) => (1, Vec::new()),
+            (Some(entry), Decision::Retry) => {
                 let mut earlier = entry.earlier.clone();
-                earlier.push((entry.session.clone(), entry.started_at));
+                earlier.push(PastRun {
+                    session: entry.session.clone(),
+                    started_at: entry.started_at,
+                });
                 (entry.attempts + 1, earlier)
             }
+            (Some(entry), _) => (entry.attempts, entry.earlier.clone()),
         };
         self.events.events.insert(
             event.key.clone(),
@@ -781,7 +789,10 @@ impl Pass<'_> {
                 Ok(true)
             }
             Err(error) => {
-                self.events.events.remove(&event.key);
+                match previous {
+                    Some(entry) => self.events.events.insert(event.key.clone(), entry),
+                    None => self.events.events.remove(&event.key),
+                };
                 self.events.write(&self.store_path).map_err(io_error)?;
                 self.warn(format!("failed event {}: {error}", event.key));
                 Ok(false)
@@ -1178,6 +1189,9 @@ pub(crate) fn tick_command(args: &TickArgs<'_>) -> Result<CliOutcome, CliError> 
         })
     };
     if let Some(signal) = interrupt::pending() {
+        if let Err(error) = &watched {
+            eprintln!("watch failed: {error}");
+        }
         eprintln!("relais: interrupted after the watch; the drive did not run");
         return Ok(signal_outcome(signal));
     }
@@ -1191,6 +1205,7 @@ pub(crate) fn tick_command(args: &TickArgs<'_>) -> Result<CliOutcome, CliError> 
     });
     match (watched, driven) {
         (Ok(CliOutcome::Accepted), Ok(CliOutcome::Accepted)) => Ok(CliOutcome::Accepted),
+        (Ok(CliOutcome::Accepted), Ok(drive)) => Ok(drive),
         (watch, Ok(drive)) => {
             match &watch {
                 Err(error) => eprintln!("watch failed: {error}"),
