@@ -232,6 +232,16 @@ Rollback: the stop file halts the tick; reverting phase 3 and running
   uncounted child (`spawn_detached` reports no pid only when the shell
   printed none). Verification: `--test programme_drive` 19 passed, `--lib
   programme::drive` passed.
+- F4b delta 4: implementation-review approves; backend, lang:rust and unix
+  approve-with-changes, all on one edge: a `pending` run still working was
+  promoted to started, read as ended (no pid) and its ticket held. Fixed: a
+  `pending` key is promoted only once its end is on disk (a parseable exit
+  file or a non-empty result), which also keeps a failed process listing
+  from making a phantom run. New tests: a pending run still working stays
+  pending and is not held; a pending run that failed is retried with
+  `attempts` 2 and its session in `earlier` (the delta 3 line above claimed
+  this test before it existed). Verification: `--test programme_drive` 21
+  passed, `--lib programme::drive` passed.
 - Live proof, 2026-12-08, with real `claude -p` on a scratch programme
   (`/private/tmp/claude-501/t27-live`, its own state and slot directories,
   a local bare origin, hand passes of the built binary with

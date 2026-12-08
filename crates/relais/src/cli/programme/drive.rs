@@ -186,6 +186,14 @@ fn run_seen(entry: &Entry, runs_dir: &Path) -> RunSeen {
     }
 }
 
+/// Whether a run left its end on disk: a parseable exit file or a non-empty
+/// result.
+fn run_ended(runs_dir: &Path, session: &str) -> bool {
+    record::read_exit(&record::exit_path(runs_dir, session)).is_some()
+        || std::fs::metadata(record::result_path(runs_dir, session))
+            .is_ok_and(|meta| meta.len() > 0)
+}
+
 /// What one pass knows while it runs.
 struct Pass<'a> {
     slug: &'a str,
@@ -345,9 +353,12 @@ impl Pass<'_> {
         self.settle()
     }
 
-    /// A `pending` key whose run did execute (the pass died, or its write
-    /// failed, after the spawn) is marked started, so it is judged, held and
-    /// swept like any started run.
+    /// A `pending` key whose run did execute and has ended (the pass died, or
+    /// its write failed, after the spawn) is marked started, so it is judged,
+    /// held and swept like any started run. Only an end on disk promotes: a
+    /// run still working has no pid here, so a started key would read as
+    /// ended and get its ticket held, and a failed process listing would
+    /// turn a never-spawned key into a phantom run.
     fn promote_executed(&mut self) -> Result<(), CliError> {
         if self.dry_run {
             return Ok(());
@@ -355,7 +366,7 @@ impl Pass<'_> {
         let runs_dir = self.own_dir.join("runs");
         let mut promoted = false;
         for entry in self.events.events.values_mut() {
-            if entry.state == RunState::Pending && run_seen(entry, &runs_dir) != RunSeen::NeverRan {
+            if entry.state == RunState::Pending && run_ended(&runs_dir, &entry.session) {
                 entry.state = RunState::Started;
                 promoted = true;
             }
