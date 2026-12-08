@@ -1037,6 +1037,7 @@ fn with_running_engine<R>(fixture: &Fixture, then: impl FnOnce(&mut RunEngine<'_
     };
     let config = RunConfig {
         workspace: greenlift_admission::workspace::reuse::Workspace::Isolated,
+        tier_cap: None,
         repo_dir: &fixture.repo,
         contract: &contract,
         repo_policy: &repo,
@@ -1234,4 +1235,23 @@ fn the_limits_of_a_run_come_from_the_repository_the_machine_and_the_contract() {
         budget_limits(&authority, &contract.limits, &resources).total,
         Duration::from_secs(90)
     );
+}
+
+// -- the budget brownout's hold (fleet-orchestrator t28) ---------------------
+
+#[test]
+fn a_capped_run_holds_only_once_its_escalation_also_failed() {
+    let failed = Terminal::Failed {
+        detail: "verification failed".into(),
+    };
+    // The capped attempt failed and the run escalated once: held.
+    assert!(crate::runner::budget_held(true, &failed, true));
+    // The capped attempt alone failed: the escalation comes first.
+    assert!(!crate::runner::budget_held(true, &failed, false));
+    // No cap: an ordinary failure.
+    assert!(!crate::runner::budget_held(false, &failed, true));
+    let interrupted = Terminal::Interrupted {
+        detail: "signal".into(),
+    };
+    assert!(!crate::runner::budget_held(true, &interrupted, true));
 }

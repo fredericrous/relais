@@ -350,6 +350,7 @@ pub(crate) fn plan_command(
             .as_ref()
             .map(|predictor| predictor as &dyn route::RoutePredictor),
         catalogs: &catalogs,
+        tier_cap: None,
     });
     if let PlanFormat::Json = format {
         return plan_json(

@@ -1,4 +1,5 @@
-//! The orchestrator's kill switch and daily spend ceiling (ticket t23).
+//! The orchestrator's kill switch and daily spend ceiling (ticket t23); the
+//! graded budget's steps on top of it live in [`super::budget`] (t28).
 //!
 //! Everything lives under `<state_dir>/orchestrator/`: `stop.json` (the
 //! switch), `lifted.json` (a day's lift of a tripped ceiling), `spend.json`
@@ -19,9 +20,10 @@ use greenlift_core::fsutil::write_atomic_with_mode;
 use greenlift_core::procs::LockFile;
 use serde::{Deserialize, Serialize};
 
-/// Overrides the daily ceiling, in micro-USD.
+/// t23's name for the daily budget, in micro-USD; [`super::budget`] reads
+/// it when its own name is unset.
 pub const CEILING_ENV: &str = "RELAIS_ORCHESTRATOR_DAILY_CEILING_MICROS";
-/// USD 25 a UTC day, until a person sets one.
+/// USD 25 a UTC day: the budget where the spend is real.
 pub const DEFAULT_CEILING_MICROS: i64 = 25_000_000;
 /// How long a stop or a trip waits for the lock before it gives up.
 const LOCK_WAIT: Duration = Duration::from_secs(5);
@@ -80,28 +82,16 @@ pub struct Lift {
 pub struct Spend {
     pub day: String,
     pub spend_micros: i64,
-    /// False when a session's cost is unknown: the sum is a lower bound.
+    /// False when a session's cost was unknown, whether or not an estimate
+    /// was added for it.
     pub complete: bool,
     pub at: String,
-}
-
-/// The day's ceiling, from the environment. An unparsable value is the
-/// default, with a warning to print once: a typo must not trip anything.
-pub fn parse_ceiling(raw: Option<&str>) -> (i64, Option<String>) {
-    match raw {
-        None => (DEFAULT_CEILING_MICROS, None),
-        Some(text) => match text.trim().parse::<i64>() {
-            Ok(micros) if micros >= 0 => (micros, None),
-            _ => (
-                DEFAULT_CEILING_MICROS,
-                Some(format!(
-                    "warning: {CEILING_ENV}=\"{text}\" is not a number; using {} (USD {:.2})",
-                    DEFAULT_CEILING_MICROS,
-                    usd(DEFAULT_CEILING_MICROS)
-                )),
-            ),
-        },
-    }
+    /// The sessions whose unknown cost was estimated (t28).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub estimated: Vec<String>,
+    /// What those estimates added to `spend_micros`.
+    #[serde(default)]
+    pub estimate_micros: i64,
 }
 
 /// Micro-USD as dollars, for a line a person reads.
@@ -295,10 +285,8 @@ struct Event<'a> {
     reason: &'a str,
 }
 
-/// Appends one `kill_switch_tripped` line, in one write to an append-only
-/// file, so two writers never interleave inside a line. t19 reads this file.
+/// Appends one `kill_switch_tripped` line. t19 reads this file.
 pub fn append_event(state_dir: &Path, source: Source, reason: &str) -> io::Result<()> {
-    ensure_dir(state_dir)?;
     let at = now_rfc3339();
     let line = serde_json::to_string(&Event {
         at: &at,
@@ -307,6 +295,19 @@ pub fn append_event(state_dir: &Path, source: Source, reason: &str) -> io::Resul
         reason: &sanitize_reason(reason),
     })
     .map_err(io::Error::other)?;
+    append_line(state_dir, &line)
+}
+
+/// Appends one JSON value as a line of `events.jsonl` (a budget step, a
+/// held ticket): any kind, one line.
+pub fn append_json(state_dir: &Path, value: &serde_json::Value) -> io::Result<()> {
+    append_line(state_dir, &value.to_string())
+}
+
+/// One write to an append-only file, so two writers never interleave
+/// inside a line.
+fn append_line(state_dir: &Path, line: &str) -> io::Result<()> {
+    ensure_dir(state_dir)?;
     let mut file = OpenOptions::new()
         .create(true)
         .append(true)
@@ -395,16 +396,6 @@ mod tests {
             })
             .collect();
         assert_eq!(names, vec!["stop.json".to_string()]);
-    }
-
-    #[test]
-    fn a_ceiling_sets_the_default_and_an_invalid_env_warns() {
-        assert_eq!(parse_ceiling(None), (DEFAULT_CEILING_MICROS, None));
-        assert_eq!(parse_ceiling(Some(" 42 ")), (42, None));
-        let (value, warning) = parse_ceiling(Some("25usd"));
-        assert_eq!(value, DEFAULT_CEILING_MICROS);
-        assert!(warning.expect("a warning").contains(CEILING_ENV));
-        assert_eq!(parse_ceiling(Some("-1")).0, DEFAULT_CEILING_MICROS);
     }
 
     #[test]

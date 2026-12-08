@@ -186,6 +186,19 @@ const HEARTBEAT_FAILURES_ALLOWED: u32 = 3;
 
 /// The supervised execution path (SPEC §3): preflight, route, then a
 /// bounded sequence of attempts the runner — not a model — owns.
+/// Whether a run started under a budget cap (fleet-orchestrator t28) holds
+/// its ticket on the budget: it failed after its one escalation above the
+/// cap. A cap allows that one climb; a second failure waits for a new UTC
+/// day rather than spend more. A run that was accepted, blocked, cancelled
+/// or interrupted is not a budget hold.
+pub fn budget_held(capped: bool, terminal: &Terminal, escalated: bool) -> bool {
+    let failed = matches!(
+        terminal,
+        Terminal::Failed { .. } | Terminal::BudgetExhausted { .. } | Terminal::NeedsDecision { .. }
+    );
+    capped && escalated && failed
+}
+
 pub fn execute(config: &RunConfig<'_>) -> Result<RunOutcome, RunError> {
     let engine = RunEngine::new(config, None)?;
     let run_id = engine.run_id.clone();

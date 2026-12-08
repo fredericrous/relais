@@ -2,6 +2,8 @@
 //! `task_labels`: every fault is reported with its line number and none
 //! stops the parse of the rest.
 
+use crate::programme::budget::Overrides;
+
 use super::model::{
     MapDoc, MapMetadata, MapStatus, Mode, Pause, Problem, Status, Ticket, TicketType, Until,
     MAP_FILE, MAP_SECTIONS,
@@ -89,6 +91,47 @@ fn key_line_in(frontmatter_lines: &[&str], key: &str) -> usize {
 /// A `due` value: a quoted `YYYY-MM-DD` string naming a real day. chrono's
 /// `%Y-%m-%d` also takes a signed or longer year and one-digit fields, so the
 /// day must print back as the exact text it was read from.
+/// `model_floor` and `budget_downshift` (t28), from a ticket's or a map's
+/// front matter. A wrong value is a problem on its own line and reads as
+/// unset.
+fn parse_overrides(
+    table: &toml::Table,
+    file: &str,
+    key_line: &dyn Fn(&str) -> usize,
+    problems: &mut Vec<Problem>,
+) -> crate::programme::budget::Overrides {
+    use crate::programme::budget::{ModelFloor, Overrides};
+    let text = |key: &str| match table.get(key) {
+        None => None,
+        Some(toml::Value::String(text)) => Some(text.clone()),
+        Some(other) => Some(other.to_string()),
+    };
+    let model_floor = text("model_floor").and_then(|value| {
+        let floor = ModelFloor::parse(&value);
+        if floor.is_none() {
+            problems.push(problem(
+                file,
+                key_line("model_floor"),
+                format!("model_floor {value:?} is not one of {}", ModelFloor::NAMES),
+            ));
+        }
+        floor
+    });
+    let never = match text("budget_downshift") {
+        None => false,
+        Some(value) if value == "never" => true,
+        Some(value) => {
+            problems.push(problem(
+                file,
+                key_line("budget_downshift"),
+                format!("budget_downshift {value:?} is not \"never\""),
+            ));
+            false
+        }
+    };
+    Overrides { model_floor, never }
+}
+
 fn parse_due(raw_due: &toml::Value) -> Result<chrono::NaiveDate, &'static str> {
     match raw_due {
         toml::Value::String(text) => chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d")
@@ -151,7 +194,18 @@ pub fn parse_ticket(id: &str, text: &str) -> (Option<Ticket>, Vec<Problem>) {
     };
     let key_line = |key: &str| key_line_in(frontmatter_lines, key);
     for key in table.keys() {
-        if !["type", "mode", "status", "blocked_by", "repos", "due"].contains(&key.as_str()) {
+        if ![
+            "type",
+            "mode",
+            "status",
+            "blocked_by",
+            "repos",
+            "due",
+            "model_floor",
+            "budget_downshift",
+        ]
+        .contains(&key.as_str())
+        {
             problems.push(problem(
                 &file,
                 key_line(key),
@@ -232,6 +286,8 @@ pub fn parse_ticket(id: &str, text: &str) -> (Option<Ticket>, Vec<Problem>) {
         (None, _) | (_, None) => None,
     };
 
+    let overrides = parse_overrides(&table, &file, &key_line, &mut problems);
+
     let body = prose_lines(&lines, close + 1);
     let heading = body
         .iter()
@@ -284,6 +340,7 @@ pub fn parse_ticket(id: &str, text: &str) -> (Option<Ticket>, Vec<Problem>) {
         due,
         due_line: key_line("due"),
         heading_line,
+        overrides,
     };
     (Some(ticket), problems)
 }
@@ -291,12 +348,13 @@ pub fn parse_ticket(id: &str, text: &str) -> (Option<Ticket>, Vec<Problem>) {
 // holds-until: 2027-03-01 — the programme command surface is split into a module per command once the fleet-orchestrator tickets settle
 /// The optional leading `+++` block of `map.md`: its status and approval
 /// date, or that the block is absent (legacy) or present but invalid.
-fn parse_map_front_matter(lines: &[&str]) -> (MapMetadata, Option<Pause>, Vec<Problem>) {
+fn parse_map_front_matter(lines: &[&str]) -> (MapMetadata, Option<Pause>, Overrides, Vec<Problem>) {
     if lines.first().map(|l| l.trim_end()) != Some(FENCE_OF_FRONTMATTER) {
-        return (MapMetadata::Legacy, None, Vec::new());
+        return (MapMetadata::Legacy, None, Overrides::default(), Vec::new());
     }
     let mut problems = Vec::new();
-    let invalid = |problems: Vec<Problem>| (MapMetadata::Invalid, None, problems);
+    let invalid =
+        |problems: Vec<Problem>| (MapMetadata::Invalid, None, Overrides::default(), problems);
     let Some(close) = lines
         .iter()
         .skip(1)
@@ -328,7 +386,15 @@ fn parse_map_front_matter(lines: &[&str]) -> (MapMetadata, Option<Pause>, Vec<Pr
     };
     let key_line = |key: &str| key_line_in(frontmatter_lines, key);
     for key in table.keys() {
-        if !["status", "approved", "pause"].contains(&key.as_str()) {
+        if ![
+            "status",
+            "approved",
+            "pause",
+            "model_floor",
+            "budget_downshift",
+        ]
+        .contains(&key.as_str())
+        {
             problems.push(problem(
                 MAP_FILE,
                 key_line(key),
@@ -400,7 +466,10 @@ fn parse_map_front_matter(lines: &[&str]) -> (MapMetadata, Option<Pause>, Vec<Pr
         Some(status) if problems.is_empty() => MapMetadata::Set { status, approved },
         Some(_) | None => MapMetadata::Invalid,
     };
-    (metadata, pause, problems)
+    // Like a bad `pause`, a bad override is reported without voiding the
+    // map's approval: it only reads as unset.
+    let overrides = parse_overrides(&table, MAP_FILE, &key_line, &mut problems);
+    (metadata, pause, overrides, problems)
 }
 
 const PAUSE_SHAPE: &str = "`pause` must be `{ reason = \"why\", until = \"YYYY-MM-DD\" }`, where `until` is a day or a ticket as `<repo>:<slug>/<id>`";
@@ -443,7 +512,7 @@ fn parse_pause(raw: &toml::Value) -> Result<Pause, String> {
 /// and a problem for each section missing, repeated or out of order.
 pub fn parse_map(text: &str) -> (MapDoc, Vec<Problem>) {
     let lines: Vec<&str> = text.lines().collect();
-    let (metadata, pause, mut problems) = parse_map_front_matter(&lines);
+    let (metadata, pause, overrides, mut problems) = parse_map_front_matter(&lines);
     let headings: Vec<(usize, String)> = prose_lines(&lines, 0)
         .into_iter()
         .filter_map(|(index, l)| {
@@ -498,6 +567,7 @@ pub fn parse_map(text: &str) -> (MapDoc, Vec<Problem>) {
         out_of_scope: section_text("Out of scope"),
         metadata,
         pause,
+        overrides,
     };
     (doc, problems)
 }
@@ -713,6 +783,59 @@ mod tests {
         // `## Notes` repeats on the file's own last line, block included.
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert_eq!(problems[0].line, text.lines().count());
+    }
+
+    #[test]
+    fn a_tickets_budget_overrides_are_read() {
+        use crate::programme::budget::{ModelFloor, Overrides};
+        let (ticket, problems) = parse_ticket(
+            "B",
+            &task_with("model_floor = \"opus\"\nbudget_downshift = \"never\""),
+        );
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(
+            ticket.expect("ticket").overrides,
+            Overrides {
+                model_floor: Some(ModelFloor::Opus),
+                never: true,
+            }
+        );
+    }
+
+    #[test]
+    fn a_wrong_override_value_is_refused_on_its_line() {
+        let (ticket, problems) = parse_ticket("B", &task_with("model_floor = \"gpt\""));
+        assert_eq!(
+            problems
+                .iter()
+                .map(|p| (p.line, p.message.clone()))
+                .collect::<Vec<_>>(),
+            [(
+                6,
+                "model_floor \"gpt\" is not one of opus|sonnet|haiku".to_string()
+            )]
+        );
+        assert_eq!(ticket.expect("ticket").overrides.model_floor, None);
+        let (_, problems) = parse_ticket("B", &task_with("budget_downshift = \"sometimes\""));
+        assert_eq!(
+            problems[0].message,
+            "budget_downshift \"sometimes\" is not \"never\""
+        );
+    }
+
+    #[test]
+    fn a_maps_overrides_are_read_and_a_bad_one_keeps_its_approval() {
+        use crate::programme::budget::ModelFloor;
+        let text = format!("+++\nstatus = \"standing\"\nmodel_floor = \"sonnet\"\n+++\n{MAP_BODY}");
+        let (doc, problems) = parse_map(&text);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(doc.overrides.model_floor, Some(ModelFloor::Sonnet));
+        let bad = format!("+++\nstatus = \"standing\"\nbudget_downshift = \"no\"\n+++\n{MAP_BODY}");
+        let (doc, problems) = parse_map(&bad);
+        assert_eq!(problems.len(), 1);
+        assert_eq!(problems[0].line, 3);
+        assert_eq!(doc.status(), Some(MapStatus::Standing));
+        assert!(!doc.overrides.never);
     }
 
     fn pause_of(key: &str) -> (Option<Pause>, Vec<Problem>) {

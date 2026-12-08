@@ -15,6 +15,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use relais::programme::budget;
 use relais::programme::claim;
 use relais::programme::drive::{
     self, Decision, Entry, Event, EventKind, LaunchRow, PastRun, RunSeen, RunState, Store,
@@ -137,16 +138,9 @@ fn alive(entry: &Entry) -> bool {
         .is_some_and(|pid| greenlift_core::procs::same_process(pid, entry.process_start.as_deref()))
 }
 
-/// Appends one JSON line to `<state>/orchestrator/events.jsonl`, in one
-/// write to an append-only file, so two writers never interleave in a line.
+/// Appends one JSON line to `<state>/orchestrator/events.jsonl`.
 fn append_event(state_dir: &Path, line: &Value) -> std::io::Result<()> {
-    relais::programme::orchestrator::ensure_dir(state_dir)?;
-    let path = relais::programme::orchestrator::events_path(state_dir);
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)?;
-    file.write_all(format!("{line}\n").as_bytes())
+    relais::programme::orchestrator::append_json(state_dir, line)
 }
 
 /// What is known of an event run, from its process and its files.
@@ -227,7 +221,31 @@ struct Pass<'a> {
     /// Those of them that reported `DONE`.
     done: BTreeSet<String>,
     launched: usize,
+    /// The day's budget step and each open ticket's overrides (t28).
+    budget: PassBudget,
     report: &'a mut Report,
+}
+
+/// What the budget brownout (t28) tells a pass.
+#[derive(Debug, Clone, Default)]
+struct PassBudget {
+    /// UTC `YYYY-MM-DD`.
+    day: String,
+    step: budget::Step,
+    /// Each open ticket's overrides, its own keys over the map's.
+    tickets: std::collections::BTreeMap<String, budget::Resolved>,
+    /// The map's own, for an event with no ticket.
+    map: budget::Resolved,
+    /// Budget-held tickets a later day starts again on their branch.
+    relaunch: Vec<String>,
+}
+
+impl PassBudget {
+    fn of(&self, ticket: Option<&str>) -> &budget::Resolved {
+        ticket
+            .and_then(|id| self.tickets.get(id))
+            .unwrap_or(&self.map)
+    }
 }
 
 fn command(parts: &[&str], tail: &[&str]) -> Vec<String> {
@@ -306,10 +324,18 @@ fn pass(
     report.own_dir = Some(own_dir.clone());
     let store_path = own_dir.join("events.json");
     let events = Store::read(&store_path).map_err(io_error)?;
-    let repo_dir = resolve_dir(&programme_dir, Fetch::LastFetch)?
+    let loaded = resolve_dir(&programme_dir, Fetch::LastFetch)?
         .load()
-        .map_err(programme_error)?
-        .repo_dir;
+        .map_err(programme_error)?;
+    let repo_dir = loaded.repo_dir.clone();
+    let day = relais::programme::orchestrator::today();
+    let pass_budget = PassBudget {
+        step: budget::current_step(&state_dir, &day),
+        day,
+        tickets: ticket_overrides(slug, &loaded, &state.open),
+        map: budget::Resolved::of(None, Some((&loaded.map.overrides, &map_file(slug)))),
+        relaunch: Vec::new(),
+    };
     let interrupted = || interrupt::pending().is_some();
     let mut pass = Pass {
         slug,
@@ -335,6 +361,7 @@ fn pass(
         over: Vec::new(),
         done: BTreeSet::new(),
         launched: 0,
+        budget: pass_budget,
         report,
     };
     let ended = pass.steps(&repo_dir);
@@ -466,6 +493,9 @@ impl Pass<'_> {
                 row.ticket.clone(),
                 row.launched_at.unwrap_or(self.now),
             ));
+            if self.held_on_budget(row) {
+                continue;
+            }
             if let Some(event) = row.event(self.open.contains(&row.ticket)) {
                 if event.kind == EventKind::Done {
                     self.done.insert(row.session.clone());
@@ -513,6 +543,11 @@ impl Pass<'_> {
             .filter_map(|entry| entry.ticket.clone())
             .collect();
         self.evented.extend(under_way);
+        for id in std::mem::take(&mut self.budget.relaunch) {
+            if !self.evented.contains(&id) && !self.running.contains(&id) {
+                self.ready.push(id);
+            }
+        }
         for row in rows {
             let due_later = match row.due.as_deref().map(parse_due) {
                 Some(Ok(due)) => due > today,
@@ -522,7 +557,11 @@ impl Pass<'_> {
                 }
                 None => false,
             };
-            if due_later || self.evented.contains(&row.id) || self.running.contains(&row.id) {
+            if due_later
+                || self.evented.contains(&row.id)
+                || self.running.contains(&row.id)
+                || self.ready.contains(&row.id)
+            {
                 continue;
             }
             self.ready.push(row.id);
@@ -588,18 +627,26 @@ impl Pass<'_> {
         if (self.interrupted)() {
             return Ok(());
         }
-        let started = self.relais.run(&command(
-            &["programme", "launch"],
-            &[
-                self.slug,
-                id,
-                "--dir",
-                &self.dir_arg,
-                "--driver",
-                &self.pass_session,
-                "--detach",
-            ],
-        ));
+        let choice = budget::ticket_launch(self.budget.step, self.budget.of(Some(id)));
+        if let Some(file) = &choice.skipped_by {
+            self.say_skipped(Some(id), file, choice.model.unwrap_or_default());
+        }
+        let mut tail = vec![
+            self.slug,
+            id,
+            "--dir",
+            &self.dir_arg,
+            "--driver",
+            &self.pass_session,
+            "--detach",
+        ];
+        if let Some(model) = choice.model {
+            tail.extend(["--model", model]);
+        }
+        if let Some(cap) = choice.cap {
+            tail.extend(["--budget-cap", cap]);
+        }
+        let started = self.relais.run(&command(&["programme", "launch"], &tail));
         match &started {
             Ok(ran) if ran.code == 0 => {
                 self.unlaunched.remove(id);
@@ -674,7 +721,18 @@ impl Pass<'_> {
                 ));
                 continue;
             }
-            let model = drive::model_for(event.kind, &env).map_err(model_error)?;
+            let mut model = drive::model_for(event.kind, &env).map_err(model_error)?;
+            if !event.kind.small() {
+                let (moved, held_by) = budget::moved_model(
+                    self.budget.step,
+                    &model,
+                    self.budget.of(event.ticket.as_deref()),
+                );
+                if let Some(file) = held_by {
+                    self.say_skipped(event.ticket.as_deref(), &file, &moved);
+                }
+                model = moved;
+            }
             self.report.events += 1;
             if self.dry_run {
                 self.report.say(format!(
@@ -805,6 +863,7 @@ impl Pass<'_> {
                 answer.as_deref(),
             ),
             model: Some(model.to_string()),
+            budget_cap: None,
             permission_mode: "bypassPermissions".to_string(),
             result_file: record::result_path(&runs_dir, &run_session),
         };
@@ -911,6 +970,98 @@ impl Pass<'_> {
     /// Deletes the launch records of closed tickets once they are older than
     /// the spend ceiling reads and nothing is left to read from them: a
     /// `DONE` whose run has not started keeps its record for the next pass.
+    /// A launch that reported `HELD budget` while its ticket is open: the
+    /// ticket waits for a later UTC day than the one the hold was first seen
+    /// on, then starts again once on its branch; a second budget hold in a
+    /// row is an ordinary `held` event. True when the row is dealt with.
+    fn held_on_budget(&mut self, row: &LaunchRow) -> bool {
+        let report = row.report.as_ref().map(|r| r.text.as_str());
+        let held = row.state == drive::RowState::Held
+            && self.open.contains(&row.ticket)
+            && report.is_some_and(budget::held_on_budget);
+        if !held {
+            return false;
+        }
+        let (step, mark) = drive::budget_hold(
+            self.events.budget.held.get(&row.ticket),
+            &row.session,
+            &self.budget.day,
+        );
+        let changed = self.events.budget.held.get(&row.ticket) != mark.as_ref();
+        match mark {
+            Some(mark) => self.events.budget.held.insert(row.ticket.clone(), mark),
+            None => self.events.budget.held.remove(&row.ticket),
+        };
+        let dealt = match step {
+            drive::HoldStep::Wait { first } => {
+                self.evented.insert(row.ticket.clone());
+                if first {
+                    self.append_budget(json!({
+                        "at": relais::programme::orchestrator::now_rfc3339(),
+                        "kind": "budget_held",
+                        "slug": self.slug,
+                        "ticket": row.ticket,
+                        "session": row.session,
+                        "message": format!("{} held on the budget; starts again after 00:00 UTC", row.ticket),
+                    }));
+                    self.report.say(format!(
+                        "held {} on the budget until a later UTC day",
+                        row.ticket
+                    ));
+                }
+                true
+            }
+            drive::HoldStep::Relaunch => {
+                self.budget.relaunch.push(row.ticket.clone());
+                true
+            }
+            drive::HoldStep::Judge => false,
+        };
+        if changed && !self.dry_run {
+            if let Err(error) = self.events.write(&self.store_path) {
+                self.warn(format!("could not write events.json: {error}"));
+            }
+        }
+        dealt
+    }
+
+    /// Logs once per ticket a day that an override held a downshift back.
+    fn say_skipped(&mut self, ticket: Option<&str>, file: &str, model: &str) {
+        let subject = ticket.unwrap_or(self.slug).to_string();
+        if self.dry_run
+            || !self.events.budget.first_today(
+                &self.budget.day,
+                "budget_downshift_skipped",
+                &subject,
+            )
+        {
+            return;
+        }
+        if let Err(error) = self.events.write(&self.store_path) {
+            self.warn(format!("could not write events.json: {error}"));
+        }
+        self.append_budget(json!({
+            "at": relais::programme::orchestrator::now_rfc3339(),
+            "kind": "budget_downshift_skipped",
+            "slug": self.slug,
+            "ticket": subject,
+            "step": self.budget.step.word(),
+            "held_by": file,
+            "model": model,
+        }));
+        self.report
+            .say(format!("{subject}: budget downshift held back by {file}"));
+    }
+
+    fn append_budget(&mut self, line: Value) {
+        if self.dry_run {
+            return;
+        }
+        if let Err(error) = append_event(&self.state_dir, &line) {
+            self.warn(format!("could not append a budget event: {error}"));
+        }
+    }
+
     fn forget_closed(&mut self) {
         let launches = record::launches_dir(&self.state_dir);
         for (session_id, ticket, launched_at) in std::mem::take(&mut self.over) {
@@ -921,6 +1072,9 @@ impl Pass<'_> {
                     .get(&session_id)
                     .is_none_or(|entry| entry.state != RunState::Started);
             let counted = self.now - launched_at < drive::CLOSED_KEEP_SECS;
+            if self.closed.contains(&ticket) {
+                self.events.budget.held.remove(&ticket);
+            }
             if !self.closed.contains(&ticket) || unfolded || counted {
                 continue;
             }
@@ -929,6 +1083,32 @@ impl Pass<'_> {
             }
         }
     }
+}
+
+fn map_file(slug: &str) -> String {
+    format!("docs/programmes/{slug}/map.md")
+}
+
+/// Each open ticket's budget overrides: its own keys, else its map's.
+fn ticket_overrides(
+    slug: &str,
+    loaded: &load::Programme,
+    open: &std::collections::BTreeMap<String, String>,
+) -> std::collections::BTreeMap<String, budget::Resolved> {
+    let map = map_file(slug);
+    loaded
+        .tickets
+        .iter()
+        .filter(|(id, _)| open.contains_key(*id))
+        .map(|(id, ticket)| {
+            let file = format!("docs/programmes/{slug}/{id}.md");
+            let resolved = budget::Resolved::of(
+                Some((&ticket.overrides, &file)),
+                Some((&loaded.map.overrides, &map)),
+            );
+            (id.clone(), resolved)
+        })
+        .collect()
 }
 
 /// A frontier `due` date.
@@ -1336,11 +1516,196 @@ mod tests {
             over: Vec::new(),
             done: BTreeSet::new(),
             launched: 0,
+            budget: PassBudget::default(),
             report: &mut report,
         };
         pass.start_ready().expect("the pass runs");
         pass.release_unlaunched();
         relais.calls.into_inner()
+    }
+
+    /// Answers every command with exit 0 and records each one whole;
+    /// `launches` answers with the rows it is given.
+    struct Recording {
+        launches: String,
+        calls: RefCell<Vec<Vec<String>>>,
+    }
+
+    impl Relais for Recording {
+        fn run(&self, args: &[String]) -> std::io::Result<Ran> {
+            let name = args.get(1).cloned().unwrap_or_default();
+            let stdout = match name.as_str() {
+                "capacity" => r#"{"free":5}"#.to_string(),
+                "launches" => self.launches.clone(),
+                "frontier" => "[]".to_string(),
+                _ => String::new(),
+            };
+            self.calls.borrow_mut().push(args.to_vec());
+            Ok(Ran {
+                code: 0,
+                stdout,
+                stderr: String::new(),
+            })
+        }
+    }
+
+    fn opus_floor() -> budget::Resolved {
+        budget::Resolved::of(
+            Some((
+                &budget::Overrides {
+                    model_floor: Some(budget::ModelFloor::Opus),
+                    never: false,
+                },
+                "docs/programmes/p/t2.md",
+            )),
+            None,
+        )
+    }
+
+    /// A pass over `ready` at `step`, with t2 floored at opus, whose
+    /// `launches` answers `launches`; returns the calls and the events.
+    fn budget_pass(
+        name: &str,
+        step: budget::Step,
+        ready: &[&str],
+        launches: &str,
+        store: Store,
+    ) -> (Vec<Vec<String>>, Vec<Value>, Store) {
+        let temp = greenlift_core::test_support::short_temp_dir(name);
+        let state = temp.to_path_buf();
+        let relais = Recording {
+            launches: launches.to_string(),
+            calls: RefCell::new(Vec::new()),
+        };
+        let interrupted = || false;
+        let mut report = Report::default();
+        let mut pass = Pass {
+            slug: "p",
+            dry_run: false,
+            relais: &relais,
+            interrupted: &interrupted,
+            state_dir: state.clone(),
+            own_dir: state.join("own"),
+            store_path: state.join("events.json"),
+            events: store,
+            pass_session: "pass".to_string(),
+            dir_arg: "d".to_string(),
+            now: 0,
+            open: ["t1", "t2", "t3"].map(str::to_string).into(),
+            closed: BTreeSet::new(),
+            status: Some(MapStatus::Approved),
+            running: BTreeSet::new(),
+            evented: BTreeSet::new(),
+            listed: BTreeSet::new(),
+            pending: Vec::new(),
+            ready: ready.iter().map(|id| id.to_string()).collect(),
+            unlaunched: BTreeSet::new(),
+            over: Vec::new(),
+            done: BTreeSet::new(),
+            launched: 0,
+            budget: PassBudget {
+                day: "2026-12-08".into(),
+                step,
+                tickets: [("t2".to_string(), opus_floor())].into(),
+                map: budget::Resolved::default(),
+                relaunch: Vec::new(),
+            },
+            report: &mut report,
+        };
+        pass.read_launches().expect("launches");
+        pass.read_frontier().expect("frontier");
+        pass.start_ready().expect("the pass runs");
+        let pending = pass.pending.len();
+        let store = pass.events.clone();
+        let events = std::fs::read_to_string(relais::programme::orchestrator::events_path(&state))
+            .unwrap_or_default()
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("json"))
+            .chain((pending > 0).then(|| json!({"kind": "pending_event"})))
+            .collect();
+        (relais.calls.into_inner(), events, store)
+    }
+
+    fn launch_tail(calls: &[Vec<String>], id: &str) -> Vec<String> {
+        calls
+            .iter()
+            .find(|call| call[1] == "launch" && call[3] == id)
+            .map(|call| call[4..].to_vec())
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn below_85_percent_a_launch_names_no_model() {
+        let (calls, events, _) = budget_pass(
+            "budget-warn-launch",
+            budget::Step::Warn,
+            &["t1"],
+            "[]",
+            Store::default(),
+        );
+        let tail = launch_tail(&calls, "t1");
+        assert!(!tail.contains(&"--model".to_string()), "{tail:?}");
+        assert!(events.is_empty());
+    }
+
+    #[test]
+    fn past_85_percent_a_launch_runs_on_sonnet_capped_and_a_floor_keeps_opus() {
+        let (calls, events, _) = budget_pass(
+            "budget-downshift-launch",
+            budget::Step::Downshift,
+            &["t1", "t2"],
+            r#"[{"ticket":"t3","session":"s3","state":"running"}]"#,
+            Store::default(),
+        );
+        let t1 = launch_tail(&calls, "t1");
+        assert!(
+            t1.windows(2).any(|w| w == ["--model", "sonnet"])
+                && t1
+                    .windows(2)
+                    .any(|w| w == ["--budget-cap", "implementation"]),
+            "{t1:?}"
+        );
+        let t2 = launch_tail(&calls, "t2");
+        assert!(t2.windows(2).any(|w| w == ["--model", "opus"]), "{t2:?}");
+        assert!(!t2.contains(&"--budget-cap".to_string()));
+        // The running session of t3 is left alone: nothing is sent to it.
+        assert!(calls.iter().all(|call| !call.contains(&"t3".to_string())));
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["kind"], "budget_downshift_skipped");
+        assert_eq!(events[0]["held_by"], "docs/programmes/p/t2.md");
+    }
+
+    const HELD_T1: &str = r#"[{"ticket":"t1","session":"s1","state":"held","report":{"text":"HELD budget: the capped attempt and its escalation failed"}}]"#;
+
+    #[test]
+    fn a_budget_hold_waits_for_a_later_day_then_starts_once_more() {
+        // First seen today: no model event, not started, one line.
+        let (calls, events, store) = budget_pass(
+            "budget-hold-1",
+            budget::Step::Downshift,
+            &[],
+            HELD_T1,
+            Store::default(),
+        );
+        assert!(launch_tail(&calls, "t1").is_empty());
+        assert_eq!(events.len(), 1, "{events:?}");
+        assert_eq!(events[0]["kind"], "budget_held");
+        assert_eq!(store.budget.held["t1"].day, "2026-12-08");
+        // A pass on a later day starts it again.
+        let mut later = store.clone();
+        later.budget.held.get_mut("t1").expect("mark").day = "2026-12-07".into();
+        let (calls, events, store) =
+            budget_pass("budget-hold-2", budget::Step::Normal, &[], HELD_T1, later);
+        assert!(!launch_tail(&calls, "t1").is_empty(), "{calls:?}");
+        assert!(events.is_empty());
+        assert!(store.budget.held["t1"].relaunched);
+        // The relaunch held on the budget again: an ordinary event to judge.
+        let again = HELD_T1.replace("\"s1\"", "\"s2\"");
+        let (calls, events, store) =
+            budget_pass("budget-hold-3", budget::Step::Normal, &[], &again, store);
+        assert!(launch_tail(&calls, "t1").is_empty());
+        assert_eq!(events, [json!({"kind": "pending_event"})]);
+        assert!(!store.budget.held.contains_key("t1"));
     }
 
     #[test]

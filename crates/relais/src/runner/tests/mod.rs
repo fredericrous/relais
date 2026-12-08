@@ -324,6 +324,7 @@ impl Fixture {
         };
         execute(&RunConfig {
             workspace: greenlift_admission::workspace::reuse::Workspace::Isolated,
+            tier_cap: None,
             repo_dir: &self.repo,
             contract,
             repo_policy: repo,
@@ -391,6 +392,7 @@ impl Fixture {
         };
         execute(&RunConfig {
             workspace: greenlift_admission::workspace::reuse::Workspace::Isolated,
+            tier_cap: None,
             repo_dir: &self.repo,
             contract,
             repo_policy: repo,
@@ -435,6 +437,7 @@ impl Fixture {
         let machine = self.machine_for(repo);
         execute(&RunConfig {
             workspace: greenlift_admission::workspace::reuse::Workspace::Isolated,
+            tier_cap: None,
             repo_dir: &self.repo,
             contract,
             repo_policy: repo,
@@ -478,6 +481,7 @@ impl Fixture {
         let machine = self.machine_for(repo);
         execute(&RunConfig {
             workspace: greenlift_admission::workspace::reuse::Workspace::Isolated,
+            tier_cap: None,
             repo_dir: &self.repo,
             contract,
             repo_policy: repo,
@@ -569,6 +573,7 @@ impl Fixture {
         };
         execute(&RunConfig {
             workspace,
+            tier_cap: None,
             repo_dir: &self.repo,
             contract,
             repo_policy: repo,
@@ -619,6 +624,7 @@ impl Fixture {
         };
         execute(&RunConfig {
             workspace: greenlift_admission::workspace::reuse::Workspace::Isolated,
+            tier_cap: None,
             repo_dir: &self.repo,
             contract,
             repo_policy: repo,
@@ -713,6 +719,7 @@ impl Fixture {
         };
         execute(&RunConfig {
             workspace: self.workspace,
+            tier_cap: None,
             repo_dir: &self.repo,
             contract,
             repo_policy: repo,
@@ -1059,6 +1066,7 @@ fn a_driver_whose_run_was_ended_elsewhere_stops_without_writing() {
     };
     let config = RunConfig {
         workspace: greenlift_admission::workspace::reuse::Workspace::Isolated,
+        tier_cap: None,
         repo_dir: &fixture.repo,
         contract: &contract,
         repo_policy: &repo,
@@ -2249,6 +2257,7 @@ fn an_unreadable_working_tree_blocks_like_a_dirty_one() {
     std::fs::create_dir_all(&not_a_repo).expect("mkdir");
     let outcome = execute(&RunConfig {
         workspace: greenlift_admission::workspace::reuse::Workspace::Isolated,
+        tier_cap: None,
         repo_dir: &not_a_repo,
         contract: &contract,
         repo_policy: &repo,
@@ -8290,6 +8299,7 @@ fn guidance_note_is_empty_without_a_gap_and_names_a_manifest_gap_or_a_reviewer_g
     let resolver = |_: &str, _: Option<&str>| GreentopoVerdict::Unknown;
     let config = RunConfig {
         workspace: greenlift_admission::workspace::reuse::Workspace::Isolated,
+        tier_cap: None,
         repo_dir: &fixture.repo,
         contract: &contract,
         repo_policy: &repo,

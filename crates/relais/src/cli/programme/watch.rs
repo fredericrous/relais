@@ -337,14 +337,19 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
     }
     // The kill switch (t23): the day's spend is measured and the ceiling
     // tripped before any resume, so a trip this tick holds this tick's resumes.
-    crate::cli::orchestrator::tick_ceiling(&state_dir, crate::cli::ctx::load_price_table);
+    crate::cli::orchestrator::tick_budget(&state_dir, crate::cli::ctx::load_price_table);
     let stop = relais::programme::orchestrator::stopped(&state_dir);
     if args.resume {
         skip_summary(&state_dir, &dead_sessions(&listed), stop.as_ref());
     }
     let resumer = ClaudeCode::from_environment();
+    let budget_step = relais::programme::budget::current_step(
+        &state_dir,
+        &relais::programme::orchestrator::today(),
+    );
     let actor = Actor {
         stopped: stop.is_some(),
+        budget_step,
         store: &store,
         host: &host,
         resumer: &resumer,
@@ -510,6 +515,8 @@ struct Actor<'a> {
     resume: bool,
     /// The kill switch is in place (t23): a dead driver is freed, not resumed.
     stopped: bool,
+    /// The day's budget step (t28): from 95% a driver resumes on sonnet.
+    budget_step: relais::programme::budget::Step,
     /// The paused programmes among those a dead session holds claims in,
     /// resolved once per tick, the first time a resume needs them.
     paused: std::cell::OnceCell<std::collections::BTreeSet<(String, String)>>,
@@ -560,6 +567,16 @@ fn paused_among(
         }
     }
     paused
+}
+
+/// The model a dead driver resumes on: its own below 95% of the budget,
+/// else the cheaper one. A driver holds claims across programmes, so no
+/// one map's override applies to it; the overrides hold its tickets and
+/// their event runs back.
+fn driver_model(step: relais::programme::budget::Step) -> Option<String> {
+    use relais::programme::budget;
+    step.moves_all()
+        .then(|| budget::moved_model(step, budget::DEFAULT_MODEL, &budget::Resolved::default()).0)
 }
 
 impl Actor<'_> {
@@ -773,6 +790,7 @@ impl Actor<'_> {
             prompt: rules::prompt(&slugs, now),
             permission_mode: RESUME_PERMISSION_MODE.into(),
             output_stem: rules::resumes_dir(self.watch).join(format!("{session}-{now}")),
+            model: driver_model(self.budget_step),
         };
         if let Err(error) = std::fs::create_dir_all(rules::resumes_dir(self.watch)) {
             let failed = Action::Failed {
@@ -802,6 +820,14 @@ impl Actor<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_driver_resumes_on_sonnet_only_from_95_percent() {
+        use relais::programme::budget::Step;
+        assert_eq!(driver_model(Step::Downshift), None);
+        assert_eq!(driver_model(Step::DownshiftAll).as_deref(), Some("sonnet"));
+        assert_eq!(driver_model(Step::Over).as_deref(), Some("sonnet"));
+    }
     use relais::programme::watch::Role;
 
     fn row_in(state: State) -> Row {

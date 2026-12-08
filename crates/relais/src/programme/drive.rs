@@ -330,6 +330,86 @@ pub fn runs_in_day(entries: &BTreeMap<String, Entry>, now: i64) -> usize {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Store {
     pub events: BTreeMap<String, Entry>,
+    /// What the budget brownout (t28) remembers between passes.
+    #[serde(default, skip_serializing_if = "BudgetMemo::is_empty")]
+    pub budget: BudgetMemo,
+}
+
+/// The budget's memory in a programme's store.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BudgetMemo {
+    /// Tickets whose newest launch reported `HELD budget`.
+    #[serde(default)]
+    pub held: BTreeMap<String, BudgetHold>,
+    /// `<day> <kind> <ticket>` of each once-a-day line already written.
+    #[serde(default)]
+    pub said: BTreeSet<String>,
+}
+
+impl BudgetMemo {
+    pub fn is_empty(&self) -> bool {
+        self.held.is_empty() && self.said.is_empty()
+    }
+
+    /// Whether `<kind>` for `ticket` is still to be said today; marks it.
+    pub fn first_today(&mut self, day: &str, kind: &str, ticket: &str) -> bool {
+        self.said.retain(|key| key.starts_with(day));
+        self.said.insert(format!("{day} {kind} {ticket}"))
+    }
+}
+
+/// A ticket held on the budget: the session that said so, the UTC day the
+/// pass first saw it, and whether the ticket was already relaunched once.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BudgetHold {
+    pub session: String,
+    pub day: String,
+    #[serde(default)]
+    pub relaunched: bool,
+}
+
+/// What a pass does with a launch that reported `HELD budget`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HoldStep {
+    /// Leave the ticket until a later UTC day; `first` when this pass is
+    /// the first to see the hold (it writes one `budget_held` line).
+    Wait { first: bool },
+    /// A later day: start the ticket again, on its branch.
+    Relaunch,
+    /// The relaunch was held on the budget too: an ordinary `held` event.
+    Judge,
+}
+
+/// The step for a `HELD budget` launch of `session`, given the ticket's
+/// remembered hold, on UTC `today`; and the hold to remember (`None` to
+/// forget it).
+pub fn budget_hold(
+    mark: Option<&BudgetHold>,
+    session: &str,
+    today: &str,
+) -> (HoldStep, Option<BudgetHold>) {
+    match mark {
+        Some(mark) if mark.session != session && mark.relaunched => (HoldStep::Judge, None),
+        Some(mark) if mark.session == session => {
+            if mark.relaunched || mark.day.as_str() < today {
+                let next = BudgetHold {
+                    relaunched: true,
+                    ..mark.clone()
+                };
+                (HoldStep::Relaunch, Some(next))
+            } else {
+                (HoldStep::Wait { first: false }, Some(mark.clone()))
+            }
+        }
+        _ => (
+            HoldStep::Wait { first: true },
+            Some(BudgetHold {
+                session: session.to_string(),
+                day: today.to_string(),
+                relaunched: false,
+            }),
+        ),
+    }
 }
 
 impl Store {

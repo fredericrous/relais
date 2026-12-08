@@ -376,6 +376,7 @@ fn run_to_the_end(fill: &Fill, run_id: Option<RunId>) -> Result<RunOutcome, RunE
     };
     execute(&RunConfig {
         workspace: greenlift_admission::workspace::reuse::Workspace::Isolated,
+        tier_cap: None,
         repo_dir: &fixture.repo,
         contract: &contract,
         repo_policy: &repo,

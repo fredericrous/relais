@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = ["t23-orchestrator-stop-start", "t27-tick-drives-programmes"]
 repos = ["relais"]
 +++
@@ -76,3 +76,46 @@ written at 100%, on blue-factory one is. The Resolution gives the local
 token budget and the week of data it came from.
 
 ## Resolution
+
+gist: The spend ceiling is a graded budget: `budget_warn` at 70%, ticket sessions on `--model sonnet --budget-cap implementation` at 85%, the driver resume and large event model on sonnet at 95%, and a stop at 100% only on billed spend (`RELAIS_ORCHESTRATOR_SPEND=real`, inferred from `ANTHROPIC_API_KEY`); the local host's budget is USD 370 of priced tokens a day.
+
+- One measure for both deployments: the ledger's priced cost of the day's
+  launched sessions and model runs. `RELAIS_ORCHESTRATOR_SPEND=real|notional`
+  says whether it is billed (unset: `real` iff `ANTHROPIC_API_KEY` is set).
+  Budget: `RELAIS_ORCHESTRATOR_DAILY_BUDGET_MICROS`, else t23's
+  `..._DAILY_CEILING_MICROS`, else USD 25 (real) or USD 370 (notional). The
+  t23 trip still runs every tick on real spend, so a lift and a re-trip work
+  as before.
+- `orchestrator/budget.json` keeps the UTC day's step, which only rises in a
+  day; each step appends one `budget_warn` or `budget_downshift` line (event
+  first, then the record), information only.
+- Overrides `model_floor` and `budget_downshift = "never"` are read from a
+  ticket and from the map (ticket wins, key by key), checked by `relais
+  programme check`, and a held-back step logs `budget_downshift_skipped`
+  with the file. A driver resume ignores map overrides (one driver holds
+  claims across maps).
+- The cap reaches routing as `RELAIS_BUDGET_CAP` → `RunConfig.tier_cap`: the
+  start is clamped to the implementation tier, the one escalation rung
+  stays, and a floor above the cap blocks as `model_unavailable`. A capped
+  run whose escalation fails prints `held: budget cap; retry after 00:00
+  UTC`; the session reports `HELD budget`, the drive pass logs `budget_held`
+  and relaunches once on a later UTC day, and a second budget hold is an
+  ordinary held event.
+- Unknown costs: an unimported session or an unpriced row adds the median
+  day spend of its group (ticket sessions or model runs), else of all;
+  `spend.json` lists them in `estimated` with `estimate_micros`.
+- Local budget, USD 370 notional: the p90 (nearest rank) of the days with
+  rows in 2026-11-24..12-07. Daily USD: 160.48, 128.41, 369.64, 36.08,
+  98.11, 71.06, 169.80, 159.40, 184.16, 375.79; 12-02..12-05 have no rows
+  (an import gap), 12-08 was partial. The population is every imported
+  session, interactive ones included, so it is an upper bound on the
+  launched sessions' spend. Recipe: `sqlite3 -readonly
+  ~/.local/state/relais/ledger.sqlite "SELECT substr(at,1,10) d,
+  count(DISTINCT session_id), round(sum(cost_micros)/1e6,2) FROM
+  orchestration_usage WHERE at >= '<start>' GROUP BY d"`, then the 9th of
+  the 10 sorted values.
+- Not decided here: follow-ups f51 is still open, so interactive
+  (hook-admitted) spawns are not counted. blue-factory starts no programme
+  sessions yet; when it does, its tick needs `ANTHROPIC_API_KEY` or
+  `RELAIS_ORCHESTRATOR_SPEND=real`. No rate-limit signal is read (fog).
+- Plan and verification record: `docs/plans/2026-12-08-budget-brownout.md`.

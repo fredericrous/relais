@@ -619,6 +619,7 @@ mod tests {
             due: None,
             due_line: 7,
             heading_line: 8,
+            overrides: Default::default(),
         }
     }
 

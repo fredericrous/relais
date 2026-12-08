@@ -10,6 +10,7 @@ use std::time::{Duration, SystemTime};
 use clap::Subcommand;
 use greenlift_core::money::CostCompleteness;
 use greenlift_core::paths;
+use relais::programme::budget;
 use relais::programme::launch::record::{self, LaunchRecord};
 use relais::programme::orchestrator::{self as orch, Lift, Source, Spend, Stop};
 
@@ -106,9 +107,11 @@ fn start(state_dir: &Path, ceiling_micros: Option<i64>) -> Result<CliOutcome, Cl
             write_lift(state_dir, &today, recorded, Some(limit))?;
             println!("not stopped");
             println!("ceiling for today: USD {:.2}", orch::usd(limit));
+            reset_step(state_dir, &today, recorded, limit);
         } else {
             println!("not stopped");
         }
+        print_budget(state_dir, &today);
         return Ok(CliOutcome::Accepted);
     };
     // The lift allows the spend the tick saw, and never less than the spend
@@ -135,7 +138,9 @@ fn start(state_dir: &Path, ceiling_micros: Option<i64>) -> Result<CliOutcome, Cl
     }
     if let Some(limit) = ceiling_micros {
         println!("ceiling for today: USD {:.2}", orch::usd(limit));
+        reset_step(state_dir, &today, measured, limit);
     }
+    print_budget(state_dir, &today);
     if let Some(last) = orch::read_spend(state_dir) {
         let age = chrono::DateTime::parse_from_rfc3339(&last.at)
             .map(|at| (chrono::Utc::now() - at.with_timezone(&chrono::Utc)).num_seconds())
@@ -147,10 +152,50 @@ fn start(state_dir: &Path, ceiling_micros: Option<i64>) -> Result<CliOutcome, Cl
             last.complete,
         );
         if !last.complete {
-            println!("ceiling may undercount: a session's cost is unknown");
+            println!(
+                "{} session(s) had no cost: USD {:.2} of the spend is estimated",
+                last.estimated.len(),
+                orch::usd(last.estimate_micros)
+            );
         }
     }
     Ok(CliOutcome::Accepted)
+}
+
+/// A person's new figure for the day replaces the day's step: the step is
+/// measured again against it, so a raised budget lifts a downshift. The
+/// caller holds the lock.
+fn reset_step(state_dir: &Path, day: &str, spend: i64, limit: i64) {
+    let warned = match budget::read_state(state_dir) {
+        budget::Stored::Read(state) => state.warned,
+        _ => None,
+    };
+    let state = budget::State {
+        day: day.to_string(),
+        step: budget::step_for(spend, limit),
+        warned,
+    };
+    if let Err(error) = budget::write_state(state_dir, &state) {
+        eprintln!("relais: could not write budget.json: {error}");
+    }
+}
+
+/// `budget: <step> (<billing>, <how it was read>)`: which deployment the
+/// tick believes it runs on decides whether 100% stops anything.
+fn print_budget(state_dir: &Path, day: &str) {
+    let deployment = budget::deployment(&|name| std::env::var(name).ok());
+    let step = budget::current_step(state_dir, day);
+    let how = if deployment.inferred {
+        format!("inferred from {}", budget::API_KEY_ENV)
+    } else {
+        format!("from {}", budget::SPEND_ENV)
+    };
+    println!(
+        "budget: step {}, USD {:.2} a day ({} spend, {how})",
+        step.word(),
+        orch::usd(deployment.budget_micros),
+        deployment.billing.word()
+    );
 }
 
 fn write_lift(
@@ -186,35 +231,66 @@ fn current_spend(state_dir: &Path, prices: PriceLoader) -> Result<Spend, CliErro
 }
 
 /// Measures the day's spend: imports the transcripts of the sessions the
-/// programme launched (and of the tick's model runs) (idempotent), then sums their orchestration cost for
-/// today. A session with no cost adds nothing and makes the sum incomplete.
+/// programme launched and of the tick's model runs (idempotent), then sums
+/// their priced cost for today. A session whose cost is unknown (no import,
+/// or an unpriced row) adds an estimate instead of zero (t28), and the
+/// spend names it.
 pub(crate) fn measure(state_dir: &Path, prices: PriceLoader) -> Result<Spend, CliError> {
     let today = orch::today();
     let ledger = open_ledger()?;
     let price_table = prices()?;
     let projects_dir = paths::claude_projects_dir().map_err(CliError::Home)?;
-    let (mut sessions, mut complete) = launched_sessions(state_dir);
+    let (launches, mut complete) = launched_sessions(state_dir);
     // The tick's own model runs cost money too.
     let two_days_ago = chrono::Utc::now().timestamp() - 2 * 24 * 3600;
     let (runs, runs_complete) =
         relais::programme::drive::run_sessions_since(state_dir, two_days_ago);
-    sessions.extend(runs);
     complete &= runs_complete;
-    for session in &sessions {
+    let groups: Vec<(String, &'static str)> = launches
+        .into_iter()
+        .map(|session| (session, "launch"))
+        .chain(runs.into_iter().map(|session| (session, "run")))
+        .collect();
+    let mut unimported = std::collections::BTreeSet::new();
+    for (session, _) in &groups {
         if let Err(error) = import_session(&ledger, &projects_dir, &price_table, session) {
-            eprintln!("relais: session {session} not imported, not counted: {error}");
-            complete = false;
+            eprintln!("relais: session {session} not imported, estimated: {error}");
+            unimported.insert(session.clone());
         }
     }
-    let (total, completeness) = operational(
-        ledger.orchestration_spend_for_sessions_since(&sessions, &format!("{today}T00:00:00")),
+    let sessions: Vec<String> = groups.iter().map(|(session, _)| session.clone()).collect();
+    let by_session = operational(
+        ledger.orchestration_spend_by_session_since(&sessions, &format!("{today}T00:00:00")),
         "orchestrator: the spend sum",
     )?;
+    let rows: Vec<budget::SessionSpend> = groups
+        .iter()
+        .map(|(session, group)| {
+            let (micros, completeness) = by_session
+                .get(session)
+                .map_or((0, CostCompleteness::Actual), |(total, completeness)| {
+                    (total.to_micros(), *completeness)
+                });
+            budget::SessionSpend {
+                session: session.clone(),
+                group,
+                micros,
+                known: !unimported.contains(session)
+                    && matches!(
+                        completeness,
+                        CostCompleteness::Actual | CostCompleteness::Estimated
+                    ),
+            }
+        })
+        .collect();
+    let estimated = budget::with_estimates(&rows);
     Ok(Spend {
         day: today,
-        spend_micros: total.to_micros(),
-        complete: complete && completeness == CostCompleteness::Actual,
+        spend_micros: estimated.total_micros,
+        complete: complete && estimated.all_known,
         at: orch::now_rfc3339(),
+        estimated: estimated.estimated,
+        estimate_micros: estimated.estimate_micros,
     })
 }
 
@@ -266,46 +342,117 @@ fn launched_sessions(state_dir: &Path) -> (Vec<String>, bool) {
     (sessions, complete)
 }
 
-/// The tick's ceiling step, run by `programme watch` before any resume. It
-/// measures the day's spend, writes it for `start`, and trips the switch
-/// when the spend passes the ceiling. It reports on stderr and never stops
-/// the tick: an unreadable ledger is one line and no trip.
-pub(crate) fn tick_ceiling(state_dir: &Path, prices: PriceLoader) {
-    let (limit, warning) = orch::parse_ceiling(std::env::var(orch::CEILING_ENV).ok().as_deref());
-    if let Some(warning) = warning {
-        eprintln!("{warning}");
-    }
+/// The tick's budget step, run by `programme watch` before any resume. It
+/// measures the day's spend, writes it for `start`, moves the day's budget
+/// step (one `events.jsonl` line per step entered), and on a deployment
+/// whose spend is real trips the switch past 100%. It reports on stderr and
+/// never stops the tick: an unreadable ledger is one line and no step.
+pub(crate) fn tick_budget(state_dir: &Path, prices: PriceLoader) {
+    let deployment = budget::deployment(&|name| std::env::var(name).ok());
     let spend = match measure(state_dir, prices) {
         Ok(spend) => spend,
         Err(error) => {
-            eprintln!("relais: daily spend unread, no trip this tick: {error}");
+            eprintln!("relais: daily spend unread, no budget step this tick: {error}");
             return;
         }
     };
-    if !spend.complete {
-        eprintln!("warning: daily spend is a lower bound: a session has no cost");
-    }
     if let Err(error) = orch::write_spend(state_dir, &spend) {
         eprintln!("relais: could not write the daily spend: {error}");
     }
     let _lock = match orch::lock(state_dir) {
         Ok(lock) => lock,
         Err(error) => {
-            eprintln!("relais: the orchestrator lock: {error}; trip check skipped");
+            eprintln!("relais: the orchestrator lock: {error}; budget step skipped");
             return;
         }
     };
+    let lift = orch::read_lift(state_dir, &spend.day);
+    let limit = lift
+        .as_ref()
+        .and_then(|lift| lift.ceiling_micros)
+        .unwrap_or(deployment.budget_micros);
+    step_budget(state_dir, &deployment, &spend, limit);
+    if deployment.billing == budget::Billing::Real {
+        trip_real(state_dir, &spend, deployment.budget_micros, lift.as_ref());
+    }
+}
+
+/// Moves the day's step and writes its events, the event first: a crash
+/// between the two repeats one page and never loses one. The caller holds
+/// the lock.
+fn step_budget(state_dir: &Path, deployment: &budget::Deployment, spend: &Spend, limit: i64) {
+    let stored = budget::read_state(state_dir);
+    let mut warned = match &stored {
+        budget::Stored::Read(state) => state.warned.clone(),
+        _ => None,
+    };
+    if budget::warn_today(&stored, &spend.day) {
+        let mut said = false;
+        for warning in &deployment.warnings {
+            eprintln!("{warning}");
+            said = true;
+        }
+        if !spend.complete {
+            eprintln!(
+                "warning: daily spend has {} estimated session(s): a session had no cost",
+                spend.estimated.len()
+            );
+            said = true;
+        }
+        if said {
+            warned = Some(spend.day.clone());
+        }
+    }
+    if let budget::Stored::Unreadable(why) = &stored {
+        eprintln!("relais: budget.json unreadable ({why}); keeping the measured step, no page");
+    }
+    let measured = budget::step_for(spend.spend_micros, limit);
+    let (step, entered) = budget::advance(&stored, &spend.day, measured);
+    let in_force = budget::Deployment {
+        budget_micros: limit,
+        ..deployment.clone()
+    };
+    for entered in &entered {
+        // A step `over` on a real deployment is paged by the stop's own
+        // `kill_switch_tripped` line.
+        if *entered == budget::Step::Over && deployment.billing == budget::Billing::Real {
+            continue;
+        }
+        let event = budget::step_event(*entered, spend.spend_micros, &in_force);
+        if let Err(error) = orch::append_json(state_dir, &event) {
+            eprintln!(
+                "relais: could not append the {} event: {error}",
+                entered.word()
+            );
+        }
+        eprintln!(
+            "budget: {} ({})",
+            event["message"].as_str().unwrap_or_default(),
+            deployment.billing.word()
+        );
+    }
+    let state = budget::State {
+        day: spend.day.clone(),
+        step,
+        warned,
+    };
+    if let Err(error) = budget::write_state(state_dir, &state) {
+        eprintln!("relais: could not write budget.json: {error}");
+    }
+}
+
+/// t23's trip, on a deployment whose spend is real: checked every tick,
+/// apart from the step, so more spend after a lift trips again and a stop
+/// whose write failed is written at the next tick. The caller holds the
+/// lock.
+fn trip_real(state_dir: &Path, spend: &Spend, limit: i64, lift: Option<&Lift>) {
     if orch::stopped(state_dir).is_some() {
         return;
     }
-    let lift = orch::read_lift(state_dir, &spend.day);
-    if !orch::trips(spend.spend_micros, limit, lift.as_ref()) {
+    if !orch::trips(spend.spend_micros, limit, lift) {
         return;
     }
-    let limit_in_force = lift
-        .as_ref()
-        .and_then(|lift| lift.ceiling_micros)
-        .unwrap_or(limit);
+    let limit_in_force = lift.and_then(|lift| lift.ceiling_micros).unwrap_or(limit);
     let stop = orch::ceiling_stop(
         spend.spend_micros,
         limit_in_force,
@@ -330,6 +477,123 @@ pub(crate) fn tick_ceiling(state_dir: &Path, prices: PriceLoader) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn deployment(billing: budget::Billing) -> budget::Deployment {
+        budget::Deployment {
+            billing,
+            inferred: false,
+            budget_micros: 100_000_000,
+            warnings: Vec::new(),
+        }
+    }
+
+    fn spend_of(micros: i64) -> Spend {
+        Spend {
+            day: orch::today(),
+            spend_micros: micros,
+            complete: true,
+            at: orch::now_rfc3339(),
+            estimated: Vec::new(),
+            estimate_micros: 0,
+        }
+    }
+
+    fn events(state: &Path) -> Vec<serde_json::Value> {
+        std::fs::read_to_string(orch::events_path(state))
+            .unwrap_or_default()
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("json line"))
+            .collect()
+    }
+
+    /// One tick's budget work, as `tick_budget` does it after the measure.
+    fn tick(state: &Path, deployment: &budget::Deployment, micros: i64) {
+        let spend = spend_of(micros);
+        let lift = orch::read_lift(state, &spend.day);
+        let limit = lift
+            .as_ref()
+            .and_then(|lift| lift.ceiling_micros)
+            .unwrap_or(deployment.budget_micros);
+        step_budget(state, deployment, &spend, limit);
+        if deployment.billing == budget::Billing::Real {
+            trip_real(state, &spend, deployment.budget_micros, lift.as_ref());
+        }
+    }
+
+    #[test]
+    fn the_tick_warns_once_at_70_percent() {
+        let state = greenlift_core::test_support::short_temp_dir("budget-warn");
+        let local = deployment(budget::Billing::Notional);
+        tick(&state, &local, 69_000_000);
+        assert!(events(&state).is_empty());
+        tick(&state, &local, 70_000_000);
+        tick(&state, &local, 71_000_000);
+        let lines = events(&state);
+        assert_eq!(lines.len(), 1, "one line per step entered: {lines:?}");
+        assert_eq!(lines[0]["kind"], "budget_warn");
+        assert_eq!(lines[0]["pct"], 70);
+        assert_eq!(
+            budget::current_step(&state, &orch::today()),
+            budget::Step::Warn
+        );
+    }
+
+    #[test]
+    fn locally_100_percent_pages_once_and_writes_no_stop() {
+        let state = greenlift_core::test_support::short_temp_dir("budget-local");
+        tick(&state, &deployment(budget::Billing::Notional), 150_000_000);
+        assert!(orch::stopped(&state).is_none());
+        let kinds: Vec<String> = events(&state)
+            .iter()
+            .map(|line| format!("{}:{}", line["kind"], line["step"]))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                "\"budget_warn\":\"warn\"",
+                "\"budget_downshift\":\"downshift\"",
+                "\"budget_downshift\":\"downshift_all\"",
+                "\"budget_downshift\":\"over\"",
+            ]
+        );
+    }
+
+    #[test]
+    fn on_real_spend_100_percent_stops_and_trips_again_after_a_lift() {
+        let state = greenlift_core::test_support::short_temp_dir("budget-real");
+        let blue = deployment(budget::Billing::Real);
+        tick(&state, &blue, 101_000_000);
+        let stop = orch::stopped(&state).expect("a ceiling stop");
+        assert_eq!(stop.source, Source::Ceiling);
+        let trips = |state: &Path| {
+            events(state)
+                .iter()
+                .filter(|line| line["kind"] == "kill_switch_tripped")
+                .count()
+        };
+        assert_eq!(trips(&state), 1);
+        // A person lifts it at the spend it tripped on; the step stays `over`.
+        orch::write_lift(
+            &state,
+            &Lift {
+                day: orch::today(),
+                spend_micros: 101_000_000,
+                ceiling_micros: None,
+            },
+        )
+        .expect("lift");
+        orch::remove_stop(&state).expect("start");
+        tick(&state, &blue, 101_000_000);
+        assert!(orch::stopped(&state).is_none(), "the lift allows its spend");
+        tick(&state, &blue, 102_000_000);
+        assert!(orch::stopped(&state).is_some(), "more spend trips again");
+        assert_eq!(trips(&state), 2);
+        let steps = events(&state)
+            .iter()
+            .filter(|line| line["kind"] != "kill_switch_tripped")
+            .count();
+        assert_eq!(steps, 3, "warn, downshift, downshift_all; never repeated");
+    }
 
     #[test]
     fn a_result_file_beside_a_record_is_not_read_as_a_record() {

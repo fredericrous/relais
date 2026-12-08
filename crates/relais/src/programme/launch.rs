@@ -149,6 +149,10 @@ pub struct Launch {
     pub cwd: PathBuf,
     pub brief: String,
     pub model: Option<String>,
+    /// The relais tier the session's own `relais run`s start at most at,
+    /// set as `RELAIS_BUDGET_CAP` in its environment (t28); `None` removes
+    /// any cap the launcher's environment carries.
+    pub budget_cap: Option<String>,
     pub permission_mode: String,
     /// Where the session's result is written.
     pub result_file: PathBuf,

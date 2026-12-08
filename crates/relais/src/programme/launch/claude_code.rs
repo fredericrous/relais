@@ -82,6 +82,10 @@ impl ClaudeCode {
                 command.env_remove(&name);
             }
         }
+        match &launch.budget_cap {
+            Some(cap) => command.env(crate::programme::budget::CAP_ENV, cap),
+            None => command.env_remove(crate::programme::budget::CAP_ENV),
+        };
         command
             .env("RELAIS_SESSION_ID", &launch.session)
             .env(DRIVER_ENV, &launch.driver)
@@ -182,6 +186,10 @@ impl ClaudeCode {
         ] {
             args.push(arg.into());
         }
+        if let Some(model) = &resume.model {
+            args.push("--model".into());
+            args.push(model.into());
+        }
         let files = resume.files();
         self.spawn_detached([&files[0], &files[1], &files[2]], args, |mut command| {
             for (name, _) in std::env::vars_os() {
@@ -217,6 +225,9 @@ pub struct Resume {
     /// `<dir>/<session>-<unix secs>`: `.json` is stdout, `.err` stderr and
     /// `.exit` the exit status.
     pub output_stem: PathBuf,
+    /// `--model`: the cheaper model a budget downshift resumes a driver on
+    /// (t28); `None` keeps the session's own.
+    pub model: Option<String>,
 }
 
 impl Resume {
