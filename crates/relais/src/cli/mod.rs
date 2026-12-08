@@ -592,6 +592,8 @@ pub(crate) enum ProgrammeCommand {
     /// A `handoff` claim may be taken over, and the session's own claim is
     /// refreshed. The session is `--session`, else `RELAIS_SESSION_ID`, else
     /// `CLAUDE_CODE_SESSION_ID`; with none of them the command exits 2.
+    /// While the map's `pause` holds, only the refresh of your own live `work`
+    /// claim passes; any other claim exits 8.
     Claim {
         /// The programme's slug
         slug: String,

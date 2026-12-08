@@ -1269,6 +1269,11 @@ pub(crate) fn claim_command(
     if let Some(held) = paused {
         // A pause stops new work. A session already on its ticket refreshes
         // its own live work claim and goes on (fleet-orchestrator t29).
+        // holds-until: 2027-03-01 — this check reads the claims without the
+        // lock: a claim released before `take_ticket` is created anew on this
+        // paused map, and another session's steal in that window is taken back
+        // by the holder's own `--steal`. Accepted as a one-command window (t29
+        // Decision log), until the check and the write share one lock.
         if !holds_live_work_claim(&store, &state, id, &session, now)? {
             eprintln!("{}", paused_line(slug, &held));
             return Ok(CliOutcome::NeedsDecision);
@@ -1445,10 +1450,9 @@ fn holds_own_claim(
 }
 
 /// Whether `session` holds ticket `id` of `state`'s programme as a live `work`
-/// claim that no session's end has released. `claims_of` ignores the work
-/// claims of an ended session, so a tombstone keeps a paused map from
-/// reviving them. `holds_own_claim` is left as it is: it also matches a
-/// `handoff` and decides whether the board is asked.
+/// claim. Unlike `holds_own_claim`, this excludes `handoff` claims and the
+/// work claims of an ended session (`claims_of` skips those), so a paused map
+/// never revives either.
 fn holds_live_work_claim(
     store: &claim::Store,
     state: &claim::ProgrammeState,

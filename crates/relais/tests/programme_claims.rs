@@ -1445,6 +1445,11 @@ fn a_holders_refresh_passes_a_paused_map_and_every_other_claim_is_refused() {
         "{}",
         text(&own_steal.stderr)
     );
+    assert!(
+        text(&own_steal.stderr).contains("relais: refreshed your claim on alpha p t1\n"),
+        "{}",
+        text(&own_steal.stderr)
+    );
 }
 
 #[test]
@@ -1504,10 +1509,7 @@ fn a_session_that_ended_is_not_revived_by_a_paused_map() {
         text(&out.stderr)
     );
     assert_eq!(claim_bytes(&world), before);
-    assert!(
-        world.state.join("claims/ended").exists(),
-        "the tombstone stays"
-    );
+    assert!(store.ended_at("s1").is_some(), "the tombstone stays");
 }
 
 #[test]
@@ -1523,7 +1525,7 @@ fn a_held_ticket_closed_since_gives_the_usage_error_on_a_paused_map() {
     std::fs::write(&ticket, closed).expect("close");
     let out = world.claim("alpha", "p", "t1", "s1");
     let stderr = text(&out.stderr);
-    assert_ne!(out.status.code(), Some(0), "{stderr}");
+    assert_eq!(out.status.code(), Some(2), "{stderr}");
     assert!(stderr.contains("no open ticket"), "{stderr}");
     assert!(!stderr.contains("is paused"), "{stderr}");
 }
@@ -1542,4 +1544,22 @@ fn an_abandoned_map_gives_its_status_refusal_to_a_holder_not_the_pause_line() {
     let stderr = text(&out.stderr);
     assert_eq!(out.status.code(), Some(8), "{stderr}");
     assert!(!stderr.contains("is paused"), "{stderr}");
+}
+
+#[test]
+fn a_claim_held_in_another_programme_does_not_pass_a_paused_map() {
+    let world = World::new("pause-other");
+    world.programme("alpha", "q", &[("t1", "afk", None)]);
+    world.programme("alpha", "p", &[("t1", "afk", None)]);
+    assert_eq!(world.claim("alpha", "q", "t1", "s1").status.code(), Some(0));
+    world.set_front_matter("alpha", "p", PAUSED_ALPHA_UNTIL_2999);
+    let before = claim_bytes(&world);
+    let out = world.claim("alpha", "p", "t1", "s1");
+    assert_eq!(out.status.code(), Some(8), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stderr).starts_with("p is paused:"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert_eq!(claim_bytes(&world), before);
 }
