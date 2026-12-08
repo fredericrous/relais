@@ -319,6 +319,23 @@ unix and tui (sonnet), in four rounds on the committed tree.
   Backend and tui approved, with three stderr messages that no longer
   matched the code; fixed in the next commit.
 - Round 4 (tree f5d77125): all five approved, with no findings.
+- After the rebase onto main (tree 8dd272f7, docs-only merges; range-diff
+  identical): implementation review approved. The four profiles ran fresh:
+  - unix approved;
+  - backend, rust and tui approved with changes, all low and carried as
+    follow-ups:
+    - the drive's skip and hold memos are marked before a failed
+      `events.jsonl` append;
+    - `relaunched` stays set until the ticket closes, so a later budget
+      hold skips its wait;
+    - `spend.json` is written before the lock;
+    - the estimate group is a string, not an enum;
+    - closure names `o` and `f` in `Resolved::of`;
+    - a non-UTF-8 env value reads as unset;
+    - step words (`downshift_all`) appear in two stderr lines;
+    - the skip line does not name the model it stays on;
+    - the bad-budget warning gives no example;
+    - long stderr lines.
 - Carried as low, not changed: the `o` closure name in `Resolved::of`;
   drive and resume read a torn record as downshift silently (the tick's
   line is the notice); the unreadable-file line passes 80 columns once it
