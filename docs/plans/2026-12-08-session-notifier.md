@@ -166,7 +166,7 @@ The notify pass takes `now` as a parameter so the 08:00 gate, the UTC rollover a
 
 ## Phases
 
-- [ ] Phase 1 — notify, pages and digest: `crates/relais/src/programme/notify.rs`, `crates/relais/src/programme/mod.rs`, `crates/relais/src/cli/programme/notify.rs`, `crates/relais/src/cli/programme.rs`, `crates/relais/src/cli/mod.rs`, `crates/relais/src/cli/programme/drive.rs`, `crates/relais/src/cli/programme/watch.rs`, `changes/session-notifier.md`
+- [x] Phase 1 — notify, pages and digest: `crates/relais/src/programme/notify.rs`, `crates/relais/src/programme/mod.rs`, `crates/relais/src/cli/programme/notify.rs`, `crates/relais/src/cli/programme.rs`, `crates/relais/src/cli/mod.rs`, `crates/relais/src/cli/programme/drive.rs`, `crates/relais/src/cli/programme/watch.rs`, `changes/session-notifier.md`
 - [ ] Phase 2 — live proof, once the webhook file exists: `docs/programmes/fleet-orchestrator/t19-session-notifier.md`
 
 ### 🧑 Your steps
@@ -188,5 +188,28 @@ The notify pass takes `now` as a parameter so the 08:00 gate, the UTC rollover a
 - Delivery is at-least-once: a crash or a timeout between a 2xx and the state write posts again.
 - The digest's spend is snapshotted each tick: `spend.json` holds only the
   day being measured.
+
+## Record (Phase 1, 2026-12-08)
+
+| Check | Input | Expected | Actual |
+| --- | --- | --- | --- |
+| unit | `cargo test -p relais --lib notify` | green | 12 passed |
+| unit + pilot | `cargo test -p relais --bins notify` (fake poster; real curl to a loopback listener through `run`) | one POST, then none; a 500 keeps the cursor; a forced `--digest` posts once and leaves `digest_day` | 12 passed |
+| integration | `programme_watch`, `programme_drive` | one `session_given_up` line per give-up; `launched`/`done` in pass.log | green in the commit gate (32 checks) |
+| pilot (CLI) | `relais programme notify` on a scratch state, no webhook file | `notify: off (no webhook file)`, exit 0 | as expected |
+| pilot (CLI) | `--dry-run` with a held line | the page body on stdout, nothing written | as expected |
+| pilot (CLI) | webhook file mode 0644 | refused, exit 3; after `chmod 600` it is read | as expected |
+| pilot (CLI) | `--digest 12/07/2026` | usage error, exit 2 | as expected |
+| live | the person's webhook | one phone page, no second, one digest | not run: no `sessions` webhook yet; Phase 2, recipe in the ticket |
+
+Outcome: Phase 1 merged code; the ticket stays open (mode hitl) until the
+person creates the webhook and Phase 2 records the phone proof.
+
+## Implementation review
+
+- Round 1 (opus implementation-review; sonnet backend, lang:rust, unix): 10 + 17 findings, all fixed in `fix(programme): notify review round 1`.
+- Delta 1: approve-with-changes; the forced-digest test leg, a `value` rename, an unreadable-events test, a signal seen at close and the watch parent error were fixed in round 2.
+- Delta 2 on `8a7350c15`: implementation-review, lang:rust and unix approve; backend approve-with-changes, lows only.
+- Carried (low): a watch append-failure test; signal paths untested (a process-global handler); two style nits in `notify_command` (or-pattern, duplicated failure closure).
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=002fe54e086e -->
