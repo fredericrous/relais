@@ -88,7 +88,13 @@ pub(super) fn tick(pass: &RootTick<'_>) -> Vec<Action> {
         return actions;
     }
     // Running again: a later stop says its lines afresh.
-    let _ = std::fs::remove_file(roots_watch_dir(pass.state_dir).join("would.txt"));
+    let would = roots_watch_dir(pass.state_dir).join("would.txt");
+    match std::fs::remove_file(&would) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            eprintln!("relais: could not remove {}: {error}", would.display());
+        }
+        Ok(()) | Err(_) => {}
+    }
     for one in judged.iter().filter(|one| one.plan == Plan::Resume) {
         actions.extend(resume(pass, one));
     }
