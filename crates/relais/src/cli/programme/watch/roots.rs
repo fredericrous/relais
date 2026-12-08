@@ -180,7 +180,8 @@ fn has_tty(pid: u32) -> Option<bool> {
         .ok()
         .filter(|out| out.status.success())?;
     let tty = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    Some(!(tty.is_empty() || tty == "??" || tty == "-"))
+    // macOS prints `??`, Linux `?`, some systems `-`.
+    Some(!(tty.is_empty() || matches!(tty.as_str(), "?" | "??" | "-")))
 }
 
 /// `watch/roots.json`: every judged root session, replaced whole (staged
@@ -366,7 +367,7 @@ fn resume(pass: &RootTick<'_>, one: &Judged) -> Vec<Action> {
             let reason = format!("resumed {} times", rules::ROOT_LADDER.len());
             if let Err(error) = relais::programme::orchestrator::append_session_given_up(
                 pass.state_dir,
-                "root",
+                relais::programme::orchestrator::GiveUpSource::Root,
                 &session,
                 &reason,
             ) {
@@ -423,6 +424,22 @@ fn spawn_resume(pass: &RootTick<'_>, session: &str, cwd: Option<PathBuf>) -> Vec
             cwd,
         }],
         Err(error) => failed(&error.to_string(), Some(&cwd)),
+    }
+}
+
+/// What a person does once a run is given up: a relay's line is run by
+/// hand; a waiting session, still running, is answered where it runs.
+fn given_up_hint(candidate: &Candidate) -> String {
+    let cwd = roots::shell_quote(&candidate.cwd.to_string_lossy());
+    match candidate.purpose {
+        Purpose::Relay => format!(
+            "run the line by hand: cd {cwd} && claude -p {}",
+            roots::shell_quote(&candidate.brief)
+        ),
+        Purpose::Wait { .. } => format!(
+            "answer it by hand: it still waits in {cwd} (claude --resume {} once it ends)",
+            candidate.session
+        ),
     }
 }
 
@@ -571,6 +588,8 @@ fn start_runs(pass: &RootTick<'_>, judged: &[Judged], relays: &[Relay]) -> Vec<A
         }
     }
     if candidates.is_empty() {
+        // Nothing capped this pass: a cap that comes back is said again.
+        say_once(pass.state_dir, "capped.txt", &[], "");
         return actions;
     }
     let store_dir = drive::roots_dir(pass.state_dir);
@@ -611,7 +630,7 @@ fn start_runs(pass: &RootTick<'_>, judged: &[Judged], relays: &[Relay]) -> Vec<A
                                 candidate.event_kind().word(),
                                 entry.attempts
                             ),
-                            next: resume_hint(&candidate.session, Some(&candidate.cwd)),
+                            next: given_up_hint(&candidate),
                         });
                         if let Err(error) = store.write(&store_path) {
                             actions.push(pass_failed(format!("{}: {error}", store_path.display())));

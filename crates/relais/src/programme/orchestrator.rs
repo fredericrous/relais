@@ -294,25 +294,45 @@ struct GivenUp<'a> {
     reason: &'a str,
 }
 
+/// Which watcher gave up on a session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GiveUpSource {
+    /// The tick's root-session pass (t21).
+    Root,
+    /// `relais programme watch` on a claim holder.
+    Watch,
+    /// `relais programme drive` on an event run.
+    Drive,
+}
+
+impl GiveUpSource {
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Root => "root",
+            Self::Watch => "watch",
+            Self::Drive => "drive",
+        }
+    }
+}
+
 /// Appends one `session_given_up` line (the shape t19's pager reads): the
-/// tick gave up on `session` after its retries. `source` is `root`, `watch`
-/// or `drive`.
+/// tick gave up on `session` after its retries.
 pub fn append_session_given_up(
     state_dir: &Path,
-    source: &'static str,
+    source: GiveUpSource,
     session: &str,
     reason: &str,
 ) -> io::Result<()> {
     let at = now_rfc3339();
-    let line = serde_json::to_value(GivenUp {
+    let line = serde_json::to_string(&GivenUp {
         at: &at,
         kind: "session_given_up",
-        source,
+        source: source.word(),
         session,
         reason: &sanitize_reason(reason),
     })
     .map_err(io::Error::other)?;
-    append_json(state_dir, &line)
+    append_line(state_dir, &line)
 }
 
 /// Appends one `kill_switch_tripped` line. t19 reads this file.
