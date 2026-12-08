@@ -495,8 +495,10 @@ launch` builds its brief from this section:
 - A grilling or prototype Resolution reads
   `decided-by: agent (ADR-0080); reopen: set status = "open" in docs/programmes/<slug>/<id>.md`.
 - **Held, not failed**: a ticket is held when it needs a secret, `sudo` or
-  a physical step, when a rework survives its delta, or when a UI change has
-  no `evidence:` preview. Its dependents wait; the rest of the map runs.
+  a physical step, or when a rework survives its delta. Its dependents wait;
+  the rest of the map runs. A UI ticket is not held for a preview: the
+  person's approval of the programme covers it, and it ships with the guide
+  and screenshots in its pull request (ADR-0098).
 
 ### Who writes the map
 
