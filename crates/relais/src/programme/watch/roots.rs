@@ -1,0 +1,458 @@
+//! Root sessions (fleet-orchestrator t21): the Claude sessions no programme
+//! claim names, judged from their own hook lines (t26) and acted on by the
+//! revised t02. A session with a terminal attached is the person's and is
+//! only listed; a detached one that died mid-turn is resumed, one found
+//! waiting is handed to a model run, and a stuck clear-relay of a dead or
+//! detached one gets one fresh session. This file decides and renders; the
+//! CLI (`cli/programme/watch/roots.rs`) gathers the evidence and spawns.
+
+use std::path::{Path, PathBuf};
+
+use super::super::session_state::{Marker, Record};
+use super::{Argv, RegistryAnswer};
+
+/// A state file last written longer ago than this is not read: the tick
+/// would otherwise resume sessions killed long before it first ran.
+pub const ROOT_WINDOW_SECS: i64 = 24 * 60 * 60;
+
+/// A relay failure older than this is left alone: the person likely ran
+/// its line by hand since.
+pub const RELAY_WINDOW_SECS: i64 = 60 * 60;
+
+/// What a root session is now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Liveness {
+    /// Its last line says `ended`.
+    Ended,
+    /// The process its line names runs, or another process carries its id.
+    Alive,
+    /// No process runs it, and both probes answered.
+    Dead,
+    /// The probes do not decide.
+    Unknown,
+}
+
+impl Liveness {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ended => "ended",
+            Self::Alive => "alive",
+            Self::Dead => "dead",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// What the probes said of one session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Probes {
+    /// The line's pid runs and was started at the line's `procStart`;
+    /// `false` with no pid in the line.
+    pub same_process: bool,
+    pub registry: RegistryAnswer,
+    pub argv: Argv,
+}
+
+/// Judges a root session from its last line and the probes: `ended` is
+/// ended; the line's own process running is alive; another process holding
+/// its id (a registry file with a live pid, or `pgrep` finding it) is alive;
+/// with neither, a registry that names it only with gone pids or nowhere,
+/// and a `pgrep` that found nothing, is dead; anything else is unknown.
+pub fn judge(record: &Record, probes: &Probes) -> Liveness {
+    if record.state == "ended" {
+        return Liveness::Ended;
+    }
+    if probes.same_process
+        || matches!(probes.registry, RegistryAnswer::Live(_))
+        || probes.argv == Argv::Running
+    {
+        return Liveness::Alive;
+    }
+    match (probes.registry, probes.argv) {
+        (RegistryAnswer::Killed(_) | RegistryAnswer::Nowhere, Argv::NoMatch) => Liveness::Dead,
+        _ => Liveness::Unknown,
+    }
+}
+
+/// Whether a terminal is attached: the line's `entrypoint` is `cli`; any
+/// other entrypoint is detached; with none, `tty` answers (a live process's
+/// controlling terminal), and with no answer it counts as attached, so it is
+/// left alone.
+pub fn attached(record: &Record, tty: Option<bool>) -> bool {
+    match record.entrypoint.as_deref() {
+        Some(entrypoint) => entrypoint == "cli",
+        None => tty.unwrap_or(true),
+    }
+}
+
+/// What the tick does about one root session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Plan {
+    /// Nothing: attached, ended, alive and not waiting, dead after an
+    /// ended turn, or unknown.
+    Nothing,
+    /// Dead mid-turn and detached: resume it on the root ladder.
+    Resume,
+    /// Alive, detached and waiting on the person: hand it to a model run.
+    Hand { kind: String },
+}
+
+/// The revised t02, for one session.
+pub fn plan(record: &Record, liveness: Liveness, attached: bool) -> Plan {
+    if attached {
+        return Plan::Nothing;
+    }
+    match (liveness, record.marker()) {
+        (Liveness::Dead, Some(Marker::Working)) => Plan::Resume,
+        (Liveness::Alive, Some(Marker::Waiting(_))) => Plan::Hand {
+            kind: record.kind.clone().unwrap_or_else(|| "other".to_string()),
+        },
+        _ => Plan::Nothing,
+    }
+}
+
+/// A clear-relay whose last cycle failed: it never submitted its line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StuckRelay {
+    /// The failure's time, in milliseconds since the epoch.
+    pub time_ms: i64,
+    /// The `next:` line it could not submit.
+    pub prompt: String,
+    pub cwd: Option<String>,
+}
+
+/// The stuck relay a clear-relay log shows: its last event is a `failure`
+/// that carries a prompt. A later `arm`, `clear`, `submit` or `disarm`
+/// means the relay moved on. Lines that do not parse are skipped.
+pub fn stuck(log: &str) -> Option<StuckRelay> {
+    let last = log
+        .lines()
+        .rev()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .find(|event| {
+            event
+                .get("event")
+                .and_then(serde_json::Value::as_str)
+                .is_some()
+        })?;
+    if last.get("event")?.as_str()? != "failure" {
+        return None;
+    }
+    Some(StuckRelay {
+        time_ms: last.get("time")?.as_i64()?,
+        prompt: last
+            .get("prompt")?
+            .as_str()
+            .filter(|prompt| !prompt.trim().is_empty())?
+            .to_string(),
+        cwd: last
+            .get("cwd")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string),
+    })
+}
+
+/// Whether a `next:` line resumes a programme's drive
+/// (`resume <repo> <slug> drive: …`): the tick's `drive --all` drives every
+/// approved programme (t27), so such a line needs no session of its own.
+pub fn is_drive_line(prompt: &str) -> bool {
+    let words: Vec<&str> = prompt.split_whitespace().collect();
+    words.first() == Some(&"resume") && words.get(3).is_some_and(|word| *word == "drive:")
+}
+
+/// greenbelay's clear-relay log directory, found as greenbelay finds its
+/// state: `$XDG_STATE_HOME/greenbelay`, else `$CLAUDE_CONFIG_DIR/state/greenbelay`,
+/// else `~/.local/state/greenbelay`; an empty or relative variable counts as
+/// unset.
+pub fn clear_relay_dir(env: &dyn Fn(&str) -> Option<String>, home: &Path) -> PathBuf {
+    let set = |name: &str| {
+        env(name)
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+    };
+    let base = match (set("XDG_STATE_HOME"), set("CLAUDE_CONFIG_DIR")) {
+        (Some(state), _) => state,
+        (None, Some(config)) => config.join("state"),
+        (None, None) => home.join(".local").join("state"),
+    };
+    base.join("greenbelay").join("clear-relay")
+}
+
+/// The key of a relay's line in the root store.
+pub fn relay_key(session: &str, time_ms: i64) -> String {
+    format!("relay:{session}:{time_ms}")
+}
+
+/// The key of a wait in the root store.
+pub fn wait_key(session: &str, at: i64) -> String {
+    format!("wait:{session}:{at}")
+}
+
+/// `text` quoted for a POSIX shell when it needs it.
+pub fn shell_quote(text: &str) -> String {
+    let plain = !text.is_empty()
+        && text.chars().all(|c| {
+            c.is_ascii_alphanumeric()
+                || matches!(c, '/' | '.' | '_' | '-' | '+' | ':' | '@' | '%' | ',')
+        });
+    if plain {
+        text.to_string()
+    } else {
+        format!("'{}'", text.replace('\'', "'\\''"))
+    }
+}
+
+fn when(at: i64) -> String {
+    chrono::DateTime::from_timestamp(at, 0).map_or_else(
+        || at.to_string(),
+        |time| time.format("%Y-%m-%dT%H:%M:%SZ").to_string(),
+    )
+}
+
+/// The prompt a resumed root session receives.
+pub fn resume_prompt(at: i64) -> String {
+    format!(
+        "relais tick: this session's process was found dead at {} while it was working; it is \
+         resumed headless (claude -p) with bypass permissions, and nobody can answer a question. \
+         Continue the work it was doing. When it needs the person, stop and end your answer with \
+         one line: `HELD <reason>`.",
+        when(at)
+    )
+}
+
+/// The brief of the model run a waiting headless session is handed to.
+pub fn wait_brief(
+    session: &str,
+    cwd: &str,
+    pid: u32,
+    proc_start: Option<&str>,
+    kind: &str,
+    transcript: Option<&Path>,
+) -> String {
+    let transcript = transcript.map_or_else(
+        || "not found".to_string(),
+        |path| path.display().to_string(),
+    );
+    let start = proc_start.unwrap_or("unknown");
+    format!(
+        "You are a model run of the relais tick. Session {session} runs headless (no terminal) in \
+{cwd}, pid {pid} (process start {start}), and waits on the person ({kind}). Its transcript is \
+{transcript}: read its end to see what it waits for. Nothing can type into it. Decide:\n\
+- answer it: when the transcript holds enough to answer safely, check the pid still has that start \
+(`ps -o lstart= -p {pid}`), stop it with `kill {pid}`, then start, in {cwd}, detached \
+(`nohup ... >/dev/null 2>&1 &`): `claude --resume {session} -p '<your answer>' --permission-mode \
+bypassPermissions`. End with `DONE resumed`.\n\
+- hold it: when the answer needs the person, a secret, sudo or a physical step, change nothing \
+and end with `HELD <reason>`.\n\
+Do not enter plan mode, edit no file and touch no other session.\n\n\
+End your final answer with one line: `DONE <what you did>` or `HELD <reason>`."
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(state: &str, entrypoint: Option<&str>) -> Record {
+        Record {
+            at: 1,
+            state: state.into(),
+            kind: None,
+            pid: Some(7),
+            proc_start: Some("1.0".into()),
+            cwd: Some("/w".into()),
+            entrypoint: entrypoint.map(str::to_string),
+        }
+    }
+
+    fn probes(same_process: bool, registry: RegistryAnswer, argv: Argv) -> Probes {
+        Probes {
+            same_process,
+            registry,
+            argv,
+        }
+    }
+
+    #[test]
+    fn the_judgement_reads_ended_alive_dead_and_unknown() {
+        let working = record("working", Some("sdk-cli"));
+        let gone = probes(false, RegistryAnswer::Killed(7), Argv::NoMatch);
+        assert_eq!(judge(&record("ended", None), &gone), Liveness::Ended);
+        assert_eq!(
+            judge(
+                &working,
+                &probes(true, RegistryAnswer::NoAnswer, Argv::NoAnswer)
+            ),
+            Liveness::Alive
+        );
+        assert_eq!(judge(&working, &gone), Liveness::Dead, "kill -9");
+        assert_eq!(
+            judge(
+                &working,
+                &probes(false, RegistryAnswer::Nowhere, Argv::NoMatch)
+            ),
+            Liveness::Dead,
+            "a pid reused by another process"
+        );
+        assert_eq!(
+            judge(
+                &working,
+                &probes(false, RegistryAnswer::Nowhere, Argv::Running)
+            ),
+            Liveness::Alive,
+            "resumed elsewhere"
+        );
+        assert_eq!(
+            judge(
+                &working,
+                &probes(false, RegistryAnswer::Live(9), Argv::NoMatch)
+            ),
+            Liveness::Alive
+        );
+        for (registry, argv) in [
+            (RegistryAnswer::NoAnswer, Argv::NoMatch),
+            (RegistryAnswer::Killed(7), Argv::NoAnswer),
+            (RegistryAnswer::Nowhere, Argv::NotProbed),
+        ] {
+            assert_eq!(
+                judge(&working, &probes(false, registry, argv)),
+                Liveness::Unknown
+            );
+        }
+    }
+
+    #[test]
+    fn a_terminal_is_attached_by_entrypoint_then_tty() {
+        assert!(attached(&record("idle", Some("cli")), Some(false)));
+        assert!(!attached(&record("idle", Some("sdk-cli")), Some(true)));
+        assert!(!attached(&record("idle", None), Some(false)));
+        assert!(attached(&record("idle", None), Some(true)));
+        assert!(
+            attached(&record("idle", None), None),
+            "no answer: left alone"
+        );
+    }
+
+    #[test]
+    fn only_a_detached_session_is_acted_on_and_only_mid_turn_or_waiting() {
+        let working = record("working", Some("sdk-cli"));
+        assert_eq!(plan(&working, Liveness::Dead, false), Plan::Resume);
+        assert_eq!(plan(&working, Liveness::Dead, true), Plan::Nothing);
+        assert_eq!(
+            plan(&record("idle", None), Liveness::Dead, false),
+            Plan::Nothing
+        );
+        assert_eq!(plan(&working, Liveness::Unknown, false), Plan::Nothing);
+        let mut waiting = record("waiting", Some("sdk-cli"));
+        waiting.kind = Some("permission_prompt".into());
+        assert_eq!(
+            plan(&waiting, Liveness::Alive, false),
+            Plan::Hand {
+                kind: "permission_prompt".into()
+            }
+        );
+        assert_eq!(plan(&waiting, Liveness::Alive, true), Plan::Nothing);
+        assert_eq!(
+            plan(&waiting, Liveness::Dead, false),
+            Plan::Nothing,
+            "a stopped waiting session is not resumed"
+        );
+    }
+
+    #[test]
+    fn a_relay_is_stuck_only_when_its_last_event_is_a_failure_with_a_prompt() {
+        let arm = r#"{"event":"arm","session":"s","time":1}"#;
+        let failure = r#"{"event":"failure","failure":{"kind":"clear-refused"},"prompt":"do x","session":"s","cwd":"/w","time":2}"#;
+        assert_eq!(
+            stuck(&format!("{arm}\n{failure}\n")),
+            Some(StuckRelay {
+                time_ms: 2,
+                prompt: "do x".into(),
+                cwd: Some("/w".into())
+            })
+        );
+        assert_eq!(stuck(&format!("{arm}\n{failure}\n{arm}\n")), None);
+        for later in ["clear", "submit", "disarm"] {
+            let line = format!(r#"{{"event":"{later}","time":3}}"#);
+            assert_eq!(stuck(&format!("{arm}\n{failure}\n{line}\n")), None);
+        }
+        assert_eq!(
+            stuck(&format!("{arm}\n{failure}\nnot json\n")).map(|s| s.time_ms),
+            Some(2),
+            "a broken line is skipped"
+        );
+        let no_prompt = r#"{"event":"failure","time":2}"#;
+        assert_eq!(stuck(no_prompt), None);
+        assert_eq!(stuck(""), None);
+    }
+
+    #[test]
+    fn a_drive_line_is_resume_repo_slug_drive() {
+        assert!(is_drive_line(
+            "resume homelab agents-many-nodes drive: an-t77"
+        ));
+        assert!(!is_drive_line(
+            "resume decisions greenrack-rename t08-fleet-sweep: x"
+        ));
+        assert!(!is_drive_line("implement docs/plans/x.md in relais"));
+        assert!(!is_drive_line("resume relais drive: x"));
+    }
+
+    #[test]
+    fn the_relay_dir_follows_greenbelay_and_ignores_empty_or_relative_values() {
+        let home = Path::new("/home/p");
+        let env_of = |pairs: &'static [(&'static str, &'static str)]| {
+            move |name: &str| {
+                pairs
+                    .iter()
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| (*value).to_string())
+            }
+        };
+        assert_eq!(
+            clear_relay_dir(&env_of(&[]), home),
+            PathBuf::from("/home/p/.local/state/greenbelay/clear-relay")
+        );
+        assert_eq!(
+            clear_relay_dir(
+                &env_of(&[("XDG_STATE_HOME", "/x"), ("CLAUDE_CONFIG_DIR", "/c")]),
+                home
+            ),
+            PathBuf::from("/x/greenbelay/clear-relay")
+        );
+        assert_eq!(
+            clear_relay_dir(
+                &env_of(&[("XDG_STATE_HOME", ""), ("CLAUDE_CONFIG_DIR", "/c")]),
+                home
+            ),
+            PathBuf::from("/c/state/greenbelay/clear-relay")
+        );
+        assert_eq!(
+            clear_relay_dir(
+                &env_of(&[("XDG_STATE_HOME", "rel"), ("CLAUDE_CONFIG_DIR", "")]),
+                home
+            ),
+            PathBuf::from("/home/p/.local/state/greenbelay/clear-relay")
+        );
+    }
+
+    #[test]
+    fn a_path_is_quoted_only_when_it_needs_it() {
+        assert_eq!(shell_quote("/w/relais-wt"), "/w/relais-wt");
+        assert_eq!(shell_quote("/w/my dir"), "'/w/my dir'");
+        assert_eq!(shell_quote("/w/it's"), "'/w/it'\\''s'");
+        assert_eq!(shell_quote(""), "''");
+    }
+
+    #[test]
+    fn the_texts_name_what_the_session_must_do() {
+        let prompt = resume_prompt(1_800_000_000);
+        assert!(prompt.contains("2027-01-15T08:00:00Z"));
+        assert!(prompt.contains("HELD <reason>"));
+        assert!(!prompt.contains('\n'));
+        let brief = wait_brief("s", "/w", 7, Some("1.0"), "permission_prompt", None);
+        assert!(brief.contains("claude --resume s -p"));
+        assert!(brief.contains("kill 7"));
+        assert!(brief.ends_with("`HELD <reason>`."));
+    }
+}

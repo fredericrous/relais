@@ -94,16 +94,32 @@ fn current(stamp: Option<&Stamp>, now: i64) -> Option<Stamp> {
         .filter(|stamp| now - stamp.first_at <= RESUME_WINDOW_SECS)
 }
 
+/// A driver's ladder: the first resume at once, then each 10 min after
+/// the previous one, [`MAX_RESUMES`] in all.
+pub const DRIVER_LADDER: [i64; MAX_RESUMES as usize] = [0, RESUME_EVERY_SECS, RESUME_EVERY_SECS];
+
+/// A root session's ladder (fleet-orchestrator t21, the revised t02): at
+/// once, 1 min after, 5 min after that, then give up.
+pub const ROOT_LADDER: [i64; 3] = [0, 60, 300];
+
 /// What to do about a dead driver with this stamp at `now`.
 pub fn decide(stamp: Option<&Stamp>, now: i64) -> Decision {
+    decide_on(stamp, now, &DRIVER_LADDER)
+}
+
+/// What to do about a dead session on `ladder`: `ladder[n]` is the wait
+/// after the `n`th resume before the next one; a stamp with as many resumes
+/// as the ladder has steps is given up on.
+pub fn decide_on(stamp: Option<&Stamp>, now: i64, ladder: &[i64]) -> Decision {
     let Some(stamp) = current(stamp, now) else {
         return Decision::Resume;
     };
-    if stamp.count >= MAX_RESUMES {
+    let count = usize::try_from(stamp.count).unwrap_or(usize::MAX);
+    let Some(&wait) = ladder.get(count) else {
         return Decision::GaveUp { stamp };
-    }
+    };
     let since = now - stamp.last_at;
-    if since < RESUME_EVERY_SECS {
+    if since < wait {
         return Decision::Waiting {
             minutes: since.max(0) / 60,
         };
@@ -182,6 +198,31 @@ pub enum Action {
     OptedOut { session: String },
     /// A programme the session holds claims in is paused: stderr only.
     Paused { session: String },
+    /// A dead detached root session was resumed (t21).
+    RootResumed {
+        session: String,
+        pid: u32,
+        cwd: PathBuf,
+    },
+    /// A root session resumed on every step of its ladder.
+    RootGaveUp {
+        session: String,
+        cwd: Option<PathBuf>,
+    },
+    /// A stuck relay's line was given a fresh session.
+    Relayed {
+        session: String,
+        run: String,
+        cwd: PathBuf,
+    },
+    /// A stuck relay's line resumes a drive, which the tick drives itself.
+    RelaySkipped { session: String },
+    /// A headless session waiting on the person was handed to a model run.
+    Handed {
+        session: String,
+        kind: String,
+        run: String,
+    },
 }
 
 impl Action {
@@ -215,6 +256,31 @@ impl Action {
             ),
             Self::OptedOut { session } => format!("skipped {session}: no-resume"),
             Self::Paused { session } => format!("skipped {session}: paused"),
+            Self::RootResumed { session, pid, cwd } => {
+                format!("resumed root {session}: pid {pid} in {}", cwd.display())
+            }
+            Self::RootGaveUp { session, cwd } => {
+                let resume = match cwd {
+                    Some(cwd) => format!(
+                        "cd {} && claude --resume {session}",
+                        super::roots::shell_quote(&cwd.to_string_lossy())
+                    ),
+                    None => format!("claude --resume {session}"),
+                };
+                format!(
+                    "gave up root {session}: resumed {} times; resume it with: {resume}",
+                    ROOT_LADDER.len()
+                )
+            }
+            Self::Relayed { session, run, cwd } => {
+                format!("relayed {session}: fresh session {run} in {}", cwd.display())
+            }
+            Self::RelaySkipped { session } => {
+                format!("skipped relay {session}: a drive line, the tick drives it")
+            }
+            Self::Handed { session, kind, run } => {
+                format!("handed {session}: waiting ({kind}), model run {run}")
+            }
         }
     }
 
@@ -374,6 +440,29 @@ mod tests {
     }
 
     #[test]
+    fn a_root_session_is_resumed_at_once_then_after_1_and_5_minutes() {
+        let ladder = &ROOT_LADDER;
+        assert_eq!(decide_on(None, NOW, ladder), Decision::Resume);
+        let once = resumed(None, NOW);
+        assert_eq!(
+            decide_on(Some(&once), NOW + 59, ladder),
+            Decision::Waiting { minutes: 0 }
+        );
+        assert_eq!(decide_on(Some(&once), NOW + 60, ladder), Decision::Resume);
+        let twice = resumed(Some(&once), NOW + 60);
+        assert_eq!(
+            decide_on(Some(&twice), NOW + 60 + 299, ladder),
+            Decision::Waiting { minutes: 4 }
+        );
+        assert_eq!(decide_on(Some(&twice), NOW + 360, ladder), Decision::Resume);
+        let thrice = resumed(Some(&twice), NOW + 360);
+        assert_eq!(
+            decide_on(Some(&thrice), NOW + 361, ladder),
+            Decision::GaveUp { stamp: thrice }
+        );
+    }
+
+    #[test]
     fn a_stamp_round_trips_and_a_broken_one_is_none() {
         let dir = greenlift_core::test_support::temp_dir("watch-stamp");
         let path = stamp_path(&dir, "s");
@@ -415,6 +504,53 @@ mod tests {
         .logged());
         assert!(freed.logged());
         assert!(action.failed());
+    }
+
+    #[test]
+    fn the_root_lines_are_one_line_each_and_none_is_a_freed_line() {
+        let cases = [
+            (
+                Action::RootResumed {
+                    session: "s".into(),
+                    pid: 9,
+                    cwd: "/w".into(),
+                },
+                "2027-01-15T08:00:00Z - resumed root s: pid 9 in /w tickets=-\n",
+            ),
+            (
+                Action::RootGaveUp {
+                    session: "s".into(),
+                    cwd: Some("/w/my dir".into()),
+                },
+                "2027-01-15T08:00:00Z - gave up root s: resumed 3 times; resume it with: cd '/w/my dir' && claude --resume s tickets=-\n",
+            ),
+            (
+                Action::Relayed {
+                    session: "s".into(),
+                    run: "r".into(),
+                    cwd: "/w\nx".into(),
+                },
+                "2027-01-15T08:00:00Z - relayed s: fresh session r in /w\\nx tickets=-\n",
+            ),
+            (
+                Action::RelaySkipped { session: "s".into() },
+                "2027-01-15T08:00:00Z - skipped relay s: a drive line, the tick drives it tickets=-\n",
+            ),
+            (
+                Action::Handed {
+                    session: "s".into(),
+                    kind: "permission_prompt".into(),
+                    run: "r".into(),
+                },
+                "2027-01-15T08:00:00Z - handed s: waiting (permission_prompt), model run r tickets=-\n",
+            ),
+        ];
+        for (action, line) in cases {
+            assert_eq!(log_line(NOW, "-", &action, &[]), line);
+            assert!(action.logged());
+            assert!(!action.failed());
+            assert!(!action.line().starts_with("freed"));
+        }
     }
 
     #[test]

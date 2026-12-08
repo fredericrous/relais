@@ -18,6 +18,7 @@ pub use super::session_state::Marker;
 
 mod host;
 pub mod resume;
+pub mod roots;
 pub use host::{
     probe_argv, read_registry, registry_dir, transcript_at, transcript_cwd, transcript_cwd_at,
     transcript_mtime, Registry, Transcripts, PGREP_BUDGET, TRANSCRIPT_TAIL_BYTES,

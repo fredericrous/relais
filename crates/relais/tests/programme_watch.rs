@@ -132,6 +132,8 @@ impl World {
         command
             .env("RELAIS_STATE_DIR", &self.state)
             .env("CLAUDE_CONFIG_DIR", &self.config)
+            // The clear-relay logs (t21) are read under it: never the host's.
+            .env("XDG_STATE_HOME", self.root.join("xdg"))
             .arg("programme")
             .args(args);
         command
@@ -986,4 +988,183 @@ fn a_recorded_actor_with_no_process_is_unknown_and_end_dead_frees_nothing() {
         world.claim_file().is_some(),
         "nothing freed on a bad record"
     );
+}
+
+// --- fleet-orchestrator t21: root sessions ---
+
+impl World {
+    /// A hook state line for `session`, as t26's writer appends it.
+    fn state_line(&self, session: &str, state: &str, pid: u32, entrypoint: &str) {
+        let dir = self.state.join("sessions");
+        std::fs::create_dir_all(&dir).expect("sessions dir");
+        let line = serde_json::json!({
+            "at": now(), "state": state, "kind": null, "pid": pid,
+            "procStart": "1.0", "cwd": self.root.join("alpha"), "entrypoint": entrypoint,
+        });
+        std::fs::write(dir.join(format!("{session}.state")), format!("{line}\n")).expect("state");
+    }
+
+    /// A clear-relay log whose last cycle failed on `prompt`.
+    fn stuck_relay(&self, session: &str, prompt: &str) {
+        let dir = self.root.join("xdg/greenbelay/clear-relay");
+        std::fs::create_dir_all(&dir).expect("relay dir");
+        let ms = now() * 1000;
+        let arm = serde_json::json!({"event": "arm", "session": session, "time": ms - 10_000});
+        let failure = serde_json::json!({
+            "event": "failure", "failure": {"kind": "clear-refused"}, "prompt": prompt,
+            "session": session, "cwd": self.root.join("alpha"), "time": ms,
+        });
+        std::fs::write(
+            dir.join(format!("{session}.jsonl")),
+            format!("{arm}\n{failure}\n"),
+        )
+        .expect("relay log");
+    }
+
+    fn roots_json(&self) -> Vec<Value> {
+        let text =
+            std::fs::read_to_string(self.watch_dir().join("roots.json")).expect("roots.json");
+        serde_json::from_str::<Value>(&text)
+            .expect("json")
+            .as_array()
+            .expect("array")
+            .clone()
+    }
+}
+
+#[test]
+fn a_dead_detached_root_session_is_resumed_once_then_waits_its_ladder() {
+    if !pgrep_works() {
+        eprintln!("skipped: no working pgrep");
+        return;
+    }
+    let world = World::new("root-resume");
+    let gone = World::gone_pid();
+    world.register_in(gone, world.s(), &world.root.join("alpha"));
+    world.state_line(world.s(), "working", gone, "sdk-cli");
+    world.transcript(60);
+
+    let (out, rows) = world.watch_all(&["--end-dead", "--resume"], None);
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(rows.is_empty(), "no claim: no row on stdout");
+    assert!(
+        stderr.contains(&format!("resumed root {}: pid ", world.s())),
+        "{stderr}"
+    );
+    let runs = world.fake_runs(1);
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    let argv: Vec<&str> = runs[0][1..].iter().map(String::as_str).collect();
+    assert!(argv[1].starts_with("relais tick: this session's process was found dead"));
+    assert_eq!(argv[2..4], ["--resume", world.s()]);
+    world.until_gone();
+
+    // Within its first minute: no second resume, and nothing said.
+    let (out, _) = world.watch_all(&["--end-dead", "--resume"], None);
+    let stderr = text(&out.stderr);
+    assert!(!stderr.contains("root"), "{stderr}");
+    assert_eq!(world.fake_runs(1).len(), 1);
+    let log = world.log();
+    assert_eq!(log.lines().count(), 1, "{log}");
+    assert!(
+        log.contains(&format!(" - resumed root {}: pid ", world.s())),
+        "{log}"
+    );
+    let roots = world.roots_json();
+    assert_eq!(roots[0]["state"], "dead");
+    assert_eq!(roots[0]["attached"], false);
+}
+
+#[test]
+fn an_attached_root_session_is_left_alone_and_listed() {
+    if !pgrep_works() {
+        eprintln!("skipped: no working pgrep");
+        return;
+    }
+    let world = World::new("root-attached");
+    let gone = World::gone_pid();
+    world.register_in(gone, world.s(), &world.root.join("alpha"));
+    world.state_line(world.s(), "working", gone, "cli");
+    world.transcript(60);
+    let (out, _) = world.watch_all(&["--end-dead", "--resume"], None);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(world.fake_runs(0).is_empty());
+    assert!(world.log().is_empty());
+    let roots = world.roots_json();
+    assert_eq!(roots.len(), 1);
+    assert_eq!(roots[0]["session"], world.s());
+    assert_eq!(roots[0]["attached"], true);
+}
+
+#[test]
+fn a_stuck_relay_starts_one_fresh_session_and_a_drive_line_none() {
+    let world = World::new("root-relay");
+    let relay = "1a2b3c4d-5e6f-4a1b-8c2d-3e4f5a6b7c8d";
+    let drive = "2a2b3c4d-5e6f-4a1b-8c2d-3e4f5a6b7c8d";
+    world.stuck_relay(relay, "implement docs/plans/x.md in alpha");
+    world.stuck_relay(drive, "resume alpha p drive: t2");
+
+    let (out, _) = world.watch_all(&["--end-dead", "--resume"], None);
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(
+        stderr.contains(&format!("relayed {relay}: fresh session ")),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains(&format!(
+            "skipped relay {drive}: a drive line, the tick drives it"
+        )),
+        "{stderr}"
+    );
+    let runs = world.fake_runs(1);
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    assert_eq!(runs[0][1], "-p");
+    assert_eq!(runs[0][2], "implement docs/plans/x.md in alpha");
+
+    let (out, _) = world.watch_all(&["--end-dead", "--resume"], None);
+    let stderr = text(&out.stderr);
+    assert!(!stderr.contains("relay"), "said once: {stderr}");
+    assert_eq!(world.fake_runs(1).len(), 1, "once per line");
+    let log = world.log();
+    assert_eq!(log.lines().count(), 2, "{log}");
+    assert!(
+        log.contains(" - relayed ") && log.contains(" - skipped relay "),
+        "{log}"
+    );
+    let store =
+        std::fs::read_to_string(world.state.join("drive/_roots/events.json")).expect("root store");
+    assert!(store.contains(&format!("relay:{relay}:")), "{store}");
+}
+
+#[test]
+fn a_stopped_orchestrator_starts_nothing_for_a_root_session() {
+    if !pgrep_works() {
+        eprintln!("skipped: no working pgrep");
+        return;
+    }
+    let world = World::new("root-stopped");
+    let gone = World::gone_pid();
+    world.register_in(gone, world.s(), &world.root.join("alpha"));
+    world.state_line(world.s(), "working", gone, "sdk-cli");
+    world.transcript(60);
+    world.stuck_relay("1a2b3c4d-5e6f-4a1b-8c2d-3e4f5a6b7c8d", "implement x");
+    let orchestrator = world.state.join("orchestrator");
+    std::fs::create_dir_all(&orchestrator).expect("dir");
+    std::fs::write(orchestrator.join("stop.json"), "{not json").expect("stop");
+
+    let (out, _) = world.watch_all(&["--end-dead", "--resume"], None);
+    let stderr = text(&out.stderr);
+    assert!(
+        stderr.contains(&format!(
+            "would resume root {}: orchestrator stopped",
+            world.s()
+        )),
+        "{stderr}"
+    );
+    assert!(stderr.contains("would relay 1a2b3c4d"), "{stderr}");
+    assert!(world.fake_runs(0).is_empty());
+    assert!(world.log().is_empty());
+    let (out, _) = world.watch_all(&["--end-dead", "--resume"], None);
+    assert!(!text(&out.stderr).contains("would"), "said once per stop");
 }
