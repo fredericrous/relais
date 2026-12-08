@@ -328,15 +328,23 @@ fn reports_and_an_ended_session_become_one_model_run_each_and_only_once() {
         2,
         "{runs}"
     );
-    // A third pass over the same launches starts no further run.
-    let third = world.drive(&[]);
-    assert!(
-        text(&third.stdout).contains("idle") || !text(&third.stdout).contains("event "),
-        "{}",
-        text(&third.stdout)
-    );
-    std::thread::sleep(Duration::from_millis(500));
-    assert_eq!(world.runs().lines().count(), 3, "{}", world.runs());
+    // Later passes over the same launches start no further ticket run, and
+    // the map reads as drained once the runs are over: the ended launches
+    // stay on record without holding it open.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let stdout = text(&world.drive(&[]).stdout);
+        for word in ["event done", "event ended", "event held"] {
+            assert!(!stdout.contains(word), "{stdout}");
+        }
+        if stdout.contains("event drained") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the map never read as drained");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    world.wait_for_runs(4);
+    assert_eq!(world.runs().lines().count(), 4, "{}", world.runs());
 }
 
 #[test]
@@ -387,11 +395,14 @@ fn a_pending_key_with_no_process_is_retried_once() {
         "{}",
         text(&again.stdout)
     );
-    let value: Value = serde_json::from_str(
+    let store_json: Value = serde_json::from_str(
         &std::fs::read_to_string(drive_dir.join("events.json")).expect("store"),
     )
     .expect("json");
-    assert_eq!(value["events"][&t1_session]["state"], "started", "{value}");
+    assert_eq!(
+        store_json["events"][&t1_session]["state"], "started",
+        "{store_json}"
+    );
 }
 
 #[test]
@@ -459,6 +470,7 @@ fn a_started_child_does_not_hold_the_drive_lock() {
     let stdout = text(&second.stdout);
     assert!(second.status.success(), "{stdout}");
     assert!(!stdout.contains("busy"), "{stdout}");
+    assert!(!stdout.contains("launched t"), "{stdout}");
 }
 
 #[test]
@@ -480,4 +492,33 @@ fn a_launch_that_fails_to_start_leaves_no_claim() {
     for id in ["t1", "t2", "t3"] {
         assert!(stdout.contains(&format!("launched {id}")), "{stdout}");
     }
+}
+
+#[test]
+fn the_done_report_of_a_closed_ticket_is_folded_once_and_frees_its_dependent() {
+    let world = World::new("closed");
+    let first = world.drive(&[]);
+    assert!(first.status.success(), "{}", text(&first.stderr));
+    world.wait_for_results(3);
+    // t1's session merged its own closure, as a real one does.
+    let path = world.map_dir().join("t1.md");
+    let open = std::fs::read_to_string(&path).expect("ticket");
+    std::fs::write(
+        &path,
+        open.replace("status = \"open\"", "status = \"closed\""),
+    )
+    .expect("close");
+    git(&world.repo(), &["commit", "-q", "-am", "close t1"]);
+    git(&world.repo(), &["push", "-q", "origin", "main"]);
+    let second = world.drive(&[]);
+    let stdout = text(&second.stdout);
+    assert!(stdout.contains("launched t4"), "{stdout}");
+    assert!(stdout.contains("event done t1 -> haiku"), "{stdout}");
+    assert!(!stdout.contains("held t1"), "{stdout}");
+    let third = world.drive(&[]);
+    assert!(
+        !text(&third.stdout).contains("event done t1"),
+        "{}",
+        text(&third.stdout)
+    );
 }

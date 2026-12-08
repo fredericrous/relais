@@ -230,9 +230,11 @@ One pass, under the programme's drive lock (a busy lock skips the pass):
   then relaunch, close or hold with a reason; write the closing `## Handoff`
   PR and, when every ticket is closed, `status = "done"`). Both are named by
   `RELAIS_DRIVE_SMALL_MODEL` and `RELAIS_DRIVE_LARGE_MODEL`. At most 3 model
-  runs a pass and 20 a day per programme;
+  runs a pass and 20 a day per programme, and their cost counts toward the
+  spend ceiling;
 - a ticket still held after its run is appended as `ticket_held` to
-  `<state>/orchestrator/events.jsonl`, which pages the person.
+  `<state>/orchestrator/events.jsonl`, the file the notifier reads to page
+  the person.
 
 The person's controls are `relais orchestrator stop` and `start`, the spend
 ceiling, and a map's `pause` key. A session with a terminal attached is the

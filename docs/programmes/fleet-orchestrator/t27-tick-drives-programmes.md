@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = ["t05-adr-orchestrator-starts-drives", "t13-pause-key-and-resolver", "t23-orchestrator-stop-start"]
 repos = ["relais"]
 +++
@@ -51,16 +51,26 @@ to a larger-model run that relaunches or holds it with a reason. Once the
 map drains, a model run opens the closing Handoff PR. Nothing starts while
 the stop file is present or the map is paused.
 
-## Handoff
+## Resolution
 
-2026-12-06, held after the implementation-review delta said `rework`; nothing is pushed (the push check needs a passed review of the tree).
+gist: `relais programme drive <slug>|--all` runs the drive loop as one pass under a per-programme lock (claim, `launch --detach`, release ended claims) and starts one fresh `claude -p` per event (haiku for DONE; opus for HELD, an end with no report, a drained map). `relais programme tick` runs `watch` then `drive --all`, and the launchd job runs it.
 
-State: branch `prog/fleet-orchestrator/t27-tick-drives-programmes` in the worktree `../relais-wt-t27`, four commits ahead of origin/main (plan, `programme drive|tick` and `launch --detach`, a drained-map test, review fixes). `cargo test -p relais --test programme_drive` passes (10 tests, fake `claude` on PATH). The pre-commit gate passed on each commit.
-
-What the delta still wants:
-- The plan promises SIGINT/SIGTERM handling and a release of the pass's own claims at the end of the pass; the code has neither. Either implement them (flag-checked between tickets, exit 130/143) or the person approves dropping them from the plan. The expected fallback: a killed pass leaves a claim under a dead pass session id, which `watch --end-dead` should free; not yet proven by a test.
-- Five `let _ =` discards remain in `cli/programme/drive.rs` (release after a failed launch, the capacity refresh, `pass_log`) and two in the unit tests: report each to `self.report` or stderr, and have `pass_log` return `io::Result`.
-- A failed pass returns `Report::default()`, so its `claimed` lines and the `failed:` pass.log line are lost: return the report together with the error.
-- Low: weak names (`value`, `a`, `b`), the `a_started_child_does_not_hold_the_drive_lock` test should assert no `launched` line, typed rows (`LaunchRow`, `LaunchState`), `ModelError`.
-
-Not done: the live proof on a real scratch programme with real `claude -p`; the tests use a fake `claude`. The plan's record (phases ticked, verification results, implementation review) is not written. Pager (t19) and the waiting-session event (t21) are not built, as planned. After the fixes, run F4b again as a fresh round 1, then `amont land`, and re-run `relais install --watcher --write` afterwards (the plist now runs `programme tick`).
+- The skill's Drive section is now "run `relais programme drive`". The
+  ticket protocol is unchanged, and the UI-preview hold stays removed
+  (ADR-0098).
+- Caps: 3 model runs a pass and 20 a day per programme. The runs count toward
+  the spend ceiling. A ticket still held after its run is appended as
+  `ticket_held` to `events.jsonl` for t19 to page.
+- SIGINT/SIGTERM finish the step under way, release unlaunched claims and
+  exit 130/143.
+- Live proof on a scratch programme of four tickets with real `claude -p`, in
+  `docs/plans/2026-12-06-tick-drives-programmes.md` § Record. It showed the
+  ready tickets launched in one pass, t4 launched once t1 closed, both DONEs
+  folded on haiku, the ended and held tickets held with a reason by the larger
+  model, the closing Handoff written on drain, and nothing started under the
+  stop file. The scratch repository has no hosted remote, so that Handoff was
+  a push, not a PR.
+- Not built, as planned: the waiting-session event (t21) and paging (t19).
+- The person's step: `relais install --watcher --write`, so the installed
+  plist runs `programme tick`. Run `relais orchestrator stop` first and
+  `start` last.

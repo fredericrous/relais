@@ -34,6 +34,8 @@
 //! | 20 | `TrainingLeaseHeld` | `learn cycle`: another cycle holds the Training lease; the message names its pid and start time |
 //! | 21 | `StorageFull` | relais's own storage is full and the run could not be recorded; `relais resume <run>` reconciles |
 //! | 22 | `Parked` | `programme next`: no ticket is eligible (in the `--from` programme, when given; exit 2 is kept only when `--from` names a map with invalid front matter; another invalid map is reported on stderr and marks the ready-elsewhere list partial); stdout says `parked: next due <date>` or `parked: nothing due` (`parked: paused` when `--from` names a paused programme), then any `ready elsewhere: <repo>:<slug> (<n> ready)` lines |
+//! | 130 | `Sigint` | `programme drive` and `tick`: `SIGINT` arrived; the step under way finished, claims with no session were released and nothing new started |
+//! | 143 | `Sigterm` | the same for `SIGTERM` |
 //!
 //! `learn cycle` also ends 0 where it did nothing wrong and nothing was
 //! asked of the person: `deferred` (agents of other sessions are active and
@@ -107,6 +109,10 @@ pub(crate) enum CliOutcome {
     /// `programme next`: no ticket is both ready and unheld; the session
     /// parks rather than being handed an open-ended next step.
     Parked,
+    /// `programme drive`: stopped by `SIGINT` after finishing its step.
+    Sigint,
+    /// The same for `SIGTERM`.
+    Sigterm,
 }
 
 /// The one exit-code table. Pure, total, and exhaustive over
@@ -138,6 +144,8 @@ pub(crate) const fn exit_code(outcome: &CliOutcome) -> i32 {
         CliOutcome::TrainingLeaseHeld => 20,
         CliOutcome::StorageFull => 21,
         CliOutcome::Parked => 22,
+        CliOutcome::Sigint => 130,
+        CliOutcome::Sigterm => 143,
     }
 }
 

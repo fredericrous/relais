@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/t27-tick-drives-programmes
 repos: [relais]
 adrs: [ADR-0097]
@@ -122,12 +122,55 @@ A live pass on a scratch programme with a fake `claude` for the proof.
 
 ## Phases
 
-- [ ] Phase 1 — detached start: `crates/relais/src/cli/programme/launch.rs`, `crates/relais/src/cli/mod.rs`
-- [ ] Phase 2 — the drive pass and its events: `crates/relais/src/programme/drive.rs`, `crates/relais/src/programme/mod.rs`, `crates/relais/src/cli/programme/drive.rs`, `crates/relais/src/cli/programme.rs`, `crates/relais/src/cli/mod.rs`, `crates/relais/tests/programme_drive.rs`
-- [ ] Phase 3 — tick wiring and the skill: `crates/relais/src/cli/programme/tick.rs`, `crates/relais/src/install/watcher.rs`, `crates/relais/src/cli/install.rs`, `claude-plugin/skills/programme/SKILL.md`, `changes/tick-drives-programmes.md`
+- [x] Phase 1 — detached start: `crates/relais/src/cli/programme/launch.rs`, `crates/relais/src/cli/mod.rs`
+- [x] Phase 2 — the drive pass and its events: `crates/relais/src/programme/drive.rs`, `crates/relais/src/programme/mod.rs`, `crates/relais/src/cli/programme/drive.rs`, `crates/relais/src/cli/programme.rs`, `crates/relais/src/cli/mod.rs`, `crates/relais/tests/programme_drive.rs`
+- [x] Phase 3 — tick wiring and the skill: `crates/relais/src/cli/programme/tick.rs`, `crates/relais/src/install/watcher.rs`, `crates/relais/src/cli/install.rs`, `claude-plugin/skills/programme/SKILL.md`, `changes/tick-drives-programmes.md`
 
 Rollback: the stop file halts the tick; reverting phase 3 and running
 `relais install --watcher --write` restores the old plist.
+
+## Record
+
+- Phases 1 to 3 landed in one PR, as the round 2 review allowed. Phase 3's
+  `tick` lives in `cli/programme/drive.rs` beside `drive`, not a `tick.rs`.
+- Implementation-review delta (2026-12-06) and its fixes (2026-12-08):
+  SIGINT/SIGTERM are deferred (`greenlift_core::procs::interrupt`), the pass
+  finishes its step, releases the claims it holds with no session, and exits
+  130 or 143. Its child commands run in their own process group, so a Ctrl-C
+  reaches only the pass. Every discarded error is reported on stdout and
+  stderr, `pass_log` returns `io::Result`, and a failed pass keeps its report.
+  Launch, frontier and capacity rows are typed, and `ModelError` replaces the
+  `String` error.
+- Found by the live proof and fixed: a `DONE` is folded even once its ticket
+  reads closed (a real session merges its own closure first), and the
+  session's final answer rides in the brief, so its follow-ups reach the fold.
+  A closed ticket's launch record is kept 3 days, and the tick's model runs are
+  summed, so the spend ceiling counts both. The ceiling no longer reads result
+  files as launch records, which had made every day's sum incomplete. The
+  drained key is kept past the 7-day sweep.
+- Verification: `cargo test -p relais --test programme_drive` (12 tests, fake
+  `claude`), the unit tests of `programme::drive`, `cli::programme::drive`
+  (signal paths) and `procs::interrupt`, plus `install_watcher`,
+  `programme_launch`, `programme_watch` and `programme_capacity`.
+- Live proof, 2026-12-08, with real `claude -p` on a scratch programme
+  (`/private/tmp/claude-501/t27-live`, its own state and slot directories,
+  a local bare origin, hand passes of the built binary with
+  `RELAIS_DRIVE_LARGE_MODEL=sonnet`). Four tickets, t4 blocked by t1:
+  - pass 1 launched t1, t2 and t3;
+  - pass 3 launched t4 as soon as t1's session pushed its closure, and sent
+    t2 (ended with no report) and t3 (`HELD needs a secret`) to sonnet runs.
+    Both held their ticket with a Handoff;
+  - pass 4 folded t1's `DONE` on haiku, which found the follow-up already
+    filed as t4;
+  - pass 5 folded t4's `DONE` on haiku and appended `ticket_held` for t2 and
+    t3 to `events.jsonl`;
+  - pass 6 found the map drained, and a sonnet run pushed the closing
+    `## Handoff`. Later passes were idle, and with `relais orchestrator stop`
+    in force a pass started nothing.
+  The proof's repository has no GitHub remote, so "the Handoff PR" was a push
+  to its bare origin. Opening and merging a PR on a hosted remote is what a
+  ticket session's own protocol already does every day. The proof cost USD
+  1.70 across 9 sessions.
 
 ### 🧑 Your steps
 

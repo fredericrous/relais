@@ -2309,3 +2309,101 @@ mod tests {
         assert!(!alive(pid));
     }
 }
+
+pub mod interrupt {
+    //! A command that must finish its current step before it stops: after
+    //! [`defer`], `SIGINT` and `SIGTERM` only record themselves, and the caller
+    //! asks [`pending`] between steps. A caught signal is reset to its default in
+    //! a spawned child, so nothing it starts inherits the deferral.
+
+    use std::io;
+    use std::sync::atomic::{AtomicI32, Ordering};
+
+    /// The signal number last recorded; 0 is none.
+    static RECORDED: AtomicI32 = AtomicI32::new(0);
+
+    /// Which signal asked the command to stop.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Interrupt {
+        /// `SIGINT`: Ctrl-C.
+        Int,
+        /// `SIGTERM`: a supervisor's stop.
+        Term,
+    }
+
+    /// Records `SIGINT` and `SIGTERM` from now on instead of dying of them. On a
+    /// platform without signals it does nothing, and [`pending`] stays `None`.
+    pub fn defer() -> io::Result<()> {
+        imp::defer()
+    }
+
+    /// The signal received since [`defer`], if one was.
+    pub fn pending() -> Option<Interrupt> {
+        imp::read(RECORDED.load(Ordering::SeqCst))
+    }
+
+    #[cfg(unix)]
+    mod imp {
+        use super::{Interrupt, Ordering, RECORDED};
+        use std::io;
+
+        extern "C" fn record(signal: libc::c_int) {
+            RECORDED.store(signal, Ordering::SeqCst);
+        }
+
+        pub(super) fn defer() -> io::Result<()> {
+            for signal in [libc::SIGINT, libc::SIGTERM] {
+                // SAFETY: a zeroed sigaction is a valid starting value; the
+                // handler only stores an atomic, which is async-signal-safe.
+                let installed = unsafe {
+                    let mut action: libc::sigaction = std::mem::zeroed();
+                    action.sa_sigaction =
+                        record as extern "C" fn(libc::c_int) as libc::sighandler_t;
+                    action.sa_flags = libc::SA_RESTART;
+                    libc::sigemptyset(&mut action.sa_mask);
+                    libc::sigaction(signal, &action, std::ptr::null_mut())
+                };
+                if installed != 0 {
+                    return Err(io::Error::last_os_error());
+                }
+            }
+            Ok(())
+        }
+
+        pub(super) fn read(signal: i32) -> Option<Interrupt> {
+            match signal {
+                libc::SIGINT => Some(Interrupt::Int),
+                libc::SIGTERM => Some(Interrupt::Term),
+                _ => None,
+            }
+        }
+    }
+
+    #[cfg(not(unix))]
+    mod imp {
+        use super::Interrupt;
+        use std::io;
+
+        pub(super) fn defer() -> io::Result<()> {
+            Ok(())
+        }
+
+        pub(super) fn read(_signal: i32) -> Option<Interrupt> {
+            None
+        }
+    }
+
+    #[cfg(all(test, unix))]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_deferred_sigterm_is_recorded_not_fatal() {
+            defer().expect("handlers install");
+            assert_eq!(pending(), None);
+            // SAFETY: raising a signal this process now handles.
+            assert_eq!(unsafe { libc::raise(libc::SIGTERM) }, 0);
+            assert_eq!(pending(), Some(Interrupt::Term));
+        }
+    }
+}
