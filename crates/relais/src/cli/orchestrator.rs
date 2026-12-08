@@ -181,21 +181,41 @@ fn reset_step(state_dir: &Path, day: &str, spend: i64, limit: i64) {
 }
 
 /// `budget: <step> (<billing>, <how it was read>)`: which deployment the
-/// tick believes it runs on decides whether 100% stops anything.
+/// tick believes it runs on decides whether 100% stops anything. The figure
+/// is the one in force today: a lift's ceiling, else the configured budget.
 fn print_budget(state_dir: &Path, day: &str) {
     let deployment = budget::deployment(&|name| std::env::var(name).ok());
+    for warning in &deployment.warnings {
+        eprintln!("{warning}");
+    }
     let step = budget::current_step(state_dir, day);
-    let how = if deployment.inferred {
-        format!("inferred from {}", budget::API_KEY_ENV)
-    } else {
-        format!("from {}", budget::SPEND_ENV)
-    };
+    let limit = orch::read_lift(state_dir, day)
+        .and_then(|lift| lift.ceiling_micros)
+        .unwrap_or(deployment.budget_micros);
     println!(
-        "budget: step {}, USD {:.2} a day ({} spend, {how})",
+        "budget: step {}, USD {:.2} today ({} spend, {})",
         step.word(),
-        orch::usd(deployment.budget_micros),
-        deployment.billing.word()
+        orch::usd(limit),
+        deployment.billing.word(),
+        how_billing_was_read(&deployment)
     );
+}
+
+/// Why the tick believes the spend is billed or not, in the words a person
+/// checks: the variable that decided it, and its state.
+fn how_billing_was_read(deployment: &budget::Deployment) -> String {
+    if !deployment.inferred {
+        return format!("from {}", budget::SPEND_ENV);
+    }
+    let state = match deployment.billing {
+        budget::Billing::Real => "set",
+        budget::Billing::Notional => "unset",
+    };
+    format!(
+        "{} {state}; {} not set",
+        budget::API_KEY_ENV,
+        budget::SPEND_ENV
+    )
 }
 
 fn write_lift(
