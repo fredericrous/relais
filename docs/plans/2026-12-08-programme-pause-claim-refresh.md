@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/t29-paused-map-claim-refresh
 repos: [relais]
 adrs: []
@@ -62,12 +62,12 @@ on a paused map is still refused with exit 8.
 - An unpaused map: unchanged.
 
 ## Phases
-- [ ] Phase 1 — the holder's refresh passes a paused map, every other
+- [x] Phase 1 — the holder's refresh passes a paused map, every other
   claim is still refused, with a test for each; the exit-8 sentence in the
   docs states the holder's exception: `crates/relais/src/cli/programme.rs`,
   `crates/relais/tests/programme_claims.rs`, `docs/SPEC.md`,
   `claude-plugin/skills/programme/SKILL.md`; one commit
-- [ ] Phase 2 — the ticket's Resolution and a user-visible changes fragment:
+- [x] Phase 2 — the ticket's Resolution and a user-visible changes fragment:
   `docs/programmes/fleet-orchestrator/t29-paused-map-claim-refresh.md`,
   `changes/t29-paused-claim-refresh.md`; one commit
 
@@ -81,6 +81,12 @@ on a paused map is still refused with exit 8.
 - 2026-12-08 — the holder check is read without the claim lock. A release or
   another session's `--steal` between it and `take_ticket` is an accepted
   window of one command long.
+- 2026-12-08 — correction, replacing the first entry above: the holder check
+  is `holds_live_work_claim`, a separate match on `Store::claims_of` for a live
+  `Kind::Work` claim of this session on this ticket. `holds_own_claim` is
+  unchanged, because it also matches a `handoff` and decides whether the board
+  is asked. The lock window is named here and in the ticket Resolution; the
+  code comment does not repeat it (implementation review: deliberate).
 
 ## Verification
 - Phase 1: `cargo test -p relais --test programme_claims`:
@@ -96,13 +102,28 @@ on a paused map is still refused with exit 8.
   - the holder's `handoff` claim on a paused map exits 8;
   - the holder's claim backdated past `WORK_HOLD_SECS` exits 8;
   - on an abandoned map the holder gets the status refusal, not the pause line.
-  → <observed, filled in at close>
-- Phase 1: `cargo test -p relais` (full crate) passes. → <observed>
+  → observed: 35 passed, 0 failed, the six new cases among them; each refusal
+  left the claim files byte-identical.
+- Phase 1: `cargo test -p relais` (full crate) passes. → observed: clippy with
+  `-D warnings` and `cargo test -p relais` exit 0; 2057 tests passed, 0
+  failed. The pre-commit gate on `ac16ead67` ran clippy and the crate's tests
+  on the committed tree: 32 checks passed.
 - Phase 2: `relais programme check --with-ref origin/main
-  docs/programmes/fleet-orchestrator` exits 0 after the Resolution. → <observed>
+  docs/programmes/fleet-orchestrator` exits 0 after the Resolution. → observed:
+  `relais programme check docs/programmes/fleet-orchestrator` exits 0 in the
+  worktree. The `--with-ref origin/main` form reads the map from origin/main,
+  which this branch has not reached yet, so it was not run.
 
 ## Outcome
-Filled when the plan closes.
+Shipped as `ac16ead67` (the holder's refresh passes a paused map; every other
+claim is still refused) and `4ebcb1017` (the ticket's Resolution and the
+changes fragment). The ticket closed as a `task`.
+
+## Implementation review
+- approve-with-changes, round 1, `opus`, tree `81f7eeec`: four findings.
+  Fixed: phases ticked, verification observed, Decision log corrected. Deliberate:
+  the lock window gets no code comment (named in the Decision log and Resolution).
+  47.3k tokens, 45 s.
 
 ## Full reviews (reference)
 - Round 1 (first body): tui approve-with-changes (22.6k tokens, 49 s); backend approve-with-changes (50.8k, 73 s); unix approve-with-changes (33.5k, 76 s); rust approve-with-changes (49.0k, 84 s). Findings accepted and applied; the high was the docs exit-8 sentence.
