@@ -1,0 +1,962 @@
+//! `relais programme drive`: one pass of the drive loop, through the real
+//! binary on a fixture repository with a bare origin and a fake `claude` on
+//! `PATH` (never `RELAIS_LAUNCHER`, which would make every session an
+//! actor). Every run pins `RELAIS_STATE_DIR`, `RELAIS_CONFIG_DIR`,
+//! `GREENGATE_HOST_SLOTS` and `GREENHARNESS_SLOT_DIR` to scratch values.
+#![cfg(unix)]
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
+
+use greenlift_core::git::git_command;
+use greenlift_core::test_support::{short_temp_dir, TempDir};
+use serde_json::Value;
+
+const BIN: &str = env!("CARGO_BIN_EXE_relais");
+
+const MAP: &str = "+++\nstatus = \"approved\"\napproved = \"2026-12-06\"\n+++\n# Demo\n\n## Destination\n\nShip it.\n\n## Notes\n\nNone.\n\n## Decisions so far\n\nNone.\n\n## Not yet specified\n\nNone.\n\n## Out of scope\n\nNone.\n";
+
+/// The fake `claude`: a ticket session answers by its ticket id (t1 `DONE`,
+/// t2 no report, t3 `HELD`); a model run of the tick records its model and
+/// event and answers `DONE none`.
+const FAKE: &str = r#"#!/bin/sh
+if [ -n "$FAKE_SLEEP" ]; then sleep "$FAKE_SLEEP"; fi
+brief=""
+model=""
+sid=""
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "-p" ]; then brief="$a"; fi
+  if [ "$prev" = "--model" ]; then model="$a"; fi
+  if [ "$prev" = "--session-id" ]; then sid="$a"; fi
+  prev="$a"
+done
+case "$brief" in
+  "You are a model run of the relais tick"*)
+    printf '%s\t%s\n' "$model" "$(printf '%s' "$brief" | sed -n 's/^Event: \([a-z]*\)\..*/\1/p' | head -1)" >> "$FAKE_DIR/runs"
+    if [ -n "$FAKE_FAIL_RUNS" ]; then
+      printf '{"type":"result","is_error":true,"session_id":"%s","result":"rate limited"}\n' "$sid"
+      exit 1
+    fi
+    printf '{"type":"result","is_error":false,"session_id":"%s","result":"done\\nDONE none"}\n' "$sid"
+    ;;
+  *"Do ticket t1 "*) printf '{"type":"result","is_error":false,"session_id":"%s","result":"finished\\nDONE 11"}\n' "$sid" ;;
+  *"Do ticket t3 "*) printf '{"type":"result","is_error":false,"session_id":"%s","result":"stuck\\nHELD needs a secret"}\n' "$sid" ;;
+  *) printf '{"type":"result","is_error":false,"session_id":"%s","result":"I stopped"}\n' "$sid" ;;
+esac
+exit 0
+"#;
+
+fn git(dir: &Path, args: &[&str]) {
+    let out = git_command(dir)
+        .args([
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .output()
+        .expect("git runs");
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+fn ticket(status: &str, blocked_by: &str, name: &str) -> String {
+    format!(
+        "+++\ntype = \"task\"\nmode = \"afk\"\nstatus = \"{status}\"\nblocked_by = [{blocked_by}]\n+++\n# {name}\n\n## Question\n\nWhich?\n"
+    )
+}
+
+struct World {
+    _scratch: TempDir,
+    root: PathBuf,
+    state: PathBuf,
+    bin_dir: PathBuf,
+    out: PathBuf,
+}
+
+impl World {
+    fn new(tag: &str) -> Self {
+        let scratch = short_temp_dir(&format!("drive-{tag}"));
+        let root = scratch.to_path_buf();
+        let state = root.join("state");
+        for sub in ["state", "config", "slots", "bin", "fake-out"] {
+            std::fs::create_dir_all(root.join(sub)).expect("scratch dir");
+        }
+        std::fs::set_permissions(root.join("slots"), std::fs::Permissions::from_mode(0o700))
+            .expect("slot dir mode");
+        let repo = root.join("alpha");
+        let dir = repo.join("docs/programmes/p");
+        std::fs::create_dir_all(&dir).expect("programme dir");
+        git(&repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(dir.join("map.md"), MAP).expect("map");
+        for (id, text) in [
+            ("t1", ticket("open", "", "One")),
+            ("t2", ticket("open", "", "Two")),
+            ("t3", ticket("open", "", "Three")),
+            ("t4", ticket("open", "\"t1\"", "Four, blocked by One")),
+        ] {
+            std::fs::write(dir.join(format!("{id}.md")), text).expect("ticket");
+        }
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-q", "-m", "init"]);
+        let origin = root.join("origin.git");
+        git(
+            &root,
+            &[
+                "clone",
+                "-q",
+                "--bare",
+                repo.to_str().expect("utf8"),
+                origin.to_str().expect("utf8"),
+            ],
+        );
+        git(
+            &repo,
+            &["remote", "add", "origin", origin.to_str().expect("utf8")],
+        );
+        git(&repo, &["fetch", "-q", "origin"]);
+        git(&repo, &["remote", "set-head", "origin", "main"]);
+        let fake = root.join("bin/claude");
+        std::fs::write(&fake, FAKE).expect("fake");
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        Self {
+            out: root.join("fake-out"),
+            bin_dir: root.join("bin"),
+            _scratch: scratch,
+            root,
+            state,
+        }
+    }
+
+    fn repo(&self) -> PathBuf {
+        self.root.join("alpha")
+    }
+
+    fn map_dir(&self) -> PathBuf {
+        self.repo().join("docs/programmes/p")
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = self.relais();
+        command.arg("programme").args(args);
+        command
+    }
+
+    /// The binary with a scrubbed environment and the scratch directories.
+    fn relais(&self) -> Command {
+        let mut command = Command::new(BIN);
+        for (key, _) in std::env::vars_os() {
+            let name = key.to_string_lossy();
+            if name.starts_with("RELAIS_") || name.starts_with("CLAUDE") {
+                command.env_remove(&key);
+            }
+        }
+        let path = format!(
+            "{}:{}",
+            self.bin_dir.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        command
+            .current_dir(self.repo())
+            .env("PATH", path)
+            .env("RELAIS_STATE_DIR", &self.state)
+            .env("RELAIS_CONFIG_DIR", self.root.join("config"))
+            .env("GREENGATE_HOST_SLOTS", "4")
+            .env("GREENHARNESS_SLOT_DIR", self.root.join("slots"))
+            .env("FAKE_DIR", &self.out);
+        command
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        self.command(args).output().expect("relais runs")
+    }
+
+    fn drive(&self, extra: &[&str]) -> Output {
+        let dir = self.map_dir();
+        let mut args = vec!["drive", "p", "--dir", dir.to_str().expect("utf8")];
+        args.extend_from_slice(extra);
+        self.run(&args)
+    }
+
+    /// Waits until `count` launch results exist and their sessions ended.
+    fn wait_for_results(&self, count: usize) {
+        let launches = self.state.join("launches");
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let done = std::fs::read_dir(&launches)
+                .map(|entries| {
+                    entries
+                        .flatten()
+                        .filter(|e| e.path().extension().is_some_and(|x| x == "exit"))
+                        .count()
+                })
+                .unwrap_or(0);
+            if done >= count {
+                return;
+            }
+            assert!(Instant::now() < deadline, "the fake sessions did not end");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    fn runs(&self) -> String {
+        std::fs::read_to_string(self.out.join("runs")).unwrap_or_default()
+    }
+
+    fn wait_for_runs(&self, lines: usize) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while self.runs().lines().count() < lines {
+            assert!(Instant::now() < deadline, "no model run: {:?}", self.runs());
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    /// Waits until `count` model runs wrote their exit status.
+    fn wait_for_run_exits(&self, count: usize) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let ended = std::fs::read_dir(self.state.join("drive"))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter_map(|dir| std::fs::read_dir(dir.path().join("runs")).ok())
+                .flatten()
+                .flatten()
+                .filter(|file| {
+                    file.path().extension().is_some_and(|x| x == "exit")
+                        && std::fs::metadata(file.path()).is_ok_and(|meta| meta.len() > 0)
+                })
+                .count();
+            if ended >= count {
+                return;
+            }
+            assert!(Instant::now() < deadline, "the model runs did not end");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    /// The model runs of ticket events, leaving out the drained map's.
+    fn ticket_runs(&self) -> usize {
+        self.runs()
+            .lines()
+            .filter(|line| !line.ends_with("drained"))
+            .count()
+    }
+
+    fn held_lines(&self) -> usize {
+        std::fs::read_to_string(self.state.join("orchestrator/events.jsonl"))
+            .unwrap_or_default()
+            .lines()
+            .filter(|line| line.contains("\"ticket_held\""))
+            .count()
+    }
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+#[test]
+fn a_pass_launches_the_ready_tickets_and_leaves_the_blocked_one() {
+    let world = World::new("launch");
+    let out = world.drive(&[]);
+    let stdout = text(&out.stdout);
+    assert!(out.status.success(), "{stdout}\n{}", text(&out.stderr));
+    for id in ["t1", "t2", "t3"] {
+        assert!(stdout.contains(&format!("launched {id}")), "{stdout}");
+    }
+    assert!(!stdout.contains("t4"), "t4 is blocked: {stdout}");
+    assert!(stdout.contains("pass: 3 launched"), "{stdout}");
+}
+
+#[test]
+fn the_stop_file_starts_nothing() {
+    let world = World::new("stop");
+    let mut orchestrator = world.relais();
+    orchestrator.args(["orchestrator", "stop", "--reason", "test"]);
+    assert!(orchestrator.output().expect("stop").status.success());
+    let out = world.drive(&[]);
+    let stdout = text(&out.stdout);
+    assert!(out.status.success(), "{stdout}");
+    assert!(stdout.contains("idle: stopped"), "{stdout}");
+    assert!(!stdout.contains("launched"), "{stdout}");
+    assert!(
+        !world.state.join("launches").exists()
+            || std::fs::read_dir(world.state.join("launches"))
+                .expect("dir")
+                .next()
+                .is_none()
+    );
+}
+
+#[test]
+fn a_pause_and_a_proposed_map_start_nothing() {
+    let world = World::new("pause");
+    let map = world.map_dir().join("map.md");
+    let text_now = std::fs::read_to_string(&map).expect("map");
+    std::fs::write(
+        &map,
+        text_now.replace(
+            "approved = \"2026-12-06\"\n",
+            "approved = \"2026-12-06\"\npause = { reason = \"wait\", until = \"2099-01-01\" }\n",
+        ),
+    )
+    .expect("pause");
+    git(&world.repo(), &["commit", "-q", "-am", "pause"]);
+    git(&world.repo(), &["push", "-q", "origin", "main"]);
+    let out = world.drive(&[]);
+    let stdout = text(&out.stdout);
+    assert!(stdout.contains("idle: paused"), "{stdout}");
+    assert!(!stdout.contains("launched"), "{stdout}");
+}
+
+#[test]
+fn a_second_pass_while_the_lock_is_held_does_nothing() {
+    let world = World::new("lock");
+    // Take the lock the way a pass does, then drive.
+    let launches_probe = world.drive(&["--dry-run"]);
+    assert!(launches_probe.status.success());
+    let drive_dir = world.state.join("drive");
+    let lock = std::fs::read_dir(&drive_dir)
+        .expect("the first pass created the drive directory")
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.extension().is_some_and(|x| x == "lock"))
+        .expect("a lock file");
+    let held = greenlift_core::procs::LockFile::try_acquire_private(&lock)
+        .expect("lock io")
+        .expect("free");
+    let out = world.drive(&[]);
+    let stdout = text(&out.stdout);
+    assert!(out.status.success(), "{stdout}");
+    assert!(stdout.contains("idle: busy"), "{stdout}");
+    drop(held);
+}
+
+#[test]
+fn reports_and_an_ended_session_become_one_model_run_each_and_only_once() {
+    let world = World::new("events");
+    let first = world.drive(&[]);
+    assert!(first.status.success(), "{}", text(&first.stderr));
+    world.wait_for_results(3);
+    // t1 reported DONE (still open on origin: nobody merged it), t2 ended
+    // without a report, t3 reported HELD: three events, three runs.
+    let second = world.drive(&[]);
+    let stdout = text(&second.stdout);
+    assert!(
+        second.status.success(),
+        "{stdout}\n{}",
+        text(&second.stderr)
+    );
+    assert!(stdout.contains("event done t1 -> haiku"), "{stdout}");
+    assert!(stdout.contains("event ended t2 -> opus"), "{stdout}");
+    assert!(stdout.contains("event held t3 -> opus"), "{stdout}");
+    world.wait_for_runs(3);
+    let runs = world.runs();
+    assert_eq!(
+        runs.lines().filter(|l| l.starts_with("haiku")).count(),
+        1,
+        "{runs}"
+    );
+    assert_eq!(
+        runs.lines().filter(|l| l.starts_with("opus")).count(),
+        2,
+        "{runs}"
+    );
+    // Later passes over the same launches start no further ticket run, and
+    // the map reads as drained once the runs are over: the ended launches
+    // stay on record without holding it open.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let stdout = text(&world.drive(&[]).stdout);
+        for word in ["event done", "event ended", "event held"] {
+            assert!(!stdout.contains(word), "{stdout}");
+        }
+        if stdout.contains("event drained") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the map never read as drained");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    world.wait_for_runs(4);
+    assert_eq!(world.runs().lines().count(), 4, "{}", world.runs());
+    // t1 (its DONE never merged here), t2 and t3 stay open after their
+    // runs: each is recorded held once.
+    world.wait_for_run_exits(4);
+    let again = world.drive(&[]);
+    assert!(again.status.success(), "{}", text(&again.stderr));
+    assert_eq!(world.held_lines(), 3, "{}", text(&again.stdout));
+}
+
+#[test]
+fn a_pending_key_with_no_process_is_retried_once() {
+    let world = World::new("pending");
+    let first = world.drive(&[]);
+    assert!(first.status.success());
+    world.wait_for_results(3);
+    // Seed a pending key for t1's launch by hand, as a crash would leave it.
+    let launches = world.state.join("launches");
+    let t1_session = std::fs::read_dir(&launches)
+        .expect("launches")
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+        .find(|e| std::fs::read_to_string(e.path()).is_ok_and(|t| t.contains("DONE 11")))
+        .map(|e| {
+            e.path()
+                .file_stem()
+                .expect("stem")
+                .to_string_lossy()
+                .into_owned()
+        })
+        .expect("t1's result");
+    let drive_dir = std::fs::read_dir(world.state.join("drive"))
+        .expect("drive")
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.is_dir())
+        .expect("programme state dir");
+    let store = serde_json::json!({"events": {
+        t1_session.clone(): {
+            "session": "00000000-0000-4000-8000-000000000001",
+            "state": "pending", "kind": "done", "ticket": "t1",
+            "started_at": 0, "pid": null, "process_start": null
+        }
+    }});
+    std::fs::write(drive_dir.join("events.json"), store.to_string()).expect("seed");
+    let out = world.drive(&[]);
+    assert!(
+        text(&out.stdout).contains("event done t1"),
+        "{}",
+        text(&out.stdout)
+    );
+    world.wait_for_runs(1);
+    let again = world.drive(&[]);
+    assert!(
+        !text(&again.stdout).contains("event done t1"),
+        "{}",
+        text(&again.stdout)
+    );
+    let store_json: Value = serde_json::from_str(
+        &std::fs::read_to_string(drive_dir.join("events.json")).expect("store"),
+    )
+    .expect("json");
+    assert_eq!(
+        store_json["events"][&t1_session]["state"], "started",
+        "{store_json}"
+    );
+}
+
+#[test]
+fn a_bad_model_override_refuses_naming_the_variable() {
+    let world = World::new("model");
+    let dir = world.map_dir();
+    let mut command = world.command(&["drive", "p", "--dir", dir.to_str().expect("utf8")]);
+    command.env("RELAIS_DRIVE_LARGE_MODEL", "not a model");
+    let out = command.output().expect("runs");
+    assert!(!out.status.success());
+    assert!(
+        text(&out.stderr).contains("RELAIS_DRIVE_LARGE_MODEL"),
+        "{}",
+        text(&out.stderr)
+    );
+}
+
+#[test]
+fn a_drained_map_gets_one_closing_run_on_the_larger_model() {
+    let world = World::new("drained");
+    let dir = world.map_dir();
+    for id in ["t1", "t2", "t3", "t4"] {
+        let path = dir.join(format!("{id}.md"));
+        let text = std::fs::read_to_string(&path).expect("ticket");
+        std::fs::write(
+            &path,
+            text.replace("status = \"open\"", "status = \"closed\""),
+        )
+        .expect("close");
+    }
+    git(&world.repo(), &["commit", "-q", "-am", "close all"]);
+    git(&world.repo(), &["push", "-q", "origin", "main"]);
+    let out = world.drive(&[]);
+    let stdout = text(&out.stdout);
+    assert!(out.status.success(), "{stdout}\n{}", text(&out.stderr));
+    assert!(stdout.contains("event drained"), "{stdout}");
+    world.wait_for_runs(1);
+    assert!(
+        world.runs().starts_with("opus\tdrained"),
+        "{}",
+        world.runs()
+    );
+    let again = world.drive(&[]);
+    assert!(
+        !text(&again.stdout).contains("event drained"),
+        "{}",
+        text(&again.stdout)
+    );
+}
+
+#[test]
+fn a_started_child_does_not_hold_the_drive_lock() {
+    let world = World::new("child");
+    let dir = world.map_dir();
+    let mut slow = world.command(&["drive", "p", "--dir", dir.to_str().expect("utf8")]);
+    slow.env("FAKE_SLEEP", "5");
+    let first = slow.output().expect("runs");
+    assert!(
+        text(&first.stdout).contains("pass: 3 launched"),
+        "{}",
+        text(&first.stdout)
+    );
+    // The three sessions still sleep: the next pass takes the lock at once.
+    let second = world.drive(&[]);
+    let stdout = text(&second.stdout);
+    assert!(second.status.success(), "{stdout}");
+    assert!(!stdout.contains("busy"), "{stdout}");
+    assert!(!stdout.contains("launched t"), "{stdout}");
+}
+
+#[test]
+fn a_launch_that_fails_to_start_leaves_no_claim() {
+    let world = World::new("nolaunch");
+    let dir = world.map_dir();
+    let mut broken = world.command(&["drive", "p", "--dir", dir.to_str().expect("utf8")]);
+    broken.env("PATH", "/usr/bin:/bin");
+    let first = broken.output().expect("runs");
+    let stdout = text(&first.stdout);
+    assert!(
+        stdout.contains("failed t1"),
+        "{stdout}\n{}",
+        text(&first.stderr)
+    );
+    // Had a claim been left, the next pass would skip the ticket as held.
+    let second = world.drive(&[]);
+    let stdout = text(&second.stdout);
+    for id in ["t1", "t2", "t3"] {
+        assert!(stdout.contains(&format!("launched {id}")), "{stdout}");
+    }
+}
+
+#[test]
+fn the_done_report_of_a_closed_ticket_is_folded_once_and_frees_its_dependent() {
+    let world = World::new("closed");
+    let first = world.drive(&[]);
+    assert!(first.status.success(), "{}", text(&first.stderr));
+    world.wait_for_results(3);
+    // t1's session merged its own closure, as a real one does.
+    let path = world.map_dir().join("t1.md");
+    let open = std::fs::read_to_string(&path).expect("ticket");
+    std::fs::write(
+        &path,
+        open.replace("status = \"open\"", "status = \"closed\""),
+    )
+    .expect("close");
+    git(&world.repo(), &["commit", "-q", "-am", "close t1"]);
+    git(&world.repo(), &["push", "-q", "origin", "main"]);
+    let second = world.drive(&[]);
+    let stdout = text(&second.stdout);
+    assert!(stdout.contains("launched t4"), "{stdout}");
+    assert!(stdout.contains("event done t1 -> haiku"), "{stdout}");
+    assert!(!stdout.contains("held t1"), "{stdout}");
+    let third = world.drive(&[]);
+    assert!(
+        !text(&third.stdout).contains("event done t1"),
+        "{}",
+        text(&third.stdout)
+    );
+}
+
+#[test]
+fn a_proposed_map_starts_nothing() {
+    let world = World::new("proposed");
+    let map = world.map_dir().join("map.md");
+    let approved = std::fs::read_to_string(&map).expect("map");
+    std::fs::write(
+        &map,
+        approved
+            .replace("status = \"approved\"", "status = \"proposed\"")
+            .replace("approved = \"2026-12-06\"\n", ""),
+    )
+    .expect("propose");
+    git(&world.repo(), &["commit", "-q", "-am", "propose"]);
+    git(&world.repo(), &["push", "-q", "origin", "main"]);
+    let out = world.drive(&[]);
+    let stdout = text(&out.stdout);
+    assert!(out.status.success(), "{stdout}\n{}", text(&out.stderr));
+    assert!(stdout.contains("idle: map is proposed"), "{stdout}");
+    assert!(!stdout.contains("launched t"), "{stdout}");
+}
+
+#[test]
+fn a_failed_model_run_is_retried_then_given_up_once() {
+    let world = World::new("retry");
+    let dir = world.map_dir();
+    for id in ["t1", "t2", "t3", "t4"] {
+        let path = dir.join(format!("{id}.md"));
+        let open = std::fs::read_to_string(&path).expect("ticket");
+        std::fs::write(
+            &path,
+            open.replace("status = \"open\"", "status = \"closed\""),
+        )
+        .expect("close");
+    }
+    git(&world.repo(), &["commit", "-q", "-am", "close all"]);
+    git(&world.repo(), &["push", "-q", "origin", "main"]);
+    let failing = |world: &World| {
+        let dir = world.map_dir();
+        let mut command = world.command(&["drive", "p", "--dir", dir.to_str().expect("utf8")]);
+        command.env("FAKE_FAIL_RUNS", "1");
+        command.output().expect("runs")
+    };
+    let first = failing(&world);
+    assert!(
+        text(&first.stdout).contains("event drained"),
+        "{}",
+        text(&first.stdout)
+    );
+    for attempt in 2..=3 {
+        world.wait_for_run_exits(attempt - 1);
+        let out = failing(&world);
+        let stdout = text(&out.stdout);
+        assert!(
+            stdout.contains("the last run failed, starting another"),
+            "{stdout}"
+        );
+    }
+    world.wait_for_run_exits(3);
+    let given_up = failing(&world);
+    assert!(!given_up.status.success());
+    assert!(
+        text(&given_up.stdout).contains("3 runs failed"),
+        "{}",
+        text(&given_up.stdout)
+    );
+    let quiet = failing(&world);
+    assert!(quiet.status.success(), "{}", text(&quiet.stdout));
+    assert!(!text(&quiet.stdout).contains("runs failed"));
+    assert_eq!(world.runs().lines().count(), 3, "{}", world.runs());
+}
+
+/// The programme's `events.json`, rewritten by `edit`.
+fn edit_store(world: &World, edit: impl FnOnce(&mut Value)) {
+    let dir = std::fs::read_dir(world.state.join("drive"))
+        .expect("drive")
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.is_dir())
+        .expect("programme state dir");
+    let path = dir.join("events.json");
+    let mut store: Value = serde_json::from_str(
+        &std::fs::read_to_string(&path).unwrap_or_else(|_| r#"{"events":{}}"#.to_string()),
+    )
+    .expect("store json");
+    edit(&mut store);
+    std::fs::write(&path, store.to_string()).expect("store");
+}
+
+#[test]
+fn a_ticket_event_whose_runs_all_fail_is_reported_once() {
+    let world = World::new("giveup");
+    assert!(world.drive(&[]).status.success());
+    world.wait_for_results(3);
+    let failing = |world: &World| {
+        let dir = world.map_dir();
+        let mut command = world.command(&["drive", "p", "--dir", dir.to_str().expect("utf8")]);
+        command.env("FAKE_FAIL_RUNS", "1");
+        command.output().expect("runs")
+    };
+    // Three events (t1 done, t2 ended, t3 held), three attempts each.
+    for attempt in 1..=3 {
+        let out = failing(&world);
+        assert!(
+            text(&out.stdout).contains("event "),
+            "attempt {attempt}: {}",
+            text(&out.stdout)
+        );
+        world.wait_for_run_exits(3 * attempt);
+    }
+    let given_up = failing(&world);
+    let stdout = text(&given_up.stdout);
+    assert!(!given_up.status.success(), "{stdout}");
+    assert_eq!(stdout.matches("3 runs failed").count(), 3, "{stdout}");
+    let quiet = failing(&world);
+    assert!(
+        !text(&quiet.stdout).contains("runs failed"),
+        "{}",
+        text(&quiet.stdout)
+    );
+    assert_eq!(world.ticket_runs(), 9, "{}", world.runs());
+}
+
+#[test]
+fn the_daily_cap_starts_no_run() {
+    let world = World::new("cap");
+    assert!(world.drive(&[]).status.success());
+    world.wait_for_results(3);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs();
+    std::fs::create_dir_all(
+        std::fs::read_dir(world.state.join("drive"))
+            .expect("drive")
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| p.is_dir())
+            .expect("programme state dir"),
+    )
+    .expect("dir");
+    edit_store(&world, |store| {
+        for index in 0..20 {
+            store["events"][format!("seed-{index}")] = serde_json::json!({
+                "session": format!("00000000-0000-4000-8000-{index:012}"),
+                "state": "started", "kind": "drained", "ticket": null,
+                "started_at": now, "pid": null, "process_start": null,
+                "failed_said": true
+            });
+        }
+    });
+    let out = world.drive(&[]);
+    let stdout = text(&out.stdout);
+    assert!(stdout.contains("over the run cap"), "{stdout}");
+    assert!(!stdout.contains(" -> "), "{stdout}");
+    assert_eq!(world.runs(), "");
+}
+
+#[test]
+fn an_old_event_is_kept_while_its_launch_is_listed() {
+    let world = World::new("keep");
+    assert!(world.drive(&[]).status.success());
+    world.wait_for_results(3);
+    assert!(world.drive(&[]).status.success());
+    world.wait_for_runs(3);
+    world.wait_for_run_exits(3);
+    // Age every event past the 7-day sweep: their launches are still listed.
+    edit_store(&world, |store| {
+        let events = store["events"].as_object_mut().expect("events");
+        for entry in events.values_mut() {
+            entry["started_at"] = serde_json::json!(0);
+        }
+    });
+    // Two passes: the first sweeps (old keys go unless still listed), the
+    // second would start the events again had their keys gone.
+    for _ in 0..2 {
+        let out = world.drive(&[]);
+        let stdout = text(&out.stdout);
+        for word in ["event done", "event ended", "event held"] {
+            assert!(!stdout.contains(word), "{stdout}");
+        }
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(world.ticket_runs(), 3, "{}", world.runs());
+}
+
+#[test]
+fn a_retry_whose_spawn_fails_keeps_its_count() {
+    let world = World::new("respawn");
+    assert!(world.drive(&[]).status.success());
+    world.wait_for_results(3);
+    let dir = world.map_dir();
+    let mut failing = world.command(&["drive", "p", "--dir", dir.to_str().expect("utf8")]);
+    failing.env("FAKE_FAIL_RUNS", "1");
+    assert!(failing.output().expect("runs").status.success());
+    world.wait_for_run_exits(3);
+    // No `claude` to spawn: every retry fails to start.
+    let mut broken = world.command(&["drive", "p", "--dir", dir.to_str().expect("utf8")]);
+    broken.env("PATH", "/usr/bin:/bin");
+    let out = broken.output().expect("runs");
+    assert!(
+        text(&out.stdout).contains("failed event"),
+        "{}",
+        text(&out.stdout)
+    );
+    let store_dir = std::fs::read_dir(world.state.join("drive"))
+        .expect("drive")
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.is_dir())
+        .expect("programme state dir");
+    let store: Value = serde_json::from_str(
+        &std::fs::read_to_string(store_dir.join("events.json")).expect("store"),
+    )
+    .expect("json");
+    let events = store["events"].as_object().expect("events");
+    let tickets: Vec<&Value> = events
+        .values()
+        .filter(|entry| !entry["ticket"].is_null())
+        .collect();
+    assert_eq!(tickets.len(), 3, "{store}");
+    for entry in tickets {
+        assert_eq!(entry["attempts"], 1, "{store}");
+        assert_eq!(entry["state"], "started", "{store}");
+    }
+}
+
+/// The session id of t1's launch, and the programme's state directory.
+fn t1_launch(world: &World) -> (String, PathBuf) {
+    let launches = world.state.join("launches");
+    let session = std::fs::read_dir(&launches)
+        .expect("launches")
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+        .find(|e| std::fs::read_to_string(e.path()).is_ok_and(|t| t.contains("DONE 11")))
+        .map(|e| {
+            e.path()
+                .file_stem()
+                .expect("stem")
+                .to_string_lossy()
+                .into_owned()
+        })
+        .expect("t1's result");
+    let state_dir = std::fs::read_dir(world.state.join("drive"))
+        .expect("drive")
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.is_dir())
+        .expect("programme state dir");
+    (session, state_dir)
+}
+
+#[test]
+fn a_pending_run_that_executed_is_marked_started_and_not_rerun() {
+    let world = World::new("promote");
+    assert!(world.drive(&[]).status.success());
+    world.wait_for_results(3);
+    let (t1, state_dir) = t1_launch(&world);
+    let run = "00000000-0000-4000-8000-0000000000aa";
+    let runs = state_dir.join("runs");
+    std::fs::create_dir_all(&runs).expect("runs dir");
+    std::fs::write(runs.join(format!("{run}.exit")), "0\n").expect("exit");
+    std::fs::write(
+        runs.join(format!("{run}.json")),
+        format!(
+            r#"{{"type":"result","is_error":false,"session_id":"{run}","result":"DONE none"}}"#
+        ),
+    )
+    .expect("result");
+    edit_store(&world, |store| {
+        store["events"][&t1] = serde_json::json!({
+            "session": run, "state": "pending", "kind": "done", "ticket": "t1",
+            "started_at": 0, "pid": null, "process_start": null
+        });
+    });
+    let out = world.drive(&[]);
+    assert!(
+        !text(&out.stdout).contains("event done t1"),
+        "{}",
+        text(&out.stdout)
+    );
+    let store: Value = serde_json::from_str(
+        &std::fs::read_to_string(state_dir.join("events.json")).expect("store"),
+    )
+    .expect("json");
+    assert_eq!(store["events"][&t1]["state"], "started", "{store}");
+}
+
+#[test]
+fn a_pending_run_still_working_stays_pending_and_is_not_held() {
+    let world = World::new("live");
+    assert!(world.drive(&[]).status.success());
+    world.wait_for_results(3);
+    let (t1, state_dir) = t1_launch(&world);
+    let run = "00000000-0000-4000-8000-0000000000cc";
+    // A run the dead pass spawned: no pid recorded, its session in argv.
+    let mut live = Command::new("sh")
+        // A builtin that blocks on stdin: no grandchild outlives the kill,
+        // and a panic closes the pipe, which ends the shell.
+        .args(["-c", "read -r _; :", run])
+        .stdin(Stdio::piped())
+        .spawn()
+        .expect("live run");
+    edit_store(&world, |store| {
+        store["events"][&t1] = serde_json::json!({
+            "session": run, "state": "pending", "kind": "done", "ticket": "t1",
+            "started_at": 0, "pid": null, "process_start": null
+        });
+    });
+    let out = world.drive(&[]);
+    let _ = live.kill();
+    let _ = live.wait();
+    let stdout = text(&out.stdout);
+    assert!(!stdout.contains("event done t1"), "{stdout}");
+    assert!(!stdout.contains("held t1"), "{stdout}");
+    let t1_held = std::fs::read_to_string(world.state.join("orchestrator/events.jsonl"))
+        .unwrap_or_default()
+        .lines()
+        .filter(|line| line.contains("\"ticket_held\"") && line.contains("\"ticket\":\"t1\""))
+        .count();
+    assert_eq!(t1_held, 0);
+    let store: Value = serde_json::from_str(
+        &std::fs::read_to_string(state_dir.join("events.json")).expect("store"),
+    )
+    .expect("json");
+    assert_eq!(store["events"][&t1]["state"], "pending", "{store}");
+    assert_eq!(store["events"][&t1]["emitted"], false, "{store}");
+}
+
+#[test]
+fn a_pending_run_that_failed_is_retried_with_its_attempt_counted() {
+    let world = World::new("pendfail");
+    assert!(world.drive(&[]).status.success());
+    world.wait_for_results(3);
+    let (t1, state_dir) = t1_launch(&world);
+    let run = "00000000-0000-4000-8000-0000000000dd";
+    let runs = state_dir.join("runs");
+    std::fs::create_dir_all(&runs).expect("runs dir");
+    std::fs::write(runs.join(format!("{run}.exit")), "1\n").expect("exit");
+    edit_store(&world, |store| {
+        store["events"][&t1] = serde_json::json!({
+            "session": run, "state": "pending", "kind": "done", "ticket": "t1",
+            "started_at": 0, "pid": null, "process_start": null
+        });
+    });
+    let out = world.drive(&[]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let store: Value = serde_json::from_str(
+        &std::fs::read_to_string(state_dir.join("events.json")).expect("store"),
+    )
+    .expect("json");
+    let entry = &store["events"][&t1];
+    assert_eq!(entry["attempts"], 2, "{store}");
+    assert_eq!(entry["earlier"][0]["session"], run, "{store}");
+    assert_ne!(entry["session"], run, "{store}");
+}
+
+#[test]
+fn a_started_run_with_no_end_and_no_process_is_retried() {
+    let world = World::new("noend");
+    assert!(world.drive(&[]).status.success());
+    world.wait_for_results(3);
+    let (t1, state_dir) = t1_launch(&world);
+    let lost = "00000000-0000-4000-8000-0000000000bb";
+    edit_store(&world, |store| {
+        store["events"][&t1] = serde_json::json!({
+            "session": lost, "state": "started", "kind": "done", "ticket": "t1",
+            "started_at": 0, "pid": null, "process_start": null
+        });
+    });
+    let out = world.drive(&[]);
+    let stdout = text(&out.stdout);
+    assert!(
+        stdout.contains("the last run failed, starting another"),
+        "{stdout}"
+    );
+    let store: Value = serde_json::from_str(
+        &std::fs::read_to_string(state_dir.join("events.json")).expect("store"),
+    )
+    .expect("json");
+    assert_eq!(store["events"][&t1]["attempts"], 2, "{store}");
+    assert_eq!(
+        store["events"][&t1]["earlier"][0]["session"], lost,
+        "{store}"
+    );
+}

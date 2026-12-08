@@ -175,7 +175,7 @@ fn spend_path(state_dir: &Path) -> PathBuf {
     dir(state_dir).join("spend.json")
 }
 
-fn events_path(state_dir: &Path) -> PathBuf {
+pub fn events_path(state_dir: &Path) -> PathBuf {
     dir(state_dir).join("events.jsonl")
 }
 

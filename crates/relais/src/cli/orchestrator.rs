@@ -186,14 +186,20 @@ fn current_spend(state_dir: &Path, prices: PriceLoader) -> Result<Spend, CliErro
 }
 
 /// Measures the day's spend: imports the transcripts of the sessions the
-/// programme launched (idempotent), then sums their orchestration cost for
+/// programme launched (and of the tick's model runs) (idempotent), then sums their orchestration cost for
 /// today. A session with no cost adds nothing and makes the sum incomplete.
 pub(crate) fn measure(state_dir: &Path, prices: PriceLoader) -> Result<Spend, CliError> {
     let today = orch::today();
     let ledger = open_ledger()?;
     let price_table = prices()?;
     let projects_dir = paths::claude_projects_dir().map_err(CliError::Home)?;
-    let (sessions, mut complete) = launched_sessions(state_dir);
+    let (mut sessions, mut complete) = launched_sessions(state_dir);
+    // The tick's own model runs cost money too.
+    let two_days_ago = chrono::Utc::now().timestamp() - 2 * 24 * 3600;
+    let (runs, runs_complete) =
+        relais::programme::drive::run_sessions_since(state_dir, two_days_ago);
+    sessions.extend(runs);
+    complete &= runs_complete;
     for session in &sessions {
         if let Err(error) = import_session(&ledger, &projects_dir, &price_table, session) {
             eprintln!("relais: session {session} not imported, not counted: {error}");
@@ -212,9 +218,9 @@ pub(crate) fn measure(state_dir: &Path, prices: PriceLoader) -> Result<Spend, Cl
     })
 }
 
-/// The sessions of launch records written in the last two days. A record is
-/// kept until its ticket closes and then for a week, so a session resumed
-/// across midnight is still counted. The flag is false when a record could
+/// The sessions of launch records written in the last two days. The tick
+/// keeps a closed ticket's record for three days, so a session resumed across
+/// midnight is still counted. The flag is false when a record could
 /// not be read, so the sum is then a lower bound.
 fn launched_sessions(state_dir: &Path) -> (Vec<String>, bool) {
     let launches = record::launches_dir(state_dir);
@@ -228,7 +234,13 @@ fn launched_sessions(state_dir: &Path) -> (Vec<String>, bool) {
     let mut complete = true;
     for entry in entries.flatten() {
         let path: PathBuf = entry.path();
-        if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+        // `<session>.launch.json` is the record; `<session>.json` beside it
+        // is the session's result, not a record.
+        let is_record = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.ends_with(".launch.json"));
+        if !is_record {
             continue;
         }
         let recent = entry
@@ -313,4 +325,41 @@ pub(crate) fn tick_ceiling(state_dir: &Path, prices: PriceLoader) {
     }
     eprintln!("orchestrator stopped (ceiling): {}", stop.reason);
     eprintln!("lift with: relais orchestrator start");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_result_file_beside_a_record_is_not_read_as_a_record() {
+        let state = greenlift_core::test_support::short_temp_dir("ceiling-records");
+        let launches = record::launches_dir(&state);
+        let session = "0a1b2c3d-0000-4000-8000-00000000abcd";
+        record::write(
+            &launches,
+            &LaunchRecord {
+                version: 1,
+                repo: "r".into(),
+                repo_key: "r".into(),
+                slug: "p".into(),
+                ticket: "t1".into(),
+                session: session.into(),
+                driver: session.into(),
+                pid: None,
+                started: None,
+                launcher_pid: None,
+                launched_at: 0,
+                actor: false,
+                resume: None,
+            },
+        )
+        .expect("record");
+        std::fs::write(
+            record::result_path(&launches, session),
+            r#"{"type":"result"}"#,
+        )
+        .expect("result");
+        assert_eq!(launched_sessions(&state), (vec![session.to_string()], true));
+    }
 }

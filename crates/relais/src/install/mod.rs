@@ -1507,14 +1507,8 @@ mod tests {
             "there is no session that works one ticket on its own",
             "no `next:` prompt names one ticket",
             "resume <repo> <slug> drive: <ticket ids>",
-            "safe to /clear; next: `resume <repo> <slug> drive: <ticket ids>`",
-            "relais programme claim <slug> <id> --dir <dir>",
+            "relais programme claim <slug> <id> --dir <map dir>",
             "at each commit on the ticket",
-            // ADR-0084: the driver never starts another programme.
-            "ready elsewhere:",
-            "which the driver does not start: starting one is the person's call",
-            "safe to /clear; parked: next due <date>",
-            "`parked: paused`",
             // ADR-0091: a plan names its ticket.
             "`ticket: <map-repo>:<slug>/<id>` in its front matter",
         ] {
@@ -1539,9 +1533,10 @@ mod tests {
         }
     }
 
-    /// The programme skill's drive (ADR-0080): an approved programme runs to
-    /// its end. Each phrase below is one decision of the driver plan; losing
-    /// one would bring back the per-ticket stop or the per-ticket approval.
+    /// The programme skill's drive (ADR-0097): relais drives an approved
+    /// map to its end, a model runs per event. Each phrase below is one
+    /// decision; losing one would bring back a driver session, the per-ticket
+    /// stop or the per-ticket approval.
     #[test]
     fn the_programme_skill_drives_an_approved_map_to_its_end() {
         let body = plugin::embedded_text("skills/programme/SKILL.md").expect("the plugin ships it");
@@ -1549,41 +1544,22 @@ mod tests {
         for phrase in [
             "## Drive a programme",
             "no ticket plan is approved again",
-            "The map's `source` must be a ref, not `working-tree`",
-            "Skip a ticket whose `due` is after today",
-            "never hold one back for a later clear",
-            // drive-only t24: the host's own number, no constant 3.
-            "Run `relais programme capacity --dir <dir> --ready <n> --json`",
-            "and read `free`",
-            "subtract nothing more",
-            "relais programme launch <slug> <id> --dir <dir>",
-            "A ticket session is never the driver's subagent",
-            "`launches/<id>.json`",
-            "`lost sight of session`",
-            "the session runs the inspect run and lands its Resolution",
-            "check the branch and PR they name",
-            "Never kill a launch's Bash call",
-            "waiting: <n> ready, 0 slots free",
-            "Never start a ticket whose claim did not exit 0.",
-            "3 with `is held by` on stderr",
-            "1 with `stayed held for` on stderr",
-            "a 1 or 3 without those words: report the stderr line and stop",
-            "which the driver does not start: starting one is the person's call",
-            "no capacity is not the end of the programme",
+            "relais programme drive <slug> --dir <dir>",
+            "runs `relais programme tick` every minute",
+            "no driver session exists: no lease, no capacity wait and no 200k clear",
+            "A pass that finds no free slot does nothing",
+            "relais programme launch --detach",
+            "A ticket session is never a subagent",
+            "a model runs only for an event",
+            "RELAIS_DRIVE_SMALL_MODEL",
+            "At most 3 model runs a pass and 20 a day per programme",
+            "`ticket_held`",
+            "relais orchestrator stop",
             "Never enter plan mode while a drive runs",
-            "A ticket never waits for a slower sibling",
-            // drive-only t11: the driver clears at a bound with sessions
-            // running, and the next one adopts them.
-            "safe to /clear; next: `resume <repo> <slug> drive: <running and ready ticket ids>`",
-            "Clear at the bound",
-            "relais programme launches <slug> --dir <dir> --json --prune",
-            "relais programme wait <slug> <id> --dir <dir>",
-            "write no Handoff and open no pull request for the clear",
-            "with `TaskStop`",
-            "and 10 when the ticket has no launch record",
-            "never restarted unseen",
+            // The ticket protocol is the brief every launch builds.
+            "### The ticket protocol",
+            "the session runs the inspect run and lands its Resolution",
             "the launcher prints only the session's last line",
-            "the clear-relay does not fire twice within 120 s",
             "the session runs the whole `worktree-task` loop itself",
             "runs F4b itself",
             "so the reviewed tree is the pushed tree",
@@ -1592,49 +1568,25 @@ mod tests {
             "A ticket agent writes only its ticket file: the Decisions list is built",
             "at most 5 per drive",
             "An empty frontier does not end the drive",
-            // drive-only t21: each refill reads `watch`, so a dead session
-            // is relaunched at once and only an alive one is waited out.
-            r#"relais programme watch <slug> --dir <dir> --json --end-dead >"$tmp/watch.json" 2>"$tmp/watch.err"; rc=$?"#,
-            "tmp=$(mktemp -d)",
-            "only on a `freed <session>` stderr line",
-            "held: silent <silent_min> min",
-            "held: watch unknown",
-            "held: watch failed",
-            "This is the only session whose claim the driver waits out",
-            "or one `watch` freed this refill",
-            "waited on only while step 1's `watch` reports that session `alive`",
-            "a relaunch after a dead session",
-            "`skipped <session>: now holds no claim` relaunches nothing",
         ] {
             assert!(flat.contains(phrase), "the skill lost `{phrase}`:\n{body}");
         }
-        assert!(
-            !flat.contains("(t20) frees it"),
-            "step 1 reads `watch` at each refill (t21); step 0 points to it:\n{body}"
-        );
-        assert!(
-            !flat.contains("3 minus") && !flat.contains("`greengate slots --json`"),
-            "the driver reads `relais programme capacity`, not a constant 3:\n{body}"
-        );
-        assert!(
-            !flat.contains("general-purpose"),
-            "ticket sessions are launched, never the driver's subagents:\n{body}"
-        );
         for gone in [
-            "nothing in flight",
-            "start no agent",
+            "One **driver** session runs the map",
+            "Clear at the bound",
+            "safe to /clear; next: `resume <repo> <slug> drive: <running and ready ticket ids>`",
+            "waiting: <n> ready, 0 slots free",
+            "which the driver does not start: starting one is the person's call",
+            "relais programme wait <slug> <id> --dir <dir>",
+            "general-purpose",
             "Wave boundary",
-            "stop starting sessions",
+            "One ticket per session",
         ] {
             assert!(
                 !flat.contains(gone),
-                "the wave rule is gone (t11), yet the skill says `{gone}`:\n{body}"
+                "the driver session is gone (t27), yet the skill says `{gone}`:\n{body}"
             );
         }
-        assert!(
-            !flat.contains("One ticket per session"),
-            "a driver runs several tickets; the old one-ticket rule is gone:\n{body}"
-        );
     }
 
     #[test]

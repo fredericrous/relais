@@ -24,9 +24,11 @@ use serde_json::{json, Value};
 use super::outcome::{CliError, CliOutcome};
 
 mod capacity;
+mod drive;
 mod launch;
 mod launches;
 pub(crate) use capacity::capacity_command;
+pub(crate) use drive::{drive_command, tick_command, DriveArgs, TickArgs};
 pub(crate) use launch::{launch_command, LaunchArgs};
 mod watch;
 pub(crate) use launches::{launches_command, wait_command, LaunchesArgs};
@@ -663,7 +665,7 @@ pub(crate) fn check_command(
 
 /// The directory `list` searches when `--root` is not given: the parent of
 /// the current repository's main checkout, else the working directory itself.
-fn default_root() -> Result<PathBuf, CliError> {
+pub(crate) fn default_root() -> Result<PathBuf, CliError> {
     let cwd = std::env::current_dir().map_err(CliError::Cwd)?;
     Ok(main_checkout(&cwd)
         .ok()
@@ -781,6 +783,7 @@ type ListRow = (
     Option<relais::programme::pause::Held>,
 );
 
+// holds-until: 2027-03-01 — `list` is split into its read, its rows and its print once the fleet-orchestrator tickets settle
 pub(crate) fn list_command(
     root: Option<&Path>,
     format: Format,

@@ -32,6 +32,9 @@ pub(crate) struct LaunchArgs<'a> {
     pub(crate) model: Option<&'a str>,
     pub(crate) permission_mode: &'a str,
     pub(crate) actor: bool,
+    /// Start the session and return: the caller does not wait, and the
+    /// claim stays with the session until a later pass reads its end.
+    pub(crate) detach: bool,
     pub(crate) format: Format,
 }
 
@@ -192,6 +195,7 @@ fn forget_record(launches: &Path, session: &str) {
     }
 }
 
+// holds-until: 2027-03-01 — `launch` is split into its claim check, its record and its start once the fleet-orchestrator tickets settle
 pub(crate) fn launch_command(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliError> {
     let driver = writing_session(args.driver).map_err(|error| match error {
         CliError::Usage { .. } => CliError::Usage {
@@ -306,7 +310,26 @@ pub(crate) fn launch_command(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliErr
         result_file: record::result_path(&launches, &session_id),
     };
     let launcher = ClaudeCode::from_environment();
-    run(&target, &launcher, &launch, &launches, args.format, now)
+    run(
+        &target,
+        &launcher,
+        &launch,
+        &launches,
+        args.format,
+        if args.detach {
+            Completion::Detach
+        } else {
+            Completion::Wait
+        },
+        now,
+    )
+}
+
+/// Whether `launch` waits for the session or returns once it started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Completion {
+    Wait,
+    Detach,
 }
 
 /// `None` when the ticket's live claim is the driver's `work` claim; else
@@ -391,6 +414,7 @@ fn run(
     launch: &Launch,
     launches: &Path,
     format: Format,
+    completion: Completion,
     now: i64,
 ) -> Result<CliOutcome, CliError> {
     let (slug, id, session_id) = (target.slug, target.id, &launch.session);
@@ -417,6 +441,25 @@ fn run(
         started.pid = Some(pid);
         started.started = greenlift_core::procs::start_time(pid);
         write_record(launches, &started);
+    }
+    if completion == Completion::Detach {
+        // The session is its own: this command ends, the claim stays with
+        // the session id, and the next pass reads the end from its record.
+        let line = format!(
+            "started {session_id} (log: {})",
+            launch.result_file.display()
+        );
+        match format {
+            Format::Json => println!(
+                "{}",
+                serde_json::json!({
+                    "started": session_id,
+                    "log": launch.result_file.display().to_string(),
+                })
+            ),
+            Format::Text => println!("{line}"),
+        }
+        return Ok(CliOutcome::Accepted);
     }
     let waited = session::wait(&mut *running, POLL, HEARTBEAT, &mut |waited| {
         still_running(id, session_id, waited);

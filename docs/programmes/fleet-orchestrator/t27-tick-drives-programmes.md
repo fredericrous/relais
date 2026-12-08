@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = ["t05-adr-orchestrator-starts-drives", "t13-pause-key-and-resolver", "t23-orchestrator-stop-start"]
 repos = ["relais"]
 +++
@@ -50,3 +50,27 @@ its blocker closes, and hands a ticket whose session ends without a report
 to a larger-model run that relaunches or holds it with a reason. Once the
 map drains, a model run opens the closing Handoff PR. Nothing starts while
 the stop file is present or the map is paused.
+
+## Resolution
+
+gist: `relais programme drive <slug>|--all` runs the drive loop as one pass under a per-programme lock (claim, `launch --detach`, release ended claims) and starts one fresh `claude -p` per event (haiku for DONE; opus for HELD, an end with no report, a drained map). `relais programme tick` runs `watch` then `drive --all`, and the launchd job runs it.
+
+- The skill's Drive section is now "run `relais programme drive`". The
+  ticket protocol is unchanged, and the UI-preview hold stays removed
+  (ADR-0098).
+- Caps: 3 model runs a pass and 20 a day per programme. The runs count toward
+  the spend ceiling. A ticket still held after its run is appended as
+  `ticket_held` to `events.jsonl` for t19 to page.
+- SIGINT/SIGTERM finish the step under way, release unlaunched claims and
+  exit 130/143.
+- Live proof on a scratch programme of four tickets with real `claude -p`, in
+  `docs/plans/2026-12-06-tick-drives-programmes.md` § Record. It showed the
+  ready tickets launched in one pass, t4 launched once t1 closed, both DONEs
+  folded on haiku, the ended and held tickets held with a reason by the larger
+  model, the closing Handoff written on drain, and nothing started under the
+  stop file. The scratch repository has no hosted remote, so that Handoff was
+  a push, not a PR.
+- Not built, as planned: the waiting-session event (t21) and paging (t19).
+- The person's step: `relais install --watcher --write`, so the installed
+  plist runs `programme tick`. Run `relais orchestrator stop` first and
+  `start` last.

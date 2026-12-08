@@ -534,7 +534,7 @@ pub(crate) fn uninstall_targets(args: &InstallArgs) -> Result<CliOutcome, CliErr
 }
 
 /// `relais install --watcher` (drive-only t22): the launchd job that runs
-/// `relais programme watch --all --end-dead --resume` every minute. Preview
+/// `relais programme tick` every minute: the watch, then the drive. Preview
 /// first; `--write` writes the plist and reloads the job. A plist that is
 /// not relais's is left alone (exit 3); a failed load exits 1.
 pub(crate) fn install_watcher_command(mode: Mode) -> Result<CliOutcome, CliError> {
@@ -542,7 +542,7 @@ pub(crate) fn install_watcher_command(mode: Mode) -> Result<CliOutcome, CliError
     if !cfg!(target_os = "macos") {
         eprintln!(
             "relais install --watcher: launchd is macOS only; schedule `relais {}` every {} s with cron or a systemd timer",
-            watcher::WATCH_ARGS.join(" "),
+            watcher::TICK_ARGS.join(" "),
             watcher::INTERVAL_SECS
         );
         return Ok(CliOutcome::InvalidInput);
@@ -559,7 +559,31 @@ pub(crate) fn install_watcher_command(mode: Mode) -> Result<CliOutcome, CliError
             return Ok(CliOutcome::InvalidInput);
         }
     };
-    let job = watcher::Job::from_environment(relais, &state);
+    let mut job = watcher::Job::from_environment(relais, &state);
+    // launchd starts the tick in `/`, where no repository is: the root the
+    // tick searches for maps is fixed now, from where the install runs.
+    // A relative root would resolve against `/` under launchd.
+    let cwd = std::env::current_dir().map_err(CliError::Cwd)?;
+    for (name, value) in &mut job.env {
+        if name == "RELAIS_PROGRAMME_ROOT" && std::path::Path::new(value.as_str()).is_relative() {
+            *value = cwd.join(value.as_str()).to_string_lossy().into_owned();
+        }
+    }
+    if !job
+        .env
+        .iter()
+        .any(|(name, _)| name == "RELAIS_PROGRAMME_ROOT")
+    {
+        let root = crate::cli::programme::default_root()?;
+        eprintln!(
+            "relais install --watcher: the tick drives the maps under {} (set RELAIS_PROGRAMME_ROOT to choose another)",
+            root.display()
+        );
+        job.env.push((
+            "RELAIS_PROGRAMME_ROOT".to_string(),
+            root.to_string_lossy().into_owned(),
+        ));
+    }
     let plist = watcher::plist_path(&home);
     if watcher::present(&plist) == watcher::Present::Foreign {
         eprintln!(
