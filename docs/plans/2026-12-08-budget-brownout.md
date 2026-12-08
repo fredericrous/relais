@@ -162,19 +162,19 @@ when an estimate was used.
 
 ## Phases
 
-- [ ] Phase 1 — the budget core: steps, hysteresis state, deployment,
+- [x] Phase 1 — the budget core: steps, hysteresis state, deployment,
   events, estimates' median: `crates/relais/src/programme/orchestrator.rs`,
   `crates/relais/src/programme/budget.rs`, `crates/relais/src/programme/mod.rs`
-- [ ] Phase 2 — the tick reads the budget: measure with estimates, step and
+- [x] Phase 2 — the tick reads the budget: measure with estimates, step and
   events, stop only on real spend; downshift at launch, model runs and
   driver resume; `held: budget` launches wait a day:
   `crates/relais/src/cli/orchestrator.rs`, `crates/relais/src/cli/programme/drive.rs`,
   `crates/relais/src/programme/drive.rs`, `crates/relais/src/cli/programme/watch.rs`,
   `crates/relais/src/cli/programme/launch.rs`, `crates/relais/src/cli/mod.rs`,
   `crates/relais/src/programme/launch.rs`, `crates/relais/src/programme/launch/claude_code.rs`
-- [ ] Phase 3 — overrides in front matter, validated by `check`:
+- [x] Phase 3 — overrides in front matter, validated by `check`:
   `crates/relais/src/programme/parse.rs`, `crates/relais/src/programme/model.rs`
-- [ ] Phase 4 — capped escalation in `relais run`: `RouteInputs` gains
+- [x] Phase 4 — capped escalation in `relais run`: `RouteInputs` gains
   `tier_cap: Option<Tier>`. Parse `RELAIS_BUDGET_CAP` in `cli/run.rs`, carry
   it through `RunConfig` to `runner/preflight.rs`, and apply it in runtime
   routing before ladder construction. Update every `RouteInputs` builder.
@@ -188,7 +188,7 @@ when an estimate was used.
   `crates/relais/src/cli/plan.rs`, `crates/relais/src/cli/run.rs`.
   Verify through the runner's fake dispatch boundary that the cap reaches
   the actual first attempt, not only the plan preview.
-- [ ] Phase 5 — docs: `docs/SPEC.md`, `claude-plugin/skills/programme/SKILL.md`,
+- [x] Phase 5 — docs: `docs/SPEC.md`, `claude-plugin/skills/programme/SKILL.md`,
   `changes/budget-brownout.md`, `docs/programmes/fleet-orchestrator/t28-budget-brownout.md`
 
 ## Decision log
@@ -204,6 +204,34 @@ when an estimate was used.
 - 2026-12-08 — events only on a step rise, because the tick runs every
   60 s and t19 pages each line.
 
+- 2026-12-08 — estimates are grouped as ticket sessions against model
+  runs, not by repository: a launch record holds the repository's name, not
+  its path, so a per-repository median had nothing to join on.
+- 2026-12-08 — a driver resume ignores map overrides: one driver holds
+  claims across programmes, so no single map's key can speak for it.
+- 2026-12-08 — `relais plan` (the routing preview) passes no cap: it
+  previews a person's run, which has no budget cap.
+- 2026-12-08 — a budget hold keeps `relais run`'s own exit code and only
+  adds the stderr line: callers that branch on the exit code stay right.
+- 2026-12-08 — `budget_held` test moved into `runner/tests/budgets.rs`:
+  the module-cycles gate allows one trailing test module per file.
+- 2026-12-08 — the F2 pilot showed `orchestrator start` printing the
+  configured budget after a `--ceiling-micros` lift and no warning for an
+  unparsable budget; fixed in e717f7eda (the lift's figure is shown, the
+  warning printed, the inferred billing names the variable's state).
+
+- 2026-12-08 — implementation review: `start --ceiling-micros` keeps
+  re-measuring the day's step (a person's new figure is the person's
+  decision for the day), but now appends a line for each step it enters and
+  says the move on stderr, and its write failure is an operational exit.
+- 2026-12-08 — implementation review: a torn `budget.json` takes the
+  measured step at the next tick, as planned (Behaviour): the tick
+  re-measures every 60 s, and the drive pass reads a torn file as a
+  downshift until then.
+- 2026-12-08 — implementation review: a budget hold waits from the UTC day
+  it was first seen, not the launch's day: the pass sees the report, not
+  when the session ran out; Verification reworded.
+
 ## Verification
 
 - Phase 1: unit tests: `step_for` at 69.99/70/85/95/100%; hysteresis keeps
@@ -213,8 +241,8 @@ when an estimate was used.
   `budget_warn` at 70%; a drive pass with a fake `Relais` past 85% passes
   `--model sonnet --budget-cap implementation` to `launch` while a running
   launch row is untouched; `notional` at 100% writes no `stop.json`, `real`
-  writes one; a `HELD budget` row launched today is neither an event nor
-  ready, one launched yesterday is ready; at 95% the large event model resolves to `sonnet` (small unchanged) and `watch --resume` passes `--model sonnet`, asserted on the fake `Relais` argv.
+  writes one; a `HELD budget` row first seen today is neither an event nor
+  ready, one first seen on an earlier day is ready; at 95% the large event model resolves to `sonnet` (small unchanged) and `watch --resume` passes `--model sonnet`, asserted on the fake `Relais` argv.
 - Phase 2 (stop path): a same-day lift then more spend trips again while
   the step stays `over`; neither repeats a threshold line.
 - Phase 4 (clamp): a floor above the cap blocks with the conflict; the cap
@@ -228,6 +256,31 @@ when an estimate was used.
 - Phase 5: piloted: `relais orchestrator` tick on a scratch state dir with
   `RELAIS_ORCHESTRATOR_SPEND` set each way; SPEC section reads the graded
   budget.
+
+### Record (2026-12-08, before the push)
+
+| Check | Input | Expected | Actual |
+|---|---|---|---|
+| Phase 1 unit | `cargo test -p relais --lib programme::budget` | thresholds, hysteresis, torn record, mode 0600, once-a-day warning, inference, env precedence, events < 512 B, launch choice, floors, median, estimates | all pass |
+| Phase 2 tick | `the_tick_warns_once_at_70_percent`, `locally_100_percent_pages_once_and_writes_no_stop`, `on_real_spend_100_percent_stops_and_trips_again_after_a_lift` | one `budget_warn`; notional 100% → `budget_downshift`, no `stop.json`; real → stop, re-trip after a lift | pass |
+| Phase 2 drive | `below_85_percent_a_launch_names_no_model`, `past_85_percent_a_launch_runs_on_sonnet_capped_and_a_floor_keeps_opus`, `a_budget_hold_waits_for_a_later_day_then_starts_once_more`; watch `a_driver_resumes_on_sonnet_only_from_95_percent` | argv carries `--model sonnet --budget-cap implementation` past 85%; floor → `--model opus` + `budget_downshift_skipped`; hold waits then relaunches once | pass |
+| Phase 3 | parse tests; piloted `relais programme check` on a scratch map with `model_floor = "gpt"` | refused on its line | `t01-a.md:6: model_floor "gpt" is not one of opus\|sonnet\|haiku`; `"opus"` accepted |
+| Phase 4 | `a_budget_cap_lowers_the_start_and_keeps_one_escalation`, `a_floor_above_the_budget_cap_blocks`, `a_capped_run_holds_only_once_its_escalation_also_failed`, `the_budget_cap_reads_implementation_and_ignores_anything_else` | start clamped to implementation, one rung kept, floor above cap blocks, hold only after the escalation failed | pass |
+| Phase 5 pilot | `relais orchestrator start` on a scratch `RELAIS_STATE_DIR`: no key; `ANTHROPIC_API_KEY` set + `--ceiling-micros 5000000`; `RELAIS_ORCHESTRATOR_SPEND=real`; budget `abc` | notional USD 370; real with the lift's USD 5; explicit source named; warning on `abc` | first pilot (before the fix in e717f7eda) showed USD 25 after a USD 5 lift and no warning; after the review, `budget: normal (USD 370.00 today)` / `  notional spend: ANTHROPIC_API_KEY unset`; `budget: normal (USD 5.00 today)` / `  real spend: ANTHROPIC_API_KEY set`; `RELAIS_ORCHESTRATOR_SPEND=Real` → `real spend: from RELAIS_ORCHESTRATOR_SPEND`; `=bogus` with stderr dropped: stdout clean, exit 0 |
+| Phase 5 flag | `relais programme launch … --budget-cap opus` | usage error | exit 2, `possible values: implementation` |
+| Gate | pre-commit (fmt, clippy, full cargo test, cycles) on 7cf320649 and e717f7eda | pass | 31 and 30 checks passed; greenspotter-size warns (growth), warn-only |
+
+After the implementation review (round 1):
+
+| Check | Input | Expected | Actual |
+|---|---|---|---|
+| Cap through `RunConfig` | `a_floor_above_the_budget_cap_blocks_the_run_before_any_model` | `model_unavailable` block, no model call | pass |
+| Resume argv | `a_resume_names_the_model_only_when_the_budget_moves_it` | `--model sonnet` only when moved | pass |
+| Failed append | `a_failed_append_keeps_the_step_below_until_the_line_is_written` | step stays `normal`; next tick writes `warn`, `downshift` | pass |
+| Tick path | tick tests now call `tick_measured`, the path `tick_budget` runs | unchanged results | pass |
+
+Not piloted: a step rise on the live tick (a scratch state has no priced
+sessions); the tick tests drive it with a seeded ledger instead.
 
 ## Outcome
 
