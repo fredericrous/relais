@@ -663,7 +663,18 @@ fn a_dead_driver_is_resumed_once_then_waits_then_is_given_up_and_freed() {
     assert!(
         log.contains(&format!(" p freed {}: 1 claims tickets=t2", world.s())),
         "{log}"
-    );
+    ); // The pager's line, once (t19).
+    let events = std::fs::read_to_string(world.state.join("orchestrator/events.jsonl"))
+        .expect("events.jsonl");
+    let given_up: Vec<serde_json::Value> = events
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .filter(|line: &serde_json::Value| line["kind"] == "session_given_up")
+        .collect();
+    assert_eq!(given_up.len(), 1, "{events}");
+    assert_eq!(given_up[0]["session"], world.s());
+    assert_eq!(given_up[0]["source"], "watch");
+    assert_eq!(given_up[0]["programmes"], serde_json::json!(["p"]));
 }
 
 #[test]
@@ -744,6 +755,10 @@ fn a_driver_given_up_on_is_freed_on_a_later_tick_too() {
     let stderr = text(&out.stderr);
     assert_eq!(out.status.code(), Some(0), "{stderr}");
     assert!(!stderr.contains("gave up"), "said once already: {stderr}");
+    assert!(
+        !world.state.join("orchestrator/events.jsonl").exists(),
+        "no second session_given_up"
+    );
     assert!(
         stderr.contains(&format!("freed {}: 1 claims", world.s())),
         "{stderr}"

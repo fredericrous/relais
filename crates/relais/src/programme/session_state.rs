@@ -95,7 +95,7 @@ fn wait_kind(notification_type: &str) -> WaitKind {
 }
 
 /// `<state dir>/sessions`.
-fn dir(state_dir: &Path) -> PathBuf {
+pub fn dir(state_dir: &Path) -> PathBuf {
     state_dir.join("sessions")
 }
 
@@ -213,7 +213,7 @@ fn private_append_options() -> std::fs::OpenOptions {
 }
 
 /// The last parsed line of `session`'s file, as JSON.
-fn last_line(state_dir: &Path, session: &str) -> Option<Value> {
+pub fn last_line(state_dir: &Path, session: &str) -> Option<Value> {
     let mut state_file = std::fs::File::open(file(state_dir, session)?).ok()?;
     let len = state_file.metadata().ok()?.len();
     state_file
