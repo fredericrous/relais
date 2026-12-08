@@ -7,7 +7,7 @@
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use greenlift_core::git::git_command;
@@ -871,7 +871,10 @@ fn a_pending_run_still_working_stays_pending_and_is_not_held() {
     let run = "00000000-0000-4000-8000-0000000000cc";
     // A run the dead pass spawned: no pid recorded, its session in argv.
     let mut live = Command::new("sh")
-        .args(["-c", "sleep 60; :", run])
+        // A builtin that blocks on stdin: no grandchild outlives the kill,
+        // and a panic closes the pipe, which ends the shell.
+        .args(["-c", "read -r _; :", run])
+        .stdin(Stdio::piped())
         .spawn()
         .expect("live run");
     edit_store(&world, |store| {

@@ -242,6 +242,12 @@ Rollback: the stop file halts the tick; reverting phase 3 and running
   `attempts` 2 and its session in `earlier` (the delta 3 line above claimed
   this test before it existed). Verification: `--test programme_drive` 21
   passed, `--lib programme::drive` passed.
+- F4b delta 5: implementation-review and backend approve; lang:rust and
+  unix approve-with-changes, one low finding: the live-run test killed only
+  `sh`, leaving its `sleep` child holding the test's output. Fixed: the
+  live run blocks in the `read` builtin on a piped stdin, so no grandchild
+  exists. Carried: `add_drained` counts a run under way only by its pid, so
+  a pid-less pending run still working does not hold the drained event.
 - Live proof, 2026-12-08, with real `claude -p` on a scratch programme
   (`/private/tmp/claude-501/t27-live`, its own state and slot directories,
   a local bare origin, hand passes of the built binary with
