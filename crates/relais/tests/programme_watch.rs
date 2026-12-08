@@ -1214,3 +1214,108 @@ fn a_root_session_resumed_on_every_step_is_given_up_once() {
     assert_eq!(read_events(), first, "appended once");
     assert_eq!(world.log().lines().count(), 1);
 }
+
+/// A `sleep` with no controlling terminal (a new session, by perl's
+/// `setsid`), as a headless `claude -p` runs; killed when the world drops.
+fn detached_sleep(world: &mut World) -> Option<u32> {
+    let child = Command::new("perl")
+        .args(["-MPOSIX", "-e", "POSIX::setsid(); exec 'sleep', '300'"])
+        .stdin(Stdio::null())
+        .spawn()
+        .ok()?;
+    let pid = child.id();
+    world.children.push(child);
+    // Wait for the exec, so the start time read is the sleep's.
+    std::thread::sleep(Duration::from_millis(200));
+    Some(pid)
+}
+
+#[test]
+fn a_waiting_headless_session_is_handed_to_one_model_run() {
+    let mut world = World::new("root-wait");
+    let Some(pid) = detached_sleep(&mut world) else {
+        eprintln!("skipped: no perl");
+        return;
+    };
+    let start = greenlift_core::procs::start_time(pid).expect("start time");
+    world.register_in(pid, world.s(), &world.root.join("alpha"));
+    let dir = world.state.join("sessions");
+    std::fs::create_dir_all(&dir).expect("sessions dir");
+    let line = serde_json::json!({
+        "at": now(), "state": "waiting", "kind": "permission_prompt", "pid": pid,
+        "procStart": start, "cwd": world.root.join("alpha"), "entrypoint": "sdk-cli",
+    });
+    std::fs::write(
+        dir.join(format!("{}.state", world.s())),
+        format!("{line}\n"),
+    )
+    .expect("state");
+
+    let (out, _) = world.watch_all(&["--end-dead", "--resume"], None);
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(
+        stderr.contains(&format!(
+            "handed {}: waiting (permission_prompt), model run ",
+            world.s()
+        )),
+        "{stderr}"
+    );
+    let runs = world.fake_runs(1);
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    let model = runs[0]
+        .iter()
+        .position(|arg| arg == "--model")
+        .expect("--model");
+    assert_eq!(runs[0][model + 1], "opus");
+    let store =
+        std::fs::read_to_string(world.state.join("drive/_roots/events.json")).expect("root store");
+    assert!(store.contains(&format!("wait:{}:", world.s())), "{store}");
+
+    let (out, _) = world.watch_all(&["--end-dead", "--resume"], None);
+    assert!(
+        !text(&out.stderr).contains("handed"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert_eq!(world.fake_runs(1).len(), 1, "one run per wait");
+    assert_eq!(world.log().lines().count(), 1, "{}", world.log());
+}
+
+#[test]
+fn a_relay_whose_spawn_fails_is_retried_three_times_then_said_once() {
+    let world = World::new("root-spawn-fails");
+    let relay = "1a2b3c4d-5e6f-4a1b-8c2d-3e4f5a6b7c8d";
+    world.stuck_relay(relay, "implement x");
+    let tick = || {
+        world
+            .command(&["watch", "--all", "--json", "--end-dead", "--resume"])
+            .env("RELAIS_LAUNCHER", world.root.join("no-such-claude"))
+            .output()
+            .expect("relais runs")
+    };
+    for attempt in 1..=3 {
+        let out = tick();
+        let stderr = text(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "attempt {attempt}: {stderr}");
+        assert!(stderr.contains(&format!("failed {relay}: ")), "{stderr}");
+    }
+    let out = tick();
+    let stderr = text(&out.stderr);
+    assert!(
+        stderr.contains("3 spawns failed for relay:"),
+        "given up once: {stderr}"
+    );
+    let out = tick();
+    assert!(
+        !text(&out.stderr).contains(relay),
+        "nothing more: {}",
+        text(&out.stderr)
+    );
+    let store =
+        std::fs::read_to_string(world.state.join("drive/_roots/events.json")).expect("root store");
+    assert!(
+        store.contains("\"attempts\": 3") || store.contains("\"attempts\":3"),
+        "{store}"
+    );
+}

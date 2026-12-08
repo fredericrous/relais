@@ -202,7 +202,11 @@ command exit 1, as a driver's does today.
   change (it names no watcher scope).
 - 2026-12-08 — Root rows go to `watch/roots.json`, not `watch`'s stdout,
   so the drive skill's and the tests' row parsing is unchanged.
-
+- 2026-12-08 — A skipped drive line is a marker file under
+  `watch/roots/skipped/`, outside the root store, so a skip counts toward
+  no run cap and no spend.
+- 2026-12-08 — The wait runs' model is resolved once per pass: a bad
+  setting fails once and holds back only the wait runs.
 
 ## Record
 
@@ -212,7 +216,9 @@ command exit 1, as a driver's does today.
 - Integration `tests/programme_watch.rs`: dead detached root resumed once
   then silent in its first minute; attached untouched and listed; stuck
   relay one fresh session, drive line skipped once; stop prints `would`
-  once and starts nothing; give-up said and appended once → 22 pass.
+  once and starts nothing; give-up said and appended once; a waiting
+  headless session handed to one `opus` run; a failing spawn retried 3
+  times then said once → pass.
 - Live (scratch state, real `claude`): killed headless session resumed on
   the next tick, id kept, second step after 1 min; stuck relay one fresh
   session; attached tmux session untouched alive and dead; one

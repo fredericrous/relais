@@ -285,6 +285,36 @@ struct Event<'a> {
     reason: &'a str,
 }
 
+#[derive(Serialize)]
+struct GivenUp<'a> {
+    at: &'a str,
+    kind: &'static str,
+    source: &'static str,
+    session: &'a str,
+    reason: &'a str,
+}
+
+/// Appends one `session_given_up` line (the shape t19's pager reads): the
+/// tick gave up on `session` after its retries. `source` is `root`, `watch`
+/// or `drive`.
+pub fn append_session_given_up(
+    state_dir: &Path,
+    source: &'static str,
+    session: &str,
+    reason: &str,
+) -> io::Result<()> {
+    let at = now_rfc3339();
+    let line = serde_json::to_value(GivenUp {
+        at: &at,
+        kind: "session_given_up",
+        source,
+        session,
+        reason: &sanitize_reason(reason),
+    })
+    .map_err(io::Error::other)?;
+    append_json(state_dir, &line)
+}
+
 /// Appends one `kill_switch_tripped` line. t19 reads this file.
 pub fn append_event(state_dir: &Path, source: Source, reason: &str) -> io::Result<()> {
     let at = now_rfc3339();

@@ -6,12 +6,13 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+use greenlift_core::fsutil::write_atomic;
 use greenlift_core::procs::LockFile;
 use relais::programme::drive::{self, Entry, EventKind, RunState, Store};
 use relais::programme::launch::{self as session, record, Launch, Launcher, Resume, Resumer};
-use relais::programme::session_state::{self, Record};
+use relais::programme::session_state::{self, Marker, Record};
 use relais::programme::watch::resume::{self as rules, Action, Decision};
-use relais::programme::watch::roots::{self, Liveness, Plan, Probes, StuckRelay};
+use relais::programme::watch::roots::{self, Attachment, Liveness, Plan, Probes, StuckRelay};
 use relais::programme::watch::{self, Argv, RegistryAnswer};
 use serde_json::{json, Value};
 
@@ -35,7 +36,7 @@ struct Judged {
     session: String,
     record: Record,
     liveness: Liveness,
-    attached: bool,
+    attachment: Attachment,
     plan: Plan,
 }
 
@@ -44,16 +45,45 @@ fn roots_watch_dir(state_dir: &Path) -> PathBuf {
     rules::watch_dir(state_dir).join("roots")
 }
 
+/// A pass-level failure: it names no session, and makes the tick exit 1.
+fn pass_failed(why: String) -> Action {
+    Action::Failed {
+        session: "-".into(),
+        why,
+        next: "the next tick tries again".into(),
+    }
+}
+
+/// The resume command a person runs: from the session's directory when it
+/// is known, since `claude --resume` finds a session from its project.
+fn resume_hint(session: &str, cwd: Option<&Path>) -> String {
+    match cwd {
+        Some(cwd) => format!(
+            "resume it with: cd {} && claude --resume {session}",
+            roots::shell_quote(&cwd.to_string_lossy())
+        ),
+        None => format!("resume it with: claude --resume {session}"),
+    }
+}
+
 /// The root pass: judges, acts, writes the snapshot. Returns the actions.
 pub(super) fn tick(pass: &RootTick<'_>) -> Vec<Action> {
+    let mut actions = Vec::new();
     let judged = judge_all(pass);
     if let Err(error) = write_snapshot(pass.state_dir, &judged) {
-        eprintln!("relais: could not write watch/roots.json: {error}");
+        actions.push(pass_failed(format!(
+            "could not write watch/roots.json: {error}"
+        )));
     }
     let relays = stuck_relays(pass, &judged);
-    let mut actions = Vec::new();
     if pass.stopped {
-        say_would(pass.state_dir, &judged, &relays);
+        let lines = would_lines(&judged, &relays);
+        say_once(
+            pass.state_dir,
+            "would.txt",
+            &lines,
+            ": orchestrator stopped",
+        );
         return actions;
     }
     for one in judged.iter().filter(|one| one.plan == Plan::Resume) {
@@ -90,40 +120,37 @@ fn judge_one(session: String, record: Record, registry: Option<&watch::Registry>
     let same_process = record
         .pid
         .is_some_and(|pid| greenlift_core::procs::same_process(pid, record.proc_start.as_deref()));
-    let liveness = if record.state == "ended" || same_process {
-        roots::judge(
-            &record,
-            &Probes {
-                same_process,
-                registry: RegistryAnswer::NoAnswer,
-                argv: Argv::NotProbed,
-            },
-        )
+    // An ended line or a running process decides alone: no probe is spent.
+    let decided = same_process || record.marker() == Some(Marker::Ended);
+    let probes = if decided {
+        Probes {
+            same_process,
+            registry: RegistryAnswer::NoAnswer,
+            argv: Argv::NotProbed,
+        }
     } else {
-        roots::judge(
-            &record,
-            &Probes {
-                same_process,
-                registry: registry.map_or(RegistryAnswer::NoAnswer, |registry| {
-                    registry.answer(&session, greenlift_core::procs::alive)
-                }),
-                argv: watch::probe_argv(&session),
-            },
-        )
+        Probes {
+            same_process,
+            registry: registry.map_or(RegistryAnswer::NoAnswer, |registry| {
+                registry.answer(&session, greenlift_core::procs::alive)
+            }),
+            argv: watch::probe_argv(&session),
+        }
     };
+    let liveness = roots::judge(&record, &probes);
     // Only a live process has a terminal to read; a dead one is judged by
     // its line's entrypoint alone.
-    let tty = match record.pid {
-        Some(pid) if same_process && record.entrypoint.as_deref() != Some("cli") => has_tty(pid),
-        _ => None,
-    };
-    let attached = roots::attached(&record, tty);
-    let plan = roots::plan(&record, liveness, attached);
+    let tty = record
+        .pid
+        .filter(|_| same_process && record.entrypoint.as_deref() != Some("cli"))
+        .and_then(has_tty);
+    let attachment = roots::attachment(&record, tty);
+    let plan = roots::plan(&record, liveness, attachment);
     Judged {
         session,
         record,
         liveness,
-        attached,
+        attachment,
         plan,
     }
 }
@@ -142,8 +169,8 @@ fn has_tty(pid: u32) -> Option<bool> {
     Some(!(tty.is_empty() || tty == "??" || tty == "-"))
 }
 
-/// `watch/roots.json`: every judged root session, replaced whole (a
-/// temporary file renamed over it), for t19's digest.
+/// `watch/roots.json`: every judged root session, replaced whole (staged
+/// and renamed), for t19's digest.
 fn write_snapshot(state_dir: &Path, judged: &[Judged]) -> std::io::Result<()> {
     let rows: Vec<Value> = judged
         .iter()
@@ -151,8 +178,8 @@ fn write_snapshot(state_dir: &Path, judged: &[Judged]) -> std::io::Result<()> {
             json!({
                 "session": one.session,
                 "state": one.liveness.as_str(),
-                "hook": one.record.marker().map(session_state::Marker::as_str),
-                "attached": one.attached,
+                "hook": one.record.marker().map(Marker::as_str),
+                "attached": one.attachment.is_attached(),
                 "cwd": one.record.cwd,
                 "at": one.record.at,
             })
@@ -160,9 +187,10 @@ fn write_snapshot(state_dir: &Path, judged: &[Judged]) -> std::io::Result<()> {
         .collect();
     let dir = rules::watch_dir(state_dir);
     std::fs::create_dir_all(&dir)?;
-    let staging = dir.join(format!(".roots.json.{}.tmp", std::process::id()));
-    std::fs::write(&staging, format!("{}\n", Value::Array(rows)))?;
-    std::fs::rename(&staging, dir.join("roots.json"))
+    write_atomic(
+        &dir.join("roots.json"),
+        &format!("{}\n", Value::Array(rows)),
+    )
 }
 
 /// A stuck relay to act on, and its log's session.
@@ -172,16 +200,22 @@ struct Relay {
 }
 
 /// The clear-relay logs written in the last [`roots::RELAY_WINDOW_SECS`]
-/// whose last cycle failed under that age, of a session that is not a live
-/// attached one (the person's).
+/// whose last cycle failed under that age, of a session that is not
+/// attached (unless it is known dead or ended).
 fn stuck_relays(pass: &RootTick<'_>, judged: &[Judged]) -> Vec<Relay> {
     let Ok(home) = greenlift_core::paths::home_dir() else {
+        eprintln!("relais: no home directory: the clear-relay logs are not read");
         return Vec::new();
     };
     let env = |name: &str| std::env::var(name).ok();
     let dir = roots::clear_relay_dir(&env, &home);
-    let Ok(entries) = std::fs::read_dir(&dir) else {
-        return Vec::new();
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+        Err(error) => {
+            eprintln!("relais: could not read {}: {error}", dir.display());
+            return Vec::new();
+        }
     };
     let since = pass.now - roots::RELAY_WINDOW_SECS;
     let mut found: Vec<Relay> = entries
@@ -204,65 +238,69 @@ fn stuck_relays(pass: &RootTick<'_>, judged: &[Judged]) -> Vec<Relay> {
             if !fresh {
                 return None;
             }
+            // A log being written may not read whole: the next tick reads it.
             let stuck = roots::stuck(&std::fs::read_to_string(&path).ok()?)?;
             (stuck.time_ms / 1000 >= since).then_some(Relay { session, stuck })
         })
-        .filter(|relay| !attached_and_alive(pass, judged, &relay.session))
+        .filter(|relay| !left_to_the_person(pass, judged, &relay.session))
         .collect();
-    found.sort_by(|left, right| left.stuck.time_ms.cmp(&right.stuck.time_ms));
+    found.sort_by_key(|relay| relay.stuck.time_ms);
     found
 }
 
-/// Whether the session runs with a terminal attached: its judged row says
-/// so, or the registry names a live process for it started as `cli`.
-fn attached_and_alive(pass: &RootTick<'_>, judged: &[Judged], session: &str) -> bool {
+/// Whether the session is the person's: attached and not known to be dead
+/// or ended (an attached session the probes cannot judge is left alone).
+fn left_to_the_person(pass: &RootTick<'_>, judged: &[Judged], session: &str) -> bool {
     if let Some(one) = judged.iter().find(|one| one.session == session) {
-        return one.attached && one.liveness == Liveness::Alive;
+        return one.attachment.is_attached()
+            && !matches!(one.liveness, Liveness::Dead | Liveness::Ended);
     }
     let Some(dir) = pass.host.registry.as_deref() else {
-        return true; // no registry: it may be the person's; left alone
+        return true; // no registry: it may be the person's
     };
     session_state::registry_identity(dir, session, greenlift_core::procs::alive).is_some_and(
         |identity| match identity.entrypoint.as_deref() {
-            Some(entrypoint) => entrypoint == "cli",
+            Some("cli") => true,
+            Some(_) => has_tty(identity.pid).unwrap_or(false),
             None => has_tty(identity.pid).unwrap_or(true),
         },
     )
 }
 
-/// Under the kill switch: one `would …` stderr line per key, said once per
-/// stop (the keys said are kept in `watch/roots/would.txt`).
-fn say_would(state_dir: &Path, judged: &[Judged], relays: &[Relay]) {
+/// What the kill switch holds back, one line each.
+fn would_lines(judged: &[Judged], relays: &[Relay]) -> Vec<String> {
     let mut lines: Vec<String> = judged
         .iter()
         .filter_map(|one| match &one.plan {
             Plan::Resume => Some(format!("would resume root {}", one.session)),
-            Plan::Hand { .. } => Some(format!(
-                "would hand {}: {}",
-                one.session,
-                roots::wait_key(&one.session, one.record.at)
-            )),
+            Plan::Hand { .. } => Some(format!("would hand {}", one.session)),
             Plan::Nothing => None,
         })
-        .chain(relays.iter().map(|relay| {
-            format!(
-                "would relay {}: {}",
-                relay.session,
-                roots::relay_key(&relay.session, relay.stuck.time_ms)
-            )
-        }))
+        .chain(
+            relays
+                .iter()
+                .map(|relay| format!("would relay {}", relay.session)),
+        )
         .collect();
     lines.sort();
-    let file = roots_watch_dir(state_dir).join("would.txt");
-    let before = std::fs::read_to_string(&file).unwrap_or_default();
+    lines.dedup();
+    lines
+}
+
+/// Prints each of `lines` not said at the last call (kept in
+/// `watch/roots/<file>`) on stderr, with `suffix`: a condition that lasts
+/// is said once, not once a minute.
+fn say_once(state_dir: &Path, file: &str, lines: &[String], suffix: &str) {
+    let path = roots_watch_dir(state_dir).join(file);
+    let before = std::fs::read_to_string(&path).unwrap_or_default();
     let said: BTreeSet<&str> = before.lines().collect();
     for line in lines.iter().filter(|line| !said.contains(line.as_str())) {
-        eprintln!("{line}: orchestrator stopped");
+        eprintln!("{line}{suffix}");
     }
     let written = std::fs::create_dir_all(roots_watch_dir(state_dir))
-        .and_then(|()| std::fs::write(&file, lines.join("\n")));
+        .and_then(|()| write_atomic(&path, &lines.join("\n")));
     if let Err(error) = written {
-        eprintln!("relais: could not write {}: {error}", file.display());
+        eprintln!("relais: could not write {}: {error}", path.display());
     }
 }
 
@@ -271,30 +309,30 @@ fn say_would(state_dir: &Path, judged: &[Judged], relays: &[Relay]) {
 fn resume(pass: &RootTick<'_>, one: &Judged) -> Vec<Action> {
     let dir = roots_watch_dir(pass.state_dir).join("resumed");
     let session = one.session.clone();
-    let failed = |why: String| {
-        vec![Action::Failed {
-            session: session.clone(),
-            why,
-            next: format!("resume it with: claude --resume {session}"),
-        }]
-    };
-    if let Err(error) = std::fs::create_dir_all(&dir) {
-        return failed(error.to_string());
-    }
-    let lock = match LockFile::try_acquire_private(&dir.join(format!("{session}.lock"))) {
-        Ok(Some(lock)) => lock,
-        Ok(None) => return vec![Action::Busy { session }],
-        Err(error) => return failed(error.to_string()),
-    };
-    let stamp_file = dir.join(&session);
-    let stamp = rules::read_stamp(&stamp_file);
     let cwd = one
         .record
         .cwd
         .as_deref()
         .map(PathBuf::from)
         .filter(|cwd| cwd.is_dir());
-    let actions = match rules::decide_on(stamp.as_ref(), pass.now, &rules::ROOT_LADDER) {
+    let failed = |why: String| {
+        vec![Action::Failed {
+            session: session.clone(),
+            why,
+            next: resume_hint(&session, cwd.as_deref()),
+        }]
+    };
+    if let Err(error) = std::fs::create_dir_all(&dir) {
+        return failed(error.to_string());
+    }
+    let _lock = match LockFile::try_acquire_private(&dir.join(format!("{session}.lock"))) {
+        Ok(Some(lock)) => lock,
+        Ok(None) => return vec![Action::Busy { session }],
+        Err(error) => return failed(error.to_string()),
+    };
+    let stamp_file = dir.join(&session);
+    let stamp = rules::read_stamp(&stamp_file);
+    match rules::decide_on(stamp.as_ref(), pass.now, &rules::ROOT_LADDER) {
         // A ladder step that waits says nothing: a line a minute would fill
         // the job's stderr.
         Decision::Waiting { .. } => Vec::new(),
@@ -306,21 +344,22 @@ fn resume(pass: &RootTick<'_>, one: &Judged) -> Vec<Action> {
             if let Err(error) = rules::write_stamp(&stamp_file, &stamp) {
                 return failed(error.to_string());
             }
-            let line = json!({
-                "at": relais::programme::orchestrator::now_rfc3339(),
-                "kind": "session_given_up",
-                "source": "root",
-                "session": session,
-                "reason": format!("resumed {} times", rules::ROOT_LADDER.len()),
-            });
-            if let Err(error) = relais::programme::orchestrator::append_json(pass.state_dir, &line)
-            {
-                eprintln!("relais: could not append session_given_up: {error}");
-            }
-            vec![Action::RootGaveUp {
+            let mut actions = vec![Action::RootGaveUp {
                 session: session.clone(),
                 cwd: cwd.clone(),
-            }]
+            }];
+            let reason = format!("resumed {} times", rules::ROOT_LADDER.len());
+            if let Err(error) = relais::programme::orchestrator::append_session_given_up(
+                pass.state_dir,
+                "root",
+                &session,
+                &reason,
+            ) {
+                actions.extend(failed(format!(
+                    "session_given_up not appended, so not paged: {error}"
+                )));
+            }
+            actions
         }
         Decision::Resume => {
             if let Err(error) =
@@ -330,28 +369,26 @@ fn resume(pass: &RootTick<'_>, one: &Judged) -> Vec<Action> {
             }
             spawn_resume(pass, &session, cwd)
         }
-    };
-    drop(lock);
-    actions
+    }
 }
 
 fn spawn_resume(pass: &RootTick<'_>, session: &str, cwd: Option<PathBuf>) -> Vec<Action> {
-    let failed = |why: &str| {
+    let failed = |why: &str, cwd: Option<&Path>| {
         vec![Action::Failed {
             session: session.to_string(),
             why: why.to_string(),
-            next: format!("resume it with: claude --resume {session}"),
+            next: resume_hint(session, cwd),
         }]
     };
     let Some(transcript) = pass.host.transcript(session) else {
-        return failed("no transcript to resume");
+        return failed("no transcript to resume", cwd.as_deref());
     };
     let Some(cwd) = cwd.or_else(|| pass.host.cwd(session, &transcript)) else {
-        return failed("no working directory");
+        return failed("no working directory", None);
     };
     let outputs = roots_watch_dir(pass.state_dir).join("resumes");
     if let Err(error) = std::fs::create_dir_all(&outputs) {
-        return failed(&error.to_string());
+        return failed(&error.to_string(), Some(&cwd));
     }
     let resume = Resume {
         session: session.to_string(),
@@ -366,43 +403,51 @@ fn spawn_resume(pass: &RootTick<'_>, session: &str, cwd: Option<PathBuf>) -> Vec
             pid,
             cwd,
         }],
-        Err(error) => failed(&error.to_string()),
+        Err(error) => failed(&error.to_string(), Some(&cwd)),
     }
+}
+
+/// What a run is for.
+enum Purpose {
+    /// A stuck relay's line, run as the prompt itself.
+    Relay,
+    /// A waiting session, handed to a model run.
+    Wait { kind: String },
 }
 
 /// One run the root store may start.
 struct Candidate {
     key: String,
-    kind: EventKind,
+    purpose: Purpose,
     session: String,
     cwd: PathBuf,
     brief: String,
-    wait_kind: Option<String>,
 }
 
-/// The relay starts and wait runs, under the root store's lock and caps.
-/// The runs this tick may start: each stuck relay that is not a drive
-/// line (a drive line is said once, in `actions`), then each wait.
+impl Candidate {
+    fn event_kind(&self) -> EventKind {
+        match self.purpose {
+            Purpose::Relay => EventKind::Relay,
+            Purpose::Wait { .. } => EventKind::Waiting,
+        }
+    }
+}
+
+/// The runs this tick may start (each stuck relay that is not a drive line,
+/// then each wait), and the skips said once.
 fn candidates(
     pass: &RootTick<'_>,
     judged: &[Judged],
     relays: &[Relay],
-    actions: &mut Vec<Action>,
-) -> Vec<Candidate> {
-    let mut candidates = Vec::new();
-    let skipped = roots_watch_dir(pass.state_dir).join("skipped");
+) -> (Vec<Candidate>, Vec<Action>) {
+    let mut found = Vec::new();
+    let mut said = Vec::new();
+    let mut unrunnable = Vec::new();
     for relay in relays {
         let key = roots::relay_key(&relay.session, relay.stuck.time_ms);
         if roots::is_drive_line(&relay.stuck.prompt) {
-            // Said once: a marker per line, outside the store, so a skip
-            // counts toward no cap and no spend.
-            let marker = skipped.join(key.replace(':', "-"));
-            if !marker.exists()
-                && std::fs::create_dir_all(&skipped)
-                    .and_then(|()| std::fs::write(&marker, ""))
-                    .is_ok()
-            {
-                actions.push(Action::RelaySkipped {
+            if skip_once(pass.state_dir, &key) {
+                said.push(Action::RelaySkipped {
                     session: relay.session.clone(),
                 });
             }
@@ -415,17 +460,21 @@ fn candidates(
             .map(PathBuf::from)
             .filter(|cwd| cwd.is_dir())
         else {
+            unrunnable.push(format!(
+                "skipped relay {}: its directory is gone",
+                relay.session
+            ));
             continue;
         };
-        candidates.push(Candidate {
+        found.push(Candidate {
             key,
-            kind: EventKind::Relay,
+            purpose: Purpose::Relay,
             session: relay.session.clone(),
             cwd,
             brief: relay.stuck.prompt.clone(),
-            wait_kind: None,
         });
     }
+    say_once(pass.state_dir, "unrunnable.txt", &unrunnable, "");
     for one in judged {
         let Plan::Hand { kind } = &one.plan else {
             continue;
@@ -441,9 +490,9 @@ fn candidates(
             continue;
         };
         let transcript = pass.host.transcript(&one.session);
-        candidates.push(Candidate {
+        found.push(Candidate {
             key: roots::wait_key(&one.session, one.record.at),
-            kind: EventKind::Waiting,
+            purpose: Purpose::Wait { kind: kind.clone() },
             session: one.session.clone(),
             brief: roots::wait_brief(
                 &one.session,
@@ -454,15 +503,48 @@ fn candidates(
                 transcript.as_deref(),
             ),
             cwd,
-            wait_kind: Some(kind.clone()),
         });
     }
-    candidates
+    (found, said)
 }
 
+/// Marks a drive line's relay key as said, outside the store so a skip
+/// counts toward no cap and no spend. True when this call marked it.
+fn skip_once(state_dir: &Path, key: &str) -> bool {
+    let skipped = roots_watch_dir(state_dir).join("skipped");
+    let marker = skipped.join(key.replace(':', "-"));
+    if marker.exists() {
+        return false;
+    }
+    match std::fs::create_dir_all(&skipped).and_then(|()| std::fs::write(&marker, "")) {
+        Ok(()) => true,
+        Err(error) => {
+            eprintln!("relais: could not write {}: {error}", marker.display());
+            true
+        }
+    }
+}
+
+/// The relay starts and wait runs, under the root store's lock and caps.
 fn start_runs(pass: &RootTick<'_>, judged: &[Judged], relays: &[Relay]) -> Vec<Action> {
-    let mut actions = Vec::new();
-    let candidates = candidates(pass, judged, relays, &mut actions);
+    let (mut candidates, mut actions) = candidates(pass, judged, relays);
+    // The wait runs' model, resolved once: a bad setting is said once and
+    // holds back only the wait runs. (A run id that cannot be drawn fails
+    // per candidate, deliberately: it is retried like a spawn.)
+    let mut wait_model = None;
+    if candidates
+        .iter()
+        .any(|candidate| matches!(candidate.purpose, Purpose::Wait { .. }))
+    {
+        let env = |name: &str| std::env::var(name).ok();
+        match drive::model_for(EventKind::Waiting, &env) {
+            Ok(model) => wait_model = Some(model),
+            Err(error) => {
+                actions.push(pass_failed(format!("no model for the wait runs: {error}")));
+                candidates.retain(|candidate| matches!(candidate.purpose, Purpose::Relay));
+            }
+        }
+    }
     if candidates.is_empty() {
         return actions;
     }
@@ -473,7 +555,7 @@ fn start_runs(pass: &RootTick<'_>, judged: &[Judged], relays: &[Relay]) -> Vec<A
         Ok(Some(lock)) => lock,
         Ok(None) => return actions, // another tick holds the store: it acts
         Err(error) => {
-            eprintln!("relais: the root store lock: {error}");
+            actions.push(pass_failed(format!("the root store lock: {error}")));
             return actions;
         }
     };
@@ -481,48 +563,69 @@ fn start_runs(pass: &RootTick<'_>, judged: &[Judged], relays: &[Relay]) -> Vec<A
     let mut store = match Store::read(&store_path) {
         Ok(store) => store,
         Err(error) => {
-            eprintln!("relais: {}: {error}", store_path.display());
+            actions.push(pass_failed(format!("{}: {error}", store_path.display())));
             return actions;
         }
     };
     let mut started = 0usize;
+    let mut capped = Vec::new();
     for candidate in candidates {
-        let attempts = match store.events.get(&candidate.key) {
+        let attempts = match store.events.get_mut(&candidate.key) {
             None => 1,
             // A spawn that failed left its key pending with no pid.
-            Some(entry)
-                if entry.state == RunState::Pending
-                    && entry.pid.is_none()
-                    && entry.attempts < drive::MAX_ATTEMPTS =>
-            {
-                entry.attempts + 1
+            Some(entry) if entry.state == RunState::Pending && entry.pid.is_none() => {
+                if entry.attempts < drive::MAX_ATTEMPTS {
+                    entry.attempts + 1
+                } else {
+                    if !entry.failed_said {
+                        entry.failed_said = true;
+                        actions.push(Action::Failed {
+                            session: candidate.session.clone(),
+                            why: format!(
+                                "{} spawns failed for {}; nothing starts it again",
+                                entry.attempts, candidate.key
+                            ),
+                            next: format!("look at {}", store_path.display()),
+                        });
+                        if let Err(error) = store.write(&store_path) {
+                            actions.push(pass_failed(format!("{}: {error}", store_path.display())));
+                        }
+                    }
+                    continue;
+                }
             }
             Some(_) => continue,
         };
         if started >= drive::RUNS_PER_PASS
             || drive::runs_in_day(&store.events, pass.now) >= drive::RUNS_PER_DAY
         {
-            eprintln!("root run {}: over the run cap", candidate.key);
+            capped.push(format!("root run {}: over the run cap", candidate.key));
             continue;
         }
-        if let Some(action) = start_one(pass, &mut store, &store_path, &candidate, attempts) {
-            if !action.failed() {
-                started += 1;
-            }
-            actions.push(action);
+        let model = match candidate.purpose {
+            Purpose::Relay => None,
+            Purpose::Wait { .. } => wait_model.clone(),
+        };
+        let action = start_one(pass, &mut store, &store_path, &candidate, attempts, model);
+        if !action.failed() {
+            started += 1;
         }
+        actions.push(action);
     }
+    say_once(pass.state_dir, "capped.txt", &capped, "");
     actions
 }
 
-/// Writes the candidate's key `pending`, then spawns its run.
+/// Writes the candidate's key `pending` (counting this attempt), then
+/// spawns its run.
 fn start_one(
     pass: &RootTick<'_>,
     store: &mut Store,
     store_path: &Path,
     candidate: &Candidate,
     attempts: u32,
-) -> Option<Action> {
+    model: Option<String>,
+) -> Action {
     let failed = |why: String| Action::Failed {
         session: candidate.session.clone(),
         why,
@@ -530,16 +633,7 @@ fn start_one(
     };
     let run = match session::new_session_id() {
         Ok(run) => run,
-        Err(error) => return Some(failed(error.to_string())),
-    };
-    let model = if candidate.kind == EventKind::Waiting {
-        let env = |name: &str| std::env::var(name).ok();
-        match drive::model_for(candidate.kind, &env) {
-            Ok(model) => Some(model),
-            Err(error) => return Some(failed(error.to_string())),
-        }
-    } else {
-        None
+        Err(error) => return failed(error.to_string()),
     };
     let earlier = store
         .events
@@ -551,7 +645,7 @@ fn start_one(
         Entry {
             session: run.clone(),
             state: RunState::Pending,
-            kind: candidate.kind,
+            kind: candidate.event_kind(),
             ticket: None,
             started_at: pass.now,
             pid: None,
@@ -564,47 +658,56 @@ fn start_one(
         },
     );
     if let Err(error) = store.write(store_path) {
-        return Some(failed(error.to_string()));
+        return failed(error.to_string());
     }
     let runs = drive::roots_dir(pass.state_dir).join("runs");
     if let Err(error) = std::fs::create_dir_all(&runs) {
-        return Some(failed(error.to_string()));
+        return failed(error.to_string());
     }
     let launch = Launch {
         session: run.clone(),
         driver: run.clone(),
-        name: format!("root/{}", candidate.kind.word()),
+        name: format!("root/{}", candidate.event_kind().word()),
         cwd: candidate.cwd.clone(),
         brief: candidate.brief.clone(),
         model,
         permission_mode: "bypassPermissions".into(),
         result_file: record::result_path(&runs, &run),
     };
-    match pass.launcher.start(&launch) {
-        Ok(running) => {
-            if let Some(entry) = store.events.get_mut(&candidate.key) {
-                entry.state = RunState::Started;
-                entry.pid = running.pid();
-                entry.process_start = entry.pid.and_then(greenlift_core::procs::start_time);
-            }
-            if let Err(error) = store.write(store_path) {
-                eprintln!("relais: {}: {error}", store_path.display());
-            }
-            Some(match &candidate.wait_kind {
-                Some(kind) => Action::Handed {
-                    session: candidate.session.clone(),
-                    kind: kind.clone(),
-                    run,
-                },
-                None => Action::Relayed {
-                    session: candidate.session.clone(),
-                    run,
-                    cwd: candidate.cwd.clone(),
-                },
-            })
-        }
-        // The key stays pending with no pid: the next tick tries again while
-        // attempts are left.
-        Err(error) => Some(failed(error.to_string())),
+    let running = match pass.launcher.start(&launch) {
+        Ok(running) => running,
+        // The key stays pending with no pid: the next tick tries again
+        // while attempts are left.
+        Err(error) => return failed(error.to_string()),
+    };
+    if let Some(entry) = store.events.get_mut(&candidate.key) {
+        entry.state = RunState::Started;
+        entry.pid = running.pid();
+        entry.process_start = entry.pid.and_then(greenlift_core::procs::start_time);
+    }
+    if let Err(error) = store.write(store_path) {
+        // The run started but reads pending: the next tick would start a
+        // second one. Say which run started.
+        return Action::Failed {
+            session: candidate.session.clone(),
+            why: format!("run {run} started but was not recorded: {error}"),
+            next: format!(
+                "mark {} started in {} by hand",
+                candidate.key,
+                store_path.display()
+            ),
+        };
+    }
+    match &candidate.purpose {
+        Purpose::Wait { kind } => Action::Handed {
+            session: candidate.session.clone(),
+            kind: kind.clone(),
+            run,
+        },
+        Purpose::Relay => Action::Relayed {
+            session: candidate.session.clone(),
+            run,
+            cwd: candidate.cwd.clone(),
+        },
     }
 }

@@ -59,18 +59,33 @@ pub struct Probes {
 /// with neither, a registry that names it only with gone pids or nowhere,
 /// and a `pgrep` that found nothing, is dead; anything else is unknown.
 pub fn judge(record: &Record, probes: &Probes) -> Liveness {
-    if record.state == "ended" {
+    if record.marker() == Some(Marker::Ended) {
         return Liveness::Ended;
     }
-    if probes.same_process
-        || matches!(probes.registry, RegistryAnswer::Live(_))
-        || probes.argv == Argv::Running
-    {
+    if probes.same_process {
         return Liveness::Alive;
     }
     match (probes.registry, probes.argv) {
+        (RegistryAnswer::Live(_), _) | (_, Argv::Running) => Liveness::Alive,
         (RegistryAnswer::Killed(_) | RegistryAnswer::Nowhere, Argv::NoMatch) => Liveness::Dead,
-        _ => Liveness::Unknown,
+        (
+            RegistryAnswer::Killed(_) | RegistryAnswer::Nowhere | RegistryAnswer::NoAnswer,
+            Argv::NoMatch | Argv::NotProbed | Argv::NoAnswer,
+        ) => Liveness::Unknown,
+    }
+}
+
+/// Whether a person's terminal is attached to a session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Attachment {
+    /// The person's: never acted on.
+    Attached,
+    Detached,
+}
+
+impl Attachment {
+    pub fn is_attached(self) -> bool {
+        self == Self::Attached
     }
 }
 
@@ -79,13 +94,16 @@ pub fn judge(record: &Record, probes: &Probes) -> Liveness {
 /// terminal from a shell that inherited `CLAUDE_CODE_ENTRYPOINT=sdk-cli`
 /// registers as `sdk-cli`); any other entrypoint is detached; with no
 /// entrypoint and no tty answer it counts as attached, so it is left alone.
-pub fn attached(record: &Record, tty: Option<bool>) -> bool {
-    if tty == Some(true) {
-        return true;
-    }
-    match record.entrypoint.as_deref() {
-        Some(entrypoint) => entrypoint == "cli",
-        None => tty.unwrap_or(true),
+pub fn attachment(record: &Record, tty: Option<bool>) -> Attachment {
+    let attached = tty == Some(true)
+        || match record.entrypoint.as_deref() {
+            Some(entrypoint) => entrypoint == "cli",
+            None => tty.unwrap_or(true),
+        };
+    if attached {
+        Attachment::Attached
+    } else {
+        Attachment::Detached
     }
 }
 
@@ -102,16 +120,18 @@ pub enum Plan {
 }
 
 /// The revised t02, for one session.
-pub fn plan(record: &Record, liveness: Liveness, attached: bool) -> Plan {
-    if attached {
+pub fn plan(record: &Record, liveness: Liveness, attachment: Attachment) -> Plan {
+    let Attachment::Detached = attachment else {
         return Plan::Nothing;
-    }
+    };
     match (liveness, record.marker()) {
         (Liveness::Dead, Some(Marker::Working)) => Plan::Resume,
         (Liveness::Alive, Some(Marker::Waiting(_))) => Plan::Hand {
             kind: record.kind.clone().unwrap_or_else(|| "other".to_string()),
         },
-        _ => Plan::Nothing,
+        (Liveness::Dead, Some(Marker::Idle | Marker::Waiting(_) | Marker::Ended) | None)
+        | (Liveness::Alive, Some(Marker::Working | Marker::Idle | Marker::Ended) | None)
+        | (Liveness::Ended | Liveness::Unknown, _) => Plan::Nothing,
     }
 }
 
@@ -327,6 +347,7 @@ mod tests {
 
     #[test]
     fn a_terminal_is_attached_by_entrypoint_then_tty() {
+        let attached = |record: &Record, tty| attachment(record, tty).is_attached();
         assert!(attached(&record("idle", Some("cli")), Some(false)));
         assert!(
             attached(&record("idle", Some("sdk-cli")), Some(true)),
@@ -345,24 +366,36 @@ mod tests {
     #[test]
     fn only_a_detached_session_is_acted_on_and_only_mid_turn_or_waiting() {
         let working = record("working", Some("sdk-cli"));
-        assert_eq!(plan(&working, Liveness::Dead, false), Plan::Resume);
-        assert_eq!(plan(&working, Liveness::Dead, true), Plan::Nothing);
         assert_eq!(
-            plan(&record("idle", None), Liveness::Dead, false),
+            plan(&working, Liveness::Dead, Attachment::Detached),
+            Plan::Resume
+        );
+        assert_eq!(
+            plan(&working, Liveness::Dead, Attachment::Attached),
             Plan::Nothing
         );
-        assert_eq!(plan(&working, Liveness::Unknown, false), Plan::Nothing);
+        assert_eq!(
+            plan(&record("idle", None), Liveness::Dead, Attachment::Detached),
+            Plan::Nothing
+        );
+        assert_eq!(
+            plan(&working, Liveness::Unknown, Attachment::Detached),
+            Plan::Nothing
+        );
         let mut waiting = record("waiting", Some("sdk-cli"));
         waiting.kind = Some("permission_prompt".into());
         assert_eq!(
-            plan(&waiting, Liveness::Alive, false),
+            plan(&waiting, Liveness::Alive, Attachment::Detached),
             Plan::Hand {
                 kind: "permission_prompt".into()
             }
         );
-        assert_eq!(plan(&waiting, Liveness::Alive, true), Plan::Nothing);
         assert_eq!(
-            plan(&waiting, Liveness::Dead, false),
+            plan(&waiting, Liveness::Alive, Attachment::Attached),
+            Plan::Nothing
+        );
+        assert_eq!(
+            plan(&waiting, Liveness::Dead, Attachment::Detached),
             Plan::Nothing,
             "a stopped waiting session is not resumed"
         );
