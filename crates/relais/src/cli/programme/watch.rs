@@ -775,7 +775,12 @@ impl Actor<'_> {
             "reason": format!("resumed {} times in 24 h", rules::MAX_RESUMES),
         });
         // `<state>/watch` is the watcher's directory: its parent is the state.
-        let state_dir = self.watch.parent().unwrap_or(self.watch);
+        let Some(state_dir) = self.watch.parent() else {
+            return Err(std::io::Error::other(format!(
+                "{} has no parent state directory",
+                self.watch.display()
+            )));
+        };
         relais::programme::orchestrator::append_json(state_dir, &line)
     }
 

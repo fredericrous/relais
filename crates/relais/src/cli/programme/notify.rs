@@ -706,6 +706,11 @@ impl<'a> Notifier<'a> {
     /// Writes the state (not under `--dry-run`), releases the lock and
     /// prints the summary line.
     fn close(mut self) -> Ran {
+        if self.ran.stopped.is_none() {
+            if let Some(signal) = interrupt::pending() {
+                self.ran.stopped = Some(Stopped::Signal(signal));
+            }
+        }
         self.state.head = self
             .bytes
             .iter()

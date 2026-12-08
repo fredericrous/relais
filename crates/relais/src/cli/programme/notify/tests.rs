@@ -316,8 +316,10 @@ fn listen(statuses: Vec<&'static str>) -> (String, std::thread::JoinHandle<Vec<S
             loop {
                 let mut line = String::new();
                 reader.read_line(&mut line).expect("line");
-                if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-                    length = value.trim().parse().expect("length");
+                if let Some(declared_length) =
+                    line.to_ascii_lowercase().strip_prefix("content-length:")
+                {
+                    length = declared_length.trim().parse().expect("length");
                 }
                 head.push_str(&line);
                 if line == "\r\n" {
@@ -347,7 +349,23 @@ fn loopback(url: &str, bodies: PathBuf) -> Curl {
     }
 }
 
-/// The plan's pilot: real curl through `run`, twice, then a 500.
+#[test]
+fn unreadable_events_fail_the_run_and_keep_the_state() {
+    let dir = scratch("unreadable");
+    let files = Files::under(&dir);
+    let (first, _) = one(&files, vec![]);
+    assert!(!first.failed);
+    let state_before = std::fs::read(&files.state).expect("state");
+    let _removed = std::fs::remove_file(&files.events); // absent when nothing was logged
+    std::fs::create_dir_all(&files.events).expect("events as a directory");
+    let (ran, posted) = one(&files, vec![]);
+    assert!(ran.failed, "an unreadable events file is not empty");
+    assert!(posted.is_empty());
+    assert_eq!(std::fs::read(&files.state).expect("state"), state_before);
+}
+
+/// The plan's pilot: real curl through `run`, twice, then a 500, then a
+/// forced `--digest` that leaves `digest_day` alone.
 #[test]
 fn curl_pages_once_through_run_and_a_500_keeps_the_cursor() {
     Command::new("curl")
@@ -356,7 +374,12 @@ fn curl_pages_once_through_run_and_a_500_keeps_the_cursor() {
         .expect("curl is installed: the pager posts through it");
     let dir = scratch("curl");
     let files = Files::under(&dir);
-    let (url, server) = listen(vec!["204 No Content", "500 Internal Server Error"]);
+    let (url, server) = listen(vec![
+        "204 No Content",
+        "500 Internal Server Error",
+        "204 No Content",
+        "204 No Content",
+    ]);
     let bodies = files.bodies.clone();
     let make =
         move |_url: WebhookUrl| -> Box<dyn Poster> { Box::new(loopback(&url, bodies.clone())) };
@@ -372,8 +395,23 @@ fn curl_pages_once_through_run_and_a_500_keeps_the_cursor() {
     let ran = tick(&files);
     assert!(ran.failed && ran.paged == 0);
     assert_eq!(offset(&files), before, "the 500 keeps the cursor");
+    let day = NaiveDate::from_ymd_opt(2026, 12, 6).expect("day");
+    let forced = run(&files, &webhook, &make, clock(), &args(), Some(day));
+    assert_eq!(forced.paged, 1, "the kept line pages first");
+    assert_eq!(forced.digest, DigestOutcome::Posted);
+    let state = read_state(&files.state).expect("read").expect("state");
+    assert_eq!(
+        state.digest_day.as_deref(),
+        Some("2026-12-07"),
+        "a forced digest leaves digest_day"
+    );
     let requests = server.join().expect("server");
-    assert_eq!(requests.len(), 2);
+    assert_eq!(requests.len(), 4);
+    assert!(
+        requests[3].contains("\"content\":\"Digest for 2026-12-06 "),
+        "{}",
+        requests[3]
+    );
     assert!(
         requests[0].starts_with("POST /api/webhooks/1/SECRET "),
         "{}",
