@@ -2332,9 +2332,10 @@ pub mod interrupt {
     }
 
     /// Records `SIGINT` and `SIGTERM` from now on instead of dying of them. The
-    /// handler resets itself, so a second signal of the same kind kills as
-    /// usual (a step that hangs can still be stopped), and a signal the
-    /// process inherited as ignored stays ignored. On a platform without
+    /// handler resets itself, so a second signal of the same kind kills this
+    /// process as usual (a child step in its own process group is not
+    /// signalled and runs on), and a signal the process inherited as ignored
+    /// stays ignored. Calling it again does nothing. On a platform without
     /// signals it does nothing, and [`pending`] stays `None`.
     pub fn defer() -> io::Result<()> {
         imp::defer()
@@ -2349,29 +2350,40 @@ pub mod interrupt {
     mod imp {
         use super::{Interrupt, Ordering, RECORDED};
         use std::io;
+        use std::sync::atomic::AtomicBool;
+
+        /// Set once the handlers are installed: a second `defer` must not
+        /// re-arm a handler a first signal already reset.
+        static DEFERRED: AtomicBool = AtomicBool::new(false);
 
         extern "C" fn record(signal: libc::c_int) {
             RECORDED.store(signal, Ordering::SeqCst);
         }
 
         pub(super) fn defer() -> io::Result<()> {
+            if DEFERRED.swap(true, Ordering::SeqCst) {
+                return Ok(());
+            }
             for signal in [libc::SIGINT, libc::SIGTERM] {
                 // SAFETY: a zeroed sigaction is a valid starting value; the
                 // handler only stores an atomic, which is async-signal-safe.
                 // `previous` is read only after `sigaction` filled it.
                 unsafe {
-                    let mut action: libc::sigaction = std::mem::zeroed();
                     let mut previous: libc::sigaction = std::mem::zeroed();
+                    if libc::sigaction(signal, std::ptr::null(), &mut previous) != 0 {
+                        return Err(io::Error::last_os_error());
+                    }
+                    // An inherited ignore stays: it is never replaced, not
+                    // even for an instant.
+                    if previous.sa_sigaction == libc::SIG_IGN {
+                        continue;
+                    }
+                    let mut action: libc::sigaction = std::mem::zeroed();
                     action.sa_sigaction =
                         record as extern "C" fn(libc::c_int) as libc::sighandler_t;
                     action.sa_flags = libc::SA_RESTART | libc::SA_RESETHAND;
                     if libc::sigemptyset(&mut action.sa_mask) != 0
-                        || libc::sigaction(signal, &action, &mut previous) != 0
-                    {
-                        return Err(io::Error::last_os_error());
-                    }
-                    if previous.sa_sigaction == libc::SIG_IGN
-                        && libc::sigaction(signal, &previous, std::ptr::null_mut()) != 0
+                        || libc::sigaction(signal, &action, std::ptr::null_mut()) != 0
                     {
                         return Err(io::Error::last_os_error());
                     }

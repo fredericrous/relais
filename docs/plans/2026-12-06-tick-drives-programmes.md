@@ -165,8 +165,9 @@ Rollback: the stop file halts the tick; reverting phase 3 and running
   - a bad `RELAIS_DRIVE_*_MODEL` is checked before any pass and exits 2 (a
     usage error, not a refusal: the Behaviour's "refuses" now reads so);
   - `--all` lines name `<repo>/<slug>`;
-  - signals reset after the first (a second Ctrl-C kills a hung step) and
-    an ignored signal stays ignored;
+  - signals reset after the first (a second Ctrl-C kills the pass; a child
+    step in its own process group runs on) and an ignored signal stays
+    ignored;
   - `tick` defers signals before its watch, skips the drive when a signal
     came, and under `--dry-run` skips the watch;
   - routine skips under `--all` stay off stderr (launchd.err);
@@ -189,6 +190,26 @@ Rollback: the stop file halts the tick; reverting phase 3 and running
   (13 passed), `--bin relais -- programme::drive orchestrator install`
   (passed), `-p greenlift-core interrupt` (1 passed); clippy `-D warnings`
   clean.
+- F4b delta (same day), all four approve-with-changes. Fixed:
+  - the give-up report now fires for ticket events too, not only for the
+    drained one (tested with three failing ticket events);
+  - a started run with no end and no process counts as failed;
+  - `--dry-run` never writes `failed_said`;
+  - a retry keeps the failed run's session, so the daily cap and the spend
+    ceiling count every attempt, and a `pending` key keeps its attempt
+    count;
+  - `defer` reads the old action first and leaves an ignore untouched, and
+    a second call does nothing;
+  - `tick --help` says that `--dry-run` skips the watch;
+  - a relative `RELAIS_PROGRAMME_ROOT` is made absolute at install.
+  New tests cover the daily cap and an old event kept while its launch is
+  listed. Not taken: step names in bare `io::Error` causes, and exhaustive
+  arms in two matches (low, cosmetic). Carried: retries run on consecutive
+  ticks with no backoff, so an outage can spend the 3 attempts in minutes.
+  Verification: `--test programme_drive` 17 passed; `install_watcher`,
+  `--lib programme::drive`, `--bin relais -- programme::drive orchestrator
+  install`, `greenlift-core interrupt` and `it programme_skill` passed;
+  clippy `-D warnings` clean.
 - Live proof, 2026-12-08, with real `claude -p` on a scratch programme
   (`/private/tmp/claude-501/t27-live`, its own state and slot directories,
   a local bare origin, hand passes of the built binary with

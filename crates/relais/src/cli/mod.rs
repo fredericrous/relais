@@ -824,7 +824,7 @@ pub(crate) enum ProgrammeCommand {
         /// The directory whose repositories hold the maps
         #[arg(long)]
         root: Option<PathBuf>,
-        /// Print what the drive would do; the watch still acts
+        /// Print what the drive would do; the watch is skipped
         #[arg(long)]
         dry_run: bool,
     },

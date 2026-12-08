@@ -246,6 +246,14 @@ impl World {
         }
     }
 
+    /// The model runs of ticket events, leaving out the drained map's.
+    fn ticket_runs(&self) -> usize {
+        self.runs()
+            .lines()
+            .filter(|line| !line.ends_with("drained"))
+            .count()
+    }
+
     fn held_lines(&self) -> usize {
         std::fs::read_to_string(self.state.join("orchestrator/events.jsonl"))
             .unwrap_or_default()
@@ -636,4 +644,114 @@ fn a_failed_model_run_is_retried_then_given_up_once() {
     assert!(quiet.status.success(), "{}", text(&quiet.stdout));
     assert!(!text(&quiet.stdout).contains("runs failed"));
     assert_eq!(world.runs().lines().count(), 3, "{}", world.runs());
+}
+
+/// The programme's `events.json`, rewritten by `edit`.
+fn edit_store(world: &World, edit: impl FnOnce(&mut Value)) {
+    let dir = std::fs::read_dir(world.state.join("drive"))
+        .expect("drive")
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.is_dir())
+        .expect("programme state dir");
+    let path = dir.join("events.json");
+    let mut store: Value = serde_json::from_str(
+        &std::fs::read_to_string(&path).unwrap_or_else(|_| r#"{"events":{}}"#.to_string()),
+    )
+    .expect("store json");
+    edit(&mut store);
+    std::fs::write(&path, store.to_string()).expect("store");
+}
+
+#[test]
+fn a_ticket_event_whose_runs_all_fail_is_reported_once() {
+    let world = World::new("giveup");
+    assert!(world.drive(&[]).status.success());
+    world.wait_for_results(3);
+    let failing = |world: &World| {
+        let dir = world.map_dir();
+        let mut command = world.command(&["drive", "p", "--dir", dir.to_str().expect("utf8")]);
+        command.env("FAKE_FAIL_RUNS", "1");
+        command.output().expect("runs")
+    };
+    // Three events (t1 done, t2 ended, t3 held), three attempts each.
+    for attempt in 1..=3 {
+        let out = failing(&world);
+        assert!(
+            text(&out.stdout).contains("event "),
+            "attempt {attempt}: {}",
+            text(&out.stdout)
+        );
+        world.wait_for_run_exits(3 * attempt);
+    }
+    let given_up = failing(&world);
+    let stdout = text(&given_up.stdout);
+    assert!(!given_up.status.success(), "{stdout}");
+    assert_eq!(stdout.matches("3 runs failed").count(), 3, "{stdout}");
+    let quiet = failing(&world);
+    assert!(
+        !text(&quiet.stdout).contains("runs failed"),
+        "{}",
+        text(&quiet.stdout)
+    );
+    assert_eq!(world.ticket_runs(), 9, "{}", world.runs());
+}
+
+#[test]
+fn the_daily_cap_starts_no_run() {
+    let world = World::new("cap");
+    assert!(world.drive(&[]).status.success());
+    world.wait_for_results(3);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs();
+    std::fs::create_dir_all(
+        std::fs::read_dir(world.state.join("drive"))
+            .expect("drive")
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| p.is_dir())
+            .expect("programme state dir"),
+    )
+    .expect("dir");
+    edit_store(&world, |store| {
+        for index in 0..20 {
+            store["events"][format!("seed-{index}")] = serde_json::json!({
+                "session": format!("00000000-0000-4000-8000-{index:012}"),
+                "state": "started", "kind": "drained", "ticket": null,
+                "started_at": now, "pid": null, "process_start": null,
+                "failed_said": true
+            });
+        }
+    });
+    let out = world.drive(&[]);
+    let stdout = text(&out.stdout);
+    assert!(stdout.contains("over the run cap"), "{stdout}");
+    assert!(!stdout.contains(" -> "), "{stdout}");
+    assert_eq!(world.runs(), "");
+}
+
+#[test]
+fn an_old_event_is_kept_while_its_launch_is_listed() {
+    let world = World::new("keep");
+    assert!(world.drive(&[]).status.success());
+    world.wait_for_results(3);
+    assert!(world.drive(&[]).status.success());
+    world.wait_for_runs(3);
+    world.wait_for_run_exits(3);
+    // Age every event past the 7-day sweep: their launches are still listed.
+    edit_store(&world, |store| {
+        let events = store["events"].as_object_mut().expect("events");
+        for entry in events.values_mut() {
+            entry["started_at"] = serde_json::json!(0);
+        }
+    });
+    let out = world.drive(&[]);
+    let stdout = text(&out.stdout);
+    for word in ["event done", "event ended", "event held"] {
+        assert!(!stdout.contains(word), "{stdout}");
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(world.ticket_runs(), 3, "{}", world.runs());
 }

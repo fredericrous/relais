@@ -562,6 +562,13 @@ pub(crate) fn install_watcher_command(mode: Mode) -> Result<CliOutcome, CliError
     let mut job = watcher::Job::from_environment(relais, &state);
     // launchd starts the tick in `/`, where no repository is: the root the
     // tick searches for maps is fixed now, from where the install runs.
+    // A relative root would resolve against `/` under launchd.
+    let cwd = std::env::current_dir().map_err(CliError::Cwd)?;
+    for (name, value) in &mut job.env {
+        if name == "RELAIS_PROGRAMME_ROOT" && std::path::Path::new(value.as_str()).is_relative() {
+            *value = cwd.join(value.as_str()).to_string_lossy().into_owned();
+        }
+    }
     if !job
         .env
         .iter()

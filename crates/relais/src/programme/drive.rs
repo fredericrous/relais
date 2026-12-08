@@ -233,6 +233,10 @@ pub struct Entry {
     /// The give-up report was written.
     #[serde(default)]
     pub failed_said: bool,
+    /// The sessions of the earlier, failed runs, with their start: they
+    /// count toward the caps and the spend ceiling.
+    #[serde(default)]
+    pub earlier: Vec<(String, i64)>,
 }
 
 fn one() -> u32 {
@@ -269,7 +273,8 @@ pub enum RunSeen {
 }
 
 /// A `pending` key that never ran is a crash leftover; a run that failed
-/// is retried while attempts are left; anything else is final.
+/// (a started run with no end and no process counts) is retried while
+/// attempts are left; anything else is final.
 pub fn decide(entry: Option<&Entry>, seen: &dyn Fn(&Entry) -> RunSeen) -> Decision {
     let Some(entry) = entry else {
         return Decision::Run;
@@ -294,11 +299,15 @@ pub fn run_failed(exit: Option<i32>, result: Option<&[u8]>, session: &str) -> bo
     }
 }
 
-/// How many runs the store holds that started within the last 24 hours.
+/// How many runs the store holds that started within the last 24 hours,
+/// retries included.
 pub fn runs_in_day(entries: &BTreeMap<String, Entry>, now: i64) -> usize {
     entries
         .values()
-        .filter(|entry| now - entry.started_at < DAY_SECS)
+        .flat_map(|entry| {
+            std::iter::once(entry.started_at).chain(entry.earlier.iter().map(|(_, at)| *at))
+        })
+        .filter(|at| now - at < DAY_SECS)
         .count()
 }
 
@@ -349,8 +358,11 @@ pub fn run_sessions_since(state_dir: &Path, since: i64) -> (Vec<String>, bool) {
                 store
                     .events
                     .into_values()
-                    .filter(|run| run.started_at >= since)
-                    .map(|run| run.session),
+                    .flat_map(|run| {
+                        std::iter::once((run.session, run.started_at)).chain(run.earlier)
+                    })
+                    .filter(|(_, at)| *at >= since)
+                    .map(|(session, _)| session),
             ),
             // The lock files beside the directories are not stores.
             Err(error) if error.kind() == io::ErrorKind::NotADirectory => {}
@@ -472,6 +484,7 @@ mod tests {
             stale_said: false,
             attempts: 1,
             failed_said: false,
+            earlier: Vec::new(),
         }
     }
 
@@ -585,6 +598,10 @@ mod tests {
         events.insert("b".into(), entry(RunState::Started, 100 + DAY_SECS));
         assert_eq!(runs_in_day(&events, 200 + DAY_SECS), 1);
         assert_eq!(runs_in_day(&events, 200), 2);
+        let mut retried = entry(RunState::Started, 100 + DAY_SECS);
+        retried.earlier = vec![("s0".into(), 90 + DAY_SECS), ("old".into(), 0)];
+        events.insert("c".into(), retried);
+        assert_eq!(runs_in_day(&events, 200 + DAY_SECS), 3);
     }
 
     #[test]

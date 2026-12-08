@@ -160,12 +160,19 @@ fn run_seen(entry: &Entry, runs_dir: &Path) -> RunSeen {
         .ok()
         .filter(|bytes| !bytes.is_empty());
     if exit.is_none() && result.is_none() {
-        // No end yet: running (its id is in a process's argv), or never ran.
-        return if record::session_in_argv(&entry.session) {
-            RunSeen::Fine
-        } else {
-            RunSeen::NeverRan
-        };
+        // No end yet: running (its id is in a process's argv), never spawned
+        // (a `pending` crash leftover), or killed before it wrote its end.
+        if record::session_in_argv(&entry.session) {
+            return RunSeen::Fine;
+        }
+        // It may have ended between the reads: look once more.
+        if record::read_exit(&exit_file).is_none() {
+            return match entry.state {
+                RunState::Pending => RunSeen::NeverRan,
+                RunState::Started => RunSeen::Failed,
+            };
+        }
+        return run_seen(entry, runs_dir);
     }
     if drive::run_failed(exit.or(Some(0)), result.as_deref(), &entry.session) {
         RunSeen::Failed
@@ -427,7 +434,9 @@ impl Pass<'_> {
                 }
                 // An event whose run was started needs nothing more, and
                 // must not keep the map from reading as drained.
-                if self.decide(&event.key) != Decision::Skip {
+                if self.decide(&event.key) == Decision::Skip {
+                    self.say_given_up(&event.key);
+                } else {
                     self.evented.insert(row.ticket.clone());
                     self.pending.push(event);
                 }
@@ -653,6 +662,9 @@ impl Pass<'_> {
 
     /// Says once that an event's runs all failed: nothing starts it again.
     fn say_given_up(&mut self, key: &str) {
+        if self.dry_run {
+            return;
+        }
         let runs_dir = self.own_dir.join("runs");
         let Some(entry) = self.events.events.get_mut(key) else {
             return;
@@ -701,12 +713,19 @@ impl Pass<'_> {
         let run_session = session::new_session_id().map_err(io_error)?;
         let runs_dir = self.own_dir.join("runs");
         std::fs::create_dir_all(&runs_dir).map_err(io_error)?;
-        let attempts = self
-            .events
-            .events
-            .get(&event.key)
-            .filter(|entry| entry.state == RunState::Started)
-            .map_or(1, |entry| entry.attempts + 1);
+        // A retry counts one more attempt and keeps the failed run's session;
+        // a `pending` key that never ran keeps its count.
+        let (attempts, earlier) = match self.events.events.get(&event.key) {
+            None => (1, Vec::new()),
+            Some(entry) if entry.state == RunState::Pending => {
+                (entry.attempts, entry.earlier.clone())
+            }
+            Some(entry) => {
+                let mut earlier = entry.earlier.clone();
+                earlier.push((entry.session.clone(), entry.started_at));
+                (entry.attempts + 1, earlier)
+            }
+        };
         self.events.events.insert(
             event.key.clone(),
             Entry {
@@ -721,6 +740,7 @@ impl Pass<'_> {
                 stale_said: false,
                 attempts,
                 failed_said: false,
+                earlier,
             },
         );
         self.events.write(&self.store_path).map_err(io_error)?;
