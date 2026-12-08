@@ -58,10 +58,10 @@ use self::programme::{
     show_command as programme_show_command, tick_command as programme_tick_command,
     wait_command as programme_wait_command,
     warn_next_claim_deprecated as programme_warn_next_claim_deprecated,
-    watch_command as programme_watch_command, DriveArgs as ProgrammeDriveArgs, Fetch, Format,
-    LaunchArgs as ProgrammeLaunchArgs, LaunchesArgs as ProgrammeLaunchesArgs, Listing,
-    NotifyArgs as ProgrammeNotifyArgs, TickArgs as ProgrammeTickArgs,
-    WatchArgs as ProgrammeWatchArgs,
+    watch_command as programme_watch_command, Caller as ProgrammeNotifyCaller,
+    DriveArgs as ProgrammeDriveArgs, Fetch, Format, LaunchArgs as ProgrammeLaunchArgs,
+    LaunchesArgs as ProgrammeLaunchesArgs, Listing, NotifyArgs as ProgrammeNotifyArgs,
+    TickArgs as ProgrammeTickArgs, WatchArgs as ProgrammeWatchArgs,
 };
 use self::protocol::{announce_unstarted, open_protocol};
 use self::recipe::{
@@ -2146,7 +2146,7 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 dry_run,
                 digest: digest.as_deref(),
                 quiet,
-                from_tick: false,
+                caller: ProgrammeNotifyCaller::Command,
             }),
             ProgrammeCommand::Release {
                 slug,

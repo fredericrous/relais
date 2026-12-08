@@ -1,6 +1,6 @@
 +++
 type = "task"
-mode = "afk"
+mode = "hitl"
 status = "open"
 blocked_by = ["t08-alert-channel", "t02-what-it-may-do-to-a-root-session", "t23-orchestrator-stop-start", "t27-tick-drives-programmes"]
 repos = ["relais", "homelab"]
@@ -30,3 +30,28 @@ day's spend. No macOS banner.
 A merged change; one real page reaches the phone from a scratch `HELD`
 that its model run could not settle, a second identical event the same
 day does not, and one digest is posted from a day's action log.
+
+## Live proof (held: needs the sessions webhook)
+
+The code is merged (see the PR in the plan docs/plans/2026-12-08-session-notifier.md);
+the ticket stays open, `hitl`, until one real page
+reaches the phone. Recipe, runnable cold once the webhook file exists:
+
+1. The person's steps (only they can):
+   - create a `sessions` text channel in the homelab Discord server and its
+     webhook (channel settings, Integrations, Webhooks, New Webhook);
+   - set that channel's notifications to "All Messages" on the phone;
+   - `install -d -m 700 ~/.config/relais && install -m 600 /dev/null ~/.config/relais/discord-sessions-webhook`,
+     then paste the URL into that file (one line).
+2. `relais programme notify` once (first run: starts at the end of
+   `events.jsonl`, pages no history).
+3. Append a scratch held ticket:
+   `printf '{"at":"%s","kind":"ticket_held","programme":"scratch","ticket":"t19-proof","title":"Scratch held ticket","event":"00000000-0000-4000-8000-000000000019"}\n' "$(date -u +%FT%TZ)" >> ~/.local/state/relais/orchestrator/events.jsonl`,
+   then `relais programme notify`: expect `notify: 1 paged` and one push on
+   the phone.
+4. Append the same line again (same programme, ticket, UTC day) and run
+   `relais programme notify`: expect `notify: 0 paged`, no push.
+5. `relais programme notify --digest <yesterday, YYYY-MM-DD>`: expect
+   `digest posted` and one digest message.
+6. Record the three observations in a `## Resolution` with
+   `status = "closed"` and a `gist:` line.

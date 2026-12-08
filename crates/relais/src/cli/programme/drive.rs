@@ -139,11 +139,6 @@ fn alive(entry: &Entry) -> bool {
         .is_some_and(|pid| greenlift_core::procs::same_process(pid, entry.process_start.as_deref()))
 }
 
-/// Appends one JSON line to `<state>/orchestrator/events.jsonl`.
-fn append_event(state_dir: &Path, line: &Value) -> std::io::Result<()> {
-    relais::programme::orchestrator::append_json(state_dir, line)
-}
-
 /// What is known of an event run, from its process and its files.
 fn run_seen(entry: &Entry, runs_dir: &Path) -> RunSeen {
     if alive(entry) {
@@ -777,14 +772,11 @@ impl Pass<'_> {
         if entry.failed_said || run_seen(entry, &runs_dir) != RunSeen::Failed {
             return;
         }
-        entry.failed_said = true;
         let session = entry.session.clone();
         let attempts = entry.attempts;
         let ticket = entry.ticket.clone();
-        if let Err(error) = self.events.write(&self.store_path) {
-            self.warn(format!("could not write events.json: {error}"));
-        }
-        // Once only, as `failed_said`: the pager pages it.
+        // The pager's line first, then `failed_said`: a failed append is
+        // tried again next pass (an outbox, as `ticket_held`).
         let line = json!({
             "at": relais::programme::orchestrator::now_rfc3339(),
             "kind": "session_given_up",
@@ -795,8 +787,15 @@ impl Pass<'_> {
             "session": session,
             "reason": format!("{attempts} event runs failed"),
         });
-        if let Err(error) = append_event(&self.state_dir, &line) {
+        if let Err(error) = relais::programme::orchestrator::append_json(&self.state_dir, &line) {
             self.warn(format!("could not append session_given_up: {error}"));
+            return;
+        }
+        if let Some(entry) = self.events.events.get_mut(key) {
+            entry.failed_said = true;
+        }
+        if let Err(error) = self.events.write(&self.store_path) {
+            self.warn(format!("could not write events.json: {error}"));
         }
         self.warn(format!(
             "event {key}: {attempts} runs failed, the last {session}; nothing starts it again"
@@ -971,7 +970,7 @@ impl Pass<'_> {
                     "title": self.titles.get(&ticket),
                     "event": key,
                 });
-                match append_event(&self.state_dir, &line) {
+                match relais::programme::orchestrator::append_json(&self.state_dir, &line) {
                     Ok(()) => {
                         entry.emitted = true;
                         changed = true;
@@ -1093,7 +1092,7 @@ impl Pass<'_> {
         if self.dry_run {
             return;
         }
-        if let Err(error) = append_event(&self.state_dir, &line) {
+        if let Err(error) = relais::programme::orchestrator::append_json(&self.state_dir, &line) {
             self.warn(format!("could not append a budget event: {error}"));
         }
     }
@@ -1461,6 +1460,10 @@ pub(crate) fn tick_command(args: &TickArgs<'_>) -> Result<CliOutcome, CliError> 
         format: Format::Text,
     });
     let notified = notify(args);
+    if let Some(signal) = interrupt::pending() {
+        eprintln!("relais: interrupted; the tick stopped after its step");
+        return Ok(signal_outcome(signal));
+    }
     let ticked = tick_outcome(watched, driven);
     // A notify failure (a failed post, a refused webhook file) is the
     // tick's exit 1 only when watch and drive both did their part.
@@ -1480,7 +1483,7 @@ fn notify(args: &TickArgs<'_>) -> bool {
         dry_run: false,
         digest: None,
         quiet: args.quiet,
-        from_tick: true,
+        caller: super::Caller::Tick,
     }) {
         Ok(CliOutcome::Accepted) => true,
         Ok(_) => false,

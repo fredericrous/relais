@@ -375,27 +375,6 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
         for action in actions {
             eprintln!("{}", action.line());
             failed |= action.failed();
-            if let Action::GaveUp { session } = &action {
-                // Said once, under the stamp's `gave_up_at`: the pager
-                // (`programme notify`) pages it.
-                let slugs: Vec<&str> = dead
-                    .seen
-                    .iter()
-                    .map(|(programme, _)| programmes[*programme].slug.as_str())
-                    .collect();
-                let line = serde_json::json!({
-                    "at": relais::programme::orchestrator::now_rfc3339(),
-                    "kind": "session_given_up",
-                    "source": "watch",
-                    "session": session,
-                    "programmes": slugs,
-                    "reason": format!("resumed {} times in 24 h", rules::MAX_RESUMES),
-                });
-                if let Err(error) = relais::programme::orchestrator::append_json(&state_dir, &line)
-                {
-                    eprintln!("relais: could not append session_given_up: {error}");
-                }
-            }
             if action.logged() {
                 let at = now_unix();
                 for (programme, tickets) in &dead.seen {
@@ -763,6 +742,9 @@ impl Actor<'_> {
                 Ok((Vec::new(), dead.holds_tickets()))
             }
             Decision::GaveUp { mut stamp } => {
+                // The pager's line before the stamp: a failed append leaves
+                // `gave_up_at` unset, and the next tick tries again.
+                self.append_given_up(dead).map_err(operational)?;
                 stamp.gave_up_at = Some(now);
                 rules::write_stamp(&stamp_file, &stamp).map_err(operational)?;
                 Ok((vec![Action::GaveUp { session }], true))
@@ -775,6 +757,26 @@ impl Actor<'_> {
                 Ok(self.spawn(dead, now))
             }
         }
+    }
+
+    /// Appends the `session_given_up` line `programme notify` pages.
+    fn append_given_up(&self, dead: &Dead) -> std::io::Result<()> {
+        let slugs: Vec<&str> = dead
+            .seen
+            .iter()
+            .map(|(programme, _)| self.programmes[*programme].slug.as_str())
+            .collect();
+        let line = serde_json::json!({
+            "at": relais::programme::orchestrator::now_rfc3339(),
+            "kind": "session_given_up",
+            "source": "watch",
+            "session": dead.session,
+            "programmes": slugs,
+            "reason": format!("resumed {} times in 24 h", rules::MAX_RESUMES),
+        });
+        // `<state>/watch` is the watcher's directory: its parent is the state.
+        let state_dir = self.watch.parent().unwrap_or(self.watch);
+        relais::programme::orchestrator::append_json(state_dir, &line)
     }
 
     /// Starts the resume of a dead driver whose stamp allowed it.

@@ -115,13 +115,13 @@ pub fn scan(bytes: &[u8], from: u64) -> Vec<Line> {
     let mut start = usize::try_from(from).unwrap_or(usize::MAX).min(bytes.len());
     while let Some(at) = bytes[start..].iter().position(|byte| *byte == b'\n') {
         let text = &bytes[start..start + at];
-        let value = serde_json::from_slice::<Value>(text)
+        let parsed = serde_json::from_slice::<Value>(text)
             .ok()
             .filter(Value::is_object);
         start += at + 1;
         lines.push(Line {
             end: start as u64,
-            value,
+            value: parsed,
         });
     }
     lines
@@ -171,15 +171,15 @@ pub struct Page {
 /// second identical event the same day is not paged. A kill-switch trip is
 /// written only when no stop stands (`tick_ceiling`), so each trip follows
 /// a lift and is its own episode: its `at` is in its subject.
-pub fn page_of(value: &Value, now: DateTime<Utc>) -> Option<Page> {
-    let kind = value.get("kind")?.as_str()?;
-    let at_text = value.get("at")?.as_str()?;
+pub fn page_of(event: &Value, now: DateTime<Utc>) -> Option<Page> {
+    let kind = event.get("kind")?.as_str()?;
+    let at_text = event.get("at")?.as_str()?;
     let at = parse_at(at_text)?;
     if (now - at).num_seconds() > FRESH_SECS {
         return None;
     }
     let day = at.format("%Y-%m-%d").to_string();
-    let field = |name: &str| value.get(name).and_then(Value::as_str).map(clean);
+    let field = |name: &str| event.get(name).and_then(Value::as_str).map(clean);
     let (identity, text) = match kind {
         "ticket_held" => {
             let programme = field("programme")?;
@@ -202,7 +202,7 @@ pub fn page_of(value: &Value, now: DateTime<Utc>) -> Option<Page> {
                     Some(format!("{programme}/{ticket}: {title}"))
                 }
                 (Some(programme), None) => Some(programme),
-                _ => value
+                (None, _) => event
                     .get("programmes")
                     .and_then(Value::as_array)
                     .map(|all| {
@@ -335,8 +335,12 @@ pub fn digest_text(input: &DigestInput) -> String {
     section(&mut text, "attached, waiting or idle now", &input.attached);
     match input.spend {
         Some(spend) => text.push_str(&format!(
-            "spend (notional{}): USD {:.2}\n",
-            if spend.complete { "" } else { ", lower bound" },
+            "spend (notional, lower bound{}): USD {:.2}\n",
+            if spend.complete {
+                ""
+            } else {
+                "; a session's cost unknown"
+            },
             spend.spend_micros as f64 / 1_000_000.0
         )),
         None => text.push_str("spend: not measured\n"),
@@ -344,31 +348,33 @@ pub fn digest_text(input: &DigestInput) -> String {
     cap(text.trim_end(), MAX_CONTENT)
 }
 
-/// `events.jsonl` lines of `day`, sorted into the digest's sections.
-pub fn digest_events(input: &mut DigestInput, lines: &[Value]) {
-    for value in lines {
-        let Some(at) = value.get("at").and_then(Value::as_str) else {
-            continue;
-        };
-        if !at.starts_with(&input.day) {
-            continue;
-        }
-        let field = |name: &str| value.get(name).and_then(Value::as_str).map(clean);
-        let named = || match (field("programme"), field("ticket")) {
-            (Some(programme), Some(ticket)) => format!("{programme}/{ticket}"),
-            (_, Some(ticket)) => ticket,
-            _ => field("session").unwrap_or_else(|| "?".into()),
-        };
-        match value.get("kind").and_then(Value::as_str) {
-            Some("ticket_held") => input.held.push(named()),
-            Some("session_given_up") => input.given_up.push(named()),
-            Some("kill_switch_tripped") => input.stops.push(format!(
-                "{} at {}",
-                field("source").unwrap_or_else(|| "?".into()),
-                at.get(11..16).unwrap_or(at)
-            )),
-            Some(other) => *input.other.entry(clean(other)).or_default() += 1,
-            None => {}
+impl DigestInput {
+    /// Sorts the `events.jsonl` lines of its day into its sections.
+    pub fn add_events(&mut self, lines: &[Value]) {
+        for event in lines {
+            let Some(at) = event.get("at").and_then(Value::as_str) else {
+                continue;
+            };
+            if !at.starts_with(&self.day) {
+                continue;
+            }
+            let field = |name: &str| event.get(name).and_then(Value::as_str).map(clean);
+            let named = || match (field("programme"), field("ticket")) {
+                (Some(programme), Some(ticket)) => format!("{programme}/{ticket}"),
+                (None, Some(ticket)) => ticket,
+                (_, None) => field("session").unwrap_or_else(|| "?".into()),
+            };
+            match event.get("kind").and_then(Value::as_str) {
+                Some("ticket_held") => self.held.push(named()),
+                Some("session_given_up") => self.given_up.push(named()),
+                Some("kill_switch_tripped") => self.stops.push(format!(
+                    "{} at {}",
+                    field("source").unwrap_or_else(|| "?".into()),
+                    at.get(11..16).unwrap_or(at)
+                )),
+                Some(other) => *self.other.entry(clean(other)).or_default() += 1,
+                None => {}
+            }
         }
     }
 }
@@ -582,16 +588,13 @@ mod tests {
             }),
             ..DigestInput::default()
         };
-        digest_events(
-            &mut input,
-            &[
-                held("2026-12-07T10:00:00+00:00", "t1", "s"),
-                held("2026-12-08T10:00:00+00:00", "t9", "s"),
-                json!({"at": "2026-12-07T04:12:12+00:00", "kind": "kill_switch_tripped",
+        input.add_events(&[
+            held("2026-12-07T10:00:00+00:00", "t1", "s"),
+            held("2026-12-08T10:00:00+00:00", "t9", "s"),
+            json!({"at": "2026-12-07T04:12:12+00:00", "kind": "kill_switch_tripped",
                        "source": "ceiling"}),
-                json!({"at": "2026-12-07T05:00:00+00:00", "kind": "budget_warn"}),
-            ],
-        );
+            json!({"at": "2026-12-07T05:00:00+00:00", "kind": "budget_warn"}),
+        ]);
         let text = digest_text(&input);
         assert_eq!(
             text,
@@ -605,7 +608,7 @@ mod tests {
              relayed: 4\n\
              budget_warn: 1\n\
              attached, waiting or idle now (0): none\n\
-             spend (notional, lower bound): USD 41.07"
+             spend (notional, lower bound; a session's cost unknown): USD 41.07"
         );
         input.held = (0..400)
             .map(|n| format!("programme-{n}/ticket-{n}"))

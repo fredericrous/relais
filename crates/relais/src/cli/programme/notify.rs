@@ -11,12 +11,23 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use chrono::{DateTime, Local, NaiveDate, Timelike, Utc};
+use greenlift_core::procs::interrupt::{self, Interrupt};
+use greenlift_core::procs::LockFile;
 use relais::programme::notify::{self as rules, DaySpend, DigestInput, State};
 use relais::programme::{orchestrator, session_state};
 use serde_json::Value;
 
 use super::{CliError, CliOutcome};
-use greenlift_core::procs::LockFile;
+
+/// Who runs notify.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Caller {
+    /// `programme tick`, which already defers signals: the absent-file note
+    /// is said once a UTC day.
+    Tick,
+    /// `relais programme notify`: every note is said.
+    Command,
+}
 
 /// What `notify` was asked for.
 pub(crate) struct NotifyArgs<'a> {
@@ -24,8 +35,7 @@ pub(crate) struct NotifyArgs<'a> {
     /// Post this day's digest now.
     pub(crate) digest: Option<&'a str>,
     pub(crate) quiet: bool,
-    /// Run by `tick`: the absent-file note is said once a day.
-    pub(crate) from_tick: bool,
+    pub(crate) caller: Caller,
 }
 
 /// A webhook URL. Its `Debug` hides it and it has no `Display`: it can
@@ -64,6 +74,9 @@ pub(crate) fn read_webhook(path: &Path) -> Webhook {
         }
         Err(error) => return refused(&format!("unreadable ({})", error.kind())),
     };
+    if !meta.is_file() {
+        return refused("not a regular file");
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -132,12 +145,21 @@ pub(crate) trait Poster {
     fn post(&self, body: &Value) -> Posted;
 }
 
+/// Which URL schemes curl may use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Protocols {
+    HttpsOnly,
+    /// The tests' loopback listener speaks plain HTTP; no shipped path
+    /// builds it.
+    #[cfg(test)]
+    WithHttp,
+}
+
 /// curl, with the URL on stdin.
 pub(crate) struct Curl {
     url: WebhookUrl,
     body_dir: PathBuf,
-    /// Only the tests' loopback listener speaks plain HTTP.
-    allow_http: bool,
+    protocols: Protocols,
 }
 
 impl Curl {
@@ -145,22 +167,18 @@ impl Curl {
         Self {
             url,
             body_dir,
-            allow_http: false,
-        }
-    }
-
-    #[cfg(test)]
-    fn loopback(url: &str, body_dir: PathBuf) -> Self {
-        Self {
-            url: WebhookUrl(url.to_string()),
-            body_dir,
-            allow_http: true,
+            protocols: Protocols::HttpsOnly,
         }
     }
 }
 
 /// curl's arguments: the URL is in none of them.
-pub(crate) fn curl_args(body: &Path, allow_http: bool) -> Vec<String> {
+pub(crate) fn curl_args(body: &Path, protocols: Protocols) -> Vec<String> {
+    let allowed = match protocols {
+        Protocols::HttpsOnly => "=https",
+        #[cfg(test)]
+        Protocols::WithHttp => "=http,https",
+    };
     let mut args: Vec<String> = [
         "-sS",
         "-o",
@@ -168,7 +186,7 @@ pub(crate) fn curl_args(body: &Path, allow_http: bool) -> Vec<String> {
         "-w",
         "%{http_code}",
         "--proto",
-        if allow_http { "=http,https" } else { "=https" },
+        allowed,
         "--max-time",
         "10",
         "-K",
@@ -199,7 +217,10 @@ impl Poster for Curl {
             return Posted::Transient(format!("could not write the body: {error}"));
         }
         let posted = self.run_curl(&path);
-        let _ = std::fs::remove_file(&path);
+        if let Err(error) = std::fs::remove_file(&path) {
+            // The next run clears it (`clear_stale_bodies`).
+            eprintln!("notify: could not remove a body file: {error}");
+        }
         posted
     }
 }
@@ -207,7 +228,7 @@ impl Poster for Curl {
 impl Curl {
     fn run_curl(&self, body: &Path) -> Posted {
         let child = Command::new("curl")
-            .args(curl_args(body, self.allow_http))
+            .args(curl_args(body, self.protocols))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -216,22 +237,32 @@ impl Curl {
             Ok(child) => child,
             Err(error) => return Posted::Transient(format!("could not run curl: {error}")),
         };
-        // The config is a few bytes: written and closed before the wait.
-        if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(format!("url = \"{}\"\n", self.url.0).as_bytes());
-        }
+        // The config is a few bytes: written, then closed (dropped) before
+        // the wait, so no pipe fills.
+        let gave = child
+            .stdin
+            .take()
+            .map(|mut stdin| stdin.write_all(format!("url = \"{}\"\n", self.url.0).as_bytes()));
         let output = match child.wait_with_output() {
             Ok(output) => output,
             Err(error) => return Posted::Transient(format!("curl: {error}")),
         };
-        let stderr = String::from_utf8_lossy(&output.stderr)
-            .replace(&self.url.0, "<webhook>")
-            .lines()
-            .next()
-            .unwrap_or("")
-            .to_string();
+        if let Some(Err(error)) = gave {
+            return Posted::Transient(format!("could not give curl the webhook: {error}"));
+        }
+        let stderr = redact(&String::from_utf8_lossy(&output.stderr), &self.url);
         outcome_of(&String::from_utf8_lossy(&output.stdout), &stderr)
     }
+}
+
+/// curl's first stderr line with the URL replaced.
+fn redact(stderr: &str, url: &WebhookUrl) -> String {
+    stderr
+        .replace(&url.0, "<webhook>")
+        .lines()
+        .next()
+        .unwrap_or("")
+        .to_string()
 }
 
 /// Where notify keeps its files.
@@ -256,14 +287,61 @@ impl Files {
     }
 }
 
+/// What became of the day's digest this run.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum DigestOutcome {
+    #[default]
+    NotDue,
+    Off,
+    Posted,
+    /// Discord refused it: not retried.
+    Refused,
+    Failed,
+    Printed,
+    /// A page failure or a signal stopped the run first.
+    Skipped,
+}
+
+impl DigestOutcome {
+    fn word(self) -> &'static str {
+        match self {
+            Self::NotDue => "not due",
+            Self::Off => "off",
+            Self::Posted => "posted",
+            Self::Refused => "refused",
+            Self::Failed => "failed",
+            Self::Printed => "printed",
+            Self::Skipped => "skipped",
+        }
+    }
+}
+
+/// Why a run ended early.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Stopped {
+    /// A transient failure or a gone webhook: nothing more this run.
+    Failure,
+    Signal(Interrupt),
+}
+
 /// What a run did, for its summary line and exit.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Ran {
     pub(crate) paged: usize,
-    pub(crate) digest: &'static str,
+    pub(crate) digest: DigestOutcome,
     pub(crate) failed: bool,
     pub(crate) refused_file: bool,
     pub(crate) busy: bool,
+    pub(crate) stopped: Option<Stopped>,
+}
+
+/// Whether the day's digest moves `digest_day` once it is out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DigestRun {
+    /// The day's own digest.
+    Due,
+    /// `--digest <day>`: posted now, `digest_day` left alone.
+    Forced,
 }
 
 pub(crate) fn notify_command(args: &NotifyArgs<'_>) -> Result<CliOutcome, CliError> {
@@ -271,9 +349,9 @@ pub(crate) fn notify_command(args: &NotifyArgs<'_>) -> Result<CliOutcome, CliErr
         None => None,
         Some(text) => Some(parse_digest_day(text, Utc::now())?),
     };
-    if !args.from_tick {
-        // A post in flight finishes (at most 10 s) and its body file goes.
-        greenlift_core::procs::interrupt::defer().map_err(|cause| CliError::Operational {
+    if args.caller == Caller::Command {
+        // A post in flight finishes (at most 10 s); the run then stops.
+        interrupt::defer().map_err(|cause| CliError::Operational {
             operation: "programme notify",
             cause: Box::new(cause),
         })?;
@@ -281,23 +359,21 @@ pub(crate) fn notify_command(args: &NotifyArgs<'_>) -> Result<CliOutcome, CliErr
     let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
     let config_dir = greenlift_core::paths::config_dir().map_err(CliError::Home)?;
     let webhook = read_webhook(&config_dir.join(rules::WEBHOOK_FILE));
-    let now = Utc::now();
-    let local_hour = Local::now().hour();
-    let ran = run(
-        &Files::under(&state_dir),
-        &webhook,
-        &|url| Box::new(Curl::new(url, Files::under(&state_dir).bodies)),
-        now,
-        local_hour,
-        args,
-        digest,
-    );
-    Ok(if ran.refused_file {
-        CliOutcome::Blocked
-    } else if ran.failed {
-        CliOutcome::OperationalFailure
-    } else {
-        CliOutcome::Accepted
+    let files = Files::under(&state_dir);
+    let bodies = files.bodies.clone();
+    let make =
+        move |url: WebhookUrl| -> Box<dyn Poster> { Box::new(Curl::new(url, bodies.clone())) };
+    let clock = Clock {
+        now: Utc::now(),
+        local_hour: Local::now().hour(),
+    };
+    let ran = run(&files, &webhook, &make, clock, args, digest);
+    Ok(match ran.stopped {
+        Some(Stopped::Signal(Interrupt::Int)) => CliOutcome::Sigint,
+        Some(Stopped::Signal(Interrupt::Term)) => CliOutcome::Sigterm,
+        Some(Stopped::Failure) | None if ran.refused_file => CliOutcome::Blocked,
+        Some(Stopped::Failure) | None if ran.failed => CliOutcome::OperationalFailure,
+        Some(Stopped::Failure) | None => CliOutcome::Accepted,
     })
 }
 
@@ -313,245 +389,351 @@ fn parse_digest_day(text: &str, now: DateTime<Utc>) -> Result<NaiveDate, CliErro
 
 type MakePoster<'a> = dyn Fn(WebhookUrl) -> Box<dyn Poster> + 'a;
 
+/// The run's clock: injected, so the tests set the hour.
+#[derive(Debug, Clone, Copy)]
+struct Clock {
+    now: DateTime<Utc>,
+    local_hour: u32,
+}
+
 /// One notify run. Prints its diagnostics on stderr, `--dry-run` bodies on
 /// stdout, and returns what it did.
 fn run(
     files: &Files,
     webhook: &Webhook,
     make_poster: &MakePoster<'_>,
-    now: DateTime<Utc>,
-    local_hour: u32,
+    clock: Clock,
     args: &NotifyArgs<'_>,
     forced_digest: Option<NaiveDate>,
 ) -> Ran {
-    let mut ran = Ran {
-        digest: "not due",
-        ..Ran::default()
+    let mut notifier = match Notifier::open(files, webhook, make_poster, clock, args) {
+        Ok(notifier) => notifier,
+        Err(ran) => return ran,
     };
-    if let Some(dir) = files.lock.parent() {
-        let _ = std::fs::create_dir_all(dir);
-        let _ = orchestrator::ensure_dir(&files.state_dir);
-    }
-    let lock = match LockFile::try_acquire_private(&files.lock) {
-        Ok(Some(lock)) => lock,
-        Ok(None) => {
-            ran.busy = true;
-            say(args, "notify: busy (another notify runs); skipped");
-            return ran;
-        }
-        Err(error) => {
-            eprintln!("notify: the lock {}: {error}", files.lock.display());
-            ran.failed = true;
-            return ran;
-        }
-    };
-    clear_stale_bodies(&files.bodies);
-    let mut state = match read_state(&files.state) {
-        Ok(state) => state,
-        Err(why) => {
-            eprintln!("notify: {}: {why}; fix or delete it", files.state.display());
-            ran.failed = true;
-            return ran;
-        }
-    };
-    let bytes = std::fs::read(&files.events).unwrap_or_default();
-    let first_run = state.is_none();
-    let mut state = state.take().unwrap_or_else(|| State {
-        offset: rules::end_of_complete(&bytes),
-        digest_day: Some(rules::yesterday(now).format("%Y-%m-%d").to_string()),
-        ..State::default()
-    });
-    snapshot_spend(&files.state_dir, &mut state);
-    state.prune(now);
-    let poster = poster_for(webhook, make_poster, &mut state, now, args, &mut ran);
-    if poster.is_some() || args.dry_run {
-        if !first_run {
-            page(&bytes, &mut state, poster.as_deref(), now, args, &mut ran);
-        }
-        let due = forced_digest.or_else(|| rules::digest_due(&state, now, local_hour));
-        if let Some(day) = due {
-            let text = rules::digest_text(&gather_digest(&files.state_dir, &bytes, day, &state));
-            let posted = post_one(poster.as_deref(), &text, args);
-            record_digest(posted, day, forced_digest.is_none(), &mut state, &mut ran);
-        }
-    }
-    let head = bytes
-        .iter()
-        .position(|byte| *byte == b'\n')
-        .map(|at| rules::head_hash(&bytes[..at]));
-    state.head = head;
-    if !args.dry_run {
-        if let Err(error) = write_state(&files.state, &state) {
-            eprintln!("notify: could not write {}: {error}", files.state.display());
-            ran.failed = true;
-        }
-    }
-    drop(lock);
-    let line = match webhook {
-        Webhook::Absent(_) => "notify: off (no webhook file)".to_string(),
-        _ => format!("notify: {} paged, digest {}", ran.paged, ran.digest),
-    };
-    if !args.quiet || ran.failed || ran.refused_file {
-        eprintln!("{line}");
-    }
-    ran
+    notifier.page();
+    notifier.digest(forced_digest);
+    notifier.close()
 }
 
-/// Keeps the day's measured spend: `spend.json` holds only the day being
-/// measured, and the digest of a finished day still needs its figure.
-fn snapshot_spend(state_dir: &Path, state: &mut State) {
-    if let Some(spend) = orchestrator::read_spend(state_dir) {
-        state.spend_by_day.insert(
-            spend.day.clone(),
-            DaySpend {
-                spend_micros: spend.spend_micros,
-                complete: spend.complete,
-            },
-        );
-    }
+/// A run under way: it owns the state it reads and writes.
+struct Notifier<'a> {
+    files: &'a Files,
+    webhook: &'a Webhook,
+    args: &'a NotifyArgs<'a>,
+    clock: Clock,
+    bytes: Vec<u8>,
+    first_run: bool,
+    state: State,
+    poster: Option<Box<dyn Poster>>,
+    ran: Ran,
+    /// Held until [`Notifier::close`]; none under `--dry-run`.
+    lock: Option<LockFile>,
 }
 
-/// The poster for a usable webhook; for an absent or refused file, says so
-/// (an absent one under `tick` once a UTC day) and returns `None`.
-fn poster_for(
-    webhook: &Webhook,
-    make_poster: &MakePoster<'_>,
-    state: &mut State,
-    now: DateTime<Utc>,
-    args: &NotifyArgs<'_>,
-    ran: &mut Ran,
-) -> Option<Box<dyn Poster>> {
-    match webhook {
-        Webhook::Ready(url) => Some(make_poster(url.clone())),
-        Webhook::Absent(path) => {
-            let today = now.format("%Y-%m-%d").to_string();
-            if !args.from_tick || state.absent_said.as_deref() != Some(today.as_str()) {
-                eprintln!(
-                    "notify: no webhook file at {}; pages and the digest are off until it exists (see the sessions webhook steps in docs/plans/2026-12-08-session-notifier.md)",
-                    path.display()
-                );
-                state.absent_said = Some(today);
-            }
-            ran.digest = "off";
-            None
-        }
-        Webhook::Refused(line) => {
+impl<'a> Notifier<'a> {
+    /// Takes the lock, reads the state and the events, and builds the
+    /// poster. `Err` is a run that ends here.
+    fn open(
+        files: &'a Files,
+        webhook: &'a Webhook,
+        make_poster: &MakePoster<'_>,
+        clock: Clock,
+        args: &'a NotifyArgs<'a>,
+    ) -> Result<Self, Ran> {
+        let lock = Self::lock(files, args)?;
+        let fail = |line: String| {
             eprintln!("{line}");
-            ran.refused_file = true;
-            ran.digest = "off";
-            None
+            Ran {
+                failed: true,
+                ..Ran::default()
+            }
+        };
+        let stored = read_state(&files.state).map_err(|error| {
+            fail(format!(
+                "notify: {}: {error}; fix or delete it",
+                files.state.display()
+            ))
+        })?;
+        let bytes = match std::fs::read(&files.events) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            // Unreadable is not empty: an empty read would rewind the cursor.
+            Err(error) => return Err(fail(format!("notify: {}: {error}", files.events.display()))),
+        };
+        let first_run = stored.is_none();
+        let state = stored.unwrap_or_else(|| State {
+            offset: rules::end_of_complete(&bytes),
+            digest_day: Some(rules::yesterday(clock.now).format("%Y-%m-%d").to_string()),
+            ..State::default()
+        });
+        let mut notifier = Self {
+            files,
+            webhook,
+            args,
+            clock,
+            bytes,
+            first_run,
+            state,
+            poster: None,
+            ran: Ran::default(),
+            lock,
+        };
+        notifier.snapshot_spend();
+        notifier.state.prune(clock.now);
+        notifier.poster = notifier.poster_for(make_poster);
+        Ok(notifier)
+    }
+
+    /// The run's lock, and stale body files cleared under it. `--dry-run`
+    /// takes none and writes nothing.
+    fn lock(files: &Files, args: &NotifyArgs<'_>) -> Result<Option<LockFile>, Ran> {
+        if args.dry_run {
+            return Ok(None);
+        }
+        let failed = |line: String| {
+            eprintln!("{line}");
+            Ran {
+                failed: true,
+                ..Ran::default()
+            }
+        };
+        orchestrator::ensure_dir(&files.state_dir)
+            .map_err(|error| failed(format!("notify: the state directory: {error}")))?;
+        match LockFile::try_acquire_private(&files.lock) {
+            Ok(Some(lock)) => {
+                clear_stale_bodies(&files.bodies);
+                Ok(Some(lock))
+            }
+            Ok(None) => {
+                say(args, "notify: busy (another notify runs); skipped");
+                Err(Ran {
+                    busy: true,
+                    ..Ran::default()
+                })
+            }
+            Err(error) => Err(failed(format!(
+                "notify: the lock {}: {error}",
+                files.lock.display()
+            ))),
         }
     }
-}
 
-/// What the digest's post did; `digest_day` moves only on a 2xx of the
-/// day's own digest (a forced `--digest` leaves it).
-fn record_digest(
-    posted: Option<Posted>,
-    day: NaiveDate,
-    moves_day: bool,
-    state: &mut State,
-    ran: &mut Ran,
-) {
-    match posted {
-        Some(Posted::Ok) => {
-            ran.digest = "posted";
-            state.last_ok_at = Some(orchestrator::now_rfc3339());
-            if moves_day {
-                state.digest_day = Some(day.format("%Y-%m-%d").to_string());
-            }
-        }
-        Some(failure) => {
-            let why = failure_text(&failure);
-            eprintln!("notify: post failed for the digest of {day}: {why}");
-            state.last_error = Some(why);
-            ran.failed = true;
-            ran.digest = "failed";
-        }
-        None => ran.digest = "printed",
+    /// Whether anything can go out (or be printed under `--dry-run`).
+    fn active(&self) -> bool {
+        self.poster.is_some() || self.args.dry_run
     }
-}
 
-/// Pages the new lines, at most [`rules::PAGES_PER_RUN`]. The cursor moves
-/// past a line once it is paged, refused, seen before or not a page; a
-/// transient failure, a gone webhook or the cap keeps it before the line.
-fn page(
-    bytes: &[u8],
-    state: &mut State,
-    poster: Option<&dyn Poster>,
-    now: DateTime<Utc>,
-    args: &NotifyArgs<'_>,
-    ran: &mut Ran,
-) {
-    let from = rules::start_offset(state, bytes);
-    let mut cursor = from;
-    for line in rules::scan(bytes, from) {
-        let Some(value) = &line.value else {
-            eprintln!("notify: events.jsonl: a line that is not a JSON object, skipped");
-            cursor = line.end;
-            continue;
-        };
-        let Some(page) = rules::page_of(value, now) else {
-            cursor = line.end;
-            continue;
-        };
-        if state.seen(&page.identity) {
-            cursor = line.end;
-            continue;
+    /// Keeps the day's measured spend: `spend.json` holds only the day being
+    /// measured, and the digest of a finished day still needs its figure.
+    fn snapshot_spend(&mut self) {
+        if let Some(spend) = orchestrator::read_spend(&self.files.state_dir) {
+            self.state.spend_by_day.insert(
+                spend.day.clone(),
+                DaySpend {
+                    spend_micros: spend.spend_micros,
+                    complete: spend.complete,
+                },
+            );
         }
-        if ran.paged >= rules::PAGES_PER_RUN {
-            break;
+    }
+
+    /// The poster for a usable webhook; for an absent or refused file, says
+    /// so (an absent one under `tick` once a UTC day) and returns `None`.
+    fn poster_for(&mut self, make_poster: &MakePoster<'_>) -> Option<Box<dyn Poster>> {
+        match self.webhook {
+            Webhook::Ready(url) => Some(make_poster(url.clone())),
+            Webhook::Absent(path) => {
+                let today = self.clock.now.format("%Y-%m-%d").to_string();
+                let said = self.state.absent_said.as_deref() == Some(today.as_str());
+                if self.args.caller == Caller::Command || !said {
+                    eprintln!(
+                        "notify: no webhook file at {}; pages and the digest are off until it exists (see the sessions webhook steps in docs/plans/2026-12-08-session-notifier.md)",
+                        path.display()
+                    );
+                    self.state.absent_said = Some(today);
+                }
+                self.ran.digest = DigestOutcome::Off;
+                None
+            }
+            Webhook::Refused(line) => {
+                eprintln!("{line}");
+                self.ran.refused_file = true;
+                self.ran.digest = DigestOutcome::Off;
+                None
+            }
         }
-        match post_one(poster, &page.text, args) {
-            None => {
-                ran.paged += 1;
+    }
+
+    /// Pages the new lines, at most [`rules::PAGES_PER_RUN`] posts. The
+    /// cursor moves past a line once it is paged, refused, seen before or
+    /// not a page; a transient failure, a gone webhook, a signal or the cap
+    /// keeps it before the line.
+    fn page(&mut self) {
+        if !self.active() || self.first_run {
+            return;
+        }
+        let from = rules::start_offset(&self.state, &self.bytes);
+        let mut cursor = from;
+        let mut posts = 0;
+        for line in rules::scan(&self.bytes, from) {
+            let Some(event) = &line.value else {
+                eprintln!("notify: events.jsonl: a line that is not a JSON object, skipped");
                 cursor = line.end;
-            }
-            Some(Posted::Ok) => {
-                ran.paged += 1;
-                state.paged.insert(page.identity, page.at);
-                state.last_ok_at = Some(orchestrator::now_rfc3339());
+                continue;
+            };
+            let page = rules::page_of(event, self.clock.now);
+            let Some(page) = page.filter(|page| !self.state.seen(&page.identity)) else {
                 cursor = line.end;
-            }
-            Some(Posted::Refused(why)) => {
-                eprintln!("notify: post failed for {}: {why}", page.identity);
-                state.failed.insert(page.identity, page.at);
-                state.last_error = Some(why);
-                ran.failed = true;
-                cursor = line.end;
-            }
-            Some(failure) => {
-                let why = failure_text(&failure);
-                eprintln!("notify: post failed for {}: {why}", page.identity);
-                state.last_error = Some(why);
-                ran.failed = true;
+                continue;
+            };
+            if posts >= rules::PAGES_PER_RUN || self.signalled() {
                 break;
             }
+            posts += 1;
+            match self.post(&page.text) {
+                None => {
+                    self.ran.paged += 1;
+                    cursor = line.end;
+                }
+                Some(Posted::Ok) => {
+                    self.ran.paged += 1;
+                    self.state.paged.insert(page.identity, page.at);
+                    self.state.last_ok_at = Some(orchestrator::now_rfc3339());
+                    cursor = line.end;
+                }
+                Some(Posted::Refused(why)) => {
+                    self.failure(&page.identity, why);
+                    self.state.failed.insert(page.identity, page.at);
+                    cursor = line.end;
+                }
+                Some(Posted::Transient(why) | Posted::Gone(why)) => {
+                    self.failure(&page.identity, why);
+                    self.ran.stopped = Some(Stopped::Failure);
+                    break;
+                }
+            }
+        }
+        if !self.args.dry_run {
+            self.state.offset = cursor;
         }
     }
-    if !args.dry_run {
-        state.offset = cursor;
-    }
-}
 
-fn failure_text(posted: &Posted) -> String {
-    match posted {
-        Posted::Ok => "ok".into(),
-        Posted::Transient(why) | Posted::Gone(why) | Posted::Refused(why) => why.clone(),
+    /// Posts the due digest, unless the run already stopped.
+    fn digest(&mut self, forced: Option<NaiveDate>) {
+        if !self.active() {
+            return;
+        }
+        let run = if forced.is_some() {
+            DigestRun::Forced
+        } else {
+            DigestRun::Due
+        };
+        let due = forced
+            .or_else(|| rules::digest_due(&self.state, self.clock.now, self.clock.local_hour));
+        let Some(day) = due else {
+            return;
+        };
+        if self.ran.stopped.is_some() || self.signalled() {
+            self.ran.digest = DigestOutcome::Skipped;
+            return;
+        }
+        let input = gather_digest(&self.files.state_dir, &self.bytes, day, &self.state);
+        let posted = self.post(&rules::digest_text(&input));
+        let day_text = day.format("%Y-%m-%d").to_string();
+        let moves_day = run == DigestRun::Due;
+        self.ran.digest = match posted {
+            None => DigestOutcome::Printed,
+            Some(Posted::Ok) => {
+                self.state.last_ok_at = Some(orchestrator::now_rfc3339());
+                if moves_day {
+                    self.state.digest_day = Some(day_text);
+                }
+                DigestOutcome::Posted
+            }
+            Some(Posted::Refused(why)) => {
+                // Not retried: a refused body would be refused every tick.
+                self.failure(&format!("the digest of {day}"), why);
+                if moves_day {
+                    self.state.digest_day = Some(day_text);
+                }
+                DigestOutcome::Refused
+            }
+            Some(Posted::Transient(why) | Posted::Gone(why)) => {
+                self.failure(&format!("the digest of {day}"), why);
+                DigestOutcome::Failed
+            }
+        };
     }
-}
 
-/// Posts `text`, or prints its body under `--dry-run` (`None`).
-fn post_one(poster: Option<&dyn Poster>, text: &str, args: &NotifyArgs<'_>) -> Option<Posted> {
-    let body = rules::body(text);
-    if args.dry_run {
-        println!("{body}");
-        return None;
+    /// Says a failed post and records it.
+    fn failure(&mut self, what: &str, why: String) {
+        eprintln!("notify: post failed for {what}: {why}");
+        self.state.last_error = Some(why);
+        self.ran.failed = true;
     }
-    Some(poster.map_or_else(
-        || Posted::Transient("no webhook".into()),
-        |poster| poster.post(&body),
-    ))
+
+    /// A signal since `defer`: the run stops before its next post.
+    fn signalled(&mut self) -> bool {
+        match interrupt::pending() {
+            Some(signal) => {
+                eprintln!("notify: stopped on a signal; the rest waits for the next run");
+                self.ran.stopped = Some(Stopped::Signal(signal));
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Posts `text`, or prints its body under `--dry-run` (`None`).
+    fn post(&self, text: &str) -> Option<Posted> {
+        let body = rules::body(text);
+        if self.args.dry_run {
+            let mut stdout = std::io::stdout().lock();
+            if let Err(error) = writeln!(stdout, "{body}") {
+                // A closed pipe (`| head -1`) ends the output, quietly.
+                if error.kind() != std::io::ErrorKind::BrokenPipe {
+                    eprintln!("notify: stdout: {error}");
+                }
+            }
+            return None;
+        }
+        Some(self.poster.as_ref().map_or_else(
+            || Posted::Transient("no webhook".into()),
+            |poster| poster.post(&body),
+        ))
+    }
+
+    /// Writes the state (not under `--dry-run`), releases the lock and
+    /// prints the summary line.
+    fn close(mut self) -> Ran {
+        self.state.head = self
+            .bytes
+            .iter()
+            .position(|byte| *byte == b'\n')
+            .map(|at| rules::head_hash(&self.bytes[..at]));
+        if !self.args.dry_run {
+            if let Err(error) = write_state(&self.files.state, &self.state) {
+                eprintln!(
+                    "notify: could not write {}: {error}",
+                    self.files.state.display()
+                );
+                self.ran.failed = true;
+            }
+        }
+        drop(self.lock.take());
+        let line = match self.webhook {
+            Webhook::Absent(_) => "notify: off (no webhook file)".to_string(),
+            Webhook::Refused(_) | Webhook::Ready(_) => format!(
+                "notify: {} paged, digest {}",
+                self.ran.paged,
+                self.ran.digest.word()
+            ),
+        };
+        if !self.args.quiet || self.ran.failed || self.ran.refused_file {
+            eprintln!("{line}");
+        }
+        self.ran
+    }
 }
 
 fn say(args: &NotifyArgs<'_>, line: &str) {
@@ -566,18 +748,39 @@ fn clear_stale_bodies(dir: &Path) {
         return;
     };
     for entry in entries.flatten() {
-        let _ = std::fs::remove_file(entry.path());
+        if let Err(error) = std::fs::remove_file(entry.path()) {
+            eprintln!(
+                "notify: could not remove {}: {error}",
+                entry.path().display()
+            );
+        }
+    }
+}
+
+/// Why the state file could not be read.
+#[derive(Debug)]
+enum StateError {
+    Read(std::io::Error),
+    Parse(serde_json::Error),
+}
+
+impl std::fmt::Display for StateError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Read(error) => write!(f, "unreadable ({error})"),
+            Self::Parse(error) => write!(f, "not a notify state ({error})"),
+        }
     }
 }
 
 /// `Ok(None)` when there is no state yet (a first run).
-fn read_state(path: &Path) -> Result<Option<State>, String> {
+fn read_state(path: &Path) -> Result<Option<State>, StateError> {
     match std::fs::read_to_string(path) {
         Ok(text) => serde_json::from_str(&text)
             .map(Some)
-            .map_err(|error| format!("not a notify state ({error})")),
+            .map_err(StateError::Parse),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error.to_string()),
+        Err(error) => Err(StateError::Read(error)),
     }
 }
 
@@ -598,27 +801,10 @@ fn gather_digest(state_dir: &Path, events: &[u8], day: NaiveDate, state: &State)
         .into_iter()
         .filter_map(|line| line.value)
         .collect();
-    rules::digest_events(&mut input, &lines);
-    if let Ok(entries) = std::fs::read_dir(state_dir.join("drive")) {
-        let mut dirs: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
-        dirs.sort();
-        for dir in dirs {
-            let stem = dir
-                .file_name()
-                .map(|name| name.to_string_lossy().to_string());
-            let slug = rules::slug_of_stem(stem.as_deref().unwrap_or("?")).to_string();
-            let Ok(text) = std::fs::read_to_string(dir.join("pass.log")) else {
-                continue;
-            };
-            for line in text.lines() {
-                match rules::pass_line(line, &day_text) {
-                    Some(("launched", ticket)) => input.started.push(format!("{slug}/{ticket}")),
-                    Some(("done", ticket)) => input.closed.push(format!("{slug}/{ticket}")),
-                    _ => {}
-                }
-            }
-        }
-    }
+    input.add_events(&lines);
+    let (started, closed) = drive_lines(state_dir, &day_text);
+    input.started = started;
+    input.closed = closed;
     let actions = relais::programme::watch::resume::log_path(
         &relais::programme::watch::resume::watch_dir(state_dir),
     );
@@ -631,6 +817,35 @@ fn gather_digest(state_dir: &Path, events: &[u8], day: NaiveDate, state: &State)
     input.relayed = relayed_on(day);
     input.attached = attached_now(state_dir);
     input
+}
+
+/// The day's `launched` and `done` lines of every programme's `pass.log`,
+/// as `slug/ticket`.
+fn drive_lines(state_dir: &Path, day: &str) -> (Vec<String>, Vec<String>) {
+    let (mut started, mut closed) = (Vec::new(), Vec::new());
+    let Ok(entries) = std::fs::read_dir(state_dir.join("drive")) else {
+        return (started, closed);
+    };
+    let mut dirs: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+    dirs.sort();
+    for dir in dirs {
+        let stem = dir
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let slug = rules::slug_of_stem(&stem);
+        let Ok(text) = std::fs::read_to_string(dir.join("pass.log")) else {
+            continue;
+        };
+        for line in text.lines() {
+            match rules::pass_line(line, day) {
+                Some(("launched", ticket)) => started.push(format!("{slug}/{ticket}")),
+                Some(("done", ticket)) => closed.push(format!("{slug}/{ticket}")),
+                Some(_) | None => {}
+            }
+        }
+    }
+    (started, closed)
 }
 
 /// The clear-relay's `submit` lines of `day`, from greenbelay's logs.
@@ -661,9 +876,9 @@ fn relayed_on(day: NaiveDate) -> Option<usize> {
         count += text
             .lines()
             .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-            .filter(|value| value.get("event").and_then(Value::as_str) == Some("submit"))
-            .filter(|value| {
-                value
+            .filter(|record| record.get("event").and_then(Value::as_str) == Some("submit"))
+            .filter(|record| {
+                record
                     .get("time")
                     .and_then(Value::as_i64)
                     .is_some_and(|time| (start..end).contains(&time))
@@ -689,15 +904,15 @@ fn attached_now(state_dir: &Path) -> Vec<String> {
         else {
             continue;
         };
-        let Some(line) = session_state::last_line(state_dir, session) else {
+        let Some(marker) = session_state::last_line(state_dir, session) else {
             continue;
         };
-        let text = |name: &str| line.get(name).and_then(Value::as_str);
+        let text = |name: &str| marker.get(name).and_then(Value::as_str);
         let state = text("state").unwrap_or("");
         if text("entrypoint") != Some("cli") || !matches!(state, "waiting" | "idle") {
             continue;
         }
-        let alive = line
+        let alive = marker
             .get("pid")
             .and_then(Value::as_u64)
             .and_then(|pid| u32::try_from(pid).ok())
@@ -718,336 +933,4 @@ fn attached_now(state_dir: &Path) -> Vec<String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::cell::RefCell;
-    use std::io::{BufRead, BufReader, Read};
-    use std::net::TcpListener;
-
-    const URL: &str = "https://discord.com/api/webhooks/123/SECRETtoken_abc";
-
-    fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("relais-notify-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("orchestrator")).expect("scratch");
-        dir
-    }
-
-    fn args() -> NotifyArgs<'static> {
-        NotifyArgs {
-            dry_run: false,
-            digest: None,
-            quiet: true,
-            from_tick: true,
-        }
-    }
-
-    /// Answers each post from `answers` in turn (then `Ok`), and records
-    /// each body.
-    struct Fake {
-        answers: RefCell<Vec<Posted>>,
-        bodies: std::rc::Rc<RefCell<Vec<Value>>>,
-    }
-
-    impl Poster for Fake {
-        fn post(&self, body: &Value) -> Posted {
-            self.bodies.borrow_mut().push(body.clone());
-            let mut answers = self.answers.borrow_mut();
-            if answers.is_empty() {
-                Posted::Ok
-            } else {
-                answers.remove(0)
-            }
-        }
-    }
-
-    fn now() -> DateTime<Utc> {
-        rules::parse_at("2026-12-08T18:00:00Z").expect("now")
-    }
-
-    fn held(ticket: &str, at: &str) -> String {
-        format!(
-            "{}\n",
-            serde_json::json!({"at": at, "kind": "ticket_held", "programme": "p",
-                "ticket": ticket, "title": "T", "event": "s"})
-        )
-    }
-
-    fn append(files: &Files, text: &str) {
-        let mut file = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&files.events)
-            .expect("events");
-        file.write_all(text.as_bytes()).expect("append");
-    }
-
-    /// One run with a fake answering `answers`; returns the run and the
-    /// bodies posted.
-    fn one(files: &Files, answers: Vec<Posted>) -> (Ran, Vec<Value>) {
-        let bodies = std::rc::Rc::new(RefCell::new(Vec::new()));
-        let shared = bodies.clone();
-        let answers = RefCell::new(answers);
-        let make = move |_url: WebhookUrl| -> Box<dyn Poster> {
-            Box::new(Fake {
-                answers: RefCell::new(answers.borrow_mut().drain(..).collect()),
-                bodies: shared.clone(),
-            })
-        };
-        let webhook = Webhook::Ready(WebhookUrl(URL.into()));
-        let ran = run(files, &webhook, &make, now(), 9, &args(), None);
-        let posted = bodies.borrow().clone();
-        (ran, posted)
-    }
-
-    #[test]
-    fn a_first_run_pages_no_history_then_each_identity_once() {
-        let dir = scratch("first");
-        let files = Files::under(&dir);
-        append(&files, &held("old", "2026-12-08T09:00:00+00:00"));
-        let (ran, bodies) = one(&files, vec![]);
-        assert_eq!((ran.paged, bodies.len()), (0, 0), "history is not paged");
-        append(&files, &held("t1", "2026-12-08T10:00:00+00:00"));
-        let (ran, bodies) = one(&files, vec![]);
-        assert_eq!(ran.paged, 1);
-        assert!(bodies[0]["content"]
-            .as_str()
-            .expect("content")
-            .starts_with("HELD p/t1 - T"));
-        // The same event again the same day (a relaunch held again): none.
-        append(&files, &held("t1", "2026-12-08T11:00:00+00:00"));
-        let (ran, bodies) = one(&files, vec![]);
-        assert_eq!((ran.paged, bodies.len()), (0, 0));
-        // A torn tail waits; once whole it pages.
-        append(
-            &files,
-            "{\"at\":\"2026-12-08T12:00:00+00:00\",\"kind\":\"ticket_held\",",
-        );
-        assert_eq!(one(&files, vec![]).0.paged, 0);
-        append(&files, "\"programme\":\"p\",\"ticket\":\"t2\"}\n");
-        assert_eq!(one(&files, vec![]).0.paged, 1);
-    }
-
-    #[test]
-    fn eight_pages_go_out_five_then_three() {
-        let dir = scratch("cap");
-        let files = Files::under(&dir);
-        one(&files, vec![]);
-        for n in 0..8 {
-            append(&files, &held(&format!("t{n}"), "2026-12-08T10:00:00+00:00"));
-        }
-        assert_eq!(one(&files, vec![]).0.paged, 5);
-        assert_eq!(one(&files, vec![]).0.paged, 3);
-        assert_eq!(one(&files, vec![]).0.paged, 0);
-    }
-
-    #[test]
-    fn a_transient_failure_keeps_the_line_and_a_refusal_moves_on() {
-        let dir = scratch("fail");
-        let files = Files::under(&dir);
-        one(&files, vec![]);
-        append(&files, &held("t1", "2026-12-08T10:00:00+00:00"));
-        append(&files, &held("t2", "2026-12-08T10:00:00+00:00"));
-        let (ran, bodies) = one(&files, vec![Posted::Transient("HTTP 500".into())]);
-        assert!(ran.failed);
-        assert_eq!(
-            (ran.paged, bodies.len()),
-            (0, 1),
-            "stopped at the first failure"
-        );
-        let (ran, bodies) = one(&files, vec![Posted::Refused("HTTP 400".into())]);
-        assert_eq!((ran.paged, bodies.len()), (1, 2), "t1 refused, t2 paged");
-        let (ran, bodies) = one(&files, vec![]);
-        assert_eq!(
-            (ran.paged, bodies.len()),
-            (0, 0),
-            "a refused page is not retried"
-        );
-        let state = read_state(&files.state).expect("read").expect("state");
-        assert!(state
-            .last_error
-            .as_deref()
-            .is_some_and(|e| e.contains("400")));
-        // A gone webhook stops the run and keeps the line.
-        append(&files, &held("t3", "2026-12-08T10:00:00+00:00"));
-        assert_eq!(
-            one(&files, vec![Posted::Gone("HTTP 404".into())]).0.paged,
-            0
-        );
-        assert_eq!(one(&files, vec![]).0.paged, 1);
-    }
-
-    #[test]
-    fn the_digest_goes_out_once_for_yesterday_with_its_spend() {
-        let dir = scratch("digest");
-        let files = Files::under(&dir);
-        let mut state = State {
-            offset: 0,
-            digest_day: Some("2026-12-06".into()),
-            ..State::default()
-        };
-        state.spend_by_day.insert(
-            "2026-12-07".into(),
-            DaySpend {
-                spend_micros: 1_500_000,
-                complete: true,
-            },
-        );
-        write_state(&files.state, &state).expect("state");
-        append(&files, &held("t1", "2026-12-07T10:00:00+00:00"));
-        let pass = dir.join("drive/0123456789ab-p");
-        std::fs::create_dir_all(&pass).expect("drive");
-        std::fs::write(
-            pass.join("pass.log"),
-            "2026-12-07T09:00:00+00:00 launched t1 abc\n2026-12-07T09:00:01+00:00 pass launched=1 events=0 held=0 failed=0\n",
-        )
-        .expect("pass.log");
-        let (ran, bodies) = one(&files, vec![]);
-        assert_eq!(ran.digest, "posted");
-        let text = bodies.last().expect("digest")["content"]
-            .as_str()
-            .expect("text")
-            .to_string();
-        assert!(
-            text.starts_with("Digest for 2026-12-07 (00:00-24:00 UTC)\n"),
-            "{text}"
-        );
-        assert!(text.contains("started (1): p/t1\n"), "{text}");
-        assert!(text.contains("held (1): p/t1\n"), "{text}");
-        assert!(text.ends_with("spend (notional): USD 1.50"), "{text}");
-        assert_eq!(one(&files, vec![]).0.digest, "not due");
-    }
-
-    #[test]
-    fn an_absent_webhook_posts_nothing_and_a_loose_one_is_refused() {
-        let dir = scratch("webhook");
-        let path = dir.join("hook");
-        assert!(matches!(read_webhook(&path), Webhook::Absent(_)));
-        std::fs::write(&path, format!("{URL}\n")).expect("write");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("chmod");
-            let Webhook::Refused(line) = read_webhook(&path) else {
-                panic!("a loose file is refused");
-            };
-            assert!(line.contains("chmod 600"), "{line}");
-            assert!(!line.contains("SECRET"), "{line}");
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).expect("chmod");
-        }
-        let Webhook::Ready(url) = read_webhook(&path) else {
-            panic!("ready");
-        };
-        assert_eq!(format!("{url:?}"), "WebhookUrl(<redacted>)");
-        std::fs::write(&path, "https://discord.com/api/webhooks/1/a\"b").expect("write");
-        assert!(matches!(read_webhook(&path), Webhook::Refused(_)));
-        std::fs::write(&path, "https://example.com/api/webhooks/1/a").expect("write");
-        assert!(matches!(read_webhook(&path), Webhook::Refused(_)));
-        let files = Files::under(&dir);
-        let make = |_url: WebhookUrl| -> Box<dyn Poster> { panic!("nothing posts") };
-        let ran = run(
-            &files,
-            &Webhook::Absent(path),
-            &make,
-            now(),
-            9,
-            &args(),
-            None,
-        );
-        assert_eq!(ran.digest, "off");
-        assert!(!ran.failed);
-    }
-
-    #[test]
-    fn the_url_is_in_no_argument() {
-        let args = curl_args(Path::new("/tmp/body.json"), false);
-        assert!(args.iter().all(|arg| !arg.contains("discord")));
-        assert!(args.windows(2).any(|pair| pair == ["--proto", "=https"]));
-        assert!(args.windows(2).any(|pair| pair == ["-K", "-"]));
-    }
-
-    #[test]
-    fn each_http_code_maps_to_its_outcome() {
-        assert_eq!(outcome_of("204", ""), Posted::Ok);
-        assert!(matches!(outcome_of("429", ""), Posted::Transient(_)));
-        assert!(matches!(outcome_of("503", ""), Posted::Transient(_)));
-        assert!(matches!(outcome_of("000", "timeout"), Posted::Transient(_)));
-        assert!(matches!(outcome_of("", ""), Posted::Transient(_)));
-        for code in ["401", "403", "404"] {
-            assert!(matches!(outcome_of(code, ""), Posted::Gone(_)), "{code}");
-        }
-        assert!(matches!(outcome_of("400", ""), Posted::Refused(_)));
-    }
-
-    #[test]
-    fn a_digest_day_must_be_before_today() {
-        assert!(parse_digest_day("2026-12-07", now()).is_ok());
-        assert!(parse_digest_day("2026-12-08", now()).is_err());
-        assert!(parse_digest_day("12/07/2026", now()).is_err());
-    }
-
-    /// A one-request HTTP server answering `status`; returns the request.
-    fn listen(status: &'static str) -> (String, std::thread::JoinHandle<String>) {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
-        let url = format!(
-            "http://127.0.0.1:{}/api/webhooks/1/SECRET",
-            listener.local_addr().expect("addr").port()
-        );
-        let handle = std::thread::spawn(move || {
-            let (stream, _) = listener.accept().expect("accept");
-            let mut reader = BufReader::new(stream.try_clone().expect("clone"));
-            let mut head = String::new();
-            let mut length = 0usize;
-            loop {
-                let mut line = String::new();
-                reader.read_line(&mut line).expect("line");
-                if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-                    length = value.trim().parse().expect("length");
-                }
-                head.push_str(&line);
-                if line == "\r\n" {
-                    break;
-                }
-            }
-            let mut body = vec![0; length];
-            reader.read_exact(&mut body).expect("body");
-            let mut stream = stream;
-            write!(
-                stream,
-                "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-            )
-            .expect("answer");
-            head + &String::from_utf8_lossy(&body)
-        });
-        (url, handle)
-    }
-
-    #[test]
-    fn curl_posts_the_body_to_a_loopback_listener() {
-        if Command::new("curl").arg("--version").output().is_err() {
-            eprintln!("curl absent: skipped");
-            return;
-        }
-        let dir = scratch("curl");
-        let (url, server) = listen("204 No Content");
-        let curl = Curl::loopback(&url, dir.join("bodies"));
-        assert_eq!(curl.post(&rules::body("HELD p/t1 - T")), Posted::Ok);
-        let request = server.join().expect("server");
-        assert!(
-            request.starts_with("POST /api/webhooks/1/SECRET "),
-            "{request}"
-        );
-        assert!(
-            request.contains("\"content\":\"HELD p/t1 - T\""),
-            "{request}"
-        );
-        assert_eq!(
-            std::fs::read_dir(dir.join("bodies")).expect("dir").count(),
-            0
-        );
-        let (url, server) = listen("500 Internal Server Error");
-        let curl = Curl::loopback(&url, dir.join("bodies"));
-        assert!(matches!(curl.post(&rules::body("x")), Posted::Transient(_)));
-        server.join().expect("server");
-    }
-}
+mod tests;
