@@ -1,1 +1,0 @@
-The `programme` skill's Drive no longer holds a UI ticket for a missing `evidence:` preview (ADR-0098): the person's approval of the programme covers its tickets' previews, and the ticket ships with its guide and screenshots in the pull request. A ticket is still held for a secret, `sudo`, a physical step, or a rework that survives its delta.

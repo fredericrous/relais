@@ -8,7 +8,15 @@ missing here.
 
 ## Unreleased
 
+## v0.106.0
+
 A programme ticket's size handoff is now pushed with its `prog/` branch, so a session that moves to another node finds it. The programme skill's ticket protocol says so; `frontier` and `launch` needed no change.
+
+A launch run by a `RELAIS_LAUNCHER` program, or with `relais programme launch --actor`, is recorded as a cluster actor (programme agents-many-nodes an-t49), and `relais programme watch` never judges such a session `dead`: with no process found on this host it reads `unknown`, so `--end-dead` frees nothing and a driver never relaunches it. Its JSON row carries `actor: true` and, when the launcher set `RELAIS_LAUNCHER_RESUME` (`{session}` replaced) at launch, a `resume` command; a stderr line `unknown <session>: runs in a cluster actor ...` names it. An unreadable launch record stops `watch` with an error rather than reading a session as no actor. A dead Mac-side waiter can no longer cause a second launch of a ticket an actor still works on. The launch record gains `actor` and `resume` (absent reads `false` and none).
+
+`relais orchestrator stop` and `start` are the kill switch for every programme session the tick starts. `stop` writes a stop file under the state directory: `programme watch` then resumes no dead driver, and `programme launch` refuses before it moves a claim (exit 3, stderr naming the reason). Running sessions and their claims are left alone, and `watch --end-dead` still frees dead claims. `start` lifts the switch. A daily spend ceiling trips the same switch when the day's cost of the sessions the programme launched passes USD 25 (UTC day; `RELAIS_ORCHESTRATOR_DAILY_CEILING_MICROS` sets it). The ceiling is a lower bound: a session with an unknown cost adds nothing. Every stop and trip appends one `kill_switch_tripped` line to `orchestrator/events.jsonl`.
+
+The `programme` skill's Drive no longer holds a UI ticket for a missing `evidence:` preview (ADR-0098): the person's approval of the programme covers its tickets' previews, and the ticket ships with its guide and screenshots in the pull request. A ticket is still held for a secret, `sudo`, a physical step, or a rework that survives its delta.
 
 ## v0.105.0
 
