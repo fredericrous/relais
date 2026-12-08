@@ -231,8 +231,8 @@ command exit 1, as a driver's does today.
 
 ## Implementation review
 
-- implementation-review (opus) + backend, lang:rust, unix, tui (sonnet), 3 rounds; final: 3 approve, 2 approve-with-changes, no blocker.
-- Fixed: attached-unknown left alone, `Attachment` enum, exhaustive matches, failures said once, give-up page retried, unrecorded run counted, wait and spawn-retry tests.
+- implementation-review (opus) + backend, lang:rust, unix, tui (sonnet), 5 rounds (2 after the rebase on t28); final: 4 approve, backend approve-with-changes (low only).
+- Fixed: root resumes, relays and wait runs follow t28's budget step; attached-unknown left alone, `Attachment` enum, exhaustive matches, failures said once, give-up page retried, unrecorded run counted, wait and spawn-retry tests.
 - Carried (low): `start_one` returns `(Action, bool)` not an enum; the spent-attempts `next` is a resume hint even for a relay or wait run; a disk-full store write after a spawn may still start a second run (the line says so).
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=48566089cf00 -->
