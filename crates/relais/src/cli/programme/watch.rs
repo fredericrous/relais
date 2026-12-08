@@ -24,6 +24,8 @@ use super::{
 use relais::programme::load;
 use relais::programme::session_state;
 
+mod roots;
+
 /// What `watch` was asked for.
 pub(crate) struct WatchArgs<'a> {
     /// One programme, or `None` for `--all`.
@@ -388,6 +390,31 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
             }
         }
     }
+    if scope == Scope::All && args.resume {
+        // The root sessions (t21): every session the listing named is
+        // judged above, never again here.
+        let claimed: std::collections::BTreeSet<String> = listed
+            .iter()
+            .map(|listing| listing.row.watched.session.clone())
+            .collect();
+        let pass = roots::RootTick {
+            state_dir: &state_dir,
+            host: &host,
+            claimed: &claimed,
+            stopped: stop.is_some(),
+            resumer: &resumer,
+            launcher: &resumer,
+            now,
+            budget_step,
+        };
+        for action in roots::tick(&pass) {
+            eprintln!("{}", action.line());
+            failed |= action.failed();
+            if action.logged() {
+                log.push(rules::log_line(now_unix(), "-", &action, &[]));
+            }
+        }
+    }
     if let Err(error) = rules::append_log(&rules::log_path(&watch_dir), &log) {
         eprintln!(
             "relais: could not write {}: {error}",
@@ -573,7 +600,7 @@ fn paused_among(
 /// else the cheaper one. A driver holds claims across programmes, so no
 /// one map's override applies to it; the overrides hold its tickets and
 /// their event runs back.
-fn driver_model(step: relais::programme::budget::Step) -> Option<String> {
+pub(super) fn driver_model(step: relais::programme::budget::Step) -> Option<String> {
     use relais::programme::budget;
     step.moves_all()
         .then(|| budget::moved_model(step, budget::DEFAULT_MODEL, &budget::Resolved::default()).0)

@@ -230,6 +230,85 @@ pub fn last_line(state_dir: &Path, session: &str) -> Option<Value> {
         .and_then(|line| serde_json::from_str(line).ok())
 }
 
+/// A session's last line as written, before any check of its process:
+/// the tick's root reader (fleet-orchestrator t21) judges a dead pid itself,
+/// where [`marker`] reads it as no evidence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Record {
+    pub at: i64,
+    pub state: String,
+    pub kind: Option<String>,
+    pub pid: Option<u32>,
+    pub proc_start: Option<String>,
+    pub cwd: Option<String>,
+    pub entrypoint: Option<String>,
+}
+
+impl Record {
+    /// The marker the line's state names, whatever its process: `None` for
+    /// a state this build does not know.
+    pub fn marker(&self) -> Option<Marker> {
+        match self.state.as_str() {
+            "working" => Some(Marker::Working),
+            "idle" => Some(Marker::Idle),
+            "waiting" => Some(Marker::Waiting(wait_kind(
+                self.kind.as_deref().unwrap_or(""),
+            ))),
+            "ended" => Some(Marker::Ended),
+            _ => None,
+        }
+    }
+}
+
+/// The last line of `session`'s file, raw; `None` when there is none or it
+/// does not read.
+pub fn last_record(state_dir: &Path, session: &str) -> Option<Record> {
+    let line = last_line(state_dir, session)?;
+    let text = |key: &str| line.get(key).and_then(Value::as_str).map(str::to_owned);
+    Some(Record {
+        at: line.get("at")?.as_i64()?,
+        state: line.get("state")?.as_str()?.to_owned(),
+        kind: text("kind"),
+        pid: line
+            .get("pid")
+            .and_then(Value::as_u64)
+            .and_then(|pid| u32::try_from(pid).ok()),
+        proc_start: text("procStart"),
+        cwd: text("cwd"),
+        entrypoint: text("entrypoint"),
+    })
+}
+
+/// The sessions with a state file in `state_dir` written at or after
+/// `since` (unix seconds), by their file's mtime.
+pub fn sessions_since(state_dir: &Path, since: i64) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(dir(state_dir)) else {
+        return Vec::new();
+    };
+    let mut found: Vec<String> = entries
+        .flatten()
+        .filter(|entry| {
+            entry
+                .metadata()
+                .and_then(|meta| meta.modified())
+                .ok()
+                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                .and_then(|age| i64::try_from(age.as_secs()).ok())
+                .is_some_and(|at| at >= since)
+        })
+        .filter_map(|entry| {
+            entry
+                .file_name()
+                .to_str()?
+                .strip_suffix(".state")
+                .filter(|stem| is_uuid(stem))
+                .map(str::to_owned)
+        })
+        .collect();
+    found.sort();
+    found
+}
+
 /// What the last line says of `session`, or `None` when there is none, it
 /// does not read, or its process is gone or was replaced by another that
 /// reused the pid (an `ended` line needs no process).

@@ -755,7 +755,11 @@ pub(crate) enum ProgrammeCommand {
         /// Free the claims of every `dead` session
         #[arg(long)]
         end_dead: bool,
-        /// Resume every `dead` driver with `claude -p --resume`
+        /// Resume every `dead` driver with `claude -p --resume`; with
+        /// `--all`, also resume dead background sessions that have no
+        /// ticket, restart a stalled clear-relay prompt, and ask a model
+        /// about a waiting one; sessions attached to a terminal are only
+        /// listed in `watch/roots.json`
         #[arg(long)]
         resume: bool,
         /// Machine-readable output

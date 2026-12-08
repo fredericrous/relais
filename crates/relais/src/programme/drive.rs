@@ -51,6 +51,10 @@ pub enum EventKind {
     Ended,
     /// Nothing runs and nothing is ready: write the closing Handoff.
     Drained,
+    /// A root session's stuck relay got a fresh session (t21).
+    Relay,
+    /// A headless root session waiting on the person got a model run (t21).
+    Waiting,
 }
 
 impl EventKind {
@@ -60,6 +64,8 @@ impl EventKind {
             Self::Held => "held",
             Self::Ended => "ended",
             Self::Drained => "drained",
+            Self::Relay => "relay",
+            Self::Waiting => "waiting",
         }
     }
 
@@ -476,6 +482,14 @@ pub fn dir(state_dir: &Path) -> PathBuf {
     state_dir.join("drive")
 }
 
+/// `<state>/drive/_roots`: the store of the runs the tick starts for root
+/// sessions (t21). It sits among the programmes' stores, so
+/// [`run_sessions_since`] counts its runs toward the spend ceiling; the `_`
+/// keeps it apart from any `<repo key>-<slug>` stem.
+pub fn roots_dir(state_dir: &Path) -> PathBuf {
+    dir(state_dir).join("_roots")
+}
+
 /// The pass lock of a programme, beside its state directory.
 pub fn lock_path(state_dir: &Path, repo_key: &str, slug: &str) -> PathBuf {
     dir(state_dir).join(format!("{}.lock", stem(repo_key, slug)))
@@ -546,6 +560,9 @@ you could not do. The pass reads a ticket still held after your run and records 
 ticket is closed or out of scope, set `status = \"done\"` in the same PR and keep its `approved` date.",
             event.detail
         ),
+        // A root session's runs are briefed by `watch::roots`, never through
+        // a programme: no pass makes these events.
+        EventKind::Relay | EventKind::Waiting => event.detail.clone(),
     };
     let answer = answer.map_or_else(String::new, |text| {
         format!(
