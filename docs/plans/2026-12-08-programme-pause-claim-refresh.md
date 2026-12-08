@@ -118,8 +118,12 @@ on a paused map is still refused with exit 8.
 
 ## Outcome
 Shipped as `ac16ead67` (the holder's refresh passes a paused map; every other
-claim is still refused) and `4ebcb1017` (the ticket's Resolution and the
-changes fragment). The ticket closed as a `task`.
+claim is still refused), `4ebcb1017` (the ticket's Resolution and the changes
+fragment), and `0acd12eca` (review fixes: the lock-window comment, the
+cross-programme test, stronger assertions). The ticket closed as a `task`.
+The claim help names the exception and not the exit 2 of a held ticket closed
+since: that case is not a claim, and the help says so in no other way; left as
+it is, deliberately.
 
 ## Implementation review
 - approve-with-changes, round 1, `opus`, tree `81f7eeec`: four findings.

@@ -1272,8 +1272,9 @@ pub(crate) fn claim_command(
         // holds-until: 2027-03-01 — this check reads the claims without the
         // lock: a claim released before `take_ticket` is created anew on this
         // paused map, and another session's steal in that window is taken back
-        // by the holder's own `--steal`. Accepted as a one-command window (t29
-        // Decision log), until the check and the write share one lock.
+        // only by a holder's `--steal` already in flight; a later one is refused
+        // while the pause holds. Accepted as a one-command window (t29 Decision
+        // log), until the check and the write share one lock.
         if !holds_live_work_claim(&store, &state, id, &session, now)? {
             eprintln!("{}", paused_line(slug, &held));
             return Ok(CliOutcome::NeedsDecision);
