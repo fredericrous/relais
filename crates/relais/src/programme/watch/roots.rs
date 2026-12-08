@@ -442,39 +442,51 @@ mod tests {
 
     #[test]
     fn the_relay_dir_follows_greenbelay_and_ignores_empty_or_relative_values() {
-        let home = Path::new("/home/p");
-        let env_of = |pairs: &'static [(&'static str, &'static str)]| {
+        // An absolute root on every platform (`/x` is not absolute on Windows).
+        let root = PathBuf::from(if cfg!(windows) { r"C:\" } else { "/" });
+        let home = root.join("home").join("p");
+        let x = root.join("x");
+        let c = root.join("c");
+        let env_of = |pairs: Vec<(&'static str, String)>| {
             move |name: &str| {
                 pairs
                     .iter()
                     .find(|(key, _)| *key == name)
-                    .map(|(_, value)| (*value).to_string())
+                    .map(|(_, value)| value.clone())
             }
         };
+        let text = |path: &Path| path.to_string_lossy().into_owned();
+        let default = home.join(".local/state/greenbelay/clear-relay");
+        assert_eq!(clear_relay_dir(&env_of(vec![]), &home), default);
         assert_eq!(
-            clear_relay_dir(&env_of(&[]), home),
-            PathBuf::from("/home/p/.local/state/greenbelay/clear-relay")
+            clear_relay_dir(
+                &env_of(vec![
+                    ("XDG_STATE_HOME", text(&x)),
+                    ("CLAUDE_CONFIG_DIR", text(&c))
+                ]),
+                &home
+            ),
+            x.join("greenbelay/clear-relay")
         );
         assert_eq!(
             clear_relay_dir(
-                &env_of(&[("XDG_STATE_HOME", "/x"), ("CLAUDE_CONFIG_DIR", "/c")]),
-                home
+                &env_of(vec![
+                    ("XDG_STATE_HOME", String::new()),
+                    ("CLAUDE_CONFIG_DIR", text(&c))
+                ]),
+                &home
             ),
-            PathBuf::from("/x/greenbelay/clear-relay")
+            c.join("state/greenbelay/clear-relay")
         );
         assert_eq!(
             clear_relay_dir(
-                &env_of(&[("XDG_STATE_HOME", ""), ("CLAUDE_CONFIG_DIR", "/c")]),
-                home
+                &env_of(vec![
+                    ("XDG_STATE_HOME", "rel".into()),
+                    ("CLAUDE_CONFIG_DIR", String::new())
+                ]),
+                &home
             ),
-            PathBuf::from("/c/state/greenbelay/clear-relay")
-        );
-        assert_eq!(
-            clear_relay_dir(
-                &env_of(&[("XDG_STATE_HOME", "rel"), ("CLAUDE_CONFIG_DIR", "")]),
-                home
-            ),
-            PathBuf::from("/home/p/.local/state/greenbelay/clear-relay")
+            default
         );
     }
 
