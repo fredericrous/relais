@@ -53,13 +53,15 @@ use self::programme::{
     claim_command as programme_claim_command, drive_command as programme_drive_command,
     frontier_command as programme_frontier_command, launch_command as programme_launch_command,
     launches_command as programme_launches_command, list_command as programme_list_command,
-    next_command as programme_next_command, release_command as programme_release_command,
-    session_command as programme_session_command, show_command as programme_show_command,
-    tick_command as programme_tick_command, wait_command as programme_wait_command,
+    next_command as programme_next_command, notify_command as programme_notify_command,
+    release_command as programme_release_command, session_command as programme_session_command,
+    show_command as programme_show_command, tick_command as programme_tick_command,
+    wait_command as programme_wait_command,
     warn_next_claim_deprecated as programme_warn_next_claim_deprecated,
     watch_command as programme_watch_command, DriveArgs as ProgrammeDriveArgs, Fetch, Format,
     LaunchArgs as ProgrammeLaunchArgs, LaunchesArgs as ProgrammeLaunchesArgs, Listing,
-    TickArgs as ProgrammeTickArgs, WatchArgs as ProgrammeWatchArgs,
+    NotifyArgs as ProgrammeNotifyArgs, TickArgs as ProgrammeTickArgs,
+    WatchArgs as ProgrammeWatchArgs,
 };
 use self::protocol::{announce_unstarted, open_protocol};
 use self::recipe::{
@@ -824,14 +826,34 @@ pub(crate) enum ProgrammeCommand {
         json: bool,
     },
     /// What the launchd job runs: `watch --all --end-dead --resume`, then
-    /// `drive --all` even if the watch failed
+    /// `drive --all` even if the watch failed, then `notify`
     Tick {
         /// The directory whose repositories hold the maps
         #[arg(long)]
         root: Option<PathBuf>,
-        /// Print what the drive would do; the watch is skipped
+        /// Print what the drive would do; the watch and notify are skipped
         #[arg(long)]
         dry_run: bool,
+        /// Notify prints only errors
+        #[arg(long)]
+        quiet: bool,
+    },
+    /// Page what nothing else can settle (a ticket held after its model
+    /// run, a session given up, the kill switch tripped) and post one
+    /// digest a day, to the Discord `sessions` webhook whose URL is in
+    /// `~/.config/relais/discord-sessions-webhook` (owner-only). Exit 0
+    /// (also with no webhook file or a busy lock), 1 when a post failed,
+    /// 2 on usage, 3 when the webhook file is refused.
+    Notify {
+        /// Print the bodies it would post on stdout; post and write nothing
+        #[arg(long)]
+        dry_run: bool,
+        /// Post this UTC day's digest now (YYYY-MM-DD, before today)
+        #[arg(long, value_name = "DAY")]
+        digest: Option<String>,
+        /// Print only errors
+        #[arg(long)]
+        quiet: bool,
     },
     /// Delete this session's claim on a ticket
     Release {
@@ -2107,12 +2129,25 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 dry_run,
                 format: Format::from_json_flag(json),
             }),
-            ProgrammeCommand::Tick { root, dry_run } => {
-                programme_tick_command(&ProgrammeTickArgs {
-                    root: root.as_deref(),
-                    dry_run,
-                })
-            }
+            ProgrammeCommand::Tick {
+                root,
+                dry_run,
+                quiet,
+            } => programme_tick_command(&ProgrammeTickArgs {
+                root: root.as_deref(),
+                dry_run,
+                quiet,
+            }),
+            ProgrammeCommand::Notify {
+                dry_run,
+                digest,
+                quiet,
+            } => programme_notify_command(&ProgrammeNotifyArgs {
+                dry_run,
+                digest: digest.as_deref(),
+                quiet,
+                from_tick: false,
+            }),
             ProgrammeCommand::Release {
                 slug,
                 id,

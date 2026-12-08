@@ -1,3 +1,4 @@
+// holds-until: 2027-03-01 — the growth is t27's new module (2026-12-08); it splits with the programme command surface once the fleet-orchestrator tickets settle
 //! `relais programme drive` and `relais programme tick` (fleet-orchestrator
 //! t27): the programme skill's drive loop, run by relais itself.
 //!
@@ -10,7 +11,7 @@
 //! so the pass reads typed exit codes and JSON, not a model's prose. The
 //! decisions live in [`relais::programme::drive`].
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -203,6 +204,8 @@ struct Pass<'a> {
     dir_arg: String,
     now: i64,
     open: BTreeSet<String>,
+    /// Every open ticket's `# ` name, by id, for the pages.
+    titles: BTreeMap<String, String>,
     closed: BTreeSet<String>,
     status: Option<MapStatus>,
     /// Tickets whose session runs (or is unrecorded).
@@ -350,6 +353,7 @@ fn pass(
         dir_arg: dir_text(&programme_dir),
         now,
         open: state.open.keys().cloned().collect(),
+        titles: state.open.clone(),
         closed: state.closed.iter().cloned().collect(),
         status,
         running: BTreeSet::new(),
@@ -652,10 +656,15 @@ impl Pass<'_> {
                 self.unlaunched.remove(id);
                 self.launched += 1;
                 self.report.launched += 1;
-                self.report.say(format!(
+                let line = format!(
                     "launched {id} {}",
                     ran.stdout.trim().trim_start_matches("started ")
-                ));
+                );
+                // The digest counts the day's `launched` lines of pass.log.
+                if let Err(error) = pass_log(&self.own_dir, &line) {
+                    self.warn(format!("could not write pass.log: {error}"));
+                }
+                self.report.say(line);
             }
             _ => {
                 // A claim whose launch failed to start is released at once.
@@ -771,8 +780,23 @@ impl Pass<'_> {
         entry.failed_said = true;
         let session = entry.session.clone();
         let attempts = entry.attempts;
+        let ticket = entry.ticket.clone();
         if let Err(error) = self.events.write(&self.store_path) {
             self.warn(format!("could not write events.json: {error}"));
+        }
+        // Once only, as `failed_said`: the pager pages it.
+        let line = json!({
+            "at": relais::programme::orchestrator::now_rfc3339(),
+            "kind": "session_given_up",
+            "source": "drive",
+            "programme": self.slug,
+            "ticket": ticket,
+            "title": ticket.as_ref().and_then(|id| self.titles.get(id)),
+            "session": session,
+            "reason": format!("{attempts} event runs failed"),
+        });
+        if let Err(error) = append_event(&self.state_dir, &line) {
+            self.warn(format!("could not append session_given_up: {error}"));
         }
         self.warn(format!(
             "event {key}: {attempts} runs failed, the last {session}; nothing starts it again"
@@ -875,6 +899,7 @@ impl Pass<'_> {
                     entry.process_start = entry.pid.and_then(greenlift_core::procs::start_time);
                 }
                 self.events.write(&self.store_path).map_err(io_error)?;
+                self.log_done(event);
                 self.report.say(format!(
                     "event {} {} -> {model} {run_session}",
                     event.kind.word(),
@@ -891,6 +916,17 @@ impl Pass<'_> {
                 self.warn(format!("failed event {}: {error}", event.key));
                 Ok(false)
             }
+        }
+    }
+
+    /// The digest counts the day's `done` lines of pass.log as closures: a
+    /// DONE report's run folds the ticket's closure into the map.
+    fn log_done(&mut self, event: &Event) {
+        let (EventKind::Done, Some(ticket)) = (event.kind, &event.ticket) else {
+            return;
+        };
+        if let Err(error) = pass_log(&self.own_dir, &format!("done {ticket}")) {
+            self.warn(format!("could not write pass.log: {error}"));
         }
     }
 
@@ -932,6 +968,7 @@ impl Pass<'_> {
                     "kind": "ticket_held",
                     "programme": self.slug,
                     "ticket": ticket,
+                    "title": self.titles.get(&ticket),
                     "event": key,
                 });
                 match append_event(&self.state_dir, &line) {
@@ -1383,10 +1420,13 @@ pub(crate) fn drive_with(
 }
 
 /// `relais programme tick`: `watch --all --end-dead --resume`, then `drive
-/// --all`, even when the watch failed. The launchd job runs it.
+/// --all`, even when the watch failed, then `notify` whatever both ended
+/// with (also under the stop file: that is when a page matters). The
+/// launchd job runs it.
 pub(crate) struct TickArgs<'a> {
     pub(crate) root: Option<&'a Path>,
     pub(crate) dry_run: bool,
+    pub(crate) quiet: bool,
 }
 
 pub(crate) fn tick_command(args: &TickArgs<'_>) -> Result<CliOutcome, CliError> {
@@ -1420,6 +1460,41 @@ pub(crate) fn tick_command(args: &TickArgs<'_>) -> Result<CliOutcome, CliError> 
         dry_run: args.dry_run,
         format: Format::Text,
     });
+    let notified = notify(args);
+    let ticked = tick_outcome(watched, driven);
+    // A notify failure (a failed post, a refused webhook file) is the
+    // tick's exit 1 only when watch and drive both did their part.
+    match (ticked, notified) {
+        (Ok(CliOutcome::Accepted), false) => Ok(CliOutcome::OperationalFailure),
+        (ticked, _) => ticked,
+    }
+}
+
+/// Runs notify after the drive; false when it failed. Skipped by
+/// `--dry-run`, which writes nothing.
+fn notify(args: &TickArgs<'_>) -> bool {
+    if args.dry_run {
+        return true;
+    }
+    match super::notify_command(&super::NotifyArgs {
+        dry_run: false,
+        digest: None,
+        quiet: args.quiet,
+        from_tick: true,
+    }) {
+        Ok(CliOutcome::Accepted) => true,
+        Ok(_) => false,
+        Err(error) => {
+            eprintln!("notify failed: {error}");
+            false
+        }
+    }
+}
+
+fn tick_outcome(
+    watched: Result<CliOutcome, CliError>,
+    driven: Result<CliOutcome, CliError>,
+) -> Result<CliOutcome, CliError> {
     match (watched, driven) {
         (Ok(CliOutcome::Accepted), Ok(CliOutcome::Accepted)) => Ok(CliOutcome::Accepted),
         (Ok(CliOutcome::Accepted), Ok(drive)) => Ok(drive),
@@ -1507,6 +1582,7 @@ mod tests {
             dir_arg: "d".to_string(),
             now: 0,
             open: BTreeSet::new(),
+            titles: BTreeMap::new(),
             closed: BTreeSet::new(),
             status: Some(MapStatus::Approved),
             running: BTreeSet::new(),

@@ -13,6 +13,7 @@ pub mod frontier;
 pub mod launch;
 pub mod load;
 pub mod model;
+pub mod notify;
 pub mod orchestrator;
 pub mod parse;
 pub mod pause;

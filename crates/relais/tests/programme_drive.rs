@@ -277,7 +277,17 @@ fn a_pass_launches_the_ready_tickets_and_leaves_the_blocked_one() {
         assert!(stdout.contains(&format!("launched {id}")), "{stdout}");
     }
     assert!(!stdout.contains("t4"), "t4 is blocked: {stdout}");
-    assert!(stdout.contains("pass: 3 launched"), "{stdout}");
+    assert!(stdout.contains("pass: 3 launched"), "{stdout}"); // The digest's `launched` lines (t19).
+    let pass_log = std::fs::read_dir(world.state.join("drive"))
+        .expect("drive")
+        .flatten()
+        .map(|entry| entry.path().join("pass.log"))
+        .find(|path| path.exists())
+        .expect("pass.log");
+    let log = std::fs::read_to_string(pass_log).expect("read");
+    for id in ["t1", "t2", "t3"] {
+        assert!(log.contains(&format!(" launched {id} ")), "{log}");
+    }
 }
 
 #[test]
@@ -441,6 +451,11 @@ fn a_pending_key_with_no_process_is_retried_once() {
         text(&out.stdout)
     );
     world.wait_for_runs(1);
+    let log = std::fs::read_to_string(drive_dir.join("pass.log")).expect("pass.log");
+    assert!(
+        log.contains(" done t1\n"),
+        "the digest's closure line (t19): {log}"
+    );
     let again = world.drive(&[]);
     assert!(
         !text(&again.stdout).contains("event done t1"),
@@ -695,6 +710,18 @@ fn a_ticket_event_whose_runs_all_fail_is_reported_once() {
         text(&quiet.stdout)
     );
     assert_eq!(world.ticket_runs(), 9, "{}", world.runs());
+    // One pager line per given-up event, with its ticket (t19).
+    let events =
+        std::fs::read_to_string(world.state.join("orchestrator/events.jsonl")).unwrap_or_default();
+    let given_up: Vec<serde_json::Value> = events
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .filter(|line: &serde_json::Value| line["kind"] == "session_given_up")
+        .collect();
+    assert_eq!(given_up.len(), 3, "{events}");
+    assert!(given_up.iter().all(|line| line["source"] == "drive"
+        && line["programme"] == "p"
+        && line["reason"] == "3 event runs failed"));
 }
 
 #[test]

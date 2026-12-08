@@ -1,0 +1,688 @@
+//! The pager and the daily digest (fleet-orchestrator t19).
+//!
+//! The tick pages at once only what neither a rule nor a model run settles,
+//! read from `<state>/orchestrator/events.jsonl`: a ticket still held after
+//! its model run (`ticket_held`), a session given up after its retries
+//! (`session_given_up`), the kill switch tripped (`kill_switch_tripped`).
+//! Once a day it posts a digest written by code from the day's logs.
+//!
+//! This module is pure: the cursor scan, a line's page (its identity and
+//! text), the state record, the digest's due day and its text. Files, the
+//! webhook and curl live in the CLI (`cli/programme/notify.rs`).
+
+use std::collections::BTreeMap;
+
+use chrono::{DateTime, Days, NaiveDate, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest as _, Sha256};
+
+/// The webhook file's name, in relais's config directory.
+pub const WEBHOOK_FILE: &str = "discord-sessions-webhook";
+/// Discord refuses a `content` over 2,000 characters; this leaves room.
+pub const MAX_CONTENT: usize = 1900;
+/// The most pages one run posts; the rest wait for the next tick.
+pub const PAGES_PER_RUN: usize = 5;
+/// A line older than this is not paged (a webhook set up late, a tick that
+/// was off for a day).
+pub const FRESH_SECS: i64 = 24 * 3600;
+/// How long a page's identity is kept.
+pub const KEEP_SECS: i64 = 2 * 24 * 3600;
+/// The local hour from which a day's digest is posted.
+pub const DIGEST_HOUR: u32 = 8;
+/// The most items a digest section lists before `… and N more`.
+const SECTION_ITEMS: usize = 10;
+/// The longest field a page or digest copies from a log line.
+const FIELD_MAX: usize = 160;
+
+/// What a day's spend was, as the tick last measured it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DaySpend {
+    pub spend_micros: i64,
+    /// False when a session's cost was unknown: a lower bound.
+    pub complete: bool,
+}
+
+/// `<state>/orchestrator/notify.json`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct State {
+    /// Bytes of `events.jsonl` already read, always at a line's end.
+    pub offset: u64,
+    /// The sha256 of the file's first line: another first line means the
+    /// file was replaced, and it is read again from 0.
+    #[serde(default)]
+    pub head: Option<String>,
+    /// Identities paged, with the `at` of their line.
+    #[serde(default)]
+    pub paged: BTreeMap<String, String>,
+    /// Identities Discord refused (a 4xx other than 401, 403, 404, 429):
+    /// not retried.
+    #[serde(default)]
+    pub failed: BTreeMap<String, String>,
+    /// The last UTC day whose digest went out (or that the first run skips).
+    #[serde(default)]
+    pub digest_day: Option<String>,
+    /// Each day's last measured spend, so the digest of a finished day
+    /// still has it after `spend.json` rolled over.
+    #[serde(default)]
+    pub spend_by_day: BTreeMap<String, DaySpend>,
+    /// The UTC day the tick last said the webhook file is absent.
+    #[serde(default)]
+    pub absent_said: Option<String>,
+    #[serde(default)]
+    pub last_ok_at: Option<String>,
+    #[serde(default)]
+    pub last_error: Option<String>,
+}
+
+impl State {
+    /// Forgets identities older than [`KEEP_SECS`] and spend older than
+    /// yesterday.
+    pub fn prune(&mut self, now: DateTime<Utc>) {
+        let old = |at: &String| parse_at(at).is_none_or(|at| (now - at).num_seconds() > KEEP_SECS);
+        self.paged.retain(|_, at| !old(at));
+        self.failed.retain(|_, at| !old(at));
+        let keep_from = yesterday(now).format("%Y-%m-%d").to_string();
+        self.spend_by_day.retain(|day, _| *day >= keep_from);
+    }
+
+    /// Whether this identity was paged or refused already.
+    pub fn seen(&self, identity: &str) -> bool {
+        self.paged.contains_key(identity) || self.failed.contains_key(identity)
+    }
+}
+
+/// The hash kept in [`State::head`].
+pub fn head_hash(first_line: &[u8]) -> String {
+    let digest = Sha256::digest(first_line);
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// One complete line of `events.jsonl`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Line {
+    /// The offset just past its newline: where the cursor goes once the
+    /// line is dealt with.
+    pub end: u64,
+    /// `None` when the line is not a JSON object.
+    pub value: Option<Value>,
+}
+
+/// The complete lines of `bytes` from `from`; a torn tail (no newline yet)
+/// is left for the next tick.
+pub fn scan(bytes: &[u8], from: u64) -> Vec<Line> {
+    let mut lines = Vec::new();
+    let mut start = usize::try_from(from).unwrap_or(usize::MAX).min(bytes.len());
+    while let Some(at) = bytes[start..].iter().position(|byte| *byte == b'\n') {
+        let text = &bytes[start..start + at];
+        let value = serde_json::from_slice::<Value>(text)
+            .ok()
+            .filter(Value::is_object);
+        start += at + 1;
+        lines.push(Line {
+            end: start as u64,
+            value,
+        });
+    }
+    lines
+}
+
+/// Where a run starts reading: the kept offset, or 0 when the file was
+/// replaced (shorter than the offset, or another first line).
+pub fn start_offset(state: &State, bytes: &[u8]) -> u64 {
+    let first = bytes
+        .iter()
+        .position(|byte| *byte == b'\n')
+        .map(|at| &bytes[..at]);
+    let replaced = (bytes.len() as u64) < state.offset
+        || match (first, &state.head) {
+            (Some(line), Some(kept)) => head_hash(line) != *kept,
+            _ => false,
+        };
+    if replaced {
+        0
+    } else {
+        state.offset
+    }
+}
+
+/// The offset just past the last complete line: where a first run starts,
+/// so history is never paged.
+pub fn end_of_complete(bytes: &[u8]) -> u64 {
+    bytes
+        .iter()
+        .rposition(|byte| *byte == b'\n')
+        .map_or(0, |at| at as u64 + 1)
+}
+
+/// A page: what makes it the same event, and its text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Page {
+    pub identity: String,
+    /// The line's `at`, kept beside the identity.
+    pub at: String,
+    pub text: String,
+}
+
+/// The page a line asks for, or `None` (a kind this pager does not page,
+/// a line missing a field, a line older than [`FRESH_SECS`]).
+///
+/// The identity is the kind, its subject and the UTC day of its `at`: a
+/// second identical event the same day is not paged. A kill-switch trip is
+/// written only when no stop stands (`tick_ceiling`), so each trip follows
+/// a lift and is its own episode: its `at` is in its subject.
+pub fn page_of(value: &Value, now: DateTime<Utc>) -> Option<Page> {
+    let kind = value.get("kind")?.as_str()?;
+    let at_text = value.get("at")?.as_str()?;
+    let at = parse_at(at_text)?;
+    if (now - at).num_seconds() > FRESH_SECS {
+        return None;
+    }
+    let day = at.format("%Y-%m-%d").to_string();
+    let field = |name: &str| value.get(name).and_then(Value::as_str).map(clean);
+    let (identity, text) = match kind {
+        "ticket_held" => {
+            let programme = field("programme")?;
+            let ticket = field("ticket")?;
+            let title = field("title").unwrap_or_else(|| ticket.clone());
+            let mut text =
+                format!("HELD {programme}/{ticket} - {title}\nIts model run could not settle it.");
+            if let Some(event) = field("event") {
+                text.push_str(&format!("\nclaude --resume {event}"));
+            }
+            (format!("ticket_held {programme}/{ticket} {day}"), text)
+        }
+        "session_given_up" => {
+            let session = field("session")?;
+            let reason = field("reason").unwrap_or_else(|| "given up".into());
+            let mut text = format!("GIVEN UP {session} - {reason}");
+            let ticket = match (field("programme"), field("ticket")) {
+                (Some(programme), Some(ticket)) => {
+                    let title = field("title").unwrap_or_else(|| ticket.clone());
+                    Some(format!("{programme}/{ticket}: {title}"))
+                }
+                (Some(programme), None) => Some(programme),
+                _ => value
+                    .get("programmes")
+                    .and_then(Value::as_array)
+                    .map(|all| {
+                        all.iter()
+                            .filter_map(Value::as_str)
+                            .map(clean)
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    })
+                    .filter(|joined| !joined.is_empty()),
+            };
+            if let Some(ticket) = ticket {
+                text.push_str(&format!("\n{ticket}"));
+            }
+            text.push_str(&format!("\nclaude --resume {session}"));
+            (format!("session_given_up {session} {day}"), text)
+        }
+        "kill_switch_tripped" => {
+            let source = field("source").unwrap_or_else(|| "unknown".into());
+            let reason = field("reason").unwrap_or_default();
+            let text = format!(
+                "STOPPED {source} - {reason}\nNothing starts or resumes until:\nrelais orchestrator start"
+            );
+            (format!("kill_switch_tripped {source} {at_text}"), text)
+        }
+        _ => return None,
+    };
+    Some(Page {
+        identity,
+        at: at_text.to_string(),
+        text,
+    })
+}
+
+/// The JSON a webhook post carries: no mention ever pings.
+pub fn body(text: &str) -> Value {
+    json!({
+        "content": cap(text, MAX_CONTENT),
+        "allowed_mentions": { "parse": [] },
+    })
+}
+
+/// `text` cut to `max` characters, the cut marked.
+pub fn cap(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let mut cut: String = text.chars().take(max.saturating_sub(2)).collect();
+    cut.push_str("\n…");
+    cut
+}
+
+/// The day before `now`'s UTC day.
+pub fn yesterday(now: DateTime<Utc>) -> NaiveDate {
+    now.date_naive()
+        .checked_sub_days(Days::new(1))
+        .unwrap_or_else(|| now.date_naive())
+}
+
+/// The day whose digest is due now, if any: yesterday (UTC), once the local
+/// hour has reached [`DIGEST_HOUR`] and its digest has not gone out. A tick
+/// that missed days posts only yesterday's. With no `digest_day` (a first
+/// run) nothing is due: the caller records yesterday as done.
+pub fn digest_due(state: &State, now: DateTime<Utc>, local_hour: u32) -> Option<NaiveDate> {
+    let done = state.digest_day.as_deref()?;
+    let day = yesterday(now);
+    let done = NaiveDate::parse_from_str(done, "%Y-%m-%d").ok();
+    let after_done = done.is_none_or(|done| day > done);
+    (local_hour >= DIGEST_HOUR && after_done).then_some(day)
+}
+
+/// What a day's digest lists, gathered by the caller from the logs.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DigestInput {
+    pub day: String,
+    /// `programme ticket` per `launched` line of the drive's pass logs.
+    pub started: Vec<String>,
+    /// `programme ticket` per `done` line.
+    pub closed: Vec<String>,
+    /// From `ticket_held` lines.
+    pub held: Vec<String>,
+    /// From `session_given_up` lines.
+    pub given_up: Vec<String>,
+    /// From `kill_switch_tripped` lines.
+    pub stops: Vec<String>,
+    /// Other `events.jsonl` kinds (t28's budget lines), counted.
+    pub other: BTreeMap<String, usize>,
+    /// From the watcher's `resumed` lines.
+    pub resumed: Vec<String>,
+    /// The clear-relay's `submit` lines; `None` when its logs are absent.
+    pub relayed: Option<usize>,
+    /// Attached sessions waiting or idle now, by their state.
+    pub attached: Vec<String>,
+    pub spend: Option<DaySpend>,
+}
+
+/// The digest's text, written by code, cut to [`MAX_CONTENT`].
+pub fn digest_text(input: &DigestInput) -> String {
+    let mut text = format!("Digest for {} (00:00-24:00 UTC)\n", input.day);
+    let section = |text: &mut String, name: &str, items: &[String]| {
+        text.push_str(&format!("{name} ({}): ", items.len()));
+        if items.is_empty() {
+            text.push_str("none\n");
+            return;
+        }
+        let shown: Vec<&str> = items
+            .iter()
+            .take(SECTION_ITEMS)
+            .map(String::as_str)
+            .collect();
+        text.push_str(&shown.join(", "));
+        if items.len() > SECTION_ITEMS {
+            text.push_str(&format!(" … and {} more", items.len() - SECTION_ITEMS));
+        }
+        text.push('\n');
+    };
+    section(&mut text, "started", &input.started);
+    section(&mut text, "closed", &input.closed);
+    section(&mut text, "held", &input.held);
+    section(&mut text, "given up", &input.given_up);
+    section(&mut text, "kill switch", &input.stops);
+    section(&mut text, "resumed", &input.resumed);
+    match input.relayed {
+        Some(count) => text.push_str(&format!("relayed: {count}\n")),
+        None => text.push_str("relayed: unknown (no clear-relay log)\n"),
+    }
+    for (kind, count) in &input.other {
+        text.push_str(&format!("{kind}: {count}\n"));
+    }
+    section(&mut text, "attached, waiting or idle now", &input.attached);
+    match input.spend {
+        Some(spend) => text.push_str(&format!(
+            "spend (notional{}): USD {:.2}\n",
+            if spend.complete { "" } else { ", lower bound" },
+            spend.spend_micros as f64 / 1_000_000.0
+        )),
+        None => text.push_str("spend: not measured\n"),
+    }
+    cap(text.trim_end(), MAX_CONTENT)
+}
+
+/// `events.jsonl` lines of `day`, sorted into the digest's sections.
+pub fn digest_events(input: &mut DigestInput, lines: &[Value]) {
+    for value in lines {
+        let Some(at) = value.get("at").and_then(Value::as_str) else {
+            continue;
+        };
+        if !at.starts_with(&input.day) {
+            continue;
+        }
+        let field = |name: &str| value.get(name).and_then(Value::as_str).map(clean);
+        let named = || match (field("programme"), field("ticket")) {
+            (Some(programme), Some(ticket)) => format!("{programme}/{ticket}"),
+            (_, Some(ticket)) => ticket,
+            _ => field("session").unwrap_or_else(|| "?".into()),
+        };
+        match value.get("kind").and_then(Value::as_str) {
+            Some("ticket_held") => input.held.push(named()),
+            Some("session_given_up") => input.given_up.push(named()),
+            Some("kill_switch_tripped") => input.stops.push(format!(
+                "{} at {}",
+                field("source").unwrap_or_else(|| "?".into()),
+                at.get(11..16).unwrap_or(at)
+            )),
+            Some(other) => *input.other.entry(clean(other)).or_default() += 1,
+            None => {}
+        }
+    }
+}
+
+/// A drive `pass.log` line of `day`: `launched <id> <session>` or
+/// `done <id>`, after its RFC 3339 stamp. Returns the word and the ticket.
+pub fn pass_line<'a>(line: &'a str, day: &str) -> Option<(&'a str, &'a str)> {
+    let (stamp, text) = line.split_once(' ')?;
+    if !stamp.starts_with(day) {
+        return None;
+    }
+    let mut words = text.split(' ');
+    let word = words.next()?;
+    let ticket = words.next()?;
+    matches!(word, "launched" | "done").then_some((word, ticket))
+}
+
+/// The slug of a drive state directory, `<12 hex repo key>-<slug>`.
+pub fn slug_of_stem(stem: &str) -> &str {
+    match stem.split_once('-') {
+        Some((key, slug)) if key.len() == 12 && key.chars().all(|c| c.is_ascii_hexdigit()) => slug,
+        _ => stem,
+    }
+}
+
+/// A watcher `actions.log` line of `day` that resumed a session:
+/// `<stamp> <slug> resumed <session> (…)`. Returns `slug session`.
+pub fn resumed_line(line: &str, day: &str) -> Option<String> {
+    let mut words = line.split(' ');
+    let stamp = words.next()?;
+    let slug = words.next()?;
+    if !stamp.starts_with(day) || words.next()? != "resumed" {
+        return None;
+    }
+    let session = words.next()?;
+    Some(format!("{slug} {}", clean(session)))
+}
+
+/// An RFC 3339 instant.
+pub fn parse_at(text: &str) -> Option<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(text)
+        .ok()
+        .map(|at| at.with_timezone(&Utc))
+}
+
+/// A field copied from a log line: no control character (a newline would
+/// forge a line of the page), at most [`FIELD_MAX`] characters.
+fn clean(text: &str) -> String {
+    text.chars()
+        .filter(|c| !c.is_control())
+        .take(FIELD_MAX)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn now() -> DateTime<Utc> {
+        parse_at("2026-12-08T18:00:00Z").expect("now")
+    }
+
+    fn held(at: &str, ticket: &str, event: &str) -> Value {
+        json!({"at": at, "kind": "ticket_held", "programme": "p", "ticket": ticket,
+               "title": "A title", "event": event})
+    }
+
+    #[test]
+    fn a_held_ticket_pages_its_title_and_the_resume_command() {
+        let page = page_of(&held("2026-12-08T10:00:00+00:00", "t1", "s-1"), now()).expect("page");
+        assert_eq!(page.identity, "ticket_held p/t1 2026-12-08");
+        assert_eq!(
+            page.text,
+            "HELD p/t1 - A title\nIts model run could not settle it.\nclaude --resume s-1"
+        );
+    }
+
+    #[test]
+    fn a_relaunch_held_the_same_day_has_the_same_identity() {
+        let first = page_of(&held("2026-12-08T10:00:00+00:00", "t1", "s-1"), now()).expect("a");
+        let second = page_of(&held("2026-12-08T17:00:00+00:00", "t1", "s-2"), now()).expect("b");
+        assert_eq!(first.identity, second.identity);
+        let next_day = page_of(
+            &held("2026-12-09T01:00:00+00:00", "t1", "s-3"),
+            parse_at("2026-12-09T02:00:00Z").expect("t"),
+        )
+        .expect("c");
+        assert_ne!(first.identity, next_day.identity);
+    }
+
+    #[test]
+    fn a_line_older_than_a_day_or_of_another_kind_is_not_paged() {
+        assert!(page_of(&held("2026-12-07T17:59:00+00:00", "t1", "s"), now()).is_none());
+        let budget = json!({"at": "2026-12-08T10:00:00+00:00", "kind": "budget_warn"});
+        assert!(page_of(&budget, now()).is_none());
+        let no_ticket = json!({"at": "2026-12-08T10:00:00+00:00", "kind": "ticket_held"});
+        assert!(page_of(&no_ticket, now()).is_none());
+    }
+
+    #[test]
+    fn each_kill_switch_trip_is_its_own_episode() {
+        let trip = |at: &str| {
+            json!({"at": at, "kind": "kill_switch_tripped", "source": "ceiling",
+                   "reason": "daily spend USD 41.07 passed the USD 25.00 ceiling"})
+        };
+        let one = page_of(&trip("2026-12-08T04:12:12+00:00"), now()).expect("one");
+        let two = page_of(&trip("2026-12-08T04:59:58+00:00"), now()).expect("two");
+        assert_ne!(one.identity, two.identity);
+        assert!(one.text.starts_with("STOPPED ceiling - daily spend"));
+        assert!(one.text.ends_with("\nrelais orchestrator start"));
+    }
+
+    #[test]
+    fn a_given_up_session_names_its_ticket_and_resume_command() {
+        let line = json!({"at": "2026-12-08T10:00:00+00:00", "kind": "session_given_up",
+            "source": "drive", "programme": "p", "ticket": "t2", "title": "Two",
+            "session": "abc", "reason": "2 event runs failed"});
+        let page = page_of(&line, now()).expect("page");
+        assert_eq!(page.identity, "session_given_up abc 2026-12-08");
+        assert_eq!(
+            page.text,
+            "GIVEN UP abc - 2 event runs failed\np/t2: Two\nclaude --resume abc"
+        );
+        let watch = json!({"at": "2026-12-08T10:00:00+00:00", "kind": "session_given_up",
+            "source": "watch", "session": "def", "programmes": ["a", "b"],
+            "reason": "resumed 3 times in 24 h"});
+        assert!(page_of(&watch, now()).expect("w").text.contains("\na, b\n"));
+    }
+
+    #[test]
+    fn a_newline_inside_a_field_cannot_forge_a_line() {
+        let line = held("2026-12-08T10:00:00+00:00", "t1\n@everyone", "s");
+        let page = page_of(&line, now()).expect("page");
+        assert!(page.text.starts_with("HELD p/t1@everyone - "));
+        assert_eq!(body(&page.text)["allowed_mentions"]["parse"], json!([]));
+    }
+
+    #[test]
+    fn the_scan_keeps_a_torn_tail_and_flags_a_bad_line() {
+        let bytes = b"{\"a\":1}\nnot json\n{\"b\":";
+        let lines = scan(bytes, 0);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].end, 8);
+        assert!(lines[0].value.is_some());
+        assert_eq!(lines[1].end, 17);
+        assert!(lines[1].value.is_none());
+        assert_eq!(end_of_complete(bytes), 17);
+        assert!(scan(bytes, 17).is_empty());
+    }
+
+    #[test]
+    fn a_replaced_file_is_read_from_zero() {
+        let bytes = b"{\"a\":1}\n{\"b\":2}\n";
+        let state = State {
+            offset: 8,
+            head: Some(head_hash(b"{\"a\":1}")),
+            ..State::default()
+        };
+        assert_eq!(start_offset(&state, bytes), 8);
+        let other = State {
+            head: Some(head_hash(b"{\"z\":0}")),
+            ..state.clone()
+        };
+        assert_eq!(start_offset(&other, bytes), 0);
+        let shorter = State {
+            offset: 99,
+            ..state
+        };
+        assert_eq!(start_offset(&shorter, bytes), 0);
+    }
+
+    #[test]
+    fn the_digest_is_due_once_after_eight_for_yesterday_only() {
+        let at = |text: &str| parse_at(text).expect("at");
+        let first = State::default();
+        assert_eq!(digest_due(&first, at("2026-12-08T09:00:00Z"), 9), None);
+        let done = State {
+            digest_day: Some("2026-12-06".into()),
+            ..State::default()
+        };
+        assert_eq!(digest_due(&done, at("2026-12-08T06:59:00Z"), 7), None);
+        let day = NaiveDate::from_ymd_opt(2026, 12, 7);
+        assert_eq!(digest_due(&done, at("2026-12-08T07:00:00Z"), 8), day);
+        let posted = State {
+            digest_day: Some("2026-12-07".into()),
+            ..State::default()
+        };
+        assert_eq!(digest_due(&posted, at("2026-12-08T10:00:00Z"), 11), None);
+        // Three missed days: only yesterday's.
+        let missed = State {
+            digest_day: Some("2026-12-03".into()),
+            ..State::default()
+        };
+        assert_eq!(digest_due(&missed, at("2026-12-08T10:00:00Z"), 11), day);
+        // Just after the UTC rollover, a local hour already past 8 (UTC+9).
+        assert_eq!(
+            digest_due(&posted, at("2026-12-09T00:01:00Z"), 9),
+            NaiveDate::from_ymd_opt(2026, 12, 8)
+        );
+    }
+
+    #[test]
+    fn the_digest_text_lists_each_section_and_cuts_long_ones() {
+        let mut input = DigestInput {
+            day: "2026-12-07".into(),
+            started: (0..12).map(|n| format!("p t{n}")).collect(),
+            relayed: Some(4),
+            spend: Some(DaySpend {
+                spend_micros: 41_070_000,
+                complete: false,
+            }),
+            ..DigestInput::default()
+        };
+        digest_events(
+            &mut input,
+            &[
+                held("2026-12-07T10:00:00+00:00", "t1", "s"),
+                held("2026-12-08T10:00:00+00:00", "t9", "s"),
+                json!({"at": "2026-12-07T04:12:12+00:00", "kind": "kill_switch_tripped",
+                       "source": "ceiling"}),
+                json!({"at": "2026-12-07T05:00:00+00:00", "kind": "budget_warn"}),
+            ],
+        );
+        let text = digest_text(&input);
+        assert_eq!(
+            text,
+            "Digest for 2026-12-07 (00:00-24:00 UTC)\n\
+             started (12): p t0, p t1, p t2, p t3, p t4, p t5, p t6, p t7, p t8, p t9 … and 2 more\n\
+             closed (0): none\n\
+             held (1): p/t1\n\
+             given up (0): none\n\
+             kill switch (1): ceiling at 04:12\n\
+             resumed (0): none\n\
+             relayed: 4\n\
+             budget_warn: 1\n\
+             attached, waiting or idle now (0): none\n\
+             spend (notional, lower bound): USD 41.07"
+        );
+        input.held = (0..400)
+            .map(|n| format!("programme-{n}/ticket-{n}"))
+            .collect();
+        input.closed = input.held.clone();
+        assert!(digest_text(&input).chars().count() <= MAX_CONTENT);
+    }
+
+    #[test]
+    fn log_lines_are_read_for_their_day() {
+        assert_eq!(
+            pass_line("2026-12-07T10:00:00+00:00 launched t1 abc", "2026-12-07"),
+            Some(("launched", "t1"))
+        );
+        assert_eq!(
+            pass_line("2026-12-07T10:00:00+00:00 done t1", "2026-12-07"),
+            Some(("done", "t1"))
+        );
+        assert_eq!(
+            pass_line("2026-12-07T10:00:00+00:00 pass launched=1", "2026-12-07"),
+            None
+        );
+        assert_eq!(
+            pass_line("2026-12-08T10:00:00+00:00 done t1", "2026-12-07"),
+            None
+        );
+        assert_eq!(
+            slug_of_stem("0123456789ab-fleet-orchestrator"),
+            "fleet-orchestrator"
+        );
+        assert_eq!(slug_of_stem("odd"), "odd");
+        assert_eq!(
+            resumed_line(
+                "2026-12-07T10:00:00Z p resumed abc (p): pid 9 in /w tickets=t1",
+                "2026-12-07"
+            ),
+            Some("p abc".into())
+        );
+        assert_eq!(
+            resumed_line(
+                "2026-12-07T10:00:00Z p freed abc: 1 claims tickets=-",
+                "2026-12-07"
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn prune_drops_old_identities_and_spend() {
+        let mut state = State::default();
+        state
+            .paged
+            .insert("old".into(), "2026-12-05T10:00:00+00:00".into());
+        state
+            .paged
+            .insert("new".into(), "2026-12-08T10:00:00+00:00".into());
+        state.failed.insert("bad".into(), "not a date".into());
+        state.spend_by_day.insert(
+            "2026-12-06".into(),
+            DaySpend {
+                spend_micros: 1,
+                complete: true,
+            },
+        );
+        state.spend_by_day.insert(
+            "2026-12-07".into(),
+            DaySpend {
+                spend_micros: 2,
+                complete: true,
+            },
+        );
+        state.prune(now());
+        assert_eq!(state.paged.keys().collect::<Vec<_>>(), vec!["new"]);
+        assert!(state.failed.is_empty());
+        assert_eq!(
+            state.spend_by_day.keys().collect::<Vec<_>>(),
+            vec!["2026-12-07"]
+        );
+    }
+}
