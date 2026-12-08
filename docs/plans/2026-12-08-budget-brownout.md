@@ -336,6 +336,20 @@ unix and tui (sonnet), in four rounds on the committed tree.
     - the skip line does not name the model it stays on;
     - the bad-budget warning gives no example;
     - long stderr lines.
+- Profile round on tree 8dd272f7 (with `Profile:` headers), sonnet:
+  - unix and backend approved.
+  - tui: approve-with-changes. Deliberate: the torn-file wording, because
+    the tick rewrites `budget.json` atomically on its next pass, so there
+    is nothing for a person to delete.
+  - lang:rust: approve-with-changes. Deliberate: `BudgetCap` stays a
+    string, because it has one value, clap validates it, and `relais run`
+    parses it once into a `Tier`. The enum is a follow-up.
+  - New lows carried:
+    - a persistent append failure also holds back the downshift;
+    - `start` reads billing from the person's shell;
+    - say "stops at 100%" or "never stops" on the billing line;
+    - typed spend group, and a typed `budget_downshift` value;
+    - `already_cheap` matches model names by substring.
 - Carried as low, not changed: the `o` closure name in `Resolved::of`;
   drive and resume read a torn record as downshift silently (the tick's
   line is the notice); the unreadable-file line passes 80 columns once it
