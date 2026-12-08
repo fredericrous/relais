@@ -445,8 +445,8 @@ mod tests {
         // An absolute root on every platform (`/x` is not absolute on Windows).
         let root = PathBuf::from(if cfg!(windows) { r"C:\" } else { "/" });
         let home = root.join("home").join("p");
-        let x = root.join("x");
-        let c = root.join("c");
+        let state_home = root.join("x");
+        let config_dir = root.join("c");
         let env_of = |pairs: Vec<(&'static str, String)>| {
             move |name: &str| {
                 pairs
@@ -461,22 +461,22 @@ mod tests {
         assert_eq!(
             clear_relay_dir(
                 &env_of(vec![
-                    ("XDG_STATE_HOME", text(&x)),
-                    ("CLAUDE_CONFIG_DIR", text(&c))
+                    ("XDG_STATE_HOME", text(&state_home)),
+                    ("CLAUDE_CONFIG_DIR", text(&config_dir))
                 ]),
                 &home
             ),
-            x.join("greenbelay/clear-relay")
+            state_home.join("greenbelay/clear-relay")
         );
         assert_eq!(
             clear_relay_dir(
                 &env_of(vec![
                     ("XDG_STATE_HOME", String::new()),
-                    ("CLAUDE_CONFIG_DIR", text(&c))
+                    ("CLAUDE_CONFIG_DIR", text(&config_dir))
                 ]),
                 &home
             ),
-            c.join("state/greenbelay/clear-relay")
+            config_dir.join("state/greenbelay/clear-relay")
         );
         assert_eq!(
             clear_relay_dir(
