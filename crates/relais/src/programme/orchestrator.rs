@@ -300,8 +300,8 @@ pub fn append_event(state_dir: &Path, source: Source, reason: &str) -> io::Resul
 
 /// Appends one JSON value as a line of `events.jsonl` (a budget step, a
 /// held ticket): any kind, one line.
-pub fn append_json(state_dir: &Path, value: &serde_json::Value) -> io::Result<()> {
-    append_line(state_dir, &value.to_string())
+pub fn append_json(state_dir: &Path, event: &serde_json::Value) -> io::Result<()> {
+    append_line(state_dir, &event.to_string())
 }
 
 /// One write to an append-only file, so two writers never interleave

@@ -184,21 +184,21 @@ pub(crate) use greenlift_admission::admission::ADMISSION_POLL;
 /// supervised and ends rather than carrying on unheard.
 const HEARTBEAT_FAILURES_ALLOWED: u32 = 3;
 
-/// The supervised execution path (SPEC §3): preflight, route, then a
-/// bounded sequence of attempts the runner — not a model — owns.
-/// Whether a run started under a budget cap (fleet-orchestrator t28) holds
-/// its ticket on the budget: it failed after its one escalation above the
-/// cap. A cap allows that one climb; a second failure waits for a new UTC
-/// day rather than spend more. A run that was accepted, blocked, cancelled
-/// or interrupted is not a budget hold.
-pub fn budget_held(capped: bool, terminal: &Terminal, escalated: bool) -> bool {
-    let failed = matches!(
+/// Whether a run's end can hold its ticket on the budget
+/// (fleet-orchestrator t28): it failed. A capped run whose one escalation
+/// above the cap was attempted and that ends this way waits for a new UTC
+/// day rather than spend more; the caller checks the cap and the
+/// escalation. A run that was accepted, blocked, cancelled or interrupted
+/// is not a budget hold.
+pub fn ends_in_budget_hold(terminal: &Terminal) -> bool {
+    matches!(
         terminal,
         Terminal::Failed { .. } | Terminal::BudgetExhausted { .. } | Terminal::NeedsDecision { .. }
-    );
-    capped && escalated && failed
+    )
 }
 
+/// The supervised execution path (SPEC §3): preflight, route, then a
+/// bounded sequence of attempts the runner — not a model — owns.
 pub fn execute(config: &RunConfig<'_>) -> Result<RunOutcome, RunError> {
     let engine = RunEngine::new(config, None)?;
     let run_id = engine.run_id.clone();

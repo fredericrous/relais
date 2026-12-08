@@ -107,7 +107,10 @@ fn start(state_dir: &Path, ceiling_micros: Option<i64>) -> Result<CliOutcome, Cl
             write_lift(state_dir, &today, recorded, Some(limit))?;
             println!("not stopped");
             println!("ceiling for today: USD {:.2}", orch::usd(limit));
-            reset_step(state_dir, &today, recorded, limit);
+            operational(
+                reset_step(state_dir, &today, recorded, limit),
+                "orchestrator start: budget.json",
+            )?;
         } else {
             println!("not stopped");
         }
@@ -138,7 +141,10 @@ fn start(state_dir: &Path, ceiling_micros: Option<i64>) -> Result<CliOutcome, Cl
     }
     if let Some(limit) = ceiling_micros {
         println!("ceiling for today: USD {:.2}", orch::usd(limit));
-        reset_step(state_dir, &today, measured, limit);
+        operational(
+            reset_step(state_dir, &today, measured, limit),
+            "orchestrator start: budget.json",
+        )?;
     }
     print_budget(state_dir, &today);
     if let Some(last) = orch::read_spend(state_dir) {
@@ -152,7 +158,7 @@ fn start(state_dir: &Path, ceiling_micros: Option<i64>) -> Result<CliOutcome, Cl
             last.complete,
         );
         if !last.complete {
-            println!(
+            eprintln!(
                 "{} session(s) had no cost: USD {:.2} of the spend is estimated",
                 last.estimated.len(),
                 orch::usd(last.estimate_micros)
@@ -163,21 +169,47 @@ fn start(state_dir: &Path, ceiling_micros: Option<i64>) -> Result<CliOutcome, Cl
 }
 
 /// A person's new figure for the day replaces the day's step: the step is
-/// measured again against it, so a raised budget lifts a downshift. The
-/// caller holds the lock.
-fn reset_step(state_dir: &Path, day: &str, spend: i64, limit: i64) {
-    let warned = match budget::read_state(state_dir) {
-        budget::Stored::Read(state) => state.warned,
-        _ => None,
+/// measured again against it, so a raised budget lifts a downshift and a
+/// lowered one enters its steps at once, each with its `events.jsonl` line.
+/// The move is said on stderr. The caller holds the lock.
+fn reset_step(state_dir: &Path, day: &str, spend: i64, limit: i64) -> std::io::Result<()> {
+    let deployment = budget::deployment(&|name| std::env::var(name).ok());
+    let (before, warned) = match budget::read_state(state_dir) {
+        budget::Stored::Read(state) if state.day == day => (state.step, state.warned),
+        budget::Stored::Read(state) => (budget::Step::Normal, state.warned),
+        // Nothing to keep: the new figure decides the step.
+        budget::Stored::Absent | budget::Stored::Unreadable(_) => (budget::Step::Normal, None),
     };
-    let state = budget::State {
-        day: day.to_string(),
-        step: budget::step_for(spend, limit),
-        warned,
-    };
-    if let Err(error) = budget::write_state(state_dir, &state) {
-        eprintln!("relais: could not write budget.json: {error}");
+    let after = budget::step_for(spend, limit);
+    if after != before {
+        eprintln!(
+            "budget step: {} -> {} (USD {:.2} of USD {:.2})",
+            before.describe(),
+            after.describe(),
+            orch::usd(spend),
+            orch::usd(limit)
+        );
     }
+    let in_force = budget::Deployment {
+        budget_micros: limit,
+        ..deployment
+    };
+    for entered in budget::Step::ALL
+        .into_iter()
+        .filter(|step| *step > before && *step <= after)
+    {
+        if let Some(event) = budget::step_event(entered, spend, &in_force) {
+            orch::append_json(state_dir, &event)?;
+        }
+    }
+    budget::write_state(
+        state_dir,
+        &budget::State {
+            day: day.to_string(),
+            step: after,
+            warned,
+        },
+    )
 }
 
 /// `budget: <step> (<billing>, <how it was read>)`: which deployment the
@@ -193,9 +225,12 @@ fn print_budget(state_dir: &Path, day: &str) {
         .and_then(|lift| lift.ceiling_micros)
         .unwrap_or(deployment.budget_micros);
     println!(
-        "budget: step {}, USD {:.2} today ({} spend, {})",
-        step.word(),
-        orch::usd(limit),
+        "budget: {} (USD {:.2} today)",
+        step.describe(),
+        orch::usd(limit)
+    );
+    println!(
+        "  {} spend: {}",
         deployment.billing.word(),
         how_billing_was_read(&deployment)
     );
@@ -211,11 +246,7 @@ fn how_billing_was_read(deployment: &budget::Deployment) -> String {
         budget::Billing::Real => "set",
         budget::Billing::Notional => "unset",
     };
-    format!(
-        "{} {state}; {} not set",
-        budget::API_KEY_ENV,
-        budget::SPEND_ENV
-    )
+    format!("{} {state}", budget::API_KEY_ENV)
 }
 
 fn write_lift(
@@ -379,6 +410,13 @@ pub(crate) fn tick_budget(state_dir: &Path, prices: PriceLoader) {
     if let Err(error) = orch::write_spend(state_dir, &spend) {
         eprintln!("relais: could not write the daily spend: {error}");
     }
+    tick_measured(state_dir, &deployment, &spend);
+}
+
+/// The tick's budget work once the spend is measured: under the lock, the
+/// day's step against the figure in force (a lift's, else the budget), then
+/// on real spend the trip.
+fn tick_measured(state_dir: &Path, deployment: &budget::Deployment, spend: &Spend) {
     let _lock = match orch::lock(state_dir) {
         Ok(lock) => lock,
         Err(error) => {
@@ -391,20 +429,21 @@ pub(crate) fn tick_budget(state_dir: &Path, prices: PriceLoader) {
         .as_ref()
         .and_then(|lift| lift.ceiling_micros)
         .unwrap_or(deployment.budget_micros);
-    step_budget(state_dir, &deployment, &spend, limit);
+    step_budget(state_dir, deployment, spend, limit);
     if deployment.billing == budget::Billing::Real {
-        trip_real(state_dir, &spend, deployment.budget_micros, lift.as_ref());
+        trip_real(state_dir, spend, deployment.budget_micros, lift.as_ref());
     }
 }
 
 /// Moves the day's step and writes its events, the event first: a crash
-/// between the two repeats one page and never loses one. The caller holds
-/// the lock.
+/// between the two repeats one line and never loses one, and a failed
+/// append keeps the step below it so the next tick enters it again. The
+/// caller holds the lock.
 fn step_budget(state_dir: &Path, deployment: &budget::Deployment, spend: &Spend, limit: i64) {
     let stored = budget::read_state(state_dir);
     let mut warned = match &stored {
         budget::Stored::Read(state) => state.warned.clone(),
-        _ => None,
+        budget::Stored::Absent | budget::Stored::Unreadable(_) => None,
     };
     if budget::warn_today(&stored, &spend.day) {
         let mut said = false;
@@ -414,8 +453,9 @@ fn step_budget(state_dir: &Path, deployment: &budget::Deployment, spend: &Spend,
         }
         if !spend.complete {
             eprintln!(
-                "warning: daily spend has {} estimated session(s): a session had no cost",
-                spend.estimated.len()
+                "relais: warning: {} session(s) had no cost today; USD {:.2} of the spend is estimated (relais usage import --session <id> adds one)",
+                spend.estimated.len(),
+                orch::usd(spend.estimate_micros)
             );
             said = true;
         }
@@ -424,10 +464,13 @@ fn step_budget(state_dir: &Path, deployment: &budget::Deployment, spend: &Spend,
         }
     }
     if let budget::Stored::Unreadable(why) = &stored {
-        eprintln!("relais: budget.json unreadable ({why}); keeping the measured step, no page");
+        eprintln!(
+            "relais: {} unreadable ({why}); today's step is measured again, no alert sent",
+            budget::state_path(state_dir).display()
+        );
     }
     let measured = budget::step_for(spend.spend_micros, limit);
-    let (step, entered) = budget::advance(&stored, &spend.day, measured);
+    let (mut step, entered) = budget::advance(&stored, &spend.day, measured);
     let in_force = budget::Deployment {
         budget_micros: limit,
         ..deployment.clone()
@@ -438,16 +481,27 @@ fn step_budget(state_dir: &Path, deployment: &budget::Deployment, spend: &Spend,
         if *entered == budget::Step::Over && deployment.billing == budget::Billing::Real {
             continue;
         }
-        let event = budget::step_event(*entered, spend.spend_micros, &in_force);
+        let Some(event) = budget::step_event(*entered, spend.spend_micros, &in_force) else {
+            continue;
+        };
         if let Err(error) = orch::append_json(state_dir, &event) {
             eprintln!(
-                "relais: could not append the {} event: {error}",
+                "relais: could not append the {} event ({error}); the next tick tries again",
                 entered.word()
             );
+            // Keep the step below this one, so the next tick enters it.
+            step = budget::Step::ALL
+                .into_iter()
+                .rev()
+                .find(|below| below < entered)
+                .unwrap_or_default();
+            break;
         }
         eprintln!(
-            "budget: {} ({})",
+            "{} (USD {:.2} of {:.2}, {})",
             event["message"].as_str().unwrap_or_default(),
+            orch::usd(spend.spend_micros),
+            orch::usd(limit),
             deployment.billing.word()
         );
     }
@@ -481,7 +535,7 @@ fn trip_real(state_dir: &Path, spend: &Spend, limit: i64, lift: Option<&Lift>) {
     );
     if let Err(error) = orch::append_event(state_dir, Source::Ceiling, &stop.reason) {
         eprintln!(
-            "relais: could not append the kill-switch event ({error}): t19 will not see this trip"
+            "relais: could not append the kill-switch event ({error}): the kill-switch watcher will not see this trip"
         );
     }
     if let Err(error) = orch::write_stop(state_dir, &stop) {
@@ -526,18 +580,10 @@ mod tests {
             .collect()
     }
 
-    /// One tick's budget work, as `tick_budget` does it after the measure.
+    /// One tick's budget work after the measure: the path `tick_budget`
+    /// runs.
     fn tick(state: &Path, deployment: &budget::Deployment, micros: i64) {
-        let spend = spend_of(micros);
-        let lift = orch::read_lift(state, &spend.day);
-        let limit = lift
-            .as_ref()
-            .and_then(|lift| lift.ceiling_micros)
-            .unwrap_or(deployment.budget_micros);
-        step_budget(state, deployment, &spend, limit);
-        if deployment.billing == budget::Billing::Real {
-            trip_real(state, &spend, deployment.budget_micros, lift.as_ref());
-        }
+        tick_measured(state, deployment, &spend_of(micros));
     }
 
     #[test]
@@ -555,6 +601,32 @@ mod tests {
         assert_eq!(
             budget::current_step(&state, &orch::today()),
             budget::Step::Warn
+        );
+    }
+
+    /// An event that could not be appended is entered again at the next
+    /// tick: the step is kept below it, so its line is never lost.
+    #[test]
+    fn a_failed_append_keeps_the_step_below_until_the_line_is_written() {
+        let state = greenlift_core::test_support::short_temp_dir("budget-append");
+        let local = deployment(budget::Billing::Notional);
+        // A directory where events.jsonl goes: every append fails.
+        std::fs::create_dir_all(orch::events_path(&state)).expect("block the log");
+        tick(&state, &local, 86_000_000);
+        assert_eq!(
+            budget::current_step(&state, &orch::today()),
+            budget::Step::Normal
+        );
+        std::fs::remove_dir(orch::events_path(&state)).expect("unblock the log");
+        tick(&state, &local, 86_000_000);
+        let kinds: Vec<_> = events(&state)
+            .iter()
+            .map(|line| line["step"].as_str().unwrap_or_default().to_string())
+            .collect();
+        assert_eq!(kinds, ["warn", "downshift"]);
+        assert_eq!(
+            budget::current_step(&state, &orch::today()),
+            budget::Step::Downshift
         );
     }
 

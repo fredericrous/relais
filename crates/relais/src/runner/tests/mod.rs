@@ -316,6 +316,19 @@ impl Fixture {
         repo: &RepoPolicy,
         backend: &dyn Backend,
     ) -> RunOutcome {
+        self.execute_capped(wire, run_id, contract, repo, backend, None)
+    }
+
+    /// `execute_on`, under a programme's budget cap (fleet-orchestrator t28).
+    fn execute_capped(
+        &self,
+        wire: Wire,
+        run_id: Option<RunId>,
+        contract: &TaskContract,
+        repo: &RepoPolicy,
+        backend: &dyn Backend,
+        tier_cap: Option<Tier>,
+    ) -> RunOutcome {
         let machine = self.machine_for(repo);
         let resolver = |_: &str, _: Option<&str>| GreentopoVerdict::Active {
             adr: "ADR-0001".into(),
@@ -324,7 +337,7 @@ impl Fixture {
         };
         execute(&RunConfig {
             workspace: greenlift_admission::workspace::reuse::Workspace::Isolated,
-            tier_cap: None,
+            tier_cap,
             repo_dir: &self.repo,
             contract,
             repo_policy: repo,

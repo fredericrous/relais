@@ -1968,18 +1968,21 @@ mod tests {
         let uncapped = capped(&contract, &repo, Tier::Escalation, Tier::Escalation);
         let uncapped = expect_route(uncapped);
         assert_eq!(uncapped.tier, Tier::Escalation, "the learner's own pick");
-        let d = expect_route(capped(
+        let held_down = expect_route(capped(
             &contract,
             &repo,
             Tier::Implementation,
             Tier::Escalation,
         ));
-        assert_eq!(d.tier, Tier::Implementation);
-        assert_eq!(d.escalation_tier, Some(Tier::Escalation));
+        assert_eq!(held_down.tier, Tier::Implementation);
+        assert_eq!(held_down.escalation_tier, Some(Tier::Escalation));
         assert!(
-            d.reasons.iter().any(|reason| reason.id == "budget_cap"),
+            held_down
+                .reasons
+                .iter()
+                .any(|reason| reason.id == "budget_cap"),
             "{:?}",
-            d.reasons
+            held_down.reasons
         );
     }
 

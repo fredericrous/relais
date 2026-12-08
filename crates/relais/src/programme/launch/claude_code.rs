@@ -173,23 +173,7 @@ impl ClaudeCode {
     /// its name. Returns the session's pid.
     #[cfg(unix)]
     fn resume_detached(&self, resume: &Resume) -> io::Result<u32> {
-        let mut args: Vec<std::ffi::OsString> = vec![self.program.clone().into_os_string()];
-        for arg in [
-            "-p",
-            &resume.prompt,
-            "--resume",
-            &resume.session,
-            "--output-format",
-            "json",
-            "--permission-mode",
-            &resume.permission_mode,
-        ] {
-            args.push(arg.into());
-        }
-        if let Some(model) = &resume.model {
-            args.push("--model".into());
-            args.push(model.into());
-        }
+        let args = resume_argv(&self.program, resume);
         let files = resume.files();
         self.spawn_detached([&files[0], &files[1], &files[2]], args, |mut command| {
             for (name, _) in std::env::vars_os() {
@@ -213,6 +197,30 @@ impl ClaudeCode {
             "resuming a session detached is Unix only",
         ))
     }
+}
+
+/// The argv of a detached resume: `claude -p <prompt> --resume <session>
+/// --output-format json --permission-mode <mode>`, and `--model <model>`
+/// when the budget moves the driver (fleet-orchestrator t28).
+fn resume_argv(program: &Path, resume: &Resume) -> Vec<std::ffi::OsString> {
+    let mut args: Vec<std::ffi::OsString> = vec![program.as_os_str().to_owned()];
+    for arg in [
+        "-p",
+        &resume.prompt,
+        "--resume",
+        &resume.session,
+        "--output-format",
+        "json",
+        "--permission-mode",
+        &resume.permission_mode,
+    ] {
+        args.push(arg.into());
+    }
+    if let Some(model) = &resume.model {
+        args.push("--model".into());
+        args.push(model.into());
+    }
+    args
 }
 
 /// What [`ClaudeCode::resume`] resumes, and where its output goes.
@@ -373,4 +381,33 @@ fn create_result_file(path: &Path) -> io::Result<std::fs::File> {
         dir.create(parent)?;
     }
     options.open(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn resume_on(model: Option<&str>) -> Resume {
+        Resume {
+            session: "s-1".into(),
+            cwd: PathBuf::from("/tmp"),
+            prompt: "resume".into(),
+            permission_mode: "auto".into(),
+            output_stem: PathBuf::from("/tmp/s-1"),
+            model: model.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn a_resume_names_the_model_only_when_the_budget_moves_it() {
+        let program = Path::new("claude");
+        let plain = resume_argv(program, &resume_on(None));
+        assert!(!plain.iter().any(|arg| arg == "--model"), "{plain:?}");
+        let moved = resume_argv(program, &resume_on(Some("sonnet")));
+        let at = moved
+            .iter()
+            .position(|arg| arg == "--model")
+            .expect("--model");
+        assert_eq!(moved[at + 1], "sonnet");
+    }
 }

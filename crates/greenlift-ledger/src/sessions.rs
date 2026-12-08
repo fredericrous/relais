@@ -531,6 +531,6 @@ mod tests {
             "sess-2 is not named, sess-3 has no rows"
         );
         assert_eq!(by_session["sess-1"].0, MicroUsd::from_micros(2_000));
-        std::fs::remove_dir_all(&dir).ok();
+        std::fs::remove_dir_all(&dir).ok(); // a leftover temp dir fails nothing
     }
 }

@@ -79,7 +79,7 @@ pub struct Deployment {
 }
 
 fn set(env: &dyn Fn(&str) -> Option<String>, name: &str) -> Option<String> {
-    env(name).filter(|value| !value.trim().is_empty())
+    env(name).filter(|configured| !configured.trim().is_empty())
 }
 
 /// Reads the deployment from `env`, a lookup (no process environment in
@@ -92,13 +92,14 @@ pub fn deployment(env: &dyn Fn(&str) -> Option<String>) -> Deployment {
     } else {
         Billing::Notional
     };
-    let (billing, inferred) = match set(env, SPEND_ENV).as_deref().map(str::trim) {
+    let spend_kind = set(env, SPEND_ENV).map(|kind| kind.trim().to_ascii_lowercase());
+    let (billing, inferred) = match spend_kind.as_deref() {
         None => (inferred_billing, true),
         Some("real") => (Billing::Real, false),
         Some("notional") => (Billing::Notional, false),
         Some(other) => {
             warnings.push(format!(
-                "warning: {SPEND_ENV}=\"{}\" is not real|notional; using {} (inferred)",
+                "relais: warning: {SPEND_ENV}=\"{}\" is not real|notional; using {} (inferred)",
                 orchestrator::sanitize_reason(other),
                 inferred_billing.word()
             ));
@@ -119,7 +120,7 @@ pub fn deployment(env: &dyn Fn(&str) -> Option<String>) -> Deployment {
             Ok(micros) if micros >= 0 => micros,
             _ => {
                 warnings.push(format!(
-                    "warning: {name}=\"{}\" is not a number of micro-USD; using {default} (USD {:.2})",
+                    "relais: warning: {name}=\"{}\" is not a number of micro-USD; using {default} (USD {:.2})",
                     orchestrator::sanitize_reason(&text),
                     orchestrator::usd(default)
                 ));
@@ -168,6 +169,17 @@ impl Step {
             Self::Downshift => "downshift",
             Self::DownshiftAll => "downshift_all",
             Self::Over => "over",
+        }
+    }
+
+    /// The step in a person's words, for the status line.
+    pub fn describe(self) -> &'static str {
+        match self {
+            Self::Normal => "normal",
+            Self::Warn => "warning, at 70%",
+            Self::Downshift => "new tickets on sonnet, from 85%",
+            Self::DownshiftAll => "driver and event runs on sonnet, from 95%",
+            Self::Over => "spent, at 100%",
         }
     }
 
@@ -324,12 +336,14 @@ pub fn message(step: Step, pct: i64) -> String {
     }
 }
 
-/// One `budget_warn` or `budget_downshift` line.
-pub fn step_event(step: Step, spend: i64, deployment: &Deployment) -> serde_json::Value {
+/// One `budget_warn` or `budget_downshift` line; none for `normal`, which
+/// is never entered.
+pub fn step_event(step: Step, spend: i64, deployment: &Deployment) -> Option<serde_json::Value> {
+    let kind = step.event_kind()?;
     let pct = basis_points(spend, deployment.budget_micros) / 100;
-    serde_json::json!({
+    Some(serde_json::json!({
         "at": orchestrator::now_rfc3339(),
-        "kind": step.event_kind().unwrap_or("budget_warn"),
+        "kind": kind,
         "step": step.word(),
         "spend_micros": spend,
         "budget_micros": deployment.budget_micros,
@@ -338,7 +352,7 @@ pub fn step_event(step: Step, spend: i64, deployment: &Deployment) -> serde_json
         "billing": deployment.billing.word(),
         "message": message(step, pct),
         "next": next_move(step, deployment.billing),
-    })
+    }))
 }
 
 /// A model floor a ticket or a map sets: never move below it.
@@ -634,7 +648,7 @@ mod tests {
         let torn = Stored::Unreadable("eof".into());
         assert_eq!(advance(&torn, "d", Step::Warn), (Step::Warn, vec![]));
         let state = std::env::temp_dir().join(format!("relais-budget-torn-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&state);
+        let _ = std::fs::remove_dir_all(&state); // absent on a first run
         orchestrator::ensure_dir(&state).expect("dir");
         std::fs::write(state_path(&state), "{\"day\":").expect("write");
         assert!(matches!(read_state(&state), Stored::Unreadable(_)));
@@ -644,7 +658,7 @@ mod tests {
     #[test]
     fn the_record_round_trips_and_is_private() {
         let state = std::env::temp_dir().join(format!("relais-budget-rt-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&state);
+        let _ = std::fs::remove_dir_all(&state); // absent on a first run
         assert_eq!(read_state(&state), Stored::Absent);
         let record = State {
             day: "2026-12-08".into(),
@@ -695,9 +709,12 @@ mod tests {
         assert_eq!(
             bad.warnings,
             vec![format!(
-                "warning: {SPEND_ENV}=\"free\" is not real|notional; using notional (inferred)"
+                "relais: warning: {SPEND_ENV}=\"free\" is not real|notional; using notional (inferred)"
             )]
         );
+        let shouted = deployment(&env_of(&[(SPEND_ENV, "Real")]));
+        assert_eq!(shouted.billing, Billing::Real);
+        assert!(shouted.warnings.is_empty());
     }
 
     #[test]
@@ -721,8 +738,10 @@ mod tests {
                 warnings: Vec::new(),
             };
             for step in Step::ALL.into_iter().skip(1) {
-                let line =
-                    serde_json::to_string(&step_event(step, i64::MAX, &deployment)).expect("json");
+                let line = serde_json::to_string(
+                    &step_event(step, i64::MAX, &deployment).expect("entered"),
+                )
+                .expect("json");
                 assert!(line.len() < 512, "{} bytes: {line}", line.len());
                 assert!(!line.contains('\n'));
             }

@@ -88,50 +88,53 @@ fn key_line_in(frontmatter_lines: &[&str], key: &str) -> usize {
         .map_or(2, |index| index + 2)
 }
 
-/// A `due` value: a quoted `YYYY-MM-DD` string naming a real day. chrono's
-/// `%Y-%m-%d` also takes a signed or longer year and one-digit fields, so the
-/// day must print back as the exact text it was read from.
 /// `model_floor` and `budget_downshift` (t28), from a ticket's or a map's
-/// front matter. A wrong value is a problem on its own line and reads as
-/// unset.
+/// front matter, with a problem for each wrong value (on its own line; the
+/// key then reads as unset).
 fn parse_overrides(
     table: &toml::Table,
     file: &str,
     key_line: &dyn Fn(&str) -> usize,
-    problems: &mut Vec<Problem>,
-) -> crate::programme::budget::Overrides {
+) -> (crate::programme::budget::Overrides, Vec<Problem>) {
     use crate::programme::budget::{ModelFloor, Overrides};
+    let mut problems = Vec::new();
     let text = |key: &str| match table.get(key) {
         None => None,
         Some(toml::Value::String(text)) => Some(text.clone()),
         Some(other) => Some(other.to_string()),
     };
-    let model_floor = text("model_floor").and_then(|value| {
-        let floor = ModelFloor::parse(&value);
+    let model_floor = text("model_floor").and_then(|floor_name| {
+        let floor = ModelFloor::parse(&floor_name);
         if floor.is_none() {
             problems.push(problem(
                 file,
                 key_line("model_floor"),
-                format!("model_floor {value:?} is not one of {}", ModelFloor::NAMES),
+                format!(
+                    "model_floor {floor_name:?} is not one of {}",
+                    ModelFloor::NAMES
+                ),
             ));
         }
         floor
     });
     let never = match text("budget_downshift") {
         None => false,
-        Some(value) if value == "never" => true,
-        Some(value) => {
+        Some(downshift) if downshift == "never" => true,
+        Some(downshift) => {
             problems.push(problem(
                 file,
                 key_line("budget_downshift"),
-                format!("budget_downshift {value:?} is not \"never\""),
+                format!("budget_downshift {downshift:?} is not \"never\""),
             ));
             false
         }
     };
-    Overrides { model_floor, never }
+    (Overrides { model_floor, never }, problems)
 }
 
+/// A `due` value: a quoted `YYYY-MM-DD` string naming a real day. chrono's
+/// `%Y-%m-%d` also takes a signed or longer year and one-digit fields, so the
+/// day must print back as the exact text it was read from.
 fn parse_due(raw_due: &toml::Value) -> Result<chrono::NaiveDate, &'static str> {
     match raw_due {
         toml::Value::String(text) => chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d")
@@ -286,7 +289,8 @@ pub fn parse_ticket(id: &str, text: &str) -> (Option<Ticket>, Vec<Problem>) {
         (None, _) | (_, None) => None,
     };
 
-    let overrides = parse_overrides(&table, &file, &key_line, &mut problems);
+    let (overrides, override_problems) = parse_overrides(&table, &file, &key_line);
+    problems.extend(override_problems);
 
     let body = prose_lines(&lines, close + 1);
     let heading = body
@@ -468,7 +472,8 @@ fn parse_map_front_matter(lines: &[&str]) -> (MapMetadata, Option<Pause>, Overri
     };
     // Like a bad `pause`, a bad override is reported without voiding the
     // map's approval: it only reads as unset.
-    let overrides = parse_overrides(&table, MAP_FILE, &key_line, &mut problems);
+    let (overrides, override_problems) = parse_overrides(&table, MAP_FILE, &key_line);
+    problems.extend(override_problems);
     (metadata, pause, overrides, problems)
 }
 

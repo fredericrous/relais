@@ -36,22 +36,15 @@ use relais::runner::Terminal;
 use relais::shared_state::SharedState;
 use std::path::Path;
 
-/// Why this `relais run` must not start, if it must not: it comes from the
-/// relais plugin, whose session said hello recently, on a Claude Code the
-/// plugin supports. `installed` is what `claude --version` printed;
-/// `probe_failure` is why the probe could not say, when it could not. A
-/// probe that merely timed out leaves the version unchecked: one warning
-/// on stderr under `command`'s name, and the run goes on if the hello is
-/// fresh.
 /// What a capped run prints when it holds its ticket on the budget: under
-/// 80 columns, plain text.
-const BUDGET_HELD_LINE: &str = "held: budget cap; retry after 00:00 UTC";
+/// 80 columns, plain text, and who acts next.
+const BUDGET_HELD_LINE: &str = "held: budget cap reached; the driver relaunches after 00:00 UTC";
 
 /// `RELAIS_BUDGET_CAP`: the tier a programme launched this session under
 /// (`implementation`). Any other value is a warning and no cap: a typo must
 /// not stop a run.
-fn budget_cap(value: Option<&str>) -> Option<greenlift_policy::policy::Tier> {
-    match value.map(str::trim) {
+fn budget_cap(cap_env: Option<&str>) -> Option<greenlift_policy::policy::Tier> {
+    match cap_env.map(str::trim) {
         None | Some("") => None,
         Some(budget::CAP_TIER) => Some(greenlift_policy::policy::Tier::Implementation),
         Some(other) => {
@@ -65,6 +58,13 @@ fn budget_cap(value: Option<&str>) -> Option<greenlift_policy::policy::Tier> {
     }
 }
 
+/// Why this `relais run` must not start, if it must not: it comes from the
+/// relais plugin, whose session said hello recently, on a Claude Code the
+/// plugin supports. `installed` is what `claude --version` printed;
+/// `probe_failure` is why the probe could not say, when it could not. A
+/// probe that merely timed out leaves the version unchecked: one warning
+/// on stderr under `command`'s name, and the run goes on if the hello is
+/// fresh.
 pub(crate) fn run_refusal(
     command: &str,
     gate: &dyn Gate,
@@ -628,10 +628,16 @@ pub(crate) fn run_command(
     }
     let run_dir = artifacts_dir.join(outcome.run_id());
     if tier_cap.is_some() {
-        let escalated = ledger
-            .escalation_attempted(&outcome.run_id)
-            .unwrap_or(false);
-        if relais::runner::budget_held(true, &outcome.terminal, escalated) {
+        // An unread ledger cannot show the climb: no hold line, so the
+        // ticket's failure goes to a model run as an ordinary held end.
+        let escalated = match ledger.escalation_attempted(&outcome.run_id) {
+            Ok(escalated) => escalated,
+            Err(error) => {
+                eprintln!("relais run: escalation unread ({error}); not a budget hold");
+                false
+            }
+        };
+        if escalated && relais::runner::ends_in_budget_hold(&outcome.terminal) {
             // Beside the terminal line, on stderr: the run keeps its exit
             // code, and the ticket session reports `HELD budget`.
             eprintln!("{BUDGET_HELD_LINE}");

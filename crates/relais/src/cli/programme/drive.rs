@@ -967,15 +967,12 @@ impl Pass<'_> {
         Ok(())
     }
 
-    /// Deletes the launch records of closed tickets once they are older than
-    /// the spend ceiling reads and nothing is left to read from them: a
-    /// `DONE` whose run has not started keeps its record for the next pass.
     /// A launch that reported `HELD budget` while its ticket is open: the
     /// ticket waits for a later UTC day than the one the hold was first seen
     /// on, then starts again once on its branch; a second budget hold in a
     /// row is an ordinary `held` event. True when the row is dealt with.
     fn held_on_budget(&mut self, row: &LaunchRow) -> bool {
-        let report = row.report.as_ref().map(|r| r.text.as_str());
+        let report = row.report.as_ref().map(|report| report.text.as_str());
         let held = row.state == drive::RowState::Held
             && self.open.contains(&row.ticket)
             && report.is_some_and(budget::held_on_budget);
@@ -1037,9 +1034,8 @@ impl Pass<'_> {
         {
             return;
         }
-        if let Err(error) = self.events.write(&self.store_path) {
-            self.warn(format!("could not write events.json: {error}"));
-        }
+        // The line first, then the memo: a crash between them repeats the
+        // line and never loses it.
         self.append_budget(json!({
             "at": relais::programme::orchestrator::now_rfc3339(),
             "kind": "budget_downshift_skipped",
@@ -1049,6 +1045,9 @@ impl Pass<'_> {
             "held_by": file,
             "model": model,
         }));
+        if let Err(error) = self.events.write(&self.store_path) {
+            self.warn(format!("could not write events.json: {error}"));
+        }
         self.report
             .say(format!("{subject}: budget downshift held back by {file}"));
     }
@@ -1062,6 +1061,9 @@ impl Pass<'_> {
         }
     }
 
+    /// Deletes the launch records of closed tickets once they are older than
+    /// the spend ceiling reads and nothing is left to read from them: a
+    /// `DONE` whose run has not started keeps its record for the next pass.
     fn forget_closed(&mut self) {
         let launches = record::launches_dir(&self.state_dir);
         for (session_id, ticket, launched_at) in std::mem::take(&mut self.over) {
