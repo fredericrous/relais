@@ -111,7 +111,7 @@ the new resume. Named in the Resolution; no new field for it.
 
 ## Phases
 
-- [ ] Phase 1 — the ledger reads a bound per session and the measure
+- [x] Phase 1 — the ledger reads a bound per session and the measure
   counts resumed sessions. `orchestration_spend_by_session_bounded`,
   `…_since` on top of it, tested with rows just before and after two
   bounds, a `.364Z` row against a bare-second bound, and an empty list:
@@ -123,7 +123,7 @@ the new resume. Named in the Resolution; no new field for it.
   `crates/relais/src/cli/orchestrator/resumed.rs`. The dedup, resumed
   sessions chained into `groups` for import, `measure` on the bounded
   query: `crates/relais/src/cli/orchestrator.rs`
-- [ ] Phase 2 — the ticket's Resolution, `status = "closed"`, `gist:`:
+- [x] Phase 2 — the ticket's Resolution, `status = "closed"`, `gist:`:
   `docs/programmes/fleet-orchestrator/t33-count-resumed-session-spend.md`
 
 ## Verification
@@ -138,5 +138,20 @@ the new resume. Named in the Resolution; no new field for it.
 | no spend | stamp of a session with no rows today | adds 0, no median |
 | piloted | `relais orchestrator start` path on a scratch `RELAIS_STATE_DIR` with a stamp naming a real resumed session id (its transcript's id) | `spend.json` total and the printed `last spend USD` include that session's rows after `first_at`; a broken stamp gives one stderr line |
 | suite | `cargo test -p relais orchestrator` and `-p greenlift-ledger sessions` | green |
+
+## Outcome
+
+| Check | Observed |
+|---|---|
+| ledger bounds | `spend_by_session_bounded_counts_each_session_from_its_own_bound`: per-session bounds, `.364Z` in and `:31.999Z` out of a `:32` bound, empty list empty: pass |
+| resumed list | `lists_root_and_driver_stamps_from_their_first_resume` (lock, staging, orphan skipped), `a_broken_stamp_is_one_line_and_no_session`, `a_stamp_older_than_two_days_is_left_out`: pass |
+| bound clamp | yesterday's `first_at` gives `2026-12-09T00:00:00`: pass |
+| dedup | `a_resumed_session_that_was_also_launched_counts_once_from_midnight`: pass |
+| missing dir | `missing_directories_are_no_sessions_and_silent`: pass |
+| no spend / median | `a_resumed_session_is_never_estimated_nor_a_sample`; pilot: no-transcript stamp adds 0, no line, complete: pass |
+| piloted | scratch state, tick then `orchestrator start`: 1481674 micros = 24 ledger rows after 06:40, `last spend USD 1.48`; broken stamp one line, `complete: false`: pass |
+| suite | `cargo test -p greenlift-ledger spend_by_session` 2 ok; `-p relais --lib budget::` 16 ok; `--bin relais orchestrator` 12 ok |
+
+Decision log: body grew ×1.38 past the ×1.25 bound in round 1; every addition fixed a high or a wrong statement, so it stayed edits (programme drive, no person to ask). Carried findings were done in code: `resumed.rs` reads stamps itself (`read_stamp` drops the cause), resume rows are excluded from median samples, the pilot runs the tick before `start`, no-rows is silent.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix,codex body-sha=b355693c763e -->
