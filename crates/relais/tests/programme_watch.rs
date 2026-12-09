@@ -1395,7 +1395,9 @@ fn past_downshift_all_the_root_runs_move_to_the_cheaper_model() {
 
 impl World {
     /// A waiting headless session handed to its model run, whose fake run
-    /// has ended. Returns the run's id and the root store's runs directory.
+    /// has ended. Its wait began 25 h ago (the line's `at`; the file is
+    /// fresh, so the tick still sees it). Returns the run's id and the root
+    /// store's runs directory.
     fn ended_wait_run(&mut self) -> Option<(String, PathBuf)> {
         let pid = self.detached_pid()?;
         let start = greenlift_core::procs::start_time(pid).expect("start time");
@@ -1403,8 +1405,9 @@ impl World {
         let dir = self.state.join("sessions");
         std::fs::create_dir_all(&dir).expect("sessions dir");
         let line = serde_json::json!({
-            "at": now(), "state": "waiting", "kind": "permission_prompt", "pid": pid,
-            "procStart": start, "cwd": self.root.join("alpha"), "entrypoint": "sdk-cli",
+            "at": now() - 25 * 3600, "state": "waiting", "kind": "permission_prompt",
+            "pid": pid, "procStart": start, "cwd": self.root.join("alpha"),
+            "entrypoint": "sdk-cli",
         });
         std::fs::write(dir.join(format!("{}.state", self.s())), format!("{line}\n"))
             .expect("state");
@@ -1531,10 +1534,31 @@ fn a_wait_run_that_ends_held_appends_one_wait_held_line() {
         (now() - at.timestamp()).abs() < 60,
         "at is the harvest's time"
     );
+    assert!(
+        line["wait_at"].as_i64().expect("wait_at") <= now() - 25 * 3600 + 60,
+        "the wait's own time, 25 h old"
+    );
     assert_eq!(world.wait_entry().1["emitted"], true);
     assert!(world.log().contains(" - held wait "), "{}", world.log());
 
+    // A wait 25 h old still pages: freshness reads the harvest's `at`.
+    let today = chrono::Utc::now();
+    let page = relais::programme::notify::page_of(&line, today).expect("a page");
+    assert_eq!(page.identity, format!("wait_held {event}"));
+    assert!(page
+        .text
+        .starts_with(&format!("HELD WAIT {} - needs a secret\n", world.s())));
+    let mut digest = relais::programme::notify::DigestInput {
+        day: today.format("%Y-%m-%d").to_string(),
+        ..Default::default()
+    };
+    digest.add_events(std::slice::from_ref(&line));
+    assert_eq!(digest.held, [format!("wait {}", world.s())]);
+
+    // Running again, the kill switch lifted: nothing more.
+    std::fs::remove_file(world.state.join("orchestrator/stop.json")).expect("lift");
     let (out, _) = world.watch_all(&["--end-dead", "--resume"], None);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     assert!(!text(&out.stderr).contains("held wait"), "said once");
     assert_eq!(world.events_jsonl(), first, "appended once");
 }

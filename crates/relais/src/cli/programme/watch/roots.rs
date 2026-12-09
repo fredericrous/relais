@@ -148,8 +148,15 @@ fn page_held_waits(pass: &RootTick<'_>) -> Vec<Action> {
         let Some((session, wait_at)) = roots::parse_wait_key(key) else {
             continue;
         };
-        let Ok(bytes) = std::fs::read(record::result_path(&runs, &entry.session)) else {
-            continue;
+        let result = record::result_path(&runs, &entry.session);
+        let bytes = match std::fs::read(&result) {
+            Ok(bytes) => bytes,
+            // Not written: the run left no end to judge.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                actions.push(pass_failed(format!("{}: {error}", result.display())));
+                continue;
+            }
         };
         let Some(report) = session::read_result(&bytes, &entry.session).report else {
             continue;
@@ -656,37 +663,36 @@ fn skip_once(state_dir: &Path, key: &str) -> bool {
     }
 }
 
-/// The wait runs' model, resolved once: a bad setting is said once and
-/// holds back only the wait runs. (A run id that cannot be drawn fails per
-/// candidate, deliberately: it is retried like a spawn.)
-fn wait_model(
+/// The wait runs' model, resolved once (`None` with no wait run among the
+/// candidates), or the bad setting's error.
+fn resolve_wait_model(
     pass: &RootTick<'_>,
-    candidates: &mut Vec<Candidate>,
-    actions: &mut Vec<Action>,
-) -> Option<String> {
+    candidates: &[Candidate],
+) -> Result<Option<String>, String> {
     let waits = candidates
         .iter()
         .any(|candidate| matches!(candidate.purpose, Purpose::Wait { .. }));
     if !waits {
-        return None;
+        return Ok(None);
     }
     let env = |name: &str| std::env::var(name).ok();
-    match drive::model_for(EventKind::Waiting, &env) {
-        Ok(model) => {
-            Some(budget::moved_model(pass.budget_step, &model, &budget::Resolved::default()).0)
-        }
-        Err(error) => {
-            actions.push(pass_failed(format!("no model for the wait runs: {error}")));
-            candidates.retain(|candidate| matches!(candidate.purpose, Purpose::Relay));
-            None
-        }
-    }
+    let model = drive::model_for(EventKind::Waiting, &env).map_err(|error| error.to_string())?;
+    Ok(Some(
+        budget::moved_model(pass.budget_step, &model, &budget::Resolved::default()).0,
+    ))
 }
 
 /// The relay starts and wait runs, under the root store's lock and caps.
 fn start_runs(pass: &RootTick<'_>, judged: &[Judged], relays: &[Relay]) -> Vec<Action> {
     let (mut candidates, mut actions) = candidates(pass, judged, relays);
-    let wait_model = wait_model(pass, &mut candidates, &mut actions);
+    // A bad model setting is said once and holds back only the wait runs.
+    // (A run id that cannot be drawn fails per candidate, deliberately: it
+    // is retried like a spawn.)
+    let wait_model = resolve_wait_model(pass, &candidates).unwrap_or_else(|error| {
+        actions.push(pass_failed(format!("no model for the wait runs: {error}")));
+        candidates.retain(|candidate| matches!(candidate.purpose, Purpose::Relay));
+        None
+    });
     if candidates.is_empty() {
         // Nothing capped this pass: a cap that comes back is said again.
         say_once(pass.state_dir, "capped.txt", &[], "");
