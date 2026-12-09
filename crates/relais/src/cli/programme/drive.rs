@@ -1207,6 +1207,13 @@ fn eligible(root: &Path, state_dir: &Path) -> Result<(Vec<Target>, Vec<String>),
                             .map(|note| format!("{}: {note}", repo.display())),
                     );
                 }
+                // Skipped for lack of file descriptors: no note says so.
+                problems.extend(listed.out_of_files.iter().map(|dir| {
+                    format!(
+                        "{}: git failed: too many open files; skipped",
+                        dir.display()
+                    )
+                }));
                 found.extend(listed.found);
             }
             Err(error) => problems.push(format!("{}: {error}", repo.display())),

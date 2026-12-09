@@ -371,9 +371,12 @@ pub fn soft_open_file_limit() -> Option<u64> {
         };
         // SAFETY: `getrlimit` writes one `rlimit` through a valid pointer.
         let read = unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) };
-        #[allow(
-            clippy::useless_conversion,
-            reason = "rlim_t is narrower than u64 on some 32-bit targets"
+        #[cfg_attr(
+            target_pointer_width = "64",
+            expect(
+                clippy::useless_conversion,
+                reason = "rlim_t is u64 here, narrower on some 32-bit targets"
+            )
         )]
         let soft = u64::from(limit.rlim_cur);
         (read == 0 && limit.rlim_cur != libc::RLIM_INFINITY).then_some(soft)

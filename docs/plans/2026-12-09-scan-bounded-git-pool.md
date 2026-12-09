@@ -158,6 +158,10 @@ repository) takes 0.42–0.54 s over five runs at `ulimit -n 1048576`.
   `out_of_files_error` for tests), not in relais with its own `libc`
   dependency: the module-cycles gate allows a platform API in `procs.rs`
   only. `crates/relais/Cargo.toml` is unchanged.
+- 2026-12-09 (implementation) — the drive pass (`cli/programme/drive.rs`
+  `eligible`) names each `out_of_files` directory as a problem: it built
+  its problems from `notes`, where those no longer appear. `watch` and the
+  session-start hook never printed `notes`; no change there.
 - 2026-12-09 (implementation) — at ulimit 64 `next` takes 2.9× the
   unbounded time (the gate gives 2 permits); 256, the case reported, is
   faster than unbounded. Accepted: a slower answer replaces a wrong one.
@@ -204,6 +208,10 @@ repository) takes 0.42–0.54 s over five runs at `ulimit -n 1048576`.
   --no-fetch` at 64: 46 rows, equal to the unbounded run's, exit 0. Hook:
   median 1.026 s new against 1.014 s for 0.107.0 (ten interleaved rounds,
   same 3583-byte output).
+  Rerun on the final tree (after the `procs.rs` move and the drive fix):
+  256, 128, 64 and 20 again exit 0 with no `os error 24` and stdout equal
+  to unbounded; at 13 one repository was skipped this time, one summary
+  line, exit 0 (the `--from` programme loaded, so `next` answers).
 - `cargo clippy -p relais --all-targets -- -D warnings` and
   `cargo test -p relais` pass (the pre-commit gate).
   → observed: `cargo clippy -p relais --all-targets -- -D warnings` clean;
