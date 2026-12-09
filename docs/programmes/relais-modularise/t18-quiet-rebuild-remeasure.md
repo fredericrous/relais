@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "done"
+status = "closed"
 blocked_by = []
 due = "2026-12-02"
 repos = ["relais"]
