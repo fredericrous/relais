@@ -30,13 +30,16 @@ The inbox line (2026-11-24) asked `next --claim` to read the board's
 - `next --claim` is deprecated and reserves nothing: it prints one warning
   and lists the drive (`cli/programme.rs`, `next_command`). The driver now
   reserves each ticket with `relais programme claim`.
-- `claim` asks `greenbelay board --repo <r>… --ticket <key> --json` once
-  before it takes a ticket (`plan_holder`, ADR-0091). A live plan on any
-  branch that is not the ticket's own `prog/<slug>/<id>` and whose
-  `ticket:` names the key makes `claim` exit 3 with an `is held by` line.
-  That is the "live owner on a non-`prog/` branch" case. When greenbelay
-  is absent, too old, slow or unreadable, `claim` prints one line and goes
-  on under today's rule.
+- Unless it is run with `--steal`, the ticket's own branch exists, or this
+  session already holds the claim, `claim` asks `greenbelay board --repo
+  <r>… --ticket <key> --json` once before it takes a ticket (`plan_holder`,
+  ADR-0091). An active or done plan on an unmerged branch that is not the
+  ticket's own `prog/<slug>/<id>`, and whose `ticket:` names the key, makes
+  `claim` exit 3 with an `is held by` line. That covers a session on a
+  non-`prog/` branch whose plan names the ticket, which a worktree-task
+  plan always does (`ticket:` front matter). When greenbelay is absent, too
+  old, slow or unreadable, `claim` prints one line and goes on under
+  today's rule.
 - The board's `owner` gives no safe key to skip on. Its `name` is the
   session's SendMessage name, free text (greenbelay t02, `owner claim
   --name`). Matching `<slug>/<id>` against it would hold a ticket on a
@@ -52,13 +55,19 @@ The inbox line (2026-11-24) asked `next --claim` to read the board's
 
 Tests: `tests/programme_claims.rs`:
 `a_plan_on_another_branch_holds_the_ticket_and_claim_exits_3_with_the_holder_line`,
+`a_pointer_with_the_same_plan_id_is_exempt_and_another_plan_id_holds`,
 `the_sessions_own_worktree_and_its_own_claim_are_never_a_holder`,
 `an_empty_board_lets_the_claim_through_and_steal_never_asks`,
-`a_board_that_cannot_answer_prints_one_line_and_the_claim_goes_on` and
+`a_board_that_cannot_answer_prints_one_line_and_the_claim_goes_on`,
+`entries_without_a_tickets_field_are_not_an_answer` and
 `a_bad_board_timeout_warns_and_a_slow_board_is_stopped_at_the_deadline_with_no_orphan`.
 Re-run on origin/main a5d16dad5 (2026-12-09): `cargo test -p relais --test
-programme_claims -- board holder plan_on`, 8 passed.
+programme_claims -- board holder plan_on`, 8 passed. Five of those are the
+board tests above; the other three are paused-map tests whose names hold
+"holder".
 
-Follow-up, not filed (outside this ticket's repos): when a worktree owner
-should hold a ticket with no plan, greenbelay's owner record needs a ticket
-key that the board's `--ticket` filter also matches.
+Left open: a worktree with a live owner on a non-`prog/` branch and no plan
+naming the ticket is not refused. Closing it needs a ticket key on
+greenbelay's owner record that `board --ticket` also matches, which is a
+greenbelay change. It is reported to the driver as a follow-up, to be filed
+in greenbelay's follow-ups map.
