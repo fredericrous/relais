@@ -264,6 +264,8 @@ repository) takes 0.42–0.54 s over five runs at `ulimit -n 1048576`.
 ## Implementation review
 Round 1: implementation-review rework (a process-wide `OnceLock` gate, three rule nits); backend, rust, unix, tui approve-with-changes.
 Round 2, on c2d30b26c (gate passed explicitly): implementation-review, backend, rust, unix approve-with-changes, tui approve; no blocker.
+Round 3 after rebase (cf2f308d): all approve-with-changes; fixed: `directories` wording, remedy, docs, retry test, duplicate helper.
+Delta on 5082e3f8: backend, unix, tui approve; implementation-review, rust approve-with-changes, lows. deliberate: `run_git` test seam kept, helpers take no `run`.
 Carried: the `/dev/fd` fallback and a threaded EMFILE run are covered by the pilot only; `watch` and the hook still print no notes.
 
 ## Outcome
