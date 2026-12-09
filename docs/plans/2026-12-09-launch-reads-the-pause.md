@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/t30-launch-reads-the-pause
 repos: [relais]
 adrs: []
@@ -76,7 +76,7 @@ running on the ticket keeps its claim: a pause stops new work only.
   exit 8; the claim then ends at its 8 h hold.
 
 ## Phases
-- [ ] Phase 1 — `launch_command` destructures `Loaded.paused` and, after the open-ticket
+- [x] Phase 1 — `launch_command` destructures `Loaded.paused` and, after the open-ticket
   check and before the kill switch (and before `state`/`store` move into `Target`), calls a helper that releases the driver's own claim through
   `release_claim`, prints `paused_line`, returns `CliOutcome::NeedsDecision`;
   tests in `crates/relais/tests/programme_launch.rs`; the SPEC pause sentence
@@ -119,15 +119,51 @@ running on the ticket keeps its claim: a pause stops new work only.
     0, the fake ran);
   - paused map, ticket not open: exit 2 (usage error), no `is paused` line;
   - paused map with the kill switch set: exit 8 (not 3), `released the claim of` shows, the fake did not run.
+  - (added at the implementation review) the programme lock held: three
+    stderr lines, the pause line first, `relais: warning: could not release
+    the claim of sess-driver` second, no `released` on the third, the driver
+    still holds t2.
+  → observed: `cargo test -p relais --test programme_launch` 17 passed, 0
+  failed on `a74cf3be0`, the seven pause cases among them
+  (`a_paused_map_starts_nothing_and_releases_the_drivers_claim`,
+  `a_paused_map_leaves_another_sessions_claim_alone`,
+  `a_paused_map_with_no_claim_starts_nothing`,
+  `a_paused_map_still_refuses_a_closed_ticket_as_usage`,
+  `a_pause_wins_over_a_stopped_orchestrator`,
+  `a_failed_release_keeps_the_pause_line_first_and_says_nothing_released`,
+  `a_lifted_pause_launches_as_before`); 16 passed on `494d9264c` before the
+  failed-release case was added.
 - The SPEC pause sentence names `launch` beside `claim`. The skill's
   "Drive a programme" section (the tick drives; there is no driver-session
   exit list any more) says, in its by-hand `claim` then `launch` bullet, that
   `launch` on a held pause exits 8, starts nothing and releases the claim of
   the driver it names when that driver holds it; launch again once the pause
-  lifts.
+  lifts. → observed: SPEC's pause sentence names `launch` (exit 8, the same
+  line) and its kill-switch sentence says a held pause is read first; the
+  skill's bullet naming `relais programme claim` then `launch` says both exit
+  8 on a paused map.
 - Phase 1: `cargo clippy -p relais --all-targets -- -D warnings` and
-  `cargo test -p relais` pass.
-- Piloted: the built binary on a scratch repository: approve the map, `programme claim` t2 as the driver, add `pause = { reason, until = "2999-01-01" }`, run `programme launch`. Expect exit 8, empty stdout, stderr `… is paused: … (until 2999-01-01)` then `nothing started; released the claim of <driver>`, and `programme session` naming no ticket.
+  `cargo test -p relais` pass. → observed: the pre-commit gate of
+  `494d9264c` and of `a74cf3be0` (cargo fmt, clippy, cargo test: 32 checks)
+  passed; the first try of `494d9264c` failed on cargo fmt alone, fixed by
+  `cargo fmt -p relais`.
+- Piloted: the built binary on a scratch repository: approve the map, `programme claim` t2 as the driver, add `pause = { reason, until = "2999-01-01" }`, run `programme launch`. Expect exit 8, empty stdout, stderr `… is paused: … (until 2999-01-01)` then `nothing started; released the claim of <driver>`, and `programme session` naming no ticket. → observed: claim exit 0;
+  launch exit 8; stderr `p is paused: pilot (until 2999-01-01)` then
+  `relais: repo p t2: nothing started; released the claim of pilot-driver; do
+  not retry until the pause lifts`; `programme session` printed
+  `{"programme":null,"reason":"none"}`; no launches directory.
 - Phase 1: `relais programme check docs/programmes/fleet-orchestrator` exits 0.
+  → observed: exit 0 in the worktree with the Resolution written.
+
+## Outcome
+Done in one PR. `launch` refuses a paused map with exit 8, `claim`'s pause
+line first, and releases the driver's own claim; the feature's Rules name it.
+
+## Implementation review
+- implementation-review (opus): round 1 approve-with-changes; stop assertion and feature Rule fixed; Phase tick and observed rows fixed here; delta approve-with-changes, closing items only.
+- backend (sonnet): approve-with-changes, failed-release test added; claim kind kept deliberate: matches the failed-launch path; delta approve.
+- lang:rust (sonnet): approve; unix (sonnet): approve; both carried by ancestry to `a74cf3be0`.
+- tui (sonnet): approve-with-changes; deliberate: line 2 keeps fact then instruction, line 1 carries the reason; delta approve.
+- About 330k tokens and 4 min of review across both rounds.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix,codex body-sha=37c684e5b1f1 -->
