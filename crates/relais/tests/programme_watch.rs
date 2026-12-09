@@ -131,6 +131,8 @@ impl World {
         }
         command
             .env("RELAIS_STATE_DIR", &self.state)
+            // The host's ANTHROPIC_API_KEY must not make the spend real.
+            .env("RELAIS_ORCHESTRATOR_SPEND", "notional")
             .env("CLAUDE_CONFIG_DIR", &self.config)
             // The clear-relay logs (t21) are read under it: never the host's.
             .env("XDG_STATE_HOME", self.root.join("xdg"))
@@ -1398,10 +1400,6 @@ fn past_downshift_all_the_root_runs_move_to_the_cheaper_model() {
 /// the step with one `budget_lift` and records today's total for the pace.
 #[test]
 fn a_window_step_carried_past_midnight_lifts_when_the_tick_measures_it() {
-    if std::env::var_os("ANTHROPIC_API_KEY").is_some() {
-        eprintln!("skipped: ANTHROPIC_API_KEY makes the spend real");
-        return;
-    }
     let world = World::new("budget-window");
     let orchestrator = world.state.join("orchestrator");
     std::fs::create_dir_all(&orchestrator).expect("dir");

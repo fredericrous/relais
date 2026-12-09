@@ -149,9 +149,12 @@ pub fn deployment(env: &dyn Fn(&str) -> Option<String>) -> Deployment {
                 "relais: warning: {name} is ignored on notional spend; set {WINDOW_ENV} or {WEEKLY_ENV}"
             ));
         }
+        let (window_micros, window_warning) = positive(env, WINDOW_ENV, DEFAULT_WINDOW_MICROS);
+        let (week_micros, week_warning) = positive(env, WEEKLY_ENV, DEFAULT_WEEKLY_MICROS);
+        warnings.extend(window_warning.into_iter().chain(week_warning));
         let windows = Windows {
-            window_micros: positive(env, WINDOW_ENV, DEFAULT_WINDOW_MICROS, &mut warnings),
-            week_micros: positive(env, WEEKLY_ENV, DEFAULT_WEEKLY_MICROS, &mut warnings),
+            window_micros,
+            week_micros,
         };
         return Deployment {
             billing,
@@ -185,27 +188,27 @@ pub fn deployment(env: &dyn Fn(&str) -> Option<String>) -> Deployment {
     }
 }
 
-/// A window figure from `env`: a positive number of micro-USD, else a
-/// warning and `default` (a zero window would be spent by any spend).
+/// A window figure from `env`: a positive number of micro-USD, else
+/// `default` and the warning that says so (a zero window would be spent by
+/// any spend).
 fn positive(
     env: &dyn Fn(&str) -> Option<String>,
     name: &str,
     default: i64,
-    warnings: &mut Vec<String>,
-) -> i64 {
+) -> (i64, Option<String>) {
     let Some(text) = set(env, name) else {
-        return default;
+        return (default, None);
     };
     match text.trim().parse::<i64>() {
-        Ok(micros) if micros > 0 => micros,
-        _ => {
-            warnings.push(format!(
+        Ok(micros) if micros > 0 => (micros, None),
+        Ok(_) | Err(_) => (
+            default,
+            Some(format!(
                 "relais: warning: {name}=\"{}\" is not a positive number of micro-USD; using {default} (USD {:.2})",
                 orchestrator::sanitize_reason(&text),
                 orchestrator::usd(default)
-            ));
-            default
-        }
+            )),
+        ),
     }
 }
 
@@ -459,6 +462,15 @@ pub fn current_step(state_dir: &Path, day: &str, now: DateTime<Utc>) -> Step {
 pub fn in_force(stored: &Stored, day: &str, now: DateTime<Utc>) -> Step {
     match stored {
         Stored::Read(state) if state.day == day => state.step,
+        Stored::Read(_) | Stored::Absent | Stored::Unreadable(_) => window_in_force(stored, now),
+    }
+}
+
+/// The window step a stored record still holds at `now`: its window step
+/// while the window has not rolled past its write, a downshift when its time
+/// cannot be read or the record is unreadable, else `normal`.
+pub fn window_in_force(stored: &Stored, now: DateTime<Utc>) -> Step {
+    match stored {
         Stored::Read(state) if state.window_step > Step::Normal => {
             match state.at.as_deref().and_then(parse_at) {
                 Some(at) if within_window(at, now) => state.window_step,
@@ -517,13 +529,18 @@ pub fn week_pace(days: &BTreeMap<String, i64>, today: NaiveDate, week_micros: i6
     }
 }
 
-/// `days` with today's total set and the days older than [`DAYS_KEPT`]
-/// dropped (by the key's date; an unparsable key is dropped).
+/// `days` with today's total set, never below what it recorded (a tick
+/// that could not import a session reads lower), and the days older than
+/// [`DAYS_KEPT`] dropped (by the key's date; an unparsable key is dropped).
 pub fn record_day(
     days: &BTreeMap<String, i64>,
     today: NaiveDate,
     micros: i64,
 ) -> BTreeMap<String, i64> {
+    let key = today.format("%Y-%m-%d").to_string();
+    let micros = days
+        .get(&key)
+        .map_or(micros, |recorded| micros.max(*recorded));
     let oldest = today - Duration::days(DAYS_KEPT - 1);
     let mut kept: BTreeMap<String, i64> = days
         .iter()
@@ -532,7 +549,7 @@ pub fn record_day(
         })
         .map(|(day, micros)| (day.clone(), *micros))
         .collect();
-    kept.insert(today.format("%Y-%m-%d").to_string(), micros);
+    kept.insert(key, micros);
     kept
 }
 
@@ -749,29 +766,28 @@ pub fn cause_message(step: Step, cause: Cause, pct: i64, spend: i64, budget: i64
     }
 }
 
-/// The `budget_lift` line of a step that fell, information only: the window
-/// rolled past the spend that raised it (the week's part never falls within
-/// a day, and only the window's carries past midnight), or a person's new
-/// ceiling for the day measured the week's part again.
-pub fn lift_event(from: Step, to: Step, by_ceiling: bool, billing: Billing) -> serde_json::Value {
-    let message = lift_message(from, to, by_ceiling);
+/// The `budget_lift` line of a step that fell, information only, by `why`:
+/// the window rolled past the spend that raised it (the week's part never
+/// falls within a day, and only the window's carries past midnight), or a
+/// person's new ceiling for the day measured the week's part again.
+pub fn lift_event(from: Step, to: Step, why: Cause, billing: Billing) -> serde_json::Value {
+    let message = lift_message(from, to, why);
     serde_json::json!({
         "at": orchestrator::now_rfc3339(),
         "kind": "budget_lift",
         "step": to.word(),
         "from": from.word(),
-        "window": if by_ceiling { Cause::Week.word() } else { Cause::Window.word() },
+        "window": why.word(),
         "billing": billing.word(),
         "message": message,
     })
 }
 
 /// `5-hour window rolled: downshift -> warn`, or `new ceiling for today: …`.
-pub fn lift_message(from: Step, to: Step, by_ceiling: bool) -> String {
-    let why = if by_ceiling {
-        "new ceiling for today"
-    } else {
-        "5-hour window rolled"
+pub fn lift_message(from: Step, to: Step, why: Cause) -> String {
+    let why = match why {
+        Cause::Window => "5-hour window rolled",
+        Cause::Week | Cause::Day => "new ceiling for today",
     };
     format!("{why}: {} -> {}", from.word(), to.word())
 }
@@ -1289,8 +1305,13 @@ mod tests {
                     assert!(line.len() < 512, "{} bytes: {line}", line.len());
                 }
             }
-            let lift = serde_json::to_string(&lift_event(Step::Over, Step::Normal, false, billing))
-                .expect("json");
+            let lift = serde_json::to_string(&lift_event(
+                Step::Over,
+                Step::Normal,
+                Cause::Window,
+                billing,
+            ))
+            .expect("json");
             assert!(lift.len() < 512, "{} bytes: {lift}", lift.len());
         }
     }
@@ -1316,7 +1337,7 @@ mod tests {
             lifted: outcome.lifted.clone(),
             days: match stored {
                 Stored::Read(state) => state.days.clone(),
-                _ => BTreeMap::new(),
+                Stored::Absent | Stored::Unreadable(_) => BTreeMap::new(),
             },
             warned: None,
         })
@@ -1349,7 +1370,7 @@ mod tests {
         assert_eq!(rolled.fell_from, Some(Step::Downshift));
         assert!(rolled.entered.is_empty());
         assert_eq!(
-            lift_message(Step::Downshift, Step::Normal, false),
+            lift_message(Step::Downshift, Step::Normal, Cause::Window),
             "5-hour window rolled: downshift -> normal"
         );
     }
@@ -1455,14 +1476,15 @@ mod tests {
 
     #[test]
     fn a_window_raised_before_midnight_holds_until_it_rolls() {
-        let stored = Stored::Read(State {
+        let carried = State {
             day: "2026-12-08".into(),
             step: Step::Downshift,
             day_step: Some(Step::Normal),
             window_step: Step::Downshift,
             at: Some("2026-12-08T23:00:00+00:00".into()),
             ..State::default()
-        });
+        };
+        let stored = Stored::Read(carried.clone());
         assert_eq!(
             in_force(&stored, "2026-12-09", at("2026-12-09T00:30:00Z")),
             Step::Downshift
@@ -1473,10 +1495,7 @@ mod tests {
         );
         let torn_at = Stored::Read(State {
             at: Some("yesterday".into()),
-            ..match &stored {
-                Stored::Read(state) => state.clone(),
-                _ => unreachable!(),
-            }
+            ..carried
         });
         assert_eq!(
             in_force(&torn_at, "2026-12-09", at("2026-12-09T12:00:00Z")),
@@ -1534,6 +1553,13 @@ mod tests {
             kept.into_iter().collect::<Vec<_>>(),
             vec![("2026-12-02".to_string(), 2), ("2026-12-09".to_string(), 9)]
         );
+        // A lower re-measure (a session not imported) never lowers the day.
+        let mut today = BTreeMap::new();
+        today.insert("2026-12-09".to_string(), 50);
+        assert_eq!(
+            record_day(&today, day("2026-12-09"), 20).get("2026-12-09"),
+            Some(&50)
+        );
     }
 
     #[test]
@@ -1571,7 +1597,12 @@ mod tests {
             cause_message(Step::Warn, Cause::Week, 72, 598_000_000, 830_000_000),
             "weekly pace 72% of today's share (USD 598 of 830): warn"
         );
-        let event = lift_event(Step::Downshift, Step::Warn, false, Billing::Notional);
+        let event = lift_event(
+            Step::Downshift,
+            Step::Warn,
+            Cause::Window,
+            Billing::Notional,
+        );
         assert_eq!(event["kind"], "budget_lift");
         assert_eq!(event["window"], "5h");
         assert_eq!(event["message"], "5-hour window rolled: downshift -> warn");

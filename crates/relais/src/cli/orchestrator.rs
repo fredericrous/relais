@@ -32,7 +32,8 @@ pub(crate) enum OrchestratorCommand {
         reason: Option<String>,
     },
     /// Lift the stop. With `--ceiling-micros`, also raise today's spend
-    /// ceiling to that many micro-USD.
+    /// ceiling to that many micro-USD. On notional (subscription) spend it
+    /// replaces today's share of the week only; the 5-hour window still holds.
     Start {
         #[arg(long = "ceiling-micros")]
         ceiling_micros: Option<i64>,
@@ -95,8 +96,13 @@ fn start(state_dir: &Path, ceiling_micros: Option<i64>) -> Result<CliOutcome, Cl
     // A spend that cannot be measured never keeps a stop in place: the
     // person's way out is at least as tolerant as the tick.
     let spend = if needed {
-        let fresh = ceiling_micros.is_some();
-        match current_spend(state_dir, load_price_table, now, fresh) {
+        let read = if ceiling_micros.is_some() {
+            // A new figure is decided on the spend of now.
+            measure_now(state_dir, load_price_table, now)
+        } else {
+            recorded_or_measured(state_dir, load_price_table, now)
+        };
+        match read {
             Ok(spend) => Some(spend),
             Err(error) => {
                 eprintln!("relais: spend unread ({error}); lifting with the recorded spend");
@@ -266,16 +272,21 @@ fn reset_notional(
     limit: i64,
     now: chrono::DateTime<chrono::Utc>,
 ) -> std::io::Result<()> {
+    let mut stored = budget::read_state(state_dir);
+    // Spend unread: the recorded day total, and no window figure, so the
+    // stored window step holds rather than reading as zero.
     let spend = spend.cloned().unwrap_or_else(|| Spend {
         day: day.to_string(),
-        spend_micros: 0,
+        spend_micros: match &stored {
+            budget::Stored::Read(state) => state.days.get(day).copied().unwrap_or(0),
+            budget::Stored::Absent | budget::Stored::Unreadable(_) => 0,
+        },
         complete: false,
         at: now.to_rfc3339(),
         estimated: Vec::new(),
         estimate_micros: 0,
         window_micros: None,
     });
-    let mut stored = budget::read_state(state_dir);
     if let budget::Stored::Read(state) = &mut stored {
         if state.day == day {
             // The week's part is measured afresh against the new figure.
@@ -292,9 +303,10 @@ fn reset_notional(
         stored,
     )?;
     if notional.window_step > notional.day_step {
+        eprintln!("relais: --ceiling-micros lifts today's share only.");
         eprintln!(
-            "relais: --ceiling-micros lifts today's share only; the 5-hour window still holds {} until {} at the latest",
-            notional.window_step.word(),
+            "  The 5-hour window still holds ({}) until {} at the latest.",
+            notional.window_step.describe(),
             hhmm(now + chrono::Duration::seconds(budget::WINDOW_SECS))
         );
     }
@@ -361,7 +373,7 @@ fn notional_lines(
     let step = budget::in_force(&stored, day, now);
     let cause = match &stored {
         budget::Stored::Read(state) => state.cause,
-        _ => None,
+        budget::Stored::Absent | budget::Stored::Unreadable(_) => None,
     };
     let mut lines = vec![match cause {
         Some(cause) if step > budget::Step::Normal => {
@@ -379,11 +391,11 @@ fn notional_lines(
                 hhmm(now + chrono::Duration::seconds(budget::WINDOW_SECS))
             )),
             Some(budget::Cause::Week) => lines.push("  holds until 00:00Z (week pace)".into()),
-            _ => {}
+            Some(budget::Cause::Day) | None => {}
         }
     }
     let Some(spend) = spend else {
-        lines.push("  spend: unread".into());
+        lines.push("  spend: unread (the cause is on stderr)".into());
         return lines;
     };
     if let Ok(at) = chrono::DateTime::parse_from_rfc3339(&spend.at) {
@@ -400,7 +412,7 @@ fn notional_lines(
     ));
     let days = match &stored {
         budget::Stored::Read(state) => state.days.clone(),
-        _ => std::collections::BTreeMap::new(),
+        budget::Stored::Absent | budget::Stored::Unreadable(_) => std::collections::BTreeMap::new(),
     };
     let today = chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").unwrap_or(now.date_naive());
     let pace = budget::week_pace(&days, today, windows.week_micros);
@@ -420,9 +432,10 @@ fn notional_lines(
         }
         None => {
             lines.push(format!(
-                "  today's share: USD {:.2} ({} days left)",
+                "  today's share: USD {:.2} ({} {} left)",
                 orch::usd(pace.share_micros),
-                pace.days_left
+                pace.days_left,
+                if pace.days_left == 1 { "day" } else { "days" }
             ));
             pace.share_micros
         }
@@ -476,20 +489,26 @@ const SPEND_REUSE_SECS: i64 = 10 * 60;
 
 /// The spend as the last tick measured it, when that was under 10 minutes
 /// ago by its own stamp (not in the future) and carries the 5-hour window;
-/// otherwise, or when `fresh`, measured now.
-fn current_spend(
+/// otherwise measured now.
+fn recorded_or_measured(
     state_dir: &Path,
     prices: PriceLoader,
     now: chrono::DateTime<chrono::Utc>,
-    fresh: bool,
 ) -> Result<Spend, CliError> {
     match orch::read_spend(state_dir) {
-        Some(spend) if !fresh && reusable(&spend, now) => Ok(spend),
-        _ => {
-            eprintln!("relais: measuring spend...");
-            measure(state_dir, prices, now)
-        }
+        Some(spend) if reusable(&spend, now) => Ok(spend),
+        Some(_) | None => measure_now(state_dir, prices, now),
     }
+}
+
+/// The spend measured now, said on stderr: the import can take a while.
+fn measure_now(
+    state_dir: &Path,
+    prices: PriceLoader,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<Spend, CliError> {
+    eprintln!("relais: measuring spend (an import; Ctrl-C leaves the records as they were)...");
+    measure(state_dir, prices, now)
 }
 
 /// Whether a recorded spend is recent enough for `start` to show.
@@ -522,7 +541,7 @@ pub(crate) fn measure(
         .to_string();
     // The earlier of the two: a session counts from it, then each sum
     // clamps up to its own start.
-    let floor = day_start.clone().min(window_start.clone());
+    let floor = day_start.as_str().min(window_start.as_str()).to_string();
     let ledger = open_ledger()?;
     let price_table = prices()?;
     let projects_dir = paths::claude_projects_dir().map_err(CliError::Home)?;
@@ -843,11 +862,6 @@ fn below(step: budget::Step) -> budget::Step {
         .unwrap_or_default()
 }
 
-/// The notional step (t34): the week's pace and the 5-hour window, each
-/// step entered one event (the event first), a fall one `budget_lift`, and
-/// the record with today's total for the pace. `ceiling` replaces today's
-/// share when a lift set one. A failed append keeps the step below the
-/// event, so the next tick enters it again. The caller holds the lock.
 /// What today's limit is on notional spend.
 #[derive(Debug, Clone, Copy)]
 enum Ceiling {
@@ -865,6 +879,12 @@ impl From<Option<i64>> for Ceiling {
     }
 }
 
+/// The notional step (t34): the week's pace and the 5-hour window, each
+/// step entered one event (the event first), a fall one `budget_lift`, and
+/// the record with today's total for the pace. `ceiling` replaces today's
+/// share when a lift set one. A spend without a window figure keeps the
+/// stored window step. A failed append keeps the step below the event, so
+/// the next tick enters it again. The caller holds the lock.
 fn step_notional(
     state_dir: &Path,
     deployment: &budget::Deployment,
@@ -879,7 +899,11 @@ fn step_notional(
         chrono::NaiveDate::parse_from_str(&spend.day, "%Y-%m-%d").unwrap_or(now.date_naive());
     let days = match &stored {
         budget::Stored::Read(state) => state.days.clone(),
-        _ => std::collections::BTreeMap::new(),
+        budget::Stored::Absent => std::collections::BTreeMap::new(),
+        budget::Stored::Unreadable(_) => {
+            eprintln!("relais: budget.json unreadable: the week's pace restarts from today");
+            std::collections::BTreeMap::new()
+        }
     };
     let share = match ceiling {
         Ceiling::Lift(micros) | Ceiling::Reset(micros) => micros,
@@ -887,14 +911,17 @@ fn step_notional(
     };
     let window = spend.window_micros.unwrap_or(0);
     let measured_day = budget::step_for(spend.spend_micros, share);
-    let measured_window = budget::step_for(window, windows.window_micros);
+    let measured_window = match spend.window_micros {
+        Some(window) => budget::step_for(window, windows.window_micros),
+        None => budget::window_in_force(&stored, now),
+    };
     let mut notional =
         budget::advance_notional(&stored, &spend.day, now, measured_day, measured_window);
     let (figure, budget_micros) = match notional.cause {
         budget::Cause::Window => (window, windows.window_micros),
-        _ => (spend.spend_micros, share),
+        budget::Cause::Week | budget::Cause::Day => (spend.spend_micros, share),
     };
-    for entered in notional.entered.clone() {
+    for entered in std::mem::take(&mut notional.entered) {
         let Some(event) = budget::cause_event(
             entered,
             notional.cause,
@@ -914,7 +941,7 @@ fn step_notional(
             notional.day_step = notional.day_step.min(kept);
             notional.window_paged = match &stored {
                 budget::Stored::Read(state) => state.window_paged.clone(),
-                _ => None,
+                budget::Stored::Absent | budget::Stored::Unreadable(_) => None,
             };
             break;
         }
@@ -924,8 +951,11 @@ fn step_notional(
         );
     }
     if let Some(from) = notional.fell_from {
-        let by_ceiling = matches!(ceiling, Ceiling::Reset(_));
-        let event = budget::lift_event(from, notional.step, by_ceiling, deployment.billing);
+        let why = match ceiling {
+            Ceiling::Reset(_) => budget::Cause::Week,
+            Ceiling::Pace | Ceiling::Lift(_) => budget::Cause::Window,
+        };
+        let event = budget::lift_event(from, notional.step, why, deployment.billing);
         match orch::append_json(state_dir, &event) {
             Ok(()) => eprintln!("relais: {}", event["message"].as_str().unwrap_or_default()),
             Err(error) => eprintln!("relais: could not append the budget_lift event ({error})"),
@@ -1324,6 +1354,38 @@ mod tests {
         assert_eq!(record.cause, Some(budget::Cause::Week));
         let last = events(&state).pop().expect("an event");
         assert_eq!(last["window"], "week");
+    }
+
+    #[test]
+    fn a_new_ceiling_with_the_spend_unread_keeps_the_window_and_the_day() {
+        let state = greenlift_core::test_support::short_temp_dir("budget-unread");
+        let now = chrono::Utc::now();
+        let day = now.format("%Y-%m-%d").to_string();
+        let local = deployment(budget::Billing::Notional);
+        let spend = Spend {
+            day: day.clone(),
+            spend_micros: 40_000_000,
+            window_micros: Some(90_000_000),
+            at: now.to_rfc3339(),
+            ..spend_of(0)
+        };
+        tick_measured(&state, &local, &spend, now);
+        assert_eq!(
+            budget::current_step(&state, &day, now),
+            budget::Step::Downshift
+        );
+        let windows = local.windows.expect("notional");
+        reset_notional(&state, &local, windows, &day, None, 500_000_000, now).expect("reset");
+        let budget::Stored::Read(record) = budget::read_state(&state) else {
+            panic!("a record");
+        };
+        assert_eq!(
+            record.window_step,
+            budget::Step::Downshift,
+            "the window holds"
+        );
+        assert_eq!(record.step, budget::Step::Downshift);
+        assert_eq!(record.days.get(&day), Some(&40_000_000), "the day is kept");
     }
 
     #[test]
