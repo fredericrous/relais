@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/t32-held-wait-run-is-paged
 repos: [relais]
 adrs: []
@@ -40,7 +40,7 @@ wait, the one case that needs the person, is never paged.
 
 ## Phases
 
-- [ ] Phase 1 — page a held wait run: `crates/relais/src/cli/programme/watch/roots.rs`, `crates/relais/src/programme/watch/resume.rs`, `crates/relais/src/programme/orchestrator.rs`, `crates/relais/src/programme/notify.rs`, `crates/relais/tests/programme_watch.rs`; one PR. Steps:
+- [x] Phase 1 — page a held wait run: `crates/relais/src/cli/programme/watch/roots.rs`, `crates/relais/src/programme/watch/resume.rs`, `crates/relais/src/programme/orchestrator.rs`, `crates/relais/src/programme/notify.rs`, `crates/relais/tests/programme_watch.rs`; one PR. Steps:
 
 1. **Harvest step** `page_held_waits` in `cli/programme/watch/roots.rs`, at
    the top of every root tick, before the kill switch's early return (a page
@@ -80,16 +80,22 @@ wait, the one case that needs the person, is never paged.
 
 ## Verification
 
-| Check | Input | Expected |
-|---|---|---|
-| integration | wait session, tick, result `HELD needs a secret` (its `session_id` the run), tick, tick | one `wait_held` line with session, run, event; the third tick appends nothing |
-| integration | same with the kill switch set | one line |
-| integration | result `DONE resumed`; a result with no report | no line; `emitted` true for DONE, false for no report |
-| integration | `orchestrator/events.jsonl` unwritable, tick, made writable, tick | a `failed` action, then one line |
-| unit (notify) | two `wait_held` lines, same session and day, other `event`; no cwd, no reason | two identities, the same event one; text carries `claude --resume`; digest lists it |
-| unit (roots, resume) | key parse; `Action::WaitHeld` | session and wait_at; golden log line |
-| integration + notify | wait began over 24 hours ago; harvest HELD today; feed the emitted event to page_of and add_events | at is today's UTC RFC3339 harvest time; wait_at preserves the episode time; one eligible page and inclusion in today's digest |
-| suite | `cargo test -p relais` | green |
+| Check | Input | Expected | Observed |
+|---|---|---|---|
+| integration | wait session, tick, result `HELD needs a secret` (its `session_id` the run), tick, tick | one `wait_held` line with session, run, event; the third tick appends nothing | pass: `a_wait_run_that_ends_held_appends_one_wait_held_line`, one line, nothing on later ticks |
+| integration | same with the kill switch set | one line | pass: the same test pages with `stop.json` set, then a tick without it adds nothing |
+| integration | result `DONE resumed`; a result with no report | no line; `emitted` true for DONE, false for no report | pass: `a_wait_run_with_no_report_stays_unjudged_and_one_done_is_judged_silently` (also another session's id) |
+| integration | `orchestrator/events.jsonl` unwritable, tick, made writable, tick | a `failed` action, then one line | pass: exit 1, `failed … was not paged`, entry unemitted, then one line |
+| unit (notify) | two `wait_held` lines, same session and day, other `event`; no cwd, no reason | two identities, the same event one; text carries `claude --resume`; digest lists it | pass: `a_held_wait_pages_once_per_wait_with_the_resume_command` |
+| unit (roots, resume) | key parse; `Action::WaitHeld` | session and wait_at; golden log line | pass: key parse, `resume_command` quoting, golden `held wait` log line |
+| integration + notify | wait began over 24 hours ago; harvest HELD today; feed the emitted event to page_of and add_events | at is today's UTC RFC3339 harvest time; wait_at preserves the episode time; one eligible page and inclusion in today's digest | pass: the integration test backdates the wait 25 h and feeds its line to `page_of` and `add_events`; piloted with the worktree binary (one `HELD WAIT` body from `notify --dry-run`) |
+| suite | `cargo test -p relais` | green | pass: the pre-commit gate, 32 checks, on each commit |
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes, round 1. Fixed: `wait_model` out-params (blocking), the 25 h old wait test, Phase 1 ticked, the last tick without the kill switch. Deliberate: the digest day read near UTC midnight (test-only, low). 63k+70k, 50+16 s.
+- backend (sonnet): approve after its delta. Deliberate: the digest lists a re-appended wait twice (double fault), the no-report gap (follow-up). 37k+42k, 24+7 s.
+- lang:rust (sonnet): approve after its delta. Fixed: a non-NotFound result read is said, `resolve_wait_model` returns a Result. Deliberate: the `HELD` prefix strip (the report is exact), a failed append said each tick (as t21). 29k+33k, 18+7 s.
 
 ## Code review
 
