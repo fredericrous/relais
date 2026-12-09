@@ -93,7 +93,7 @@ code:
 ### cli:relais programme notify
 
 **Trigger.** The tick, or a person, asks for what nothing else can settle to be paged, and for the day's digest.
-**Outcome.** Each new held ticket, given-up session or tripped kill switch is posted at once, and yesterday's digest is posted once a day.
+**Outcome.** Each new held ticket, given-up session, background session's wait its run could not settle, or tripped kill switch is posted at once, and yesterday's digest is posted once a day.
 
 ### cli:relais orchestrator
 
@@ -151,15 +151,15 @@ code:
 - A drive pass starts nothing while the orchestrator is stopped, the map is not approved or standing, or its pause holds; a pass already running on the programme is not doubled.
 - A drive pass gives each new session report one model run, a small model for a closure and a larger one for a hold, an end with no report or a drained map; at most 3 runs a pass and 20 a programme in 24 hours, and an event whose run fails is started at most 3 times in all.
 - The tick drives every eligible programme even when its watch failed.
-- A dead background session with no ticket is resumed at once, after 1 minute and after 5 minutes, then given up once with a command to resume it by hand.
+- A background session with no ticket that died mid-turn is resumed at once, after 1 minute and after 5 minutes, then given up once with a command to resume it by hand.
 - A session attached to a terminal is never resumed or restarted by the tick; it is only listed.
 - A stalled clear-relay prompt gets one fresh session, and a background session waiting on a question gets one model run to answer it.
-- A page is posted at most once per kind, subject and UTC day; the digest covers the previous UTC day and is posted once, from 08:00 local time.
+- A held ticket or a given-up session is paged at most once per subject and UTC day, and each kill-switch trip and each held wait once; the digest covers the previous UTC day and is posted once, from 08:00 local time.
 - The webhook address is read only from an owner-only file and never appears in an argument, a log line or output; with no file, nothing is posted.
 - Stopping the orchestrator leaves running sessions and their claims alone, and pages still go out.
 - The daily budget is graded: at 70% a warning is logged, at 85% new ticket sessions start on a cheaper model with a capped escalation, at 95% the driver and event runs move to the cheaper model too, and at 100% the orchestrator stops only when the spend is billed.
 - On notional spend (a subscription), the step in force is the higher of a rolling 5-hour window, which falls as spend rolls off, and the week's pace, which only rises within a day.
-- A ticket or map with `model_floor` or `budget_downshift = "never"` keeps its sessions off the cheaper model a budget step would move them to, and each step held back is logged.
+- A ticket or map with `model_floor = "opus"` or `budget_downshift = "never"` keeps its sessions off the cheaper model a budget step would move them to, and each step held back is logged.
 - A ticket session stopped by the budget cap is held, and relaunched once after the next UTC midnight.
 
 ## Notes
