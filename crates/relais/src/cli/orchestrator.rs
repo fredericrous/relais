@@ -303,14 +303,24 @@ fn reset_notional(
         stored,
     )?;
     if notional.window_step > notional.day_step {
-        eprintln!("relais: --ceiling-micros lifts today's share only.");
-        eprintln!(
-            "  The 5-hour window still holds ({}) until {} at the latest.",
-            notional.window_step.describe(),
-            hhmm(now + chrono::Duration::seconds(budget::WINDOW_SECS))
-        );
+        for line in window_hold_lines(notional.window_step, now) {
+            eprintln!("{line}");
+        }
     }
     Ok(())
+}
+
+/// What `start --ceiling-micros` says when the 5-hour window still holds a
+/// step the new figure does not lift; each line within 80 columns.
+fn window_hold_lines(step: budget::Step, now: chrono::DateTime<chrono::Utc>) -> [String; 2] {
+    [
+        "relais: --ceiling-micros lifts today's share only.".into(),
+        format!(
+            "  The 5-hour window still holds {} until {} at the latest.",
+            step.word(),
+            hhmm(now + chrono::Duration::seconds(budget::WINDOW_SECS))
+        ),
+    ]
 }
 
 /// `HH:MMZ`.
@@ -507,7 +517,7 @@ fn measure_now(
     prices: PriceLoader,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<Spend, CliError> {
-    eprintln!("relais: measuring spend (an import; Ctrl-C leaves the records as they were)...");
+    eprintln!("relais: measuring spend (Ctrl-C is safe)...");
     measure(state_dir, prices, now)
 }
 
@@ -1425,6 +1435,11 @@ mod tests {
         let lines = notional_lines(&state, "2026-12-09", Some(&spend), now, windows);
         for line in &lines {
             assert!(line.len() <= 80, "{} columns: {line}", line.len());
+        }
+        for step in budget::Step::ALL {
+            for line in window_hold_lines(step, now) {
+                assert!(line.len() <= 80, "{} columns: {line}", line.len());
+            }
         }
         assert_eq!(lines[0], "budget: downshift_all, set by the 5-hour window");
         assert_eq!(lines[1], "  driver and event runs on sonnet, from 95%");
