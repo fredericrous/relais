@@ -538,3 +538,207 @@ fn a_launcher_program_records_the_session_as_an_actor_with_its_resume_command() 
         "{record}"
     );
 }
+
+// --- fleet-orchestrator t30: a paused programme starts no session ---
+
+const APPROVED: &str = "+++\nstatus = \"approved\"\napproved = \"2026-12-03\"\n+++\n";
+const PAUSED_UNTIL_2999: &str = "+++\nstatus = \"approved\"\napproved = \"2026-12-03\"\npause = { reason = \"laptop saturated\", until = \"2999-01-01\" }\n+++\n";
+const PAUSE_LIFTED_2000: &str = "+++\nstatus = \"approved\"\napproved = \"2026-12-03\"\npause = { reason = \"laptop saturated\", until = \"2000-01-01\" }\n+++\n";
+const PAUSED_LINE: &str = "p is paused: laptop saturated (until 2999-01-01)";
+
+impl World {
+    /// Rewrites the map's front matter in the working tree (no origin: the
+    /// commands read the working tree).
+    fn front_matter(&self, block: &str) {
+        let path = self.repo().join("docs/programmes/p/map.md");
+        std::fs::write(path, format!("{block}{MAP}")).expect("map");
+    }
+
+    /// How many files the launches directory holds.
+    fn launch_files(&self) -> usize {
+        std::fs::read_dir(self.state.join("launches")).map_or(0, Iterator::count)
+    }
+
+    /// What `claim` prints on stderr for `session` on this map now.
+    fn claim_stderr(&self, id: &str, session: &str) -> String {
+        let repo = self.repo();
+        let out = self.run(&[
+            "claim",
+            "p",
+            id,
+            "--dir",
+            repo.to_str().expect("utf8"),
+            "--session",
+            session,
+        ]);
+        assert_eq!(out.status.code(), Some(8), "{}", text(&out.stderr));
+        text(&out.stderr)
+    }
+}
+
+/// The lines every paused launch prints: the pause line first, the
+/// `nothing started` line last, no colour, nothing on stdout.
+fn assert_paused_refusal(out: &Output) -> Vec<String> {
+    assert_eq!(out.status.code(), Some(8), "{}", text(&out.stderr));
+    assert!(out.stdout.is_empty(), "{}", text(&out.stdout));
+    let stderr = text(&out.stderr);
+    assert!(!stderr.contains('\u{1b}'), "{stderr}");
+    let lines: Vec<String> = stderr.lines().map(str::to_string).collect();
+    assert_eq!(
+        lines.first().map(String::as_str),
+        Some(PAUSED_LINE),
+        "{stderr}"
+    );
+    let last = lines.last().expect("a line");
+    assert!(last.starts_with("relais: "), "{stderr}");
+    assert!(last.contains(" p t2: nothing started"), "{stderr}");
+    assert!(
+        last.ends_with("; do not retry until the pause lifts"),
+        "{stderr}"
+    );
+    lines
+}
+
+#[test]
+fn a_paused_map_starts_nothing_and_releases_the_drivers_claim() {
+    let world = World::new("paused");
+    world.front_matter(APPROVED);
+    world.claim("t2", DRIVER);
+    world.front_matter(PAUSED_UNTIL_2999);
+
+    let out = world.launch(&[], &[]);
+    let lines = assert_paused_refusal(&out);
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(
+        lines[1].contains("nothing started; released the claim of sess-driver; do not retry"),
+        "{lines:?}"
+    );
+    assert!(!world.fake_ran());
+    assert_eq!(world.launch_files(), 0);
+    assert!(
+        world.holds(DRIVER)["programme"].is_null(),
+        "{}",
+        world.holds(DRIVER)
+    );
+    // The first line is the one `claim` prints on the same map.
+    assert_eq!(
+        world.claim_stderr("t2", "sess-later").lines().next(),
+        Some(PAUSED_LINE)
+    );
+}
+
+#[test]
+fn a_paused_map_leaves_another_sessions_claim_alone() {
+    let world = World::new("paused-other");
+    world.front_matter(APPROVED);
+    world.claim("t2", "sess-other");
+    world.front_matter(PAUSED_UNTIL_2999);
+
+    let out = world.launch(&[], &[]);
+    let lines = assert_paused_refusal(&out);
+    assert!(
+        !lines.iter().any(|line| line.contains("released")),
+        "{lines:?}"
+    );
+    assert!(!world.fake_ran());
+    assert_eq!(world.launch_files(), 0);
+    assert_eq!(world.holds("sess-other")["programme"]["ticket"], "t2");
+}
+
+#[test]
+fn a_paused_map_with_no_claim_starts_nothing() {
+    let world = World::new("paused-none");
+    world.front_matter(PAUSED_UNTIL_2999);
+    let out = world.launch(&[], &[]);
+    let lines = assert_paused_refusal(&out);
+    assert!(
+        !lines.iter().any(|line| line.contains("released")),
+        "{lines:?}"
+    );
+    assert!(!world.fake_ran());
+}
+
+#[test]
+fn a_paused_map_still_refuses_a_closed_ticket_as_usage() {
+    let world = World::new("paused-closed");
+    world.front_matter(PAUSED_UNTIL_2999);
+    let mut args = world.launch_args();
+    args[2] = "t1".into();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = world.run(&args);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+    assert!(
+        !text(&out.stderr).contains("is paused"),
+        "{}",
+        text(&out.stderr)
+    );
+}
+
+#[test]
+fn a_pause_wins_over_a_stopped_orchestrator() {
+    let world = World::new("paused-stopped");
+    world.front_matter(APPROVED);
+    world.claim("t2", DRIVER);
+    world.front_matter(PAUSED_UNTIL_2999);
+    let out = Command::new(BIN)
+        .env("RELAIS_STATE_DIR", &world.state)
+        .args(["orchestrator", "stop", "--reason", "maintenance"])
+        .output()
+        .expect("relais runs");
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(world.state.join("orchestrator/stop.json").is_file());
+
+    let out = world.launch(&[], &[]);
+    let lines = assert_paused_refusal(&out);
+    assert!(
+        !lines
+            .iter()
+            .any(|line| line.contains("orchestrator stopped")),
+        "{lines:?}"
+    );
+    assert!(
+        lines[1].contains("released the claim of sess-driver"),
+        "{lines:?}"
+    );
+    assert!(!world.fake_ran());
+}
+
+#[test]
+fn a_failed_release_keeps_the_pause_line_first_and_says_nothing_released() {
+    let world = World::new("paused-locked");
+    world.front_matter(APPROVED);
+    world.claim("t2", DRIVER);
+    world.front_matter(PAUSED_UNTIL_2999);
+    let lock = find_lock(&world.state.join("claims")).expect("a programme lock file");
+    let _held = greenlift_core::procs::LockFile::try_acquire(&lock)
+        .expect("lock opens")
+        .expect("lock is free");
+
+    let out = world.launch(&[], &[]);
+    let lines = assert_paused_refusal(&out);
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    assert!(
+        lines[1].starts_with("relais: warning: could not release the claim of sess-driver"),
+        "{lines:?}"
+    );
+    assert!(!lines[2].contains("released"), "{lines:?}");
+    assert!(!world.fake_ran());
+    assert_eq!(world.holds(DRIVER)["programme"]["ticket"], "t2");
+}
+
+#[test]
+fn a_lifted_pause_launches_as_before() {
+    let world = World::new("pause-lifted");
+    world.front_matter(APPROVED);
+    world.claim("t2", DRIVER);
+    world.front_matter(PAUSE_LIFTED_2000);
+    world.result("DONE https://example.test/pr/1", false);
+    let out = world.launch(&[], &[]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(
+        !text(&out.stderr).contains("is paused"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert!(world.fake_ran());
+}
