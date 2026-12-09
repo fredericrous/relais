@@ -89,11 +89,24 @@ impl Attachment {
     }
 }
 
-/// Whether a terminal is attached: the line's `entrypoint` is `cli`, or a
-/// live process has a controlling terminal (`tty`; a `claude` started in a
-/// terminal from a shell that inherited `CLAUDE_CODE_ENTRYPOINT=sdk-cli`
-/// registers as `sdk-cli`); any other entrypoint is detached; with no
-/// entrypoint and no tty answer it counts as attached, so it is left alone.
+/// What is known of a session's terminal (t31): `true` when the live probe
+/// or the line says so, else the probe, else the line. `live` is the probe
+/// of the line's own process, `None` when that process is gone (it has no
+/// terminal left to read) or was not probed, so a dead one is judged by
+/// what its line recorded.
+pub fn terminal(record: &Record, live: Option<bool>) -> Option<bool> {
+    if live == Some(true) || record.tty == Some(true) {
+        return Some(true);
+    }
+    live.or(record.tty)
+}
+
+/// Whether a terminal is attached: the line's `entrypoint` is `cli`, or the
+/// process had a controlling terminal (`tty`, from [`terminal`]; a `claude`
+/// started in a terminal from a shell that inherited
+/// `CLAUDE_CODE_ENTRYPOINT=sdk-cli` registers as `sdk-cli`); any other
+/// entrypoint is detached; with no entrypoint and no tty answer it counts as
+/// attached, so it is left alone.
 pub fn attachment(record: &Record, tty: Option<bool>) -> Attachment {
     let attached = tty == Some(true)
         || match record.entrypoint.as_deref() {
@@ -286,6 +299,7 @@ mod tests {
             proc_start: Some("1.0".into()),
             cwd: Some("/w".into()),
             entrypoint: entrypoint.map(str::to_string),
+            tty: None,
         }
     }
 
@@ -361,6 +375,43 @@ mod tests {
             attached(&record("idle", None), None),
             "no answer: left alone"
         );
+    }
+
+    #[test]
+    fn a_dead_terminal_session_whose_line_showed_a_tty_is_never_resumed() {
+        let with_tty = |tty| Record {
+            tty,
+            ..record("working", Some("sdk-cli"))
+        };
+        let judged = |record: &Record| {
+            let attachment = attachment(record, terminal(record, None));
+            (attachment, plan(record, Liveness::Dead, attachment))
+        };
+        assert_eq!(
+            judged(&with_tty(Some(true))),
+            (Attachment::Attached, Plan::Nothing),
+            "the person's terminal session, dead: left alone"
+        );
+        for tty in [Some(false), None] {
+            assert_eq!(
+                judged(&with_tty(tty)),
+                (Attachment::Detached, Plan::Resume),
+                "recorded {tty:?}: today's rule"
+            );
+        }
+    }
+
+    #[test]
+    fn a_live_process_is_attached_when_its_probe_or_its_line_saw_a_tty() {
+        let with_tty = |tty| Record {
+            tty,
+            ..record("working", Some("sdk-cli"))
+        };
+        assert_eq!(terminal(&with_tty(Some(true)), Some(false)), Some(true));
+        assert_eq!(terminal(&with_tty(Some(false)), Some(true)), Some(true));
+        assert_eq!(terminal(&with_tty(None), Some(false)), Some(false));
+        assert_eq!(terminal(&with_tty(Some(false)), None), Some(false));
+        assert_eq!(terminal(&with_tty(None), None), None);
     }
 
     #[test]

@@ -28,14 +28,23 @@ impl World {
 
     /// A registry file naming `SESSION` with this test process as its pid.
     fn register_session(&self) {
+        self.register_session_as("cli");
+    }
+
+    fn register_session_as(&self, entrypoint: &str) {
         std::fs::write(
             self.root.join("claude/sessions/1.json"),
             format!(
-                r#"{{"pid":{},"sessionId":"{SESSION}","cwd":"/registry-cwd","entrypoint":"cli","peerProtocol":1}}"#,
+                r#"{{"pid":{},"sessionId":"{SESSION}","cwd":"/registry-cwd","entrypoint":"{entrypoint}","peerProtocol":1}}"#,
                 std::process::id()
             ),
         )
         .expect("registry file");
+    }
+
+    fn last_line(&self) -> serde_json::Value {
+        let text = std::fs::read_to_string(self.state_file()).expect("a line");
+        serde_json::from_str(text.lines().last().expect("one line")).expect("one JSON line")
     }
 
     fn state_file(&self) -> PathBuf {
@@ -110,4 +119,28 @@ fn the_plugins_argv_writes_one_parsable_line_naming_the_registered_session() {
     assert_eq!(line["pid"], std::process::id());
     assert_eq!(line["cwd"], "/w", "the hook's cwd wins over the registry's");
     assert_eq!(line["entrypoint"], "cli");
+    assert!(line["tty"].is_null(), "a `cli` session spends no probe");
+}
+
+/// What `ps -o tty=` says of this test process, read independently of the
+/// code under test.
+fn ps_says_tty() -> bool {
+    let out = std::process::Command::new("ps")
+        .args(["-o", "tty=", "-p", &std::process::id().to_string()])
+        .output()
+        .expect("ps runs");
+    let tty = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    !(tty.is_empty() || matches!(tty.as_str(), "?" | "??" | "-"))
+}
+
+#[test]
+fn an_sdk_cli_session_records_whether_its_process_has_a_terminal() {
+    let world = World::new();
+    world.register_session_as("sdk-cli");
+    let output = world.call(SESSION, "working", &["--cwd", "/w"]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(output.stdout.is_empty() && output.stderr.is_empty());
+    let line = world.last_line();
+    assert_eq!(line["entrypoint"], "sdk-cli");
+    assert_eq!(line["tty"], ps_says_tty(), "{line}");
 }

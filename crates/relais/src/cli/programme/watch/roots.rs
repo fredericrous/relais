@@ -41,6 +41,8 @@ struct Judged {
     session: String,
     record: Record,
     liveness: Liveness,
+    /// The terminal evidence the attachment was judged on.
+    tty: Option<bool>,
     attachment: Attachment,
     plan: Plan,
 }
@@ -152,36 +154,23 @@ fn judge_one(session: String, record: Record, registry: Option<&watch::Registry>
         }
     };
     let liveness = roots::judge(&record, &probes);
-    // Only a live process has a terminal to read; a dead one is judged by
-    // its line's entrypoint alone.
-    let tty = record
+    // Only a live process has a terminal to read: no probe for a gone one,
+    // which is judged by what its line recorded (t31).
+    let live_tty = record
         .pid
         .filter(|_| same_process && record.entrypoint.as_deref() != Some("cli"))
-        .and_then(has_tty);
+        .and_then(session_state::has_tty);
+    let tty = roots::terminal(&record, live_tty);
     let attachment = roots::attachment(&record, tty);
     let plan = roots::plan(&record, liveness, attachment);
     Judged {
         session,
         record,
         liveness,
+        tty,
         attachment,
         plan,
     }
-}
-
-/// Whether `pid` has a controlling terminal, by `ps -o tty=`: `??` or `-`
-/// is none; a `ps` that fails is no answer.
-fn has_tty(pid: u32) -> Option<bool> {
-    let out = std::process::Command::new("ps")
-        .args(["-o", "tty=", "-p", &pid.to_string()])
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .output()
-        .ok()
-        .filter(|out| out.status.success())?;
-    let tty = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    // macOS prints `??`, Linux `?`, some systems `-`.
-    Some(!(tty.is_empty() || matches!(tty.as_str(), "?" | "??" | "-")))
 }
 
 /// `watch/roots.json`: every judged root session, replaced whole (staged
@@ -195,6 +184,7 @@ fn write_snapshot(state_dir: &Path, judged: &[Judged]) -> std::io::Result<()> {
                 "state": one.liveness.as_str(),
                 "hook": one.record.marker().map(Marker::as_str),
                 "attached": one.attachment.is_attached(),
+                "tty": one.tty,
                 "cwd": one.record.cwd,
                 "at": one.record.at,
             })
@@ -276,8 +266,8 @@ fn left_to_the_person(pass: &RootTick<'_>, judged: &[Judged], session: &str) -> 
     session_state::registry_identity(dir, session, greenlift_core::procs::alive).is_some_and(
         |identity| match identity.entrypoint.as_deref() {
             Some("cli") => true,
-            Some(_) => has_tty(identity.pid).unwrap_or(false),
-            None => has_tty(identity.pid).unwrap_or(true),
+            Some(_) => session_state::has_tty(identity.pid).unwrap_or(false),
+            None => session_state::has_tty(identity.pid).unwrap_or(true),
         },
     )
 }

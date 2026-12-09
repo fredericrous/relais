@@ -3,7 +3,8 @@
 //! The relais plugin appends one JSON line per change to
 //! `<relais state>/sessions/<session>.state`: `working`, `idle`, `waiting`
 //! (with its kind) or `ended`, each with the session's pid, its process
-//! start, cwd and entrypoint. [`marker`] reads the last line; `watch`
+//! start, cwd and entrypoint, and whether that process had a controlling
+//! terminal (`tty`, fleet-orchestrator t31). [`marker`] reads the last line; `watch`
 //! trusts it before any signal read from outside the process: no timer
 //! is involved, and a line whose pid is gone or was reused is no evidence
 //! (a session killed with `kill -9` writes no `ended`).
@@ -142,6 +143,11 @@ pub struct HookLine<'a> {
     pub pid: Option<u32>,
     pub cwd: Option<&'a str>,
     pub entrypoint: Option<&'a str>,
+    /// Whether the process had a controlling terminal when the line was
+    /// written; `None` when it was not asked (an entrypoint `cli`, already
+    /// attached) or could not be read. Only a live process shows it, so the
+    /// line keeps it for the tick to read once the process is gone.
+    pub tty: Option<bool>,
 }
 
 /// Whether `session` is a session id, checked before any lookup so a usage
@@ -176,14 +182,22 @@ pub fn append(
     validate_session(session)?;
     let path = file(state_dir, session)
         .ok_or_else(|| AppendError::Invalid(format!("not a session id: {session}")))?;
+    let proc_start = line.pid.and_then(greenlift_core::procs::start_time);
+    let tty = sticky_tty(
+        last_record(state_dir, session).as_ref(),
+        line.pid,
+        proc_start.as_deref(),
+        line.tty,
+    );
     let record = json!({
         "at": now,
         "state": line.state.as_str(),
         "kind": line.kind.map(|kind| truncated(kind, KIND_BYTES)),
         "pid": line.pid,
-        "procStart": line.pid.and_then(greenlift_core::procs::start_time),
+        "procStart": proc_start,
         "cwd": line.cwd.map(|cwd| truncated(cwd, CWD_BYTES)),
         "entrypoint": line.entrypoint,
+        "tty": tty,
     });
     let io_error = |source: std::io::Error| AppendError::Io {
         path: path.clone(),
@@ -194,6 +208,40 @@ pub fn append(
     // One write call: lines of two hooks never interleave.
     out.write_all(format!("{record}\n").as_bytes())
         .map_err(io_error)
+}
+
+/// The `tty` a new line records: a `true` the previous line recorded for the
+/// same process (pid and start) is kept whatever the probe says now, since a
+/// terminal closing under a live `claude` leaves it the person's session;
+/// otherwise the probe's answer. A process that exited during the hook (its
+/// start no longer reads and the probe got no answer) with the previous
+/// line's pid counts as the same: its death must not erase the evidence the
+/// tick reads next. A pid reused in that instant would inherit the `true`,
+/// which only leaves a session to the person.
+// holds-until: 2027-06-01 — or two hooks of one session seen concurrent: the previous line
+// is read, then the new one appended, with no lock between them; two hooks of
+// one process racing at the instant its terminal closes can lose a `true` and
+// fall back to the entrypoint rule. A per-session lock around the read and the
+// append ends it, if lost `true`s show up in the state files.
+fn sticky_tty(
+    previous: Option<&Record>,
+    pid: Option<u32>,
+    proc_start: Option<&str>,
+    probe: Option<bool>,
+) -> Option<bool> {
+    let same_process = previous.is_some_and(|previous| {
+        pid.is_some()
+            && previous.pid == pid
+            && match proc_start {
+                Some(start) => previous.proc_start.as_deref() == Some(start),
+                None => probe.is_none(),
+            }
+    });
+    if same_process && previous.and_then(|previous| previous.tty) == Some(true) {
+        Some(true)
+    } else {
+        probe
+    }
 }
 
 fn create_private_dir(dir: &Path) -> std::io::Result<()> {
@@ -242,6 +290,9 @@ pub struct Record {
     pub proc_start: Option<String>,
     pub cwd: Option<String>,
     pub entrypoint: Option<String>,
+    /// What the line recorded of the process's terminal; `None` for a line
+    /// written before t31, or with no answer.
+    pub tty: Option<bool>,
 }
 
 impl Record {
@@ -276,6 +327,7 @@ pub fn last_record(state_dir: &Path, session: &str) -> Option<Record> {
         proc_start: text("procStart"),
         cwd: text("cwd"),
         entrypoint: text("entrypoint"),
+        tty: line.get("tty").and_then(Value::as_bool),
     })
 }
 
@@ -340,6 +392,26 @@ pub fn marker(state_dir: &Path, session: &str, alive: impl Fn(u32) -> bool) -> O
     }
 }
 
+/// Whether `pid` has a controlling terminal, by `ps -o tty=`: `??` or `-`
+/// is none; a `ps` that fails is no answer.
+pub fn has_tty(pid: u32) -> Option<bool> {
+    let out = std::process::Command::new("ps")
+        .args(["-o", "tty=", "-p", &pid.to_string()])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()
+        .filter(|out| out.status.success())?;
+    Some(tty_named(&String::from_utf8_lossy(&out.stdout)))
+}
+
+/// Whether `ps -o tty=` output names a terminal: macOS prints `??`, Linux
+/// `?`, some systems `-` for none.
+fn tty_named(ps_output: &str) -> bool {
+    let tty = ps_output.trim();
+    !(tty.is_empty() || matches!(tty, "?" | "??" | "-"))
+}
+
 /// Who a session is, as Claude Code's registry names it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegistryIdentity {
@@ -392,10 +464,152 @@ mod tests {
                 pid,
                 cwd: Some("/w"),
                 entrypoint: Some("cli"),
+                tty: None,
             },
             1,
         )
         .unwrap();
+    }
+
+    fn put_tty(state_dir: &Path, pid: Option<u32>, tty: Option<bool>) {
+        append(
+            state_dir,
+            SESSION,
+            &HookLine {
+                state: State::Working,
+                kind: None,
+                pid,
+                cwd: Some("/w"),
+                entrypoint: Some("sdk-cli"),
+                tty,
+            },
+            1,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn the_tty_is_recorded_and_read_back_and_an_old_or_odd_line_reads_none() {
+        let state_dir = greenlift_core::test_support::temp_dir("session-state");
+        put_tty(&state_dir, Some(own_pid()), Some(false));
+        assert_eq!(last_record(&state_dir, SESSION).unwrap().tty, Some(false));
+        let path = file(&state_dir, SESSION).unwrap();
+        for (odd, label) in [
+            (json!(null), "null"),
+            (json!("yes"), "a string"),
+            (json!(1), "a number"),
+        ] {
+            let mut line: Value = serde_json::from_str(
+                std::fs::read_to_string(&path)
+                    .unwrap()
+                    .lines()
+                    .last()
+                    .unwrap(),
+            )
+            .unwrap();
+            line["tty"] = odd;
+            std::fs::write(&path, format!("{line}\n")).unwrap();
+            assert_eq!(
+                last_record(&state_dir, SESSION).unwrap().tty,
+                None,
+                "{label}"
+            );
+        }
+        let mut line: Value =
+            serde_json::from_str(std::fs::read_to_string(&path).unwrap().trim()).unwrap();
+        line.as_object_mut().unwrap().remove("tty");
+        std::fs::write(&path, format!("{line}\n")).unwrap();
+        assert_eq!(
+            last_record(&state_dir, SESSION).unwrap().tty,
+            None,
+            "a line written before t31"
+        );
+    }
+
+    #[test]
+    fn a_recorded_tty_sticks_for_the_same_process_only() {
+        let record = |pid: u32, start: &str, tty: Option<bool>| Record {
+            at: 1,
+            state: "working".into(),
+            kind: None,
+            pid: Some(pid),
+            proc_start: Some(start.into()),
+            cwd: None,
+            entrypoint: Some("sdk-cli".into()),
+            tty,
+        };
+        let had = record(7, "1.0", Some(true));
+        assert_eq!(
+            sticky_tty(Some(&had), Some(7), Some("1.0"), Some(false)),
+            Some(true)
+        );
+        assert_eq!(
+            sticky_tty(Some(&had), Some(7), Some("1.0"), None),
+            Some(true)
+        );
+        assert_eq!(
+            sticky_tty(Some(&had), Some(8), Some("1.0"), Some(false)),
+            Some(false),
+            "another pid"
+        );
+        assert_eq!(
+            sticky_tty(Some(&had), Some(7), Some("2.0"), Some(false)),
+            Some(false),
+            "a reused pid"
+        );
+        assert_eq!(
+            sticky_tty(Some(&had), Some(7), None, None),
+            Some(true),
+            "the process exited mid-hook: its start no longer reads"
+        );
+        assert_eq!(
+            sticky_tty(Some(&had), Some(7), None, Some(false)),
+            Some(false),
+            "no start but a probe answered: not known to be the same process"
+        );
+        assert_eq!(
+            sticky_tty(Some(&had), None, None, None),
+            None,
+            "an ended line"
+        );
+        let had_not = record(7, "1.0", Some(false));
+        assert_eq!(
+            sticky_tty(Some(&had_not), Some(7), Some("1.0"), Some(true)),
+            Some(true)
+        );
+        assert_eq!(
+            sticky_tty(None, Some(7), Some("1.0"), Some(false)),
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn append_keeps_a_true_of_the_same_process_over_a_later_probe() {
+        if greenlift_core::procs::start_time(own_pid()).is_none() {
+            return; // no start-time reader here: the same process cannot be told
+        }
+        let state_dir = greenlift_core::test_support::temp_dir("session-state");
+        put_tty(&state_dir, Some(own_pid()), Some(true));
+        put_tty(&state_dir, Some(own_pid()), Some(false));
+        assert_eq!(last_record(&state_dir, SESSION).unwrap().tty, Some(true));
+        put_tty(&state_dir, None, None);
+        assert_eq!(last_record(&state_dir, SESSION).unwrap().tty, None);
+    }
+
+    #[test]
+    fn ps_names_a_terminal_unless_it_prints_a_none_marker() {
+        for (output, named) in [
+            ("ttys003\n", true),
+            ("pts/0", true),
+            ("  ttys012  ", true),
+            ("??", false),
+            ("?\n", false),
+            ("-", false),
+            ("", false),
+            ("\n", false),
+        ] {
+            assert_eq!(tty_named(output), named, "{output:?}");
+        }
     }
 
     #[test]
@@ -481,6 +695,7 @@ mod tests {
                 pid: Some(own_pid()),
                 cwd: Some(&long_cwd),
                 entrypoint: Some("cli"),
+                tty: None,
             },
             1,
         )
@@ -548,6 +763,7 @@ mod tests {
             pid: Some(1),
             cwd: None,
             entrypoint: None,
+            tty: None,
         };
         assert!(append(&state_dir, "../x", &line, 1).is_err());
         assert!(!dir(&state_dir).exists());
