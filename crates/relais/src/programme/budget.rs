@@ -502,14 +502,47 @@ pub fn median(values: &[i64]) -> Option<i64> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionSpend {
     pub session: String,
-    /// Sessions are estimated from their own group first: ticket sessions
-    /// (`launch`) apart from the tick's model runs (`run`).
-    pub group: &'static str,
+    /// Sessions are estimated from their own group first.
+    pub group: SpendGroup,
     /// The priced part of its rows.
     pub micros: i64,
     /// False when its transcript could not be imported or a row has no
     /// price: its spend is then at least `micros`, not exactly.
     pub known: bool,
+}
+
+/// Where a measured session comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpendGroup {
+    /// A ticket session of a launch record.
+    Launch,
+    /// One of the tick's own model runs.
+    Run,
+    /// A root session or a driver the tick resumed (t33). A resume stamp is
+    /// no proof the session spent today, so an unknown one adds no estimate
+    /// (it leaves the total a lower bound), and its spend, counted only from
+    /// the resume, is no sample for another session's estimate.
+    Resume,
+}
+
+impl SpendGroup {
+    /// The word a stderr line names the group by.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Launch => "launch",
+            Self::Run => "run",
+            Self::Resume => "resume",
+        }
+    }
+
+    /// Whether an unknown session of this group is estimated, and a known
+    /// one a sample for the estimates.
+    pub fn estimated(self) -> bool {
+        match self {
+            Self::Launch | Self::Run => true,
+            Self::Resume => false,
+        }
+    }
 }
 
 /// The day's total with an estimate for each session whose cost is not
@@ -528,10 +561,12 @@ pub struct Estimated {
 }
 
 pub fn with_estimates(sessions: &[SessionSpend]) -> Estimated {
-    let spent = |group: Option<&str>| -> Vec<i64> {
+    let spent = |group: Option<SpendGroup>| -> Vec<i64> {
         sessions
             .iter()
-            .filter(|s| s.known && s.micros > 0 && group.is_none_or(|g| s.group == g))
+            .filter(|s| {
+                s.known && s.micros > 0 && s.group.estimated() && group.is_none_or(|g| s.group == g)
+            })
             .map(|s| s.micros)
             .collect()
     };
@@ -546,6 +581,9 @@ pub fn with_estimates(sessions: &[SessionSpend]) -> Estimated {
             continue;
         }
         out.all_known = false;
+        if !session.group.estimated() {
+            continue;
+        }
         let Some(estimate) = median(&spent(Some(session.group))).or(everyone) else {
             continue;
         };
@@ -561,7 +599,7 @@ pub fn with_estimates(sessions: &[SessionSpend]) -> Estimated {
 mod tests {
     use super::*;
 
-    fn spend(session: &str, group: &'static str, micros: i64, known: bool) -> SessionSpend {
+    fn spend(session: &str, group: SpendGroup, micros: i64, known: bool) -> SessionSpend {
         SessionSpend {
             session: session.into(),
             group,
@@ -571,14 +609,43 @@ mod tests {
     }
 
     #[test]
+    fn a_resumed_session_is_never_estimated_nor_a_sample() {
+        let alone = with_estimates(&[
+            spend("l1", SpendGroup::Launch, 0, false),
+            spend("r1", SpendGroup::Run, 300, true),
+        ]);
+        let with_resumes = with_estimates(&[
+            spend("l1", SpendGroup::Launch, 0, false),
+            spend("r1", SpendGroup::Run, 300, true),
+            spend("s1", SpendGroup::Resume, 90_000, true),
+            spend("s2", SpendGroup::Resume, 40, false),
+        ]);
+        assert_eq!(alone.estimate_micros, 300, "the run's median");
+        assert_eq!(
+            with_resumes.estimate_micros, 300,
+            "a large resumed session moves no estimate"
+        );
+        assert_eq!(with_resumes.estimated, vec!["l1".to_string()]);
+        assert_eq!(
+            with_resumes.total_micros,
+            alone.total_micros + 90_000 + 40,
+            "its measured spend counts, an unknown one at its priced part"
+        );
+        assert!(
+            !with_resumes.all_known,
+            "an unknown resumed session leaves a lower bound"
+        );
+    }
+
+    #[test]
     fn an_unknown_session_adds_its_groups_median_not_zero() {
         let out = with_estimates(&[
-            spend("a", "launch", 10, true),
-            spend("b", "launch", 30, true),
-            spend("c", "launch", 20, true),
-            spend("r", "run", 2, true),
-            spend("x", "launch", 0, false),
-            spend("y", "launch", 25, false),
+            spend("a", SpendGroup::Launch, 10, true),
+            spend("b", SpendGroup::Launch, 30, true),
+            spend("c", SpendGroup::Launch, 20, true),
+            spend("r", SpendGroup::Run, 2, true),
+            spend("x", SpendGroup::Launch, 0, false),
+            spend("y", SpendGroup::Launch, 25, false),
         ]);
         // x adds the launch median (20); y's priced 25 already passes it.
         assert_eq!(out.total_micros, 10 + 30 + 20 + 2 + 20 + 25);
@@ -589,13 +656,16 @@ mod tests {
 
     #[test]
     fn a_group_with_no_sample_falls_back_to_every_session_then_nothing() {
-        let out = with_estimates(&[spend("a", "launch", 8, true), spend("r", "run", 0, false)]);
+        let out = with_estimates(&[
+            spend("a", SpendGroup::Launch, 8, true),
+            spend("r", SpendGroup::Run, 0, false),
+        ]);
         assert_eq!(out.total_micros, 16);
-        let alone = with_estimates(&[spend("r", "run", 0, false)]);
+        let alone = with_estimates(&[spend("r", SpendGroup::Run, 0, false)]);
         assert_eq!(alone.total_micros, 0);
         assert!(alone.estimated.is_empty());
         assert!(!alone.all_known);
-        assert!(with_estimates(&[spend("a", "launch", 1, true)]).all_known);
+        assert!(with_estimates(&[spend("a", SpendGroup::Launch, 1, true)]).all_known);
     }
 
     fn env_of(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {
