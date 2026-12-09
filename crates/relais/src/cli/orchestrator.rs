@@ -14,6 +14,8 @@ use relais::programme::budget;
 use relais::programme::launch::record::{self, LaunchRecord};
 use relais::programme::orchestrator::{self as orch, Lift, Source, Spend, Stop};
 
+mod resumed;
+
 use super::ctx::{load_price_table, open_ledger};
 use super::outcome::{operational, CliError, CliOutcome};
 use super::report::import_session;
@@ -299,10 +301,12 @@ fn current_spend(state_dir: &Path, prices: PriceLoader) -> Result<Spend, CliErro
 }
 
 /// Measures the day's spend: imports the transcripts of the sessions the
-/// programme launched and of the tick's model runs (idempotent), then sums
-/// their priced cost for today. A session whose cost is unknown (no import,
-/// or an unpriced row) adds an estimate instead of zero (t28), and the
-/// spend names it.
+/// programme launched, of the tick's model runs and of the sessions the tick
+/// resumed (idempotent), then sums their priced cost for today, a resumed
+/// session's from its first resume (t33). A launched or run session whose
+/// cost is unknown (no import, or an unpriced row) adds an estimate instead
+/// of zero (t28), and the spend names it; a resumed one keeps its recorded
+/// rows and leaves the total a lower bound.
 pub(crate) fn measure(state_dir: &Path, prices: PriceLoader) -> Result<Spend, CliError> {
     let today = orch::today();
     let ledger = open_ledger()?;
@@ -314,26 +318,36 @@ pub(crate) fn measure(state_dir: &Path, prices: PriceLoader) -> Result<Spend, Cl
     let (runs, runs_complete) =
         relais::programme::drive::run_sessions_since(state_dir, two_days_ago);
     complete &= runs_complete;
-    let groups: Vec<(String, &'static str)> = launches
-        .into_iter()
-        .map(|session| (session, "launch"))
-        .chain(runs.into_iter().map(|session| (session, "run")))
-        .collect();
+    let resumed = resumed::resumed_sessions(state_dir, &today, SystemTime::now());
+    for line in &resumed.unread {
+        eprintln!("{line}");
+    }
+    complete &= resumed.unread.is_empty();
+    let groups = measured_groups(launches, runs, resumed.bounds, &today);
     let mut unimported = std::collections::BTreeSet::new();
-    for (session, _) in &groups {
+    for (session, group, _) in &groups {
         if let Err(error) = import_session(&ledger, &projects_dir, &price_table, session) {
-            eprintln!("relais: session {session} not imported, estimated: {error}");
+            if *group == budget::RESUME_GROUP {
+                eprintln!(
+                    "relais: session {session} (resume) not imported: {error}; recorded spend retained as a lower bound"
+                );
+            } else {
+                eprintln!("relais: session {session} not imported, estimated: {error}");
+            }
             unimported.insert(session.clone());
         }
     }
-    let sessions: Vec<String> = groups.iter().map(|(session, _)| session.clone()).collect();
+    let bounds: Vec<(String, String)> = groups
+        .iter()
+        .map(|(session, _, since)| (session.clone(), since.clone()))
+        .collect();
     let by_session = operational(
-        ledger.orchestration_spend_by_session_since(&sessions, &format!("{today}T00:00:00")),
+        ledger.orchestration_spend_by_session_bounded(&bounds),
         "orchestrator: the spend sum",
     )?;
     let rows: Vec<budget::SessionSpend> = groups
         .iter()
-        .map(|(session, group)| {
+        .map(|(session, group, _)| {
             let (micros, completeness) = by_session
                 .get(session)
                 .map_or((0, CostCompleteness::Actual), |(total, completeness)| {
@@ -360,6 +374,36 @@ pub(crate) fn measure(state_dir: &Path, prices: PriceLoader) -> Result<Spend, Cl
         estimated: estimated.estimated,
         estimate_micros: estimated.estimate_micros,
     })
+}
+
+/// One row per measured session: its id, its group and the ledger bound it
+/// counts from. Launched and run sessions count from 00:00 and keep their
+/// group when the tick also resumed them; a session only resumed counts
+/// from its bound.
+fn measured_groups(
+    launches: Vec<String>,
+    runs: Vec<String>,
+    resumed: std::collections::BTreeMap<String, String>,
+    today: &str,
+) -> Vec<(String, &'static str, String)> {
+    let day_start = format!("{today}T00:00:00");
+    let mut seen = std::collections::BTreeSet::new();
+    let mut groups = Vec::new();
+    let started = launches
+        .into_iter()
+        .map(|session| (session, "launch"))
+        .chain(runs.into_iter().map(|session| (session, "run")));
+    for (session, group) in started {
+        if seen.insert(session.clone()) {
+            groups.push((session, group, day_start.clone()));
+        }
+    }
+    for (session, since) in resumed {
+        if seen.insert(session.clone()) {
+            groups.push((session, budget::RESUME_GROUP, since));
+        }
+    }
+    groups
 }
 
 /// The sessions of launch records written in the last two days. The tick
@@ -702,6 +746,43 @@ mod tests {
             .filter(|line| line["kind"] != "kill_switch_tripped")
             .count();
         assert_eq!(steps, 3, "warn, downshift, downshift_all; never repeated");
+    }
+
+    #[test]
+    fn a_resumed_session_that_was_also_launched_counts_once_from_midnight() {
+        let resumed: std::collections::BTreeMap<String, String> = [
+            ("l-1", "2026-12-09T08:00:00"),
+            ("only-resumed", "2026-12-09T09:30:00"),
+        ]
+        .into_iter()
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .collect();
+        let groups = measured_groups(
+            vec!["l-1".into(), "l-1".into()],
+            vec!["run-1".into()],
+            resumed,
+            "2026-12-09",
+        );
+        assert_eq!(
+            groups,
+            vec![
+                (
+                    "l-1".to_string(),
+                    "launch",
+                    "2026-12-09T00:00:00".to_string()
+                ),
+                (
+                    "run-1".to_string(),
+                    "run",
+                    "2026-12-09T00:00:00".to_string()
+                ),
+                (
+                    "only-resumed".to_string(),
+                    budget::RESUME_GROUP,
+                    "2026-12-09T09:30:00".to_string()
+                ),
+            ]
+        );
     }
 
     #[test]

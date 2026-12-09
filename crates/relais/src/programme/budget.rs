@@ -503,7 +503,8 @@ pub fn median(values: &[i64]) -> Option<i64> {
 pub struct SessionSpend {
     pub session: String,
     /// Sessions are estimated from their own group first: ticket sessions
-    /// (`launch`) apart from the tick's model runs (`run`).
+    /// (`launch`) apart from the tick's model runs (`run`). A session the
+    /// tick resumed ([`RESUME_GROUP`]) is never estimated and never a sample.
     pub group: &'static str,
     /// The priced part of its rows.
     pub micros: i64,
@@ -511,6 +512,12 @@ pub struct SessionSpend {
     /// price: its spend is then at least `micros`, not exactly.
     pub known: bool,
 }
+
+/// The group of a root session or a driver the tick resumed (t33). A resume
+/// stamp is no proof the session spent today, so an unknown one adds no
+/// estimate (it leaves the total a lower bound), and its spend, counted only
+/// from the resume, is no sample for another session's estimate.
+pub const RESUME_GROUP: &str = "resume";
 
 /// The day's total with an estimate for each session whose cost is not
 /// known: the median of the known sessions of its group that spent today,
@@ -531,7 +538,12 @@ pub fn with_estimates(sessions: &[SessionSpend]) -> Estimated {
     let spent = |group: Option<&str>| -> Vec<i64> {
         sessions
             .iter()
-            .filter(|s| s.known && s.micros > 0 && group.is_none_or(|g| s.group == g))
+            .filter(|s| {
+                s.known
+                    && s.micros > 0
+                    && s.group != RESUME_GROUP
+                    && group.is_none_or(|g| s.group == g)
+            })
             .map(|s| s.micros)
             .collect()
     };
@@ -546,6 +558,9 @@ pub fn with_estimates(sessions: &[SessionSpend]) -> Estimated {
             continue;
         }
         out.all_known = false;
+        if session.group == RESUME_GROUP {
+            continue;
+        }
         let Some(estimate) = median(&spent(Some(session.group))).or(everyone) else {
             continue;
         };
@@ -568,6 +583,35 @@ mod tests {
             micros,
             known,
         }
+    }
+
+    #[test]
+    fn a_resumed_session_is_never_estimated_nor_a_sample() {
+        let alone = with_estimates(&[
+            spend("l1", "launch", 0, false),
+            spend("r1", "run", 300, true),
+        ]);
+        let with_resumes = with_estimates(&[
+            spend("l1", "launch", 0, false),
+            spend("r1", "run", 300, true),
+            spend("s1", RESUME_GROUP, 90_000, true),
+            spend("s2", RESUME_GROUP, 40, false),
+        ]);
+        assert_eq!(alone.estimate_micros, 300, "the run's median");
+        assert_eq!(
+            with_resumes.estimate_micros, 300,
+            "a large resumed session moves no estimate"
+        );
+        assert_eq!(with_resumes.estimated, vec!["l1".to_string()]);
+        assert_eq!(
+            with_resumes.total_micros,
+            alone.total_micros + 90_000 + 40,
+            "its measured spend counts, an unknown one at its priced part"
+        );
+        assert!(
+            !with_resumes.all_known,
+            "an unknown resumed session leaves a lower bound"
+        );
     }
 
     #[test]

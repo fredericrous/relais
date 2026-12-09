@@ -308,22 +308,51 @@ impl Ledger {
         sessions: &[String],
         since: &str,
     ) -> Result<std::collections::BTreeMap<String, (MicroUsd, CostCompleteness)>> {
-        let wanted: std::collections::HashSet<&str> = sessions.iter().map(String::as_str).collect();
+        let bounds: Vec<(String, String)> = sessions
+            .iter()
+            .map(|session| (session.clone(), since.to_string()))
+            .collect();
+        self.orchestration_spend_by_session_bounded(&bounds)
+    }
+
+    /// [`Self::orchestration_spend_by_session_since`] with a bound per
+    /// session: a row counts when its `at` is at or after its own session's
+    /// bound (compared as text, as the ledger's ISO 8601 `at` sorts). A
+    /// session named twice keeps its earlier bound. An empty list reads
+    /// nothing.
+    pub fn orchestration_spend_by_session_bounded(
+        &self,
+        bounds: &[(String, String)],
+    ) -> Result<std::collections::BTreeMap<String, (MicroUsd, CostCompleteness)>> {
+        let mut wanted: std::collections::HashMap<&str, &str> = std::collections::HashMap::new();
+        for (session, since) in bounds {
+            let bound = wanted.entry(session.as_str()).or_insert(since.as_str());
+            if since.as_str() < *bound {
+                *bound = since.as_str();
+            }
+        }
+        let Some(earliest) = wanted.values().min().copied() else {
+            return Ok(std::collections::BTreeMap::new());
+        };
         let mut stmt = self.conn.prepare(
-            "SELECT session_id, cost_micros, completeness FROM orchestration_usage WHERE at >= ?1",
+            "SELECT session_id, cost_micros, completeness, at FROM orchestration_usage WHERE at >= ?1",
         )?;
-        let rows = stmt.query_map([since], |row| {
+        let rows = stmt.query_map([earliest], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, Option<i64>>(1)?,
                 row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
             ))
         })?;
         let mut by_session: std::collections::BTreeMap<String, (MicroUsd, CostCompleteness)> =
             std::collections::BTreeMap::new();
         for row in rows {
-            let (session, cost_micros, completeness) = row?;
-            if !wanted.contains(session.as_str()) {
+            let (session, cost_micros, completeness, at) = row?;
+            let Some(bound) = wanted.get(session.as_str()) else {
+                continue;
+            };
+            if at.as_str() < *bound {
                 continue;
             }
             let completeness: CostCompleteness =
@@ -531,6 +560,52 @@ mod tests {
             "sess-2 is not named, sess-3 has no rows"
         );
         assert_eq!(by_session["sess-1"].0, MicroUsd::from_micros(2_000));
+        std::fs::remove_dir_all(&dir).ok(); // a leftover temp dir fails nothing
+    }
+
+    #[test]
+    fn spend_by_session_bounded_counts_each_session_from_its_own_bound() {
+        let (ledger, dir) = temp_ledger();
+        for (id, session, at) in [
+            ("a1", "sess-a", "2026-09-20T10:00:00.000Z"),
+            ("a2", "sess-a", "2026-09-20T12:00:00.000Z"),
+            ("b1", "sess-b", "2026-09-20T10:00:00.000Z"),
+            ("b2", "sess-b", "2026-09-20T12:00:00.000Z"),
+            // In the bound's own second: a bare second sorts before its fractions.
+            ("c1", "sess-c", "2026-09-20T11:30:32.364Z"),
+            ("c2", "sess-c", "2026-09-20T11:30:31.999Z"),
+        ] {
+            ledger
+                .record_orchestration_usage(&usage_row(id, session, at))
+                .expect("insert");
+        }
+        let bounds = vec![
+            ("sess-a".to_string(), "2026-09-20T11:00:00".to_string()),
+            ("sess-b".to_string(), "2026-09-20T09:00:00".to_string()),
+            ("sess-c".to_string(), "2026-09-20T11:30:32".to_string()),
+        ];
+        let by_session = ledger
+            .orchestration_spend_by_session_bounded(&bounds)
+            .expect("bounded");
+        assert_eq!(
+            by_session["sess-a"].0,
+            MicroUsd::from_micros(1_000),
+            "after 11:00 only"
+        );
+        assert_eq!(
+            by_session["sess-b"].0,
+            MicroUsd::from_micros(2_000),
+            "both rows"
+        );
+        assert_eq!(
+            by_session["sess-c"].0,
+            MicroUsd::from_micros(1_000),
+            ".364 in, :31 out"
+        );
+        let none = ledger
+            .orchestration_spend_by_session_bounded(&[])
+            .expect("empty");
+        assert!(none.is_empty(), "an empty list reads nothing");
         std::fs::remove_dir_all(&dir).ok(); // a leftover temp dir fails nothing
     }
 }
