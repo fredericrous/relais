@@ -1,3 +1,7 @@
++++
+status = "approved"
+approved = "2026-11-26"
++++
 # relais becomes a workspace of smaller crates, then is renamed once
 
 ## Destination
@@ -102,32 +106,38 @@ met: the build time after a one-line edit, and the size of the largest file.
   `waits.jsonl` journal for those weeks was lost
   ([t07](t07-slot-wait-week-count.md)).
 
+- Size check (decisions ADR-0089, `code.size-signals`): the fleet already
+  has a warn-only count ratchet at 1000 non-blank production lines, read by
+  greenspotter's `size` check with `holds-until:` waivers. No relais-only
+  700-line check is added; 700 stays this programme's own target, checked
+  by each split ticket.
+
 ## Handoff
 
-2026-11-30, boundary: t11 and t12 merged; t13 is next.
+2026-12-10, boundary: t07 closed; the drive reconciled the map.
 
-- Done: t11 (relais#678, merge 564e94fa). The `HeavyLocal` count cap is gone;
-  the request stays. The candidate changed `Cargo.lock` only for the
-  greenlift-policy 0.98.0 refresh, which needed the person's sign-off because
-  it is a verification input. The coordinator test kept `HeavyLocal`; the
-  host-slots-off heavy test now asserts both runs start with no wait. ADR-0021's
-  two history lines were updated in greengate (greenharness/greengate#587,
-  merge 5933a3d2).
-- Done: t12 (relais#679, merge 07d8591eb). An involuntary slot off is loud: a
-  stderr line and a `host_slots_off` event on the run, and a doctor finding. A
-  deliberate `0` stays silent. The ticket's Resolution records report-not-refuse.
-- Live state: none in flight. Relais's plugin test suite times out at 5000 ms
-  under host load (1-minute load above about 12); two verify runs of t12 failed
-  for that reason, not on the candidate's code. The timeout decision belongs to
-  the plugin test owner.
-- Next, in order: t13 (`greenlift-admission` cut, blocked_by t09 and t11, both
-  now done), then t14 to t17 in t02's order.
-- Lessons: a green-check poll must treat an empty `gh pr checks` as "not yet",
-  and its grep must match `pending` as a word, not `\t`. `amont land` runs
-  alone in its command, or after one `cd <dir> &&`; a foreground land that a
-  tool timeout cuts off is left half-done, so use `--detach` and `--wait`.
-- Accepted gaps: t12's feedback record is not filed with relais; no
-  `mcp__relais__feedback` yet.
+- Done since 2026-11-30: the six remaining crate cuts, t13 (#733), t14
+  (#744), t15 (#746), t16 (#747) and t17 (#748), and t19 (the fetch
+  counter). The quiet re-measure t18 (#749) and the slot-wait week t07
+  (#784, keep t05's loop). Every `greenlift-*` crate but `programme` is cut.
+- Where the targets stand: a one-line edit rebuilds in 11.4 s in `verify/`
+  and 10.2 s in `runner/` (target 10 s; t18). 51 production files are over
+  700 non-blank production lines, and the largest is
+  `admission/mod.rs` at 2738 (target 700). The count uses
+  `production_lines` in `scripts/check-module-cycles.py`, so inline tests
+  are left out.
+- Charted in this reconcile: t20 (the rebuild lever) and t21 to t24, splits
+  of the four largest files (`admission`, `verify`, `coordinator`,
+  `report`). All five are ready and none blocks another.
+- Live state: none in flight.
+- Next, in order: t20 to t24 in one drive. Then chart the next splits from
+  a fresh count. Waivers dated 2027-03-01 in `relais`, `greenlift-routing`
+  and `greenlift-report` name the file-split story, so the splits should
+  land before that date.
+- Held on the person: epic-vocabulary's t01 (`docs/programmes/epic-vocabulary/t01-vocabulary.md`)
+  is `proposed`. The `programme` crate and the tool rename both wait for it.
+- Lessons: a week-count ticket that reads `/tmp` can lose its before window
+  to a reboot (t07). Filed as follow-up f75.
 
 ## Not yet specified
 
@@ -137,11 +147,9 @@ met: the build time after a one-line edit, and the size of the largest file.
   `mcp__relais__*` ids move once, with epic-vocabulary's migration, after
   its t01. The baseline re-measure and the pre-cut cleanup
   (rustdoc links, `git_command`) are done.
-- File-split stories for the 56 production files over 700 lines, each after
-  the crate it sits in is cut; t01's job sections for `verify`, `admission`,
-  `coordinator` and `report` are where the four largest start. Whether a
-  check enforces the 700-line ceiling (a ratchet over the files still above
-  it) is open.
+- File-split stories past t21 to t24: 47 more production files are over 700
+  lines. Chart them from a fresh count once the first four land, since a
+  split can move lines between files.
 
 ## Out of scope
 
