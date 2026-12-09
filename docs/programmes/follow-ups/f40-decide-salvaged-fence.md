@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -19,3 +19,19 @@ Filed from the relais inbox (2026-11-24, session f138271b, an-t21 follow-up). `r
 ## Answer looks like
 
 `salvaged` takes the same grant as the other answers, with a test that a concurrent settle is fenced.
+
+## Resolution
+
+gist: already done: `salvaged` answers under the decision grant (an-t26, #607), and a test pins that a held grant fences it; no change.
+
+The inbox line (2026-11-24) predates the fix. an-t26 (#607, 2026-11-26)
+moved the write into `node::answer_under_grant` in `cli/salvage.rs`. The
+decision grant is asked after the read-only containment check and before
+`Ledger::record_salvage_contained`. Only a recorded salvage keeps the grant
+(`salvage_closed`); an answer already on record or a failed write gives it
+back. `cli::decide::tests::a_salvage_held_elsewhere_is_refused_with_exit_3_and_writes_nothing`
+covers the fence: when another answer (a shared settle) holds the grant,
+the command exits 3, the decision row stays open, and it asks once and
+releases nothing. `a_granted_salvage_closes_the_open_decision_and_keeps_the_grant` covers the other
+side. Re-run on origin/main 771c8a78a (2026-12-09): `cargo test -p relais
+--bins -- salvage`, 8 passed. No follow-ups.
