@@ -1,0 +1,16 @@
+greengate-provenance-v1
+commit c69044b49e0f609a44e01001f861df74d715ffde
+tree c9754e923c595aeda8a542e50de452a24d85ad18
+canon 48bb7bafd6a7fe71e7b9c8e80ea7c8eb8f33a009
+patch efb0bb67fcb60f7a1d06cd08bf520aac42f18551
+plan docs/plans/2026-12-09-features-cover-the-unattended-drive.md a33ffb7fe0be3647f2f4861f9ddb76e9f304b279d032ea0f23459174da11390a
+review reviewed b8751111e5ee6db9bd9bc7fd1079e0a8d3f5e72211a961b091f84593b2b6b615
+preview not-required
+producer greenbelay 6.28.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAZ+b2+uO0zh+DSe80VyAKjG7+17xp5pZrG61jEEMHnO
+0Ru9JksHebxX34Ti3ocX2lfqjeIQGdIk7N2KCpcFEOAA==
+-----END SSH SIGNATURE-----
