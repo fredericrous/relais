@@ -1,0 +1,9 @@
+# Full reviews: A dead terminal session is never resumed as detached
+
+## Full reviews (reference)
+
+- backend (sonnet): round 1 approve-with-changes (18k, 19 s): late hook line loses `true` (accepted as sticky per process), live-path test (accepted), evidence in roots.json (accepted), tui wording (accepted). Round 2 approve-with-changes (22k, 11 s): sticky test row (carried). Re-run after Codex (24k, 6 s): unreadable-start case in the sticky test (carried).
+- lang:rust (sonnet): round 1 approve-with-changes (19k, 17 s): pure ps parser with table test, CLI test compares with `ps`, latency measure, live-vs-recorded rule (all accepted; conflict resolved towards attached). Round 2 approve-with-changes (23k, 12 s): pure sticky fn and test, read failure is no previous line (carried). Re-run (24k, 5 s): pid-only fallback only when the start is unreadable (carried).
+- tui (sonnet): round 1 approve-with-changes (16k, 19 s): evidence field (accepted), stuck relay on a dead attached session (rejected: t21 starts a fresh session, never resumes), stderr on ps failure (rejected: a hook prints nothing), old lines unchanged (accepted). Round 2 approve (20k, 8 s): piloted `tty` assertion (carried).
+- unix (sonnet): round 1 approve-with-changes (15k, 14 s): 500 ms ps bound (rejected: the tick runs the same probe unbounded; measure row), null means unknown (accepted), sentinels (accepted), non-boolean reads None (accepted). Round 2 approve-with-changes (20k, 11 s): lost `true` on a race is acceptable, report p99 (carried).
+- codex (high effort): approve-with-changes: [high] read-merge-append race across hooks (rejected: one process's concurrent probes read the same terminal); [high] process death mid-hook erases the match (accepted, Phase 1 edit); [medium] isolate the pilot with a detached positive control (carried).
