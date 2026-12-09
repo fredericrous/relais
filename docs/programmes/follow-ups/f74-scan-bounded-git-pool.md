@@ -85,7 +85,7 @@ summary. The three `holds-until:` notes about a bounded pool are retired.
 Measured from `~/Developer/Perso` (138 directories) on 2026-12-09: `next
 --from homelab:agents-many-nodes` at `ulimit -n` 256, 128, 64 and 20 prints no
 `os error 24` and the same stdout as an unbounded run (0.107.0: 15 lines and
-exit 1 at 128); at 13 one summary names the repositories skipped and
-`next` still answers for its `--from` programme. The
-session-start hook over ten interleaved runs: median 1.026 s against
-0.107.0's 1.014 s. Plan: `docs/plans/2026-12-09-scan-bounded-git-pool.md`.
+exit 1 at 128); at a lower limit (13, then 20) one summary names the
+repositories skipped and `next` still answers for its `--from` programme. The
+session-start hook over ten interleaved runs: median 0.871 s against
+0.107.0's 0.929 s. Plan: `docs/plans/2026-12-09-scan-bounded-git-pool.md`.

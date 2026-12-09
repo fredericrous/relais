@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f74-scan-bounded-git-pool
 repos: [relais]
 adrs: []
@@ -191,7 +191,7 @@ repository) takes 0.42–0.54 s over five runs at `ulimit -n 1048576`.
     the error; one EMFILE then success returns the success;
   - sizing: `limit_for(cores 8, soft Some(256), open 10)` is 26,
     `soft Some(64), open 10` is 2, `soft Some(16)` is 1,
-    `soft None` is 32, `soft Some(1048576)` is 32, `soft Some(u64::MAX)` (RLIM_INFINITY) is 32; `soft - reserve` is a `saturating_sub`, and an unreadable `/dev/fd` falls back to a fixed reserve.
+    `soft None` is 32, `soft Some(1048576)` is 32, `soft Some(u64::MAX)` (RLIM_INFINITY) is 32; `soft - reserve` is a `saturating_sub`, and an unreadable `/dev/fd` falls back to a fixed reserve (read from the system, not unit-tested).
   → observed: `cargo test -p relais --lib -- programme::gitgate
   programme::load` 19 passed, 0 failed: the seven gate tests (peak 2 with
   a barrier, retry alone after the drain, retry success, two drainers one
@@ -202,7 +202,7 @@ repository) takes 0.42–0.54 s over five runs at `ulimit -n 1048576`.
   `origin_default`, `origin_view_noted` and `checkout_state` return it and
   `may_hold_programmes` answers true; without it, a repository with no
   origin and an unborn HEAD read as before; a failing fetch with every
-  permit of the global gate held but one returns. → observed: all pass in
+  permit of a `Gate::new(1)` held but one returns. → observed: all pass in
   the run above.
 - Piloted, the built binary from `~/Developer/Perso`:
   - `(ulimit -n 256; relais programme next --from homelab:agents-many-nodes)`,
@@ -244,6 +244,11 @@ repository) takes 0.42–0.54 s over five runs at `ulimit -n 1048576`.
   0 failed.
 - `relais programme check docs/programmes/follow-ups` exits 0.
   → observed: exit 0 with the Resolution written.
+
+## Implementation review
+Round 1: implementation-review rework (a process-wide `OnceLock` gate, three rule nits); backend, rust, unix, tui approve-with-changes.
+Round 2, on c2d30b26c (gate passed explicitly): implementation-review, backend, rust, unix approve-with-changes, tui approve; no blocker.
+Carried: the `/dev/fd` fallback and a threaded EMFILE run are covered by the pilot only; `watch` and the hook still print no notes.
 
 ## Outcome
 Done in one PR. The programme scan's git processes go through one gate
