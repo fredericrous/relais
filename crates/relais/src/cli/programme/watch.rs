@@ -271,11 +271,12 @@ enum Scope {
 
 // holds-until: 2027-03-01 — the programme command surface is split into a module per command once the fleet-orchestrator tickets settle
 pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError> {
+    let gate = &relais::programme::gitgate::Gate::for_open_files();
     let store = claim_store()?;
     let now = now_unix();
     let (scope, programmes) = match args.slug {
         Some(slug) => {
-            let Loaded { state, .. } = claim_target(slug, args.dir, &store, now)?;
+            let Loaded { state, .. } = claim_target(gate, slug, args.dir, &store, now)?;
             let one = Programme {
                 slug: state.slug,
                 key: state.key,
@@ -351,6 +352,7 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
         chrono::Utc::now(),
     );
     let actor = Actor {
+        gate,
         stopped: stop.is_some(),
         budget_step,
         store: &store,
@@ -533,6 +535,8 @@ fn touch(path: &Path) {
 
 /// What a tick acts with.
 struct Actor<'a> {
+    /// The bound on the git processes this tick runs.
+    gate: &'a relais::programme::gitgate::Gate,
     store: &'a claim::Store,
     host: &'a Host,
     resumer: &'a dyn Resumer,
@@ -555,6 +559,7 @@ struct Actor<'a> {
 /// programme that cannot be read is held, as an unreadable `until` is, and
 /// the cause goes to stderr; a claim that names no repository is not.
 fn paused_among(
+    gate: &relais::programme::gitgate::Gate,
     store: &claim::Store,
     wanted: &[&claim::ClaimKey],
 ) -> std::collections::BTreeSet<(String, String)> {
@@ -573,12 +578,12 @@ fn paused_among(
             let Some(repo) = repo else {
                 return Ok(false);
             };
-            let listed = load::programmes_of(&repo).map_err(|e| e.to_string())?;
+            let listed = load::programmes_of(gate, &repo).map_err(|e| e.to_string())?;
             let Some(found) = listed.found.iter().find(|found| found.slug == key.slug) else {
                 return Err(format!("{} has no {}", repo.display(), key.slug));
             };
-            let programme = found.load().map_err(|e| e.to_string())?;
-            Ok::<bool, String>(programme.paused(today).is_some())
+            let programme = found.load(gate).map_err(|e| e.to_string())?;
+            Ok::<bool, String>(programme.paused(gate, today).is_some())
         };
         match held() {
             Ok(false) => {}
@@ -613,7 +618,7 @@ impl Actor<'_> {
         let paused = self.paused.get_or_init(|| {
             let wanted: Vec<&claim::ClaimKey> =
                 self.programmes.iter().map(|one| &one.key).collect();
-            paused_among(self.store, &wanted)
+            paused_among(self.gate, self.store, &wanted)
         });
         dead.seen.iter().any(|(at, _)| {
             let key = &self.programmes[*at].key;

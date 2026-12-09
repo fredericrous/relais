@@ -9,7 +9,7 @@
 //! the nested scopes cannot deadlock on it.
 
 use std::path::PathBuf;
-use std::sync::{Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
 /// The descriptors one `run_with_timeout` spawn holds at its peak: the
 /// stdin, stdout and stderr pipes (two ends each while the child starts)
@@ -67,7 +67,9 @@ impl Gate {
     }
 
     /// A permit taken once no other is held. The caller must hold none:
-    /// it waits for every permit to come back. While it waits, new callers
+    /// it waits for every permit to come back. The wait is bounded because
+    /// every holder is: a git call ends within `GIT_TIMEOUT`, a fetch
+    /// within its backstop. While it waits, new callers
     /// of [`Gate::permit`] wait behind it, so the drain ends; two callers
     /// draining at once run one after the other.
     fn permit_alone(&self) -> Permit<'_> {
@@ -129,13 +131,14 @@ impl Drop for Permit<'_> {
     }
 }
 
-/// The process-wide gate, sized on first use.
-pub fn global() -> &'static Gate {
-    static GATE: OnceLock<Gate> = OnceLock::new();
-    GATE.get_or_init(|| {
+impl Gate {
+    /// The gate for this process: sized from the cores and from the
+    /// descriptors its open-file limit leaves, measured now. Built once at a
+    /// command's entry and passed to every git call of the scan.
+    pub fn for_open_files() -> Self {
         let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
-        Gate::new(limit_for(cores, soft_limit(), open_descriptors()))
-    })
+        Self::new(limit_for(cores, soft_limit(), open_descriptors()))
+    }
 }
 
 /// `min(cores × PER_CORE, (soft − open − RESERVE) / FDS_PER_GIT)`, at
@@ -179,25 +182,24 @@ pub fn is_out_of_files(error: &std::io::Error) -> bool {
 /// lines and `+N more`, then the remedy; every line under 80 columns but
 /// the paths.
 pub fn skipped_summary(skipped: &[PathBuf], soft: Option<u64>) -> String {
-    use std::fmt::Write as _;
     let count = skipped.len();
     let noun = if count == 1 {
         "repository"
     } else {
         "repositories"
     };
-    let limit = soft.map_or_else(|| "unknown".to_string(), |soft| soft.to_string());
+    let limit = soft.map_or_else(String::new, |soft| format!(" (ulimit -n is {soft})"));
     let raise = soft.map_or(4096, |soft| soft.saturating_mul(4).max(4096));
-    let mut out =
-        format!("relais: {count} {noun} skipped: too many open files (ulimit -n is {limit})\n");
+    let mut out = format!("relais: {count} {noun} skipped: too many open files{limit}\n");
     for path in skipped.iter().take(SHOWN) {
-        writeln!(out, "  {}", path.display()).expect("writing to a String cannot fail");
+        out.push_str(&format!("  {}\n", path.display()));
     }
     if count > SHOWN {
-        writeln!(out, "  +{} more", count - SHOWN).expect("writing to a String cannot fail");
+        out.push_str(&format!("  +{} more\n", count - SHOWN));
     }
-    writeln!(out, "  raise the limit and rerun: ulimit -n {raise}")
-        .expect("writing to a String cannot fail");
+    out.push_str(&format!(
+        "  raise it and rerun, e.g. ulimit -n {raise} (at most ulimit -Hn)\n"
+    ));
     out
 }
 
@@ -267,7 +269,12 @@ mod tests {
                 let _permit = gate.permit();
                 inside.enter();
                 holder_in.wait();
-                std::thread::sleep(Duration::from_millis(50));
+                // Hold on until the caller drains: its retry must not run
+                // while this permit is held.
+                while gate.lock().draining == 0 {
+                    std::thread::yield_now();
+                }
+                assert_eq!(tries.load(Ordering::SeqCst), 1, "no retry while held");
                 inside.leave();
             });
             holder_in.wait();
@@ -312,7 +319,7 @@ mod tests {
                 let (gate, inside, failed_once) = (&gate, &inside, &failed_once);
                 scope.spawn(move || {
                     let tries = AtomicUsize::new(0);
-                    let _ = gate.run(
+                    let answer = gate.run(
                         || {
                             if tries.fetch_add(1, Ordering::SeqCst) == 0 {
                                 failed_once.wait();
@@ -325,6 +332,7 @@ mod tests {
                         },
                         |()| true,
                     );
+                    assert_eq!(answer, Ok(()));
                 });
             }
         });
@@ -356,6 +364,11 @@ mod tests {
         assert_eq!(limit_for(8, Some(5), 10), 1, "fewer than already open");
         assert_eq!(limit_for(8, None, 10), 32);
         assert_eq!(limit_for(8, Some(1_048_576), 10), 32);
+        assert_eq!(
+            limit_for(8, Some(u64::MAX), 10),
+            32,
+            "a huge limit is the core term"
+        );
         assert_eq!(limit_for(8, Some(u64::MAX), u64::MAX), 1);
         assert_eq!(limit_for(0, None, 0), 4);
     }
@@ -366,7 +379,7 @@ mod tests {
         assert_eq!(
             one,
             "relais: 1 repository skipped: too many open files (ulimit -n is 256)\n  \
-             /r/a\n  raise the limit and rerun: ulimit -n 4096\n"
+             /r/a\n  raise it and rerun, e.g. ulimit -n 4096 (at most ulimit -Hn)\n"
         );
         let paths: Vec<PathBuf> = ["/r/a", "/r/b", "/r/c", "/r/d", "/r/e"]
             .iter()
@@ -376,8 +389,9 @@ mod tests {
         assert_eq!(
             many,
             "relais: 5 repositories skipped: too many open files (ulimit -n is 2048)\n  \
-             /r/a\n  /r/b\n  /r/c\n  +2 more\n  raise the limit and rerun: ulimit -n 8192\n"
+             /r/a\n  /r/b\n  /r/c\n  +2 more\n  raise it and rerun, e.g. ulimit -n 8192 (at most ulimit -Hn)\n"
         );
-        assert!(skipped_summary(&paths[..2], None).contains("(ulimit -n is unknown)"));
+        assert!(skipped_summary(&paths[..2], None)
+            .starts_with("relais: 2 repositories skipped: too many open files\n"));
     }
 }

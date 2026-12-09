@@ -129,6 +129,7 @@ impl Ready {
 /// directories of programmes that could not even be selected, which are
 /// counted the same way, before the ones that failed to load.
 pub fn ready(
+    gate: &super::gitgate::Gate,
     found: Vec<Found>,
     unlisted: Vec<PathBuf>,
     claims: Option<&claim::Store>,
@@ -149,8 +150,10 @@ pub fn ready(
             .iter()
             .map(|one| {
                 super::spawn_worker(scope, move || {
-                    one.load().and_then(|programme| {
-                        programme.standings(claims, now).map(|s| (programme, s))
+                    one.load(gate).and_then(|programme| {
+                        programme
+                            .standings(gate, claims, now)
+                            .map(|s| (programme, s))
                     })
                 })
             })
@@ -171,7 +174,7 @@ pub fn ready(
                     continue;
                 }
                 // A paused programme lists nothing ready, as one not runnable.
-                if programme.paused(today).is_some() {
+                if programme.paused(gate, today).is_some() {
                     continue;
                 }
                 if programme.handoff {

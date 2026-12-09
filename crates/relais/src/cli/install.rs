@@ -538,6 +538,7 @@ pub(crate) fn uninstall_targets(args: &InstallArgs) -> Result<CliOutcome, CliErr
 /// first; `--write` writes the plist and reloads the job. A plist that is
 /// not relais's is left alone (exit 3); a failed load exits 1.
 pub(crate) fn install_watcher_command(mode: Mode) -> Result<CliOutcome, CliError> {
+    let gate = &relais::programme::gitgate::Gate::for_open_files();
     use relais::install::watcher;
     if !cfg!(target_os = "macos") {
         eprintln!(
@@ -574,7 +575,7 @@ pub(crate) fn install_watcher_command(mode: Mode) -> Result<CliOutcome, CliError
         .iter()
         .any(|(name, _)| name == "RELAIS_PROGRAMME_ROOT")
     {
-        let root = crate::cli::programme::default_root()?;
+        let root = crate::cli::programme::default_root(gate)?;
         eprintln!(
             "relais install --watcher: the tick drives the maps under {} (set RELAIS_PROGRAMME_ROOT to choose another)",
             root.display()

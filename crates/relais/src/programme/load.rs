@@ -11,6 +11,8 @@ use std::time::Duration;
 
 use greenlift_core::procs::{ProcessEnd, RunError};
 
+use super::gitgate::Gate;
+
 use super::analysis;
 use super::claim;
 use super::model::{MapDoc, Problem, Ticket, MAP_FILE};
@@ -99,7 +101,7 @@ pub struct Programme {
 }
 
 impl Programme {
-    pub fn load(dir: &Path) -> Result<Self, ProgrammeError> {
+    pub fn load(gate: &Gate, dir: &Path) -> Result<Self, ProgrammeError> {
         let canonical = dir.canonicalize().map_err(read_error(dir))?;
         let layout = || ProgrammeError::Layout {
             dir: dir.to_path_buf(),
@@ -137,7 +139,7 @@ impl Programme {
             let text = std::fs::read_to_string(&path).map_err(read_error(&path))?;
             ticket_texts.push((id, text));
         }
-        let repo_dir = main_checkout(repo_dir)?;
+        let repo_dir = main_checkout(gate, repo_dir)?;
         Ok(Self::assemble(
             dir.to_path_buf(),
             slug,
@@ -150,9 +152,18 @@ impl Programme {
     /// The programme `<repo>/docs/programmes/<slug>` as the commit `rev`
     /// holds it, read through git rather than from the working tree. `repo`
     /// is a main checkout; `dir` is still the working-tree path, for messages.
-    pub fn load_at(repo: &Path, slug: &str, rev: &str) -> Result<Self, ProgrammeError> {
+    pub fn load_at(
+        gate: &Gate,
+        repo: &Path,
+        slug: &str,
+        rev: &str,
+    ) -> Result<Self, ProgrammeError> {
         let prefix = format!("docs/programmes/{slug}/");
-        let names = git_stdout(repo, &["ls-tree", "-z", "--name-only", rev, "--", &prefix])?;
+        let names = git_stdout(
+            gate,
+            repo,
+            &["ls-tree", "-z", "--name-only", rev, "--", &prefix],
+        )?;
         let mut ids: Vec<String> = names
             .split('\0')
             .filter_map(|path| path.strip_prefix(&prefix))
@@ -170,7 +181,7 @@ impl Programme {
             .iter()
             .map(|file| format!("{rev}:{prefix}{file}\n"))
             .collect();
-        let printed = git_stdout_with_input(repo, &["cat-file", "--batch"], input)?;
+        let printed = git_stdout_with_input(gate, repo, &["cat-file", "--batch"], input)?;
         let texts = batch_contents(&printed);
         if texts.len() != files.len() {
             return Err(ProgrammeError::Git {
@@ -297,13 +308,14 @@ impl Programme {
     /// blank over it.
     pub fn standings(
         &self,
+        gate: &Gate,
         claims: Option<&claim::Store>,
         now: i64,
     ) -> Result<BTreeMap<String, analysis::Standing>, ProgrammeError> {
-        let working = branch_tips(&self.repo_dir, &self.slug)?;
+        let working = branch_tips(gate, &self.repo_dir, &self.slug)?;
         let holds = claims
             .and_then(|store| {
-                let key = self.claim_key().ok()?; // not a repository git can name: nothing was claimed under it
+                let key = self.claim_key(gate).ok()?; // not a repository git can name: nothing was claimed under it
                 store.holds(&key, now).ok() // an unreadable claim store marks nothing held
             })
             .unwrap_or_default();
@@ -318,13 +330,13 @@ impl Programme {
     /// What holds the programme back, when its map's `pause` has not
     /// lifted today: `None` for a map with no pause or a lifted one. Reads
     /// a ticket `until` on its origin each call, so a command calls it once.
-    pub fn paused(&self, today: chrono::NaiveDate) -> Option<super::pause::Held> {
-        super::pause::held(self.map.pause.as_ref()?, &self.root, today)
+    pub fn paused(&self, gate: &Gate, today: chrono::NaiveDate) -> Option<super::pause::Held> {
+        super::pause::held(gate, self.map.pause.as_ref()?, &self.root, today)
     }
 
     /// The key that names this programme's claims.
-    pub fn claim_key(&self) -> Result<claim::ClaimKey, ProgrammeError> {
-        let common = git_common_dir(&self.repo_dir)?;
+    pub fn claim_key(&self, gate: &Gate) -> Result<claim::ClaimKey, ProgrammeError> {
+        let common = git_common_dir(gate, &self.repo_dir)?;
         Ok(claim::ClaimKey {
             repo_key: claim::repo_key(&common),
             slug: self.slug.clone(),
@@ -367,26 +379,31 @@ pub fn branch_ticket_ids(checkout: &Path, slug: &str) -> Result<BTreeSet<String>
 /// are not followed: a file renamed on `rev` is an addition under its new
 /// name.
 pub fn added_since_merge_base(
+    gate: &Gate,
     checkout: &Path,
     slug: &str,
     rev: &str,
 ) -> Result<BTreeSet<String>, ProgrammeError> {
     // git's own words first (a timeout reads as one), then the likely cause.
-    let base = git_stdout(checkout, &["merge-base", "--end-of-options", "HEAD", rev]).map_err(
-        |e| match e {
-            ProgrammeError::Git { repo, detail } => ProgrammeError::Git {
-                repo,
-                detail: format!(
-                    "merge-base HEAD {rev}: {}; is {rev} a ref sharing history with HEAD?",
-                    detail.trim_end_matches(": ")
-                ),
-            },
-            other => other,
+    let base = git_stdout(
+        gate,
+        checkout,
+        &["merge-base", "--end-of-options", "HEAD", rev],
+    )
+    .map_err(|e| match e {
+        ProgrammeError::Git { repo, detail } => ProgrammeError::Git {
+            repo,
+            detail: format!(
+                "merge-base HEAD {rev}: {}; is {rev} a ref sharing history with HEAD?",
+                detail.trim_end_matches(": ")
+            ),
         },
-    )?;
+        other => other,
+    })?;
     let base = base.trim();
     let relative = format!("docs/programmes/{slug}/");
     let names = git_stdout(
+        gate,
         checkout,
         &[
             "diff",
@@ -411,19 +428,19 @@ pub fn added_since_merge_base(
 }
 
 /// What `git <args>` prints in `repo`.
-fn git_stdout(repo: &Path, args: &[&str]) -> Result<String, ProgrammeError> {
-    run_git(repo, || {
+fn git_stdout(gate: &Gate, repo: &Path, args: &[&str]) -> Result<String, ProgrammeError> {
+    run_git(gate, repo, || {
         let mut command = greenlift_core::git::git_command(repo);
         command.args(args);
         greenlift_core::procs::run_with_timeout(command, GIT_TIMEOUT, None, None)
     })
 }
 
-/// Runs one git process through the scan's git gate
-/// ([`super::gitgate::global`]) and reads its stdout: a process that could
+/// Runs one git process under a permit of `gate` and reads its stdout: a process that could
 /// not start for lack of file descriptors is tried once more alone, and
 /// then is [`ProgrammeError::OutOfFiles`].
 fn run_git(
+    gate: &Gate,
     repo: &Path,
     run: impl FnMut() -> Result<ProcessEnd, RunError>,
 ) -> Result<String, ProgrammeError> {
@@ -433,7 +450,7 @@ fn run_git(
             repo: repo.to_path_buf(),
         });
     }
-    let output = super::gitgate::global()
+    let output = gate
         .run(run, run_out_of_files)
         .map_err(|error| run_failed(repo, &error))?;
     if !output.ended.succeeded() {
@@ -470,8 +487,9 @@ fn run_failed(repo: &Path, error: &RunError) -> ProgrammeError {
 
 /// The absolute git common directory of the repository `dir` belongs to,
 /// which a linked worktree shares with its main checkout.
-pub fn git_common_dir(dir: &Path) -> Result<PathBuf, ProgrammeError> {
+pub fn git_common_dir(gate: &Gate, dir: &Path) -> Result<PathBuf, ProgrammeError> {
     let printed = git_stdout(
+        gate,
         dir,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
     )?;
@@ -480,8 +498,8 @@ pub fn git_common_dir(dir: &Path) -> Result<PathBuf, ProgrammeError> {
 
 /// The main checkout of the repository `dir` belongs to: the parent of the
 /// git common directory, which a linked worktree shares with it.
-pub fn main_checkout(dir: &Path) -> Result<PathBuf, ProgrammeError> {
-    let common = git_common_dir(dir)?;
+pub fn main_checkout(gate: &Gate, dir: &Path) -> Result<PathBuf, ProgrammeError> {
+    let common = git_common_dir(gate, dir)?;
     let is_dot_git = common.file_name().is_some_and(|name| name == ".git");
     match common.parent() {
         Some(parent) if is_dot_git => Ok(parent.to_path_buf()),
@@ -492,10 +510,15 @@ pub fn main_checkout(dir: &Path) -> Result<PathBuf, ProgrammeError> {
 /// The ids that a local branch or an `origin` remote-tracking branch named
 /// `prog/<slug>/<id>` works, each with the latest committer date (Unix
 /// seconds) among its refs.
-fn branch_tips(repo: &Path, slug: &str) -> Result<BTreeMap<String, i64>, ProgrammeError> {
+fn branch_tips(
+    gate: &Gate,
+    repo: &Path,
+    slug: &str,
+) -> Result<BTreeMap<String, i64>, ProgrammeError> {
     let local = format!("refs/heads/prog/{slug}/");
     let remote = format!("refs/remotes/origin/prog/{slug}/");
     let printed = git_stdout(
+        gate,
         repo,
         &[
             "for-each-ref",
@@ -567,21 +590,22 @@ impl Found {
         programme_path(&self.checkout, &self.slug)
     }
 
-    pub fn load(&self) -> Result<Programme, ProgrammeError> {
+    pub fn load(&self, gate: &Gate) -> Result<Programme, ProgrammeError> {
         match &self.source {
-            Source::WorkingTree => Programme::load(&self.dir()),
-            Source::Ref(rev) => Programme::load_at(&self.repo, &self.slug, rev),
+            Source::WorkingTree => Programme::load(gate, &self.dir()),
+            Source::Ref(rev) => Programme::load_at(gate, &self.repo, &self.slug, rev),
         }
     }
 
     /// The text of its `map.md`, read from the same source as its tickets.
-    pub fn map_text(&self) -> Result<String, ProgrammeError> {
+    pub fn map_text(&self, gate: &Gate) -> Result<String, ProgrammeError> {
         match &self.source {
             Source::WorkingTree => {
                 let path = self.dir().join(MAP_FILE);
                 std::fs::read_to_string(&path).map_err(read_error(&path))
             }
             Source::Ref(rev) => git_stdout(
+                gate,
                 &self.repo,
                 &[
                     "show",
@@ -609,9 +633,10 @@ fn programme_path(base: &Path, slug: &str) -> PathBuf {
 /// Each candidate must resolve to a commit: an `origin/HEAD` left dangling by
 /// a renamed upstream branch is skipped, never read.
 /// Git out of file descriptors is an error, never read as "no such ref".
-fn origin_default(repo: &Path) -> Result<Option<String>, ProgrammeError> {
+fn origin_default(gate: &Gate, repo: &Path) -> Result<Option<String>, ProgrammeError> {
     let resolves = |rev: &str| {
         answered(git_stdout(
+            gate,
             repo,
             &["rev-parse", "--verify", "-q", &format!("{rev}^{{commit}}")],
         )) // exit 1: the ref names no commit
@@ -619,6 +644,7 @@ fn origin_default(repo: &Path) -> Result<Option<String>, ProgrammeError> {
     };
     // A missing origin/HEAD exits 1; fall back to origin/main.
     let head = answered(git_stdout(
+        gate,
         repo,
         &["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"],
     ))?
@@ -635,8 +661,8 @@ fn origin_default(repo: &Path) -> Result<Option<String>, ProgrammeError> {
 
 /// A git call whose failure is an answer (no such ref, an unborn HEAD):
 /// `None` on failure, except git out of file descriptors, which is an error.
-fn answered(result: Result<String, ProgrammeError>) -> Result<Option<String>, ProgrammeError> {
-    match result {
+fn answered(git_answer: Result<String, ProgrammeError>) -> Result<Option<String>, ProgrammeError> {
+    match git_answer {
         Ok(printed) => Ok(Some(printed)),
         Err(error) if error.is_out_of_files() => Err(error),
         Err(_) => Ok(None),
@@ -645,20 +671,23 @@ fn answered(result: Result<String, ProgrammeError>) -> Result<Option<String>, Pr
 
 /// The text of `path` in `repo`'s origin default ref, or why it cannot be
 /// read: no repository, no origin ref, no such file.
-pub(super) fn read_at_origin(repo: &Path, path: &str) -> Result<String, String> {
+/// Out of file descriptors reads as one more reason: its only caller is a
+/// pause check, where an unreadable ticket keeps the pause.
+pub(super) fn read_at_origin(gate: &Gate, repo: &Path, path: &str) -> Result<String, String> {
     if !repo.is_dir() {
         return Err(format!("{} is not a checkout", repo.display()));
     }
-    let rev = origin_default(repo)
+    let rev = origin_default(gate, repo)
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "it has no origin default ref".to_string())?;
-    git_stdout(repo, &["show", &format!("{rev}:{path}")])
+    git_stdout(gate, repo, &["show", &format!("{rev}:{path}")])
         .map_err(|e| format!("{path} cannot be read on {rev}: {e}"))
 }
 
 /// The slugs of `docs/programmes/*/map.md` in the commit `rev`, sorted.
-fn programmes_at(repo: &Path, rev: &str) -> Result<BTreeSet<String>, ProgrammeError> {
+fn programmes_at(gate: &Gate, repo: &Path, rev: &str) -> Result<BTreeSet<String>, ProgrammeError> {
     let names = git_stdout(
+        gate,
         repo,
         &[
             "ls-tree",
@@ -691,12 +720,12 @@ struct OriginView {
 
 /// Origin's view of a repository: `None` when it has no default ref, an
 /// error when git cannot list the ref it has.
-fn origin_view(repo: &Path) -> Result<Option<OriginView>, ProgrammeError> {
-    let Some(rev) = origin_default(repo)? else {
+fn origin_view(gate: &Gate, repo: &Path) -> Result<Option<OriginView>, ProgrammeError> {
+    let Some(rev) = origin_default(gate, repo)? else {
         return Ok(None);
     };
-    let slugs = programmes_at(repo, &rev)?;
-    let history = trees_by_slug(repo, &rev)?;
+    let slugs = programmes_at(gate, repo, &rev)?;
+    let history = trees_by_slug(gate, repo, &rev)?;
     Ok(Some(OriginView {
         rev,
         slugs,
@@ -706,12 +735,13 @@ fn origin_view(repo: &Path) -> Result<Option<OriginView>, ProgrammeError> {
 
 /// What `git <args>` prints in `repo`, given `input` on stdin.
 fn git_stdout_with_input(
+    gate: &Gate,
     repo: &Path,
     args: &[&str],
     input: String,
 ) -> Result<String, ProgrammeError> {
     let input = input.into_bytes();
-    run_git(repo, || {
+    run_git(gate, repo, || {
         let mut command = greenlift_core::git::git_command(repo);
         command.args(args);
         greenlift_core::procs::run_with_timeout(command, GIT_TIMEOUT, Some(input.clone()), None)
@@ -754,10 +784,12 @@ fn batch_contents(printed: &str) -> Vec<Option<String>> {
 /// A per-slug `rev-list` and `cat-file` gave the same sets, measured on 22
 /// programmes in 9 repositories, at two git processes per programme (t27).
 fn trees_by_slug(
+    gate: &Gate,
     repo: &Path,
     rev: &str,
 ) -> Result<BTreeMap<String, BTreeSet<String>>, ProgrammeError> {
     let printed = git_stdout(
+        gate,
         repo,
         &[
             "log",
@@ -836,6 +868,7 @@ impl Origin<'_> {
 }
 
 fn origin_for<'a>(
+    gate: &Gate,
     repo: &Path,
     view: Option<&'a OriginView>,
     slug: &str,
@@ -847,6 +880,7 @@ fn origin_for<'a>(
         return Ok(Origin::Lacks { rev: &view.rev });
     }
     let printed = git_stdout(
+        gate,
         repo,
         &[
             "log",
@@ -906,8 +940,9 @@ fn slug_of(path: &str) -> Option<&str> {
     Some(slug).filter(|s| !s.is_empty())
 }
 
-fn checkout_state(checkout: &Path) -> Result<CheckoutState, ProgrammeError> {
+fn checkout_state(gate: &Gate, checkout: &Path) -> Result<CheckoutState, ProgrammeError> {
     let printed = git_stdout(
+        gate,
         checkout,
         &[
             "status",
@@ -936,12 +971,17 @@ fn checkout_state(checkout: &Path) -> Result<CheckoutState, ProgrammeError> {
     }
     // exit 1: an unborn HEAD, which holds nothing committed
     let born = answered(git_stdout(
+        gate,
         checkout,
         &["rev-parse", "-q", "--verify", "HEAD"],
     ))?
     .is_some();
     let listed = if born {
-        git_stdout(checkout, &["ls-tree", "-z", "HEAD", "docs/programmes/"])?
+        git_stdout(
+            gate,
+            checkout,
+            &["ls-tree", "-z", "HEAD", "docs/programmes/"],
+        )?
     } else {
         String::new()
     };
@@ -988,6 +1028,7 @@ fn changed_at(checkout: &Path, entry: &Dirty) -> Option<i64> {
 // checkout or a rebase reset its files' mtimes; then a content-based
 // recency (the commit or stash that last touched each file) replaces it.
 fn local_work(
+    gate: &Gate,
     state: &CheckoutState,
     slug: &str,
     origin: &Origin<'_>,
@@ -1008,6 +1049,7 @@ fn local_work(
         .map_or_else(|| "HEAD".to_string(), |rev| format!("{rev}..HEAD"));
     let committed_at = if committed {
         git_stdout(
+            gate,
             &state.path,
             &["log", "-1", "--format=%ct", &range, "--", &rel],
         )?
@@ -1062,14 +1104,19 @@ fn local_slugs(checkout: &Path) -> BTreeSet<String> {
 // holds-until: a person reports a programme charted upstream, in a
 // repository that had none, that `list` missed; then such repositories
 // are fetched too, at the cost of a fetch per repository under the root.
-pub fn may_hold_programmes(repo: &Path) -> bool {
+pub fn may_hold_programmes(gate: &Gate, repo: &Path) -> bool {
     let on_disk = |checkout: &Path| checkout.join("docs").join("programmes").is_dir();
     if on_disk(repo) || linked_worktrees(repo).iter().any(|c| on_disk(c)) {
         return true;
     }
     let asked =
         "refs/remotes/origin/HEAD:docs/programmes\nrefs/remotes/origin/main:docs/programmes\n";
-    match git_stdout_with_input(repo, &["cat-file", "--batch-check"], asked.to_string()) {
+    match git_stdout_with_input(
+        gate,
+        repo,
+        &["cat-file", "--batch-check"],
+        asked.to_string(),
+    ) {
         Ok(printed) => printed.lines().any(|line| line.contains(" tree ")),
         // Git out of file descriptors cannot say "none": read the
         // repository, whose own reads then report it.
@@ -1091,18 +1138,19 @@ struct Choice {
 /// older than origin's last change to the programme (an edit in the same
 /// second is the person's); else origin when it holds the programme.
 fn choose(
+    gate: &Gate,
     repo: &Path,
     slug: &str,
     states: &[CheckoutState],
     view: Option<&OriginView>,
 ) -> Result<Choice, ProgrammeError> {
-    let origin = origin_for(repo, view, slug)?;
+    let origin = origin_for(gate, repo, view, slug)?;
     let mut best: Option<(i64, &CheckoutState)> = None;
     for state in states {
         if !programme_path(&state.path, slug).join(MAP_FILE).is_file() {
             continue;
         }
-        if let Some(at) = local_work(state, slug, &origin)? {
+        if let Some(at) = local_work(gate, state, slug, &origin)? {
             if best.is_none_or(|(newest, _)| at > newest) {
                 best = Some((at, state));
             }
@@ -1174,17 +1222,25 @@ pub fn repositories_with_programmes(root: &Path) -> Result<Vec<PathBuf>, Program
 /// the last commit that touched it (git keeps no mtimes, so a pull would
 /// otherwise win), or the file's mtime for a checkout map with uncommitted
 /// changes. `None` when neither can be read.
-pub fn map_time(found: &Found) -> Option<i64> {
+pub fn map_time(gate: &Gate, found: &Found) -> Option<i64> {
     let map = format!("{}/{MAP_FILE}", programme_rel(&found.slug));
     match &found.source {
         Source::WorkingTree => {
-            let dirty = git_stdout(&found.checkout, &["status", "--porcelain", "--", &map])
-                .map(|printed| !printed.trim().is_empty())
-                .unwrap_or(true);
+            let dirty = git_stdout(
+                gate,
+                &found.checkout,
+                &["status", "--porcelain", "--", &map],
+            )
+            .map(|printed| !printed.trim().is_empty())
+            .unwrap_or(true);
             let committed = if dirty {
                 None
             } else {
-                commit_time(&found.checkout, &["log", "-1", "--format=%ct", "--", &map])
+                commit_time(
+                    gate,
+                    &found.checkout,
+                    &["log", "-1", "--format=%ct", "--", &map],
+                )
             };
             committed.or_else(|| {
                 let modified = std::fs::metadata(found.dir().join(MAP_FILE))
@@ -1195,14 +1251,15 @@ pub fn map_time(found: &Found) -> Option<i64> {
             })
         }
         Source::Ref(rev) => commit_time(
+            gate,
             &found.repo,
             &["log", "-1", "--format=%ct", rev.as_str(), "--", &map],
         ),
     }
 }
 
-fn commit_time(dir: &Path, args: &[&str]) -> Option<i64> {
-    git_stdout(dir, args).ok()?.trim().parse().ok()
+fn commit_time(gate: &Gate, dir: &Path, args: &[&str]) -> Option<i64> {
+    git_stdout(gate, dir, args).ok()?.trim().parse().ok()
 }
 
 /// The programmes of one repository, and what was skipped on the way: each
@@ -1224,8 +1281,11 @@ pub struct Listed {
 /// ref: the files are read instead, so one repository never hides the
 /// others. Git out of file descriptors is an error, never a reason to read the
 /// files instead.
-fn origin_view_noted(repo: &Path) -> Result<(Option<OriginView>, Option<String>), ProgrammeError> {
-    match origin_view(repo) {
+fn origin_view_noted(
+    gate: &Gate,
+    repo: &Path,
+) -> Result<(Option<OriginView>, Option<String>), ProgrammeError> {
+    match origin_view(gate, repo) {
         Ok(view) => Ok((view, None)),
         Err(error) if error.is_out_of_files() => Err(error),
         Err(error) => Ok((
@@ -1241,9 +1301,9 @@ fn origin_view_noted(repo: &Path) -> Result<(Option<OriginView>, Option<String>)
 /// The programmes of the repository whose main checkout is `repo`, by slug,
 /// once each. The candidates are origin's default branch and every
 /// checkout, linked worktrees included (SPEC §31).
-pub fn programmes_of(repo: &Path) -> Result<Listed, ProgrammeError> {
+pub fn programmes_of(gate: &Gate, repo: &Path) -> Result<Listed, ProgrammeError> {
     let mut notes = Vec::new();
-    if !may_hold_programmes(repo) {
+    if !may_hold_programmes(gate, repo) {
         return Ok(Listed {
             found: Vec::new(),
             notes,
@@ -1259,11 +1319,11 @@ pub fn programmes_of(repo: &Path) -> Result<Listed, ProgrammeError> {
     // from the open-file limit, not by the thread count.
     let linked = linked_worktrees(repo);
     let (view_noted, main_state, linked_states) = std::thread::scope(|scope| {
-        let view = super::spawn_worker(scope, || origin_view_noted(repo));
-        let main_state = super::spawn_worker(scope, || checkout_state(repo));
+        let view = super::spawn_worker(scope, || origin_view_noted(gate, repo));
+        let main_state = super::spawn_worker(scope, || checkout_state(gate, repo));
         let linked_states: Vec<_> = linked
             .iter()
-            .map(|path| super::spawn_worker(scope, move || checkout_state(path)))
+            .map(|path| super::spawn_worker(scope, move || checkout_state(gate, path)))
             .collect();
         (
             join_scoped(view),
@@ -1294,7 +1354,7 @@ pub fn programmes_of(repo: &Path) -> Result<Listed, ProgrammeError> {
             .iter()
             .map(|slug| {
                 let (states, view) = (&states, view.as_ref());
-                super::spawn_worker(scope, move || choose(repo, slug, states, view))
+                super::spawn_worker(scope, move || choose(gate, repo, slug, states, view))
             })
             .collect();
         handles.into_iter().map(join_scoped).collect()
@@ -1372,7 +1432,7 @@ pub struct Located {
 /// Reads `<checkout>/docs/programmes/<slug>` off the shape of `dir`, made
 /// absolute without resolving it, so a directory absent on disk is still
 /// named.
-pub fn locate(dir: &Path) -> Result<Located, ProgrammeError> {
+pub fn locate(gate: &Gate, dir: &Path) -> Result<Located, ProgrammeError> {
     let absolute = std::path::absolute(dir).map_err(read_error(dir))?;
     let layout = || ProgrammeError::Layout {
         dir: dir.to_path_buf(),
@@ -1390,7 +1450,7 @@ pub fn locate(dir: &Path) -> Result<Located, ProgrammeError> {
     let checkout = named_checkout
         .canonicalize()
         .map_err(read_error(named_checkout))?;
-    let repo = main_checkout(&checkout)?;
+    let repo = main_checkout(gate, &checkout)?;
     Ok(Located {
         checkout,
         repo,
@@ -1410,11 +1470,12 @@ pub struct Resolved {
 /// origin's last change, else origin's default branch when it holds the
 /// programme, else the files. Local work set aside is named in a note, so
 /// a `check` that passes on origin never hides the edits it did not read.
-pub fn resolve(located: &Located) -> Result<Resolved, ProgrammeError> {
-    let (view, note) = origin_view_noted(&located.repo)?;
+pub fn resolve(gate: &Gate, located: &Located) -> Result<Resolved, ProgrammeError> {
+    let (view, note) = origin_view_noted(gate, &located.repo)?;
     let mut notes: Vec<String> = note.into_iter().collect();
-    let state = checkout_state(&located.checkout)?;
+    let state = checkout_state(gate, &located.checkout)?;
     let choice = choose(
+        gate,
         &located.repo,
         &located.slug,
         std::slice::from_ref(&state),
@@ -1498,6 +1559,14 @@ impl std::fmt::Display for FetchFailure {
     }
 }
 
+impl FetchFailure {
+    /// Whether git could not start for lack of file descriptors, even on
+    /// its retry alone.
+    pub fn is_out_of_files(&self) -> bool {
+        matches!(&self.kind, FetchFailureKind::Process(error) if super::gitgate::is_out_of_files(error))
+    }
+}
+
 impl std::error::Error for FetchFailure {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match &self.kind {
@@ -1508,8 +1577,8 @@ impl std::error::Error for FetchFailure {
 }
 
 /// Whether the repository names an `origin` remote.
-pub fn has_origin(repo: &Path) -> bool {
-    git_stdout(repo, &["remote", "get-url", "origin"]).is_ok() // exit 2: no such remote
+pub fn has_origin(gate: &Gate, repo: &Path) -> bool {
+    git_stdout(gate, repo, &["remote", "get-url", "origin"]).is_ok() // exit 2: no such remote
 }
 
 /// The line of git's stderr that says why: the first `fatal:` or `error:`
@@ -1542,18 +1611,17 @@ fn telling_line(stderr: &str) -> String {
 /// The fetch runs under a permit of the git gate (`super::gitgate`), held
 /// for the fetch process alone: [`lock_files`] runs git under its own
 /// permit, so it is never called while the fetch holds one.
-pub fn fetch_origin(repo: &Path, backstop: Duration) -> Result<(), FetchFailure> {
-    let locks_before = lock_files(repo);
-    super::gitgate::global()
-        .run(
-            || fetch_process(repo, backstop),
-            |kind| matches!(kind, FetchFailureKind::Process(e) if super::gitgate::is_out_of_files(e)),
-        )
-        .map_err(|kind| {
-            let mut locks = lock_files(repo);
-            locks.retain(|lock| !locks_before.contains(lock));
-            FetchFailure { kind, locks }
-        })
+pub fn fetch_origin(gate: &Gate, repo: &Path, backstop: Duration) -> Result<(), FetchFailure> {
+    let locks_before = lock_files(gate, repo);
+    gate.run(
+        || fetch_process(repo, backstop),
+        |kind| matches!(kind, FetchFailureKind::Process(e) if super::gitgate::is_out_of_files(e)),
+    )
+    .map_err(|kind| {
+        let mut locks = lock_files(gate, repo);
+        locks.retain(|lock| !locks_before.contains(lock));
+        FetchFailure { kind, locks }
+    })
 }
 
 /// One `git fetch` process of [`fetch_origin`], spawned, watched and reaped.
@@ -1629,8 +1697,9 @@ fn fetch_process(repo: &Path, backstop: Duration) -> Result<(), FetchFailureKind
 
 /// The `*.lock` files under the repository's common git directory: its
 /// top level and `refs/`, where a fetch takes its locks.
-fn lock_files(repo: &Path) -> Vec<PathBuf> {
+fn lock_files(gate: &Gate, repo: &Path) -> Vec<PathBuf> {
     let Ok(printed) = git_stdout(
+        gate,
         repo,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
     ) else {
@@ -1688,28 +1757,30 @@ mod tests {
     fn a_git_that_cannot_start_for_lack_of_descriptors_is_out_of_files() {
         let repo = Path::new("/work/repo");
         let emfile = || Err(RunError::Spawn(greenlift_core::procs::out_of_files_error()));
-        let error = run_git(repo, emfile).expect_err("no process");
+        let gate = Gate::new(1);
+        let error = run_git(&gate, repo, emfile).expect_err("no process");
         assert!(error.is_out_of_files(), "{error}");
         assert_eq!(
             error.to_string(),
             "git failed in /work/repo: too many open files"
         );
         let other = || Err(RunError::Spawn(std::io::ErrorKind::NotFound.into()));
-        let error = run_git(repo, other).expect_err("no process");
+        let error = run_git(&gate, repo, other).expect_err("no process");
         assert!(matches!(error, ProgrammeError::Git { .. }), "{error}");
     }
 
     #[test]
     fn out_of_files_is_never_read_as_no_ref_an_unborn_head_or_no_programmes() {
         let repo = committed_repo("load-oof");
+        let gate = Gate::new(4);
         out_of_files(|| {
-            assert!(origin_default(&repo)
+            assert!(origin_default(&gate, &repo)
                 .expect_err("no answer")
                 .is_out_of_files());
-            assert!(origin_view_noted(&repo).is_err_and(|e| e.is_out_of_files()));
-            assert!(checkout_state(&repo).is_err_and(|e| e.is_out_of_files()));
+            assert!(origin_view_noted(&gate, &repo).is_err_and(|e| e.is_out_of_files()));
+            assert!(checkout_state(&gate, &repo).is_err_and(|e| e.is_out_of_files()));
             assert!(
-                may_hold_programmes(&repo),
+                may_hold_programmes(&gate, &repo),
                 "a repository git cannot read is read, not dropped"
             );
         });
@@ -1718,13 +1789,14 @@ mod tests {
     #[test]
     fn a_missing_origin_and_an_unborn_head_read_as_before() {
         let repo = committed_repo("load-no-origin");
-        assert_eq!(origin_default(&repo).expect("answered"), None);
-        let (view, note) = origin_view_noted(&repo).expect("answered");
+        let gate = Gate::new(4);
+        assert_eq!(origin_default(&gate, &repo).expect("answered"), None);
+        let (view, note) = origin_view_noted(&gate, &repo).expect("answered");
         assert!(view.is_none() && note.is_none());
-        assert!(!may_hold_programmes(&repo));
+        assert!(!may_hold_programmes(&gate, &repo));
         let unborn = greenlift_core::test_support::short_temp_dir("load-unborn");
         git(&unborn, &["init", "-q"]);
-        let state = checkout_state(&unborn).expect("an unborn HEAD reads");
+        let state = checkout_state(&gate, &unborn).expect("an unborn HEAD reads");
         assert!(state.dirty.is_empty());
     }
 
@@ -1735,17 +1807,15 @@ mod tests {
             &local,
             &["remote", "add", "origin", "/nonexistent/f74-upstream"],
         );
-        let gate = super::super::gitgate::global();
-        // Hold every permit but one: the fetch takes the last, and must
-        // give it back before `lock_files` asks for one.
-        let held: Vec<_> = (1..gate.limit()).map(|_| gate.permit()).collect();
+        // One permit: the fetch takes it, and must give it back before
+        // `lock_files` asks for one.
+        let gate = std::sync::Arc::new(Gate::new(1));
         let (sent, done) = std::sync::mpsc::channel();
         let path = local.to_path_buf();
         std::thread::spawn(move || {
-            drop(sent.send(fetch_origin(&path, Duration::from_secs(10))));
+            drop(sent.send(fetch_origin(&gate, &path, Duration::from_secs(10))));
         });
         let fetched = done.recv_timeout(Duration::from_secs(30));
-        drop(held);
         let failure = fetched
             .expect("the fetch returned with one permit left")
             .expect_err("no such origin");
@@ -1843,6 +1913,7 @@ mod tests {
             source: Source::WorkingTree,
         };
         let ready = super::super::frontier::ready(
+            &Gate::new(4),
             vec![found("held"), found("lifted")],
             Vec::new(),
             None,
@@ -1880,12 +1951,17 @@ mod tests {
             source,
         };
         for source in [Source::WorkingTree, Source::Ref("HEAD".to_string())] {
-            let handed = found("handed", source.clone()).load().expect("loads");
-            let plain = found("plain", source.clone()).load().expect("loads");
+            let handed = found("handed", source.clone())
+                .load(&Gate::new(4))
+                .expect("loads");
+            let plain = found("plain", source.clone())
+                .load(&Gate::new(4))
+                .expect("loads");
             assert!(handed.handoff, "{source:?}");
             assert!(!plain.handoff, "a fenced heading is not one: {source:?}");
         }
         let ready = super::super::frontier::ready(
+            &Gate::new(4),
             vec![
                 found("handed", Source::Ref("HEAD".to_string())),
                 found("plain", Source::WorkingTree),
@@ -1956,7 +2032,8 @@ mod tests {
             ],
         );
         let started = std::time::Instant::now();
-        let failure = fetch_origin(&local, Duration::from_secs(1)).expect_err("it hangs");
+        let failure =
+            fetch_origin(&Gate::new(4), &local, Duration::from_secs(1)).expect_err("it hangs");
         assert!(
             matches!(failure.kind, FetchFailureKind::TimedOut(after) if after == Duration::from_secs(1)),
             "{failure}"
@@ -1967,7 +2044,7 @@ mod tests {
             "{:?}",
             started.elapsed()
         );
-        assert_eq!(lock_files(&local), Vec::<PathBuf>::new());
+        assert_eq!(lock_files(&Gate::new(4), &local), Vec::<PathBuf>::new());
     }
 
     #[test]

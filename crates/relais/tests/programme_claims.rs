@@ -149,7 +149,11 @@ impl World {
     /// before a drive named the programme (an old relais still may).
     fn reserve(&self, repo: &str, slug: &str, id: &str, session: &str) {
         let dir = self.root.join(repo);
-        let common = relais::programme::load::git_common_dir(&dir).expect("common dir");
+        let common = relais::programme::load::git_common_dir(
+            &relais::programme::gitgate::Gate::new(1),
+            &dir,
+        )
+        .expect("common dir");
         let key = ClaimKey {
             repo_key: claim::repo_key(&common),
             slug: slug.to_string(),

@@ -162,9 +162,26 @@ repository) takes 0.42–0.54 s over five runs at `ulimit -n 1048576`.
   `eligible`) names each `out_of_files` directory as a problem: it built
   its problems from `notes`, where those no longer appear. `watch` and the
   session-start hook never printed `notes`; no change there.
+- 2026-12-09 (implementation review, rework) — the gate is no longer a
+  process-wide `OnceLock` (`dependencies.explicit`, ADR-0015): each command
+  entry, the drive pass and the session-start survey build one
+  `Gate::for_open_files()` and pass `&Gate` to every function that runs git
+  (`load`, `frontier::ready`, `pause::held`, the CLI helpers); tests build
+  their own `Gate::new(n)`. This supersedes Behaviour's "the process-wide
+  one is a `OnceLock`". Also superseded: the Non-goal on
+  `may_hold_programmes` (it answers true on `OutOfFiles`, see above), and
+  the remedy, `soft × 4` at least 4096, on its own line.
 - 2026-12-09 (implementation) — at ulimit 64 `next` takes 2.9× the
   unbounded time (the gate gives 2 permits); 256, the case reported, is
   faster than unbounded. Accepted: a slower answer replaces a wrong one.
+- 2026-12-09 (implementation review, round 1 findings) — the drive prints
+  the same one summary as `list` and `next` (one `failed` entry), not a
+  line per directory; `fetch_all` folds fetches out of descriptors into one
+  line; the summary omits the limit when it is unknown and its remedy reads
+  `raise it and rerun, e.g. ulimit -n N (at most ulimit -Hn)`.
+  `read_at_origin` keeps a string error (its one caller, the pause check,
+  keeps the pause on any). `next` still exits 0 after a skip when the
+  `--from` programme loaded, as before this ticket.
 
 ## Verification
 - Unit (`cargo test -p relais gitgate`):
@@ -212,10 +229,19 @@ repository) takes 0.42–0.54 s over five runs at `ulimit -n 1048576`.
   256, 128, 64 and 20 again exit 0 with no `os error 24` and stdout equal
   to unbounded; at 13 one repository was skipped this time, one summary
   line, exit 0 (the `--from` programme loaded, so `next` answers).
+  Rerun after the implementation-review fixes (the injected gate):
+  unbounded 6.3 s; 256 6.4 s, 128 6.9 s, 64 13.5 s, 20 35.2 s, each exit 0,
+  no `os error 24`, stdout byte-equal to unbounded; at 20 one repository
+  was skipped: the headline `relais: 1 repository skipped: too many open
+  files (ulimit -n is 20)`, its path, the remedy line. At 13 none was
+  skipped on this run (the skip depends on timing). `list --json
+  --no-fetch` at 64 equal to unbounded, exit 0. Hook, ten interleaved
+  rounds against 0.107.0: median 0.871 s new, 0.929 s old.
 - `cargo clippy -p relais --all-targets -- -D warnings` and
   `cargo test -p relais` pass (the pre-commit gate).
-  → observed: `cargo clippy -p relais --all-targets -- -D warnings` clean;
-  the full suite runs at the commit gate.
+  → observed: `cargo clippy -p relais -p greenlift-core --all-targets --
+  -D warnings` clean; `cargo test -p relais -p greenlift-core` 2353 passed,
+  0 failed.
 - `relais programme check docs/programmes/follow-ups` exits 0.
   → observed: exit 0 with the Resolution written.
 

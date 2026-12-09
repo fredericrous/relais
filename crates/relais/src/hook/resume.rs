@@ -16,6 +16,7 @@ use chrono::NaiveDate;
 use super::respond::{Coverage, Gathered, Skip, SkipReason, GATHER_THREAD_NAME};
 use crate::programme::claim::{self, Store};
 use crate::programme::frontier::{self, due_mark, format_age, Ready, ReadyRow};
+use crate::programme::gitgate::Gate;
 use crate::programme::load::{self, main_checkout, Found, Source};
 use crate::programme::model::MAP_FILE;
 
@@ -56,10 +57,13 @@ pub fn gather(cwd: &Path) -> Result<Gathered, Skip> {
 /// never writes one.
 pub fn gather_with(cwd: &Path, claims: Option<Store>) -> Result<Gathered, Skip> {
     let cutoff = Instant::now() + OUTSIDE_REPO_DEADLINE;
-    let repo = match main_checkout(cwd) {
+    // One bound on the git processes of this survey, from the open-file
+    // limit of the process the hook runs in.
+    let gate = std::sync::Arc::new(Gate::for_open_files());
+    let repo = match main_checkout(&gate, cwd) {
         Ok(repo) => repo,
         Err(not_a_checkout) => {
-            return gather_outside(cwd, cutoff, claims).map_err(|skip| {
+            return gather_outside(gate, cwd, cutoff, claims).map_err(|skip| {
                 // A broken git looks like no checkout at all: keep its cause,
                 // first, so a cut of a long text keeps it.
                 let error = skip
@@ -69,8 +73,10 @@ pub fn gather_with(cwd: &Path, claims: Option<Store>) -> Result<Gathered, Skip> 
             });
         }
     };
-    let listed = load::programmes_of(&repo).map_err(|error| Skip::error(error.to_string()))?;
+    let listed =
+        load::programmes_of(&gate, &repo).map_err(|error| Skip::error(error.to_string()))?;
     let ready = frontier::ready(
+        &gate,
         listed.found,
         listed.unreadable,
         claims.as_ref(),
@@ -88,7 +94,12 @@ pub fn gather_with(cwd: &Path, claims: Option<Store>) -> Result<Gathered, Skip> 
     .ok_or(SkipReason::Nothing.into())
 }
 
-fn gather_outside(root: &Path, cutoff: Instant, claims: Option<Store>) -> Result<Gathered, Skip> {
+fn gather_outside(
+    gate: std::sync::Arc<Gate>,
+    root: &Path,
+    cutoff: Instant,
+    claims: Option<Store>,
+) -> Result<Gathered, Skip> {
     let repos =
         load::repositories_with_programmes(root).map_err(|error| Skip::error(error.to_string()))?;
     if repos.is_empty() {
@@ -103,7 +114,7 @@ fn gather_outside(root: &Path, cutoff: Instant, claims: Option<Store>) -> Result
     }
     let collected = collect_within(
         repos,
-        move |repo| read_repository(repo, claims.as_ref()),
+        move |repo| read_repository(&gate, repo, claims.as_ref()),
         cutoff,
     );
     let today = chrono::Local::now().date_naive();
@@ -139,12 +150,22 @@ pub(crate) struct LatestHandoff {
 }
 
 /// Why the programmes of `repo` could not be read.
-fn read_repository(repo: &Path, claims: Option<&Store>) -> Result<RepoReading, String> {
-    let listed = load::programmes_of(repo).map_err(|error| error.to_string())?;
+fn read_repository(
+    gate: &Gate,
+    repo: &Path,
+    claims: Option<&Store>,
+) -> Result<RepoReading, String> {
+    let listed = load::programmes_of(gate, repo).map_err(|error| error.to_string())?;
     // The handoff flag comes from the parallel loads in `ready`; a map read
     // per programme here, one after another, kept the repository with the
     // most programmes past the cutoff (t27).
-    let ready = frontier::ready(listed.found, listed.unreadable, claims, claim::now_unix());
+    let ready = frontier::ready(
+        gate,
+        listed.found,
+        listed.unreadable,
+        claims,
+        claim::now_unix(),
+    );
     let handoffs = ready.handoffs.clone();
     let handed_off: Vec<&Found> = ready
         .found
@@ -156,7 +177,7 @@ fn read_repository(repo: &Path, claims: Option<&Store>) -> Result<RepoReading, S
     let times: Vec<Option<i64>> = std::thread::scope(|scope| {
         let handles: Vec<_> = handed_off
             .iter()
-            .map(|found| crate::programme::spawn_worker(scope, move || load::map_time(found)))
+            .map(|found| crate::programme::spawn_worker(scope, move || load::map_time(gate, found)))
             .collect();
         handles
             .into_iter()
