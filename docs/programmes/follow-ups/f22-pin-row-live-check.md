@@ -56,13 +56,14 @@ its new source.
 | top level | preferred | set | 2,191 | 2,191 |
 | top level | preferred | none | 11 | 11 |
 | top level | own | none | 34 | 34 |
-| nested (`spawnDepth` 2) | preferred | set | 1,571 | 1,571 |
-| nested (`spawnDepth` 2) | own | none | 1 | 1 |
+| nested (`spawnDepth` > 1) | preferred | set | 1,571 | 1,571 |
+| nested (`spawnDepth` > 1) | own | none | 1 | 1 |
 | machine | none | n/a | 0 | n/a |
 
-One row has no step rows and is left out. Across the calls with a `model`,
-the alias always resolves to the same family's full id: `opus` 2,000,
-`sonnet` 1,713 and `haiku` 50, all equal to the step model.
+One row has no step rows and is left out. In every one of the 3,762 joined
+calls with a `model`, the row holds the full id of the alias's family, which
+is also the step model. Counted with the left-out row, the aliases are
+`opus` 2,000, `sonnet` 1,713 and `haiku` 50.
 
 - **Raw pin string kept while the session model was known:** 0. No new
   row has a `model` outside `claude-*`. The 93 `opus` rows on 11-25 are all
@@ -76,13 +77,29 @@ the alias always resolves to the same family's full id: `opus` 2,000,
   three `code-review-*` profiles). They ran on 2026-12-06 in session
   `da6470e5`. Each row names `claude-sonnet-5-5`, the session model that
   `fx.session.model()` returns, and the step model is `claude-sonnet-5-5`
-  too. That holds although that session's own turns ran on
-  `claude-opus-5-5`: a subagent with no model follows the session's
-  configured model, not the model of the turn that spawned it, and the row
-  rule reads the same value. The 34 own-pin rows (`Explore` → sonnet,
-  `relais-research` → haiku) name their own model whatever the parent ran.
+  too. They take the same `preferred` → session-model branch of
+  `pinRowSource` that a `relais-review` launch with no `model` would take,
+  so they answer this item. In that session the parent's own turns ran on
+  `claude-opus-5-5`, yet the subagents and the rows both followed the
+  configured session model. That may be the mid-session `/model` case the
+  f19 plan's Non-goals name. One session does not make it a rule. The 35
+  own-pin rows (`Explore` → sonnet, `relais-research` → haiku) name their
+  own model whatever the parent ran.
 - **Nested spawns:** all 1,572 rows match, the same as top-level spawns.
 - **Mismatch on an explicit call `model`:** 0, so no defect is filed.
 
-The recipe is a read-only Python join over the tables and files above, to
-rerun with a later cutoff if `pin_sources` gains `machine` rows.
+Recipe, to rerun with a later cutoff once `pin_sources` holds `machine`
+rows:
+
+1. Rows: `select session, agent_id, model, at from router_decisions where
+   reason = 'pin' and relation = 'subagent' and at > '<cutoff>'`. Every pin
+   row after the cutoff has relation `subagent`.
+2. Step model: `router_usage` with `source = 'step'` on the same `session`
+   and `agent_id`, taking the most frequent `model`. Strip any `[1m]`
+   suffix.
+3. Spawn: `~/.claude/projects/*/<session>/subagents/agent-<agent_id>.meta.json`
+   gives `agentType`, `spawnDepth` and `toolUseId`.
+4. Call: the `tool_use` with that id in `<session>.jsonl` or in
+   `subagents/*.jsonl` gives `input.model`.
+5. Source: `relais native router-state --session x`, reading `pin_sources`
+   keyed by `agentType`.
