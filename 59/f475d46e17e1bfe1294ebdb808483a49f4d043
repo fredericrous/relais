@@ -1,0 +1,20 @@
+greengate-provenance-v1
+commit 59f475d46e17e1bfe1294ebdb808483a49f4d043
+tree 90971264c25d56731230ed187a15e08af1b91095
+canon e9a832010e2de5f3292b02546efe729855c883d4
+patch 410b13149deec67b0d04a949f3151ea8b79460d2
+plan docs/plans/2026-12-09-launch-reads-the-pause.md fd6c93775ddc6c92ba1a055659fc9d997fa3aa45e4ed9e05a263d61dc770dac1
+review reviewed 6fea7487697e72c338a0da34b86d66d99b7915071a867e6af9bf1880c901fc0d
+code-review backend reviewed 6fea7487697e72c338a0da34b86d66d99b7915071a867e6af9bf1880c901fc0d
+code-review lang:rust reviewed 6fea7487697e72c338a0da34b86d66d99b7915071a867e6af9bf1880c901fc0d
+code-review unix reviewed 6fea7487697e72c338a0da34b86d66d99b7915071a867e6af9bf1880c901fc0d
+code-review tui reviewed 6fea7487697e72c338a0da34b86d66d99b7915071a867e6af9bf1880c901fc0d
+preview not-required
+producer greenbelay 6.27.2
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAOB/WvCKmVLZ24NNIb1/lUxvwdt3BUyEgQlQ0ffOXKU
+CMXCTOPL4YajZuimf7AyqJLSXjw4qBG7OfaWXmgOfVDg==
+-----END SSH SIGNATURE-----
