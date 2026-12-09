@@ -34,6 +34,8 @@ pub enum OwnerRecord {
     Failed(Option<i32>),
     /// greenbelay could not be started.
     Spawn(String),
+    /// greenbelay started, but waiting on it failed; its group was stopped.
+    Wait(String),
     /// No answer within the deadline; its process group was stopped.
     NoAnswer(Duration),
 }
@@ -55,6 +57,7 @@ impl OwnerRecord {
             OwnerRecord::Failed(Some(code)) => format!("exit {code}"),
             OwnerRecord::Failed(None) => "killed by a signal".to_string(),
             OwnerRecord::Spawn(error) => format!("could not run: {error}"),
+            OwnerRecord::Wait(error) => format!("could not wait for it: {error}"),
             OwnerRecord::NoAnswer(after) => format!("no answer in {} s", after.as_secs()),
         };
         Some(format!(
@@ -74,7 +77,11 @@ pub fn record_ticket(key: &str, timeout: Duration) -> OwnerRecord {
 }
 
 /// [`record_ticket`] with the program named, for tests.
-pub fn record_ticket_with(program: &OsStr, key: &str, timeout: Duration) -> OwnerRecord {
+///
+/// A Ctrl-C reaches relais, not greenbelay (its own process group): relais
+/// exits, and greenbelay finishes its two small writes alone within its own
+/// lookup; the relais claim is already written, so nothing is left half done.
+fn record_ticket_with(program: &OsStr, key: &str, timeout: Duration) -> OwnerRecord {
     let mut command = Command::new(program);
     command
         .args(["owner", "claim", "--ticket", key])
@@ -99,7 +106,7 @@ pub fn record_ticket_with(program: &OsStr, key: &str, timeout: Duration) -> Owne
             Ok(None) => std::thread::sleep(POLL),
             Err(error) => {
                 stop_group_gracefully(&mut child, group);
-                return OwnerRecord::Spawn(error.to_string());
+                return OwnerRecord::Wait(error.to_string());
             }
         }
     };
@@ -117,8 +124,10 @@ mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 
-    fn script(dir: &std::path::Path, body: &str) -> std::path::PathBuf {
-        let path = dir.join("greenbelay");
+    /// A fresh script per name: rewriting one path a sibling test thread
+    /// may be executing risks ETXTBSY.
+    fn script(dir: &std::path::Path, name: &str, body: &str) -> std::path::PathBuf {
+        let path = dir.join(name);
         std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("script");
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
         path
@@ -130,6 +139,7 @@ mod tests {
         let pid_file = dir.join("sleep.pid");
         let program = script(
             &dir,
+            "slow",
             &format!("sleep 30 &\necho $! > '{}'\nwait", pid_file.display()),
         );
         let started = Instant::now();
@@ -160,7 +170,7 @@ mod tests {
     #[test]
     fn a_greenbelay_killed_by_a_signal_has_no_exit_code() {
         let dir = greenlift_core::test_support::short_temp_dir("owner-record");
-        let program = script(&dir, "kill -9 $$");
+        let program = script(&dir, "killed", "kill -9 $$");
         let outcome = record_ticket_with(program.as_os_str(), "a/p/t", OWNER_CLAIM_TIMEOUT);
         assert_eq!(outcome, OwnerRecord::Failed(None));
         assert_eq!(
@@ -178,12 +188,26 @@ mod tests {
             (3, OwnerRecord::HeldElsewhere),
             (1, OwnerRecord::Failed(Some(1))),
         ] {
-            let program = script(&dir, &format!("exit {exit}"));
+            let program = script(&dir, &format!("exit{exit}"), &format!("exit {exit}"));
             let outcome = record_ticket_with(program.as_os_str(), "a/p/t", OWNER_CLAIM_TIMEOUT);
             assert_eq!(outcome, expected, "exit {exit}");
         }
         assert_eq!(OwnerRecord::Recorded.warning("a/p/t"), None);
         assert_eq!(OwnerRecord::Absent.warning("a/p/t"), None);
+        assert_eq!(
+            OwnerRecord::NoAnswer(OWNER_CLAIM_TIMEOUT)
+                .warning("a/p/t")
+                .as_deref(),
+            Some("greenbelay did not record a/p/t (no answer in 5 s); the relais claim stands")
+        );
+        assert_eq!(
+            OwnerRecord::Spawn("denied".into())
+                .warning("a/p/t")
+                .as_deref(),
+            Some(
+                "greenbelay did not record a/p/t (could not run: denied); the relais claim stands"
+            )
+        );
         let missing = dir.join("no-such-greenbelay");
         assert_eq!(
             record_ticket_with(missing.as_os_str(), "a/p/t", OWNER_CLAIM_TIMEOUT),

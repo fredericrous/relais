@@ -1415,6 +1415,9 @@ fn take_ticket(
     }
 }
 
+// holds-until: greenbelay has a ticket-only `owner claim` — greenbelay runs in
+// the caller's directory and takes its worktree too, so a driver claiming
+// from the main checkout takes that checkout (follow-ups f41 Resolution).
 /// Mirrors a claim `session` now holds into greenbelay's owner store, when
 /// `session` is the Claude Code session this process runs under: greenbelay
 /// finds its session from the parent processes, never from an argument. The

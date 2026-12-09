@@ -10,6 +10,7 @@ code:
   - claude-plugin/hooks/programme.ts
   - claude-plugin/hooks/map.ts
   - claude-plugin/skills/programme/
+  - crates/relais/tests/programme_claims.rs
 ---
 # Work the tickets of a programme map
 
@@ -141,6 +142,7 @@ code:
 - A ticket a session claims is not offered to another session while the claim holds; a claim lapses unless refreshed.
 - Releasing a claim deletes it, and only the session that holds it can release it.
 - A cleared session's claims are handed off or dropped, never left held.
+- A claim of the calling session's own is also recorded in greenbelay's owner store when greenbelay is installed; nothing greenbelay answers changes the claim's exit status.
 - A launched ticket session holds the ticket's claim, and keeps it when the launcher stops waiting.
 - A launch on a paused map starts nothing and releases only the driver's own claim on the ticket.
 - A dead session's claims are freed only on request, as its SessionEnd would.

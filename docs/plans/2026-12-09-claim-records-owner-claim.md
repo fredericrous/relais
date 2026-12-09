@@ -136,7 +136,8 @@ unchanged and prints nothing more.
   - `CLAUDE_CODE_SESSION_ID=other`, claim for `me`: exit 0, no owner call;
   - `CLAUDE_CODE_SESSION_ID` empty, claim for `me`: no owner call;
   - no greenbelay on `PATH` (`/usr/bin:/bin`), `CLAUDE_CODE_SESSION_ID=me`:
-    exit 0, stderr exactly the `claimed` line;
+    exit 0, stderr exactly the board's existing `could not ask greenbelay
+    board … not installed` line, then the `claimed` line;
   - fake owner exits 3: claim exit 0, the exit-3 warning line, no `--steal`
     in stderr, also from the main checkout; exits 2: no warning; exits 1:
     the `exit 1` warning;

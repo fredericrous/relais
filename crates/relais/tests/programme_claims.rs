@@ -1566,7 +1566,9 @@ fn a_claim_held_in_another_programme_does_not_pass_a_paused_map() {
 
 /// A `greenbelay` first on `PATH` that answers the board with `[]` and logs
 /// each `owner` call as `<pwd>|<args>`, exiting `$FAKE_OWNER_EXIT` (f41).
-const FAKE_OWNER_SCRIPT: &str = "#!/bin/sh\nif [ \"$1\" = owner ]; then\n  echo \"$(pwd -P)|$*\" >> \"$FAKE_OWNER_LOG\"\n  exit \"${FAKE_OWNER_EXIT:-0}\"\nfi\necho '[]'\n";
+/// Its `owner` branch also prints a refusal with `is held by` and `--steal` on
+/// stderr and a marker on stdout, which relais must never pass on.
+const FAKE_OWNER_SCRIPT: &str = "#!/bin/sh\nif [ \"$1\" = owner ]; then\n  echo \"$(pwd -P)|$*\" >> \"$FAKE_OWNER_LOG\"\n  echo 'FAKE-OWNER-STDOUT'\n  echo 'refused: x is held by y; greenbelay owner claim --steal' >&2\n  exit \"${FAKE_OWNER_EXIT:-0}\"\nfi\necho '[]'\n";
 
 struct FakeOwner {
     bin: PathBuf,
@@ -1617,8 +1619,13 @@ fn a_claim_of_the_hosts_own_session_records_its_ticket_with_greenbelay_from_its_
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     let stderr = text(&out.stderr);
     assert!(
-        !stderr.contains("warning") && !stderr.contains('\x1b'),
+        !stderr.contains("warning") && !stderr.contains('\x1b') && !stderr.contains("--steal"),
         "{stderr}"
+    );
+    assert!(
+        !text(&out.stdout).contains("FAKE-OWNER"),
+        "{}",
+        text(&out.stdout)
     );
     let cwd = std::fs::canonicalize(world.root.join("alpha")).expect("canonical");
     assert_eq!(
