@@ -1563,3 +1563,159 @@ fn a_claim_held_in_another_programme_does_not_pass_a_paused_map() {
     );
     assert_eq!(claim_bytes(&world), before);
 }
+
+/// A `greenbelay` first on `PATH` that answers the board with `[]` and logs
+/// each `owner` call as `<pwd>|<args>`, exiting `$FAKE_OWNER_EXIT` (f41).
+/// Its `owner` branch also prints a refusal with `is held by` and `--steal` on
+/// stderr and a marker on stdout, which relais must never pass on.
+const FAKE_OWNER_SCRIPT: &str = "#!/bin/sh\nif [ \"$1\" = owner ]; then\n  echo \"$(pwd -P)|$*\" >> \"$FAKE_OWNER_LOG\"\n  echo 'FAKE-OWNER-STDOUT'\n  echo 'refused: x is held by y; greenbelay owner claim --steal' >&2\n  exit \"${FAKE_OWNER_EXIT:-0}\"\nfi\necho '[]'\n";
+
+struct FakeOwner {
+    bin: PathBuf,
+    log: PathBuf,
+}
+
+impl FakeOwner {
+    fn new(world: &World) -> FakeOwner {
+        use std::os::unix::fs::PermissionsExt;
+        let bin = world.root.join("ownerbin");
+        std::fs::create_dir_all(&bin).expect("fake bin");
+        let script = bin.join("greenbelay");
+        std::fs::write(&script, FAKE_OWNER_SCRIPT).expect("fake greenbelay");
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        FakeOwner {
+            bin,
+            log: world.root.join("owner-calls.log"),
+        }
+    }
+
+    fn calls(&self) -> Vec<String> {
+        std::fs::read_to_string(&self.log)
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// A claim of `id` for `me`, run from the repository, under `host` as
+    /// `CLAUDE_CODE_SESSION_ID`, with this fake first on `PATH`.
+    fn claim(&self, world: &World, id: &str, host: &str, exit: i32) -> Output {
+        let mut command = world.claim_command(None, "p", id, "me");
+        command
+            .current_dir(world.root.join("alpha"))
+            .env("PATH", format!("{}:/usr/bin:/bin", self.bin.display()))
+            .env("FAKE_OWNER_LOG", &self.log)
+            .env("FAKE_OWNER_EXIT", exit.to_string())
+            .env("CLAUDE_CODE_SESSION_ID", host);
+        command.output().expect("relais runs")
+    }
+}
+
+#[test]
+fn a_claim_of_the_hosts_own_session_records_its_ticket_with_greenbelay_from_its_cwd() {
+    let world = one_ticket_world("owner-recorded");
+    let fake = FakeOwner::new(&world);
+    let out = fake.claim(&world, "t1", "me", 0);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let stderr = text(&out.stderr);
+    assert!(
+        !stderr.contains("warning") && !stderr.contains('\x1b') && !stderr.contains("--steal"),
+        "{stderr}"
+    );
+    assert!(
+        !text(&out.stdout).contains("FAKE-OWNER"),
+        "{}",
+        text(&out.stdout)
+    );
+    let cwd = std::fs::canonicalize(world.root.join("alpha")).expect("canonical");
+    assert_eq!(
+        fake.calls(),
+        vec![format!("{}|owner claim --ticket alpha/p/t1", cwd.display())]
+    );
+
+    let mut plain = world.claim_command(None, "p", "t2", "me");
+    plain.env("CLAUDE_CODE_SESSION_ID", "me");
+    let without = plain.output().expect("relais runs");
+    assert_eq!(text(&out.stdout), text(&without.stdout), "stdout unchanged");
+
+    let again = fake.claim(&world, "t1", "me", 0);
+    assert_eq!(again.status.code(), Some(0), "{}", text(&again.stderr));
+    assert_eq!(fake.calls().len(), 2, "a refresh records again");
+}
+
+#[test]
+fn a_claim_for_another_or_an_empty_host_session_never_asks_greenbelay() {
+    let world = one_ticket_world("owner-other");
+    let fake = FakeOwner::new(&world);
+    for (id, host) in [("t1", "other"), ("t2", "")] {
+        let out = fake.claim(&world, id, host, 0);
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    }
+    assert_eq!(fake.calls(), Vec::<String>::new());
+}
+
+#[test]
+fn without_greenbelay_the_claim_prints_only_its_own_line() {
+    let world = one_ticket_world("owner-absent");
+    let mut command = world.claim_command(None, "p", "t1", "me");
+    command.env("CLAUDE_CODE_SESSION_ID", "me");
+    let out = command.output().expect("relais runs");
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    // The board's own absence line comes first, as before f41; the owner
+    // record adds nothing.
+    assert_eq!(
+        text(&out.stderr),
+        "relais: could not ask greenbelay board who holds t1: greenbelay is not installed\nrelais: claimed alpha p t1\n"
+    );
+}
+
+#[test]
+fn a_greenbelay_refusal_or_failure_warns_once_and_the_claim_still_exits_0() {
+    let world = one_ticket_world("owner-refused");
+    let fake = FakeOwner::new(&world);
+    let held = fake.claim(&world, "t1", "me", 3);
+    assert_eq!(held.status.code(), Some(0), "{}", text(&held.stderr));
+    let stderr = text(&held.stderr);
+    assert!(
+        stderr.lines().any(|line| line
+            == "relais: warning: greenbelay did not record alpha/p/t1: held by another session (exit 3); the relais claim stands"),
+        "{stderr}"
+    );
+    assert!(
+        !stderr.contains("--steal") && !stderr.contains("is held by"),
+        "{stderr}"
+    );
+
+    let usage = fake.claim(&world, "t2", "me", 2);
+    assert_eq!(usage.status.code(), Some(0));
+    assert!(
+        !text(&usage.stderr).contains("warning"),
+        "{}",
+        text(&usage.stderr)
+    );
+
+    let failed = fake.claim(&world, "t3", "me", 1);
+    assert_eq!(failed.status.code(), Some(0));
+    assert!(
+        text(&failed.stderr).contains(
+            "relais: warning: greenbelay did not record alpha/p/t3 (exit 1); the relais claim stands"
+        ),
+        "{}",
+        text(&failed.stderr)
+    );
+    assert_eq!(fake.calls().len(), 3);
+}
+
+#[test]
+fn a_refused_relais_claim_never_asks_greenbelay() {
+    let world = one_ticket_world("owner-not-claimed");
+    let first = world
+        .claim_command(None, "p", "t1", "other")
+        .output()
+        .expect("relais runs");
+    assert_eq!(first.status.code(), Some(0), "{}", text(&first.stderr));
+    let fake = FakeOwner::new(&world);
+    let out = fake.claim(&world, "t1", "me", 0);
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    assert_eq!(fake.calls(), Vec::<String>::new());
+}

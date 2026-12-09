@@ -1346,6 +1346,7 @@ pub(crate) fn claim_command(
         Ok(claim::Taken::Claimed { how, from }) => {
             eprintln!("relais: {}", claimed_line(&state, slug, id, how, from));
             refresh_session_best_effort(&shared, &store, &session, now);
+            record_owner_best_effort(&state.repo, slug, id, &session);
             Ok(CliOutcome::Accepted)
         }
         Ok(claim::Taken::Refused { holder, age_secs }) => {
@@ -1411,6 +1412,26 @@ fn take_ticket(
             }
         },
         Err(other) => Err(super::ctx::node_error("claiming the ticket", other)),
+    }
+}
+
+// holds-until: greenbelay has a ticket-only `owner claim` — greenbelay runs in
+// the caller's directory and takes its worktree too, so a driver claiming
+// from the main checkout takes that checkout (follow-ups f41 Resolution).
+/// Mirrors a claim `session` now holds into greenbelay's owner store, when
+/// `session` is the Claude Code session this process runs under: greenbelay
+/// finds its session from the parent processes, never from an argument. The
+/// programme lock is released by now. Never changes the exit status.
+fn record_owner_best_effort(repo: &str, slug: &str, id: &str, session: &str) {
+    use relais::programme::owner_record;
+    let host = std::env::var("CLAUDE_CODE_SESSION_ID").unwrap_or_default();
+    if host.is_empty() || host != session {
+        return;
+    }
+    let key = owner_record::ticket_key(repo, slug, id);
+    let outcome = owner_record::record_ticket(&key, owner_record::OWNER_CLAIM_TIMEOUT);
+    if let Some(warning) = outcome.warning(&key) {
+        eprintln!("relais: warning: {warning}");
     }
 }
 
