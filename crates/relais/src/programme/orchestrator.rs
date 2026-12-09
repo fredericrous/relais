@@ -92,6 +92,10 @@ pub struct Spend {
     /// What those estimates added to `spend_micros`.
     #[serde(default)]
     pub estimate_micros: i64,
+    /// The priced spend of the last 5 hours, estimates included (t34);
+    /// `None` in a record written before it, which `start` re-measures.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_micros: Option<i64>,
 }
 
 /// Micro-USD as dollars, for a line a person reads.

@@ -131,6 +131,8 @@ impl World {
         }
         command
             .env("RELAIS_STATE_DIR", &self.state)
+            // The host's ANTHROPIC_API_KEY must not make the spend real.
+            .env("RELAIS_ORCHESTRATOR_SPEND", "notional")
             .env("CLAUDE_CONFIG_DIR", &self.config)
             // The clear-relay logs (t21) are read under it: never the host's.
             .env("XDG_STATE_HOME", self.root.join("xdg"))
@@ -1389,6 +1391,50 @@ fn past_downshift_all_the_root_runs_move_to_the_cheaper_model() {
             .expect("--model");
         assert_eq!(run[model + 1], "sonnet", "{run:?}");
     }
+}
+
+// --- fleet-orchestrator t34: the notional budget follows the windows ---
+
+/// A window step raised an hour ago, yesterday, holds past midnight until
+/// the tick measures the window again: with no spend in it, the tick lifts
+/// the step with one `budget_lift` and records today's total for the pace.
+#[test]
+fn a_window_step_carried_past_midnight_lifts_when_the_tick_measures_it() {
+    let world = World::new("budget-window");
+    let orchestrator = world.state.join("orchestrator");
+    std::fs::create_dir_all(&orchestrator).expect("dir");
+    let an_hour_ago = chrono::Utc::now() - chrono::Duration::hours(1);
+    let yesterday = (chrono::Utc::now() - chrono::Duration::days(1))
+        .format("%Y-%m-%d")
+        .to_string();
+    let budget = serde_json::json!({
+        "day": yesterday, "step": "downshift", "day_step": "normal",
+        "window_step": "downshift", "cause": "5h", "at": an_hour_ago.to_rfc3339(),
+    });
+    std::fs::write(orchestrator.join("budget.json"), budget.to_string()).expect("budget");
+
+    let (out, _) = world.watch_all(&["--end-dead"], None);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let events = std::fs::read_to_string(orchestrator.join("events.jsonl")).unwrap_or_default();
+    let lifts: Vec<Value> = events
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|line| line["kind"] == "budget_lift")
+        .collect();
+    assert_eq!(lifts.len(), 1, "{events}\n{}", text(&out.stderr));
+    assert_eq!(lifts[0]["window"], "5h");
+    assert_eq!(
+        lifts[0]["message"],
+        "5-hour window rolled: downshift -> normal"
+    );
+    let record: Value = serde_json::from_str(
+        &std::fs::read_to_string(orchestrator.join("budget.json")).expect("record"),
+    )
+    .expect("json");
+    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    assert_eq!(record["day"], today.as_str());
+    assert_eq!(record["step"], "normal");
+    assert_eq!(record["days"][today.as_str()], 0);
 }
 
 // --- fleet-orchestrator t32: a held wait run is paged ---

@@ -348,6 +348,7 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
     let budget_step = relais::programme::budget::current_step(
         &state_dir,
         &relais::programme::orchestrator::today(),
+        chrono::Utc::now(),
     );
     let actor = Actor {
         stopped: stop.is_some(),
