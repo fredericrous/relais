@@ -73,7 +73,7 @@ hook line records the tty, and the tick reads it for a dead process.
 
 ## Phases
 
-- [ ] Phase 1 — record and read the tty: `crates/relais/src/programme/session_state.rs` (HookLine and Record carry `tty`; `has_tty` moves here from the CLI, its `ps` output parsing split into a pure function with a table test), `crates/relais/src/cli/native.rs` (probe it when the entrypoint is not `cli`; keep a previous `true` of the same process, also when the process exits mid-hook: same pid, start no longer readable), `crates/relais/src/programme/watch/roots.rs` (pure `terminal()` choosing live or recorded evidence, tests), `crates/relais/src/cli/programme/watch/roots.rs` (use it), `crates/relais/tests/it/session_state_cli.rs` (the line carries `tty`), `changes/t31-session-state-records-the-tty.md`, `docs/programmes/fleet-orchestrator/t31-session-state-records-the-tty.md` (Resolution).
+- [x] Phase 1 — record and read the tty: `crates/relais/src/programme/session_state.rs` (HookLine and Record carry `tty`; `has_tty` moves here from the CLI, its `ps` output parsing split into a pure function with a table test), `crates/relais/src/cli/native.rs` (probe it when the entrypoint is not `cli`; keep a previous `true` of the same process, also when the process exits mid-hook: same pid, start no longer readable), `crates/relais/src/programme/watch/roots.rs` (pure `terminal()` choosing live or recorded evidence, tests), `crates/relais/src/cli/programme/watch/roots.rs` (use it), `crates/relais/tests/it/session_state_cli.rs` (the line carries `tty`), `changes/t31-session-state-records-the-tty.md`, `docs/programmes/fleet-orchestrator/t31-session-state-records-the-tty.md` (Resolution).
 
 ## Verification
 
@@ -84,5 +84,14 @@ hook line records the tty, and the tick reads it for a dead process.
 | cli | `cargo test -p relais --test it session_state_cli` | a registry entry with entrypoint `sdk-cli` writes a boolean `tty`; one with `cli` writes `null`; the boolean equals what `ps -o tty=` says for the registered pid, and the `ps` parsing has its own table test (`ttys003`, `pts/0`, `??`, `?`, `-`, empty) |
 | measure | `relais native session-state` wall time, 20 runs, before and after | under 20 ms added |
 | piloted | worktree binary, scratch `RELAIS_STATE_DIR`: a state file whose last line is `working`, entrypoint `sdk-cli`, a dead pid, `"tty": true`; `relais programme watch --all --resume --json` | no resume line; `watch/roots.json` row `attached: true` |
+
+## Outcome
+
+Observed before the push (input → expected → actual):
+
+- unit `programme::watch::roots`, `programme::session_state` → the rows above → 23 passed, among them the dead-terminal, live-terminal, sticky, odd-value and `ps` table cases.
+- cli `session_state_cli` → `sdk-cli` writes the boolean `ps` gives, `cli` writes `null`, nothing printed → passed.
+- measure, 40 runs each, debug build → under 20 ms added → median 26.6 → 36.6 ms, p95 30.6 → 40.7 ms (about 10 ms).
+- piloted, isolated `RELAIS_STATE_DIR`, `RELAIS_CONFIG_DIR`, `CLAUDE_CONFIG_DIR`, `XDG_STATE_HOME`, `HOME`, registry files naming dead pids, kill switch on → attached fixture left alone, detached control would be resumed → no line for the `tty: true` session, `roots.json` `attached: true, tty: true, state: dead`; `would resume root …552` for the `tty: false` control.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix,codex body-sha=8e663a48433c -->

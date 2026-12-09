@@ -1178,14 +1178,23 @@ fn session_state_command(
         .ok()
         .and_then(|since| i64::try_from(since.as_secs()).ok())
         .unwrap_or(0);
+    let entrypoint = identity
+        .as_ref()
+        .and_then(|found| found.entrypoint.as_deref());
+    // Only a live process shows its terminal: the line keeps the answer for
+    // the tick to read once the process is gone (t31). A `cli` entrypoint is
+    // attached already and spends no probe.
+    let tty = identity
+        .as_ref()
+        .filter(|_| entrypoint != Some("cli"))
+        .and_then(|found| session_state::has_tty(found.pid));
     let line = session_state::HookLine {
         state,
         kind,
         pid: identity.as_ref().map(|found| found.pid),
         cwd: cwd.or(identity.as_ref().and_then(|found| found.cwd.as_deref())),
-        entrypoint: identity
-            .as_ref()
-            .and_then(|found| found.entrypoint.as_deref()),
+        entrypoint,
+        tty,
     };
     match session_state::append(&state_dir, session, &line, now) {
         Ok(()) => Ok(CliOutcome::Accepted),
