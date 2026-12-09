@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -65,3 +65,25 @@ elsewhere:` set as an unbounded run. The session-start survey with
 `ulimit -n 1048576` takes no longer than it does today, measured over five
 runs each. A unit test runs the pool with a limit that allows only 2 loads at
 once.
+
+## Resolution
+
+gist: every git process of the programme scan takes a permit from one gate sized from RLIMIT_NOFILE; EMFILE retries once alone, then one summary line.
+
+The bound sits at the git spawn (`crates/relais/src/programme/gitgate.rs`),
+not around the loads: every load, nested scope and `par_map` passes through
+it, and a permit held for one process never waits on another, so the nested
+scopes cannot deadlock. The limit is `min(cores × 4, (soft − open − 32) / 8)`,
+at least 1. `git_stdout`, `git_stdout_with_input` and `fetch_origin` take it;
+`fetch_origin` releases it before `lock_files`. An EMFILE or ENFILE is retried
+once alone after the gate drains, then is `ProgrammeError::OutOfFiles`, which
+`origin_default`, `checkout_state` and `origin_view_noted` pass up rather
+than read as "no ref" or "unborn", and which `list` and `next` report in one
+summary. The three `holds-until:` notes about a bounded pool are retired.
+
+Measured from `~/Developer/Perso` (138 directories) on 2026-12-09: `next
+--from homelab:agents-many-nodes` at `ulimit -n` 256, 128, 64 and 20 prints no
+`os error 24` and the same stdout as an unbounded run (0.107.0: 15 lines and
+exit 1 at 128); at 13 the summary names 13 repositories and exits 1. The
+session-start hook over ten interleaved runs: median 1.026 s against
+0.107.0's 1.014 s. Plan: `docs/plans/2026-12-09-scan-bounded-git-pool.md`.

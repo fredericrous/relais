@@ -141,10 +141,9 @@ pub fn ready(
     let today = chrono::Local::now().date_naive();
     // Each load spawns several git processes (about 40 ms each); one thread
     // per programme keeps a repository with many programmes inside the
-    // session-start deadline. Results are read back in `found`'s order.
-    // holds-until: ~9 programmes, measured in decisions with 7 worktrees —
-    // a bounded pool once a repository holds enough programmes that one
-    // thread each outruns the session-start deadline
+    // session-start deadline. The git processes they start are bounded by
+    // the git gate (`super::gitgate`), sized from the open-file limit.
+    // Results are read back in `found`'s order.
     let loads: Vec<_> = std::thread::scope(|scope| {
         let handles: Vec<_> = found
             .iter()

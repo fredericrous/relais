@@ -99,7 +99,7 @@ fn programme_error(error: ProgrammeError) -> CliError {
         ProgrammeError::Layout { .. } => CliError::Usage {
             detail: error.to_string(),
         },
-        ProgrammeError::Git { .. } => CliError::Operational {
+        ProgrammeError::Git { .. } | ProgrammeError::OutOfFiles { .. } => CliError::Operational {
             operation: "programme",
             cause: Box::new(error),
         },
@@ -675,6 +675,56 @@ pub(crate) fn default_root() -> Result<PathBuf, CliError> {
         .unwrap_or(cwd))
 }
 
+/// The directories a scan skipped because git ran out of file descriptors,
+/// even alone after the git gate drained: said in one summary on stderr,
+/// not one line each.
+#[derive(Default)]
+struct OutOfFiles(Vec<PathBuf>);
+
+impl OutOfFiles {
+    /// Keeps `dir` when `error` is git out of file descriptors; `false`
+    /// for any other error, which the caller reports as before.
+    fn took(&mut self, error: &ProgrammeError, dir: &Path) -> bool {
+        let took = error.is_out_of_files();
+        if took {
+            self.0.push(dir.to_path_buf());
+        }
+        took
+    }
+
+    /// [`OutOfFiles::took`] for a load that failed as a [`CliError`]: its
+    /// operational cause is the programme error.
+    fn took_cli(&mut self, error: &CliError, dir: &Path) -> bool {
+        match error {
+            CliError::Operational { cause, .. } => cause
+                .downcast_ref::<ProgrammeError>()
+                .is_some_and(|error| self.took(error, dir)),
+            _ => false,
+        }
+    }
+
+    fn extend(&mut self, dirs: &[PathBuf]) {
+        self.0.extend_from_slice(dirs);
+    }
+
+    fn any(&self) -> bool {
+        !self.0.is_empty()
+    }
+
+    /// The summary, once, when anything was skipped.
+    fn report(&self) {
+        if self.any() {
+            eprint!(
+                "{}",
+                relais::programme::gitgate::skipped_summary(
+                    &self.0,
+                    relais::programme::gitgate::soft_limit()
+                )
+            );
+        }
+    }
+}
+
 /// How many repositories `list` fetches at once.
 const FETCH_PARALLEL: usize = 8;
 
@@ -811,6 +861,7 @@ pub(crate) fn list_command(
     let mut rows: Vec<ListRow> = Vec::new();
     let mut outcome = CliOutcome::Accepted;
     let mut found_all = Vec::new();
+    let mut out_of_files = OutOfFiles::default();
     for (repo, found) in repos
         .iter()
         .zip(par_map(&repos, |repo| load::programmes_of(repo)))
@@ -822,13 +873,16 @@ pub(crate) fn list_command(
                 }
                 // A programme that could not be selected fails the listing's
                 // status as the whole repository used to, but not its rows.
-                if !listed.unreadable.is_empty() {
+                if !listed.unreadable.is_empty() || !listed.out_of_files.is_empty() {
                     outcome = CliOutcome::OperationalFailure;
                 }
+                out_of_files.extend(&listed.out_of_files);
                 found_all.extend(listed.found);
             }
             Err(error) => {
-                eprintln!("relais: {}: {error}", repo.display());
+                if !out_of_files.took(&error, repo) {
+                    eprintln!("relais: {}: {error}", repo.display());
+                }
                 outcome = CliOutcome::OperationalFailure;
             }
         }
@@ -864,11 +918,14 @@ pub(crate) fn list_command(
                 ));
             }
             Err(error) => {
-                eprintln!("relais: {}: {error}", dir.display());
+                if !out_of_files.took(&error, &dir) {
+                    eprintln!("relais: {}: {error}", dir.display());
+                }
                 outcome = CliOutcome::OperationalFailure;
             }
         }
     }
+    out_of_files.report();
     let out = match format {
         Format::Json => {
             let items: Vec<Value> = rows
@@ -2025,6 +2082,7 @@ pub(crate) fn next_command(
         .collect();
     let mut load_failed = false;
     let mut founds = Vec::new();
+    let mut out_of_files = OutOfFiles::default();
     for (repo, listed) in repos
         .iter()
         .zip(par_map(&repos, |repo| load::programmes_of(repo)))
@@ -2034,11 +2092,14 @@ pub(crate) fn next_command(
                 for note in &listed.notes {
                     eprintln!("relais: {note}");
                 }
-                load_failed |= !listed.unreadable.is_empty();
+                load_failed |= !listed.unreadable.is_empty() || !listed.out_of_files.is_empty();
+                out_of_files.extend(&listed.out_of_files);
                 founds.extend(listed.found);
             }
             Err(error) => {
-                eprintln!("relais: {}: {error}", repo.display());
+                if !out_of_files.took(&error, repo) {
+                    eprintln!("relais: {}: {error}", repo.display());
+                }
                 load_failed = true;
             }
         }
@@ -2062,11 +2123,14 @@ pub(crate) fn next_command(
                 states.push(state);
             }
             Err(error) => {
-                eprintln!("relais: {}: {error}", found.dir().display());
+                if !out_of_files.took_cli(&error, &found.dir()) {
+                    eprintln!("relais: {}: {error}", found.dir().display());
+                }
                 load_failed = true;
             }
         }
     }
+    out_of_files.report();
     let from_state = match from {
         Some((repo, slug)) => {
             let Some(position) = states

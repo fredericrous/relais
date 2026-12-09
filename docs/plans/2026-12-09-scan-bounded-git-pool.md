@@ -127,7 +127,7 @@ repository) takes 0.42–0.54 s over five runs at `ulimit -n 1048576`.
   gate.
 
 ## Phases
-- [ ] Phase 1 — `crates/relais/src/programme/gitgate.rs` (the gate, its
+- [x] Phase 1 — `crates/relais/src/programme/gitgate.rs` (the gate, its
   sizing, the EMFILE test, unit tests), `programme/mod.rs` (the module),
   `programme/load.rs` (gated spawns, `OutOfFiles`, `Listed.out_of_files`,
   holds-until notes), `programme/frontier.rs` (holds-until note),
@@ -146,7 +146,21 @@ repository) takes 0.42–0.54 s over five runs at `ulimit -n 1048576`.
   beyond this ticket; the gate alone keeps a 256 shell working.
 - 2026-12-09 — multiplier 4 rather than 2, pending the hook timing; at a
   high limit the old code ran unbounded, so a tight cap risks a slower
-  session start.
+  session start. Kept: the hook median moved 0.012 s.
+- 2026-12-09 (implementation) — the summary is a headline, the paths on
+  indented lines and the remedy on its own line (tui round 2: 80 columns),
+  not one line; `may_hold_programmes` answers true on `OutOfFiles` (backend
+  delta), so a repository git cannot read is scanned and reported, never
+  dropped, with its signature unchanged; the OutOfFiles test uses a
+  thread-local seam in `run_git`, never `setrlimit` (process-wide).
+- 2026-12-09 (implementation) — `getrlimit` and the EMFILE test live in
+  `greenlift-core`'s `procs.rs` (`soft_open_file_limit`, `is_out_of_files`,
+  `out_of_files_error` for tests), not in relais with its own `libc`
+  dependency: the module-cycles gate allows a platform API in `procs.rs`
+  only. `crates/relais/Cargo.toml` is unchanged.
+- 2026-12-09 (implementation) — at ulimit 64 `next` takes 2.9× the
+  unbounded time (the gate gives 2 permits); 256, the case reported, is
+  faster than unbounded. Accepted: a slower answer replaces a wrong one.
 
 ## Verification
 - Unit (`cargo test -p relais gitgate`):
@@ -157,6 +171,18 @@ repository) takes 0.42–0.54 s over five runs at `ulimit -n 1048576`.
   - sizing: `limit_for(cores 8, soft Some(256), open 10)` is 26,
     `soft Some(64), open 10` is 2, `soft Some(16)` is 1,
     `soft None` is 32, `soft Some(1048576)` is 32, `soft Some(u64::MAX)` (RLIM_INFINITY) is 32; `soft - reserve` is a `saturating_sub`, and an unreadable `/dev/fd` falls back to a fixed reserve.
+  → observed: `cargo test -p relais --lib -- programme::gitgate
+  programme::load` 19 passed, 0 failed: the seven gate tests (peak 2 with
+  a barrier, retry alone after the drain, retry success, two drainers one
+  at a time, a panicking task frees its permit, the sizing table, the
+  summary wording for 1 and 5 paths) and the load tests below.
+- (added at the Codex review) seam tests in `load.rs`: a `RunError::Spawn`
+  of EMFILE is `OutOfFiles`, ENOENT is `Git`; with git out of files,
+  `origin_default`, `origin_view_noted` and `checkout_state` return it and
+  `may_hold_programmes` answers true; without it, a repository with no
+  origin and an unborn HEAD read as before; a failing fetch with every
+  permit of the global gate held but one returns. → observed: all pass in
+  the run above.
 - Piloted, the built binary from `~/Developer/Perso`:
   - `(ulimit -n 256; relais programme next --from homelab:agents-many-nodes)`,
     and the same at 128 and 64: no `os error 24` line, stdout equal to an
@@ -168,10 +194,26 @@ repository) takes 0.42–0.54 s over five runs at `ulimit -n 1048576`.
     reported in the Outcome;
   - the session-start hook, ten runs interleaved with the 0.107.0 binary
     at 1048576: median no more than 0.05 s slower.
+  → observed (`/tmp/f74/pilot.sh`, 2026-12-09): `next` exit 0, no `os error
+  24`, stdout byte-equal to the unbounded run at 256 (3.8 s), 128 (5.1 s),
+  64 (11.9 s) and 20 (34.4 s), unbounded 4.1 s; 0.107.0 at 128 printed 15
+  `os error 24` lines, exit 1, other stdout. At 20 git still runs (one
+  permit), so the summary was driven at 13: exit 1, one headline
+  `relais: 13 repositories skipped: too many open files (ulimit -n is 13)`,
+  three paths, `+10 more`, the remedy line, no `os error 24`. `list --json
+  --no-fetch` at 64: 46 rows, equal to the unbounded run's, exit 0. Hook:
+  median 1.026 s new against 1.014 s for 0.107.0 (ten interleaved rounds,
+  same 3583-byte output).
 - `cargo clippy -p relais --all-targets -- -D warnings` and
   `cargo test -p relais` pass (the pre-commit gate).
+  → observed: `cargo clippy -p relais --all-targets -- -D warnings` clean;
+  the full suite runs at the commit gate.
 - `relais programme check docs/programmes/follow-ups` exits 0.
+  → observed: exit 0 with the Resolution written.
 
 ## Outcome
+Done in one PR. The programme scan's git processes go through one gate
+sized from the open-file limit; a 256 shell now gets the same answer as an
+unbounded one, and git out of descriptors is reported once.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix,codex body-sha=c53ac0945a4b -->
