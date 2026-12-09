@@ -36,37 +36,50 @@ Then one of: done, or the next change with its cause.
 
 ## Resolution
 
-gist: done, then superseded: from the 11-25 reinstall, 87 of 90 relayed handoffs were taken within 10 s of the successor's start, and none lapsed while its successor lived; #717 retired adoption on 12-04.
+gist: from the 11-25 reinstall, 87 of 96 handoffs were adopted (83 within 10 s), none expired beside a live successor, and 2 were never adopted; #717 has since retired adoption, so no next change.
 
-2026-12-09. Window: the 7 days after the relais plugin 0.84.0, the
-first installed build that carries `programme adopt`, landed in the plugin
-cache (2026-11-25 11:44 +0100 to 12-02 11:44). Source:
-`~/.local/state/relais/claims/log.jsonl`, each `create` of a `handoff`
-claim and the next event on the same ticket; successors matched by the
-session transcript in the same `~/.claude/projects/` directory that
-started within 10 min of the predecessor's last line.
+2026-12-09. Window: the 7 days from the plugin reinstall the map names,
+2026-11-25 22:19 +0100 (plugin 0.86.0; adoption shipped in v0.81.0).
+Source: `~/.local/state/relais/claims/log.jsonl`, each `create` of a
+`handoff` claim and the next event on the same ticket. A successor is the
+session whose transcript starts in the same `~/.claude/projects/`
+directory within 10 min of its predecessor's last line.
 
-- 102 relayed handoffs: 90 taken over as `work` by their successor, 8
-  swept (handoff) and 1 swept (work), 3 expired.
-- Taken within 10 s of the successor's first transcript line: 87 of 90
-  (84 at 0 s, 3 at 1 s). The other 3 took 110, 119 and 352 s: the
-  retry on a later read, which the plan allowed for.
+- 96 relayed handoffs: 86 taken over as `work` by the successor, 1 held
+  as `work` by the successor and swept at its end (f122), 6 swept as
+  `handoff`, 3 expired.
+- Taken within 10 s of the successor's first transcript line: 83 of the
+  86 takeovers (80 at 0 s, 3 at 1 s). The other 3 took 110, 119 and
+  352 s, through the retry on later reads that f12's plan
+  ([2026-11-24-relayed-session-holds-its-ticket](../../plans/2026-11-24-relayed-session-holds-its-ticket.md))
+  describes.
 - Expired while the successor was alive: 0 (target 0). The 3 that
   expired (f149 twice, t10-pilot-measure) had successors whose last
   transcript line was 20 h or more before the expiry.
-- `adopt` errors: not countable. `relais.programmeEvents` keeps the last
-  200 events and none of the `adopt` ones are left in either store. The
-  claim log stands in for them: no handoff in the window lapsed beside a
-  live successor.
+- Never adopted while the successor was alive: 2, both swept rather
+  than expired. code-size-signals t02-native-tooling (successor
+  d4ed13ba, alive 87 min) and t13-pilot-duro-app (successor 2cf97a8d,
+  alive 25 min) kept their handoff until the successor's process ended,
+  which swept it. Both successors ran in `~/Developer/Perso`, outside
+  any repository, and worked the map of another repository. The likely
+  cause is that the plugin's read from there adopted nothing, but the
+  adopt events that would confirm it are gone (next item). Of the other
+  4 sweeps, 2 had no relayed successor (the next session started 4.5 h
+  and 12 h later) and 2 had a successor that ended before the sweep.
+- `adopt` errors: not countable. The `relais.programmeEvents` list keeps
+  the last 200 events, and no `adopt` event is left in it: the claim log
+  above stands in for them.
 
-The 25 h between v0.81.0's release (11-24 10:41) and the reinstall
-show the old behaviour: 15 handoffs expired, and in 4 of them the
-successor's transcript ran on 44 min to 10 h past the expiry, as in f12. So the adoption worked and needed no
-second trigger.
+Before the reinstall, between v0.81.0's release (11-24 10:41 +0100) and
+11-25 22:19, 13 handoffs expired. In 4 of them the successor's
+transcript ran on 44 min to 10 h past the expiry, as in f12.
 
-Verdict: done. No next change: on 2026-12-04 the drive-only programme
+Verdict: the adoption worked: no handoff lapsed beside a live successor.
+The 2 misses would have called for a next change, adoption keyed on the
+previous session alone rather than on where the successor runs, but
+nothing is left to change. On 2026-12-04 the drive-only programme
 removed handoff reservations, `relais programme adopt` and the plugin's
 adoption (#717, v0.103.0, plan
 [2026-12-04-retire-single-ticket-leftovers](../../plans/2026-12-04-retire-single-ticket-leftovers.md)),
-since a driver now launches each ticket session with its claim handed
-over (ADR-0092). There is nothing left to adopt.
+since a driver now launches each ticket session with the claim handed
+over (ADR-0092).
