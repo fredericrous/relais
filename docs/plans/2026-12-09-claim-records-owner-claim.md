@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f41-claim-calls-owner-claim
 repos: [relais]
 adrs: []
@@ -144,15 +144,18 @@ unchanged and prints nothing more.
   - a refused relais claim (exit 3, held by another session): no owner call;
   - the deadline: a unit test in `owner_record` runs `record_ticket_with`
     (the program path a parameter) on a script that sleeps 30 s, with a
-    200 ms deadline: the outcome is `NoAnswer`, returned in under 3 s, and
-    the script's `sleep` child (its pid written to a file) is dead after;
+    1 s deadline: the outcome is `NoAnswer`, returned in under 4 s, and
+    the script's `sleep` child (its pid written to a file) is gone, polled
+    with `kill -0` for up to 2 s since a zombie answers it;
     a script that kills itself with SIGKILL reads `Failed(None)`.
   → observed: `cargo test -p relais --test programme_claims` 41 passed, the
   five f41 cases among them; the absent case keeps the board's existing
   `could not ask greenbelay board … not installed` line and adds nothing
   (asserted byte for byte); the exit-3 warning holds neither `--steal` nor
   `is held by`. `cargo test -p relais --lib owner_record` 3 passed (deadline
-  under 3 s with the grandchild dead, SIGKILL, exit mapping).
+  under 4 s with the grandchild gone, SIGKILL, exit mapping; re-run on
+  `ee24321ec`: 3 passed in 1.03 s). Clippy `-D warnings` passed locally on
+  each commit; the commit gate deferred clippy and cargo test to CI (host busy).
 - Phase 1: `cargo clippy -p relais --all-targets -- -D warnings` and
   `cargo test -p relais` pass (the pre-commit gate).
 - Piloted: the built binary on a scratch repository named `f41pilot`, from
@@ -168,5 +171,12 @@ unchanged and prints nothing more.
   show` then printed `no owner recorded`.
 - `relais programme check docs/programmes/follow-ups` exits 0.
   → observed: exit 0 with the Resolution written.
+
+## Implementation review
+- implementation-review (opus): round 1 approve-with-changes, holds-until marker, noisier fake, Wait variant, plan text fixed; delta approve; re-run on `ee24321ec` approve-with-changes, plan row fixed here. ~155k tok, 4 min.
+- backend (sonnet): approve-with-changes, deadline test and warning asserts fixed; deliberate: exit-3 text (greenbelay refreshes its own worktree), no stderr reason (the `--steal` text); delta and re-run approve.
+- lang:rust (sonnet): approve-with-changes, ETXTBSY, Wait, private fn, deadline test fixed; deliberate: whole-second text, Spawn keeps String; re-run approve.
+- unix (sonnet): approve-with-changes, exit-2 and Ctrl-C notes added; deliberate: stderr null; delta approve, carried to `ee24321ec`.
+- Codex: not run (usage limit). About 340k tokens of review in all.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=6808841dcecd -->
