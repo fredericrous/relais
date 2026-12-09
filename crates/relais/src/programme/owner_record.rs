@@ -143,28 +143,29 @@ mod tests {
             &format!("sleep 30 &\necho $! > '{}'\nwait", pid_file.display()),
         );
         let started = Instant::now();
-        let outcome = record_ticket_with(
-            program.as_os_str(),
-            "alpha/p/t1",
-            Duration::from_millis(200),
-        );
-        assert_eq!(outcome, OwnerRecord::NoAnswer(Duration::from_millis(200)));
+        let outcome = record_ticket_with(program.as_os_str(), "alpha/p/t1", Duration::from_secs(1));
+        assert_eq!(outcome, OwnerRecord::NoAnswer(Duration::from_secs(1)));
         assert!(
-            started.elapsed() < Duration::from_secs(3),
+            started.elapsed() < Duration::from_secs(4),
             "{:?}",
             started.elapsed()
         );
         let pid = std::fs::read_to_string(&pid_file).expect("pid file");
-        let alive = Command::new("kill")
-            .args(["-0", pid.trim()])
-            .stderr(Stdio::null())
-            .status()
-            .expect("kill runs");
-        assert!(
-            !alive.success(),
-            "the grandchild {} outlived the deadline",
-            pid.trim()
-        );
+        // The orphaned `sleep` is reaped by init a moment after the group
+        // kill, and `kill -0` succeeds on a zombie: poll for up to 2 s.
+        let gone = (0..200).any(|_| {
+            let alive = Command::new("kill")
+                .args(["-0", pid.trim()])
+                .stderr(Stdio::null())
+                .status()
+                .expect("kill runs")
+                .success();
+            if alive {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            !alive
+        });
+        assert!(gone, "the grandchild {} outlived the deadline", pid.trim());
     }
 
     #[test]
