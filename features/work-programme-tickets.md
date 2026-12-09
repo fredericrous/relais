@@ -120,6 +120,7 @@ code:
 - Releasing a claim deletes it, and only the session that holds it can release it.
 - A cleared session's claims are handed off or dropped, never left held.
 - A launched ticket session holds the ticket's claim, and keeps it when the launcher stops waiting.
+- A launch on a paused map starts nothing and releases only the driver's own claim on the ticket.
 - A dead session's claims are freed only on request, as its SessionEnd would.
 - The check lists every problem in a map and its tickets, each with its file.
 - A session started empty is told the ready tickets.

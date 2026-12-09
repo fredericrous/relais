@@ -686,6 +686,7 @@ fn a_pause_wins_over_a_stopped_orchestrator() {
         .output()
         .expect("relais runs");
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(world.state.join("orchestrator/stop.json").is_file());
 
     let out = world.launch(&[], &[]);
     let lines = assert_paused_refusal(&out);
@@ -700,6 +701,29 @@ fn a_pause_wins_over_a_stopped_orchestrator() {
         "{lines:?}"
     );
     assert!(!world.fake_ran());
+}
+
+#[test]
+fn a_failed_release_keeps_the_pause_line_first_and_says_nothing_released() {
+    let world = World::new("paused-locked");
+    world.front_matter(APPROVED);
+    world.claim("t2", DRIVER);
+    world.front_matter(PAUSED_UNTIL_2999);
+    let lock = find_lock(&world.state.join("claims")).expect("a programme lock file");
+    let _held = greenlift_core::procs::LockFile::try_acquire(&lock)
+        .expect("lock opens")
+        .expect("lock is free");
+
+    let out = world.launch(&[], &[]);
+    let lines = assert_paused_refusal(&out);
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    assert!(
+        lines[1].starts_with("relais: warning: could not release the claim of sess-driver"),
+        "{lines:?}"
+    );
+    assert!(!lines[2].contains("released"), "{lines:?}");
+    assert!(!world.fake_ran());
+    assert_eq!(world.holds(DRIVER)["programme"]["ticket"], "t2");
 }
 
 #[test]
