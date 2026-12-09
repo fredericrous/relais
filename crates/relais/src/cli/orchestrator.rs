@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use clap::Subcommand;
-use greenlift_core::money::CostCompleteness;
+use greenlift_core::money::{CostCompleteness, MicroUsd};
 use greenlift_core::paths;
 use relais::programme::budget;
 use relais::programme::launch::record::{self, LaunchRecord};
@@ -319,52 +319,35 @@ pub(crate) fn measure(state_dir: &Path, prices: PriceLoader) -> Result<Spend, Cl
         relais::programme::drive::run_sessions_since(state_dir, two_days_ago);
     complete &= runs_complete;
     let resumed = resumed::resumed_sessions(state_dir, &today, SystemTime::now());
-    for line in &resumed.unread {
-        eprintln!("{line}");
+    for (path, error) in &resumed.unread {
+        eprintln!("{}", resumed::Resumed::line(path, error));
     }
     complete &= resumed.unread.is_empty();
-    let groups = measured_groups(launches, runs, resumed.bounds, &today);
+    let measured = measured_sessions(launches, runs, resumed.bounds, &today);
     let mut unimported = std::collections::BTreeSet::new();
-    for (session, group, _) in &groups {
+    for one in &measured {
+        let session = &one.session;
         if let Err(error) = import_session(&ledger, &projects_dir, &price_table, session) {
-            if *group == budget::RESUME_GROUP {
-                eprintln!(
-                    "relais: session {session} (resume) not imported: {error}; recorded spend retained as a lower bound"
-                );
-            } else {
+            if one.group.estimated() {
                 eprintln!("relais: session {session} not imported, estimated: {error}");
+            } else {
+                eprintln!(
+                    "relais: session {session} ({}) not imported: {error}; recorded spend retained as a lower bound",
+                    one.group.word()
+                );
             }
             unimported.insert(session.clone());
         }
     }
-    let bounds: Vec<(String, String)> = groups
+    let bounds: Vec<(String, String)> = measured
         .iter()
-        .map(|(session, _, since)| (session.clone(), since.clone()))
+        .map(|one| (one.session.clone(), one.since.clone()))
         .collect();
     let by_session = operational(
         ledger.orchestration_spend_by_session_bounded(&bounds),
         "orchestrator: the spend sum",
     )?;
-    let rows: Vec<budget::SessionSpend> = groups
-        .iter()
-        .map(|(session, group, _)| {
-            let (micros, completeness) = by_session
-                .get(session)
-                .map_or((0, CostCompleteness::Actual), |(total, completeness)| {
-                    (total.to_micros(), *completeness)
-                });
-            budget::SessionSpend {
-                session: session.clone(),
-                group,
-                micros,
-                known: !unimported.contains(session)
-                    && matches!(
-                        completeness,
-                        CostCompleteness::Actual | CostCompleteness::Estimated
-                    ),
-            }
-        })
-        .collect();
+    let rows = session_rows(&measured, &by_session, &unimported);
     let estimated = budget::with_estimates(&rows);
     Ok(Spend {
         day: today,
@@ -376,34 +359,88 @@ pub(crate) fn measure(state_dir: &Path, prices: PriceLoader) -> Result<Spend, Cl
     })
 }
 
-/// One row per measured session: its id, its group and the ledger bound it
-/// counts from. Launched and run sessions count from 00:00 and keep their
-/// group when the tick also resumed them; a session only resumed counts
-/// from its bound.
-fn measured_groups(
+/// One session the day's spend measures.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Measured {
+    session: String,
+    group: budget::SpendGroup,
+    /// The ledger bound it counts from, `%Y-%m-%dT%H:%M:%S` in UTC.
+    since: String,
+}
+
+/// One row per measured session. Launched and run sessions count from 00:00
+/// and keep their group when the tick also resumed them; a session only
+/// resumed counts from its bound.
+///
+/// holds-until: stamps carry the resumed process's own start; until then a
+/// session resumed yesterday counts from 00:00, use the tick did not cause
+/// included, and a stamp whose 24 h window rolled over counts from the new
+/// resume only (t33's known limits).
+fn measured_sessions(
     launches: Vec<String>,
     runs: Vec<String>,
     resumed: std::collections::BTreeMap<String, String>,
     today: &str,
-) -> Vec<(String, &'static str, String)> {
+) -> Vec<Measured> {
     let day_start = format!("{today}T00:00:00");
     let mut seen = std::collections::BTreeSet::new();
-    let mut groups = Vec::new();
+    let mut measured = Vec::new();
     let started = launches
         .into_iter()
-        .map(|session| (session, "launch"))
-        .chain(runs.into_iter().map(|session| (session, "run")));
+        .map(|session| (session, budget::SpendGroup::Launch))
+        .chain(
+            runs.into_iter()
+                .map(|session| (session, budget::SpendGroup::Run)),
+        );
     for (session, group) in started {
         if seen.insert(session.clone()) {
-            groups.push((session, group, day_start.clone()));
+            measured.push(Measured {
+                session,
+                group,
+                since: day_start.clone(),
+            });
         }
     }
     for (session, since) in resumed {
         if seen.insert(session.clone()) {
-            groups.push((session, budget::RESUME_GROUP, since));
+            measured.push(Measured {
+                session,
+                group: budget::SpendGroup::Resume,
+                since,
+            });
         }
     }
-    groups
+    measured
+}
+
+/// The estimate's rows: each measured session's priced spend within its
+/// bound, known when its import succeeded and every row has a price. A
+/// session with no rows is 0 and known.
+fn session_rows(
+    measured: &[Measured],
+    by_session: &std::collections::BTreeMap<String, (MicroUsd, CostCompleteness)>,
+    unimported: &std::collections::BTreeSet<String>,
+) -> Vec<budget::SessionSpend> {
+    measured
+        .iter()
+        .map(|one| {
+            let (micros, completeness) = by_session
+                .get(&one.session)
+                .map_or((0, CostCompleteness::Actual), |(total, completeness)| {
+                    (total.to_micros(), *completeness)
+                });
+            budget::SessionSpend {
+                session: one.session.clone(),
+                group: one.group,
+                micros,
+                known: !unimported.contains(&one.session)
+                    && matches!(
+                        completeness,
+                        CostCompleteness::Actual | CostCompleteness::Estimated
+                    ),
+            }
+        })
+        .collect()
 }
 
 /// The sessions of launch records written in the last two days. The tick
@@ -755,34 +792,63 @@ mod tests {
             ("only-resumed", "2026-12-09T09:30:00"),
         ]
         .into_iter()
-        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .map(|(session, since)| (session.to_string(), since.to_string()))
         .collect();
-        let groups = measured_groups(
+        let measured = measured_sessions(
             vec!["l-1".into(), "l-1".into()],
             vec!["run-1".into()],
             resumed,
             "2026-12-09",
         );
+        let one = |session: &str, group, since: &str| Measured {
+            session: session.into(),
+            group,
+            since: since.into(),
+        };
         assert_eq!(
-            groups,
+            measured,
             vec![
-                (
-                    "l-1".to_string(),
-                    "launch",
-                    "2026-12-09T00:00:00".to_string()
-                ),
-                (
-                    "run-1".to_string(),
-                    "run",
-                    "2026-12-09T00:00:00".to_string()
-                ),
-                (
-                    "only-resumed".to_string(),
-                    budget::RESUME_GROUP,
-                    "2026-12-09T09:30:00".to_string()
+                one("l-1", budget::SpendGroup::Launch, "2026-12-09T00:00:00"),
+                one("run-1", budget::SpendGroup::Run, "2026-12-09T00:00:00"),
+                one(
+                    "only-resumed",
+                    budget::SpendGroup::Resume,
+                    "2026-12-09T09:30:00"
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn an_unimported_resumed_session_keeps_its_rows_and_adds_no_estimate() {
+        let one = |session: &str, group| Measured {
+            session: session.into(),
+            group,
+            since: "2026-12-09T00:00:00".into(),
+        };
+        let measured = vec![
+            one("known-launch", budget::SpendGroup::Launch),
+            one("failed-resume", budget::SpendGroup::Resume),
+        ];
+        let by_session: std::collections::BTreeMap<String, (MicroUsd, CostCompleteness)> =
+            [("known-launch", 500), ("failed-resume", 1_200)]
+                .into_iter()
+                .map(|(session, micros)| {
+                    (
+                        session.to_string(),
+                        (MicroUsd::from_micros(micros), CostCompleteness::Actual),
+                    )
+                })
+                .collect();
+        let unimported: std::collections::BTreeSet<String> =
+            ["failed-resume".to_string()].into_iter().collect();
+        let rows = session_rows(&measured, &by_session, &unimported);
+        assert!(!rows[1].known, "a failed import is not known");
+        assert_eq!(rows[1].micros, 1_200, "its recorded rows stay");
+        let estimated = budget::with_estimates(&rows);
+        assert_eq!(estimated.total_micros, 1_700);
+        assert_eq!(estimated.estimate_micros, 0, "no median for a resume");
+        assert!(!estimated.all_known, "the spend is a lower bound");
     }
 
     #[test]
