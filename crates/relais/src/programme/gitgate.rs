@@ -204,7 +204,7 @@ pub fn skipped_summary(skipped: &[PathBuf], soft: Option<u64>) -> String {
     }
     let _ = writeln!(
         out,
-        "  raise the open-files limit and rerun, e.g. ulimit -n {raise} (hard limit: ulimit -Hn)"
+        "  raise the limit and rerun, e.g. ulimit -n {raise} (max: ulimit -Hn)"
     );
     out
 }
@@ -390,8 +390,7 @@ mod tests {
         assert_eq!(
             one,
             "relais: 1 directory skipped: too many open files (ulimit -n is 256)\n  \
-             /r/a\n  raise the open-files limit and rerun, e.g. ulimit -n 4096 \
-             (hard limit: ulimit -Hn)\n"
+             /r/a\n  raise the limit and rerun, e.g. ulimit -n 4096 (max: ulimit -Hn)\n"
         );
         let paths: Vec<PathBuf> = ["/r/a", "/r/b", "/r/c", "/r/d", "/r/e"]
             .iter()
@@ -401,8 +400,8 @@ mod tests {
         assert_eq!(
             many,
             "relais: 5 directories skipped: too many open files (ulimit -n is 2048)\n  \
-             /r/a\n  /r/b\n  /r/c\n  +2 more\n  raise the open-files limit and rerun, \
-             e.g. ulimit -n 8192 (hard limit: ulimit -Hn)\n"
+             /r/a\n  /r/b\n  /r/c\n  +2 more\n  raise the limit and rerun, \
+             e.g. ulimit -n 8192 (max: ulimit -Hn)\n"
         );
         assert!(skipped_summary(&paths[..2], None)
             .starts_with("relais: 2 directories skipped: too many open files\n"));

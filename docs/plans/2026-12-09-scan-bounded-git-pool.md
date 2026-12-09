@@ -115,7 +115,7 @@ repository) takes 0.42–0.54 s over five runs at `ulimit -n 1048576`.
   (the directory still counts as unreadable). Any `OutOfFiles`, including a whole-repository or programme-load one, sets `OperationalFailure` in `list` (`next`: see the Decision log), and `--json` stdout stays valid with the warning on stderr only. `list` and `next` collect
   those, plus any `OutOfFiles` from a whole repository or a programme
   load, and print once, after the scan:
-  `relais: N repositories skipped: too many open files (ulimit -n is <soft>): <first 3 paths>[, +M more]; raise it (ulimit -n 4096) and rerun`
+  `relais: N repositories skipped: too many open files (ulimit -n is <soft>): <first 3 paths>[, +M more]; raise it (ulimit -n 4096) and rerun` (superseded: see the Decision log)
   (`repository` when N is 1), plain text, on stderr after the scan and
   before the rows, never among them; stdout carries only rows, and `--json`
   stdout stays valid. The exit status is today's for an unreadable
@@ -185,7 +185,7 @@ repository) takes 0.42–0.54 s over five runs at `ulimit -n 1048576`.
 - Implementation review (2026-12-09): the summary counts directories
   (worktrees, programme directories, repositories), so it says `N
   directories skipped`; its remedy reads `raise the open-files limit and
-  rerun, e.g. ulimit -n N (hard limit: ulimit -Hn)`, and the fetch line
+  rerun, e.g. ulimit -n N (max: ulimit -Hn)`, and the fetch line
   names `raise ulimit -n`. `next` keeps exit 0 when its `--from` programme
   loaded: the answer it was asked for is whole, and the summary is on
   stderr. `procs::is_out_of_files` is dropped for the existing
@@ -249,6 +249,10 @@ repository) takes 0.42–0.54 s over five runs at `ulimit -n 1048576`.
   skipped on this run (the skip depends on timing). `list --json
   --no-fetch` at 64 equal to unbounded, exit 0. Hook, ten interleaved
   rounds against 0.107.0: median 0.871 s new, 0.929 s old.
+  (The headlines quoted above predate the rename to `directories`.)
+  Rerun on the tree after the second review (2026-12-09): 256, 20 and 13
+  each exit 0 with no `os error 24`; stdout at 256 equal to unbounded; no
+  directory was skipped on this run, so no summary printed.
 - `cargo clippy -p relais --all-targets -- -D warnings` and
   `cargo test -p relais` pass (the pre-commit gate).
   → observed: `cargo clippy -p relais -p greenlift-core --all-targets --
