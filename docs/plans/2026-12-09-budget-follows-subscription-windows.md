@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/t34-budget-follows-subscription-windows
 repos: [relais]
 adrs: [ADR-0097]
@@ -127,9 +127,9 @@ keeps t28's UTC-day budget.
 
 ## Phases
 
-- [ ] Phase 1 — pure windows in `crates/relais/src/programme/budget.rs`: env, `Windows`, `week_pace`, `advance_notional`, the state fields, `current_step` with `now`, event `window` key; unit tests for the roll-off, the pacing, the midnight carry, the silent re-entry, a spent week, old records, and real unchanged.
-- [ ] Phase 2 — the tick and `start` in `crates/relais/src/cli/orchestrator.rs` and `crates/relais/src/cli/orchestrator/resumed.rs` (`measure` returns both sums; resumed bounds clamp to a floor), `crates/relais/src/programme/orchestrator.rs` (`Spend.window_micros`), `crates/relais/src/cli/programme/drive.rs` (reader); `now` is passed into `measure`, `measured_sessions` and `resumed_sessions`; tests for the window bounds (01:00 UTC, session launched 22:00 the day before) and the unchanged day sum; a named integration test in `crates/relais/tests/programme_watch.rs`.
-- [ ] Phase 3 — docs: `docs/SPEC.md` (deployment and steps paragraphs), `changes/t34-budget-follows-subscription-windows.md`, ticket Resolution `docs/programmes/fleet-orchestrator/t34-budget-follows-subscription-windows.md`, `AGENTS.md` if `amont agents-md` changes it.
+- [x] Phase 1 — pure windows in `crates/relais/src/programme/budget.rs`: env, `Windows`, `week_pace`, `advance_notional`, the state fields, `current_step` with `now`, event `window` key; unit tests for the roll-off, the pacing, the midnight carry, the silent re-entry, a spent week, old records, and real unchanged.
+- [x] Phase 2 — the tick and `start` in `crates/relais/src/cli/orchestrator.rs` and `crates/relais/src/cli/orchestrator/resumed.rs` (`measure` returns both sums; resumed bounds clamp to a floor), `crates/relais/src/programme/orchestrator.rs` (`Spend.window_micros`), `crates/relais/src/cli/programme/drive.rs` (reader); `now` is passed into `measure`, `measured_sessions` and `resumed_sessions`; tests for the window bounds (01:00 UTC, session launched 22:00 the day before) and the unchanged day sum; a named integration test in `crates/relais/tests/programme_watch.rs`.
+- [x] Phase 3 — docs: `docs/SPEC.md` (deployment and steps paragraphs), `changes/t34-budget-follows-subscription-windows.md`, ticket Resolution `docs/programmes/fleet-orchestrator/t34-budget-follows-subscription-windows.md`, `AGENTS.md` if `amont agents-md` changes it.
 
 ## Decision log
 
@@ -147,6 +147,15 @@ keeps t28's UTC-day budget.
   5-hour sum of USD 109.
 - 2026-12-09 — Review round 1 grew the body ×1.31; the medium findings past
   ×1.25 were applied without the person (programme drive, ADR-0080).
+- 2026-12-09 — Implementation: `start`'s header is `budget: <step>, set by
+  the 5-hour window|the week's pace`, with the step's meaning on the next
+  line and `notional spend:` on the last, because the plan's one-line header
+  ran to 91 columns (the 80-column test caught it).
+- 2026-12-09 — Implementation: carried review points done: `budget_lift`
+  deduplicated per step pair within 5 hours; `start` reuses `spend.json` by
+  its own `at` under 10 minutes and with `window_micros`, else measures;
+  `--ceiling-micros` always measures; an unread spend keeps the stored
+  window step and day total; `record_day` never lowers today.
 - 2026-12-09 — No rate-limit signal is read: none exists in the tick or the
   ledger; the transcript search is recorded in the Resolution.
 
@@ -162,5 +171,25 @@ keeps t28's UTC-day budget.
 - Piloted: `relais orchestrator start` built from the branch, with a temp state dir holding a spend.json of window 41.20 USD and day 93.04 USD, prints `5-hour window: USD 41.20 of 102.00 (40%)` and `today: USD 93.04 (11% of share)`; the printed percentages are compared with the fixture.
 - A test that every line `start` prints, notional and real, is at most 80 columns.
 - `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check`.
+
+### Record (2026-12-09, before the push)
+
+| Check | Input | Expected | Actual |
+|---|---|---|---|
+| budget unit tests | `cargo test -p relais --lib programme::budget` | roll-off, ratchet, silent re-entry, midnight carry, pace, spent week, 8 days, torn record, t28 record, messages pass | 27 passed |
+| CLI tests | `cargo test -p relais --bin relais orchestrator` | window across midnight, roll-off with one lift, week pace, reuse under 10 min, unread spend keeps window and day, 80 columns, real unchanged | 20 passed |
+| integration | `cargo test -p relais --test programme_watch` | a window carried past midnight lifts once when measured; downshift_all moves runs | 28 passed |
+| gate | pre-commit on each commit (clippy -D warnings, fmt, cargo test) | green | 32, 31 and 31 checks passed |
+| pilot, notional | temp `RELAIS_STATE_DIR`; `spend.json` day 93.04, window 41.20, `at` now; `budget.json` step warn, window_step warn, cause 5h, days 12-07 500.00 and 12-08 375.09 | the plan's lines | `budget: warn, set by the 5-hour window` / `warning, at 70%` / `lifts by 15:43Z at the latest if no new spend` / `measured 10:43Z (0 min ago)` / `5-hour window: USD 41.20 of 102.00 (40%)` / `week from 2026-12-07: USD 875.09 of 5026.00 spent before today` / `today's share: USD 830.18 (5 days left)` / `today: USD 93.04 (11% of share)` / `notional spend: ANTHROPIC_API_KEY unset`; every line ≤ 64 columns |
+| pilot, warnings | same, `DAILY_BUDGET_MICROS=5`, `WINDOW_BUDGET_MICROS=0` | one ignored-variable and one not-positive warning, default kept | both printed on stderr; window USD 102.00 |
+| pilot, real | `RELAIS_ORCHESTRATOR_SPEND=real` | t28's lines | `budget: warning, at 70% (USD 25.00 today)` / `real spend: from RELAIS_ORCHESTRATOR_SPEND` |
+
+
+## Implementation review
+- Round 1: implementation-review, backend, lang:rust, unix and tui all approve-with-changes; fixed: exhaustive matches, flag args split, absent-spend reset, help text, notices over 80 columns, clones.
+- Round 2 (delta, tree 8800cd05): implementation-review approve, tui approve; backend, rust and unix approved round 1's delta and carry.
+- Deliberate: `Option<Windows>` as the notional sentinel, String timestamps, `record_day` never lowers a day, plain `start` measures when the record is stale.
+- Carried lows: the unreadable-record wording and the help-text length (tui); a `LiftWhy` enum (rust).
+- Candidates: 4, all fine (stdout status lines; guarded `Option` matches).
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix,codex body-sha=ac7421d5b1bd -->
