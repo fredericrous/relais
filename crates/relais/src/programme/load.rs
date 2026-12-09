@@ -438,7 +438,8 @@ fn git_stdout(gate: &Gate, repo: &Path, args: &[&str]) -> Result<String, Program
 
 /// Runs one git process under a permit of `gate` and reads its stdout: a process that could
 /// not start for lack of file descriptors is tried once more alone, and
-/// then is [`ProgrammeError::OutOfFiles`].
+/// then is [`ProgrammeError::OutOfFiles`]. `run` may run twice, so it must
+/// only start a git command that reads.
 fn run_git(
     gate: &Gate,
     repo: &Path,
@@ -1764,6 +1765,25 @@ mod tests {
             error.to_string(),
             "git failed in /work/repo: too many open files"
         );
+        let tries = std::cell::Cell::new(0);
+        let counted = || {
+            tries.set(tries.get() + 1);
+            Err(RunError::Spawn(greenlift_core::procs::out_of_files_error()))
+        };
+        assert!(run_git(&gate, repo, counted).is_err_and(|e| e.is_out_of_files()));
+        assert_eq!(tries.get(), 2, "tried once more alone, then given up");
+        let tries = std::cell::Cell::new(0);
+        let then_starts = || {
+            tries.set(tries.get() + 1);
+            if tries.get() == 1 {
+                return Err(RunError::Spawn(greenlift_core::procs::out_of_files_error()));
+            }
+            let mut command = greenlift_core::git::git_command(Path::new("."));
+            command.arg("--version");
+            greenlift_core::procs::run_with_timeout(command, GIT_TIMEOUT, None, None)
+        };
+        let version = run_git(&gate, repo, then_starts).expect("the retry starts");
+        assert!(version.starts_with("git version"), "{version}");
         let other = || Err(RunError::Spawn(std::io::ErrorKind::NotFound.into()));
         let error = run_git(&gate, repo, other).expect_err("no process");
         assert!(matches!(error, ProgrammeError::Git { .. }), "{error}");

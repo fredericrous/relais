@@ -387,20 +387,6 @@ pub fn soft_open_file_limit() -> Option<u64> {
     }
 }
 
-/// Whether `error` is the process (EMFILE) or the system (ENFILE) out of
-/// file descriptors.
-pub fn is_out_of_files(error: &io::Error) -> bool {
-    #[cfg(unix)]
-    {
-        matches!(error.raw_os_error(), Some(libc::EMFILE | libc::ENFILE))
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = error;
-        false
-    }
-}
-
 /// An EMFILE error, as a spawn past the open-file limit returns it.
 #[cfg(all(any(test, feature = "testing"), unix))]
 pub fn out_of_files_error() -> io::Error {

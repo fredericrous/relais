@@ -112,7 +112,7 @@ repository) takes 0.42–0.54 s over five runs at `ulimit -n 1048576`.
   each and check that a missing ref and an unborn HEAD read as before.
 - Reporting: `Listed` gains `out_of_files: Vec<PathBuf>`; `programmes_of`
   and `settle` put an `OutOfFiles` there instead of a `…; skipped` note
-  (the directory still counts as unreadable). Any `OutOfFiles`, including a whole-repository or programme-load one, sets `OperationalFailure` in both `list` and `next`, and `--json` stdout stays valid with the warning on stderr only. `list` and `next` collect
+  (the directory still counts as unreadable). Any `OutOfFiles`, including a whole-repository or programme-load one, sets `OperationalFailure` in `list` (`next`: see the Decision log), and `--json` stdout stays valid with the warning on stderr only. `list` and `next` collect
   those, plus any `OutOfFiles` from a whole repository or a programme
   load, and print once, after the scan:
   `relais: N repositories skipped: too many open files (ulimit -n is <soft>): <first 3 paths>[, +M more]; raise it (ulimit -n 4096) and rerun`
@@ -182,6 +182,18 @@ repository) takes 0.42–0.54 s over five runs at `ulimit -n 1048576`.
   `read_at_origin` keeps a string error (its one caller, the pause check,
   keeps the pause on any). `next` still exits 0 after a skip when the
   `--from` programme loaded, as before this ticket.
+- Implementation review (2026-12-09): the summary counts directories
+  (worktrees, programme directories, repositories), so it says `N
+  directories skipped`; its remedy reads `raise the open-files limit and
+  rerun, e.g. ulimit -n N (hard limit: ulimit -Hn)`, and the fetch line
+  names `raise ulimit -n`. `next` keeps exit 0 when its `--from` programme
+  loaded: the answer it was asked for is whole, and the summary is on
+  stderr. `procs::is_out_of_files` is dropped for the existing
+  `out_of_descriptors`, which also knows Windows. The `#[cfg(test)]` seam in
+  `run_git` stays for the discovery helpers; a direct `run_git` test now
+  feeds a real EMFILE `RunError` and counts the two tries. A linked worktree
+  out of descriptors is left out of `choose` like one with any other error,
+  and named in the summary (accepted).
 
 ## Verification
 - Unit (`cargo test -p relais gitgate`):

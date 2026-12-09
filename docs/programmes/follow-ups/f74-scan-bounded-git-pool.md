@@ -80,12 +80,12 @@ at least 1. `git_stdout`, `git_stdout_with_input` and `fetch_origin` take it;
 once alone after the gate drains, then is `ProgrammeError::OutOfFiles`, which
 `origin_default`, `checkout_state` and `origin_view_noted` pass up rather
 than read as "no ref" or "unborn", and which `list` and `next` report in one
-summary. The three `holds-until:` notes about a bounded pool are retired.
+summary (`N directories skipped`). The three `holds-until:` notes about a bounded pool are retired.
 
 Measured from `~/Developer/Perso` (138 directories) on 2026-12-09: `next
 --from homelab:agents-many-nodes` at `ulimit -n` 256, 128, 64 and 20 prints no
 `os error 24` and the same stdout as an unbounded run (0.107.0: 15 lines and
 exit 1 at 128); at a lower limit (13, then 20) one summary names the
-repositories skipped and `next` still answers for its `--from` programme. The
+directories skipped and `next` still answers for its `--from` programme. The
 session-start hook over ten interleaved runs: median 0.871 s against
 0.107.0's 0.929 s. Plan: `docs/plans/2026-12-09-scan-bounded-git-pool.md`.

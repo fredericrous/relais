@@ -815,8 +815,8 @@ fn fetch_all(gate: &relais::programme::gitgate::Gate, repos: &[PathBuf]) {
     // Out of file descriptors is one cause for them all: one line.
     if out_of_files > 0 {
         eprintln!(
-            "relais: {out_of_files} of {} fetches failed: too many open files; \
-             reading the last fetch",
+            "relais: {out_of_files} of {} fetches failed: too many open files \
+             (raise ulimit -n); reading the last fetch",
             with_origin.len()
         );
     }
