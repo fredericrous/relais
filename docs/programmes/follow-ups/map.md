@@ -1,6 +1,5 @@
 +++
 status = "standing"
-pause = { reason = "the laptop is saturated and ticket sessions still launch on it", until = "homelab:agents-many-nodes/an-t42-launch-ticket-session-in-actor" }
 +++
 # Follow-ups
 
