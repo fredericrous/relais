@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/t31-session-state-records-the-tty
 repos: [relais]
 adrs: []
@@ -93,5 +93,12 @@ Observed before the push (input → expected → actual):
 - cli `session_state_cli` → `sdk-cli` writes the boolean `ps` gives, `cli` writes `null`, nothing printed → passed.
 - measure, 40 runs each, debug build → under 20 ms added → median 26.6 → 36.6 ms, p95 30.6 → 40.7 ms (about 10 ms).
 - piloted, isolated `RELAIS_STATE_DIR`, `RELAIS_CONFIG_DIR`, `CLAUDE_CONFIG_DIR`, `XDG_STATE_HOME`, `HOME`, registry files naming dead pids, kill switch on → attached fixture left alone, detached control would be resumed → no line for the `tty: true` session, `roots.json` `attached: true, tty: true, state: dead`; `would resume root …552` for the `tty: false` control.
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes (39k, 45 s) → Delta approve (16k, 13 s). Fixed: dated `holds-until:` ceiling on the sticky read-then-append race. deliberate: the sticky rule lives in `session_state::append`, not `native.rs` (better locus, Behaviour unchanged); the append test's start-time guard copies the existing one.
+- backend (sonnet): approve-with-changes (29k, 19 s) → Delta approve (14k, 6 s). deliberate: no `ps` timeout (panel-rejected; measured +10 ms; a failed probe keeps the old rule); probe not skipped under a sticky `true` (10 ms, one shape).
+- lang:rust (sonnet): approve-with-changes (28k, 14 s) → Delta approve (14k, 7 s). Fixed: race documented. deliberate: `has_tty` keeps its name (doc says it runs `ps`); the CLI test reads `ps` independently on purpose.
+- unix (sonnet): approve (28k, 14 s). Applied its suggestion: an unreadable start counts as the same process only when the probe also got no answer.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix,codex body-sha=8e663a48433c -->
