@@ -27,10 +27,11 @@ gist: already done: #608 kept the hold, with tests, and #717 removed `node::rese
 The inbox line (2026-11-24) predates both fixes. #608 (017c714b3,
 2026-11-26) answered the question the first way: after a `Granted`, a
 claim file that held the holder's own live `handoff` kept the shared hold
-(`keep_or_give_back` through `SlugLock::renew_own_handoff`); any other
-refusal gave the grant back. Its tests were
-`a_handoff_whose_claim_file_exists_keeps_its_shared_hold` (conformance)
-and `a_kept_handoff_moves_the_claim_files_end_to_the_retrys_lease`.
+(`keep_or_give_back` through `SlugLock::renew_own_handoff`, and the same
+in `reserve_in_empty_programme`); any other refusal gave the grant back.
+Its tests included `a_handoff_whose_claim_file_exists_keeps_its_shared_hold`
+(conformance), and `a_kept_handoff_moves_the_claim_files_end_to_the_retrys_lease`
+and `a_file_that_is_not_my_handoff_gives_the_shared_grant_back` (fake).
 drive-only t14 (#717, 53f40ce43, 2026-12-04) then dropped handoff
 reservations: `node::reserve_handoff`, the shared-state
 `reserve_handoff` and `keep_or_give_back` are gone. What is left is
