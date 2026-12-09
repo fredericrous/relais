@@ -83,6 +83,8 @@ pub(super) fn tick(pass: &RootTick<'_>) -> Vec<Action> {
             "could not write watch/roots.json: {error}"
         )));
     }
+    // Before the kill switch: a page starts nothing.
+    actions.extend(page_held_waits(pass));
     let relays = stuck_relays(pass, &judged);
     if pass.stopped {
         let lines = would_lines(&judged, &relays);
@@ -107,6 +109,114 @@ pub(super) fn tick(pass: &RootTick<'_>) -> Vec<Action> {
     }
     actions.extend(start_runs(pass, &judged, &relays));
     actions
+}
+
+/// Judges each ended wait run once (t32): a `HELD` appends one `wait_held`
+/// line to `orchestrator/events.jsonl`, the pager's input; a `DONE` is
+/// marked with no line. A run with no report stays unjudged and silent.
+/// The append comes before `emitted`, as drive's `ticket_held`: a store
+/// write lost after it appends again, and the pager's identity (the wait
+/// key) folds the two. The lock is released before [`start_runs`].
+fn page_held_waits(pass: &RootTick<'_>) -> Vec<Action> {
+    let store_dir = drive::roots_dir(pass.state_dir);
+    let store_path = store_dir.join("events.json");
+    if !store_path.exists() {
+        return Vec::new();
+    }
+    let _lock = match LockFile::try_acquire_private(&store_dir.join("store.lock")) {
+        Ok(Some(lock)) => lock,
+        Ok(None) => return Vec::new(), // another tick holds the store: it judges
+        Err(error) => return vec![pass_failed(format!("the root store lock: {error}"))],
+    };
+    let mut store = match Store::read(&store_path) {
+        Ok(store) => store,
+        Err(error) => return vec![pass_failed(format!("{}: {error}", store_path.display()))],
+    };
+    let runs = store_dir.join("runs");
+    let mut actions = Vec::new();
+    let mut changed = false;
+    for (key, entry) in &mut store.events {
+        if entry.kind != EventKind::Waiting || entry.state != RunState::Started || entry.emitted {
+            continue;
+        }
+        let alive = entry.pid.is_some_and(|pid| {
+            greenlift_core::procs::same_process(pid, entry.process_start.as_deref())
+        });
+        if alive {
+            continue;
+        }
+        let Some((session, wait_at)) = roots::parse_wait_key(key) else {
+            continue;
+        };
+        let result = record::result_path(&runs, &entry.session);
+        let bytes = match std::fs::read(&result) {
+            Ok(bytes) => bytes,
+            // Not written: the run left no end to judge.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                actions.push(pass_failed(format!("{}: {error}", result.display())));
+                continue;
+            }
+        };
+        let Some(report) = session::read_result(&bytes, &entry.session).report else {
+            continue;
+        };
+        if report.kind == session::ReportKind::Done {
+            entry.emitted = true;
+            changed = true;
+            continue;
+        }
+        let reason = held_reason(&report.text);
+        let cwd = session_state::last_record(pass.state_dir, session).and_then(|record| record.cwd);
+        let line = json!({
+            "at": relais::programme::orchestrator::now_rfc3339(),
+            "kind": "wait_held",
+            "source": "root",
+            "session": session,
+            "wait_at": wait_at,
+            "run": entry.session,
+            "event": key,
+            "cwd": cwd,
+            "reason": reason,
+        });
+        match relais::programme::orchestrator::append_json(pass.state_dir, &line) {
+            Ok(()) => {
+                entry.emitted = true;
+                changed = true;
+                actions.push(Action::WaitHeld {
+                    session: session.to_string(),
+                    run: entry.session.clone(),
+                    reason,
+                    cwd,
+                });
+            }
+            // Unjudged: the next tick appends it again.
+            Err(error) => actions.push(Action::Failed {
+                session: session.to_string(),
+                why: format!(
+                    "its wait run {} held, and was not paged: {error}",
+                    entry.session
+                ),
+                next: "retried next tick".into(),
+            }),
+        }
+    }
+    if changed {
+        if let Err(error) = store.write(&store_path) {
+            actions.push(pass_failed(format!("{}: {error}", store_path.display())));
+        }
+    }
+    actions
+}
+
+/// The reason of a `HELD <reason>` report, already printable and cut.
+fn held_reason(report: &str) -> String {
+    let reason = report.strip_prefix("HELD").unwrap_or(report).trim();
+    if reason.is_empty() {
+        "held".to_string()
+    } else {
+        reason.to_string()
+    }
 }
 
 /// The sessions the tick may act on: a state file written in the last
@@ -553,30 +663,36 @@ fn skip_once(state_dir: &Path, key: &str) -> bool {
     }
 }
 
+/// The wait runs' model, resolved once (`None` with no wait run among the
+/// candidates), or the bad setting's error.
+fn resolve_wait_model(
+    pass: &RootTick<'_>,
+    candidates: &[Candidate],
+) -> Result<Option<String>, String> {
+    let waits = candidates
+        .iter()
+        .any(|candidate| matches!(candidate.purpose, Purpose::Wait { .. }));
+    if !waits {
+        return Ok(None);
+    }
+    let env = |name: &str| std::env::var(name).ok();
+    let model = drive::model_for(EventKind::Waiting, &env).map_err(|error| error.to_string())?;
+    Ok(Some(
+        budget::moved_model(pass.budget_step, &model, &budget::Resolved::default()).0,
+    ))
+}
+
 /// The relay starts and wait runs, under the root store's lock and caps.
 fn start_runs(pass: &RootTick<'_>, judged: &[Judged], relays: &[Relay]) -> Vec<Action> {
     let (mut candidates, mut actions) = candidates(pass, judged, relays);
-    // The wait runs' model, resolved once: a bad setting is said once and
-    // holds back only the wait runs. (A run id that cannot be drawn fails
-    // per candidate, deliberately: it is retried like a spawn.)
-    let mut wait_model = None;
-    if candidates
-        .iter()
-        .any(|candidate| matches!(candidate.purpose, Purpose::Wait { .. }))
-    {
-        let env = |name: &str| std::env::var(name).ok();
-        match drive::model_for(EventKind::Waiting, &env) {
-            Ok(model) => {
-                wait_model = Some(
-                    budget::moved_model(pass.budget_step, &model, &budget::Resolved::default()).0,
-                );
-            }
-            Err(error) => {
-                actions.push(pass_failed(format!("no model for the wait runs: {error}")));
-                candidates.retain(|candidate| matches!(candidate.purpose, Purpose::Relay));
-            }
-        }
-    }
+    // A bad model setting is said once and holds back only the wait runs.
+    // (A run id that cannot be drawn fails per candidate, deliberately: it
+    // is retried like a spawn.)
+    let wait_model = resolve_wait_model(pass, &candidates).unwrap_or_else(|error| {
+        actions.push(pass_failed(format!("no model for the wait runs: {error}")));
+        candidates.retain(|candidate| matches!(candidate.purpose, Purpose::Relay));
+        None
+    });
     if candidates.is_empty() {
         // Nothing capped this pass: a cap that comes back is said again.
         say_once(pass.state_dir, "capped.txt", &[], "");

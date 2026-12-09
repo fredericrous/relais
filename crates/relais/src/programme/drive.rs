@@ -227,7 +227,9 @@ pub struct Entry {
     pub started_at: i64,
     pub pid: Option<u32>,
     pub process_start: Option<String>,
-    /// The `ticket_held` line was appended.
+    /// The `ticket_held` line was appended; for a root store `waiting` run
+    /// (t32), its result was judged: its `wait_held` line appended, or it
+    /// ended `DONE`.
     #[serde(default)]
     pub emitted: bool,
     /// The stale report was written.

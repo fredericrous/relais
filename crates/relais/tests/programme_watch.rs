@@ -1390,3 +1390,201 @@ fn past_downshift_all_the_root_runs_move_to_the_cheaper_model() {
         assert_eq!(run[model + 1], "sonnet", "{run:?}");
     }
 }
+
+// --- fleet-orchestrator t32: a held wait run is paged ---
+
+impl World {
+    /// A waiting headless session handed to its model run, whose fake run
+    /// has ended. Its wait began 25 h ago (the line's `at`; the file is
+    /// fresh, so the tick still sees it). Returns the run's id and the root
+    /// store's runs directory.
+    fn ended_wait_run(&mut self) -> Option<(String, PathBuf)> {
+        let pid = self.detached_pid()?;
+        let start = greenlift_core::procs::start_time(pid).expect("start time");
+        self.register_in(pid, self.s(), &self.root.join("alpha"));
+        let dir = self.state.join("sessions");
+        std::fs::create_dir_all(&dir).expect("sessions dir");
+        let line = serde_json::json!({
+            "at": now() - 25 * 3600, "state": "waiting", "kind": "permission_prompt",
+            "pid": pid, "procStart": start, "cwd": self.root.join("alpha"),
+            "entrypoint": "sdk-cli",
+        });
+        std::fs::write(dir.join(format!("{}.state", self.s())), format!("{line}\n"))
+            .expect("state");
+        let (out, _) = self.watch_all(&["--end-dead", "--resume"], None);
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+        let (run, entry) = self.wait_entry();
+        let runs = self.state.join("drive/_roots/runs");
+        let exit = runs.join(format!("{run}.exit"));
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            let ended = std::fs::metadata(&exit).is_ok_and(|meta| meta.len() > 0);
+            let gone = entry["pid"].as_u64().is_none_or(|pid| {
+                !Command::new("ps")
+                    .args(["-p", &pid.to_string()])
+                    .stdout(Stdio::null())
+                    .status()
+                    .is_ok_and(|status| status.success())
+            });
+            if ended && gone {
+                return Some((run, runs));
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the fake run never ended"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    /// The run id and entry of this world's wait in the root store.
+    fn wait_entry(&self) -> (String, Value) {
+        let text =
+            std::fs::read_to_string(self.state.join("drive/_roots/events.json")).expect("store");
+        let store: Value = serde_json::from_str(&text).expect("store json");
+        let (_, entry) = store["events"]
+            .as_object()
+            .expect("events")
+            .iter()
+            .find(|(key, _)| key.starts_with(&format!("wait:{}:", self.s())))
+            .expect("the wait's entry");
+        (
+            entry["session"].as_str().expect("run").to_string(),
+            entry.clone(),
+        )
+    }
+
+    fn events_jsonl(&self) -> String {
+        std::fs::read_to_string(self.state.join("orchestrator/events.jsonl")).unwrap_or_default()
+    }
+}
+
+/// A Claude Code `-p --output-format json` result of `run` ending `last`.
+fn result_of(run: &str, last: &str) -> String {
+    serde_json::json!({"type": "result", "is_error": false, "session_id": run,
+                       "result": format!("Read the transcript.\n{last}")})
+    .to_string()
+}
+
+#[test]
+fn a_wait_run_that_ends_held_appends_one_wait_held_line() {
+    let mut world = World::new("root-wait-held");
+    let Some((run, runs)) = world.ended_wait_run() else {
+        eprintln!("skipped: no detached process (perl)");
+        return;
+    };
+    std::fs::write(
+        runs.join(format!("{run}.json")),
+        result_of(&run, "HELD needs a secret"),
+    )
+    .expect("result");
+
+    // An events file that cannot be appended: said, not paged, kept.
+    let events = world.state.join("orchestrator/events.jsonl");
+    std::fs::create_dir_all(&events).expect("events as a directory");
+    let (out, _) = world.watch_all(&["--end-dead", "--resume"], None);
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains(&format!(
+            "failed {}: its wait run {run} held, and was not paged: ",
+            world.s()
+        )),
+        "{stderr}"
+    );
+    assert_eq!(world.wait_entry().1["emitted"], false);
+    std::fs::remove_dir(&events).expect("events back");
+
+    // The kill switch stands: the page is still appended, once.
+    std::fs::write(world.state.join("orchestrator/stop.json"), "{not json").expect("stop");
+    let (out, _) = world.watch_all(&["--end-dead", "--resume"], None);
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    let cwd = world.root.join("alpha");
+    assert!(
+        stderr.contains(&format!(
+            "held wait {}: run {run} held: needs a secret; once its process ends, resume it with: cd {} && claude --resume {}",
+            world.s(),
+            cwd.display(),
+            world.s()
+        )),
+        "{stderr}"
+    );
+    let first = world.events_jsonl();
+    assert_eq!(first.lines().count(), 1, "{first}");
+    let line: Value = serde_json::from_str(first.trim()).expect("event json");
+    assert_eq!(line["kind"], "wait_held");
+    assert_eq!(line["source"], "root");
+    assert_eq!(line["session"], world.s());
+    assert_eq!(line["run"], run.as_str());
+    assert_eq!(line["reason"], "needs a secret");
+    assert_eq!(line["cwd"], cwd.to_string_lossy().as_ref());
+    let event = line["event"].as_str().expect("event");
+    assert_eq!(
+        event,
+        format!(
+            "wait:{}:{}",
+            world.s(),
+            line["wait_at"].as_i64().expect("wait_at")
+        )
+    );
+    let at =
+        chrono::DateTime::parse_from_rfc3339(line["at"].as_str().expect("at")).expect("rfc3339");
+    assert!(
+        (now() - at.timestamp()).abs() < 60,
+        "at is the harvest's time"
+    );
+    assert!(
+        line["wait_at"].as_i64().expect("wait_at") <= now() - 25 * 3600 + 60,
+        "the wait's own time, 25 h old"
+    );
+    assert_eq!(world.wait_entry().1["emitted"], true);
+    assert!(world.log().contains(" - held wait "), "{}", world.log());
+
+    // A wait 25 h old still pages: freshness reads the harvest's `at`.
+    let today = chrono::Utc::now();
+    let page = relais::programme::notify::page_of(&line, today).expect("a page");
+    assert_eq!(page.identity, format!("wait_held {event}"));
+    assert!(page
+        .text
+        .starts_with(&format!("HELD WAIT {} - needs a secret\n", world.s())));
+    let mut digest = relais::programme::notify::DigestInput {
+        day: today.format("%Y-%m-%d").to_string(),
+        ..Default::default()
+    };
+    digest.add_events(std::slice::from_ref(&line));
+    assert_eq!(digest.held, [format!("wait {}", world.s())]);
+
+    // Running again, the kill switch lifted: nothing more.
+    std::fs::remove_file(world.state.join("orchestrator/stop.json")).expect("lift");
+    let (out, _) = world.watch_all(&["--end-dead", "--resume"], None);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(!text(&out.stderr).contains("held wait"), "said once");
+    assert_eq!(world.events_jsonl(), first, "appended once");
+}
+
+#[test]
+fn a_wait_run_with_no_report_stays_unjudged_and_one_done_is_judged_silently() {
+    let mut world = World::new("root-wait-done");
+    let Some((run, runs)) = world.ended_wait_run() else {
+        eprintln!("skipped: no detached process (perl)");
+        return;
+    };
+    let result = runs.join(format!("{run}.json"));
+    for unjudged in [
+        result_of(&run, "no last line"),
+        result_of("another-session", "HELD not this run's"),
+    ] {
+        std::fs::write(&result, unjudged).expect("result");
+        let (out, _) = world.watch_all(&["--end-dead", "--resume"], None);
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+        assert!(world.events_jsonl().is_empty());
+        assert_eq!(world.wait_entry().1["emitted"], false);
+    }
+    std::fs::write(&result, result_of(&run, "DONE resumed")).expect("result");
+    let (out, _) = world.watch_all(&["--end-dead", "--resume"], None);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(world.events_jsonl().is_empty());
+    assert_eq!(world.wait_entry().1["emitted"], true);
+    assert!(!world.log().contains("held wait"), "{}", world.log());
+}
