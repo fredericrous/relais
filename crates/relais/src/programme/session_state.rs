@@ -214,8 +214,15 @@ pub fn append(
 /// same process (pid and start) is kept whatever the probe says now, since a
 /// terminal closing under a live `claude` leaves it the person's session;
 /// otherwise the probe's answer. A process that exited during the hook (its
-/// start no longer reads) with the previous line's pid counts as the same:
-/// its death must not erase the evidence the tick reads next.
+/// start no longer reads and the probe got no answer) with the previous
+/// line's pid counts as the same: its death must not erase the evidence the
+/// tick reads next. A pid reused in that instant would inherit the `true`,
+/// which only leaves a session to the person.
+// holds-until: 2027-06-01 — or two hooks of one session seen concurrent: the previous line
+// is read, then the new one appended, with no lock between them; two hooks of
+// one process racing at the instant its terminal closes can lose a `true` and
+// fall back to the entrypoint rule. A per-session lock around the read and the
+// append ends it, if lost `true`s show up in the state files.
 fn sticky_tty(
     previous: Option<&Record>,
     pid: Option<u32>,
@@ -225,7 +232,10 @@ fn sticky_tty(
     let same_process = previous.is_some_and(|previous| {
         pid.is_some()
             && previous.pid == pid
-            && proc_start.is_none_or(|start| previous.proc_start.as_deref() == Some(start))
+            && match proc_start {
+                Some(start) => previous.proc_start.as_deref() == Some(start),
+                None => probe.is_none(),
+            }
     });
     if same_process && previous.and_then(|previous| previous.tty) == Some(true) {
         Some(true)
@@ -551,6 +561,11 @@ mod tests {
             sticky_tty(Some(&had), Some(7), None, None),
             Some(true),
             "the process exited mid-hook: its start no longer reads"
+        );
+        assert_eq!(
+            sticky_tty(Some(&had), Some(7), None, Some(false)),
+            Some(false),
+            "no start but a probe answered: not known to be the same process"
         );
         assert_eq!(
             sticky_tty(Some(&had), None, None, None),
