@@ -89,14 +89,12 @@ impl Attachment {
     }
 }
 
-/// What is known of a session's terminal (t31): for a live process (the
-/// line's pid and start), `true` when the live probe or the line says so,
-/// else the probe, else the line; for a dead one, what its line recorded,
-/// since a gone process has no terminal left to read.
-pub fn terminal(record: &Record, same_process: bool, live: Option<bool>) -> Option<bool> {
-    if !same_process {
-        return record.tty;
-    }
+/// What is known of a session's terminal (t31): `true` when the live probe
+/// or the line says so, else the probe, else the line. `live` is the probe
+/// of the line's own process, `None` when that process is gone (it has no
+/// terminal left to read) or was not probed, so a dead one is judged by
+/// what its line recorded.
+pub fn terminal(record: &Record, live: Option<bool>) -> Option<bool> {
     if live == Some(true) || record.tty == Some(true) {
         return Some(true);
     }
@@ -386,7 +384,7 @@ mod tests {
             ..record("working", Some("sdk-cli"))
         };
         let judged = |record: &Record| {
-            let attachment = attachment(record, terminal(record, false, None));
+            let attachment = attachment(record, terminal(record, None));
             (attachment, plan(record, Liveness::Dead, attachment))
         };
         assert_eq!(
@@ -409,22 +407,11 @@ mod tests {
             tty,
             ..record("working", Some("sdk-cli"))
         };
-        assert_eq!(
-            terminal(&with_tty(Some(true)), true, Some(false)),
-            Some(true)
-        );
-        assert_eq!(
-            terminal(&with_tty(Some(false)), true, Some(true)),
-            Some(true)
-        );
-        assert_eq!(terminal(&with_tty(None), true, Some(false)), Some(false));
-        assert_eq!(terminal(&with_tty(Some(false)), true, None), Some(false));
-        assert_eq!(terminal(&with_tty(None), true, None), None);
-        assert_eq!(
-            terminal(&with_tty(Some(false)), false, Some(true)),
-            Some(false),
-            "a dead process has no live probe to trust"
-        );
+        assert_eq!(terminal(&with_tty(Some(true)), Some(false)), Some(true));
+        assert_eq!(terminal(&with_tty(Some(false)), Some(true)), Some(true));
+        assert_eq!(terminal(&with_tty(None), Some(false)), Some(false));
+        assert_eq!(terminal(&with_tty(Some(false)), None), Some(false));
+        assert_eq!(terminal(&with_tty(None), None), None);
     }
 
     #[test]

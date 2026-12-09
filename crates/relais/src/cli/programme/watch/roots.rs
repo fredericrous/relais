@@ -154,13 +154,13 @@ fn judge_one(session: String, record: Record, registry: Option<&watch::Registry>
         }
     };
     let liveness = roots::judge(&record, &probes);
-    // Only a live process has a terminal to read; a dead one is judged by
-    // what its line recorded (t31).
+    // Only a live process has a terminal to read: no probe for a gone one,
+    // which is judged by what its line recorded (t31).
     let live_tty = record
         .pid
         .filter(|_| same_process && record.entrypoint.as_deref() != Some("cli"))
         .and_then(session_state::has_tty);
-    let tty = roots::terminal(&record, same_process, live_tty);
+    let tty = roots::terminal(&record, live_tty);
     let attachment = roots::attachment(&record, tty);
     let plan = roots::plan(&record, liveness, attachment);
     Judged {
