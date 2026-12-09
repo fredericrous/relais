@@ -5,7 +5,7 @@ code:
   - crates/relais/src/install/
   - crates/relais/src/cli/install.rs
   - crates/relais/src/cli/doctor.rs
-  - crates/relais/src/repo/detect.rs
+  - crates/greenlift-verify/src/repo/detect.rs
   - crates/relais/src/adapter/claude.rs
   - claude-plugin/hooks/consent.ts
 ---

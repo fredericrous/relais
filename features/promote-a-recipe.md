@@ -1,10 +1,10 @@
 ---
 id: promote-a-recipe
 code:
-  - crates/relais/src/learn/comparison.rs
-  - crates/relais/src/learn/promote.rs
+  - crates/greenlift-routing/src/learn/comparison.rs
+  - crates/greenlift-routing/src/learn/promote.rs
   - crates/relais/src/cli/recipe.rs
-  - crates/relais/src/route/candidate.rs
+  - crates/greenlift-routing/src/route/candidate.rs
 ---
 # Compare, promote and roll back a recipe
 

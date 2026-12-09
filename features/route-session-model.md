@@ -1,19 +1,19 @@
 ---
 id: route-session-model
 code:
-  - crates/relais/src/router/capture.rs
-  - crates/relais/src/router/explore.rs
-  - crates/relais/src/router/export.rs
-  - crates/relais/src/router/gate.rs
-  - crates/relais/src/router/holdout.rs
-  - crates/relais/src/router/mod.rs
-  - crates/relais/src/router/mode.rs
-  - crates/relais/src/router/outcome.rs
-  - crates/relais/src/router/pins.rs
-  - crates/relais/src/router/state.rs
-  - crates/relais/src/router/stats.rs
-  - crates/relais/src/router/table.rs
-  - crates/relais/src/router/wire.rs
+  - crates/greenlift-routing/src/router/capture.rs
+  - crates/greenlift-routing/src/router/explore.rs
+  - crates/greenlift-routing/src/router/export.rs
+  - crates/greenlift-routing/src/router/gate.rs
+  - crates/greenlift-routing/src/router/holdout.rs
+  - crates/greenlift-routing/src/router/mod.rs
+  - crates/greenlift-routing/src/router/mode.rs
+  - crates/greenlift-routing/src/router/outcome.rs
+  - crates/greenlift-routing/src/router/pins.rs
+  - crates/greenlift-routing/src/router/state.rs
+  - crates/greenlift-routing/src/router/stats.rs
+  - crates/greenlift-routing/src/router/table.rs
+  - crates/greenlift-routing/src/router/wire.rs
   - claude-plugin/hooks/router.ts
   - claude-plugin/hooks/routing.ts
   - crates/relais/src/cli/learn.rs:export_classifier_command
