@@ -95,6 +95,12 @@ met: the build time after a one-line edit, and the size of the largest file.
   `tooling` and `backend` on top of core, with four items widened to `pub`
   and no shim; the gate scans three roots and parses every member manifest.
   The rebuild was measured on a saturated host only ([t09](t09-crate-policy.md)).
+- Slot-wait week (t07): keep t05's loop. Over the 7 days before and after
+  v0.94.0, stalled waits went from 23 runs to 9 and unreadable waits stayed
+  at 0. "A host slot could not be locked" also stayed at 0, over 112 and 127
+  runs. These counts come from the run events, because the `/tmp`
+  `waits.jsonl` journal for those weeks was lost
+  ([t07](t07-slot-wait-week-count.md)).
 
 ## Handoff
 
