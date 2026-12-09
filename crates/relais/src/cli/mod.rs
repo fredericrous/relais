@@ -845,7 +845,8 @@ pub(crate) enum ProgrammeCommand {
         quiet: bool,
     },
     /// Page what nothing else can settle (a ticket held after its model
-    /// run, a session given up, the kill switch tripped) and post one
+    /// run, a waiting session's run held, a session given up, the kill
+    /// switch tripped) and post one
     /// digest a day, to the Discord `sessions` webhook whose URL is in
     /// `~/.config/relais/discord-sessions-webhook` (owner-only). Exit 0
     /// (also with no webhook file or a busy lock), 1 when a post failed,

@@ -223,6 +223,14 @@ pub enum Action {
         kind: String,
         run: String,
     },
+    /// A waiting session's model run ended `HELD` (t32): its `wait_held`
+    /// line was appended for the pager.
+    WaitHeld {
+        session: String,
+        run: String,
+        reason: String,
+        cwd: Option<String>,
+    },
 }
 
 impl Action {
@@ -281,6 +289,15 @@ impl Action {
             Self::Handed { session, kind, run } => {
                 format!("handed {session}: waiting ({kind}), model run {run}")
             }
+            Self::WaitHeld {
+                session,
+                run,
+                reason,
+                cwd,
+            } => format!(
+                "held wait {session}: run {run} held: {reason}; once its process ends, resume it with: {}",
+                super::roots::resume_command(session, cwd.as_deref())
+            ),
         }
     }
 
@@ -543,6 +560,15 @@ mod tests {
                     run: "r".into(),
                 },
                 "2027-01-15T08:00:00Z - handed s: waiting (permission_prompt), model run r tickets=-\n",
+            ),
+            (
+                Action::WaitHeld {
+                    session: "s".into(),
+                    run: "r".into(),
+                    reason: "needs a secret".into(),
+                    cwd: Some("/w/my dir".into()),
+                },
+                "2027-01-15T08:00:00Z - held wait s: run r held: needs a secret; once its process ends, resume it with: cd '/w/my dir' && claude --resume s tickets=-\n",
             ),
         ];
         for (action, line) in cases {

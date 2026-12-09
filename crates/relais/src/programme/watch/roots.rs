@@ -225,6 +225,24 @@ pub fn wait_key(session: &str, at: i64) -> String {
     format!("wait:{session}:{at}")
 }
 
+/// The command a person runs to resume `session`: from its directory when
+/// one is known and fits on one line, since `claude --resume` finds a
+/// session from its project.
+pub fn resume_command(session: &str, cwd: Option<&str>) -> String {
+    match cwd.filter(|cwd| !cwd.is_empty() && !cwd.chars().any(char::is_control)) {
+        Some(cwd) => format!("cd {} && claude --resume {session}", shell_quote(cwd)),
+        None => format!("claude --resume {session}"),
+    }
+}
+
+/// The session and the Unix seconds of a [`wait_key`]. `at` is a number, so
+/// the split is at the last `:`.
+pub fn parse_wait_key(key: &str) -> Option<(&str, i64)> {
+    let (session, at) = key.strip_prefix("wait:")?.rsplit_once(':')?;
+    let at = at.parse().ok()?;
+    (!session.is_empty()).then_some((session, at))
+}
+
 /// `text` quoted for a POSIX shell when it needs it.
 pub fn shell_quote(text: &str) -> String {
     let plain = !text.is_empty()
@@ -559,5 +577,25 @@ mod tests {
         assert!(brief.contains("claude --resume s -p"));
         assert!(brief.contains("kill 7"));
         assert!(brief.ends_with("`HELD <reason>`."));
+    }
+
+    #[test]
+    fn a_wait_key_parses_back_to_its_session_and_seconds() {
+        let key = wait_key("8ec968b0-1", 1_800_000_000);
+        assert_eq!(parse_wait_key(&key), Some(("8ec968b0-1", 1_800_000_000)));
+        assert_eq!(parse_wait_key("wait:a:b:12"), Some(("a:b", 12)));
+        assert_eq!(parse_wait_key("relay:s:12"), None);
+        assert_eq!(parse_wait_key("wait::12"), None);
+        assert_eq!(parse_wait_key("wait:s:x"), None);
+    }
+
+    #[test]
+    fn the_resume_command_quotes_its_directory_or_leaves_it_out() {
+        assert_eq!(
+            resume_command("s", Some("/w/it's here")),
+            "cd '/w/it'\\''s here' && claude --resume s"
+        );
+        assert_eq!(resume_command("s", None), "claude --resume s");
+        assert_eq!(resume_command("s", Some("/w/a\nb")), "claude --resume s");
     }
 }

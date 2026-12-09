@@ -220,6 +220,22 @@ pub fn page_of(event: &Value, now: DateTime<Utc>) -> Option<Page> {
             text.push_str(&format!("\nclaude --resume {session}"));
             (format!("session_given_up {session} {day}"), text)
         }
+        // A waiting session's model run held (t32). One page per wait: its
+        // key, not the day, is the subject, so two waits a day page twice
+        // and a line appended again never does.
+        "wait_held" => {
+            let session = field("session")?;
+            let wait = field("event")?;
+            let reason = field("reason")
+                .filter(|reason| !reason.is_empty())
+                .unwrap_or_else(|| "held".into());
+            let cwd = event.get("cwd").and_then(Value::as_str);
+            let text = format!(
+                "HELD WAIT {session} - {reason}\nIts wait run could not settle it; resume it once its process ends:\n{}",
+                crate::programme::watch::roots::resume_command(&session, cwd)
+            );
+            (format!("wait_held {wait}"), text)
+        }
         "kill_switch_tripped" => {
             let source = field("source").unwrap_or_else(|| "unknown".into());
             let reason = field("reason").unwrap_or_default();
@@ -366,6 +382,10 @@ impl DigestInput {
             };
             match event.get("kind").and_then(Value::as_str) {
                 Some("ticket_held") => self.held.push(named()),
+                Some("wait_held") => self.held.push(format!(
+                    "wait {}",
+                    field("session").unwrap_or_else(|| "?".into())
+                )),
                 Some("session_given_up") => self.given_up.push(named()),
                 Some("kill_switch_tripped") => self.stops.push(format!(
                     "{} at {}",
@@ -472,6 +492,48 @@ mod tests {
         assert!(page_of(&budget, now()).is_none());
         let no_ticket = json!({"at": "2026-12-08T10:00:00+00:00", "kind": "ticket_held"});
         assert!(page_of(&no_ticket, now()).is_none());
+    }
+
+    fn wait_held(at: &str, event: &str) -> Value {
+        json!({"at": at, "kind": "wait_held", "source": "root", "session": "s",
+               "wait_at": 1_700_000_000, "run": "r", "event": event,
+               "cwd": "/w/my dir", "reason": "needs a secret"})
+    }
+
+    #[test]
+    fn a_held_wait_pages_once_per_wait_with_the_resume_command() {
+        let first = page_of(&wait_held("2026-12-08T10:00:00+00:00", "wait:s:1"), now()).expect("a");
+        assert_eq!(first.identity, "wait_held wait:s:1");
+        assert_eq!(
+            first.text,
+            "HELD WAIT s - needs a secret\nIts wait run could not settle it; resume it once its process ends:\ncd '/w/my dir' && claude --resume s"
+        );
+        // Appended again on a later day (a lost store write): the same page.
+        let again = page_of(
+            &wait_held("2026-12-09T01:00:00+00:00", "wait:s:1"),
+            parse_at("2026-12-09T02:00:00Z").expect("t"),
+        )
+        .expect("b");
+        assert_eq!(again.identity, first.identity);
+        // A second wait the same day is its own page.
+        let second =
+            page_of(&wait_held("2026-12-08T11:00:00+00:00", "wait:s:2"), now()).expect("c");
+        assert_ne!(second.identity, first.identity);
+        // Freshness reads the harvest's `at`, not the wait's own time.
+        assert!(page_of(&wait_held("2026-12-07T17:59:00+00:00", "wait:s:1"), now()).is_none());
+        let bare = json!({"at": "2026-12-08T10:00:00+00:00", "kind": "wait_held",
+                          "session": "s", "event": "wait:s:3"});
+        assert_eq!(
+            page_of(&bare, now()).expect("d").text,
+            "HELD WAIT s - held\nIts wait run could not settle it; resume it once its process ends:\nclaude --resume s"
+        );
+        let mut digest = DigestInput {
+            day: "2026-12-08".into(),
+            ..DigestInput::default()
+        };
+        digest.add_events(&[wait_held("2026-12-08T10:00:00+00:00", "wait:s:1")]);
+        assert_eq!(digest.held, ["wait s"]);
+        assert!(digest.other.is_empty());
     }
 
     #[test]
