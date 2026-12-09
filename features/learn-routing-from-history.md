@@ -1,23 +1,23 @@
 ---
 id: learn-routing-from-history
 code:
-  - crates/relais/src/learn/cycle.rs
-  - crates/relais/src/learn/dataset.rs
-  - crates/relais/src/learn/decision_label.rs
-  - crates/relais/src/learn/envelope.rs
-  - crates/relais/src/learn/evaluate.rs
-  - crates/relais/src/learn/features.rs
-  - crates/relais/src/learn/fixtures.rs
-  - crates/relais/src/learn/learner.rs
-  - crates/relais/src/learn/mod.rs
-  - crates/relais/src/learn/predict.rs
-  - crates/relais/src/learn/registry.rs
-  - crates/relais/src/learn/revert.rs
-  - crates/relais/src/learn/salvage.rs
-  - crates/relais/src/learn/typed_gate.rs
-  - crates/relais/src/learn/typed_rollback.rs
+  - crates/greenlift-routing/src/learn/cycle.rs
+  - crates/greenlift-routing/src/learn/dataset.rs
+  - crates/greenlift-routing/src/learn/decision_label.rs
+  - crates/greenlift-routing/src/learn/envelope.rs
+  - crates/greenlift-routing/src/learn/evaluate.rs
+  - crates/greenlift-routing/src/learn/features.rs
+  - crates/greenlift-routing/src/learn/fixtures.rs
+  - crates/greenlift-routing/src/learn/learner.rs
+  - crates/greenlift-routing/src/learn/mod.rs
+  - crates/greenlift-routing/src/learn/predict.rs
+  - crates/greenlift-routing/src/learn/registry.rs
+  - crates/greenlift-routing/src/learn/revert.rs
+  - crates/greenlift-routing/src/learn/salvage.rs
+  - crates/greenlift-routing/src/learn/typed_gate.rs
+  - crates/greenlift-routing/src/learn/typed_rollback.rs
   - crates/relais/src/cli/learn.rs
-  - crates/relais/src/review_outcome.rs
+  - crates/greenlift-routing/src/review_outcome.rs
   - claude-plugin/hooks/learning.ts
   - crates/greenlift-core/src/task_labels.rs
 ---

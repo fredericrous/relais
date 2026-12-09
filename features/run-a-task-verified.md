@@ -40,27 +40,27 @@ code:
   - crates/relais/src/runner/tests/shared.rs
   - crates/relais/src/runner/tests/candidates.rs
   - crates/relais/src/runner/tests/carry.rs
-  - crates/relais/src/route/arm.rs
-  - crates/relais/src/route/ladder.rs
-  - crates/relais/src/route/mod.rs
-  - crates/relais/src/route/rung.rs
-  - crates/relais/src/route/trial.rs
+  - crates/greenlift-routing/src/route/arm.rs
+  - crates/greenlift-routing/src/route/ladder.rs
+  - crates/greenlift-routing/src/route/mod.rs
+  - crates/greenlift-routing/src/route/rung.rs
+  - crates/greenlift-routing/src/route/trial.rs
   - crates/relais/src/context/guidance.rs
   - crates/relais/src/context/mod.rs
   - crates/relais/src/context/candidates.rs
   - crates/greenlift-admission/src/workspace/
-  - crates/relais/src/repo.rs
-  - crates/relais/src/exhaustion.rs
+  - crates/greenlift-verify/src/repo.rs
+  - crates/greenlift-verify/src/exhaustion.rs
   - crates/relais/src/reap.rs
   - crates/relais/src/resume.rs
   - crates/relais/src/prune.rs
-  - crates/relais/src/trust.rs
-  - crates/relais/src/verify/end.rs
-  - crates/relais/src/verify/follow.rs
-  - crates/relais/src/verify/junit.rs
-  - crates/relais/src/verify/mod.rs
-  - crates/relais/src/verify/stamps.rs
-  - crates/relais/src/verify/terminal_tests.rs
+  - crates/greenlift-routing/src/trust.rs
+  - crates/greenlift-verify/src/verify/end.rs
+  - crates/greenlift-verify/src/verify/follow.rs
+  - crates/greenlift-verify/src/verify/junit.rs
+  - crates/greenlift-verify/src/verify/mod.rs
+  - crates/greenlift-verify/src/verify/stamps.rs
+  - crates/greenlift-verify/src/verify/terminal_tests.rs
   - crates/relais/src/cli/run.rs
   - crates/relais/src/cli/plan.rs
   - crates/relais/src/cli/resume.rs

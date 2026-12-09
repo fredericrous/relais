@@ -15,8 +15,8 @@ code:
   - crates/relais/src/cli/doctor.rs:hook_respond_command
   - crates/relais/src/cli/doctor.rs:print_hook_answer
   - crates/relais/src/cli/doctor.rs:hook_respond
-  - crates/relais/src/verify/heavy.rs
-  - crates/relais/src/verify/heavy/tests.rs
+  - crates/greenlift-verify/src/verify/heavy.rs
+  - crates/greenlift-verify/src/verify/heavy/tests.rs
   - crates/greenlift-core/src/disk.rs
 ---
 # Admit, queue or refuse agents and heavy commands under shared limits

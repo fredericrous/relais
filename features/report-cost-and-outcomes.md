@@ -1,13 +1,13 @@
 ---
 id: report-cost-and-outcomes
 code:
-  - crates/relais/src/report/
+  - crates/greenlift-report/src/report/
   - crates/relais/src/cli/report.rs
   - crates/relais/src/cli/counter.rs
   - crates/relais/src/seed.rs
-  - crates/relais/src/learn/summary.rs
-  - crates/relais/src/learn/drift.rs
-  - crates/relais/src/router/report.rs
+  - crates/greenlift-routing/src/learn/summary.rs
+  - crates/greenlift-routing/src/learn/drift.rs
+  - crates/greenlift-routing/src/router/report.rs
   - crates/relais/src/native_pricing.rs
   - crates/greenlift-core/src/orchestration/
   - crates/relais/src/cli/learn.rs:seed_command
