@@ -328,7 +328,7 @@ fn pass(
     let repo_dir = loaded.repo_dir.clone();
     let day = relais::programme::orchestrator::today();
     let pass_budget = PassBudget {
-        step: budget::current_step(&state_dir, &day),
+        step: budget::current_step(&state_dir, &day, chrono::Utc::now()),
         day,
         tickets: ticket_overrides(slug, &loaded, &state.open),
         map: budget::Resolved::of(None, Some((&loaded.map.overrides, &map_file(slug)))),

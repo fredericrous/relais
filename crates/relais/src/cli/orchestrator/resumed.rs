@@ -41,7 +41,7 @@ impl fmt::Display for StampError {
 #[derive(Debug, Default)]
 pub(super) struct Resumed {
     /// Session id and the ledger bound it counts from:
-    /// `max(<today>T00:00:00, first_at)`, as `%Y-%m-%dT%H:%M:%S` in UTC.
+    /// `max(<floor>, first_at)`, as `%Y-%m-%dT%H:%M:%S` in UTC.
     pub bounds: BTreeMap<String, String>,
     /// Each stamp or stamp directory that exists and could not be read; each
     /// makes the day's spend a lower bound.
@@ -64,13 +64,13 @@ fn stamp_dirs(state_dir: &Path) -> [PathBuf; 2] {
     [watch.join("resumed"), watch.join("roots").join("resumed")]
 }
 
-/// Lists the resumed sessions as `today` (a `%Y-%m-%d` UTC day) sees them,
-/// at `now`. A missing directory, a dotfile (a stamp's staging file), a
+/// Lists the resumed sessions at `now`, each bound clamped up to `floor`
+/// (a `%Y-%m-%dT%H:%M:%S` UTC bound: the earlier of today's 00:00 and the
+/// 5-hour window's start, t34). A missing directory, a dotfile (a stamp's staging file), a
 /// lock, a name that is not UTF-8 and a stamp gone before it was read are
 /// skipped silently; any other failure to list or read is `unread`. A
 /// session stamped in both directories keeps the earlier bound.
-pub(super) fn resumed_sessions(state_dir: &Path, today: &str, now: SystemTime) -> Resumed {
-    let day_start = format!("{today}T00:00:00");
+pub(super) fn resumed_sessions(state_dir: &Path, floor: &str, now: SystemTime) -> Resumed {
     let cutoff = now.checked_sub(RECENT).unwrap_or(SystemTime::UNIX_EPOCH);
     let mut out = Resumed::default();
     for dir in stamp_dirs(state_dir) {
@@ -124,8 +124,8 @@ pub(super) fn resumed_sessions(state_dir: &Path, today: &str, now: SystemTime) -
                     continue;
                 }
             };
-            let bound = if first_at < day_start {
-                day_start.clone()
+            let bound = if first_at.as_str() < floor {
+                floor.to_string()
             } else {
                 first_at
             };
@@ -160,7 +160,7 @@ fn read(path: &Path) -> Result<Option<String>, StampError> {
 mod tests {
     use super::*;
 
-    const TODAY: &str = "2026-12-09";
+    const TODAY: &str = "2026-12-09T00:00:00";
     /// 2026-12-09T08:00:00Z.
     const EIGHT: i64 = 1_796_803_200;
 

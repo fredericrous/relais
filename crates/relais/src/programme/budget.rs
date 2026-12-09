@@ -1,5 +1,11 @@
-//! The graded daily budget (fleet-orchestrator t28): the tick warns, then
+//! The graded budget (fleet-orchestrator t28, t34): the tick warns, then
 //! moves sessions to a cheaper model, and stops only where the spend is real.
+//!
+//! On real spend the budget is a UTC day's (t28). On a subscription
+//! (`notional`) it follows the subscription's own limits (t34): a rolling
+//! 5-hour window, whose step falls as the window rolls past the spend that
+//! raised it, and a weekly allowance paced across the week's days, whose
+//! step only rises within a UTC day. The larger of the two applies.
 //!
 //! One measure for every deployment: the ledger's priced cost of the
 //! sessions the tick started (t23's `measure`). What differs is the budget
@@ -11,8 +17,11 @@
 //! Pure decisions and the `budget.json` record. The tick in
 //! `cli/orchestrator.rs` measures and acts; the drive pass reads the step.
 
+use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
+
+use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc};
 
 use greenlift_core::fsutil::write_atomic_with_mode;
 use serde::{Deserialize, Serialize};
@@ -29,9 +38,20 @@ pub const LEGACY_BUDGET_ENV: &str = orchestrator::CEILING_ENV;
 pub const API_KEY_ENV: &str = "ANTHROPIC_API_KEY";
 /// t23's USD 25 a day, kept where the spend is real.
 pub const DEFAULT_REAL_MICROS: i64 = orchestrator::DEFAULT_CEILING_MICROS;
-/// USD 370 of priced tokens a day on a subscription host: the p90 of the
-/// days with rows from 2026-11-24 to 2026-12-07 (ticket t28's Resolution).
-pub const DEFAULT_NOTIONAL_MICROS: i64 = 370_000_000;
+/// The 5-hour window's budget on a subscription host, in micro-USD.
+pub const WINDOW_ENV: &str = "RELAIS_ORCHESTRATOR_WINDOW_BUDGET_MICROS";
+/// The week's allowance on a subscription host, in micro-USD.
+pub const WEEKLY_ENV: &str = "RELAIS_ORCHESTRATOR_WEEKLY_BUDGET_MICROS";
+/// USD 102: the p90 of the trailing 5-hour sums from 2026-11-24 to
+/// 2026-12-08; the account-wide 429 onsets sat at a median of USD 109
+/// (ticket t34's Resolution).
+pub const DEFAULT_WINDOW_MICROS: i64 = 102_000_000;
+/// USD 5026: the 9th of the 10 full weeks from 2026-09-21 (t34).
+pub const DEFAULT_WEEKLY_MICROS: i64 = 5_026_000_000;
+/// The window's length.
+pub const WINDOW_SECS: i64 = 5 * 3600;
+/// How many UTC days of totals `budget.json` keeps for the week's pace.
+pub const DAYS_KEPT: i64 = 8;
 
 /// The thresholds, in basis points of the budget (to tune).
 pub const WARN_BP: i64 = 7_000;
@@ -67,13 +87,26 @@ impl Billing {
     }
 }
 
+/// A subscription's two limits, in micro-USD (t34).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Windows {
+    /// The rolling 5-hour window.
+    pub window_micros: i64,
+    /// The week, Monday 00:00 UTC to the next.
+    pub week_micros: i64,
+}
+
 /// The deployment as the tick reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Deployment {
     pub billing: Billing,
     /// False when [`SPEND_ENV`] named it.
     pub inferred: bool,
+    /// The UTC day's budget on real spend; 0 and unread on notional, whose
+    /// figures are [`Deployment::windows`].
     pub budget_micros: i64,
+    /// The subscription's limits; `Some` exactly on notional.
+    pub windows: Option<Windows>,
     /// A line to print once a day: an environment value that did not parse.
     pub warnings: Vec<String>,
 }
@@ -106,14 +139,29 @@ pub fn deployment(env: &dyn Fn(&str) -> Option<String>) -> Deployment {
             (inferred_billing, true)
         }
     };
-    let default = match billing {
-        Billing::Real => DEFAULT_REAL_MICROS,
-        Billing::Notional => DEFAULT_NOTIONAL_MICROS,
-    };
     let (name, raw) = match set(env, BUDGET_ENV) {
         Some(raw) => (BUDGET_ENV, Some(raw)),
         None => (LEGACY_BUDGET_ENV, set(env, LEGACY_BUDGET_ENV)),
     };
+    if billing == Billing::Notional {
+        if raw.is_some() {
+            warnings.push(format!(
+                "relais: warning: {name} is ignored on notional spend; set {WINDOW_ENV} or {WEEKLY_ENV}"
+            ));
+        }
+        let windows = Windows {
+            window_micros: positive(env, WINDOW_ENV, DEFAULT_WINDOW_MICROS, &mut warnings),
+            week_micros: positive(env, WEEKLY_ENV, DEFAULT_WEEKLY_MICROS, &mut warnings),
+        };
+        return Deployment {
+            billing,
+            inferred,
+            budget_micros: 0,
+            windows: Some(windows),
+            warnings,
+        };
+    }
+    let default = DEFAULT_REAL_MICROS;
     let budget_micros = match raw {
         None => default,
         Some(text) => match text.trim().parse::<i64>() {
@@ -132,7 +180,32 @@ pub fn deployment(env: &dyn Fn(&str) -> Option<String>) -> Deployment {
         billing,
         inferred,
         budget_micros,
+        windows: None,
         warnings,
+    }
+}
+
+/// A window figure from `env`: a positive number of micro-USD, else a
+/// warning and `default` (a zero window would be spent by any spend).
+fn positive(
+    env: &dyn Fn(&str) -> Option<String>,
+    name: &str,
+    default: i64,
+    warnings: &mut Vec<String>,
+) -> i64 {
+    let Some(text) = set(env, name) else {
+        return default;
+    };
+    match text.trim().parse::<i64>() {
+        Ok(micros) if micros > 0 => micros,
+        _ => {
+            warnings.push(format!(
+                "relais: warning: {name}=\"{}\" is not a positive number of micro-USD; using {default} (USD {:.2})",
+                orchestrator::sanitize_reason(&text),
+                orchestrator::usd(default)
+            ));
+            default
+        }
     }
 }
 
@@ -233,14 +306,93 @@ pub fn step_for(spend: i64, budget: i64) -> Step {
         .unwrap_or(Step::Normal)
 }
 
-/// `budget.json`: the day's step, and the day a warning was last printed.
+/// `budget.json`: the step in force, and the day a warning was last
+/// printed. On notional spend (t34) also the two parts of the step, when it
+/// was written, the days' totals for the week's pace and the last window
+/// page; a record without them (t28's) reads as before.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct State {
     /// UTC `YYYY-MM-DD`.
     pub day: String,
+    /// The step in force: what the drive pass and the resume read.
     pub step: Step,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub warned: Option<String>,
+    /// The week pace's step, which only rises within `day`; `step` when
+    /// absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub day_step: Option<Step>,
+    /// The 5-hour window's step at the write, which falls as spend rolls off.
+    #[serde(default, skip_serializing_if = "is_normal")]
+    pub window_step: Step,
+    /// Which part set `step`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<Cause>,
+    /// RFC 3339 time of the write.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+    /// Each UTC day's last measured total, [`DAYS_KEPT`] days.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub days: BTreeMap<String, i64>,
+    /// The highest window step paged in its last 5 hours.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_paged: Option<Paged>,
+    /// The last `budget_lift`, so a sum hovering at a threshold lifts once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lifted: Option<Lifted>,
+}
+
+fn is_normal(step: &Step) -> bool {
+    *step == Step::Normal
+}
+
+/// A window step paged, and when.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Paged {
+    pub step: Step,
+    pub at: String,
+}
+
+/// A step fall written as `budget_lift`, and when.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Lifted {
+    pub from: Step,
+    pub to: Step,
+    pub at: String,
+}
+
+/// Which limit a step comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Cause {
+    /// The UTC day's budget (real spend).
+    #[serde(rename = "day")]
+    Day,
+    /// The rolling 5-hour window (notional).
+    #[serde(rename = "5h")]
+    Window,
+    /// The week's pace: today's share of what is left (notional).
+    #[serde(rename = "week")]
+    Week,
+}
+
+impl Cause {
+    /// The `window` key of an event.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Day => "day",
+            Self::Window => "5h",
+            Self::Week => "week",
+        }
+    }
+
+    /// What set the step, for `start`'s header.
+    pub fn describe(self) -> &'static str {
+        match self {
+            Self::Day => "the day's budget",
+            Self::Window => "the 5-hour window",
+            Self::Week => "the week's pace",
+        }
+    }
 }
 
 /// What the stored state says for `day`, when it can be read.
@@ -293,14 +445,212 @@ pub fn read_state(state_dir: &Path) -> Stored {
     }
 }
 
-/// The step for `day`, for a reader that does not measure (the drive pass,
-/// the resume): today's stored step, else `normal`. An unreadable record
-/// is read as a downshift, so a torn file never lifts a step it may hold.
-pub fn current_step(state_dir: &Path, day: &str) -> Step {
-    match read_state(state_dir) {
+/// The step for `day` at `now`, for a reader that does not measure (the
+/// drive pass, the resume). An unreadable record is read as a downshift, so
+/// a torn file never lifts a step it may hold.
+pub fn current_step(state_dir: &Path, day: &str, now: DateTime<Utc>) -> Step {
+    in_force(&read_state(state_dir), day, now)
+}
+
+/// The step a stored record holds at `now`: today's `step`; an earlier
+/// day's window step while that window has not rolled past its write (a
+/// window raised at 23:00 survives midnight), and a downshift when its
+/// time cannot be read; else `normal`.
+pub fn in_force(stored: &Stored, day: &str, now: DateTime<Utc>) -> Step {
+    match stored {
         Stored::Read(state) if state.day == day => state.step,
+        Stored::Read(state) if state.window_step > Step::Normal => {
+            match state.at.as_deref().and_then(parse_at) {
+                Some(at) if within_window(at, now) => state.window_step,
+                Some(_) => Step::Normal,
+                None => Step::Downshift,
+            }
+        }
         Stored::Read(_) | Stored::Absent => Step::Normal,
         Stored::Unreadable(_) => Step::Downshift,
+    }
+}
+
+fn parse_at(text: &str) -> Option<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(text)
+        .ok()
+        .map(|at| at.with_timezone(&Utc))
+}
+
+/// Whether `at` is less than 5 hours before `now`.
+fn within_window(at: DateTime<Utc>, now: DateTime<Utc>) -> bool {
+    now - at < Duration::seconds(WINDOW_SECS)
+}
+
+/// The week's pace on a UTC day: the share of what is left of the week's
+/// allowance that today may spend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Pace {
+    /// The Monday the week starts on.
+    pub week_start: NaiveDate,
+    /// What the week's earlier days spent, from `budget.json`'s totals.
+    pub before_micros: i64,
+    /// Today included: 7 on a Monday, 1 on a Sunday.
+    pub days_left: i64,
+    pub share_micros: i64,
+}
+
+/// The pace for `today`: `(week - before) / days left`, never below 0. A day
+/// the tick did not record counts 0, so the first week is generous.
+pub fn week_pace(days: &BTreeMap<String, i64>, today: NaiveDate, week_micros: i64) -> Pace {
+    let from_monday = i64::from(today.weekday().num_days_from_monday());
+    let week_start = today - Duration::days(from_monday);
+    let before_micros = days
+        .iter()
+        .filter_map(|(day, micros)| {
+            let day = NaiveDate::parse_from_str(day, "%Y-%m-%d").ok()?;
+            (day >= week_start && day < today).then_some((*micros).max(0))
+        })
+        .fold(0_i64, i64::saturating_add);
+    let days_left = 7 - from_monday;
+    let share_micros = (week_micros.saturating_sub(before_micros)).max(0) / days_left;
+    Pace {
+        week_start,
+        before_micros,
+        days_left,
+        share_micros,
+    }
+}
+
+/// `days` with today's total set and the days older than [`DAYS_KEPT`]
+/// dropped (by the key's date; an unparsable key is dropped).
+pub fn record_day(
+    days: &BTreeMap<String, i64>,
+    today: NaiveDate,
+    micros: i64,
+) -> BTreeMap<String, i64> {
+    let oldest = today - Duration::days(DAYS_KEPT - 1);
+    let mut kept: BTreeMap<String, i64> = days
+        .iter()
+        .filter(|(day, _)| {
+            NaiveDate::parse_from_str(day, "%Y-%m-%d").is_ok_and(|day| day >= oldest && day < today)
+        })
+        .map(|(day, micros)| (day.clone(), *micros))
+        .collect();
+    kept.insert(today.format("%Y-%m-%d").to_string(), micros);
+    kept
+}
+
+/// What one notional tick decides (t34).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notional {
+    /// The step in force: the larger of the two parts.
+    pub step: Step,
+    pub day_step: Step,
+    pub window_step: Step,
+    pub cause: Cause,
+    /// The steps entered that page, each one event.
+    pub entered: Vec<Step>,
+    /// The step in force before, when the step fell: one `budget_lift`.
+    pub fell_from: Option<Step>,
+    pub window_paged: Option<Paged>,
+    pub lifted: Option<Lifted>,
+}
+
+/// The notional step after a measure at `now`. The week pace's step only
+/// rises within a UTC day, from the stored `day_step` (never from `step`,
+/// which holds the window's part too); the window's is measured afresh and
+/// falls as the window rolls. Steps entered above the step in force page,
+/// except a window step re-entered at or below the highest window step
+/// paged in the last 5 hours. A fall is one `budget_lift`, written at most
+/// once per 5 hours for the same pair. An unreadable record reads as at
+/// least a downshift and enters nothing, as on real spend.
+pub fn advance_notional(
+    stored: &Stored,
+    day: &str,
+    now: DateTime<Utc>,
+    measured_day: Step,
+    measured_window: Step,
+) -> Notional {
+    let cause_of = |day_step: Step, window_step: Step| {
+        if window_step > day_step {
+            Cause::Window
+        } else {
+            Cause::Week
+        }
+    };
+    let state = match stored {
+        Stored::Unreadable(_) => {
+            let step = measured_day.max(measured_window).max(Step::Downshift);
+            return Notional {
+                step,
+                day_step: measured_day,
+                window_step: measured_window,
+                cause: cause_of(measured_day, measured_window),
+                entered: Vec::new(),
+                fell_from: None,
+                window_paged: None,
+                lifted: None,
+            };
+        }
+        Stored::Absent => None,
+        Stored::Read(state) => Some(state),
+    };
+    let base_day = match state {
+        Some(state) if state.day == day => state.day_step.unwrap_or(state.step),
+        _ => Step::Normal,
+    };
+    let day_step = base_day.max(measured_day);
+    let window_step = measured_window;
+    let step = day_step.max(window_step);
+    let cause = cause_of(day_step, window_step);
+    let before = in_force(stored, day, now);
+    let recent = |at: &str| parse_at(at).is_some_and(|at| within_window(at, now));
+    let paged_before = state
+        .and_then(|state| state.window_paged.clone())
+        .filter(|paged| recent(&paged.at));
+    let mut entered: Vec<Step> = Step::ALL
+        .into_iter()
+        .filter(|candidate| *candidate > before && *candidate <= step)
+        .collect();
+    if cause == Cause::Window {
+        if let Some(paged) = &paged_before {
+            entered.retain(|candidate| *candidate > paged.step);
+        }
+    }
+    let window_paged = match entered.last() {
+        Some(top) if cause == Cause::Window => Some(Paged {
+            step: *top,
+            at: now.to_rfc3339(),
+        }),
+        _ => paged_before,
+    };
+    let lifted_before = state
+        .and_then(|state| state.lifted.clone())
+        .filter(|lifted| recent(&lifted.at));
+    let (fell_from, lifted) = if step < before {
+        let repeat = lifted_before
+            .as_ref()
+            .is_some_and(|lifted| lifted.from == before && lifted.to == step);
+        if repeat {
+            (None, lifted_before)
+        } else {
+            (
+                Some(before),
+                Some(Lifted {
+                    from: before,
+                    to: step,
+                    at: now.to_rfc3339(),
+                }),
+            )
+        }
+    } else {
+        (None, lifted_before)
+    };
+    Notional {
+        step,
+        day_step,
+        window_step,
+        cause,
+        entered,
+        fell_from,
+        window_paged,
+        lifted,
     }
 }
 
@@ -337,23 +687,93 @@ pub fn message(step: Step, pct: i64) -> String {
     }
 }
 
-/// One `budget_warn` or `budget_downshift` line; none for `normal`, which
-/// is never entered.
+/// One `budget_warn` or `budget_downshift` line on the UTC day's budget
+/// (real spend); none for `normal`, which is never entered.
 pub fn step_event(step: Step, spend: i64, deployment: &Deployment) -> Option<serde_json::Value> {
-    let kind = step.event_kind()?;
+    let mut event = cause_event(
+        step,
+        Cause::Day,
+        spend,
+        deployment.budget_micros,
+        deployment.billing,
+    )?;
     let pct = basis_points(spend, deployment.budget_micros) / 100;
+    event["message"] = message(step, pct).into();
+    Some(event)
+}
+
+/// One `budget_warn` or `budget_downshift` line for a step `cause` entered
+/// against `budget`, with a `window` key naming the cause.
+pub fn cause_event(
+    step: Step,
+    cause: Cause,
+    spend: i64,
+    budget: i64,
+    billing: Billing,
+) -> Option<serde_json::Value> {
+    let kind = step.event_kind()?;
+    let pct = basis_points(spend, budget) / 100;
     Some(serde_json::json!({
         "at": orchestrator::now_rfc3339(),
         "kind": kind,
         "step": step.word(),
+        "window": cause.word(),
         "spend_micros": spend,
-        "budget_micros": deployment.budget_micros,
+        "budget_micros": budget,
         "pct": pct,
         "usd": format!("{:.2}", orchestrator::usd(spend)),
-        "billing": deployment.billing.word(),
-        "message": message(step, pct),
-        "next": next_move(step, deployment.billing),
+        "billing": billing.word(),
+        "message": cause_message(step, cause, pct, spend, budget),
+        "next": next_move(step, billing),
     }))
+}
+
+/// The pager's line for a step a notional limit entered, with its figures
+/// and the step's own name.
+pub fn cause_message(step: Step, cause: Cause, pct: i64, spend: i64, budget: i64) -> String {
+    let what = match step {
+        Step::Normal | Step::Warn => step.word().to_string(),
+        Step::Downshift => "downshift; new tickets run on sonnet".into(),
+        Step::DownshiftAll => "downshift_all; driver and event runs on sonnet".into(),
+        Step::Over => "over; nothing stops on notional spend".into(),
+    };
+    let (spend, budget) = (orchestrator::usd(spend), orchestrator::usd(budget));
+    match cause {
+        Cause::Day => message(step, pct),
+        Cause::Window => {
+            format!("5-hour window {pct}% (USD {spend:.0} of {budget:.0}): {what}")
+        }
+        Cause::Week => {
+            format!("weekly pace {pct}% of today's share (USD {spend:.0} of {budget:.0}): {what}")
+        }
+    }
+}
+
+/// The `budget_lift` line of a step that fell, information only: the window
+/// rolled past the spend that raised it (the week's part never falls within
+/// a day, and only the window's carries past midnight), or a person's new
+/// ceiling for the day measured the week's part again.
+pub fn lift_event(from: Step, to: Step, by_ceiling: bool, billing: Billing) -> serde_json::Value {
+    let message = lift_message(from, to, by_ceiling);
+    serde_json::json!({
+        "at": orchestrator::now_rfc3339(),
+        "kind": "budget_lift",
+        "step": to.word(),
+        "from": from.word(),
+        "window": if by_ceiling { Cause::Week.word() } else { Cause::Window.word() },
+        "billing": billing.word(),
+        "message": message,
+    })
+}
+
+/// `5-hour window rolled: downshift -> warn`, or `new ceiling for today: …`.
+pub fn lift_message(from: Step, to: Step, by_ceiling: bool) -> String {
+    let why = if by_ceiling {
+        "new ceiling for today"
+    } else {
+        "5-hour window rolled"
+    };
+    format!("{why}: {} -> {}", from.word(), to.word())
 }
 
 /// A model floor a ticket or a map sets: never move below it.
@@ -701,6 +1121,7 @@ mod tests {
             day: day.into(),
             step,
             warned: None,
+            ..State::default()
         });
         // A re-measure that reads lower keeps the step and pages nothing.
         assert_eq!(advance(&stored, day, Step::Warn), (Step::Downshift, vec![]));
@@ -724,7 +1145,10 @@ mod tests {
         orchestrator::ensure_dir(&state).expect("dir");
         std::fs::write(state_path(&state), "{\"day\":").expect("write");
         assert!(matches!(read_state(&state), Stored::Unreadable(_)));
-        assert_eq!(current_step(&state, "2026-12-08"), Step::Downshift);
+        assert_eq!(
+            current_step(&state, "2026-12-08", at("2026-12-08T10:00:00Z")),
+            Step::Downshift
+        );
     }
 
     #[test]
@@ -736,11 +1160,13 @@ mod tests {
             day: "2026-12-08".into(),
             step: Step::DownshiftAll,
             warned: Some("2026-12-08".into()),
+            ..State::default()
         };
         write_state(&state, &record).expect("write");
         assert_eq!(read_state(&state), Stored::Read(record));
-        assert_eq!(current_step(&state, "2026-12-08"), Step::DownshiftAll);
-        assert_eq!(current_step(&state, "2026-12-09"), Step::Normal);
+        let now = at("2026-12-09T10:00:00Z");
+        assert_eq!(current_step(&state, "2026-12-08", now), Step::DownshiftAll);
+        assert_eq!(current_step(&state, "2026-12-09", now), Step::Normal);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -758,6 +1184,7 @@ mod tests {
             day: "2026-12-08".into(),
             step: Step::Normal,
             warned: Some("2026-12-08".into()),
+            ..State::default()
         });
         assert!(!warn_today(&stored, "2026-12-08"));
         assert!(warn_today(&stored, "2026-12-09"));
@@ -769,10 +1196,17 @@ mod tests {
         let local = deployment(&env_of(&[]));
         assert_eq!(local.billing, Billing::Notional);
         assert!(local.inferred);
-        assert_eq!(local.budget_micros, DEFAULT_NOTIONAL_MICROS);
+        assert_eq!(
+            local.windows,
+            Some(Windows {
+                window_micros: DEFAULT_WINDOW_MICROS,
+                week_micros: DEFAULT_WEEKLY_MICROS,
+            })
+        );
         let keyed = deployment(&env_of(&[(API_KEY_ENV, "sk-x")]));
         assert_eq!(keyed.billing, Billing::Real);
         assert_eq!(keyed.budget_micros, DEFAULT_REAL_MICROS);
+        assert_eq!(keyed.windows, None);
         let named = deployment(&env_of(&[(API_KEY_ENV, "sk-x"), (SPEND_ENV, "notional")]));
         assert_eq!(named.billing, Billing::Notional);
         assert!(!named.inferred);
@@ -791,13 +1225,43 @@ mod tests {
 
     #[test]
     fn the_budget_reads_the_new_name_then_the_old_then_the_default() {
-        let both = deployment(&env_of(&[(BUDGET_ENV, "5"), (LEGACY_BUDGET_ENV, "7")]));
+        let both = deployment(&env_of(&[
+            (SPEND_ENV, "real"),
+            (BUDGET_ENV, "5"),
+            (LEGACY_BUDGET_ENV, "7"),
+        ]));
         assert_eq!(both.budget_micros, 5);
-        let old = deployment(&env_of(&[(LEGACY_BUDGET_ENV, "7")]));
+        let old = deployment(&env_of(&[(SPEND_ENV, "real"), (LEGACY_BUDGET_ENV, "7")]));
         assert_eq!(old.budget_micros, 7);
-        let typo = deployment(&env_of(&[(BUDGET_ENV, "25usd")]));
-        assert_eq!(typo.budget_micros, DEFAULT_NOTIONAL_MICROS);
+        let typo = deployment(&env_of(&[(SPEND_ENV, "real"), (BUDGET_ENV, "25usd")]));
+        assert_eq!(typo.budget_micros, DEFAULT_REAL_MICROS);
         assert!(typo.warnings[0].contains(BUDGET_ENV));
+    }
+
+    #[test]
+    fn notional_ignores_the_daily_budget_and_rejects_a_zero_window() {
+        let set = deployment(&env_of(&[(LEGACY_BUDGET_ENV, "7")]));
+        assert_eq!(
+            set.warnings,
+            vec![format!(
+                "relais: warning: {LEGACY_BUDGET_ENV} is ignored on notional spend; set {WINDOW_ENV} or {WEEKLY_ENV}"
+            )]
+        );
+        let zero = deployment(&env_of(&[(WINDOW_ENV, "0"), (WEEKLY_ENV, "-5")]));
+        let windows = zero.windows.expect("notional");
+        assert_eq!(windows.window_micros, DEFAULT_WINDOW_MICROS);
+        assert_eq!(windows.week_micros, DEFAULT_WEEKLY_MICROS);
+        assert_eq!(zero.warnings.len(), 2);
+        assert!(zero.warnings[0].contains("not a positive number"));
+        let named = deployment(&env_of(&[(WINDOW_ENV, "9"), (WEEKLY_ENV, "70")]));
+        assert_eq!(
+            named.windows,
+            Some(Windows {
+                window_micros: 9,
+                week_micros: 70
+            })
+        );
+        assert!(named.warnings.is_empty());
     }
 
     #[test]
@@ -807,6 +1271,7 @@ mod tests {
                 billing,
                 inferred: true,
                 budget_micros: i64::MAX,
+                windows: None,
                 warnings: Vec::new(),
             };
             for step in Step::ALL.into_iter().skip(1) {
@@ -816,8 +1281,300 @@ mod tests {
                 .expect("json");
                 assert!(line.len() < 512, "{} bytes: {line}", line.len());
                 assert!(!line.contains('\n'));
+                for cause in [Cause::Window, Cause::Week] {
+                    let line = serde_json::to_string(
+                        &cause_event(step, cause, i64::MAX, i64::MAX, billing).expect("entered"),
+                    )
+                    .expect("json");
+                    assert!(line.len() < 512, "{} bytes: {line}", line.len());
+                }
             }
+            let lift = serde_json::to_string(&lift_event(Step::Over, Step::Normal, false, billing))
+                .expect("json");
+            assert!(lift.len() < 512, "{} bytes: {lift}", lift.len());
         }
+    }
+
+    fn at(text: &str) -> DateTime<Utc> {
+        parse_at(text).expect("rfc3339")
+    }
+
+    fn day(text: &str) -> NaiveDate {
+        NaiveDate::parse_from_str(text, "%Y-%m-%d").expect("day")
+    }
+
+    fn after(stored: &Stored, now: &str, outcome: &Notional) -> Stored {
+        let now = at(now);
+        Stored::Read(State {
+            day: now.format("%Y-%m-%d").to_string(),
+            step: outcome.step,
+            day_step: Some(outcome.day_step),
+            window_step: outcome.window_step,
+            cause: Some(outcome.cause),
+            at: Some(now.to_rfc3339()),
+            window_paged: outcome.window_paged.clone(),
+            lifted: outcome.lifted.clone(),
+            days: match stored {
+                Stored::Read(state) => state.days.clone(),
+                _ => BTreeMap::new(),
+            },
+            warned: None,
+        })
+    }
+
+    #[test]
+    fn the_window_step_falls_as_the_window_rolls_past_its_spend() {
+        let window = 102_000_000;
+        // 90 of 102 is 88%: downshift.
+        let raised = advance_notional(
+            &Stored::Absent,
+            "2026-12-09",
+            at("2026-12-09T10:00:00Z"),
+            Step::Normal,
+            step_for(90_000_000, window),
+        );
+        assert_eq!(raised.step, Step::Downshift);
+        assert_eq!(raised.cause, Cause::Window);
+        assert_eq!(raised.entered, vec![Step::Warn, Step::Downshift]);
+        let stored = after(&Stored::Absent, "2026-12-09T10:00:00Z", &raised);
+        // 15:01: the spend rolled off; the step falls, one lift.
+        let rolled = advance_notional(
+            &stored,
+            "2026-12-09",
+            at("2026-12-09T15:01:00Z"),
+            Step::Normal,
+            step_for(0, window),
+        );
+        assert_eq!(rolled.step, Step::Normal);
+        assert_eq!(rolled.fell_from, Some(Step::Downshift));
+        assert!(rolled.entered.is_empty());
+        assert_eq!(
+            lift_message(Step::Downshift, Step::Normal, false),
+            "5-hour window rolled: downshift -> normal"
+        );
+    }
+
+    #[test]
+    fn the_day_step_ratchets_from_its_own_part_not_the_window() {
+        let stored = Stored::Read(State {
+            day: "2026-12-09".into(),
+            step: Step::Downshift,
+            day_step: Some(Step::Warn),
+            window_step: Step::Downshift,
+            at: Some("2026-12-09T10:00:00+00:00".into()),
+            ..State::default()
+        });
+        let next = advance_notional(
+            &stored,
+            "2026-12-09",
+            at("2026-12-09T15:30:00Z"),
+            Step::Normal,
+            Step::Normal,
+        );
+        assert_eq!(next.day_step, Step::Warn, "the week's part holds");
+        assert_eq!(next.step, Step::Warn, "the window's part fell");
+        assert_eq!(next.cause, Cause::Week);
+        assert_eq!(next.fell_from, Some(Step::Downshift));
+        // A t28 record (no day_step) keeps its step as the day's part.
+        let old = Stored::Read(State {
+            day: "2026-12-09".into(),
+            step: Step::Warn,
+            ..State::default()
+        });
+        let kept = advance_notional(
+            &old,
+            "2026-12-09",
+            at("2026-12-09T11:00:00Z"),
+            Step::Normal,
+            Step::Normal,
+        );
+        assert_eq!((kept.step, kept.fell_from), (Step::Warn, None));
+    }
+
+    #[test]
+    fn a_window_step_re_entered_within_five_hours_pages_once() {
+        let first = advance_notional(
+            &Stored::Absent,
+            "2026-12-09",
+            at("2026-12-09T08:00:00Z"),
+            Step::Normal,
+            Step::Warn,
+        );
+        assert_eq!(first.entered, vec![Step::Warn]);
+        let s1 = after(&Stored::Absent, "2026-12-09T08:00:00Z", &first);
+        let fell = advance_notional(
+            &s1,
+            "2026-12-09",
+            at("2026-12-09T09:00:00Z"),
+            Step::Normal,
+            Step::Normal,
+        );
+        assert_eq!(fell.fell_from, Some(Step::Warn));
+        let s2 = after(&s1, "2026-12-09T09:00:00Z", &fell);
+        // Two hours after its page: the warn applies, silently.
+        let again = advance_notional(
+            &s2,
+            "2026-12-09",
+            at("2026-12-09T10:00:00Z"),
+            Step::Normal,
+            Step::Warn,
+        );
+        assert_eq!(again.step, Step::Warn);
+        assert!(again.entered.is_empty());
+        let s3 = after(&s2, "2026-12-09T10:00:00Z", &again);
+        // It falls again: the same pair within 5 hours lifts silently too.
+        let fell_again = advance_notional(
+            &s3,
+            "2026-12-09",
+            at("2026-12-09T10:30:00Z"),
+            Step::Normal,
+            Step::Normal,
+        );
+        assert_eq!(fell_again.step, Step::Normal);
+        assert_eq!(fell_again.fell_from, None);
+        // A higher step still pages.
+        let s4 = after(&s3, "2026-12-09T10:30:00Z", &fell_again);
+        let higher = advance_notional(
+            &s4,
+            "2026-12-09",
+            at("2026-12-09T11:00:00Z"),
+            Step::Normal,
+            Step::Downshift,
+        );
+        assert_eq!(higher.entered, vec![Step::Downshift]);
+        // Past 5 hours the warn pages again.
+        let late = advance_notional(
+            &s4,
+            "2026-12-09",
+            at("2026-12-09T13:30:00Z"),
+            Step::Normal,
+            Step::Warn,
+        );
+        assert_eq!(late.entered, vec![Step::Warn]);
+    }
+
+    #[test]
+    fn a_window_raised_before_midnight_holds_until_it_rolls() {
+        let stored = Stored::Read(State {
+            day: "2026-12-08".into(),
+            step: Step::Downshift,
+            day_step: Some(Step::Normal),
+            window_step: Step::Downshift,
+            at: Some("2026-12-08T23:00:00+00:00".into()),
+            ..State::default()
+        });
+        assert_eq!(
+            in_force(&stored, "2026-12-09", at("2026-12-09T00:30:00Z")),
+            Step::Downshift
+        );
+        assert_eq!(
+            in_force(&stored, "2026-12-09", at("2026-12-09T04:01:00Z")),
+            Step::Normal
+        );
+        let torn_at = Stored::Read(State {
+            at: Some("yesterday".into()),
+            ..match &stored {
+                Stored::Read(state) => state.clone(),
+                _ => unreachable!(),
+            }
+        });
+        assert_eq!(
+            in_force(&torn_at, "2026-12-09", at("2026-12-09T12:00:00Z")),
+            Step::Downshift
+        );
+        // A new day's first tick: no page for a step already in force.
+        let next = advance_notional(
+            &stored,
+            "2026-12-09",
+            at("2026-12-09T00:30:00Z"),
+            Step::Normal,
+            Step::Downshift,
+        );
+        assert!(next.entered.is_empty());
+        assert_eq!(next.step, Step::Downshift);
+    }
+
+    #[test]
+    fn the_week_is_paced_across_its_days() {
+        let mut days = BTreeMap::new();
+        days.insert("2026-12-06".to_string(), 999_000_000); // last week's Sunday
+        days.insert("2026-12-07".to_string(), 500_000_000);
+        days.insert("2026-12-08".to_string(), 375_090_000);
+        days.insert("2026-12-09".to_string(), 93_040_000); // today, not before
+        let pace = week_pace(&days, day("2026-12-09"), 5_026_000_000);
+        assert_eq!(pace.week_start, day("2026-12-07"));
+        assert_eq!(pace.before_micros, 875_090_000);
+        assert_eq!(pace.days_left, 5);
+        assert_eq!(pace.share_micros, 830_182_000);
+        let sunday = week_pace(&days, day("2026-12-13"), 5_026_000_000);
+        assert_eq!(sunday.days_left, 1);
+        let monday = week_pace(&days, day("2026-12-14"), 5_026_000_000);
+        assert_eq!((monday.before_micros, monday.days_left), (0, 7));
+    }
+
+    #[test]
+    fn a_spent_week_gives_a_zero_share_and_over_on_any_spend() {
+        let mut days = BTreeMap::new();
+        days.insert("2026-12-07".to_string(), 6_000_000_000);
+        let pace = week_pace(&days, day("2026-12-09"), 5_026_000_000);
+        assert_eq!(pace.share_micros, 0);
+        assert_eq!(step_for(1, pace.share_micros), Step::Over);
+        assert_eq!(step_for(0, pace.share_micros), Step::Normal);
+    }
+
+    #[test]
+    fn the_days_kept_are_the_last_eight() {
+        let mut days = BTreeMap::new();
+        days.insert("2026-12-01".to_string(), 1);
+        days.insert("2026-12-02".to_string(), 2);
+        days.insert("garbage".to_string(), 3);
+        days.insert("2026-12-09".to_string(), 4);
+        let kept = record_day(&days, day("2026-12-09"), 9);
+        assert_eq!(
+            kept.into_iter().collect::<Vec<_>>(),
+            vec![("2026-12-02".to_string(), 2), ("2026-12-09".to_string(), 9)]
+        );
+    }
+
+    #[test]
+    fn a_torn_record_on_notional_neither_resets_nor_pages() {
+        let torn = Stored::Unreadable("eof".into());
+        let next = advance_notional(
+            &torn,
+            "d",
+            at("2026-12-09T10:00:00Z"),
+            Step::Warn,
+            Step::Normal,
+        );
+        assert_eq!(next.step, Step::Downshift);
+        assert!(next.entered.is_empty());
+        assert_eq!(next.fell_from, None);
+    }
+
+    #[test]
+    fn a_t28_record_reads_unchanged() {
+        let text = r#"{"day":"2026-12-08","step":"downshift_all"}"#;
+        let state: State = serde_json::from_str(text).expect("old record");
+        assert_eq!(state.step, Step::DownshiftAll);
+        assert_eq!(state.day_step, None);
+        assert_eq!(state.window_step, Step::Normal);
+        assert_eq!(serde_json::to_string(&state).expect("json"), text);
+    }
+
+    #[test]
+    fn notional_messages_name_their_window_and_figures() {
+        assert_eq!(
+            cause_message(Step::Downshift, Cause::Window, 87, 89_000_000, 102_000_000),
+            "5-hour window 87% (USD 89 of 102): downshift; new tickets run on sonnet"
+        );
+        assert_eq!(
+            cause_message(Step::Warn, Cause::Week, 72, 598_000_000, 830_000_000),
+            "weekly pace 72% of today's share (USD 598 of 830): warn"
+        );
+        let event = lift_event(Step::Downshift, Step::Warn, false, Billing::Notional);
+        assert_eq!(event["kind"], "budget_lift");
+        assert_eq!(event["window"], "5h");
+        assert_eq!(event["message"], "5-hour window rolled: downshift -> warn");
     }
 
     #[test]
