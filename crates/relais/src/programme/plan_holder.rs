@@ -169,22 +169,22 @@ pub fn ask_board(
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) if started.elapsed() >= timeout => {
-                stop_board(&mut child, group);
+                stop_group_gracefully(&mut child, group);
                 return Err(CouldNotAsk::Deadline(timeout));
             }
             Ok(None) => std::thread::sleep(POLL),
             Err(error) => {
-                stop_board(&mut child, group);
+                stop_group_gracefully(&mut child, group);
                 return Err(CouldNotAsk::Spawn(error));
             }
         }
     };
     if !status.success() {
-        stop_board_leftovers(group);
+        kill_leftovers(group);
         return Err(CouldNotAsk::Exit(status.code()));
     }
     let remaining = timeout.saturating_sub(started.elapsed()).min(PIPE_DRAIN);
-    stop_board_leftovers(group);
+    kill_leftovers(group);
     let read = receiver.recv_timeout(remaining);
     match read {
         Ok(Ok(bytes)) => parse_board(&String::from_utf8_lossy(&bytes)),
@@ -194,7 +194,7 @@ pub fn ask_board(
 }
 
 /// SIGTERM the board's group, give it a moment, then SIGKILL and reap.
-fn stop_board(child: &mut std::process::Child, group: u32) {
+pub(crate) fn stop_group_gracefully(child: &mut std::process::Child, group: u32) {
     stop_group(group, None, SignalKind::Terminate);
     let grace = Instant::now();
     while grace.elapsed() < TERMINATE_GRACE && matches!(child.try_wait(), Ok(None)) {
@@ -206,7 +206,7 @@ fn stop_board(child: &mut std::process::Child, group: u32) {
 }
 
 /// The leader has exited: kill what it left in its group.
-fn stop_board_leftovers(group: u32) {
+pub(crate) fn kill_leftovers(group: u32) {
     stop_group(group, None, SignalKind::Kill);
 }
 

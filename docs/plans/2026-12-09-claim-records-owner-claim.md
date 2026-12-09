@@ -94,7 +94,7 @@ unchanged and prints nothing more.
   claim is already written. Accepted, as for the board question.
 
 ## Phases
-- [ ] Phase 1 — a `programme::owner_record` module (`record_ticket(key,
+- [x] Phase 1 — a `programme::owner_record` module (`record_ticket(key,
   timeout) -> OwnerRecord`), `plan_holder`'s `stop_board` and
   `stop_board_leftovers` renamed `stop_group_gracefully` and
   `kill_leftovers` and made `pub(crate)`, the call and its warning line in
@@ -146,6 +146,12 @@ unchanged and prints nothing more.
     200 ms deadline: the outcome is `NoAnswer`, returned in under 3 s, and
     the script's `sleep` child (its pid written to a file) is dead after;
     a script that kills itself with SIGKILL reads `Failed(None)`.
+  → observed: `cargo test -p relais --test programme_claims` 41 passed, the
+  five f41 cases among them; the absent case keeps the board's existing
+  `could not ask greenbelay board … not installed` line and adds nothing
+  (asserted byte for byte); the exit-3 warning holds neither `--steal` nor
+  `is held by`. `cargo test -p relais --lib owner_record` 3 passed (deadline
+  under 3 s with the grandchild dead, SIGKILL, exit mapping).
 - Phase 1: `cargo clippy -p relais --all-targets -- -D warnings` and
   `cargo test -p relais` pass (the pre-commit gate).
 - Piloted: the built binary on a scratch repository named `f41pilot`, from
@@ -154,6 +160,12 @@ unchanged and prints nothing more.
   `greenbelay owner show --ticket f41pilot/p/t1` names this session; then
   `greenbelay owner release --ticket f41pilot/p/t1` from the same cwd
   removes the pilot's records.
+  → observed: claim exit 0, `relais: claimed f41pilot p t1`; `owner show`
+  named session 2cec5ed1 (live). After a release, the same claim run as
+  `relais programme $C` (non-literal, which greenbelay's observer skips)
+  recorded it again, so the record is relais's own; released after, `owner
+  show` then printed `no owner recorded`.
 - `relais programme check docs/programmes/follow-ups` exits 0.
+  → observed: exit 0 with the Resolution written.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=6808841dcecd -->
