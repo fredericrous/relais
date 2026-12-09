@@ -36,10 +36,10 @@ The inbox line (2026-11-24) asked `next --claim` to read the board's
   ADR-0091). An active or done plan on an unmerged branch that is not the
   ticket's own `prog/<slug>/<id>`, and whose `ticket:` names the key, makes
   `claim` exit 3 with an `is held by` line. That covers a session on a
-  non-`prog/` branch whose plan names the ticket, which a worktree-task
-  plan always does (`ticket:` front matter). When greenbelay is absent, too
-  old, slow or unreadable, `claim` prints one line and goes on under
-  today's rule.
+  non-`prog/` branch whose plan names the ticket, as the ticket protocol
+  asks of every ticket plan (`ticket:` front matter). When greenbelay is
+  absent, too old, slow or unreadable, `claim` prints one line and goes on
+  under today's rule.
 - The board's `owner` gives no safe key to skip on. Its `name` is the
   session's SendMessage name, free text (greenbelay t02, `owner claim
   --name`). Matching `<slug>/<id>` against it would hold a ticket on a
@@ -62,9 +62,8 @@ Tests: `tests/programme_claims.rs`:
 `entries_without_a_tickets_field_are_not_an_answer` and
 `a_bad_board_timeout_warns_and_a_slow_board_is_stopped_at_the_deadline_with_no_orphan`.
 Re-run on origin/main a5d16dad5 (2026-12-09): `cargo test -p relais --test
-programme_claims -- board holder plan_on`, 8 passed. Five of those are the
-board tests above; the other three are paused-map tests whose names hold
-"holder".
+programme_claims -- board holder plan_on plan_id tickets_field`, 10 passed:
+the seven above and three paused-map tests whose names hold "holder".
 
 Left open: a worktree with a live owner on a non-`prog/` branch and no plan
 naming the ticket is not refused. Closing it needs a ticket key on
