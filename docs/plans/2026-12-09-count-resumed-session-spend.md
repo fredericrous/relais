@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/t33-count-resumed-session-spend
 repos: [relais]
 adrs: [ADR-0097]
@@ -153,5 +153,11 @@ the new resume. Named in the Resolution; no new field for it.
 | suite | `cargo test -p greenlift-ledger spend_by_session` 2 ok; `-p relais --lib budget::` 16 ok; `--bin relais orchestrator` 12 ok |
 
 Decision log: body grew ×1.38 past the ×1.25 bound in round 1; every addition fixed a high or a wrong statement, so it stayed edits (programme drive, no person to ask). Carried findings were done in code: `resumed.rs` reads stamps itself (`read_stamp` drops the cause), resume rows are excluded from median samples, the pilot runs the tick before `start`, no-rows is silent.
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes, then approve on the delta; fixed: unlistable stamp dirs now unread (blocking), `session_rows` test, closure names; 61k+39k tok, 57+33 s.
+- backend (sonnet): approve-with-changes, then approve; fixed: listing errors, `holds-until:`; deliberate: unread line repeats per tick like launch records'; symlinked stamps skipped (stamps are plain files); 30k+27k, 18+12 s.
+- lang:rust (sonnet): approve-with-changes, then approve; fixed: `SpendGroup`, typed `StampError`, `Measured`, one stat, shared temp dir; deliberate: `_since` clones a few ids, no `Error` impl on a private type; 29k+27k, 17+9 s.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix,codex body-sha=b355693c763e -->
