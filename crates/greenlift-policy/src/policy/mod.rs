@@ -720,8 +720,8 @@ pub struct RepoPolicy {
 
 impl RepoPolicy {
     pub fn from_toml_str(text: &str) -> Result<Self, PolicyError> {
-        if let Some(greentopo_also_set) = retired_topo_key(text) {
-            return Err(PolicyError::RetiredAvalIntegrationKey { greentopo_also_set });
+        if let Some(err) = retired_topo_key(text) {
+            return Err(err);
         }
         let policy: RepoPolicy =
             toml::from_str(text).map_err(|e| PolicyError::MalformedToml(e.to_string()))?;
@@ -937,27 +937,31 @@ fn validate_reuse(reuse: &ReuseSpec) -> Result<(), PolicyError> {
 }
 
 /// Whether the raw `[integrations]` table still carries the retired `aval`
-/// key, in any TOML spelling (table, dotted or inline): `Some` when it
-/// does, holding whether `greentopo` is set beside it. Checked before the
-/// typed parse so the refusal names the fix instead of reading as a
-/// generic unknown field. Unparseable text gives `None`, so the strict
-/// parse after it names the error.
-fn retired_topo_key(text: &str) -> Option<bool> {
+/// key, in any TOML spelling (table, dotted or inline): `Some` holding the
+/// error to raise when it does, which depends on whether `greentopo` is set
+/// beside it. Checked before the typed parse so the refusal names the fix
+/// instead of reading as a generic unknown field. Unparseable text gives
+/// `None`, so the strict parse after it names the error.
+fn retired_topo_key(text: &str) -> Option<PolicyError> {
     let table = text.parse::<toml::Table>().ok()?;
     let integrations = table.get("integrations")?.as_table()?;
-    integrations
-        .contains_key(RETIRED_TOPO_KEY)
-        .then(|| integrations.contains_key(TOPO_KEY))
+    if !integrations.contains_key(RETIRED_TOPO_KEY) {
+        return None;
+    }
+    Some(if integrations.contains_key(TOPO_KEY) {
+        PolicyError::RetiredAvalKeyBesideGreentopo
+    } else {
+        PolicyError::RetiredAvalIntegrationKey
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PolicyError {
     UnsupportedSchemaVersion(u64),
-    /// `[integrations]` still sets the retired `aval` key, alone or beside
-    /// `greentopo`.
-    RetiredAvalIntegrationKey {
-        greentopo_also_set: bool,
-    },
+    /// `[integrations]` still sets the retired `aval` key, and not `greentopo`.
+    RetiredAvalIntegrationKey,
+    /// `[integrations]` sets both the retired `aval` key and `greentopo`.
+    RetiredAvalKeyBesideGreentopo,
     MalformedToml(String),
     EmptyRiskPaths,
     EmptyCommandArgv,
@@ -1007,16 +1011,12 @@ impl std::fmt::Display for PolicyError {
                 "unsupported relais.toml schema_version {v} (this relais understands \
                  {MIN_POLICY_SCHEMA_VERSION}..={POLICY_SCHEMA_VERSION})"
             ),
-            Self::RetiredAvalIntegrationKey {
-                greentopo_also_set: false,
-            } => write!(
+            Self::RetiredAvalIntegrationKey => write!(
                 f,
                 "[integrations] {RETIRED_TOPO_KEY} is no longer read: rename the key \
                  {RETIRED_TOPO_KEY} to {TOPO_KEY} and keep its value"
             ),
-            Self::RetiredAvalIntegrationKey {
-                greentopo_also_set: true,
-            } => write!(
+            Self::RetiredAvalKeyBesideGreentopo => write!(
                 f,
                 "[integrations] {RETIRED_TOPO_KEY} is no longer read and {TOPO_KEY} is \
                  already set: remove the {RETIRED_TOPO_KEY} line"
@@ -4770,13 +4770,7 @@ command = { argv = ["true"], junit = "j.xml" }
             "schema_version = 1\nintegrations = { aval = { mode = \"optional\", bin = \"x\" } }\n",
         ] {
             let err = RepoPolicy::from_toml_str(text).unwrap_err();
-            assert_eq!(
-                err,
-                PolicyError::RetiredAvalIntegrationKey {
-                    greentopo_also_set: false
-                },
-                "{text}"
-            );
+            assert_eq!(err, PolicyError::RetiredAvalIntegrationKey, "{text}");
             assert_eq!(
                 err.to_string(),
                 "[integrations] aval is no longer read: rename the key aval to greentopo \
@@ -4787,6 +4781,7 @@ command = { argv = ["true"], junit = "j.xml" }
             "schema_version = 1\n[integrations]\naval = \"required\"\ngreentopo = \"required\"\n",
         )
         .unwrap_err();
+        assert_eq!(both, PolicyError::RetiredAvalKeyBesideGreentopo);
         assert_eq!(
             both.to_string(),
             "[integrations] aval is no longer read and greentopo is already set: \
