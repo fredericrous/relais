@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f46-windows-timeout-rerun-flake
 repos: [relais]
 adrs: [ADR-0010, ADR-0013, ADR-0015]
@@ -123,5 +123,17 @@ timeout), all of it a sleeping child.
   row on the PR (first run, then two job reruns), `conclusion` read each
   time → observed after the push, on the PR's checks; the PR body lists the
   three attempts.
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes → approve on delta; fixed: Resolution no longer claims Windows runs before the push (merge gate). 116k, 48 s.
+- lang:rust (sonnet): approve; fixed: signed float offsets, clearer empty text. 98k, 45 s.
+- deliberate: delta low "empty text names the wrong cause" kept, it names the two likely causes and the rust seat asked for it.
+
+## Outcome
+
+Test-only: 15 s of work against a 20 s base timeout and a 30 s sleep, const
+asserted; failures list step offsets. The draw was right; the take-out
+half is a unit test's, the clip half is this test's.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=56c58bd206a9 -->
