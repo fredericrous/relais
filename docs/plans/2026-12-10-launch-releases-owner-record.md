@@ -88,8 +88,8 @@ owner release --ticket <key>` for the driver, so `greenbelay owner show
   - any other exit, a signal, a spawn error or the deadline: `relais:
     warning: greenbelay did not release <key> for the driver (<exit N |
     killed by a signal | could not run: <error> | no answer in 5 s>); the
-    launch goes on`.
-  The lines name no greenbelay command (ADR-0073); a test asserts each is one line (control characters become spaces), with control characters stripped from the error text.
+    ticket session's first claim may warn held by another session`.
+  The lines name no greenbelay command (ADR-0073); a test asserts each is one line (control characters become spaces), with control characters replaced by spaces in the error text.
 
 ## Phases
 
