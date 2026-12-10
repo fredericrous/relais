@@ -114,30 +114,31 @@ met: the build time after a one-line edit, and the size of the largest file.
 
 ## Handoff
 
-2026-12-10, boundary: t07 closed; the drive reconciled the map.
+2026-12-10, boundary: the drive stopped; t20 to t24 are closed.
 
-- Done since 2026-11-30: the six remaining crate cuts, t13 (#733), t14
-  (#744), t15 (#746), t16 (#747) and t17 (#748), and t19 (the fetch
-  counter). The quiet re-measure t18 (#749) and the slot-wait week t07
-  (#784, keep t05's loop). Every `greenlift-*` crate but `programme` is cut.
-- Where the targets stand: a one-line edit rebuilds in 11.4 s in `verify/`
-  and 10.2 s in `runner/` (target 10 s; t18). 51 production files are over
-  700 non-blank production lines, and the largest is
-  `admission/mod.rs` at 2738 (target 700). The count uses
-  `production_lines` in `scripts/check-module-cycles.py`, so inline tests
-  are left out.
-- Charted in this reconcile: t20 (the rebuild lever) and t21 to t24, splits
-  of the four largest files (`admission`, `verify`, `coordinator`,
-  `report`). All five are ready and none blocks another.
+- Done in this drive: t07 (#784, keep t05's loop), the reconcile (#786),
+  t21 admission split (#794), t22 verify split (#791), t23 coordinator split
+  (#790), t24 report split (#793), and t20, the rebuild lever (#799).
+- Where the targets stand:
+  - Rebuild: t20 rules that `debug = 0` brings `runner/` and `verify/` under
+    10 s, estimated at 7.4 s and 6.7-9.7 s. The host was never slot-quiet,
+    so t25 applies it and confirms it on a quiet host.
+  - File size: 47 production files are over 700 non-blank production lines
+    (51 before t21 to t24). The largest is now `doctor/mod.rs` at 2123. t23
+    left `coordinator/seats.rs` at 909, under a waiver.
 - Live state: none in flight.
-- Next, in order: t20 to t24 in one drive. Then chart the next splits from
-  a fresh count. Waivers dated 2027-03-01 in `relais`, `greenlift-routing`
-  and `greenlift-report` name the file-split story, so the splits should
-  land before that date.
-- Held on the person: epic-vocabulary's t01 (`docs/programmes/epic-vocabulary/t01-vocabulary.md`)
-  is `proposed`. The `programme` crate and the tool rename both wait for it.
-- Lessons: a week-count ticket that reads `/tmp` can lose its before window
-  to a reboot (t07). Filed as follow-up f75.
+- Next, in order: t25 (no debuginfo, quiet-host check), then the splits t26
+  (`doctor`) and t27 (`policy`). They are filed past this drive's limit of
+  five new tickets, so the next drive runs them.
+- Held on the person: epic-vocabulary's t01
+  (`docs/programmes/epic-vocabulary/t01-vocabulary.md`) is `proposed`. The
+  `programme` crate, the tool rename and the splits of the `programme` and
+  `cli/programme` files all wait for it.
+- Decided by the person, 2026-12-10: test time is not a target of this
+  programme.
+- Lessons: t20 waited 40 minutes for a quiet host and never found one, then
+  measured under load and ranked the levers by their ratio to a base in the
+  same run. A quiet-host measure needs a window the drives leave free.
 
 ## Not yet specified
 
@@ -147,9 +148,9 @@ met: the build time after a one-line edit, and the size of the largest file.
   `mcp__relais__*` ids move once, with epic-vocabulary's migration, after
   its t01. The baseline re-measure and the pre-cut cleanup
   (rustdoc links, `git_command`) are done.
-- File-split stories past t21 to t24: 47 more production files are over 700
-  lines. Chart them from a fresh count once the first four land, since a
-  split can move lines between files.
+- File splits past t26 and t27: 45 more files are over 700 lines. Chart
+  them a few at a time, from a fresh count. Leave the `programme` and
+  `cli/programme` files until the `programme` crate is cut.
 
 ## Out of scope
 
