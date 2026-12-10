@@ -1,7 +1,7 @@
 +++
 type = "research"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["amont", "relais", "homelab"]
 +++
@@ -110,6 +110,58 @@ is open again below.
   and t31's cache.
 - **The marker is a separate switch from CI's `platform: any`.** They are two
   declarations, not one.
+
+## Answer, 2026-12-10
+
+gist: no built-in Rust gate may declare `platform=any` today; fmt and clippy qualify once a repository re-declares them as a line, `cargo-test` does not (the marker is for lint, type and cycle checks) and goes to the cluster as an `x86_64-linux` gate through t32 to t34, with t31's cache needed first. (t32 to t34 are filed by f63's decision, which is not on main yet.)
+
+decided-by: agent (research, 2026-12-10); the `cargo-test` row follows the person's choice (b) in f63, 2026-12-10, recorded in f63's Resolution on branch `docs/f63-decided-cluster-cargo-test` (commit 9740df030, no PR yet).
+
+Sources: relais run 48636752199 (main, 2026-12-10), amont run 48550959007 (pull request) and 48567499120 (main); both repositories' `greengate.conf`; greengate `docs/custom-checks.md:201-215`; decisions `ci.test-gate-stage` (ADR-0100), `ci.platform-schedule` (ADR-0094), `ci.cluster-attestation-signer` (ADR-0073).
+
+| Repository / gate | May declare `platform=any` | Owes: commit | Owes: push | Owes: release | Linux leg in CI |
+|---|---|---|---|---|---|
+| relais `cargo-fmt` | Yes, after a re-declared line (the built-in cannot carry the marker) | `x86_64-linux` suffices; the laptop's own pass otherwise | same | none beyond CI's `lint` | `lint` job (fmt and clippy together) 87 s |
+| relais `clippy` | Yes, same condition | same | same | same | in the 87 s above |
+| relais `cargo-test` | No: greengate limits the marker to lint, type and cycle checks, "never a test suite that executes the product". Platform-bound, so it needs t32's amendment | nothing: `skip cargo-test` (ADR-0100) runs no suite at commit; the declared `pre-commit cargo-test` line runs only for `run --stamp pre-commit-cargo-test` | nothing (same skip) | `ci-release-platforms.sh` requires every `test` leg on the exact sha, plus the signed `pre-push-cargo-test` when `ATTEST_CHECK=1`: `x86_64-linux`, `aarch64-macos`, `x86_64-windows` | `test (ubuntu-latest)` 6 m 45 s; macOS 15 m 45 s, Windows 16 m 22 s |
+| amont `cargo-fmt`, `clippy` | Yes, same condition | same as relais | same | `ci-release-gates.sh` requires signed `ci-rust`, `ci-msrv` and `ci-deps` on `x86_64-linux` | `rust` job 90 s |
+| amont `cargo-test` | No, same rule | nothing (`skip cargo-test`, `set mode maintenance`) | nothing | `ci-release-gates.sh` requires `ci-hooks-ubuntu` and `ci-load-ubuntu` (`x86_64-linux`), `ci-hooks-macos` and `ci-load-macos` (`aarch64-macos`), and `ci-windows-test` or `pre-push-cargo-test` (`x86_64-windows`) | `hooks (ubuntu-latest)` (`make test`, not `cargo test --locked`) 4 m 15 s; macOS 13 m 27 s; `windows` job 1 m 30 s |
+
+Notes behind the rows:
+
+- **The marker is a line, not a built-in.** Only a declared `greengate.conf`
+  line carries `platform=any`, and it is refused beside `fix`, `files` or
+  `index`. Neither repository declares fmt or clippy as a line, so each would
+  add one. In relais both live in one CI job, so a split costs a second
+  checkout and toolchain setup in the pod. Both repositories declare a
+  `pre-commit cargo-test` line beside the built-in `pre-push-cargo-test`; the
+  short name reaches both and `skip cargo-test` stands both down, while the
+  full id `pre-commit-cargo-test` reaches the declaration alone. So the
+  double-run worry of 2026-11-11 does not arise while the skip stands.
+- **Neither repository sets `executor cluster`**, so no gate runs on the
+  cluster today, and the detached lane takes only pre-push gates while
+  relais's cycle and fmt-class gates are pre-commit. A first Rust slice would
+  need the repository to opt in and the gate's stage to be a pre-push one.
+- **A Linux pass does not cover the other two platforms.** It covers CI's
+  `x86_64-linux` leg only (f63); macOS and Windows keep running `cargo
+  test`. The laptop is x86_64 Mach-O, so it covers no test leg either.
+- **`cargo-test` route:** the person chose to run it on the cluster as a
+  platform-bound `x86_64-linux` gate signed by the in-cluster signer (f63;
+  t32 amends ADR-0073, t34 runs it; those tickets are filed on the f63 branch). That is not `platform=any`, so it
+  leaves this ticket's marker rule alone.
+- **Unclassified gates stay unclassified:** relais `plugin-test`, homelab
+  `pytest-services` and `litellm-bootstrap`, stealth-fetch `pytest`,
+  `run-tests-js`, `duro-doctor` and happier `yarn` were not inspected this
+  pass; the 2026-11-01 first-slice list (trade-agents ruff and pyright, duro
+  JS checks, relais cycle scripts) stands, and no gate declares the marker
+  yet.
+- **Share of laptop time** stays with t13; its `check_timings` table still
+  has no gate names.
+
+**Does the first Rust slice need t31's cache?** Yes for `cargo-test`: the
+gate-runner image has no Rust toolchain or C compiler and the Linux leg takes
+6 m 45 s cold in CI; for fmt and clippy a toolchain `clusterPrepare` step is
+enough, since they run in about 90 s.
 
 ## Look at
 
