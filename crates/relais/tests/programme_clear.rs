@@ -328,7 +328,7 @@ fn wait_reports_the_exit_status_of_a_session_that_lingers_after_its_result() {
     );
     assert_eq!(
         stderr
-            .matches("waiting up to 30 s for its exit status")
+            .matches("ended; waiting up to 30 s for its exit status")
             .count(),
         1,
         "{stderr}"

@@ -351,16 +351,29 @@ fn exit_status(
     report: Option<&session::Report>,
 ) -> Option<i32> {
     let (id, session) = (&record.ticket, &record.session);
-    let exit = record::await_exit(launches, record, EXIT_SETTLE, || {
+    let read = record::await_exit(
+        launches,
+        record,
+        record::ExitWait::within(EXIT_SETTLE),
+        now_unix(),
+        || {
+            eprintln!(
+                "relais: {id} {session} ended; waiting up to {} s for its exit status",
+                EXIT_SETTLE.as_secs()
+            );
+        },
+    );
+    let why = match read {
+        record::ExitRead::Gone => "it ended without one".to_string(),
+        record::ExitRead::TimedOut => format!("it still ran after {} s", EXIT_SETTLE.as_secs()),
+        record::ExitRead::Status(_) | record::ExitRead::NoShell => String::new(),
+    };
+    if !why.is_empty() && report.is_some() {
         eprintln!(
-            "relais: {id} {session} reported; waiting up to {} s for its exit status",
-            EXIT_SETTLE.as_secs()
+            "relais: warning: no exit status for session {session} ({why}); its report is unchecked"
         );
-    });
-    if exit.is_none() && report.is_some() {
-        eprintln!("relais: warning: no exit status for session {session}; its report is unchecked");
     }
-    exit
+    read.status()
 }
 
 pub(crate) fn wait_command(

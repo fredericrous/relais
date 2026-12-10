@@ -117,79 +117,121 @@ pub fn read_exit(path: &Path) -> Option<i32> {
 /// How long [`await_exit`] still waits for the detaching shell's write once
 /// the session's process is gone (or was never recorded): the shell writes
 /// the status a moment after the exit.
-pub const EXIT_GRACE: Duration = Duration::from_secs(2);
+const EXIT_GRACE: Duration = Duration::from_secs(2);
 
 /// How long [`await_exit`] waits on a live session before it says so.
-pub const EXIT_WAIT_NOTICE: Duration = Duration::from_secs(1);
+const EXIT_WAIT_NOTICE: Duration = Duration::from_secs(1);
 
 const EXIT_POLL: Duration = Duration::from_millis(50);
+
+/// How long [`await_exit`] waits: `bound` in all while the session runs,
+/// `grace` once it is gone, and `notice` before it says it waits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExitWait {
+    pub bound: Duration,
+    pub grace: Duration,
+    pub notice: Duration,
+}
+
+impl ExitWait {
+    /// Up to `bound` while the session runs, with the standard grace (2 s)
+    /// and notice (1 s).
+    pub fn within(bound: Duration) -> Self {
+        Self {
+            bound,
+            grace: EXIT_GRACE,
+            notice: EXIT_WAIT_NOTICE,
+        }
+    }
+}
+
+/// What [`await_exit`] found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExitRead {
+    /// The status the detaching shell wrote.
+    Status(i32),
+    /// No exit file: no detaching shell on this host writes one (off Unix,
+    /// or a session that runs elsewhere), so there was nothing to wait for.
+    NoShell,
+    /// The session was gone, or never had a recorded pid, for the whole
+    /// grace, and no status came.
+    Gone,
+    /// The session still ran when the bound passed.
+    TimedOut,
+}
+
+impl ExitRead {
+    /// The status, when one was written.
+    pub fn status(self) -> Option<i32> {
+        match self {
+            Self::Status(code) => Some(code),
+            Self::NoShell | Self::Gone | Self::TimedOut => None,
+        }
+    }
+}
 
 /// The exit status of `record`'s session, waited for. A session writes its
 /// result before it exits and the detaching shell writes the status after
 /// (follow-ups f71), so a reported launch may have no status yet. Polls the
-/// exit file while the session's process runs, up to `bound` in all, and for
-/// at most [`EXIT_GRACE`] once it is gone or has no recorded pid; `None` when
-/// no status was written by then. `on_wait` runs once, when a live session
-/// has kept the status back for [`EXIT_WAIT_NOTICE`].
+/// exit file while the session's process runs, up to `wait.bound` in all,
+/// and for at most `wait.grace` once it is gone or has no recorded pid.
+/// `on_wait` runs once, when a live session has kept the status back for
+/// `wait.notice`. `now` is unix seconds, for a pid with no start token.
 pub fn await_exit(
     launches: &Path,
     record: &LaunchRecord,
-    bound: Duration,
+    wait: ExitWait,
+    now: i64,
     mut on_wait: impl FnMut(),
-) -> Option<i32> {
+) -> ExitRead {
     let path = exit_path(launches, &record.session);
     // The detaching shell's file is created, empty, before the session
-    // starts: with none, no shell on this host writes a status (off Unix,
-    // or a session that runs elsewhere), and there is nothing to wait for.
-    // `actor` is no guide: any `RELAIS_LAUNCHER` sets it, local or not.
-    if !path.exists() {
-        return None;
+    // starts: with none, nothing on this host will write a status. `actor`
+    // is no guide: any `RELAIS_LAUNCHER` sets it, local or not. A file that
+    // cannot be asked about is waited on as if it were there.
+    if matches!(std::fs::exists(&path), Ok(false)) {
+        return ExitRead::NoShell;
     }
     let start = Instant::now();
     let mut gone_since: Option<Instant> = None;
     let mut told = false;
     loop {
         if let Some(code) = read_exit(&path) {
-            return Some(code);
+            return ExitRead::Status(code);
         }
-        let now = Instant::now();
-        let waited = now.duration_since(start);
-        if waited >= bound {
-            return None;
+        let at = Instant::now();
+        let waited = at.duration_since(start);
+        if waited >= wait.bound {
+            return ExitRead::TimedOut;
         }
-        if gone_since.is_none() && session_runs(record) {
-            if !told && waited >= EXIT_WAIT_NOTICE {
+        if gone_since.is_none() && pid_runs(record, now).unwrap_or(false) {
+            if !told && waited >= wait.notice {
                 told = true;
                 on_wait();
             }
         } else {
-            let gone = *gone_since.get_or_insert(now);
-            if now.duration_since(gone) >= EXIT_GRACE {
-                return None;
+            let gone = *gone_since.get_or_insert(at);
+            if at.duration_since(gone) >= wait.grace {
+                return ExitRead::Gone;
             }
         }
         std::thread::sleep(EXIT_POLL);
     }
 }
 
-/// Whether `record`'s session process still runs: its pid with its start
-/// token, or with none only within [`UNTOKENED_LIFE_SECS`] of the launch, as
-/// [`liveness`] believes it. No pid reads as not running.
-fn session_runs(record: &LaunchRecord) -> bool {
+/// Whether `record`'s session process still runs, by its pid: with its start
+/// token, or with none only within [`UNTOKENED_LIFE_SECS`] of the launch.
+/// `None` when the record has no pid.
+fn pid_runs(record: &LaunchRecord, now: i64) -> Option<bool> {
     use greenlift_core::procs;
-    match (record.pid, record.started.as_deref()) {
-        (Some(pid), Some(started)) => procs::same_process(pid, Some(started)),
-        (Some(pid), None) => {
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .ok()
-                .and_then(|since| i64::try_from(since.as_secs()).ok())
-                .unwrap_or(i64::MAX);
+    let pid = record.pid?;
+    Some(match record.started.as_deref() {
+        Some(started) => procs::same_process(pid, Some(started)),
+        None => {
             procs::same_process(pid, None)
                 && now.saturating_sub(record.launched_at) < UNTOKENED_LIFE_SECS
         }
-        (None, _) => false,
-    }
+    })
 }
 
 /// Writes `record` atomically (a sibling temp file, renamed), readable by
@@ -406,15 +448,9 @@ pub fn liveness(
     tombstone: Option<i64>,
 ) -> Liveness {
     use greenlift_core::procs;
-    let session_alive = match (record.pid, record.started.as_deref()) {
-        (Some(pid), Some(started)) => procs::same_process(pid, Some(started)),
-        (Some(pid), None) => {
-            procs::same_process(pid, None) && now - record.launched_at < UNTOKENED_LIFE_SECS
-        }
-        // The record has no pid (written before the spawn, or the second
-        // write failed): the session id is in the session's argv.
-        (None, _) => session_in_argv(&record.session),
-    };
+    // A record with no pid (written before the spawn, or the second write
+    // failed): the session id is in the session's argv.
+    let session_alive = pid_runs(record, now).unwrap_or_else(|| session_in_argv(&record.session));
     let launcher_alive = record.launcher_pid.is_some_and(procs::alive);
     Liveness {
         session_alive,
@@ -786,101 +822,130 @@ mod tests {
     }
 
     #[cfg(unix)]
+    fn stop(mut child: std::process::Child) {
+        child.kill().expect("kill the sleep");
+        child.wait().expect("reaped");
+    }
+
+    /// Short timings, so the tests do not wait out the real ones.
+    const QUICK: ExitWait = ExitWait {
+        bound: Duration::from_secs(10),
+        grace: Duration::from_millis(200),
+        notice: Duration::from_millis(100),
+    };
+
+    /// A launches dir whose session has the empty exit file the detaching
+    /// shell's launcher creates.
+    fn with_exit_file(tag: &str) -> greenlift_core::test_support::TempDir {
+        let dir = greenlift_core::test_support::short_temp_dir(tag);
+        std::fs::write(exit_path(&dir, SESSION), "").expect("empty exit file");
+        dir
+    }
+
+    #[cfg(unix)]
     #[test]
     fn await_exit_returns_the_status_the_shell_writes_after_the_report() {
-        let dir = greenlift_core::test_support::short_temp_dir("await-exit-live");
-        let (mut child, sleeper) = sleeping();
+        let dir = with_exit_file("await-exit-live");
+        let (child, sleeper) = sleeping();
         let path = exit_path(&dir, SESSION);
-        std::fs::write(&path, "").expect("empty exit file");
         let writer = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(300));
             std::fs::write(&path, "0\n").expect("status");
         });
-        let exit = await_exit(&dir, &sleeper, Duration::from_secs(10), || {});
+        let read = await_exit(&dir, &sleeper, QUICK, 1_000, || {});
         writer.join().expect("writer");
-        child.kill().expect("kill the sleep");
-        child.wait().expect("reaped");
-        assert_eq!(exit, Some(0));
+        stop(child);
+        assert_eq!(read, ExitRead::Status(0));
     }
 
     #[cfg(unix)]
     #[test]
     fn await_exit_gives_up_a_grace_after_the_session_is_gone() {
-        let dir = greenlift_core::test_support::short_temp_dir("await-exit-gone");
-        std::fs::write(exit_path(&dir, SESSION), "").expect("empty exit file");
-        let (mut child, sleeper) = sleeping();
-        child.kill().expect("kill the sleep");
+        let dir = with_exit_file("await-exit-gone");
+        let (child, sleeper) = sleeping();
         // Reaped first: a zombie still answers as the same process.
-        child.wait().expect("reaped");
+        stop(child);
         let start = Instant::now();
-        let exit = await_exit(&dir, &sleeper, Duration::from_secs(10), || {
+        let read = await_exit(&dir, &sleeper, QUICK, 1_000, || {
             panic!("a gone session is not waited on")
         });
         let took = start.elapsed();
-        assert_eq!(exit, None);
-        assert!(took >= EXIT_GRACE, "{took:?}");
-        assert!(took < Duration::from_secs(5), "{took:?}");
+        assert_eq!(read, ExitRead::Gone);
+        assert!(took >= QUICK.grace && took < QUICK.bound, "{took:?}");
     }
 
     #[cfg(unix)]
     #[test]
-    fn await_exit_stops_at_its_bound_on_a_live_session() {
-        let dir = greenlift_core::test_support::short_temp_dir("await-exit-bound");
-        std::fs::write(exit_path(&dir, SESSION), "").expect("empty exit file");
-        let (mut child, sleeper) = sleeping();
-        let start = Instant::now();
-        let exit = await_exit(&dir, &sleeper, Duration::from_millis(300), || {});
-        let took = start.elapsed();
-        child.kill().expect("kill the sleep");
-        child.wait().expect("reaped");
-        assert_eq!(exit, None);
-        assert!(took >= Duration::from_millis(300), "{took:?}");
-        assert!(took < Duration::from_millis(300) + EXIT_GRACE, "{took:?}");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn await_exit_says_once_that_a_live_session_keeps_its_status_back() {
-        let dir = greenlift_core::test_support::short_temp_dir("await-exit-notice");
-        std::fs::write(exit_path(&dir, SESSION), "").expect("empty exit file");
-        let (mut child, sleeper) = sleeping();
+    fn await_exit_stops_at_its_bound_on_a_live_session_and_says_so_once() {
+        let dir = with_exit_file("await-exit-bound");
+        let (child, sleeper) = sleeping();
+        let wait = ExitWait {
+            bound: Duration::from_millis(400),
+            ..QUICK
+        };
         let mut told = 0;
-        let exit = await_exit(&dir, &sleeper, EXIT_WAIT_NOTICE * 2, || told += 1);
-        child.kill().expect("kill the sleep");
-        child.wait().expect("reaped");
-        assert_eq!((exit, told), (None, 1));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn await_exit_without_a_pid_waits_a_grace_only() {
-        let dir = greenlift_core::test_support::short_temp_dir("await-exit-nopid");
-        std::fs::write(exit_path(&dir, SESSION), "").expect("empty exit file");
         let start = Instant::now();
-        let exit = await_exit(&dir, &record(None), Duration::from_secs(10), || {});
+        let read = await_exit(&dir, &sleeper, wait, 1_000, || told += 1);
         let took = start.elapsed();
-        assert_eq!(exit, None);
+        stop(child);
+        assert_eq!((read, told), (ExitRead::TimedOut, 1));
         assert!(
-            took >= EXIT_GRACE && took < Duration::from_secs(5),
+            took >= wait.bound && took < wait.bound + wait.grace,
             "{took:?}"
         );
-        std::fs::write(exit_path(&dir, SESSION), "3\n").expect("status");
-        let exit = await_exit(&dir, &record(None), Duration::from_secs(10), || {});
-        assert_eq!(exit, Some(3), "a written status is read at once");
     }
 
     #[cfg(unix)]
+    #[test]
+    fn await_exit_believes_an_untokened_pid_only_within_its_life() {
+        let dir = with_exit_file("await-exit-untokened");
+        let (child, mut sleeper) = sleeping();
+        sleeper.started = None;
+        let now = sleeper.launched_at + UNTOKENED_LIFE_SECS;
+        let read = await_exit(&dir, &sleeper, QUICK, now, || {
+            panic!("a pid past its life is not waited on")
+        });
+        stop(child);
+        assert_eq!(read, ExitRead::Gone);
+    }
+
+    #[test]
+    fn await_exit_without_a_pid_waits_a_grace_only() {
+        let dir = with_exit_file("await-exit-nopid");
+        let start = Instant::now();
+        let read = await_exit(&dir, &record(None), QUICK, 1_000, || {});
+        let took = start.elapsed();
+        assert_eq!(read, ExitRead::Gone);
+        assert!(took >= QUICK.grace && took < QUICK.bound, "{took:?}");
+        std::fs::write(exit_path(&dir, SESSION), "3\n").expect("status");
+        let read = await_exit(&dir, &record(None), QUICK, 1_000, || {});
+        assert_eq!(
+            read,
+            ExitRead::Status(3),
+            "a written status is read at once"
+        );
+    }
+
     #[test]
     fn await_exit_without_an_exit_file_returns_at_once() {
         // No detaching shell on this host made one: nothing will write it.
         let dir = greenlift_core::test_support::short_temp_dir("await-exit-none");
-        let (mut child, sleeper) = sleeping();
         let start = Instant::now();
-        let exit = await_exit(&dir, &sleeper, Duration::from_secs(10), || {});
-        let took = start.elapsed();
-        child.kill().expect("kill the sleep");
-        child.wait().expect("reaped");
-        assert_eq!(exit, None);
-        assert!(took < Duration::from_millis(500), "{took:?}");
+        let read = await_exit(&dir, &record(Some(1)), QUICK, 1_000, || {});
+        assert_eq!(read, ExitRead::NoShell);
+        assert!(start.elapsed() < QUICK.grace, "{:?}", start.elapsed());
+    }
+
+    #[test]
+    fn the_standard_exit_wait_keeps_a_two_second_grace() {
+        let wait = ExitWait::within(Duration::from_secs(30));
+        assert_eq!(
+            (wait.bound, wait.grace, wait.notice),
+            (
+                Duration::from_secs(30),
+                Duration::from_secs(2),
+                Duration::from_secs(1)
+            )
+        );
     }
 }
