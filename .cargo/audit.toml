@@ -1,0 +1,18 @@
+# cargo-audit's configuration. It is read by `cargo audit` from the
+# repository root, so it reaches every gate that runs it: amont's
+# `audit-rust` at each land, `make audit`, and the `audit` jobs of
+# ci.yaml and release.yaml.
+
+[advisories]
+ignore = [
+    # RUSTSEC-2026-0543: chrono is unmaintained. The advisory is
+    # informational, with no patched version ("all versions are
+    # affected"), so no bump clears it. relais uses chrono for timestamps
+    # only (now, RFC 3339, dates, durations), across eight crates. The
+    # way out is a move to `jiff` (or `time`), and then this line goes.
+    # holds-until: 2027-03-10 — recheck the advisory and the migration,
+    # then delete or re-date this entry. It is ignored by id,
+    # never by crate, so a chrono vulnerability still surfaces under its
+    # own id (follow-ups f53).
+    "RUSTSEC-2026-0543",
+]
