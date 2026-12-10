@@ -1,0 +1,16 @@
+greengate-provenance-v1
+commit dd4e95d4bc7ed7d7f421c71ad374e5062476afa6
+tree c212a92d2ceec256f5b9aec149ccbadece77e910
+canon a278c3d1dab25f6e0f3c6e91e4fd986589e5353b
+patch c2c4ff2eb0d3a18730cc8f50a8b21d2fe14aa007
+plan docs/plans/2026-12-09-skip-local-tests-relais-greengate-greenbelay.md aabc019a96bb87260606fd2574de2d68bc78a3162d86688468f1499a95f0a18b
+review reviewed 6538b692d4027f970c9318d735fa677cf47a7141ebc1cf02b877015c5a92e756
+preview not-required
+producer greenbelay 6.30.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAxMRfSzjZ/biWkzs4t707gQ9iAD/Pc6fgXxD2/gIXok
+D+5r6EmvMWp8sIGBHmnhnQvmbNth6YS4ca5YLELhCXBQ==
+-----END SSH SIGNATURE-----
