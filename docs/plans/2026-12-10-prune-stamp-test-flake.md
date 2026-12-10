@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f52-prune-stamp-test-flake
 repos: [relais]
 adrs: []
@@ -71,7 +71,7 @@ coordinator and `LockFile` tests already wait this window out
 
 1. A deterministic repro test, in `prune.rs`'s tests:
    `a_lock_copy_held_by_a_forked_child_reads_as_held`, `#[cfg(unix)]`
-   (`libc` is a unix-only dev-dependency) and `#[ignore]`d, so it runs only
+   (`pre_exec` is unix-only) and `#[ignore]`d, so it runs only
    alone in its own process: its paused child copies every descriptor in the
    test binary, other tests' locks included. Inside the first call's `apply`
    closure (the lock is held there), a helper thread spawns `true` with a
@@ -79,10 +79,10 @@ coordinator and `LockFile` tests already wait this window out
    and the release pipe's write end, writes one byte to the ready pipe, then
    blocks in `read` on the release pipe; it calls only `close`, `write` and
    `read`, which are async-signal-safe. Both pipes are close-on-exec. The
-   closure waits for the byte with `poll`, at most 10 s, failing the test by
-   name. The next `auto_prune`, with a stale stamp, must return `Held`: this
+   closure waits for the byte on a reader thread, `recv_timeout` at most
+   10 s, failing the test by name. The next `auto_prune`, with a stale stamp, must return `Held`: this
    pins the mechanism. Then, with the child still paused, a second thread
-   writes the release byte after 100 ms, and the following call, through
+   writes the release byte after 500 ms, and the following call, through
    the helper, must return `Ran`; made once without the helper it returns
    `Held`. The parent's release write end lives in a drop guard, so a
    failing assert gives the child its byte (or EOF) and the run reports the
@@ -97,27 +97,45 @@ coordinator and `LockFile` tests already wait this window out
 
 ## Phases
 
-- [ ] Phase 1: the repro test, the helper and the stamp test's retry, in
-  `crates/relais/src/prune.rs` only.
+- [x] Phase 1: the repro test, the helper and the stamp test's retry, in
+  `crates/relais/src/prune.rs`; the ticket's Resolution closes it in the
+  same change.
 
 ## Verification
 
 | Check | Input | Expected | Actual |
 |---|---|---|---|
-| repro red without the helper | the repro's last call made once, no `past_held`, run alone with `prune::tests::a_lock_copy_held_by_a_forked_child_reads_as_held -- --ignored --exact` (`running 1 test`) | fails with `Held` | |
-| repro green with the helper | `cargo test -p relais --lib prune::tests::a_lock_copy_held_by_a_forked_child_reads_as_held -- --ignored --exact`, alone | `running 1 test`, `1 passed` (0 tests run is a failure); mid-test `Held`, last call `Ran` | |
-| module green | `cargo test -p relais --lib prune::` through `greengate slot run` | all pass | |
-| loop under load | the stamp test and the repro (alone) 50 times each through the slot | 50 passes each, no `true` left (`pgrep -x true` empty) | |
-| clippy, fmt | `cargo clippy -p relais --all-targets -- -D warnings`, `cargo fmt -p relais --check` | exit 0 | |
+| repro red without the helper | the repro's last call made once, no `past_held`, run alone with `prune::tests::a_lock_copy_held_by_a_forked_child_reads_as_held -- --ignored --exact` (`running 1 test`) | fails with `Held` | `running 1 test`, FAILED: `assertion failed`, `Held` (0.23 s) |
+| repro green with the helper | `cargo test -p relais --lib prune::tests::a_lock_copy_held_by_a_forked_child_reads_as_held -- --ignored --exact`, alone | `running 1 test`, `1 passed` (0 tests run is a failure); mid-test `Held`, last call `Ran` | `running 1 test`, `1 passed` (0.64 s) |
+| module green | `cargo test -p relais --lib prune::` through `greengate slot run` | all pass | 14 passed, 1 ignored, 0 failed |
+| loop through the slot | the stamp test and the repro (alone) 50 times each through the slot | 50 passes each, no `true` left (`pgrep -x true` empty) | stamp 50/50, repro 50/50 (each asserts the child exited 0); `pgrep -x true` empty |
+| clippy, fmt | `cargo clippy -p relais --all-targets -- -D warnings`, `cargo fmt -p relais --check` | exit 0 | clippy exit 0, fmt exit 0; the commit gate's module-cycles check exit 0 |
 
 ## Decision log
 
 - 2026-12-10: the ticket's hypothesis (the clock) is ruled out by
   elimination of the third call's other outcomes; the fix waits out the
   lock window in the test, matching the existing `acquire_within` pattern.
+- 2026-12-10: the commit gate's module-cycles check allows `libc::` only in
+  `procs.rs`, tests included, so the repro uses `std::io::pipe`
+  (close-on-exec) and `File::from_raw_fd` instead of `libc`, and waits for
+  the fork byte with `recv_timeout` instead of `poll`. The release delay is
+  500 ms (carried backend low). The `LockFile` unlock-on-drop follow-up went
+  to the inbox.
 
 ## Implementation review
 
+- implementation-review (opus): approve-with-changes, 2 blocking `let _` discards fixed; plan record fixed; delta approve-with-changes; 45k+28k, 61+34 s.
+- implementation-review delta 6, SAFETY comment wrap: deliberate: `cargo fmt --check` accepts it, a rewrap would only move the reviewed tree.
+- backend (sonnet): approve; low (the ignored repro has no CI runner) noted in the inbox follow-up; 37k, 34 s.
+- lang:rust (sonnet): approve; lows fixed (`read_exact`, `OnceCell`); 48k, 50 s.
+- unix (sonnet): approve-with-changes, fd-reuse low fixed (child ends owned by the spawner thread); delta approve; 48k+17k, 39+13 s.
+
 ## Outcome
+
+Not the clock: the third prune found its own released lock held by a
+descriptor copy another test's forked child kept until exec. The stamp test
+now waits that window out (`past_held`), and an ignored repro pins the
+mechanism (red without the wait, green with it, 50/50).
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=552b840ce52e -->
