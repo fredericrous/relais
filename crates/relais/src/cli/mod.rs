@@ -1836,7 +1836,10 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
         Command::Report {
             cmd: Some(ReportCommand::Runs { since, json: _ }),
             ..
-        } => report_runs_command(since.as_deref()),
+        } => {
+            // `--json` is required here, so the contract's object always applies.
+            error_object_under_json(Format::Json, report_runs_command(since.as_deref()))
+        }
         Command::Report {
             since,
             json,

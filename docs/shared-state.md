@@ -286,12 +286,22 @@ The `--json` error contract (an-t32): a failure under `--json`, refusal or
 not, is always the one `{"error","exit"}` object on stdout, with the same
 message as the stderr line (minus its prefix), so a JSON consumer parses
 stdout and never meets an empty one. Without `--json` stdout stays empty.
-It holds for `decide`, `feedback`, `report`, `learn cycle`, `doctor` and
-`trust`; `trust`'s two stale-review refusals keep their `code`, `current_key`
-and `detail` fields on the same object. Exceptions: a command-line usage
-error (exit 2, before any command runs) prints nothing on stdout; and
-`learn cycle --log` writes the stderr line, and a successful `--json` result,
-to the log file, while a failure's object still goes to stdout.
+It holds for `decide`, `feedback`, `report`, `report runs` (f58), `learn cycle`,
+`doctor` and `trust`; `trust`'s two stale-review refusals keep their `code`,
+`current_key` and `detail` fields on the same object. Exceptions: a
+command-line usage error (exit 2, before any command runs) prints nothing on
+stdout; and `learn cycle --log` writes the stderr line, and a successful
+`--json` result, to the log file, while a failure's object still goes to
+stdout. Two commands stay off the contract on purpose (f58): `status` has no
+`--json`, and `run --protocol` reports a refusal before its run started as its
+own `done` line (`run: null` and a `code`), the plugin's wire, so one failure
+never has two shapes on one stream.
+
+A reader that closes stdout early (`| head`) is not a failure: the `--json`
+documents and objects of the commands above, `init --detect` included, go
+through one writer (`cli::ctx::write_document`) that ends quietly on a closed
+pipe, and the exit code still says what the command did (f58). A stdout write that fails for any
+other reason may leave part of a document followed by the error object.
 
 A `learn cycle` that did not run, and exits 0, prints one compact object under
 `--json` (an-t37), so its stdout is always JSON:

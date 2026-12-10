@@ -194,11 +194,7 @@ pub(crate) fn print_refusal_with(
 
 /// One stdout line; a reader that closed it is not a failure.
 pub(crate) fn write_object(object: &str) -> std::io::Result<()> {
-    use std::io::Write;
-    match writeln!(std::io::stdout().lock(), "{object}") {
-        Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => Err(e),
-        _ => Ok(()),
-    }
+    super::ctx::write_document(&mut std::io::stdout().lock(), object)
 }
 
 /// The `--json` contract for an error that is not a refusal, the same on

@@ -6,6 +6,7 @@ use super::ctx::Refusal;
 use super::decision_record::print_error_object;
 use super::decision_record::print_refusal;
 use super::decision_record::read_decide_proof;
+use super::decision_record::write_object;
 use super::outcome::operational;
 use super::outcome::CliError;
 use super::outcome::CliOutcome;
@@ -69,16 +70,18 @@ pub(crate) fn feedback_command(request: FeedbackRequest) -> Result<CliOutcome, C
     match feedback_inner(request) {
         Ok(Ok(done)) => {
             if json {
-                println!(
-                    "{}",
-                    serde_json::json!({
-                        "run": done.run.as_str(),
-                        "task": done.task.as_str(),
-                        "outcome": done.outcome,
-                        "actor": done.actor.as_str(),
-                        "source": done.source,
-                    })
-                );
+                let object = serde_json::json!({
+                    "run": done.run.as_str(),
+                    "task": done.task.as_str(),
+                    "outcome": done.outcome,
+                    "actor": done.actor.as_str(),
+                    "source": done.source,
+                });
+                // Recorded already: a reader that left changes nothing, and
+                // a failed write is said, not an error.
+                if let Err(e) = write_object(&object.to_string()) {
+                    eprintln!("relais feedback: could not write the result to stdout: {e}");
+                }
             } else {
                 println!("recorded {} for {}", done.outcome, done.run);
             }

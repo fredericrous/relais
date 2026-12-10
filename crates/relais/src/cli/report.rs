@@ -15,7 +15,6 @@ use greenlift_core::paths;
 use greenlift_ledger::Ledger;
 use greenlift_ledger::OrchestrationUsageRow;
 use greenlift_report::report;
-use std::io::Write;
 use std::path::Path;
 
 /// `relais report runs --json`: the runs of the window and their hours.
@@ -44,15 +43,7 @@ pub(crate) fn report_runs_command(since: Option<&str>) -> Result<CliOutcome, Cli
     };
     // A reader that closes the pipe early (`| head`) ends the pipeline,
     // not the command: a broken pipe is success, never a panic.
-    let text = operational(serde_json::to_string_pretty(&document), "rendering JSON")?;
-    let mut stdout = std::io::stdout().lock();
-    match writeln!(stdout, "{text}").and_then(|()| stdout.flush()) {
-        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => {}
-        other => other.map_err(|cause| CliError::Operational {
-            operation: "report runs: writing stdout",
-            cause: Box::new(cause),
-        })?,
-    }
+    print_document(&document)?;
     Ok(CliOutcome::Accepted)
 }
 

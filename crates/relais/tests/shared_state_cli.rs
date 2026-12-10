@@ -739,6 +739,57 @@ fn a_counter_whose_stdout_is_closed_still_exits_0() {
     }
 }
 
+/// f58: a JSON document printed into a pipe nobody reads is not a panic.
+/// The reader is dropped before the child starts, so its first write is
+/// always `EPIPE` (no race with the pipe buffer); `println!` turned that
+/// into exit 101 and a `panicked` line. `report runs` already wrote its own
+/// way; `trust show` and `init --detect` are the paths that panicked.
+#[test]
+fn a_json_document_into_a_closed_pipe_exits_without_a_panic() {
+    let scratch = Scratch::with_machine_toml("shared-state-document-pipe", "schema_version = 1\n");
+    for args in [
+        &["trust", "show", "--json"][..],
+        &["report", "runs", "--json"][..],
+        &["init", "--detect", "--json"][..],
+    ] {
+        let (reader, writer) = std::io::pipe().expect("a pipe");
+        drop(reader);
+        let out = scratch
+            .command_in(BIN, &repo_root())
+            .args(args)
+            .stdout(Stdio::from(writer))
+            .stderr(Stdio::piped())
+            .output()
+            .expect("relais runs");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {stderr}");
+        // `init --detect` may add a note about the host's tools (amont
+        // absent on CI); no line may be a panic or a write failure.
+        assert!(!stderr.contains("panicked"), "{args:?}: {stderr}");
+        assert!(!stderr.contains("writing stdout"), "{args:?}: {stderr}");
+    }
+}
+
+/// f58: `report runs --json` is on the an-t32 contract: a ledger it cannot
+/// open is one `{error, exit}` object on stdout, whose `exit` is the
+/// process's, and one `relais:` line on stderr.
+#[test]
+fn a_report_runs_failure_is_one_error_object() {
+    let scratch = Scratch::with_machine_toml("shared-state-runs-error", "schema_version = 1\n");
+    std::fs::create_dir_all(scratch.dir.join("state/ledger.sqlite")).expect("a directory");
+    let out = scratch.relais(&["report", "runs", "--json"], "");
+    let code = out.status.code().expect("an exit code");
+    assert_ne!(code, 0, "{out:?}");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(stdout.lines().count(), 1, "{stdout}");
+    let object: serde_json::Value = serde_json::from_str(&stdout).expect("json");
+    assert_eq!(object["exit"], code, "{object}");
+    assert!(object["error"].is_string(), "{object}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(stderr.lines().count(), 1, "{stderr}");
+    assert!(stderr.starts_with("relais: "), "{stderr}");
+}
+
 /// A coordinator that answers `ping` (at `protocol`), `acquire_training` (with
 /// `decision`) and `end_training`, and counts the last. Its replies are
 /// encoded from the crate's own `Response`. It is bound before the binary

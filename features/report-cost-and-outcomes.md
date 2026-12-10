@@ -52,6 +52,7 @@ code:
 - A seeded ledger yields the figures its description implies.
 - The report's machine-readable form carries the same figures as its text.
 - Importing usage twice does not count it twice.
+- A machine-readable failure is one `{"error","exit"}` object on stdout.
 
 ## Notes
 

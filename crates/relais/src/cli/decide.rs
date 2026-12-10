@@ -7,6 +7,7 @@ use super::decision_record::answer_error;
 use super::decision_record::print_error_object;
 use super::decision_record::print_refusal;
 use super::decision_record::read_decide_proof;
+use super::decision_record::write_object;
 use super::decision_record::Decided;
 use super::decision_record::Decision;
 use super::decision_record::NextStep;
@@ -56,7 +57,11 @@ pub(crate) fn decide_command(request: DecideRequest<'_>) -> Result<CliOutcome, C
     match decide_inner(&request) {
         Ok(Ok(done)) => {
             if json {
-                println!("{}", decided_json(&done));
+                // The decision is recorded: a reader that left (`| head`)
+                // changes nothing, and a failed write is said, not an error.
+                if let Err(e) = write_object(&decided_json(&done).to_string()) {
+                    eprintln!("relais decide: could not write the result to stdout: {e}");
+                }
             } else {
                 println!("{}", done.sentence);
             }

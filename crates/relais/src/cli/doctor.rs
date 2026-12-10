@@ -4,6 +4,8 @@ use super::ctx::load_repo_policy;
 use super::ctx::machine_of;
 use super::ctx::print_document;
 use super::ctx::project_dir;
+use super::decision_record::write_object;
+use super::outcome::operational;
 use super::outcome::CliError;
 use super::outcome::CliOutcome;
 use greenlift_core::paths;
@@ -471,7 +473,10 @@ pub(crate) fn init_detect_command(
     }
     if proposal.is_empty() {
         if json {
-            println!("{}", serde_json::json!({ "proposal": null }));
+            operational(
+                write_object(&serde_json::json!({ "proposal": null }).to_string()),
+                "writing stdout",
+            )?;
         } else {
             for line in skipped_lines(&proposal) {
                 println!("{line}");
@@ -503,7 +508,10 @@ pub(crate) fn init_detect_command(
         }
     }
     if json {
-        println!("{}", serde_json::json!({ "proposal": proposal }));
+        operational(
+            write_object(&serde_json::json!({ "proposal": proposal }).to_string()),
+            "writing stdout",
+        )?;
     } else {
         for line in proposal_lines(&proposal) {
             println!("{line}");
