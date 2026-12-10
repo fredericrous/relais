@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -19,3 +19,24 @@ Filed from relais-modularise t05 (code review, backend #2 and #3, kept as today 
 ## Answer looks like
 
 Either both changes land with a test each (a gate whose heartbeat fails emits one warning per wait; the pre-join failure writes one `deferred` row ending `io_error`), or a Resolution that says why one stays as it is.
+
+## Resolution
+
+gist: both land: a failed queued beat warns once per wait, and a pre-join lock failure writes a `deferred` row ending `io_error`.
+
+In `crates/greenlift-verify/src/verify/heavy.rs`, `mod slots`, `take`: the
+pause closure reads the lease heartbeat, and the first failed beat of a wait,
+an `Err` or an `Ok` with `known: false` (the coordinator revoked the lease or
+restarted), emits one `host_slot_wait_heartbeat_failed` `EnvironmentWarning`
+and one stderr line naming the lease, the cause and `relais doctor`. The wait
+itself is unchanged. The `Halt::Unusable` arm writes
+`record(waited_ms, "deferred", Some(WaitEnd::IoError))` before it returns
+`Ok(None)`; each later heavy command of the run that fails the same way
+writes its own row of about 0 ms. The `io_error` end does not tell a
+pre-join failure from a poll failure after joining; the run's events do
+(`host_slots_off` against `admission_queue_unreadable`). The host-slot
+stderr lines are written with `let _ = writeln!`, so a closed stderr cannot
+panic mid-wait. A beat answering `cancelled: true` during the queued wait
+stays unread, as before.
+
+Plan: `docs/plans/2026-12-10-slot-wait-heartbeat-prejoin-row.md`.
