@@ -345,7 +345,11 @@ fn prune(seen: &[Seen], launches: &Path, open: &BTreeMap<String, String>, now: i
 /// result before it exits and the detaching shell writes the status after
 /// (follow-ups f71). Says on stderr when a live session keeps it back, and
 /// when a report is left with none to check it against.
-fn exit_status(launches: &Path, record: &LaunchRecord, reported: bool) -> Option<i32> {
+fn exit_status(
+    launches: &Path,
+    record: &LaunchRecord,
+    report: Option<&session::Report>,
+) -> Option<i32> {
     let (id, session) = (&record.ticket, &record.session);
     let exit = record::await_exit(launches, record, EXIT_SETTLE, || {
         eprintln!(
@@ -353,7 +357,7 @@ fn exit_status(launches: &Path, record: &LaunchRecord, reported: bool) -> Option
             EXIT_SETTLE.as_secs()
         );
     });
-    if exit.is_none() && reported {
+    if exit.is_none() && report.is_some() {
         eprintln!("relais: warning: no exit status for session {session}; its report is unchecked");
     }
     exit
@@ -449,7 +453,7 @@ pub(crate) fn wait_command(
         }
         (_, bytes) => session::read_result(bytes.unwrap_or_default(), &session_id),
     };
-    let exit = exit_status(&launches, &record, ending.report.is_some());
+    let exit = exit_status(&launches, &record, ending.report.as_ref());
     let ending = settle(ending, exit);
     if release_claim(&store, &state.key, id, &session_id, now_unix()) {
         eprintln!("relais: released leftover claim {session_id}");

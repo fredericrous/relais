@@ -798,8 +798,8 @@ mod tests {
         });
         let exit = await_exit(&dir, &sleeper, Duration::from_secs(10), || {});
         writer.join().expect("writer");
-        let _ = child.kill();
-        let _ = child.wait();
+        child.kill().expect("kill the sleep");
+        child.wait().expect("reaped");
         assert_eq!(exit, Some(0));
     }
 
@@ -809,7 +809,7 @@ mod tests {
         let dir = greenlift_core::test_support::short_temp_dir("await-exit-gone");
         std::fs::write(exit_path(&dir, SESSION), "").expect("empty exit file");
         let (mut child, sleeper) = sleeping();
-        let _ = child.kill();
+        child.kill().expect("kill the sleep");
         // Reaped first: a zombie still answers as the same process.
         child.wait().expect("reaped");
         let start = Instant::now();
@@ -831,8 +831,8 @@ mod tests {
         let start = Instant::now();
         let exit = await_exit(&dir, &sleeper, Duration::from_millis(300), || {});
         let took = start.elapsed();
-        let _ = child.kill();
-        let _ = child.wait();
+        child.kill().expect("kill the sleep");
+        child.wait().expect("reaped");
         assert_eq!(exit, None);
         assert!(took >= Duration::from_millis(300), "{took:?}");
         assert!(took < Duration::from_millis(300) + EXIT_GRACE, "{took:?}");
@@ -846,8 +846,8 @@ mod tests {
         let (mut child, sleeper) = sleeping();
         let mut told = 0;
         let exit = await_exit(&dir, &sleeper, EXIT_WAIT_NOTICE * 2, || told += 1);
-        let _ = child.kill();
-        let _ = child.wait();
+        child.kill().expect("kill the sleep");
+        child.wait().expect("reaped");
         assert_eq!((exit, told), (None, 1));
     }
 
@@ -878,8 +878,8 @@ mod tests {
         let start = Instant::now();
         let exit = await_exit(&dir, &sleeper, Duration::from_secs(10), || {});
         let took = start.elapsed();
-        let _ = child.kill();
-        let _ = child.wait();
+        child.kill().expect("kill the sleep");
+        child.wait().expect("reaped");
         assert_eq!(exit, None);
         assert!(took < Duration::from_millis(500), "{took:?}");
     }
