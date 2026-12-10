@@ -327,11 +327,35 @@ pub struct Problem {
 
 pub const MAP_FILE: &str = "map.md";
 
+/// What a `## Goal anchor` item states, from its id's letter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnchorKind {
+    /// `G<n>`: a goal, the only kind a ticket may serve.
+    Goal,
+    /// `N<n>`: what the programme will not build.
+    NonGoal,
+    /// `S<n>`: what, once true, ends the programme.
+    StopCondition,
+}
+
+impl AnchorKind {
+    /// The kind an id's first letter names, if any.
+    pub fn from_letter(letter: char) -> Option<Self> {
+        match letter {
+            'G' => Some(Self::Goal),
+            'N' => Some(Self::NonGoal),
+            'S' => Some(Self::StopCondition),
+            _ => None,
+        }
+    }
+}
+
 /// One `- <id>: <text>` item of a map's `## Goal anchor`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AnchorItem {
-    /// `G<n>` (a goal), `N<n>` (a non-goal) or `S<n>` (a stop condition).
+    /// `G<n>`, `N<n>` or `S<n>`.
     pub id: String,
+    pub kind: AnchorKind,
     /// Its 1-based line in `map.md`.
     pub line: usize,
 }
@@ -339,7 +363,7 @@ pub struct AnchorItem {
 impl AnchorItem {
     /// Whether the item is a goal, the only kind a ticket may serve.
     pub fn is_goal(&self) -> bool {
-        self.id.starts_with('G')
+        self.kind == AnchorKind::Goal
     }
 }
 

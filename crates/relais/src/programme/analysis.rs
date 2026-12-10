@@ -7,7 +7,7 @@ use std::path::Path;
 
 use super::claim::rules::Hold;
 use super::model::{
-    AnchorItem, MapDoc, MapMetadata, MapStatus, Mode, Problem, Status, Ticket, MAP_FILE,
+    AnchorItem, AnchorKind, MapDoc, MapMetadata, MapStatus, Mode, Problem, Status, Ticket, MAP_FILE,
 };
 
 /// Where a ticket stands against the others and the branches.
@@ -306,11 +306,11 @@ fn serves_problems(ticket: &Ticket, anchor: Option<&[AnchorItem]>) -> Vec<Proble
                 ticket.serves_line,
                 format!("serves names `{id}`, which is not in `## Goal anchor`{one_of}"),
             )),
-            Some(item) if !item.is_goal() => {
-                let kind = if item.id.starts_with('N') {
-                    "a non-goal"
-                } else {
-                    "a stop condition"
+            Some(item) => {
+                let kind = match item.kind {
+                    AnchorKind::Goal => continue,
+                    AnchorKind::NonGoal => "a non-goal",
+                    AnchorKind::StopCondition => "a stop condition",
                 };
                 problems.push(problem(
                     ticket,
@@ -318,7 +318,6 @@ fn serves_problems(ticket: &Ticket, anchor: Option<&[AnchorItem]>) -> Vec<Proble
                     format!("serves names `{id}`, {kind}: a ticket serves only G ids{one_of}"),
                 ));
             }
-            Some(_) => {}
         }
     }
     problems
@@ -877,6 +876,7 @@ mod tests {
                     .enumerate()
                     .map(|(at, id)| AnchorItem {
                         id: id.to_string(),
+                        kind: AnchorKind::from_letter(id.chars().next().unwrap()).unwrap(),
                         line: at + 4,
                     })
                     .collect(),
@@ -961,9 +961,10 @@ mod tests {
     #[test]
     fn an_anchor_without_goals_drops_the_naming_clause() {
         let found = serves_check(serving(Status::Open, None), &anchored(&["N1"]));
+        let messages: Vec<&str> = found.iter().map(|(_, _, m)| m.as_str()).collect();
         assert_eq!(
-            found[0].2,
-            "open ticket serves no goal: add serves = [\"G1\"]"
+            messages,
+            ["open ticket serves no goal: add serves = [\"G1\"]"]
         );
     }
 }

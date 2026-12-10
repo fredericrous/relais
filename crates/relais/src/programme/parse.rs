@@ -5,8 +5,8 @@
 use crate::programme::budget::Overrides;
 
 use super::model::{
-    AnchorItem, MapDoc, MapMetadata, MapStatus, Mode, Pause, Problem, Status, Ticket, TicketType,
-    Until, GOAL_ANCHOR, MAP_FILE, MAP_SECTIONS, MAP_SECTION_ORDER,
+    AnchorItem, AnchorKind, MapDoc, MapMetadata, MapStatus, Mode, Pause, Problem, Status, Ticket,
+    TicketType, Until, GOAL_ANCHOR, MAP_FILE, MAP_SECTIONS, MAP_SECTION_ORDER,
 };
 
 const FENCE_OF_FRONTMATTER: &str = "+++";
@@ -555,6 +555,12 @@ pub fn parse_map(text: &str) -> (MapDoc, Vec<Problem>) {
             })
             .unwrap_or_default()
     };
+    // A map without the optional anchor is told the order it always was.
+    let order: &[&str] = if headings.iter().any(|(_, title)| title == GOAL_ANCHOR) {
+        &MAP_SECTION_ORDER
+    } else {
+        &MAP_SECTIONS
+    };
     let mut furthest: Option<usize> = None;
     for (index, title) in &headings {
         let Some(position) = MAP_SECTION_ORDER.iter().position(|s| s == title) else {
@@ -571,7 +577,11 @@ pub fn parse_map(text: &str) -> (MapDoc, Vec<Problem>) {
                 index + 1,
                 format!(
                     "section `## {title}` is out of order: the order is {}",
-                    MAP_SECTION_ORDER.map(|s| format!("`## {s}`")).join(", ")
+                    order
+                        .iter()
+                        .map(|s| format!("`## {s}`"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
                 ),
             )),
             _ => furthest = Some(position),
@@ -608,13 +618,13 @@ pub fn parse_map(text: &str) -> (MapDoc, Vec<Problem>) {
     (doc, problems)
 }
 
-/// The id of a `- <id>: <text>` goal-anchor item: `G`, `N` or `S`, then a
-/// number with no leading zero, then `: `.
-fn anchor_id(line: &str) -> Option<&str> {
-    let rest = line.strip_prefix("- ")?;
-    if !rest.starts_with(['G', 'N', 'S']) {
-        return None;
-    }
+/// The kind and id of a `- <id>: <text>` (or `* <id>: <text>`) goal-anchor
+/// item: `G`, `N` or `S`, then a number with no leading zero, then `: `.
+fn anchor_id(line: &str) -> Option<(AnchorKind, &str)> {
+    let rest = line
+        .strip_prefix("- ")
+        .or_else(|| line.strip_prefix("* "))?;
+    let kind = AnchorKind::from_letter(rest.chars().next()?)?;
     let digits = rest[1..]
         .find(|c: char| !c.is_ascii_digit())
         .unwrap_or(rest.len() - 1);
@@ -624,7 +634,7 @@ fn anchor_id(line: &str) -> Option<&str> {
     }
     rest[1 + digits..]
         .starts_with(": ")
-        .then(|| &rest[..1 + digits])
+        .then(|| (kind, &rest[..1 + digits]))
 }
 
 /// The items of the `## Goal anchor` section whose heading is at line index
@@ -643,7 +653,7 @@ fn parse_goal_anchor(
         if !(line.starts_with("- ") || line.starts_with("* ")) {
             continue;
         }
-        let Some(id) = anchor_id(line) else {
+        let Some((kind, id)) = anchor_id(line) else {
             problems.push(problem(
                 MAP_FILE,
                 index + 1,
@@ -661,6 +671,7 @@ fn parse_goal_anchor(
         }
         items.push(AnchorItem {
             id: id.to_string(),
+            kind,
             line: index + 1,
         });
     }
@@ -1139,5 +1150,41 @@ mod tests {
                 .collect();
             assert_eq!(found, [(line, message)], "{extra}");
         }
+    }
+
+    #[test]
+    fn a_star_bullet_item_is_read_and_a_repeated_anchor_is_reported() {
+        let (doc, problems) = parse_map(&ANCHORED.replace("- N1:", "* N1:"));
+        assert!(problems.is_empty(), "{problems:?}");
+        let kinds: Vec<AnchorKind> = doc.goal_anchor.unwrap().iter().map(|i| i.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                AnchorKind::Goal,
+                AnchorKind::NonGoal,
+                AnchorKind::StopCondition
+            ]
+        );
+
+        let twice = ANCHORED.replace("## Notes\n", "## Goal anchor\n- G2: again\n## Notes\n");
+        let (_, problems) = parse_map(&twice);
+        let found: Vec<(usize, &str)> = problems
+            .iter()
+            .map(|p| (p.line, p.message.as_str()))
+            .collect();
+        assert_eq!(found, [(9, "section `## Goal anchor` appears twice")]);
+    }
+
+    #[test]
+    fn a_map_without_an_anchor_is_told_the_order_it_always_was() {
+        let (_, problems) = parse_map(
+            "# Map\n## Destination\n## Decisions so far\n## Notes\n## Not yet specified\n## Out of scope\n",
+        );
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert_eq!(
+            problems[0].message,
+            "section `## Notes` is out of order: the order is `## Destination`, `## Notes`, \
+             `## Decisions so far`, `## Not yet specified`, `## Out of scope`"
+        );
     }
 }
