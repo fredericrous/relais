@@ -118,6 +118,11 @@ fn with_heartbeats(seen: &mut [Seen]) {
 /// claim no longer keeps the ticket either.
 const WAIT_BOUND: Duration = Duration::from_secs(claim::WORK_HOLD_SECS.unsigned_abs());
 
+/// How long `wait` waits for a reported session's exit status while the
+/// session still runs: a real `claude` runs its SessionEnd hooks after it
+/// prints the result.
+const EXIT_SETTLE: Duration = Duration::from_secs(30);
+
 /// The age in seconds of a launch's newest file, result or record.
 fn files_age(launches: &Path, session: &str, now: i64) -> Option<i64> {
     let modified = |path: &Path| {
@@ -426,7 +431,19 @@ pub(crate) fn wait_command(
         }
         (_, bytes) => session::read_result(bytes.unwrap_or_default(), &session_id),
     };
-    let exit = record::read_exit(&record::exit_path(&launches, &session_id));
+    // The session writes its result before it exits and the detaching shell
+    // writes the status after: wait for the status (follow-ups f71).
+    let exit = record::await_exit(&launches, &record, EXIT_SETTLE, || {
+        eprintln!(
+            "relais: {id} {session_id} reported; waiting up to {} s for its exit status",
+            EXIT_SETTLE.as_secs()
+        );
+    });
+    if exit.is_none() && ending.report.is_some() {
+        eprintln!(
+            "relais: warning: no exit status for session {session_id}; its report is unchecked"
+        );
+    }
     let ending = settle(ending, exit);
     if release_claim(&store, &state.key, id, &session_id, now_unix()) {
         eprintln!("relais: released leftover claim {session_id}");
