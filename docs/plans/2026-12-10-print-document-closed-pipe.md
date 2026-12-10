@@ -128,6 +128,7 @@ backtrace line on stderr). Sixteen `--json` paths print through it:
 - architect (sonnet): approve-with-changes twice; feature Rule added; deliberate: two raw-text copies stay, and `doctor` imports `write_object` from `decision_record`, the contract's stdout helper; 42k+52k.
 - lang:rust (sonnet): approve; tests use `expect`; deliberate: one `writing stdout` label for every caller; 48k, 23 s.
 - unix (sonnet): approve; text-mode `println!` panic reported as a follow-up; 42k, 21 s.
+- After the rebase (tree 87d5dfa85120, AGENTS.md moved on main): implementation-review, lang:rust, architect approve; backend, unix approve-with-changes. Deliberate, reported as a follow-up: `init --detect --json --write` and the empty proposal return `Operational` on a non-pipe stdout failure (they panicked before); `docs/shared-state.md` does not yet say `decide`/`feedback` keep their exit then; `decide`/`feedback` not in the pipe test (need a seeded run).
 
 ## Decision log
 
