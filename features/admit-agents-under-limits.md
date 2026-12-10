@@ -2,7 +2,7 @@
 id: admit-agents-under-limits
 code:
   - crates/greenlift-admission/src/admission/
-  - crates/relais/src/coordinator/mod.rs
+  - crates/relais/src/coordinator/
   - crates/relais/src/hook/decide.rs
   - crates/relais/src/hook/event.rs
   - crates/relais/src/hook/mod.rs

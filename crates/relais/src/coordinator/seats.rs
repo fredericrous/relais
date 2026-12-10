@@ -1,3 +1,4 @@
+// holds-until: 2027-03-01 — 909 production lines, over the 700 of relais-modularise; t23 split coordinator/mod.rs only, and splitting the seat book is the follow-up its Resolution names (split-seats)
 //! The coordinator's seats in the shared state (programme agents-many-nodes,
 //! an-t17).
 //!
