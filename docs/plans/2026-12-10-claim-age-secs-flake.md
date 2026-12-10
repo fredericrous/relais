@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f60-claim-age-secs-flake
 repos: [relais]
 adrs: []
@@ -42,7 +42,7 @@ A non-zero age also shows the age comes from the mtime, which `0` could not.
 - relais: lang:rust (backend, unix, tui left out: one test's fixture, no output change)
 
 ## Phases
-- [ ] Phase 1 — `crates/relais/src/programme/claim.rs`, that test: set the
+- [x] Phase 1 — `crates/relais/src/programme/claim.rs`, that test: set the
   mtime, assert `age_secs: 7`. Then the Resolution of
   `docs/programmes/follow-ups/f60-claim-age-secs-flake.md`, `status =
   "closed"`, with a `gist:` line. No `changes/` fragment: nothing a user sees.
@@ -56,6 +56,12 @@ A non-zero age also shows the age comes from the mtime, which `0` could not.
 - `cargo test -p relais --lib programme::claim` → `test result: ok`, 0 failed.
 - The PR's macOS CI job → the test reports `ok`.
 - `relais programme check docs/programmes/follow-ups` exits 0.
+
+## Outcome
+- `cargo test -p relais --lib programme::claim::` → ok (170 s).
+- The 50-run loop, bare → exit 0, 50 of 50 pass.
+- Negative control (`set_modified` removed) → exit 101, `left: age_secs: 0`,
+  `right: age_secs: 7`; restored.
 
 ## Full reviews (reference)
 - backend (sonnet), round 1: approve-with-changes, 21k, 22 s. [low] Verification as input → expected: accepted (merged patch). Round 2: approve, 23k, 9 s; [low] negative control may show 0 or 1, not only 0: carried into implementation.
