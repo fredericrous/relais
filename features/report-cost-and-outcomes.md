@@ -53,6 +53,7 @@ code:
 - The report's machine-readable form carries the same figures as its text.
 - Importing usage twice does not count it twice.
 - A machine-readable failure is one `{"error","exit"}` object on stdout.
+- Outcomes by worker model count each run once, under the model that wrote its candidate; a contained salvage counts toward that model's success, an infrastructure stop is kept out of its rate, and who answered a salvage is shown beside the count.
 
 ## Notes
 
