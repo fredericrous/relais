@@ -67,7 +67,8 @@ unresumed (Decision log).
     that is not a number is renamed with no line;
   - `prune` is extended to `roots/resumes`, which it skips today, so the
     `.exit.read` files and the root outputs go after 7 days there too;
-  - a non-zero status gives `Action::ResumeExited { session, code, root, err, cwd }`,
+  - a non-zero status gives `Action::ResumeExited { session, code, root, err, cwd }`
+    (as built: `ResumeExited(Ended)` and `RootResumeExited(Ended)`, `Ended.cwd: Option<PathBuf>`),
     printed on stderr and logged:
     `failed <session>: its resume exited <code> (see <stem>.err); resume it with: <command>`
     (`failed root <session>: …` for a root; a status above 128 reads
@@ -112,7 +113,8 @@ unresumed (Decision log).
 | unit | the file renamed away between the read and the rename (another tick took it) | no action | as expected: `a_file_another_tick_took_first_is_returned_by_no_one` (`take` seam) passes |
 | unit | `ResumeExited` lines: code 1, code 143, root with a cwd | `… - failed <uuid>: its resume exited 1 (see …err); resume it with: claude --resume <uuid> tickets=-`; `was killed by signal 15`; `failed root …: … cd '/w' && claude --resume …` | as expected, with the signal written `exited 143 (likely signal 15)` (codex #2): `a_failed_resume_line_names_its_err_file_and_its_resume` passes |
 | unit | `prune` with an 8-day-old `roots/resumes/x-1.exit.read` | deleted: `pruning_sweeps_the_root_resumes_too` passes |
-| piped | `RELAIS_STATE_DIR`, `HOME` and `CLAUDE_CONFIG_DIR` scratch, `RELAIS_LAUNCHER=/usr/bin/false`, planted `resumes/<uuid>-1.exit`=`2` and `roots/resumes/<uuid2>-1.exit`=`143`, `relais programme watch --all --resume` | stderr and `actions.log` hold both failed lines; a second run adds nothing | as expected: statuses 2 and 143 logged once each with full `.err` paths, a third planted `<uuid2>-2.exit`=`0` renamed silently, run 2 added no line, both exits 0 |
+| piped | `RELAIS_STATE_DIR`, `HOME` and `CLAUDE_CONFIG_DIR` scratch, `RELAIS_LAUNCHER=/usr/bin/false`, planted `resumes/<uuid>-1.exit`=`2`, `resumes/<uuid2>-2.exit`=`0` and `roots/resumes/<uuid2>-1.exit`=`143`, `relais programme watch --all --resume` | stderr and `actions.log` hold both failed lines; a second run adds nothing | as expected: statuses 2 and 143 logged once each with full `.err` paths, a third planted `<uuid2>-2.exit`=`0` renamed silently, run 2 added no line, both exits 0 |
+| e2e | `a_resume_that_exits_non_zero_is_logged_failed_once_by_a_later_tick`: a fake `claude` that sleeps 2 s and exits 3 under the real detaching shell, plus a planted root `.exit`=`143` | first tick no `failed` line; next tick both `failed` lines, exit 0; a third adds none | as expected: `cargo test -p relais --test programme_watch` 29 passed |
 
 ## Implementation review
 

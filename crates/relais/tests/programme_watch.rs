@@ -704,8 +704,11 @@ fn a_resume_that_exits_non_zero_is_logged_failed_once_by_a_later_tick() {
     let cwd = world.root.join("alpha");
     world.register_in(World::gone_pid(), world.s(), &cwd);
     world.transcript(3600);
-    let (out, _) = world.watch_all_exiting(&["--end-dead", "--resume"], None, "3");
-    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    // The fake sleeps past this tick, so its `.exit` is a later tick's.
+    let (out, _) = world.watch_all_exiting(&["--end-dead", "--resume"], Some("2"), "3");
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(!stderr.contains("failed "), "{stderr}");
     world.until_gone();
     // The detaching shell writes the status once the fake has exited.
     let resumes = world.watch_dir().join("resumes");

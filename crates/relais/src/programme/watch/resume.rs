@@ -506,7 +506,12 @@ fn take(path: &Path, session: &str, text: &str) -> Option<Ended> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
         Err(error) => {
             // Said each tick until it is fixed; the file stays for a retry.
-            eprintln!("relais: could not take {}: {error}", path.display());
+            let dir = path.parent().unwrap_or(path);
+            eprintln!(
+                "relais: could not mark {} read: {error}; its failed line waits until {} is writable (check its owner and permissions)",
+                path.display(),
+                dir.display()
+            );
             return None;
         }
     }
