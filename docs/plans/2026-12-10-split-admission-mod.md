@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/relais-modularise/t21-split-admission-mod
 repos: [relais]
 adrs: [ADR-0089, ADR-0040, ADR-0080]
@@ -95,7 +95,7 @@ requires.
 No `holds-until:` waiver exists in the file, so none is removed.
 
 ## Phases
-- [ ] Phase 1: split, verify and close the ticket. Paths: `crates/greenlift-admission/src/admission/mod.rs`, `crates/greenlift-admission/src/admission/wire.rs`, `crates/greenlift-admission/src/admission/decision.rs`, `crates/greenlift-admission/src/admission/training.rs`, `crates/greenlift-admission/src/admission/lifecycle.rs`, `crates/greenlift-admission/src/admission/write_lease.rs`, `crates/greenlift-admission/src/admission/reconcile.rs`, `crates/greenlift-admission/src/admission/groups.rs`, `crates/greenlift-admission/src/admission/status.rs`, `crates/greenlift-admission/src/admission/gate.rs`, `crates/greenlift-admission/src/admission/local_gate.rs`, `crates/greenlift-admission/src/admission/native.rs`, `crates/greenlift-admission/src/admission/orphan.rs`, `Makefile`, `.github/workflows/ci.yaml`, `greengate.conf`, `AGENTS.md`, `docs/SPEC.md` (line 910 names a moved wire test), `docs/programmes/relais-modularise/t21-split-admission-mod.md`.
+- [x] Phase 1: split, verify and close the ticket. Paths: `crates/greenlift-admission/src/admission/mod.rs`, `crates/greenlift-admission/src/admission/wire.rs`, `crates/greenlift-admission/src/admission/decision.rs`, `crates/greenlift-admission/src/admission/training.rs`, `crates/greenlift-admission/src/admission/lifecycle.rs`, `crates/greenlift-admission/src/admission/write_lease.rs`, `crates/greenlift-admission/src/admission/reconcile.rs`, `crates/greenlift-admission/src/admission/groups.rs`, `crates/greenlift-admission/src/admission/status.rs`, `crates/greenlift-admission/src/admission/gate.rs`, `crates/greenlift-admission/src/admission/local_gate.rs`, `crates/greenlift-admission/src/admission/native.rs`, `crates/greenlift-admission/src/admission/orphan.rs`, `Makefile`, `.github/workflows/ci.yaml`, `greengate.conf`, `AGENTS.md`, `docs/SPEC.md` (line 910 names a moved wire test), `docs/programmes/relais-modularise/t21-split-admission-mod.md`.
 
 ## Decision log
 - 2026-12-10: fleet pack refreshed first (`chore(adr)`), as worktree-task
@@ -106,12 +106,29 @@ No `holds-until:` waiver exists in the file, so none is removed.
 - 2026-12-10: no plan-mode approval: an afk ticket under the approved
   programme (ADR-0080); the panel's recorded verdict is the audit record.
 - 2026-12-10: rollback is one `git revert` of the code commit.
+- 2026-12-10: DEVIATION: the `greengate.conf` gate line `child-cycles-admission`
+  is not added. Pre-commit refused the edit (`greengate.conf changed since it
+  was trusted`), and a `greengate trust` is the person's step, which an afk
+  ticket cannot take. `make lint` and CI run the check; the gate line is a
+  filed follow-up. AGENTS.md is unchanged, since `greengate agents-md`
+  generates it from `greengate.conf`.
+- 2026-12-10: review delta: a scan of `self.`/`Self::` calls found three
+  method-call cycles between children that `check-child-cycles.py` cannot
+  see. `depth_of` moved to `decision`; the group journal, `lease_is_stale`
+  and `bind_lease_only` moved to `mod.rs` (so `bind_lease_only` is not
+  `lifecycle`'s, as Behaviour first said); `CapGroup::of` replaces
+  `wire`'s `cap_group`; `LocalGate::admission` stays private with a
+  `cfg(test)` accessor for `native`'s tests.
+- 2026-12-10: `greenspotter-size` warns on `status()` (154 lines): the
+  same function, moved unchanged. Answered as "no change" in the PR
+  (ADR-0089); splitting it is outside this file split.
 
 ## Verification
 - `python3 scripts/check-child-cycles.py crates/greenlift-admission/src/admission`
   → `CYCLES: none`, no `use super::*` in production code; the command is
-  added to `Makefile`, `ci.yaml` and `greengate.conf` as for `runner` and
-  `cli`, and AGENTS.md regenerated with `greengate agents-md`.
+  added to `Makefile` and `ci.yaml` as for `runner` and `cli` (not to
+  `greengate.conf`, and AGENTS.md is unchanged: see the 2026-12-10
+  DEVIATION entry in the Decision log).
 - `python3 scripts/check-module-cycles.py` → passes, and
   `for f in crates/greenlift-admission/src/admission/*.rs; do python3 -I -c 'import runpy,sys,pathlib; m=runpy.run_path("scripts/check-module-cycles.py"); print(sum(1 for l in m["production_lines"](pathlib.Path(sys.argv[1])) if l.strip()), sys.argv[1])' "$f"; done`
   prints every file at ≤ 700 (before: mod.rs 2738, native.rs 652,
@@ -124,5 +141,32 @@ No `holds-until:` waiver exists in the file, so none is removed.
 - `git diff origin/main --stat -- crates ':!crates/greenlift-admission'` →
   empty (no caller edited).
 - The ticket's Resolution lists every file under `admission/` with its `production_lines` count, and states that no `holds-until:` waiver existed to remove.
+
+### Observed (2026-12-10, tree after the review delta)
+- Per-file `production_lines` loop: exit 0; mod 455, decision 465, lifecycle
+  395, local_gate 281, status 270, wire 245, gate 207, reconcile 180, groups
+  174, training 117, write_lease 44, native 652, orphan 258 (all ≤ 700).
+- `check-child-cycles.py` on `admission/`: `CYCLES: none`; a temporary
+  `wire` → `status` import made it exit 1. A scan of cross-child method
+  calls: no cycle (listed in the ticket Resolution).
+- `check-module-cycles.py`: 54 modules, no cycles.
+- `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all
+  --check`: clean.
+- Test leaf names under pipefail: 171 on origin/main and on the branch,
+  `diff` exit 0; `cargo test -p greenlift-admission`: 170 passed, 1 ignored.
+- `git diff origin/main --stat -- crates ':!crates/greenlift-admission'`:
+  empty.
+- `cargo doc -p greenlift-admission --document-private-items`: no
+  unresolved link under `admission/`; the two `request` → private-method
+  links warn as they did on main.
+- Ticket Resolution lists the files, the per-child private items and the
+  waivers (none existed).
+
+## Implementation review
+- implementation-review (opus): approve after 3 rounds; plan tick, deviation wording, bind_lease_only home and the moved doc fixed; reap_unclaimed out-param deferred (follow-up). ~170k tok.
+- backend (sonnet): approve; LocalGate::admission kept private with a cfg(test) accessor; doc paragraph restored. ~105k tok.
+- lang:rust (sonnet): approve; crate::admission test imports, depth_of doc; test_support move deliberate: optional, not done. ~107k tok.
+- architect (sonnet): approve; CapGroup::of, call cycles broken; deliberate: state shared on purpose (follow-up), two facade edges accepted. ~100k tok.
+- platform (sonnet): approve round 1; deliberate: greengate.conf gate line needs the person's trust (follow-up). ~41k tok.
 
 <!-- panel: repos=relais adds=contract reviewers=architect,backend,lang:rust,po,tui,unix,platform body-sha=673f089b019b -->
