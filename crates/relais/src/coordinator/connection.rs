@@ -18,7 +18,7 @@ const SLOW_REQUEST: Duration = Duration::from_secs(1);
 
 /// How long each phase of serving one request took.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(super) struct PhaseTimings {
+struct PhaseTimings {
     queued: Duration,
     read: Duration,
     admission_wait: Duration,
@@ -42,7 +42,7 @@ impl PhaseTimings {
 
 /// The log line for a request that took longer than [`SLOW_REQUEST`],
 /// naming its kind and each phase in milliseconds; `None` otherwise.
-pub(super) fn slow_request_line(kind: &str, timings: &PhaseTimings) -> Option<String> {
+fn slow_request_line(kind: &str, timings: &PhaseTimings) -> Option<String> {
     let total = timings.total();
     if total <= SLOW_REQUEST {
         return None;
@@ -83,13 +83,13 @@ pub(super) type Queued = (Stream, Instant);
 
 /// What is known of a request while it is served, kept on every exit
 /// path so the slow-request line can name it even when serving fails.
-pub(super) struct Served {
+struct Served {
     kind: &'static str,
     timings: PhaseTimings,
 }
 
 impl Served {
-    pub(super) fn new(queued: Duration) -> Self {
+    fn new(queued: Duration) -> Self {
         Served {
             kind: "unread",
             timings: PhaseTimings {
@@ -134,7 +134,7 @@ pub(super) fn handler_loop(
     }
 }
 
-pub(super) fn handle_connection(
+fn handle_connection(
     stream: Stream,
     state: &Mutex<AdmissionState>,
     store: &GroupStore,
@@ -297,7 +297,7 @@ pub(super) fn handle_connection(
 /// After a request was handled and the seats synced, with the admission
 /// guard gone (A6): let a grant to `admitting` wait on its shared seat
 /// ([`SeatBook::answer_grant`]).
-pub(crate) fn answer_after_seats(
+pub(super) fn answer_after_seats(
     seats: &SeatBook,
     state: &Mutex<AdmissionState>,
     admitting: Option<&str>,

@@ -1,7 +1,7 @@
 //! The CLI-side client: connect, send one line, read one line, close.
 
 use std::io::{BufRead, BufReader, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::ipc::Stream;
 use greenlift_admission::admission::{
@@ -23,7 +23,7 @@ pub struct TrainingLease {
 
 /// The CLI-side client: connect, send one line, read one line, close.
 pub struct Client {
-    pub(super) socket: PathBuf,
+    socket: PathBuf,
 }
 
 impl Client {
@@ -31,6 +31,11 @@ impl Client {
         Self {
             socket: socket_path,
         }
+    }
+
+    /// The endpoint this client connects to, for an error that names it.
+    pub(super) fn socket(&self) -> &Path {
+        &self.socket
     }
 
     pub fn request(&self, request: &Request) -> Result<Response, CoordinatorError> {

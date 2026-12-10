@@ -39,7 +39,7 @@ impl RemoteGate {
             }
             other => GateError::Unavailable {
                 operation,
-                socket: self.client.socket.display().to_string(),
+                socket: self.client.socket().display().to_string(),
                 cause: Box::new(other),
             },
         })

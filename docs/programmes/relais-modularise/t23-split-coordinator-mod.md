@@ -72,12 +72,15 @@ Files under `crates/relais/src/coordinator/`, by `production_lines`
   `mod.rs` because both `seats.rs` and `loops.rs` call them while
   `connection.rs` names `SeatBook` and `GroupStore`.
 - **Visibility widened to `pub(super)`, the set `cargo check` forced:**
-  `Client.socket` (the gate's error names the socket), `Refused::describe`,
-  `PhaseTimings`, `Served`/`Served::new`, `slow_request_line`,
-  `handle_connection`, `handler_loop`, `Queued`, `reconcile_loop`,
+  `Refused::describe`, `handler_loop`, `Queued`, `reconcile_loop`,
   `group_loop`, the request caps (`MAX_REQUEST_BYTES`,
-  `MAX_NATIVE_REQUEST_BYTES`, read by the round-trip scenarios), and the
-  `mod.rs` test helpers the child tests reuse.
+  `MAX_NATIVE_REQUEST_BYTES`, read by the round-trip scenarios),
+  `GroupStore`/`group_tick` (kept `pub(crate)` as on main), and the `mod.rs`
+  test helpers the child tests reuse. `answer_after_seats` narrows from
+  `pub(crate)` to `pub(super)`. `Client`'s `socket` field stays private: a
+  new `pub(super) fn socket()` accessor gives `remote_gate.rs` the path
+  for its error text. `DEFAULT_LIMITS` moved to `daemon.rs`, its only
+  reader.
 - **Public paths:** every `pub` name at `relais::coordinator::` resolves
   as before (checked once with a scratch `use` of each, not committed);
   no file outside `coordinator/` changed. Two `pub(crate)` names had no

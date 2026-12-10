@@ -6,10 +6,11 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use greenlift_admission::admission::{AdmissionState, GroupChange, Signal, GROUP_KILL_AFTER};
-use greenlift_core::procs::alive as process_alive;
 use greenlift_ledger::{GroupBindingRow, Ledger};
 
-use super::{deliver_signals, lock_state, log_line, SeatBook, ACCEPT_POLL, IDLE_EXIT};
+use super::{
+    deliver_signals, lock_state, log_line, process_alive, SeatBook, ACCEPT_POLL, IDLE_EXIT,
+};
 
 const RECONCILE_EVERY: Duration = Duration::from_secs(15);
 /// One tick of lease reconciliation: what the state machine decided is

@@ -7,8 +7,8 @@ use greenlift_admission::admission::{
     AdmissionState, BindOutcome, LifecycleOutcome, NativeAnswer, PendingSignal,
     ReleaseWriteOutcome, ResumeOutcome, WaitOutcome, WithdrawOutcome, WriteLeaseOutcome,
 };
-use greenlift_core::procs::alive as process_alive;
 
+use super::process_alive;
 use super::wire::{Entity, Refused, Request, Response, PROTOCOL_VERSION};
 
 /// A lifecycle answer: applied, or the coordinator has no such subject.
