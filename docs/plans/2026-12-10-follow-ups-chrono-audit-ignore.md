@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f53-chrono-rustsec-audit
 repos: [relais]
 ticket: relais:follow-ups/f53-chrono-rustsec-audit
@@ -87,11 +87,16 @@ bump, out of this ticket's scope, and are reported as a follow-up.
   alone (`inputs_of`), for `greengate.auditMaxAge` (24 h). In the live
   checkout, a land replays the old warning until that record ages out.
   That is an amont defect, reported as a follow-up.
+  Actual: in a clone with no audit notes, origin/main bda441dca named
+  RUSTSEC-2026-0543. 1d58a0178 printed `audit-rust: no known
+  vulnerabilities`.
 - `make audit 2>&1 | grep -Ec 'RUSTSEC-[0-9]{4}-[0-9]{4}'` prints 0
   (before: at least 1). So ci.yaml's `audit` job (ci.yaml:279) emits no
   `::warning::` annotation on this PR, and release.yaml's audit step
   (L317-320) takes its "no advisories against the locked tree" branch
   (`cargo audit` exits 0, no id in the log).
+  Actual: 0. `cargo audit` reports 4 allowed warnings (the yanked crates),
+  down from 5.
 
 ## Follow-ups (reported, not filed here)
 
