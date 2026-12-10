@@ -63,6 +63,10 @@ for a in "$@"; do
   prev="$a"
 done
 "$RELAIS_BIN" programme session --no-fetch --session "$sid" --json > "$out/session.json" 2>/dev/null
+if [ -n "$FAKE_TRANSCRIPT" ]; then
+  mkdir -p "$CLAUDE_CONFIG_DIR/projects/x"
+  printf '%s\n' "$FAKE_TRANSCRIPT" > "$CLAUDE_CONFIG_DIR/projects/x/$sid.jsonl"
+fi
 if [ -n "$FAKE_SLEEP" ]; then sleep "$FAKE_SLEEP"; fi
 sed "s/SESSION/$sid/g" "$out/result" 2>/dev/null
 touch "$out/done"
@@ -741,4 +745,94 @@ fn a_lifted_pause_launches_as_before() {
         text(&out.stderr)
     );
     assert!(world.fake_ran());
+}
+
+#[test]
+fn launches_reads_a_detached_sessions_last_tool_call_from_its_transcript() {
+    let world = World::new("heartbeat");
+    world.claim("t2", DRIVER);
+    world.result("DONE https://example.com/pull/9", false);
+    let config = world.root.join("claude");
+    let line = serde_json::json!({
+        "type": "assistant",
+        "timestamp": "2026-12-10T10:05:00Z",
+        "message": {"content": [{"type": "tool_use", "name": "Bash",
+            "input": {"command": "curl -H ghp_secret", "description": "Run the suite"}}]},
+    })
+    .to_string();
+    let config_str = config.to_str().expect("utf8");
+    let out = world.launch(
+        &["--detach"],
+        &[
+            ("CLAUDE_CONFIG_DIR", config_str),
+            ("FAKE_TRANSCRIPT", &line),
+            ("FAKE_SLEEP", "8"),
+        ],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    // `RELAIS_LAUNCHER` records the session as a cluster actor, whose
+    // transcript is never read here; the fake stands for a local session.
+    let records = world.state.join("launches");
+    let record = std::fs::read_dir(&records)
+        .expect("launches dir")
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| path.to_string_lossy().ends_with(".launch.json"))
+        .expect("a launch record");
+    let mut json: Value =
+        serde_json::from_str(&std::fs::read_to_string(&record).expect("record")).expect("json");
+    assert_eq!(json["actor"], true, "{json}");
+    json["actor"] = Value::Bool(false);
+    std::fs::write(&record, json.to_string()).expect("rewrite");
+    let repo = world.repo();
+    let list = |json: bool| {
+        let mut args = vec![
+            "launches",
+            "p",
+            "--dir",
+            repo.to_str().expect("utf8"),
+            "--no-fetch",
+            "--driver",
+            DRIVER,
+        ];
+        if json {
+            args.push("--json");
+        }
+        world
+            .command(&args)
+            .env("CLAUDE_CONFIG_DIR", &config)
+            .output()
+            .expect("relais runs")
+    };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let row = loop {
+        let out = list(true);
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+        let rows: Value = serde_json::from_slice(&out.stdout).expect("json");
+        let row = rows[0].clone();
+        if !row["heartbeat"].is_null() {
+            break row;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "no heartbeat: {row}; transcripts: {:?}; fake env has CLAUDE_CONFIG_DIR: {}",
+            std::fs::read_dir(config.join("projects/x"))
+                .map(|dir| dir.flatten().map(|e| e.path()).collect::<Vec<_>>())
+                .ok(),
+            std::fs::read_to_string(world.out.join("env"))
+                .unwrap_or_default()
+                .contains("CLAUDE_CONFIG_DIR=")
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert_eq!(row["state"], "running", "{row}");
+    assert_eq!(row["heartbeat"]["tool"], "Bash (Run the suite)", "{row}");
+    assert_eq!(row["heartbeat"]["at"], 1_796_897_100, "{row}");
+    let listed = text(&list(false).stdout);
+    assert!(listed.contains("· last Bash (Run the suite), "), "{listed}");
+    assert!(!listed.contains("ghp_secret"), "{listed}");
+    assert_eq!(listed.trim_end().split('\t').count(), 4, "{listed}");
+    if let Some(pid) = row["pid"].as_u64() {
+        let _ = Command::new("kill").arg(pid.to_string()).status();
+    }
 }

@@ -196,6 +196,77 @@ export function programmeLayers(view: ProgrammeView, width: number): ProgrammeLa
 
 export const programmeRows = (view: ProgrammeView, width: number): Row[] => programmeLayers(view, width).full
 
+// One launched ticket, as `relais programme launches --json` lists it
+// (follow-ups f69): `detail` is the report text of a `done` or `held` row
+// and the reason of an `ended` one; `heartbeat.at` is unix seconds.
+export type LaunchState = 'running' | 'done' | 'held' | 'ended' | 'unrecorded'
+export type LaunchRow = {
+  ticket: string
+  state: LaunchState
+  detail: string | null
+  heartbeat: { tool: string; at: number } | null
+  launchedAt: number | null
+}
+
+// The launches the pane last read: their programme, and when (ms).
+export type LaunchesShown = { slug: string; rows: LaunchRow[]; readAt: number }
+
+export const MAX_LAUNCH_ROWS = 4
+const LAUNCH_ORDER: LaunchState[] = ['running', 'held', 'unrecorded', 'ended', 'done']
+
+// `HH:MM` local time of `atMs`, `MM-DD HH:MM` when it is not the day of
+// `nowMs`: a clock time stays true between redraws, an age would not.
+export function clockText(atMs: number, nowMs: number): string {
+  const at = new Date(atMs)
+  const now = new Date(nowMs)
+  const two = (n: number) => String(n).padStart(2, '0')
+  const time = `${two(at.getHours())}:${two(at.getMinutes())}`
+  const sameDay = at.getFullYear() === now.getFullYear() && at.getMonth() === now.getMonth() && at.getDate() === now.getDate()
+  return sameDay ? time : `${two(at.getMonth() + 1)}-${two(at.getDate())} ${time}`
+}
+
+function launchRow(row: LaunchRow, nowMs: number, width: number): Row {
+  const head = `⇢ ${row.ticket} ${row.state}`
+  let tail = ''
+  if (row.state === 'running' && row.heartbeat) tail = ` · ${row.heartbeat.tool} at ${clockText(row.heartbeat.at * 1000, nowMs)}`
+  else if (row.state === 'unrecorded') tail = ' · claim held, no record'
+  else if (row.detail) tail = ` · ${row.detail}`
+  const text = cutToCells(`${head}${tail}`, width)
+  return row.state === 'running' ? { text } : { text, dim: true }
+}
+
+// Running first, then held, unrecorded, ended, done; newest launch first in each.
+export function orderedLaunches(rows: LaunchRow[]): LaunchRow[] {
+  return [...rows].sort((a, b) => {
+    const byState = LAUNCH_ORDER.indexOf(a.state) - LAUNCH_ORDER.indexOf(b.state)
+    if (byState !== 0) return byState
+    const byTime = (b.launchedAt ?? -Infinity) - (a.launchedAt ?? -Infinity)
+    if (byTime !== 0 && !Number.isNaN(byTime)) return byTime
+    return a.ticket < b.ticket ? -1 : a.ticket > b.ticket ? 1 : 0
+  })
+}
+
+// `launches: 2 running · 1 done · as of HH:MM`, every state present counted.
+export function launchesSummary(shown: LaunchesShown, width: number): Row {
+  const counts = LAUNCH_ORDER.map(state => [state, shown.rows.filter(r => r.state === state).length] as const)
+    .filter(([, n]) => n > 0)
+    .map(([state, n]) => `${n} ${state}`)
+  const parts = [`launches: ${counts.length > 0 ? counts.join(' · ') : 'none'}`, `as of ${clockText(shown.readAt, shown.readAt)}`]
+  return { text: cutToCells(parts.join(' · '), width), dim: true }
+}
+
+// The launch rows under a head: `launches <slug> · as of HH:MM`, then one
+// row per launch, at most MAX_LAUNCH_ROWS, then `+N more`.
+export function launchRows(shown: LaunchesShown, width: number, nowMs: number): Row[] {
+  const columns = Math.max(8, width)
+  const head: Row = { text: cutToCells(`launches ${shown.slug} · as of ${clockText(shown.readAt, nowMs)}`, columns), dim: true }
+  const ordered = orderedLaunches(shown.rows)
+  const kept = ordered.length > MAX_LAUNCH_ROWS ? ordered.slice(0, MAX_LAUNCH_ROWS - 1) : ordered
+  const rows = kept.map(row => launchRow(row, nowMs, columns))
+  if (kept.length < ordered.length) rows.push({ text: `+${ordered.length - kept.length} more`, dim: true })
+  return [head, ...rows]
+}
+
 // The status line's share of a programme.
 export const programmeStatus = (view: ProgrammeView): string => `▶ ${view.slug} ${view.ticket}`
 
@@ -203,8 +274,16 @@ export const programmeStatus = (view: ProgrammeView): string => `▶ ${view.slug
 export function programmeState(memory: {
   shown: { view: ProgrammeView } | undefined
   note: string | undefined
-}): { view?: ProgrammeView; note?: string } | undefined {
+  launches?: { shown: LaunchesShown | undefined; note: string | undefined }
+}): { view?: ProgrammeView; note?: string; launches?: LaunchesShown; launchesNote?: string } | undefined {
   const view = memory.shown?.view
-  if (view === undefined && memory.note === undefined) return undefined
-  return { ...(view ? { view } : {}), ...(memory.note ? { note: memory.note } : {}) }
+  const launches = memory.launches?.shown
+  const launchesNote = memory.launches?.note
+  if (view === undefined && memory.note === undefined && launches === undefined && launchesNote === undefined) return undefined
+  return {
+    ...(view ? { view } : {}),
+    ...(memory.note ? { note: memory.note } : {}),
+    ...(launches ? { launches } : {}),
+    ...(launchesNote ? { launchesNote } : {}),
+  }
 }

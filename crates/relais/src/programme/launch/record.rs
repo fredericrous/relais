@@ -54,6 +54,26 @@ pub struct LaunchRecord {
     /// --resume` finds no transcript on this host.
     #[serde(default)]
     pub resume: Option<String>,
+    /// The session's last tool call, as the waiting launcher last read it
+    /// (follow-ups f69). Plain data, never read for liveness: a cluster
+    /// actor's writer may fill it as well.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heartbeat: Option<Heartbeat>,
+}
+
+/// What a running session last did: its last tool call's label and the
+/// unix seconds it ran at.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Heartbeat {
+    pub tool: String,
+    pub at: i64,
+}
+
+impl Heartbeat {
+    /// `<label>, <m> min ago`, the age counted from `now`.
+    pub fn line(&self, now: i64) -> String {
+        format!("{}, {} min ago", self.tool, (now - self.at).max(0) / 60)
+    }
 }
 
 /// `<state dir>/launches`: each launch's record, result, stderr and exit
@@ -426,6 +446,7 @@ mod tests {
             launched_at: 1_000,
             actor: false,
             resume: None,
+            heartbeat: None,
         }
     }
 
@@ -642,5 +663,28 @@ mod tests {
         assert!(read.records.is_empty(), "{:?}", read.records);
         assert_eq!(read.skipped.len(), 3, "{:?}", read.skipped);
         assert!(!is_session_id(&escaping.session));
+    }
+
+    #[test]
+    fn a_heartbeat_round_trips_and_an_older_record_reads_without_one() {
+        let dir = greenlift_core::test_support::short_temp_dir("launch-heartbeat");
+        let launches = dir.join("launches");
+        let mut beating = record(Some(7));
+        write(&launches, &beating).expect("write");
+        let text = std::fs::read_to_string(record_path(&launches, SESSION)).expect("read");
+        assert!(!text.contains("heartbeat"), "no field when None: {text}");
+        beating.heartbeat = Some(Heartbeat {
+            tool: "Bash (Run the suite)".into(),
+            at: 900,
+        });
+        write(&launches, &beating).expect("rewrite");
+        let read = read_programme(&launches, "k", "p").expect("read");
+        assert_eq!(read.records, vec![beating.clone()]);
+        assert_eq!(read.records[0].version, RECORD_VERSION);
+        let older = r#"{"version":1,"repo":"a","repo_key":"k","slug":"p","ticket":"t","session":"s","driver":"d","pid":null,"started":null,"launcher_pid":null,"launched_at":1}"#;
+        let parsed: LaunchRecord = serde_json::from_str(older).expect("older record");
+        assert_eq!(parsed.heartbeat, None);
+        let line = beating.heartbeat.expect("set").line(900 + 125);
+        assert_eq!(line, "Bash (Run the suite), 2 min ago");
     }
 }

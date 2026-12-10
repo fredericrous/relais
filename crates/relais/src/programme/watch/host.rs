@@ -6,6 +6,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use super::{is_uuid, Argv, RegistryAnswer};
+use crate::programme::launch::record::Heartbeat;
 
 /// How long one `pgrep` may take before it is killed and read as no
 /// answer.
@@ -269,8 +270,76 @@ pub fn transcript_cwd_at(main: &Path) -> Option<PathBuf> {
 }
 
 /// The `cwd` of the last JSON line naming one, in the last `cap` bytes of
-/// `path`. The first line of a cut tail is partial and skipped.
+/// `path`.
 fn tail_cwd(path: &Path, cap: u64) -> Option<PathBuf> {
+    tail_find(path, cap, |entry| {
+        entry
+            .get("cwd")?
+            .as_str()
+            .filter(|cwd| !cwd.is_empty())
+            .map(PathBuf::from)
+    })
+}
+
+/// The session's last tool call in the last [`TRANSCRIPT_TAIL_BYTES`] of its
+/// main transcript `main` (follow-ups f69): its label (see [`tool_label`])
+/// and when it ran, from the line's `timestamp`, else the transcript's
+/// mtime. `None` with no transcript or no tool call in the tail.
+pub fn transcript_last_tool(main: &Path) -> Option<Heartbeat> {
+    let (tool, at) = tail_find(main, TRANSCRIPT_TAIL_BYTES, |entry| {
+        let content = entry.get("message")?.get("content")?.as_array()?;
+        let call = content
+            .iter()
+            .rev()
+            .find(|part| part.get("type").and_then(|kind| kind.as_str()) == Some("tool_use"))?;
+        let at = entry
+            .get("timestamp")
+            .and_then(|stamp| stamp.as_str())
+            .and_then(|stamp| chrono::DateTime::parse_from_rfc3339(stamp).ok())
+            .map(|time| time.timestamp());
+        Some((tool_label(call)?, at))
+    })?;
+    let at = at.or_else(|| transcript_mtime(main))?;
+    Some(Heartbeat { tool, at })
+}
+
+/// The longest label [`tool_label`] gives, in characters.
+pub const TOOL_LABEL_CHARS: usize = 60;
+
+/// A tool call's label: its name, then ` (<description>)` for a call whose
+/// input carries a `description` (`Bash`, `Agent`, `Task`), cut to
+/// [`TOOL_LABEL_CHARS`] characters ending `…`, control characters dropped.
+/// Never any other input: a command can carry a token.
+fn tool_label(call: &serde_json::Value) -> Option<String> {
+    let name = call.get("name")?.as_str()?;
+    let description = matches!(name, "Bash" | "Agent" | "Task")
+        .then(|| call.get("input")?.get("description")?.as_str())
+        .flatten()
+        .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|text| !text.is_empty());
+    let label = match description {
+        Some(text) => format!("{name} ({text})"),
+        None => name.to_string(),
+    };
+    let label = crate::programme::launch::printable(&label);
+    if label.is_empty() {
+        return None;
+    }
+    if label.chars().count() <= TOOL_LABEL_CHARS {
+        return Some(label);
+    }
+    let kept: String = label.chars().take(TOOL_LABEL_CHARS - 1).collect();
+    Some(format!("{}…", kept.trim_end()))
+}
+
+/// The last value `find` gives, reading the JSON lines of the last `cap`
+/// bytes of `path` from the end: the one tail reader of a transcript. The
+/// first line of a cut tail is partial and skipped.
+fn tail_find<T>(
+    path: &Path,
+    cap: u64,
+    mut find: impl FnMut(&serde_json::Value) -> Option<T>,
+) -> Option<T> {
     use std::io::{Read, Seek, SeekFrom};
     let mut file = std::fs::File::open(path).ok()?;
     let len = file.metadata().ok()?.len();
@@ -285,11 +354,7 @@ fn tail_cwd(path: &Path, cap: u64) -> Option<PathBuf> {
     }
     lines.iter().rev().find_map(|line| {
         let entry: serde_json::Value = serde_json::from_str(line).ok()?;
-        entry
-            .get("cwd")?
-            .as_str()
-            .filter(|cwd| !cwd.is_empty())
-            .map(PathBuf::from)
+        find(&entry)
     })
 }
 
@@ -428,5 +493,75 @@ mod tests {
             "a subagent file is not a session"
         );
         assert_eq!(transcript_mtime(&main), Some(NOW - 60));
+    }
+
+    fn tool_line(name: &str, input: serde_json::Value, stamp: &str) -> String {
+        serde_json::json!({
+            "type": "assistant",
+            "timestamp": stamp,
+            "message": {"content": [
+                {"type": "text", "text": "x"},
+                {"type": "tool_use", "name": name, "input": input},
+            ]},
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn the_last_tool_call_is_named_with_its_description_and_time() {
+        let dir = greenlift_core::test_support::temp_dir("watch-last-tool");
+        let main = dir.join(format!("{S}.jsonl"));
+        let lines = [
+            tool_line(
+                "Read",
+                serde_json::json!({"file_path": "/a"}),
+                "2026-12-10T10:00:00Z",
+            ),
+            tool_line(
+                "Bash",
+                serde_json::json!({"command": "cargo test", "description": "Run the\nsuite"}),
+                "2026-12-10T10:05:00.123Z",
+            ),
+            r#"{"type":"user","message":{"content":[{"type":"tool_result"}]}}"#.to_string(),
+            "not json".to_string(),
+        ];
+        std::fs::write(&main, lines.join("\n")).unwrap();
+        let beat = transcript_last_tool(&main).expect("a heartbeat");
+        assert_eq!(beat.tool, "Bash (Run the suite)");
+        assert_eq!(beat.at, 1_796_897_100);
+        assert_eq!(transcript_last_tool(&dir.join("missing.jsonl")), None);
+        std::fs::write(&main, r#"{"type":"user","cwd":"/x"}"#).unwrap();
+        assert_eq!(transcript_last_tool(&main), None, "no tool call yet");
+    }
+
+    #[test]
+    fn a_label_never_carries_the_command_and_is_cut_by_characters() {
+        let token = "ghp_secret123";
+        let long = "é".repeat(70);
+        let call = serde_json::json!({
+            "name": "Bash",
+            "input": {"command": format!("curl -H {token}"), "description": long},
+        });
+        let label = tool_label(&call).expect("label");
+        assert!(!label.contains(token), "{label}");
+        assert_eq!(label.chars().count(), TOOL_LABEL_CHARS);
+        assert!(label.ends_with('…'), "{label}");
+        assert!(label.starts_with("Bash (é"), "{label}");
+        let read = serde_json::json!({"name": "Read", "input": {"description": "kept out", "file_path": "/etc/x"}});
+        assert_eq!(tool_label(&read).as_deref(), Some("Read"));
+        let escape =
+            serde_json::json!({"name": "Bash", "input": {"description": "a\u{1b}[31mred"}});
+        assert_eq!(tool_label(&escape).as_deref(), Some("Bash (ared)"));
+    }
+
+    #[test]
+    fn a_tool_line_with_no_timestamp_takes_the_transcript_mtime() {
+        let dir = greenlift_core::test_support::temp_dir("watch-last-tool-mtime");
+        let main = dir.join(format!("{S}.jsonl"));
+        let line = serde_json::json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Edit", "input": {}}]}});
+        std::fs::write(&main, line.to_string()).unwrap();
+        let beat = transcript_last_tool(&main).expect("a heartbeat");
+        assert_eq!(beat.tool, "Edit");
+        assert_eq!(Some(beat.at), transcript_mtime(&main));
     }
 }

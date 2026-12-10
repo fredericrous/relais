@@ -1481,6 +1481,7 @@ mod tests {
                 launched_at: 0,
                 actor: false,
                 resume: None,
+                heartbeat: None,
             },
         )
         .expect("record");

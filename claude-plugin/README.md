@@ -99,7 +99,7 @@ does **not** type-check `register.ts`; the tests carry the behaviour.
   map logic. That call runs on events only (never polled), outside the 100 ms
   flush and bounded at 5 s: at `session.start`, after `/clear`, `/resume` and
   `/branch`, and after a main-chain Bash call naming `relais programme claim`,
-  `release` or `next`. Each reply is bound to the session that asked and to
+  `release`, `next` or `launch`. Each reply is bound to the session that asked and to
   the newest read; an older one is dropped. After a `/clear`, the
   successor's read passes `--previous <session>`, so the view can still name
   a `handoff` claim of the ended session; nothing takes it over. An older
@@ -108,6 +108,22 @@ does **not** type-check `register.ts`; the tests carry the behaviour.
   again; exit 1 keeps the last view with one dim note. The first read of a
   session opens the pane unasked; the status line carries `▶ <slug>
   <ticket>` when no run is live.
+- **Launched tickets.** Under the window, or alone when the session holds
+  no ticket, the pane draws the tickets `relais programme launch` started:
+  `launches <slug> · as of HH:MM`, then one row per ticket, running first,
+  at most 4 then `+N more`: `⇢ <id> running · <last tool> at HH:MM` (the
+  session's last tool call, read from its transcript by relais), or the
+  `done`/`held` report, the `ended` reason, `unrecorded`. A short pane keeps
+  one summary row, `launches: 2 running · 1 done · as of HH:MM`. They come
+  from `relais programme launches <slug> --json --no-fetch [--dir D]`, read
+  on the same events as the view and after a main-chain `relais programme
+  launch`, `launches`, `wait` or `drive` command: never on a timer, so a
+  clock time, not an age, says how old a row is. The slug and an absolute
+  `--dir` come from the last such command (kept across a `/clear`), else
+  from the view. A failed read keeps the rows beside `launches may be
+  stale · relais programme launches <slug>`; an older relais gives one dim
+  row, `launch rows need a newer relais · relais install`, and is not asked
+  again.
   A session with no claim gets no new row. Under row pressure the window
   shrinks to head, current and counts, then to the current row.
 - **Before /clear.** After a `/clear` the pane shows what the ended

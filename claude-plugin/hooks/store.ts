@@ -8,7 +8,7 @@ import type { RunModel } from './timeline.ts'
 import { createRouterMemory, type RouterMemory } from './router.ts'
 import type { TranscriptState } from './transcript.ts'
 import { createQuietMemory, type QuietMemory } from './quiet.ts'
-import type { ProgrammeView } from './map.ts'
+import type { LaunchesShown, ProgrammeView } from './map.ts'
 
 // What the pane shows: the runs, one agent's transcript, or the pre-clear tail.
 export type Shown =
@@ -70,6 +70,24 @@ export type ProgrammeMemory = {
   opened: Set<string>
   // The session a /clear just ended: `--previous` for its successor.
   previous: string | undefined
+  // The launched tickets of a programme (follow-ups f69).
+  launches: LaunchesMemory
+}
+
+// Which programme's launches to read: from the last launch, launches, wait
+// or drive command; `dir` absolute, or none for the session's directory.
+export type LaunchTarget = { slug: string; dir: string | undefined }
+
+export type LaunchesMemory = {
+  // Its own read numbers: a launches reply never drops the view's.
+  seq: number
+  newest: number
+  target: LaunchTarget | undefined
+  // The rows last read, for `key` (slug and dir), and a dim note.
+  shown: (LaunchesShown & { key: string }) | undefined
+  note: string | undefined
+  // An older relais has no `launches --json`: never read again.
+  isOlder: boolean
 }
 
 export type TailMessage = { role: 'user' | 'assistant'; text: string }
@@ -262,6 +280,7 @@ export const createStore = (): Store => ({
     isOlder: false,
     opened: new Set(),
     previous: undefined,
+    launches: { seq: 0, newest: 0, target: undefined, shown: undefined, note: undefined, isOlder: false },
   },
   liveTail: undefined,
   clearTail: undefined,

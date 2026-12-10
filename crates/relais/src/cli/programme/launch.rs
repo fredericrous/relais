@@ -4,14 +4,15 @@
 //! read live in [`relais::programme::launch`]; this file holds the claim
 //! steps and what the command prints.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use relais::programme::claim;
-use relais::programme::launch::record::{self, LaunchRecord, RECORD_VERSION};
+use relais::programme::launch::record::{self, Heartbeat, LaunchRecord, RECORD_VERSION};
 use relais::programme::launch::{
     self as session, BriefFacts, ClaudeCode, Launch, Launcher, HEARTBEAT, POLL,
 };
+use relais::programme::watch::transcript_last_tool;
 use relais::shared_state::SharedState;
 use serde_json::json;
 
@@ -142,6 +143,7 @@ impl Target<'_> {
             launched_at: now,
             actor: self.actor,
             resume: self.actor.then(|| actor_resume(session)).flatten(),
+            heartbeat: None,
         }
     }
 }
@@ -472,8 +474,8 @@ fn run(
             return Ok(CliOutcome::OperationalFailure);
         }
     };
+    let mut started = target.record(session_id, now);
     if let Some(pid) = running.pid() {
-        let mut started = target.record(session_id, now);
         started.pid = Some(pid);
         started.started = greenlift_core::procs::start_time(pid);
         write_record(launches, &started);
@@ -497,8 +499,10 @@ fn run(
         }
         return Ok(CliOutcome::Accepted);
     }
+    let mut pulse = Pulse::new(started);
     let waited = session::wait(&mut *running, POLL, HEARTBEAT, &mut |waited| {
-        still_running(id, session_id, waited);
+        let heartbeat = pulse.beat(launches);
+        still_running(id, session_id, waited, heartbeat.as_ref());
     });
     let ended = match waited {
         Ok(ended) => ended,
@@ -546,12 +550,101 @@ pub(super) fn settle(ending: session::SessionResult, exit: Option<i32>) -> sessi
     }
 }
 
-/// The heartbeat of a wait, on stderr.
-pub(super) fn still_running(id: &str, session_id: &str, waited: std::time::Duration) {
+/// The heartbeat of a wait, on stderr, with the session's last tool call
+/// when one was read.
+pub(super) fn still_running(
+    id: &str,
+    session_id: &str,
+    waited: std::time::Duration,
+    heartbeat: Option<&Heartbeat>,
+) {
     eprintln!(
-        "relais: still running: {id} {session_id} ({} min)",
-        waited.as_secs() / 60
+        "{}",
+        still_running_line(id, session_id, waited, heartbeat, now_unix())
     );
+}
+
+/// `relais: still running: <id> <session> (<n> min)[; last: <label>, <m> min ago]`.
+pub(super) fn still_running_line(
+    id: &str,
+    session_id: &str,
+    waited: std::time::Duration,
+    heartbeat: Option<&Heartbeat>,
+    now: i64,
+) -> String {
+    let last = heartbeat
+        .map(|beat| format!("; last: {}", beat.line(now)))
+        .unwrap_or_default();
+    format!(
+        "relais: still running: {id} {session_id} ({} min){last}",
+        waited.as_secs() / 60
+    )
+}
+
+/// The session's last tool call, read for a wait (follow-ups f69): the
+/// transcript is looked up until found, then kept, so a beat walks the
+/// projects directory only while the session has none yet.
+pub(super) struct Transcript {
+    session: String,
+    path: Option<PathBuf>,
+}
+
+impl Transcript {
+    pub(super) fn new(session: &str) -> Self {
+        Self {
+            session: session.to_string(),
+            path: None,
+        }
+    }
+
+    /// The last tool call, or `None` with no transcript or none yet.
+    pub(super) fn last_tool(&mut self) -> Option<Heartbeat> {
+        if self.path.is_none() {
+            let projects = greenlift_core::paths::claude_projects_dir().ok()?;
+            self.path = greenlift_core::paths::find_transcript(&projects, &self.session);
+        }
+        transcript_last_tool(self.path.as_deref()?)
+    }
+}
+
+/// The waiting launch's beat: reads the heartbeat and rewrites the record
+/// with it, pid and start token kept. A failed write warns once.
+struct Pulse {
+    record: LaunchRecord,
+    transcript: Transcript,
+    warned: bool,
+}
+
+impl Pulse {
+    fn new(record: LaunchRecord) -> Self {
+        let transcript = Transcript::new(&record.session);
+        Self {
+            record,
+            transcript,
+            warned: false,
+        }
+    }
+
+    fn beat(&mut self, launches: &Path) -> Option<Heartbeat> {
+        let heartbeat = self.transcript.last_tool();
+        if heartbeat.is_some() && heartbeat != self.record.heartbeat {
+            self.record.heartbeat = heartbeat.clone();
+            self.write(launches);
+        }
+        heartbeat
+    }
+
+    fn write(&mut self, launches: &Path) {
+        if let Err(error) = record::write(launches, &self.record) {
+            if !self.warned {
+                self.warned = true;
+                eprintln!(
+                    "relais: warning: could not write the heartbeat to {}: {error}; the wait goes on",
+                    record::record_path(launches, &self.record.session).display()
+                );
+            }
+        }
+    }
 }
 
 /// Who a session's end is about.
@@ -665,6 +758,79 @@ mod tests {
         assert_eq!(
             previous_holder(Some(&claim::Holder::Unreadable), "d"),
             Previous::Vanished
+        );
+    }
+
+    fn beat_record(session: &str) -> LaunchRecord {
+        LaunchRecord {
+            version: RECORD_VERSION,
+            repo: "alpha".into(),
+            repo_key: "k".into(),
+            slug: "p".into(),
+            ticket: "t2".into(),
+            session: session.into(),
+            driver: "d".into(),
+            pid: Some(4242),
+            started: Some("token".into()),
+            launcher_pid: Some(1),
+            launched_at: 1_000,
+            actor: false,
+            resume: None,
+            heartbeat: None,
+        }
+    }
+
+    #[test]
+    fn the_wait_beat_writes_the_heartbeat_and_keeps_the_pid() {
+        let session = "0a1b2c3d-0000-4000-8000-00000000beef";
+        let dir = greenlift_core::test_support::short_temp_dir("launch-beat");
+        let launches = dir.join("launches");
+        let transcript = dir.join(format!("{session}.jsonl"));
+        let line = serde_json::json!({
+            "type": "assistant",
+            "timestamp": "2026-12-10T10:05:00Z",
+            "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": "cargo test", "description": "Run the suite"}}]},
+        });
+        std::fs::write(&transcript, line.to_string()).expect("transcript");
+        let mut pulse = Pulse::new(beat_record(session));
+        pulse.transcript.path = Some(transcript);
+        let beat = pulse.beat(&launches).expect("a heartbeat");
+        assert_eq!(beat.tool, "Bash (Run the suite)");
+        let text =
+            std::fs::read_to_string(record::record_path(&launches, session)).expect("record");
+        let written: LaunchRecord = serde_json::from_str(&text).expect("parse");
+        assert_eq!(written.heartbeat, Some(beat.clone()));
+        assert_eq!(written.pid, Some(4242));
+        assert_eq!(written.started.as_deref(), Some("token"));
+        assert_eq!(
+            still_running_line("t2", session, std::time::Duration::from_secs(600), Some(&beat), beat.at + 180),
+            format!("relais: still running: t2 {session} (10 min); last: Bash (Run the suite), 3 min ago")
+        );
+        assert_eq!(
+            still_running_line("t2", session, std::time::Duration::from_secs(600), None, 0),
+            format!("relais: still running: t2 {session} (10 min)")
+        );
+    }
+
+    #[test]
+    fn a_failed_heartbeat_write_warns_once_and_the_wait_goes_on() {
+        let session = "0a1b2c3d-0000-4000-8000-00000000cafe";
+        let dir = greenlift_core::test_support::short_temp_dir("launch-beat-fail");
+        let blocked = dir.join("launches");
+        std::fs::write(&blocked, "a file, not a directory").expect("file");
+        let transcript = dir.join(format!("{session}.jsonl"));
+        let line = |name: &str| {
+            serde_json::json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": name, "input": {}}]}}).to_string()
+        };
+        std::fs::write(&transcript, line("Read")).expect("transcript");
+        let mut pulse = Pulse::new(beat_record(session));
+        pulse.transcript.path = Some(transcript.clone());
+        assert!(pulse.beat(&blocked).is_some());
+        assert!(pulse.warned);
+        std::fs::write(&transcript, line("Edit")).expect("transcript");
+        assert_eq!(
+            pulse.beat(&blocked).map(|beat| beat.tool).as_deref(),
+            Some("Edit")
         );
     }
 }
