@@ -11,7 +11,8 @@ repos = ["relais"]
 
 `relais programme frontier` treats an open ticket as in flight while a
 `prog/<slug>/<id>` branch exists, locally or on origin
-(`crates/relais/src/programme/load.rs:519-520`, `programme_cli.rs:317`).
+(`crates/relais/src/programme/load.rs:519-520`; the listing filter is
+`crates/relais/src/cli/programme.rs:317-320`).
 A branch whose work already merged keeps the ticket off the frontier
 forever. f28 sat 15 days this way: its branch only filed the ticket
 (#587, merged 2026-11-25 by a different sha, so `--is-ancestor` fails),
@@ -25,7 +26,8 @@ list the ticket as ready, or list it with the branch named as stale?
 ## Look at
 
 - `crates/relais/src/programme/load.rs` around 519, and how `in_flight`
-  reaches `frontier`, `launch` and `next` (`programme_cli.rs:317`).
+  reaches `frontier`, `launch` and `next` (`crates/relais/src/cli/programme.rs:317`;
+  covered by `tests/it/programme_cli.rs:317`).
 - How the branch's merge can be told without the network: an empty
   `git diff origin/main...<branch>` over the ticket's paths, or the
   branch tip's patch-id present on main; `gh` only as a fallback.

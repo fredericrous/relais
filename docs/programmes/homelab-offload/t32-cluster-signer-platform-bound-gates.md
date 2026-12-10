@@ -12,8 +12,8 @@ repos = ["decisions"]
 The person chose, 2026-12-10 (relais follow-ups f63, option b), that
 `cargo test` runs on the cluster and the in-cluster signer signs it as a
 platform-bound gate, so CI's `x86_64-linux` test leg skips on it. Today
-only `platform=any` gates go to the cluster: ADR-0069's context and this
-map's Destination say so, and `ci.cluster-attestation-signer` (head
+only `platform=any` gates go to the cluster: ADR-0069's context says so
+(the map's Destination was widened ahead of this ticket on 2026-12-10), and `ci.cluster-attestation-signer` (head
 ADR-0073) already makes the principal `cluster-signer@x86_64-linux`.
 
 Write the ADR that supersedes ADR-0073's `ci.cluster-attestation-signer`
