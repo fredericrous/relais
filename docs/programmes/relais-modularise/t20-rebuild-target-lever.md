@@ -44,7 +44,7 @@ not by expectation.
 
 ## Resolution
 
-gist: `debug = 0` in the dev profile is the one lever that brings both `verify/` and `runner/` under 10 s (est. 6.7 s and 7.4 s on a quiet host); the linker, `line-tables-only`, a further cut and narrowing `greenlift-core` do not.
+gist: `debug = 0` in the dev profile is the one lever that brings both `verify/` and `runner/` under 10 s (est. 6.7-9.7 s and 7.4 s on a quiet host); the linker, `line-tables-only`, a further cut and narrowing `greenlift-core` do not.
 
 Measured 2026-12-10 at origin/main fd3fb1528, in a scratch worktree, one warm target directory per lever (lever set by `CARGO_PROFILE_DEV_DEBUG` / `RUSTFLAGS`, so no lever rebuilt another's dependencies). Method: t18's, a comment line appended and `cargo build -p relais --tests --timings`, three samples per file, median. Two additions: an untimed settle build before each sample, so a sample rebuilds only its own edit, and the levers interleaved round by round, so load drift falls on all of them alike.
 
@@ -53,6 +53,8 @@ Measured 2026-12-10 at origin/main fd3fb1528, in a scratch worktree, one warm ta
 ### Where the time goes
 
 `--timings`, one sample per file, full jobs (seconds, at load 11-22):
+
+Units overlap (pipelined compilation), so their durations do not add up to the critical path.
 
 | Edit in | Units rebuilt (duration) | Critical path |
 | --- | --- | --- |
@@ -70,26 +72,28 @@ Medians of three, wall seconds at load 10-25, same run as `base` (core/policy ed
 | Lever | `runner/mod.rs` | vs base | `repo.rs` | vs base | est. quiet (runner / verify) |
 | --- | --- | --- | --- | --- | --- |
 | base (dev profile as is: `debug = 2`, incremental, 256 CGUs, Apple `ld`) | 24.6 (18.5-24.9) | — | 31.8 (21.9-41.1) | — | 10.2 / 11.4 (t18, measured) |
-| `debug = 0` | 17.9 (15.7-20.0) | −27 % | 18.6 (17.0-19.5) | −42 % | **7.4 / 6.7** |
+| `debug = 0` | 17.9 (15.7-20.0) | −27 % | 18.6 (17.0-19.5) | −42 % | **7.4 / 6.7-9.7**² |
 | `debug = "line-tables-only"` | 24.3 (18.5-26.0) | −1 % | 21.5 (19.6-24.6) | −32 % | 10.1 / 7.7 |
 | `ld64.lld` (Homebrew LLVM) | 25.2 (19.6-27.0) | +2 % | 26.1 (22.3-28.5) | −18 % | 10.4 / 9.4 |
 | `line-tables-only` + `ld64.lld` | 25.9 (21.7-41.7) | +5 % | 29.1 (22.4-29.6) | −8 % | 10.7 / 10.4 |
-| Proxy for a further cut: `runner`'s 27.5k test lines compiled out of lib (test)¹ | 25.8 vs 28.7 | −10 % | 32.6 vs 36.6 | −11 % | 9.2 / 10.1 |
+| Proxy for a further cut: `runner`'s 27.5k test lines compiled out of lib (test)¹ | 25.8 vs 28.7 | −10 % | 32.6 vs 36.6 | −11 % | 9.2 / 10.2 |
 | Floor: `cargo check -p relais --tests` (no codegen, no link) | 10.4 | −58 % | 11.6 | −64 % | 4.3 / 4.2 |
 
 ¹ Paired with its own `base` samples in a later, busier run, hence the different base figures.
 
-CPU seconds (user + system, less sensitive to load) agree on the order: `debug = 0` cut the build's CPU by 16 % on both files (65 → 54, 71 → 59); `lld` by 11-15 % on CPU but not on wall; `line-tables-only` by 3-11 %.
+² `repo.rs`'s base samples spread from 21.9 to 41.1 s, so its ratios are the least sure in the table: against base's lowest sample `debug = 0` gives 9.7 s, and at `runner`'s ratio 8.3 s. The same spread makes the `line-tables-only` and `lld` gains on `repo.rs` (−32 %, −18 %), against none on `runner`, more likely noise than a real difference: the relais units they act on are the same for both edits.
 
-Not tried, ruled out on the data:
+CPU seconds (user + system, less sensitive to load) agree on the order: `debug = 0` cut the build's CPU by 17 % on both files (65 → 54, 71 → 59); `lld` by 11-15 % on CPU but not on wall; `line-tables-only` by 3-11 %.
+
+Not built and sampled; ruled out on the data, or by expectation where marked:
 
 - **Narrowing `greenlift-core`'s public surface:** no core or policy unit rebuilds after a `runner` or `verify` edit (table above), so its effect on this target is zero. It would only touch the 17 s core/policy edits, which the target does not name.
 - **A further crate cut out of `relais`:** the relais units cost the same whether the edit is inside relais or in a crate below it (lib (test) 15-16 s either way), and `verify`, already cut, is the slower of the two. A cut that moves code *with its tests* out of relais shrinks lib (test), and the proxy measures the most that `runner`'s tests can give: about 10 %, after which bin (test) and bin become the critical path. Not enough alone.
-- **`codegen-units` / `incremental`:** dev already builds incrementally with 256 codegen units. The check floor (4.3 s quiet) leaves about 6 s of codegen and link per rebuild, and `debug = 0` already removes most of what is debuginfo in it; fewer units would only serialise what remains.
+- **`codegen-units` / `incremental` (by expectation, not measured):** dev already builds incrementally with 256 codegen units. The check floor (4.3 s quiet) leaves about 6 s of codegen and link per rebuild, and `debug = 0` already removes most of what is debuginfo in it; fewer units would only serialise what remains.
 
 ### Ruling
 
-`debug = 0` for the dev profile (which `cargo test` inherits) is the lever: it is the only one that moves both files by more than the 10 s gap, and its estimated quiet times (7.4 s `runner`, 6.7 s `verify`) leave room for noise. Its cost: test and debugger backtraces lose file and line numbers (function names stay; a panic's own `file:line` comes from `Location`, not debuginfo, and stays). `line-tables-only` keeps line numbers but only helps `verify`. `lld` is not worth a Homebrew-only linker in `.cargo/config.toml`.
+`debug = 0` for the dev profile (which `cargo test` inherits) is the lever: it is the only one that moves both files by more than the 10 s gap, and its estimated quiet times (7.4 s `runner`, 6.7-9.7 s `verify`) are under the target even at the least favourable base sample, though `verify` without much margin. Its cost: test and debugger backtraces lose file and line numbers (function names stay; a panic's own `file:line` comes from `Location`, not debuginfo, and stays). `line-tables-only` keeps line numbers, but its measured effect is mixed (none on `runner`; −32 % on `verify`, within that file's noise). `lld` is not worth a Homebrew-only linker in `.cargo/config.toml`.
 
 Because the host was never quiet, the ≤ 10 s claim is an estimate; the follow-up below confirms it.
 
