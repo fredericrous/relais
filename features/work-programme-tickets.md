@@ -148,6 +148,7 @@ code:
 - A launch on a paused map starts nothing and releases only the driver's own claim on the ticket.
 - A dead session's claims are freed only on request, as its SessionEnd would.
 - The check lists every problem in a map and its tickets, each with its file.
+- The check warns, and its exit code is unchanged, when an open dated ticket's `## Look at` names a path under `/tmp` and holds no filled `Before-count:` line.
 - The check refuses a `model_floor` other than haiku, sonnet or opus, and a `budget_downshift` other than never, on the line that sets it.
 - A map may name its goals, non-goals and stop conditions by id in an optional `## Goal anchor`; the check reports an item without an id, a repeated id and an anchor with no goal, each on its line, and a map without the anchor checks as before.
 - On a map with a goal anchor, the check refuses an open ticket that serves no goal, and any ticket whose `serves` names an id the anchor lacks or a non-goal or stop condition; a ticket carrying `serves` on a map without the anchor is refused.

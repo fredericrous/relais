@@ -478,7 +478,43 @@ fn check_warns_without_failing_on_an_open_afk_ticket_missing_a_section() {
 }
 
 #[test]
-fn check_does_not_warn_about_hitl_tickets() {
+fn check_warns_without_failing_on_a_dated_ticket_reading_tmp() {
+    let world = World::new("warn-tmp");
+    let dated = ticket("open", "[]", None, "Name of D", None)
+        .replace(
+            "blocked_by = []\n",
+            "blocked_by = []\ndue = \"2026-12-03\"\n",
+        )
+        .replace("The code.", "- `/tmp/x/waits.jsonl`: rows");
+    world.write("D.md", &dated);
+    let out = world.programme(&["check"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "");
+    assert_eq!(
+        text(&out.stderr),
+        format!(
+            "{}:16: warning: dated ticket (due 2026-12-03) reads `/tmp/x/waits.jsonl`, \
+             which a reboot empties; record `Before-count: <n> (<date>)` under `## Look at`\n",
+            world.dir().join("D.md").display()
+        )
+    );
+    let out = world.programme(&["check", "--json"]);
+    let found: serde_json::Value = serde_json::from_slice(&out.stdout).expect("json");
+    assert_eq!(found["problems"], serde_json::json!([]));
+    assert_eq!(found["warnings"].as_array().map(Vec::len), Some(1));
+    assert_eq!(found["warnings"][0]["line"], 16);
+
+    world.write(
+        "D.md",
+        &dated.replace("rows\n", "rows\n- Before-count: 23 (2026-12-01)\n"),
+    );
+    let out = world.programme(&["check"]);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(text(&out.stderr), "");
+}
+
+#[test]
+fn check_does_not_warn_about_missing_sections_on_hitl_tickets() {
     let world = World::new("nowarn");
     let bare = "+++\ntype = \"task\"\nmode = \"hitl\"\nstatus = \"open\"\nblocked_by = []\n+++\n# Name of D\n\n## Question\n\nWhich?\n";
     world.write("D.md", bare);

@@ -479,13 +479,30 @@ fn map_warnings(map: &MapDoc, tickets: &BTreeMap<String, Ticket>) -> Vec<Problem
     found
 }
 
-/// What is worth fixing but does not fail `check`: each open afk ticket
-/// without a `## Look at` or a `## Answer looks like` section, on its
-/// heading line.
+/// What is worth fixing but does not fail `check`: each open dated ticket
+/// whose `## Look at` names a temporary path and records no before-count,
+/// on that path's line (afk or hitl: a reboot empties `/tmp` for both); and
+/// each open afk ticket without a `## Look at` or a `## Answer looks like`
+/// section, on its heading line.
 pub fn warnings(map: &MapDoc, tickets: &BTreeMap<String, Ticket>) -> Vec<Problem> {
     let mut found = map_warnings(map, tickets);
     for ticket in tickets.values() {
-        if ticket.status != Status::Open || ticket.mode != Mode::Afk {
+        if ticket.status != Status::Open {
+            continue;
+        }
+        if let (Some(due), Some((line, path)), false) =
+            (ticket.due, &ticket.look_at_tmp, ticket.has_before_count)
+        {
+            found.push(problem(
+                ticket,
+                *line,
+                format!(
+                    "dated ticket (due {due}) reads `{path}`, which a reboot empties; \
+                     record `Before-count: <n> (<date>)` under `## Look at`"
+                ),
+            ));
+        }
+        if ticket.mode != Mode::Afk {
             continue;
         }
         for (present, title) in [
@@ -687,6 +704,8 @@ mod tests {
             has_question: true,
             has_look_at: false,
             has_answer_looks_like: false,
+            look_at_tmp: None,
+            has_before_count: false,
             has_resolution: status == Status::Closed,
             gist: None,
             status_line: 4,
@@ -841,6 +860,47 @@ mod tests {
                 ),
             ]
             .map(|(f, m)| (f.to_string(), m.to_string()))
+        );
+    }
+
+    #[test]
+    fn only_open_dated_tickets_reading_a_temporary_path_are_warned_about() {
+        let due = chrono::NaiveDate::from_ymd_opt(2026, 12, 3);
+        let reads_tmp = |id: &str, status: Status| {
+            let mut t = ticket(id, status, &[]);
+            t.has_look_at = true;
+            t.has_answer_looks_like = true;
+            t.due = due;
+            t.look_at_tmp = Some((12, "/tmp/x/waits.jsonl".to_string()));
+            t
+        };
+        let mut hitl = reads_tmp("B", Status::Open);
+        hitl.mode = Mode::Hitl;
+        let mut undated = reads_tmp("C", Status::Open);
+        undated.due = None;
+        let mut recorded = reads_tmp("E", Status::Open);
+        recorded.has_before_count = true;
+        let tickets = set(vec![
+            reads_tmp("A", Status::Open),
+            hitl,
+            undated,
+            reads_tmp("D", Status::Closed),
+            recorded,
+        ]);
+        let found: Vec<(String, usize, String)> = warnings(&MapDoc::default(), &tickets)
+            .into_iter()
+            .filter(|w| w.file != MAP_FILE)
+            .map(|w| (w.file, w.line, w.message))
+            .collect();
+        let message = "dated ticket (due 2026-12-03) reads `/tmp/x/waits.jsonl`, which a reboot \
+                       empties; record `Before-count: <n> (<date>)` under `## Look at`";
+        assert_eq!(
+            found,
+            [("A.md", 12, message), ("B.md", 12, message)].map(|(f, l, m)| (
+                f.to_string(),
+                l,
+                m.to_string()
+            ))
         );
     }
 
