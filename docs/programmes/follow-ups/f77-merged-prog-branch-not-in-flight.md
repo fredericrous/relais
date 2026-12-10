@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -39,3 +39,9 @@ list the ticket as ready, or list it with the branch named as stale?
 A change with a test: an open ticket whose `prog/` branch carries no diff
 against origin/main reads as ready (or is named stale in the JSON row), and
 a branch with unmerged work still holds it in flight.
+
+## Resolution
+
+gist: a `prog/` branch whose own commits are already on origin's default branch no longer holds its open ticket in flight; it lists as ready.
+
+A ref counts as merged when it has commits past the default ref and `git merge-tree --write-tree` of it into that ref gives the ref's own tree, which holds for a squash or rebase merge and needs no network. A merge-commit or fast-forward merge puts the tip on the ref and still reads as a fresh claim. A branch with no commit of its own (a fresh claim) and a branch with unmerged work still hold the ticket. Test: `a_prog_branch_whose_work_is_on_the_default_branch_holds_no_ticket`.
