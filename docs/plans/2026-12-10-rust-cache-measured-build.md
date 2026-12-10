@@ -1,0 +1,93 @@
+---
+status: active
+branch: prog/homelab-offload/t33-rust-cache-measured-build
+repos: [relais, homelab]
+adrs: []
+ticket: relais:homelab-offload/t33-rust-cache-measured-build
+plan-id: p-01M9GZPGMWYMCY711NHDA54VEH
+---
+# Rust cache measured build
+
+## Review panel
+
+👉 **Decide:** none — approve if a plain nginx caching proxy is acceptable for the cargo mirror.
+📍 relais, homelab · 3 phases · 2 PRs · next: Phase 1 (proxy, egress). Panel: backend, platform (sonnet-5-5).
+**Changed by review:** both CNPs get port 8080 and the proxy label in the deny list; nginx bound, lock and stale rules; checkout goes by `kubectl cp`.
+**Verdicts:** 2 approve-with-changes, round 2 approve-with-changes; 5 carried; words 424 → 596 (×1.41, fixes to wrong or unverifiable statements); remove 0, merge 0.
+
+📄 Full reviews: [2026-12-10-rust-cache-measured-build.reviews.md](2026-12-10-rust-cache-measured-build.reviews.md)
+
+## Picture
+
+```
+ gate pod (wk-3, greengate-gates)
+   cargo --> crates.packages.svc:8080 (nginx cache, local-path PVC)
+                 |--> index.crates.io / static.crates.io (only this pod)
+   target/ on gate-cache-N (local-path, no OSD I/O)
+```
+
+The picture shows a gate pod fetching crates only through the proxy and keeping its build output on wk-3's local disk.
+
+## Goal
+
+Deploy t31's chosen cache (a cargo registry proxy plus a per-slot `target/`
+volume on wk-3's local-path disk) in the homelab, give the gate-runner image
+the pinned Rust toolchain, and measure relais's `cargo test` cold and warm in
+a wk-3 pod against the laptop and CI's Linux leg. The measured table and the
+verdict on t34 go into t33's Resolution.
+
+## Non-goals
+
+- No gate runs on the cluster yet (t32 and t34).
+- No sccache, no Argo artifact repository (t31 rejected them for now).
+- No change to the laptop's gates.
+
+## Code review
+
+- relais: none — a docs-only change to one ticket file.
+- homelab: platform (Kubernetes manifests, Cilium policy, Dockerfile)
+
+## Behaviour
+
+- `crates.packages.svc:8080` serves a cargo sparse index and `.crate` files,
+  caching both on a local-path volume bounded by nginx `max_size` and `inactive` (local-path does not enforce the PVC size), with requests and limits set; only that Deployment reaches
+  `index.crates.io` and `static.crates.io`. It uses `proxy_cache_lock`, `proxy_cache_use_stale`, a short TTL for index files and a long one for `.crate` files, and logs `$upstream_cache_status`. The Deployment is pinned to talos-wk-3-gpu by nodeSelector with `strategy: Recreate`, since its local-path PVC binds to one node; a wk-3 outage takes the rebuildable cache offline, accepted.
+- Gate pods in `greengate-gates` may reach that one proxy and nothing else new: in BOTH CiliumNetworkPolicies (Job lane and Workflow lane) port 8080 is added to the packages allow, and the proxy's `app` label is added to the `NotIn [verdaccio, proxpi]` packages deny, since the deny beats the allow.
+- The gate-runner image carries rustc/cargo/rustfmt/clippy `1.94.1`, `gcc`
+  and a cargo `config.toml` replacing crates-io with the proxy (`sparse+http://`). The rustup-init sha256 is pinned, and `CARGO_HOME` is `/cache/cargo`, writable by uid 1000.
+- A pod on wk-3 with an unused `gate-cache-N` volume runs relais's
+  `cargo test` offline apart from the proxy.
+
+## Phases
+
+- [ ] Phase 1 — proxy and egress in homelab:
+  `kubernetes/homelab/apps/packages/cratesproxy.yaml`,
+  `kubernetes/homelab/apps/packages/kustomization.yaml`,
+  `kubernetes/homelab/apps/greengate-gates/cilium-egress.yaml`
+- [ ] Phase 2 — toolchain in the image: `services/gate-runner/Dockerfile`,
+  `services/gate-runner/cargo-config.toml`
+- [ ] Phase 3 — measure in a wk-3 pod; write the Resolution:
+  `docs/programmes/homelab-offload/t33-rust-cache-measured-build.md`
+
+## Decision log
+
+- 2026-12-10 — cache validity: index paths about 5 minutes with use_stale and proxy_cache_lock, `.crate` files long-lived.
+
+- 2026-12-10 — proxy is nginx `proxy_cache` with a static `config.json`
+  whose `dl` points back at the proxy, because t31 left the software open and
+  no packaged registry was verified to proxy the sparse protocol.
+
+## Verification
+
+- Phase 1: `kustomize build` of both directories; after merge, `cargo fetch`
+  from a pod in `greengate-gates` through the proxy → crates arrive; a direct
+  fetch of `static.crates.io` from the same pod fails.
+- Phase 2: the build job's image builds; `rustc --version` is `1.94.1` in the
+  pod; `cargo test` runs without any download outside the proxy.
+- Phase 3: the relais checkout reaches the pod as a tarball (`kubectl cp`), since the pod has no git egress, and the pod is deleted afterwards; three runs per cell, relais commit recorded; first confirm Cargo.lock has only crates.io sources; then cold, warm (fresh checkout on the old `target/`), warm on a second
+  branch, laptop and CI Linux leg timed with the gate's argv `cargo test`;
+  pod CPU limit, `target/` size and cgroup `io.stat` recorded.
+
+## Outcome
+
+<!-- panel: repos=relais,homelab reviewers=backend,platform body-sha=e69f8c0dae23 -->
