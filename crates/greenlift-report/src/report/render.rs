@@ -37,33 +37,33 @@ impl Report {
         out.push('\n');
         if self.runs.is_empty() {
             out.push_str("no runs recorded in this window\n");
-            self.push_repair_lines(&mut out);
+            out.push_str(&self.repair_lines());
             out.push('\n');
             out.push_str(&self.harness.render());
             out.push_str(&self.auto_settled.render());
             out.push_str(&self.holdouts.render());
-            self.push_recipe_lines(&mut out);
-            self.push_orchestration_lines(&mut out);
+            out.push_str(&self.recipe_lines());
+            out.push_str(&self.orchestration_lines());
             return out;
         }
-        self.push_run_lines(&mut out);
+        out.push_str(&self.run_lines());
         out.push('\n');
-        self.push_run_totals(&mut out);
+        out.push_str(&self.run_totals());
         out.push('\n');
-        self.push_task_totals(&mut out);
-        self.push_open_decisions(&mut out);
+        out.push_str(&self.task_totals());
+        out.push_str(&self.open_decisions_lines());
         out.push_str(&self.decision_labels.lines());
         if let Some(cohort_report) = &self.cohorts {
             out.push_str(&cohort_report.render());
         }
-        self.push_repair_lines(&mut out);
+        out.push_str(&self.repair_lines());
         out.push('\n');
         out.push_str(&self.harness.render());
         out.push_str(&self.auto_settled.render());
         out.push_str(&self.holdouts.render());
-        self.push_recipe_lines(&mut out);
+        out.push_str(&self.recipe_lines());
         out.push('\n');
-        self.push_orchestration_lines(&mut out);
+        out.push_str(&self.orchestration_lines());
         out.push('\n');
         out.push_str(&self.enforcement.sentence);
         out.push('\n');
@@ -73,7 +73,8 @@ impl Report {
     /// One block per run of the window: its status, attempts, cost and
     /// models, its spend by phase, its last detail, and the unreviewed
     /// test-edit line when it has one.
-    fn push_run_lines(&self, out: &mut String) {
+    fn run_lines(&self) -> String {
+        let mut out = String::new();
         for run in &self.runs {
             out.push_str(&format!(
                 "{}  {:<16} attempts {:<3} {}  [{}]\n",
@@ -108,11 +109,13 @@ impl Report {
                 out.push_str(&format!("    {line}\n"));
             }
         }
+        out
     }
 
     /// The run figures: acceptance, total cost, cost per accepted run, what
     /// still stands, and the runs that stopped for a person or a review.
-    fn push_run_totals(&self, out: &mut String) {
+    fn run_totals(&self) -> String {
+        let mut out = String::new();
         out.push_str(&format!(
             "accepted: {} of {} runs ({})\n",
             self.accepted,
@@ -159,10 +162,12 @@ impl Report {
         if let Some(line) = reviews_not_had_line(&self.reviewer_launch_failures) {
             out.push_str(&line);
         }
+        out
     }
 
     /// The task figures, the primary metric among them.
-    fn push_task_totals(&self, out: &mut String) {
+    fn task_totals(&self) -> String {
+        let mut out = String::new();
         out.push_str(&format!(
             "tasks in window: {} ({} backfilled)\n",
             self.tasks.len(),
@@ -179,7 +184,7 @@ impl Report {
             "  judged by relais: {}, judged by a person: {}\n",
             self.accepted_tasks_by_relais, self.accepted_tasks_by_person
         ));
-        self.push_primary_metric(out);
+        out.push_str(&self.primary_metric());
         match self.cost_per_standing_change {
             Some(cost) => out.push_str(&format!(
                 "cost per standing change: {}\n",
@@ -193,11 +198,13 @@ impl Report {
                 self.pending_feedback
             ));
         }
+        out
     }
 
     /// The primary metric's line: cost per accepted task, with the feedback
     /// coverage and the never-shipped exclusion on the same line.
-    fn push_primary_metric(&self, out: &mut String) {
+    fn primary_metric(&self) -> String {
+        let mut out = String::new();
         let feedback_coverage = if self.accepted_tasks > 0 {
             format!(
                 "feedback {}/{} accepted tasks",
@@ -236,12 +243,14 @@ impl Report {
                 self.never_shipped_tasks
             )),
         }
+        out
     }
 
     /// The runs still waiting on a person's answer, when there are any.
-    fn push_open_decisions(&self, out: &mut String) {
+    fn open_decisions_lines(&self) -> String {
+        let mut out = String::new();
         if self.open_decisions.is_empty() {
-            return;
+            return out;
         }
         out.push('\n');
         out.push_str("open decisions (a person has not yet answered):\n");
@@ -254,25 +263,30 @@ impl Report {
                 decision.waited_seconds
             ));
         }
+        out
     }
+
     /// The repair section, on every render: one block per requested effort,
     /// the repairs' own verification kept apart from how their runs ended.
-    fn push_repair_lines(&self, out: &mut String) {
+    fn repair_lines(&self) -> String {
+        let mut out = String::new();
         out.push('\n');
         if self.repair_outcomes.is_empty() {
             out.push_str("repairs by requested effort: none in this window\n");
-            return;
+            return out;
         }
         out.push_str("repairs by requested effort:\n");
         for effort in &self.repair_outcomes {
             out.push_str(&effort.render());
         }
+        out
     }
 
     /// The `--by recipe` footer, on every such render — including the
     /// empty window: trial spend, which no cohort's figures include, and
     /// the sentence saying the cohorts are observational, not a comparison.
-    fn push_recipe_lines(&self, out: &mut String) {
+    fn recipe_lines(&self) -> String {
+        let mut out = String::new();
         if let Some(trial_spend) = &self.trial_spend {
             out.push('\n');
             out.push_str(&trial_spend.line());
@@ -282,12 +296,14 @@ impl Report {
             out.push_str(note);
             out.push('\n');
         }
+        out
     }
 
     /// Orchestration spend beside worker spend, on every render (SPEC
     /// §11) — including the empty-window early return above, so it is
     /// never silently omitted just because no run fell in the window.
-    fn push_orchestration_lines(&self, out: &mut String) {
+    fn orchestration_lines(&self) -> String {
+        let mut out = String::new();
         out.push_str(&format!(
             "orchestration (the orchestrating session's own spend): {}\n",
             cost_line(
@@ -328,6 +344,7 @@ impl Report {
         if let Some(timings) = &self.check_timings {
             out.push_str(&render_check_timings(timings));
         }
+        out
     }
 }
 
@@ -409,7 +426,7 @@ mod tests {
             retries: 0,
             ..stats.clone()
         };
-        let text = super::render_check_timings(&[stats, carried]);
+        let text = render_check_timings(&[stats, carried]);
         assert!(text.contains("  make build: 1 carried\n"), "{text}");
         assert_eq!(text.matches("carried").count(), 1, "{text}");
         assert!(!text.contains("make build: 1 run"), "{text}");
@@ -420,7 +437,7 @@ mod tests {
             ),
             "{text}"
         );
-        assert!(super::render_check_timings(&[]).contains("none recorded"));
+        assert!(render_check_timings(&[]).contains("none recorded"));
     }
 
     #[test]

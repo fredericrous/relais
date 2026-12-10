@@ -1,8 +1,10 @@
 //! `runs_report`: every ledger read the report makes, folded into a [`Report`].
 
+use greenlift_core::ids::{RunId, TaskId};
 use greenlift_core::lifecycle::{Reason, RunPurpose, State};
 use greenlift_core::money::{CostCompleteness, MicroUsd};
-use greenlift_ledger::{Ledger, TaskOrigin};
+use greenlift_ledger::{Ledger, LedgerError, TaskOrigin, TaskRow};
+use std::collections::BTreeMap;
 
 use super::cohort::{CohortReport, Cohorts, Dimension, RECIPE_OBSERVATIONAL_NOTE};
 use super::{auto_settled, decision_data::decision_labels, harness, holdouts, repairs};
@@ -28,10 +30,7 @@ use super::{
 /// person-approved run as relais-approved. The same same-state row
 /// defeated `decide --answer approve`'s gap check (#43) and the v6
 /// decision backfill (#44); this is the third reader to meet it.
-fn accepted_by_person(
-    ledger: &Ledger,
-    run_id: &greenlift_core::ids::RunId,
-) -> Result<bool, greenlift_ledger::LedgerError> {
+fn accepted_by_person(ledger: &Ledger, run_id: &RunId) -> Result<bool, LedgerError> {
     Ok(ledger
         .transitions(run_id)?
         .iter()
@@ -47,11 +46,7 @@ fn accepted_by_person(
         }))
 }
 
-fn spend_line(
-    ledger: &Ledger,
-    since: &str,
-    purpose: RunPurpose,
-) -> Result<SpendLine, greenlift_ledger::LedgerError> {
+fn spend_line(ledger: &Ledger, since: &str, purpose: RunPurpose) -> Result<SpendLine, LedgerError> {
     let (cost, cost_completeness, runs) = ledger.purpose_spend_since(since, purpose)?;
     Ok(SpendLine {
         cost,
@@ -65,7 +60,7 @@ fn spend_line(
 /// saying nothing about it, and the report still renders.
 fn review_facts(
     ledger: &Ledger,
-    run_id: &greenlift_core::ids::RunId,
+    run_id: &RunId,
 ) -> (
     Vec<String>,
     Option<bool>,
@@ -125,12 +120,13 @@ pub fn reviewer_failure_cause(detail: &str) -> &'static str {
 }
 
 /// The report of the runs and tasks of the window starting at `since`,
-/// grouped over `by` when given: a pure read of the ledger.
+/// grouped over `by` when given: a read of the ledger, with the decision
+/// labels' projection stamped at the current time.
 pub fn runs_report(
     ledger: &Ledger,
     since: &str,
     by: Option<Dimension>,
-) -> Result<Report, greenlift_ledger::LedgerError> {
+) -> Result<Report, LedgerError> {
     let (runs, window_runs) = run_lines(ledger, since)?;
     let accepted = runs.iter().filter(|run| run.status.is_accepted()).count();
     let standing = runs.iter().filter(|run| run.standing).count();
@@ -146,7 +142,7 @@ pub fn runs_report(
         .iter()
         .filter(|decision| runs.iter().any(|run| run.run_id == decision.run.as_str()))
         .count();
-    let (review_over_budget, reviewer_launch_failures) = review_stops(ledger, &runs)?;
+    let (review_over_budget, reviewer_launch_failures) = review_stops(ledger, &window_runs)?;
     let cost_completeness = CostCompleteness::worst(runs.iter().map(|run| run.cost_completeness));
     let cost_per_accepted = per(total_cost, accepted);
     let acceptance_rate = if runs.is_empty() {
@@ -216,7 +212,7 @@ pub fn runs_report(
 }
 
 /// Replay and live trial-arm spend in the window, for `--by recipe`.
-fn trial_spend(ledger: &Ledger, since: &str) -> Result<TrialSpend, greenlift_ledger::LedgerError> {
+fn trial_spend(ledger: &Ledger, since: &str) -> Result<TrialSpend, LedgerError> {
     Ok(TrialSpend {
         replay: spend_line(ledger, since, RunPurpose::Replay)?,
         live: spend_line(ledger, since, RunPurpose::TrialArm)?,
@@ -226,7 +222,7 @@ fn trial_spend(ledger: &Ledger, since: &str) -> Result<TrialSpend, greenlift_led
 fn orchestration_summary(
     ledger: &Ledger,
     since: &str,
-) -> Result<OrchestrationSummary, greenlift_ledger::LedgerError> {
+) -> Result<OrchestrationSummary, LedgerError> {
     let (cost, cost_completeness) = ledger.orchestration_spend_since(since)?;
     Ok(OrchestrationSummary {
         cost,
@@ -248,21 +244,17 @@ fn per(total: MicroUsd, count: usize) -> Option<MicroUsd> {
 }
 
 /// The window's runs with the status each ended in.
-type WindowRuns = Vec<(greenlift_core::ids::RunId, State)>;
+type WindowRuns = Vec<(RunId, State)>;
 
 /// The window's runs, one line each, and the status each ended in: what the
 /// repair, harness, auto-settle and holdout sections attribute to.
-fn run_lines(
-    ledger: &Ledger,
-    since: &str,
-) -> Result<(Vec<RunLine>, WindowRuns), greenlift_ledger::LedgerError> {
+fn run_lines(ledger: &Ledger, since: &str) -> Result<(Vec<RunLine>, WindowRuns), LedgerError> {
     // One pass over the window's outcomes instead of a `latest_outcome`
     // per accepted run: the rows are ordered oldest first, so the last
     // one written for a task is the one that stands. A task with no row
     // is absent from the map and counts as standing — absence of
     // feedback is never a negative label (SPEC §20).
-    let mut withdrawn_tasks: std::collections::BTreeMap<greenlift_core::ids::TaskId, bool> =
-        std::collections::BTreeMap::new();
+    let mut withdrawn_tasks: BTreeMap<TaskId, bool> = BTreeMap::new();
     for stored in ledger.outcomes_since(since)? {
         withdrawn_tasks.insert(stored.task_id, stored.outcome.kind.withdraws_acceptance());
     }
@@ -282,10 +274,10 @@ fn run_lines(
 
 fn run_line(
     ledger: &Ledger,
-    run_id: &greenlift_core::ids::RunId,
+    run_id: &RunId,
     status: State,
-    withdrawn_tasks: &std::collections::BTreeMap<greenlift_core::ids::TaskId, bool>,
-) -> Result<RunLine, greenlift_ledger::LedgerError> {
+    withdrawn_tasks: &BTreeMap<TaskId, bool>,
+) -> Result<RunLine, LedgerError> {
     let transitions = ledger.transitions(run_id)?;
     let attempts = ledger.attempt_count(run_id)?;
     let cost = ledger.run_cost(run_id)?;
@@ -331,13 +323,12 @@ fn run_line(
 /// and the reviews that could not be had, counted by cause.
 fn review_stops(
     ledger: &Ledger,
-    runs: &[RunLine],
-) -> Result<(usize, std::collections::BTreeMap<String, usize>), greenlift_ledger::LedgerError> {
+    window_runs: &WindowRuns,
+) -> Result<(usize, BTreeMap<String, usize>), LedgerError> {
     let mut review_over_budget = 0;
-    let mut reviewer_launch_failures = std::collections::BTreeMap::new();
-    for run in runs {
-        let transitions =
-            ledger.transitions(&greenlift_core::ids::RunId::from_stored(&run.run_id))?;
+    let mut reviewer_launch_failures = BTreeMap::new();
+    for (run_id, _) in window_runs {
+        let transitions = ledger.transitions(run_id)?;
         if transitions
             .iter()
             .any(|transition| transition.reason == Reason::ReviewOverBudget.as_str())
@@ -371,7 +362,7 @@ fn task_lines(
     ledger: &Ledger,
     since: &str,
     by: Option<Dimension>,
-) -> Result<(Vec<TaskLine>, Option<CohortReport>), greenlift_ledger::LedgerError> {
+) -> Result<(Vec<TaskLine>, Option<CohortReport>), LedgerError> {
     let mut tasks = Vec::new();
     let mut cohorts = by.map(Cohorts::new);
     for task_row in ledger.tasks_since(since)? {
@@ -386,9 +377,9 @@ fn task_lines(
 
 fn task_line(
     ledger: &Ledger,
-    task_row: &greenlift_ledger::TaskRow,
-    runs_of_task: &[greenlift_core::ids::RunId],
-) -> Result<TaskLine, greenlift_ledger::LedgerError> {
+    task_row: &TaskRow,
+    runs_of_task: &[RunId],
+) -> Result<TaskLine, LedgerError> {
     let mut accepted_task = false;
     let mut accepted_task_by_person = false;
     for run_id in runs_of_task {

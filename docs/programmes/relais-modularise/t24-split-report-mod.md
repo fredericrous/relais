@@ -52,18 +52,26 @@ New and kept modules, non-blank production lines (`production_lines` of
 | file | lines | what it hides |
 |---|---|---|
 | `report/mod.rs` | 173 | the module's face: re-exports, `Report` and its line types, `cost_line` |
-| `report/cohort.rs` | 606 | `CohortTaskRow`, `ArmSeen`, the replay tally, the rate arithmetic, the per-dimension key and run filter; callers see `Cohorts::{new, add_task, finish}` and `CohortReport::render` (`pub(super)`) |
-| `report/build.rs` | 375 | every ledger read: `runs_report` in passes (run lines, review stops, task spine, totals), `accepted_by_person`, `review_facts`, `spend_line` |
-| `report/render.rs` | 327 | the formatting helpers: `render` in sections, `render_check_timings`, `human_ms`, `truncate_chars`, `reviews_not_had_line` |
+| `report/cohort.rs` | 603 | `CohortTaskRow`, `ArmSeen`, the replay tally, the rate arithmetic, the per-dimension key and run filter; callers see `Cohorts::{new, add_task, finish}` and `CohortReport::render` (`pub(super)`) |
+| `report/build.rs` | 365 | every ledger read: `runs_report` in passes (run lines, review stops, task spine, totals), `accepted_by_person`, `review_facts`, `spend_line` |
+| `report/render.rs` | 343 | the formatting helpers: `render` in sections that each return their text, `render_check_timings`, `human_ms`, `truncate_chars`, `reviews_not_had_line` |
 
 Longest function now: `runs_report`, 87 non-blank lines (was about 377);
-`render` and its sections at most 48 (was about 265). The `cohort/replay.rs`
+`render` 38 and its sections at most 50 (was about 265). The `cohort/replay.rs`
 fallback was not needed.
 
 Waivers removed (all three, `holds-until: 2027-03-01`): the file waiver on
 `mod.rs:1`, the `runs_report` waiver (`mod.rs:994`) and the `render` waiver
 (`mod.rs:1374`). Every public item stays at `greenlift_report::report::`
 through re-exports.
+
+Behaviour: byte parity of `relais report` between `origin/main` and this
+branch, on one `sqlite3 .backup` snapshot of the real ledger (with its
+`registry/`), `--no-import` and a fixed `--since`: 19 pairs (the default
+report and every `--by` dimension, text and `--json`, plus an empty state
+directory). After normalising only the open decisions' clock-driven ages
+(`waiting Ns`, `waited_seconds`), stdout, stderr and exit status are
+identical. The snapshot's sha256 was unchanged after the runs.
 
 Tests: 84 before and after (`cargo test -p greenlift-report -- --list`).
 The rate tests and the unknown-bucket test moved to `cohort.rs`, the

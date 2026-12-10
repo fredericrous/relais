@@ -3,10 +3,12 @@
 
 use serde::Serialize;
 
+use greenlift_core::ids::RunId;
 use greenlift_core::lifecycle::{RunPurpose, State};
 use greenlift_core::money::{CostCompleteness, MicroUsd};
-use greenlift_ledger::{Ledger, RoutedBy};
+use greenlift_ledger::{Ledger, LedgerError, RoutedBy, TaskRow};
 use greenlift_policy::outcome::OutcomeKind;
+use std::collections::BTreeMap;
 
 use super::cost_line;
 
@@ -149,8 +151,7 @@ struct ReplayTally {
 /// presence: the two arms of one type stay apart.
 fn replay_arms(rows: &[CohortTaskRow]) -> Vec<ReplayArm> {
     use greenlift_ledger::{GroundTruthVerdict, TrialOutcome};
-    let mut by_arm: std::collections::BTreeMap<(&str, bool), ReplayArm> =
-        std::collections::BTreeMap::new();
+    let mut by_arm: BTreeMap<(&str, bool), ReplayArm> = BTreeMap::new();
     for trial in rows.iter().flat_map(|row| &row.replays) {
         let Some(outcome) = trial.outcome else {
             continue;
@@ -203,7 +204,7 @@ fn replay_tally(arms: &[ReplayArm]) -> ReplayTally {
 }
 
 fn arm_counts(rows: &[CohortTaskRow]) -> Vec<ArmCount> {
-    let mut by_tier: std::collections::BTreeMap<&str, ArmCount> = std::collections::BTreeMap::new();
+    let mut by_tier: BTreeMap<&str, ArmCount> = BTreeMap::new();
     for arm in rows.iter().flat_map(|row| &row.arms) {
         let count = by_tier.entry(&arm.tier).or_insert_with(|| ArmCount {
             tier: arm.tier.clone(),
@@ -392,8 +393,8 @@ pub struct CohortReport {
 fn cohort_key(
     ledger: &Ledger,
     dimension: Dimension,
-    task_row: &greenlift_ledger::TaskRow,
-) -> Result<String, greenlift_ledger::LedgerError> {
+    task_row: &TaskRow,
+) -> Result<String, LedgerError> {
     const UNKNOWN: &str = "unknown";
     Ok(match dimension {
         Dimension::Repository => task_row.repo_key.clone(),
@@ -434,10 +435,7 @@ fn cohort_key(
 }
 
 /// The arms a task's runs ran as, for `--by task-type`'s JSON.
-fn arms_seen(
-    ledger: &Ledger,
-    runs: &[greenlift_core::ids::RunId],
-) -> Result<Vec<ArmSeen>, greenlift_ledger::LedgerError> {
+fn arms_seen(ledger: &Ledger, runs: &[RunId]) -> Result<Vec<ArmSeen>, LedgerError> {
     let mut arms = Vec::new();
     for run in runs {
         let Some((_, tier)) = ledger.run_contract_and_tier(run)? else {
@@ -489,9 +487,9 @@ fn recipe_label(intent: Option<&serde_json::Value>, routed_by: Option<RoutedBy>)
 fn cohort_runs(
     ledger: &Ledger,
     dimension: Dimension,
-    task_row: &greenlift_ledger::TaskRow,
-    runs: &[greenlift_core::ids::RunId],
-) -> Result<Vec<greenlift_core::ids::RunId>, greenlift_ledger::LedgerError> {
+    task_row: &TaskRow,
+    runs: &[RunId],
+) -> Result<Vec<RunId>, LedgerError> {
     match dimension {
         Dimension::Recipe => {
             let trial_task = ledger.run_purpose(&task_row.first_run)? == Some(RunPurpose::TrialArm);
@@ -529,14 +527,14 @@ which tasks they received, so they are not a comparison between recipes; a compa
 /// a task to, so the per-task cohort row and the grouping stay here.
 pub(super) struct Cohorts {
     dimension: Dimension,
-    rows: std::collections::BTreeMap<String, Vec<CohortTaskRow>>,
+    rows: BTreeMap<String, Vec<CohortTaskRow>>,
 }
 
 impl Cohorts {
     pub(super) fn new(dimension: Dimension) -> Self {
         Self {
             dimension,
-            rows: std::collections::BTreeMap::new(),
+            rows: BTreeMap::new(),
         }
     }
 
@@ -545,9 +543,9 @@ impl Cohorts {
     pub(super) fn add_task(
         &mut self,
         ledger: &Ledger,
-        task_row: &greenlift_ledger::TaskRow,
-        runs_of_task: &[greenlift_core::ids::RunId],
-    ) -> Result<(), greenlift_ledger::LedgerError> {
+        task_row: &TaskRow,
+        runs_of_task: &[RunId],
+    ) -> Result<(), LedgerError> {
         let counted = cohort_runs(ledger, self.dimension, task_row, runs_of_task)?;
         let row = cohort_task_row(ledger, self.dimension, task_row, &counted)?;
         let key = cohort_key(ledger, self.dimension, task_row)?;
@@ -577,10 +575,7 @@ struct RunFlags {
     duration_seconds: Option<f64>,
 }
 
-fn run_flags(
-    ledger: &Ledger,
-    counted: &[greenlift_core::ids::RunId],
-) -> Result<RunFlags, greenlift_ledger::LedgerError> {
+fn run_flags(ledger: &Ledger, counted: &[RunId]) -> Result<RunFlags, LedgerError> {
     let mut flags = RunFlags {
         terminal: true,
         escalated: false,
@@ -611,8 +606,8 @@ fn run_flags(
 /// standing) on the replay's merit.
 fn accepted_and_outcome(
     ledger: &Ledger,
-    counted: &[greenlift_core::ids::RunId],
-) -> Result<(bool, Option<greenlift_ledger::StoredOutcome>), greenlift_ledger::LedgerError> {
+    counted: &[RunId],
+) -> Result<(bool, Option<greenlift_ledger::StoredOutcome>), LedgerError> {
     let mut accepted = false;
     let mut outcome: Option<greenlift_ledger::StoredOutcome> = None;
     for run_id in counted {
@@ -635,9 +630,9 @@ fn accepted_and_outcome(
 fn cohort_task_row(
     ledger: &Ledger,
     dimension: Dimension,
-    task_row: &greenlift_ledger::TaskRow,
-    counted: &[greenlift_core::ids::RunId],
-) -> Result<CohortTaskRow, greenlift_ledger::LedgerError> {
+    task_row: &TaskRow,
+    counted: &[RunId],
+) -> Result<CohortTaskRow, LedgerError> {
     let flags = run_flags(ledger, counted)?;
     let cost = ledger.runs_own_cost(counted)?;
     let cost_completeness = ledger.runs_cost_completeness(counted)?;
@@ -693,14 +688,15 @@ impl CohortReport {
     pub(super) fn render(&self) -> String {
         let mut out = format!("\nby {}:\n", self.dimension.as_str());
         for cohort in &self.cohorts {
-            cohort.push_lines(&mut out);
+            out.push_str(&cohort.lines());
         }
         out
     }
 }
 
 impl Cohort {
-    fn push_lines(&self, out: &mut String) {
+    fn lines(&self) -> String {
+        let mut out = String::new();
         out.push_str(&format!(
             "  {}  {} tasks, {} accepted, {} standing, {} in flight\n",
             self.key, self.tasks, self.accepted, self.standing, self.in_flight
@@ -754,6 +750,7 @@ impl Cohort {
                 ));
             }
         }
+        out
     }
 }
 
