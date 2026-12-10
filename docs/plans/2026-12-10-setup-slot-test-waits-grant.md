@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f54-heavy-setup-slot-test-flake
 repos: [relais]
 adrs: []
@@ -71,7 +71,7 @@ as it is.
 - relais: lang:rust (backend unix tui left out: one test's sleeper and budget only)
 
 ## Phases
-- [ ] Phase 1 — `crates/greenlift-verify/src/verify/heavy/tests.rs`: in
+- [x] Phase 1 — `crates/greenlift-verify/src/verify/heavy/tests.rs`: in
   `a_setup_takes_one_host_slot_for_all_its_steps`, a 20 ms real sleep
   after the release, `budgets_on(&clock, 300)`, a doc comment naming
   the cause, and a failure message on the admission-budget `assert_eq!`
@@ -96,6 +96,31 @@ as it is.
   workspace root: green.
 - The pre-commit and push gates: `cargo test --workspace` exits 0 and
   `cargo clippy --all-targets -- -D warnings` exits 0 with no warnings.
+
+## Outcome
+Observed (input → expected → actual):
+- Baseline, the harness with N = 8 on `origin/main` (523679f81) → red
+  sometimes → 2 of 8 red at the admission-budget assertion (`49.999s`
+  against `73s` and `62s`).
+- After, the harness with N = 16 → 0 red → 0 red and 16 `ok`. The binary
+  was built from the first edit (the 20 ms wait and the 300 s budget). The
+  later commits change only the assert message, the doc comment and the
+  `FLOCK_EXEC_POLL` const (the same 20 ms), so the behaviour is the same.
+- `cargo test -p greenlift-verify --lib -- verify::heavy::tests::setup_keeps_one_slot`
+  on 294343781 → all ok → exit 0, 8 passed, 0 failed.
+- The pre-commit gate on 343afd6ae and 294343781 → 29 checks passed, and
+  `cargo test` and `clippy` were deferred because the host was busy. They
+  run at the push gate (`amont land`) and on CI.
+- The follow-up `host_slots::the_dispatching_session_moves_its_relais_job_ahead_and_no_other_can`
+  (red in 6 of 8 before and 8 of 16 after) is in the inbox, line
+  aca9ab19, 2026-12-10.
+
+## Implementation review
+- implementation-review (opus): r1 approve-with-changes (42k, 34 s). Fixed:
+  the `holds-until:` marker and the one `FLOCK_EXEC_POLL` const. The
+  Phase tick and Outcome are in this commit. Delta approve-with-changes
+  (29k, 25 s), with those two closed here.
+- lang:rust (sonnet): r1 approve (40k, 13 s), with no findings.
 
 ## Decision log
 - 2026-12-10 — the real wait goes in this test's closure, not in
