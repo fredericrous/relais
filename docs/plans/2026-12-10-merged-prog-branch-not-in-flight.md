@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f77-merged-prog-branch-not-in-flight
 repos: [relais]
 adrs: []
@@ -20,6 +20,8 @@ A ref is merged when it has commits `base..ref` and `git merge-tree --write-tree
 
 `a_prog_branch_whose_work_is_on_the_default_branch_holds_no_ticket` in `tests/it/programme_cli.rs`: fresh branch in flight, unmerged work in flight, same change landed on main under another sha is ready.
 
+Observed: the test passed; the three frontier outputs were `["B"]`, `["B"]`, `["B","D"]`. Only a squash or rebase merge is detected.
+
 ## Code review
 
 Declared code review for relais: none — one read-only git helper and its test.
@@ -27,3 +29,7 @@ Declared code review for relais: none — one read-only git helper and its test.
 ## Decision log
 
 - No review panel: a ticket agent's small change; the push hook's implementation review still runs.
+
+## Implementation review
+
+- approve-with-changes: comment and gist overstated (fixed, `holds-until:` added), observed result recorded, read-only doc loosened; candidates fine.

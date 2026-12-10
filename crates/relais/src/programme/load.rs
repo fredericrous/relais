@@ -303,7 +303,7 @@ impl Programme {
     }
 
     /// Where each ticket stands, reading the branches from git and the
-    /// claims from `claims` as of `now`. Read-only: a claim store that cannot
+    /// claims from `claims` as of `now`. Writes no ref (`merge-tree` writes tree objects): a claim store that cannot
     /// be read marks nothing held and fails nothing, so a listing never goes
     /// blank over it.
     pub fn standings(
@@ -559,9 +559,12 @@ fn branch_tips(
 }
 
 /// Whether the branch `rev` carries commits of its own whose work `base`
-/// already holds: merging it into `base` changes nothing, however the PR
-/// merged (a squash gives another sha). A branch with no commit of its own
-/// is a fresh claim, not a merged one. Offline: git alone, no `gh`. A git
+/// already holds: merging it into `base` changes nothing, as after a squash or
+/// rebase merge (another sha). A branch with no commit of its own
+/// is a fresh claim, not a merged one.
+// holds-until: claims or `gh` tell a branch merged by merge commit or
+// fast-forward (its tip is on `base`) from a fresh claim.
+/// Offline: git alone, no `gh`. A git
 /// too old for `merge-tree --write-tree`, or a conflict, reads as not merged.
 fn branch_is_merged(
     gate: &Gate,
