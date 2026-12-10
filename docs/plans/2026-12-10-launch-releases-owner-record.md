@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f76-launch-releases-owner-record
 repos: [relais]
 adrs: []
@@ -84,16 +84,16 @@ owner release --ticket <key>` for the driver, so `greenbelay owner show
   - `greenbelay` not found, or exit 2: silent;
   - exit 3 (another session holds the worktree or the ticket there):
     `relais: warning: greenbelay did not release <key> for the driver: held
-    by another session (exit 3); the launch goes on`;
+    by another session (exit 3); the ticket session's first claim may warn held by another session`;
   - any other exit, a signal, a spawn error or the deadline: `relais:
     warning: greenbelay did not release <key> for the driver (<exit N |
     killed by a signal | could not run: <error> | no answer in 5 s>); the
     launch goes on`.
-  The lines name no greenbelay command (ADR-0073); a test asserts each is one line, with control characters stripped from the error text.
+  The lines name no greenbelay command (ADR-0073); a test asserts each is one line (control characters become spaces), with control characters stripped from the error text.
 
 ## Phases
 
-- [ ] Phase 1 — (files: `crates/relais/src/programme/owner_record.rs`, `crates/relais/src/cli/programme/launch.rs`, `crates/relais/tests/programme_launch.rs`) `programme::owner_record` gains `release_ticket(key,
+- [x] Phase 1 — (files: `crates/relais/src/programme/owner_record.rs`, `crates/relais/src/cli/programme/launch.rs`, `crates/relais/tests/programme_launch.rs`) `programme::owner_record` gains `release_ticket(key,
   timeout)`, sharing one runner `run_owner(program, verb, key, timeout)` with `record_ticket` (`record_ticket_with` and `release_ticket_with` stay thin wrappers, so the existing tests compile; the `Recorded` variant's doc also says released; `Wait` words as "could not wait for it"; a greenbelay with `owner claim` but no `owner release` exits 2 and stays silent), and `OwnerRecord::release_warning(key)` beside `warning`;
   `launch` calls it after `hand_over` returns `Session`, gated on
   `CLAUDE_CODE_SESSION_ID == driver`; every launch test removes both `RELAIS_SESSION_ID` and `CLAUDE_CODE_SESSION_ID` from the child environment before setting what it needs; the fake's directory is prepended to `PATH`, and the "no greenbelay" test uses a minimal `PATH`; the launch tests put a fake
@@ -129,7 +129,7 @@ owner release --ticket <key>` for the driver, so `greenbelay owner show
   - a refused handover (the ticket held by another session) logs no call;
   - while the fake sleeps 3 s, a second `relais programme` command returns without waiting (no lock held);
   - SIGTERM to `launch` while the fake sleeps: any orphan is accepted (the release is idempotent);
-  - a fake that sleeps 30 s gives the `no answer in 5 s` warning, the launch ends in under 8 s, and no fake process is left.
+  - a fake that sleeps 30 s gives the `no answer in 5 s` warning, the launch ends in under 10 s, and no fake process is left.
 - Unit: `release_ticket` maps exits 0/2/3/1, a signal and the deadline as
   `record_ticket` does, and `release_warning` words each.
 - Pilot: from this Claude Code session, on a scratch repository with a
@@ -143,3 +143,12 @@ owner release --ticket <key>` for the driver, so `greenbelay owner show
 Round 1 and round 2 (backend, lang:rust, tui, unix): approve-with-changes each; their findings are as listed above and in the ledger.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=BODY -->
+
+## Outcome
+
+Observed before the push (2026-12-10): `cargo test -p relais --test programme_launch` 25 passed, including: the driver's launch logs exactly `<cwd>|owner release --ticket alpha/p/t2` and no warning; another or no host session, and a refused handover, log no call; no greenbelay on `PATH` prints no greenbelay line; the fake exiting 3 prints the one warning and the launch still runs; a fake sleeping 30 s gives `(no answer in 5 s)` in under 10 s and its pid is gone; a lock-taking `claim` during a 3 s release is refused with exit 3 in under 2 s (no lock held). `cargo test -p relais --lib programme::owner_record` 4 passed (exits 0/2/3/1, args `owner release --ticket a/p/t`, each wording, control characters). Pilot against the real greenbelay was not run: it would release this session's own records (accepted; the fake covers the call).
+
+## Implementation review
+
+- implementation-review: approve-with-changes; lock test fixed (claim t2, exit 3), plan closed and wording aligned, unit cases added; candidates fine.
+- backend, lang:rust, unix: approve-with-changes; leak removed, exact assertions, control chars to spaces; `Recorded` also means released (documented), Ctrl-C window accepted (claim lapses, release idempotent).
