@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f59-dispatch-ledger-repos-key
 repos: [relais]
 adrs: []
@@ -57,5 +57,14 @@ of `adr-lint`: the checkout was renamed to `~/Developer/Perso/greenspotter`
   `adr-lint`, and the `amont-agent` line and the map-status warning remain.
 - `relais programme check docs/programmes/follow-ups` → exit 0, with f59
   closed (it guards the Resolution's front matter).
+
+## Outcome
+- `relais programme check docs/programmes/dispatch-and-ledger` → before: two problem lines (`amont-agent`, `adr-lint`); after: exit 2, one problem line (`amont-agent`) and the map-status warning. `adr-lint` gone.
+- `relais programme check docs/programmes/follow-ups` → exit 0, f59 closed.
+- Correction to the Non-goals: `amont-agent` does have a successor, `greenbelay` (decisions ADR-0076, `harness.bundle-names`). The inbox follow-up names it.
+
+## Implementation review
+- opus, round 1: approve-with-changes, 45k, 21 s. Fixed: Resolution names `greenbelay` as successor; observed results recorded.
+- opus, delta: approve, 17k, 14 s. Both resolved; Non-goal correction carried here in Outcome.
 
 <!-- panel: repos=relais adds= reviewers=backend body-sha=66a25578d852 -->
