@@ -14,7 +14,7 @@ use super::{
     VerificationReport,
 };
 
-// holds-until: 2027-03-01 (greenspotter-size, function 117 lines, limit 100) — moved whole by the t22 split; holds while `acceptance_gaps` stays one pass over the declared criteria, and ends when it gains an evidence kind
+// holds-until: 2027-03-01 — greenspotter-size: `acceptance_gaps` is 117 lines (limit 100), moved whole by the t22 split; holds while it stays one pass over the declared criteria, and ends when it gains an evidence kind
 /// Mandatory criteria whose declared evidence produced nothing to
 /// check: a gap in this same report, not a second acceptance path — the
 /// run is refused by the mechanism that already refuses gaps (SPEC §10).

@@ -180,7 +180,7 @@ fn retryable(outcome: &CheckOutcome, admission: &HeavyAdmission<'_>) -> bool {
     }
 }
 
-// holds-until: 2027-03-01 (greenspotter-size, function 219 lines, limit 100) — moved whole by the t22 split; holds while `run_attempt` stays one attempt's spawn-wait-record sequence, and ends when it gains a branch
+// holds-until: 2027-03-01 — greenspotter-size: `run_attempt` is 219 lines (limit 100), moved whole by the t22 split; holds while it stays one attempt's spawn-wait-record sequence, and ends when it gains a branch
 /// One run of one command: the body of [`run_observed_within`].
 fn run_attempt(run: ObservedRun<'_>) -> Result<CheckOutcome, VerifyError> {
     let ObservedRun {
