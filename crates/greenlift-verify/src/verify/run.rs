@@ -12,7 +12,10 @@ use greenlift_core::procs::Ended;
 use greenlift_core::protocol::{Event, Events};
 use greenlift_policy::policy::{CommandSpec, VerificationProfile};
 
-use super::*;
+use super::{
+    follow, parse_report, stamps, wall_clock, Ask, CheckEnd, CheckOutcome, CheckTiming,
+    HeavyAdmission, JunitArtifact, JunitReport, LeaseStop, VerifyError, HOST_SLOT_ENV,
+};
 
 /// Run one command against a directory, capturing the merged log to a file
 /// under `logs_dir`, hashing it, and enforcing a wall timeout. The log is
@@ -177,7 +180,7 @@ fn retryable(outcome: &CheckOutcome, admission: &HeavyAdmission<'_>) -> bool {
     }
 }
 
-// holds-until: 2027-03-01 — moved whole from verify/mod.rs by the t22 split; breaking `run_attempt` up is its own change
+// holds-until: 2027-03-01 (greenspotter-size, function 219 lines, limit 100) — moved whole by the t22 split; holds while `run_attempt` stays one attempt's spawn-wait-record sequence, and ends when it gains a branch
 /// One run of one command: the body of [`run_observed_within`].
 fn run_attempt(run: ObservedRun<'_>) -> Result<CheckOutcome, VerifyError> {
     let ObservedRun {
@@ -828,6 +831,7 @@ pub(super) fn repo_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
 mod tests {
     use super::*;
     use crate::verify::tests::*;
+    use crate::verify::TestOutcome;
 
     #[cfg(unix)]
     #[test]

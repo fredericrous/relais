@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use greenlift_core::acceptance::{AcceptanceEntry, Evidence};
 use greenlift_core::procs::Ended;
 
-use super::*;
+use super::{repo_command, stamps};
 
 /// The effective check inventory from `amont list --json`
 /// (envelope `amont-list-v1`). Parsed defensively: the envelope's `format`

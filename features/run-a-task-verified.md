@@ -55,10 +55,15 @@ code:
   - crates/relais/src/resume.rs
   - crates/relais/src/prune.rs
   - crates/greenlift-routing/src/trust.rs
+  - crates/greenlift-verify/src/verify/amont.rs
+  - crates/greenlift-verify/src/verify/baseline.rs
   - crates/greenlift-verify/src/verify/end.rs
   - crates/greenlift-verify/src/verify/follow.rs
   - crates/greenlift-verify/src/verify/junit.rs
   - crates/greenlift-verify/src/verify/mod.rs
+  - crates/greenlift-verify/src/verify/receipt.rs
+  - crates/greenlift-verify/src/verify/run.rs
+  - crates/greenlift-verify/src/verify/settle.rs
   - crates/greenlift-verify/src/verify/stamps.rs
   - crates/greenlift-verify/src/verify/terminal_tests.rs
   - crates/relais/src/cli/run.rs

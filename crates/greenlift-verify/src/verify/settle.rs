@@ -9,9 +9,12 @@ use greenlift_core::acceptance::{independent, AcceptanceEntry, Evidence};
 use greenlift_core::contract::Kind;
 use greenlift_policy::policy::{named_command, VerificationProfile};
 
-use super::*;
+use super::{
+    check_label, AttestError, CheckOutcome, HoldoutRun, HoldoutVerdict, JunitReport, TestOutcome,
+    VerificationReport,
+};
 
-// holds-until: 2027-03-01 — moved whole from verify/mod.rs by the t22 split; breaking `acceptance_gaps` up is its own change
+// holds-until: 2027-03-01 (greenspotter-size, function 117 lines, limit 100) — moved whole by the t22 split; holds while `acceptance_gaps` stays one pass over the declared criteria, and ends when it gains an evidence kind
 /// Mandatory criteria whose declared evidence produced nothing to
 /// check: a gap in this same report, not a second acceptance path — the
 /// run is refused by the mechanism that already refuses gaps (SPEC §10).
@@ -809,7 +812,10 @@ pub fn independence_summary(criteria: &[CriterionOutcome]) -> Option<Independenc
 
 #[cfg(test)]
 mod tests {
+    use crate::verify::{amont_gate_coverage, amont_gate_names, FixedAttest};
+    use greenlift_core::procs::Ended;
     use greenlift_policy::policy::CommandSpec;
+    use std::path::Path;
 
     use super::*;
     use crate::verify::tests::*;

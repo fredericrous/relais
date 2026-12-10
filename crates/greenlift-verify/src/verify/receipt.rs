@@ -8,7 +8,7 @@ use greenlift_core::contract::Kind;
 use greenlift_core::ids::canonical_json_hash;
 use greenlift_core::money::{CostCompleteness, MicroUsd};
 
-use super::*;
+use super::{CriterionOutcome, HoldoutRun, IndependenceSummary, VerificationReport};
 
 /// A runner receipt (SPEC §12). Written by the runner into the ledger and
 /// the run's artifact directory; a worker JSON document cannot impersonate
@@ -298,6 +298,7 @@ fn change_kind() -> Kind {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::verify::{independence_summary, CheckOutcome, CheckTiming};
 
     /// `run-65bea577a556f-f2bc`, verbatim.
     const PRE_FIELD_RECEIPT_1: &str = r#"{"run_id":"run-65bea577a556f-f2bc","candidate_sha":"345dd682748b54808465283a682415e95631b90a","base_sha":"7323b4423a7fc56b1eeffc3bab0d75257b36809f","contract_hash":"ede951fb37e8da587f264038e938afbbe66b59eb22449e999ef7c2f9c549d54d","policy_hash":"69e18988be2d101ac459ddb33bec0137e9c33788467239fb7398506411a3efc5","outcome":"accepted","verification":{"candidate_sha":"345dd682748b54808465283a682415e95631b90a","base_sha":"7323b4423a7fc56b1eeffc3bab0d75257b36809f","contract_hash":"ede951fb37e8da587f264038e938afbbe66b59eb22449e999ef7c2f9c549d54d","policy_hash":"69e18988be2d101ac459ddb33bec0137e9c33788467239fb7398506411a3efc5","checks":[{"label":"make@c1c4713f","argv":["make","check"],"exit":0,"timed_out":false,"log_path":"/Users/fredericrous/.local/state/relais/runs/run-65bea577a556f-f2bc/logs/attempt1-cmd0.log","log_sha256":"6fa3d38941fce387c373c4b90cab582437b7d5547c852b141d9db1d025b5e275"}],"gaps":[],"baseline_failures":[],"amont_bypasses":[],"amont_downgrades":[],"verification_inputs_changed":[],"integration_gaps":[],"baseline_cached":false},"models_used":["haiku"],"attempts":1,"cost_completeness":"actual","cost":138390}"#;

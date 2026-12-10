@@ -8,7 +8,7 @@ use greenlift_core::ids::sha256_hex;
 use greenlift_policy::policy::VerificationProfile;
 use greenlift_policy::tooling::{ProgramVersion, VersionUnknown};
 
-use super::*;
+use super::{CheckOutcome, JunitReport};
 
 /// The toolchain a profile's commands actually run on: for every program
 /// the argv names, where it resolved and what version it reports, plus
@@ -410,6 +410,8 @@ fn file_name_of(path: &str) -> String {
 mod tests {
     use super::*;
     use crate::verify::tests::*;
+    use crate::verify::CheckEnd;
+    use greenlift_core::procs::Ended;
 
     /// A base-check outcome whose log is a real file with its real hash.
     fn outcome_with_log(dir: &Path, name: &str, bytes: &[u8]) -> CheckOutcome {
