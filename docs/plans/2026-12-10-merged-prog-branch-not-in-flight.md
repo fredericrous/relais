@@ -1,0 +1,29 @@
+---
+status: active
+branch: prog/follow-ups/f77-merged-prog-branch-not-in-flight
+repos: [relais]
+adrs: []
+ticket: relais:follow-ups/f77-merged-prog-branch-not-in-flight
+plan-id: p-01M9GC3F77MERGEDPROGBRANCH
+---
+# A merged prog branch holds no ticket
+
+## Goal
+
+`branch_tips` (`crates/relais/src/programme/load.rs`) skips a `prog/<slug>/<id>` ref whose own commits are already in origin's default branch, so the open ticket reads ready, not in flight.
+
+## Design
+
+A ref is merged when it has commits `base..ref` and `git merge-tree --write-tree base ref` yields base's own tree: merging it changes nothing, whatever the merge style (squash included). A ref with no commit of its own is a fresh claim and stays in flight. Offline; no `gh`. No default ref, an old git or a conflict reads as not merged.
+
+## Verification
+
+`a_prog_branch_whose_work_is_on_the_default_branch_holds_no_ticket` in `tests/it/programme_cli.rs`: fresh branch in flight, unmerged work in flight, same change landed on main under another sha is ready.
+
+## Code review
+
+Declared code review for relais: none — one read-only git helper and its test.
+
+## Decision log
+
+- No review panel: a ticket agent's small change; the push hook's implementation review still runs.
