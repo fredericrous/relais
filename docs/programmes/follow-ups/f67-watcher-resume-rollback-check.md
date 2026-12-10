@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 due = "2026-12-11"
@@ -20,3 +20,16 @@ The launchd watcher (drive-only t22) resumes a dead driver with `claude -p --res
 ## Answer looks like
 
 Counts of `resumed`, `gave up` and `failed`, how many resumed drivers were `alive` on the next tick, and the verdict: roll back on any `gave up` above 0 or any resumed driver not `alive`.
+
+## Resolution
+
+gist: keep the watcher on: 0 `resumed`, 0 `gave up`, 0 `failed` in the week since it was installed (2026-12-06), so no driver was resumed wrongly.
+
+Read on 2026-12-11:
+
+- The plist `~/Library/LaunchAgents/relais.programme-watch.plist` was written 2026-12-06 (not 2026-12-04) and runs `watch --all --end-dead --resume` every 60 s. `<state>/watch/last-tick` is from 2026-12-11 00:15, so it kept ticking.
+- `<state>/watch/actions.log` does not exist. Every `--end-dead` or `--resume` action appends a line to it, so no action was taken: `resumed` 0, `gave up` 0, `failed` 0, `skipped` 0. No `no-resume/` marker exists either.
+- With no `resumed` line there was no resumed driver to read `alive` on the next tick: 0 of 0.
+- `launchd.err` holds only launch-record parse warnings (`missing field version`) and budget lines, none about `watch`.
+
+Verdict: the rule rolls back on any `gave up` or any resumed driver not `alive`; both are 0, so keep it on. The week was only vacuously clean: the watcher never met a dead driver, so `--resume` itself is untested live. Re-judge once an `actions.log` line exists.
