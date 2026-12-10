@@ -2,8 +2,10 @@
 
 ## Destination
 
-relais places worker runs, and amont places gates (only those declared
-`platform=any`), on the laptop or the homelab cluster. Cluster runs stay under CPU, RAM, slot and token caps,
+relais places worker runs, and amont places gates (those declared
+`platform=any`, and `x86_64-linux` ones such as relais's `cargo-test` once
+t32 amends ADR-0073, the person's choice of 2026-12-10), on the laptop or
+the homelab cluster. Cluster runs stay under CPU, RAM, slot and token caps,
 and their sandbox adapts automatically above a fixed floor. The laptop's load
 drops by the target the laptop-load baseline sets, and this runs in
 production.
@@ -97,6 +99,11 @@ the ones with no open blocker):
 - [t24](t24-litellm-live-test.md): only cluster reachability to the proxy is
   confirmed.
 - [t31](t31-rust-build-cache.md): the Rust build cache, a desk answer.
+- [t32](t32-cluster-signer-platform-bound-gates.md),
+  [t33](t33-rust-cache-measured-build.md),
+  [t34](t34-cargo-test-cluster-gate.md): relais's `cargo-test` on the
+  cluster, signed `x86_64-linux`, so CI's Linux leg skips (relais follow-ups
+  f63, decided by the person 2026-12-10).
 - [t02](t02-remote-launcher.md), [t08](t08-placement-policy.md),
   [t11](t11-auto-adjust-loop.md), [t16](t16-remote-run-visibility.md),
   [t17](t17-remote-failure-fallback.md): worker pods and placement. These
