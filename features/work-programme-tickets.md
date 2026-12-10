@@ -144,6 +144,7 @@ code:
 - A cleared session's claims are handed off or dropped, never left held.
 - A claim of the calling session's own is also recorded in greenbelay's owner store when greenbelay is installed; nothing greenbelay answers changes the claim's exit status.
 - A launched ticket session holds the ticket's claim, and keeps it when the launcher stops waiting.
+- A waited-on session's report is printed with its exit status once the status is written, for a bounded time; a report left without a status is said to be unchecked.
 - A launch on a paused map starts nothing and releases only the driver's own claim on the ticket.
 - A dead session's claims are freed only on request, as its SessionEnd would.
 - The check lists every problem in a map and its tickets, each with its file.
