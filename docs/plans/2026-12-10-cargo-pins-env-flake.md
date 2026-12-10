@@ -84,7 +84,7 @@ directly reads the reason instead of filing a flake.
    No map file is edited.
 
 ## Phases
-- [ ] Phase 1 — `crates/greenlift-verify/src/verify/heavy/tests.rs` (the
+- [x] Phase 1 — `crates/greenlift-verify/src/verify/heavy/tests.rs` (the
   messages and doc comment), `.cargo/config.toml` (the comment), and the
   ticket's Resolution in
   `docs/programmes/follow-ups/f48-cargo-pins-env-flake.md`; one commit. No
@@ -104,6 +104,22 @@ directly reads the reason instead of filing a flake.
 - The pre-commit gate's run on the commit: `cargo test` reports 0 failed
   for `greenlift-verify`, and `cargo clippy` shows no new warning in
   `heavy/tests.rs`.
+
+## Outcome
+Observed on the commit's tree (bcb96e1d1):
+- `cargo test -- verify::heavy` from the workspace root, in a host slot
+  (the command the message prints, run instead of the `-p` form): exit 0,
+  73 passed, `cargo_pins_the_host_slot_for_tests ... ok`.
+- The binary run directly with `--exact`: (a) env unset: exit 101,
+  `left: Err(NotPresent)`; (b) in `greengate slot run`: exit 101,
+  `left: Ok("held:47259-0")`; (c) only `GREENHARNESS_HOST_SLOT=` set: exit
+  101, the `GREENGATE_HOST_SLOTS is not 0.` message. `run directly` matched
+  each; the longest message line is 70 columns (81 before the first line
+  was shortened).
+- The pre-commit gate deferred `cargo test` and `cargo clippy` (host busy);
+  they run at the push gate, not yet passed here.
+- Carried from review: the 80-column limit is measured on the message
+  lines only; the root command was run verbatim.
 
 ## Full reviews (reference)
 - backend (sonnet): r1 approve-with-changes (19k, 20 s): direct-run
