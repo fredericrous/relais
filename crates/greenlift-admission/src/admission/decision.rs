@@ -27,6 +27,8 @@ fn min_opt_i64(a: Option<i64>, b: Option<i64>) -> Option<i64> {
 }
 
 impl AdmissionState {
+    /// How deep in its run's agent tree a dispatch this state holds sits
+    /// (0 for a top-level dispatch); `None` for a dispatch it does not hold.
     pub fn depth_of(&self, dispatch_id: &str) -> Option<u32> {
         self.dispatches
             .get(dispatch_id)

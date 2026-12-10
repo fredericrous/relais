@@ -113,6 +113,15 @@ impl AdmissionState {
         true
     }
 
+    /// Bind a hook-admitted agent to a dispatch with no process id at
+    /// all: the hook path reports an `agent_id` and never a pid, so the
+    /// pid-checked `bind` above cannot serve it (it refuses a pid that
+    /// is not alive, and here there is none to check). The binding
+    /// stands on a lease that lapses at `agent_lease_ttl` instead of being
+    /// checked against a process table, alongside — not instead of —
+    /// the pid-checked kind, and `provenance` travels with it so a later
+    /// reader can tell whether the agent this dispatch's seat, cost or
+    /// parentage rests on was observed or guessed.
     pub fn bind_agent_lease(
         &mut self,
         dispatch_id: &str,

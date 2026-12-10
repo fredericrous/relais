@@ -104,6 +104,11 @@ first scan found three (decision ↔ status over `depth_of`, lifecycle ↔
 groups over the group journal, native ↔ lifecycle over
 `bind_lease_only`); `depth_of` moved to `decision`, and the group journal,
 `lease_is_stale` and `bind_lease_only` to `mod.rs`.
+Two edges through the facade remain and are accepted: `mod.rs` calls
+`decision`'s `discard_unclaimed` (from `unclaim` and `revoke_grant`) and
+`native`'s `native_agent_of` (from `report_orphan`), while both call back
+into `mod.rs`. `mod.rs` owns the state every child is a method of, so
+these are calls within one type, not between two modules' data.
 
 **Checks.** `check-child-cycles.py` on `admission/`: `CYCLES: none`
 (a temporary `wire` → `status` import made it exit 1); it now runs in
