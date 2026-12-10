@@ -132,14 +132,54 @@ fn a_baseline_check_that_times_out_once_then_passes_is_not_unrunnable() {
     std::fs::remove_dir_all(&fixture.dir).ok(); // best-effort temp cleanup; a leftover dir fails nothing
 }
 
+/// The run's work budget in [`a_baseline_retry_draws_on_the_total_not_on_work`]:
+/// room for the worker and the candidate's checks on a slow host. Six
+/// seconds ran out before the base on Windows CI and under load ~60 (f46);
+/// a git shim at 0.6 s a call spent 9.9 s there.
+const WORK_SECONDS: u64 = 15;
+/// The base check's own timeout: its timed-out run alone outlasts the work
+/// budget, so a base charged to work would end the run `Work`.
+const BASE_TIMEOUT_SECONDS: u64 = 20;
+/// The base check's first run sleeps past its timeout, so it times out.
+const BASE_SLEEP_SECONDS: u64 = 30;
+const _: () = assert!(WORK_SECONDS < BASE_TIMEOUT_SECONDS);
+const _: () = assert!(BASE_TIMEOUT_SECONDS < BASE_SLEEP_SECONDS);
+
+/// The run's `step` events, one per line as `+<seconds since the first
+/// event> <name> <detail>`: when each step started, for a failure message.
+fn step_timeline(events: &str) -> String {
+    let steps: Vec<(chrono::DateTime<chrono::FixedOffset>, String)> = events
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|entry| entry["event"]["kind"] == "step")
+        .filter_map(|entry| {
+            let at = chrono::DateTime::parse_from_rfc3339(entry["at"].as_str()?).ok()?;
+            let name = entry["event"]["name"].as_str().unwrap_or("?");
+            let detail = entry["event"]["detail"].as_str().unwrap_or("");
+            Some((at, format!("{name} {detail}").trim_end().to_string()))
+        })
+        .collect();
+    let Some((first, _)) = steps.first() else {
+        return "no step events (events.jsonl empty or missing)".to_string();
+    };
+    steps
+        .iter()
+        .map(|(at, step)| {
+            let secs = (*at - *first).num_milliseconds() as f64 / 1000.0;
+            format!("{secs:+.1}s {step}")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 #[test]
 fn a_baseline_retry_draws_on_the_total_not_on_work() {
     // The base, checked on demand after a red candidate (ADR-0013),
-    // spends more than the work budget on its timed-out run (10 s) and its
-    // re-run. It draws on the total only, and its time is taken out of
-    // work, so the run is not cut off by it: a base run longer than the
-    // work left never ends the run `Work`. Six seconds of work leaves room
-    // for the worker and the candidate's checks on a slow git.
+    // spends more than the work budget on its timed-out run and its re-run.
+    // It draws on the total only, and its time is taken out of work, so the
+    // run is not cut off by it: a base run longer than the work left never
+    // ends the run `Work`. The test tells a right draw from a wrong one only
+    // while WORK_SECONDS < BASE_TIMEOUT_SECONDS, checked at compile time.
     let fixture = Fixture::new();
     let marker = fixture.dir.join("base-ran-once");
     let check = CommandSpec {
@@ -150,26 +190,30 @@ fn a_baseline_retry_draws_on_the_total_not_on_work() {
             // demand (ADR-0013); at the base it times out once, then passes.
             format!(
                 "case \"$(pwd -P)\" in */verify-base) \
-                 if [ -f {m} ]; then exit 0; else touch {m}; sleep 30; fi;; esac; exit 1",
-                m = marker.display()
+                 if [ -f {m} ]; then exit 0; else touch {m}; sleep {sleep}; fi;; esac; exit 1",
+                m = marker.display(),
+                sleep = BASE_SLEEP_SECONDS,
             ),
         ],
-        timeout_seconds: 10,
+        timeout_seconds: BASE_TIMEOUT_SECONDS,
         ..passing_check()
     };
     let repo = fixture.repo_policy(vec![check], 1);
     let mut contract = fixture.contract(Review::Off);
-    contract.limits.wall_seconds = Some(6);
+    contract.limits.wall_seconds = Some(WORK_SECONDS);
     let outcome = fixture.execute(
         &contract,
         &repo,
         &changing_worker(Arc::new(std::sync::atomic::AtomicUsize::new(0))),
     );
-    // One attempt, red: the attempt ceiling ends it, not the clock.
+    // One attempt, red: the attempt ceiling ends it, not the clock. On a
+    // failure, the step times show whether work ran out before the base (no
+    // `baseline` step whose detail starts `on demand`) or after it.
     assert!(
         outcome.terminal.detail().contains("attempt ceiling"),
-        "{:?}",
-        outcome.terminal
+        "{:?}\nsteps:\n{}",
+        outcome.terminal,
+        step_timeline(&events_of(&fixture, &outcome))
     );
     assert!(
         fixture
