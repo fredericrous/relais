@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f58-print-document-closed-pipe
 repos: [relais]
 adrs: []
@@ -72,6 +72,10 @@ backtrace line on stderr). Sixteen `--json` paths print through it:
   a second stderr line (`print_error_object`'s own); accepted, as for
   `report --json`. A consumer
   (greenpiste) that reads the exit code sees no change.
+- `decide --json`, `feedback --json` and `init --detect --json` printed their
+  object with `println!` and write through `write_object` now. `decide` and
+  `feedback` say a failed write on stderr and keep their exit (the answer is
+  recorded); `init --detect` returns it as `Operational`.
 - Recorded as deliberate, no code change:
   - `status` has no `--json` flag (`relais status --json` is a usage
     error, exit 2, from clap). It prints text, so it has no JSON error shape
@@ -92,6 +96,7 @@ backtrace line on stderr). Sixteen `--json` paths print through it:
 - [x] `write_document` and `print_document` in `crates/relais/src/cli/ctx.rs`.
 - [x] `report runs` dispatch in `crates/relais/src/cli/mod.rs` wrapped in `error_object_under_json`.
 - [x] `report_runs_command` in `crates/relais/src/cli/report.rs` prints through `print_document`; its own BrokenPipe match goes.
+- [x] `decide --json`, `feedback --json` (`crates/relais/src/cli/decide.rs`, `crates/relais/src/cli/feedback.rs`) and `init --detect --json` (`crates/relais/src/cli/doctor.rs`) write through `write_object` (found by the implementation review).
 - [x] Unit test in `crates/relais/src/cli/ctx.rs`: `write_document` on a writer whose `write` returns
       `BrokenPipe` is `Ok`; on one whose `write` succeeds and `flush` returns `BrokenPipe` is `Ok`; on one returning `PermissionDenied` is that io error (`print_document` maps it to `CliError::Operational`).
 - [x] Integration test in `crates/relais/tests/shared_state_cli.rs`, beside
@@ -106,8 +111,8 @@ backtrace line on stderr). Sixteen `--json` paths print through it:
 
 | Check | Input | Expected | Actual |
 |---|---|---|---|
-| Closed pipe, built binary | `relais trust show --json` and `report runs --json`, pipe reader dropped before spawn | exit 0, stderr empty | exit 0, stderr empty (`a_json_document_into_a_closed_pipe_exits_without_a_panic` ok) |
-| Same before the fix | the same test with `print_document` put back on `println!` | exit 101, `panicked` on stderr | `left: Some(101)`, `panicked at …/stdio.rs:1165` |
+| Closed pipe, built binary | `relais trust show --json`, `report runs --json` and `init --detect --json`, pipe reader dropped before spawn | exit 0, stderr empty | exit 0, stderr empty (`a_json_document_into_a_closed_pipe_exits_without_a_panic` ok) |
+| Same before the fix | the same test with `print_document`, then `init --detect`'s write, put back on `println!` | exit 101, `panicked` on stderr | `left: Some(101)` for `trust show`, `panicked at …/stdio.rs:1165`; `left: Some(101)` for `init --detect` |
 | Report runs contract | `relais report runs --json` with the ledger path a directory | one `{error, exit}` object whose `exit` equals the process exit, one stderr line | as expected (`a_report_runs_failure_is_one_error_object` ok) |
 | Unit | `write_document` on a writer returning `BrokenPipe` from `write`, then from `flush`, then `PermissionDenied` | `Ok(())`, `Ok(())`, then the `PermissionDenied` error | 3 `write_document_tests` ok |
 | Lint | `cargo clippy -p relais --all-targets -- -D warnings` | clean | clean |
@@ -115,6 +120,14 @@ backtrace line on stderr). Sixteen `--json` paths print through it:
 ## Code review
 
 - relais: backend, lang:rust, unix (tui left out: no output text changes; architect: `report runs --json` failure output changes for greenpiste)
+
+## Implementation review
+
+- implementation-review (opus): round 1 approve-with-changes, plan line fixed; Delta approve-with-changes, plan records extended (this commit); 51k+66k tokens, 50 s+26 s.
+- backend (sonnet): round 1 approve-with-changes, `decide`/`feedback`/`init --detect` `println!` fixed, other copies reported as a follow-up; Delta approve; 65k+75k, 37 s+11 s.
+- architect (sonnet): approve-with-changes twice; feature Rule added; deliberate: two raw-text copies stay, and `doctor` imports `write_object` from `decision_record`, the contract's stdout helper; 42k+52k.
+- lang:rust (sonnet): approve; tests use `expect`; deliberate: one `writing stdout` label for every caller; 48k, 23 s.
+- unix (sonnet): approve; text-mode `println!` panic reported as a follow-up; 42k, 21 s.
 
 ## Decision log
 
