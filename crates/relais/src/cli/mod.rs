@@ -623,7 +623,10 @@ pub(crate) enum ProgrammeCommand {
     /// its whole tree (Claude Code's `TaskStop`) leaves the ticket running.
     /// `RELAIS_LAUNCHER` names another program to run instead of `claude` (a
     /// test seam). stdout carries only the report
-    /// line, or the `--json` object; progress goes to stderr. Ctrl-C stops
+    /// line, or the `--json` object; progress goes to stderr: every 5 min,
+    /// `relais: still running: <id> <session> (<n> min); last: <tool>, <m>
+    /// min ago`, the session's last tool call read from its transcript, also
+    /// written to the launch record. Ctrl-C stops
     /// the waiting only: the session keeps running and holding its claim.
     /// Exit 0 with a report, 1 when the launch failed and nothing ran, 2 on
     /// a usage error, 3 when the claim is not the driver's, 4 when the
@@ -673,7 +676,10 @@ pub(crate) enum ProgrammeCommand {
     /// One line per ticket, `<id>\t<session>\t<state>\t<detail>`, the state
     /// `running`, `done`, `held`, `ended` (no report, with why) or
     /// `unrecorded` (a live work claim no record explains; the driver's own
-    /// claims are left out). `--prune` deletes, after the listing, the
+    /// claims are left out). A `running` row's detail ends `· last <tool>,
+    /// <m> min ago`, its session's last tool call read from its transcript
+    /// (else its record's); `--json` gives it as `heartbeat`, `{"tool",
+    /// "at"}` or null. `--prune` deletes, after the listing, the
     /// launches that are not running and whose ticket is closed, and the
     /// `ended` ones older than 7 days; a report of an open ticket stays.
     /// Exit 0; 1 when the state directory cannot be read; 2 on a usage

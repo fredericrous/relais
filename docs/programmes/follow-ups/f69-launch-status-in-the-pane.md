@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -29,3 +29,12 @@ Not in this ticket: reading `launches` on a timer while a launch is in flight. T
 ## Answer looks like
 
 A merged change with both parts, a test that a launch's record carries the heartbeat, a plugin test that a `launch` command refreshes the programme view and that the rows fit the budget at narrow widths, and a line in the Resolution on whether event-only updates were enough or the bounded poll is still wanted.
+
+## Resolution
+
+gist: `launch` records and prints the session's last tool call each heartbeat, `launches` reads it live, and the pane draws one row per launched ticket on its existing events.
+
+- `LaunchRecord` gains an optional `heartbeat` (`tool`, `at`); the waiting launch writes it each beat and prints `relais: still running: …; last: <tool>, <m> min ago` on stderr. `launches` reads the heartbeat live from the transcript for detached sessions (the tick's path), and from the record for pod actors.
+- The pane reads `relais programme launches <slug> --json --no-fetch` after `launch`, `launches`, `wait` and `drive` commands and at session start and clear (`PROGRAMME_COMMAND` gains `launch`), drawing running rows first, at most 4, with clock times instead of ages.
+- Event-only updates are enough for now: rows change at a launch's start and end and on the driver's own commands, and the clock time keeps a row honest between redraws. A detached launch's rows refresh only on the next event. No bounded poll is built; if the person still wants one, it breaks the pane's events-only rule and needs its own ADR.
+- Plan: `docs/plans/2026-12-10-launch-status-in-the-pane.md`; PR on branch `prog/follow-ups/f69-launch-status-in-the-pane`.

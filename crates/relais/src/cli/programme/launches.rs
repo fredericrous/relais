@@ -8,11 +8,14 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use relais::programme::claim;
-use relais::programme::launch::record::{self, LaunchRecord, LaunchState};
+use relais::programme::launch::record::{self, Heartbeat, LaunchRecord, LaunchState};
 use relais::programme::launch::{self as session, HEARTBEAT, POLL};
+use relais::programme::watch::{transcript_last_tool, Transcripts};
 use serde_json::{json, Value};
 
-use super::launch::{print_end, release_claim, settle, still_running, Ending};
+use super::launch::{
+    print_end, release_claim, settle, still_running, warn_no_live_heartbeat, Ending, Transcript,
+};
 use super::{
     claim_io, claim_store, claim_target, claim_target_read, now_unix, print_stdout,
     writing_session, CliError, CliOutcome, Fetch, Format, Loaded,
@@ -33,6 +36,9 @@ struct Seen {
     record: LaunchRecord,
     state: LaunchState,
     claim_held: bool,
+    /// For a running launch: its last tool call, read live from the
+    /// transcript, else the one its record carries.
+    heartbeat: Option<Heartbeat>,
 }
 
 /// One listed row: a launch, or a live claim no record explains.
@@ -74,6 +80,38 @@ fn observe(
         claim_held,
         result,
     })
+}
+
+/// Gives each running launch its heartbeat: read live from its transcript
+/// (one walk of the projects directory, only when a launch runs), else the
+/// record's. An actor's session has no transcript here: its record's only.
+fn with_heartbeats(seen: &mut [Seen]) {
+    let local_running = |one: &Seen| one.state == LaunchState::Running && !one.record.actor;
+    let transcripts = if seen.iter().any(local_running) {
+        match greenlift_core::paths::claude_projects_dir() {
+            Ok(projects) => Some(Transcripts::index(&projects)),
+            Err(error) => {
+                warn_no_live_heartbeat(&error);
+                None
+            }
+        }
+    } else {
+        None
+    };
+    for one in seen.iter_mut() {
+        if one.state != LaunchState::Running {
+            continue;
+        }
+        let live = if one.record.actor {
+            None
+        } else {
+            transcripts
+                .as_ref()
+                .and_then(|index| index.path(&one.record.session))
+                .and_then(transcript_last_tool)
+        };
+        one.heartbeat = live.or_else(|| one.record.heartbeat.clone());
+    }
 }
 
 /// How long `wait` waits at most: a work claim's hold, after which the
@@ -120,6 +158,7 @@ fn row_json(row: &Row<'_>) -> Value {
                 "pid": seen.record.pid,
                 "launched_at": seen.record.launched_at,
                 "claim_held": seen.claim_held,
+                "heartbeat": seen.heartbeat,
             })
         }
         Row::Unrecorded { ticket, session } => json!({
@@ -132,6 +171,7 @@ fn row_json(row: &Row<'_>) -> Value {
             "pid": Value::Null,
             "launched_at": Value::Null,
             "claim_held": true,
+            "heartbeat": Value::Null,
         }),
     }
 }
@@ -140,13 +180,19 @@ fn row_text(row: &Row<'_>, now: i64) -> String {
     let (ticket, session_id, state, detail) = match row {
         Row::Launch(seen) => {
             let detail = match &seen.state {
-                LaunchState::Running => match seen.record.pid {
-                    Some(pid) => format!(
-                        "pid {pid}, {} min",
-                        (now - seen.record.launched_at).max(0) / 60
-                    ),
-                    None => "starting".to_string(),
-                },
+                LaunchState::Running => {
+                    let base = match seen.record.pid {
+                        Some(pid) => format!(
+                            "pid {pid}, {} min",
+                            (now - seen.record.launched_at).max(0) / 60
+                        ),
+                        None => "starting".to_string(),
+                    };
+                    match &seen.heartbeat {
+                        Some(beat) => format!("{base} · last {}", beat.line(now)),
+                        None => base,
+                    }
+                }
                 LaunchState::Reported(report) => report.text.clone(),
                 LaunchState::Ended(why) => why.clone(),
             };
@@ -207,9 +253,12 @@ pub(crate) fn launches_command(args: &LaunchesArgs<'_>) -> Result<CliOutcome, Cl
                 record,
                 state: observed.state,
                 claim_held: observed.claim_held,
+                heartbeat: None,
             })
         })
-        .collect::<Result<_, CliError>>()?;
+        .collect::<Result<Vec<Seen>, CliError>>()?;
+    let mut seen = seen;
+    with_heartbeats(&mut seen);
     // The newest launch of each ticket; `read_programme` sorts by launch time.
     let mut rows: BTreeMap<String, Row<'_>> = BTreeMap::new();
     for one in &seen {
@@ -330,6 +379,7 @@ pub(crate) fn wait_command(
     };
     let clock = Instant::now();
     let mut next_tick = HEARTBEAT;
+    let mut transcript = Transcript::new(&session_id);
     let observed = loop {
         // The launcher rewrites the record once the session has a pid; a
         // record pruned meanwhile leaves the last one read.
@@ -356,7 +406,12 @@ pub(crate) fn wait_command(
             )));
         }
         if waited >= next_tick {
-            still_running(id, &session_id, waited);
+            let heartbeat = if record.actor {
+                record.heartbeat.clone()
+            } else {
+                transcript.last_tool().or_else(|| record.heartbeat.clone())
+            };
+            still_running(id, &session_id, waited, heartbeat.as_ref());
             next_tick += HEARTBEAT;
         }
         std::thread::sleep(POLL);

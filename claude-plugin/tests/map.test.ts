@@ -5,7 +5,20 @@
 // a change to the golden file is copied here.
 
 import { expect, test } from 'claude-code/testing'
-import { programmeLayers, programmeRows, programmeStatus, type ProgrammeMap, type ProgrammeTicket } from '../hooks/map.ts'
+import {
+  clockText,
+  launchesSummary,
+  staleLaunchesSummary,
+  launchRows,
+  programmeLayers,
+  programmeRows,
+  programmeStatus,
+  type LaunchesShown,
+  type LaunchRow,
+  type ProgrammeMap,
+  type ProgrammeTicket,
+} from '../hooks/map.ts'
+import { extraOf, layoutPane, MIN_ROWS } from '../hooks/pane.ts'
 import { widthOf } from '../hooks/transcript.ts'
 
 const goldenAnswer = {
@@ -216,3 +229,56 @@ test('under pressure the window shrinks to head, current and counts, then to the
   ])
   expect(layers.current.map(r => r.text)).toEqual(['▶ t2 Second ◀ you'])
 })
+
+// follow-ups f69: the launched tickets under the window.
+
+const localSecs = (h: number, m: number, day = 10) => new Date(2026, 11, day, h, m).getTime() / 1000
+
+const launched = (rows: Record<string, unknown>[], readAt = localSecs(15, 25) * 1000): LaunchesShown => ({
+  slug: 'follow-ups',
+  readAt,
+  rows: rows.map((row, i) => ({ ticket: `f${i}`, state: 'running', heartbeat: null, launchedAt: i, ...row }) as LaunchRow),
+})
+
+test('a heartbeat shows its local clock time, with the day when it is not today', () => {
+  const now = localSecs(15, 25) * 1000
+  expect(clockText(localSecs(15, 20) * 1000, now)).toBe('15:20')
+  expect(clockText(localSecs(13, 20, 9) * 1000, now)).toBe('12-09 13:20')
+  const rows = launchRows(launched([{ heartbeat: { tool: 'Bash (Run the suite)', at: localSecs(15, 20) } }]), 72, now)
+  expect(rows.map(r => r.text)).toEqual(['launches follow-ups · as of 15:25', '⇢ f0 running · Bash (Run the suite) at 15:20'])
+  expect(launchesSummary(launched([{}, { state: 'done', report: 'DONE x' }, { state: 'unrecorded' }]), 72, now).text).toBe(
+    'launches: 1 running · 1 unrecorded · 1 done · as of 15:25',
+  )
+  expect(staleLaunchesSummary(launched([{}]), 72, localSecs(0, 5, 11) * 1000).text).toBe(
+    'launches: 1 running · as of 12-10 15:25 · may be stale',
+  )
+})
+
+test('launch rows fit every width, wide characters included, at most four', () => {
+  const shown = launched([
+    { heartbeat: { tool: 'Bash (テストを実行する長い説明文です)', at: localSecs(15, 20) } },
+    { state: 'held', report: 'HELD needs a secret' },
+    { state: 'ended', reason: 'gone with no result; its claim is still held' },
+    { state: 'unrecorded' },
+    { state: 'done', report: 'DONE https://example.com/pull/1' },
+  ])
+  for (const width of [12, 24, 40]) {
+    const rows = launchRows(shown, width, shown.readAt)
+    for (const row of rows) expect(widthOf(row.text)).toBeLessThanOrEqual(width)
+    expect(rows.length).toBe(1 + 4)
+    expect(rows[rows.length - 1].text).toBe('+2 more')
+    expect(widthOf(staleLaunchesSummary(shown, width, shown.readAt).text)).toBeLessThanOrEqual(width)
+  }
+})
+
+test('launches with no view fit the pane at small rooms and keep their summary', () => {
+  const now = localSecs(15, 25) * 1000
+  const shown = launched([{}, { state: 'done', report: 'DONE x' }, { state: 'held', report: 'HELD y' }])
+  for (const rows of [3, 6, 12]) {
+    const extra = extraOf({ runs: [], now, programme: { launches: shown } }, 40)
+    const drawn = layoutPane([], { rows, columns: 40, now }, undefined, extra)
+    expect(drawn.length).toBeLessThanOrEqual(Math.max(rows, MIN_ROWS))
+    expect(drawn.some(r => r.text.startsWith('launches: 1 running') || r.text.startsWith('launches follow-ups'))).toBe(true)
+  }
+})
+

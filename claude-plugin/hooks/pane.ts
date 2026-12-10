@@ -5,7 +5,7 @@
 import type { Fx } from './fx.ts'
 import { tailRows, type TranscriptState } from './transcript.ts'
 import { MAX_TRANSCRIPT_ROWS, TAIL_CHARS } from './limits.ts'
-import { cutToCells, programmeLayers, type ProgrammeLayers, type ProgrammeView } from './map.ts'
+import { cutToCells, launchesSummary, launchRows, staleLaunchesSummary, programmeLayers, type LaunchesShown, type ProgrammeLayers, type ProgrammeView } from './map.ts'
 import type { TailMessage } from './store.ts'
 import { MAX_QUIET_LINES, quietElapsed, type QuietRun } from './quiet.ts'
 import {
@@ -48,7 +48,7 @@ const MAX_STDERR_ROWS = 3
 const MAX_ROW = 70
 const HINT = 'Click or Enter an agent: its transcript here · ↓ to manage: full view'
 // The pane's smallest sensible height; below it the layout still draws, cut.
-const MIN_ROWS = 6
+export const MIN_ROWS = 6
 
 // The widest a row of prose may be: it wraps at a word boundary past this.
 const WRAP_COLUMNS = 80
@@ -405,10 +405,9 @@ export function layoutTailView(tail: NonNullable<PaneState['tail']>, columns: nu
   return [head, { text: `… ${plural(rows.length - kept.length, 'earlier row')}`, dim: true }, ...kept]
 }
 
-function extraOf(state: PaneState | undefined, columns: number): PaneExtra {
-  const note: Row | undefined = state?.programme?.note
-    ? { text: cutToCells(state.programme.note, columns), dim: true }
-    : undefined
+export function extraOf(state: PaneState | undefined, columns: number): PaneExtra {
+  const dimRow = (text: string | undefined): Row | undefined => (text ? { text: cutToCells(text, columns), dim: true } : undefined)
+  const note = dimRow(state?.programme?.note)
   const view = state?.programme?.view
   let programme: ProgrammeLayers | undefined
   if (view) {
@@ -416,6 +415,19 @@ function extraOf(state: PaneState | undefined, columns: number): PaneExtra {
     programme = note ? { ...layers, full: [...layers.full, note] } : layers
   } else if (note) {
     programme = { full: [note], reduced: [note], current: [note] }
+  }
+  // The launched tickets (follow-ups f69): under the window, or alone when
+  // the session holds no ticket; one summary row when rows are short.
+  const launches = state?.programme?.launches
+  const launchesNote = dimRow(state?.programme?.launchesNote)
+  if (launches || launchesNote) {
+    const now = state?.now ?? 0
+    const full = [...(launches ? launchRows(launches, columns, now) : []), ...(launchesNote ? [launchesNote] : [])]
+    const summarise = launchesNote ? staleLaunchesSummary : launchesSummary
+    const summary = launches ? summarise(launches, columns, now) : launchesNote
+    if (summary) programme = programme
+      ? { full: [...programme.full, ...full], reduced: [...programme.reduced, summary], current: programme.current }
+      : { full, reduced: [summary], current: [summary] }
   }
   const tail = state?.tail ? { title: tailTitle(state.tail.at), rows: tailRows(state.tail.messages, columns), columns } : undefined
   return { programme, tail }
@@ -613,7 +625,7 @@ export type PaneState = {
   now: number
   shown?: PaneShown
   quiet?: QuietPane
-  programme?: { view?: ProgrammeView; note?: string }
+  programme?: { view?: ProgrammeView; note?: string; launches?: LaunchesShown; launchesNote?: string }
   tail?: { at: number; messages: readonly TailMessage[] }
 }
 

@@ -25,7 +25,15 @@ import { sessionStateWriter } from './session-state.ts'
 import { ensureWatcher } from './quiet-watch.ts'
 import { freezeTail, hideTail, readLiveTail, resetLiveTail, restoreTail } from './clear-tail.ts'
 import { eventsLine } from './events.ts'
-import { isProgrammeCommand, onProgrammeSessionEnd, readProgramme, type ReadSource } from './programme.ts'
+import {
+  isLaunchesCommand,
+  isProgrammeCommand,
+  noteLaunchTarget,
+  onProgrammeSessionEnd,
+  readLaunches,
+  readProgramme,
+  type ReadSource,
+} from './programme.ts'
 import { learningCommand, noteLastCycle, startCycle, startResumeSweep } from './learning.ts'
 import {
   afterStep,
@@ -134,7 +142,8 @@ export function register(on: any) {
     detach(refreshState(fx, store))
     detach(noteLostFlush(fx, store))
     // The programme the session holds, and the tail a module reload kept.
-    detach(readProgramme(fx, store, 'start'))
+    // The launched tickets are read once the view is, so its slug is known.
+    detach(readProgramme(fx, store, 'start').then(() => readLaunches(fx, store)))
     detach(restoreTail(fx, store))
     // The previous cycle's row is noted before this session's own cycle
     // starts, so the new row can never hide a promotion or a rollback.
@@ -503,7 +512,12 @@ export function register(on: any) {
     try {
       const fx = effects($)
       onToolResult(fx, store, e, result, await fx.clock.now())
-      if (isProgrammeCommand(e)) detach(readProgramme(fx, store, 'command'))
+      const isLaunches = isLaunchesCommand(e)
+      if (isLaunches) noteLaunchTarget(store, e.command)
+      if (isProgrammeCommand(e)) {
+        const read = readProgramme(fx, store, 'command')
+        detach(isLaunches ? read.then(() => readLaunches(fx, store)) : read)
+      } else if (isLaunches) detach(readLaunches(fx, store))
     } catch {
       // Fail open.
     }
@@ -652,7 +666,7 @@ export function register(on: any) {
     if (e.source === 'clear' || e.source === 'resume' || e.source === 'fork') {
       const fx = effects($)
       resetLiveTail(store)
-      detach(readProgramme(fx, store, e.source as ReadSource))
+      detach(readProgramme(fx, store, e.source as ReadSource).then(() => readLaunches(fx, store)))
       await reloadTimeline(fx, store)
     }
     return next(e)

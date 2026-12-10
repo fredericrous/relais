@@ -21,7 +21,8 @@ pub mod resume;
 pub mod roots;
 pub use host::{
     probe_argv, read_registry, registry_dir, transcript_at, transcript_cwd, transcript_cwd_at,
-    transcript_mtime, Registry, Transcripts, PGREP_BUDGET, TRANSCRIPT_TAIL_BYTES,
+    transcript_last_tool, transcript_mtime, Registry, Transcripts, PGREP_BUDGET,
+    TRANSCRIPT_TAIL_BYTES,
 };
 
 /// A live session whose transcript was last written longer ago than this
