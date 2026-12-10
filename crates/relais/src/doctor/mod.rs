@@ -157,8 +157,9 @@ fn check_command(name: &str, args: &[&str], findings: &mut Vec<Finding>, compone
 /// is never counted as a passed check; `off` is not probed at all, and
 /// the line says so rather than leaving the reader to guess.
 ///
-/// `available` and `version` are injected so the rules are testable
-/// without a binary on PATH.
+/// `available`, `not_runnable` (the binary is found in some form but is
+/// not a runnable file: a dangling link, a directory) and `version` are
+/// injected so the rules are testable without a binary on PATH.
 pub(crate) fn integration_finding(
     name: &str,
     component: &'static str,
@@ -210,12 +211,12 @@ pub(crate) fn integration_finding(
                 detail: greenlift_policy::tooling::not_runnable_detail(name, &bin, &found),
             },
             None => Finding {
-            component,
-            level: Level::Fail,
-            detail: format!(
-                "required by [integrations] and {missing_name} is not on PATH; every run is \
-                 blocked on it: install {missing_name}, or set [integrations] {name} = \"optional\" \
-                 in relais.toml"
+                component,
+                level: Level::Fail,
+                detail: format!(
+                    "required by [integrations] and {missing_name} is not on PATH; every run \
+                     is blocked on it: install {missing_name}, or set [integrations] {name} = \
+                     \"optional\" in relais.toml"
                 ),
             },
         },

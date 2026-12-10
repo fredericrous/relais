@@ -31,7 +31,7 @@ any form; a `bin` with a path is checked where it is) and
 required integration, a declared `bin` included (before, a dangling declared
 bin read "not available on PATH"). `relais doctor`'s `integration_finding`
 takes the check injected: required prints the run's sentence (✗), optional
-prints a ⚠ gap that names the path and says to reinstall. The path and bin
+prints a `!` warning that names the path and says to reinstall. The path and bin
 are now in backticks. Tests plant a dangling symlink on both surfaces and
 assert the same literal sentence. Plan:
 [2026-12-10-doctor-dangling-bin-wording](../../plans/2026-12-10-doctor-dangling-bin-wording.md).

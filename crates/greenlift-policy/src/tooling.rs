@@ -60,7 +60,7 @@ pub(crate) fn probe_integrations_in(repo: &RepoPolicy, path: &std::ffi::OsStr) -
                         // Present in some form but not a runnable file (a
                         // dangling link, a directory): a broken install,
                         // named as one rather than as an absence.
-                        let detail = match not_runnable_in(bin, &dirs, &extensions) {
+                        let detail = match found_in_any_form(bin, &dirs, &extensions) {
                             Some(found) => not_runnable_detail(name, bin, &found),
                             None => missing_integration_detail(name, bin, dependency.bin()),
                         };
@@ -86,9 +86,7 @@ pub(crate) fn probe_integrations_in(repo: &RepoPolicy, path: &std::ffi::OsStr) -
 /// `None` when `bin` resolves as a file, or when nothing of that name is
 /// there at all.
 pub fn not_runnable_on_path(bin: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
-    let extensions = path_extensions(std::env::var_os("PATHEXT").as_ref());
+    let (dirs, extensions) = path_search();
     not_runnable_in(bin, &dirs, &extensions)
 }
 
@@ -96,9 +94,15 @@ pub fn not_runnable_on_path(bin: &str) -> Option<PathBuf> {
 /// that carries a path is checked where it is, never joined onto a PATH
 /// directory, as [`which_in`] does.
 pub fn not_runnable_in(bin: &str, dirs: &[PathBuf], extensions: &[String]) -> Option<PathBuf> {
-    if which_in(bin, dirs, extensions).is_some() {
-        return None;
+    match which_in(bin, dirs, extensions) {
+        Some(_) => None,
+        None => found_in_any_form(bin, dirs, extensions),
     }
+}
+
+/// The first candidate of `bin` that exists in any form, for a caller that
+/// already knows it does not resolve as a file.
+fn found_in_any_form(bin: &str, dirs: &[PathBuf], extensions: &[String]) -> Option<PathBuf> {
     if Path::new(bin).components().count() > 1 {
         let named = PathBuf::from(bin);
         return exists_in_any_form(&named).then_some(named);
@@ -218,10 +222,16 @@ pub fn resolve_in(
 
 /// Where this machine's `PATH` resolves a program name, if anywhere.
 pub fn which(name: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
-    let extensions = path_extensions(std::env::var_os("PATHEXT").as_ref());
+    let (dirs, extensions) = path_search();
     which_in(name, &dirs, &extensions)
+}
+
+/// This process's `PATH` directories and executable suffixes, read once
+/// for one lookup.
+fn path_search() -> (Vec<PathBuf>, Vec<String>) {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let dirs = std::env::split_paths(&path).collect();
+    (dirs, path_extensions(std::env::var_os("PATHEXT").as_ref()))
 }
 
 /// [`which`] over the given directories and suffixes. A name that already
