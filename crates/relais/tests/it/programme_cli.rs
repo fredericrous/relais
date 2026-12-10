@@ -2338,7 +2338,7 @@ fn session_start_skips_unrunnable_maps_and_names_the_proposed_ones() {
 }
 
 /// Commits `name` with `body` on the checked-out branch of `repo`.
-fn commit_file(repo: &Path, name: &str, body: &str) {
+fn commit_file(repo: &Path, name: &str, body: &str, message: &str) {
     std::fs::write(repo.join(name), body).expect("write");
     git(repo, &["add", name]);
     git(
@@ -2355,7 +2355,7 @@ fn commit_file(repo: &Path, name: &str, body: &str) {
             "commit",
             "-q",
             "-m",
-            name,
+            message,
         ],
     );
 }
@@ -2383,13 +2383,14 @@ fn a_prog_branch_whose_work_is_on_the_default_branch_holds_no_ticket() {
         &alpha,
         &["checkout", "-q", "-b", "prog/demo/D-work", "prog/demo/D"],
     );
-    commit_file(&alpha, "work.txt", "done\n");
+    commit_file(&alpha, "work.txt", "done\n", "work");
     git(&alpha, &["branch", "-f", "prog/demo/D", "HEAD"]);
     git(&alpha, &["checkout", "-q", &current]);
     assert_eq!(ids(&world.programme(&["frontier"]).stdout), ["B"]);
 
     // Main lands the same change under another sha (a squash): ready again.
-    commit_file(&alpha, "work.txt", "done\n");
+    // another message, so the sha differs even within one second
+    commit_file(&alpha, "work.txt", "done\n", "squash");
     git(&alpha, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
     assert_eq!(ids(&world.programme(&["frontier"]).stdout), ["B", "D"]);
 }
