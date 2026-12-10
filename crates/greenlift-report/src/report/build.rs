@@ -7,7 +7,7 @@ use greenlift_ledger::{Ledger, LedgerError, TaskOrigin, TaskRow};
 use std::collections::BTreeMap;
 
 use super::cohort::{CohortReport, Cohorts, Dimension, RECIPE_OBSERVATIONAL_NOTE};
-use super::{auto_settled, decision_data::decision_labels, harness, holdouts, repairs};
+use super::{auto_settled, by_model, decision_data::decision_labels, harness, holdouts, repairs};
 use super::{
     EnforcementReport, OrchestrationSummary, Report, RunLine, SpendLine, TaskLine, TrialSpend,
     REPORT_SCHEMA_VERSION,
@@ -30,7 +30,7 @@ use super::{
 /// person-approved run as relais-approved. The same same-state row
 /// defeated `decide --answer approve`'s gap check (#43) and the v6
 /// decision backfill (#44); this is the third reader to meet it.
-fn accepted_by_person(ledger: &Ledger, run_id: &RunId) -> Result<bool, LedgerError> {
+pub(super) fn accepted_by_person(ledger: &Ledger, run_id: &RunId) -> Result<bool, LedgerError> {
     Ok(ledger
         .transitions(run_id)?
         .iter()
@@ -157,6 +157,7 @@ pub fn runs_report(
         .transpose()?;
     let observational = recipe_view.then(|| RECIPE_OBSERVATIONAL_NOTE.to_string());
     let repair_outcomes = repairs::repair_outcomes(ledger, &window_runs)?;
+    let model_outcomes = by_model::model_outcomes(ledger, &window_runs)?;
     let harness = harness::harness_report(ledger, &window_runs)?;
     let auto_settled = auto_settled::auto_settled_report(ledger, &window_runs)?;
     let holdouts = holdouts::holdouts_report(ledger, &window_runs)?;
@@ -193,6 +194,7 @@ pub fn runs_report(
         decision_labels,
         cohorts,
         repair_outcomes,
+        model_outcomes,
         harness,
         auto_settled,
         holdouts,

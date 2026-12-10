@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -44,3 +44,25 @@ work, blocked for infrastructure (by `raised_reason` class), with the
 contained salvages counted toward the model's success and the infrastructure
 blocks kept out of its failures. Who answered the salvage (person or
 orchestrator) is shown beside the count, never folded into one number.
+
+## Resolution
+
+gist: `relais report` carries `model_outcomes` (schema 21): one row per worker model, a contained salvage counted as success, infrastructure stops out of the rate, the salvage's actor kept apart.
+
+Plan `docs/plans/2026-12-10-salvage-rate-by-model.md`. Each root run of the
+window is counted once under the model of its last worker attempt; a
+`kind: verify` run follows its candidate (the `index` it names first) to the
+model that wrote it, and that source run is `other` under `superseded`. Buckets:
+accepted (relais / approve), salvage contained / uncontained / unknown by
+actor, stops by reason classed work / infrastructure / other (an exhaustive
+match over `Reason`). Rate = (accepted + contained) / (that + uncontained +
+work stops). New ledger reader `Ledger::verify_candidate`; `WorkerAttempt`
+gains `index`. SPEC §11 paragraph beside the repair outcomes.
+
+Measured on a copy of the ledger since 2026-11-10 (672 root runs, every one
+in one bucket): 64 salvages, 28 contained / 30 uncontained / 6 unknown, all
+answered by the orchestrator (equal to the sqlite count); sonnet 508 runs,
+accepted 210 (196 relais, 14 approve), rate 80% (237/296), 76 infrastructure
+stops (61 `admission_wait_exhausted`) and 107 superseded sources kept out;
+haiku 95% (41/43); opus 33% (1/3); 108 runs with no worker model, 97 of them
+infrastructure stops before any worker ran (`blocked_preflight` 60).

@@ -12,6 +12,7 @@
 
 mod auto_settled;
 mod build;
+mod by_model;
 mod cohort;
 mod decision_data;
 mod harness;
@@ -25,6 +26,7 @@ use serde::Serialize;
 
 pub use auto_settled::{auto_settled_report, settle_code_of_intent, AutoSettled, SettleOutcomes};
 pub use build::{reviewer_failure_cause, runs_report};
+pub use by_model::{stop_class, ModelOutcomes, StopClass, NO_WORKER_MODEL};
 pub use cohort::{ArmCount, Cohort, CohortReport, Dimension, ReplayArm, RECIPE_OBSERVATIONAL_NOTE};
 pub use decision_data::{
     count_by_source, decision_labels, project_floor, revert_agreement, DecisionLabels,
@@ -45,8 +47,8 @@ use greenlift_ledger::{DecisionRecord, PhaseCost};
 /// status` prints, so its JSON agrees with the sentence a person sees),
 /// so a downstream parser can tell an old shape from a new one instead of
 /// guessing from key presence. 9: `never_shipped_tasks`. 10:
-/// `repair_outcomes`. 11: `advisor_data`. 12: `advisor_data` becomes `decision_labels`. 13: `harness`. 14: `holdouts`. 15: `answered`, the unknown subagents by parent and the unmatched check commands in session routing. 16: `holdouts.by_source`. 17: `harness.steps[].models[]` gains cost and tokens. 18: `auto_settled`. 19: `runs[]` gains `verification_inputs_changed`, `reviewed` and `review_level`. 20: `session_routing.exploration.label_policy_version`, `session_routing.arms[].excluded_sessions` and `session_routing.arms[].priced_completed`.
-pub const REPORT_SCHEMA_VERSION: u32 = 20;
+/// `repair_outcomes`. 11: `advisor_data`. 12: `advisor_data` becomes `decision_labels`. 13: `harness`. 14: `holdouts`. 15: `answered`, the unknown subagents by parent and the unmatched check commands in session routing. 16: `holdouts.by_source`. 17: `harness.steps[].models[]` gains cost and tokens. 18: `auto_settled`. 19: `runs[]` gains `verification_inputs_changed`, `reviewed` and `review_level`. 20: `session_routing.exploration.label_policy_version`, `session_routing.arms[].excluded_sessions` and `session_routing.arms[].priced_completed`. 21: `model_outcomes`.
+pub const REPORT_SCHEMA_VERSION: u32 = 21;
 
 /// What one purpose's runs spent in the window.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -226,6 +228,11 @@ pub struct Report {
     /// — apart from that — how its run eventually ended. Empty when the
     /// window has no repair; present in every report, `--by` or not.
     pub repair_outcomes: Vec<EffortRepairs>,
+    /// One row per worker model over the window's runs, each run in one
+    /// bucket: accepted, salvage by containment and actor, stops by reason
+    /// class, with a contained salvage counted as a success and an
+    /// infrastructure stop kept out of the rate (follow-ups f62).
+    pub model_outcomes: Vec<ModelOutcomes>,
     /// Per pipeline step and model, how often it ran and how often it caught
     /// what it guards against (decisions ADR-0042); ledger facts only.
     pub harness: HarnessReport,
@@ -532,6 +539,7 @@ mod tests {
             ),
             cohorts: None,
             repair_outcomes: Vec::new(),
+            model_outcomes: Vec::new(),
             harness: HarnessReport { steps: Vec::new() },
             auto_settled: AutoSettled::default(),
             holdouts: HoldoutsReport::default(),
@@ -711,7 +719,7 @@ mod tests {
                     attempt_id: None,
                     from_state: Some(State::Prepared),
                     to_state: status,
-                    reason: "t".into(),
+                    reason: "behavioral_failure".into(),
                     detail: None,
                     at: now_rfc3339(),
                 })
@@ -808,7 +816,7 @@ mod tests {
                     attempt_id: None,
                     from_state: Some(State::Prepared),
                     to_state: status,
-                    reason: "t".into(),
+                    reason: "behavioral_failure".into(),
                     detail: None,
                     at: now_rfc3339(),
                 })
@@ -862,6 +870,7 @@ mod tests {
                 "harness",
                 "holdouts",
                 "learning",
+                "model_outcomes",
                 "never_shipped_tasks",
                 "observational",
                 "open_decisions",
@@ -1012,7 +1021,7 @@ mod tests {
                     attempt_id: None,
                     from_state: Some(State::Prepared),
                     to_state: State::Accepted,
-                    reason: "t".into(),
+                    reason: "behavioral_failure".into(),
                     detail: None,
                     at: now_rfc3339(),
                 })
@@ -1246,7 +1255,7 @@ mod tests {
                 attempt_id: None,
                 from_state: Some(State::Prepared),
                 to_state: State::Accepted,
-                reason: "t".into(),
+                reason: "behavioral_failure".into(),
                 detail: None,
                 at: now_rfc3339(),
             })
@@ -2876,7 +2885,7 @@ mod tests {
         if green {
             go(ledger, &run, State::Accepted, "checks_and_review_passed");
         } else {
-            go(ledger, &run, State::Failed, "checks_failed");
+            go(ledger, &run, State::Failed, "behavioral_failure");
         }
     }
 
@@ -3269,7 +3278,7 @@ mod tests {
             })
             .expect("claim");
         go(ledger, &successor, State::Running, "worker_dispatched");
-        go(ledger, &successor, successor_end, "ended");
+        go(ledger, &successor, successor_end, "behavioral_failure");
     }
 
     #[test]

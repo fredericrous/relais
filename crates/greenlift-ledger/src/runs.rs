@@ -627,6 +627,8 @@ pub struct ReviewDispatch {
 pub struct WorkerAttempt {
     pub id: i64,
     pub phase: UsagePhase,
+    /// The attempt's index within its run: the `<n>` a candidate names.
+    pub index: u32,
 }
 
 /// The effort label of an attempt nothing recorded an effort for.
@@ -1064,20 +1066,28 @@ impl Ledger {
     /// planner are dispatches with no attempt row, so they are not here.
     pub fn worker_attempts(&self, run_id: &RunId) -> Result<Vec<WorkerAttempt>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, phase FROM attempts WHERE run_id = ?1
+            "SELECT id, phase, attempt_index FROM attempts WHERE run_id = ?1
              ORDER BY attempt_index, id",
         )?;
         let rows = stmt.query_map([run_id.as_str()], |row| {
-            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
         })?;
-        let rows: Vec<(i64, String)> = rows.collect::<std::result::Result<Vec<_>, _>>()?;
+        let rows: Vec<(i64, String, i64)> = rows.collect::<std::result::Result<Vec<_>, _>>()?;
         rows.into_iter()
-            .map(|(id, phase)| {
+            .map(|(id, phase, index)| {
                 let phase = UsagePhase::parse(&phase).map_err(|unknown| LedgerError::Corrupt {
                     what: format!("the phase of attempt {id} of run {run_id}"),
                     detail: unknown.to_string(),
                 })?;
-                Ok(WorkerAttempt { id, phase })
+                let index = u32::try_from(index).map_err(|_| LedgerError::Corrupt {
+                    what: format!("the index of attempt {id} of run {run_id}"),
+                    detail: format!("{index} is not an attempt index"),
+                })?;
+                Ok(WorkerAttempt { id, phase, index })
             })
             .collect()
     }
@@ -1134,6 +1144,27 @@ impl Ledger {
         Ok(json
             .and_then(|json| TaskContract::from_json_str(&json).ok())
             .is_some_and(|contract| contract.is_verify()))
+    }
+
+    /// The candidate a `kind: verify` run applies, by its newest recorded
+    /// contract revision: `None` for any other run, one with no revision,
+    /// or one this binary cannot read, as [`Self::run_is_verify`] answers.
+    pub fn verify_candidate(
+        &self,
+        run_id: &RunId,
+    ) -> Result<Option<greenlift_core::contract::CandidateRef>> {
+        let json: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT contract_json FROM contract_revisions WHERE run_id = ?1
+                  ORDER BY id DESC LIMIT 1",
+                [run_id.as_str()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(json
+            .and_then(|json| TaskContract::from_json_str(&json).ok())
+            .and_then(|contract| contract.candidate().cloned()))
     }
 
     /// How many worker attempts a run consumed — the attempts table is
@@ -1342,6 +1373,62 @@ mod tests {
     use super::super::test_support::*;
     use super::super::ModelPair;
     use super::*;
+
+    /// A verify run's candidate comes from its NEWEST contract revision; a
+    /// change run, a run with no revision and an unreadable contract have
+    /// none, as `run_is_verify` answers.
+    #[test]
+    fn verify_candidate_reads_the_newest_revision_and_only_says_so_on_evidence() {
+        let (ledger, _dir) = temp_ledger();
+        let t = task("verify-candidate");
+        let verify = run("v-1");
+        ledger
+            .insert_run(&verify, "/r", None, &t, "rk")
+            .expect("run");
+        assert_eq!(ledger.verify_candidate(&verify).expect("none"), None);
+        let contract = |source: &str, index: Option<u32>| {
+            let mut candidate = serde_json::json!({ "run": source });
+            if let Some(index) = index {
+                candidate["index"] = index.into();
+            }
+            serde_json::json!({
+                "schema_version": 1,
+                "kind": "verify",
+                "base_ref": "HEAD",
+                "write_scope": ["src/**"],
+                "verification_profile": "p",
+                "objective": "verify it",
+                "acceptance": ["checks pass"],
+                "candidate": candidate,
+            })
+            .to_string()
+        };
+        for (json, source) in [
+            (contract("src-a", None), "src-a"),
+            (contract("src-b", Some(2)), "src-b"),
+        ] {
+            ledger
+                .insert_contract_revision(&verify, "h", &json, "HEAD", None)
+                .expect("revision");
+            let candidate = ledger
+                .verify_candidate(&verify)
+                .expect("read")
+                .expect("verify");
+            assert_eq!(candidate.run, source);
+        }
+        assert_eq!(
+            ledger
+                .verify_candidate(&verify)
+                .expect("read")
+                .and_then(|c| c.index),
+            Some(2)
+        );
+        ledger
+            .insert_contract_revision(&verify, "h", "{not json", "HEAD", None)
+            .expect("revision");
+        assert_eq!(ledger.verify_candidate(&verify).expect("unreadable"), None);
+        assert!(!ledger.run_is_verify(&verify).expect("agrees"));
+    }
 
     /// The policy hash reads one field of the stored receipt: extra fields
     /// are tolerated, a receipt without the field is corrupt, and a task

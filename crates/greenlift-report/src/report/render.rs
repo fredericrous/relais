@@ -38,6 +38,7 @@ impl Report {
         if self.runs.is_empty() {
             out.push_str("no runs recorded in this window\n");
             out.push_str(&self.repair_lines());
+            out.push_str(&super::by_model::render(&self.model_outcomes));
             out.push('\n');
             out.push_str(&self.harness.render());
             out.push_str(&self.auto_settled.render());
@@ -57,6 +58,7 @@ impl Report {
             out.push_str(&cohort_report.render());
         }
         out.push_str(&self.repair_lines());
+        out.push_str(&super::by_model::render(&self.model_outcomes));
         out.push('\n');
         out.push_str(&self.harness.render());
         out.push_str(&self.auto_settled.render());
