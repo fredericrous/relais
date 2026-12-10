@@ -5,7 +5,7 @@
 
 import type { Fx } from './fx.ts'
 import { recordEvent, withinBound } from './events.ts'
-import type { LaunchRow, LaunchState, ProgrammeView } from './map.ts'
+import { isLaunchState, type LaunchRow, type ProgrammeView } from './map.ts'
 import type { LaunchTarget, Store } from './store.ts'
 import { markDirty, openPane } from './ui.ts'
 
@@ -31,6 +31,9 @@ export const isLaunchesCommand = (e: any): boolean => isMainChainBash(e) && LAUN
 const VALUE_FLAGS = new Set(['--dir', '--driver', '--model', '--budget-cap', '--permission-mode', '--root'])
 const SHELL_END = /^(&&|\|\||;|\||&|>|>>|<|2>|2>&1)$/
 const UNSAFE = /[$'"`\\]/
+// A programme slug as a map directory name is written: anything else (a
+// redirect, `p;`) is not one, and is not remembered.
+const SLUG = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 
 // The programme a launches command names: its first positional after the
 // subcommand and its `--dir`. Nothing for `--all`, a relative or unsafe
@@ -41,21 +44,27 @@ export function launchTargetOf(command: string): LaunchTarget | undefined {
   const tokens = command.slice(found.index + found[0].length).split(/\s+/).filter(Boolean)
   let slug: string | undefined
   let dir: string | undefined
+  let isOptionsEnd = false
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i]
     if (SHELL_END.test(token) || token.startsWith('#')) break
-    if (token === '--all') return undefined
-    if (token.startsWith('--')) {
-      const [flag, inline] = token.includes('=') ? [token.slice(0, token.indexOf('=')), token.slice(token.indexOf('=') + 1)] : [token, undefined]
-      if (!VALUE_FLAGS.has(flag)) continue
-      const value = inline ?? tokens[++i]
-      if (flag === '--dir') dir = value
+    if (!isOptionsEnd && token === '--') {
+      isOptionsEnd = true
       continue
     }
-    if (token.startsWith('-')) continue
+    if (!isOptionsEnd && token === '--all') return undefined
+    if (!isOptionsEnd && token.startsWith('--')) {
+      const eq = token.indexOf('=')
+      const flag = eq < 0 ? token : token.slice(0, eq)
+      if (!VALUE_FLAGS.has(flag)) continue
+      const flagArgument = eq < 0 ? tokens[++i] : token.slice(eq + 1)
+      if (flag === '--dir') dir = flagArgument
+      continue
+    }
+    if (!isOptionsEnd && token.startsWith('-')) continue
     if (slug === undefined) slug = token
   }
-  if (!slug || UNSAFE.test(slug)) return undefined
+  if (!slug || !SLUG.test(slug)) return undefined
   if (dir !== undefined && (!dir.startsWith('/') || UNSAFE.test(dir))) return undefined
   return { slug, dir }
 }
@@ -229,20 +238,37 @@ export function onProgrammeSessionEnd(store: Store, reason: string, ended: strin
 
 export const OLDER_LAUNCHES_ROW = 'launch rows need a newer relais · relais install'
 
-const LAUNCH_STATES: ReadonlySet<string> = new Set(['running', 'done', 'held', 'ended', 'unrecorded'])
+const isFiniteNumber = (field: unknown): field is number => typeof field === 'number' && Number.isFinite(field)
+const fieldOf = (value: unknown, key: string): unknown =>
+  value !== null && typeof value === 'object' ? (value as Record<string, unknown>)[key] : undefined
 
 // One row of `launches --json`, or nothing when a field the pane reads is
 // missing or of another type.
-function decodeLaunch(row: any): LaunchRow | undefined {
-  if (row === null || typeof row !== 'object' || !isText(row.ticket) || !LAUNCH_STATES.has(row.state)) return undefined
-  const beat = row.heartbeat
-  const heartbeat =
-    beat !== null && typeof beat === 'object' && isText(beat.tool) && typeof beat.at === 'number' && Number.isFinite(beat.at)
-      ? { tool: beat.tool, at: beat.at }
-      : null
-  const detail = isText(row.report?.text) ? row.report.text : isText(row.reason) ? row.reason : null
-  const launchedAt = typeof row.launched_at === 'number' ? row.launched_at : null
-  return { ticket: row.ticket, state: row.state as LaunchState, detail, heartbeat, launchedAt }
+function decodeLaunch(row: unknown): LaunchRow | undefined {
+  const ticket = fieldOf(row, 'ticket')
+  const state = fieldOf(row, 'state')
+  if (!isText(ticket) || !isLaunchState(state)) return undefined
+  const launchedAt = fieldOf(row, 'launched_at')
+  const base = { ticket, launchedAt: isFiniteNumber(launchedAt) ? launchedAt : null }
+  switch (state) {
+    case 'running': {
+      const beat = fieldOf(row, 'heartbeat')
+      const tool = fieldOf(beat, 'tool')
+      const at = fieldOf(beat, 'at')
+      return { ...base, state, heartbeat: isText(tool) && isFiniteNumber(at) ? { tool, at } : null }
+    }
+    case 'done':
+    case 'held': {
+      const report = fieldOf(fieldOf(row, 'report'), 'text')
+      return isText(report) ? { ...base, state, report } : undefined
+    }
+    case 'ended': {
+      const reason = fieldOf(row, 'reason')
+      return { ...base, state, reason: isText(reason) ? reason : null }
+    }
+    case 'unrecorded':
+      return { ...base, state }
+  }
 }
 
 function launchesOf(stdout: string): LaunchRow[] | undefined {

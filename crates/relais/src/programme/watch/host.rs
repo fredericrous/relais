@@ -304,7 +304,7 @@ pub fn transcript_last_tool(main: &Path) -> Option<Heartbeat> {
 }
 
 /// The longest label [`tool_label`] gives, in characters.
-pub const TOOL_LABEL_CHARS: usize = 60;
+pub(super) const TOOL_LABEL_CHARS: usize = 60;
 
 /// A tool call's label: its name, then ` (<description>)` for a call whose
 /// input carries a `description` (`Bash`, `Agent`, `Task`), cut to

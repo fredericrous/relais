@@ -83,26 +83,33 @@ fn observe(
 /// Gives each running launch its heartbeat: read live from its transcript
 /// (one walk of the projects directory, only when a launch runs), else the
 /// record's. An actor's session has no transcript here: its record's only.
-fn with_heartbeats(mut seen: Vec<Seen>) -> Vec<Seen> {
+fn with_heartbeats(seen: &mut [Seen]) {
     let local_running = |one: &Seen| one.state == LaunchState::Running && !one.record.actor;
-    let transcripts = seen
-        .iter()
-        .any(local_running)
-        .then(greenlift_core::paths::claude_projects_dir)
-        .and_then(Result::ok)
-        .map(|projects| Transcripts::index(&projects));
-    for one in &mut seen {
+    let transcripts = if seen.iter().any(local_running) {
+        match greenlift_core::paths::claude_projects_dir() {
+            Ok(projects) => Some(Transcripts::index(&projects)),
+            Err(error) => {
+                eprintln!("relais: warning: no heartbeat read: {error}");
+                None
+            }
+        }
+    } else {
+        None
+    };
+    for one in seen.iter_mut() {
         if one.state != LaunchState::Running {
             continue;
         }
-        let live = transcripts
-            .as_ref()
-            .filter(|_| !one.record.actor)
-            .and_then(|index| index.path(&one.record.session))
-            .and_then(transcript_last_tool);
+        let live = if one.record.actor {
+            None
+        } else {
+            transcripts
+                .as_ref()
+                .and_then(|index| index.path(&one.record.session))
+                .and_then(transcript_last_tool)
+        };
         one.heartbeat = live.or_else(|| one.record.heartbeat.clone());
     }
-    seen
 }
 
 /// How long `wait` waits at most: a work claim's hold, after which the
@@ -248,7 +255,8 @@ pub(crate) fn launches_command(args: &LaunchesArgs<'_>) -> Result<CliOutcome, Cl
             })
         })
         .collect::<Result<Vec<Seen>, CliError>>()?;
-    let seen = with_heartbeats(seen);
+    let mut seen = seen;
+    with_heartbeats(&mut seen);
     // The newest launch of each ticket; `read_programme` sorts by launch time.
     let mut rows: BTreeMap<String, Row<'_>> = BTreeMap::new();
     for one in &seen {

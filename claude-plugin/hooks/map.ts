@@ -197,22 +197,28 @@ export function programmeLayers(view: ProgrammeView, width: number): ProgrammeLa
 export const programmeRows = (view: ProgrammeView, width: number): Row[] => programmeLayers(view, width).full
 
 // One launched ticket, as `relais programme launches --json` lists it
-// (follow-ups f69): `detail` is the report text of a `done` or `held` row
-// and the reason of an `ended` one; `heartbeat.at` is unix seconds.
-export type LaunchState = 'running' | 'done' | 'held' | 'ended' | 'unrecorded'
-export type LaunchRow = {
-  ticket: string
-  state: LaunchState
-  detail: string | null
-  heartbeat: { tool: string; at: number } | null
-  launchedAt: number | null
-}
+// (follow-ups f69), one case per state; `heartbeat.at` is unix seconds.
+export const LAUNCH_STATES = ['running', 'done', 'held', 'ended', 'unrecorded'] as const
+export type LaunchState = (typeof LAUNCH_STATES)[number]
+export type Heartbeat = { tool: string; at: number }
+type LaunchBase = { ticket: string; launchedAt: number | null }
+export type LaunchRow = LaunchBase &
+  (
+    | { state: 'running'; heartbeat: Heartbeat | null }
+    | { state: 'done' | 'held'; report: string }
+    | { state: 'ended'; reason: string | null }
+    | { state: 'unrecorded' }
+  )
+
+export const isLaunchState = (value: unknown): value is LaunchState => (LAUNCH_STATES as readonly unknown[]).includes(value)
 
 // The launches the pane last read: their programme, and when (ms).
 export type LaunchesShown = { slug: string; rows: LaunchRow[]; readAt: number }
 
 export const MAX_LAUNCH_ROWS = 4
-const LAUNCH_ORDER: LaunchState[] = ['running', 'held', 'unrecorded', 'ended', 'done']
+// The order rows are drawn in: a state left out fails to compile.
+const LAUNCH_RANK: Record<LaunchState, number> = { running: 0, held: 1, unrecorded: 2, ended: 3, done: 4 }
+const RANKED = (Object.keys(LAUNCH_RANK) as LaunchState[]).sort((a, b) => LAUNCH_RANK[a] - LAUNCH_RANK[b])
 
 // `HH:MM` local time of `atMs`, `MM-DD HH:MM` when it is not the day of
 // `nowMs`: a clock time stays true between redraws, an age would not.
@@ -225,20 +231,29 @@ export function clockText(atMs: number, nowMs: number): string {
   return sameDay ? time : `${two(at.getMonth() + 1)}-${two(at.getDate())} ${time}`
 }
 
+function launchTail(row: LaunchRow, nowMs: number): string {
+  switch (row.state) {
+    case 'running':
+      return row.heartbeat ? ` · ${row.heartbeat.tool} at ${clockText(row.heartbeat.at * 1000, nowMs)}` : ''
+    case 'done':
+    case 'held':
+      return ` · ${row.report}`
+    case 'ended':
+      return row.reason ? ` · ${row.reason}` : ''
+    case 'unrecorded':
+      return ' · claim held, no record'
+  }
+}
+
 function launchRow(row: LaunchRow, nowMs: number, width: number): Row {
-  const head = `⇢ ${row.ticket} ${row.state}`
-  let tail = ''
-  if (row.state === 'running' && row.heartbeat) tail = ` · ${row.heartbeat.tool} at ${clockText(row.heartbeat.at * 1000, nowMs)}`
-  else if (row.state === 'unrecorded') tail = ' · claim held, no record'
-  else if (row.detail) tail = ` · ${row.detail}`
-  const text = cutToCells(`${head}${tail}`, width)
+  const text = cutToCells(`⇢ ${row.ticket} ${row.state}${launchTail(row, nowMs)}`, width)
   return row.state === 'running' ? { text } : { text, dim: true }
 }
 
 // Running first, then held, unrecorded, ended, done; newest launch first in each.
 export function orderedLaunches(rows: LaunchRow[]): LaunchRow[] {
   return [...rows].sort((a, b) => {
-    const byState = LAUNCH_ORDER.indexOf(a.state) - LAUNCH_ORDER.indexOf(b.state)
+    const byState = LAUNCH_RANK[a.state] - LAUNCH_RANK[b.state]
     if (byState !== 0) return byState
     const byTime = (b.launchedAt ?? -Infinity) - (a.launchedAt ?? -Infinity)
     if (byTime !== 0 && !Number.isNaN(byTime)) return byTime
@@ -246,12 +261,14 @@ export function orderedLaunches(rows: LaunchRow[]): LaunchRow[] {
   })
 }
 
-// `launches: 2 running · 1 done · as of HH:MM`, every state present counted.
-export function launchesSummary(shown: LaunchesShown, width: number): Row {
-  const counts = LAUNCH_ORDER.map(state => [state, shown.rows.filter(r => r.state === state).length] as const)
+// `launches: 2 running · 1 done · as of HH:MM`, every state present
+// counted; `· may be stale` when the last read failed.
+export function launchesSummary(shown: LaunchesShown, width: number, nowMs: number, isStale = false): Row {
+  const counts = RANKED.map(state => [state, shown.rows.filter(r => r.state === state).length] as const)
     .filter(([, n]) => n > 0)
     .map(([state, n]) => `${n} ${state}`)
-  const parts = [`launches: ${counts.length > 0 ? counts.join(' · ') : 'none'}`, `as of ${clockText(shown.readAt, shown.readAt)}`]
+  const parts = [`launches: ${counts.length > 0 ? counts.join(' · ') : 'none'}`, `as of ${clockText(shown.readAt, nowMs)}`]
+  if (isStale) parts.push('may be stale')
   return { text: cutToCells(parts.join(' · '), width), dim: true }
 }
 
@@ -263,7 +280,7 @@ export function launchRows(shown: LaunchesShown, width: number, nowMs: number): 
   const ordered = orderedLaunches(shown.rows)
   const kept = ordered.length > MAX_LAUNCH_ROWS ? ordered.slice(0, MAX_LAUNCH_ROWS - 1) : ordered
   const rows = kept.map(row => launchRow(row, nowMs, columns))
-  if (kept.length < ordered.length) rows.push({ text: `+${ordered.length - kept.length} more`, dim: true })
+  if (kept.length < ordered.length) rows.push({ text: cutToCells(`+${ordered.length - kept.length} more`, columns), dim: true })
   return [head, ...rows]
 }
 

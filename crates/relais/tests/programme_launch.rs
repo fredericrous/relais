@@ -785,7 +785,7 @@ fn launches_reads_a_detached_sessions_last_tool_call_from_its_transcript() {
     json["actor"] = Value::Bool(false);
     std::fs::write(&record, json.to_string()).expect("rewrite");
     let repo = world.repo();
-    let list = |json: bool| {
+    let list = |extra: &[&str]| {
         let mut args = vec![
             "launches",
             "p",
@@ -795,9 +795,7 @@ fn launches_reads_a_detached_sessions_last_tool_call_from_its_transcript() {
             "--driver",
             DRIVER,
         ];
-        if json {
-            args.push("--json");
-        }
+        args.extend_from_slice(extra);
         world
             .command(&args)
             .env("CLAUDE_CONFIG_DIR", &config)
@@ -806,7 +804,7 @@ fn launches_reads_a_detached_sessions_last_tool_call_from_its_transcript() {
     };
     let deadline = Instant::now() + Duration::from_secs(10);
     let row = loop {
-        let out = list(true);
+        let out = list(&["--json"]);
         assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
         let rows: Value = serde_json::from_slice(&out.stdout).expect("json");
         let row = rows[0].clone();
@@ -828,11 +826,11 @@ fn launches_reads_a_detached_sessions_last_tool_call_from_its_transcript() {
     assert_eq!(row["state"], "running", "{row}");
     assert_eq!(row["heartbeat"]["tool"], "Bash (Run the suite)", "{row}");
     assert_eq!(row["heartbeat"]["at"], 1_796_897_100, "{row}");
-    let listed = text(&list(false).stdout);
+    let listed = text(&list(&[]).stdout);
     assert!(listed.contains("· last Bash (Run the suite), "), "{listed}");
     assert!(!listed.contains("ghp_secret"), "{listed}");
     assert_eq!(listed.trim_end().split('\t').count(), 4, "{listed}");
     if let Some(pid) = row["pid"].as_u64() {
-        let _ = Command::new("kill").arg(pid.to_string()).status();
+        let _ = Command::new("kill").arg(pid.to_string()).status(); // the fake also exits on its own after FAKE_SLEEP
     }
 }

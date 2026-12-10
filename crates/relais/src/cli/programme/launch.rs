@@ -587,6 +587,8 @@ pub(super) fn still_running_line(
 pub(super) struct Transcript {
     session: String,
     path: Option<PathBuf>,
+    /// The projects directory could not be found, and that was said.
+    warned: bool,
 }
 
 impl Transcript {
@@ -594,13 +596,23 @@ impl Transcript {
         Self {
             session: session.to_string(),
             path: None,
+            warned: false,
         }
     }
 
     /// The last tool call, or `None` with no transcript or none yet.
     pub(super) fn last_tool(&mut self) -> Option<Heartbeat> {
         if self.path.is_none() {
-            let projects = greenlift_core::paths::claude_projects_dir().ok()?;
+            let projects = match greenlift_core::paths::claude_projects_dir() {
+                Ok(projects) => projects,
+                Err(error) => {
+                    if !self.warned {
+                        self.warned = true;
+                        eprintln!("relais: warning: no heartbeat read: {error}");
+                    }
+                    return None;
+                }
+            };
             self.path = greenlift_core::paths::find_transcript(&projects, &self.session);
         }
         transcript_last_tool(self.path.as_deref()?)
@@ -612,7 +624,8 @@ impl Transcript {
 struct Pulse {
     record: LaunchRecord,
     transcript: Transcript,
-    warned: bool,
+    /// The failed-write warnings printed: at most one.
+    warnings: u32,
 }
 
 impl Pulse {
@@ -621,7 +634,7 @@ impl Pulse {
         Self {
             record,
             transcript,
-            warned: false,
+            warnings: 0,
         }
     }
 
@@ -636,8 +649,8 @@ impl Pulse {
 
     fn write(&mut self, launches: &Path) {
         if let Err(error) = record::write(launches, &self.record) {
-            if !self.warned {
-                self.warned = true;
+            if self.warnings == 0 {
+                self.warnings += 1;
                 eprintln!(
                     "relais: warning: could not write the heartbeat to {}: {error}; the wait goes on",
                     record::record_path(launches, &self.record.session).display()
@@ -826,11 +839,11 @@ mod tests {
         let mut pulse = Pulse::new(beat_record(session));
         pulse.transcript.path = Some(transcript.clone());
         assert!(pulse.beat(&blocked).is_some());
-        assert!(pulse.warned);
         std::fs::write(&transcript, line("Edit")).expect("transcript");
         assert_eq!(
             pulse.beat(&blocked).map(|beat| beat.tool).as_deref(),
             Some("Edit")
         );
+        assert_eq!(pulse.warnings, 1, "two failed writes, one warning");
     }
 }

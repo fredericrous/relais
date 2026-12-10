@@ -70,9 +70,14 @@ pub struct Heartbeat {
 }
 
 impl Heartbeat {
-    /// `<label>, <m> min ago`, the age counted from `now`.
+    /// `<label>, <m> min ago`, the age counted from `now`; the label made
+    /// printable here, since a record's writer may be another host's.
     pub fn line(&self, now: i64) -> String {
-        format!("{}, {} min ago", self.tool, (now - self.at).max(0) / 60)
+        format!(
+            "{}, {} min ago",
+            super::printable(&self.tool),
+            (now - self.at).max(0) / 60
+        )
     }
 }
 

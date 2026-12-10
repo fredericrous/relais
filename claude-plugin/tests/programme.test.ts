@@ -333,6 +333,9 @@ test('a launch command names its programme; --all, a relative or unsafe dir name
   expect(launchTargetOf('relais programme launch p t2 --dir ../x')).toBeUndefined()
   expect(launchTargetOf('relais programme launch "$SLUG" t2')).toBeUndefined()
   expect(launchTargetOf('relais programme launches')).toBeUndefined()
+  expect(launchTargetOf('relais programme launch p; ls')).toBeUndefined()
+  expect(launchTargetOf('relais programme launch 2>/dev/null p t2')).toBeUndefined()
+  expect(launchTargetOf('relais programme launch -- p t2')).toEqual({ slug: 'p', dir: undefined })
   expect(launchTargetOf('relais programme show p')).toBeUndefined()
 })
 
@@ -480,7 +483,7 @@ test('a driver holding no ticket sees its launches, and the pane opens once', as
   expect(engine.calls.opened.length).toBe(0)
   engine.script.runResult = (argv: string[]) =>
     argv[2] === 'launches'
-      ? listed([1, 2, 3, 4, 5].map(n => launch(`t${n}`, 'done', { launched_at: n })).concat([launch('t9', 'running', { launched_at: 1 })]))
+      ? listed([1, 2, 3, 4, 5].map(n => launch(`t${n}`, 'done', { launched_at: n, report: { kind: 'done', text: 'DONE x' } })).concat([launch('t9', 'running', { launched_at: 1 })]))
       : answer(null)
   await $.tool.call({ tool: 'Bash', command: 'relais programme launch p t9 --dir /x' })
   await settle(engine)

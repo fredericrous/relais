@@ -423,8 +423,8 @@ export function extraOf(state: PaneState | undefined, columns: number): PaneExtr
   if (launches || launchesNote) {
     const now = state?.now ?? 0
     const full = [...(launches ? launchRows(launches, columns, now) : []), ...(launchesNote ? [launchesNote] : [])]
-    const summary = launches ? launchesSummary(launches, columns) : (launchesNote as Row)
-    programme = programme
+    const summary = launches ? launchesSummary(launches, columns, now, launchesNote !== undefined) : launchesNote
+    if (summary) programme = programme
       ? { full: [...programme.full, ...full], reduced: [...programme.reduced, summary], current: programme.current }
       : { full, reduced: [summary], current: [summary] }
   }
