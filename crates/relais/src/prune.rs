@@ -1262,23 +1262,25 @@ mod tests {
         // `std::io::pipe` ends are close-on-exec.
         let (forked_read, forked_write) = std::io::pipe().expect("pipe");
         let (release_read, release_write) = std::io::pipe().expect("pipe");
-        let fds = [
-            forked_read.as_raw_fd(),
-            forked_write.as_raw_fd(),
-            release_read.as_raw_fd(),
-            release_write.as_raw_fd(),
-        ];
+        // The parent keeps the ends it reads and writes; the child's own ends
+        // move into the spawner thread, so they stay open until it has forked
+        // however the test thread unwinds.
+        let parents = [forked_read.as_raw_fd(), release_write.as_raw_fd()];
+        let childs = std::cell::Cell::new(Some((forked_write, release_read)));
         let release = Release(release_write);
-        let spawner = std::cell::RefCell::new(None);
+        let spawner = std::cell::OnceCell::new();
         let first = auto_prune(&ledger, &state, 30 * DAY, SystemTime::now(), &|_, _| {
             // `spawn` returns only once the child has exec'd, so it runs on
             // its own thread while this one waits for the fork.
-            *spawner.borrow_mut() = Some(std::thread::spawn(move || {
-                let [forked_read, forked_write, release_read, release_write] = fds;
+            let (forked_write, release_read) = childs.take().expect("one first prune");
+            let handle = std::thread::spawn(move || {
+                let [forked_read, release_write] = parents;
+                let (ready_end, wait_end) = (forked_write.as_raw_fd(), release_read.as_raw_fd());
                 let mut command = std::process::Command::new("true");
                 // SAFETY: the hook runs in the forked child before exec, on
-                // the child's own copies of descriptors the parent keeps
-                // open, and makes only `close`, `write` and `read` system
+                // the child's own copies of descriptors: the two it uses are
+                // kept open by this thread until `status` returns, and closing
+                // the two parent ends touches only the child. It makes only `close`, `write` and `read` system
                 // calls, which are async-signal-safe; it allocates nothing.
                 // It closes its copy of the release pipe's write end first,
                 // so a parent that is gone reads as EOF, which releases it
@@ -1288,21 +1290,24 @@ mod tests {
                         drop(std::fs::File::from_raw_fd(release_write));
                         drop(std::fs::File::from_raw_fd(forked_read));
                         let mut ready =
-                            std::mem::ManuallyDrop::new(std::fs::File::from_raw_fd(forked_write));
-                        let _ = ready.write(&[1]);
+                            std::mem::ManuallyDrop::new(std::fs::File::from_raw_fd(ready_end));
+                        ready.write_all(&[1])?;
                         let mut wait =
-                            std::mem::ManuallyDrop::new(std::fs::File::from_raw_fd(release_read));
-                        let _ = wait.read(&mut [0u8; 1]);
+                            std::mem::ManuallyDrop::new(std::fs::File::from_raw_fd(wait_end));
+                        let _ = wait.read(&mut [0u8; 1]); // EOF or an error releases the child, like the byte
                         Ok(())
                     });
                 }
-                command.status()
-            }));
+                let status = command.status();
+                drop((forked_write, release_read));
+                status
+            });
+            spawner.set(handle).expect("one spawner");
             // Wait for the fork, at most 10 s, on a thread of its own.
             let (forked, seen) = std::sync::mpsc::channel();
             let mut ready = forked_read.try_clone().expect("clone");
             std::thread::spawn(move || {
-                let _ = forked.send(ready.read(&mut [0u8; 1]).ok() == Some(1));
+                let _ = forked.send(ready.read_exact(&mut [0u8; 1]).is_ok()); // the receiver is gone only once recv_timeout has failed the test
             });
             let byte = seen.recv_timeout(Duration::from_secs(10));
             assert_eq!(byte, Ok(true), "the child forked within 10 s");
@@ -1328,7 +1333,7 @@ mod tests {
         });
         assert!(matches!(after, AutoPrune::Ran(_)), "{after:?}");
         releaser.join().expect("releaser");
-        let child = spawner.borrow_mut().take().expect("spawned").join();
+        let child = spawner.into_inner().expect("spawned").join();
         assert!(child.expect("join").expect("status").success());
         std::fs::remove_dir_all(&state).ok(); // best-effort scratch cleanup
     }
