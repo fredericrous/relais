@@ -43,6 +43,12 @@ pub fn opt_out_path(watch: &Path, session: &str) -> PathBuf {
     watch.join("no-resume").join(session)
 }
 
+/// `<state>/watch/roots/resumes`: each root session resume's stdout,
+/// stderr and exit files (t21).
+pub fn root_resumes_dir(watch: &Path) -> PathBuf {
+    watch.join("roots").join("resumes")
+}
+
 /// `<state>/watch/resumes`: each resume's stdout, stderr and exit files.
 pub fn resumes_dir(watch: &Path) -> PathBuf {
     watch.join("resumes")
@@ -231,6 +237,17 @@ pub enum Action {
         reason: String,
         cwd: Option<String>,
     },
+    /// A resume an earlier tick started exited non-zero (f68): read from
+    /// the `.exit` file its detaching shell wrote.
+    ResumeExited {
+        session: String,
+        code: i32,
+        root: bool,
+        /// The resume's stderr file, `<stem>.err`.
+        err: PathBuf,
+        /// The session's working directory, when its transcript gives one.
+        cwd: Option<String>,
+    },
 }
 
 impl Action {
@@ -298,6 +315,26 @@ impl Action {
                 "held wait {session}: run {run} held: {reason}; once its process ends, resume it with: {}",
                 super::roots::resume_command(session, cwd.as_deref())
             ),
+            Self::ResumeExited {
+                session,
+                code,
+                root,
+                err,
+                cwd,
+            } => {
+                // `$?` is 128 + the signal's number for a killed process, and
+                // also what a plain `exit 143` gives: a hint, not a fact.
+                let how = match code {
+                    129..=192 => format!("exited {code} (likely signal {})", code - 128),
+                    _ => format!("exited {code}"),
+                };
+                format!(
+                    "failed {}{session}: its resume {how} (see {}); resume it with: {}",
+                    if *root { "root " } else { "" },
+                    err.display(),
+                    super::roots::resume_command(session, cwd.as_deref())
+                )
+            }
         }
     }
 
@@ -372,7 +409,11 @@ pub fn prune(watch: &Path, now: i64) {
     if std::fs::metadata(&err).is_ok_and(|meta| meta.len() > 1 << 20) {
         let _ = std::fs::write(&err, b""); // best effort: the next tick tries again
     }
-    for dir in [watch.join("resumed"), resumes_dir(watch)] {
+    for dir in [
+        watch.join("resumed"),
+        resumes_dir(watch),
+        root_resumes_dir(watch),
+    ] {
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };
@@ -393,6 +434,71 @@ pub fn prune(watch: &Path, now: i64) {
             }
         }
     }
+}
+
+/// A resume an earlier tick started, now ended non-zero: its session, its
+/// exit status and its stderr file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ended {
+    pub session: String,
+    pub code: i32,
+    pub err: PathBuf,
+}
+
+/// The ended resumes under `dir` that exited non-zero, each returned once
+/// (f68). A `<session>-<secs>.exit` file holding a status is renamed
+/// `.exit.read` first, and is returned only when this call's rename won:
+/// a concurrent tick that took it first answers `NotFound`, so two ticks
+/// return it once between them. An empty file (the shell is mid-write) is
+/// left for the next tick; content that is not a number is renamed and
+/// returned by no one; a stem that is not `<session>-<digits>` is not ours
+/// and is left for [`prune`].
+pub fn ended_resumes(dir: &Path) -> Vec<Ended> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut ended = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().is_none_or(|ext| ext != "exit") {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
+            continue;
+        };
+        let Some((session, secs)) = stem.rsplit_once('-') else {
+            continue;
+        };
+        if session.is_empty() || secs.is_empty() || !secs.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        // Not `record::read_exit`: it answers `None` both for an empty file
+        // (kept) and for one that is not a number (taken).
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        if text.trim().is_empty() {
+            continue;
+        }
+        ended.extend(take(&path, session, &text));
+    }
+    ended.sort_by(|a, b| a.err.cmp(&b.err));
+    ended
+}
+
+/// Takes the exit file at `path`, whose content was `text`, by renaming it
+/// `.exit.read`: `None` when another tick took it first (the rename fails),
+/// when the status is 0, or when `text` is not a number.
+fn take(path: &Path, session: &str, text: &str) -> Option<Ended> {
+    // `NotFound`: another tick took it. Anything else: the next tick
+    // tries again.
+    std::fs::rename(path, path.with_extension("exit.read")).ok()?;
+    let code = text.trim().parse::<i32>().ok().filter(|code| *code != 0)?;
+    Some(Ended {
+        session: session.to_string(),
+        code,
+        err: path.with_extension("err"),
+    })
 }
 
 /// The prompt a resumed driver receives.
@@ -615,6 +721,107 @@ mod tests {
         assert!(fresh.exists());
         assert!(!old.exists());
         assert!(lock.exists(), "a lock file is never pruned");
+        assert!(!output.exists());
+    }
+
+    const UUID: &str = "0d6c4a2e-1f3b-4c5d-8e9f-a0b1c2d3e4f5";
+
+    #[test]
+    fn an_ended_resume_is_read_once_and_only_a_non_zero_one_is_returned() {
+        let dir = greenlift_core::test_support::temp_dir("watch-ended");
+        let file = |name: &str, text: &str| {
+            let path = dir.join(name);
+            std::fs::write(&path, text).unwrap();
+            path
+        };
+        let failed = file(&format!("{UUID}-1.exit"), "1\n");
+        let clean = file("aa-bb-2.exit", "0\n");
+        let writing = file("cc-dd-3.exit", "");
+        let junk = file("ee-ff-4.exit", "x\n");
+        let not_ours = file("notes.exit", "1\n");
+        let ended = ended_resumes(&dir);
+        assert_eq!(
+            ended,
+            vec![Ended {
+                session: UUID.into(),
+                code: 1,
+                err: dir.join(format!("{UUID}-1.err")),
+            }]
+        );
+        for taken in [&failed, &clean, &junk] {
+            assert!(!taken.exists(), "{}", taken.display());
+            assert!(taken.with_extension("exit.read").exists());
+        }
+        assert!(writing.exists(), "an empty file is left for the next tick");
+        assert!(not_ours.exists(), "a stem with no `-<digits>` is not ours");
+        assert_eq!(ended_resumes(&dir), Vec::new(), "each is returned once");
+        assert_eq!(ended_resumes(&dir.join("missing")), Vec::new());
+    }
+
+    #[test]
+    fn a_file_another_tick_took_first_is_returned_by_no_one() {
+        let dir = greenlift_core::test_support::temp_dir("watch-taken");
+        let path = dir.join(format!("{UUID}-1.exit"));
+        std::fs::write(&path, "2\n").unwrap();
+        let first = take(&path, UUID, "2\n");
+        assert_eq!(first.map(|ended| ended.code), Some(2));
+        assert_eq!(take(&path, UUID, "2\n"), None, "the second rename fails");
+    }
+
+    #[test]
+    fn a_failed_resume_line_names_its_err_file_and_its_resume() {
+        let exited = |code, root, cwd: Option<&str>| Action::ResumeExited {
+            session: UUID.into(),
+            code,
+            root,
+            err: PathBuf::from(format!("/s/watch/resumes/{UUID}-1.err")),
+            cwd: cwd.map(str::to_string),
+        };
+        assert_eq!(
+            log_line(NOW, "-", &exited(1, false, None), &[]),
+            format!(
+                "2027-01-15T08:00:00Z - failed {UUID}: its resume exited 1 \
+                 (see /s/watch/resumes/{UUID}-1.err); resume it with: \
+                 claude --resume {UUID} tickets=-\n"
+            )
+        );
+        let killed = exited(143, true, Some("/w/my dir")).line();
+        assert!(
+            killed.starts_with(&format!(
+                "failed root {UUID}: its resume exited 143 (likely signal 15) "
+            )),
+            "{killed}"
+        );
+        assert!(
+            killed.ends_with(&format!("cd '/w/my dir' && claude --resume {UUID}")),
+            "{killed}"
+        );
+        let action = exited(1, false, None);
+        assert!(action.logged());
+        assert!(!action.failed(), "the tick that reads it did not fail");
+    }
+
+    #[test]
+    fn pruning_sweeps_the_root_resumes_too() {
+        let dir = greenlift_core::test_support::temp_dir("watch-prune-roots");
+        let output = root_resumes_dir(&dir).join("x-1.exit.read");
+        std::fs::create_dir_all(output.parent().unwrap()).unwrap();
+        std::fs::write(&output, "1\n").unwrap();
+        let now = i64::try_from(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs(),
+        )
+        .unwrap();
+        let long_ago = std::time::UNIX_EPOCH
+            + std::time::Duration::from_secs(u64::try_from(now - PRUNE_AFTER_SECS - 60).unwrap());
+        std::fs::File::options()
+            .write(true)
+            .open(&output)
+            .and_then(|file| file.set_modified(long_ago))
+            .unwrap();
+        prune(&dir, now);
         assert!(!output.exists());
     }
 

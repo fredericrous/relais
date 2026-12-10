@@ -82,7 +82,7 @@ unresumed (Decision log).
 
 ## Phases
 
-- [ ] Phase 1: `ended_resumes` and `ResumeExited` in
+- [x] Phase 1: `ended_resumes` and `ResumeExited` in
   `programme/watch/resume.rs`, `prune` extended to `roots/resumes`, called
   from `cli/programme/watch.rs` under `--all --resume`; unit tests; the
   ticket's Resolution.
@@ -107,14 +107,16 @@ unresumed (Decision log).
 
 | Check | Input | Expected | Actual |
 |---|---|---|---|
-| unit | resumes dir with `<uuid>-1.exit`=`1`, `<uuid2>-2.exit`=`0`, `<uuid3>-3.exit` empty, `<uuid4>-4.exit`=`x` | one `ResumeExited` for uuid, code 1; 1, 2 and 4 renamed `.exit.read`; 3 kept | |
-| unit | the file renamed away between the read and the rename (another tick took it) | no action | |
-| unit | `ResumeExited` lines: code 1, code 143, root with a cwd | `… - failed <uuid>: its resume exited 1 (see …err); resume it with: claude --resume <uuid> tickets=-`; `was killed by signal 15`; `failed root …: … cd '/w' && claude --resume …` | |
-| unit | `prune` with an 8-day-old `roots/resumes/x-1.exit.read` | deleted | |
-| piped | `RELAIS_STATE_DIR`, `HOME` and `CLAUDE_CONFIG_DIR` scratch, `RELAIS_LAUNCHER=/usr/bin/false`, planted `resumes/<uuid>-1.exit`=`2` and `roots/resumes/<uuid2>-1.exit`=`143`, `relais programme watch --all --resume` | stderr and `actions.log` hold both failed lines; a second run adds nothing | |
+| unit | resumes dir with `<uuid>-1.exit`=`1`, `<uuid2>-2.exit`=`0`, `<uuid3>-3.exit` empty, `<uuid4>-4.exit`=`x` | one `ResumeExited` for uuid, code 1; 1, 2 and 4 renamed `.exit.read`; 3 kept | as expected: `an_ended_resume_is_read_once_and_only_a_non_zero_one_is_returned` passes |
+| unit | the file renamed away between the read and the rename (another tick took it) | no action | as expected: `a_file_another_tick_took_first_is_returned_by_no_one` (`take` seam) passes |
+| unit | `ResumeExited` lines: code 1, code 143, root with a cwd | `… - failed <uuid>: its resume exited 1 (see …err); resume it with: claude --resume <uuid> tickets=-`; `was killed by signal 15`; `failed root …: … cd '/w' && claude --resume …` | as expected, with the signal written `exited 143 (likely signal 15)` (codex #2): `a_failed_resume_line_names_its_err_file_and_its_resume` passes |
+| unit | `prune` with an 8-day-old `roots/resumes/x-1.exit.read` | deleted: `pruning_sweeps_the_root_resumes_too` passes |
+| piped | `RELAIS_STATE_DIR`, `HOME` and `CLAUDE_CONFIG_DIR` scratch, `RELAIS_LAUNCHER=/usr/bin/false`, planted `resumes/<uuid>-1.exit`=`2` and `roots/resumes/<uuid2>-1.exit`=`143`, `relais programme watch --all --resume` | stderr and `actions.log` hold both failed lines; a second run adds nothing | as expected: statuses 2 and 143 logged once each with full `.err` paths, the 0 renamed silently, run 2 added no line, both exits 0 |
 
 ## Implementation review
 
 ## Outcome
+
+Phase 1 shipped: `cargo test -p relais --lib programme::watch` 41 passed (the 4 new ones included), clippy `-D warnings` and fmt clean. The ticket's Resolution records the SIGTERM/SIGHUP answer: they stay unresumed. Carried findings applied: `read_to_string` instead of `read_exit`, the `take` seam, the full `.err` path, the qualified signal wording.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix,codex body-sha=dc905b708cc8 -->
