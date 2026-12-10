@@ -44,6 +44,7 @@
 //! amount of memory.
 
 use std::collections::BTreeMap;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -1353,7 +1354,9 @@ impl<'a> HeavyAdmission<'a> {
             return;
         }
         let detail = format!("shared host slots are off for this run: {why}");
-        eprintln!("relais: host_slots_off: {detail}");
+        // Best-effort: `eprintln!` panics on a closed stderr, and this runs
+        // inside a host-slot wait, before its journal row is written.
+        let _ = writeln!(std::io::stderr(), "relais: host_slots_off: {detail}");
         self.events.emit(Event::EnvironmentWarning {
             what: "host_slots_off".into(),
             detail,
@@ -1630,11 +1633,13 @@ mod slots {
     //! coordinator lease keeps its heartbeat and the wait is charged like any
     //! other.
 
+    use std::io::Write as _;
     use std::ops::ControlFlow;
     use std::path::{Path, PathBuf};
     use std::time::Duration;
 
     use greenharness_slots::{Ended, LineEnd, Pause, WaitBounds, WaitEnd};
+    use greenlift_admission::admission::{GateError, HeartbeatStatus};
 
     use super::{
         Ask, Bound, Event, Gate, HeavyAdmission, Holding, LeaseStop, LineClockOf, Queue,
@@ -1749,6 +1754,7 @@ mod slots {
             ceiling: Duration::MAX,
         };
         let mut joined_at: Option<usize> = None;
+        let mut beat_warned = false;
         // The line's stall clock is the sleeper's: real time in a run, the
         // test's own clock in a test (f11).
         let ended = greenharness_slots::wait_in_line_clocked(
@@ -1771,8 +1777,16 @@ mod slots {
                     }
                 };
                 // The tokens are held while the slots are awaited: say so, so
-                // the coordinator does not take the lease for abandoned.
-                let _ = gate.heartbeat(lease); // best-effort: the next poll beats again
+                // the coordinator does not take the lease for abandoned. A beat
+                // that fails is said once per wait, and the wait goes on.
+                if !beat_warned {
+                    if let Some(detail) = beat_failure(gate.heartbeat(lease), lease) {
+                        beat_warned = true;
+                        warn_beat_failed(admission, detail);
+                    }
+                } else {
+                    let _ = gate.heartbeat(lease); // best-effort: already said for this wait
+                }
                 let slot = Holding::Slot {
                     class: "host_slot",
                     position,
@@ -1802,7 +1816,12 @@ mod slots {
                 }
                 return Ok(Some(held));
             }
-            Err(Ended::Caller(Halt::Unusable)) => return Ok(None),
+            // The command runs unqueued, but the wait it spent is a sample:
+            // without this row the day-14 wait percentiles would miss it.
+            Err(Ended::Caller(Halt::Unusable)) => {
+                record(waited_ms, "deferred", Some(WaitEnd::IoError));
+                return Ok(None);
+            }
             // Ended by the budget or a cancel: a sample too, or the day-14
             // wait percentiles would see only the admissions.
             Err(Ended::Caller(Halt::Stop(stop))) => {
@@ -1849,6 +1868,36 @@ mod slots {
     enum Halt {
         Unusable,
         Stop(LeaseStop),
+    }
+
+    /// What a failed lease beat during a host-slot wait says, or `None` when
+    /// the beat held: an error reaching the coordinator, or a coordinator
+    /// that no longer knows the lease (revoked, or restarted).
+    fn beat_failure(beat: Result<HeartbeatStatus, GateError>, lease: &str) -> Option<String> {
+        match beat {
+            Ok(status) if status.known => None,
+            Ok(_) => Some(format!(
+                "lease {lease} unknown to the coordinator (revoked or restarted); still \
+                 queued; run `relais doctor`"
+            )),
+            Err(e) => Some(format!(
+                "lease {lease} heartbeat failed: {e}; still queued; run `relais doctor`"
+            )),
+        }
+    }
+
+    /// Say a failed beat on stderr and as a warning event. The stderr write
+    /// is best-effort: `eprintln!` would panic on a closed pipe and end the
+    /// wait with no journal row.
+    fn warn_beat_failed(admission: &HeavyAdmission<'_>, detail: String) {
+        let _ = writeln!(
+            std::io::stderr(),
+            "relais: host_slot_wait_heartbeat_failed: {detail}"
+        );
+        admission.events.emit(Event::EnvironmentWarning {
+            what: "host_slot_wait_heartbeat_failed".into(),
+            detail,
+        });
     }
 
     /// The journal's `end` for a wait the queue stopped: a spent budget is a

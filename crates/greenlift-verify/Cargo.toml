@@ -31,5 +31,10 @@ quick-xml = "0.42"
 # The host slots every heavy verification job queues on.
 greenharness-slots = "6.13"
 
+[dev-dependencies]
+# `test_support` scratch directories for the tests, so the crate's own
+# tests and clippy build alone (`-p greenlift-verify`).
+greenlift-core = { path = "../greenlift-core", features = ["testing"] }
+
 [lints]
 workspace = true

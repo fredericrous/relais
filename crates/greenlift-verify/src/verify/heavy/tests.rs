@@ -239,6 +239,9 @@ fn ask<'a>(env: &'a BTreeMap<String, String>, weight: u32) -> Ask<'a> {
     }
 }
 
+/// A scripted answer to `heartbeat`.
+type Beat = fn() -> Result<HeartbeatStatus, GateError>;
+
 /// A gate that remembers, in order, every grant and every release.
 struct Recording {
     inner: LocalGate,
@@ -252,6 +255,9 @@ struct Recording {
     /// count cap on heavy work, so a queued answer is staged here to cover
     /// the wait path the runner keeps.
     queueing: std::sync::atomic::AtomicBool,
+    /// Answer every `heartbeat` with this instead of the inner gate's
+    /// answer, once it is noted: a coordinator that fails the beat.
+    beat: Option<Beat>,
 }
 
 impl Recording {
@@ -262,6 +268,14 @@ impl Recording {
             refuse_bind: false,
             down: std::sync::atomic::AtomicUsize::new(0),
             queueing: std::sync::atomic::AtomicBool::new(false),
+            beat: None,
+        }
+    }
+
+    fn beating(inner: LocalGate, beat: Beat) -> Self {
+        Self {
+            beat: Some(beat),
+            ..Self::new(inner)
         }
     }
 
@@ -340,6 +354,9 @@ impl Gate for Recording {
     }
     fn heartbeat(&self, dispatch_id: &str) -> Result<HeartbeatStatus, GateError> {
         self.note(format!("heartbeat {dispatch_id}"));
+        if let Some(beat) = self.beat {
+            return beat();
+        }
         self.inner.heartbeat(dispatch_id)
     }
     fn mark_waiting(&self, dispatch_id: &str) -> Result<WaitOutcome, GateError> {
@@ -2114,6 +2131,7 @@ mod host_slots {
     /// has left the queue (no ticket of it is left in the directory).
     #[test]
     fn a_cancel_while_queued_for_a_host_slot_ends_the_wait_and_leaves_the_line() {
+        let dir = temp_dir("slots-cancel");
         let slots_dir = slot_dir("cancel");
         let _held = other_holder(&slots_dir, "xcodebuild");
         let gate = Recording::new(gate_with(1));
@@ -2124,6 +2142,11 @@ mod host_slots {
         with_slots.sizing = Some(greenharness_slots::Sizing::Fixed(1));
         with_slots.budgets = budgets_on(&clock, 600);
         with_slots.poll = Duration::from_millis(5);
+        with_slots.events = Events::for_run_on(
+            "run-c",
+            &dir,
+            greenlift_core::protocol::Wire::to(std::io::sink()),
+        );
         let cancel = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&cancel);
         with_slots.sleeper = Advancing::then(&clock, move |number| {
@@ -2147,6 +2170,12 @@ mod host_slots {
             .filter(|e| e.starts_with("heartbeat "))
             .count();
         assert_eq!(beats, 3, "one heartbeat per pause: {:?}", gate.events());
+        // Beats that held say nothing (f45).
+        let written = std::fs::read_to_string(dir.join("events.jsonl")).unwrap_or_default();
+        assert!(
+            !written.contains("host_slot_wait_heartbeat_failed"),
+            "{written}"
+        );
         let journal = std::fs::read_to_string(slots_dir.join("waits.jsonl")).expect("waits.jsonl");
         let deferred: Vec<&str> = journal
             .lines()
@@ -2161,6 +2190,92 @@ mod host_slots {
             "the cancelled waiter left the line: {queue:?}"
         );
         std::fs::remove_dir_all(&slots_dir).ok(); // best-effort: a scratch dir
+    }
+
+    /// f45: a lease beat that fails while queued for a host slot, by an
+    /// error or by a coordinator that no longer knows the lease, is said
+    /// once per wait, with the lease and the cause, and the wait goes on:
+    /// it still beats at every pause and ends only by the cancel.
+    #[test]
+    fn a_failed_beat_while_queued_for_a_host_slot_is_said_once_per_wait() {
+        fn unreachable() -> Result<HeartbeatStatus, GateError> {
+            Err(GateError::Unavailable {
+                operation: "heartbeat",
+                socket: "none".into(),
+                cause: "Connection refused".into(),
+            })
+        }
+        fn unknown() -> Result<HeartbeatStatus, GateError> {
+            Ok(HeartbeatStatus {
+                known: false,
+                cancelled: false,
+            })
+        }
+        let cases: [(&str, Beat, &str); 2] = [
+            ("err", unreachable, "heartbeat failed: "),
+            (
+                "unknown",
+                unknown,
+                "unknown to the coordinator (revoked or restarted)",
+            ),
+        ];
+        for (name, beat, cause) in cases {
+            let dir = temp_dir(&format!("slots-beat-{name}"));
+            let slots_dir = slot_dir(&format!("beat-{name}"));
+            let _held = other_holder(&slots_dir, "xcodebuild");
+            let gate = Recording::beating(gate_with(1), beat);
+            let run = format!("run-b{name}");
+            register(&gate.inner, &run);
+            let clock = ManualClock::new();
+            let mut with_slots = admission(&gate, &run, 1, 4);
+            with_slots.slots = Some(slots_dir.clone());
+            with_slots.sizing = Some(greenharness_slots::Sizing::Fixed(1));
+            with_slots.budgets = budgets_on(&clock, 600);
+            with_slots.poll = Duration::from_millis(5);
+            with_slots.events = Events::for_run_on(
+                &run,
+                &dir,
+                greenlift_core::protocol::Wire::to(std::io::sink()),
+            );
+            let cancel = Arc::new(AtomicBool::new(false));
+            let flag = Arc::clone(&cancel);
+            with_slots.sleeper = Advancing::then(&clock, move |number| {
+                if number == 2 {
+                    flag.store(true, Ordering::SeqCst);
+                }
+            });
+            let env = BTreeMap::new();
+            let mut asked = ask(&env, 1);
+            asked.cancel = Some(&cancel);
+            let stop = with_slots
+                .admit(&asked)
+                .err()
+                .expect("a cancel ends the wait");
+            assert!(matches!(stop, LeaseStop::Cancelled), "{name}: {stop:?}");
+            let beats: Vec<String> = gate
+                .events()
+                .into_iter()
+                .filter(|e| e.starts_with("heartbeat "))
+                .collect();
+            assert_eq!(beats.len(), 3, "{name}: the wait is unchanged: {beats:?}");
+            let lease = beats[0].trim_start_matches("heartbeat ");
+            let written = std::fs::read_to_string(dir.join("events.jsonl")).expect("events");
+            let warnings: Vec<&str> = written
+                .lines()
+                .filter(|l| l.contains("host_slot_wait_heartbeat_failed"))
+                .collect();
+            assert_eq!(warnings.len(), 1, "{name}: once per wait: {written}");
+            assert!(
+                warnings[0].contains(&format!("lease {lease} ")),
+                "{name}: {written}"
+            );
+            assert!(warnings[0].contains(cause), "{name}: {written}");
+            assert!(
+                warnings[0].contains("run `relais doctor`"),
+                "{name}: {written}"
+            );
+            std::fs::remove_dir_all(&slots_dir).ok(); // best-effort: a scratch dir
+        }
     }
 
     /// A lock that fails before the line was joined turns the host slots off
@@ -2198,6 +2313,16 @@ mod host_slots {
             written.contains("a host slot could not be locked"),
             "{written}"
         );
+        // f45: the wait it spent is a sample too, one `deferred` row ending
+        // `io_error`, or the day-14 wait percentiles would miss it.
+        let journal = std::fs::read_to_string(slots_dir.join("waits.jsonl")).expect("waits.jsonl");
+        let rows: Vec<&str> = journal
+            .lines()
+            .filter(|l| l.contains("\"tool\":\"relais\""))
+            .collect();
+        assert_eq!(rows.len(), 1, "{journal}");
+        assert!(rows[0].contains("\"outcome\":\"deferred\""), "{journal}");
+        assert!(rows[0].contains("\"end\":\"io_error\""), "{journal}");
         drop(lease);
         std::fs::remove_dir_all(&slots_dir).ok(); // best-effort: a scratch dir
     }

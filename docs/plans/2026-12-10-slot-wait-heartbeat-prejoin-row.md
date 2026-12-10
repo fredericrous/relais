@@ -95,7 +95,7 @@ apart from a stall or a ceiling, not from a poll failure after joining (`LineEnd
 
 ## Phases
 
-- [ ] Phase 1 — warn once per wait on a failed beat, record the pre-join
+- [x] Phase 1 — warn once per wait on a failed beat, record the pre-join
   wait, a test each: `crates/greenlift-verify/src/verify/heavy.rs`,
   `crates/greenlift-verify/src/verify/heavy/tests.rs`,
   `changes/f45-slot-wait-heartbeat-and-prejoin-row.md`,
@@ -110,6 +110,18 @@ apart from a stall or a ceiling, not from a poll failure after joining (`LineEnd
   way and not as an `Err` (`HeartbeatStatus`, greenlift-admission).
 - 2026-12-10 — a beat answering `cancelled: true` during the queued wait
   stays unread: out of this ticket's scope, as today.
+- 2026-12-10 — carried from round 2 into the code: the texts are shortened
+  to "lease <id> heartbeat failed: <error>; still queued; run `relais
+  doctor`" and "lease <id> unknown to the coordinator (revoked or
+  restarted); still queued; run `relais doctor`" (tui#3, #5);
+  `host_slots_off` also writes with `let _ = writeln!` (unix#3, backend#8);
+  the test switch answers after `self.note` (lang:rust#4, backend#5); unix
+  runs as an extra code-review profile at the close (backend#7).
+- 2026-12-10 — `crates/greenlift-verify/Cargo.toml` gains the dev-dependency
+  `greenlift-core` with `testing`, as every sibling crate has, because the
+  pre-commit clippy builds this crate's tests alone (`-p`) and failed on
+  `test_support` (23 errors, none from this change); the crate cut left it
+  out. A file outside the plan's list, recorded here.
 
 ## Verification
 
@@ -122,15 +134,18 @@ apart from a stall or a ceiling, not from a poll failure after joining (`LineEnd
   `host_slot_wait_heartbeat_failed` warning naming the lease, the wait ends
   `LeaseStop::Cancelled`, and the gate logged 3 heartbeats (the wait is
   unchanged); the stderr line is not captured, so the check is events-only
-  → <result>
+  → observed: `a_failed_beat_while_queued_for_a_host_slot_is_said_once_per_wait`
+  passes for both cases (one warning with the lease, the cause and `run
+  relais doctor`; `Cancelled`; 3 heartbeats)
 - Phase 1: `a_cancel_while_queued_for_a_host_slot_ends_the_wait_and_leaves_the_line`
   (heartbeat succeeds), with `events` set with `Events::for_run_on` to a
   scratch dir so `events.jsonl` exists → zero
-  `host_slot_wait_heartbeat_failed` lines → <result>
+  `host_slot_wait_heartbeat_failed` lines → observed: passes, 3 heartbeats,
+  no warning
 - Phase 1: `a_lock_that_fails_before_joining_turns_the_host_slots_off_once`
   → `waits.jsonl` holds one `relais` row with `"outcome":"deferred"` and
-  `"end":"io_error"` → <result>
-- Phase 1: `cargo test -p greenlift-verify verify::heavy` → the two new cases run and pass, and no existing assertion was changed except the pre-join test's added journal check → <result>
+  `"end":"io_error"` → observed: passes, exactly one such row
+- Phase 1: `cargo test -p greenlift-verify verify::heavy` → the two new cases run and pass, and no existing assertion was changed except the cancel test's added events check and the pre-join test's added journal check → observed: 74 passed, 0 failed (with `--features greenlift-core/testing`, which `-p greenlift-verify` alone lacks; `make test` unifies it)
 
 ## Outcome
 
