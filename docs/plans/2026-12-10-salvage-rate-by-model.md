@@ -79,7 +79,7 @@ unknown string is `LedgerError::Corrupt`.
 - relais: backend, lang:rust, unix, tui
 
 ## Phases
-- [ ] Phase 1 — `crates/greenlift-report/src/report/by_model.rs` (new):
+- [x] Phase 1 — `crates/greenlift-report/src/report/by_model.rs` (new):
   `stop_class(Reason)`, `worker_model` (the last worker attempt's
   `attempt_model`; a verify run follows its candidate, at most 8 hops,
   through a new `Ledger::verify_candidate` in
@@ -103,7 +103,7 @@ unknown string is `LedgerError::Corrupt`.
 - `cargo test -p greenlift-report by_model` → each Phase 1 case passes,
   asserting its bucket and count; `cargo test -p greenlift-ledger
   verify_candidate` → passes; `cargo test -p greenlift-report` → green.
-- `cargo clippy -p greenlift-report --all-targets -- -D warnings` → exit 0.
+- `cargo clippy -p greenlift-report -p greenlift-ledger --all-targets -- -D warnings` → exit 0.
 - Piloted: the worktree's `relais report --since 2026-11-10 --json` on
   the real ledger (read-only) → schema 21; each model's accepted and
   salvage counts equal a read-only sqlite count over the window; all
@@ -123,5 +123,38 @@ unknown string is `LedgerError::Corrupt`.
   because counting it too would score one candidate twice.
 - 2026-12-10 — an open decision is `awaiting_answer`, not a work stop,
   because its run may still become a contained salvage.
+- 2026-12-10 — `WorkerAttempt` gains `index` (its one constructor), so a
+  verify candidate's `index` finds its attempt without a second query.
+- 2026-12-10 — four existing report tests recorded made-up reasons (`t`,
+  `checks_failed`, `ended`); they now record `behavioral_failure`, because
+  the section refuses an unknown reason as a corrupt ledger, as planned,
+  and the real ledger holds none.
+
+## Outcome
+Observed (input → expected → actual):
+- `cargo test -p greenlift-report --lib -- by_model` → each case passes →
+  5 passed (buckets and rate, actors apart and approve counted apart,
+  verify credited to the indexed attempt with the source `superseded`,
+  `(no worker model)` last and an unknown reason `Corrupt`, 80-column
+  wrap with an uncut 40-character model).
+- `cargo test -p greenlift-ledger` → green, `verify_candidate` included →
+  189 passed. `cargo test -p greenlift-report` → green → 89 passed.
+- `cargo clippy -p greenlift-report -p greenlift-ledger --all-targets --
+  -D warnings` → exit 0 → exit 0.
+- Piloted on a `.backup` copy of the ledger (`XDG_STATE_HOME` pointed at
+  it), `relais report --since 2026-11-10T00:00:00Z --json` → schema 21 →
+  21; 672 root runs, every one in one bucket (sum 672); salvages 64 = 28
+  contained / 30 uncontained / 6 unknown, all `orchestrator`, equal to the
+  sqlite count; accepted 251 equal to the sqlite count of `accepted` runs.
+  sonnet 80% (237/296), haiku 95% (41/43), opus 33% (1/3), `(no worker
+  model)` 108 runs, 97 infrastructure stops.
+- The text section cut with `sed -n '/^outcomes by worker model/,/^$/p'`
+  → `wc -L` ≤ 80 → 75. `jq -S .model_outcomes` of two runs → `cmp`
+  identical → identical.
+- `cargo test -p relais --test it -- report holdout review_outcome
+  session_router dataset_seed learning_cycle` → green → 1 failure first, a
+  pinned `schema_version` 20 in `holdout_report.rs`; it and the two pins in
+  `runner/tests/holdouts.rs` now read 21, and the reruns pass (6 and 1). The first render showed `2:behavioral_failure`
+  (no space after the colon); fixed, the width test now pins the space.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=2800821cbcc6 -->
