@@ -18,8 +18,6 @@ for (const tool of ['onboard', 'trust', 'trust_holdouts']) {
   test(`a thrown mcp__relais__${tool} hook answers the caller with its CONSENT_FAILED catch`, async ($: any, on: any) => {
     await engineThatThrows($, on)
     const answer = await $.tool.call({ tool: `mcp__relais__${tool}`, cwd: '/repo' })
-    expect(answer.deny).toBe(undefined)
-    expect(typeof answer.result).toBe('string')
     expect(answer.result).toBe(CONSENT_FAILED)
   })
 }

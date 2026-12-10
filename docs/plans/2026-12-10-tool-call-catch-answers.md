@@ -18,3 +18,10 @@ has no `.catch`, so none to test.
 ## Code review
 
 `lang:typescript`
+
+## Verification
+
+`claude plugin test` in claude-plugin/: the five tests (onboard, trust,
+trust_holdouts, decide, feedback) pass against the unchanged hooks. Negative
+check: with the `.catch` of onboard removed (register.ts:363) its test failed;
+the hook was restored.
