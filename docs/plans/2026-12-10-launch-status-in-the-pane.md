@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f69-launch-status-in-the-pane
 repos: [relais]
 adrs: []
@@ -118,9 +118,9 @@ the waiting launch keeps it in its record.
 
 ## Phases
 
-- [ ] Phase 1 — relais side: `crates/relais/src/programme/watch/host.rs`, `crates/relais/src/programme/launch/record.rs`, `crates/relais/src/cli/programme/launch.rs`, `crates/relais/src/cli/programme/launches.rs`, `crates/relais/src/cli/mod.rs` (help text), `crates/relais/src/cli/orchestrator.rs` (test `LaunchRecord` literal gains `heartbeat: None`), `crates/relais/tests/programme_launch.rs`, `docs/SPEC.md`
-- [ ] Phase 2 — plugin side: `claude-plugin/hooks/programme.ts`, `claude-plugin/hooks/map.ts`, `claude-plugin/hooks/pane.ts`, `claude-plugin/hooks/store.ts`, `claude-plugin/hooks/ui.ts`, `claude-plugin/hooks/register.ts`, `claude-plugin/tests/programme.test.ts`, `claude-plugin/tests/map.test.ts`, `claude-plugin/README.md`
-- [ ] Phase 3 — close: `changes/` fragment, ticket Resolution in `docs/programmes/follow-ups/f69-launch-status-in-the-pane.md`
+- [x] Phase 1 — relais side: `crates/relais/src/programme/watch/host.rs`, `crates/relais/src/programme/launch/record.rs`, `crates/relais/src/cli/programme/launch.rs`, `crates/relais/src/cli/programme/launches.rs`, `crates/relais/src/cli/mod.rs` (help text), `crates/relais/src/cli/orchestrator.rs` (test `LaunchRecord` literal gains `heartbeat: None`), `crates/relais/tests/programme_launch.rs`
+- [x] Phase 2 — plugin side: `claude-plugin/hooks/programme.ts`, `claude-plugin/hooks/map.ts`, `claude-plugin/hooks/pane.ts`, `claude-plugin/hooks/store.ts`, `claude-plugin/hooks/register.ts`, `claude-plugin/tests/programme.test.ts`, `claude-plugin/tests/map.test.ts`, `claude-plugin/README.md`
+- [x] Phase 3 — close: `changes/` fragment, ticket Resolution in `docs/programmes/follow-ups/f69-launch-status-in-the-pane.md`
 
 ## Decision log
 
@@ -134,28 +134,50 @@ the waiting launch keeps it in its record.
   (ADR-0080): the growth is high findings (triggers, own read counter,
   parsing) and one test row per stated behaviour; the record field stays,
   as the ticket asks for it (backend's remove rejected).
+- 2026-12-10 — `docs/SPEC.md` dropped from Phase 1: it has no `launches`
+  section; the `launch` and `launches` help text documents the heartbeat.
+  `ui.ts` needed no change: the pane redraws on the store's dirty flag.
+- 2026-12-10 — Beyond Behaviour 7–8: the slug must match
+  `^[A-Za-z0-9][A-Za-z0-9._-]*$` (unix review), and the reduced layer's
+  summary ends `· may be stale` after a failed read (tui review).
+- 2026-12-10 — Deliberate: rows below 8 columns follow `programmeLayers`'
+  floor; `isOlder` outlives a session end like the view's latch; the stale
+  note's wording mirrors `STALE_NOTE`; the stderr beat line is a log line.
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes ×3 rounds; flag argument, kill comment, `list` flag, names, `+N more` width fixed; plan bookkeeping here. 80k+48k+55k+63k, 84+56+18+72 s.
+- backend, unix: approve-with-changes → approve; projects-dir warning, warn-once count, `printable` label, slug charset, `--` fixed. 93k+32k, 64k+32k.
+- lang:rust approve (63k, 41 s); lang:typescript approve-with-changes → approve: union rows, exhaustive rank, `unknown` decoder, cast-free order; fixture cast deliberate (tests).
+- tui: approve-with-changes ×2 → approve; summary clock, stale marker, shared warning wording fixed; note order and log-line length deliberate. 58k+36k+45k.
+
 
 ## Verification
 
 | Input | Expected | Actual |
 |---|---|---|
-| unit: a transcript tail with two tool calls | the last one's name, description and timestamp | |
-| unit: Bash call with a token in `input.command` and a 70-char multibyte description | label has no command; description cut to 60 chars by `chars()` | |
-| unit: stderr beat line and `launches` text detail with and without a heartbeat | `; last: …` present / absent; four tab fields | |
-| measured: `launches p --json` with one running row | wall time recorded | |
-| unit: record round-trip with and without heartbeat; old record JSON with no field | parsed; no field written when `None` | |
-| integration: `launch --detach` with a fake that writes a transcript under `CLAUDE_CONFIG_DIR`; `launches p --json` | the running row's `heartbeat.tool` is the fake's tool | |
-| unit: `beat()` (the wait's closure body, a named fn) rewrites the record keeping pid; a failed write warns once | record carries heartbeat and pid | |
-| plugin: a Bash `relais programme launch p t2 --dir /x --detach` call | a `launches p --json --no-fetch --dir /x` read; rows drawn | |
-| plugin: launch rows at widths 12, 24, 40, one label with CJK characters | every row ≤ width cells; capped at 4 + more | |
-| plugin: `launch --model opus p t2 --dir=/x`; `drive p --dir /x`; `launch p t2 --dir ../x` | slug `p` and `/x` remembered; the relative dir not | |
-| plugin: `launch p t2 --dir /x`, then `drive --all --root /maps` | rows of p kept; no `launches /maps` read | |
-| plugin: `launch p t2`, then `launch q t1`; a late reply for p | rows of p dropped; the late reply ignored | |
-| plugin: `wait p t2` ends; a `/clear` then SessionStart | a launches read each, with the remembered slug | |
-| plugin: view and launches reads pending together; an older launches reply | both drawn; the older dropped | |
-| plugin: exit 1 or bad JSON after rows; exit 2 unknown subcommand; session end | rows kept with the stale note; no spawn on the next 3 events; rows dropped | |
-| plugin: layoutPane, launches with no view, rooms 3/6/12 | rows ≤ room; summary row kept | |
-| piloted: `relais programme launches follow-ups` on this machine while a ticket runs | a `last …` detail on the running row | |
+| unit: a transcript tail with two tool calls | the last one's name, description and timestamp | `the_last_tool_call_is_named_with_its_description_and_time` passed: `Bash (Run the suite)`, at 1796897100 |
+| unit: Bash call with a token in `input.command` and a 70-char multibyte description | label has no command; description cut to 60 chars by `chars()` | `a_label_never_carries_the_command_and_is_cut_by_characters` passed |
+| unit: stderr beat line and `launches` text detail with and without a heartbeat | `; last: …` present / absent; four tab fields | unit tests passed; the integration test asserts 4 tab fields |
+| measured: `launches p --json` with one running row | wall time recorded | `launches follow-ups --no-fetch`, 3 running rows: 0.779 s wall |
+| unit: record round-trip with and without heartbeat; old record JSON with no field | parsed; no field written when `None` | `a_heartbeat_round_trips_and_an_older_record_reads_without_one` passed |
+| integration: `launch --detach` with a fake that writes a transcript under `CLAUDE_CONFIG_DIR`; `launches p --json` | the running row's `heartbeat.tool` is the fake's tool | `launches_reads_a_detached_sessions_last_tool_call_from_its_transcript` passed; no token in the output; full `programme_launch` 18 passed |
+| unit: `beat()` (the wait's closure body, a named fn) rewrites the record keeping pid; a failed write warns once | record carries heartbeat and pid | both tests passed; `pulse.warnings == 1` after two failed writes |
+| plugin: a Bash `relais programme launch p t2 --dir /x --detach` call | a `launches p --json --no-fetch --dir /x` read; rows drawn | "a launch reads the view, then the launches…": the view read, then that launches argv, one row per ticket |
+| plugin: launch rows at widths 12, 24, 40, one label with CJK characters | every row ≤ width cells; capped at 4 + more | passed: head + 4 rows, last `+2 more`, the stale summary within width too |
+| plugin: `launch --model opus p t2 --dir=/x`; `drive p --dir /x`; `launch p t2 --dir ../x` | slug `p` and `/x` remembered; the relative dir not | passed, plus `p; ls`, `2>/dev/null p` refused and `--` honoured |
+| plugin: `launch p t2 --dir /x`, then `drive --all --root /maps` | rows of p kept; no `launches /maps` read | "drive --all keeps the remembered programme…": the next read is `launches p`, p's rows still drawn |
+| plugin: `launch p t2`, then `launch q t1`; a late reply for p | rows of p dropped; the late reply ignored | "a new programme drops the old rows…": only q's rows drawn after p's late reply landed |
+| plugin: `wait p t2` ends; a `/clear` then SessionStart | a launches read each, with the remembered slug | "a wait, launches or drive command…" and "a session end drops the rows…": `launches p` read after the wait and after the clear's start |
+| plugin: view and launches reads pending together; an older launches reply | both drawn; the older dropped | "the view and the launches read in flight together both land": both layers drawn, the older reply not drawn |
+| plugin: exit 1 or bad JSON after rows; exit 2 unknown subcommand; session end | rows kept with the stale note; no spawn on the next 3 events; rows dropped | passed; plugin suite 623 pass, 0 fail |
+| plugin: layoutPane, launches with no view, rooms 3/6/12 | rows ≤ room; summary row kept | passed at rooms 3/6/12, bound `max(room, MIN_ROWS)` |
+| piloted: `relais programme launches follow-ups` on this machine while a ticket runs | a `last …` detail on the running row | f62, f68, f69 running, each `· last Bash (…), 0 min ago`; JSON heartbeats present |
 
 ## Outcome
+
+Done. `launch` writes the last tool call to its record and stderr each
+heartbeat; `launches` reads it live for detached sessions; the pane draws
+launched tickets, refreshed on launch, launches, wait and drive commands
+and at session start and clear. Event-only updates are kept: no poll.
 <!-- panel: repos=relais reviewers=backend,lang:rust,lang:typescript,tui,unix,codex body-sha=a85f14b5b3b5 -->
