@@ -81,4 +81,5 @@ Commit and push run no test suite here: `greengate.conf` skips
 while you work, for example `cargo test -p <crate>` or `cargo test <filter>`,
 and `make plugin` after a plugin change. CI runs the full `cargo test` on
 every pull request, and a pull request merges only once that is green. A
-relais run's own verification still runs `amont run --stamp cargo-test`.
+relais run's own verification still runs
+`amont run --stamp pre-commit-cargo-test`.
