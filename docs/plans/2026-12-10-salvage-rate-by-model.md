@@ -1,0 +1,127 @@
+---
+status: active
+branch: prog/follow-ups/f62-salvage-rate-by-model
+repos: [relais]
+adrs: []
+ticket: relais:follow-ups/f62-salvage-rate-by-model
+plan-id: p-01M9GB2RN8SP9WM28N8DQW505X
+---
+# relais report shows outcomes by model
+
+## Review panel
+👉 **Decide:** none — approve if one row per worker model, contained salvage as success and infrastructure stops kept out of the rate answer the ticket.
+📍 relais · 1 phase · next: Phase 1. Panel: backend, lang:rust, tui, unix (sonnet); codex: not run (programme ticket).
+**Changed by review:** a verify successor's source is `superseded`; `Ledger::verify_candidate` added; rows have a header line and are never truncated.
+**Verdicts:** round 1 4 approve-with-changes; round 2 3 approve-with-changes, 1 approve; 6 carried; words 684 → 809 (×1.18); remove 0, merge 0.
+📄 Full reviews: [2026-12-10-salvage-rate-by-model.reviews.md](2026-12-10-salvage-rate-by-model.reviews.md)
+
+## Picture
+```
+window's root runs --> worker model of the candidate
+                       (last worker attempt's model; a verify run
+                        takes its candidate source run's)
+                             |
+       +---------------------+---------------------+
+   accepted          salvaged               stopped, by reason
+   relais/answer     contained              work
+                     uncontained            infra
+                     unknown                other
+                     (actor -> count)
+ rate = (accepted + contained)
+        / (accepted + contained + uncontained + work)
+```
+Each run lands in one bucket under its worker's model; infrastructure
+stops, unknown containment and `other` are printed but kept out of the
+rate.
+
+## Goal
+`relais report` (text and `--json`, schema 21) carries `model_outcomes`:
+one row per worker model over the window's root runs, with each run counted
+once in exactly one bucket:
+
+- `accepted` (state `accepted`), split `accepted_by_relais` and
+  `accepted_by_answer` (a `decide --answer approve`, the same test
+  `accepted_by_person` in `build.rs` makes);
+- `salvage_contained`, `salvage_uncontained`, `salvage_unknown`
+  (`accepted_by_person` reached by `decision_salvaged`, split on
+  `decisions.candidate_contained` true / false / NULL), each a
+  `BTreeMap` actor → count (key order in text and JSON), the actor
+  string as the ledger stored it, never folded;
+- `stopped_work`, `stopped_infrastructure`, `other`: every other run, by its
+  stop reason, each a map reason → count. The stop reason is the open or
+  answered decision's `raised_reason` when the run has a decision row,
+  else the reason of the transition that ENTERED its current state
+  (`from_state != to_state`, the retirement `X -> X` row skipped). A run
+  still awaiting a person (an open decision) is `other` under
+  `awaiting_answer`, a run not yet terminal is `other` under `in_flight`,
+  and a stopped run whose candidate a verify run of the window names is
+  `other` under `superseded`, so one candidate is counted once;
+- `success_rate`: (accepted + contained) / (accepted + contained +
+  uncontained + stopped_work), `None` on a zero denominator. The text
+  prints it with its counts, `rate 87% (153/176)`, or `rate: no countable
+  runs`.
+
+The reason class is a new exhaustive match over `Reason` (no wildcard,
+so a new reason does not compile until it is classed), in
+`greenlift-report`. `raised_reason` is parsed with `Reason::parse`; an
+unknown string is `LedgerError::Corrupt`.
+
+## Non-goals
+- No ledger migration: every column read already exists.
+- The learning label (`salvage_evidence_of`, SPEC §17) is not changed and
+  not reused: it excludes every salvage not raised for `review_findings`,
+  which would drop the infrastructure-raised salvages this table exists to
+  show. The two measures differ, and the SPEC paragraph says so.
+- `RUNS_SCHEMA` (`relais report runs`) and `--by` cohorts are unchanged.
+- No routing or learning reads the new table.
+
+## Code review
+- relais: backend, lang:rust, unix, tui
+
+## Phases
+- [ ] Phase 1 — `crates/greenlift-report/src/report/by_model.rs` (new):
+  `stop_class(Reason)`, `worker_model` (the last worker attempt's
+  `attempt_model`; a verify run follows its candidate, at most 8 hops,
+  through a new `Ledger::verify_candidate` in
+  `crates/greenlift-ledger/src/runs.rs`: newest revision, an unreadable
+  contract is not-verify, own test; else `(no worker model)`),
+  `ModelOutcomes` (sorted by model, `(no worker model)` last),
+  `model_outcomes` and its `render`. Unit tests: each bucket, actors
+  apart, infrastructure and `salvage_unknown` out of the rate, a verify
+  run credited to its source (with `index`), the source `superseded`, the
+  retirement row skipped, `awaiting_answer`, `in_flight`, an unknown
+  reason as `Corrupt`, a 40-character model within 80 columns. `mod.rs`:
+  the field, schema 21 and its doc list, the exact-keys test, the
+  `one_run_report` literal. `build.rs`: fill it. `render.rs`: the section
+  in both branches (`none in this window` when empty): a header line per
+  model (name never truncated, then the rate), one indented line per
+  non-empty bucket, wrapped at `, `. `docs/SPEC.md`: a paragraph beside
+  the repair-outcome one, schema 21. A `changes/` fragment. The ticket's
+  Resolution.
+
+## Verification
+- `cargo test -p greenlift-report by_model` → each Phase 1 case passes,
+  asserting its bucket and count; `cargo test -p greenlift-ledger
+  verify_candidate` → passes; `cargo test -p greenlift-report` → green.
+- `cargo clippy -p greenlift-report --all-targets -- -D warnings` → exit 0.
+- Piloted: the worktree's `relais report --since 2026-11-10 --json` on
+  the real ledger (read-only) → schema 21; each model's accepted and
+  salvage counts equal a read-only sqlite count over the window; all
+  buckets sum to the window's root runs; every salvage actor
+  `orchestrator`; every stored reason parses (measured: 0 unparseable).
+  The new section is ≤ 80 columns by `wc -L`; two `--json` runs `cmp`
+  identical.
+
+## Decision log
+- 2026-12-10 — the model is the worker's of the run's LAST attempt,
+  because its candidate is the one accepted or salvaged; `models_used`
+  is not used, because it includes reviewers.
+- 2026-12-10 — a `kind: verify` run is credited to its candidate's source
+  run's worker model (the attempt `candidate.index` names when set, else
+  the last), because 18 of the 64 salvaged runs since 11-10 are verify
+  runs with no worker model of their own; the source run is `superseded`,
+  because counting it too would score one candidate twice.
+- 2026-12-10 — an open decision is `awaiting_answer`, not a work stop,
+  because its run may still become a contained salvage.
+
+<!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=2800821cbcc6 -->
