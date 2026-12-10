@@ -27,3 +27,11 @@ allow_attributes_without_reason = "deny"
 strip = true
 opt-level = "s"
 lto = true
+
+# Dev builds drop debuginfo (`debug = 0`) so a one-line edit in `verify/` or
+# `runner/` rebuilds inside the programme's 10 s target (relais-modularise
+# t20, which measured this lever). The trade: backtraces lose file and line
+# numbers. If that hurts, `debug = "line-tables-only"` keeps them at a cost
+# of about 1 % on the `runner/` edit (t20's measurement).
+[profile.dev]
+debug = 0
