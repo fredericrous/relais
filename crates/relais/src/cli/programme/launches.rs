@@ -118,6 +118,11 @@ fn with_heartbeats(seen: &mut [Seen]) {
 /// claim no longer keeps the ticket either.
 const WAIT_BOUND: Duration = Duration::from_secs(claim::WORK_HOLD_SECS.unsigned_abs());
 
+/// How long `wait` waits for a reported session's exit status while the
+/// session still runs: a real `claude` runs its SessionEnd hooks after it
+/// prints the result.
+const EXIT_SETTLE: Duration = Duration::from_secs(30);
+
 /// The age in seconds of a launch's newest file, result or record.
 fn files_age(launches: &Path, session: &str, now: i64) -> Option<i64> {
     let modified = |path: &Path| {
@@ -336,6 +341,41 @@ fn prune(seen: &[Seen], launches: &Path, open: &BTreeMap<String, String>, now: i
     failed
 }
 
+/// The exit status of `record`'s session, waited for: the session writes its
+/// result before it exits and the detaching shell writes the status after
+/// (follow-ups f71). Says on stderr when a live session keeps it back, and
+/// when a report is left with none to check it against.
+fn exit_status(
+    launches: &Path,
+    record: &LaunchRecord,
+    report: Option<&session::Report>,
+) -> Option<i32> {
+    let (id, session) = (&record.ticket, &record.session);
+    let read = record::await_exit(
+        launches,
+        record,
+        record::ExitWait::within(EXIT_SETTLE),
+        now_unix(),
+        || {
+            eprintln!(
+                "relais: {id} {session} ended; waiting up to {} s for its exit status",
+                EXIT_SETTLE.as_secs()
+            );
+        },
+    );
+    let why = match read {
+        record::ExitRead::Gone => "it ended without one".to_string(),
+        record::ExitRead::TimedOut => format!("it still ran after {} s", EXIT_SETTLE.as_secs()),
+        record::ExitRead::Status(_) | record::ExitRead::NoShell => String::new(),
+    };
+    if !why.is_empty() && report.is_some() {
+        eprintln!(
+            "relais: warning: no exit status for session {session} ({why}); its report is unchecked"
+        );
+    }
+    read.status()
+}
+
 pub(crate) fn wait_command(
     slug: &str,
     id: &str,
@@ -426,7 +466,7 @@ pub(crate) fn wait_command(
         }
         (_, bytes) => session::read_result(bytes.unwrap_or_default(), &session_id),
     };
-    let exit = record::read_exit(&record::exit_path(&launches, &session_id));
+    let exit = exit_status(&launches, &record, ending.report.as_ref());
     let ending = settle(ending, exit);
     if release_claim(&store, &state.key, id, &session_id, now_unix()) {
         eprintln!("relais: released leftover claim {session_id}");

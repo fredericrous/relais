@@ -25,7 +25,9 @@ const DRIVER_B: &str = "sess-driver-b";
 
 /// The fake: `-n p/t1` names its gate, `<FAKE_DIR>/p_t1.go`. It writes
 /// `p_t1.started`, waits for the gate (at most 60 s), prints a result
-/// whose session is its `--session-id` and exits 0.
+/// whose session is its `--session-id` and exits 0; with `p_t1.linger`, it
+/// sleeps 3 s between the result and the exit, as a real session's
+/// SessionEnd hooks do.
 const FAKE: &str = r#"#!/bin/sh
 sid=""; name=""; prev=""
 for a in "$@"; do
@@ -38,6 +40,7 @@ tag=$(printf '%s' "$name" | tr '/' '_')
 i=0
 while [ ! -e "$FAKE_DIR/$tag.go" ] && [ $i -lt 600 ]; do sleep 0.1; i=$((i+1)); done
 printf '{"type":"result","is_error":false,"session_id":"%s","result":"worked\\nDONE https://example.com/pull/%s"}\n' "$sid" "$tag"
+if [ -e "$FAKE_DIR/$tag.linger" ]; then sleep 3; fi
 exit 0
 "#;
 
@@ -283,6 +286,54 @@ fn a_driver_clears_with_three_running_and_the_next_one_adopts_them() {
             .iter()
             .all(|id| row(&rows, id)["state"] == "done")
     });
+}
+
+/// The session prints its result, then exits 3 s later, and only then does
+/// the detaching shell write its status: `wait` reports the status, not
+/// `null` (follow-ups f71).
+#[test]
+fn wait_reports_the_exit_status_of_a_session_that_lingers_after_its_result() {
+    let world = World::new("linger");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    assert_eq!(world.claim("t1", DRIVER_A), Some(0));
+    std::fs::write(world.out.join("p_t1.linger"), "").expect("linger");
+    let mut launcher = world.spawn_launch("t1", DRIVER_A);
+    world.wait_for("t1 to start", deadline, || {
+        world.out.join("p_t1.started").exists()
+    });
+    // The launcher records the session's pid just after the spawn: kill it
+    // only then, so `wait` follows the session by its pid.
+    world.wait_for("t1's pid in its record", deadline, || {
+        row(&world.launches_json(DRIVER_A), "t1")["pid"].is_u64()
+    });
+    kill_tree(launcher.id());
+    launcher.wait().expect("reaped");
+
+    let repo = world.repo();
+    let waiter = world
+        .command(&["wait", "p", "t1", "--dir", &repo, "--json"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("wait");
+    world.open_gate("t1");
+    let waited = waiter.wait_with_output().expect("wait ends");
+    let stderr = text(&waited.stderr);
+    assert_eq!(waited.status.code(), Some(0), "{stderr}");
+    let end: Value = serde_json::from_slice(&waited.stdout).expect("wait json");
+    assert_eq!(end["report"]["kind"], "done", "{end}");
+    assert_eq!(
+        end["exit"], 0,
+        "the status written after the result: {stderr}"
+    );
+    assert_eq!(
+        stderr
+            .matches("ended; waiting up to 30 s for its exit status")
+            .count(),
+        1,
+        "{stderr}"
+    );
+    assert!(!stderr.contains("its report is unchecked"), "{stderr}");
 }
 
 #[test]
