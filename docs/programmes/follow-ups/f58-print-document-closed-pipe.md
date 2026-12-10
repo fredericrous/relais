@@ -27,12 +27,18 @@ gist: a closed stdout pipe ends every `--json` document quietly (one writer, `wr
 - `print_document` panicked on `EPIPE` (Rust ignores `SIGPIPE`, so
   `println!` panics): exit 101 on all 16 `--json` paths. It now writes
   through `cli::ctx::write_document`, which treats `BrokenPipe` from the
-  write or the flush as success; `decision_record::write_object` and
-  `report runs` share it, so the rule has one copy in the cli's JSON paths
-  (`counter::emit` and `programme::print_stdout` keep their own for now).
-  A test drops the pipe's reader before spawning `trust show --json` and
-  `report runs --json`: exit 101 with `panicked` before, exit 0 and an empty
-  stderr after.
+  write or the flush as success; `decision_record::write_object`,
+  `report runs`, and the `println!` JSON of `decide --json`, `feedback
+  --json` and `init --detect --json` share it (the implementation review
+  found those three). A test drops the pipe's reader before spawning
+  `trust show --json`, `report runs --json` and `init --detect --json`:
+  exit 101 with `panicked` before, exit 0 and an empty stderr after.
+- Not on the shared writer yet, each already quiet on a closed pipe and
+  writing raw text with no added newline: `counter::emit`,
+  `programme::print_stdout`, `learn export-tasks`, `print_hook_answer` and
+  the notifier; reported as a follow-up. Still panicking on a closed pipe:
+  text-mode `println!` (`relais status | head -0`) and the `native` plugin
+  commands' JSON lines; reported as a follow-up.
 - `relais status --json` cannot be run: `status` has no `--json` and prints
   text, so it has no JSON error shape. Recorded as deliberate.
 - `run` speaks `--protocol`, whose refusal before the run starts is its

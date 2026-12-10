@@ -333,7 +333,8 @@ pub(crate) fn read_stdin() -> Result<String, CliError> {
 /// Print one JSON document on stdout. Serialization of a document this
 /// file built is an invariant, not a runtime condition, but it is still
 /// reported rather than unwrapped. A reader that closed stdout (`| head`)
-/// ends the pipeline, not the command: see [`write_document`].
+/// ends the pipeline, not the command: see [`write_document`]. Any other
+/// failed write is the one `writing stdout` operation for every caller.
 pub(crate) fn print_document<T: serde::Serialize>(document: &T) -> Result<(), CliError> {
     let text = operational(serde_json::to_string_pretty(document), "rendering JSON")?;
     operational(
@@ -956,12 +957,12 @@ mod home_drift_warning_tests {
                 write: Some(ErrorKind::BrokenPipe),
                 flush: None,
             };
-            assert!(write_document(&mut on_write, "{}").is_ok());
+            write_document(&mut on_write, "{}").expect("a closed pipe is Ok");
             let mut on_flush = Answering {
                 write: None,
                 flush: Some(ErrorKind::BrokenPipe),
             };
-            assert!(write_document(&mut on_flush, "{}").is_ok());
+            write_document(&mut on_flush, "{}").expect("a closed pipe is Ok");
         }
 
         #[test]

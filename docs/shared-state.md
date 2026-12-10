@@ -297,10 +297,10 @@ stdout. Two commands stay off the contract on purpose (f58): `status` has no
 own `done` line (`run: null` and a `code`), the plugin's wire, so one failure
 never has two shapes on one stream.
 
-A reader that closes stdout early (`| head`) is not a failure: every
-`--json` document and object goes through one writer
-(`cli::ctx::write_document`) that ends quietly on a closed pipe, and the exit
-code still says what the command did (f58). A stdout write that fails for any
+A reader that closes stdout early (`| head`) is not a failure: the `--json`
+documents and objects of the commands above, `init --detect` included, go
+through one writer (`cli::ctx::write_document`) that ends quietly on a closed
+pipe, and the exit code still says what the command did (f58). A stdout write that fails for any
 other reason may leave part of a document followed by the error object.
 
 A `learn cycle` that did not run, and exits 0, prints one compact object under

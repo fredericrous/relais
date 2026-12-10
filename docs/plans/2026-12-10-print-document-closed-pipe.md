@@ -93,7 +93,7 @@ backtrace line on stderr). Sixteen `--json` paths print through it:
 - [x] `report runs` dispatch in `crates/relais/src/cli/mod.rs` wrapped in `error_object_under_json`.
 - [x] `report_runs_command` in `crates/relais/src/cli/report.rs` prints through `print_document`; its own BrokenPipe match goes.
 - [x] Unit test in `crates/relais/src/cli/ctx.rs`: `write_document` on a writer whose `write` returns
-      `BrokenPipe` is `Ok`; on one whose `write` succeeds and `flush` returns `BrokenPipe` is `Ok`; on one returning `PermissionDenied` is `Err(CliError::Operational)`.
+      `BrokenPipe` is `Ok`; on one whose `write` succeeds and `flush` returns `BrokenPipe` is `Ok`; on one returning `PermissionDenied` is that io error (`print_document` maps it to `CliError::Operational`).
 - [x] Integration test in `crates/relais/tests/shared_state_cli.rs`, beside
       `a_counter_whose_stdout_is_closed_still_exits_0`: `trust show --json`
       and `report runs --json` with stdout a `std::io::pipe()` writer whose reader is dropped before `spawn()`
@@ -117,6 +117,8 @@ backtrace line on stderr). Sixteen `--json` paths print through it:
 - relais: backend, lang:rust, unix (tui left out: no output text changes; architect: `report runs --json` failure output changes for greenpiste)
 
 ## Decision log
+
+- 2026-12-10: implementation review (backend) found three more `--json` paths on `println!`: `decide`, `feedback` and `init --detect`. They now write through `write_object`; `decide` and `feedback` say a failed write on stderr and keep their exit (the answer is recorded), `init --detect` returns it as `Operational`. `init --detect --json` joins the closed-pipe test (red with `println!`, green after).
 
 - 2026-12-10: carried from the panel: `write_document` returns `io::Result` and `decision_record::write_object` calls it (architect); `report runs`'s failed-write label becomes `writing stdout` (tui, recorded); the consumer is greenbelay's `retro-weekly.sh`, which reads stdout only on exit 0 (po).
 

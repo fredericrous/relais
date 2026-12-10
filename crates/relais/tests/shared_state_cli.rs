@@ -742,13 +742,15 @@ fn a_counter_whose_stdout_is_closed_still_exits_0() {
 /// f58: a JSON document printed into a pipe nobody reads is not a panic.
 /// The reader is dropped before the child starts, so its first write is
 /// always `EPIPE` (no race with the pipe buffer); `println!` turned that
-/// into exit 101 and a `panicked` line.
+/// into exit 101 and a `panicked` line. `report runs` already wrote its own
+/// way; `trust show` and `init --detect` are the paths that panicked.
 #[test]
 fn a_json_document_into_a_closed_pipe_exits_without_a_panic() {
     let scratch = Scratch::with_machine_toml("shared-state-document-pipe", "schema_version = 1\n");
     for args in [
         &["trust", "show", "--json"][..],
         &["report", "runs", "--json"][..],
+        &["init", "--detect", "--json"][..],
     ] {
         let (reader, writer) = std::io::pipe().expect("a pipe");
         drop(reader);
