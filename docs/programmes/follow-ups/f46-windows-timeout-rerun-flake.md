@@ -58,4 +58,6 @@ invisible here (the ceiling ends the run first) and is pinned by
 `an_on_demand_base_draws_on_the_total_and_is_taken_out_of_work`.
 
 Plan: `docs/plans/2026-12-10-baseline-retry-test-host-room.md`. The
-Windows job's three green runs are on the PR.
+Windows job runs three times on the PR (the first run, then two job
+reruns), and the PR merges, closing this ticket, only when all three read
+`conclusion: success`; the PR body lists the attempts.

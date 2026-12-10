@@ -160,13 +160,13 @@ fn step_timeline(events: &str) -> String {
         })
         .collect();
     let Some((first, _)) = steps.first() else {
-        return "no step events".to_string();
+        return "no step events (events.jsonl empty or missing)".to_string();
     };
     steps
         .iter()
         .map(|(at, step)| {
-            let millis = (*at - *first).num_milliseconds();
-            format!("+{}.{}s {step}", millis / 1000, (millis % 1000) / 100)
+            let secs = (*at - *first).num_milliseconds() as f64 / 1000.0;
+            format!("{secs:+.1}s {step}")
         })
         .collect::<Vec<_>>()
         .join("\n")
