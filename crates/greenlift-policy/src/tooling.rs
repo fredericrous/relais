@@ -60,18 +60,8 @@ pub(crate) fn probe_integrations_in(repo: &RepoPolicy, path: &std::ffi::OsStr) -
                         // Present in some form but not a runnable file (a
                         // dangling link, a directory): a broken install,
                         // named as one rather than as an absence.
-                        let broken = dependency
-                            .bin()
-                            .is_none()
-                            .then(|| resolve_in(bin, &dirs, &extensions, &exists_in_any_form))
-                            .flatten();
-                        let detail = match broken {
-                            Some(found) => format!(
-                                "required integration `{name}` is found at {} but it is not a \
-                                 runnable file; reinstall {bin}, or set [integrations] {name} = \
-                                 \"optional\" in relais.toml",
-                                found.display()
-                            ),
+                        let detail = match not_runnable_in(bin, &dirs, &extensions) {
+                            Some(found) => not_runnable_detail(name, bin, &found),
                             None => missing_integration_detail(name, bin, dependency.bin()),
                         };
                         blockers.push(Blocker {
@@ -88,6 +78,42 @@ pub(crate) fn probe_integrations_in(repo: &RepoPolicy, path: &std::ffi::OsStr) -
         }
     }
     blockers
+}
+
+/// Where this machine's `PATH` holds `bin` in some form that is not a
+/// runnable file (a dangling link, a directory), if it does: a broken
+/// install, which `relais doctor` and the run probe both name as found.
+/// `None` when `bin` resolves as a file, or when nothing of that name is
+/// there at all.
+pub fn not_runnable_on_path(bin: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
+    let extensions = path_extensions(std::env::var_os("PATHEXT").as_ref());
+    not_runnable_in(bin, &dirs, &extensions)
+}
+
+/// [`not_runnable_on_path`] over the given directories and suffixes. A name
+/// that carries a path is checked where it is, never joined onto a PATH
+/// directory, as [`which_in`] does.
+pub fn not_runnable_in(bin: &str, dirs: &[PathBuf], extensions: &[String]) -> Option<PathBuf> {
+    if which_in(bin, dirs, extensions).is_some() {
+        return None;
+    }
+    if Path::new(bin).components().count() > 1 {
+        let named = PathBuf::from(bin);
+        return exists_in_any_form(&named).then_some(named);
+    }
+    resolve_in(bin, dirs, extensions, &exists_in_any_form)
+}
+
+/// The one sentence for a required integration whose binary is found but is
+/// not a runnable file: the run's blocker and `relais doctor` print it alike.
+pub fn not_runnable_detail(name: &str, bin: &str, found: &Path) -> String {
+    format!(
+        "required integration `{name}` is found at `{}` but it is not a runnable file; \
+         reinstall `{bin}`, or set [integrations] {name} = \"optional\" in relais.toml",
+        found.display()
+    )
 }
 
 /// The blocker text for a required integration that is not on PATH.
@@ -376,10 +402,66 @@ mod tests {
             panic!("{blockers:?}")
         };
         assert_eq!(blocker.code, BlockCode::IntegrationMissing);
-        assert!(
-            blocker.detail.contains("but it is not a runnable file"),
-            "{}",
-            blocker.detail
+        assert_eq!(
+            blocker.detail,
+            format!(
+                "required integration `greentopo` is found at `{}` but it is not a runnable \
+                 file; reinstall `greentopo`, or set [integrations] greentopo = \"optional\" in \
+                 relais.toml",
+                dir.join("greentopo").display()
+            )
+        );
+    }
+
+    /// A declared `bin` that is a dangling link is a broken install too,
+    /// named where it is: bare (looked up on PATH) or with a path (checked
+    /// in place, never joined onto a PATH directory).
+    #[cfg(unix)]
+    #[test]
+    fn a_dangling_declared_bin_blocks_as_a_broken_install() {
+        let root = greenlift_core::test_support::temp_dir("probe-dangling-declared");
+        let dir = root.join("bin");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::os::unix::fs::symlink(root.join("gone"), dir.join("topo-x")).unwrap();
+        let empty = root.join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        let link = dir.join("topo-x");
+        for (bin, path) in [
+            ("topo-x".to_string(), &dir),
+            (link.display().to_string(), &empty),
+        ] {
+            let policy = RepoPolicy::from_toml_str(&format!(
+                "schema_version = 1\n[integrations]\ngreentopo = {{ mode = \"required\", bin = {bin:?} }}\n"
+            ))
+            .unwrap();
+            let blockers = probe_integrations_in(&policy, path.as_os_str());
+            let [blocker] = blockers.as_slice() else {
+                panic!("{blockers:?}")
+            };
+            assert_eq!(blocker.code, BlockCode::IntegrationMissing);
+            assert_eq!(
+                blocker.detail,
+                format!(
+                    "required integration `greentopo` is found at `{}` but it is not a runnable \
+                     file; reinstall `{bin}`, or set [integrations] greentopo = \"optional\" in \
+                     relais.toml",
+                    link.display()
+                ),
+                "bin {bin}"
+            );
+        }
+        // Nothing of that name anywhere: an absence, not a broken install.
+        assert_eq!(
+            not_runnable_in("topo-x", &[empty.clone()], &[String::new()]),
+            None
+        );
+        assert_eq!(
+            not_runnable_in(
+                &empty.join("nope").display().to_string(),
+                &[],
+                &[String::new()]
+            ),
+            None
         );
     }
 

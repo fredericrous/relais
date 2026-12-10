@@ -76,7 +76,7 @@ instead of hunting for a binary that is already there.
   link is named as found too, and that doctor prints the same line.
 
 ## Phases
-- [ ] Phase 1 — shared check and wording, doctor uses it, tests that plant
+- [x] Phase 1 — shared check and wording, doctor uses it, tests that plant
   a dangling symlink, each `#[cfg(unix)]` (probe with a bare declared bin,
   and with an absolute declared bin and an empty PATH; doctor's finding through a
   real dangling link in a temp PATH directory, via `not_runnable_in`):
@@ -102,10 +102,32 @@ instead of hunting for a binary that is already there.
   detail and the `relais plan` blocker detail is empty; the same pilot with
   `greentopo = "optional"` prints the ⚠ found-at line.
 
+## Outcome
+Verification, observed before the push (input → expected → actual):
+- `cargo test -p greenlift-policy --lib tooling` → the dangling default name,
+  bare declared bin and absolute declared bin each assert the literal
+  sentence → 12 passed, including both dangling tests.
+- `cargo test -p relais --lib doctor::` → required ✗ with the same literal,
+  optional ⚠ literal, absence unchanged → 79 passed, including
+  `a_dangling_integration_binary_is_named_as_found`.
+- Pilot, PATH = temp bin (dangling `greentopo`, git, claude) + `/usr/bin:/bin`,
+  `command -v greentopo` exit 1 → doctor ✗ ``required integration `greentopo`
+  is found at `<tmp>/bin/greentopo` but it is not a runnable file; reinstall
+  `greentopo`, or set [integrations] greentopo = "optional" in relais.toml``
+  → as expected. Optional → the ⚠ found-at line with "reinstall `greentopo`
+  to run them" → as expected. Absolute declared bin to a dangling link → ✗
+  found at that path → as expected. No link → the old "not on PATH" line.
+- The run-side diff of the pilot was not reachable: the probe runs only in
+  `relais run`'s preflight, and `relais run` refuses to start outside Claude
+  Code (`relais plan` does not probe integrations). The run's sentence is
+  proven by the probe unit test, which asserts the same literal as doctor's.
+
 ## Decision log
 - 2026-12-10 — the declared-bin case joins the run probe too, because the
   ticket asks both surfaces to agree on a dangling declared bin, and the
   path-aware check removes the reason the probe skipped it (a path-named
   bin joined onto PATH directories).
+- 2026-12-10 — the pilot's run-side diff is replaced by the probe's literal
+  unit test, because `relais run` starts only from Claude Code.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=8581372a1c8f -->

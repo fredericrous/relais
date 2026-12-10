@@ -164,6 +164,7 @@ pub(crate) fn integration_finding(
     component: &'static str,
     dependency: Option<&Dependency>,
     available: &dyn Fn(&str) -> bool,
+    not_runnable: &dyn Fn(&str) -> Option<std::path::PathBuf>,
     version: &dyn Fn(&str) -> Option<String>,
 ) -> Finding {
     let Some(dependency) = dependency else {
@@ -200,23 +201,40 @@ pub(crate) fn integration_finding(
             detail: format!("declared `off` in [integrations]; `{bin}` is not checked"),
         },
         DependencyMode::Required if available(&bin) => present(mode),
-        DependencyMode::Required => Finding {
+        // Found but not a runnable file (a dangling link, a directory): the
+        // run's own blocker sentence, so the two never disagree.
+        DependencyMode::Required => match not_runnable(&bin) {
+            Some(found) => Finding {
+                component,
+                level: Level::Fail,
+                detail: greenlift_policy::tooling::not_runnable_detail(name, &bin, &found),
+            },
+            None => Finding {
             component,
             level: Level::Fail,
             detail: format!(
                 "required by [integrations] and {missing_name} is not on PATH; every run is \
                  blocked on it: install {missing_name}, or set [integrations] {name} = \"optional\" \
                  in relais.toml"
-            ),
+                ),
+            },
         },
         DependencyMode::Optional if available(&bin) => present(mode),
         // Reported as a gap, never as a pass.
         DependencyMode::Optional => Finding {
             component,
             level: Level::Warn,
-            detail: format!(
-                "optional and {missing_name} is not on PATH; its checks are a reported gap, not a pass"
-            ),
+            detail: match not_runnable(&bin) {
+                Some(found) => format!(
+                    "optional and {missing_name} is found at `{}` but it is not a runnable file; \
+                     its checks are a reported gap, not a pass; reinstall {missing_name} to run them",
+                    found.display()
+                ),
+                None => format!(
+                    "optional and {missing_name} is not on PATH; its checks are a reported gap, \
+                     not a pass"
+                ),
+            },
         },
     }
 }
@@ -1494,6 +1512,7 @@ pub fn doctor(
                     greenlift_policy::tooling::default_bin(name),
                     dependency,
                     &|bin| greenlift_policy::tooling::binary_available(bin),
+                    &|bin| greenlift_policy::tooling::not_runnable_on_path(bin),
                     &|bin| greenlift_policy::tooling::integration_version(bin),
                 ));
             }
@@ -2813,6 +2832,7 @@ mod tests {
         let missing = |_: &str| false;
         let present = |_: &str| true;
         let no_version = |_: &str| None;
+        let not_broken = |_: &str| None;
         let version = |_: &str| Some("1.2.3".to_string());
 
         let required_missing = integration_finding(
@@ -2820,6 +2840,7 @@ mod tests {
             "greentopo",
             Some(&dependency("required")),
             &missing,
+            &not_broken,
             &no_version,
         );
         assert_eq!(required_missing.level, Level::Fail);
@@ -2834,6 +2855,7 @@ mod tests {
             "amont",
             Some(&dependency("optional")),
             &missing,
+            &not_broken,
             &no_version,
         );
         assert_eq!(optional_missing.level, Level::Warn);
@@ -2850,13 +2872,20 @@ mod tests {
             "greentopo",
             Some(&dependency("off")),
             &missing,
+            &not_broken,
             &no_version,
         );
         assert_eq!(off.level, Level::Ok);
         assert!(off.detail.contains("not checked"), "{}", off.detail);
 
-        let undeclared =
-            integration_finding("amont_agent", "greenbelay", None, &missing, &no_version);
+        let undeclared = integration_finding(
+            "amont_agent",
+            "greenbelay",
+            None,
+            &missing,
+            &not_broken,
+            &no_version,
+        );
         assert_eq!(undeclared.level, Level::Ok);
         assert!(
             undeclared.detail.contains("not declared"),
@@ -2869,6 +2898,7 @@ mod tests {
             "greenbelay",
             Some(&dependency("required")),
             &present,
+            &not_broken,
             &version,
         );
         assert_eq!(ok.level, Level::Ok);
@@ -2876,6 +2906,76 @@ mod tests {
             ok.detail.contains("`greenbelay` 1.2.3"),
             "the config key is amont_agent, the binary greenbelay: {}",
             ok.detail
+        );
+    }
+
+    /// A dangling link where the binary should be is a broken install:
+    /// doctor names it as found, with the run blocker's own sentence when
+    /// it is required, and as a gap when it is optional.
+    #[cfg(unix)]
+    #[test]
+    fn a_dangling_integration_binary_is_named_as_found() {
+        let root = greenlift_core::test_support::temp_dir("doctor-dangling");
+        let dir = root.join("bin");
+        std::fs::create_dir_all(&dir).unwrap();
+        let link = dir.join("greentopo");
+        std::os::unix::fs::symlink(root.join("gone"), &link).unwrap();
+        let dirs = [dir.clone()];
+        let missing = |_: &str| false;
+        let no_version = |_: &str| None;
+        let not_runnable =
+            |bin: &str| greenlift_policy::tooling::not_runnable_in(bin, &dirs, &[String::new()]);
+
+        let required = integration_finding(
+            "greentopo",
+            "greentopo",
+            Some(&dependency("required")),
+            &missing,
+            &not_runnable,
+            &no_version,
+        );
+        assert_eq!(required.level, Level::Fail);
+        assert_eq!(
+            required.detail,
+            format!(
+                "required integration `greentopo` is found at `{}` but it is not a runnable \
+                 file; reinstall `greentopo`, or set [integrations] greentopo = \"optional\" in \
+                 relais.toml",
+                link.display()
+            )
+        );
+
+        let optional = integration_finding(
+            "greentopo",
+            "greentopo",
+            Some(&dependency("optional")),
+            &missing,
+            &not_runnable,
+            &no_version,
+        );
+        assert_eq!(optional.level, Level::Warn);
+        assert_eq!(
+            optional.detail,
+            format!(
+                "optional and `greentopo` is found at `{}` but it is not a runnable file; its \
+                 checks are a reported gap, not a pass; reinstall `greentopo` to run them",
+                link.display()
+            )
+        );
+
+        // Nothing of the name there: the absence lines, unchanged.
+        let absent = integration_finding(
+            "amont",
+            "amont",
+            Some(&dependency("required")),
+            &missing,
+            &not_runnable,
+            &no_version,
+        );
+        assert!(
+            absent.detail.contains("`amont` is not on PATH"),
+            "{}",
+            absent.detail
         );
     }
 
