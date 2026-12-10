@@ -402,12 +402,6 @@ impl AdmissionState {
         })
     }
 
-    pub fn depth_of(&self, dispatch_id: &str) -> Option<u32> {
-        self.dispatches
-            .get(dispatch_id)
-            .map(|dispatch| dispatch.depth)
-    }
-
     /// The raw `caller_agent_id` a dispatch was admitted with, whether or
     /// not it resolved to `parent` — `Some(None)` for a dispatch this
     /// coordinator holds that named no caller at all, `Some(Some(agent))`
@@ -441,9 +435,9 @@ impl AdmissionState {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::*;
-    use super::super::*;
     use super::*;
+    use crate::admission::tests::*;
+    use crate::admission::*;
 
     /// SPEC §23: `relais coordinator status`'s enforcement line has to
     /// name both halves — what a hook-admitted spawn IS capped on (agent

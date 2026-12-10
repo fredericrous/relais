@@ -1316,7 +1316,7 @@ mod tests {
         let gate = LocalGate::new(ConcurrencyLimits::default(), now_rfc3339)
             .with_orphan_fence(std::sync::Arc::new(crate::workspace::inplace::MarkerFence));
         {
-            let mut state = gate.admission();
+            let mut state = gate.admission_for_test();
             state.adopt_orphans(journal.clone(), Vec::new());
             admitted(&mut state, "d1", "s1", now);
             state.register_native("s1", "d1", &spawn_ask("d1"));
@@ -1344,7 +1344,7 @@ mod tests {
         assert!(confirmed.expect("confirm"));
         gate.settle_by_agent("s1", "unrelated", None)
             .expect("touch");
-        assert!(gate.admission().held_orphans().is_empty());
+        assert!(gate.admission_for_test().held_orphans().is_empty());
         assert!(crate::admission::read_orphan_journal(&journal).is_empty());
     }
 

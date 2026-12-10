@@ -139,6 +139,18 @@ enum CapGroup {
 impl CapGroup {
     /// Every group, for the totals a status snapshot reports.
     const ALL: [CapGroup; 3] = [CapGroup::Remote, CapGroup::Local, CapGroup::Training];
+
+    /// The cap a class is scheduled against; `None` for a class with no
+    /// count cap. Heavy local work is capped by greengate's slot queue (or
+    /// by nothing with `hostSlots 0`), never here.
+    fn of(class: ResourceClass) -> Option<Self> {
+        match class {
+            ResourceClass::ModelWork => Some(CapGroup::Remote),
+            ResourceClass::Indexing => Some(CapGroup::Local),
+            ResourceClass::HeavyLocal => None,
+            ResourceClass::Training => Some(CapGroup::Training),
+        }
+    }
 }
 
 /// Whether an admission is this coordinator letting something through
@@ -524,6 +536,77 @@ pub const DISK_PROBE_TTL: Duration = Duration::from_secs(1);
 pub const DEFAULT_AGENT_LEASE_TTL: Duration = Duration::from_secs(120);
 
 impl AdmissionState {
+    /// The changes to the persisted group bindings since the last call,
+    /// and the journal position just past the last of them.
+    pub fn take_group_journal(&mut self) -> (Vec<GroupChange>, u64) {
+        (
+            std::mem::take(&mut self.group_journal),
+            self.group_journal_end,
+        )
+    }
+
+    /// The journal position just past the last change ever journalled.
+    pub fn group_journal_end(&self) -> u64 {
+        self.group_journal_end
+    }
+
+    fn journal_group(&mut self, change: GroupChange) {
+        self.group_journal.push(change);
+        self.group_journal_end += 1;
+    }
+
+    /// Bind a hook-admitted agent to a dispatch with no process id at
+    /// all: the hook path reports an `agent_id` and never a pid, so the
+    /// pid-checked `bind` above cannot serve it (it refuses a pid that
+    /// is not alive, and here there is none to check). The binding
+    /// stands on a lease that lapses at `agent_lease_ttl` instead of being
+    /// checked against a process table, alongside — not instead of —
+    /// the pid-checked kind, and `provenance` travels with it so a later
+    /// reader can tell whether the agent this dispatch's seat, cost or
+    /// parentage rests on was observed or guessed.
+    /// Whether a binding has gone stale, by the one rule both
+    /// `reconcile` and `status` ask. A leased agent lapses on its own,
+    /// shorter clock (`agent_lease_ttl`, SPEC §23); a pid binding and an
+    /// unbound dispatch lapse on `LEASE_GRACE`. The two are different
+    /// guarantees — a lease held open versus a pid worth re-checking —
+    /// that happen to share a mechanism, which is exactly why restating
+    /// the rule in a second place let the two disagree.
+    fn lease_is_stale(binding: &Binding, heartbeat_age: Duration, lease_ttl: Duration) -> bool {
+        match binding {
+            Binding::Leased { .. } => heartbeat_age >= lease_ttl,
+            Binding::Bound { .. } | Binding::Unbound { .. } => heartbeat_age >= LEASE_GRACE,
+        }
+    }
+
+    /// The binding half of [`Self::bind_agent_lease`]: the lease and the
+    /// agent id, with no look at the ends `settle_by_agent` remembered.
+    fn bind_lease_only(
+        &mut self,
+        dispatch_id: &str,
+        agent_id: &str,
+        provenance: Provenance,
+        now: Instant,
+    ) -> BindOutcome {
+        let Some(dispatch) = self.dispatches.get_mut(dispatch_id) else {
+            return BindOutcome::UnknownDispatch;
+        };
+        // Refused, not overwritten. `bind` already refuses a bad bind by
+        // name rather than applying it, and this is the same kind of
+        // refusal: a live pid is what `reconcile` checks and what
+        // cancellation signals, and a lease carries neither.
+        if let Binding::Bound { .. } = dispatch.binding {
+            return BindOutcome::AlreadyBoundToProcess;
+        }
+
+        dispatch.agent_id = Some(agent_id.to_string());
+        dispatch.binding = Binding::Leased {
+            agent_id: agent_id.to_string(),
+            provenance,
+            since: now,
+        };
+        BindOutcome::Bound
+    }
+
     pub fn new(limits: ConcurrencyLimits) -> Self {
         Self {
             // A resumed parent may overshoot its class cap; by default no

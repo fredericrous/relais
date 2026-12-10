@@ -2,12 +2,12 @@
 //! lease, heartbeat, wait and resume, release, settle, withdraw, and
 //! cancellation of a dispatch, a run or a session.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use super::{
-    AdmissionState, AgentSettleOutcome, BindOutcome, Binding, Cancellation, Dispatch, GroupChange,
-    HeartbeatStatus, Lifecycle, LifecycleOutcome, PendingSignal, Provenance, ResumeOutcome, Signal,
-    SpendBooked, WaitOutcome, WithdrawOutcome, LEASE_GRACE, TERMINAL_MEMORY,
+    AdmissionState, AgentSettleOutcome, BindOutcome, Binding, Cancellation, CapGroup, Dispatch,
+    GroupChange, HeartbeatStatus, Lifecycle, LifecycleOutcome, PendingSignal, Provenance,
+    ResumeOutcome, Signal, SpendBooked, WaitOutcome, WithdrawOutcome, TERMINAL_MEMORY,
 };
 
 /// Mark a dispatch cancelled, keeping the first cancellation's moment:
@@ -113,33 +113,6 @@ impl AdmissionState {
         true
     }
 
-    /// Bind a hook-admitted agent to a dispatch with no process id at
-    /// all: the hook path reports an `agent_id` and never a pid, so the
-    /// pid-checked `bind` above cannot serve it (it refuses a pid that
-    /// is not alive, and here there is none to check). The binding
-    /// stands on a lease that lapses at `agent_lease_ttl` instead of being
-    /// checked against a process table, alongside — not instead of —
-    /// the pid-checked kind, and `provenance` travels with it so a later
-    /// reader can tell whether the agent this dispatch's seat, cost or
-    /// parentage rests on was observed or guessed.
-    /// Whether a binding has gone stale, by the one rule both
-    /// `reconcile` and `status` ask. A leased agent lapses on its own,
-    /// shorter clock (`agent_lease_ttl`, SPEC §23); a pid binding and an
-    /// unbound dispatch lapse on `LEASE_GRACE`. The two are different
-    /// guarantees — a lease held open versus a pid worth re-checking —
-    /// that happen to share a mechanism, which is exactly why restating
-    /// the rule in a second place let the two disagree.
-    pub(super) fn lease_is_stale(
-        binding: &Binding,
-        heartbeat_age: Duration,
-        lease_ttl: Duration,
-    ) -> bool {
-        match binding {
-            Binding::Leased { .. } => heartbeat_age >= lease_ttl,
-            Binding::Bound { .. } | Binding::Unbound { .. } => heartbeat_age >= LEASE_GRACE,
-        }
-    }
-
     pub fn bind_agent_lease(
         &mut self,
         dispatch_id: &str,
@@ -167,34 +140,6 @@ impl AdmissionState {
                 self.release(dispatch_id, now);
             }
         }
-        BindOutcome::Bound
-    }
-
-    /// The binding half of [`Self::bind_agent_lease`]: the lease and the
-    /// agent id, with no look at the ends `settle_by_agent` remembered.
-    pub(super) fn bind_lease_only(
-        &mut self,
-        dispatch_id: &str,
-        agent_id: &str,
-        provenance: Provenance,
-        now: Instant,
-    ) -> BindOutcome {
-        let Some(dispatch) = self.dispatches.get_mut(dispatch_id) else {
-            return BindOutcome::UnknownDispatch;
-        };
-        // Refused, not overwritten. `bind` already refuses a bad bind by
-        // name rather than applying it, and this is the same kind of
-        // refusal: a live pid is what `reconcile` checks and what
-        // cancellation signals, and a lease carries neither.
-        if let Binding::Bound { .. } = dispatch.binding {
-            return BindOutcome::AlreadyBoundToProcess;
-        }
-        dispatch.agent_id = Some(agent_id.to_string());
-        dispatch.binding = Binding::Leased {
-            agent_id: agent_id.to_string(),
-            provenance,
-            since: now,
-        };
         BindOutcome::Bound
     }
 
@@ -331,7 +276,7 @@ impl AdmissionState {
             return ResumeOutcome::UnknownDispatch;
         };
         if dispatch.lifecycle.waiting() {
-            let over = dispatch.class.cap_group().map_or(0, |group| {
+            let over = CapGroup::of(dispatch.class).map_or(0, |group| {
                 self.group_cap(group).map_or(0, |cap| {
                     self.active_count(group, None)
                         .saturating_add(1)
@@ -596,8 +541,8 @@ impl AdmissionState {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::*;
-    use super::super::*;
+    use crate::admission::tests::*;
+    use crate::admission::*;
 
     // C8: a seat is given back on a claim the coordinator can at least
     // partly check — a live, bound process — and never on a bare word.

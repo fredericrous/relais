@@ -43,7 +43,7 @@ pub struct GroupSignal {
 /// What a group sweep decided.
 #[derive(Debug, Default)]
 pub struct GroupReport {
-    /// Groups to stop: SIGTERM first, SIGKILL once [`GROUP_KILL_AFTER`]
+    /// Groups to stop: SIGTERM first, SIGKILL once [`GROUP_KILL_AFTER`](super::GROUP_KILL_AFTER)
     /// has passed.
     pub to_signal: Vec<GroupSignal>,
     /// Leases whose group is gone: the tokens are back.
@@ -57,25 +57,6 @@ impl AdmissionState {
     /// Replace the question "does this group still have a member".
     pub fn set_group_probe(&mut self, probe: fn(u32, Option<&str>) -> bool) {
         self.group_probe = probe;
-    }
-
-    /// The changes to the persisted group bindings since the last call,
-    /// and the journal position just past the last of them.
-    pub fn take_group_journal(&mut self) -> (Vec<GroupChange>, u64) {
-        (
-            std::mem::take(&mut self.group_journal),
-            self.group_journal_end,
-        )
-    }
-
-    /// The journal position just past the last change ever journalled.
-    pub fn group_journal_end(&self) -> u64 {
-        self.group_journal_end
-    }
-
-    pub(super) fn journal_group(&mut self, change: GroupChange) {
-        self.group_journal.push(change);
-        self.group_journal_end += 1;
     }
 
     /// Tie a heavy lease to the process group its runner just spawned

@@ -27,6 +27,12 @@ fn min_opt_i64(a: Option<i64>, b: Option<i64>) -> Option<i64> {
 }
 
 impl AdmissionState {
+    pub fn depth_of(&self, dispatch_id: &str) -> Option<u32> {
+        self.dispatches
+            .get(dispatch_id)
+            .map(|dispatch| dispatch.depth)
+    }
+
     /// Hold heavy leases that ask about the disk to `floor` bytes available
     /// on every volume they write. Machine settings own the floor; `new`
     /// has none, so a state built without it never holds a lease for disk.
@@ -111,7 +117,7 @@ impl AdmissionState {
     /// What a queued or held request is told: the disk when tokens are
     /// free and the disk is what holds it, else its place in the queue.
     fn waiting(&mut self, request: &DispatchRequest, position: usize, now: Instant) -> Decision {
-        let tokens_free = request.resource.cap_group().is_none_or(|group| {
+        let tokens_free = CapGroup::of(request.resource).is_none_or(|group| {
             self.group_cap(group).is_none_or(|cap| {
                 self.active_count(group, None)
                     .saturating_add(request.weight.max(1))
@@ -420,7 +426,7 @@ impl AdmissionState {
         self.dispatches
             .values()
             .filter(|dispatch| {
-                dispatch.class.cap_group() == Some(group)
+                CapGroup::of(dispatch.class) == Some(group)
                     && dispatch.lifecycle.holds_seat()
                     && session.is_none_or(|session| dispatch.session_id == session)
             })
@@ -439,7 +445,7 @@ impl AdmissionState {
 
     /// Capacity caps only; hard limits were checked before queueing.
     pub(super) fn admissible(&mut self, request: &DispatchRequest, now: Instant) -> bool {
-        let group = request.resource.cap_group();
+        let group = CapGroup::of(request.resource);
         if let Some(group) = group {
             if self.group_cap(group).is_some_and(|cap| {
                 self.active_count(group, None)
@@ -593,8 +599,8 @@ impl AdmissionState {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::*;
-    use super::super::*;
+    use crate::admission::tests::*;
+    use crate::admission::*;
 
     /// A disk that reports one volume per path and counts how often it is asked.
     #[derive(Debug)]

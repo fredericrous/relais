@@ -256,8 +256,8 @@ impl AdmissionState {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::*;
-    use super::super::*;
+    use crate::admission::tests::*;
+    use crate::admission::*;
 
     /// A dispatch `drain` admitted from the queue, but that nobody ever
     /// polled `request` again to claim — exactly what a hook killed

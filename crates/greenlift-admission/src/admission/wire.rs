@@ -6,8 +6,6 @@ use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
-use super::CapGroup;
-
 /// Resource classes are scheduled separately: a lightweight remote
 /// research agent does not consume the class a compiler or test
 /// container does (SPEC §23).
@@ -34,18 +32,6 @@ impl ResourceClass {
     /// those count against `max_agents_per_run`. A check is not an agent.
     pub(super) fn is_agent(self) -> bool {
         self == Self::ModelWork
-    }
-
-    /// The cap this class is scheduled against; `None` for a class with no
-    /// count cap. Heavy local work is capped by greengate's slot queue (or
-    /// by nothing with `hostSlots 0`), never here.
-    pub(super) fn cap_group(self) -> Option<CapGroup> {
-        match self {
-            Self::ModelWork => Some(CapGroup::Remote),
-            Self::Indexing => Some(CapGroup::Local),
-            Self::HeavyLocal => None,
-            Self::Training => Some(CapGroup::Training),
-        }
     }
 }
 
@@ -233,7 +219,7 @@ pub struct TrainingHolder {
 }
 
 /// What asking for the Training lease came to (SPEC §17, §23). It is a
-/// NON-QUEUING request: where [`AdmissionState::request`] queues a request
+/// NON-QUEUING request: where [`AdmissionState::request`](super::AdmissionState::request) queues a request
 /// at a cap, this refuses it at once, because a learning cycle that waits
 /// behind another is a second cycle on the same data.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -317,7 +303,7 @@ pub struct ReconcileReport {
     /// signal, and with what; each dispatch appears at most twice in its
     /// life — once to terminate, once to kill.
     pub to_signal: Vec<PendingSignal>,
-    /// Dispatches freed by [`UNCLAIMED_GRACE`]: admitted from the queue,
+    /// Dispatches freed by [`UNCLAIMED_GRACE`](super::UNCLAIMED_GRACE): admitted from the queue,
     /// never claimed, abandoned. Reported apart from `dropped` (a bound
     /// process found dead), `unbindable` (a pid-bind that never arrived)
     /// and `expired` (a hook-admitted lease that lapsed) — none of those

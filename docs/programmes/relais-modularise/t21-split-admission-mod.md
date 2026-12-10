@@ -42,7 +42,7 @@ re-export kept at the old path.
 
 ## Resolution
 
-gist: `admission/mod.rs` split into ten private child modules, one per job; the largest admission file is now 460 production lines (was 2738), no public path changed.
+gist: `admission/mod.rs` split into ten private child modules, one per job; `mod.rs` is now 455 production lines (was 2738) and no file it became is over 465; no public path changed.
 
 Plan: `docs/plans/2026-12-10-split-admission-mod.md`. Each child is a
 private `mod`, re-exported by name from `mod.rs`, so every
@@ -55,14 +55,14 @@ Non-blank production lines (`production_lines` of
 
 | file | lines | job |
 |---|---|---|
-| `mod.rs` | 407 (was 2738) | constants, `AdmissionState` and its private internals, construction, seat and orphan accessors |
-| `decision.rs` | 460 | request, hard limits, disk holds, the queue and its drain |
-| `lifecycle.rs` | 426 | bind, heartbeat, wait and resume, release, settle, withdraw, cancel |
-| `local_gate.rs` | 277 | `LocalGate` |
-| `status.rs` | 275 | snapshot types, `status`, the enforcement line, read-only queries |
-| `wire.rs` | 254 | request, decision and outcome types |
+| `mod.rs` | 455 (was 2738) | constants, `AdmissionState` and its private internals, construction, seat and orphan accessors, the group journal, and the binding helpers several jobs share (`CapGroup::of`, `lease_is_stale`, `bind_lease_only`) |
+| `decision.rs` | 465 | request, hard limits, disk holds, the queue and its drain |
+| `lifecycle.rs` | 395 | bind, heartbeat, wait and resume, release, settle, withdraw, cancel |
+| `local_gate.rs` | 281 | `LocalGate` |
+| `status.rs` | 270 | snapshot types, `status`, the enforcement line, read-only queries |
+| `wire.rs` | 245 | request, decision and outcome types |
 | `gate.rs` | 207 | the `Gate` trait and `GateError` |
-| `groups.rs` | 187 | process-group bindings, their journal and reconcile |
+| `groups.rs` | 174 | process-group bindings and their reconcile |
 | `reconcile.rs` | 180 | liveness reconcile, escalation ladder, reaping, adopt |
 | `training.rs` | 117 | the Training lease |
 | `write_lease.rs` | 44 | one writer per worktree |
@@ -81,22 +81,29 @@ cache and reservation arithmetic (`volumes_for`, `disk_hold`,
 `hand_over_terminate`, `remember_stopped`, `forget_settled`,
 `remember_terminal`, `descendants`; `reconcile` `reap_unclaimed`,
 `escalate`, `reap_runs`; `local_gate` `apply_orphan_effects`,
-`sweep_and_apply_orphan_effects`. The state internals (`Dispatch`, `Run`,
-`Session`, `Lifecycle`, `Binding`, ...) stay private to `admission`.
+`sweep_and_apply_orphan_effects` and the state lock (`admission`; the
+`native` tests reach it through a `cfg(test)` accessor). `wire` imports
+nothing from `admission`: the vocabulary does not know the scheduler's
+cap groups (`CapGroup::of` lives in `mod.rs`). The state internals (`Dispatch`, `Run`,
+`Session`, `Lifecycle`, `Binding`, ...) stay private to `admission`, and
+are shared by the children on purpose: the split hides functions, not
+data, so a change to `Dispatch` or `Run` still reaches most children
+(follow-up filed: give each job its own state, the queue and reservations
+to `decision`, the settled and terminal memory to `lifecycle`).
 
-**Cross-child method calls** (`pub(super)`; `check-child-cycles.py` sees
-`use` edges only, not `self.method()` calls, so they are listed here):
-training → decision (`check_hard_limits`, `resolve_caller`, `admissible`,
-`admit`) and lifecycle (`bind_checked`, `lease_is_stale`); reconcile →
-decision (`admit`, `discard_unclaimed`) and lifecycle (`bind_checked`,
-`lease_is_stale`); lifecycle → decision (`drain`, `discard_unclaimed`,
-`active_count`, `group_cap`) and groups (`journal_group`); status →
-decision (`active_count`, `group_cap`) and lifecycle (`lease_is_stale`);
-native → lifecycle (`bind_lease_only`); decision, training, lifecycle and
-`mod.rs` → wire (`ResourceClass::is_agent`, `cap_group`); `mod.rs` →
-decision (`discard_unclaimed`). Ordered wire < decision < lifecycle <
-{training, reconcile, status}, with groups below lifecycle: no cycle.
-`native.rs`'s tests reach `LocalGate::admission` (`pub(super)`).
+**Cross-child method calls.** `check-child-cycles.py` sees `use` edges
+only, not `self.method()` calls, so the calls were scanned from each
+child's production code (`self.`/`Self::` calls to a method another file
+defines): decision → mod; status → decision, mod, wire; lifecycle →
+decision, mod, native; reconcile → decision, lifecycle, mod; training →
+decision, lifecycle, mod; groups → lifecycle, reconcile, mod; local_gate →
+status; native → mod; mod → decision, native. Leaving out the `mod.rs`
+facade, they order wire < decision < lifecycle < {reconcile, training} <
+groups, status < local_gate, with native below lifecycle: no cycle. The
+first scan found three (decision ↔ status over `depth_of`, lifecycle ↔
+groups over the group journal, native ↔ lifecycle over
+`bind_lease_only`); `depth_of` moved to `decision`, and the group journal,
+`lease_is_stale` and `bind_lease_only` to `mod.rs`.
 
 **Checks.** `check-child-cycles.py` on `admission/`: `CYCLES: none`
 (a temporary `wire` → `status` import made it exit 1); it now runs in

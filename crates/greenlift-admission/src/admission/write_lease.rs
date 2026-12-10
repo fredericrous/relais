@@ -71,8 +71,8 @@ impl AdmissionState {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::*;
-    use super::super::*;
+    use crate::admission::tests::*;
+    use crate::admission::*;
 
     // C9 / SPEC §23: "concurrent writers need separate worktrees or
     // explicitly non-overlapping write leases", and root verification

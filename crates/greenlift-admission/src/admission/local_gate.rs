@@ -73,10 +73,17 @@ impl LocalGate {
     /// time and every write path is total, so the worst a recovered lock
     /// carries is one half-applied lifecycle event — against a gate that
     /// answers nothing at all. The coordinator recovers the same way.
-    pub(super) fn admission(&self) -> std::sync::MutexGuard<'_, AdmissionState> {
+    fn admission(&self) -> std::sync::MutexGuard<'_, AdmissionState> {
         self.state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// The state's lock, for a sibling module's tests (`native`): production
+    /// code goes through the gate, which sweeps orphans on the way.
+    #[cfg(test)]
+    pub(super) fn admission_for_test(&self) -> std::sync::MutexGuard<'_, AdmissionState> {
+        self.admission()
     }
 
     pub fn status(&self) -> StatusSnapshot {
@@ -347,9 +354,9 @@ impl Gate for LocalGate {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::*;
-    use super::super::*;
     use super::*;
+    use crate::admission::tests::*;
+    use crate::admission::*;
 
     /// The wall clock in the format ledger's `SystemClock` stamps; `ledger`
     /// sits above this crate, so the tests carry their own.

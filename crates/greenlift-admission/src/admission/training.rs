@@ -132,7 +132,7 @@ impl AdmissionState {
         self.dispatches
             .values()
             .filter(|dispatch| {
-                dispatch.class.cap_group() == Some(CapGroup::Remote)
+                CapGroup::of(dispatch.class) == Some(CapGroup::Remote)
                     && dispatch.lifecycle.holds_seat()
                     && dispatch.session_id != session
                     && match &dispatch.binding {
@@ -150,8 +150,8 @@ impl AdmissionState {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::*;
-    use super::super::*;
+    use crate::admission::tests::*;
+    use crate::admission::*;
 
     // ---- the Training lease (SPEC §17, §23) ----
 
