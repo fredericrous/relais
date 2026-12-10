@@ -82,7 +82,7 @@ verdict on t34 go into t33's Resolution.
 - Phase 1: observed before the push: `kubectl kustomize` builds `apps/packages` (18 objects) and `apps/greengate-gates` (24); a server-side dry run creates the four proxy objects; wk-3 had 991 GiB free of 1905 GiB; the nginx image ships `/etc/ssl/certs/ca-certificates.crt`. The checks after the merge, which Phase 3 runs and the Resolution records: `cargo fetch`
   from a pod in `greengate-gates` through the proxy → crates arrive; a direct
   fetch of `static.crates.io` from the same pod fails.
-- Phase 2: the build job's image builds; `rustc --version` is `1.94.1` in the
+- Phase 2: checked after the merge, in Phase 3, and recorded in the ticket Resolution (no local Docker daemon): the build job's image builds; `rustc --version` is `1.94.1` in the
   pod; `cargo test` runs without any download outside the proxy.
 - Phase 3: the relais checkout reaches the pod as a tarball (`kubectl cp`), since the pod has no git egress, and the pod is deleted afterwards; three runs per cell, relais commit recorded; first confirm Cargo.lock has only crates.io sources; then cold, warm (fresh checkout on the old `target/`), warm on a second
   branch, laptop and CI Linux leg timed with the gate's argv `cargo test`;
