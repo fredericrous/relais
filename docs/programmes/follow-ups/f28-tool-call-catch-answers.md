@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -32,3 +32,17 @@ plugin meant.
 One test per `.catch` that throws in its hook and asserts the caller gets the
 `.catch` answer. Where the answer does not arrive, the hook catches its own
 failure inside its body instead, as f25 did, and the test goes green.
+
+## Resolution
+
+gist: a thrown registered-tool hook answers its caller with its `.catch`; five tests pin it.
+
+Measured 2026-12-10 in `claude plugin test` (Claude Code in this checkout):
+for `mcp__relais__onboard`, `trust`, `trust_holdouts`, `decide` and
+`feedback`, a hook whose `process.run` throws returns its `.catch` answer
+(`CONSENT_FAILED`, or the decide/feedback internal-error text) to
+`$.tool.call`, not a pass-through. Unlike f25's built-in `SendMessage` and
+`TaskStop`, a registered MCP tool's `.catch` is honoured, so no hook needed a
+change. Each test goes red with its `.catch` removed (checked for onboard).
+`mcp__relais__run` has no `.catch`. Tests: `claude-plugin/tests/catch-answers.test.ts`.
+CI pins 2.1.291; not checked live.
