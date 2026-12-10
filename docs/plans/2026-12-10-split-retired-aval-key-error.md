@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f56-retired-aval-key-variants
 repos: [relais]
 adrs: []
@@ -56,7 +56,7 @@ records that and renames nothing.
 - relais: lang:rust (backend unix tui left out: one error enum and its test)
 
 ## Phases
-- [ ] Phase 1 — `crates/greenlift-policy/src/policy/mod.rs`: the two
+- [x] Phase 1 — `crates/greenlift-policy/src/policy/mod.rs`: the two
   variants (each with its own one-line doc), their `Display` arms,
   `retired_topo_key` returning `Option<PolicyError>` (its doc comment
   rewritten from "holding whether `greentopo` is set" to "the error to
@@ -85,5 +85,25 @@ records that and renames nothing.
   this plan does only the split, because nothing is left to rename.
 
 ## Outcome
+Observed (input → expected → actual), on 75377c140:
+- `cargo test -p greenlift-policy --lib retired_aval` → the named test
+  passes → `the_retired_aval_key_is_refused_by_name_in_every_spelling ...
+  ok`, 1 passed, 0 failed; both variants compared by value, both messages
+  unchanged.
+- `grep -rn 'greentopo_also_set' crates/` → no match → exit 1, no output.
+- `grep -rnE 'AvalCli|AvalVerdict|aval_resolve|run_aval' crates/` → no
+  match → no match (the renames had already landed).
+- `cargo clippy -p greenlift-policy --all-targets -- -D warnings` → exit
+  0 → exit 0.
+- The ticket's Resolution names f55 as the carrier of the
+  `then().flatten()` half → written.
+- The pre-commit gate: 28 checks passed. clippy and cargo test were deferred
+  (host busy) and run at the push gate and on CI. The size warning on
+  `policy/mod.rs` is about the file's earlier growth; this change makes the
+  file shorter.
+
+## Implementation review
+- implementation-review (opus): r1 approve-with-changes (34k, 22 s); both findings (the unticked phase, no observed results) are fixed in this commit.
+- lang:rust (sonnet): r1 approve (41k, 14 s); deliberate: both names kept, since the doc comments separate the two variants and nothing outside `policy/mod.rs` names them.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=1cdf7006dfbb -->
