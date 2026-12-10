@@ -73,3 +73,13 @@ label; otherwise those legs are deferred to the push to main, and the release
 waits for all three (`release.yaml`, `platforms`). Add the `full-ci` label to a
 pull request whose change you suspect behaves differently on Linux or Windows
 without the classifier seeing it.
+
+## Tests
+
+Commit and push run no test suite here: `greengate.conf` skips
+`cargo-test` (decisions ADR-0100). Run the tests that cover your change
+while you work, for example `cargo test -p <crate>` or `cargo test <filter>`,
+and `make plugin` after a plugin change. CI runs the full `cargo test` on
+every pull request, and a pull request merges only once that is green. A
+relais run's own verification still runs
+`amont run --stamp pre-commit-cargo-test`.

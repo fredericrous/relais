@@ -81,8 +81,11 @@ timeout_seconds = 300
 # or deferred — is a verification gap, never a pass. `GREENGATE_ON_BUSY=wait`:
 # relais already holds the host slot (`GREENHARNESS_HOST_SLOT=held`), so a nested
 # amont never defers; the setting says so explicitly. The five lint gates
-# are `make lint`'s parts; `cargo-test` is `make test`; `plugin-test` is
-# `make plugin`.
+# are `make lint`'s parts; `pre-commit-cargo-test` is `make test`;
+# `plugin-test` is `make plugin`.
+# The test gate is the exception: commit and push run no suite (decisions
+# ADR-0100), so its stamp serves relais alone, proving a base so its baseline
+# is skipped.
 [[verification.profiles.default.commands]]
 argv = ["amont", "run", "--stamp", "cargo-fmt"]
 timeout_seconds = 300
@@ -115,7 +118,13 @@ timeout_seconds = 300
 env = { GREENGATE_ON_BUSY = "wait" }
 
 [[verification.profiles.default.commands]]
-argv = ["amont", "run", "--stamp", "cargo-test"]
+# The full id, not `cargo-test`: greengate.conf skips the suite at commit and
+# push (decisions ADR-0100), and the short name would also ask for the
+# built-in pre-push gate, which the skip leaves unstamped on a tree with no
+# change in its scope (exit 4, `absent`). The full id runs the declaration.
+# holds-until: greengate's `run --stamp <short name>` covers a built-in push
+# gate through its skipped declaration; then `cargo-test` works again.
+argv = ["amont", "run", "--stamp", "pre-commit-cargo-test"]
 # Measured 367 s on 2026-10-25, after the fork tests stopped waiting, from
 # a fresh worktree with the build included (the library's tests 139 s,
 # release_scenarios 117 s). Weight 2: it is the heaviest command on the machine, so
