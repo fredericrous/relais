@@ -143,5 +143,12 @@ where the fold files them as tickets.
   history.
 - 2026-12-10 — `serves` names only G ids, because serving a non-goal or a
   stop condition is the drift itself.
+- 2026-12-10 — `invariant` is parsed and type-checked but `check` does not
+  read it: its readers are the ticket's plan and implementation reviews and
+  the an-t51 replay (carried from the panel, backend #7).
+- 2026-12-10 — the anchor id is matched by hand like `id_prefix`, with no
+  `regex` dependency, and the "naming one of" clause is dropped when the
+  anchor has no G id (carried, lang:rust #6, #7). An item `- G1:` with no
+  text fails the id grammar as an item without an id (carried, codex #3).
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=46190d038a9c -->
