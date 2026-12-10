@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -26,3 +26,14 @@ evidence (ADR-0098)?
 
 t27's merged SKILL.md has no preview hold (`grep -n "evidence:\` preview"`
 finds nothing in the held list). Close this ticket with that line.
+
+## Resolution
+
+gist: t27 merged (#755, 8a791be2c) keeping ADR-0098's removal; no preview hold.
+
+t27 landed through #755 on 2026-12-08, after #750. On origin/main,
+`grep -n "evidence:\` preview" claude-plugin/skills/programme/SKILL.md`
+finds nothing, and the Held list of the Drive section ends with "A UI
+ticket is not held for a preview: the person's approval of the programme
+covers it, and it ships with the guide and screenshots in its pull request
+(ADR-0098)." No change needed.
