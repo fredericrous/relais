@@ -14,7 +14,7 @@ plan-id: p-01M9GC3F77MERGEDPROGBRANCH
 
 ## Design
 
-A ref is merged when it has commits `base..ref` and `git merge-tree --write-tree base ref` yields base's own tree: merging it changes nothing, whatever the merge style (squash included). A ref with no commit of its own is a fresh claim and stays in flight. Offline; no `gh`. No default ref, an old git or a conflict reads as not merged.
+A ref is merged when it has commits `base..ref` and `git merge-tree --write-tree base ref` yields base's own tree: merging it changes nothing, a squash or rebase merge (another sha); a merge-commit or fast-forward merge leaves the tip on base and still reads as a fresh claim. A ref with no commit of its own is a fresh claim and stays in flight. Offline; no `gh`. No default ref, an old git or a conflict reads as not merged.
 
 ## Verification
 
@@ -33,3 +33,4 @@ Declared code review for relais: none — one read-only git helper and its test.
 ## Implementation review
 
 - approve-with-changes: comment and gist overstated (fixed, `holds-until:` added), observed result recorded, read-only doc loosened; candidates fine.
+- Delta: approve-with-changes; plan Design wording fixed; the `holds-until:` line inside the doc block is `deliberate: rustdoc skips it and a further review round would be owed for a comment move`.
