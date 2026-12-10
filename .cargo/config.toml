@@ -15,7 +15,8 @@
 # checkout never queues on host slots. The installed binary is unaffected.
 #
 # `cargo_pins_the_host_slot_for_tests` in verify/heavy/tests.rs fails if this
-# file stops reaching the tests.
+# file stops reaching the tests. It is also red, by design, when the test
+# binary is run directly: `[env]` reaches only processes cargo starts (f48).
 [env]
 GREENHARNESS_HOST_SLOT = { value = "", force = true }
 GREENGATE_HOST_SLOTS = { value = "0", force = true }
