@@ -763,7 +763,10 @@ fn a_json_document_into_a_closed_pipe_exits_without_a_panic() {
             .expect("relais runs");
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert_eq!(out.status.code(), Some(0), "{args:?}: {stderr}");
-        assert!(stderr.is_empty(), "{args:?}: {stderr}");
+        // `init --detect` may add a note about the host's tools (amont
+        // absent on CI); no line may be a panic or a write failure.
+        assert!(!stderr.contains("panicked"), "{args:?}: {stderr}");
+        assert!(!stderr.contains("writing stdout"), "{args:?}: {stderr}");
     }
 }
 
