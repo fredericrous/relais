@@ -10,8 +10,8 @@ ignore = [
     # affected"), so no bump clears it. relais uses chrono for timestamps
     # only (now, RFC 3339, dates, durations), across eight crates. The
     # way out is a move to `jiff` (or `time`), and then this line goes.
-    # Expires 2027-03-10: on that date, recheck the advisory and the
-    # migration, and delete or re-date this entry. It is ignored by id,
+    # holds-until: 2027-03-10 — recheck the advisory and the migration,
+    # then delete or re-date this entry. It is ignored by id,
     # never by crate, so a chrono vulnerability still surfaces under its
     # own id (follow-ups f53).
     "RUSTSEC-2026-0543",
