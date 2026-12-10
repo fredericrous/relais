@@ -13,6 +13,9 @@
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use greenlift_core::protocol::Events;
+use greenlift_policy::policy::CommandSpec;
+
 use super::*;
 
 /// Set in the helper: which check it runs.
