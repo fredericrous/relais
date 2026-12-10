@@ -46,6 +46,8 @@ for `work` holds stays tested on the fake
 (`a_work_hold_renewed_stays_and_one_left_alone_lapses`), as the
 conformance module doc says.
 
-No stale claim was left: `docs/shared-state.md`, the `shared_state`
-module and the CHANGELOG no longer say that a primary moves a handoff
-hold's end on a retry.
+No stale claim was left: `docs/shared-state.md` and the `shared_state`
+module no longer say that a primary moves a handoff hold's end on a
+retry. The CHANGELOG's v0.88.0 entry that described that rule is
+history; its v0.103.0 entry records the removal of
+`SharedState::reserve_handoff`.
