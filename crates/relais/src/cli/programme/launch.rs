@@ -293,7 +293,7 @@ pub(crate) fn launch_command(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliErr
         });
     }
     match hand_over(&target, &session_id, now) {
-        Ok(HandOver::Session) => {}
+        Ok(HandOver::Session) => release_drivers_record(&target),
         Ok(HandOver::Refused(refused)) => {
             forget_record(&launches, &session_id);
             return Ok(refused);
@@ -361,6 +361,24 @@ fn refuse_paused(
         state.repo
     );
     CliOutcome::NeedsDecision
+}
+
+/// The claim is the ticket session's now: frees greenbelay's record of the
+/// driver, so the session's first `programme claim` takes it (follow-ups
+/// f76). Only for the Claude Code session this process runs under, as
+/// greenbelay finds its session from the parent processes. Never changes
+/// the launch.
+fn release_drivers_record(target: &Target<'_>) {
+    use relais::programme::owner_record;
+    let host = std::env::var("CLAUDE_CODE_SESSION_ID").unwrap_or_default();
+    if host.is_empty() || host != target.driver {
+        return;
+    }
+    let key = owner_record::ticket_key(&target.repo, target.slug, target.id);
+    let outcome = owner_record::release_ticket(&key, owner_record::OWNER_CLAIM_TIMEOUT);
+    if let Some(warning) = outcome.release_warning(&key) {
+        eprintln!("relais: warning: {warning}");
+    }
 }
 
 /// Whether `launch` waits for the session or returns once it started.

@@ -73,6 +73,10 @@ touch "$out/done"
 exit "${FAKE_EXIT:-0}"
 "#;
 
+/// A `greenbelay` first on `PATH` in every launch, so no test reaches the
+/// real one: it logs `<pwd>|<args>` per `owner` call.
+const FAKE_GREENBELAY: &str = "#!/bin/sh\nif [ \"$1\" = owner ]; then\n  echo \"$(pwd -P)|$*\" >> \"$FAKE_OWNER_LOG\"\n  if [ -n \"$FAKE_OWNER_SLEEP\" ]; then echo $$ > \"$FAKE_OWNER_LOG.pid\"; exec sleep \"$FAKE_OWNER_SLEEP\"; fi\n  exit \"${FAKE_OWNER_EXIT:-0}\"\nfi\nexit 2\n";
+
 struct World {
     _scratch: TempDir,
     root: PathBuf,
@@ -105,6 +109,12 @@ impl World {
         let fake = root.join("fake-claude");
         std::fs::write(&fake, FAKE).expect("fake");
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        let bin = root.join("ownerbin");
+        std::fs::create_dir_all(&bin).expect("fake bin");
+        let greenbelay = bin.join("greenbelay");
+        std::fs::write(&greenbelay, FAKE_GREENBELAY).expect("fake greenbelay");
+        std::fs::set_permissions(&greenbelay, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod");
         Self {
             _scratch: scratch,
             root,
@@ -112,6 +122,19 @@ impl World {
             fake,
             out,
         }
+    }
+
+    fn owner_log(&self) -> PathBuf {
+        self.root.join("owner-calls.log")
+    }
+
+    /// The `owner` calls the fake greenbelay logged, `<pwd>|<args>` each.
+    fn owner_calls(&self) -> Vec<String> {
+        std::fs::read_to_string(self.owner_log())
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect()
     }
 
     fn repo(&self) -> PathBuf {
@@ -131,6 +154,16 @@ impl World {
             .env("RELAIS_LAUNCHER", &self.fake)
             .env("RELAIS_BIN", BIN)
             .env("FAKE_DIR", &self.out)
+            .current_dir(self.repo())
+            .env("FAKE_OWNER_LOG", self.owner_log())
+            .env(
+                "PATH",
+                format!(
+                    "{}:{}",
+                    self.root.join("ownerbin").display(),
+                    std::env::var("PATH").unwrap_or_default()
+                ),
+            )
             .arg("programme")
             .args(args);
         command
@@ -833,4 +866,172 @@ fn launches_reads_a_detached_sessions_last_tool_call_from_its_transcript() {
     if let Some(pid) = row["pid"].as_u64() {
         let _ = Command::new("kill").arg(pid.to_string()).status(); // the fake also exits on its own after FAKE_SLEEP
     }
+}
+
+fn repo_real(world: &World) -> String {
+    std::fs::canonicalize(world.repo())
+        .expect("repo")
+        .display()
+        .to_string()
+}
+
+fn launch_as_driver(world: &World, extra: &[&str], env: &[(&str, &str)]) -> Output {
+    let mut all = vec![("CLAUDE_CODE_SESSION_ID", DRIVER)];
+    all.extend_from_slice(env);
+    world.launch(extra, &all)
+}
+
+#[test]
+fn a_launch_by_the_driver_session_releases_its_owner_record_once() {
+    let world = World::new("rel-ok");
+    world.claim("t2", DRIVER);
+    world.result("DONE https://example.com/pull/7", false);
+    let out = launch_as_driver(&world, &[], &[]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(
+        world.owner_calls(),
+        vec![format!(
+            "{}|owner release --ticket alpha/p/t2",
+            repo_real(&world)
+        )]
+    );
+    assert!(
+        !text(&out.stderr).contains("did not release"),
+        "{}",
+        text(&out.stderr)
+    );
+}
+
+#[test]
+fn a_launch_by_another_or_no_host_session_never_asks_greenbelay() {
+    let world = World::new("rel-other");
+    world.claim("t2", DRIVER);
+    world.result("DONE https://example.com/pull/7", false);
+    let out = world.launch(&[], &[("CLAUDE_CODE_SESSION_ID", "someone-else")]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(world.owner_calls().is_empty());
+    let world = World::new("rel-none");
+    world.claim("t2", DRIVER);
+    world.result("DONE https://example.com/pull/7", false);
+    let out = world.launch(&[], &[]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(world.owner_calls().is_empty());
+}
+
+#[test]
+fn a_refused_handover_never_asks_greenbelay() {
+    let world = World::new("rel-refused");
+    world.claim("t2", "sess-other");
+    let out = launch_as_driver(&world, &[], &[]);
+    assert_ne!(out.status.code(), Some(0));
+    assert!(!world.fake_ran());
+    assert!(world.owner_calls().is_empty());
+}
+
+#[test]
+fn without_greenbelay_a_launch_says_nothing_about_it() {
+    let world = World::new("rel-absent");
+    world.claim("t2", DRIVER);
+    world.result("DONE https://example.com/pull/7", false);
+    let out = launch_as_driver(&world, &[], &[("PATH", "/usr/bin:/bin")]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(
+        !text(&out.stderr).contains("greenbelay"),
+        "{}",
+        text(&out.stderr)
+    );
+}
+
+#[test]
+fn a_refusing_greenbelay_warns_once_and_the_launch_still_runs() {
+    let world = World::new("rel-exit3");
+    world.claim("t2", DRIVER);
+    world.result("DONE https://example.com/pull/7", false);
+    let out = launch_as_driver(&world, &[], &[("FAKE_OWNER_EXIT", "3")]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(world.fake_ran());
+    let err = text(&out.stderr);
+    assert_eq!(err.matches("did not release").count(), 1, "{err}");
+    assert!(err.contains(
+        "relais: warning: greenbelay did not release alpha/p/t2 for the driver: held by another session (exit 3)"
+    ), "{err}");
+}
+
+#[test]
+fn a_greenbelay_that_hangs_is_stopped_at_the_deadline() {
+    let world = World::new("rel-hang");
+    world.claim("t2", DRIVER);
+    world.result("DONE https://example.com/pull/7", false);
+    let started = Instant::now();
+    let out = launch_as_driver(&world, &[], &[("FAKE_OWNER_SLEEP", "30")]);
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        started.elapsed()
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stderr).contains("(no answer in 5 s)"),
+        "{}",
+        text(&out.stderr)
+    );
+    let pid =
+        std::fs::read_to_string(format!("{}.pid", world.owner_log().display())).expect("pid file");
+    let alive = Command::new("kill")
+        .args(["-0", pid.trim()])
+        .stderr(Stdio::null())
+        .status()
+        .expect("kill")
+        .success();
+    assert!(
+        !alive,
+        "the fake greenbelay {} outlived the deadline",
+        pid.trim()
+    );
+}
+
+#[test]
+fn the_release_holds_no_programme_lock() {
+    let world = World::new("rel-lock");
+    world.claim("t2", DRIVER);
+    world.result("DONE https://example.com/pull/7", false);
+    let mut command = world.command(&world_args(&world));
+    command
+        .env("CLAUDE_CODE_SESSION_ID", DRIVER)
+        .env("FAKE_OWNER_SLEEP", "3")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let mut child = command.spawn().expect("launch starts");
+    let pid_file = format!("{}.pid", world.owner_log().display());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !Path::new(&pid_file).exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(Path::new(&pid_file).exists(), "the release never started");
+    let repo = world.repo();
+    let started = Instant::now();
+    let out = world.run(&[
+        "claim",
+        "p",
+        "t1",
+        "--dir",
+        repo.to_str().expect("utf8"),
+        "--session",
+        "sess-other",
+    ]);
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        started.elapsed()
+    );
+    let _ = out;
+    child.wait().expect("launch ends");
+}
+
+fn world_args(world: &World) -> Vec<&'static str> {
+    // Leaked once per test: the command builder borrows its arguments.
+    let args: Vec<String> = world.launch_args();
+    args.into_iter()
+        .map(|a| &*Box::leak(a.into_boxed_str()))
+        .collect()
 }
