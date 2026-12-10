@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f71-clear-test-exit-status-race
 repos: [relais]
 adrs: []
@@ -150,11 +150,26 @@ exited 1. The fix makes `wait` wait for the status.
 
 | Check | Input | Expected | Actual |
 |---|---|---|---|
-| unit | `cargo test -p relais --lib await_exit` | 3 pass; gone-pid case returns `None` in 2.0–2.5 s with `bound` = 10 s | |
-| integration | the linger test, before the fix | fails, `exit` null | |
-| integration | the linger test, after the fix | passes | |
-| loop | `for i in $(seq 200); do cargo test -p relais --test programme_clear a_driver_clears_with_three_running_and_the_next_one_adopts_them -q \|\| break; done` | 200 pass, `exit` 0 each | |
-| stderr | the linger test's `wait` stderr | one "waiting up to 30 s" line; stdout JSON only | |
-| suite | `cargo test -p relais --test programme_clear`, clippy, fmt | clean | |
+| unit | `cargo test -p relais --lib await_exit` | 4 pass; gone-pid case returns `None` in 2.0–2.5 s with `bound` = 10 s | as built 7 pass (live, gone, bound and notice, untokened, no pid, no exit file, standard timings) on injected 100–400 ms timings; the standard `ExitWait` pins the 2 s grace |
+| integration | the linger test, before the fix | fails, `exit` null | as expected: `wait` built from main failed `left: Null, right: 0` |
+| integration | the linger test, after the fix | passes | as expected, `cargo test -p relais --test programme_clear` 8 passed |
+| loop | 200 runs of `a_driver_clears_with_three_running_and_the_next_one_adopts_them` on the final test binary, counted | prints 200 | `passed=200 failed=0 secs=1475` |
+| stderr | the linger test's `wait` stderr | one "waiting up to 30 s" line; stdout JSON only | as expected: one `ended; waiting up to 30 s for its exit status` line, no warning, and the JSON parsed from stdout |
+| suite | `cargo test -p relais --test programme_clear`, clippy, fmt | clean | as expected: clippy `-D warnings` and fmt clean |
+
+## Features
+
+- `features/work-programme-tickets.md`: new Rule "A waited-on session's report is printed with its exit status once the status is written, for a bounded time; a report left without a status is said to be unchecked." (added after the panel, at implementation review).
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes, then a Delta. Plan amended to the exit-file key; warning narrowed with a typed `ExitRead`; injected timings. 64k+78k, 76+21 s.
+- backend (sonnet): approve-with-changes, then a Delta. Shared `pid_runs`; the exit 0 is recorded. Deliberate: no `next:`; `NoShell` stays silent (a follow-up narrows Rule 7); "ended" wording. 69k+82k.
+- lang:rust (sonnet): approve-with-changes, then a Delta. `ExitRead`, `fs::exists`, private constants. Deliberate: an empty `why` string local to one match; "ended" wording. 38k+52k.
+- unix (sonnet): approve-with-changes, then approve. The warning stays off for `NoShell`; the wording no longer claims a report. 42k+54k.
+
+## Outcome
+
+Phase 1 shipped. `programme wait` waits for the detaching shell's status: up to 30 s while the session runs, and 2 s once it is gone. A session with no `.exit` file returns at once. The race reproduced every time with a 3 s linger on the old `wait`. The clear test passed 200 times out of 200 on the fix. Follow-ups are in the inbox: `actor` is set by any `RELAIS_LAUNCHER`, and Rule 7's wording is to be narrowed for `NoShell`.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=ca111512d2e6 -->
