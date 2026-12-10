@@ -3008,6 +3008,11 @@ mod setup_keeps_one_slot {
         .expect("waiter")
     }
 
+    /// The real wait between polls for a released slot flock: long enough
+    /// for a sibling's forked child to exec and drop its copy of the lock,
+    /// which no manual clock can hasten.
+    const FLOCK_EXEC_POLL: Duration = Duration::from_millis(20);
+
     /// Polls `waiter` until it is granted, for at most 5 s of real time.
     ///
     /// A released flock can stay held for a moment: another test thread
@@ -3039,7 +3044,7 @@ mod setup_keeps_one_slot {
                 std::time::Instant::now() < until,
                 "no grant within 5 s: {polled:?}"
             );
-            std::thread::sleep(Duration::from_millis(20));
+            std::thread::sleep(FLOCK_EXEC_POLL);
         }
     }
 
@@ -3152,7 +3157,9 @@ mod setup_keeps_one_slot {
         let sleeper = Advancing::then(&clock, move |number| {
             if number >= 3 {
                 release.lock().expect("held").take();
-                std::thread::sleep(Duration::from_millis(20));
+                // holds-until: a sibling's forked child execs within ~6 s,
+                // (300 - 3) x 20 ms; past that, a grant-driven wait instead.
+                std::thread::sleep(FLOCK_EXEC_POLL);
             }
         });
         kept.sleeper = sleeper.clone();
