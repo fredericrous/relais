@@ -30,6 +30,10 @@ status = "proposed"
 +++
 ## Destination
 <what reaching the end looks like: a spec, a decision, or a change in place>
+## Goal anchor
+- G1: <a goal the Destination names, one line>
+- N1: <a non-goal: what this programme will not build>
+- S1: <a stop condition: what, once true, ends the programme>
 ## Notes
 <domain, skills every session reads, standing preferences>
 ## Decisions so far
@@ -52,6 +56,14 @@ its origin (a repository that cannot be read keeps it). While it holds, no
 tool lists the programme as ready, `claim` exits 8 except for a session's
 refresh of its own live work claim, which exits 0, and `next --from` parks.
 
+`## Goal anchor` is optional and makes the Destination checkable. Each item
+is `- <id>: <text>`, the id `G<n>` (a goal), `N<n>` (a non-goal) or `S<n>`
+(a stop condition); ids never change once tickets name them. A map with the
+section needs a `serves = ["G1"]` on every open ticket: `relais programme
+check` refuses an open ticket that serves no goal, a `serves` id the anchor
+does not hold, and one that names an N or S id. A map without the section
+checks as before, and a ticket there may not carry `serves`.
+
 A ticket, `<id>.md` (the id is the file stem, for example `t03-storage`):
 
 ```markdown
@@ -61,6 +73,8 @@ mode = "afk"             # afk (agent alone) | hitl (needs the person outside a 
 status = "open"          # open | closed | out-of-scope
 blocked_by = ["t01-auth-model"]
 repos = ["relais", "amont"]   # the repositories it touches; default: the map's
+serves = ["G1"]          # the goals of ## Goal anchor it serves; required there
+invariant = "no step needs the person"   # optional: what every step keeps true
 +++
 # Which object store holds the lake
 ## Question
@@ -268,9 +282,13 @@ launch` builds its brief from this section:
      branch already exists (a relaunch after a dead session), it continues
      in the branch's worktree (`git worktree list`) instead of a new one; with
      none on this node, it runs `git fetch origin` and makes the worktree
-     from `origin/prog/<slug>/<id>`, tracking it;
+     from `origin/prog/<slug>/<id>`, tracking it. When the map has a
+     `## Goal anchor`, the plan copies the text of each goal the ticket
+     `serves` and its `invariant`, if any, into its Goal;
   2. runs the `plan-review` skill on that file. A `rework` that survives
-     round 2 holds the ticket;
+     round 2 holds the ticket. The panel, and the implementation review at
+     step 4, judge each step against those goals and that invariant: a step
+     that serves no copied goal, or breaks the invariant, is a finding;
   3. lands the plan commit, implements, verifies, and writes the ticket's
      Resolution with `status = "closed"` and a `gist: <one line>` line, and
      edits no map file (on relais newer than v0.99.0, see Who writes the map),

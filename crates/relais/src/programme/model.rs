@@ -109,6 +109,12 @@ pub struct Ticket {
     /// `key_line` does for every key).
     pub due_line: usize,
     pub heading_line: usize,
+    /// The map's goal ids this ticket serves (`serves`); `None` when unset.
+    pub serves: Option<Vec<String>>,
+    pub serves_line: usize,
+    /// What every step of the ticket must keep true (`invariant`), read by
+    /// its plan and implementation reviews.
+    pub invariant: Option<String>,
     /// `model_floor` and `budget_downshift` (t28): what a budget downshift
     /// may not move.
     pub overrides: crate::programme::budget::Overrides,
@@ -237,6 +243,8 @@ pub struct MapDoc {
     pub destination: String,
     pub decisions: String,
     pub out_of_scope: String,
+    /// The `## Goal anchor` items; `None` when the map has no such section.
+    pub goal_anchor: Option<Vec<AnchorItem>>,
     pub metadata: MapMetadata,
     /// `model_floor` and `budget_downshift` for every ticket of the map
     /// (t28); a ticket's own key beats it.
@@ -319,7 +327,62 @@ pub struct Problem {
 
 pub const MAP_FILE: &str = "map.md";
 
-/// The map's sections, in the order they must appear.
+/// What a `## Goal anchor` item states, from its id's letter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnchorKind {
+    /// `G<n>`: a goal, the only kind a ticket may serve.
+    Goal,
+    /// `N<n>`: what the programme will not build.
+    NonGoal,
+    /// `S<n>`: what, once true, ends the programme.
+    StopCondition,
+}
+
+impl AnchorKind {
+    /// The kind an id's first letter names, if any.
+    pub fn from_letter(letter: char) -> Option<Self> {
+        match letter {
+            'G' => Some(Self::Goal),
+            'N' => Some(Self::NonGoal),
+            'S' => Some(Self::StopCondition),
+            _ => None,
+        }
+    }
+}
+
+/// One `- <id>: <text>` item of a map's `## Goal anchor`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AnchorItem {
+    /// `G<n>`, `N<n>` or `S<n>`.
+    pub id: String,
+    pub kind: AnchorKind,
+    /// Its 1-based line in `map.md`.
+    pub line: usize,
+}
+
+impl AnchorItem {
+    /// Whether the item is a goal, the only kind a ticket may serve.
+    pub fn is_goal(&self) -> bool {
+        self.kind == AnchorKind::Goal
+    }
+}
+
+/// The optional section that names the map's goals, non-goals and stop
+/// conditions by id.
+pub const GOAL_ANCHOR: &str = "Goal anchor";
+
+/// Every section in the order it must appear: the required ones and the
+/// optional `## Goal anchor`, second.
+pub const MAP_SECTION_ORDER: [&str; 6] = [
+    "Destination",
+    GOAL_ANCHOR,
+    "Notes",
+    "Decisions so far",
+    "Not yet specified",
+    "Out of scope",
+];
+
+/// The map's required sections, in the order they must appear.
 pub const MAP_SECTIONS: [&str; 5] = [
     "Destination",
     "Notes",

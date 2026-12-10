@@ -26,6 +26,26 @@ fn the_map_template_opens_with_front_matter_that_parses() {
     let (doc, problems) = parse_map(template);
     assert!(problems.is_empty(), "template problems: {problems:?}");
     assert_eq!(doc.status(), Some(MapStatus::Proposed));
+    let anchor: Vec<String> = doc
+        .goal_anchor
+        .expect("the template shows a `## Goal anchor`")
+        .into_iter()
+        .map(|item| item.id)
+        .collect();
+    assert_eq!(anchor, ["G1", "N1", "S1"]);
+}
+
+#[test]
+fn the_ticket_protocol_carries_the_goals_and_the_invariant_into_the_reviews() {
+    let protocol = between(SKILL, "### The ticket protocol", "### Who writes the map");
+    for word in [
+        "`## Goal anchor`",
+        "`serves`",
+        "`invariant`",
+        "implementation review",
+    ] {
+        assert!(protocol.contains(word), "protocol lacks {word}");
+    }
 }
 
 #[test]

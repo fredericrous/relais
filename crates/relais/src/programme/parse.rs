@@ -5,8 +5,8 @@
 use crate::programme::budget::Overrides;
 
 use super::model::{
-    MapDoc, MapMetadata, MapStatus, Mode, Pause, Problem, Status, Ticket, TicketType, Until,
-    MAP_FILE, MAP_SECTIONS,
+    AnchorItem, AnchorKind, MapDoc, MapMetadata, MapStatus, Mode, Pause, Problem, Status, Ticket,
+    TicketType, Until, GOAL_ANCHOR, MAP_FILE, MAP_SECTIONS, MAP_SECTION_ORDER,
 };
 
 const FENCE_OF_FRONTMATTER: &str = "+++";
@@ -206,6 +206,8 @@ pub fn parse_ticket(id: &str, text: &str) -> (Option<Ticket>, Vec<Problem>) {
             "due",
             "model_floor",
             "budget_downshift",
+            "serves",
+            "invariant",
         ]
         .contains(&key.as_str())
         {
@@ -265,6 +267,16 @@ pub fn parse_ticket(id: &str, text: &str) -> (Option<Ticket>, Vec<Problem>) {
     });
     let blocked_by = words("blocked_by");
     let repos = words("repos");
+    let serves = words("serves");
+    let invariant = match table.get("invariant") {
+        None => Ok(None),
+        Some(toml::Value::String(text)) => Ok(Some(text.clone())),
+        Some(_) => Err(problem(
+            &file,
+            key_line("invariant"),
+            "`invariant` must be a string",
+        )),
+    };
     let kind = kind.map_err(|found| problems.push(found)).ok();
     let mode = mode.map_err(|found| problems.push(found)).ok();
     let status = status.map_err(|found| problems.push(found)).ok();
@@ -273,6 +285,11 @@ pub fn parse_ticket(id: &str, text: &str) -> (Option<Ticket>, Vec<Problem>) {
         .ok()
         .flatten();
     let repos = repos.map_err(|found| problems.push(found)).ok().flatten();
+    let serves = serves.map_err(|found| problems.push(found)).ok().flatten();
+    let invariant = invariant
+        .map_err(|found| problems.push(found))
+        .ok()
+        .flatten();
     let due = match (table.get("due"), kind) {
         (Some(raw_due), Some(TicketType::Task)) => parse_due(raw_due)
             .map_err(|message| problems.push(problem(&file, key_line("due"), message)))
@@ -344,6 +361,9 @@ pub fn parse_ticket(id: &str, text: &str) -> (Option<Ticket>, Vec<Problem>) {
         due,
         due_line: key_line("due"),
         heading_line,
+        serves,
+        serves_line: key_line("serves"),
+        invariant,
         overrides,
     };
     (Some(ticket), problems)
@@ -535,9 +555,15 @@ pub fn parse_map(text: &str) -> (MapDoc, Vec<Problem>) {
             })
             .unwrap_or_default()
     };
+    // A map without the optional anchor is told the order it always was.
+    let order: &[&str] = if headings.iter().any(|(_, title)| title == GOAL_ANCHOR) {
+        &MAP_SECTION_ORDER
+    } else {
+        &MAP_SECTIONS
+    };
     let mut furthest: Option<usize> = None;
     for (index, title) in &headings {
-        let Some(position) = MAP_SECTIONS.iter().position(|s| s == title) else {
+        let Some(position) = MAP_SECTION_ORDER.iter().position(|s| s == title) else {
             continue;
         };
         match furthest {
@@ -551,7 +577,11 @@ pub fn parse_map(text: &str) -> (MapDoc, Vec<Problem>) {
                 index + 1,
                 format!(
                     "section `## {title}` is out of order: the order is {}",
-                    MAP_SECTIONS.map(|s| format!("`## {s}`")).join(", ")
+                    order
+                        .iter()
+                        .map(|s| format!("`## {s}`"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
                 ),
             )),
             _ => furthest = Some(position),
@@ -566,8 +596,19 @@ pub fn parse_map(text: &str) -> (MapDoc, Vec<Problem>) {
             ));
         }
     }
+    let goal_anchor = headings
+        .iter()
+        .position(|(_, title)| title == GOAL_ANCHOR)
+        .map(|at| {
+            let start = headings[at].0;
+            let end = headings.get(at + 1).map_or(lines.len(), |(next, _)| *next);
+            let (items, found) = parse_goal_anchor(&lines, start, end);
+            problems.extend(found);
+            items
+        });
     let doc = MapDoc {
         destination: section_text("Destination"),
+        goal_anchor,
         decisions: section_text("Decisions so far"),
         out_of_scope: section_text("Out of scope"),
         metadata,
@@ -575,6 +616,73 @@ pub fn parse_map(text: &str) -> (MapDoc, Vec<Problem>) {
         overrides,
     };
     (doc, problems)
+}
+
+/// The kind and id of a `- <id>: <text>` (or `* <id>: <text>`) goal-anchor
+/// item: `G`, `N` or `S`, then a number with no leading zero, then `: `.
+fn anchor_id(line: &str) -> Option<(AnchorKind, &str)> {
+    let rest = line
+        .strip_prefix("- ")
+        .or_else(|| line.strip_prefix("* "))?;
+    let kind = AnchorKind::from_letter(rest.chars().next()?)?;
+    let digits = rest[1..]
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(rest.len() - 1);
+    let number = &rest[1..1 + digits];
+    if number.is_empty() || number.starts_with('0') {
+        return None;
+    }
+    rest[1 + digits..]
+        .starts_with(": ")
+        .then(|| (kind, &rest[..1 + digits]))
+}
+
+/// The items of the `## Goal anchor` section whose heading is at line index
+/// `heading` and which ends before index `end`, with their problems.
+/// Fenced lines do not count; prose lines that are not list items are
+/// allowed.
+fn parse_goal_anchor(
+    lines: &[&str],
+    heading: usize,
+    end: usize,
+) -> (Vec<AnchorItem>, Vec<Problem>) {
+    let mut items: Vec<AnchorItem> = Vec::new();
+    let mut problems = Vec::new();
+    for (index, line) in prose_lines(&lines[..end], heading + 1) {
+        let line = line.trim_end();
+        if !(line.starts_with("- ") || line.starts_with("* ")) {
+            continue;
+        }
+        let Some((kind, id)) = anchor_id(line) else {
+            problems.push(problem(
+                MAP_FILE,
+                index + 1,
+                "goal anchor item has no id: write `- G1: <goal>`, `- N1: <non-goal>` or `- S1: <stop condition>`",
+            ));
+            continue;
+        };
+        if let Some(first) = items.iter().find(|item| item.id == id) {
+            problems.push(problem(
+                MAP_FILE,
+                index + 1,
+                format!("goal anchor id `{id}` repeats line {}", first.line),
+            ));
+            continue;
+        }
+        items.push(AnchorItem {
+            id: id.to_string(),
+            kind,
+            line: index + 1,
+        });
+    }
+    if !items.iter().any(AnchorItem::is_goal) {
+        problems.push(problem(
+            MAP_FILE,
+            heading + 1,
+            "`## Goal anchor` names no goal: add a `- G1: <goal>` item",
+        ));
+    }
+    (items, problems)
 }
 
 #[cfg(test)]
@@ -955,5 +1063,128 @@ mod tests {
         assert_eq!(missing.line, 4);
         let (_, empty) = parse_map(&format!("+++\n+++\n{MAP_BODY}"));
         assert_eq!(empty[0].line, 2);
+    }
+
+    const ANCHORED: &str = "# Map\n## Destination\nGo far.\n## Goal anchor\nThe goals, by id.\n- G1: pods run tasks\n- N1: merge policy\n- S1: one real task ran\n## Notes\n## Decisions so far\n## Not yet specified\n## Out of scope\n";
+
+    #[test]
+    fn a_goal_anchor_is_read_with_its_lines_and_is_optional() {
+        let (doc, problems) = parse_map(ANCHORED);
+        assert!(problems.is_empty(), "{problems:?}");
+        let items: Vec<(&str, usize)> = doc
+            .goal_anchor
+            .as_deref()
+            .unwrap()
+            .iter()
+            .map(|item| (item.id.as_str(), item.line))
+            .collect();
+        assert_eq!(items, [("G1", 6), ("N1", 7), ("S1", 8)]);
+        let (plain, problems) = parse_map(&ANCHORED.replace("## Goal anchor\n", ""));
+        assert!(plain.goal_anchor.is_none());
+        assert!(problems.is_empty(), "no missing section: {problems:?}");
+    }
+
+    #[test]
+    fn every_fault_of_a_goal_anchor_is_reported_on_its_line() {
+        let text = ANCHORED.replace(
+            "- G1: pods run tasks\n",
+            "- g1: lower case\n- G01: leading zero\n- G1 no colon\n- G1:\n```\n- not counted\n```\n",
+        );
+        let (doc, problems) = parse_map(&text);
+        let found: Vec<(usize, &str)> = problems
+            .iter()
+            .map(|p| (p.line, p.message.as_str()))
+            .collect();
+        assert_eq!(
+            found.iter().map(|(line, _)| *line).collect::<Vec<_>>(),
+            [6, 7, 8, 9, 4],
+            "{found:?}"
+        );
+        assert!(found[0].1.starts_with("goal anchor item has no id"));
+        assert!(found[4].1.contains("names no goal"));
+        assert_eq!(doc.goal_anchor.unwrap().len(), 2, "N1 and S1 are kept");
+
+        let (_, repeated) = parse_map(&ANCHORED.replace("- N1:", "- G1:"));
+        assert_eq!(repeated.len(), 1);
+        assert_eq!(repeated[0].line, 7);
+        assert_eq!(repeated[0].message, "goal anchor id `G1` repeats line 6");
+
+        let (_, misplaced) = parse_map(&ANCHORED.replace(
+            "## Goal anchor\nThe goals, by id.\n- G1: pods run tasks\n- N1: merge policy\n- S1: one real task ran\n## Notes\n",
+            "## Notes\n## Goal anchor\n- G1: pods run tasks\n",
+        ));
+        assert_eq!(misplaced.len(), 1, "{misplaced:?}");
+        assert!(misplaced[0].message.contains("out of order"));
+    }
+
+    #[test]
+    fn serves_and_invariant_are_read_and_their_types_checked() {
+        let (ticket, problems) = parse_ticket(
+            "A",
+            &TICKET.replace(
+                "blocked_by",
+                "serves = [\"G1\"]\ninvariant = \"no step needs the person\"\nblocked_by",
+            ),
+        );
+        assert!(problems.is_empty(), "{problems:?}");
+        let ticket = ticket.unwrap();
+        assert_eq!(ticket.serves.as_deref(), Some(&["G1".to_string()][..]));
+        assert_eq!(ticket.serves_line, 5);
+        assert_eq!(
+            ticket.invariant.as_deref(),
+            Some("no step needs the person")
+        );
+
+        for (extra, line, message) in [
+            ("serves = \"G1\"", 5, "`serves` must be an array of strings"),
+            ("serves = [1]", 5, "`serves` must be an array of strings"),
+            ("invariant = 1", 5, "`invariant` must be a string"),
+        ] {
+            let (_, problems) = parse_ticket(
+                "A",
+                &TICKET.replace("blocked_by", &format!("{extra}\nblocked_by")),
+            );
+            let found: Vec<(usize, &str)> = problems
+                .iter()
+                .map(|p| (p.line, p.message.as_str()))
+                .collect();
+            assert_eq!(found, [(line, message)], "{extra}");
+        }
+    }
+
+    #[test]
+    fn a_star_bullet_item_is_read_and_a_repeated_anchor_is_reported() {
+        let (doc, problems) = parse_map(&ANCHORED.replace("- N1:", "* N1:"));
+        assert!(problems.is_empty(), "{problems:?}");
+        let kinds: Vec<AnchorKind> = doc.goal_anchor.unwrap().iter().map(|i| i.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                AnchorKind::Goal,
+                AnchorKind::NonGoal,
+                AnchorKind::StopCondition
+            ]
+        );
+
+        let twice = ANCHORED.replace("## Notes\n", "## Goal anchor\n- G2: again\n## Notes\n");
+        let (_, problems) = parse_map(&twice);
+        let found: Vec<(usize, &str)> = problems
+            .iter()
+            .map(|p| (p.line, p.message.as_str()))
+            .collect();
+        assert_eq!(found, [(9, "section `## Goal anchor` appears twice")]);
+    }
+
+    #[test]
+    fn a_map_without_an_anchor_is_told_the_order_it_always_was() {
+        let (_, problems) = parse_map(
+            "# Map\n## Destination\n## Decisions so far\n## Notes\n## Not yet specified\n## Out of scope\n",
+        );
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert_eq!(
+            problems[0].message,
+            "section `## Notes` is out of order: the order is `## Destination`, `## Notes`, \
+             `## Decisions so far`, `## Not yet specified`, `## Out of scope`"
+        );
     }
 }

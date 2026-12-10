@@ -6,7 +6,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use super::claim::rules::Hold;
-use super::model::{MapDoc, MapMetadata, MapStatus, Mode, Problem, Status, Ticket, MAP_FILE};
+use super::model::{
+    AnchorItem, AnchorKind, MapDoc, MapMetadata, MapStatus, Mode, Problem, Status, Ticket, MAP_FILE,
+};
 
 /// Where a ticket stands against the others and the branches.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -219,6 +221,7 @@ pub fn check(
                 ));
             }
         }
+        problems.extend(serves_problems(ticket, map.goal_anchor.as_deref()));
         match ticket.status {
             Status::Closed => {
                 if !ticket.has_resolution {
@@ -244,6 +247,79 @@ pub fn check(
         }
     }
     problems.extend(cycles(tickets));
+    problems
+}
+
+/// What is wrong with a ticket's `serves` against the map's goal anchor
+/// (`None` when the map has no `## Goal anchor`). An open ticket of an
+/// anchored map must serve a goal; a closed or out-of-scope one is history
+/// and needs none, but an entry it carries is still checked.
+fn serves_problems(ticket: &Ticket, anchor: Option<&[AnchorItem]>) -> Vec<Problem> {
+    let serves = ticket.serves.as_deref().unwrap_or_default();
+    let Some(anchor) = anchor else {
+        return if ticket.serves.is_some() {
+            vec![problem(
+                ticket,
+                ticket.serves_line,
+                "serves needs a `## Goal anchor` in map.md: add the section or remove `serves`"
+                    .to_string(),
+            )]
+        } else {
+            Vec::new()
+        };
+    };
+    let goals: Vec<&str> = anchor
+        .iter()
+        .filter(|item| item.is_goal())
+        .map(|item| item.id.as_str())
+        .collect();
+    let one_of = if goals.is_empty() {
+        String::new()
+    } else {
+        format!(": use one of {}", goals.join(", "))
+    };
+    let mut problems = Vec::new();
+    if serves.is_empty() && ticket.status == Status::Open {
+        // An empty `serves = []` is reported on its own line; an absent
+        // key on the `status` line, where the other missing-key problems sit.
+        let line = if ticket.serves.is_some() {
+            ticket.serves_line
+        } else {
+            ticket.status_line
+        };
+        let naming = if goals.is_empty() {
+            String::new()
+        } else {
+            format!(" naming one of {} from `## Goal anchor`", goals.join(", "))
+        };
+        let first = goals.first().copied().unwrap_or("G1");
+        problems.push(problem(
+            ticket,
+            line,
+            format!("open ticket serves no goal: add serves = [\"{first}\"]{naming}"),
+        ));
+    }
+    for id in serves {
+        match anchor.iter().find(|item| &item.id == id) {
+            None => problems.push(problem(
+                ticket,
+                ticket.serves_line,
+                format!("serves names `{id}`, which is not in `## Goal anchor`{one_of}"),
+            )),
+            Some(item) => {
+                let kind = match item.kind {
+                    AnchorKind::Goal => continue,
+                    AnchorKind::NonGoal => "a non-goal",
+                    AnchorKind::StopCondition => "a stop condition",
+                };
+                problems.push(problem(
+                    ticket,
+                    ticket.serves_line,
+                    format!("serves names `{id}`, {kind}: a ticket serves only G ids{one_of}"),
+                ));
+            }
+        }
+    }
     problems
 }
 
@@ -619,6 +695,9 @@ mod tests {
             due: None,
             due_line: 7,
             heading_line: 8,
+            serves: None,
+            serves_line: 9,
+            invariant: None,
             overrides: Default::default(),
         }
     }
@@ -787,6 +866,105 @@ mod tests {
                 "blocked_by cycle: A -> B -> C -> A",
                 "blocked_by cycle: D -> D"
             ]
+        );
+    }
+
+    fn anchored(ids: &[&str]) -> MapDoc {
+        MapDoc {
+            goal_anchor: Some(
+                ids.iter()
+                    .enumerate()
+                    .map(|(at, id)| AnchorItem {
+                        id: id.to_string(),
+                        kind: AnchorKind::from_letter(id.chars().next().unwrap()).unwrap(),
+                        line: at + 4,
+                    })
+                    .collect(),
+            ),
+            ..MapDoc::default()
+        }
+    }
+
+    /// `(file, line, message)` of each problem `check` finds for `one`.
+    fn serves_check(one: Ticket, map: &MapDoc) -> Vec<(String, usize, String)> {
+        let tickets = BTreeMap::from([(one.id.clone(), one)]);
+        check(&tickets, &BTreeSet::new(), map, &BTreeSet::new())
+            .into_iter()
+            .map(|p| (p.file, p.line, p.message))
+            .collect()
+    }
+
+    fn serving(status: Status, serves: Option<&[&str]>) -> Ticket {
+        Ticket {
+            serves: serves.map(|ids| ids.iter().map(|id| id.to_string()).collect()),
+            ..ticket("t07-foo", status, &[])
+        }
+    }
+
+    #[test]
+    fn an_open_ticket_of_an_anchored_map_must_serve_a_goal() {
+        let map = anchored(&["G1", "G2", "N1", "S1"]);
+        assert_eq!(
+            serves_check(serving(Status::Open, None), &map),
+            [(
+                "t07-foo.md".to_string(),
+                4,
+                "open ticket serves no goal: add serves = [\"G1\"] naming one of G1, G2 from \
+                 `## Goal anchor`"
+                    .to_string()
+            )],
+            "an absent key is reported on the status line"
+        );
+        let empty = serves_check(serving(Status::Open, Some(&[])), &map);
+        assert_eq!(empty.len(), 1);
+        assert_eq!(empty[0].1, 9, "an empty serves is reported on its own line");
+        assert!(serves_check(serving(Status::Open, Some(&["G2"])), &map).is_empty());
+        assert!(serves_check(serving(Status::Closed, None), &map).is_empty());
+        assert!(
+            serves_check(serving(Status::OutOfScope, None), &anchored(&["G1"]))
+                .iter()
+                .all(|(_, _, message)| !message.contains("serves"))
+        );
+    }
+
+    #[test]
+    fn serves_names_only_goals_the_anchor_holds() {
+        let map = anchored(&["G1", "N1", "S1"]);
+        let found = serves_check(serving(Status::Closed, Some(&["G9", "N1", "S1"])), &map);
+        let messages: Vec<&str> = found.iter().map(|(_, _, m)| m.as_str()).collect();
+        assert_eq!(
+            messages,
+            [
+                "serves names `G9`, which is not in `## Goal anchor`: use one of G1",
+                "serves names `N1`, a non-goal: a ticket serves only G ids: use one of G1",
+                "serves names `S1`, a stop condition: a ticket serves only G ids: use one of G1",
+            ]
+        );
+        assert!(found.iter().all(|(_, line, _)| *line == 9));
+    }
+
+    #[test]
+    fn serves_without_an_anchor_is_a_problem_and_its_absence_changes_nothing() {
+        let plain = MapDoc::default();
+        assert_eq!(
+            serves_check(serving(Status::Open, Some(&["G1"])), &plain),
+            [(
+                "t07-foo.md".to_string(),
+                9,
+                "serves needs a `## Goal anchor` in map.md: add the section or remove `serves`"
+                    .to_string()
+            )]
+        );
+        assert!(serves_check(serving(Status::Open, None), &plain).is_empty());
+    }
+
+    #[test]
+    fn an_anchor_without_goals_drops_the_naming_clause() {
+        let found = serves_check(serving(Status::Open, None), &anchored(&["N1"]));
+        let messages: Vec<&str> = found.iter().map(|(_, _, m)| m.as_str()).collect();
+        assert_eq!(
+            messages,
+            ["open ticket serves no goal: add serves = [\"G1\"]"]
         );
     }
 }
