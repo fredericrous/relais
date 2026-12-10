@@ -75,11 +75,9 @@ In `crates/greenlift-verify/src/verify/heavy.rs`, `mod slots`, `take`:
    `host_slots_off` uses, written with `let _ = writeln!(std::io::stderr(), …)`
    and not `eprintln!` (which panics on a failed stderr write, EPIPE included,
    and would end the wait with no journal row). The detail names the lease and the cause:
-   `lease <id> heartbeat failed while queued for a host slot: <error>;
-   still waiting, next poll retries; `relais doctor` checks the coordinator`
-   when the beat is an `Err`, and `lease <id> is no longer known to the
-   coordinator (revoked or restarted) while queued for a host slot; still
-   waiting; `relais doctor` checks the coordinator` when it answers
+   "lease <id> heartbeat failed: <error>; still queued; run `relais doctor`"
+   when the beat is an `Err`, and "lease <id> unknown to the coordinator
+   (revoked or restarted); still queued; run `relais doctor`" when it answers
    `known: false`. Later failed beats of the same wait say nothing:
    a coordinator that stays unreachable would otherwise write one line per
    poll. The wait itself is unchanged.
@@ -139,13 +137,14 @@ apart from a stall or a ceiling, not from a poll failure after joining (`LineEnd
   relais doctor`; `Cancelled`; 3 heartbeats)
 - Phase 1: `a_cancel_while_queued_for_a_host_slot_ends_the_wait_and_leaves_the_line`
   (heartbeat succeeds), with `events` set with `Events::for_run_on` to a
-  scratch dir so `events.jsonl` exists → zero
-  `host_slot_wait_heartbeat_failed` lines → observed: passes, 3 heartbeats,
-  no warning
+  scratch dir → zero `host_slot_wait_heartbeat_failed` lines → observed:
+  passes, 3 heartbeats; no event at all is emitted, so no `events.jsonl` is
+  written, which the test accepts as the pass (the failed-beat test proves
+  the same wiring writes it)
 - Phase 1: `a_lock_that_fails_before_joining_turns_the_host_slots_off_once`
   → `waits.jsonl` holds one `relais` row with `"outcome":"deferred"` and
   `"end":"io_error"` → observed: passes, exactly one such row
-- Phase 1: `cargo test -p greenlift-verify verify::heavy` → the two new cases run and pass, and no existing assertion was changed except the cancel test's added events check and the pre-join test's added journal check → observed: 74 passed, 0 failed (with `--features greenlift-core/testing`, which `-p greenlift-verify` alone lacks; `make test` unifies it)
+- Phase 1: `cargo test -p greenlift-verify verify::heavy` → the two new cases run and pass, and no existing assertion was changed except the cancel test's added events check and the pre-join test's added journal check → observed: 74 passed, 0 failed with plain `cargo test -p greenlift-verify` after the dev-dependency; `cargo clippy -p greenlift-verify --all-targets -- -D warnings` clean
 
 ## Outcome
 

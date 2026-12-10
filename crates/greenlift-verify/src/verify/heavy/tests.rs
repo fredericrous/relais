@@ -2170,12 +2170,16 @@ mod host_slots {
             .filter(|e| e.starts_with("heartbeat "))
             .count();
         assert_eq!(beats, 3, "one heartbeat per pause: {:?}", gate.events());
-        // Beats that held say nothing (f45).
-        let written = std::fs::read_to_string(dir.join("events.jsonl")).unwrap_or_default();
-        assert!(
-            !written.contains("host_slot_wait_heartbeat_failed"),
-            "{written}"
-        );
+        // Beats that held say nothing (f45). Nothing emitted writes no
+        // `events.jsonl`; the failed-beat test proves the same wiring writes
+        // it when a warning is due, so an absent file is the pass here.
+        match std::fs::read_to_string(dir.join("events.jsonl")) {
+            Ok(written) => assert!(
+                !written.contains("host_slot_wait_heartbeat_failed"),
+                "{written}"
+            ),
+            Err(e) => assert_eq!(e.kind(), std::io::ErrorKind::NotFound, "{e}"),
+        }
         let journal = std::fs::read_to_string(slots_dir.join("waits.jsonl")).expect("waits.jsonl");
         let deferred: Vec<&str> = journal
             .lines()

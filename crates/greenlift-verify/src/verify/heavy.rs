@@ -1354,9 +1354,10 @@ impl<'a> HeavyAdmission<'a> {
             return;
         }
         let detail = format!("shared host slots are off for this run: {why}");
-        // Best-effort: `eprintln!` panics on a closed stderr, and this runs
-        // inside a host-slot wait, before its journal row is written.
-        let _ = writeln!(std::io::stderr(), "relais: host_slots_off: {detail}");
+        // `eprintln!` panics on a closed stderr, and this can run inside a
+        // host-slot wait, before its journal row is written.
+        let line = format!("relais: host_slots_off: {detail}");
+        let _ = writeln!(std::io::stderr(), "{line}"); // best-effort: the event carries it
         self.events.emit(Event::EnvironmentWarning {
             what: "host_slots_off".into(),
             detail,
@@ -1779,13 +1780,12 @@ mod slots {
                 // The tokens are held while the slots are awaited: say so, so
                 // the coordinator does not take the lease for abandoned. A beat
                 // that fails is said once per wait, and the wait goes on.
+                let beat = gate.heartbeat(lease);
                 if !beat_warned {
-                    if let Some(detail) = beat_failure(gate.heartbeat(lease), lease) {
+                    if let Some(detail) = beat_failure(beat, lease) {
                         beat_warned = true;
                         warn_beat_failed(admission, detail);
                     }
-                } else {
-                    let _ = gate.heartbeat(lease); // best-effort: already said for this wait
                 }
                 let slot = Holding::Slot {
                     class: "host_slot",
@@ -1890,10 +1890,8 @@ mod slots {
     /// is best-effort: `eprintln!` would panic on a closed pipe and end the
     /// wait with no journal row.
     fn warn_beat_failed(admission: &HeavyAdmission<'_>, detail: String) {
-        let _ = writeln!(
-            std::io::stderr(),
-            "relais: host_slot_wait_heartbeat_failed: {detail}"
-        );
+        let line = format!("relais: host_slot_wait_heartbeat_failed: {detail}");
+        let _ = writeln!(std::io::stderr(), "{line}"); // best-effort: the event carries it
         admission.events.emit(Event::EnvironmentWarning {
             what: "host_slot_wait_heartbeat_failed".into(),
             detail,
