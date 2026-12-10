@@ -123,7 +123,7 @@ target" wait on it. No other work is needed first.
 
 ## Resolution
 
-gist: baseline 2026-11-01..08: working-hours median load15 10.7 (p90 29.6) on 12 CPUs; target is median at most 6 and p90 at most 15, with relais-launched plus cargo CPU-seconds down 50% from 6.3k a day and runs that waited on a slot under 40% (from 82%).
+gist: baseline 2026-11-01..08: working-hours median load15 10.7 (p90 29.6) on 12 CPUs; target is median at most 6 and p90 at most 15, with relais-launched plus cargo CPU-seconds down 50% from 6.3k a day and runs that waited on a slot under 40% (from 82%) and median slot wait per run under 60 s (from about 85 s).
 
 The agent computed this on 2026-12-10 from `samples.tsv` (window epoch
 1793571060 to 1794175860) and the ledger's `check_timings`.
@@ -144,8 +144,8 @@ The agent computed this on 2026-12-10 from `samples.tsv` (window epoch
   | 11-08 | 5 | 9 | 25.4k | 0.7k | 0.2k | 1.0k | 66.5k |
   | all (pooled samples, with 11-01 evening in the CPU columns) | 10.7 | 29.6 | 410.9k | 18.4k | 5.2k | 25.4k | 764.8k |
 
-  The 11-01 and 11-08 CPU figures are partial days (11-01: claude 6.8k, other
-  8.3k, relais-launched 0.8k).
+  The 11-01 and 11-08 CPU figures are partial days (11-01: claude 6.8k, cargo 0, node 4,
+  relais-launched 0.8k, other 8.3k).
 - **Checks and slot waits** (ledger, per local day of the run's first check;
   check wall-seconds are the sum of `run_ms`; waits are the per-run maximum
   `slot_wait_ms`):
@@ -160,7 +160,7 @@ The agent computed this on 2026-12-10 from `samples.tsv` (window epoch
   | 11-07 | 29.5k | 45 | 42 | 111 s |
   | 11-08 | 0.4k | 23 | 8 | 0 s |
 
-  Across the window the median per-run maximum wait is about 85 s (189 runs). 11-04 has no check rows. Admission wait still has no persisted figure.
+  Across the window the median per-run maximum wait is about 85 s (189 runs: the 187 above plus 2 whose first check falls outside the table). 11-04 has no check rows. Admission wait still has no persisted figure.
 - **Reading:** the load is bursty, not constant: two days at a median of 21-23
   and five between 4 and 15. relais-launched plus cargo is 43.8k of 1.22M
   CPU-seconds (3.6%) and claude is 34%. Most CPU sits in `other`, and
