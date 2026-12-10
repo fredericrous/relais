@@ -102,7 +102,7 @@ backtrace line on stderr). Sixteen `--json` paths print through it:
 - [x] Integration test in `crates/relais/tests/shared_state_cli.rs`, beside
       `a_counter_whose_stdout_is_closed_still_exits_0`: `trust show --json`
       and `report runs --json` with stdout a `std::io::pipe()` writer whose reader is dropped before `spawn()`
-      (deterministic EPIPE; std since 1.87, MSRV 1.89) exit 0 with an empty stderr (no `panicked`).
+      (deterministic EPIPE; std since 1.87, MSRV 1.89) exit 0 with no `panicked` or `writing stdout` on stderr (`init --detect` may note amont's absence).
 - [x] Integration test in `crates/relais/tests/shared_state_cli.rs`: `report runs --json` against a ledger path that is
       a directory prints one `{error, exit}` object and one stderr line.
 - [x] `docs/shared-state.md` sentence; Resolution and `status = "closed"` in `docs/programmes/follow-ups/f58-print-document-closed-pipe.md`.
@@ -111,7 +111,7 @@ backtrace line on stderr). Sixteen `--json` paths print through it:
 
 | Check | Input | Expected | Actual |
 |---|---|---|---|
-| Closed pipe, built binary | `relais trust show --json`, `report runs --json` and `init --detect --json`, pipe reader dropped before spawn | exit 0, stderr empty | exit 0, stderr empty (`a_json_document_into_a_closed_pipe_exits_without_a_panic` ok) |
+| Closed pipe, built binary | `relais trust show --json`, `report runs --json` and `init --detect --json`, pipe reader dropped before spawn | exit 0, no `panicked` or `writing stdout` on stderr | as expected (`a_json_document_into_a_closed_pipe_exits_without_a_panic` ok; `init --detect` may note amont's absence on stderr) |
 | Same before the fix | the same test with `print_document`, then `init --detect`'s write, put back on `println!` | exit 101, `panicked` on stderr | `left: Some(101)` for `trust show`, `panicked at …/stdio.rs:1165`; `left: Some(101)` for `init --detect` |
 | Report runs contract | `relais report runs --json` with the ledger path a directory | one `{error, exit}` object whose `exit` equals the process exit, one stderr line | as expected (`a_report_runs_failure_is_one_error_object` ok) |
 | Unit | `write_document` on a writer returning `BrokenPipe` from `write`, then from `flush`, then `PermissionDenied` | `Ok(())`, `Ok(())`, then the `PermissionDenied` error | 3 `write_document_tests` ok |
@@ -129,6 +129,7 @@ backtrace line on stderr). Sixteen `--json` paths print through it:
 - lang:rust (sonnet): approve; tests use `expect`; deliberate: one `writing stdout` label for every caller; 48k, 23 s.
 - unix (sonnet): approve; text-mode `println!` panic reported as a follow-up; 42k, 21 s.
 - After the rebase (tree 87d5dfa85120, AGENTS.md moved on main): implementation-review, lang:rust, architect approve; backend, unix approve-with-changes. Deliberate, reported as a follow-up: `init --detect --json --write` and the empty proposal return `Operational` on a non-pipe stdout failure (they panicked before); `docs/shared-state.md` does not yet say `decide`/`feedback` keep their exit then; `decide`/`feedback` not in the pipe test (need a seeded run).
+- CI fix (tree 6a1186043521): ubuntu failed the pipe test, `init --detect` noted amont's absence on stderr; the test asserts no `panicked`/`writing stdout` now. backend, lang:rust, architect approve; implementation-review, unix approve-with-changes: plan rows fixed; deliberate, reported as a follow-up: the relaxed stderr check also covers `trust show` and `report runs` (exit 0 and no `panicked` still fail the old code).
 
 ## Decision log
 
