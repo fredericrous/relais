@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -18,3 +18,15 @@ repos = ["relais"]
 ## Answer looks like
 
 `repos` names `greenspotter`, and `relais programme check docs/programmes/dispatch-and-ledger` raises no warning about it.
+
+## Resolution
+
+gist: t09's `repos` names `greenspotter`, not `adr-lint`; check no longer reports it.
+
+`docs/programmes/dispatch-and-ledger/t09-profiles-per-gate.md` front matter
+now reads `repos = ["relais", "amont", "amont-agent", "greenspotter",
+"sre-agent", "grh"]`. `relais programme check docs/programmes/dispatch-and-ledger`
+no longer names `adr-lint`. It still names `amont-agent`, which has no
+checkout under `~/Developer/Perso` and no known successor: left to a
+follow-up rather than guessed at. Plan:
+[2026-12-10-dispatch-ledger-repos-key](../../plans/2026-12-10-dispatch-ledger-repos-key.md).

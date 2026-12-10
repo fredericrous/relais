@@ -3,7 +3,7 @@ type = "research"
 mode = "afk"
 status = "closed"
 blocked_by = ["t03-attempt-ends-on-amont"]
-repos = ["relais", "amont", "amont-agent", "adr-lint", "sre-agent", "grh"]
+repos = ["relais", "amont", "amont-agent", "greenspotter", "sre-agent", "grh"]
 +++
 # Which repositories' relais profiles can split into amont gates
 

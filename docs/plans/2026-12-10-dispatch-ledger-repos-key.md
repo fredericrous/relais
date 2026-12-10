@@ -45,7 +45,7 @@ of `adr-lint`: the checkout was renamed to `~/Developer/Perso/greenspotter`
 - relais: none — one word in a closed ticket's TOML front matter, no code.
 
 ## Phases
-- [ ] Phase 1 — `docs/programmes/dispatch-and-ledger/t09-profiles-per-gate.md`:
+- [x] Phase 1 — `docs/programmes/dispatch-and-ledger/t09-profiles-per-gate.md`:
   `adr-lint` becomes `greenspotter` in `repos`. Then the Resolution of
   `docs/programmes/follow-ups/f59-dispatch-ledger-repos-key.md`, with
   `status = "closed"` and a `gist:` line. No `changes/` fragment: nothing a
