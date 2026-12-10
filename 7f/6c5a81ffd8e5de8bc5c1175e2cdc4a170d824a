@@ -1,0 +1,20 @@
+greengate-provenance-v1
+commit 7f6c5a81ffd8e5de8bc5c1175e2cdc4a170d824a
+tree e6a49620df74718f492a23dbe80cf04d8337ea6c
+canon 1e2a7cc23f41d235a560f27dbaf7697fe1b02921
+patch 18fbb10319f775bd04dfa7986608d52b8ec14c65
+plan docs/plans/2026-12-10-doctor-dangling-bin-wording.md 36d9c32afae59391812a1d6967c2ae2ba871379cd535c54e5324140586822e69
+review reviewed beb3b472cec5c7851732200f6ecb1505516a088691b1a8a2f82152331dd2faab
+code-review backend reviewed beb3b472cec5c7851732200f6ecb1505516a088691b1a8a2f82152331dd2faab
+code-review lang:rust reviewed beb3b472cec5c7851732200f6ecb1505516a088691b1a8a2f82152331dd2faab
+code-review unix carried 8e93c0be860932c8eaed03421cbcb407fbb01c38e28a395fc514752e84a54fc7
+code-review tui reviewed beb3b472cec5c7851732200f6ecb1505516a088691b1a8a2f82152331dd2faab
+preview not-required
+producer greenbelay 6.30.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABApWwNnEDRJxc4XMpjyzewubl9d9+hxaMmrdUl+rbSxj
+xz6r0aXB2C/Dz6Uwu0GQiDUjTl3g5bq98XbEVnoFB1Cg==
+-----END SSH SIGNATURE-----
