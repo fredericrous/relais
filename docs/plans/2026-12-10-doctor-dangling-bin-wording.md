@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f55-doctor-dangling-bin-wording
 repos: [relais]
 adrs: [ADR-0073]
@@ -121,6 +121,13 @@ Verification, observed before the push (input → expected → actual):
   `relais run`'s preflight, and `relais run` refuses to start outside Claude
   Code (`relais plan` does not probe integrations). The run's sentence is
   proven by the probe unit test, which asserts the same literal as doctor's.
+
+## Implementation review
+- implementation-review (opus): approve-with-changes → delta approve; arm indentation fixed; 45k+23k, 37+17 s.
+- backend (sonnet): approve-with-changes → approve; fmt arm and double PATH walk fixed; EACCES-as-found deliberate: pre-existing; 60k+20k.
+- lang:rust (sonnet): approve-with-changes → approve; doc comment, path_search fixed; Presence enum deliberate: panel kept the available injection; 41k+22k.
+- tui (sonnet): approve-with-changes → approve; `!` wording fixed; long line and dropped "blocked" deliberate: shared sentence is the design; 51k+21k.
+- unix (sonnet): approve, no findings; 49k, 22 s.
 
 ## Decision log
 - 2026-12-10 — the declared-bin case joins the run probe too, because the
