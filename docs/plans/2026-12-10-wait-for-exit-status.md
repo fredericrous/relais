@@ -89,7 +89,7 @@ exited 1. The fix makes `wait` wait for the status.
 
 ## Phases
 
-- [ ] Phase 1: `await_exit` and its constants in `record.rs`; `wait_command`
+- [x] Phase 1: `await_exit` and its constants in `record.rs`; `wait_command`
   calls it; unit tests for `await_exit`; a deterministic integration test in
   `programme_clear.rs`; the ticket's Resolution.
 
@@ -124,6 +124,25 @@ exited 1. The fix makes `wait` wait for the status.
   letting a hung session hold `wait` for the claim's full hold.
 - Ctrl-C during the settle wait skips `release_claim`, as it already does
   during the poll loop: not changed here.
+- As built (2026-12-10), keyed on the exit file, not on `actor` or the
+  platform. `await_exit` returns `ExitRead::NoShell` at once when no `.exit`
+  file exists: `spawn_detached` creates the file empty before the session
+  starts, and nothing else does. `launch` sets `actor = true` for any
+  `RELAIS_LAUNCHER`, a local fake included, so an `actor` check skipped the
+  wait; the linger test found it.
+- As built, `await_exit(launches, record, ExitWait, now, on_wait) -> ExitRead`
+  (`Status`, `NoShell`, `Gone`, `TimedOut`). The timings are injected, so the
+  unit tests run on 100–400 ms values (implementation review). The warning
+  goes out only on `Gone` or `TimedOut` after a report, and says which:
+  `no exit status for session <s> (it ended without one | it still ran after
+  30 s); its report is unchecked`. The notice reads `ended; waiting up to 30
+  s`, because it can come without a report.
+- As built, one `pid_runs(record, now)` holds the pid and start-token rule
+  for `liveness` and `await_exit` alike. With no pid, `await_exit` waits the
+  grace only and does not `pgrep` every 50 ms.
+- A report with no status still exits 0 with `"exit": null`, as before. The
+  stderr warning says so; adding a `next:` line was dropped, because the
+  session has ended.
 - A new function, not `DetachedSession::try_end`: `wait` holds a launch
   record (pid, start token) read from disk, not the launcher's `Running`.
 
