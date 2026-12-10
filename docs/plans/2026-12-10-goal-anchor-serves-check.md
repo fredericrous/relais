@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f73-goal-anchor-and-drift-line
 repos: [relais]
 adrs: [ADR-0098]
@@ -103,11 +103,11 @@ where the fold files them as tickets.
 
 ## Phases
 
-- [ ] Phase 1 — parse and check: `crates/relais/src/programme/model.rs`,
+- [x] Phase 1 — parse and check: `crates/relais/src/programme/model.rs`,
   `crates/relais/src/programme/parse.rs`,
   `crates/relais/src/programme/analysis.rs`, with unit tests in those files
   and the call sites of `Ticket`/`MapDoc` literals the compiler names
-- [ ] Phase 2 — skill and ticket: `claude-plugin/skills/programme/SKILL.md`,
+- [x] Phase 2 — skill and ticket: `claude-plugin/skills/programme/SKILL.md`,
   `crates/relais/tests/it/programme_skill.rs` (it pins the map template:
   the template's anchor uses literal ids `G1`/`N1`/`S1`, and the test
   asserts the parsed doc has a Goal anchor),
@@ -150,5 +150,28 @@ where the fold files them as tickets.
   `regex` dependency, and the "naming one of" clause is dropped when the
   anchor has no G id (carried, lang:rust #6, #7). An item `- G1:` with no
   text fails the id grammar as an item without an id (carried, codex #3).
+
+## Outcome
+
+Observed before the push, on the rebuilt binary (tree 55e1ad70a9d8):
+
+| Check | Actual |
+|---|---|
+| unit, no `serves` | `an_open_ticket_of_an_anchored_map_must_serve_a_goal`: one problem at the `status` line (4); `serves = []` on its own line |
+| unit, unknown and non-goal ids | `serves_names_only_goals_the_anchor_holds`: G9, N1, S1 each on the `serves` line |
+| unit, no anchor | `serves_without_an_anchor_is_a_problem_and_its_absence_changes_nothing`, `an_anchor_without_goals_drops_the_naming_clause` |
+| unit, types | `serves_and_invariant_are_read_and_their_types_checked`: three type problems on line 5; `Some("no step needs the person")` |
+| unit, anchor faults | `every_fault_of_a_goal_anchor_is_reported_on_its_line` (lines 6, 7, 8, 9, 4), `a_star_bullet_item_is_read_and_a_repeated_anchor_is_reported`, `a_goal_anchor_is_read_with_its_lines_and_is_optional`, `a_map_without_an_anchor_is_told_the_order_it_always_was` |
+| skill | `the_map_template_opens_with_front_matter_that_parses` (G1, N1, S1), `the_ticket_protocol_carries_the_goals_and_the_invariant_into_the_reviews` |
+| pilot, scratch | exit 2, stdout 0 bytes, stderr `docs/programmes/scratch/t07-foo.md:4: open ticket serves no goal: add serves = ["G1"] naming one of G1, G2 from `## Goal anchor``; `serves = ["N1"]` gives the non-goal line; `["G2"]` exits 0 |
+| pilot, old vs new | installed 0.107.0 against the branch binary on 9 relais and 3 homelab maps: identical stdout+stderr and exit on all 12 (dispatch-and-ledger 2/2, the rest 0/0) |
+| suite | `cargo test -p relais --lib programme::` 261 passed, 0 failed; `programme_skill` 4 passed; `make plugin` 623 pass, 0 fail; clippy `-D warnings` clean |
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes → Delta approve; fixed phases ticked, fragment renamed, tests named, old order message kept, feature Rules added; 74k+51k, 87+56 s.
+- lang:rust (sonnet): approve-with-changes → approve; fixed `AnchorKind` enum, `* ` bullets, whole-list test assert; 50k+26k, 23+19 s.
+- backend (sonnet): approve-with-changes → approve; fixed `* ` bullet, repeated-anchor test; 70k+25k, 56+13 s.
+- unix (sonnet): approve, no findings; carried by the hook across the rebase; 44k, 21 s.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=46190d038a9c -->
