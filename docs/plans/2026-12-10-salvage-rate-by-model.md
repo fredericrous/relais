@@ -165,7 +165,18 @@ Observed (input → expected → actual):
   2026-11-10 and since 1970 → every run in one bucket, no `unknown:` key →
   672/672 and 2036/2036 runs, 64 and 397 salvages, no `unknown:` key; the
   section is 75 columns wide. `cargo test -p greenlift-report` → 91
-  passed; clippy on both crates → exit 0. The first render showed `2:behavioral_failure`
+  passed; clippy on both crates → exit 0.
+- After the whole-number rate fix (5a905a601): `cargo test -p
+  greenlift-report --lib -- by_model` → passes, `rate 29% (29/100)`
+  pinned → 7 passed; `cargo clippy -p greenlift-report --all-targets --
+  -D warnings` → exit 0 → exit 0. The first render showed `2:behavioral_failure`
   (no space after the colon); fixed, the width test now pins the space.
+
+## Implementation review
+- implementation-review (opus): r1 approve-with-changes (118k, 234 s): weak names, `bump` out-param, status, wording, all fixed; delta approve-with-changes (51k, 94 s): float rate fixed; delta 2 approve-with-changes (29k, 62 s), Outcome line added.
+- backend (sonnet): r1 approve-with-changes (68k, 84 s): reject and cycle tests added; deliberate: an unreadable contract stays not-verify, as `run_is_verify` reads it. Delta approve (31k, 41 s).
+- lang:rust (sonnet): r1 approve-with-changes (64k, 39 s): fixed; deliberate: `Option<bool>` containment, the double contract read, `pub` items in a private module. Delta approve (30k, 22 s).
+- unix (sonnet): r1 approve-with-changes (48k, 48 s): an unknown reason now counts as `other`, not `Corrupt`. Delta approve (30k, 12 s).
+- tui (sonnet): r1 approve-with-changes (63k, 29 s): legend, labels; delta found the floored rate, fixed; deliberate: no hint line for `unknown:` keys. Delta 2 approve (16k, 10 s).
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=2800821cbcc6 -->
