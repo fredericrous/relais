@@ -35,23 +35,23 @@ fn prose_lines<'a>(lines: &[&'a str], from: usize) -> Vec<(usize, &'a str)> {
 }
 
 /// Whether one word of a ticket names a temporary directory a reboot can
-/// empty: `/tmp` or `/private/tmp` and paths under them, or `$TMPDIR`.
+/// empty: `/tmp`, `/private/tmp` or `$TMPDIR`, alone or followed by `/`.
 fn names_temporary_path(word: &str) -> bool {
-    ["/tmp", "/private/tmp"].iter().any(|dir| {
-        word == *dir
-            || word
-                .strip_prefix(dir)
-                .is_some_and(|rest| rest.starts_with('/'))
-    }) || word.starts_with("$TMPDIR")
-        || word.starts_with("${TMPDIR}")
+    ["/tmp", "/private/tmp", "$TMPDIR", "${TMPDIR}"]
+        .iter()
+        .any(|dir| {
+            word.strip_prefix(dir)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        })
 }
 
 /// What the `## Look at` section says about a measure's before window: the
 /// first word naming a temporary path, with its 1-based line, and whether a
-/// line records the count already (`Before-count: <digit>…`). The section's bounds
-/// come from `body` (a `## ` inside a fence does not end it); the scan covers
-/// every raw line between them, fenced lines included, since a command in a
-/// fence names the path it reads.
+/// prose line records the count already (`Before-count: <digit>…`). The
+/// section ends at the next `# ` or `## ` heading outside a fence. The path
+/// is looked for on every raw line of the section, fenced lines included,
+/// since a command in a fence names the path it reads; the count only on
+/// the lines outside fences, so an example in a fence records nothing.
 fn look_at_scan(lines: &[&str], body: &[(usize, &str)]) -> (Option<(usize, String)>, bool) {
     let Some(start) = body.iter().position(|(_, l)| l.trim_end() == "## Look at") else {
         return (None, false);
@@ -59,32 +59,33 @@ fn look_at_scan(lines: &[&str], body: &[(usize, &str)]) -> (Option<(usize, Strin
     let first = body[start].0 + 1;
     let end = body[start + 1..]
         .iter()
-        .find(|(_, l)| l.starts_with("## "))
+        .find(|(_, l)| l.starts_with("# ") || l.starts_with("## "))
         .map_or(lines.len(), |(index, _)| *index);
-    let mut temporary = None;
-    let mut before_count = false;
-    for (index, raw) in lines.iter().enumerate().take(end).skip(first) {
-        let text = raw.trim_start();
-        let text = text
-            .strip_prefix("- ")
-            .or_else(|| text.strip_prefix("* "))
-            .unwrap_or(text);
-        // A filled value only: an empty label or the unfilled
-        // `<n> (<date>)` template records nothing.
-        if text
-            .strip_prefix("Before-count:")
-            .is_some_and(|value| value.trim_start().starts_with(|c: char| c.is_ascii_digit()))
-        {
-            before_count = true;
-        }
-        if temporary.is_none() {
-            temporary = raw
-                .split_whitespace()
+    let temporary = lines
+        .iter()
+        .enumerate()
+        .take(end)
+        .skip(first)
+        .find_map(|(index, raw)| {
+            raw.split_whitespace()
                 .map(|w| w.trim_matches(&['`', '\'', '"', '(', ')', ',', ';', ':', '.'][..]))
                 .find(|w| names_temporary_path(w))
-                .map(|w| (index + 1, w.to_string()));
-        }
-    }
+                .map(|w| (index + 1, w.to_string()))
+        });
+    let before_count = body
+        .iter()
+        .filter(|(index, _)| (first..end).contains(index))
+        .any(|(_, raw)| {
+            let text = raw.trim_start();
+            let text = text
+                .strip_prefix("- ")
+                .or_else(|| text.strip_prefix("* "))
+                .unwrap_or(text);
+            // A filled value only: an empty label or the unfilled
+            // `<n> (<date>)` template records nothing.
+            text.strip_prefix("Before-count:")
+                .is_some_and(|value| value.trim_start().starts_with(|c: char| c.is_ascii_digit()))
+        });
     (temporary, before_count)
 }
 
@@ -691,6 +692,9 @@ mod tests {
     #[test]
     fn other_paths_and_other_sections_are_not_temporary() {
         for look_at in [
+            "$TMPDIRS/x",
+            "x\n\n# Appendix\n\n/tmp/z",
+            "${TMPDIR}x",
             "/var/tmp/x",
             "tmp/x",
             "/tmpfs/x",
@@ -720,6 +724,7 @@ mod tests {
             "Before-count:",
             "- Before-count: <n> (<date>)",
             "Before-count: pending",
+            "```\nBefore-count: 23 (2026-12-01)\n```",
         ] {
             let ticket = looking_at(&format!("- `/tmp/x`\n{line}"));
             assert!(!ticket.has_before_count, "{line}");

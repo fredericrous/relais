@@ -49,14 +49,14 @@ gist: a before/after measure records `Before-count: <n> (<date>)` under `## Look
 - **The `check` warning is built and tested.** `relais programme check`
   warns, on the path's line, about an open dated ticket (afk or hitl) whose
   `## Look at` names `/tmp`, `/private/tmp`, a path under either, or
-  `$TMPDIR` (fenced lines included), unless the section holds a
-  `Before-count:` line whose value begins with a digit. The message names
+  `$TMPDIR` (fenced lines included), unless a prose line of the section
+  holds a `Before-count:` whose value begins with a digit. The message names
   the due date without a tense, so it reads true on an overdue ticket. It
   never changes the exit code or the problem count. `docs/SPEC.md` and
   `features/work-programme-tickets.md` say the same.
 - **Live check.** On greengate `docs/programmes/host-slot-admission`, the
   released relais and this build both exit 0. The build adds exactly one
-  line: `t22-count-after-5-2-0-install.md:25: (origin/main) warning: dated ticket (due 2026-12-03): ...`.
+  line: `t22-count-after-5-2-0-install.md:25: (origin/main) warning: dated ticket (due 2026-12-03) reads ...`.
   t08 and t34 also name the `/tmp` journal but have no `due`, so they get
   no warning. This repository's follow-ups map gets no warning.
 - **Follow-up (greengate, for the driver).** host-slot-admission t08, t22

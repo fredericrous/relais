@@ -493,9 +493,8 @@ fn check_warns_without_failing_on_a_dated_ticket_reading_tmp() {
     assert_eq!(
         text(&out.stderr),
         format!(
-            "{}:16: warning: dated ticket (due 2026-12-03): `## Look at` names /tmp/x/waits.jsonl, \
-             which a reboot can empty; add a `Before-count: <n> (<date>)` line under `## Look at`, \
-             or name a source that outlives a reboot\n",
+            "{}:16: warning: dated ticket (due 2026-12-03) reads `/tmp/x/waits.jsonl`, \
+             which a reboot empties; record `Before-count: <n> (<date>)` under `## Look at`\n",
             world.dir().join("D.md").display()
         )
     );
@@ -515,7 +514,7 @@ fn check_warns_without_failing_on_a_dated_ticket_reading_tmp() {
 }
 
 #[test]
-fn check_does_not_warn_about_hitl_tickets() {
+fn check_does_not_warn_about_missing_sections_on_hitl_tickets() {
     let world = World::new("nowarn");
     let bare = "+++\ntype = \"task\"\nmode = \"hitl\"\nstatus = \"open\"\nblocked_by = []\n+++\n# Name of D\n\n## Question\n\nWhich?\n";
     world.write("D.md", bare);

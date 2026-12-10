@@ -421,9 +421,8 @@ pub fn warnings(map: &MapDoc, tickets: &BTreeMap<String, Ticket>) -> Vec<Problem
                 ticket,
                 *line,
                 format!(
-                    "dated ticket (due {due}): `## Look at` names {path}, which a reboot can empty; \
-                     add a `Before-count: <n> (<date>)` line under `## Look at`, \
-                     or name a source that outlives a reboot"
+                    "dated ticket (due {due}) reads `{path}`, which a reboot empties; \
+                     record `Before-count: <n> (<date>)` under `## Look at`"
                 ),
             ));
         }
@@ -814,9 +813,8 @@ mod tests {
             .filter(|w| w.file != MAP_FILE)
             .map(|w| (w.file, w.line, w.message))
             .collect();
-        let message = "dated ticket (due 2026-12-03): `## Look at` names /tmp/x/waits.jsonl, \
-                       which a reboot can empty; add a `Before-count: <n> (<date>)` line \
-                       under `## Look at`, or name a source that outlives a reboot";
+        let message = "dated ticket (due 2026-12-03) reads `/tmp/x/waits.jsonl`, which a reboot \
+                       empties; record `Before-count: <n> (<date>)` under `## Look at`";
         assert_eq!(
             found,
             [("A.md", 12, message), ("B.md", 12, message)].map(|(f, l, m)| (
