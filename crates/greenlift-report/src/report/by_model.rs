@@ -402,14 +402,15 @@ pub fn render(rows: &[ModelOutcomes]) -> String {
     out.push_str("  rate = (accepted + contained) / (those + uncontained + work stops)\n");
     out.push_str("  unknown containment, infrastructure and other are not counted\n");
     for row in rows {
-        let rate = match row.success_rate {
-            Some(rate) => format!(
-                "rate {}% ({}/{})",
-                (rate * 100.0).floor(),
-                row.success,
-                row.judged
+        // Whole-number percent from the counts, rounded down: a float
+        // floored can read one point low (29/100 is 28.999...).
+        let rate = match row.judged {
+            0 => "rate: no countable runs".to_string(),
+            judged => format!(
+                "rate {}% ({}/{judged})",
+                u64::from(row.success) * 100 / u64::from(judged),
+                row.success
             ),
-            None => "rate: no countable runs".to_string(),
         };
         let runs = if row.runs == 1 { "run" } else { "runs" };
         out.push_str(&format!("  {}  {rate}, {} {runs}\n", row.model, row.runs));
@@ -877,6 +878,15 @@ mod tests {
             ..ModelOutcomes::default()
         }]);
         assert!(none.contains("rate: no countable runs, 1 run"), "{none}");
+        let exact = render(&[ModelOutcomes {
+            model: "m".into(),
+            runs: 100,
+            success: 29,
+            judged: 100,
+            success_rate: Some(0.29),
+            ..ModelOutcomes::default()
+        }]);
+        assert!(exact.contains("rate 29% (29/100)"), "{exact}");
     }
 
     /// An answered decision that is not a salvage counts by the reason that

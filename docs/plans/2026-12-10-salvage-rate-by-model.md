@@ -64,7 +64,7 @@ once in exactly one bucket:
 The reason class is a new exhaustive match over `Reason` (no wildcard,
 so a new reason does not compile until it is classed), in
 `greenlift-report`. `raised_reason` is parsed with `Reason::parse`; an
-unknown string is `LedgerError::Corrupt`.
+unknown string is `other` as `unknown:<reason>` (Decision log).
 
 ## Non-goals
 - No ledger migration: every column read already exists.
@@ -90,7 +90,7 @@ unknown string is `LedgerError::Corrupt`.
   apart, infrastructure and `salvage_unknown` out of the rate, a verify
   run credited to its source (with `index`), the source `superseded`, the
   retirement row skipped, `awaiting_answer`, `in_flight`, an unknown
-  reason as `Corrupt`, a 40-character model within 80 columns. `mod.rs`:
+  reason as `other`, a 40-character model within 80 columns. `mod.rs`:
   the field, schema 21 and its doc list, the exact-keys test, the
   `one_run_report` literal. `build.rs`: fill it. `render.rs`: the section
   in both branches (`none in this window` when empty): a header line per
