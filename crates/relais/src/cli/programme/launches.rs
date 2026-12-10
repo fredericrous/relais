@@ -13,7 +13,9 @@ use relais::programme::launch::{self as session, HEARTBEAT, POLL};
 use relais::programme::watch::{transcript_last_tool, Transcripts};
 use serde_json::{json, Value};
 
-use super::launch::{print_end, release_claim, settle, still_running, Ending, Transcript};
+use super::launch::{
+    print_end, release_claim, settle, still_running, warn_no_live_heartbeat, Ending, Transcript,
+};
 use super::{
     claim_io, claim_store, claim_target, claim_target_read, now_unix, print_stdout,
     writing_session, CliError, CliOutcome, Fetch, Format, Loaded,
@@ -89,7 +91,7 @@ fn with_heartbeats(seen: &mut [Seen]) {
         match greenlift_core::paths::claude_projects_dir() {
             Ok(projects) => Some(Transcripts::index(&projects)),
             Err(error) => {
-                eprintln!("relais: warning: no heartbeat read: {error}");
+                warn_no_live_heartbeat(&error);
                 None
             }
         }

@@ -581,6 +581,12 @@ pub(super) fn still_running_line(
     )
 }
 
+/// The live heartbeat needs the Claude projects directory; without it a
+/// row keeps its recorded heartbeat, or none.
+pub(super) fn warn_no_live_heartbeat(error: &dyn std::fmt::Display) {
+    eprintln!("relais: warning: cannot read live heartbeats ({error}); check CLAUDE_CONFIG_DIR");
+}
+
 /// The session's last tool call, read for a wait (follow-ups f69): the
 /// transcript is looked up until found, then kept, so a beat walks the
 /// projects directory only while the session has none yet.
@@ -608,7 +614,7 @@ impl Transcript {
                 Err(error) => {
                     if !self.warned {
                         self.warned = true;
-                        eprintln!("relais: warning: no heartbeat read: {error}");
+                        warn_no_live_heartbeat(&error);
                     }
                     return None;
                 }

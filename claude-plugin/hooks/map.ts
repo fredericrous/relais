@@ -218,7 +218,7 @@ export type LaunchesShown = { slug: string; rows: LaunchRow[]; readAt: number }
 export const MAX_LAUNCH_ROWS = 4
 // The order rows are drawn in: a state left out fails to compile.
 const LAUNCH_RANK: Record<LaunchState, number> = { running: 0, held: 1, unrecorded: 2, ended: 3, done: 4 }
-const RANKED = (Object.keys(LAUNCH_RANK) as LaunchState[]).sort((a, b) => LAUNCH_RANK[a] - LAUNCH_RANK[b])
+const RANKED = [...LAUNCH_STATES].sort((a, b) => LAUNCH_RANK[a] - LAUNCH_RANK[b])
 
 // `HH:MM` local time of `atMs`, `MM-DD HH:MM` when it is not the day of
 // `nowMs`: a clock time stays true between redraws, an age would not.
@@ -262,13 +262,21 @@ export function orderedLaunches(rows: LaunchRow[]): LaunchRow[] {
 }
 
 // `launches: 2 running · 1 done · as of HH:MM`, every state present
-// counted; `· may be stale` when the last read failed.
-export function launchesSummary(shown: LaunchesShown, width: number, nowMs: number, isStale = false): Row {
+// counted.
+export function launchesSummary(shown: LaunchesShown, width: number, nowMs: number): Row {
+  return summaryRow(shown, width, nowMs, [])
+}
+
+// The summary of rows the last read could not refresh: `· may be stale`.
+export function staleLaunchesSummary(shown: LaunchesShown, width: number, nowMs: number): Row {
+  return summaryRow(shown, width, nowMs, ['may be stale'])
+}
+
+function summaryRow(shown: LaunchesShown, width: number, nowMs: number, trailing: string[]): Row {
   const counts = RANKED.map(state => [state, shown.rows.filter(r => r.state === state).length] as const)
     .filter(([, n]) => n > 0)
     .map(([state, n]) => `${n} ${state}`)
-  const parts = [`launches: ${counts.length > 0 ? counts.join(' · ') : 'none'}`, `as of ${clockText(shown.readAt, nowMs)}`]
-  if (isStale) parts.push('may be stale')
+  const parts = [`launches: ${counts.length > 0 ? counts.join(' · ') : 'none'}`, `as of ${clockText(shown.readAt, nowMs)}`, ...trailing]
   return { text: cutToCells(parts.join(' · '), width), dim: true }
 }
 

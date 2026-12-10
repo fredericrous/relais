@@ -5,7 +5,7 @@
 import type { Fx } from './fx.ts'
 import { tailRows, type TranscriptState } from './transcript.ts'
 import { MAX_TRANSCRIPT_ROWS, TAIL_CHARS } from './limits.ts'
-import { cutToCells, launchesSummary, launchRows, programmeLayers, type LaunchesShown, type ProgrammeLayers, type ProgrammeView } from './map.ts'
+import { cutToCells, launchesSummary, launchRows, staleLaunchesSummary, programmeLayers, type LaunchesShown, type ProgrammeLayers, type ProgrammeView } from './map.ts'
 import type { TailMessage } from './store.ts'
 import { MAX_QUIET_LINES, quietElapsed, type QuietRun } from './quiet.ts'
 import {
@@ -423,7 +423,8 @@ export function extraOf(state: PaneState | undefined, columns: number): PaneExtr
   if (launches || launchesNote) {
     const now = state?.now ?? 0
     const full = [...(launches ? launchRows(launches, columns, now) : []), ...(launchesNote ? [launchesNote] : [])]
-    const summary = launches ? launchesSummary(launches, columns, now, launchesNote !== undefined) : launchesNote
+    const summarise = launchesNote ? staleLaunchesSummary : launchesSummary
+    const summary = launches ? summarise(launches, columns, now) : launchesNote
     if (summary) programme = programme
       ? { full: [...programme.full, ...full], reduced: [...programme.reduced, summary], current: programme.current }
       : { full, reduced: [summary], current: [summary] }

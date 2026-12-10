@@ -8,6 +8,7 @@ import { expect, test } from 'claude-code/testing'
 import {
   clockText,
   launchesSummary,
+  staleLaunchesSummary,
   launchRows,
   programmeLayers,
   programmeRows,
@@ -248,7 +249,7 @@ test('a heartbeat shows its local clock time, with the day when it is not today'
   expect(launchesSummary(launched([{}, { state: 'done', report: 'DONE x' }, { state: 'unrecorded' }]), 72, now).text).toBe(
     'launches: 1 running · 1 unrecorded · 1 done · as of 15:25',
   )
-  expect(launchesSummary(launched([{}]), 72, localSecs(0, 5, 11) * 1000, true).text).toBe(
+  expect(staleLaunchesSummary(launched([{}]), 72, localSecs(0, 5, 11) * 1000).text).toBe(
     'launches: 1 running · as of 12-10 15:25 · may be stale',
   )
 })
@@ -266,7 +267,7 @@ test('launch rows fit every width, wide characters included, at most four', () =
     for (const row of rows) expect(widthOf(row.text)).toBeLessThanOrEqual(width)
     expect(rows.length).toBe(1 + 4)
     expect(rows[rows.length - 1].text).toBe('+2 more')
-    expect(widthOf(launchesSummary(shown, width, shown.readAt, true).text)).toBeLessThanOrEqual(width)
+    expect(widthOf(staleLaunchesSummary(shown, width, shown.readAt).text)).toBeLessThanOrEqual(width)
   }
 })
 
