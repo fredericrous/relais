@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f68-watcher-failed-resume-and-sigterm
 repos: [relais]
 adrs: []
@@ -87,7 +87,7 @@ unresumed (Decision log).
 - [x] Phase 1: `ended_resumes` and `ResumeExited` in
   `programme/watch/resume.rs`, `prune` extended to `roots/resumes`, called
   from `cli/programme/watch.rs` under `--all --resume`; unit tests; the
-  ticket's Resolution.
+  ticket's Resolution (as built: also Rule 17 of `features/work-programme-tickets.md`).
 
 ## Decision log
 
@@ -117,6 +117,12 @@ unresumed (Decision log).
 | e2e | `a_resume_that_exits_non_zero_is_logged_failed_once_by_a_later_tick`: a fake `claude` that sleeps 2 s and exits 3 under the real detaching shell, plus a planted root `.exit`=`143` | first tick no `failed` line; next tick both `failed` lines, exit 0; a third adds none | as expected: `cargo test -p relais --test programme_watch` 29 passed |
 
 ## Implementation review
+
+- implementation-review (opus): approve-with-changes ×3 rounds; plan text fixed; deliberate: the 2 s test sleep is commented at its call; 41k+62k+39k, 39+35+44 s.
+- backend (sonnet): approve after an end-to-end test, rename errors said, a test race closed; deliberate: the rename-error wording names the common cause; 73k+88k+26k.
+- lang:rust (sonnet): approve; UUID-only sessions, two variants, `PathBuf` cwd fixed; deliberate: exact-prefix assertion optional; 58k+71k+23k.
+- unix (sonnet): approve-with-changes; deliberate: a failed log append leaves the line in `launchd.err` (doc comment), the permissions hint for rare errors.
+- tui (sonnet): approve; `.err` path, UUID check and the exit-status note fixed; deliberate: the session is in the printed path; one line kept.
 
 ## Outcome
 
