@@ -174,8 +174,8 @@ ticket here until it is resolved or moved into a programme of its own.
 
 ## Handoff
 
-2026-12-10, drive stopped (nothing running, nothing ready but dated
-tickets and one hitl). This drive closed 25 tickets, each by its own
+2026-12-10, drive stopped (nothing running; left: dated tickets, one
+hitl, and f28 held by a stale branch). This drive closed 25 tickets, each by its own
 merged PR: f43 (#792, no change), f44 (#795), f45 (#797), f46 (#796), f48
 (#798), f50 (#800), f51 (#802), f52 (#806), f53 (#803), f54 (#805), f55
 (#809), f56 (#810), f57 (#808), f58 (#812), f59 (#811), f60 (#813), f61
@@ -192,6 +192,11 @@ continued on the existing `prog/` branches.
     asks the person to pick (a) accept no laptop skip, (b) `cargo test`
     on the cluster, amending ADR-0073 and needing homelab-offload t31, or
     (c) move the primary platform. Not driven.
+  - f28 (do the plugin's `tool.call` `.catch` answers reach the caller?),
+    afk, held: `prog/follow-ups/f28-tool-call-catch-answers` is the
+    branch that filed it (#587, merged 2026-11-25), so `frontier` skips
+    the ticket. Delete that branch (local and origin) and the next drive
+    starts f28.
 - Lessons:
   - A release branch whose CI passed can still conflict at merge when a PR
     lands on main meanwhile (#597 during v0.87.0): rebase, put the new
@@ -238,7 +243,9 @@ continued on the existing `prog/` branches.
   - To check that new tests fail on origin/main, use a detached worktree
     (`git worktree add --detach`) with the test files copied in. Restore it
     and remove it without `--force`.
-- Your steps: decide f63 (`docs/programmes/follow-ups/f63-attested-skip-never-covers-cargo-test.md`).
+- Your steps: delete the stale f28 branch
+  (`git push origin --delete prog/follow-ups/f28-tool-call-catch-answers`,
+  `git branch -D prog/follow-ups/f28-tool-call-catch-answers`); decide f63 (`docs/programmes/follow-ups/f63-attested-skip-never-covers-cargo-test.md`).
 
 ## Not yet specified
 
