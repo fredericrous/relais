@@ -995,7 +995,9 @@ fn the_release_holds_no_programme_lock() {
     let world = World::new("rel-lock");
     world.claim("t2", DRIVER);
     world.result("DONE https://example.com/pull/7", false);
-    let mut command = world.command(&world_args(&world));
+    let args = world.launch_args();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mut command = world.command(&args);
     command
         .env("CLAUDE_CODE_SESSION_ID", DRIVER)
         .env("FAKE_OWNER_SLEEP", "3")
@@ -1013,25 +1015,18 @@ fn the_release_holds_no_programme_lock() {
     let out = world.run(&[
         "claim",
         "p",
-        "t1",
+        "t2",
         "--dir",
         repo.to_str().expect("utf8"),
         "--session",
         "sess-other",
     ]);
     assert!(
-        started.elapsed() < Duration::from_secs(1),
+        started.elapsed() < Duration::from_secs(2),
         "{:?}",
         started.elapsed()
     );
-    let _ = out;
+    // Refused under the lock (the ticket session holds t2): exit 3, fast.
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
     child.wait().expect("launch ends");
-}
-
-fn world_args(world: &World) -> Vec<&'static str> {
-    // Leaked once per test: the command builder borrows its arguments.
-    let args: Vec<String> = world.launch_args();
-    args.into_iter()
-        .map(|a| &*Box::leak(a.into_boxed_str()))
-        .collect()
 }

@@ -80,9 +80,11 @@ impl OwnerRecord {
     }
 }
 
-/// Control characters out, so a warning stays one line.
+/// Control characters become spaces, so a warning stays one line.
 fn one_line(text: &str) -> String {
-    text.chars().filter(|c| !c.is_control()).collect()
+    text.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
 }
 
 /// `<repo>/<slug>/<id>`, the ticket key greenbelay's owner store takes.
@@ -280,10 +282,21 @@ mod tests {
             .release_warning("a/p/t")
             .expect("warns");
         assert!(!line.contains('\n') && !line.contains('\u{1b}'), "{line:?}");
-        assert!(
-            line.contains("could not run: bad thing[0m")
-                || line.contains("could not run: badthing[0m"),
-            "{line:?}"
+        assert!(line.contains("could not run: bad thing [0m"), "{line:?}");
+        assert_eq!(
+            OwnerRecord::Failed(Some(1)).release_warning("a/p/t").as_deref(),
+            Some("greenbelay did not release a/p/t for the driver (exit 1); the ticket session's first claim may warn held by another session")
         );
+        for (outcome, text) in [
+            (OwnerRecord::Failed(None), "(killed by a signal)"),
+            (OwnerRecord::Wait("x".into()), "(could not wait for it: x)"),
+            (
+                OwnerRecord::NoAnswer(OWNER_CLAIM_TIMEOUT),
+                "(no answer in 5 s)",
+            ),
+        ] {
+            let line = outcome.release_warning("a/p/t").expect("warns");
+            assert!(line.contains(text), "{line}");
+        }
     }
 }
