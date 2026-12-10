@@ -3008,6 +3008,11 @@ mod setup_keeps_one_slot {
         .expect("waiter")
     }
 
+    /// The real wait between polls for a released slot flock: long enough
+    /// for a sibling's forked child to exec and drop its copy of the lock,
+    /// which no manual clock can hasten.
+    const FLOCK_EXEC_POLL: Duration = Duration::from_millis(20);
+
     /// Polls `waiter` until it is granted, for at most 5 s of real time.
     ///
     /// A released flock can stay held for a moment: another test thread
@@ -3039,7 +3044,7 @@ mod setup_keeps_one_slot {
                 std::time::Instant::now() < until,
                 "no grant within 5 s: {polled:?}"
             );
-            std::thread::sleep(Duration::from_millis(20));
+            std::thread::sleep(FLOCK_EXEC_POLL);
         }
     }
 
@@ -3129,6 +3134,15 @@ mod setup_keeps_one_slot {
     /// tool for the first 3 s. The first step waits once; a waiter that joins
     /// after it never gets the slot between steps; one `slots::take` (one
     /// `admitted` row), one `released` row, one admission-budget spend.
+    ///
+    /// Once the holder lets go, each queue sleep also waits 20 ms of real
+    /// time (f54). A sibling test thread that forks while the slot is held
+    /// gives its child a copy of the flock, kept until the child execs (see
+    /// `granted_soon`, #645). Without the real wait, the manual clock ran
+    /// 1 s per poll through that window and past the admission budget
+    /// (62 and 73 sleeps against 50 s, 2 runs in 8 under load). The budget
+    /// matches the 300 s stall window, which gives the child up to
+    /// (300 - 3) x 20 ms, about 6 s, to exec: `granted_soon`'s 5 s.
     #[test]
     fn a_setup_takes_one_host_slot_for_all_its_steps() {
         let work = temp_dir("kept-setup");
@@ -3137,12 +3151,15 @@ mod setup_keeps_one_slot {
         let gate = Recording::new(gate_with(1));
         let clock = ManualClock::new();
         let mut kept = admission_on(&gate, "run-k", &slots, &work);
-        kept.budgets = budgets_on(&clock, 50);
+        kept.budgets = budgets_on(&clock, 300);
         kept.poll = Duration::from_secs(1);
         let release = Arc::clone(&held);
         let sleeper = Advancing::then(&clock, move |number| {
             if number >= 3 {
                 release.lock().expect("held").take();
+                // holds-until: a sibling's forked child execs within ~6 s,
+                // (300 - 3) x 20 ms; past that, a grant-driven wait instead.
+                std::thread::sleep(FLOCK_EXEC_POLL);
             }
         });
         kept.sleeper = sleeper.clone();
@@ -3182,7 +3199,9 @@ mod setup_keeps_one_slot {
         assert_eq!(
             kept.budgets
                 .waited(greenlift_policy::policy::WaitKind::Admission),
-            Duration::from_secs(u64::try_from(slept).expect("small"))
+            Duration::from_secs(u64::try_from(slept).expect("small")),
+            "the admission budget holds the {slept} 1 s sleeps (f54: a \
+             forked child keeping the slot flock past the budget?): {journal}"
         );
         assert_eq!(kept.budgets.exhausted(), None);
         // The waiter that joined after step 0 waited through every step.
