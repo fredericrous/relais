@@ -174,36 +174,24 @@ ticket here until it is resolved or moved into a programme of its own.
 
 ## Handoff
 
-2026-11-29, boundary 3 (f36 closed): greengate #564 (23296b1b) pins
-greentopo 3.0.1 and refreshes the pack; its CI passed on the first push.
-Earlier, 2026-11-28, boundary 3 (f35 closed): f35 merged in greengate as #561
-(5e67b7e2). It is unreleased, so the greenrack live land waits on f49.
-Earlier, at boundary 5 (v0.93.0 released): f33 shipped (#637). v0.93.0 also
-carries an-t35 (`relais counter`), #636 (a first settle answered unknown is
-logged) and #638 (`learn cycle --json`). It is installed here through brew;
-the plugin runs the installed binary, so f33 is live. Filed f46 (a Windows
-wall-clock flake in `timeout_rerun`). The `setup_keeps_one_slot` flake is
-being worked by another session on `fix/flaky-setup-slot-poll`. Earlier:
-f29 shipped in v0.87.0, f24 and f25 in v0.84.0, f27 in v0.85.0, and f26 in
-v0.86.0. The plugin was reinstalled at 0.86.0 on 2026-11-25 at 22:19, so f24
-to f27 are live.
+2026-12-10, drive stopped (nothing running, nothing ready but dated
+tickets and one hitl). This drive closed 25 tickets, each by its own
+merged PR: f43 (#792, no change), f44 (#795), f45 (#797), f46 (#796), f48
+(#798), f50 (#800), f51 (#802), f52 (#806), f53 (#803), f54 (#805), f55
+(#809), f56 (#810), f57 (#808), f58 (#812), f59 (#811), f60 (#813), f61
+(#814), f62 (#817), f68 (#815), f69 (#816), f71 (#820), f72 (#818), f73
+(#819), f75 (#821), f76 (#822). f49 moved its due to 2026-12-23 (#774).
+f71, f75 and f76 were relaunched once: their first sessions ended with an
+error when the driver's Claude Code process exited; the relaunches
+continued on the existing `prog/` branches.
 
-- Done: f12, f13, f14, f15, f17, f18, f19, f20, f21, f24, f25, f26, f27, f29, f30, f31, f32, f33, f34, f35, f36.
 - Next:
-  - A greenrack land with a cluster gate lands green (f49), due
-    2026-12-02, once a greengate release carrying #561 is installed.
-  - Recount home drifts by cause over a week of v0.93.0 rows (f47), due
-    2026-12-05. f08 closed 2026-11-28.
-  - Check the plugin's other `tool.call` `.catch` answers (f28), ready.
-  - Fix or widen the Windows `timeout_rerun` work budget (f46), ready.
-  - A pin row's model matches the model its subagent ran (f22), due
-    2026-12-01.
-  - A week of relays adopts every handoff (f16), due 2026-12-02.
-  - A week of worker stops settles within 60 s (f23), due 2026-12-03.
-  - f16, f22 and f23 are counted from the first session after
-    2026-11-25 22:19 (the reinstall).
-  - Now that the plugin is reinstalled: `pgrep -fl <worktree>` during a live run lists no
-    driver pid, and `pgrep -fl 'relais run'` still lists it (f26 pilot).
+  - Dated, afk: f67 (2026-12-11), f70 (2026-12-13), f64 and f65
+    (2026-12-16), f66 and f49 (2026-12-23).
+  - f63 (attested skip never covers `cargo test`) is hitl: its Answer
+    asks the person to pick (a) accept no laptop skip, (b) `cargo test`
+    on the cluster, amending ADR-0073 and needing homelab-offload t31, or
+    (c) move the primary platform. Not driven.
 - Lessons:
   - A release branch whose CI passed can still conflict at merge when a PR
     lands on main meanwhile (#597 during v0.87.0): rebase, put the new
@@ -250,8 +238,7 @@ to f27 are live.
   - To check that new tests fail on origin/main, use a detached worktree
     (`git worktree add --detach`) with the test files copied in. Restore it
     and remove it without `--force`.
-- Your steps: none. The plugin reinstall (0.86.0, 2026-11-25 22:19) is
-  done.
+- Your steps: decide f63 (`docs/programmes/follow-ups/f63-attested-skip-never-covers-cargo-test.md`).
 
 ## Not yet specified
 
