@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "hitl"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -61,3 +61,28 @@ that the laptop covers no CI test leg and stop expecting the skip; (b) run
 platform-bound gate, which amends ADR-0073's `platform=any` rule and needs
 t31; (c) move the primary platform declaration or the Mac. The CI minutes
 saved per option, against the laptop minutes, which CI never costs.
+
+## Resolution
+
+gist: the person chose (b): `cargo test` runs on the cluster as an
+`x86_64-linux` gate, signed by the in-cluster signer, so CI's Linux leg
+skips; filed as homelab-offload t32 to t34.
+
+decided-by: person, 2026-12-10.
+
+- Why the push gate's verdict never reached the note: until #807 the gate
+  was deferred on the loaded host (277 `deferred cargo-test` records), and
+  a deferred gate leaves no verdict. Since #807 (ADR-0100,
+  `ci.test-gate-stage`) relais's `greengate.conf` has `skip cargo-test`, so
+  the laptop runs no `cargo test` at all. No fix is owed here: the cluster
+  run of (b) becomes the only local-side source of a signature.
+- (b) covers CI's `x86_64-linux` leg only (about 41 of ~140 test legs
+  since 2026-11-10). macOS and Windows keep running `cargo test` under
+  `ci.platform-bound-checks-stay-strict`.
+- Filed in `docs/programmes/homelab-offload/`:
+  [t32](../homelab-offload/t32-cluster-signer-platform-bound-gates.md)
+  amends ADR-0073's `ci.cluster-attestation-signer`;
+  [t33](../homelab-offload/t33-rust-cache-measured-build.md) measures the
+  cache t31 picks; [t34](../homelab-offload/t34-cargo-test-cluster-gate.md)
+  runs the gate and checks the skip. The chain: t23, t31, t33, with t32 in
+  parallel, then t34.
