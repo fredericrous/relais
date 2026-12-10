@@ -89,33 +89,36 @@ backtrace line on stderr). Sixteen `--json` paths print through it:
 
 ### Phase 1: the write, the contract, the tests
 
-- [ ] `write_document` and `print_document` in `crates/relais/src/cli/ctx.rs`.
-- [ ] `report runs` dispatch in `crates/relais/src/cli/mod.rs` wrapped in `error_object_under_json`.
-- [ ] `report_runs_command` in `crates/relais/src/cli/report.rs` prints through `print_document`; its own BrokenPipe match goes.
-- [ ] Unit test in `crates/relais/src/cli/ctx.rs`: `write_document` on a writer whose `write` returns
+- [x] `write_document` and `print_document` in `crates/relais/src/cli/ctx.rs`.
+- [x] `report runs` dispatch in `crates/relais/src/cli/mod.rs` wrapped in `error_object_under_json`.
+- [x] `report_runs_command` in `crates/relais/src/cli/report.rs` prints through `print_document`; its own BrokenPipe match goes.
+- [x] Unit test in `crates/relais/src/cli/ctx.rs`: `write_document` on a writer whose `write` returns
       `BrokenPipe` is `Ok`; on one whose `write` succeeds and `flush` returns `BrokenPipe` is `Ok`; on one returning `PermissionDenied` is `Err(CliError::Operational)`.
-- [ ] Integration test in `crates/relais/tests/shared_state_cli.rs`, beside
+- [x] Integration test in `crates/relais/tests/shared_state_cli.rs`, beside
       `a_counter_whose_stdout_is_closed_still_exits_0`: `trust show --json`
       and `report runs --json` with stdout a `std::io::pipe()` writer whose reader is dropped before `spawn()`
       (deterministic EPIPE; std since 1.87, MSRV 1.89) exit 0 with an empty stderr (no `panicked`).
-- [ ] Integration test in `crates/relais/tests/shared_state_cli.rs`: `report runs --json` against a ledger path that is
+- [x] Integration test in `crates/relais/tests/shared_state_cli.rs`: `report runs --json` against a ledger path that is
       a directory prints one `{error, exit}` object and one stderr line.
-- [ ] `docs/shared-state.md` sentence; Resolution and `status = "closed"` in `docs/programmes/follow-ups/f58-print-document-closed-pipe.md`.
+- [x] `docs/shared-state.md` sentence; Resolution and `status = "closed"` in `docs/programmes/follow-ups/f58-print-document-closed-pipe.md`.
 
 ## Verification
 
-| Check | Input | Expected |
-|---|---|---|
-| Closed pipe, built binary | `relais trust show --json` with stdout closed | exit 0, stderr empty |
-| Same before the fix | the same on origin/main's binary | exit 101, `panicked` on stderr |
-| Report runs contract | `relais report runs --json` with the ledger path a directory | one `{error, exit}` object whose `exit` equals the process exit, one stderr line |
-| Unit | `write_document` on a writer returning `BrokenPipe`, then `PermissionDenied` | `Ok(())`, then `Err(Operational)` |
+| Check | Input | Expected | Actual |
+|---|---|---|---|
+| Closed pipe, built binary | `relais trust show --json` and `report runs --json`, pipe reader dropped before spawn | exit 0, stderr empty | exit 0, stderr empty (`a_json_document_into_a_closed_pipe_exits_without_a_panic` ok) |
+| Same before the fix | the same test with `print_document` put back on `println!` | exit 101, `panicked` on stderr | `left: Some(101)`, `panicked at …/stdio.rs:1165` |
+| Report runs contract | `relais report runs --json` with the ledger path a directory | one `{error, exit}` object whose `exit` equals the process exit, one stderr line | as expected (`a_report_runs_failure_is_one_error_object` ok) |
+| Unit | `write_document` on a writer returning `BrokenPipe` from `write`, then from `flush`, then `PermissionDenied` | `Ok(())`, `Ok(())`, then the `PermissionDenied` error | 3 `write_document_tests` ok |
+| Lint | `cargo clippy -p relais --all-targets -- -D warnings` | clean | clean |
 
 ## Code review
 
 - relais: backend, lang:rust, unix (tui left out: no output text changes; architect: `report runs --json` failure output changes for greenpiste)
 
 ## Decision log
+
+- 2026-12-10: carried from the panel: `write_document` returns `io::Result` and `decision_record::write_object` calls it (architect); `report runs`'s failed-write label becomes `writing stdout` (tui, recorded); the consumer is greenbelay's `retro-weekly.sh`, which reads stdout only on exit 0 (po).
 
 - 2026-12-10: the ticket's repro `relais status --json | head -0` cannot
   run: `status` has no `--json`. The panic is real on every

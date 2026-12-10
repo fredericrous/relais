@@ -332,11 +332,26 @@ pub(crate) fn read_stdin() -> Result<String, CliError> {
 
 /// Print one JSON document on stdout. Serialization of a document this
 /// file built is an invariant, not a runtime condition, but it is still
-/// reported rather than unwrapped.
+/// reported rather than unwrapped. A reader that closed stdout (`| head`)
+/// ends the pipeline, not the command: see [`write_document`].
 pub(crate) fn print_document<T: serde::Serialize>(document: &T) -> Result<(), CliError> {
     let text = operational(serde_json::to_string_pretty(document), "rendering JSON")?;
-    println!("{text}");
-    Ok(())
+    operational(
+        write_document(&mut std::io::stdout().lock(), &text),
+        "writing stdout",
+    )
+}
+
+/// The one stdout rule of the CLI's documents and objects: `text` and a
+/// newline, flushed. A closed pipe (`BrokenPipe`, from the write or the
+/// flush) is `Ok`: the reader left, and the exit code still says what the
+/// command did. Rust ignores `SIGPIPE`, so `println!` would panic there.
+/// Any other failure is the caller's to report.
+pub(crate) fn write_document(out: &mut impl std::io::Write, text: &str) -> std::io::Result<()> {
+    match writeln!(out, "{text}").and_then(|()| out.flush()) {
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+        other => other,
+    }
 }
 
 /// The repository policy a cycle reads when there is no `relais.toml`.
@@ -912,6 +927,58 @@ mod home_drift_warning_tests {
                 census("fn a_command() {}\nimpl Helper {\n    fn build(&self) {\n        shared_state();\n    }\n}\n"),
                 vec![("impl Helper".to_string(), 1)]
             );
+        }
+    }
+
+    mod write_document_tests {
+        use super::super::write_document;
+        use std::io::{Error, ErrorKind, Write};
+
+        /// A writer whose `write` and `flush` each answer as told.
+        struct Answering {
+            write: Option<ErrorKind>,
+            flush: Option<ErrorKind>,
+        }
+
+        impl Write for Answering {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.write
+                    .map_or(Ok(buf.len()), |kind| Err(Error::from(kind)))
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                self.flush.map_or(Ok(()), |kind| Err(Error::from(kind)))
+            }
+        }
+
+        #[test]
+        fn a_closed_pipe_on_the_write_or_the_flush_is_ok() {
+            let mut on_write = Answering {
+                write: Some(ErrorKind::BrokenPipe),
+                flush: None,
+            };
+            assert!(write_document(&mut on_write, "{}").is_ok());
+            let mut on_flush = Answering {
+                write: None,
+                flush: Some(ErrorKind::BrokenPipe),
+            };
+            assert!(write_document(&mut on_flush, "{}").is_ok());
+        }
+
+        #[test]
+        fn any_other_write_failure_is_returned() {
+            let mut denied = Answering {
+                write: Some(ErrorKind::PermissionDenied),
+                flush: None,
+            };
+            let error = write_document(&mut denied, "{}").expect_err("not a closed pipe");
+            assert_eq!(error.kind(), ErrorKind::PermissionDenied);
+        }
+
+        #[test]
+        fn the_document_ends_with_one_newline() {
+            let mut out = Vec::new();
+            write_document(&mut out, "{\"a\":1}").expect("a vec takes it");
+            assert_eq!(out, b"{\"a\":1}\n");
         }
     }
 }
