@@ -90,6 +90,16 @@ due = "2026-11-19"       # task tickets only; a quoted YYYY-MM-DD
 <the measure to take, and what its result decides>
 ```
 
+A measure that compares a before window with an after window records the
+before-count in the ticket when it is charted, as a
+`Before-count: <n> (<date>)` line under `## Look at` holding the number
+(`- Before-count: 23 (2026-12-01)`), or names a source that outlives a
+reboot (a ledger, run events, `~/.local/state`). A path under `/tmp` alone
+is not enough: a reboot before the due date empties it.
+`relais programme check` warns about an open dated ticket whose
+`## Look at` names a path under `/tmp`, `/private/tmp` or `$TMPDIR` and
+holds no filled `Before-count:` line.
+
 The agent judges a measure, on request: write "the agent judges, on request"
 in the ticket, never "the person judges". When the person asks for a
 measure's result, run the count yourself from the ledgers and transcripts and

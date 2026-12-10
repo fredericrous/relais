@@ -95,6 +95,12 @@ pub struct Ticket {
     pub has_question: bool,
     pub has_look_at: bool,
     pub has_answer_looks_like: bool,
+    /// The first word under `## Look at` naming a temporary path (`/tmp`,
+    /// `/private/tmp`, `$TMPDIR`), with its 1-based line.
+    pub look_at_tmp: Option<(usize, String)>,
+    /// A `Before-count:` line under `## Look at`: the measure's before
+    /// window is recorded in the ticket.
+    pub has_before_count: bool,
     pub has_resolution: bool,
     /// The one-line decision a closed ticket's Resolution states: its
     /// `gist:` line, else its first line that is not `decided-by:`.

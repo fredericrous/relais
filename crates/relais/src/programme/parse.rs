@@ -34,6 +34,60 @@ fn prose_lines<'a>(lines: &[&'a str], from: usize) -> Vec<(usize, &'a str)> {
     kept
 }
 
+/// Whether one word of a ticket names a temporary directory a reboot can
+/// empty: `/tmp` or `/private/tmp` and paths under them, or `$TMPDIR`.
+fn names_temporary_path(word: &str) -> bool {
+    ["/tmp", "/private/tmp"].iter().any(|dir| {
+        word == *dir
+            || word
+                .strip_prefix(dir)
+                .is_some_and(|rest| rest.starts_with('/'))
+    }) || word.starts_with("$TMPDIR")
+        || word.starts_with("${TMPDIR}")
+}
+
+/// What the `## Look at` section says about a measure's before window: the
+/// first word naming a temporary path, with its 1-based line, and whether a
+/// line records the count already (`Before-count: <digit>…`). The section's bounds
+/// come from `body` (a `## ` inside a fence does not end it); the scan covers
+/// every raw line between them, fenced lines included, since a command in a
+/// fence names the path it reads.
+fn look_at_scan(lines: &[&str], body: &[(usize, &str)]) -> (Option<(usize, String)>, bool) {
+    let Some(start) = body.iter().position(|(_, l)| l.trim_end() == "## Look at") else {
+        return (None, false);
+    };
+    let first = body[start].0 + 1;
+    let end = body[start + 1..]
+        .iter()
+        .find(|(_, l)| l.starts_with("## "))
+        .map_or(lines.len(), |(index, _)| *index);
+    let mut temporary = None;
+    let mut before_count = false;
+    for (index, raw) in lines.iter().enumerate().take(end).skip(first) {
+        let text = raw.trim_start();
+        let text = text
+            .strip_prefix("- ")
+            .or_else(|| text.strip_prefix("* "))
+            .unwrap_or(text);
+        // A filled value only: an empty label or the unfilled
+        // `<n> (<date>)` template records nothing.
+        if text
+            .strip_prefix("Before-count:")
+            .is_some_and(|value| value.trim_start().starts_with(|c: char| c.is_ascii_digit()))
+        {
+            before_count = true;
+        }
+        if temporary.is_none() {
+            temporary = raw
+                .split_whitespace()
+                .map(|w| w.trim_matches(&['`', '\'', '"', '(', ')', ',', ';', ':', '.'][..]))
+                .find(|w| names_temporary_path(w))
+                .map(|w| (index + 1, w.to_string()));
+        }
+    }
+    (temporary, before_count)
+}
+
 /// The decision a `## Resolution` states in one line: its first non-empty
 /// `gist: <text>` line, else its first non-empty line that does not start
 /// `decided-by:`. `body` is the ticket's lines outside fences.
@@ -314,6 +368,7 @@ pub fn parse_ticket(id: &str, text: &str) -> (Option<Ticket>, Vec<Problem>) {
     };
     let has_look_at = has_section("## Look at");
     let has_answer_looks_like = has_section("## Answer looks like");
+    let (look_at_tmp, has_before_count) = look_at_scan(&lines, &body);
     if !has_question {
         problems.push(problem(
             &file,
@@ -336,6 +391,8 @@ pub fn parse_ticket(id: &str, text: &str) -> (Option<Ticket>, Vec<Problem>) {
         has_question,
         has_look_at,
         has_answer_looks_like,
+        look_at_tmp,
+        has_before_count,
         has_resolution,
         gist,
         status_line: key_line("status"),
@@ -594,6 +651,79 @@ mod tests {
         assert_eq!(ticket.blocked_by_line, 5);
         assert!(ticket.has_question && !ticket.has_resolution);
         assert!(!ticket.has_look_at && !ticket.has_answer_looks_like);
+    }
+
+    /// `TICKET` with `look_at` as its `## Look at` section (starting on line
+    /// 15) and a `## Answer looks like` after it.
+    fn looking_at(look_at: &str) -> Ticket {
+        let text = TICKET.replace(
+            "Which?\n",
+            &format!("Which?\n\n## Look at\n\n{look_at}\n\n## Answer looks like\n\n/tmp/after\n"),
+        );
+        let (ticket, problems) = parse_ticket("B", &text);
+        assert_eq!(problems, []);
+        ticket.expect("ticket")
+    }
+
+    #[test]
+    fn each_temporary_path_form_under_look_at_is_found() {
+        for (look_at, word) in [
+            (
+                "- `/tmp/greenharness-slots-501/waits.jsonl`: rows",
+                "/tmp/greenharness-slots-501/waits.jsonl",
+            ),
+            ("the /tmp directory", "/tmp"),
+            ("in (/private/tmp).", "/private/tmp"),
+            ("\"/private/tmp/x\",", "/private/tmp/x"),
+            ("read $TMPDIR/x", "$TMPDIR/x"),
+            ("read ${TMPDIR}/x;", "${TMPDIR}/x"),
+        ] {
+            let ticket = looking_at(look_at);
+            assert_eq!(
+                ticket.look_at_tmp,
+                Some((15, word.to_string())),
+                "{look_at}"
+            );
+            assert!(!ticket.has_before_count, "{look_at}");
+        }
+    }
+
+    #[test]
+    fn other_paths_and_other_sections_are_not_temporary() {
+        for look_at in [
+            "/var/tmp/x",
+            "tmp/x",
+            "/tmpfs/x",
+            "~/.local/state/x/waits.jsonl",
+        ] {
+            assert_eq!(looking_at(look_at).look_at_tmp, None, "{look_at}");
+        }
+        let text = TICKET.replace("Which?\n", "Which? /tmp/y\n");
+        let (ticket, _) = parse_ticket("B", &text);
+        assert_eq!(ticket.expect("ticket").look_at_tmp, None);
+    }
+
+    #[test]
+    fn a_fenced_path_counts_and_a_before_count_is_read_in_both_forms() {
+        let fenced = looking_at("```sh\n## not a heading\njq . /tmp/x/w.jsonl\n```");
+        assert_eq!(fenced.look_at_tmp, Some((17, "/tmp/x/w.jsonl".to_string())));
+        for line in [
+            "Before-count: 23 (2026-12-01)",
+            "- Before-count: 23 (2026-12-01)",
+            "  * Before-count: 23",
+        ] {
+            let ticket = looking_at(&format!("- `/tmp/x`\n{line}"));
+            assert!(ticket.has_before_count, "{line}");
+            assert_eq!(ticket.look_at_tmp, Some((15, "/tmp/x".to_string())));
+        }
+        for line in [
+            "Before-count:",
+            "- Before-count: <n> (<date>)",
+            "Before-count: pending",
+        ] {
+            let ticket = looking_at(&format!("- `/tmp/x`\n{line}"));
+            assert!(!ticket.has_before_count, "{line}");
+        }
     }
 
     #[test]
