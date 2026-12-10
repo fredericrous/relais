@@ -58,10 +58,17 @@ A non-zero age also shows the age comes from the mtime, which `0` could not.
 - `relais programme check docs/programmes/follow-ups` exits 0.
 
 ## Outcome
-- `cargo test -p relais --lib programme::claim::` → ok (170 s).
+- `cargo test -p relais --lib programme::claim::` → `test result: ok. 22
+  passed; 0 failed` (the claim module's tests).
 - The 50-run loop, bare → exit 0, 50 of 50 pass.
 - Negative control (`set_modified` removed) → exit 101, `left: age_secs: 0`,
   `right: age_secs: 7`; restored.
+- `relais programme check docs/programmes/follow-ups` → exit 0, no output.
+- The PR's CI, with the `full-ci` label (Codex) → pending at push.
+
+## Implementation review
+- sonnet: approve-with-changes, 25k, 19 s. Fixed: Outcome records the
+  programme check and the test counts; CI line pending at push.
 
 ## Full reviews (reference)
 - backend (sonnet), round 1: approve-with-changes, 21k, 22 s. [low] Verification as input → expected: accepted (merged patch). Round 2: approve, 23k, 9 s; [low] negative control may show 0 or 1, not only 0: carried into implementation.
