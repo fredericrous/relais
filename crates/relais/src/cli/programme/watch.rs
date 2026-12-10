@@ -417,6 +417,13 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
                 log.push(rules::log_line(now_unix(), "-", &action, &[]));
             }
         }
+        // The resumes earlier ticks started and that have since exited
+        // non-zero (f68): read under `--all` alone, since the files name no
+        // programme and a `watch <slug>` must not take another's.
+        for action in exited_resumes(&host, &watch_dir) {
+            eprintln!("{}", action.line());
+            log.push(rules::log_line(now_unix(), "-", &action, &[]));
+        }
     }
     if let Err(error) = rules::append_log(&rules::log_path(&watch_dir), &log) {
         eprintln!(
@@ -429,6 +436,24 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
     } else {
         CliOutcome::Accepted
     })
+}
+
+/// One `failed` action per resume, a driver's or a root session's, that
+/// exited non-zero since the last tick; each is returned once.
+fn exited_resumes(host: &Host, watch_dir: &Path) -> Vec<Action> {
+    let with_cwd = |mut ended: rules::Ended| {
+        ended.cwd = host
+            .transcript(&ended.session)
+            .and_then(|transcript| host.cwd(&ended.session, &transcript));
+        ended
+    };
+    let drivers = rules::ended_resumes(&rules::resumes_dir(watch_dir))
+        .into_iter()
+        .map(|ended| Action::ResumeExited(with_cwd(ended)));
+    let roots = rules::ended_resumes(&rules::root_resumes_dir(watch_dir))
+        .into_iter()
+        .map(|ended| Action::RootResumeExited(with_cwd(ended)));
+    drivers.chain(roots).collect()
 }
 
 /// The resumes the kill switch holds back, reported once per change: a

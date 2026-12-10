@@ -476,13 +476,14 @@ fn tag_number(tag: &str) -> u64 {
 // --- drive-only t22: `--all`, `--resume` and the action log ---
 
 /// A fake `claude`: writes its working directory and argv to
-/// `$FAKE_OUT/<pid>`, then sleeps `$FAKE_SLEEP` seconds when set.
+/// `$FAKE_OUT/<pid>`, then sleeps `$FAKE_SLEEP` seconds when set, and
+/// exits `$FAKE_EXIT` (0 when unset).
 const FAKE_CLAUDE: &str = "#!/bin/sh\n\
     out=\"$FAKE_OUT/$$\"\n\
     { pwd -P; for a in \"$@\"; do printf '%s\\n' \"$a\"; done; } > \"$out.tmp\"\n\
     mv \"$out.tmp\" \"$out\"\n\
     [ -n \"$FAKE_SLEEP\" ] && sleep \"$FAKE_SLEEP\"\n\
-    exit 0\n";
+    exit \"${FAKE_EXIT:-0}\"\n";
 
 impl World {
     fn fake_claude(&self) -> (PathBuf, PathBuf) {
@@ -506,13 +507,24 @@ impl World {
 
     /// `watch --all --json <extra>` with the fake `claude`.
     fn watch_all(&self, extra: &[&str], sleep: Option<&str>) -> (Output, Vec<Value>) {
+        self.watch_all_exiting(extra, sleep, "0")
+    }
+
+    /// `watch_all` with a fake `claude` that exits `exit`.
+    fn watch_all_exiting(
+        &self,
+        extra: &[&str],
+        sleep: Option<&str>,
+        exit: &str,
+    ) -> (Output, Vec<Value>) {
         let (program, out) = self.fake_claude();
         let mut args = vec!["watch", "--all", "--json"];
         args.extend_from_slice(extra);
         let mut command = self.command(&args);
         command
             .env("RELAIS_LAUNCHER", &program)
-            .env("FAKE_OUT", &out);
+            .env("FAKE_OUT", &out)
+            .env("FAKE_EXIT", exit);
         if let Some(sleep) = sleep {
             command.env("FAKE_SLEEP", sleep);
         }
@@ -679,6 +691,79 @@ fn a_dead_driver_is_resumed_once_then_waits_then_is_given_up_and_freed() {
     assert_eq!(given_up[0]["session"], world.s());
     assert_eq!(given_up[0]["source"], "watch");
     assert_eq!(given_up[0]["programmes"], serde_json::json!(["p"]));
+}
+
+#[test]
+fn a_resume_that_exits_non_zero_is_logged_failed_once_by_a_later_tick() {
+    if !pgrep_works() {
+        eprintln!("skipped: no working pgrep");
+        return;
+    }
+    let world = World::new("resume-fails");
+    world.claim_aged();
+    let cwd = world.root.join("alpha");
+    world.register_in(World::gone_pid(), world.s(), &cwd);
+    world.transcript(3600);
+    // The fake sleeps past this tick, so its `.exit` is a later tick's.
+    let (out, _) = world.watch_all_exiting(&["--end-dead", "--resume"], Some("2"), "3");
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(!stderr.contains("failed "), "{stderr}");
+    world.until_gone();
+    // The detaching shell writes the status once the fake has exited.
+    let resumes = world.watch_dir().join("resumes");
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let exit_file = loop {
+        let found = std::fs::read_dir(&resumes).ok().and_then(|entries| {
+            entries
+                .flatten()
+                .map(|entry| entry.path())
+                .find(|path| path.extension().is_some_and(|ext| ext == "exit"))
+        });
+        if let Some(path) = found
+            .filter(|path| std::fs::read_to_string(path).is_ok_and(|text| !text.trim().is_empty()))
+        {
+            break path;
+        }
+        assert!(std::time::Instant::now() < deadline, "no .exit file");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    // A root session's resume that failed too.
+    let root = "1f2e3d4c-5b6a-4798-8a7b-6c5d4e3f2a1b";
+    let roots = world.watch_dir().join("roots").join("resumes");
+    std::fs::create_dir_all(&roots).expect("roots");
+    std::fs::write(roots.join(format!("{root}-1.exit")), "143\n").expect("root exit");
+
+    let (out, _) = world.watch_all(&["--end-dead", "--resume"], None);
+    let stderr = text(&out.stderr);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "a failed resume is not the tick's failure: {stderr}"
+    );
+    let line = format!(
+        "failed {}: its resume exited 3 (see {}",
+        world.s(),
+        exit_file.with_extension("err").display()
+    );
+    assert!(stderr.contains(&line), "{stderr}");
+    assert!(
+        stderr.contains(&format!(
+            "failed root {root}: its resume exited 143 (likely signal 15)"
+        )),
+        "{stderr}"
+    );
+    let log = world.log();
+    assert_eq!(log.matches(" - failed ").count(), 2, "{log}");
+    assert!(exit_file.with_extension("exit.read").exists());
+
+    let (out, _) = world.watch_all(&["--end-dead", "--resume"], None);
+    assert!(
+        !text(&out.stderr).contains("failed "),
+        "{}",
+        text(&out.stderr)
+    );
+    assert_eq!(world.log().matches(" - failed ").count(), 2, "read once");
 }
 
 #[test]

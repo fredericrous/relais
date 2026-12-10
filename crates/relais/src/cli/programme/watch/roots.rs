@@ -504,7 +504,7 @@ fn spawn_resume(pass: &RootTick<'_>, session: &str, cwd: Option<PathBuf>) -> Vec
     let Some(cwd) = cwd.or_else(|| pass.host.cwd(session, &transcript)) else {
         return failed("no working directory", None);
     };
-    let outputs = roots_watch_dir(pass.state_dir).join("resumes");
+    let outputs = rules::root_resumes_dir(&rules::watch_dir(pass.state_dir));
     if let Err(error) = std::fs::create_dir_all(&outputs) {
         return failed(&error.to_string(), Some(&cwd));
     }
