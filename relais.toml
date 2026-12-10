@@ -81,8 +81,11 @@ timeout_seconds = 300
 # or deferred — is a verification gap, never a pass. `GREENGATE_ON_BUSY=wait`:
 # relais already holds the host slot (`GREENHARNESS_HOST_SLOT=held`), so a nested
 # amont never defers; the setting says so explicitly. The five lint gates
-# are `make lint`'s parts; `cargo-test` is `make test`; `plugin-test` is
-# `make plugin`.
+# are `make lint`'s parts; `pre-commit-cargo-test` is `make test`;
+# `plugin-test` is `make plugin`.
+# The test gate is the exception: commit and push run no suite (decisions
+# ADR-0100), so its stamp serves relais alone, proving a base so its baseline
+# is skipped.
 [[verification.profiles.default.commands]]
 argv = ["amont", "run", "--stamp", "cargo-fmt"]
 timeout_seconds = 300
