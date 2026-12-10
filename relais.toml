@@ -122,6 +122,8 @@ env = { GREENGATE_ON_BUSY = "wait" }
 # push (decisions ADR-0100), and the short name would also ask for the
 # built-in pre-push gate, which the skip leaves unstamped on a tree with no
 # change in its scope (exit 4, `absent`). The full id runs the declaration.
+# holds-until: greengate's `run --stamp <short name>` covers a built-in push
+# gate through its skipped declaration; then `cargo-test` works again.
 argv = ["amont", "run", "--stamp", "pre-commit-cargo-test"]
 # Measured 367 s on 2026-10-25, after the fork tests stopped waiting, from
 # a fresh worktree with the build included (the library's tests 139 s,
