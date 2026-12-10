@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 branch: prog/follow-ups/f48-cargo-pins-env-flake
 repos: [relais]
 adrs: []

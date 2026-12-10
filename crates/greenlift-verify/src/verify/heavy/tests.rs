@@ -1233,13 +1233,23 @@ fn a_refused_marker_is_journalled_once_where_the_run_queues() {
 /// `.cargo/config.toml` reaches the tests: without it, every test that
 /// builds a runner with default settings would queue on the real host slots.
 /// Slots are off, and the marker is forced empty: a bare `held` is refused
-/// (greenharness-slots 6.2).
+/// (greenharness-slots 6.2). Red by design when the test binary is run
+/// directly: `[env]` reaches only what cargo starts (f48).
 #[test]
 fn cargo_pins_the_host_slot_for_tests() {
-    assert_eq!(std::env::var(HOST_SLOT_ENV).as_deref(), Ok(""));
+    const WHY: &str = "\n  .cargo/config.toml's [env] reaches only tests cargo starts;\n  \
+        a test binary run directly inherits the shell's value. Run instead:\n  \
+        cargo test -- verify::heavy";
+    assert_eq!(
+        std::env::var(HOST_SLOT_ENV).as_deref(),
+        Ok(""),
+        "{HOST_SLOT_ENV} is not empty.{WHY}"
+    );
     assert_eq!(
         std::env::var(greenharness_slots::host::SLOTS_ENV).as_deref(),
-        Ok("0")
+        Ok("0"),
+        "{} is not 0.{WHY}",
+        greenharness_slots::host::SLOTS_ENV
     );
 }
 
