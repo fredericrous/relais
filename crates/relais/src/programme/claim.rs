@@ -725,6 +725,16 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("t1.toml"), "not = [toml").unwrap();
         let claim_now = now_unix();
+        // An unparsable claim's age is `now - mtime`. Pin the mtime so a
+        // second boundary between the write and `now_unix()` cannot make it 1.
+        let modified = std::time::UNIX_EPOCH
+            + std::time::Duration::from_secs(u64::try_from(claim_now - 7).unwrap());
+        std::fs::File::options()
+            .write(true)
+            .open(dir.join("t1.toml"))
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
         let lock = fixture
             .store
             .lock(&key_of("p"), LOCK_WAIT, claim_now)
@@ -734,7 +744,7 @@ mod tests {
                 .unwrap(),
             Taken::Refused {
                 holder: Holder::Unreadable,
-                age_secs: 0
+                age_secs: 7
             }
         );
         assert_eq!(
