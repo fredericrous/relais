@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/relais-modularise/t22-split-verify-mod
 repos: [relais]
 adrs: [ADR-0089]
@@ -66,8 +66,8 @@ over 700. Behaviour does not change; every public item keeps its path
 
 ## Behaviour
 
-Same behaviour, same public API, same test count (90 `#[test]` in the file
-today, 86 plain and 4 under `#[cfg(unix)]`). The new layout, with the
+Same behaviour, same public API, same test count (90 `#[test]` in the file's
+text, of which 4 sit in string fixtures: 86 tests, 4 under `#[cfg(unix)]`). The new layout, with the
 non-blank production lines measured on the cut ranges:
 
 | Module | Job | Lines |
@@ -174,7 +174,7 @@ more than one child uses (`command`, `named`, `declared`, `temp_dir`,
   86 = 11 `mod.rs` + 21 `settle` + 28 `run` + 7 `amont` + 10 `baseline` +
   9 `receipt`
 - `cargo test -p greenlift-verify` passes, and `cargo check` of the
-  workspace passes (callers through `verify::<Item>`) → `cargo test -p greenlift-verify --lib`: 234 passed, 2 ignored, 0 failed; the workspace build and suite: WS_PENDING
+  workspace passes (callers through `verify::<Item>`) → `cargo test -p greenlift-verify --lib`: 234 passed, 2 ignored, 0 failed; `cargo check --workspace --all-targets` exit 0, no warning (every caller through `verify::<Item>` compiles); the workspace test suite is the push gate's `pre-push-cargo-test`, run by `amont land` before the push
 - No public path lost: `cargo doc -p greenlift-verify --no-deps`, the file
   list of `target/doc/greenlift_verify/verify/` is identical on
   `origin/main` and on the branch → no page of `origin/main`'s list is missing (0 lines only before); the branch adds 73 redirect stubs under the private child modules (`settle/`, `run/`, …), which rustdoc writes for glob re-exports; no child's public name is shadowed by an item in `mod.rs`
@@ -190,6 +190,20 @@ more than one child uses (`command`, `named`, `declared`, `temp_dir`,
   write-then-rename) → differs only in the lines of multi-line `use` blocks; the added lines are module docs, imports, `mod`/`pub use` lines, `pub(super)` on `repo_command` and five test fixtures, and the two size waivers
 - The `#[cfg(unix)]` count across `verify/*.rs` is the same → 4 before, 4 after
 
+## Implementation review
+
+- implementation-review (opus): approve-with-changes, then Delta approve-with-changes; plan record, waivers and `change_kind` fixed; moved `.ok()` discards deliberate: pre-existing, moved unchanged.
+- backend (sonnet): approve-with-changes, then Delta approve; waivers now name length, limit and end condition.
+- lang:rust (sonnet): approve-with-changes, then Delta approve; explicit `use super::{…}` per child, waiver names its gate.
+- architect (sonnet): approve-with-changes, then Delta approve; edges named, feature map updated; `check_label` in `run` deliberate (see Decision log).
+- Round 1 about 205k tokens, 73 s longest; Delta about 127k tokens, 93 s longest.
+
 ## Outcome
+
+Shipped as planned with five child modules; the largest file is `run.rs`
+at 630 non-blank production lines, `mod.rs` 536. Surprises: the size gate
+flags moved functions in their new files (two dated waivers), the file's
+`#[test]` text count overstated its tests by 4, and rustdoc adds redirect
+stubs for glob re-exports of private modules.
 
 <!-- panel: repos=relais adds=contract reviewers=architect,backend,language,po,tui,unix body-sha=f87f4dda6ee4 -->
