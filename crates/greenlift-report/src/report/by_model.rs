@@ -8,7 +8,7 @@
 //! whatever its run was raised for, since a salvage raised for an
 //! infrastructure stop still says whether the model's candidate landed.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use greenlift_core::ids::RunId;
 use greenlift_core::lifecycle::{Reason, State};
@@ -29,6 +29,19 @@ const SUPERSEDED: &str = "superseded";
 
 /// The actor key of a salvage whose decision row names none.
 const ACTOR_UNRECORDED: &str = "unrecorded";
+
+/// The `other` key of a run not yet terminal.
+const IN_FLIGHT: &str = "in_flight";
+
+/// The `other` key of a run whose decision a person still owes.
+const AWAITING_ANSWER: &str = "awaiting_answer";
+
+/// The `other` key of a terminal run with no transition recorded.
+const NO_TRANSITION: &str = "no_transition_recorded";
+
+/// The prefix of an `other` key whose stored reason this binary does not
+/// know: a newer relais wrote it, and the report still renders.
+const UNKNOWN_REASON: &str = "unknown:";
 
 /// What a run's stop says about its worker's candidate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -166,10 +179,6 @@ fn total(map: &BTreeMap<String, u32>) -> u32 {
     map.values().sum()
 }
 
-fn bump(map: &mut BTreeMap<String, u32>, key: &str) {
-    *map.entry(key.to_string()).or_insert(0) += 1;
-}
-
 /// The bucket one run lands in.
 enum Bucket {
     AcceptedByRelais,
@@ -209,13 +218,6 @@ fn worker_model(ledger: &Ledger, run: &RunId) -> Result<(Option<String>, bool), 
     Ok((None, via_verify))
 }
 
-fn parse_reason(run: &RunId, text: &str) -> Result<Reason, LedgerError> {
-    Reason::parse(text).map_err(|unknown| LedgerError::Corrupt {
-        what: format!("the stop reason of run {run}"),
-        detail: unknown.to_string(),
-    })
-}
-
 /// The reason of the transition that ENTERED `status`: the retirement
 /// `X -> X` rows a terminal run keeps writing are skipped.
 fn entering_reason(
@@ -232,9 +234,14 @@ fn entering_reason(
         .map(|transition| transition.reason.clone()))
 }
 
-fn stopped(run: &RunId, reason: &str) -> Result<Bucket, LedgerError> {
-    let class = stop_class(parse_reason(run, reason)?);
-    Ok(Bucket::Stopped(class, reason.to_string()))
+/// A stop by its stored reason. A reason this binary does not know (a newer
+/// relais wrote it) is counted under `other` as `unknown:<reason>`, so an
+/// older binary still renders the whole report.
+fn stopped(reason: &str) -> Bucket {
+    match Reason::parse(reason) {
+        Ok(known) => Bucket::Stopped(stop_class(known), reason.to_string()),
+        Err(_) => Bucket::Stopped(StopClass::Other, format!("{UNKNOWN_REASON}{reason}")),
+    }
 }
 
 fn bucket_of(
@@ -243,10 +250,8 @@ fn bucket_of(
     status: State,
     decision: Option<&DecisionRecord>,
 ) -> Result<Bucket, LedgerError> {
-    if status == State::AcceptedByPerson
-        && decision.is_some_and(|d| d.resolution == Some(Reason::DecisionSalvaged))
-    {
-        let decision = decision.expect("checked above");
+    let salvage = decision.filter(|record| record.resolution == Some(Reason::DecisionSalvaged));
+    if let (State::AcceptedByPerson, Some(decision)) = (status, salvage) {
         let actor = decision
             .actor
             .clone()
@@ -261,18 +266,18 @@ fn bucket_of(
         });
     }
     if !status.is_terminal() {
-        return Ok(Bucket::Stopped(StopClass::Other, "in_flight".into()));
+        return Ok(Bucket::Stopped(StopClass::Other, IN_FLIGHT.into()));
     }
     if let Some(decision) = decision {
         if decision.resolved_at.is_none() {
-            return Ok(Bucket::Stopped(StopClass::Other, "awaiting_answer".into()));
+            return Ok(Bucket::Stopped(StopClass::Other, AWAITING_ANSWER.into()));
         }
-        return stopped(run, &decision.raised_reason);
+        return Ok(stopped(&decision.raised_reason));
     }
-    match entering_reason(ledger, run, status)? {
-        Some(reason) => stopped(run, &reason),
-        None => Ok(Bucket::Stopped(StopClass::Other, "unrecorded".into())),
-    }
+    Ok(match entering_reason(ledger, run, status)? {
+        Some(reason) => stopped(&reason),
+        None => Bucket::Stopped(StopClass::Other, NO_TRANSITION.into()),
+    })
 }
 
 /// One row per worker model over the window's runs, sorted by model name,
@@ -284,7 +289,7 @@ pub fn model_outcomes(
     // A run whose candidate a verify run of the window applies is
     // superseded by it: the verify run carries the candidate's outcome, so
     // the candidate is counted once.
-    let mut superseded = std::collections::BTreeSet::new();
+    let mut superseded = BTreeSet::new();
     for (run, _) in window_runs {
         if let Some(candidate) = ledger.verify_candidate(run)? {
             if candidate.run != run.as_str() {
@@ -311,25 +316,33 @@ pub fn model_outcomes(
         if via_verify {
             row.via_verify += 1;
         }
-        match bucket {
-            Bucket::AcceptedByRelais => row.accepted_by_relais += 1,
-            Bucket::AcceptedByAnswer => row.accepted_by_answer += 1,
-            Bucket::Salvage(Some(true), actor) => bump(&mut row.salvage_contained, &actor),
-            Bucket::Salvage(Some(false), actor) => bump(&mut row.salvage_uncontained, &actor),
-            Bucket::Salvage(None, actor) => bump(&mut row.salvage_unknown, &actor),
-            Bucket::Stopped(StopClass::Work, reason) => bump(&mut row.stopped_work, &reason),
-            Bucket::Stopped(StopClass::Infrastructure, reason) => {
-                bump(&mut row.stopped_infrastructure, &reason)
+        let (counts, key) = match bucket {
+            Bucket::AcceptedByRelais => {
+                row.accepted_by_relais += 1;
+                continue;
             }
-            Bucket::Stopped(StopClass::Other, reason) => bump(&mut row.other, &reason),
-        }
+            Bucket::AcceptedByAnswer => {
+                row.accepted_by_answer += 1;
+                continue;
+            }
+            Bucket::Salvage(Some(true), actor) => (&mut row.salvage_contained, actor),
+            Bucket::Salvage(Some(false), actor) => (&mut row.salvage_uncontained, actor),
+            Bucket::Salvage(None, actor) => (&mut row.salvage_unknown, actor),
+            Bucket::Stopped(StopClass::Work, reason) => (&mut row.stopped_work, reason),
+            Bucket::Stopped(StopClass::Infrastructure, reason) => {
+                (&mut row.stopped_infrastructure, reason)
+            }
+            Bucket::Stopped(StopClass::Other, reason) => (&mut row.other, reason),
+        };
+        *counts.entry(key).or_insert(0) += 1;
     }
     let mut out: Vec<ModelOutcomes> = rows
         .into_values()
         .map(|mut row| {
             row.success = row.accepted() + total(&row.salvage_contained);
             row.judged = row.success + total(&row.salvage_uncontained) + total(&row.stopped_work);
-            row.success_rate = (row.judged > 0).then(|| row.success as f64 / row.judged as f64);
+            row.success_rate =
+                (row.judged > 0).then(|| f64::from(row.success) / f64::from(row.judged));
             row
         })
         .collect();
@@ -346,11 +359,11 @@ fn wrapped(head: &str, items: &[String]) -> String {
     let mut out = String::new();
     let mut line = head.to_string();
     let mut first = true;
-    for (position, item) in items.iter().enumerate() {
+    for (position, entry) in items.iter().enumerate() {
         let piece = if position + 1 < items.len() {
-            format!("{item},")
+            format!("{entry},")
         } else {
-            item.clone()
+            entry.clone()
         };
         if !first && line.chars().count() + 1 + piece.chars().count() > WIDTH {
             out.push_str(line.trim_end());
@@ -386,18 +399,23 @@ pub fn render(rows: &[ModelOutcomes]) -> String {
         return out;
     }
     out.push_str("outcomes by worker model:\n");
-    out.push_str("  rate: accepted and contained salvage over those plus uncontained\n");
-    out.push_str("  salvage and stops for the work; infrastructure and other are out\n");
+    out.push_str("  rate = (accepted + contained) / (those + uncontained + work stops)\n");
+    out.push_str("  unknown containment, infrastructure and other are not counted\n");
     for row in rows {
         let rate = match row.success_rate {
-            Some(rate) => format!("rate {:.0}% ({}/{})", rate * 100.0, row.success, row.judged),
+            Some(rate) => format!(
+                "rate {}% ({}/{})",
+                (rate * 100.0).floor(),
+                row.success,
+                row.judged
+            ),
             None => "rate: no countable runs".to_string(),
         };
         let runs = if row.runs == 1 { "run" } else { "runs" };
         out.push_str(&format!("  {}  {rate}, {} {runs}\n", row.model, row.runs));
         if row.accepted() > 0 {
             out.push_str(&format!(
-                "    accepted {} (relais {}, approve {})\n",
+                "    accepted {} (by relais {}, by approval {})\n",
                 row.accepted(),
                 row.accepted_by_relais,
                 row.accepted_by_answer
@@ -574,11 +592,11 @@ mod tests {
     /// infrastructure stop and the unknown containment out.
     #[test]
     fn each_run_lands_in_one_bucket_and_only_judged_runs_enter_the_rate() {
-        let f = fixture("buckets");
-        let l = &f.ledger;
-        let accepted = run_with(l, "run-accepted", &["haiku", "sonnet"]);
+        let held = fixture("buckets");
+        let ledger = &held.ledger;
+        let accepted = run_with(ledger, "run-accepted", &["haiku", "sonnet"]);
         go(
-            l,
+            ledger,
             &accepted,
             Some(State::Verifying),
             State::Accepted,
@@ -586,7 +604,7 @@ mod tests {
         );
         // The retirement row a terminal run keeps writing is not its stop.
         go(
-            l,
+            ledger,
             &accepted,
             Some(State::Accepted),
             State::Accepted,
@@ -598,57 +616,57 @@ mod tests {
             ("run-rewritten", Some(false)),
             ("run-unknown", None),
         ] {
-            let run = run_with(l, name, &["sonnet"]);
+            let run = run_with(ledger, name, &["sonnet"]);
             go(
-                l,
+                ledger,
                 &run,
                 Some(State::Running),
                 State::Blocked,
                 Reason::AdmissionWaitExhausted,
             );
-            salvage(l, &run, Actor::Orchestrator, contained);
+            salvage(ledger, &run, Actor::Orchestrator, contained);
         }
-        let work = run_with(l, "run-work", &["sonnet"]);
+        let work = run_with(ledger, "run-work", &["sonnet"]);
         go(
-            l,
+            ledger,
             &work,
             Some(State::Verifying),
             State::Failed,
             Reason::BehavioralFailure,
         );
         go(
-            l,
+            ledger,
             &work,
             Some(State::Failed),
             State::Failed,
             Reason::WorktreeRetired,
         );
-        let infra = run_with(l, "run-infra", &["sonnet"]);
+        let infra = run_with(ledger, "run-infra", &["sonnet"]);
         go(
-            l,
+            ledger,
             &infra,
             Some(State::Running),
             State::Blocked,
             Reason::DiskLow,
         );
-        let running = run_with(l, "run-running", &["sonnet"]);
+        let running = run_with(ledger, "run-running", &["sonnet"]);
         go(
-            l,
+            ledger,
             &running,
             Some(State::Prepared),
             State::Running,
             Reason::WorkerDispatched,
         );
-        let waiting = run_with(l, "run-waiting", &["sonnet"]);
+        let waiting = run_with(ledger, "run-waiting", &["sonnet"]);
         go(
-            l,
+            ledger,
             &waiting,
             Some(State::Verifying),
             State::NeedsReview,
             Reason::ReviewFindings,
         );
 
-        let rows = report(l);
+        let rows = report(ledger);
         assert!(rows.iter().all(|row| row.model != "haiku"), "{rows:?}");
         let sonnet = row(&rows, "sonnet");
         assert_eq!(sonnet.runs, 8);
@@ -670,47 +688,48 @@ mod tests {
     /// another; an approval is accepted, apart from relais's own.
     #[test]
     fn salvage_actors_stay_apart_and_an_approval_is_its_own_count() {
-        let f = fixture("actors");
-        let l = &f.ledger;
+        let held = fixture("actors");
+        let ledger = &held.ledger;
         for (name, actor) in [
             ("run-orch", Actor::Orchestrator),
             ("run-person", Actor::Person),
             ("run-via", Actor::PersonViaOrchestrator),
         ] {
-            let run = run_with(l, name, &["opus"]);
+            let run = run_with(ledger, name, &["opus"]);
             go(
-                l,
+                ledger,
                 &run,
                 Some(State::Verifying),
                 State::Failed,
                 Reason::BehavioralFailure,
             );
-            salvage(l, &run, actor, Some(true));
+            salvage(ledger, &run, actor, Some(true));
         }
-        let approved = run_with(l, "run-approved", &["opus"]);
+        let approved = run_with(ledger, "run-approved", &["opus"]);
         go(
-            l,
+            ledger,
             &approved,
             Some(State::Verifying),
             State::NeedsReview,
             Reason::ReviewFindings,
         );
-        l.resolve_decision(
-            &approved,
-            &greenlift_ledger::DecisionAnswer {
-                resolution: Reason::DecisionApproved,
-                actor: Actor::Person,
-                person_quote: None,
-                recorded_via: RecordedVia::Cli,
-                note: None,
-                successor_run: None,
-                from_state: State::NeedsReview,
-                to_state: State::Accepted,
-            },
-        )
-        .expect("approve");
+        ledger
+            .resolve_decision(
+                &approved,
+                &greenlift_ledger::DecisionAnswer {
+                    resolution: Reason::DecisionApproved,
+                    actor: Actor::Person,
+                    person_quote: None,
+                    recorded_via: RecordedVia::Cli,
+                    note: None,
+                    successor_run: None,
+                    from_state: State::NeedsReview,
+                    to_state: State::Accepted,
+                },
+            )
+            .expect("approve");
 
-        let rows = report(l);
+        let rows = report(ledger);
         let opus = row(&rows, "opus");
         assert_eq!(
             opus.salvage_contained,
@@ -729,28 +748,28 @@ mod tests {
     /// out of the rate, so the candidate is counted once.
     #[test]
     fn a_verify_run_is_credited_to_the_attempt_its_candidate_names() {
-        let f = fixture("verify");
-        let l = &f.ledger;
-        let source = run_with(l, "run-source", &["haiku", "sonnet"]);
+        let held = fixture("verify");
+        let ledger = &held.ledger;
+        let source = run_with(ledger, "run-source", &["haiku", "sonnet"]);
         go(
-            l,
+            ledger,
             &source,
             Some(State::Running),
             State::Interrupted,
             Reason::ProcessCrash,
         );
-        let verify = run_with(l, "run-verify", &[]);
-        verify_of(l, &verify, &source, Some(1));
+        let verify = run_with(ledger, "run-verify", &[]);
+        verify_of(ledger, &verify, &source, Some(1));
         go(
-            l,
+            ledger,
             &verify,
             Some(State::Verifying),
             State::Failed,
             Reason::BehavioralFailure,
         );
-        salvage(l, &verify, Actor::Orchestrator, Some(true));
+        salvage(ledger, &verify, Actor::Orchestrator, Some(true));
 
-        let rows = report(l);
+        let rows = report(ledger);
         let haiku = row(&rows, "haiku");
         assert_eq!(haiku.salvage_contained, one("orchestrator"));
         assert_eq!(haiku.via_verify, 1);
@@ -760,50 +779,53 @@ mod tests {
     }
 
     /// A run with no worker model has its own row, last; a stored reason
-    /// this binary does not know is a corrupt ledger, not a quiet `other`.
+    /// this binary does not know (a newer relais wrote it) is counted under
+    /// `other`, and the report still renders.
     #[test]
-    fn no_worker_model_is_its_own_row_and_an_unknown_reason_is_corrupt() {
-        let f = fixture("unknown");
-        let l = &f.ledger;
-        let bare = run_with(l, "run-bare", &[]);
+    fn no_worker_model_is_its_own_row_and_an_unknown_reason_is_other() {
+        let held = fixture("unknown");
+        let ledger = &held.ledger;
+        let bare = run_with(ledger, "run-bare", &[]);
         go(
-            l,
+            ledger,
             &bare,
             Some(State::Running),
             State::Blocked,
             Reason::EnvMissing,
         );
-        let named = run_with(l, "run-named", &["sonnet"]);
+        let named = run_with(ledger, "run-named", &["sonnet"]);
         go(
-            l,
+            ledger,
             &named,
             Some(State::Running),
             State::Blocked,
             Reason::EnvMissing,
         );
-        let rows = report(l);
+        let rows = report(ledger);
         assert_eq!(
             rows.last().map(|row| row.model.as_str()),
             Some(NO_WORKER_MODEL)
         );
         assert_eq!(rows.first().map(|row| row.model.as_str()), Some("sonnet"));
 
-        let odd = run_with(l, "run-odd", &["sonnet"]);
-        l.record_transition(&Transition {
-            run_id: odd.clone(),
-            attempt_id: None,
-            from_state: Some(State::Running),
-            to_state: State::Blocked,
-            reason: "a_reason_from_the_future".into(),
-            detail: None,
-            at: greenlift_ledger::now_rfc3339(),
-        })
-        .expect("transition");
+        let odd = run_with(ledger, "run-odd", &["sonnet"]);
+        ledger
+            .record_transition(&Transition {
+                run_id: odd.clone(),
+                attempt_id: None,
+                from_state: Some(State::Running),
+                to_state: State::Blocked,
+                reason: "a_reason_from_the_future".into(),
+                detail: None,
+                at: greenlift_ledger::now_rfc3339(),
+            })
+            .expect("transition");
         let window = vec![(odd, State::Blocked)];
-        assert!(matches!(
-            model_outcomes(l, &window),
-            Err(LedgerError::Corrupt { .. })
-        ));
+        let rows = model_outcomes(ledger, &window).expect("an unknown reason still renders");
+        assert_eq!(
+            row(&rows, "sonnet").other,
+            one("unknown:a_reason_from_the_future")
+        );
     }
 
     /// Every rendered line fits 80 columns except a model name that alone is
@@ -855,5 +877,65 @@ mod tests {
             ..ModelOutcomes::default()
         }]);
         assert!(none.contains("rate: no countable runs, 1 run"), "{none}");
+    }
+
+    /// An answered decision that is not a salvage counts by the reason that
+    /// RAISED it, never by the answer's own transition.
+    #[test]
+    fn a_rejected_review_counts_by_its_raised_reason() {
+        let held = fixture("rejected");
+        let ledger = &held.ledger;
+        let rejected = run_with(ledger, "run-rejected", &["sonnet"]);
+        go(
+            ledger,
+            &rejected,
+            Some(State::Verifying),
+            State::NeedsReview,
+            Reason::ReviewFindings,
+        );
+        ledger
+            .resolve_decision(
+                &rejected,
+                &greenlift_ledger::DecisionAnswer {
+                    resolution: Reason::DecisionRejected,
+                    actor: Actor::Orchestrator,
+                    person_quote: None,
+                    recorded_via: RecordedVia::Cli,
+                    note: None,
+                    successor_run: None,
+                    from_state: State::NeedsReview,
+                    to_state: State::Cancelled,
+                },
+            )
+            .expect("reject");
+        let rows = report(ledger);
+        let sonnet = row(&rows, "sonnet");
+        assert_eq!(sonnet.stopped_work, one("review_findings"));
+        assert!(sonnet.other.is_empty(), "{rows:?}");
+    }
+
+    /// Two verify runs that name each other end at the hop limit: the
+    /// report terminates and both land under no worker model.
+    #[test]
+    fn a_verify_cycle_ends_at_the_hop_limit() {
+        let held = fixture("cycle");
+        let ledger = &held.ledger;
+        let first = run_with(ledger, "run-first", &[]);
+        let second = run_with(ledger, "run-second", &[]);
+        verify_of(ledger, &first, &second, None);
+        verify_of(ledger, &second, &first, None);
+        for run in [&first, &second] {
+            go(
+                ledger,
+                run,
+                Some(State::Running),
+                State::Blocked,
+                Reason::EnvMissing,
+            );
+        }
+        let rows = report(ledger);
+        let none = row(&rows, NO_WORKER_MODEL);
+        assert_eq!((none.runs, none.via_verify), (2, 2));
+        assert_eq!(none.other, BTreeMap::from([(SUPERSEDED.into(), 2)]));
     }
 }

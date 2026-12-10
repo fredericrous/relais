@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use rusqlite::{params, OptionalExtension, Transaction};
 
 use crate::RoutedBy;
-use greenlift_core::contract::TaskContract;
+use greenlift_core::contract::{CandidateRef, TaskContract};
 use greenlift_core::ids::{PackageId, RunId, TaskId, TrialId};
 use greenlift_core::lifecycle::{RunPurpose, State, UsagePhase};
 use greenlift_policy::policy::Tier;
@@ -1132,6 +1132,15 @@ impl Ledger {
     /// revision? A run with no revision, or one this binary cannot read,
     /// is not: the answer only ever says "verify" on evidence.
     pub fn run_is_verify(&self, run_id: &RunId) -> Result<bool> {
+        Ok(self
+            .newest_readable_contract(run_id)?
+            .is_some_and(|contract| contract.is_verify()))
+    }
+
+    /// A run's newest recorded contract revision, when this binary can read
+    /// it: an unreadable one is `None`, the "only on evidence" rule both
+    /// verify readers share.
+    fn newest_readable_contract(&self, run_id: &RunId) -> Result<Option<TaskContract>> {
         let json: Option<String> = self
             .conn
             .query_row(
@@ -1141,29 +1150,15 @@ impl Ledger {
                 |row| row.get(0),
             )
             .optional()?;
-        Ok(json
-            .and_then(|json| TaskContract::from_json_str(&json).ok())
-            .is_some_and(|contract| contract.is_verify()))
+        Ok(json.and_then(|json| TaskContract::from_json_str(&json).ok()))
     }
 
     /// The candidate a `kind: verify` run applies, by its newest recorded
     /// contract revision: `None` for any other run, one with no revision,
     /// or one this binary cannot read, as [`Self::run_is_verify`] answers.
-    pub fn verify_candidate(
-        &self,
-        run_id: &RunId,
-    ) -> Result<Option<greenlift_core::contract::CandidateRef>> {
-        let json: Option<String> = self
-            .conn
-            .query_row(
-                "SELECT contract_json FROM contract_revisions WHERE run_id = ?1
-                  ORDER BY id DESC LIMIT 1",
-                [run_id.as_str()],
-                |row| row.get(0),
-            )
-            .optional()?;
-        Ok(json
-            .and_then(|json| TaskContract::from_json_str(&json).ok())
+    pub fn verify_candidate(&self, run_id: &RunId) -> Result<Option<CandidateRef>> {
+        Ok(self
+            .newest_readable_contract(run_id)?
             .and_then(|contract| contract.candidate().cloned()))
     }
 
@@ -1380,10 +1375,10 @@ mod tests {
     #[test]
     fn verify_candidate_reads_the_newest_revision_and_only_says_so_on_evidence() {
         let (ledger, _dir) = temp_ledger();
-        let t = task("verify-candidate");
+        let verify_task = task("verify-candidate");
         let verify = run("v-1");
         ledger
-            .insert_run(&verify, "/r", None, &t, "rk")
+            .insert_run(&verify, "/r", None, &verify_task, "rk")
             .expect("run");
         assert_eq!(ledger.verify_candidate(&verify).expect("none"), None);
         let contract = |source: &str, index: Option<u32>| {

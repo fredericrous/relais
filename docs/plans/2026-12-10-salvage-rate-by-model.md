@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f62-salvage-rate-by-model
 repos: [relais]
 adrs: []
@@ -106,7 +106,7 @@ unknown string is `LedgerError::Corrupt`.
 - `cargo clippy -p greenlift-report -p greenlift-ledger --all-targets -- -D warnings` → exit 0.
 - Piloted: the worktree's `relais report --since 2026-11-10 --json` on
   the real ledger (read-only) → schema 21; each model's accepted and
-  salvage counts equal a read-only sqlite count over the window; all
+  salvage totals equal a read-only sqlite count over the window; all
   buckets sum to the window's root runs; every salvage actor
   `orchestrator`; every stored reason parses (measured: 0 unparseable).
   The new section is ≤ 80 columns by `wc -L`; two `--json` runs `cmp`
@@ -127,8 +127,14 @@ unknown string is `LedgerError::Corrupt`.
   verify candidate's `index` finds its attempt without a second query.
 - 2026-12-10 — four existing report tests recorded made-up reasons (`t`,
   `checks_failed`, `ended`); they now record `behavioral_failure`, because
-  the section refuses an unknown reason as a corrupt ledger, as planned,
-  and the real ledger holds none.
+  the section first refused an unknown reason as a corrupt ledger.
+- 2026-12-10 — reversed at code review (unix): an unknown stored reason,
+  from the decision row or a transition, is counted under `other` as
+  `unknown:<reason>`, because a reason a newer relais adds would otherwise
+  fail an older binary's whole report; the four fixtures are back as on
+  main, and the test asserts the `unknown:` key.
+- 2026-12-10 — `features/report-cost-and-outcomes.md` gains a Rule for
+  the section, the feature delta every code reviewer asked for.
 
 ## Outcome
 Observed (input → expected → actual):
@@ -154,7 +160,12 @@ Observed (input → expected → actual):
 - `cargo test -p relais --test it -- report holdout review_outcome
   session_router dataset_seed learning_cycle` → green → 1 failure first, a
   pinned `schema_version` 20 in `holdout_report.rs`; it and the two pins in
-  `runner/tests/holdouts.rs` now read 21, and the reruns pass (6 and 1). The first render showed `2:behavioral_failure`
+  `runner/tests/holdouts.rs` now read 21, and the reruns pass (6 and 1).
+- After the code-review fixes, the pilot again on the ledger copy, since
+  2026-11-10 and since 1970 → every run in one bucket, no `unknown:` key →
+  672/672 and 2036/2036 runs, 64 and 397 salvages, no `unknown:` key; the
+  section is 75 columns wide. `cargo test -p greenlift-report` → 91
+  passed; clippy on both crates → exit 0. The first render showed `2:behavioral_failure`
   (no space after the colon); fixed, the width test now pins the space.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=2800821cbcc6 -->

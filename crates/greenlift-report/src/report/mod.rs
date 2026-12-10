@@ -26,7 +26,7 @@ use serde::Serialize;
 
 pub use auto_settled::{auto_settled_report, settle_code_of_intent, AutoSettled, SettleOutcomes};
 pub use build::{reviewer_failure_cause, runs_report};
-pub use by_model::{stop_class, ModelOutcomes, StopClass, NO_WORKER_MODEL};
+pub use by_model::ModelOutcomes;
 pub use cohort::{ArmCount, Cohort, CohortReport, Dimension, ReplayArm, RECIPE_OBSERVATIONAL_NOTE};
 pub use decision_data::{
     count_by_source, decision_labels, project_floor, revert_agreement, DecisionLabels,
@@ -719,7 +719,7 @@ mod tests {
                     attempt_id: None,
                     from_state: Some(State::Prepared),
                     to_state: status,
-                    reason: "behavioral_failure".into(),
+                    reason: "t".into(),
                     detail: None,
                     at: now_rfc3339(),
                 })
@@ -816,7 +816,7 @@ mod tests {
                     attempt_id: None,
                     from_state: Some(State::Prepared),
                     to_state: status,
-                    reason: "behavioral_failure".into(),
+                    reason: "t".into(),
                     detail: None,
                     at: now_rfc3339(),
                 })
@@ -1021,7 +1021,7 @@ mod tests {
                     attempt_id: None,
                     from_state: Some(State::Prepared),
                     to_state: State::Accepted,
-                    reason: "behavioral_failure".into(),
+                    reason: "t".into(),
                     detail: None,
                     at: now_rfc3339(),
                 })
@@ -1255,7 +1255,7 @@ mod tests {
                 attempt_id: None,
                 from_state: Some(State::Prepared),
                 to_state: State::Accepted,
-                reason: "behavioral_failure".into(),
+                reason: "t".into(),
                 detail: None,
                 at: now_rfc3339(),
             })
@@ -2885,7 +2885,7 @@ mod tests {
         if green {
             go(ledger, &run, State::Accepted, "checks_and_review_passed");
         } else {
-            go(ledger, &run, State::Failed, "behavioral_failure");
+            go(ledger, &run, State::Failed, "checks_failed");
         }
     }
 
@@ -3278,7 +3278,7 @@ mod tests {
             })
             .expect("claim");
         go(ledger, &successor, State::Running, "worker_dispatched");
-        go(ledger, &successor, successor_end, "behavioral_failure");
+        go(ledger, &successor, successor_end, "ended");
     }
 
     #[test]
