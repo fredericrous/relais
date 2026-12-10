@@ -59,7 +59,7 @@ Options, recommendation first:
    dispatched` in `runner/review/engine.rs`, the `[spending]` doc in SPEC
    and docs/shared-state.md), state that a person's sessions outside a
    drive, and every interactive spawn, are not counted. Drive spawns are
-   bounded by the orchestrator ceiling. Cost: docs and one line. It keeps
+   bounded by the orchestrator ceiling. Cost: docs and two lines. It keeps
    the counter-versus-ledger check honest, which shared-state.md asks for.
 2. **A: count them at settle from the agent's transcript.** At
    `SubagentStop`, price `agent_transcript_path` with the import's pricer
@@ -68,7 +68,8 @@ Options, recommendation first:
    see real spawn cost. Costs: a transcript read and parse inside a hook
    firing. Settling on the counter alone, with or without a daemon, is the
    shape shared-state.md rejects: the counter rises with no `usage_events`
-   row behind it, so `relais counter` reads `counter_above_ledger`. A must
+   row behind it, lifting it above the ledger (`relais counter` reads
+   `counter_above_ledger` past 5%). A must
    also write the spawn's priced rows as `usage_events`, and the no-daemon
    ledger fallback needs those rows too. And it is still half the
    session: the parent's main-thread tokens stay out. Choose this if the
@@ -81,4 +82,4 @@ Options, recommendation first:
 The pick is the person's (`work.human-decisions-offer-options`). With B, a
 follow-up task writes the scope line. With A, a plan with its own test: a
 `SubagentStop` fixture with a priced transcript moves the counter by that
-cost.
+cost, and `Ledger::spend_since` grows by the same cost.
