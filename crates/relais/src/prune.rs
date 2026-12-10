@@ -1211,6 +1211,128 @@ mod tests {
         }
     }
 
+    /// Call `prune` again while it answers `Held`, every 20 ms for up to
+    /// `patience`. A process another test forks while a prune holds its lock
+    /// keeps a copy of the lock's descriptor until it execs (see
+    /// `procs::LockFile`), so a released lock can read as held for that
+    /// window, and a loaded host stretches it. `Held` returns before the
+    /// stamp is written, so a retry repeats nothing.
+    fn past_held(patience: Duration, prune: impl Fn() -> AutoPrune) -> AutoPrune {
+        let deadline = std::time::Instant::now() + patience;
+        loop {
+            let outcome = prune();
+            if !matches!(outcome, AutoPrune::Held) || std::time::Instant::now() >= deadline {
+                return outcome;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Writes the release byte when dropped, so a failing assert frees the
+    /// paused child instead of leaving the suite hanging on it.
+    #[cfg(unix)]
+    struct Release(std::io::PipeWriter);
+
+    #[cfg(unix)]
+    impl Drop for Release {
+        fn drop(&mut self) {
+            use std::io::Write;
+            let _ = self.0.write_all(&[1]); // the child may be gone already
+        }
+    }
+
+    /// The flake's mechanism, made deterministic: a child forked while a
+    /// prune holds its lock, and paused before exec, keeps the lock held
+    /// after the prune released it; once the child execs, the lock is free.
+    /// Ignored in the suite: the paused child copies every descriptor in the
+    /// test binary, other tests' locks included, so it runs alone:
+    /// `cargo test -p relais --lib
+    /// prune::tests::a_lock_copy_held_by_a_forked_child_reads_as_held --
+    /// --ignored --exact`, never with `--include-ignored`, which runs it
+    /// beside the rest of the suite.
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "pauses a forked child holding every descriptor; run alone"]
+    fn a_lock_copy_held_by_a_forked_child_reads_as_held() {
+        use std::io::{Read, Write};
+        use std::os::fd::{AsRawFd, FromRawFd};
+        use std::os::unix::process::CommandExt;
+        let state = scratch("forked");
+        let ledger = ledger_in(&state);
+        // `std::io::pipe` ends are close-on-exec.
+        let (forked_read, forked_write) = std::io::pipe().expect("pipe");
+        let (release_read, release_write) = std::io::pipe().expect("pipe");
+        let fds = [
+            forked_read.as_raw_fd(),
+            forked_write.as_raw_fd(),
+            release_read.as_raw_fd(),
+            release_write.as_raw_fd(),
+        ];
+        let release = Release(release_write);
+        let spawner = std::cell::RefCell::new(None);
+        let first = auto_prune(&ledger, &state, 30 * DAY, SystemTime::now(), &|_, _| {
+            // `spawn` returns only once the child has exec'd, so it runs on
+            // its own thread while this one waits for the fork.
+            *spawner.borrow_mut() = Some(std::thread::spawn(move || {
+                let [forked_read, forked_write, release_read, release_write] = fds;
+                let mut command = std::process::Command::new("true");
+                // SAFETY: the hook runs in the forked child before exec, on
+                // the child's own copies of descriptors the parent keeps
+                // open, and makes only `close`, `write` and `read` system
+                // calls, which are async-signal-safe; it allocates nothing.
+                // It closes its copy of the release pipe's write end first,
+                // so a parent that is gone reads as EOF, which releases it
+                // like the byte does.
+                unsafe {
+                    command.pre_exec(move || {
+                        drop(std::fs::File::from_raw_fd(release_write));
+                        drop(std::fs::File::from_raw_fd(forked_read));
+                        let mut ready =
+                            std::mem::ManuallyDrop::new(std::fs::File::from_raw_fd(forked_write));
+                        let _ = ready.write(&[1]);
+                        let mut wait =
+                            std::mem::ManuallyDrop::new(std::fs::File::from_raw_fd(release_read));
+                        let _ = wait.read(&mut [0u8; 1]);
+                        Ok(())
+                    });
+                }
+                command.status()
+            }));
+            // Wait for the fork, at most 10 s, on a thread of its own.
+            let (forked, seen) = std::sync::mpsc::channel();
+            let mut ready = forked_read.try_clone().expect("clone");
+            std::thread::spawn(move || {
+                let _ = forked.send(ready.read(&mut [0u8; 1]).ok() == Some(1));
+            });
+            let byte = seen.recv_timeout(Duration::from_secs(10));
+            assert_eq!(byte, Ok(true), "the child forked within 10 s");
+            Applied::default()
+        })
+        .unwrap();
+        assert!(matches!(first, AutoPrune::Ran(_)), "{first:?}");
+        // Past the throttle, so only the lock can stop the next prune.
+        let later = SystemTime::now() + DAY + Duration::from_secs(3600);
+        let held = auto_prune(&ledger, &state, 30 * DAY, later, &|_, _| {
+            panic!("the child's copy holds the lock")
+        })
+        .unwrap();
+        assert!(matches!(held, AutoPrune::Held), "{held:?}");
+        // The child execs 500 ms from now, while the helper is already
+        // waiting: one call alone would still read `Held` here.
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(500));
+            drop(release);
+        });
+        let after = past_held(Duration::from_secs(5), || {
+            auto_prune(&ledger, &state, 30 * DAY, later, &|_, _| Applied::default()).unwrap()
+        });
+        assert!(matches!(after, AutoPrune::Ran(_)), "{after:?}");
+        releaser.join().expect("releaser");
+        let child = spawner.borrow_mut().take().expect("spawned").join();
+        assert!(child.expect("join").expect("status").success());
+        std::fs::remove_dir_all(&state).ok(); // best-effort scratch cleanup
+    }
+
     #[test]
     fn the_stamp_is_written_before_deleting_and_throttles_the_next_prune() {
         let state = scratch("auto");
@@ -1231,9 +1353,10 @@ mod tests {
         assert!(matches!(again, AutoPrune::Throttled));
         // A day and an hour later it runs again; a stamp from the future is stale.
         let later = SystemTime::now() + DAY + Duration::from_secs(3600);
-        let third =
-            auto_prune(&ledger, &state, 30 * DAY, later, &|_, _| Applied::default()).unwrap();
-        assert!(matches!(third, AutoPrune::Ran(_)));
+        let third = past_held(Duration::from_secs(5), || {
+            auto_prune(&ledger, &state, 30 * DAY, later, &|_, _| Applied::default()).unwrap()
+        });
+        assert!(matches!(third, AutoPrune::Ran(_)), "{third:?}");
         let past = SystemTime::now() - 2 * DAY;
         assert!(!stamp_is_fresh(&stamp, past));
         std::fs::remove_dir_all(&state).ok(); // best-effort scratch cleanup
