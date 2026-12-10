@@ -24,7 +24,7 @@ const POLL: Duration = Duration::from_millis(10);
 /// What became of the owner record.
 #[derive(Debug, PartialEq, Eq)]
 pub enum OwnerRecord {
-    /// greenbelay recorded it (exit 0).
+    /// greenbelay recorded it, or released it (exit 0).
     Recorded,
     /// No greenbelay on `PATH`, or one without `owner` (exit 2): nothing to say.
     Absent,
@@ -47,23 +47,44 @@ impl OwnerRecord {
     /// The exit-3 cause may be the worktree or the ticket, so it names
     /// neither.
     pub fn warning(&self, key: &str) -> Option<String> {
+        self.worded(key, "record", "the relais claim stands")
+    }
+
+    /// The warning line of a release, after `relais: warning: `, or `None`.
+    /// A launch hands the driver's record over; a failed release only means
+    /// the ticket session's first claim may warn.
+    pub fn release_warning(&self, key: &str) -> Option<String> {
+        self.worded(
+            key,
+            "release",
+            "the ticket session's first claim may warn held by another session",
+        )
+        .map(|line| line.replacen(key, &format!("{key} for the driver"), 1))
+    }
+
+    fn worded(&self, key: &str, verb: &str, tail: &str) -> Option<String> {
         let why = match self {
             OwnerRecord::Recorded | OwnerRecord::Absent => return None,
             OwnerRecord::HeldElsewhere => {
                 return Some(format!(
-                    "greenbelay did not record {key}: held by another session (exit 3); the relais claim stands"
+                    "greenbelay did not {verb} {key}: held by another session (exit 3); {tail}"
                 ))
             }
             OwnerRecord::Failed(Some(code)) => format!("exit {code}"),
             OwnerRecord::Failed(None) => "killed by a signal".to_string(),
-            OwnerRecord::Spawn(error) => format!("could not run: {error}"),
-            OwnerRecord::Wait(error) => format!("could not wait for it: {error}"),
+            OwnerRecord::Spawn(error) => format!("could not run: {}", one_line(error)),
+            OwnerRecord::Wait(error) => format!("could not wait for it: {}", one_line(error)),
             OwnerRecord::NoAnswer(after) => format!("no answer in {} s", after.as_secs()),
         };
-        Some(format!(
-            "greenbelay did not record {key} ({why}); the relais claim stands"
-        ))
+        Some(format!("greenbelay did not {verb} {key} ({why}); {tail}"))
     }
+}
+
+/// Control characters become spaces, so a warning stays one line.
+fn one_line(text: &str) -> String {
+    text.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
 }
 
 /// `<repo>/<slug>/<id>`, the ticket key greenbelay's owner store takes.
@@ -76,15 +97,28 @@ pub fn record_ticket(key: &str, timeout: Duration) -> OwnerRecord {
     record_ticket_with(OsStr::new("greenbelay"), key, timeout)
 }
 
-/// [`record_ticket`] with the program named, for tests.
+/// Runs `greenbelay owner release --ticket <key>` in the current directory.
+pub fn release_ticket(key: &str, timeout: Duration) -> OwnerRecord {
+    release_ticket_with(OsStr::new("greenbelay"), key, timeout)
+}
+
+fn record_ticket_with(program: &OsStr, key: &str, timeout: Duration) -> OwnerRecord {
+    run_owner(program, "claim", key, timeout)
+}
+
+fn release_ticket_with(program: &OsStr, key: &str, timeout: Duration) -> OwnerRecord {
+    run_owner(program, "release", key, timeout)
+}
+
+/// `greenbelay owner <verb> --ticket <key>` with the program named, for tests.
 ///
 /// A Ctrl-C reaches relais, not greenbelay (its own process group): relais
 /// exits, and greenbelay finishes its two small writes alone within its own
 /// lookup; the relais claim is already written, so nothing is left half done.
-fn record_ticket_with(program: &OsStr, key: &str, timeout: Duration) -> OwnerRecord {
+fn run_owner(program: &OsStr, verb: &str, key: &str, timeout: Duration) -> OwnerRecord {
     let mut command = Command::new(program);
     command
-        .args(["owner", "claim", "--ticket", key])
+        .args(["owner", verb, "--ticket", key])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -214,5 +248,55 @@ mod tests {
             record_ticket_with(missing.as_os_str(), "a/p/t", OWNER_CLAIM_TIMEOUT),
             OwnerRecord::Absent
         );
+    }
+
+    #[test]
+    fn a_release_maps_exits_and_words_its_warnings_on_one_line() {
+        let dir = greenlift_core::test_support::short_temp_dir("owner-release");
+        for (exit, expected) in [
+            (0, OwnerRecord::Recorded),
+            (2, OwnerRecord::Absent),
+            (3, OwnerRecord::HeldElsewhere),
+            (1, OwnerRecord::Failed(Some(1))),
+        ] {
+            let program = script(&dir, &format!("rel{exit}"), &format!("exit {exit}"));
+            let outcome = release_ticket_with(program.as_os_str(), "a/p/t", OWNER_CLAIM_TIMEOUT);
+            assert_eq!(outcome, expected, "exit {exit}");
+        }
+        let program = script(
+            &dir,
+            "args",
+            "[ \"$*\" = \"owner release --ticket a/p/t\" ]",
+        );
+        assert_eq!(
+            release_ticket_with(program.as_os_str(), "a/p/t", OWNER_CLAIM_TIMEOUT),
+            OwnerRecord::Recorded
+        );
+        assert_eq!(OwnerRecord::Recorded.release_warning("a/p/t"), None);
+        assert_eq!(OwnerRecord::Absent.release_warning("a/p/t"), None);
+        assert_eq!(
+            OwnerRecord::HeldElsewhere.release_warning("a/p/t").as_deref(),
+            Some("greenbelay did not release a/p/t for the driver: held by another session (exit 3); the ticket session's first claim may warn held by another session")
+        );
+        let line = OwnerRecord::Spawn("bad\nthing\u{1b}[0m".into())
+            .release_warning("a/p/t")
+            .expect("warns");
+        assert!(!line.contains('\n') && !line.contains('\u{1b}'), "{line:?}");
+        assert!(line.contains("could not run: bad thing [0m"), "{line:?}");
+        assert_eq!(
+            OwnerRecord::Failed(Some(1)).release_warning("a/p/t").as_deref(),
+            Some("greenbelay did not release a/p/t for the driver (exit 1); the ticket session's first claim may warn held by another session")
+        );
+        for (outcome, text) in [
+            (OwnerRecord::Failed(None), "(killed by a signal)"),
+            (OwnerRecord::Wait("x".into()), "(could not wait for it: x)"),
+            (
+                OwnerRecord::NoAnswer(OWNER_CLAIM_TIMEOUT),
+                "(no answer in 5 s)",
+            ),
+        ] {
+            let line = outcome.release_warning("a/p/t").expect("warns");
+            assert!(line.contains(text), "{line}");
+        }
     }
 }
