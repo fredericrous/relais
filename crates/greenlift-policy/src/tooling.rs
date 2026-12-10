@@ -462,7 +462,7 @@ mod tests {
         }
         // Nothing of that name anywhere: an absence, not a broken install.
         assert_eq!(
-            not_runnable_in("topo-x", &[empty.clone()], &[String::new()]),
+            not_runnable_in("topo-x", std::slice::from_ref(&empty), &[String::new()]),
             None
         );
         assert_eq!(
