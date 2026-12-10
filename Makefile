@@ -32,6 +32,7 @@ lint:
 	python3 scripts/check-child-cycles.py crates/relais/src/runner
 	python3 scripts/check-child-cycles.py crates/relais/src/cli
 	python3 scripts/check-child-cycles.py crates/relais/src/coordinator
+	python3 scripts/check-child-cycles.py crates/greenlift-admission/src/admission
 
 test:
 	$(CARGO) test
