@@ -128,6 +128,7 @@ Verification, observed before the push (input → expected → actual):
 - lang:rust (sonnet): approve-with-changes → approve; doc comment, path_search fixed; Presence enum deliberate: panel kept the available injection; 41k+22k.
 - tui (sonnet): approve-with-changes → approve; `!` wording fixed; long line and dropped "blocked" deliberate: shared sentence is the design; 51k+21k.
 - unix (sonnet): approve, no findings; 49k, 22 s.
+- CI fix delta (clippy `cloned_ref_to_slice_refs` in the new test): implementation-review approve (16k, 9 s), lang:rust approve (14k, 5 s).
 
 ## Decision log
 - 2026-12-10 — the declared-bin case joins the run probe too, because the
