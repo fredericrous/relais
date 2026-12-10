@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["decisions"]
 +++
@@ -39,3 +39,11 @@ names `platform=any` as the only cluster-eligible kind, and amend what does.
 A merged decisions PR with the new ADR and its HEADS row; `greentopo
 resolve ci.cluster-attestation-signer` names it. Decided by the person
 (f63); the agent writes it.
+
+## Resolution
+
+gist: ADR-0104 (decisions#563) supersedes ADR-0073's `ci.cluster-attestation-signer`: a gate its repository's trusted conf declares for `x86_64-linux` may run on the cluster and is signed as an `x86_64-linux` block covering only CI's `x86_64-linux` leg.
+
+- `ci.platform-schedule` (ADR-0094) does not name `platform=any` as the only cluster-eligible kind; no amendment. The "only `platform=any`" wording is in ADR-0053's Consequences and ADR-0069's Context (history) and in greengate's placement code, which t34 changes.
+- The clause is inert until t34's greengate release; a skip also needs the cluster image to run CI's same command and tool version (`ci.skip-needs-the-same-command`).
+- `greentopo resolve ci.cluster-attestation-signer` names ADR-0104.
