@@ -60,11 +60,11 @@ verdict on t34 go into t33's Resolution.
 
 ## Phases
 
-- [ ] Phase 1 — proxy and egress in homelab:
+- [x] Phase 1 — proxy and egress in homelab:
   `kubernetes/homelab/apps/packages/cratesproxy.yaml`,
   `kubernetes/homelab/apps/packages/kustomization.yaml`,
   `kubernetes/homelab/apps/greengate-gates/cilium-egress.yaml`
-- [ ] Phase 2 — toolchain in the image: `services/gate-runner/Dockerfile`,
+- [x] Phase 2 — toolchain in the image: `services/gate-runner/Dockerfile`,
   `services/gate-runner/cargo-config.toml`
 - [ ] Phase 3 — measure in a wk-3 pod; write the Resolution:
   `docs/programmes/homelab-offload/t33-rust-cache-measured-build.md`
@@ -79,7 +79,7 @@ verdict on t34 go into t33's Resolution.
 
 ## Verification
 
-- Phase 1: `kustomize build` of both directories; after merge, `cargo fetch`
+- Phase 1: observed before the push: `kubectl kustomize` builds `apps/packages` (18 objects) and `apps/greengate-gates` (24); a server-side dry run creates the four proxy objects; wk-3 had 991 GiB free of 1905 GiB; the nginx image ships `/etc/ssl/certs/ca-certificates.crt`. The checks after the merge, which Phase 3 runs and the Resolution records: `cargo fetch`
   from a pod in `greengate-gates` through the proxy → crates arrive; a direct
   fetch of `static.crates.io` from the same pod fails.
 - Phase 2: the build job's image builds; `rustc --version` is `1.94.1` in the
