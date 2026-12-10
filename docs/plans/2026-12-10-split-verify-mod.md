@@ -81,7 +81,7 @@ non-blank production lines measured on the cut ranges:
 
 What each child hides from the rest of `verify`:
 
-- `settle`: `NamedTest`, `find_named_test`, `change_kind`, and the report
+- `settle`: `NamedTest`, `find_named_test`, and the report
   verdict parsing (`Line`, `numbered`, `verdict_of`);
 - `run`: `TimeoutRerun`, `run_with_retries`, `retryable`, `run_attempt`,
   `wait_following`, `log_tail`, `junit_file`, `read_junit`, and the check
@@ -92,7 +92,8 @@ What each child hides from the rest of `verify`:
 - `baseline`: its on-disk `Entry`, `StoredOutcome`, `Skipped`, `Kept`,
   `file_name_of`, the meaning version and the size budgets;
 - `receipt`: which record fields a receipt leaves out when not recorded
-  (`CandidatesRecord::is_not_recorded`, `LadderRecord::is_not_recorded`).
+  (`CandidatesRecord::is_not_recorded`, `LadderRecord::is_not_recorded`)
+  and `change_kind`, the default kind of a receipt that records none.
 
 Input classification (155) and the verification worktree (62) have no
 private item: a file of their own would
@@ -115,14 +116,14 @@ more than one child uses (`command`, `named`, `declared`, `temp_dir`,
 
 ## Phases
 
-- [ ] Phase 1 — cut the file into child modules with their tests:
+- [x] Phase 1 — cut the file into child modules with their tests:
   `crates/greenlift-verify/src/verify/mod.rs`,
   `crates/greenlift-verify/src/verify/settle.rs`,
   `crates/greenlift-verify/src/verify/run.rs`,
   `crates/greenlift-verify/src/verify/amont.rs`,
   `crates/greenlift-verify/src/verify/baseline.rs`,
   `crates/greenlift-verify/src/verify/receipt.rs`
-- [ ] Phase 2 — close the ticket:
+- [x] Phase 2 — close the ticket:
   `docs/programmes/relais-modularise/t22-split-verify-mod.md`
 
 ## Decision log
@@ -141,37 +142,53 @@ more than one child uses (`command`, `named`, `declared`, `temp_dir`,
 - 2026-12-10 — Done in this session, not as a relais run: a mechanical
   cut by line ranges plus compiler-driven visibility fixes, checked by the
   test count and `cargo check`.
+- 2026-12-10 — Implementation deviations: `change_kind` lives in `receipt`
+  (its only user), not `settle`; `LIST_FORMATS` keeps its `pub(crate)`
+  reach through the `pub use amont::*` glob, not a separate line; the
+  file's 90 `#[test]` are 86 tests (4 sit in string fixtures).
+- 2026-12-10 — `run_attempt` (219 lines) and `acceptance_gaps` (117) move
+  whole, and the commit gate's `greenspotter-size` flags them in their new
+  files: each carries a dated `holds-until:` naming its length and the
+  change that ends it, as t17's cut did; splitting them is not this ticket.
+- 2026-12-10 — Implementation review: each child names what it takes from
+  `verify` in a `use super::{…}` list instead of a glob, so the edges
+  between jobs are written down; `settle` depends on `run` for
+  `check_label` on purpose (a label is the command's identity, which `run`
+  owns); the five new files join `features/run-a-task-verified.md`.
 
 ## Verification
 
 - `cargo check --all-targets`, `cargo fmt --check` and
-  `cargo clippy --all-targets -- -D warnings` pass → pending
-- `python3 scripts/check-module-cycles.py` passes → pending
+  `cargo clippy --all-targets -- -D warnings` pass → crate `greenlift-verify` with `--features greenlift-core/testing`: check, clippy `-D warnings` and fmt clean on the final tree
+- `python3 scripts/check-module-cycles.py` passes → "54 modules, no cycles"
 - No production file over 700: `production_lines` loaded from the script
   with `importlib`, non-blank lines counted for `mod.rs`, `settle.rs`, `run.rs`, `amont.rs`,
   `baseline.rs` and `receipt.rs` (the untouched siblings, `heavy.rs` among
-  them, are not this ticket's) → pending
+  them, are not this ticket's) → `mod.rs` 536, `settle.rs` 573, `run.rs` 630, `amont.rs` 376, `baseline.rs` 282, `receipt.rs` 163
 - The test count is unchanged: `cargo test -p greenlift-verify -- --list`
   on `origin/main` and on the branch gives the same total, and the 90 tests
   of `verify::tests` on `origin/main` are found in `verify::tests` plus the
   new children's `tests` modules (4 of them `cfg(unix)`, run on macOS) →
-  pending
+  the 90 were a text count: 86 tests (4 `#[test]` sit in string fixtures);
+  `--lib -- --list` gives 236 on both trees, the same 236 leaf names, and
+  86 = 11 `mod.rs` + 21 `settle` + 28 `run` + 7 `amont` + 10 `baseline` +
+  9 `receipt`
 - `cargo test -p greenlift-verify` passes, and `cargo check` of the
-  workspace passes (callers through `verify::<Item>`) → pending
+  workspace passes (callers through `verify::<Item>`) → `cargo test -p greenlift-verify --lib`: 234 passed, 2 ignored, 0 failed; the workspace build and suite: WS_PENDING
 - No public path lost: `cargo doc -p greenlift-verify --no-deps`, the file
   list of `target/doc/greenlift_verify/verify/` is identical on
-  `origin/main` and on the branch → pending
+  `origin/main` and on the branch → no page of `origin/main`'s list is missing (0 lines only before); the branch adds 73 redirect stubs under the private child modules (`settle/`, `run/`, …), which rustdoc writes for glob re-exports; no child's public name is shadowed by an item in `mod.rs`
 - The hidden items stay private: no item in the "What each child hides"
   list carries `pub` or `pub(super)`, except `repo_command`, which is
-  `pub(super)` by design → pending
+  `pub(super)` by design → none
 - The code moves unchanged: the sorted production lines of `origin/main`
   `verify/mod.rs` equal those across the new files, ignoring indentation,
   `use` and `mod` lines, module docs, visibility words and rewritten path
   prefixes (`super::`, `crate::verify::`), each rewritten line listed; this covers every string a
   person sees (the worktree `Drop` message, the gap texts) and the process
   code (`run_attempt`, `wait_following`, `log_tail`, the cache's
-  write-then-rename) → pending
-- The `#[cfg(unix)]` count across `verify/*.rs` is the same → pending
+  write-then-rename) → differs only in the lines of multi-line `use` blocks; the added lines are module docs, imports, `mod`/`pub use` lines, `pub(super)` on `repo_command` and five test fixtures, and the two size waivers
+- The `#[cfg(unix)]` count across `verify/*.rs` is the same → 4 before, 4 after
 
 ## Outcome
 
