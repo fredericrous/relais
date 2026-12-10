@@ -2336,3 +2336,60 @@ fn session_start_skips_unrunnable_maps_and_names_the_proposed_ones() {
         "{context}"
     );
 }
+
+/// Commits `name` with `body` on the checked-out branch of `repo`.
+fn commit_file(repo: &Path, name: &str, body: &str) {
+    std::fs::write(repo.join(name), body).expect("write");
+    git(repo, &["add", name]);
+    git(
+        repo,
+        &[
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "-m",
+            name,
+        ],
+    );
+}
+
+#[test]
+fn a_prog_branch_whose_work_is_on_the_default_branch_holds_no_ticket() {
+    let world = World::new("merged-branch");
+    let alpha = world.root.join("alpha");
+    git(&alpha, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+
+    // A fresh claim: no commit of its own, still in flight.
+    git(&alpha, &["branch", "prog/demo/D"]);
+    assert_eq!(ids(&world.programme(&["frontier"]).stdout), ["B"]);
+
+    // Work on the branch that main does not hold: still in flight.
+    let current = text(
+        &git_command(&alpha)
+            .args(["branch", "--show-current"])
+            .output()
+            .expect("git")
+            .stdout,
+    );
+    let current = current.trim().to_string();
+    git(
+        &alpha,
+        &["checkout", "-q", "-b", "prog/demo/D-work", "prog/demo/D"],
+    );
+    commit_file(&alpha, "work.txt", "done\n");
+    git(&alpha, &["branch", "-f", "prog/demo/D", "HEAD"]);
+    git(&alpha, &["checkout", "-q", &current]);
+    assert_eq!(ids(&world.programme(&["frontier"]).stdout), ["B"]);
+
+    // Main lands the same change under another sha (a squash): ready again.
+    commit_file(&alpha, "work.txt", "done\n");
+    git(&alpha, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    assert_eq!(ids(&world.programme(&["frontier"]).stdout), ["B", "D"]);
+}

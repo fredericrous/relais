@@ -528,11 +528,17 @@ fn branch_tips(
             &remote,
         ],
     )?;
+    let base = origin_default(gate, repo)?;
     let mut tips: BTreeMap<String, i64> = BTreeMap::new();
     for line in printed.lines() {
         let Some((name, date)) = line.split_once('\t') else {
             continue;
         };
+        if let Some(base) = &base {
+            if branch_is_merged(gate, repo, base, name)? {
+                continue; // its work is on the default branch: it holds nothing
+            }
+        }
         let Some(id) = name
             .strip_prefix(&local)
             .or_else(|| name.strip_prefix(&remote))
@@ -550,6 +556,39 @@ fn branch_tips(
         *latest = (*latest).max(committed);
     }
     Ok(tips)
+}
+
+/// Whether the branch `rev` carries commits of its own whose work `base`
+/// already holds: merging it into `base` changes nothing, however the PR
+/// merged (a squash gives another sha). A branch with no commit of its own
+/// is a fresh claim, not a merged one. Offline: git alone, no `gh`. A git
+/// too old for `merge-tree --write-tree`, or a conflict, reads as not merged.
+fn branch_is_merged(
+    gate: &Gate,
+    repo: &Path,
+    base: &str,
+    rev: &str,
+) -> Result<bool, ProgrammeError> {
+    let ahead = answered(git_stdout(
+        gate,
+        repo,
+        &["rev-list", "--count", &format!("{base}..{rev}")],
+    ))?;
+    if !ahead.is_some_and(|n| n.trim().parse::<u64>().is_ok_and(|n| n > 0)) {
+        return Ok(false);
+    }
+    let merged = answered(git_stdout(
+        gate,
+        repo,
+        &["merge-tree", "--write-tree", base, rev],
+    ))?;
+    let tree = answered(git_stdout(
+        gate,
+        repo,
+        &["rev-parse", &format!("{base}^{{tree}}")],
+    ))?;
+    Ok(matches!((merged, tree), (Some(m), Some(t))
+        if m.lines().next().map(str::trim) == Some(t.trim())))
 }
 
 /// Where a programme is read from.
