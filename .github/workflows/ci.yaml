@@ -72,6 +72,7 @@ jobs:
       - run: python3 scripts/check-child-cycles.py crates/greenlift-ledger/src
       - run: python3 scripts/check-child-cycles.py crates/relais/src/runner
       - run: python3 scripts/check-child-cycles.py crates/relais/src/cli
+      - run: python3 scripts/check-child-cycles.py crates/relais/src/coordinator
       # The deletion check's pure logic, on fixtures (no cargo, no network).
       - run: python3 scripts/test_mutants_check.py
       # The CI platform scripts (classifier, plan, release guard), on

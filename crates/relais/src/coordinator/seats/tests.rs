@@ -1,5 +1,6 @@
 use super::*;
-use crate::coordinator::{answer_after_seats, Response};
+use crate::coordinator::connection::answer_after_seats;
+use crate::coordinator::Response;
 use crate::shared_state::fake::FakeState;
 use crate::shared_state::{LocalState, Slice};
 use greenlift_admission::admission::{
