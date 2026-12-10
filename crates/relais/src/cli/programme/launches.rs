@@ -176,9 +176,11 @@ fn row_text(row: &Row<'_>, now: i64) -> String {
 }
 
 pub(crate) fn launches_command(args: &LaunchesArgs<'_>) -> Result<CliOutcome, CliError> {
+    let gate = &relais::programme::gitgate::Gate::for_open_files();
     let store = claim_store()?;
     let now = now_unix();
-    let Loaded { state, .. } = claim_target_read(args.slug, args.dir, &store, now, args.fetch)?;
+    let Loaded { state, .. } =
+        claim_target_read(gate, args.slug, args.dir, &store, now, args.fetch)?;
     // An explicit `--driver` must be usable; the environment's may be absent.
     let caller = match args.driver {
         Some(_) => Some(writing_session(args.driver)?),
@@ -291,9 +293,10 @@ pub(crate) fn wait_command(
     dir: Option<&Path>,
     format: Format,
 ) -> Result<CliOutcome, CliError> {
+    let gate = &relais::programme::gitgate::Gate::for_open_files();
     let store = claim_store()?;
     let started_at = now_unix();
-    let Loaded { state, .. } = claim_target(slug, dir, &store, started_at)?;
+    let Loaded { state, .. } = claim_target(gate, slug, dir, &store, started_at)?;
     let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
     let launches = record::launches_dir(&state_dir);
     let unreadable = |cause: std::io::Error| CliError::Operational {

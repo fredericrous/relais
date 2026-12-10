@@ -360,6 +360,39 @@ pub fn own_session(command: Command) -> Command {
     imp::own_session(command)
 }
 
+/// The soft `RLIMIT_NOFILE` of this process: how many file descriptors it
+/// may hold. `None` when it is unlimited or the platform has none.
+pub fn soft_open_file_limit() -> Option<u64> {
+    #[cfg(unix)]
+    {
+        let mut limit = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        // SAFETY: `getrlimit` writes one `rlimit` through a valid pointer.
+        let read = unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) };
+        #[cfg_attr(
+            target_pointer_width = "64",
+            expect(
+                clippy::useless_conversion,
+                reason = "rlim_t is u64 here, narrower on some 32-bit targets"
+            )
+        )]
+        let soft = u64::from(limit.rlim_cur);
+        (read == 0 && limit.rlim_cur != libc::RLIM_INFINITY).then_some(soft)
+    }
+    #[cfg(not(unix))]
+    {
+        None
+    }
+}
+
+/// An EMFILE error, as a spawn past the open-file limit returns it.
+#[cfg(all(any(test, feature = "testing"), unix))]
+pub fn out_of_files_error() -> io::Error {
+    io::Error::from_raw_os_error(libc::EMFILE)
+}
+
 /// A fresh pseudo-terminal for the verification terminal tests: its master
 /// and its slave, neither made the caller's controlling terminal. Panics
 /// when the machine has none, so a test fails rather than skips.

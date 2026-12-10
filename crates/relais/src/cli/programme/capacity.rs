@@ -257,14 +257,15 @@ pub(crate) fn capacity_command(
     ready: Option<u32>,
     format: Format,
 ) -> Result<CliOutcome, CliError> {
+    let gate = &relais::programme::gitgate::Gate::for_open_files();
     let dir = match dir {
         Some(dir) => dir.to_path_buf(),
         None => std::env::current_dir().map_err(CliError::Cwd)?,
     };
-    let programme = resolve_dir(&dir, Fetch::LastFetch)?
-        .load()
+    let programme = resolve_dir(gate, &dir, Fetch::LastFetch)?
+        .load(gate)
         .map_err(programme_error)?;
-    let key = programme.claim_key().map_err(programme_error)?;
+    let key = programme.claim_key(gate).map_err(programme_error)?;
     let open = programme
         .tickets
         .values()

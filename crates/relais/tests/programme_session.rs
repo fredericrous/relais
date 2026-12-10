@@ -107,7 +107,11 @@ impl World {
     /// wrote one before `next` named a drive.
     fn handoff(&self, id: &str, session: &str) {
         let repo = self.repo();
-        let common = relais::programme::load::git_common_dir(&repo).expect("common dir");
+        let common = relais::programme::load::git_common_dir(
+            &relais::programme::gitgate::Gate::new(1),
+            &repo,
+        )
+        .expect("common dir");
         let key = relais::programme::claim::ClaimKey {
             repo_key: relais::programme::claim::repo_key(&common),
             slug: "p".to_string(),

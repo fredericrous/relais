@@ -198,6 +198,7 @@ fn forget_record(launches: &Path, session: &str) {
 
 // holds-until: 2027-03-01 — `launch` is split into its claim check, its record and its start once the fleet-orchestrator tickets settle
 pub(crate) fn launch_command(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliError> {
+    let gate = &relais::programme::gitgate::Gate::for_open_files();
     let driver = writing_session(args.driver).map_err(|error| match error {
         CliError::Usage { .. } => CliError::Usage {
             detail: "no driver session id: pass --driver <id>, or set RELAIS_SESSION_ID or CLAUDE_CODE_SESSION_ID".to_string(),
@@ -212,7 +213,7 @@ pub(crate) fn launch_command(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliErr
         dir: programme_dir,
         paused,
         ..
-    } = claim_target(slug, dir, &store, now)?;
+    } = claim_target(gate, slug, dir, &store, now)?;
     if !state.open.contains_key(id) {
         return Err(CliError::Usage {
             detail: format!(
@@ -228,8 +229,8 @@ pub(crate) fn launch_command(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliErr
     if let Some(held) = paused {
         return Ok(refuse_paused(&store, &state, slug, id, &driver, &held, now));
     }
-    let programme = resolve_dir(&programme_dir, Fetch::LastFetch)?
-        .load()
+    let programme = resolve_dir(gate, &programme_dir, Fetch::LastFetch)?
+        .load(gate)
         .map_err(programme_error)?;
     // `state.open` holds the id, read from this same programme, so the
     // ticket is there; `task` only guards a map changed between the reads.

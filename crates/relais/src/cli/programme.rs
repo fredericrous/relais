@@ -99,7 +99,7 @@ fn programme_error(error: ProgrammeError) -> CliError {
         ProgrammeError::Layout { .. } => CliError::Usage {
             detail: error.to_string(),
         },
-        ProgrammeError::Git { .. } => CliError::Operational {
+        ProgrammeError::Git { .. } | ProgrammeError::OutOfFiles { .. } => CliError::Operational {
             operation: "programme",
             cause: Box::new(error),
         },
@@ -297,17 +297,18 @@ pub(crate) fn frontier_command(
     format: Format,
     fetch: Fetch,
 ) -> Result<CliOutcome, CliError> {
-    let found = resolve_dir(dir, fetch)?;
+    let gate = &relais::programme::gitgate::Gate::for_open_files();
+    let found = resolve_dir(gate, dir, fetch)?;
     if let (Source::Ref(rev), true) = (&found.source, stderr_is_terminal()) {
         eprintln!("relais: reading {} from {rev}", dir.display());
     }
-    let programme = found.load().map_err(programme_error)?;
+    let programme = found.load(gate).map_err(programme_error)?;
     let now = now_unix();
     let standings = programme
-        .standings(view_store().as_ref(), now)
+        .standings(gate, view_store().as_ref(), now)
         .map_err(programme_error)?;
     let today = chrono::Local::now().date_naive();
-    let paused = programme.paused(today);
+    let paused = programme.paused(gate, today);
     let mut shown: Vec<(&Ticket, Option<Tip<'_>>)> = programme
         .tickets
         .values()
@@ -376,11 +377,12 @@ pub(crate) fn show_command(
     format: Format,
     fetch: Fetch,
 ) -> Result<CliOutcome, CliError> {
-    let found = resolve_dir(dir, fetch)?;
-    let programme = found.load().map_err(programme_error)?;
+    let gate = &relais::programme::gitgate::Gate::for_open_files();
+    let found = resolve_dir(gate, dir, fetch)?;
+    let programme = found.load(gate).map_err(programme_error)?;
     let now = now_unix();
     let standings = programme
-        .standings(view_store().as_ref(), now)
+        .standings(gate, view_store().as_ref(), now)
         .map_err(programme_error)?;
     let counts = analysis::counts(&standings);
     let blocked: Vec<(&Ticket, &Vec<String>)> = programme
@@ -569,6 +571,7 @@ pub(crate) fn check_command(
     fetch: Fetch,
     with_ref: Option<&str>,
 ) -> Result<CliOutcome, CliError> {
+    let gate = &relais::programme::gitgate::Gate::for_open_files();
     if let Some(rev) = with_ref {
         if rev.is_empty() || rev.starts_with('-') {
             return Err(CliError::Usage {
@@ -578,8 +581,8 @@ pub(crate) fn check_command(
             });
         }
     }
-    let found = resolve_dir(dir, fetch)?;
-    let programme = found.load().map_err(programme_error)?;
+    let found = resolve_dir(gate, dir, fetch)?;
+    let programme = found.load(gate).map_err(programme_error)?;
     let tag = ref_tag(&found.source);
     let mut problems = programme.problems();
     let duplicates = match with_ref {
@@ -588,11 +591,12 @@ pub(crate) fn check_command(
         // checkout's files, and git runs there, never in `dir`, which may
         // be absent on disk.
         Some(rev) => {
-            let located = load::locate(dir).map_err(programme_error)?;
+            let located = load::locate(gate, dir).map_err(programme_error)?;
             let own = load::branch_ticket_ids(&located.checkout, &located.slug)
                 .map_err(programme_error)?;
-            let from_ref = load::added_since_merge_base(&located.checkout, &located.slug, rev)
-                .map_err(programme_error)?;
+            let from_ref =
+                load::added_since_merge_base(gate, &located.checkout, &located.slug, rev)
+                    .map_err(programme_error)?;
             analysis::duplicate_ids(&own, Some((&from_ref, rev)), dir)
         }
         None => {
@@ -667,12 +671,71 @@ pub(crate) fn check_command(
 
 /// The directory `list` searches when `--root` is not given: the parent of
 /// the current repository's main checkout, else the working directory itself.
-pub(crate) fn default_root() -> Result<PathBuf, CliError> {
+pub(crate) fn default_root(gate: &relais::programme::gitgate::Gate) -> Result<PathBuf, CliError> {
     let cwd = std::env::current_dir().map_err(CliError::Cwd)?;
-    Ok(main_checkout(&cwd)
+    Ok(main_checkout(gate, &cwd)
         .ok()
         .and_then(|repo| repo.parent().map(Path::to_path_buf))
         .unwrap_or(cwd))
+}
+
+/// The directories a scan skipped because git ran out of file descriptors,
+/// even alone after the git gate drained: said in one summary on stderr,
+/// not one line each.
+#[derive(Default)]
+struct OutOfFiles(Vec<PathBuf>);
+
+impl OutOfFiles {
+    /// Keeps `dir` when `error` is git out of file descriptors; `false`
+    /// for any other error, which the caller reports as before.
+    fn took(&mut self, error: &ProgrammeError, dir: &Path) -> bool {
+        let took = error.is_out_of_files();
+        if took {
+            self.0.push(dir.to_path_buf());
+        }
+        took
+    }
+
+    /// [`OutOfFiles::took`] for a load that failed as a [`CliError`]: its
+    /// operational cause is the programme error.
+    fn took_cli(&mut self, error: &CliError, dir: &Path) -> bool {
+        match error {
+            CliError::Operational { cause, .. } => cause
+                .downcast_ref::<ProgrammeError>()
+                .is_some_and(|error| self.took(error, dir)),
+            CliError::Home(_)
+            | CliError::Cwd(_)
+            | CliError::Locate(_)
+            | CliError::Read { .. }
+            | CliError::Invalid { .. }
+            | CliError::Usage { .. }
+            | CliError::NoDataset { .. }
+            | CliError::Amend(_)
+            | CliError::AppendPolicy { .. }
+            | CliError::SharedStateAbsent { .. } => false,
+        }
+    }
+
+    fn extend(&mut self, dirs: &[PathBuf]) {
+        self.0.extend_from_slice(dirs);
+    }
+
+    fn any(&self) -> bool {
+        !self.0.is_empty()
+    }
+
+    /// The summary, once, when anything was skipped.
+    fn report(&self) {
+        if self.any() {
+            eprint!(
+                "{}",
+                relais::programme::gitgate::skipped_summary(
+                    &self.0,
+                    relais::programme::gitgate::soft_limit()
+                )
+            );
+        }
+    }
 }
 
 /// How many repositories `list` fetches at once.
@@ -716,8 +779,8 @@ fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> 
 /// [`FETCH_PARALLEL`] at once, and names each failure on stderr, in
 /// repository order, before anything else is printed (SPEC §31). A
 /// failure leaves the last fetch to be read and never changes the exit code.
-fn fetch_all(repos: &[PathBuf]) {
-    let with_origin: Vec<&PathBuf> = repos.iter().filter(|r| load::has_origin(r)).collect();
+fn fetch_all(gate: &relais::programme::gitgate::Gate, repos: &[PathBuf]) {
+    let with_origin: Vec<&PathBuf> = repos.iter().filter(|r| load::has_origin(gate, r)).collect();
     if with_origin.is_empty() {
         return;
     }
@@ -732,16 +795,29 @@ fn fetch_all(repos: &[PathBuf]) {
         eprintln!("relais: fetching {what} (--no-fetch skips)");
     }
     let failures: Vec<(usize, load::FetchFailure)> = par_map(&with_origin, |repo| {
-        load::fetch_origin(repo, load::FETCH_BACKSTOP)
+        load::fetch_origin(gate, repo, load::FETCH_BACKSTOP)
     })
     .into_iter()
     .enumerate()
     .filter_map(|(index, fetched)| fetched.err().map(|failure| (index, failure)))
     .collect();
+    let mut out_of_files = 0;
     for (index, failure) in &failures {
+        if failure.is_out_of_files() {
+            out_of_files += 1;
+            continue;
+        }
         eprintln!(
             "relais: {}: fetch failed ({failure}); reading the last fetch",
             with_origin[*index].display()
+        );
+    }
+    // Out of file descriptors is one cause for them all: one line.
+    if out_of_files > 0 {
+        eprintln!(
+            "relais: {out_of_files} of {} fetches failed: too many open files \
+             (raise ulimit -n); reading the last fetch",
+            with_origin.len()
         );
     }
     if !failures.is_empty() {
@@ -752,13 +828,17 @@ fn fetch_all(repos: &[PathBuf]) {
 /// Locates `dir`, fetches its repository unless told not to, resolves
 /// where to read it from (SPEC §31) and names on stderr what the
 /// resolution set aside or skipped.
-fn resolve_dir(dir: &Path, fetch: Fetch) -> Result<Found, CliError> {
-    let located = load::locate(dir).map_err(programme_error)?;
+fn resolve_dir(
+    gate: &relais::programme::gitgate::Gate,
+    dir: &Path,
+    fetch: Fetch,
+) -> Result<Found, CliError> {
+    let located = load::locate(gate, dir).map_err(programme_error)?;
     match fetch {
-        Fetch::Origin => fetch_all(std::slice::from_ref(&located.repo)),
+        Fetch::Origin => fetch_all(gate, std::slice::from_ref(&located.repo)),
         Fetch::LastFetch => {}
     }
-    let resolved = load::resolve(&located).map_err(programme_error)?;
+    let resolved = load::resolve(gate, &located).map_err(programme_error)?;
     for note in &resolved.notes {
         eprintln!("relais: {note}");
     }
@@ -791,29 +871,31 @@ pub(crate) fn list_command(
     format: Format,
     fetch: Fetch,
 ) -> Result<CliOutcome, CliError> {
+    let gate = &relais::programme::gitgate::Gate::for_open_files();
     let root = match root {
         Some(root) => root.to_path_buf(),
-        None => default_root()?,
+        None => default_root(gate)?,
     };
     // A repository that holds no programme anywhere, as of its last fetch,
     // is neither fetched nor read: most repositories under a root have none.
     let all = load::repositories(&root).map_err(programme_error)?;
-    let holds = par_map(&all, |repo| load::may_hold_programmes(repo));
+    let holds = par_map(&all, |repo| load::may_hold_programmes(gate, repo));
     let repos: Vec<PathBuf> = all
         .into_iter()
         .zip(holds)
         .filter_map(|(repo, holds)| holds.then_some(repo))
         .collect();
     match fetch {
-        Fetch::Origin => fetch_all(&repos),
+        Fetch::Origin => fetch_all(gate, &repos),
         Fetch::LastFetch => {}
     }
     let mut rows: Vec<ListRow> = Vec::new();
     let mut outcome = CliOutcome::Accepted;
     let mut found_all = Vec::new();
+    let mut out_of_files = OutOfFiles::default();
     for (repo, found) in repos
         .iter()
-        .zip(par_map(&repos, |repo| load::programmes_of(repo)))
+        .zip(par_map(&repos, |repo| load::programmes_of(gate, repo)))
     {
         match found {
             Ok(listed) => {
@@ -822,13 +904,16 @@ pub(crate) fn list_command(
                 }
                 // A programme that could not be selected fails the listing's
                 // status as the whole repository used to, but not its rows.
-                if !listed.unreadable.is_empty() {
+                if !listed.unreadable.is_empty() || !listed.out_of_files.is_empty() {
                     outcome = CliOutcome::OperationalFailure;
                 }
+                out_of_files.extend(&listed.out_of_files);
                 found_all.extend(listed.found);
             }
             Err(error) => {
-                eprintln!("relais: {}: {error}", repo.display());
+                if !out_of_files.took(&error, repo) {
+                    eprintln!("relais: {}: {error}", repo.display());
+                }
                 outcome = CliOutcome::OperationalFailure;
             }
         }
@@ -837,9 +922,9 @@ pub(crate) fn list_command(
     let now = now_unix();
     let today = chrono::Local::now().date_naive();
     let loaded_all = par_map(&found_all, |found| {
-        found.load().and_then(|programme| {
+        found.load(gate).and_then(|programme| {
             programme
-                .standings(store.as_ref(), now)
+                .standings(gate, store.as_ref(), now)
                 .map(|s| (programme, s))
         })
     });
@@ -860,15 +945,18 @@ pub(crate) fn list_command(
                     analysis::counts(&standings),
                     found.source.label().to_string(),
                     programme.map.status_label(),
-                    programme.paused(today),
+                    programme.paused(gate, today),
                 ));
             }
             Err(error) => {
-                eprintln!("relais: {}: {error}", dir.display());
+                if !out_of_files.took(&error, &dir) {
+                    eprintln!("relais: {}: {error}", dir.display());
+                }
                 outcome = CliOutcome::OperationalFailure;
             }
         }
     }
+    out_of_files.report();
     let out = match format {
         Format::Json => {
             let items: Vec<Value> = rows
@@ -1121,6 +1209,7 @@ fn skipped(
 type TicketRepos = BTreeMap<String, Vec<String>>;
 
 fn programme_state(
+    gate: &relais::programme::gitgate::Gate,
     found: &Found,
     store: &claim::Store,
     now: i64,
@@ -1134,12 +1223,12 @@ fn programme_state(
     CliError,
 > {
     use relais::programme::model::Status;
-    let programme = found.load().map_err(programme_error)?;
-    let paused = programme.paused(chrono::Local::now().date_naive());
+    let programme = found.load(gate).map_err(programme_error)?;
+    let paused = programme.paused(gate, chrono::Local::now().date_naive());
     let standings = programme
-        .standings(Some(store), now)
+        .standings(gate, Some(store), now)
         .map_err(programme_error)?;
-    let key = programme.claim_key().map_err(programme_error)?;
+    let key = programme.claim_key(gate).map_err(programme_error)?;
     let mut ready: Vec<&Ticket> =
         relais::programme::frontier::ready_tickets(&programme, &standings).collect();
     order_frontier(&mut ready, |ticket| ticket.due);
@@ -1203,16 +1292,18 @@ fn programme_state(
 /// The programme `slug` of the repository `dir` is inside (default: the
 /// current directory), as the claim commands read it.
 fn claim_target(
+    gate: &relais::programme::gitgate::Gate,
     slug: &str,
     dir: Option<&Path>,
     store: &claim::Store,
     now: i64,
 ) -> Result<Loaded, CliError> {
-    claim_target_read(slug, dir, store, now, Fetch::LastFetch)
+    claim_target_read(gate, slug, dir, store, now, Fetch::LastFetch)
 }
 
 /// [`claim_target`], fetching origin first when `fetch` says so.
 fn claim_target_read(
+    gate: &relais::programme::gitgate::Gate,
     slug: &str,
     dir: Option<&Path>,
     store: &claim::Store,
@@ -1224,14 +1315,14 @@ fn claim_target_read(
         None => std::env::current_dir().map_err(CliError::Cwd)?,
     };
     let relative = Path::new("docs").join("programmes").join(slug);
-    let main = main_checkout(&base).map_err(programme_error)?;
+    let main = main_checkout(gate, &base).map_err(programme_error)?;
     let candidates = [base.join(&relative), main.join(&relative)];
     let programme_dir = candidates
         .iter()
         .find(|candidate| candidate.is_dir())
         .unwrap_or(&candidates[1]);
-    let found = resolve_dir(programme_dir, fetch)?;
-    let (state, ticket_repos, map, paused) = programme_state(&found, store, now)?;
+    let found = resolve_dir(gate, programme_dir, fetch)?;
+    let (state, ticket_repos, map, paused) = programme_state(gate, &found, store, now)?;
     Ok(Loaded {
         state,
         ticket_repos,
@@ -1250,6 +1341,7 @@ pub(crate) fn claim_command(
     session: Option<&str>,
     contest: claim::Contest,
 ) -> Result<CliOutcome, CliError> {
+    let gate = &relais::programme::gitgate::Gate::for_open_files();
     let session = writing_session(session)?;
     let store = claim_store()?;
     let now = now_unix();
@@ -1260,7 +1352,7 @@ pub(crate) fn claim_command(
         map,
         paused,
         source,
-    } = claim_target(slug, dir, &store, now)?;
+    } = claim_target(gate, slug, dir, &store, now)?;
     if let Some(refusal) = map.claim_refusal() {
         eprintln!(
             "{}",
@@ -1746,17 +1838,21 @@ impl From<ProgrammeError> for MapFailure {
 /// `dir` (or its main checkout) when `dir` is in the claim's repository (by
 /// repo key); else under the repository path the claim recorded, when it
 /// holds the programme; else under that path's main checkout.
-fn session_map_dir(held: &claim::SessionClaim, dir: Option<&Path>) -> Result<PathBuf, MapFailure> {
+fn session_map_dir(
+    gate: &relais::programme::gitgate::Gate,
+    held: &claim::SessionClaim,
+    dir: Option<&Path>,
+) -> Result<PathBuf, MapFailure> {
     let relative = Path::new("docs").join("programmes").join(&held.key.slug);
     if let Some(dir) = dir {
-        let same_repo = load::git_common_dir(dir)
+        let same_repo = load::git_common_dir(gate, dir)
             .is_ok_and(|common| claim::repo_key(&common) == held.key.repo_key);
         if same_repo {
             let here = dir.join(&relative);
             if here.is_dir() {
                 return Ok(here);
             }
-            if let Ok(main) = main_checkout(dir) {
+            if let Ok(main) = main_checkout(gate, dir) {
                 let in_main = main.join(&relative);
                 if in_main.is_dir() {
                     return Ok(in_main);
@@ -1772,10 +1868,11 @@ fn session_map_dir(held: &claim::SessionClaim, dir: Option<&Path>) -> Result<Pat
     if here.is_dir() {
         return Ok(here);
     }
-    Ok(main_checkout(recorded)?.join(relative))
+    Ok(main_checkout(gate, recorded)?.join(relative))
 }
 
 fn session_map_view(
+    gate: &relais::programme::gitgate::Gate,
     held: &claim::SessionClaim,
     claimant: claim::Claimant,
     programme_dir: &Path,
@@ -1783,9 +1880,9 @@ fn session_map_view(
     fetch: Fetch,
     now: i64,
 ) -> Result<MapView, MapFailure> {
-    let found = resolve_dir(programme_dir, fetch)?;
-    let programme = found.load()?;
-    let standings = programme.standings(Some(store), now)?;
+    let found = resolve_dir(gate, programme_dir, fetch)?;
+    let programme = found.load(gate)?;
+    let standings = programme.standings(gate, Some(store), now)?;
     if !programme.tickets.contains_key(&held.id) {
         return Err(MapFailure::NotInMap {
             id: held.id.clone(),
@@ -1845,6 +1942,7 @@ pub(crate) fn session_command(
     format: Format,
     fetch: Fetch,
 ) -> Result<CliOutcome, CliError> {
+    let gate = &relais::programme::gitgate::Gate::for_open_files();
     let session = match writing_session(session) {
         Ok(session) => session,
         Err(CliError::Usage { .. }) => {
@@ -1883,8 +1981,8 @@ pub(crate) fn session_command(
     };
     let cwd = std::env::current_dir().ok(); // only locates the map: without it the claim's own path is tried
     let dir = dir.map(Path::to_path_buf).or(cwd);
-    let map = session_map_dir(&held, dir.as_deref()).and_then(|programme_dir| {
-        session_map_view(&held, claimant, &programme_dir, &store, fetch, now)
+    let map = session_map_dir(gate, &held, dir.as_deref()).and_then(|programme_dir| {
+        session_map_view(gate, &held, claimant, &programme_dir, &store, fetch, now)
     });
     match map {
         Ok(view) => {
@@ -1952,10 +2050,11 @@ pub(crate) fn release_command(
     dir: Option<&Path>,
     session: Option<&str>,
 ) -> Result<CliOutcome, CliError> {
+    let gate = &relais::programme::gitgate::Gate::for_open_files();
     let session = writing_session(session)?;
     let store = claim_store()?;
     let now = now_unix();
-    let Loaded { state, .. } = claim_target(slug, dir, &store, now)?;
+    let Loaded { state, .. } = claim_target(gate, slug, dir, &store, now)?;
     let repo = &state.repo;
     let retry = format!("relais programme release {slug} {id}{}", dir_argument(dir));
     let released = store
@@ -2021,6 +2120,7 @@ pub(crate) fn next_command(
     session: Option<&str>,
     format: Format,
 ) -> Result<CliOutcome, CliError> {
+    let gate = &relais::programme::gitgate::Gate::for_open_files();
     let from = from
         .map(|spec| {
             spec.split_once(':')
@@ -2032,13 +2132,13 @@ pub(crate) fn next_command(
         .transpose()?;
     let root = match root {
         Some(root) => root.to_path_buf(),
-        None => default_root()?,
+        None => default_root(gate)?,
     };
     let store = claim_store()?;
     let now = now_unix();
     let today = chrono::Local::now().date_naive();
     let all = load::repositories(&root).map_err(programme_error)?;
-    let holds = par_map(&all, |repo| load::may_hold_programmes(repo));
+    let holds = par_map(&all, |repo| load::may_hold_programmes(gate, repo));
     let repos: Vec<PathBuf> = all
         .into_iter()
         .zip(holds)
@@ -2046,20 +2146,24 @@ pub(crate) fn next_command(
         .collect();
     let mut load_failed = false;
     let mut founds = Vec::new();
+    let mut out_of_files = OutOfFiles::default();
     for (repo, listed) in repos
         .iter()
-        .zip(par_map(&repos, |repo| load::programmes_of(repo)))
+        .zip(par_map(&repos, |repo| load::programmes_of(gate, repo)))
     {
         match listed {
             Ok(listed) => {
                 for note in &listed.notes {
                     eprintln!("relais: {note}");
                 }
-                load_failed |= !listed.unreadable.is_empty();
+                load_failed |= !listed.unreadable.is_empty() || !listed.out_of_files.is_empty();
+                out_of_files.extend(&listed.out_of_files);
                 founds.extend(listed.found);
             }
             Err(error) => {
-                eprintln!("relais: {}: {error}", repo.display());
+                if !out_of_files.took(&error, repo) {
+                    eprintln!("relais: {}: {error}", repo.display());
+                }
                 load_failed = true;
             }
         }
@@ -2067,7 +2171,7 @@ pub(crate) fn next_command(
     let mut states = Vec::new();
     let mut not_runnable: BTreeMap<(String, String), Skipped> = BTreeMap::new();
     for (found, state) in founds.iter().zip(par_map(&founds, |found| {
-        programme_state(found, &store, now)
+        programme_state(gate, found, &store, now)
     })) {
         match state {
             Ok((state, _, map, paused)) => {
@@ -2083,11 +2187,14 @@ pub(crate) fn next_command(
                 states.push(state);
             }
             Err(error) => {
-                eprintln!("relais: {}: {error}", found.dir().display());
+                if !out_of_files.took_cli(&error, &found.dir()) {
+                    eprintln!("relais: {}: {error}", found.dir().display());
+                }
                 load_failed = true;
             }
         }
     }
+    out_of_files.report();
     let from_state = match from {
         Some((repo, slug)) => {
             let Some(position) = states

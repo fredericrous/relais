@@ -129,6 +129,7 @@ impl Ready {
 /// directories of programmes that could not even be selected, which are
 /// counted the same way, before the ones that failed to load.
 pub fn ready(
+    gate: &super::gitgate::Gate,
     found: Vec<Found>,
     unlisted: Vec<PathBuf>,
     claims: Option<&claim::Store>,
@@ -141,17 +142,18 @@ pub fn ready(
     let today = chrono::Local::now().date_naive();
     // Each load spawns several git processes (about 40 ms each); one thread
     // per programme keeps a repository with many programmes inside the
-    // session-start deadline. Results are read back in `found`'s order.
-    // holds-until: ~9 programmes, measured in decisions with 7 worktrees —
-    // a bounded pool once a repository holds enough programmes that one
-    // thread each outruns the session-start deadline
+    // session-start deadline. The git processes they start are bounded by
+    // the git gate (`super::gitgate`), sized from the open-file limit.
+    // Results are read back in `found`'s order.
     let loads: Vec<_> = std::thread::scope(|scope| {
         let handles: Vec<_> = found
             .iter()
             .map(|one| {
                 super::spawn_worker(scope, move || {
-                    one.load().and_then(|programme| {
-                        programme.standings(claims, now).map(|s| (programme, s))
+                    one.load(gate).and_then(|programme| {
+                        programme
+                            .standings(gate, claims, now)
+                            .map(|s| (programme, s))
                     })
                 })
             })
@@ -172,7 +174,7 @@ pub fn ready(
                     continue;
                 }
                 // A paused programme lists nothing ready, as one not runnable.
-                if programme.paused(today).is_some() {
+                if programme.paused(gate, today).is_some() {
                     continue;
                 }
                 if programme.handoff {

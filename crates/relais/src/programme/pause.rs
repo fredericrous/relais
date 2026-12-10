@@ -33,7 +33,12 @@ impl Held {
 
 /// `Some` while `pause` holds on `today`; `root` is the directory whose
 /// children are the repositories (the map's repository's parent).
-pub fn held(pause: &Pause, root: &Path, today: NaiveDate) -> Option<Held> {
+pub fn held(
+    gate: &super::gitgate::Gate,
+    pause: &Pause,
+    root: &Path,
+    today: NaiveDate,
+) -> Option<Held> {
     let held = |unreadable| Held {
         reason: pause.reason.clone(),
         until: pause.until.label(),
@@ -43,7 +48,7 @@ pub fn held(pause: &Pause, root: &Path, today: NaiveDate) -> Option<Held> {
         Until::Date(day) => (today < *day).then(|| held(None)),
         Until::Ticket { repo, slug, id } => {
             let path = format!("docs/programmes/{slug}/{id}.md");
-            match read_at_origin(&root.join(repo), &path) {
+            match read_at_origin(gate, &root.join(repo), &path) {
                 Err(why) => Some(held(Some(why))),
                 Ok(text) => match parse_ticket(id, &text).0 {
                     Some(ticket) if ticket.status == Status::Closed => None,
@@ -109,9 +114,31 @@ mod tests {
     fn a_day_holds_until_it_arrives() {
         let root = Path::new("/nonexistent");
         let p = pause("2026-12-20");
-        assert!(held(&p, root, day("2026-12-19")).is_some());
-        assert_eq!(held(&p, root, day("2026-12-20")), None);
-        assert_eq!(held(&p, root, day("2027-01-01")), None);
+        assert!(held(
+            &super::super::gitgate::Gate::new(4),
+            &p,
+            root,
+            day("2026-12-19")
+        )
+        .is_some());
+        assert_eq!(
+            held(
+                &super::super::gitgate::Gate::new(4),
+                &p,
+                root,
+                day("2026-12-20")
+            ),
+            None
+        );
+        assert_eq!(
+            held(
+                &super::super::gitgate::Gate::new(4),
+                &p,
+                root,
+                day("2027-01-01")
+            ),
+            None
+        );
     }
 
     #[test]
@@ -119,22 +146,48 @@ mod tests {
         let temp = greenlift_core::test_support::short_temp_dir("pause");
         repo_with_ticket(&temp, "other", "open");
         let p = pause("other:prog/t1");
-        let h = held(&p, &temp, day("2026-12-06")).unwrap();
+        let h = held(
+            &super::super::gitgate::Gate::new(4),
+            &p,
+            &temp,
+            day("2026-12-06"),
+        )
+        .unwrap();
         assert_eq!(h.unreadable, None);
         assert_eq!(h.line(), "wait (until other:prog/t1)");
         repo_with_ticket(&temp.join("two"), "other", "closed");
         let p = pause("other:prog/t1");
-        assert_eq!(held(&p, &temp.join("two"), day("2026-12-06")), None);
+        assert_eq!(
+            held(
+                &super::super::gitgate::Gate::new(4),
+                &p,
+                &temp.join("two"),
+                day("2026-12-06")
+            ),
+            None
+        );
     }
 
     #[test]
     fn an_unreadable_repository_or_ticket_holds_and_says_why() {
         let temp = greenlift_core::test_support::short_temp_dir("pause");
-        let missing = held(&pause("nowhere:prog/t1"), &temp, day("2026-12-06")).unwrap();
+        let missing = held(
+            &super::super::gitgate::Gate::new(4),
+            &pause("nowhere:prog/t1"),
+            &temp,
+            day("2026-12-06"),
+        )
+        .unwrap();
         assert!(missing.unreadable.is_some());
         assert!(missing.line().contains("cannot be read"));
         repo_with_ticket(&temp, "other", "closed");
-        let absent = held(&pause("other:prog/t9"), &temp, day("2026-12-06")).unwrap();
+        let absent = held(
+            &super::super::gitgate::Gate::new(4),
+            &pause("other:prog/t9"),
+            &temp,
+            day("2026-12-06"),
+        )
+        .unwrap();
         assert!(absent.unreadable.is_some());
     }
 }

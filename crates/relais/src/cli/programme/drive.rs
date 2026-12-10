@@ -268,6 +268,7 @@ fn first_line(ran: &std::io::Result<Ran>) -> String {
 /// One programme, one pass: the gate, then the steps in order. `report`
 /// holds what the pass did even when it ends in an error.
 fn pass(
+    gate: &relais::programme::gitgate::Gate,
     slug: &str,
     dir: &Path,
     args: &DriveArgs<'_>,
@@ -291,7 +292,7 @@ fn pass(
         paused,
         source,
         ..
-    } = claim_target_read(slug, Some(dir), &store, now, args.fetch)?;
+    } = claim_target_read(gate, slug, Some(dir), &store, now, args.fetch)?;
     let status = map.status();
     if !matches!(status, Some(MapStatus::Approved | MapStatus::Standing)) {
         report.skipped = Some(format!(
@@ -322,8 +323,8 @@ fn pass(
     report.own_dir = Some(own_dir.clone());
     let store_path = own_dir.join("events.json");
     let events = Store::read(&store_path).map_err(io_error)?;
-    let loaded = resolve_dir(&programme_dir, Fetch::LastFetch)?
-        .load()
+    let loaded = resolve_dir(gate, &programme_dir, Fetch::LastFetch)?
+        .load(gate)
         .map_err(programme_error)?;
     let repo_dir = loaded.repo_dir.clone();
     let day = relais::programme::orchestrator::today();
@@ -1193,11 +1194,16 @@ struct Target {
 /// first, approved before standing, then the programme idle longest. A
 /// repository or map that cannot be read is named in the returned
 /// problems, never dropped without a word.
-fn eligible(root: &Path, state_dir: &Path) -> Result<(Vec<Target>, Vec<String>), CliError> {
+fn eligible(
+    gate: &relais::programme::gitgate::Gate,
+    root: &Path,
+    state_dir: &Path,
+) -> Result<Eligible, CliError> {
     let mut found = Vec::new();
     let mut problems = Vec::new();
+    let mut skipped = Vec::new();
     for repo in load::repositories_with_programmes(root).map_err(programme_error)? {
-        match load::programmes_of(&repo) {
+        match load::programmes_of(gate, &repo) {
             Ok(listed) => {
                 if !listed.unreadable.is_empty() {
                     problems.extend(
@@ -1207,6 +1213,9 @@ fn eligible(root: &Path, state_dir: &Path) -> Result<(Vec<Target>, Vec<String>),
                             .map(|note| format!("{}: {note}", repo.display())),
                     );
                 }
+                // Skipped for lack of file descriptors: no note says so;
+                // the caller prints one summary for them all.
+                skipped.extend(listed.out_of_files);
                 found.extend(listed.found);
             }
             Err(error) => problems.push(format!("{}: {error}", repo.display())),
@@ -1217,7 +1226,7 @@ fn eligible(root: &Path, state_dir: &Path) -> Result<(Vec<Target>, Vec<String>),
     let today = chrono::Local::now().date_naive();
     let mut rows: Vec<(bool, bool, i64, Target)> = Vec::new();
     for one in found {
-        let programme = match one.load() {
+        let programme = match one.load(gate) {
             Ok(programme) => programme,
             Err(error) => {
                 problems.push(format!("{}: {error}", one.dir().display()));
@@ -1230,7 +1239,7 @@ fn eligible(root: &Path, state_dir: &Path) -> Result<(Vec<Target>, Vec<String>),
         if !matches!(status, MapStatus::Approved | MapStatus::Standing) {
             continue;
         }
-        let overdue = match programme.standings(Some(&store), now) {
+        let overdue = match programme.standings(gate, Some(&store), now) {
             Ok(standings) => programme.tickets.values().any(|ticket| {
                 standings
                     .get(&ticket.id)
@@ -1271,7 +1280,20 @@ fn eligible(root: &Path, state_dir: &Path) -> Result<(Vec<Target>, Vec<String>),
     rows.sort_by(|left, right| {
         (left.0, left.1, left.2, &left.3.label).cmp(&(right.0, right.1, right.2, &right.3.label))
     });
-    Ok((rows.into_iter().map(|row| row.3).collect(), problems))
+    Ok(Eligible {
+        targets: rows.into_iter().map(|row| row.3).collect(),
+        problems,
+        skipped,
+    })
+}
+
+/// The maps a `drive` call runs, the problems met finding them, and the
+/// directories skipped for lack of file descriptors.
+#[derive(Default)]
+struct Eligible {
+    targets: Vec<Target>,
+    problems: Vec<String>,
+    skipped: Vec<PathBuf>,
 }
 
 pub(crate) fn drive_command(args: &DriveArgs<'_>) -> Result<CliOutcome, CliError> {
@@ -1280,7 +1302,10 @@ pub(crate) fn drive_command(args: &DriveArgs<'_>) -> Result<CliOutcome, CliError
 
 /// The maps a `drive` call runs: the one named, else every eligible one,
 /// with the problems met while finding them.
-fn targets(args: &DriveArgs<'_>) -> Result<(Vec<Target>, Vec<String>), CliError> {
+fn targets(
+    gate: &relais::programme::gitgate::Gate,
+    args: &DriveArgs<'_>,
+) -> Result<Eligible, CliError> {
     let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
     Ok(match args.slug {
         Some(slug) => {
@@ -1293,16 +1318,19 @@ fn targets(args: &DriveArgs<'_>) -> Result<(Vec<Target>, Vec<String>), CliError>
                 slug: slug.to_string(),
                 dir,
             };
-            (vec![target], Vec::new())
+            Eligible {
+                targets: vec![target],
+                ..Eligible::default()
+            }
         }
         None => {
             let root = match args.root {
                 Some(root) => root.to_path_buf(),
                 None => std::env::var_os("RELAIS_PROGRAMME_ROOT")
                     .filter(|value| !value.is_empty())
-                    .map_or_else(default_root, |value| Ok(PathBuf::from(value)))?,
+                    .map_or_else(|| default_root(gate), |value| Ok(PathBuf::from(value)))?,
             };
-            eligible(&root, &state_dir)?
+            eligible(gate, &root, &state_dir)?
         }
     })
 }
@@ -1336,13 +1364,28 @@ pub(crate) fn drive_with(
     for kind in [EventKind::Done, EventKind::Held] {
         drive::model_for(kind, &env).map_err(model_error)?;
     }
-    let (targets, problems) = targets(args)?;
+    let gate = &relais::programme::gitgate::Gate::for_open_files();
+    let Eligible {
+        targets,
+        problems,
+        skipped,
+    } = targets(gate, args)?;
     interrupt::defer().map_err(io_error)?;
     let many = args.slug.is_none();
     let mut failed: Vec<String> = Vec::new();
     for problem in problems {
         eprintln!("relais: cannot drive {problem}");
         failed.push(problem);
+    }
+    if !skipped.is_empty() {
+        eprint!(
+            "{}",
+            relais::programme::gitgate::skipped_summary(
+                &skipped,
+                relais::programme::gitgate::soft_limit()
+            )
+        );
+        failed.push(format!("{} skipped for too many open files", skipped.len()));
     }
     let mut objects: Vec<Value> = Vec::new();
     let mut out = String::new();
@@ -1352,7 +1395,7 @@ pub(crate) fn drive_with(
         }
         let (slug, label) = (&target.slug, &target.label);
         let mut report = Report::default();
-        let failure = pass(slug, &target.dir, args, relais, &mut report).err();
+        let failure = pass(gate, slug, &target.dir, args, relais, &mut report).err();
         let prefix = if many {
             format!("{label}: ")
         } else {
