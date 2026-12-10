@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/relais-modularise/t23-split-coordinator-mod
 repos: [relais]
 adrs: [ADR-0089, ADR-0040, ADR-0080]
@@ -132,7 +132,7 @@ The cut is by line range (a script slices the ranges into new files), then
 `cargo check --all-targets` drives the imports.
 
 ## Phases
-- [ ] Phase 1: split, verify and close the ticket. Paths: `crates/relais/src/coordinator/mod.rs`, `crates/relais/src/coordinator/wire.rs`, `crates/relais/src/coordinator/election.rs`, `crates/relais/src/coordinator/connection.rs`, `crates/relais/src/coordinator/dispatch.rs`, `crates/relais/src/coordinator/loops.rs`, `crates/relais/src/coordinator/client.rs`, `crates/relais/src/coordinator/remote_gate.rs`, `crates/relais/src/coordinator/session.rs`, `crates/relais/src/coordinator/daemon.rs`, `crates/relais/src/coordinator/seats.rs` (the waiver), `crates/relais/src/coordinator/seats/tests.rs` (import paths), `Makefile`, `.github/workflows/ci.yaml`, `greengate.conf`, `AGENTS.md`, `docs/programmes/relais-modularise/t23-split-coordinator-mod.md`.
+- [x] Phase 1: split, verify and close the ticket. Paths: `crates/relais/src/coordinator/mod.rs`, `crates/relais/src/coordinator/wire.rs`, `crates/relais/src/coordinator/election.rs`, `crates/relais/src/coordinator/connection.rs`, `crates/relais/src/coordinator/dispatch.rs`, `crates/relais/src/coordinator/loops.rs`, `crates/relais/src/coordinator/client.rs`, `crates/relais/src/coordinator/remote_gate.rs`, `crates/relais/src/coordinator/session.rs`, `crates/relais/src/coordinator/daemon.rs`, `crates/relais/src/coordinator/seats.rs` (the waiver), `crates/relais/src/coordinator/seats/tests.rs` (import paths), `Makefile`, `.github/workflows/ci.yaml`, `greengate.conf`, `AGENTS.md`, `docs/programmes/relais-modularise/t23-split-coordinator-mod.md`.
 
 ## Decision log
 - 2026-12-10: fleet pack refreshed first (`chore(adr)`), as worktree-task
@@ -159,5 +159,39 @@ The cut is by line range (a script slices the ranges into new files), then
 - The saved list of top-level `pub`/`pub(crate)` names each resolves at `coordinator::` (a scratch `use` of each in a test compiled once, not committed).
 - `git diff origin/main --stat -- crates ':!crates/relais/src/coordinator'` → empty (no caller edited).
 - The ticket's Resolution lists every file under `coordinator/` with its `production_lines` count, and states that the one `holds-until:` waiver stays, with why.
+
+## Decision log (implementation)
+- 2026-12-10: `DEFAULT_LIMITS` moved to `daemon.rs`, its only reader (`effective_limits`); the plan had listed it among shared constants.
+- 2026-12-10: `START_TIMEOUT` moved to `daemon.rs`, also its only reader; the loops only name it in a comment.
+- 2026-12-10: `group_tick` and `answer_after_seats` are not re-exported: their only other callers are tests, and an unused re-export fails clippy `-D warnings`.
+- 2026-12-10: the moved tests are the method-tag and wire-shape tests (to `wire.rs`), the slow-request, shutting-down and slow-bind-group tests (to `connection.rs`), the idle-exit test (to `loops.rs`), `effective_limits` and the socket-path test (to `daemon.rs`), and the session tests (to `session.rs`). The absent-coordinator test stays in `mod.rs`: it uses the scenario helpers.
+- 2026-12-10: greenspotter's function-length warning (warn only) names `handle` (328), `serve` (169), `handle_connection` (159) and two `seats.rs` functions. They moved unchanged, so the answer is no change, with the reason in the PR.
+- 2026-12-10: `greengate trust` accepted the one added `child-cycles-coordinator` line of `greengate.conf`.
+- 2026-12-10: `features/admit-agents-under-limits.md` now owns `crates/relais/src/coordinator/` (it named only `mod.rs`), per the architect code review; not in Phase 1's Paths.
+- 2026-12-10: deliberate: the mod.rs test module keeps its own `process_alive` alias import (lang:rust delta, low); the glob import shadows it harmlessly, and a code change would need a third review pass.
+- 2026-12-10: deliberate: the reworded ci.yaml comment line runs past 72 columns (platform delta, low, cosmetic).
+- 2026-12-10: implementation review finding 4 (ten rule hits on lines moved unchanged) is filed to the repository inbox as a follow-up.
+
+## Verification (observed)
+| check | expected | actual |
+|---|---|---|
+| `check-child-cycles.py crates/relais/src/coordinator` | `CYCLES: none` | `CYCLES: none`; edges client: wire; connection: dispatch, loops, seats, wire; daemon: client, wire; dispatch, election, remote_gate: wire (remote_gate also client); loops: seats |
+| `check-module-cycles.py` | exit 0 | exit 0 |
+| per-file count through awk | exit 0, 11 lines | exit 0: mod 309, wire 353, election 56, connection 257, dispatch 332, loops 208, client 159, remote_gate 607, session 67, daemon 168, seats 909 (exempt, waiver) |
+| `cargo clippy --workspace --all-targets -- -D warnings` | clean | clean (exit 0); after the review fixes, `-p relais --all-targets` clean |
+| `cargo fmt --check` | clean | clean |
+| test list before/after | equal | 1451 and 1451; sorted leaf names diff exits 0 |
+| `cargo test -p relais --lib coordinator` | green | 76 passed (before the review fixes, which only narrow visibility and add an accessor; CI runs the full suite) |
+| saved public names resolve at `coordinator::` | all | all `pub` names and `REQUEST_TIMEOUT`, `GroupStore` compiled in a scratch test (not committed) |
+| no caller outside `coordinator/` edited | empty | `git diff origin/main...HEAD -- crates ':!crates/relais/src/coordinator'` empty |
+| moved code unchanged | only mod lines and the review fixes | normalised multiset diff on the final tree: nine `mod` lines, one rustfmt rewrap, `answer_after_seats` `pub(crate)`→`pub(super)`, the `Client::socket()` accessor and its one call site |
+| Windows | `test (windows-latest)` success | read at the merge from the PR's checks |
+
+## Implementation review
+- implementation-review: approve-with-changes, then approve-with-changes on the Delta; findings 1-3 and 5-6 fixed in the plan and Resolution, 4 filed as a follow-up (67k + 64k, 155 s + 81 s).
+- backend: approve, no findings (53k, 30 s).
+- lang:rust: approve-with-changes; five connection items made private, `answer_after_seats` narrowed, a `socket()` accessor added; the Delta's low finding is deliberate (59k + 22k).
+- architect: approve-with-changes, then approve on the Delta; feature map widened, accessor, narrowing (63k + 22k).
+- platform: approve-with-changes, then approve on the Delta; ci.yaml comment fixed; line length deliberate (43k + 16k).
 
 <!-- panel: repos=relais adds=contract reviewers=architect,backend,lang:rust,platform,po,tui,unix body-sha=37ee2b6e253f -->
