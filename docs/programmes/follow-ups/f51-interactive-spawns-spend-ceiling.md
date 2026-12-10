@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -19,3 +19,59 @@ An-t28 (2026-11-26): hook-admitted (interactive) agents settle at their reservat
 ## Answer looks like
 
 Two to four options with a recommendation (count them at settle from the session's usage, keep them out and say so in `relais status`, or a non-zero default reservation), ready for the person to pick.
+
+## Resolution
+
+gist: recommend B: keep hook-admitted spawns out of `[spending] per_day_micros` and name the gap where the ceiling prints; A (price `agent_transcript_path` at SubagentStop) is the build if the person wants them counted.
+
+2026-12-10. Three facts shape the options:
+
+- Two daily ceilings exist. `[spending] per_day_micros` (machine.toml) is
+  checked by the runner against `shared_state::node::daily_spent`: the
+  shared counter when one is fed, else `Ledger::spend_since`, which sums
+  `usage_events` only (`crates/greenlift-ledger/src/usage.rs:833`). The
+  orchestrator's ceiling (`RELAIS_ORCHESTRATOR_DAILY_CEILING_MICROS`,
+  USD 25) is measured by `cli/orchestrator.rs` `measure`, which imports
+  each launched and tick-run session with `import_session`, and that
+  import reads every `subagents/agent-*.jsonl` beside the main
+  transcript. So the spawns of a drive's ticket sessions are already
+  counted by the orchestrator ceiling. Only the machine ceiling misses
+  them, and it misses the interactive session's own main-thread tokens
+  too, not just its spawns.
+- The hook settles with `None` (`hook/respond.rs:452`), which books the
+  reservation, `dispatch_reserve_micros`, 0 by default
+  (`greenlift-policy/src/policy/mod.rs:2187`). The hook registers its run
+  with `budget_micros: None`, so a reservation refuses nothing (SPEC §23
+  "No money limit is enforced"). `relais coordinator status`'s
+  enforcement line already says spend is not capped for hook spawns. No
+  command prints `per_day_micros` today.
+- A cost source exists: every recorded `SubagentStop` payload carries
+  `agent_transcript_path` (`tests/fixtures/hooks*/…-SubagentStop.json`),
+  and `import_session` already prices such a file.
+
+Options, recommendation first:
+
+1. **B: keep them out, and say so.** The machine ceiling bounds relais's
+   own runs. Where it prints (the run-end `spend ceiling reached` line, the
+   `[spending]` doc in SPEC and docs/shared-state.md), state that
+   interactive sessions and their spawns are not counted. Drive spawns are
+   bounded by the orchestrator ceiling. Cost: docs and one line. It keeps
+   the counter-versus-ledger check honest, which shared-state.md asks for.
+2. **A: count them at settle from the agent's transcript.** At
+   `SubagentStop`, price `agent_transcript_path` with the import's pricer
+   and settle `settle_by_agent(.., Some(cost))`. With no daemon, book it
+   through `book_unmanaged_spend`. Then the counter and the machine ceiling
+   see real spawn cost. Costs: a transcript read and parse inside a hook
+   firing. Without a daemon the ledger fallback still misses it unless the
+   rows are also written as `usage_events`. And it is still half the
+   session: the parent's main-thread tokens stay out. Choose this if the
+   person runs on per-token billing and wants interactive work capped.
+3. **C: a non-zero default reservation.** It books a flat guess per spawn
+   onto the counter only. shared-state.md rejects this shape: it lifts the
+   counter and hides real undercounts. It still refuses nothing, because
+   the hook's run has no budget. Not recommended.
+
+The pick is the person's (`work.human-decisions-offer-options`). With B, a
+follow-up task writes the scope line. With A, a plan with its own test: a
+`SubagentStop` fixture with a priced transcript moves the counter by that
+cost.
