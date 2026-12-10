@@ -76,7 +76,7 @@ timeout), all of it a sleeping child.
 
 ## Phases
 
-- [ ] Phase 1 — widen and pin the test: `crates/relais/src/runner/tests/timeout_rerun.rs`
+- [x] Phase 1 — widen and pin the test: `crates/relais/src/runner/tests/timeout_rerun.rs`
 
 ## Decision log
 
@@ -94,16 +94,34 @@ timeout), all of it a sleeping child.
   the invariant (work < base timeout) with 5 s of margin and gives 2.5× the
   failing budget; 9 s against 10 s was cheaper but leaves 1 s between a
   correct and a vacuous test.
+- 2026-12-10 — The mutant row's expectation was wrong: leaving the base
+  in work changes nothing this test can see, since the attempt ceiling
+  ends the run before work is read again. Kept the mutant that the test
+  does kill (the base's commands clipped by work), because that is the
+  test's claim; the take-out already has its own unit test.
 
 ## Verification
 
 - Phase 1: shim 0.6 s/call, old test → red `Work` (observed above);
-  new test → green, 3 runs, work spent before the base recorded → <result>
-- Phase 1: shim 0.9 s/call, new test → work spent before the base recorded; the per-call cost at which 15 s runs out stated in the Decision log → <result>
-- Phase 1: no shim, new test → green → <result>
-- Phase 1: mutant, base's time left in work (temporarily skip the take-out in the `base_run` guard's Drop, not committed), new test → red `BudgetExhausted { cause: Work }` with the `on demand` step present → <result>
+  new test → green, 3 runs, work spent before the base recorded → green
+  3/3 (50.4–51.0 s); `worktree · setup` +5.4 s to `on demand` +15.9 s:
+  10.5 s of work before the base.
+- Phase 1: shim 0.9 s/call, new test → work spent before the base recorded; the per-call cost at which 15 s runs out stated in the Decision log → green; +7.9 s to +23.0 s,
+  about 15 s before the base. At 1.2 s/call red `Work` with no `on demand`
+  step, so 15 s runs out near 0.9 s/call (6 s ran out near 0.33).
+- Phase 1: no shim, new test → green → green, 22.3 s (was ~11 s); the
+  three timeout_rerun tests green; clippy `-D warnings` and fmt clean.
+- Phase 1: mutant, base's time left in work (temporarily skip the take-out in the `base_run` guard's Drop, not committed), new test → red `BudgetExhausted { cause: Work }` with the `on demand` step present → **stayed green**:
+  the attempt ceiling ends the run right after the base, so nothing reads
+  work again. The take-out is pinned by the unit test
+  `an_on_demand_base_draws_on_the_total_and_is_taken_out_of_work`.
+  Second mutant, the base's view drawing on work (`Draws::WorkAndTotal`
+  in `base_run`) → red `Blocked { BaselineUnrunnable }` ("timed out (20s
+  wall limit)" after 14 s), `on demand` step listed: the test's claim is
+  the clip, and it holds only while work < base timeout, now asserted.
 - Phase 1: Windows CI job `test (windows-latest)` green three times in a
   row on the PR (first run, then two job reruns), `conclusion` read each
-  time → <run/attempt ids>
+  time → observed after the push, on the PR's checks; the PR body lists the
+  three attempts.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=56c58bd206a9 -->
