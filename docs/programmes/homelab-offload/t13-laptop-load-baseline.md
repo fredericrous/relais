@@ -1,7 +1,7 @@
 +++
 type = "research"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -120,3 +120,60 @@ holds 47,274 rows, the last at epoch 1794175909. The closing session (the
 coverage and per-day table, the median load15, and the one-sentence target)
 has not been written. t08 and the Destination's "laptop load drops by the
 target" wait on it. No other work is needed first.
+
+## Resolution
+
+gist: baseline 2026-11-01..08: working-hours median load15 10.7 (p90 29.6) on 12 CPUs; target is median at most 6 and p90 at most 15, with relais-launched plus cargo CPU-seconds down 50% from 6.3k a day and runs that waited on a slot under 40% (from 82%) and median slot wait per run under 60 s (from about 85 s).
+
+The agent computed this on 2026-12-10 from `samples.tsv` (window epoch
+1793571060 to 1794175860) and the ledger's `check_timings`.
+
+- **Coverage:** 7,878 of 10,080 minutes sampled (78%); sleep made the gaps.
+  11-01 holds no working-hours sample (the sampler started that evening).
+- **Per day** (working hours 09:00-20:00 local; CPU-seconds from the
+  sampler, which under-counts short-lived children):
+
+  | Day | load15 median | load15 p90 | claude | cargo | node | relais-launched | other |
+  |---|---|---|---|---|---|---|---|
+  | 11-02 | 23 | 40 | 162.9k | 2.2k | 3.8k | 1.1k | 181.3k |
+  | 11-03 | 21 | 41 | 131.4k | 1.1k | 0.6k | 0.2k | 234.2k |
+  | 11-04 | 6 | 32 | 5.6k | 6.4k | 0 | 0 | 18.2k |
+  | 11-05 | 9 | 15 | 9.6k | 0.7k | 0 | 2.2k | 56.2k |
+  | 11-06 | 4 | 9 | 23.9k | 1.7k | 0.6k | 7.2k | 76.1k |
+  | 11-07 | 15 | 30 | 45.2k | 5.6k | 0.1k | 12.8k | 124.0k |
+  | 11-08 | 5 | 9 | 25.4k | 0.7k | 0.2k | 1.0k | 66.5k |
+  | all (pooled samples, with 11-01 evening in the CPU columns) | 10.7 | 29.6 | 410.9k | 18.4k | 5.2k | 25.4k | 764.8k |
+
+  The 11-01 and 11-08 CPU figures are partial days (11-01: claude 6.8k, cargo 0, node 4,
+  relais-launched 0.8k, other 8.3k).
+- **Checks and slot waits** (ledger, per local day of the run's first check;
+  check wall-seconds are the sum of `run_ms`; waits are the per-run maximum
+  `slot_wait_ms`):
+
+  | Day | Check wall-seconds | Runs | Runs that waited | Median wait per run |
+  |---|---|---|---|---|
+  | 11-01 | 20.4k | 16 | 16 | 676 s |
+  | 11-02 | 27.5k | 38 | 36 | 234 s |
+  | 11-03 | 6.8k | 12 | 12 | 178 s |
+  | 11-05 | 13.2k | 17 | 11 | 18 s |
+  | 11-06 | 24.6k | 36 | 28 | 53 s |
+  | 11-07 | 29.5k | 45 | 42 | 111 s |
+  | 11-08 | 0.4k | 23 | 8 | 0 s |
+
+  Across the window the median per-run maximum wait is about 85 s (189 runs: the 187 above plus 2 whose first check falls outside the table). 11-04 has no check rows. Admission wait still has no persisted figure.
+- **Reading:** the load is bursty, not constant: two days at a median of 21-23
+  and five between 4 and 15. relais-launched plus cargo is 43.8k of 1.22M
+  CPU-seconds (3.6%) and claude is 34%. Most CPU sits in `other`, and
+  relais-launched is under-attributed because only processes with a `relais`
+  ancestor count. So moving relais work alone cannot reach the load clauses
+  below; they are whole-laptop outcomes that also depend on claude sessions
+  (34%) and `other` (62%), which offload does not move. The slot-wait and
+  relais CPU clauses are the ones offload owns; the load clauses are the
+  laptop-level goal they are judged against.
+- **The target (the Destination quotes this):** the working-hours median of
+  load15 is at most 6 on 12 CPUs and its p90 at most 15 (baseline 10.7 and
+  29.6), relais-launched plus cargo CPU-seconds per day are down 50% from the
+  baseline's 6.3k a day, and runs that waited on a slot fall from 153 of 187
+  (82%) in the window to under 40%, with a median wait per run under 60 s (baseline about 85 s).
+  Measure it again with the same sampler (`~/.local/share/laptop-load/sample.py`)
+  over 7 days after placement is on.
