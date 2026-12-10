@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f45-slot-wait-heartbeat-and-prejoin-row
 repos: [relais]
 adrs: [ADR-0015]
@@ -146,6 +146,16 @@ apart from a stall or a ceiling, not from a poll failure after joining (`LineEnd
   `"end":"io_error"` → observed: passes, exactly one such row
 - Phase 1: `cargo test -p greenlift-verify verify::heavy` → the two new cases run and pass, and no existing assertion was changed except the cancel test's added events check and the pre-join test's added journal check → observed: 74 passed, 0 failed with plain `cargo test -p greenlift-verify` after the dev-dependency; `cargo clippy -p greenlift-verify --all-targets -- -D warnings` clean
 
+## Implementation review
+
+- implementation-review (opus): approve-with-changes → delta approve; fixed same-line `let _` reasons (blocking), plain `-p` rerun, Behaviour texts, vacuous events check; 68k, 104 s + 18 s.
+- lang:rust (sonnet): approve-with-changes → delta approve; one heartbeat call, comment wording, events check fixed; 66k, 37 s + 11 s.
+- backend (sonnet): approve; events-check low fixed with the others; 46k, 37 s.
+- unix (sonnet, extra profile per backend#7): approve; changelog note narrowed to the in-wait lines; 36k, 35 s.
+- deliberate: the dropped later beat keeps its reason in the comment above the call (implementation-review delta low #5).
+
 ## Outcome
+
+Shipped: one `host_slot_wait_heartbeat_failed` warning per wait on an `Err` or `known: false` beat, and a `deferred`/`io_error` journal row for a pre-join lock failure; greenlift-verify now declares the `testing` feature its tests use. Surprise: the pre-commit clippy builds the crate alone, and that had been broken since the crate cut.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=d59e3d610a67 -->
