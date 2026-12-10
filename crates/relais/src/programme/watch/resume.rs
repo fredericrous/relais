@@ -237,17 +237,11 @@ pub enum Action {
         reason: String,
         cwd: Option<String>,
     },
-    /// A resume an earlier tick started exited non-zero (f68): read from
-    /// the `.exit` file its detaching shell wrote.
-    ResumeExited {
-        session: String,
-        code: i32,
-        root: bool,
-        /// The resume's stderr file, `<stem>.err`.
-        err: PathBuf,
-        /// The session's working directory, when its transcript gives one.
-        cwd: Option<String>,
-    },
+    /// A driver's resume an earlier tick started exited non-zero (f68):
+    /// read from the `.exit` file its detaching shell wrote.
+    ResumeExited(Ended),
+    /// A root session's resume exited non-zero (f68).
+    RootResumeExited(Ended),
 }
 
 impl Action {
@@ -315,26 +309,8 @@ impl Action {
                 "held wait {session}: run {run} held: {reason}; once its process ends, resume it with: {}",
                 super::roots::resume_command(session, cwd.as_deref())
             ),
-            Self::ResumeExited {
-                session,
-                code,
-                root,
-                err,
-                cwd,
-            } => {
-                // `$?` is 128 + the signal's number for a killed process, and
-                // also what a plain `exit 143` gives: a hint, not a fact.
-                let how = match code {
-                    129..=192 => format!("exited {code} (likely signal {})", code - 128),
-                    _ => format!("exited {code}"),
-                };
-                format!(
-                    "failed {}{session}: its resume {how} (see {}); resume it with: {}",
-                    if *root { "root " } else { "" },
-                    err.display(),
-                    super::roots::resume_command(session, cwd.as_deref())
-                )
-            }
+            Self::ResumeExited(ended) => ended.line(""),
+            Self::RootResumeExited(ended) => ended.line("root "),
         }
     }
 
@@ -437,12 +413,40 @@ pub fn prune(watch: &Path, now: i64) {
 }
 
 /// A resume an earlier tick started, now ended non-zero: its session, its
-/// exit status and its stderr file.
+/// exit status, its stderr file and, once the CLI found it in the session's
+/// transcript, its working directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ended {
     pub session: String,
     pub code: i32,
+    /// The resume's stderr file, `<stem>.err`.
     pub err: PathBuf,
+    pub cwd: Option<PathBuf>,
+}
+
+impl Ended {
+    /// The `failed` line; `whose` is `""` for a driver, `"root "` for a
+    /// root session.
+    fn line(&self, whose: &str) -> String {
+        let Self {
+            session,
+            code,
+            err,
+            cwd,
+        } = self;
+        // `$?` is 128 + the signal's number for a killed process, and also
+        // what a plain `exit 143` gives: a hint, not a fact.
+        let how = match code {
+            129..=192 => format!("exited {code} (likely signal {})", code - 128),
+            _ => format!("exited {code}"),
+        };
+        let cwd = cwd.as_ref().map(|cwd| cwd.to_string_lossy());
+        format!(
+            "failed {whose}{session}: its resume {how} (see {}); resume it with: {}",
+            err.display(),
+            super::roots::resume_command(session, cwd.as_deref())
+        )
+    }
 }
 
 /// The ended resumes under `dir` that exited non-zero, each returned once
@@ -453,6 +457,10 @@ pub struct Ended {
 /// left for the next tick; content that is not a number is renamed and
 /// returned by no one; a stem that is not `<session>-<digits>` is not ours
 /// and is left for [`prune`].
+///
+/// The rename comes before the caller's `actions.log` append, so a failed
+/// append leaves the line on stderr alone (`launchd.err` under the job):
+/// logged at most once, the trade for logging it once across two ticks.
 pub fn ended_resumes(dir: &Path) -> Vec<Ended> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
@@ -469,7 +477,9 @@ pub fn ended_resumes(dir: &Path) -> Vec<Ended> {
         let Some((session, secs)) = stem.rsplit_once('-') else {
             continue;
         };
-        if session.is_empty() || secs.is_empty() || !secs.bytes().all(|b| b.is_ascii_digit()) {
+        // The session goes into a printed command: a UUID or not ours.
+        if !super::is_uuid(session) || secs.is_empty() || !secs.bytes().all(|b| b.is_ascii_digit())
+        {
             continue;
         }
         // Not `record::read_exit`: it answers `None` both for an empty file
@@ -490,14 +500,22 @@ pub fn ended_resumes(dir: &Path) -> Vec<Ended> {
 /// `.exit.read`: `None` when another tick took it first (the rename fails),
 /// when the status is 0, or when `text` is not a number.
 fn take(path: &Path, session: &str, text: &str) -> Option<Ended> {
-    // `NotFound`: another tick took it. Anything else: the next tick
-    // tries again.
-    std::fs::rename(path, path.with_extension("exit.read")).ok()?;
+    match std::fs::rename(path, path.with_extension("exit.read")) {
+        Ok(()) => {}
+        // Another tick took it.
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
+        Err(error) => {
+            // Said each tick until it is fixed; the file stays for a retry.
+            eprintln!("relais: could not take {}: {error}", path.display());
+            return None;
+        }
+    }
     let code = text.trim().parse::<i32>().ok().filter(|code| *code != 0)?;
     Some(Ended {
         session: session.to_string(),
         code,
         err: path.with_extension("err"),
+        cwd: None,
     })
 }
 
@@ -725,6 +743,7 @@ mod tests {
     }
 
     const UUID: &str = "0d6c4a2e-1f3b-4c5d-8e9f-a0b1c2d3e4f5";
+    const UUID2: &str = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
 
     #[test]
     fn an_ended_resume_is_read_once_and_only_a_non_zero_one_is_returned() {
@@ -735,10 +754,11 @@ mod tests {
             path
         };
         let failed = file(&format!("{UUID}-1.exit"), "1\n");
-        let clean = file("aa-bb-2.exit", "0\n");
-        let writing = file("cc-dd-3.exit", "");
-        let junk = file("ee-ff-4.exit", "x\n");
+        let clean = file(&format!("{UUID2}-2.exit"), "0\n");
+        let writing = file(&format!("{UUID2}-3.exit"), "");
+        let junk = file(&format!("{UUID2}-4.exit"), "x\n");
         let not_ours = file("notes.exit", "1\n");
+        let unsafe_name = file("a;b-5.exit", "1\n");
         let ended = ended_resumes(&dir);
         assert_eq!(
             ended,
@@ -746,6 +766,7 @@ mod tests {
                 session: UUID.into(),
                 code: 1,
                 err: dir.join(format!("{UUID}-1.err")),
+                cwd: None,
             }]
         );
         for taken in [&failed, &clean, &junk] {
@@ -754,6 +775,10 @@ mod tests {
         }
         assert!(writing.exists(), "an empty file is left for the next tick");
         assert!(not_ours.exists(), "a stem with no `-<digits>` is not ours");
+        assert!(
+            unsafe_name.exists(),
+            "a session that is no UUID is not ours"
+        );
         assert_eq!(ended_resumes(&dir), Vec::new(), "each is returned once");
         assert_eq!(ended_resumes(&dir.join("missing")), Vec::new());
     }
@@ -770,12 +795,18 @@ mod tests {
 
     #[test]
     fn a_failed_resume_line_names_its_err_file_and_its_resume() {
-        let exited = |code, root, cwd: Option<&str>| Action::ResumeExited {
+        let ended = |code, cwd: Option<&str>| Ended {
             session: UUID.into(),
             code,
-            root,
             err: PathBuf::from(format!("/s/watch/resumes/{UUID}-1.err")),
-            cwd: cwd.map(str::to_string),
+            cwd: cwd.map(PathBuf::from),
+        };
+        let exited = |code, root, cwd| {
+            if root {
+                Action::RootResumeExited(ended(code, cwd))
+            } else {
+                Action::ResumeExited(ended(code, cwd))
+            }
         };
         assert_eq!(
             log_line(NOW, "-", &exited(1, false, None), &[]),

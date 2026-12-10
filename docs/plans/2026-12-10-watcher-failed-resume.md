@@ -59,7 +59,7 @@ unresumed (Decision log).
   `*.exit` file in those two directories (new `rules::ended_resumes`):
   - the session is the stem up to its last `-` (`rsplit_once`; session ids
     contain `-`), the tail must be digits; the status is parsed with
-    `record::read_exit`;
+    `record::read_exit`; (as built: `read_to_string`, and the session must be a UUID);
   - unreadable or empty (the shell is mid-write): left for the next tick;
   - a status: the file is renamed `<stem>.exit.read`, and an action is
     emitted only when that rename returns `Ok`; `NotFound` means a
@@ -71,7 +71,8 @@ unresumed (Decision log).
     printed on stderr and logged:
     `failed <session>: its resume exited <code> (see <stem>.err); resume it with: <command>`
     (`failed root <session>: …` for a root; a status above 128 reads
-    `was killed by signal <code-128>` instead of `exited <code>`). The
+    `was killed by signal <code-128>` instead of `exited <code>`; as built:
+    `exited <code> (likely signal <n>)`, codex #2). The
     command is `roots::resume_command`, with `cd <cwd> &&` when the
     session's transcript gives a directory. Slug `-`, `tickets=-`: the stem
     does not carry the programme. A status 0 is renamed silently.
@@ -107,11 +108,11 @@ unresumed (Decision log).
 
 | Check | Input | Expected | Actual |
 |---|---|---|---|
-| unit | resumes dir with `<uuid>-1.exit`=`1`, `<uuid2>-2.exit`=`0`, `<uuid3>-3.exit` empty, `<uuid4>-4.exit`=`x` | one `ResumeExited` for uuid, code 1; 1, 2 and 4 renamed `.exit.read`; 3 kept | as expected: `an_ended_resume_is_read_once_and_only_a_non_zero_one_is_returned` passes |
+| unit | resumes dir with `<uuid>-1.exit`=`1`, `<uuid2>-2.exit`=`0`, `<uuid2>-3.exit` empty, `<uuid2>-4.exit`=`x` (as built; also `notes.exit` and `a;b-5.exit`, both left) | one `ResumeExited` for uuid, code 1; 1, 2 and 4 renamed `.exit.read`; 3 kept | as expected: `an_ended_resume_is_read_once_and_only_a_non_zero_one_is_returned` passes |
 | unit | the file renamed away between the read and the rename (another tick took it) | no action | as expected: `a_file_another_tick_took_first_is_returned_by_no_one` (`take` seam) passes |
 | unit | `ResumeExited` lines: code 1, code 143, root with a cwd | `… - failed <uuid>: its resume exited 1 (see …err); resume it with: claude --resume <uuid> tickets=-`; `was killed by signal 15`; `failed root …: … cd '/w' && claude --resume …` | as expected, with the signal written `exited 143 (likely signal 15)` (codex #2): `a_failed_resume_line_names_its_err_file_and_its_resume` passes |
 | unit | `prune` with an 8-day-old `roots/resumes/x-1.exit.read` | deleted: `pruning_sweeps_the_root_resumes_too` passes |
-| piped | `RELAIS_STATE_DIR`, `HOME` and `CLAUDE_CONFIG_DIR` scratch, `RELAIS_LAUNCHER=/usr/bin/false`, planted `resumes/<uuid>-1.exit`=`2` and `roots/resumes/<uuid2>-1.exit`=`143`, `relais programme watch --all --resume` | stderr and `actions.log` hold both failed lines; a second run adds nothing | as expected: statuses 2 and 143 logged once each with full `.err` paths, the 0 renamed silently, run 2 added no line, both exits 0 |
+| piped | `RELAIS_STATE_DIR`, `HOME` and `CLAUDE_CONFIG_DIR` scratch, `RELAIS_LAUNCHER=/usr/bin/false`, planted `resumes/<uuid>-1.exit`=`2` and `roots/resumes/<uuid2>-1.exit`=`143`, `relais programme watch --all --resume` | stderr and `actions.log` hold both failed lines; a second run adds nothing | as expected: statuses 2 and 143 logged once each with full `.err` paths, a third planted `<uuid2>-2.exit`=`0` renamed silently, run 2 added no line, both exits 0 |
 
 ## Implementation review
 

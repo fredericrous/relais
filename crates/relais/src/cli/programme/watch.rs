@@ -441,30 +441,19 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
 /// One `failed` action per resume, a driver's or a root session's, that
 /// exited non-zero since the last tick; each is returned once.
 fn exited_resumes(host: &Host, watch_dir: &Path) -> Vec<Action> {
-    [
-        (rules::resumes_dir(watch_dir), false),
-        (rules::root_resumes_dir(watch_dir), true),
-    ]
-    .into_iter()
-    .flat_map(|(dir, root)| {
-        rules::ended_resumes(&dir)
-            .into_iter()
-            .map(move |ended| (ended, root))
-    })
-    .map(|(ended, root)| {
-        let cwd = host
+    let with_cwd = |mut ended: rules::Ended| {
+        ended.cwd = host
             .transcript(&ended.session)
-            .and_then(|transcript| host.cwd(&ended.session, &transcript))
-            .map(|cwd| cwd.to_string_lossy().into_owned());
-        Action::ResumeExited {
-            session: ended.session,
-            code: ended.code,
-            root,
-            err: ended.err,
-            cwd,
-        }
-    })
-    .collect()
+            .and_then(|transcript| host.cwd(&ended.session, &transcript));
+        ended
+    };
+    let drivers = rules::ended_resumes(&rules::resumes_dir(watch_dir))
+        .into_iter()
+        .map(|ended| Action::ResumeExited(with_cwd(ended)));
+    let roots = rules::ended_resumes(&rules::root_resumes_dir(watch_dir))
+        .into_iter()
+        .map(|ended| Action::RootResumeExited(with_cwd(ended)));
+    drivers.chain(roots).collect()
 }
 
 /// The resumes the kill switch holds back, reported once per change: a
