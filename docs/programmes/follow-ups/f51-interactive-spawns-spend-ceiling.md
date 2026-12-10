@@ -35,16 +35,18 @@ gist: recommend B: keep hook-admitted spawns out of `[spending] per_day_micros` 
   each launched and tick-run session with `import_session`, and that
   import reads every `subagents/agent-*.jsonl` beside the main
   transcript. So the spawns of a drive's ticket sessions are already
-  counted by the orchestrator ceiling. Only the machine ceiling misses
-  them, and it misses the interactive session's own main-thread tokens
-  too, not just its spawns.
+  counted by the orchestrator ceiling. A person's own session outside a
+  drive is not among those, so both ceilings miss it. The machine ceiling
+  misses every hook spawn, and it misses an interactive session's own
+  main-thread tokens too, not just its spawns.
 - The hook settles with `None` (`hook/respond.rs:452`), which books the
   reservation, `dispatch_reserve_micros`, 0 by default
   (`greenlift-policy/src/policy/mod.rs:2187`). The hook registers its run
   with `budget_micros: None`, so a reservation refuses nothing (SPEC §23
   "No money limit is enforced"). `relais coordinator status`'s
   enforcement line already says spend is not capped for hook spawns. No
-  command prints `per_day_micros` today.
+  command reports the configured ceiling before it is reached; it is
+  printed only in the stop lines.
 - A cost source exists: every recorded `SubagentStop` payload carries
   `agent_transcript_path` (`tests/fixtures/hooks*/…-SubagentStop.json`),
   and `import_session` already prices such a file.
@@ -53,8 +55,10 @@ Options, recommendation first:
 
 1. **B: keep them out, and say so.** The machine ceiling bounds relais's
    own runs. Where it prints (the run-end `spend ceiling reached` line, the
-   `[spending]` doc in SPEC and docs/shared-state.md), state that
-   interactive sessions and their spawns are not counted. Drive spawns are
+   review refusal `the spend ceiling was reached before the review could be
+   dispatched` in `runner/review/engine.rs`, the `[spending]` doc in SPEC
+   and docs/shared-state.md), state that a person's sessions outside a
+   drive, and every interactive spawn, are not counted. Drive spawns are
    bounded by the orchestrator ceiling. Cost: docs and one line. It keeps
    the counter-versus-ledger check honest, which shared-state.md asks for.
 2. **A: count them at settle from the agent's transcript.** At
@@ -62,8 +66,11 @@ Options, recommendation first:
    and settle `settle_by_agent(.., Some(cost))`. With no daemon, book it
    through `book_unmanaged_spend`. Then the counter and the machine ceiling
    see real spawn cost. Costs: a transcript read and parse inside a hook
-   firing. Without a daemon the ledger fallback still misses it unless the
-   rows are also written as `usage_events`. And it is still half the
+   firing. Settling on the counter alone, with or without a daemon, is the
+   shape shared-state.md rejects: the counter rises with no `usage_events`
+   row behind it, so `relais counter` reads `counter_above_ledger`. A must
+   also write the spawn's priced rows as `usage_events`, and the no-daemon
+   ledger fallback needs those rows too. And it is still half the
    session: the parent's main-thread tokens stay out. Choose this if the
    person runs on per-token billing and wants interactive work capped.
 3. **C: a non-zero default reservation.** It books a flat guess per spawn
