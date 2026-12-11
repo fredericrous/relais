@@ -16,6 +16,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use super::plan_holder;
+
 mod claude_code;
 pub mod record;
 pub use claude_code::{ClaudeCode, Resume};
@@ -106,6 +108,9 @@ fn format_uuid_v4(mut bytes: [u8; 16]) -> String {
 pub struct BriefFacts<'a> {
     /// The main checkout of the map's repository.
     pub repo_path: &'a Path,
+    /// The repository's name, as `relais programme claim` passes it to
+    /// [`plan_holder::ticket_key`]: the brief's `ticket:` key is that key.
+    pub repo: &'a str,
     pub slug: &'a str,
     pub id: &'a str,
     /// The ticket's `type`.
@@ -115,11 +120,12 @@ pub struct BriefFacts<'a> {
 }
 
 /// The prompt a ticket session starts on: where its ticket and map are,
-/// who it is and who drives it, which protocol it follows, and the one
-/// line it must end with.
+/// who it is and who drives it, which protocol it follows, the plan commit
+/// the push guards know its ticket by, and the one line it must end with.
 pub fn brief(facts: &BriefFacts<'_>) -> String {
     let BriefFacts {
         repo_path,
+        repo: repo_name,
         slug,
         id,
         kind,
@@ -127,6 +133,7 @@ pub fn brief(facts: &BriefFacts<'_>) -> String {
         driver,
     } = facts;
     let repo = repo_path.display();
+    let ticket = plan_holder::ticket_key(repo_name, slug, id);
     let heading = TICKET_PROTOCOL_HEADING.trim_start_matches('#').trim();
     format!(
         "You are a ticket agent in a relais programme drive, started by `relais programme launch` as your own session. \
@@ -134,7 +141,9 @@ Do ticket {id} of programme {slug} (repo {repo}). Read it with: git -C {repo} sh
 and the map's Destination and Notes in docs/programmes/{slug}/map.md.\n\n\
 Your session id is {session}; the driver's is {driver}. The driver claimed the ticket and handed the claim to your session: \
 a `relais programme claim` you run refreshes it. Never pass --steal, do not enter plan mode, and do not touch the map's Handoff or any other ticket.\n\n\
-Follow the \"{heading}\" section of the relais `programme` skill for a {kind} ticket, on the branch prog/{slug}/{id}.\n\n\
+Follow the \"{heading}\" section of the relais `programme` skill for a {kind} ticket, on the branch prog/{slug}/{id}. \
+When the ticket changes code or config, the first commit is the plan `docs/plans/<date>-<slug>.md` with `ticket: {ticket}` in its front matter: \
+the push guards recognise the ticket only by it.\n\n\
 End your final answer with exactly one last line: `DONE <PR>` or `HELD <reason>`."
     )
 }
@@ -555,6 +564,7 @@ mod tests {
     fn the_brief_names_the_ticket_both_sessions_and_the_last_line() {
         let text = brief(&BriefFacts {
             repo_path: Path::new("/r/alpha"),
+            repo: "alpha",
             slug: "p",
             id: "t2",
             kind: "task",
@@ -568,10 +578,14 @@ mod tests {
             "prog/p/t2",
             "\"The ticket protocol\"",
             "for a task ticket",
+            "When the ticket changes code or config, the first commit is the plan \
+`docs/plans/<date>-<slug>.md` with `ticket: alpha:p/t2` in its front matter: \
+the push guards recognise the ticket only by it.",
             "`DONE <PR>` or `HELD <reason>`",
         ] {
             assert!(text.contains(needle), "{needle} not in {text}");
         }
+        assert!(!text.contains("<repo>:"), "an unfilled key in {text}");
     }
 
     struct After(Cell<u32>);
