@@ -51,4 +51,4 @@ No change to the sign job (it signs `pre-push-cargo-test` per leg).
 
 ## Code review
 
-- relais: none (config and workflow only; reviewed by implementation-review)
+- relais: none — config, workflow and test changes, no code profile applies
