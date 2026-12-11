@@ -15,7 +15,8 @@ use serde::{Deserialize, Serialize};
 use greenlift_core::contract::{Kind, Review, TaskType};
 use greenlift_core::ids::canonical_json_hash;
 
-use super::{ContextPolicy, ExecutionPolicy, ModelProfile, Tier};
+use super::execution::{ContextPolicy, ExecutionPolicy};
+use super::models::{ModelProfile, Tier};
 
 fn default_recipe_revision() -> u32 {
     0
@@ -42,7 +43,7 @@ fn is_default_recipe_enabled(enabled: &bool) -> bool {
 /// different recipe from the same one enabled. Fields default so a recipe
 /// written before this module existed serializes identically to before
 /// (`skip_serializing_if`), which is what keeps
-/// [`super::RepoPolicy::authority_hash`] unmoved for a policy shaped as
+/// `RepoPolicy::authority_hash` unmoved for a policy shaped as
 /// today's are.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -98,7 +99,7 @@ pub struct RecipeSpec {
     /// Per-recipe review floor override — DECLARED AND HASHED, NOT YET
     /// READ; see [`RecipeSpec::execution`] for what that costs and why. A
     /// tunable knob a candidate revision may raise but never lower (SPEC
-    /// §17): the same shape as [`super::RiskRule::review`], one level
+    /// §17): the same shape as `RiskRule::review`, one level
     /// down, so a recipe can demand more caution than the risk rules its
     /// scope touches without a repository editing those rules.
     #[serde(default, skip_serializing_if = "Option::is_none")]
