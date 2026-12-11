@@ -2,7 +2,7 @@
 type = "task"
 mode = "afk"
 status = "open"
-blocked_by = ["t32-cluster-signer-platform-bound-gates", "t33-rust-cache-measured-build"]
+blocked_by = ["t32-cluster-signer-platform-bound-gates", "t33-rust-cache-measured-build", "t35-gate-image-runs-relais-tests"]
 repos = ["greengate", "homelab", "relais"]
 +++
 # relais `cargo-test` runs on the cluster and CI's Linux leg skips on it
