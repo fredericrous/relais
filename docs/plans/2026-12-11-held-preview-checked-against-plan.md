@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f80-held-preview-checked-against-plan
 repos: [relais]
 adrs: []
@@ -128,8 +128,15 @@ Observed 2026-12-11, in the task worktree:
 
 Shipped as planned: `load::branch_plan`, `drive::names_preview`, `drive::preview_without_plan`, `Entry.preview_relaunch`, the relaunch text in `drive::brief`, `BriefFacts.plan_missing` and its sentence, the wiring in the pass and the launcher, one sentence in the programme skill, a changelog fragment and the ticket's Resolution. `cli/programme/watch/roots.rs` gained the new field in its `Entry` literal, a file the phase did not name.
 
-Carried findings, done: the grep flags and their config test; exit 1 with output is an error; the pass line ends `; no hold recorded` and marks a retry; the event's own marked entry gives `Some(key)` in the test; the serde tests. `deliberate:` an empty git error cannot print a bare `: ;`, since the error text always starts with how the process ended; the read-error warning has no pass-level test, since `start_run` spawns a real model run, and the pure function is tested for "a read error → `None`"; the two `branch_plan` Verification bullets stay as reviewed; the crash between the mark and the spawn, seen from another event key, costs one event its relaunch brief and is judged as before.
+Carried findings, done: the grep flags and their config test; exit 1 with output is an error; the pass line ends `; no hold recorded` and marks a retry; the event's own marked entry gives `Some(key)` in the test; the serde tests. `deliberate:` an empty git error cannot print a bare `: ;`, since the error text always starts with how the process ended; the launch's stderr warning itself is not captured by a test (the launcher's read is, and the pass's warning is, through `start_run` with a fake launcher); the two `branch_plan` Verification bullets stay as reviewed; the crash between the mark and the spawn, seen from another event key, costs one event its relaunch brief and is judged as before.
 
 The implementation ran through relais (run-6625b0e0c86aa-12750); its worker was killed before a terminal result, and its preserved edits were verified and finished by hand.
+
+## Implementation review
+
+- implementation-review (opus): round 1 approve-with-changes, delta approve-with-changes; 83k + 40k tokens, 74 + 40 s. Fixed: the wildcard arm on `Ended` (blocking), the `holds-until:` end condition, the pass line said after the spawn, the stale Outcome clause. `deliberate:` the `## Code review` reason says no printed line changes while one pass log line is added, and a Verification bullet names the wrong test filter: the reviewed body is frozen.
+- backend (sonnet): round 1 approve-with-changes, delta approve; 42k + 24k tokens, 31 + 10 s. Fixed: `start_run` and the launcher's read are tested through a fake launcher; the mark's 7-day retention is in its doc.
+- lang:rust (sonnet): round 1 approve-with-changes, delta approve; 37k + 24k tokens, 23 + 9 s. Fixed: `brief` binds the key in its match; the read error is a `Result`. `deliberate:` `BriefFacts.plan_missing` stays a bool, the brief only says the sentence or not.
+- Drift, filed as a follow-up: no Rule in the features says the drive relaunches a plan-less preview hold once.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix,codex body-sha=8757f393b02e -->
