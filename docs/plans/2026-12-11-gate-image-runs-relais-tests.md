@@ -21,8 +21,8 @@ findings of t33.
 
 ## Code review
 
-- relais: none — docs only (a ticket Resolution)
-- homelab: none — one apt package in a Dockerfile, reviewed by CI
+- relais: lang:rust, unix (the pod run found two test and signal bugs in `procs.rs`, fixed here)
+- homelab: none — Dockerfile only, checked by CI's image build; its PRs merged earlier
 
 ## Verification
 
