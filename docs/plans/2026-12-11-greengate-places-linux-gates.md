@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/homelab-offload/t38-greengate-places-linux-gates
 repos: [relais, greengate, homelab]
 adrs: [ADR-0104]
@@ -79,11 +79,11 @@ is selected by `eligible`, sized as declared, and its pass signs as
 
 ## Phases
 
-- [ ] Phase 1 — parse and predicates (an explicit `RunsOn::Linux` arm in `gate_identity.rs`; a parse error and a test for each bad size, and for linux with `fix`, `files` or `index`; one gate with `token_from` Some and `token` None): `crates/greengate-runtime/src/manifest.rs`, `crates/greengate-runtime/src/cluster.rs`, `crates/greengate-runtime/src/gate_identity.rs`
-- [ ] Phase 2 — the lane (the size is persisted on `pending::Gate` as optional `cpu`/`mem_gib`; `parse_gate` defaults a missing key, with an old-record test): `crates/greengate-runtime/src/cluster/detached.rs`, `crates/greengate-runtime/src/cluster/detached/pending.rs`, `crates/greengate-runtime/src/cluster/detached/workflow.rs`, `crates/greengate-runtime/src/cluster/detached/sign.rs`
-- [ ] Phase 3 — docs and changelog: `docs/`, `changes/linux-platform-gates.md`
-- [ ] Phase 4 — homelab `kubernetes/homelab/apps/greengate-gates/quota.yaml` (merged and reconciled before Phase 5 installs the release; the comments at its top and by the detached quota are updated to 8Gi, `main` 7936Mi)
-- [ ] Phase 5 — release, install, pin the Mac's image, close the ticket: `docs/programmes/homelab-offload/t38-greengate-places-linux-gates.md`
+- [x] Phase 1 — parse and predicates (an explicit `RunsOn::Linux` arm in `gate_identity.rs`; a parse error and a test for each bad size, and for linux with `fix`, `files` or `index`; one gate with `token_from` Some and `token` None): `crates/greengate-runtime/src/manifest.rs`, `crates/greengate-runtime/src/cluster.rs`, `crates/greengate-runtime/src/gate_identity.rs`
+- [x] Phase 2 — the lane (the size is persisted on `pending::Gate` as optional `cpu`/`mem_gib`; `parse_gate` defaults a missing key, with an old-record test): `crates/greengate-runtime/src/cluster/detached.rs`, `crates/greengate-runtime/src/cluster/detached/pending.rs`, `crates/greengate-runtime/src/cluster/detached/workflow.rs`, `crates/greengate-runtime/src/cluster/detached/sign.rs`
+- [x] Phase 3 — docs and changelog: `docs/`, `changes/linux-platform-gates.md`
+- [x] Phase 4 — homelab `kubernetes/homelab/apps/greengate-gates/quota.yaml` (merged and reconciled before Phase 5 installs the release; the comments at its top and by the detached quota are updated to 8Gi, `main` 7936Mi)
+- [x] Phase 5 — release, install, pin the Mac's image, close the ticket: `docs/programmes/homelab-offload/t38-greengate-places-linux-gates.md`
 
 ### 🧑 Your steps
 

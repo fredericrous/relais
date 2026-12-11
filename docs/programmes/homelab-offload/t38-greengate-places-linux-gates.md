@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greengate", "homelab"]
 +++
@@ -56,3 +56,49 @@ A merged and released greengate change, installed on this Mac, and the
 homelab signer image bumped if the probe says it is needed. The proof is a
 throwaway gate declared `platform=x86_64-linux` in a test fixture: it is
 placed on the lane, sized as declared, and signed as `x86_64-linux`.
+
+## Resolution
+
+gist: greengate 6.15.0 places, sizes and signs `platform=x86_64-linux` gates on the cluster lane, installed here; t34 is left with relais's conf and the demo PR.
+
+- **Change.** greengate #677 (feat) and #678 (release), tag `v6.15.0`, installed
+  by `brew upgrade` (`greengate --version` 6.15.0). A line reads
+  `platform=x86_64-linux [cpu=1..4] [memory=1Gi..8Gi] <command>` (defaults 2 and
+  4Gi); `list --json` shows `platform`, `cpu`, `memory_gib`. Two predicates:
+  `rides_cluster` (any and linux: the lane runs it and the signer signs it
+  `x86_64-linux`), `is_platform_any` (any only: a cluster token may satisfy this
+  laptop's own gate, ADR-0015). A non-Linux host skips a linux gate with one
+  stderr line, exit 0, never stamped. The pod gets `TMPDIR=/cache/tmp` and the
+  command runs in the foreground under tini through an `sh` wrapper (exit 125 if
+  `mkdir` fails).
+- **ADR-0100 skip.** t34 declares a pre-push `cargo-test platform=x86_64-linux
+  ...` and drops relais's `skip cargo-test`: the skip removes the gate from the
+  rehearsal's scope, so the lane (pre-push gates in scope only) would never see
+  it, and CI's attest step looks for `pre-push-cargo-test`. One id, one
+  declaration. A rehearsal also runs only gates whose scope matches the changed
+  files, and the lane needs `set executor cluster` in the trusted conf.
+- **Quota.** Raise only the detached sub-quota, `limits.memory` 4Gi to 8Gi
+  (homelab #1630); the namespace stays 12Gi. One 8Gi pod plus one 4Gi Job pod
+  fit; a second Job pod waits, and CPU (4.1 + 2 + 2 of 8) is the same. The wait
+  is accepted, not removed: Argo retries a quota-refused pod. Not measured here.
+- **Image.** The Mac was on `gate-runner:main-6a5cf6b`; its global
+  `greengate.cluster.image` is now t35's `main-f0f1560@sha256:0e3577af...`, the
+  homelab's own pin.
+- **Signer.** No bump. `judge_workflow` reads shape, image digest and exit, never
+  the platform; the in-cluster signer (greengate 4.11.0) signed the probe as
+  `platform x86_64-linux` unchanged.
+- **Proof (2026-12-11, live).** A throwaway repo with `pre-push linuxprobe
+  *.txt block platform=x86_64-linux cpu=4 memory=8Gi uname -m` and `set
+  executor cluster`: `greengate rehearse --cluster` submitted it; the pod's
+  `main` had limits cpu 4, memory 7936Mi and `TMPDIR=/cache/tmp`, `wait` 256Mi
+  (the 8Gi pod was admitted, so the 8Gi quota is live); the Workflow succeeded;
+  `greengate cluster collect` found the signer's ConfigMap block `platform
+  x86_64-linux`, `gates pre-push-linuxprobe`. The laptop skipped it quietly.
+  The fixture repo had no `allowed_signers`, so greengate refused the block for
+  that repo; relais's CI lists `cluster-signer@x86_64-linux` already (t32).
+- **For t34.** The snapshot remote needs a repo under `greengate-snapshots/`;
+  only `relais` exists there, so the proof borrowed that name. A first attempt
+  with a quoted `sh -c "..."` command failed on its own quoting, not on the lane.
+
+Follow-ups: none new. The plan's skip line and JSON field names differ from what
+shipped (`... (host: <os>)`, `memory_gib`); the changelog states what shipped.
