@@ -243,47 +243,59 @@ pub fn open(
     let pane = match (reused, fresh) {
         (Some(id), _) => id,
         (None, Some((_, root))) => root,
-        (None, None) => {
-            let ended: Vec<&String> = in_tab
-                .iter()
-                .filter(|(_, label)| label.ends_with(ENDED_MARK))
-                .map(|(id, _)| id)
-                .collect();
-            // Closed oldest first, down to the cap: a launch makes room for
-            // the pane it is about to add, never for its own.
-            let mut closed = 0;
-            for id in ended.iter().take(ended.len().saturating_sub(cap)) {
-                if api.call(&["pane", "close", id]).is_ok() {
-                    closed += 1;
-                }
-            }
-            let Some((last, _)) = in_tab
-                .iter()
-                .rev()
-                .find(|(_, label)| !label.ends_with(ENDED_MARK))
-                .or_else(|| in_tab.last())
-            else {
-                return Err(format!("tab {tab_label} has no pane to split"));
-            };
-            let direction = if (in_tab.len() - closed).is_multiple_of(2) {
-                "right"
-            } else {
-                "down"
-            };
-            let made = api.call(&[
-                "pane",
-                "split",
-                last,
-                "--direction",
-                direction,
-                "--no-focus",
-            ])?;
-            id_of(&made, &["pane"], "pane_id")?
-        }
+        (None, None) => split_pane(api, &in_tab, tab_label, cap)?,
     };
     api.call(&["pane", "rename", &pane, ticket])?;
     api.call(&["pane", "run", &pane, command])?;
     Ok(pane)
+}
+
+/// Makes room in a tab with no pane for the ticket, then splits one off:
+/// the oldest ended panes beyond `cap` are closed first, and a launch never
+/// closes the pane it is about to reuse.
+fn split_pane(
+    api: &dyn Api,
+    in_tab: &[(String, String)],
+    tab_label: &str,
+    cap: usize,
+) -> Result<String, String> {
+    let ended: Vec<&String> = in_tab
+        .iter()
+        .filter(|(_, label)| label.ends_with(ENDED_MARK))
+        .map(|(id, _)| id)
+        .collect();
+    let mut closed: Vec<&String> = Vec::new();
+    for id in ended.iter().take(ended.len().saturating_sub(cap)) {
+        if api.call(&["pane", "close", id]).is_ok() {
+            closed.push(id);
+        }
+    }
+    let open: Vec<&(String, String)> = in_tab
+        .iter()
+        .filter(|(id, _)| !closed.contains(&id))
+        .collect();
+    let Some((last, _)) = open
+        .iter()
+        .rev()
+        .find(|(_, label)| !label.ends_with(ENDED_MARK))
+        .or_else(|| open.last())
+    else {
+        return Err(format!("tab {tab_label} has no pane to split"));
+    };
+    let direction = if open.len().is_multiple_of(2) {
+        "right"
+    } else {
+        "down"
+    };
+    let made = api.call(&[
+        "pane",
+        "split",
+        last,
+        "--direction",
+        direction,
+        "--no-focus",
+    ])?;
+    id_of(&made, &["pane"], "pane_id")
 }
 
 /// One transcript line as readable lines: assistant text, each tool call's
