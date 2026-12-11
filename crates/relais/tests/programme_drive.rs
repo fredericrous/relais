@@ -1153,3 +1153,27 @@ fn the_free_dead_network_runs_end_at_the_ceiling() {
         "{store}"
     );
 }
+
+#[test]
+fn a_rearmed_event_whose_last_run_died_of_the_network_stays_free() {
+    let world = World::new("rearmnet");
+    assert!(world.drive(&[]).status.success());
+    world.wait_for_results(3);
+    let (t1, state_dir) = net_dead_t1(&world, 3, 0);
+    edit_store(&world, |store| {
+        store["events"][&t1]["failed_said"] = serde_json::json!(true);
+        store["events"][&t1]["started_at"] = serde_json::json!(1000);
+    });
+    let rearm = world.run(&["rearm", "p", "--ticket", "t1"]);
+    assert!(rearm.status.success(), "{}", text(&rearm.stderr));
+    assert_eq!(store_of(&state_dir)["events"][&t1]["attempts"], 0);
+    let out = world.drive(&[]);
+    assert!(
+        text(&out.stdout).contains("starting another"),
+        "{}",
+        text(&out.stdout)
+    );
+    let store = store_of(&state_dir);
+    assert_eq!(store["events"][&t1]["attempts"], 0, "{store}");
+    assert_eq!(store["events"][&t1]["network_retries"], 1, "{store}");
+}

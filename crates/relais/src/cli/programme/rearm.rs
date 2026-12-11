@@ -129,7 +129,12 @@ pub(crate) fn rearm_command(args: &RearmArgs<'_>) -> Result<CliOutcome, CliError
     let mut skipped: Vec<Value> = Vec::new();
     let mut failed = false;
     for (name, dir) in found {
-        match rearm_one(&drive_dir, &name, &dir, &filter, args.dry_run) {
+        let mode = if args.dry_run {
+            Mode::Preview
+        } else {
+            Mode::Apply
+        };
+        match rearm_one(&drive_dir, &name, &dir, &filter, mode) {
             Ok(Some(done)) if done.is_empty() => {}
             Ok(Some(done)) => {
                 let verb = if args.dry_run {
@@ -193,13 +198,20 @@ pub(crate) fn rearm_command(args: &RearmArgs<'_>) -> Result<CliOutcome, CliError
     })
 }
 
+/// Whether a re-arm is written or only listed.
+#[derive(Clone, Copy)]
+enum Mode {
+    Apply,
+    Preview,
+}
+
 /// One programme's re-arm under its drive lock; `None` when a pass holds it.
 fn rearm_one(
     drive_dir: &Path,
     name: &str,
     dir: &Path,
     filter: &RearmFilter,
-    dry_run: bool,
+    mode: Mode,
 ) -> Result<Option<Rearmed>, CliError> {
     let lock_path = drive_dir.join(format!("{name}.lock"));
     let Some(_lock) = LockFile::try_acquire_private(&lock_path).map_err(io_error)? else {
@@ -207,8 +219,8 @@ fn rearm_one(
     };
     let path = dir.join("events.json");
     let mut store = Store::read(&path).map_err(io_error)?;
-    let done = drive::rearm(&mut store, filter);
-    if !dry_run && !done.is_empty() {
+    let done = store.rearm(filter);
+    if matches!(mode, Mode::Apply) && !done.is_empty() {
         store.write(&path).map_err(io_error)?;
     }
     Ok(Some(done))

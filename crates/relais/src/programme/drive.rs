@@ -400,32 +400,6 @@ pub struct RearmFilter {
     pub ticket: Option<String>,
 }
 
-/// Puts each given-up entry that `filter` selects back to pending with its
-/// attempts reset, and returns `(key, ticket)` of each. The entry keeps its
-/// last session, which the next pass reads as a failed run and replaces.
-pub fn rearm(store: &mut Store, filter: &RearmFilter) -> Vec<(String, Option<String>)> {
-    let mut done = Vec::new();
-    for (key, entry) in &mut store.events {
-        // Only an event whose give-up was reported: one whose attempts are
-        // spent but not yet said is reported by the next pass first.
-        let selected = entry.failed_said
-            && filter.from.is_none_or(|from| entry.started_at >= from)
-            && filter.to.is_none_or(|to| entry.started_at < to)
-            && filter
-                .ticket
-                .as_ref()
-                .is_none_or(|ticket| entry.ticket.as_ref() == Some(ticket));
-        if selected {
-            entry.state = RunState::Pending;
-            entry.attempts = 0;
-            entry.network_retries = 0;
-            entry.failed_said = false;
-            done.push((key.clone(), entry.ticket.clone()));
-        }
-    }
-    done
-}
-
 /// How many runs the store holds that started within the last 24 hours,
 /// retries included.
 pub fn runs_in_day(entries: &BTreeMap<String, Entry>, now: i64) -> usize {
@@ -531,6 +505,32 @@ pub fn budget_hold(
 }
 
 impl Store {
+    /// Puts each given-up entry that `filter` selects back to pending with its
+    /// attempts reset, and returns `(key, ticket)` of each. The entry keeps its
+    /// last session, which the next pass reads as a failed run and replaces.
+    pub fn rearm(&mut self, filter: &RearmFilter) -> Vec<(String, Option<String>)> {
+        let mut done = Vec::new();
+        for (key, entry) in &mut self.events {
+            // Only an event whose give-up was reported: one whose attempts are
+            // spent but not yet said is reported by the next pass first.
+            let selected = entry.failed_said
+                && filter.from.is_none_or(|from| entry.started_at >= from)
+                && filter.to.is_none_or(|to| entry.started_at < to)
+                && filter
+                    .ticket
+                    .as_ref()
+                    .is_none_or(|ticket| entry.ticket.as_ref() == Some(ticket));
+            if selected {
+                entry.state = RunState::Pending;
+                entry.attempts = 0;
+                entry.network_retries = 0;
+                entry.failed_said = false;
+                done.push((key.clone(), entry.ticket.clone()));
+            }
+        }
+        done
+    }
+
     /// Reads the store: an absent file is empty, a corrupt one an error
     /// (a pass that cannot trust it starts nothing).
     pub fn read(path: &Path) -> io::Result<Self> {
@@ -1053,8 +1053,8 @@ mod tests {
 
     #[test]
     fn network_down_runs_do_not_count_toward_the_daily_cap() {
-        let mut a = entry(RunState::Started, 100);
-        a.earlier = vec![
+        let mut with_network_run = entry(RunState::Started, 100);
+        with_network_run.earlier = vec![
             PastRun {
                 session: "n".into(),
                 started_at: 90,
@@ -1066,7 +1066,7 @@ mod tests {
                 network: false,
             },
         ];
-        let entries = BTreeMap::from([("k".to_string(), a)]);
+        let entries = BTreeMap::from([("k".to_string(), with_network_run)]);
         assert_eq!(runs_in_day(&entries, 200), 2);
     }
 
@@ -1090,7 +1090,7 @@ mod tests {
             ..RearmFilter::default()
         };
         assert_eq!(
-            rearm(&mut store, &filter),
+            store.rearm(&filter),
             vec![("a".to_string(), Some("t1".to_string()))]
         );
         assert_eq!(store.events["a"].attempts, 0);
@@ -1101,6 +1101,6 @@ mod tests {
             to: Some(100),
             ..RearmFilter::default()
         };
-        assert!(rearm(&mut store, &late).is_empty());
+        assert!(store.rearm(&late).is_empty());
     }
 }

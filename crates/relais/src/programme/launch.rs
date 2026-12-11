@@ -319,6 +319,7 @@ pub fn read_result(bytes: &[u8], session: &str) -> SessionResult {
 /// an error result whose text names a refused or unreachable connection
 /// (`ECONNREFUSED` and its kin). Such a run says nothing about the work, only
 /// about the network, so the drive does not count it as an attempt.
+// holds-until: 2027-06-01 — Claude Code reports a typed network error; the free-run ceiling (NETWORK_RETRIES_MAX) bounds a false match
 pub fn network_down(bytes: &[u8]) -> bool {
     let Some(object) = result_object(&String::from_utf8_lossy(bytes)) else {
         return false;
