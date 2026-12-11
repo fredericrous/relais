@@ -13,8 +13,8 @@
 mod budgets;
 pub use budgets::Bound;
 pub use budgets::{
-    BaseRun, BudgetClock, BudgetLimits, Budgets, Draws, Exhausted, Wait, WaitKind, WallClock,
-    DEFAULT_ADMISSION_WAIT_SECONDS, DEFAULT_DISK_WAIT_SECONDS,
+    BaseRun, BudgetClock, BudgetLimits, Budgets, Draws, Exhausted, LazyWait, Wait, WaitKind,
+    WallClock, DEFAULT_ADMISSION_WAIT_SECONDS, DEFAULT_DISK_WAIT_SECONDS,
 };
 
 mod recipe;
