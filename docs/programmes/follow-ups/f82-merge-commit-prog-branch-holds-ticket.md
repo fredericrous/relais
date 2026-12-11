@@ -16,10 +16,10 @@ when the tip is already an ancestor of `origin/main`. A branch merged by merge
 commit or fast-forward is therefore read as a fresh claim, and its ticket
 stays in flight. The `holds-until` note at l.659 defers exactly this.
 
-It has happened twice. f28 was held by the branch that filed it (#587), and
-f78 by `prog/follow-ups/f78-conformance-feature-builds-alone`, whose one
-commit `ad5fc772b` ("file f78") merged in #832. The driver deleted both
-branches by hand. A session that files a ticket from a branch named after
+Seen with f78: `prog/follow-ups/f78-conformance-feature-builds-alone`, whose
+one commit `ad5fc772b` ("file f78") merged by merge commit in #832, held it
+until the driver deleted the branch by hand on 2026-12-11. (f28's filing
+branch, #587, was the squash case f77 fixed.) A session that files a ticket from a branch named after
 it makes this common.
 
 Tell a merged branch from a fresh claim. For example, a tip that is on the

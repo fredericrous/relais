@@ -174,17 +174,28 @@ ticket here until it is resolved or moved into a programme of its own.
 
 ## Handoff
 
-2026-12-11, drive stopped (nothing running; left: dated tickets). Closed
+2026-12-11, drive stopped (left: f78 running, f82 ready, dated tickets). Closed
 since the 2026-12-10 handoff, each by its own merged PR: f28 (#829), f67
-(#831), f77 (#830), f79 (#848), f80 (#851), f81 (#850: greengate 6.15.2 on
-npm). f63's option (b) is done in homelab-offload: relais's `cargo test`
+(#831), f77 (#830), f79 (#848), f80 (#851), f81 (relais #850, greengate#683:
+greengate 6.15.2 on npm). f63's option (b) is done in homelab-offload: relais's `cargo test`
 runs on the cluster and CI's Linux leg skips on its signature (t34, #841).
+
+Earlier, 2026-12-10, drive stopped (nothing running; left: dated tickets,
+then f28 and f77 filed ready). This drive closed 25 tickets, each by its own
+merged PR: f43 (#792, no change), f44 (#795), f45 (#797), f46 (#796), f48
+(#798), f50 (#800), f51 (#802), f52 (#806), f53 (#803), f54 (#805), f55
+(#809), f56 (#810), f57 (#808), f58 (#812), f59 (#811), f60 (#813), f61
+(#814), f62 (#817), f68 (#815), f69 (#816), f71 (#820), f72 (#818), f73
+(#819), f75 (#821), f76 (#822). f49 moved its due to 2026-12-23 (#774).
+f71, f75 and f76 were relaunched once: their first sessions ended with an
+error when the driver's Claude Code process exited; the relaunches
+continued on the existing `prog/` branches.
 
 - Next:
   - Dated, afk: f70 (2026-12-13), f64 and f65 (2026-12-16), f66 and f49
     (2026-12-23).
-  - f78 was held by its merged filing branch (#832), which the driver
-    deleted 2026-12-11; f82 fixes that case.
+  - f78 (running) was held by its merged filing branch (#832), which the
+    driver deleted 2026-12-11. f82 (ready, afk) fixes that case.
 - Lessons:
   - A release branch whose CI passed can still conflict at merge when a PR
     lands on main meanwhile (#597 during v0.87.0): rebase, put the new
