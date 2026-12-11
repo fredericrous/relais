@@ -2,7 +2,7 @@
 type = "task"
 mode = "afk"
 status = "open"
-blocked_by = []
+blocked_by = ["f83-launched-session-kills-own-relais-run"]
 repos = ["relais"]
 +++
 # A `prog/` branch merged by merge commit still holds its open ticket
