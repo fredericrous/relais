@@ -55,3 +55,7 @@ reaches the phone. Recipe, runnable cold once the webhook file exists:
    `digest posted` and one digest message.
 6. Record the three observations in a `## Resolution` with
    `status = "closed"` and a `gist:` line.
+
+## Handoff
+
+held: the code is merged (PR #759); the live phone proof needs the person's Discord `sessions` webhook in `~/.config/relais/discord-sessions-webhook` and the phone's channel notifications. Only they can do step 1 of "Live proof"; once it exists, relaunch the ticket and run steps 2 to 6.
