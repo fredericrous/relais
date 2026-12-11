@@ -292,6 +292,18 @@ class ReleasePlatforms(unittest.TestCase):
         self.assertNotEqual(guard.returncode, 0, guard.stdout)
         self.assertIn("aarch64-macos pre-push-cargo-test (attested)", guard.stderr)
 
+    def test_the_cluster_gate_and_the_linux_leg_run_one_command(self):
+        """`ci.skip-needs-the-same-command`: a pass the cluster signed skips
+        the Linux leg's suite, so the conf's command is the CI step's."""
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(root, "greengate.conf")) as handle:
+            lines = [l for l in handle if l.startswith("pre-push  cargo-test-linux ")]
+        self.assertEqual(len(lines), 1)
+        command = lines[0].split("block  ", 1)[1].split("memory=8Gi", 1)[1].strip()
+        with open(os.path.join(root, ".github/workflows/ci.yaml")) as handle:
+            workflow = handle.read()
+        self.assertIn("\n            " + command + "\n", workflow, command)
+
     def test_only_push_to_main_runs_count(self):
         legs = json.dumps({"jobs": [self.leg("macos-latest"), self.leg("ubuntu-latest"),
                                     self.leg("windows-latest")]})

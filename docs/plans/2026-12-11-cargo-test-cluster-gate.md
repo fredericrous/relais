@@ -23,7 +23,7 @@ that signature. Proof: one labelled demo PR.
   second `cargo-test` is refused ("already names a check"). `skip cargo-test`
   stays: it still covers the pre-commit declaration and the built-in pre-push
   gate. This differs from t38's plan (drop the skip, one id).
-- `ci.yaml`: the suite and "skipped" steps read either `pre-push-cargo-test`
+- `ci.yaml`: the suite step runs `tini -s -- cargo test` on Linux (below), and the suite and "skipped" steps read either `pre-push-cargo-test`
   or `pre-push-cargo-test-linux`. A cluster block is `x86_64-linux`, so only
   that leg matches it; macOS and Windows still run.
 
@@ -39,10 +39,11 @@ that signature. Proof: one labelled demo PR.
   where `install_script` documents a per-world copy. The test now skips its
   assertion when no hard link can be made from the shared fakes into a world.
 
-- `ci.skip-needs-the-same-command`: the command stays `cargo test`; `tini -s --`
-  is the pod's init (t35 measured tini as PID 1), as a GitHub runner's init is
-  not part of CI's command. A follow-up asks greengate to supply the init so the
-  conf line can read plain `cargo test`.
+- `ci.skip-needs-the-same-command`: `tini -s -- cargo test` is the command,
+  and CI's Linux leg runs that same command (it installs tini; macOS and
+  Windows run plain `cargo test`). A test in `scripts/test_ci_platform.py`
+  keeps the conf line and the CI step equal. A later greengate that supplies
+  the init itself would let both go back to plain `cargo test`.
 
 ## Non-goals
 

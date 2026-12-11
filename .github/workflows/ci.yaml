@@ -178,7 +178,19 @@ jobs:
           git config --global user.name "relais ci"
       - id: suite
         if: ${{ !(contains(fromJSON(steps.attest.outputs.gates || '[]'), 'pre-push-cargo-test') || contains(fromJSON(steps.attest.outputs.gates || '[]'), 'pre-push-cargo-test-linux')) }}
-        run: cargo test
+        # On Linux the suite runs as greengate.conf's `cargo-test-linux` gate
+        # does: under `tini -s`, which adopts and reaps orphans (the cluster
+        # pod has no init that does, and four process-group tests need one). A
+        # signature skips this step only for the command it signed
+        # (`ci.skip-needs-the-same-command`); scripts/test_ci_platform.py keeps
+        # the two lines equal.
+        run: |
+          if [ "${{ matrix.platform }}" = x86_64-linux ]; then
+            sudo apt-get install -y --no-install-recommends tini
+            tini -s -- cargo test
+          else
+            cargo test
+          fi
       # The third state a reader must be able to tell apart from "ran" and
       # "deferred": already proven by a signature (`ci.a-deferred-job-says-so`).
       - if: ${{ (contains(fromJSON(steps.attest.outputs.gates || '[]'), 'pre-push-cargo-test') || contains(fromJSON(steps.attest.outputs.gates || '[]'), 'pre-push-cargo-test-linux')) }}
