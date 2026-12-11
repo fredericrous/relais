@@ -20,8 +20,14 @@ cluster block for the landed tree, or give it one sanctioned path to do so.
 
 ## Look at
 
-- t34's session report and PR #841 (relais): the gate, the CI skip condition
-  on `pre-push-cargo-test-linux`, the release guard.
+- t34's session report and PR #841 (relais). The gate is `pre-push
+  cargo-test-linux platform=x86_64-linux cpu=4 memory=8Gi tini -s -- cargo
+  test`, with `set executor cluster`. ci.yaml skips the Linux leg on a
+  signature for `pre-push-cargo-test` or `pre-push-cargo-test-linux`. The
+  release guard accepts the `-linux` id on `x86_64-linux` only. #841 named
+  the gate `cargo-test-linux` because the pre-commit declaration already
+  holds `cargo-test`, which departs from t38's "one id, one declaration".
+  Say whether accepting both ids stays.
 - greengate `land` and its note publishing, `cluster collect`, and how a
   `platform=any` cluster token reaches `refs/notes/greensummit` today (t38's
   two predicates: `rides_cluster` and `is_platform_any`). A linux block must

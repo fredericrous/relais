@@ -109,8 +109,8 @@ the ones with no open blocker):
   cluster, signed `x86_64-linux`, so CI's Linux leg skips (relais follow-ups
   f63, decided by the person 2026-12-10). greengate 6.15.0 runs and signs the
   gate (t38), and PR #841 runs it on the lane in 5m20s to 5m55s against CI's
-  6m08s. t34 held again because `land` publishes only the laptop's block, so
-  CI never sees the cluster's `x86_64-linux` signature. t39 fixes that.
+  6m08s. t34 held again: `land` publishes no cluster block for a gate the
+  laptop skips, so CI never sees the cluster's `x86_64-linux` signature. t39 fixes that.
 - [t02](t02-remote-launcher.md), [t08](t08-placement-policy.md),
   [t11](t11-auto-adjust-loop.md), [t16](t16-remote-run-visibility.md),
   [t17](t17-remote-failure-fallback.md): worker pods and placement. These

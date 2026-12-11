@@ -24,4 +24,6 @@ CI's `test (ubuntu-latest)` leg skips on that signature.
 
 A merged change and one PR of relais whose Linux test leg shows "skipped, a
 signature covers this tree" from `cluster-signer@x86_64-linux`, with the
-minutes saved per merge. macOS and Windows legs still run.
+minutes saved per merge. macOS and Windows legs still run. Also the quota
+wait, measured on a lane run while both Job slots are busy and recorded
+against the lane timeout (t38, Quota).
