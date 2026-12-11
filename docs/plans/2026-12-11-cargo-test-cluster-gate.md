@@ -39,6 +39,11 @@ that signature. Proof: one labelled demo PR.
   where `install_script` documents a per-world copy. The test now skips its
   assertion when no hard link can be made from the shared fakes into a world.
 
+- `ci.skip-needs-the-same-command`: the command stays `cargo test`; `tini -s --`
+  is the pod's init (t35 measured tini as PID 1), as a GitHub runner's init is
+  not part of CI's command. A follow-up asks greengate to supply the init so the
+  conf line can read plain `cargo test`.
+
 ## Non-goals
 
 No change to the sign job (it signs `pre-push-cargo-test` per leg).

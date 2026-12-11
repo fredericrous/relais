@@ -793,7 +793,7 @@ fn every_worlds_fake_claude_is_the_one_warmed_inode() {
         linked
     };
     if !can_link(&a.claude) || !can_link(&b.claude) {
-        eprintln!("skipped: no hard link from the shared fakes into a world here");
+        eprintln!("every_worlds_fake_claude_is_the_one_warmed_inode skipped: no hard link from the shared fakes into a world here");
         return;
     }
     let meta_a = std::fs::metadata(&a.claude).expect("meta a");
