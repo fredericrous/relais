@@ -34,10 +34,14 @@ that signature. Proof: one labelled demo PR.
 - `scripts/ci-release-platforms.sh` accepts `pre-push-cargo-test-linux` for
   x86_64-linux only (else the release guard would block once the Linux leg
   skips and so signs nothing), with a test; release.yaml's comment says so.
+- `every_worlds_fake_claude_is_the_one_warmed_inode` (the second lane failure)
+  asserts a hard link; a pod keeps `TMPDIR` on another volume than `target/`,
+  where `install_script` documents a per-world copy. The test now skips its
+  assertion when the filesystems differ.
 
 ## Non-goals
 
-No change to the sign job (it signs `pre-push-cargo-test` per leg), nor to Rust.
+No change to the sign job (it signs `pre-push-cargo-test` per leg).
 
 ## Code review
 
