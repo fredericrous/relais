@@ -67,7 +67,7 @@ jobs:
       # --tests: the dev-dependency on greenlift-core with `testing` would
       # be built and hide a feature that no longer enables what its suite
       # needs. On failure see [features] in crates/relais/Cargo.toml.
-      - name: relais with the conformance feature alone
+      - name: conformance feature alone (~1.5 min; on failure see crates/relais/Cargo.toml)
         run: cargo check -p relais --no-default-features --features conformance
       # The third command of `make lint`: the module graph is acyclic and
       # `policy` is pure. Python 3 is on the runner image and on the
