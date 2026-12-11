@@ -802,6 +802,43 @@ fn previous_holder(from: Option<&claim::Holder>, driver: &str) -> Previous {
 mod tests {
     use super::*;
 
+    #[test]
+    fn only_an_existing_branch_with_no_plan_naming_the_ticket_is_plan_missing() {
+        let temp = greenlift_core::test_support::short_temp_dir("launch-plan-missing");
+        let git = |args: &[&str]| {
+            let out = greenlift_core::git::git_command(&temp)
+                .args(["-c", "user.name=test", "-c", "user.email=test@example.com"])
+                .args([
+                    "-c",
+                    "core.hooksPath=/dev/null",
+                    "-c",
+                    "commit.gpgsign=false",
+                ])
+                .args(args)
+                .output()
+                .expect("git runs");
+            assert!(out.status.success(), "git {args:?}");
+        };
+        let gate = relais::programme::gitgate::Gate::new(1);
+        let missing = |dir: &Path| ticket_plan_missing(&gate, dir, "alpha", "p", "t2");
+        // Not a repository: unread, said on stderr, not told to add a plan.
+        assert!(!missing(&temp.join("absent")));
+        git(&["init", "-q"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "init"]);
+        assert!(!missing(&temp), "no branch");
+        git(&["checkout", "-q", "-b", "prog/p/t2"]);
+        assert!(missing(&temp), "a branch with no plan");
+        std::fs::create_dir_all(temp.join("docs/plans")).expect("dir");
+        std::fs::write(
+            temp.join("docs/plans/x.md"),
+            "---\nticket: alpha:p/t2\n---\n",
+        )
+        .expect("plan");
+        git(&["add", "-A"]);
+        git(&["commit", "-q", "-m", "plan"]);
+        assert!(!missing(&temp), "the plan names the ticket");
+    }
+
     fn session(id: &str) -> claim::Holder {
         claim::Holder::Session {
             id: id.to_string(),

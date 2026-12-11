@@ -581,7 +581,9 @@ pub fn branch_plan(
         match output.ended {
             Ended::Exited(0) => {}
             Ended::Exited(1) if output.stdout.is_empty() => continue,
-            _ => return Err(git_failed(repo, &output)),
+            Ended::Exited(_) | Ended::TimedOut | Ended::Cancelled | Ended::Signalled => {
+                return Err(git_failed(repo, &output))
+            }
         }
         if output.stdout.lines().any(|line| names_ticket(line, key)) {
             return Ok(BranchPlan::Named);

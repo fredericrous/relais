@@ -155,9 +155,10 @@ impl LaunchRow {
     }
 }
 
-/// Whether a `HELD` reason names a preview (ADR-0098): `push-preview`, or
-/// "needs a preview approval".
-// holds-until: a wrong match costs one relaunch at most, since a ticket gets
+/// Whether a `HELD` reason names a preview (ADR-0098): it contains
+/// `preview`, as `push-preview` and "needs a preview approval" do.
+// holds-until: a `HELD` report carries a typed reason instead of free text —
+// until then a wrong match costs one relaunch at most, since a ticket gets
 // the override once.
 pub fn names_preview(detail: &str) -> bool {
     detail.to_lowercase().contains("preview")
@@ -165,30 +166,31 @@ pub fn names_preview(detail: &str) -> bool {
 
 /// The ticket key a held event's run is told to relaunch, when the session
 /// held for a preview and its branch carries no plan naming the ticket.
-/// `read` answers the branch's plan (`None` when it could not be read) and
-/// runs only when nothing else decides. `entries` are the store's: an entry
-/// of the event's own key that is marked keeps the override (a retry or a
-/// recovery), one of the same ticket under another key ends it.
-pub fn preview_without_plan(
+/// `read` answers the branch's plan and runs only when nothing else decides;
+/// its error is the caller's to report, and then the hold is judged as
+/// reported. `entries` are the store's: an entry of the event's own key that
+/// is marked keeps the override (a retry or a recovery), one of the same
+/// ticket under another key ends it.
+pub fn preview_without_plan<E>(
     event: &Event,
     key: &str,
-    read: &mut dyn FnMut() -> Option<BranchPlan>,
+    read: impl FnOnce() -> Result<BranchPlan, E>,
     entries: &BTreeMap<String, Entry>,
-) -> Option<String> {
+) -> Result<Option<String>, E> {
     if event.kind != EventKind::Held || !names_preview(&event.detail) {
-        return None;
+        return Ok(None);
     }
     let marked = |entry: &Entry| entry.preview_relaunch && entry.ticket == event.ticket;
     if entries.get(&event.key).is_some_and(marked) {
-        return Some(key.to_string());
+        return Ok(Some(key.to_string()));
     }
     if entries
         .iter()
         .any(|(other, entry)| *other != event.key && marked(entry))
     {
-        return None;
+        return Ok(None);
     }
-    (read() == Some(BranchPlan::Missing)).then(|| key.to_string())
+    Ok((read()? == BranchPlan::Missing).then(|| key.to_string()))
 }
 
 /// The most of a session's final answer a brief carries, in characters.
@@ -284,7 +286,8 @@ pub struct Entry {
     #[serde(default)]
     pub earlier: Vec<PastRun>,
     /// The run was briefed to relaunch the ticket because its preview hold
-    /// came with no plan naming it: a ticket gets that once.
+    /// came with no plan naming it: a ticket gets that once, for as long as
+    /// the pass keeps this entry (while its launch is listed, and 7 days).
     #[serde(default)]
     pub preview_relaunch: bool,
 }
@@ -573,8 +576,8 @@ pub fn brief(
 ) -> String {
     let repo = repo.display();
     let id = event.ticket.as_deref().unwrap_or("?");
-    let task = match event.kind {
-        EventKind::Done => format!(
+    let task = match (event.kind, preview_without_plan) {
+        (EventKind::Done, _) => format!(
             "The session of ticket {id} reported `{}`. Fold its closure into the programme. Check on a \
 fresh fetch that its PR is merged and the ticket file on origin/main reads closed; if not, report HELD \
 with why. Then, from its final answer below and its Resolution: file each follow-up not already filed as \
@@ -584,7 +587,7 @@ is now past the Destination. Make those edits in one PR and merge it on green; `
 must exit 0. When nothing needs folding, change nothing.",
             event.detail
         ),
-        EventKind::Held if preview_without_plan.is_some() => format!(
+        (EventKind::Held, Some(key)) => format!(
             "The session of ticket {id} reported HELD: {detail}. A preview is never a hold reason in a drive \
 (ADR-0098): the push-preview guard passes a ticket's push once the branch's plan names the ticket, and \
 branch prog/{slug}/{id} carries no plan under docs/plans/ with `ticket: {key}` in its front matter. Do not \
@@ -594,9 +597,8 @@ brief tells the new session to add the plan `docs/plans/<date>-<slug>.md` with t
 not hold for a preview). Hold it only when its report or its branch shows another reason that needs a \
 secret, sudo or a physical step.",
             detail = event.detail,
-            key = preview_without_plan.unwrap_or_default(),
         ),
-        EventKind::Held | EventKind::Ended => format!(
+        (EventKind::Held | EventKind::Ended, _) => format!(
             "The session of ticket {id} {what}: {detail}. Read its branch prog/{slug}/{id} and its PR, then decide: \
 when it can continue, relaunch it: `relais programme claim {slug} {id} --session {session}` then \
 `relais programme launch {slug} {id} --driver {session} --detach` (its branch holds the work; the new \
@@ -611,7 +613,7 @@ you could not do. The pass reads a ticket still held after your run and records 
             },
             detail = event.detail,
         ),
-        EventKind::Drained => format!(
+        (EventKind::Drained, _) => format!(
             "Programme {slug} drained: nothing runs and nothing is ready ({}). Write the map's \
 `## Handoff` (done, held with reasons, the person's steps) in one PR and merge it on green; when every \
 ticket is closed or out of scope, set `status = \"done\"` in the same PR and keep its `approved` date.",
@@ -619,7 +621,7 @@ ticket is closed or out of scope, set `status = \"done\"` in the same PR and kee
         ),
         // A root session's runs are briefed by `watch::roots`, never through
         // a programme: no pass makes these events.
-        EventKind::Relay | EventKind::Waiting => event.detail.clone(),
+        (EventKind::Relay | EventKind::Waiting, _) => event.detail.clone(),
     };
     let answer = answer.map_or_else(String::new, |text| {
         format!(
@@ -902,12 +904,19 @@ mod tests {
         (key.into(), marked)
     }
 
+    /// `plan` is the branch's answer, `None` a read that failed: a failed
+    /// read is an error only when the read was needed.
     fn judged(
         event: &Event,
         plan: Option<BranchPlan>,
         entries: &BTreeMap<String, Entry>,
     ) -> Option<String> {
-        preview_without_plan(event, "alpha:p/t3", &mut || plan, entries)
+        preview_without_plan(event, "alpha:p/t3", || plan.ok_or("unread"), entries).unwrap_or_else(
+            |unread| {
+                assert_eq!(unread, "unread");
+                None
+            },
+        )
     }
 
     #[test]

@@ -120,6 +120,8 @@ Observed 2026-12-11, in the task worktree:
 - `cargo test -p relais --lib a_held_preview` → passed; with the relaunch arm of `brief` disabled, failed.
 - `cargo test -p relais --lib the_brief_names` → passed; with the sentence removed from the brief, failed.
 - `cargo test -p relais --lib programme` → passed; `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check` → clean.
+- `cargo test -p relais a_plan_less_preview` (added after the implementation review): `start_run` with a fake launcher on a fixture repository → the first preview hold of `t1` is marked and briefed with `ADR-0098` and `ticket: alpha:p/t1`, and says `relaunch asked; no hold recorded` once; a second one under another key gets today's text and no mark; an unreadable repository gives today's text, one warning and one failure. With the mark not written, failed.
+- `cargo test -p relais plan_missing`: the launcher's read → false for an unreadable directory and for no branch, true for a branch with no plan, false once the plan names the ticket.
 - The grep on real refs: on this branch, which carries this plan, it prints one line naming `relais:follow-ups/f80-held-preview-checked-against-plan`; on `origin/main` at 79aaae48d it prints none.
 
 ## Outcome
