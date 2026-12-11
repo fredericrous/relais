@@ -97,7 +97,7 @@ so the next such break fails a pull request here and not a client's build.
 
 ## Phases
 
-- [ ] Phase 1 — the feature enables what the suite needs, and lint builds it alone: `crates/relais/Cargo.toml`, `Makefile`, `.github/workflows/ci.yaml`, `changes/f78-conformance-feature-builds-alone.md` (what a client gains: the `conformance` feature builds on its own, so it needs no dev-dependency on greenlift-core), `docs/programmes/follow-ups/f78-conformance-feature-builds-alone.md` (the ticket's Resolution); one or two commits
+- [x] Phase 1 — the feature enables what the suite needs, and lint builds it alone: `crates/relais/Cargo.toml`, `Makefile`, `.github/workflows/ci.yaml`, `changes/f78-conformance-feature-builds-alone.md` (what a client gains: the `conformance` feature builds on its own, so it needs no dev-dependency on greenlift-core), `docs/programmes/follow-ups/f78-conformance-feature-builds-alone.md` (the ticket's Resolution); one or two commits
 
 ## Decision log
 
@@ -108,16 +108,20 @@ so the next such break fails a pull request here and not a client's build.
 ## Verification
 
 - Before the change, `cargo check -p relais --no-default-features --features conformance` → expected: fails on `greenlift_core::test_support` → observed 2026-12-11 on `0ecbe45c7`: 3 errors (E0432, E0433 twice) at `crates/relais/src/shared_state/conformance.rs` lines 28, 54 and 634.
-- After the change, the same command → expected: exit 0 → (to record).
-- After the change, `make lint` → expected: exit 0, and its output shows the feature-only check running → (to record).
-- Revert only the `Cargo.toml` line, run the feature-only `cargo check`, then `make lint` → expected: both fail, the output names `greenlift_core::test_support` (E0432), and in `make lint` the failing line is the new one → (to record).
+- After the change, the same command → expected: exit 0 → observed: exit 0 on the pinned toolchain; also exit 0 under `rustup run 1.89 cargo check …` (the declared floor, carried from Codex), in 1 min 20 s.
+- After the change, `make lint` → expected: exit 0, and its output shows the feature-only check running → observed: exit 0; the `lint: relais with the conformance feature alone …` line, then the `cargo check` line, after clippy.
+- Revert only the `Cargo.toml` line, run the feature-only `cargo check`, then `make lint` → expected: both fail, the output names `greenlift_core::test_support` (E0432), and in `make lint` the failing line is the new one → observed: the direct command fails with E0432 and E0433 twice on `greenlift_core::test_support`; `make lint` passes clippy, prints the `lint:` line, then fails with the same three errors, `make: *** [lint] Error 101`, exit 2. The line was restored and `make lint` exits 0 again.
 - `git merge-base --is-ancestor 2e2395a6f v0.108.0` (the rev the closed client pins, where its suite passed) → expected: exit 0, so v0.108.0 is the tag past v0.107.0 the client can pin → observed 2026-12-11: exit 0.
-- `cargo tree -p relais -e features -i greenlift-core` → expected: no `testing`; with `--features conformance` → expected: `testing` → (to record).
-- The command in `ci.yaml` and the one in the Makefile's `lint:` differ only by `$(CARGO)` for `cargo` → (to record).
+- `cargo tree -p relais -e features -i greenlift-core` → expected: no `testing`; with `--features conformance` → expected: `testing` → observed, with `-e features,no-dev` (the default edges include dev-dependencies, which enable `testing` on their own): no `testing` line by default; with `--no-default-features --features conformance`, `greenlift-core feature "testing"` under `relais feature "conformance"`.
+- The command in `ci.yaml` and the one in the Makefile's `lint:` differ only by `$(CARGO)` for `cargo` → observed: both are `check -p relais --no-default-features --features conformance`.
 - CI's `lint` job on the pull request → the new step is green and the job stays under its 15 minute timeout (read from the PR checks, not recorded here).
+
+- Carried from the panel: a throwaway crate outside the workspace (`/tmp/f78/ext`, its own `[workspace]`, `relais` by path with `default-features = false, features = ["conformance"]`, no greenlift-core dependency, a function that builds a `conformance::Fixture`) → expected: `cargo check` exits 0 → observed: exit 0 in 1 min 25 s.
+- Carried from the panel: who arms a storage-full failpoint → expected: tests only → observed: `storage_full::failpoint::arm` is called from `crates/relais/src/seed.rs` (its test module), `crates/relais/src/runner/tests/native.rs` and `crates/relais/src/runner/tests/exhaustion.rs`, nowhere else.
+- CI's `lint` job on main before the change (run 48795706386, warm cache): 51 s.
 
 ## Outcome
 
-(filled at close)
+Shipped as planned: the feature enables `greenlift-core/testing`, and `make lint` and CI's `lint` job check `relais` with that feature alone. The carried findings are in the feature's comment, the `changes/` fragment, the ticket's Resolution and the rows above. One surprise: `cargo tree -e features` includes dev-dependency edges by default, so the feature-tree check needs `no-dev`. Not done here, by design: no tag is cut, and the client's manifest is the homelab programme's.
 
 <!-- panel: repos=relais adds=contract reviewers=backend,lang:rust,platform,tui,unix,architect,po,codex body-sha=6e5ffc3a72e3 -->
