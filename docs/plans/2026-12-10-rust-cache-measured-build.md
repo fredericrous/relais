@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/homelab-offload/t33-rust-cache-measured-build
 repos: [relais, homelab]
 adrs: []
@@ -66,7 +66,7 @@ verdict on t34 go into t33's Resolution.
   `kubernetes/homelab/apps/greengate-gates/cilium-egress.yaml`
 - [x] Phase 2 — toolchain in the image: `services/gate-runner/Dockerfile`,
   `services/gate-runner/cargo-config.toml`
-- [ ] Phase 3 — measure in a wk-3 pod; write the Resolution:
+- [x] Phase 3 — measure in a wk-3 pod; write the Resolution:
   `docs/programmes/homelab-offload/t33-rust-cache-measured-build.md`
 
 ## Decision log
@@ -82,12 +82,15 @@ verdict on t34 go into t33's Resolution.
 - Phase 1: observed before the push: `kubectl kustomize` builds `apps/packages` (18 objects) and `apps/greengate-gates` (24); a server-side dry run creates the four proxy objects; wk-3 had 991 GiB free of 1905 GiB; the nginx image ships `/etc/ssl/certs/ca-certificates.crt`. The checks after the merge, which Phase 3 runs and the Resolution records: `cargo fetch`
   from a pod in `greengate-gates` through the proxy → crates arrive; a direct
   fetch of `static.crates.io` from the same pod fails.
-- Phase 2: checked after the merge, in Phase 3, and recorded in the ticket Resolution (no local Docker daemon): the build job's image builds; `rustc --version` is `1.94.1` in the
-  pod; `cargo test` runs without any download outside the proxy.
-- Phase 3: the relais checkout reaches the pod as a tarball (`kubectl cp`), since the pod has no git egress, and the pod is deleted afterwards; three runs per cell, relais commit recorded; first confirm Cargo.lock has only crates.io sources; then cold, warm (fresh checkout on the old `target/`), warm on a second
-  branch, laptop and CI Linux leg timed with the gate's argv `cargo test`;
-  pod CPU limit, `target/` size and cgroup `io.stat` recorded.
+- Phase 2 and 3, observed after the merge (details in the ticket Resolution): the pod's `rustc --version` is `1.94.1`; `cargo test` fetched crates only through the proxy (397 HIT, 217 MISS) while `static.crates.io` direct timed out; Cargo.lock holds 125 registry sources and no git source; cold 1m52s compile, warm 12 s, whole run 585 s cold and 499 s warm, three runs' I/O and CPU recorded; the `target/` is 2.1 GB.
 
 ## Outcome
+
+Shipped: homelab PR #1604 (proxy, egress, image with the toolchain) and the measured table in the ticket. The cache works but the tests, not the compile, take the time, and 82 tests fail in the image for missing `ps`/`pgrep`; so t34 waits for `procps` and more CPU. Surprises: two preemptions of the `gate-batch` pod by CI runner pods, slow first DNS lookups, memory peak at the 4Gi cap.
+
+## Implementation review
+
+- implementation-review (homelab, round 1 and delta): approve-with-changes; the TLS verify, plan ticks, and verification results fixed; DL3008 pragmas kept with reasons (`deliberate`: the repo ignores it the same way elsewhere).
+- code-review platform (homelab, round 1 and delta): approve-with-changes, then approve; six findings fixed.
 
 <!-- panel: repos=relais,homelab reviewers=backend,platform body-sha=e69f8c0dae23 -->
