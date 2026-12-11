@@ -155,6 +155,10 @@ a `relais programme claim` you run refreshes it. Never pass --steal, do not ente
 Follow the \"{heading}\" section of the relais `programme` skill for a {kind} ticket, on the branch prog/{slug}/{id}. \
 When the ticket changes code or config, the first commit is the plan `docs/plans/<date>-<slug>.md` with `ticket: {ticket}` in its front matter: \
 the push guards recognise the ticket only by it.{missing}\n\n\
+You run as `claude -p`: when your turn ends the session exits and takes every relais run you started down with it (`driver_gone`). \
+While a relais run you started is open, never end your turn and never wait for its outcome in the background: wait in successive foreground calls \
+(a foreground Bash call that loops `sleep 60; relais status <run>`, which prints once and returns, until the state is one of accepted, accepted_by_person, needs_review, needs_decision, blocked, failed, budget_exhausted, cancelled or interrupted (any other state, such as prepared, running, verifying, repairing or escalating, means keep polling); end each call before 9 minutes, with the Bash timeout set to 540000 ms since the default is shorter, and start the next). \
+A run that ends in any state but accepted or accepted_by_person makes your last line `HELD <reason>` naming the run id and its state.\n\n\
 End your final answer with exactly one last line: `DONE <PR>` or `HELD <reason>`."
     )
 }
@@ -596,6 +600,11 @@ is never a hold reason in a drive (ADR-0098).";
             "prog/p/t2",
             "\"The ticket protocol\"",
             "for a task ticket",
+            "never end your turn",
+            "`sleep 60; relais status <run>`",
+            "Bash timeout set to 540000 ms",
+            "naming the run id and its state",
+            "repairing or escalating",
             "When the ticket changes code or config, the first commit is the plan \
 `docs/plans/<date>-<slug>.md` with `ticket: alpha:p/t2` in its front matter: \
 the push guards recognise the ticket only by it.",
@@ -604,6 +613,10 @@ the push guards recognise the ticket only by it.",
             assert!(text.contains(needle), "{needle} not in {text}");
         }
         assert!(!text.contains("<repo>:"), "an unfilled key in {text}");
+        assert!(
+            text.ends_with("`DONE <PR>` or `HELD <reason>`."),
+            "last line in {text}"
+        );
     }
 
     struct After(Cell<u32>);
