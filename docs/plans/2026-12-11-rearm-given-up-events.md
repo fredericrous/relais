@@ -36,8 +36,8 @@ On 2026-12-11 (16:49 to 19:00) every model run the drive started failed with
    attempt: `start_run` keeps the count on the retry, and the failed run is kept
    in `earlier` marked `network`, which `runs_in_day` skips, so an outage does
    not spend the 20-runs-a-day cap either. The match reads only the result's error string (`is_error` true), never model text, and is knowingly textual, so
-   each event has 24 such free runs in a row (about four hours at the backoff);
-   the next counts as an attempt. A retry waits 600 s; the first held event of a
+   each event has 24 such free runs (about four hours at the backoff) until
+   `rearm` resets them; every later one counts as an attempt. A retry waits 600 s; the first held event of a
    UTC day is written once to the pass log and to `orchestrator/events.jsonl`
    as `network_down`, which the notifier pages once a day per programme.
 

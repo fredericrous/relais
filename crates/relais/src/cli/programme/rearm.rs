@@ -62,12 +62,16 @@ fn stores(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(found),
         Err(error) => return Err(io_error(error)),
     };
-    for entry in entries.flatten() {
+    for entry in entries {
+        let entry = entry.map_err(io_error)?;
         let name = entry.file_name().to_string_lossy().into_owned();
         if !entry.path().is_dir() || name.starts_with('_') {
             continue;
         }
-        let wanted = slug.is_none_or(|slug| name.ends_with(&format!("-{}", clean(slug))));
+        let wanted = slug.is_none_or(|slug| {
+            name.split_once('-')
+                .is_some_and(|(_, rest)| rest == clean(slug))
+        });
         if wanted && entry.path().join("events.json").is_file() {
             found.push((name, entry.path()));
         }
@@ -126,6 +130,7 @@ pub(crate) fn rearm_command(args: &RearmArgs<'_>) -> Result<CliOutcome, CliError
     let mut failed = false;
     for (name, dir) in found {
         match rearm_one(&drive_dir, &name, &dir, &filter, args.dry_run) {
+            Ok(Some(done)) if done.is_empty() => {}
             Ok(Some(done)) => {
                 let verb = if args.dry_run {
                     "would re-arm"
@@ -148,7 +153,7 @@ pub(crate) fn rearm_command(args: &RearmArgs<'_>) -> Result<CliOutcome, CliError
                 }));
             }
             Ok(None) => {
-                eprintln!("relais: {name}: busy: a pass holds its drive lock; retry: relais programme rearm {name}");
+                eprintln!("relais: {name}: busy: a pass holds its drive lock; retry: relais programme rearm {}", args.slug.unwrap_or("--all"));
                 skipped.push(json!({"programme": name, "skipped": "busy"}));
                 failed = true;
             }

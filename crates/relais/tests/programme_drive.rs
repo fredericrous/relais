@@ -1147,7 +1147,7 @@ fn the_free_dead_network_runs_end_at_the_ceiling() {
     );
     let store = store_of(&state_dir);
     assert_eq!(store["events"][&t1]["attempts"], 2, "{store}");
-    assert_eq!(store["events"][&t1]["network_retries"], 0, "{store}");
+    assert_eq!(store["events"][&t1]["network_retries"], 24, "{store}");
     assert!(
         store["events"][&t1]["earlier"][0].get("network").is_none(),
         "{store}"

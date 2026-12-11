@@ -285,8 +285,9 @@ pub struct Entry {
     /// ceiling.
     #[serde(default)]
     pub earlier: Vec<PastRun>,
-    /// Consecutive runs that died of a dead network without counting as an
-    /// attempt; past [`NETWORK_RETRIES_MAX`] the next one counts.
+    /// Runs of this event that died of a dead network without counting as an
+    /// attempt; past [`NETWORK_RETRIES_MAX`] every later one counts, until
+    /// `rearm` resets it.
     #[serde(default)]
     pub network_retries: u32,
     /// The run was briefed to relaunch the ticket because its preview hold
@@ -405,6 +406,8 @@ pub struct RearmFilter {
 pub fn rearm(store: &mut Store, filter: &RearmFilter) -> Vec<(String, Option<String>)> {
     let mut done = Vec::new();
     for (key, entry) in &mut store.events {
+        // Only an event whose give-up was reported: one whose attempts are
+        // spent but not yet said is reported by the next pass first.
         let selected = entry.failed_said
             && filter.from.is_none_or(|from| entry.started_at >= from)
             && filter.to.is_none_or(|to| entry.started_at < to)

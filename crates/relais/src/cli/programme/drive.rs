@@ -955,7 +955,7 @@ impl Pass<'_> {
                 if free {
                     (entry.attempts, earlier, entry.network_retries + 1)
                 } else {
-                    (entry.attempts + 1, earlier, 0)
+                    (entry.attempts + 1, earlier, entry.network_retries)
                 }
             }
             (Some(entry), Decision::Run | Decision::Skip) => {
