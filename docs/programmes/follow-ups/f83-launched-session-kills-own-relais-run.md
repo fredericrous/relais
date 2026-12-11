@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -48,3 +48,9 @@ This ticket's own session can die the same way. While its relais run is
 open, it never ends its turn. A Bash call stops at about 10 minutes, so it
 waits in successive foreground calls (`relais status <run>` until the
 outcome) rather than one long one.
+
+## Resolution
+
+gist: the launch brief now tells a ticket session that its turn ending kills its relais runs, and to wait in foreground `sleep 60; relais status <run>` calls (status does not block) until a terminal state, reporting `HELD` on a non-accepted end.
+
+Merged in #857 (plan `docs/plans/2026-12-11-launch-brief-waits-for-run.md`); a test pins the brief's text and its last line. A prompt-level mitigation, not a guarantee. The live check is still owed: relaunch f82 and confirm its run does not end `driver_gone` and the launch reports DONE or HELD; if `driver_gone` recurs, the next step is a launcher-side hold (keep the session alive while a run is open).
