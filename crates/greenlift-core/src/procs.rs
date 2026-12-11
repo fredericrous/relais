@@ -2341,7 +2341,14 @@ mod tests {
         {
             // PID 1 is init/launchd: alive, and not ours.
             assert!(alive(1), "init is alive");
-            if uid() != 0 {
+            // Skip it when PID 1 is ours: a container's init (tini in a gate
+            // pod) runs as the same user, and the SIGTERM below would shut
+            // the container down with the test run inside it (t35).
+            let init_is_ours = {
+                use std::os::unix::fs::MetadataExt;
+                std::fs::metadata("/proc/1").is_ok_and(|m| m.uid() == uid())
+            };
+            if uid() != 0 && !init_is_ours {
                 let stranger = terminate(1).expect_err("not ours");
                 assert_eq!(stranger.cause, SignalFailure::NotOurs);
                 assert!(
