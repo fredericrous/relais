@@ -34,21 +34,21 @@ Measured 2026-12-10/11 in a pod on wk-3 (`talos-wk-3-gpu`), the gate pod shape: 
 
 **Deployed (homelab PR #1604, merged):** `crates.packages.svc:8080`, an nginx caching proxy (`apps/packages/cratesproxy.yaml`; index 5 min, `.crate` 365 d, upstream TLS verified, 25Gi local-path PVC, pinned to wk-3); both gate egress policies allow :8080 and exempt `app=crates-proxy` from the packages deny; the image installs rustup 1.29.3 (sha256 pinned), toolchain 1.94.1 with rustfmt and clippy, gcc, and `/.cargo/config.toml` replacing crates-io with the proxy. Checked live: from a gate pod the proxy answered the index and a crate (second fetch `HIT`), and `static.crates.io` direct timed out. Over the runs the proxy logged 397 HIT and 217 MISS and holds 22 MiB. The measurement pod's `rustc --version` was `1.94.1`.
 
-| Run | Compile | Whole `cargo test` | CPU used | Disk written | Notes |
+| Run (times as m:s, or seconds where marked) | Compile | Whole `cargo test` | CPU used | Disk written | Notes |
 |---|---|---|---|---|---|
-| Pod cold (empty `target/`, empty `CARGO_HOME`, proxy filling) | 1m52s | 585 s | 374 s | 10.1 GB | 125 registry crates, 217 proxy MISS |
-| Pod cold, proxy warm | 1m53s | 582 s | 367 s | 10.1 GB | same, all HIT |
-| Pod warm, fresh checkout of the same tree (new mtimes) | 12 s | 499 s | 276 s | 9.5 GB | workspace crates rebuilt |
-| Pod warm, second tree (12 merges older) | 29 s | 494 s | 293 s | 9.6 GB | |
-| Laptop cold (this Mac, loaded by other sessions, behind the slot queue) | 9m54s | n/a: stopped at the first failing test binary | | | |
-| Laptop warm | 0.4 s | tests alone 26 min summed over binaries, under load | | | |
+| Pod cold (empty `target/`, empty `CARGO_HOME`, proxy filling) | 1m52s | 9m45s (585 s) | 374 s | 10.1 GB | 125 registry crates, 217 proxy MISS |
+| Pod cold, proxy warm | 1m53s | 9m42s (582 s) | 367 s | 10.1 GB | same, all HIT |
+| Pod warm, fresh checkout of the same tree (new mtimes) | 12 s | 8m19s (499 s) | 276 s | 9.5 GB | workspace crates rebuilt |
+| Pod warm, second tree (12 merges older) | 29 s | 8m14s (494 s) | 293 s | 9.6 GB | |
+| Laptop cold: not comparable (loaded by other sessions, stopped at a failing test binary) | 9m54s | n/a | | | |
+| Laptop warm: not comparable (loaded) | 0.4 s | tests alone 26m summed over binaries | | | |
 | CI Linux leg (ubuntu-latest, run 48657480783) | | 6m08s whole job | | | t23 read 6m45 |
 
 Pod I/O is `io.stat` of the pod's cgroup. Peak memory was 4.29 GB at a 4Gi (4.29 GB) limit, and CPU throttling totalled 7 to 8 s per run. `target/` is 2.1 GB for one tree and 3.3 GB after a second, `CARGO_HOME` 100 MB.
 
 **Reading it.** The cache works: the proxy is hit on every fetch after the first, a cold build with a warm proxy equals a cold one (the compile is CPU-bound, not fetch-bound), and a warm `target/` cuts the compile to 12–29 s. But the compile was only 1m52s of the 9.7 minutes; the tests are the rest. A warm pod run is 8.3 min against 6m08 for CI's whole leg, so the pod saves no wall time. The warm run on a second tree reused the volume as t31 asked, and sccache is not needed: a different tree rebuilt in 29 s.
 
-**Prune decision (t31 left it here).** One relais `target/` is 2.1–3.3 GB and the volume is 50Gi, under the 40Gi `fetch` prune, so no exemption is needed; revisit when a volume passes about 15Gi.
+**Prune decision (t31 left it here).** The `fetch` init container deletes a whole volume once it passes 40Gi. `gate-cache-1` was unbound and empty before this run, so the only content is relais's `target/` (2.1 GB for one tree, 3.3 GB after a second) and `CARGO_HOME` (100 MB): about 3.4 GB of 40Gi, and no exemption is needed. A volume that also carries a lane's per-repo caches (as `gate-cache-0` does) has less room, so read its size first; revisit when `target/` plus those caches pass 30Gi, which leaves a margin under the prune.
 
 **Not green yet in the image.** 82 of 3,704 tests failed, 61 of them in `relais --lib`: `ps`, `pgrep` and `kill` are missing (`sh: ps: not found`), and a few more tests need other tools. The failing tests are not a cache fault. Do not read the pod's `cargo test` as passing. The laptop also fails `programme_cli::a_ctrl_c_during_the_fetch_leaves_no_fetch_and_no_lock` on every run.
 
