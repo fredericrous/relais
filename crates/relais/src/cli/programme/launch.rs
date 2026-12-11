@@ -526,6 +526,9 @@ fn run(
         started.started = greenlift_core::procs::start_time(pid);
         write_record(launches, &started);
     }
+    if completion == Completion::Detach && !target.actor {
+        open_viewer(&Viewed::of(target, launch), launches);
+    }
     if completion == Completion::Detach {
         // The session is its own: this command ends, the claim stays with
         // the session id, and the next pass reads the end from its record.
@@ -593,6 +596,62 @@ pub(super) fn settle(ending: session::SessionResult, exit: Option<i32>) -> sessi
             ..ending
         },
         _ => ending,
+    }
+}
+
+/// The session whose viewer pane is opened.
+struct Viewed<'a> {
+    repo: &'a str,
+    slug: &'a str,
+    ticket: &'a str,
+    session: &'a str,
+    cwd: &'a Path,
+}
+
+impl<'a> Viewed<'a> {
+    fn of(target: &'a Target<'_>, launch: &'a Launch) -> Self {
+        Viewed {
+            repo: &target.repo,
+            slug: target.slug,
+            ticket: target.id,
+            session: &launch.session,
+            cwd: &launch.cwd,
+        }
+    }
+}
+
+/// Puts the session's viewer pane in herdr (fleet-orchestrator t35). herdr
+/// is never on the launch's path: a failure is one line in the watch log,
+/// once per tick, and the launch goes on.
+fn open_viewer(viewed: &Viewed<'_>, launches: &Path) {
+    use relais::programme::herdr;
+    let opened = (|| {
+        let cli =
+            herdr::Cli::from_environment().ok_or_else(|| "herdr is not installed".to_string())?;
+        let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+        let command = format!(
+            "{} programme follow {} --cwd {}",
+            super::shell_quote(&exe.to_string_lossy()),
+            viewed.session,
+            super::shell_quote(&viewed.cwd.to_string_lossy())
+        );
+        herdr::open(
+            &cli,
+            &format!("{}/{}", viewed.repo, viewed.slug),
+            viewed.ticket,
+            &command,
+            herdr::ENDED_CAP,
+        )
+    })();
+    if let Err(cause) = opened {
+        if let Some(state) = launches.parent() {
+            herdr::note_cause(
+                &relais::programme::watch::resume::watch_dir(state),
+                &cause,
+                now_unix(),
+                55,
+            );
+        }
     }
 }
 
@@ -800,6 +859,29 @@ fn previous_holder(from: Option<&claim::Holder>, driver: &str) -> Previous {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_missing_herdr_is_logged_and_the_launch_goes_on() {
+        let state = greenlift_core::test_support::temp_dir("viewer");
+        let launches = state.join("launches");
+        std::env::set_var(
+            relais::programme::herdr::PROGRAM_ENV,
+            state.join("no-herdr"),
+        );
+        open_viewer(
+            &Viewed {
+                repo: "relais",
+                slug: "prog",
+                ticket: "t01",
+                session: "s",
+                cwd: Path::new("/"),
+            },
+            &launches,
+        );
+        std::env::remove_var(relais::programme::herdr::PROGRAM_ENV);
+        let log = std::fs::read_to_string(state.join("watch").join("actions.log")).expect("log");
+        assert!(log.contains("herdr: could not run"), "{log}");
+    }
     use super::*;
 
     #[test]

@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -72,3 +72,24 @@ DONE/HELD line and the resume command. A test shows a launch with no herdr
 server is unchanged and starts the session. The Resolution also says whether
 the person wants the `claude --resume` step to open on its own once the
 session ends, as a recommendation the next ticket can take.
+
+## Resolution
+
+gist: each detached launch opens a named pane in herdr's `relais` workspace that runs `relais programme follow`; herdr down or slow never delays a launch.
+
+Built in one PR (`prog/fleet-orchestrator/t35-herdr-viewer-panes`):
+
+- `programme/herdr.rs`: finds or creates the `relais` workspace and a `<repo>/<slug>` tab (a fresh workspace or tab gives its blank root pane to the first session), names the pane after the ticket and finds it by name, so a relaunched ticket reuses it. Every herdr call is cut off at 3 s. A follower renames its pane `<ticket> [ended]` when the session ends; the next launch in the tab closes the oldest ended panes beyond 6.
+- `relais programme follow <session> --cwd <dir>`: reads the transcript and prints assistant text, `> Tool argument` and `! error: …` (no raw JSON). At the end it prints the `DONE`/`HELD` line and `cd <dir> && claude --resume <session>`, and the pane's shell stays open.
+- `launch --detach` opens the pane after the session started. A failure becomes one line in `<state>/watch/actions.log` per tick (deduped by a stamp), nothing is paged, and the launch is unchanged. Actor launchers (`RELAIS_LAUNCHER`) get no pane.
+- Event model runs (fold, held, ended) get no pane and no `events` line: nothing is built for them, the cheaper choice.
+
+Findings:
+
+- The launchd job reaches herdr's socket: it lives under `$HOME` (`~/.config/herdr/herdr.sock`), and `env -i HOME=… PATH=/usr/bin:/bin herdr workspace list` answers. The job's `PATH` does not have `/usr/local/bin`, so the client also looks in `/usr/local/bin` and `/opt/homebrew/bin` (or `RELAIS_HERDR`).
+- `~/.claude/hooks/herdr-agent-state.sh` exits at once unless `HERDR_ENV=1`, `HERDR_SOCKET_PATH` and `HERDR_PANE_ID` are all set, so a headless session started outside a pane is untouched. A launch run by hand inside a pane would inherit them, so `HERDR_*` is now stripped from the session's environment with the other identity variables.
+- t21: the follower runs in the pane's shell (a tty); the `claude` process still starts with no tty, so it never reads as attached.
+- Verified live against the running herdr server: a follower in a pane printed the transcript lines, the end line and the resume command, and renamed its pane `<ticket> [ended]`. The workspace/tab/pane creation calls were checked against the real JSON shapes and unit-tested against a fake API.
+- Not covered: sessions the watcher resumes (drivers, root sessions) get no pane.
+
+Recommendation for the next ticket on the open question: do not make `claude --resume` open on its own when a session ends. The ended session is the one case where the person may want to read before touching it, and an auto-attached tty would make it the person's session (t21) before they chose to. Keep the printed command; if the person wants one key, add an opt-in key in the pane rather than an automatic step.
