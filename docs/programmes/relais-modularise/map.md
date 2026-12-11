@@ -114,31 +114,36 @@ met: the build time after a one-line edit, and the size of the largest file.
 
 ## Handoff
 
-2026-12-10, boundary: the drive stopped; t20 to t24 are closed.
+2026-12-11, boundary: the drive stopped; t26 and t27 are closed, t25 waits on
+a quiet host.
 
-- Done in this drive: t07 (#784, keep t05's loop), the reconcile (#786),
-  t21 admission split (#794), t22 verify split (#791), t23 coordinator split
-  (#790), t24 report split (#793), and t20, the rebuild lever (#799).
+- Done in this drive: t25's profile change (`debug = 0`, #804), t27 policy
+  split (#844) and t26 doctor split (#845). relais made both splits and read
+  their fmt and clippy verdicts as absent although its own logs stamped them
+  passing, so both were landed by hand and recorded `salvaged`.
 - Where the targets stand:
-  - Rebuild: t20 rules that `debug = 0` brings `runner/` and `verify/` under
-    10 s, estimated at 7.4 s and 6.7-9.7 s. The host was never slot-quiet,
-    so t25 applies it and confirms it on a quiet host.
-  - File size: 47 production files are over 700 non-blank production lines
-    (51 before t21 to t24). The largest is now `doctor/mod.rs` at 2123. t23
-    left `coordinator/seats.rs` at 909, under a waiver.
+  - Rebuild: t25 is open. No quiet window has been found since #804; the
+    one tried on 2026-12-11 ran at load 33-63 from work outside the slot
+    queue, and its samples are recorded as not counting
+    ([t25](t25-dev-profile-no-debuginfo.md#waits)).
+  - File size: 45 production files are over 700 non-blank production lines
+    (47 before t26 and t27, test-only modules left out). The largest is
+    `cli/programme.rs` at 2062, which waits for the `programme` crate; the
+    largest free to split is `cli/mod.rs` at 1438.
 - Live state: none in flight.
-- Next, in order: t25 (no debuginfo, quiet-host check), then the splits t26
-  (`doctor`) and t27 (`policy`). They are filed past this drive's limit of
-  five new tickets, so the next drive runs them.
+- Next: t25's quiet-host check, when `greengate slots` shows no holder and
+  the load stays under 8. Then chart the next file splits from the count
+  above.
 - Held on the person: epic-vocabulary's t01
   (`docs/programmes/epic-vocabulary/t01-vocabulary.md`) is `proposed`. The
   `programme` crate, the tool rename and the splits of the `programme` and
   `cli/programme` files all wait for it.
 - Decided by the person, 2026-12-10: test time is not a target of this
   programme.
-- Lessons: t20 waited 40 minutes for a quiet host and never found one, then
-  measured under load and ranked the levers by their ratio to a base in the
-  same run. A quiet-host measure needs a window the drives leave free.
+- Lessons: a slot-quiet host is not a quiet host: the load rose to 63 with
+  no slot held. A quiet-host measure needs the load read, not only the slots.
+  relais's fmt/clippy gap appeared on every split run this drive; read the
+  run's logs before deciding.
 
 ## Not yet specified
 
@@ -148,7 +153,8 @@ met: the build time after a one-line edit, and the size of the largest file.
   `mcp__relais__*` ids move once, with epic-vocabulary's migration, after
   its t01. The baseline re-measure and the pre-cut cleanup
   (rustdoc links, `git_command`) are done.
-- File splits past t26 and t27: 45 more files are over 700 lines. Chart
+- File splits past t26 and t27: 45 files are over 700 production lines
+  (2026-12-11). Chart
   them a few at a time, from a fresh count. Leave the `programme` and
   `cli/programme` files until the `programme` crate is cut.
 
