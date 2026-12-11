@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f78-conformance-feature-builds-alone
 repos: [relais]
 adrs: []
@@ -114,11 +114,18 @@ so the next such break fails a pull request here and not a client's build.
 - `git merge-base --is-ancestor 2e2395a6f v0.108.0` (the rev the closed client pins, where its suite passed) → expected: exit 0, so v0.108.0 is the tag past v0.107.0 the client can pin → observed 2026-12-11: exit 0.
 - `cargo tree -p relais -e features -i greenlift-core` → expected: no `testing`; with `--features conformance` → expected: `testing` → observed, with `-e features,no-dev` (the default edges include dev-dependencies, which enable `testing` on their own): no `testing` line by default; with `--no-default-features --features conformance`, `greenlift-core feature "testing"` under `relais feature "conformance"`.
 - The command in `ci.yaml` and the one in the Makefile's `lint:` differ only by `$(CARGO)` for `cargo` → observed: both are `check -p relais --no-default-features --features conformance`.
-- CI's `lint` job on the pull request → the new step is green and the job stays under its 15 minute timeout (read from the PR checks, not recorded here).
 
 - Carried from the panel: a throwaway crate outside the workspace (`/tmp/f78/ext`, its own `[workspace]`, `relais` by path with `default-features = false, features = ["conformance"]`, no greenlift-core dependency, a function that builds a `conformance::Fixture`) → expected: `cargo check` exits 0 → observed: exit 0 in 1 min 25 s.
 - Carried from the panel: who arms a storage-full failpoint → expected: tests only → observed: `storage_full::failpoint::arm` is called from `crates/relais/src/seed.rs` (its test module), `crates/relais/src/runner/tests/native.rs` and `crates/relais/src/runner/tests/exhaustion.rs`, nowhere else.
 - CI's `lint` job on main before the change (run 48795706386, warm cache): 51 s.
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes, round 1 and delta. Fixed: the CI step's name says all three things; the pending CI row is deleted; `status: done`. 93k tokens, 46 s.
+- backend (sonnet): approve. deliberate: no guard beyond the comment against `--all-targets`, the revert control shows the command catches the break. 27k, 14 s.
+- lang:rust (sonnet): approve. deliberate: no rustdoc note on the module, the manifest comment and the fragment carry the dev-dependencies rule. 37k, 12 s.
+- platform (sonnet): approve. deliberate: cargo cannot enforce dev-dependencies only; the client's manifest is the homelab programme's check. 42k, 16 s.
+- Drift, advisory: three `unmapped` paths (`crates/relais/Cargo.toml`, `Makefile`, `.github/workflows/ci.yaml`); no feature file added, build wiring changes no caller-visible behaviour.
 
 ## Outcome
 
