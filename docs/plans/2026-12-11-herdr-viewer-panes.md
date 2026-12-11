@@ -55,7 +55,7 @@ recommends); panes for the watcher's driver/root resumes.
 ## Verification
 
 Unit tests with a fake herdr API (layout creation, reuse by name, cap, server
-down, timeout, render, once-per-tick cause). Live: a detached `launch` against
+down, timeout, render, once-per-tick cause). Live (outstanding, see below): a detached `launch` against
 the real herdr server shows a named pane; `herdr pane read` returns the lines.
 
 `deliberate:` no test drives a whole non-actor launch: `open_viewer` runs after the

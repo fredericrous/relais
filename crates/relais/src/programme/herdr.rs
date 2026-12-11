@@ -79,11 +79,7 @@ impl Cli {
                     .find(|path| path.is_file())
             })?,
         };
-        Some(Self {
-            program,
-            timeout: TIMEOUT,
-            until: Instant::now() + TOTAL,
-        })
+        Some(Self::with_program(program))
     }
 }
 
@@ -131,7 +127,11 @@ impl Api for Cli {
                     ));
                 }
                 Ok(None) => std::thread::sleep(Duration::from_millis(20)),
-                Err(error) => return Err(format!("could not wait for herdr: {error}")),
+                Err(error) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!("could not wait for herdr: {error}"));
+                }
             }
         };
         // A server herdr left running may hold the pipe open: the read is
@@ -421,6 +421,8 @@ fn tool_line(call: &Value) -> String {
 /// last `within` seconds: herdr down is one line per tick, not one per
 /// launch. A failure to write is dropped: nothing is paged for a viewer.
 pub fn note_cause(watch_dir: &Path, cause: &str, now: i64, within: i64) {
+    let cause = cause.replace(['\r', '\n'], " ");
+    let cause = cause.as_str();
     let stamp = watch_dir.join("herdr-cause");
     if let Ok(last) = std::fs::read_to_string(&stamp) {
         if let Some((at, same)) = last.split_once(' ') {
@@ -430,7 +432,6 @@ pub fn note_cause(watch_dir: &Path, cause: &str, now: i64, within: i64) {
             }
         }
     }
-    let cause = cause.replace(['\r', '\n'], " ");
     let when = chrono::DateTime::from_timestamp(now, 0).map_or_else(
         || now.to_string(),
         |time| time.format("%Y-%m-%dT%H:%M:%SZ").to_string(),
@@ -633,6 +634,17 @@ mod tests {
             {"type": "tool_result", "content": "ok"}
         ]}});
         assert!(render(&fine).is_empty());
+    }
+
+    #[test]
+    fn a_spent_launch_deadline_runs_nothing() {
+        let cli = Cli {
+            program: PathBuf::from("/nonexistent/herdr"),
+            timeout: Duration::from_secs(3),
+            until: Instant::now(),
+        };
+        let cause = cli.call(&["workspace", "list"]).unwrap_err();
+        assert!(cause.contains("time for it is spent"), "{cause}");
     }
 
     #[test]
