@@ -68,7 +68,11 @@ attested() {
   missing_att=
   for p in x86_64-linux aarch64-macos x86_64-windows; do
     # stderr is not hidden: a failed verifier call says why in the log.
-    if ! "$bin" covered --platform "$p" | tr ' ' '\n' | grep -qx 'pre-push-cargo-test'; then
+    # On x86_64-linux the cluster's pass counts too: greengate.conf's
+    # `cargo-test-linux` gate (t34) is signed `pre-push-cargo-test-linux`.
+    ids='pre-push-cargo-test'
+    [ "$p" = x86_64-linux ] && ids='pre-push-cargo-test(-linux)?'
+    if ! "$bin" covered --platform "$p" | tr ' ' '\n' | grep -qxE "$ids"; then
       missing_att="$missing_att
   $p pre-push-cargo-test (attested)"
     fi

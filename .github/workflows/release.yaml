@@ -224,7 +224,8 @@ jobs:
   # this waits for the `test (<os>)` jobs of the PUSH-TO-MAIN runs for the
   # tagged commit (a pull request's run may have deferred legs, so it does
   # not count), which the release PR's merge started.
-  # It also requires the signed `pre-push-cargo-test` attestation for the
+  # It also requires the signed `pre-push-cargo-test` (on x86_64-linux, the
+  # cluster's `pre-push-cargo-test-linux` counts too) attestation for the
   # tagged tree on all three platforms (ATTEST_CHECK=1), proven on main
   # 7a53f9a3 where CI signed linux, windows and aarch64-macos.
   # A dry run reports and does not block.
