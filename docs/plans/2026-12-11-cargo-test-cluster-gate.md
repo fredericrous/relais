@@ -37,7 +37,7 @@ that signature. Proof: one labelled demo PR.
 - `every_worlds_fake_claude_is_the_one_warmed_inode` (the second lane failure)
   asserts a hard link; a pod keeps `TMPDIR` on another volume than `target/`,
   where `install_script` documents a per-world copy. The test now skips its
-  assertion when the filesystems differ.
+  assertion when no hard link can be made from the shared fakes into a world.
 
 ## Non-goals
 

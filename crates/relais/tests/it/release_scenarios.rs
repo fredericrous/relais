@@ -777,6 +777,25 @@ fn every_worlds_fake_claude_is_the_one_warmed_inode() {
     use std::os::unix::fs::MetadataExt;
     let a = World::with_permit("ino-a", permit.clone());
     let b = World::with_permit("ino-b", permit.clone());
+    // A hard link cannot cross filesystems: where the worlds' directory is not
+    // on the one holding the shared copy (a gate pod keeps `TMPDIR` on a
+    // volume beside `target/`), `install_script` writes a copy per world, as
+    // it documents, and there is no shared inode to assert.
+    let fake_bins = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("fake-bins");
+    let can_link = |world: &std::path::Path| {
+        let probe = world.with_file_name("link-probe");
+        let linked = std::fs::read_dir(&fake_bins)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|entry| std::fs::hard_link(entry.path(), &probe).is_ok());
+        let _ = std::fs::remove_file(&probe);
+        linked
+    };
+    if !can_link(&a.claude) || !can_link(&b.claude) {
+        eprintln!("skipped: no hard link from the shared fakes into a world here");
+        return;
+    }
     let meta_a = std::fs::metadata(&a.claude).expect("meta a");
     let meta_b = std::fs::metadata(&b.claude).expect("meta b");
     assert_eq!(
