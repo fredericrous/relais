@@ -54,14 +54,15 @@ use self::programme::{
     frontier_command as programme_frontier_command, launch_command as programme_launch_command,
     launches_command as programme_launches_command, list_command as programme_list_command,
     next_command as programme_next_command, notify_command as programme_notify_command,
-    release_command as programme_release_command, session_command as programme_session_command,
-    show_command as programme_show_command, tick_command as programme_tick_command,
-    wait_command as programme_wait_command,
+    rearm_command as programme_rearm_command, release_command as programme_release_command,
+    session_command as programme_session_command, show_command as programme_show_command,
+    tick_command as programme_tick_command, wait_command as programme_wait_command,
     warn_next_claim_deprecated as programme_warn_next_claim_deprecated,
     watch_command as programme_watch_command, Caller as ProgrammeNotifyCaller,
     DriveArgs as ProgrammeDriveArgs, Fetch, Format, LaunchArgs as ProgrammeLaunchArgs,
     LaunchesArgs as ProgrammeLaunchesArgs, Listing, NotifyArgs as ProgrammeNotifyArgs,
-    TickArgs as ProgrammeTickArgs, WatchArgs as ProgrammeWatchArgs,
+    RearmArgs as ProgrammeRearmArgs, TickArgs as ProgrammeTickArgs,
+    WatchArgs as ProgrammeWatchArgs,
 };
 use self::protocol::{announce_unstarted, open_protocol};
 use self::recipe::{
@@ -831,6 +832,37 @@ pub(crate) enum ProgrammeCommand {
         #[arg(long)]
         no_fetch: bool,
         /// Print what a pass would do; start nothing and write nothing
+        #[arg(long)]
+        dry_run: bool,
+        /// Machine-readable output
+        #[arg(long)]
+        json: bool,
+    },
+    /// Put the events a drive gave up back to pending, with their attempts
+    /// reset, so the next pass handles them like new events
+    ///
+    /// For a programme (or `--all`): every event whose runs all failed and
+    /// was reported given up. Holds each programme's drive lock, as a pass
+    /// does (a busy one is skipped and exits 1). Prints what it re-armed.
+    /// `--from` and `--to` (RFC 3339) narrow by when the event's last run
+    /// started; `--ticket` by ticket.
+    Rearm {
+        /// The programme's slug (or `--all`)
+        #[arg(required_unless_present = "all")]
+        slug: Option<String>,
+        /// Every programme with a drive state, instead of one
+        #[arg(long, conflicts_with = "slug")]
+        all: bool,
+        /// Only events whose last run started at or after this time
+        #[arg(long)]
+        from: Option<String>,
+        /// Only events whose last run started before this time
+        #[arg(long)]
+        to: Option<String>,
+        /// Only the events of this ticket
+        #[arg(long)]
+        ticket: Option<String>,
+        /// Print what would be re-armed; write nothing
         #[arg(long)]
         dry_run: bool,
         /// Machine-readable output
@@ -2142,6 +2174,22 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 root: root.as_deref(),
                 dir: dir.as_deref(),
                 fetch: Fetch::from_no_fetch_flag(no_fetch),
+                dry_run,
+                format: Format::from_json_flag(json),
+            }),
+            ProgrammeCommand::Rearm {
+                slug,
+                all: _,
+                from,
+                to,
+                ticket,
+                dry_run,
+                json,
+            } => programme_rearm_command(&ProgrammeRearmArgs {
+                slug: slug.as_deref(),
+                from: from.as_deref(),
+                to: to.as_deref(),
+                ticket: ticket.as_deref(),
                 dry_run,
                 format: Format::from_json_flag(json),
             }),

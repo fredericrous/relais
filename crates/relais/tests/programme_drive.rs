@@ -36,6 +36,10 @@ done
 case "$brief" in
   "You are a model run of the relais tick"*)
     printf '%s\t%s\n' "$model" "$(printf '%s' "$brief" | sed -n 's/^Event: \([a-z]*\)\..*/\1/p' | head -1)" >> "$FAKE_DIR/runs"
+    if [ -n "$FAKE_NET_DOWN" ]; then
+      printf '{"type":"result","is_error":true,"session_id":"%s","terminal_reason":"api_error","result":"API Error: Connection refused (ECONNREFUSED)"}\n' "$sid"
+      exit 1
+    fi
     if [ -n "$FAKE_FAIL_RUNS" ]; then
       printf '{"type":"result","is_error":true,"session_id":"%s","result":"rate limited"}\n' "$sid"
       exit 1
@@ -984,6 +988,168 @@ fn a_started_run_with_no_end_and_no_process_is_retried() {
     assert_eq!(store["events"][&t1]["attempts"], 2, "{store}");
     assert_eq!(
         store["events"][&t1]["earlier"][0]["session"], lost,
+        "{store}"
+    );
+}
+
+const NET_RESULT: &str = r#"{"type":"result","is_error":true,"session_id":"S","terminal_reason":"api_error","result":"API Error: Connection refused (ECONNREFUSED)"}"#;
+
+fn store_of(state_dir: &Path) -> Value {
+    serde_json::from_str(&std::fs::read_to_string(state_dir.join("events.json")).expect("store"))
+        .expect("json")
+}
+
+#[test]
+fn a_given_up_event_is_rearmed_by_the_command_and_handled_on_the_next_pass() {
+    let world = World::new("rearm");
+    assert!(world.drive(&[]).status.success());
+    world.wait_for_results(3);
+    let (t1, state_dir) = t1_launch(&world);
+    let run = "00000000-0000-4000-8000-0000000000ee";
+    let runs = state_dir.join("runs");
+    std::fs::create_dir_all(&runs).expect("runs dir");
+    std::fs::write(runs.join(format!("{run}.exit")), "1\n").expect("exit");
+    edit_store(&world, |store| {
+        store["events"][&t1] = serde_json::json!({
+            "session": run, "state": "started", "kind": "done", "ticket": "t1",
+            "started_at": 1000, "pid": null, "process_start": null,
+            "attempts": 3, "failed_said": true, "emitted": true, "network_retries": 5
+        });
+    });
+    let stalled = world.drive(&[]);
+    assert!(!text(&stalled.stdout).contains("starting another"));
+    // A window and a ticket that miss it re-arm nothing.
+    let miss = world.run(&["rearm", "p", "--from", "2030-01-01T00:00:00Z"]);
+    assert!(
+        text(&miss.stderr).contains("re-armed 0"),
+        "{}",
+        text(&miss.stderr)
+    );
+    let miss = world.run(&["rearm", "p", "--ticket", "t9"]);
+    assert!(
+        text(&miss.stderr).contains("re-armed 0"),
+        "{}",
+        text(&miss.stderr)
+    );
+    let bad = world.run(&["rearm", "p", "--from", "2026-12-12"]);
+    assert_eq!(bad.status.code(), Some(2), "{}", text(&bad.stderr));
+    assert_eq!(store_of(&state_dir)["events"][&t1]["attempts"], 3);
+    // --dry-run lists it and writes nothing.
+    let dry = world.run(&["rearm", "--all", "--dry-run"]);
+    assert!(
+        text(&dry.stdout).contains("would re-arm"),
+        "{}",
+        text(&dry.stdout)
+    );
+    assert_eq!(store_of(&state_dir)["events"][&t1]["attempts"], 3);
+    let rearm = world.run(&["rearm", "p", "--ticket", "t1"]);
+    let said = text(&rearm.stdout);
+    assert!(rearm.status.success(), "{said}{}", text(&rearm.stderr));
+    assert!(said.contains(&format!("re-armed {t1:?} (t1)")), "{said}");
+    let store = store_of(&state_dir);
+    assert_eq!(store["events"][&t1]["attempts"], 0, "{store}");
+    assert_eq!(store["events"][&t1]["network_retries"], 0, "{store}");
+    assert_eq!(store["events"][&t1]["failed_said"], false, "{store}");
+    let nosuch = world.run(&["rearm", "nosuch"]);
+    assert_eq!(nosuch.status.code(), Some(2), "{}", text(&nosuch.stderr));
+    let before = world.ticket_runs();
+    let out = world.drive(&[]);
+    let stdout = text(&out.stdout);
+    assert!(
+        stdout.contains("the last run failed, starting another"),
+        "{stdout}"
+    );
+    let store = store_of(&state_dir);
+    assert_eq!(store["events"][&t1]["attempts"], 1, "{store}");
+    assert_ne!(store["events"][&t1]["session"], run, "{store}");
+    world.wait_for_runs(before + 1);
+}
+
+/// A t1 event whose last run died of a dead network, on `attempts`.
+fn net_dead_t1(world: &World, attempts: u32, retries: u32) -> (String, PathBuf) {
+    let (t1, state_dir) = t1_launch(world);
+    let run = "00000000-0000-4000-8000-0000000000ff";
+    let runs = state_dir.join("runs");
+    std::fs::create_dir_all(&runs).expect("runs dir");
+    std::fs::write(runs.join(format!("{run}.exit")), "1\n").expect("exit");
+    std::fs::write(
+        runs.join(format!("{run}.json")),
+        NET_RESULT.replace('S', run),
+    )
+    .expect("result");
+    edit_store(world, |store| {
+        store["events"][&t1] = serde_json::json!({
+            "session": run, "state": "started", "kind": "done", "ticket": "t1",
+            "started_at": 0, "pid": null, "process_start": null,
+            "attempts": attempts, "network_retries": retries
+        });
+    });
+    (t1, state_dir)
+}
+
+#[test]
+fn a_launch_that_hits_a_dead_network_keeps_its_attempt_count() {
+    let world = World::new("netdown");
+    assert!(world.drive(&[]).status.success());
+    world.wait_for_results(3);
+    let (t1, state_dir) = net_dead_t1(&world, 2, 0);
+    let dir = world.map_dir();
+    let down = |world: &World| {
+        let mut command = world.command(&["drive", "p", "--dir", dir.to_str().expect("utf8")]);
+        command.env("FAKE_NET_DOWN", "1");
+        command.output().expect("runs")
+    };
+    let first = down(&world);
+    assert!(
+        text(&first.stdout).contains("starting another"),
+        "{}",
+        text(&first.stdout)
+    );
+    let store = store_of(&state_dir);
+    assert_eq!(store["events"][&t1]["attempts"], 2, "{store}");
+    assert_eq!(
+        store["events"][&t1]["earlier"][0]["network"], true,
+        "{store}"
+    );
+    assert_eq!(store["events"][&t1]["network_retries"], 1, "{store}");
+    world.wait_for_run_exits(1);
+    // The new run died of the network too: the next pass waits, says so once
+    // and pages once.
+    let second = down(&world);
+    assert!(
+        text(&second.stdout).contains("network down"),
+        "{}",
+        text(&second.stdout)
+    );
+    assert_eq!(store_of(&state_dir)["events"][&t1]["attempts"], 2);
+    let third = down(&world);
+    assert!(
+        !text(&third.stdout).contains("network down"),
+        "{}",
+        text(&third.stdout)
+    );
+    let lines =
+        std::fs::read_to_string(world.state.join("orchestrator/events.jsonl")).unwrap_or_default();
+    assert_eq!(lines.matches("\"network_down\"").count(), 1, "{lines}");
+}
+
+#[test]
+fn the_free_dead_network_runs_end_at_the_ceiling() {
+    let world = World::new("netceiling");
+    assert!(world.drive(&[]).status.success());
+    world.wait_for_results(3);
+    let (t1, state_dir) = net_dead_t1(&world, 1, 24);
+    let out = world.drive(&[]);
+    assert!(
+        text(&out.stdout).contains("starting another"),
+        "{}",
+        text(&out.stdout)
+    );
+    let store = store_of(&state_dir);
+    assert_eq!(store["events"][&t1]["attempts"], 2, "{store}");
+    assert_eq!(store["events"][&t1]["network_retries"], 0, "{store}");
+    assert!(
+        store["events"][&t1]["earlier"][0].get("network").is_none(),
         "{store}"
     );
 }
