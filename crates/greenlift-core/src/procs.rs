@@ -1149,9 +1149,20 @@ mod imp {
 
     use super::GroupKill;
 
+    /// The `pid_t` of `pid`, or `None` when it does not fit. A PID above
+    /// `i32::MAX` cast with `as` is negative, and `kill(2)` reads a negative
+    /// number as a process GROUP: `u32::MAX - 7` signalled group 8, which in
+    /// a pod is the first shell (t35). No process has such a PID.
+    fn pid_t(pid: u32) -> Option<libc::pid_t> {
+        libc::pid_t::try_from(pid).ok()
+    }
+
     pub fn alive(pid: u32) -> bool {
+        let Some(target) = pid_t(pid) else {
+            return false;
+        };
         // SAFETY: signal 0 performs error checking only; no signal is sent.
-        if unsafe { libc::kill(pid as libc::pid_t, 0) } == 0 {
+        if unsafe { libc::kill(target, 0) } == 0 {
             return true;
         }
         // EPERM: the process EXISTS and belongs to someone else. Reading
@@ -1230,9 +1241,12 @@ mod imp {
             super::SignalKind::Terminate => libc::SIGTERM,
             super::SignalKind::Kill => libc::SIGKILL,
         };
+        let Some(target) = pid_t(pid) else {
+            return Err(io::Error::from_raw_os_error(libc::ESRCH));
+        };
         // SAFETY: a signal to a process this user owns; a cancelled
         // dispatch bound its own PID to the reservation.
-        if unsafe { libc::kill(pid as libc::pid_t, number) } == 0 {
+        if unsafe { libc::kill(target, number) } == 0 {
             return Ok(());
         }
         Err(io::Error::last_os_error())
@@ -1509,8 +1523,11 @@ mod imp {
 
     /// The process exists and this user may signal it (not `EPERM`).
     pub fn signalable(pid: u32) -> bool {
+        let Some(target) = pid_t(pid) else {
+            return false;
+        };
         // SAFETY: signal 0 performs error checking only; no signal is sent.
-        unsafe { libc::kill(pid as libc::pid_t, 0) == 0 }
+        unsafe { libc::kill(target, 0) == 0 }
     }
 
     pub fn terminate_group(pgid: u32) -> GroupKill {
@@ -2126,6 +2143,32 @@ mod tests {
         assert!(!alive(0));
         // A PID no live process plausibly holds on either platform.
         assert!(!alive(u32::MAX - 7));
+    }
+
+    // A PID above i32::MAX is a negative pid_t, which `kill(2)` reads as a
+    // process group: it must be refused, never delivered to that group (t35).
+    #[cfg(unix)]
+    #[test]
+    fn a_pid_that_wraps_negative_never_signals_a_process_group() {
+        use std::os::unix::process::CommandExt;
+        let mut victim = Command::new("sleep")
+            .arg("30")
+            .process_group(0)
+            .spawn()
+            .expect("spawn");
+        let group = victim.id();
+        // `-(group)` as a u32 is what an `as pid_t` cast turns back into
+        // the group's negative number.
+        let wrapped = group.wrapping_neg();
+        assert!(!alive(wrapped), "a wrapped PID is not a process");
+        let refused = kill(wrapped).expect_err("a wrapped PID is no target");
+        assert_eq!(refused.cause, SignalFailure::Gone);
+        assert!(
+            victim.try_wait().expect("try_wait").is_none(),
+            "the victim's group was signalled"
+        );
+        victim.kill().expect("cleanup");
+        victim.wait().expect("reap");
     }
 
     #[test]
