@@ -183,7 +183,11 @@ impl<'a> RunEngine<'a> {
         };
         // Time spent queued is charged to `admission_wait_seconds` and to
         // the total, never to the work budget (ADR-0010).
-        let mut queued = self.budgets.wait(WaitKind::Admission);
+        // The wait starts at the first `Queued`, never before: a grant at
+        // once charges nothing, so it cannot spend the millisecond a
+        // host-slot overrun left under the budget (t40).
+        let mut queued =
+            greenlift_policy::policy::LazyWait::new(&self.budgets, WaitKind::Admission);
         loop {
             match gate.admit(&request) {
                 Err(e) => {

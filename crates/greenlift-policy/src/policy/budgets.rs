@@ -547,6 +547,33 @@ impl Wait {
     }
 }
 
+/// A wait that starts timing at its first tick, never before. A caller that
+/// may be granted at once holds one of these, so a grant charges nothing: an
+/// eager [`Wait`] charges on drop whatever the queue did, and after a
+/// host-slot overrun (which leaves the admission budget one millisecond
+/// short) that charge alone ended the run (t40).
+pub struct LazyWait {
+    budgets: Budgets,
+    kind: WaitKind,
+    wait: Option<Wait>,
+}
+
+impl LazyWait {
+    pub fn new(budgets: &Budgets, kind: WaitKind) -> Self {
+        Self {
+            budgets: budgets.clone(),
+            kind,
+            wait: None,
+        }
+    }
+
+    /// Start timing at the first call, then as [`Wait::tick`].
+    pub fn tick(&mut self) -> Option<Exhausted> {
+        let (budgets, kind) = (&self.budgets, self.kind);
+        self.wait.get_or_insert_with(|| budgets.wait(kind)).tick()
+    }
+}
+
 impl Drop for Wait {
     fn drop(&mut self) {
         self.budgets.charge_wait(self.kind, self.mark, self.bound);
@@ -949,6 +976,37 @@ mod tests {
         let mut wait = budgets.moving_wait();
         clock.advance(121);
         assert_eq!(wait.tick(), Some(Exhausted::Total));
+    }
+
+    #[test]
+    fn a_grant_at_once_after_an_overrun_spends_nothing() {
+        let clock = ManualClock::new();
+        let budgets = Budgets::start(clock.clone(), limits(100, 50, 50, 1000));
+        {
+            let mut wait = budgets.moving_wait();
+            clock.advance(80);
+            assert_eq!(wait.tick(), None);
+        }
+        // A model-work admission granted on its first ask: never ticked.
+        {
+            let queued = LazyWait::new(&budgets, WaitKind::Admission);
+            clock.advance(5);
+            drop(queued);
+        }
+        let mut next = budgets.moving_wait();
+        clock.advance(1);
+        assert_eq!(
+            next.tick(),
+            None,
+            "a host-slot wait is not ended by a grant that never queued"
+        );
+        assert_eq!(budgets.exhausted(), None);
+        // Queued for real, the coordinator still spends the last millisecond.
+        drop(next);
+        let mut queued = LazyWait::new(&budgets, WaitKind::Admission);
+        assert_eq!(queued.tick(), None);
+        clock.advance(1);
+        assert_eq!(queued.tick(), Some(Exhausted::AdmissionWait));
     }
 
     #[test]
