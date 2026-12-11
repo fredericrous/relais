@@ -1,0 +1,98 @@
+---
+status: active
+branch: prog/follow-ups/f81-greengate-6-15-1-npm-publish
+repos: [relais, greengate]
+adrs: []
+ticket: relais:follow-ups/f81-greengate-6-15-1-npm-publish
+plan-id: p-01M9JFC8V4SFGQ8FE7R2V5GQGQ
+---
+# Greengate 6.15.2 npm release
+
+## Review panel
+
+👉 **Decide:** none — approve if a version bump with no code change is enough for npm to accept the release.
+📍 relais, greengate · 2 phases · 2 releases · next: Phase 1. Panel: backend, lang:rust, tui, unix (sonnet), codex (gpt-6-astra).
+**Changed by review:** the tagged merge commit is checked against its base before the tag; the retry rule names log lines and commands; every registry and the installed CLI are verified.
+**Verdicts:** 2 approve, 2 approve-with-changes, codex approve-with-changes; 12 carried; words 682 → 953 (×1.40, verification fixes); remove 0, merge 1.
+📄 Full reviews: [2026-12-11-greengate-6-15-2-npm-release.reviews.md](2026-12-11-greengate-6-15-2-npm-release.reviews.md)
+
+## Picture
+
+```
+ v6.15.1 tag (run 48761681304)          v6.15.2 tag (this plan)
+ -----------------------------          -----------------------------
+ GitHub release    ok                   GitHub release    expected ok
+ crates.io         ok                   crates.io         expected ok
+ Homebrew tap      ok                   Homebrew tap      expected ok
+ npm               FAILED               npm               expected ok
+   linux-arm64-gnu@6.15.1:                every tarball carries 6.15.2,
+   Sigstore logged it (409),              so each one is a new Sigstore
+   npm never stored it                    entry
+
+ npm `latest`: 6.15.0  ------------->   npm `latest`: 6.15.2
+                                        (6.15.1 stays absent from npm)
+```
+
+The picture shows what the v6.15.1 tag published and what the v6.15.2 tag
+is expected to publish, registry by registry.
+
+## Goal
+
+`@greenharness/greengate` and its platform packages exist on npm at a version
+newer than 6.15.0. The v6.15.1 release published everywhere but npm, and its
+workflow says no re-run can publish that version with provenance. This plan
+cuts greengate 6.15.2, alone, with the same code as 6.15.1.
+
+## Non-goals
+
+- No change to greengate's code or to its release workflow. Whether the
+  workflow should survive a Sigstore 500 without burning a version is a
+  separate question; it is filed as a follow-up if this release shows the
+  failure again.
+- No publish of 6.15.1 to npm: that version stays absent there.
+- No relais change beyond the ticket's Resolution.
+
+## Code review
+
+- relais: none — markdown only
+- greengate: none — the diff is three version strings in `Cargo.toml` and `greenharness.toml`, the lockfile cargo rewrites from them, and one `CHANGELOG.md` section; the release workflow's guard job checks all three against the tag
+
+## Behaviour
+
+After the release, `npm view @greenharness/greengate version` prints `6.15.2`,
+and each platform package the root package lists under `optionalDependencies`
+answers `npm view <package>@6.15.2 version` with `6.15.2`. GitHub's latest
+release, crates.io and the Homebrew tap name 6.15.2 too. The binaries behave as
+6.15.1's do.
+
+## Phases
+
+- [ ] Phase 1 — bump greengate to 6.15.2 on `chore/release-6-15-2`, as one release commit like #681: `Cargo.toml` (`[workspace.package] version` and the three `version =` beside a `path =`), `Cargo.lock` (rewritten by `cargo update --workspace --offline`), `greenharness.toml` (`[extension] version`), `CHANGELOG.md` (a hand-written section headed exactly `## v6.15.2`, under the empty `## Unreleased` and above `## v6.15.1`; its body says 6.15.2 carries 6.15.1's code and exists to publish to npm; greengate has no `changes/` directory at this commit). Push with `amont land`, merge on green.
+- [ ] Phase 2 — record the release PR's exact merge SHA. Before tagging, compare that SHA against the inspected base `448b12de`: require changes only to `Cargo.toml`, `Cargo.lock`, `greenharness.toml`, and `CHANGELOG.md`, containing only the planned version bump and release notes; repeat the lockfile comparison below against that SHA. Hold the ticket on any unexpected change. Tag that verified merge SHA `v6.15.2` and push it with `amont land --tag v6.15.2` (the `tag-release` skill, steps 0 to 6); watch the release run to its conclusion and read one `name: conclusion` line per job (`gh run view <run> --json jobs --jq '.jobs[] | "\(.name): \(.conclusion)"'`). The run and the npm answers are recorded in `docs/plans/2026-12-11-greengate-6-15-2-npm-release.md` (relais); no greengate file changes. In the same relais PR, `docs/programmes/follow-ups/f81-greengate-6-15-1-npm-publish.md` gets its Resolution, naming the version, the run and the npm answers.
+
+If the `publish to npm` job fails again, read its error lines with
+`gh run view <run> --log-failed | grep '::error::'`, and list which
+`@6.15.2` packages npm holds. A line saying "Sigstore already logs this exact
+tarball (409)" or "no trusted publisher matches" means no re-run helps: the
+ticket is held with the run's evidence, and no third version is cut by this
+plan. The ticket is held too when the root package is on npm and a platform
+package is missing; nothing is unpublished or deprecated. Any other failure is
+re-run once with `gh run rerun <run> --failed`.
+
+## Decision log
+
+- 2026-12-11 — the release goes alone, because the only greengate change in flight (host-slot-admission's slot run ticket) is still being written, and npm has been one version behind since this morning.
+- 2026-12-11 — the greengate branch carries a pointer to this plan and no review profile, because the bump is mechanical and the release guard already compares every version file with the tag.
+
+## Verification
+
+- Phase 1: `grep -nF '6.15.1' Cargo.toml Cargo.lock greenharness.toml` in the release worktree → no output, exit 1; `git diff --name-only 448b12de` → exactly `CHANGELOG.md`, `Cargo.lock`, `Cargo.toml`, and `greenharness.toml`; compare TOML parsed from `git show 448b12de:Cargo.lock` with the release lockfile → only `greengate`, `greengate-fleet`, `greengate-runtime`, `greenharness-quiet`, and `greenharness-slots` change version from `6.15.1` to `6.15.2`, with all other parsed data identical; `cargo metadata --locked --offline >/dev/null` and `cargo check --workspace --locked --offline` → exit 0; the guard's three comparisons run by hand against `6.15.2` → all equal → <result>
+- Phase 2: `gh run view <run> --json conclusion,jobs --jq '.conclusion, (.jobs[] | select(.name=="publish to npm") | .conclusion)'` → `success` twice → <result>
+- Phase 2: `npm view @greenharness/greengate version` → `6.15.2`; for each name in `npm view @greenharness/greengate@6.15.2 optionalDependencies --json | jq -r 'keys[]'`, `npm view <name>@6.15.2 version` → `6.15.2`, an E404 retried up to 10 times 30 s apart (registry lag) before it counts as a failure → <result>
+- Phase 2: in an empty directory, `npm install @greenharness/greengate@6.15.2` then `npm audit signatures` → every package verified, with attestations; run `./node_modules/.bin/greengate --version` from that directory → exit 0 and exactly `greengate 6.15.2` → <result>
+- Phase 2: `gh release view v6.15.2 --repo greenharness/greengate --json tagName,body` → the tag and the new section as its notes; `cargo search greengate` → `6.15.2`; the `brew can install what was published` job → `success` → <result>
+- Phase 2: `relais programme check docs/programmes/follow-ups` → exit 0 → <result>
+
+
+
+<!-- panel: repos=relais,greengate reviewers=backend,lang:rust,tui,unix,codex body-sha=82ee65c4e0d7 -->
