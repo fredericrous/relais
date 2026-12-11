@@ -1,0 +1,13 @@
+greensummit-v2
+tree c6af80309e40a87421f2e58119cee6cec01ae517
+gates pre-push-cargo-test
+platform aarch64-macos
+canon 730ed6247812e0625f3a088a23d30e1ef9e0811d
+greengate attest-sign-macos-latest
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgwe+FHUie+0YKuEzx3YjiV6jyIC
+F0veynb1B9mEPADfwAAAALZ3JlZW5zdW1taXQAAAAAAAAABnNoYTUxMgAAAFMAAAALc3No
+LWVkMjU1MTkAAABAOy+Y6DGX9+Y4r9imAgxochKaQnFXkkwYhSrUPEF0v9XgR5YB8Z5wxW
+lGUTKR/EgIck+W8ot1rEWPAZdcX/2XCA==
+-----END SSH SIGNATURE-----
