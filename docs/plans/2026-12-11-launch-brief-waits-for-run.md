@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f83-launched-session-kills-own-relais-run
 repos: [relais]
 adrs: []
@@ -48,8 +48,10 @@ the closing line: while a relais run it started is open, the session never
 ends its turn and never waits for the outcome in the background. It waits in
 foreground Bash calls that loop `sleep 60; relais status <run>` (`status`
 prints once and returns, it does not block), each call ending before 9
-minutes, until the state is final (not running or verifying). A run that ends
-in any state but success makes the last line `HELD <reason>` naming the run
+minutes, until the state is terminal (accepted, accepted_by_person, needs_review,
+needs_decision, blocked, failed, budget_exhausted, cancelled or interrupted;
+prepared, running, verifying, repairing and escalating mean keep polling). A
+run that ends in any state but accepted or accepted_by_person makes the last line `HELD <reason>` naming the run
 id and its state.
 
 ## Verification
@@ -63,9 +65,18 @@ proves wording only. Live check afterwards: input: relaunch f82 with
 `relais status <run>`. This is a prompt-level mitigation, not a guarantee; if
 `driver_gone` recurs, a launcher-side fix is the next ticket.
 
+Observed: `the_brief_names_the_ticket_both_sessions_and_the_last_line`: `cargo test -p relais --lib programme::launch` passes with the new
+needles and the `ends_with` assertion. The f82 relaunch runs after the merge;
+its run id and final state are not part of this PR.
+
 ## Phases
 
-- [ ] Phase 1: brief paragraph and test, in `crates/relais/src/programme/launch.rs`
+- [x] Phase 1: brief paragraph and test, in `crates/relais/src/programme/launch.rs`
+
+## Implementation review
+
+- implementation-review: round 1 approve-with-changes (final states wrong, high: fixed; tick and actuals: fixed); delta approve-with-changes, only the plan tick and actuals open, done here. Drift advisory, deliberate: a prompt string, no feature delta.
+- lang:rust: approve; one low finding, an unbounded loop is bounded by the run's own budget, deliberate.
 
 ## Full reviews (reference)
 
