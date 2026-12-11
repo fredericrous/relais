@@ -174,9 +174,10 @@ ticket here until it is resolved or moved into a programme of its own.
 
 ## Handoff
 
-2026-12-11, drive stopped (left: f78 running, f82 ready, dated tickets). Closed
+2026-12-11, drive stopped (nothing running; left: f83 ready, then f82, dated
+tickets). Closed
 since the 2026-12-10 handoff, each by its own merged PR: f28 (#829), f67
-(#831), f77 (#830), f79 (#848), f80 (#851), f81 (relais #850, greengate#683:
+(#831), f77 (#830), f78 (#853), f79 (#848), f80 (#851), f81 (relais #850, greengate#683:
 greengate 6.15.2 on npm). f63's option (b) is done in homelab-offload: relais's `cargo test`
 runs on the cluster and CI's Linux leg skips on its signature (t34, #841).
 
@@ -194,8 +195,11 @@ continued on the existing `prog/` branches.
 - Next:
   - Dated, afk: f70 (2026-12-13), f64 and f65 (2026-12-16), f66 and f49
     (2026-12-23).
-  - f78 (running) was held by its merged filing branch (#832), which the
-    driver deleted 2026-12-11. f82 (ready, afk) fixes that case.
+  - f83 is ready: a launched ticket session ended its turn and killed its own
+    relais run, twice on f82 and once on f80. Its session must wait on its
+    relais run in the foreground, because it can die the same way.
+  - f82 waits on f83. A merged `prog/` branch still holds its ticket. f78
+    was held by its filing branch (#832) until the driver deleted it.
 - Lessons:
   - A release branch whose CI passed can still conflict at merge when a PR
     lands on main meanwhile (#597 during v0.87.0): rebase, put the new
