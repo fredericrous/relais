@@ -29,3 +29,13 @@ findings of t33.
 A pod on wk-3 from the rebuilt image runs `cargo test --no-fail-fast` on the
 current relais tree: zero failures, wall time below 6m08s. Runs that were
 preempted are rerun, not recorded.
+
+## Outcome
+
+Verification, observed: in a gate pod (4 CPU, 8Gi, image `gate-runner:main-f0f1560`,
+tini as PID 1), `cargo test --no-fail-fast` on this branch's tree, warm: exit 0,
+3,786 passed, 0 failed, 297 s against CI's 368 s. A 2 CPU, 4Gi pod passed in
+432 s. The image needed `procps` (homelab #1621) and git 2.47 plus `make`
+(#1625); two relais tests killed the pod and are fixed here (a wrapped PID
+reached `kill(2)` as a process group; a test signalled the pod's own init).
+Details and the pod size are in the ticket's Resolution.
