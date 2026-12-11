@@ -63,6 +63,7 @@ production.
 
 ## Decisions so far
 
+- [greengate places, sizes and signs an `x86_64-linux` gate](t38-greengate-places-linux-gates.md): greengate 6.15.0 reads `platform=x86_64-linux [cpu=] [memory=]`, the lane runs it with `TMPDIR` beside `target/` under tini, and the unchanged signer signs it `x86_64-linux`; the detached quota is 8Gi (homelab #1630) and a busy-slot wait is accepted, to be measured at t34.
 - [relais `cargo test` passes in a gate pod sized for it](t35-gate-image-runs-relais-tests.md): with procps, make and git 2.47 in `gate-runner` and a 4 CPU, 8Gi pod, 3,786 tests pass in 285-297 s against CI's 368 s; 2 CPU takes 432 s. The gate must set `TMPDIR` beside `target/` and run in the foreground under tini.
 - [A gate pod's first DNS lookup waits on a denied resolver](t36-gate-pod-dns-first-lookup.md): the gate egress policies open host port 53 for node-local-dns; a first lookup answers in 3-7 ms, down from 35 s (homelab #1623).
 - [wk-3 preempts gate pods for runner pods](t37-gate-batch-preempted-on-wk3.md): heavy runner pods ran at priority 0 above `gate-batch` (-500); a `ci-heavy` class at -700 makes them wait behind gate pods (homelab #1622). Not yet seen live through a heavy burst.
@@ -103,13 +104,13 @@ the ones with no open blocker):
 
 - [t24](t24-litellm-live-test.md): only cluster reachability to the proxy is
   confirmed.
-- [t38](t38-greengate-places-linux-gates.md),
+- [t39](t39-land-publishes-cluster-block.md),
   [t34](t34-cargo-test-cluster-gate.md): relais's `cargo-test` on the
   cluster, signed `x86_64-linux`, so CI's Linux leg skips (relais follow-ups
-  f63, decided by the person 2026-12-10). The tests now pass in a gate pod,
-  faster than CI (t35). t34 held before any code: greengate places only
-  `platform=any` gates and sizes every pod at 2 CPU and 4Gi, so t38 adds
-  that first.
+  f63, decided by the person 2026-12-10). greengate 6.15.0 runs and signs the
+  gate (t38), and PR #841 runs it on the lane in 5m20s to 5m55s against CI's
+  6m08s. t34 held again because `land` publishes only the laptop's block, so
+  CI never sees the cluster's `x86_64-linux` signature. t39 fixes that.
 - [t02](t02-remote-launcher.md), [t08](t08-placement-policy.md),
   [t11](t11-auto-adjust-loop.md), [t16](t16-remote-run-visibility.md),
   [t17](t17-remote-failure-fallback.md): worker pods and placement. These
