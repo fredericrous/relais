@@ -186,6 +186,9 @@ fn run_ended(runs_dir: &Path, session: &str) -> bool {
 
 /// What one pass knows while it runs.
 struct Pass<'a> {
+    gate: &'a relais::programme::gitgate::Gate,
+    /// The repository's name, as `claim` keys a plan's `ticket:` by.
+    repo: String,
     slug: &'a str,
     dry_run: bool,
     relais: &'a dyn Relais,
@@ -337,6 +340,8 @@ fn pass(
     };
     let interrupted = || interrupt::pending().is_some();
     let mut pass = Pass {
+        gate,
+        repo: state.repo.clone(),
         slug,
         dry_run: args.dry_run,
         relais,
@@ -819,11 +824,45 @@ impl Pass<'_> {
         }
     }
 
+    /// The ticket key a held event's run is told to relaunch, when its reason
+    /// names a preview and its branch carries no plan naming the ticket. A
+    /// branch that cannot be read is warned about once and judged as reported.
+    fn preview_without_plan(&mut self, event: &Event, repo_dir: &Path) -> Option<String> {
+        let id = event.ticket.as_deref()?;
+        let key = relais::programme::plan_holder::ticket_key(&self.repo, self.slug, id);
+        let (gate, slug) = (self.gate, self.slug);
+        let read = || load::branch_plan(gate, repo_dir, slug, id, &key);
+        match drive::preview_without_plan(event, &key, read, &self.events.events) {
+            Ok(chosen) => chosen,
+            Err(error) => {
+                let text = error.to_string();
+                let line = text.lines().next().unwrap_or_default();
+                self.warn(format!(
+                    "could not read the plans of prog/{slug}/{id}: {line}; the hold is judged as reported"
+                ));
+                None
+            }
+        }
+    }
+
+    /// Says, once its run started, that a held event was not held.
+    /// `previous` is the entry this run replaced: marked, the run is a retry.
+    fn say_relaunch_asked(&mut self, event: &Event, key: Option<&str>, previous: Option<&Entry>) {
+        let (Some(key), Some(id)) = (key, &event.ticket) else {
+            return;
+        };
+        let retry = previous.is_some_and(|entry| entry.preview_relaunch);
+        self.report.say(format!(
+            "event held {id}: preview with no plan naming {key}, relaunch asked; no hold recorded{}",
+            if retry { " (a retry of the same event)" } else { "" }
+        ));
+    }
+
     /// Writes the event's key, then spawns the run; a failed spawn puts the
     /// key back as it was, so the next tick retries with the same count.
     fn start_run(
         &mut self,
-        launcher: &ClaudeCode,
+        launcher: &dyn Launcher,
         event: &Event,
         decision: Decision,
         model: &str,
@@ -831,6 +870,7 @@ impl Pass<'_> {
     ) -> Result<bool, CliError> {
         let answer = self.answer_of(event);
         let slug = self.slug;
+        let preview_key = self.preview_without_plan(event, repo_dir);
         let run_session = session::new_session_id().map_err(io_error)?;
         let runs_dir = self.own_dir.join("runs");
         std::fs::create_dir_all(&runs_dir).map_err(io_error)?;
@@ -866,6 +906,7 @@ impl Pass<'_> {
                 attempts,
                 failed_said: false,
                 earlier,
+                preview_relaunch: preview_key.is_some(),
             },
         );
         self.events.write(&self.store_path).map_err(io_error)?;
@@ -885,6 +926,7 @@ impl Pass<'_> {
                 &ticket_file,
                 &run_session,
                 answer.as_deref(),
+                preview_key.as_deref(),
             ),
             model: Some(model.to_string()),
             budget_cap: None,
@@ -900,6 +942,7 @@ impl Pass<'_> {
                 }
                 self.events.write(&self.store_path).map_err(io_error)?;
                 self.log_done(event);
+                self.say_relaunch_asked(event, preview_key.as_deref(), previous.as_ref());
                 self.report.say(format!(
                     "event {} {} -> {model} {run_session}",
                     event.kind.word(),
@@ -1615,7 +1658,10 @@ mod tests {
         };
         let interrupted = || relais.raised.get();
         let mut report = Report::default();
+        let gate = relais::programme::gitgate::Gate::new(1);
         let mut pass = Pass {
+            gate: &gate,
+            repo: "alpha".to_string(),
             slug: "p",
             dry_run: false,
             relais: &relais,
@@ -1703,7 +1749,10 @@ mod tests {
         };
         let interrupted = || false;
         let mut report = Report::default();
+        let gate = relais::programme::gitgate::Gate::new(1);
         let mut pass = Pass {
+            gate: &gate,
+            repo: "alpha".to_string(),
             slug: "p",
             dry_run: false,
             relais: &relais,
@@ -1749,6 +1798,138 @@ mod tests {
             .chain((pending > 0).then(|| json!({"kind": "pending_event"})))
             .collect();
         (relais.calls.into_inner(), events, store)
+    }
+
+    /// Starts no process: keeps each brief it was handed.
+    struct Briefed(RefCell<Vec<String>>);
+
+    struct NoProcess;
+
+    impl session::Running for NoProcess {
+        fn try_end(&mut self) -> std::io::Result<Option<session::Ended>> {
+            Ok(Some(session::Ended { exit: Some(0) }))
+        }
+
+        fn pid(&self) -> Option<u32> {
+            None
+        }
+    }
+
+    impl Launcher for Briefed {
+        fn start(&self, launch: &Launch) -> std::io::Result<Box<dyn session::Running>> {
+            self.0.borrow_mut().push(launch.brief.clone());
+            Ok(Box::new(NoProcess))
+        }
+
+        fn describe(&self) -> String {
+            "a fake".to_string()
+        }
+    }
+
+    fn git(dir: &Path, args: &[&str]) {
+        let out = greenlift_core::git::git_command(dir)
+            .args(["-c", "user.name=test", "-c", "user.email=test@example.com"])
+            .args([
+                "-c",
+                "core.hooksPath=/dev/null",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .output()
+            .expect("git runs");
+        assert!(out.status.success(), "git {args:?}");
+    }
+
+    fn held_for_a_preview(key: &str, ticket: &str) -> Event {
+        Event {
+            key: key.to_string(),
+            kind: EventKind::Held,
+            ticket: Some(ticket.to_string()),
+            detail: "HELD push-preview guard needs a person's approval".to_string(),
+        }
+    }
+
+    #[test]
+    fn a_plan_less_preview_hold_is_marked_and_briefed_to_relaunch_once() {
+        let temp = greenlift_core::test_support::short_temp_dir("drive-preview");
+        let (state, repo) = (temp.join("state"), temp.join("repo"));
+        std::fs::create_dir_all(&repo).expect("repo dir");
+        git(&repo, &["init", "-q"]);
+        git(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
+        git(&repo, &["branch", "prog/p/t1"]);
+        let relais = Recording {
+            launches: "[]".to_string(),
+            calls: RefCell::new(Vec::new()),
+        };
+        let interrupted = || false;
+        let mut report = Report::default();
+        let gate = relais::programme::gitgate::Gate::new(1);
+        let mut pass = Pass {
+            gate: &gate,
+            repo: "alpha".to_string(),
+            slug: "p",
+            dry_run: false,
+            relais: &relais,
+            interrupted: &interrupted,
+            state_dir: state.clone(),
+            own_dir: state.join("own"),
+            store_path: state.join("events.json"),
+            events: Store::default(),
+            pass_session: "pass".to_string(),
+            dir_arg: "d".to_string(),
+            now: 0,
+            open: ["t1", "t2"].map(str::to_string).into(),
+            closed: BTreeSet::new(),
+            titles: BTreeMap::new(),
+            status: Some(MapStatus::Approved),
+            running: BTreeSet::new(),
+            evented: BTreeSet::new(),
+            listed: BTreeSet::new(),
+            pending: Vec::new(),
+            ready: Vec::new(),
+            unlaunched: BTreeSet::new(),
+            over: Vec::new(),
+            done: BTreeSet::new(),
+            launched: 0,
+            budget: PassBudget {
+                day: "2026-12-11".into(),
+                step: budget::Step::default(),
+                tickets: BTreeMap::new(),
+                map: budget::Resolved::default(),
+                relaunch: Vec::new(),
+            },
+            report: &mut report,
+        };
+        let fake = Briefed(RefCell::new(Vec::new()));
+        let run = |pass: &mut Pass<'_>, key: &str, ticket: &str, dir: &Path| {
+            let event = held_for_a_preview(key, ticket);
+            let started = pass.start_run(&fake, &event, Decision::Run, "opus", dir);
+            assert!(started.expect("the run starts"));
+            fake.0.borrow().last().cloned().expect("a brief")
+        };
+        // The branch exists and no plan names the ticket: marked, relaunch.
+        let first = run(&mut pass, "s1", "t1", &repo);
+        assert!(pass.events.events["s1"].preview_relaunch);
+        assert!(first.contains("ADR-0098"), "{first}");
+        assert!(first.contains("ticket: alpha:p/t1"), "{first}");
+        let said = |pass: &Pass<'_>, what: &str| {
+            let lines = &pass.report.lines;
+            lines.iter().filter(|line| line.contains(what)).count()
+        };
+        assert_eq!(said(&pass, "relaunch asked; no hold recorded"), 1);
+        // A later preview hold of the same ticket is judged as reported.
+        let later = run(&mut pass, "s2", "t1", &repo);
+        assert!(!pass.events.events["s2"].preview_relaunch);
+        assert!(later.contains("hold it: leave the ticket open"), "{later}");
+        assert_eq!(said(&pass, "relaunch asked"), 1);
+        assert_eq!(pass.report.failures, 0);
+        // A branch that cannot be read: one warning, the hold as reported.
+        let unread = run(&mut pass, "s3", "t2", &temp.join("not-a-repository"));
+        assert!(!pass.events.events["s3"].preview_relaunch);
+        assert!(!unread.contains("ADR-0098"), "{unread}");
+        assert_eq!(said(&pass, "could not read the plans of prog/p/t2"), 1);
+        assert_eq!(pass.report.failures, 1);
     }
 
     fn launch_tail(calls: &[Vec<String>], id: &str) -> Vec<String> {

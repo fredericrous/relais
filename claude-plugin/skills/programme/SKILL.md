@@ -340,6 +340,8 @@ launch` builds its brief from this section:
   the tick starts it again on a later UTC day. A UI ticket is not held for a preview: the
   person's approval of the programme covers it, and it ships with the guide
   and screenshots in its pull request (ADR-0098).
+  A `HELD` for a push-preview refusal on a branch with no plan naming the ticket is
+  relaunched, not held: the launch brief tells the new session to add the plan and land.
 
 ### Who writes the map
 
