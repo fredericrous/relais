@@ -92,18 +92,18 @@ production.
 Open tickets, as of the 2026-11-11 review (`relais programme frontier` lists
 the ones with no open blocker):
 
-- [t13](t13-laptop-load-baseline.md): the window ended 2026-11-08; the closing
-  table and target are unwritten.
-- [t23](t23-gate-platform-inventory.md): reopened; which Rust gates may be
-  `platform=any`, and the policy conflict over test suites.
 - [t24](t24-litellm-live-test.md): only cluster reachability to the proxy is
   confirmed.
-- [t31](t31-rust-build-cache.md): the Rust build cache, a desk answer.
-- [t32](t32-cluster-signer-platform-bound-gates.md),
-  [t33](t33-rust-cache-measured-build.md),
+- [t35](t35-gate-image-runs-relais-tests.md),
   [t34](t34-cargo-test-cluster-gate.md): relais's `cargo-test` on the
   cluster, signed `x86_64-linux`, so CI's Linux leg skips (relais follow-ups
-  f63, decided by the person 2026-12-10).
+  f63, decided by the person 2026-12-10). t32 amended ADR-0073 (ADR-0104) and
+  t33 measured the cache. The warm build is fast, but the tests fail for tools
+  missing from the image, and at 2 CPUs they run slower than CI. t35 fixes
+  both before t34.
+- [t36](t36-gate-pod-dns-first-lookup.md),
+  [t37](t37-gate-batch-preempted-on-wk3.md): gate pod DNS and wk-3
+  preemption, found during t33.
 - [t02](t02-remote-launcher.md), [t08](t08-placement-policy.md),
   [t11](t11-auto-adjust-loop.md), [t16](t16-remote-run-visibility.md),
   [t17](t17-remote-failure-fallback.md): worker pods and placement. These
