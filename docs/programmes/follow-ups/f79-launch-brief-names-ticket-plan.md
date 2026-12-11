@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -32,3 +32,17 @@ recognise the ticket only by it.
 A merged PR that changes the brief. The brief test asserts the new line: the
 first commit is `docs/plans/<date>-<slug>.md`, with `ticket: <repo>:<slug>/<id>`
 front matter, and the push guards recognise the ticket only by it.
+
+## Resolution
+
+gist: the launch brief now says a code or config ticket's first commit is the plan `docs/plans/<date>-<slug>.md` with the ticket's filled `ticket:` key, the only thing the push guards know the ticket by.
+
+`brief()` gained one sentence in its protocol paragraph. The key is not a
+placeholder: it is `plan_holder::ticket_key(repo, slug, id)`, with `repo` a
+new `BriefFacts` field the launcher fills from `target.repo` (`state.repo`),
+the value `relais programme claim` passes to the same function, so a session
+that copies the line gets the key the guards match. The sentence is
+conditioned ("when the ticket changes code or config") because a research or
+grilling ticket lands a Resolution with no plan. The test
+`the_brief_names_the_ticket_both_sessions_and_the_last_line` asserts the
+whole rendered sentence and that no unfilled `<repo>:` is left.

@@ -310,6 +310,8 @@ pub(crate) fn launch_command(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliErr
         cwd: programme.repo_dir.clone(),
         brief: session::brief(&BriefFacts {
             repo_path: &programme.repo_dir,
+            // `state.repo`, the name `claim` keys a plan's `ticket:` by.
+            repo: &target.repo,
             slug,
             id,
             kind,
