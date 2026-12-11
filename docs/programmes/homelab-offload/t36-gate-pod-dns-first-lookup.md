@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["homelab"]
 +++
@@ -25,3 +25,11 @@ they may reach.
 
 A merged homelab change, and from a gate pod a first lookup of
 `crates.packages.svc` answering in under a second.
+
+## Resolution
+
+gist: A gate pod's first lookup of `crates.packages.svc` now answers in 3-7 ms instead of 35 s: both gate egress policies open `host` port 53, where node-local-dns lives (homelab PR #1623).
+
+The cause was the whole-`host` deny: node-local-dns (169.254.20.10, hostNetwork) carries the `host` identity, so every first lookup waited for the kube-dns fallback (35 s in the measurement, not 20 s, with the `ndots:5` search list). Three things the ticket did not name had to change: the `host` identity is also labelled `remote-node`, so the carve-out covers `[host, remote-node]` together (every other port stays denied); the "every namespace except packages/kube-system" deny used `NotIn`, which matched the namespace-less `host` too, so it gains an `Exists` guard and `ingress`, `health` and `init` are denied whole instead; `unmanaged` cannot be added to that deny (it matches the host identity and brings the delay back, probed).
+
+Measured live on wk-3 on both lanes (Job pod and a pod with the Workflow label): 35 s before, 7 ms and 3 ms after; the crates proxy answers 200; 169.254.20.10 :8080 and :9253 and a node's :10250 do not connect. Accepted risks, in the homelab plan `docs/plans/2026-12-11-gate-pod-dns-first-lookup.md`: :53 on any node and ICMP to nodes are reachable; `unmanaged` is not denied. Not run: a UDP non-53 probe and a 24 h Hubble count. t37 (wk-3 preemption) preempted the first two probe pods, as filed.
