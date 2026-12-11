@@ -174,8 +174,8 @@ ticket here until it is resolved or moved into a programme of its own.
 
 ## Handoff
 
-2026-12-11, drive stopped (nothing running; left: f83 ready, then f82, dated
-tickets). Closed
+2026-12-11, drive stopped (nothing running; left: f83 ready, then f82, f85
+ready, dated tickets). Closed
 since the 2026-12-10 handoff, each by its own merged PR: f28 (#829), f67
 (#831), f77 (#830), f78 (#853), f79 (#848), f80 (#851), f81 (relais #850, greengate#683:
 greengate 6.15.2 on npm). f63's option (b) is done in homelab-offload: relais's `cargo test`
@@ -196,6 +196,8 @@ continued on the existing `prog/` branches.
   - f83 is ready: a launched ticket session ended its turn and killed its own
     relais run, twice on f82. Its session must keep waiting on its relais run
     in the foreground, because it can die the same way.
+  - f85 is ready (afk): check f28's five `.catch` answers in a live session
+    on the 2.1.291 CI pin.
   - f82 waits on f83 (a merged `prog/` branch still holds its ticket; f78 was
     held by its filing branch, #832, until the driver deleted it). Its local
     branch carries the plan commit, so `frontier` shows f82 in flight, not
@@ -235,8 +237,10 @@ continued on the existing `prog/` branches.
     (f26: `--lib relative_task_path` ran 0 of them, `--bin` ran 2).
   - In `claude plugin test` on 2.1.331, the guard's `tool.call` `.catch`
     did not decide the call: the hook threw and the tool ran whatever
-    `.catch` returned. Unverified live or for other hooks; a guard catches
-    its own `$` failures inside the hook body (f25).
+    `.catch` returned. A guard catches its own `$` failures inside the hook
+    body (f25). f28 measured the five registered-tool hooks in plugin test:
+    their `.catch` answers the caller. Live, on the 2.1.291 CI pin, is open
+    as f85.
   - Until the reinstall, a worker that outlives its driver still cannot be
     stopped from the session: wait for its turn to end (watch its
     transcript for `end_turn`), then salvage the tree.
