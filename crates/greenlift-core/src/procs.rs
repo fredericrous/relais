@@ -1149,9 +1149,20 @@ mod imp {
 
     use super::GroupKill;
 
+    /// The `pid_t` of `pid`, or `None` when it does not fit. A PID above
+    /// `i32::MAX` cast with `as` is negative, and `kill(2)` reads a negative
+    /// number as a process GROUP: `u32::MAX - 7` signalled group 8, which in
+    /// a pod is the first shell (t35). No process has such a PID.
+    fn pid_t(pid: u32) -> Option<libc::pid_t> {
+        libc::pid_t::try_from(pid).ok()
+    }
+
     pub fn alive(pid: u32) -> bool {
+        let Some(target) = pid_t(pid) else {
+            return false;
+        };
         // SAFETY: signal 0 performs error checking only; no signal is sent.
-        if unsafe { libc::kill(pid as libc::pid_t, 0) } == 0 {
+        if unsafe { libc::kill(target, 0) } == 0 {
             return true;
         }
         // EPERM: the process EXISTS and belongs to someone else. Reading
@@ -1230,9 +1241,14 @@ mod imp {
             super::SignalKind::Terminate => libc::SIGTERM,
             super::SignalKind::Kill => libc::SIGKILL,
         };
+        let Some(target) = pid_t(pid) else {
+            // Deliberately ESRCH: a number that is no `pid_t` names no
+            // process, which `classify` reads as gone.
+            return Err(io::Error::from_raw_os_error(libc::ESRCH));
+        };
         // SAFETY: a signal to a process this user owns; a cancelled
         // dispatch bound its own PID to the reservation.
-        if unsafe { libc::kill(pid as libc::pid_t, number) } == 0 {
+        if unsafe { libc::kill(target, number) } == 0 {
             return Ok(());
         }
         Err(io::Error::last_os_error())
@@ -1500,23 +1516,39 @@ mod imp {
         command
     }
 
+    /// The negative `pid_t` that names group `pgid` for `kill(2)`, or `None`
+    /// when no group has that number: 0 would be the caller's own group, and
+    /// a value above `i32::MAX` wraps (negated, it would name one PROCESS).
+    fn group_target(pgid: u32) -> Option<libc::pid_t> {
+        pid_t(pgid).filter(|group| *group > 0).map(|group| -group)
+    }
+
     pub fn group_alive(pgid: u32) -> bool {
+        let Some(target) = group_target(pgid) else {
+            return false;
+        };
         // SAFETY: signal 0 performs error checking only; no signal is sent.
         // Only success counts: ESRCH is gone, and EPERM is a group that is
         // not ours (a recycled number), which is not ours to wait for.
-        unsafe { libc::kill(-(pgid as libc::pid_t), 0) == 0 }
+        unsafe { libc::kill(target, 0) == 0 }
     }
 
     /// The process exists and this user may signal it (not `EPERM`).
     pub fn signalable(pid: u32) -> bool {
+        let Some(target) = pid_t(pid) else {
+            return false;
+        };
         // SAFETY: signal 0 performs error checking only; no signal is sent.
-        unsafe { libc::kill(pid as libc::pid_t, 0) == 0 }
+        unsafe { libc::kill(target, 0) == 0 }
     }
 
     pub fn terminate_group(pgid: u32) -> GroupKill {
+        let Some(target) = group_target(pgid) else {
+            return GroupKill::NothingLeft;
+        };
         // SAFETY: SIGTERM to the process group named by the negative pid
         // of a leader `own_process_group` made.
-        if unsafe { libc::kill(-(pgid as libc::pid_t), libc::SIGTERM) } == 0 {
+        if unsafe { libc::kill(target, libc::SIGTERM) } == 0 {
             return GroupKill::Killed;
         }
         let error = io::Error::last_os_error();
@@ -1529,9 +1561,12 @@ mod imp {
     }
 
     pub fn kill_group(pgid: u32) -> GroupKill {
+        let Some(target) = group_target(pgid) else {
+            return GroupKill::NothingLeft;
+        };
         // SAFETY: SIGKILL to a process group this process created, named
         // by the negative pid of the leader `own_process_group` made.
-        if unsafe { libc::kill(-(pgid as libc::pid_t), libc::SIGKILL) } == 0 {
+        if unsafe { libc::kill(target, libc::SIGKILL) } == 0 {
             return GroupKill::Killed;
         }
         let error = io::Error::last_os_error();
@@ -2128,6 +2163,38 @@ mod tests {
         assert!(!alive(u32::MAX - 7));
     }
 
+    // A PID above i32::MAX is a negative pid_t, which `kill(2)` reads as a
+    // process group: it must be refused, never delivered to that group (t35).
+    #[cfg(unix)]
+    #[test]
+    fn a_pid_that_wraps_negative_never_signals_a_process_group() {
+        use std::os::unix::process::CommandExt;
+        let mut victim = Command::new("sleep")
+            .arg("30")
+            .process_group(0)
+            .spawn()
+            .expect("spawn");
+        let group = victim.id();
+        // `-(group)` as a u32 is what an `as pid_t` cast turns back into
+        // the group's negative number.
+        let wrapped = group.wrapping_neg();
+        let single_alive = alive(wrapped);
+        let single = kill(wrapped);
+        // A group number above i32::MAX wraps the other way: negated it would
+        // name the process `2^32 - group`, not a group.
+        let group_is_alive = group_alive(wrapped, None);
+        let group_gone = kill_group(wrapped);
+        let survived = victim.try_wait().expect("try_wait").is_none();
+        victim.kill().expect("cleanup");
+        victim.wait().expect("reap");
+        assert!(!single_alive, "a wrapped PID is not a process");
+        let refused = single.expect_err("a wrapped PID is no target");
+        assert_eq!(refused.cause, SignalFailure::Gone);
+        assert!(!group_is_alive, "a wrapped group number is no group");
+        assert!(matches!(group_gone, GroupKill::NothingLeft));
+        assert!(survived, "the victim's group was signalled");
+    }
+
     #[test]
     fn the_parent_is_known() {
         let parent = parent_pid().expect("the platform names a parent");
@@ -2298,7 +2365,14 @@ mod tests {
         {
             // PID 1 is init/launchd: alive, and not ours.
             assert!(alive(1), "init is alive");
-            if uid() != 0 {
+            // Skip it when PID 1 is ours: a container's init (tini in a gate
+            // pod) runs as the same user, and the SIGTERM below would shut
+            // the container down with the test run inside it (t35).
+            let init_is_ours = {
+                use std::os::unix::fs::MetadataExt;
+                std::fs::metadata("/proc/1").is_ok_and(|m| m.uid() == uid())
+            };
+            if uid() != 0 && !init_is_ours {
                 let stranger = terminate(1).expect_err("not ours");
                 assert_eq!(stranger.cause, SignalFailure::NotOurs);
                 assert!(
