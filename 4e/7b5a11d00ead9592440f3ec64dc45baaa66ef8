@@ -1,0 +1,18 @@
+greengate-provenance-v1
+commit 0ebbad474fce6efe3cbf82458968d473053557e4
+tree 4e7b5a11d00ead9592440f3ec64dc45baaa66ef8
+canon b42b3570663d7818d14478d43274cfad572da3eb
+patch 11bf18b4938f47baa2c97aeb4b82d2dff0b9eada
+plan docs/plans/2026-12-11-herdr-viewer-panes.md 1b3309803e3029069a8e07c18fd9f2a75ffa0e829a61b1050b5e77d3e1209317
+review reviewed dc10d146ab3af5f57d173b35116fc6831a43152d136a458d35d5cc3268ba0e72
+code-review lang:rust reviewed dc10d146ab3af5f57d173b35116fc6831a43152d136a458d35d5cc3268ba0e72
+code-review unix reviewed dc10d146ab3af5f57d173b35116fc6831a43152d136a458d35d5cc3268ba0e72
+preview not-required
+producer greenbelay 6.31.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABA3XxZ0mWHGBVle5mBHYxeteGpjp8JvGUdu27mXpzOPZ
+p1sNxfxp9vsOcT3JZKRx+guKiOZhj2XL9n8EcBwg3HDg==
+-----END SSH SIGNATURE-----
