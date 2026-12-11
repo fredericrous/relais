@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/host-slot-admission/t40-relais-cumulative-admission-budget
 repos: [relais]
 adrs: [ADR-0015]
@@ -29,7 +29,7 @@ coordinator. A `LazyWait` starts timing at its first tick; launch.rs uses it. A 
 
 ## Phases
 
-- [ ] Phase 1 — add `LazyWait` and use it for the worker launch: `crates/greenlift-policy/src/policy/budgets.rs`, `crates/greenlift-policy/src/policy/mod.rs`, `crates/relais/src/runner/launch.rs`; becomes one PR.
+- [x] Phase 1 — add `LazyWait` and use it for the worker launch: `crates/greenlift-policy/src/policy/budgets.rs`, `crates/greenlift-policy/src/policy/mod.rs`, `crates/relais/src/runner/launch.rs`; becomes one PR.
 
 ## Non-goals
 
@@ -47,5 +47,14 @@ queue's own exhaustion (existing tests keep it).
 The `admission_wait_exhausted` message and the `admission_overrun` decision text are
 unchanged (no code that writes them is touched).
 Post-release observation only: the 7-day count of runs ending `admission_wait_exhausted` with an `admission_overrun` decision (baseline 1 of 2 exhausted runs; the query: runs under `~/.local/state/relais/runs/*/events.jsonl` modified in the last 7 days whose `phase` `blocked` event has reason `admission_wait_exhausted`, counted again with an `admission_overrun` decision) should fall to 0. Time inside `gate.admit` before the first `Queued` is no longer charged as a wait, and this is accepted.
+
+## Outcome
+
+Observed on tree 1150ec9e: `cargo test -p greenlift-policy -p greenlift-verify` ok (includes `a_grant_at_once_after_an_overrun_spends_nothing` and `the_coordinator_queue_keeps_its_exhaustion_after_an_overrun`); `cargo test -p relais queued_admission` ok; `cargo test -p relais runner::tests::budgets` ok. The new test fails with the eager wait (a 5 s drop charge reaches the limit: implementation-review traced it); the stub-gate runner test was built, passed with the eager wait too, and was dropped. A grant at once no longer spends the admission budget; a launch really queued past it still ends `admission_wait_exhausted`.
+
+## Implementation review
+
+- implementation-review: approve-with-changes; verification now recorded above, Phase 1 ticked; no `## Features` section: `deliberate:` no feature Rule changes (drift: aligned with ADR-0015).
+- lang:rust: approve-with-changes, 4 low; `deliberate:` full path in `launch.rs` and the tuple borrow stay (style, a code change would restart the review); `Debug` on `LazyWait` dropped, `Budgets` has none.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=371c15234d70 -->
