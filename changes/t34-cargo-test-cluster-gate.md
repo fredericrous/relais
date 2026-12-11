@@ -1,1 +1,0 @@
-relais's `cargo test` is declared as the pre-push gate `cargo-test-linux` for `x86_64-linux` and runs on the homelab cluster through greengate's detached lane (4 CPU, 8Gi); CI's Linux test leg skips when `cluster-signer@x86_64-linux` signed that pass for the tree (homelab-offload t34).

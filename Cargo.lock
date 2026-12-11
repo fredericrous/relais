@@ -366,7 +366,7 @@ checksum = "d8fd01e9ba1d3a1415867a27f7bd3b181e3b660ad81ff636004fc743b5c53145"
 
 [[package]]
 name = "greenlift-admission"
-version = "0.107.0"
+version = "0.108.0"
 dependencies = [
  "chrono",
  "globset",
@@ -379,7 +379,7 @@ dependencies = [
 
 [[package]]
 name = "greenlift-core"
-version = "0.107.0"
+version = "0.108.0"
 dependencies = [
  "chrono",
  "globset",
@@ -394,7 +394,7 @@ dependencies = [
 
 [[package]]
 name = "greenlift-ledger"
-version = "0.107.0"
+version = "0.108.0"
 dependencies = [
  "chrono",
  "greenlift-admission",
@@ -407,7 +407,7 @@ dependencies = [
 
 [[package]]
 name = "greenlift-policy"
-version = "0.107.0"
+version = "0.108.0"
 dependencies = [
  "chrono",
  "greenlift-core",
@@ -419,7 +419,7 @@ dependencies = [
 
 [[package]]
 name = "greenlift-report"
-version = "0.107.0"
+version = "0.108.0"
 dependencies = [
  "chrono",
  "clap",
@@ -435,7 +435,7 @@ dependencies = [
 
 [[package]]
 name = "greenlift-routing"
-version = "0.107.0"
+version = "0.108.0"
 dependencies = [
  "chrono",
  "greenlift-admission",
@@ -453,7 +453,7 @@ dependencies = [
 
 [[package]]
 name = "greenlift-verify"
-version = "0.107.0"
+version = "0.108.0"
 dependencies = [
  "chrono",
  "globset",
@@ -748,7 +748,7 @@ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
 name = "relais"
-version = "0.107.0"
+version = "0.108.0"
 dependencies = [
  "amont-quiet",
  "chrono",
