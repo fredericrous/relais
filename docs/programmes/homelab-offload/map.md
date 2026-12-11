@@ -35,7 +35,7 @@ production.
 - Cluster facts: wk-4 down, wk-3 reserved for AI work (relais may use it under quota, t19), Forgejo `ci` pool cut
   to 2, CephFS slow on small files (use node-local ephemeral storage), no
   gVisor or Kata, Tetragon detect-only, Cilium default-deny egress templates
-  in `apps/kubeopencode/`, mirrors for npm, Go and images but none for cargo.
+  in `apps/kubeopencode/`, mirrors for npm, Go and images, and a crates proxy since t33 (homelab #1604).
 - Since relais#370 (2026-11-01), every check runs as `amont run --stamp <gate>`, and amont owns gates and stamps (ADR-0051). Who runs a gate remotely is t21, and the Destination's "relais places each run" is restated once t21 decides.
 - Branch convention: the programme skill names ticket branches
   `prog/<slug>/<id>`, but amont's push gate rejects a `prog/` prefix
@@ -63,6 +63,12 @@ production.
 
 ## Decisions so far
 
+- [How a cold pod builds a Rust gate without a full rebuild, measured](t33-rust-cache-measured-build.md): the crates proxy and a per-slot `target/` volume on wk-3 cut a warm compile to 12 s from 1m52s; a 2-CPU pod still takes 8.3 min for `cargo test` against CI's 6m08s, and 82 tests fail for missing tools (t35). The quota note (only `gate-batch` pods are admitted) is how the cluster works, and the mode-777 `/cache` is harmless while every gate pod runs as uid 1000, so neither is a ticket.
+- [Amend ADR-0073: the cluster signs platform-bound `x86_64-linux` gates](t32-cluster-signer-platform-bound-gates.md): ADR-0104 (decisions#563) supersedes `ci.cluster-attestation-signer`; such a signature covers only CI's `x86_64-linux` leg.
+- [How a cold pod builds a Rust gate without a full rebuild](t31-rust-build-cache.md): a cargo registry proxy as the one egress host plus a per-slot `target/` volume on wk-3's local-path disk; sccache and an Argo artifact cache wait.
+- [Which gates are platform-independent](t23-gate-platform-inventory.md): no built-in Rust gate may declare `platform=any` today; fmt and clippy may once re-declared as a line; `cargo-test` goes to the cluster as an `x86_64-linux` gate (t32 to t35, t34).
+- [What loads the laptop, and what counts as done](t13-laptop-load-baseline.md): working-hours median load15 10.7 (p90 29.6) on 12 CPUs; target median at most 6, p90 at most 15, relais-plus-cargo CPU-seconds down 50% and slot waits below 40% of runs.
+
 - [Does the Mac reach the homelab proxy from anywhere, before the cutover](t30-mac-reaches-homelab-proxy.md): yes, off-LAN over Headscale on cellular, nothing more needed (the person tested it, 2026-11-11); the LAN leg, latency and the cluster-down case were not reported; t12's apiserver VIP route stays unproven.
 - [How the CLIProxyAPI auth volume is backed up and restored](t29-cliproxy-auth-backup.md): the existing Velero daily/weekly/monthly schedules with `cliproxy` added; a restore assumes fresh sign-ins because refresh tokens rotate; off-site data copy and a drill go to the deploy plan.
 - [Which proxy owns each OAuth account once the homelab runs one](t28-oauth-account-owner.md): the homelab proxy holds every account and the Mac points at it, its own proxy stopped (the person, 2026-11-07); cutover never runs both; the off-LAN path (t30) is confirmed by the person, 2026-11-11.
@@ -89,7 +95,7 @@ production.
 
 ## Not yet specified
 
-Open tickets, as of the 2026-11-11 review (`relais programme frontier` lists
+Open tickets, as of 2026-12-11 (`relais programme frontier` lists
 the ones with no open blocker):
 
 - [t24](t24-litellm-live-test.md): only cluster reachability to the proxy is
