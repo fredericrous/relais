@@ -123,9 +123,9 @@ ticket here until it is resolved or moved into a programme of its own.
   `ready elsewhere: <repo>:<slug> (<n> ready)` for the person. A busy
   `--from` lock exits 1 with the retry. The skills park and name those
   programmes.
-- [f28](f28-tool-call-catch-answers.md) (2026-11-25, open): check that the
-  plugin's other `tool.call` `.catch` answers reach the caller; f25 saw the
-  guard's ignored when its hook threw.
+- [f28](f28-tool-call-catch-answers.md) (2026-11-25, closed): a thrown
+  registered-tool hook answers its caller with its `.catch`; five tests pin
+  it (#829).
 - [f29](f29-aval-launch-hint-declared-bin.md) (2026-11-25, closed): the aval
   launch-failure hint branches on the program's source. A declared `bin`
   is named as the declaration to check, with no PATH; `greentopo` from PATH
@@ -174,7 +174,13 @@ ticket here until it is resolved or moved into a programme of its own.
 
 ## Handoff
 
-2026-12-10, drive stopped (nothing running; left: dated tickets,
+2026-12-11, drive stopped (left: f78 running, f82 ready, dated tickets). Closed
+since the 2026-12-10 handoff, each by its own merged PR: f28 (#829), f67
+(#831), f77 (#830), f79 (#848), f80 (#851), f81 (relais #850, greengate#683:
+greengate 6.15.2 on npm). f63's option (b) is done in homelab-offload: relais's `cargo test`
+runs on the cluster and CI's Linux leg skips on its signature (t34, #841).
+
+Earlier, 2026-12-10, drive stopped (nothing running; left: dated tickets,
 then f28 and f77 filed ready). This drive closed 25 tickets, each by its own
 merged PR: f43 (#792, no change), f44 (#795), f45 (#797), f46 (#796), f48
 (#798), f50 (#800), f51 (#802), f52 (#806), f53 (#803), f54 (#805), f55
@@ -186,12 +192,10 @@ error when the driver's Claude Code process exited; the relaunches
 continued on the existing `prog/` branches.
 
 - Next:
-  - Dated, afk: f67 (2026-12-11), f70 (2026-12-13), f64 and f65
-    (2026-12-16), f66 and f49 (2026-12-23).
-  - f63 closed 2026-12-10, decided by the person: option (b), filed as
-    homelab-offload t32 to t34.
-  - f28 is ready: its stale branch was deleted 2026-12-10. f77 stops a
-    merged `prog/` branch from holding a ticket again.
+  - Dated, afk: f70 (2026-12-13), f64 and f65 (2026-12-16), f66 and f49
+    (2026-12-23).
+  - f78 (running) was held by its merged filing branch (#832), which the
+    driver deleted 2026-12-11. f82 (ready, afk) fixes that case.
 - Lessons:
   - A release branch whose CI passed can still conflict at merge when a PR
     lands on main meanwhile (#597 during v0.87.0): rebase, put the new
