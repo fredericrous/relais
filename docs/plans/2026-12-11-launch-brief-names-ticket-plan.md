@@ -97,4 +97,9 @@ ticket, which the skill lands with no plan.
 
 Shipped: the sentence in `brief()`, the `repo` field on `BriefFacts` (both construction sites), the test, a changelog fragment and the ticket's Resolution. The test asserts the whole rendered sentence, as Codex asked, and that no unfilled `<repo>:` is left. Carried findings: 2, 3, 4, 5 and 6 are done (5 as a comment at the launcher's call site and on the field); 1 is `deliberate:` the Picture and Goal keep the placeholder form, since the reviewed body is frozen and Behaviour states the key is filled in. The skill's protocol text is unchanged.
 
+## Implementation review
+
+- implementation-review (opus): approve; 78k tokens, 39 s. Low, `deliberate:` no Rule in `features/work-programme-tickets.md` states that the brief names the plan commit; reported as a follow-up, outside this ticket's one sentence.
+- lang:rust (sonnet): approve; 37k tokens, 12 s. Low, `deliberate:` the call-site comment names `state.repo`, which `target.repo` is cloned from; the `<repo>:` negative assertion stays as the regression guard the plan panel asked for.
+
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix,codex body-sha=e146fc43a320 -->
