@@ -193,13 +193,15 @@ error when the driver's Claude Code process exited; the relaunches
 continued on the existing `prog/` branches.
 
 - Next:
+  - f83 is ready: a launched ticket session ended its turn and killed its own
+    relais run, twice on f82. Its session must keep waiting on its relais run
+    in the foreground, because it can die the same way.
+  - f82 waits on f83 (a merged `prog/` branch still holds its ticket; f78 was
+    held by its filing branch, #832, until the driver deleted it). Its local
+    branch carries the plan commit, so `frontier` shows f82 in flight, not
+    blocked: do not relaunch it before f83 closes.
   - Dated, afk: f70 (2026-12-13), f64 and f65 (2026-12-16), f66 and f49
     (2026-12-23).
-  - f83 is ready: a launched ticket session ended its turn and killed its own
-    relais run, twice on f82 and once on f80. Its session must wait on its
-    relais run in the foreground, because it can die the same way.
-  - f82 waits on f83. A merged `prog/` branch still holds its ticket. f78
-    was held by its filing branch (#832) until the driver deleted it.
 - Lessons:
   - A release branch whose CI passed can still conflict at merge when a PR
     lands on main meanwhile (#597 during v0.87.0): rebase, put the new

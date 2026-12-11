@@ -15,13 +15,13 @@ in the background and then ends its turn "waiting for the outcome" takes the
 run's driver down with it. The run ends `interrupted` with `driver_gone`, and
 the launch ends without a report (exit 4).
 
-Seen on 2026-12-11:
-- f82, twice. Runs `run-6625c6c2f48aa-f8a2` (`driver_gone`, pid 63650) and
-  `run-6625c7218e908-2073`, in `relais-wt-f82-merge-commit`. Sessions
-  df520b35 and e383c441 each ended on "I'm waiting for its outcome". Only
-  the plan commit was left.
-- f80, run `run-6625b0e0c86aa-12750`, interrupted the same way. That
-  session then did the work itself and closed (#851).
+Seen on 2026-12-11 with f82, twice. Runs `run-6625c6c2f48aa-f8a2` and
+`run-6625c7218e908-2073` ran in place in `relais-wt-f82-merge-commit` and
+both ended `driver_gone` (pids 63650 and 8307). Sessions df520b35 and
+e383c441 each ended their turn on "I'm waiting for its outcome". Only the
+plan commit was left. (f80's run `run-6625b0e0c86aa-12750` was interrupted
+for another reason: its worker agent was killed (`process_crash`) while the
+session lived on. Not this bug.)
 
 Make a launched session's relais runs survive its turn, or make the session
 wait for them in the foreground. Options: the launch brief says so, the
@@ -39,7 +39,12 @@ launch` keeps the session alive while one of its runs is open.
 
 ## Answer looks like
 
-A merged fix, and one launched code ticket that routes through relais and
-reaches DONE or HELD, not "ended without a report". Run this ticket's own
-relais work in the foreground, with a long Bash timeout. Its session can
-die the same way.
+A merged fix, with a test that pins the new behaviour (the brief's text, the
+skill's guidance, or launch holding the session while a run is open). The
+live check is relaunching f82: its relais run must not end `driver_gone`,
+and the launch must report DONE or HELD.
+
+This ticket's own session can die the same way. While its relais run is
+open, it never ends its turn. A Bash call stops at about 10 minutes, so it
+waits in successive foreground calls (`relais status <run>` until the
+outcome) rather than one long one.
