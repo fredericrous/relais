@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/homelab-offload/t35-gate-image-runs-relais-tests
 repos: [relais, homelab]
 adrs: []
@@ -34,8 +34,14 @@ preempted are rerun, not recorded.
 
 Verification, observed: in a gate pod (4 CPU, 8Gi, image `gate-runner:main-f0f1560`,
 tini as PID 1), `cargo test --no-fail-fast` on this branch's tree, warm: exit 0,
-3,786 passed, 0 failed, 297 s against CI's 368 s, with `TMPDIR=/cache/tmp` beside `target/` (without it one test failed). A 2 CPU, 4Gi pod passed in
-432 s. The image needed `procps` (homelab #1621) and git 2.47 plus `make`
+3,786 passed, 0 failed, 285 s against CI's 368 s, with `TMPDIR=/cache/tmp` beside `target/` (without it one test failed). A 2 CPU, 4Gi pod passed in
+432 s (on a slightly earlier tree). The image needed `procps` (homelab #1621) and git 2.47 plus `make`
 (#1625); two relais tests killed the pod and are fixed here (a wrapped PID
 reached `kill(2)` as a process group; a test signalled the pod's own init).
 Details and the pod size are in the ticket's Resolution.
+
+## Implementation review
+
+- implementation-review: round 1 approve-with-changes (Outcome omitted `TMPDIR`; group paths still cast); delta approve-with-changes, both fixed, plus the final pod run recorded on tree `a36c74868`.
+- lang:rust: round 1 approve-with-changes (group paths, test leak); delta approve.
+- unix: round 1 approve-with-changes (group paths); delta approve. `deliberate:` the `/proc/1` guard skips only when init is confirmed ours; an unreadable `/proc/1` keeps the old contract.
