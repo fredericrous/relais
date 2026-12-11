@@ -156,6 +156,9 @@ jobs:
       # to catch drift no push made, so it must never skip. The platform is
       # named, not left to the runner's default, so the leg and the
       # attestation it accepts are read in one place (`plan`'s matrix).
+      # `pre-push-cargo-test-linux` is the cluster's pass (greengate.conf,
+      # t34): a pod signs it `x86_64-linux`, so only the Linux leg can skip
+      # on it; the other legs' platforms never match it.
       - id: attest
         if: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
         uses: greenharness/greensummit@v2
@@ -174,11 +177,11 @@ jobs:
           git config --global user.email "ci@relais.invalid"
           git config --global user.name "relais ci"
       - id: suite
-        if: ${{ !contains(fromJSON(steps.attest.outputs.gates || '[]'), 'pre-push-cargo-test') }}
+        if: ${{ !(contains(fromJSON(steps.attest.outputs.gates || '[]'), 'pre-push-cargo-test') || contains(fromJSON(steps.attest.outputs.gates || '[]'), 'pre-push-cargo-test-linux')) }}
         run: cargo test
       # The third state a reader must be able to tell apart from "ran" and
       # "deferred": already proven by a signature (`ci.a-deferred-job-says-so`).
-      - if: ${{ contains(fromJSON(steps.attest.outputs.gates || '[]'), 'pre-push-cargo-test') }}
+      - if: ${{ (contains(fromJSON(steps.attest.outputs.gates || '[]'), 'pre-push-cargo-test') || contains(fromJSON(steps.attest.outputs.gates || '[]'), 'pre-push-cargo-test-linux')) }}
         run: |
           echo "test (${{ matrix.os }}): skipped, a signature covers this tree on ${{ matrix.platform }}" | tee -a "$GITHUB_STEP_SUMMARY"
       # One result file per leg, uploaded for `sign`: a matrix job's outputs
