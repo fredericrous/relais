@@ -693,7 +693,14 @@ the push guards recognise the ticket only by it.",
                 r#"{{"type":"result","is_error":{is_error},"session_id":"s","result":"{text}"}}"#
             )
         };
-        for needle in ["ECONNREFUSED", "ENOTFOUND", "Connection refused"] {
+        for needle in [
+            "ECONNREFUSED",
+            "ENOTFOUND",
+            "EAI_AGAIN",
+            "ENETUNREACH",
+            "EHOSTUNREACH",
+            "Connection refused",
+        ] {
             assert!(network_down(result(true, needle).as_bytes()), "{needle}");
         }
         assert!(!network_down(result(false, "ECONNREFUSED").as_bytes()));

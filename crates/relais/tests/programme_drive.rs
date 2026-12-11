@@ -1050,6 +1050,12 @@ fn a_given_up_event_is_rearmed_by_the_command_and_handled_on_the_next_pass() {
     assert_eq!(store["events"][&t1]["attempts"], 0, "{store}");
     assert_eq!(store["events"][&t1]["network_retries"], 0, "{store}");
     assert_eq!(store["events"][&t1]["failed_said"], false, "{store}");
+    let by_name = world.run(&[
+        "rearm",
+        "--dry-run",
+        state_dir.file_name().expect("name").to_str().expect("utf8"),
+    ]);
+    assert!(by_name.status.success(), "{}", text(&by_name.stderr));
     let nosuch = world.run(&["rearm", "nosuch"]);
     assert_eq!(nosuch.status.code(), Some(2), "{}", text(&nosuch.stderr));
     let before = world.ticket_runs();

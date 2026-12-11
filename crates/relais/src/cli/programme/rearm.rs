@@ -69,8 +69,10 @@ fn stores(
             continue;
         }
         let wanted = slug.is_none_or(|slug| {
-            name.split_once('-')
-                .is_some_and(|(_, rest)| rest == clean(slug))
+            name == slug
+                || name
+                    .split_once('-')
+                    .is_some_and(|(_, rest)| rest == clean(slug))
         });
         if wanted && entry.path().join("events.json").is_file() {
             found.push((name, entry.path()));
@@ -118,7 +120,7 @@ pub(crate) fn rearm_command(args: &RearmArgs<'_>) -> Result<CliOutcome, CliError
             _ => {
                 let names: Vec<&str> = found.iter().map(|(name, _)| name.as_str()).collect();
                 return Err(usage(format!(
-                    "slug {slug:?} names several programmes: {}",
+                    "slug {slug:?} names several programmes: {}; name one in full, or use --all --dry-run",
                     names.join(", ")
                 )));
             }
@@ -220,8 +222,9 @@ fn rearm_one(
     let path = dir.join("events.json");
     let mut store = Store::read(&path).map_err(io_error)?;
     let done = store.rearm(filter);
-    if matches!(mode, Mode::Apply) && !done.is_empty() {
-        store.write(&path).map_err(io_error)?;
+    match mode {
+        Mode::Apply if !done.is_empty() => store.write(&path).map_err(io_error)?,
+        Mode::Apply | Mode::Preview => {}
     }
     Ok(Some(done))
 }
