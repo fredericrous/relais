@@ -34,7 +34,7 @@ preempted are rerun, not recorded.
 
 Verification, observed: in a gate pod (4 CPU, 8Gi, image `gate-runner:main-f0f1560`,
 tini as PID 1), `cargo test --no-fail-fast` on this branch's tree, warm: exit 0,
-3,786 passed, 0 failed, 297 s against CI's 368 s. A 2 CPU, 4Gi pod passed in
+3,786 passed, 0 failed, 297 s against CI's 368 s, with `TMPDIR=/cache/tmp` beside `target/` (without it one test failed). A 2 CPU, 4Gi pod passed in
 432 s. The image needed `procps` (homelab #1621) and git 2.47 plus `make`
 (#1625); two relais tests killed the pod and are fixed here (a wrapped PID
 reached `kill(2)` as a process group; a test signalled the pod's own init).
