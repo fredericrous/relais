@@ -280,6 +280,18 @@ class ReleasePlatforms(unittest.TestCase):
         guard = self.guard_with_attest(covered, "1")
         self.assertEqual(guard.returncode, 0, guard.stderr)
 
+    def test_the_clusters_linux_pass_counts_on_linux_only(self):
+        """greengate.conf's `cargo-test-linux` is signed by a cluster pod for
+        x86_64-linux alone: it stands for the suite there, and nowhere else."""
+        others = ["pre-push-cargo-test"]
+        covered = {"x86_64-linux": ["pre-push-cargo-test-linux"],
+                   "aarch64-macos": others, "x86_64-windows": others}
+        self.assertEqual(self.guard_with_attest(covered, "1").returncode, 0)
+        covered["aarch64-macos"] = ["pre-push-cargo-test-linux"]
+        guard = self.guard_with_attest(covered, "1")
+        self.assertNotEqual(guard.returncode, 0, guard.stdout)
+        self.assertIn("aarch64-macos pre-push-cargo-test (attested)", guard.stderr)
+
     def test_only_push_to_main_runs_count(self):
         legs = json.dumps({"jobs": [self.leg("macos-latest"), self.leg("ubuntu-latest"),
                                     self.leg("windows-latest")]})

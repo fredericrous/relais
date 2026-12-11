@@ -27,6 +27,14 @@ that signature. Proof: one labelled demo PR.
   or `pre-push-cargo-test-linux`. A cluster block is `x86_64-linux`, so only
   that leg matches it; macOS and Windows still run.
 
+- The gate command is `tini -s -- cargo test`: Argo's emissary is PID 1 in a
+  Workflow pod and leaves orphans as zombies, which failed four process-group
+  tests on the first lane run (t35's pod ran tini as PID 1). The scope adds
+  greengate.conf and `.github/**/*.yaml`, so a change to the gate runs it.
+- `scripts/ci-release-platforms.sh` accepts `pre-push-cargo-test-linux` for
+  x86_64-linux only (else the release guard would block once the Linux leg
+  skips and so signs nothing), with a test; release.yaml's comment says so.
+
 ## Non-goals
 
 No change to the sign job (it signs `pre-push-cargo-test` per leg), nor to Rust.
