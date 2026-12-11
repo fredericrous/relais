@@ -11,7 +11,12 @@ authors.workspace = true
 [features]
 # Builds `relais::shared_state::conformance` and its in-memory fake outside
 # tests, so a closed shared-state client can run the same suite (an-t06).
-conformance = []
+# It enables greenlift-core's `testing`, whose scratch directories the suite
+# uses, so the feature builds on its own (follow-ups f78). `testing` also
+# builds greenlift-core's failpoints and PTY helpers: a client enables
+# `conformance` from `[dev-dependencies]` only. `make lint` and CI's `lint`
+# job check the crate with this feature alone.
+conformance = ["greenlift-core/testing"]
 
 [dependencies]
 # Validated boundaries: contract schema, policy, context manifest, learning

@@ -27,6 +27,11 @@ toolchain:
 lint:
 	$(CARGO) fmt --all --check
 	$(CARGO) clippy --all-targets -- -D warnings
+	@echo "lint: relais with the conformance feature alone (about 1.5 min locally); on failure see [features] in crates/relais/Cargo.toml"
+	@# As CI's `lint` job runs it. Never --all-targets or --tests: the
+	@# dev-dependency on greenlift-core with `testing` would be built and
+	@# hide a feature that no longer enables what its suite needs.
+	$(CARGO) check -p relais --no-default-features --features conformance
 	python3 scripts/check-module-cycles.py
 	python3 scripts/check-child-cycles.py crates/greenlift-ledger/src
 	python3 scripts/check-child-cycles.py crates/relais/src/runner
