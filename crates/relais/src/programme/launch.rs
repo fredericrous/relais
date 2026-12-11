@@ -498,6 +498,7 @@ mod tests {
             "CLAUDE_CODE_MESSAGING_TOKEN",
             "RELAIS_SESSION_ID",
             "RELAIS_DRIVER_SESSION",
+            "HERDR_PANE_ID",
         ] {
             assert!(is_identity_variable(OsStr::new(name)), "{name}");
         }

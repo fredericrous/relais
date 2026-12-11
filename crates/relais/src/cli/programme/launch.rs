@@ -624,15 +624,26 @@ impl<'a> Viewed<'a> {
 /// is never on the launch's path: a failure is one line in the watch log,
 /// once per tick, and the launch goes on.
 fn open_viewer(viewed: &Viewed<'_>, launches: &Path) {
+    open_viewer_with(
+        relais::programme::herdr::Cli::from_environment(),
+        viewed,
+        launches,
+    );
+}
+
+fn open_viewer_with(
+    cli: Option<relais::programme::herdr::Cli>,
+    viewed: &Viewed<'_>,
+    launches: &Path,
+) {
     use relais::programme::herdr;
     let opened = (|| {
-        let cli =
-            herdr::Cli::from_environment().ok_or_else(|| "herdr is not installed".to_string())?;
+        let cli = cli.ok_or_else(|| "herdr is not installed".to_string())?;
         let exe = std::env::current_exe().map_err(|error| error.to_string())?;
         let command = format!(
             "{} programme follow {} --cwd {}",
             super::shell_quote(&exe.to_string_lossy()),
-            viewed.session,
+            super::shell_quote(viewed.session),
             super::shell_quote(&viewed.cwd.to_string_lossy())
         );
         herdr::open(
@@ -864,11 +875,10 @@ mod tests {
     fn a_missing_herdr_is_logged_and_the_launch_goes_on() {
         let state = greenlift_core::test_support::temp_dir("viewer");
         let launches = state.join("launches");
-        std::env::set_var(
-            relais::programme::herdr::PROGRAM_ENV,
-            state.join("no-herdr"),
-        );
-        open_viewer(
+        open_viewer_with(
+            Some(relais::programme::herdr::Cli::with_program(
+                state.join("no-herdr"),
+            )),
             &Viewed {
                 repo: "relais",
                 slug: "prog",
@@ -878,7 +888,6 @@ mod tests {
             },
             &launches,
         );
-        std::env::remove_var(relais::programme::herdr::PROGRAM_ENV);
         let log = std::fs::read_to_string(state.join("watch").join("actions.log")).expect("log");
         assert!(log.contains("herdr: could not run"), "{log}");
     }

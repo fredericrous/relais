@@ -46,6 +46,11 @@ impl Tail {
         let Ok(mut file) = std::fs::File::open(path) else {
             return Vec::new();
         };
+        // A shorter file is a new one: read it from its start.
+        if file.metadata().is_ok_and(|meta| meta.len() < self.offset) {
+            self.offset = 0;
+            self.partial.clear();
+        }
         if file.seek(SeekFrom::Start(self.offset)).is_err() {
             return Vec::new();
         }

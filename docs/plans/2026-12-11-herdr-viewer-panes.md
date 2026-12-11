@@ -41,7 +41,7 @@ the `claude` process does not.
 
 ## Phases
 
-- [ ] Phase 1 — herdr client, follower, launch hook, tests, docs: `crates/relais/src/programme/herdr.rs`, `crates/relais/src/cli/programme/follow.rs`, `crates/relais/src/cli/programme/launch.rs`, `crates/relais/src/cli/mod.rs`, `crates/relais/src/programme/launch.rs`; one PR.
+- [x] Phase 1 — herdr client, follower, launch hook, tests, docs: `crates/relais/src/programme/herdr.rs`, `crates/relais/src/cli/programme/follow.rs`, `crates/relais/src/cli/programme/launch.rs`, `crates/relais/src/cli/mod.rs`, `crates/relais/src/programme/launch.rs`; one PR.
 
 ## Non-goals
 
@@ -57,3 +57,12 @@ recommends); panes for the watcher's driver/root resumes.
 Unit tests with a fake herdr API (layout creation, reuse by name, cap, server
 down, timeout, render, once-per-tick cause). Live: a detached `launch` against
 the real herdr server shows a named pane; `herdr pane read` returns the lines.
+
+`deliberate:` no test drives a whole non-actor launch: `open_viewer` runs after the
+session started and returns nothing, so its failure cannot change the launch
+(tested by `a_missing_herdr_is_logged_and_the_launch_goes_on`); a fake launcher is an
+actor and gets no pane, so existing launch tests never touch the real herdr.
+Live: only the follower was run by hand in a real herdr pane (transcript lines,
+end line, resume command, rename to `[ended]`); `open`'s layout calls were
+checked against herdr's real JSON by hand and unit-tested against a fake API; a
+detached launch against the live herdr was not run.

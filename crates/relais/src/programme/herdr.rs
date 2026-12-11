@@ -28,6 +28,9 @@ pub const PROGRAM_ENV: &str = "RELAIS_HERDR";
 /// How long one herdr call may take before the launch goes on without it.
 pub const TIMEOUT: Duration = Duration::from_secs(3);
 
+/// How long all the calls of one launch may take together.
+pub const TOTAL: Duration = Duration::from_secs(6);
+
 /// Panes of ended sessions a tab keeps; the next launch closes the oldest
 /// beyond it.
 pub const ENDED_CAP: usize = 6;
@@ -49,9 +52,21 @@ pub trait Api {
 pub struct Cli {
     program: PathBuf,
     timeout: Duration,
+    /// When this client's calls, all together, stop: a slow herdr costs a
+    /// launch this much once, not once per call.
+    until: Instant,
 }
 
 impl Cli {
+    /// The client for the herdr program at `program`.
+    pub fn with_program(program: PathBuf) -> Self {
+        Self {
+            program,
+            timeout: TIMEOUT,
+            until: Instant::now() + TOTAL,
+        }
+    }
+
     /// `RELAIS_HERDR`, else `herdr` on `PATH`, else its usual homes; `None`
     /// when herdr is not installed.
     pub fn from_environment() -> Option<Self> {
@@ -67,6 +82,7 @@ impl Cli {
         Some(Self {
             program,
             timeout: TIMEOUT,
+            until: Instant::now() + TOTAL,
         })
     }
 }
@@ -80,6 +96,11 @@ fn on_path(name: &str) -> Option<PathBuf> {
 
 impl Api for Cli {
     fn call(&self, args: &[&str]) -> Result<Value, String> {
+        let left = self.until.saturating_duration_since(Instant::now());
+        let limit = self.timeout.min(left);
+        if limit.is_zero() {
+            return Err("herdr is slow: the launch's time for it is spent".to_string());
+        }
         let mut child = Command::new(&self.program)
             .args(args)
             .stdin(Stdio::null())
@@ -88,31 +109,40 @@ impl Api for Cli {
             .spawn()
             .map_err(|error| format!("could not run {}: {error}", self.program.display()))?;
         let mut stdout = child.stdout.take();
-        let reader = std::thread::spawn(move || {
+        let (sender, bytes) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
             let mut bytes = Vec::new();
             if let Some(out) = stdout.as_mut() {
                 let _ = out.read_to_end(&mut bytes);
             }
-            bytes
+            let _ = sender.send(bytes);
         });
         let started = Instant::now();
         let status = loop {
             match child.try_wait() {
                 Ok(Some(status)) => break status,
-                Ok(None) if started.elapsed() >= self.timeout => {
+                Ok(None) if started.elapsed() >= limit => {
                     let _ = child.kill();
                     let _ = child.wait();
                     return Err(format!(
                         "herdr {} took over {} s",
                         args.first().copied().unwrap_or(""),
-                        self.timeout.as_secs()
+                        limit.as_secs().max(1)
                     ));
                 }
                 Ok(None) => std::thread::sleep(Duration::from_millis(20)),
                 Err(error) => return Err(format!("could not wait for herdr: {error}")),
             }
         };
-        let bytes = reader.join().unwrap_or_default();
+        // A server herdr left running may hold the pipe open: the read is
+        // bounded by what is left of the limit.
+        let bytes = bytes
+            .recv_timeout(
+                limit
+                    .saturating_sub(started.elapsed())
+                    .max(Duration::from_millis(200)),
+            )
+            .map_err(|_| format!("herdr {} left its output open", args.join(" ")))?;
         let value: Value = serde_json::from_slice(&bytes)
             .map_err(|_| format!("herdr {} answered no JSON ({status})", args.join(" ")))?;
         if let Some(error) = value.get("error") {
@@ -122,7 +152,11 @@ impl Api for Cli {
                 .unwrap_or("an error");
             return Err(message.lines().next().unwrap_or(message).to_string());
         }
-        Ok(value.get("result").cloned().unwrap_or(Value::Null))
+        match value.get("result") {
+            Some(result) => Ok(result.clone()),
+            None if status.success() => Ok(Value::Null),
+            None => Err(format!("herdr {} failed ({status})", args.join(" "))),
+        }
     }
 }
 
@@ -305,9 +339,8 @@ pub fn render(entry: &Value) -> Vec<String> {
         return Vec::new();
     };
     let kind = text(entry, "type").unwrap_or_default();
-    if let Some(body) = content.as_str() {
-        // A user turn that is plain text is the brief or a nudge, not output.
-        let _ = body;
+    // A user turn that is plain text is the brief or a nudge, not output.
+    if content.is_string() {
         return Vec::new();
     }
     let mut lines = Vec::new();
@@ -566,6 +599,7 @@ mod tests {
         let cli = Cli {
             program: script,
             timeout: Duration::from_millis(200),
+            until: Instant::now() + Duration::from_secs(60),
         };
         let started = Instant::now();
         let cause = cli.call(&["workspace", "list"]).unwrap_err();
