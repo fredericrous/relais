@@ -721,6 +721,9 @@ impl Pass<'_> {
                 self.say_given_up(&event.key);
                 continue;
             }
+            if decision == Decision::Retry && self.network_backoff(&event.key) {
+                continue;
+            }
             if started_now >= drive::RUNS_PER_PASS
                 || drive::runs_in_day(&self.events.events, self.now) >= drive::RUNS_PER_DAY
             {
@@ -764,6 +767,62 @@ impl Pass<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Whether the last run of `key` failed on a dead network (no API turn
+    /// was taken). Such a run is not an attempt; it is retried after
+    /// [`drive::NETWORK_BACKOFF_SECS`], so one outage does not spend every
+    /// event's runs in a few minutes.
+    fn last_run_network_down(&self, key: &str) -> bool {
+        let Some(entry) = self.events.events.get(key) else {
+            return false;
+        };
+        let result = std::fs::read(record::result_path(
+            &self.own_dir.join("runs"),
+            &entry.session,
+        ));
+        drive::run_network_down(result.ok().as_deref())
+    }
+
+    /// Holds a retry back while the network is down. The first held event
+    /// of a UTC day is written to the pass log and the pager's file, once
+    /// (a kill-switch-like condition); the rest wait silently.
+    fn network_backoff(&mut self, key: &str) -> bool {
+        if !self.last_run_network_down(key) {
+            return false;
+        }
+        let Some(started_at) = self.events.events.get(key).map(|entry| entry.started_at) else {
+            return false;
+        };
+        if self.now - started_at >= drive::NETWORK_BACKOFF_SECS {
+            return false;
+        }
+        if self.dry_run {
+            return true;
+        }
+        let day = self.budget.day.clone();
+        if self
+            .events
+            .budget
+            .first_today(&day, "network_down", self.slug)
+        {
+            let line = json!({
+                "at": relais::programme::orchestrator::now_rfc3339(),
+                "kind": "network_down",
+                "source": "drive",
+                "programme": self.slug,
+                "reason": "an event run could not reach the API (connection refused); its attempts are not spent",
+            });
+            self.append_budget(line);
+            if let Err(error) = self.events.write(&self.store_path) {
+                self.warn(format!("could not write events.json: {error}"));
+            }
+            self.report.say(format!(
+                "network down: event runs fail to connect; retrying each after {} s, attempts kept",
+                drive::NETWORK_BACKOFF_SECS
+            ));
+        }
+        true
     }
 
     /// Says once that an event's runs all failed: nothing starts it again.
@@ -877,18 +936,30 @@ impl Pass<'_> {
         // A retry (the last run executed and failed) counts one more attempt
         // and keeps that run's session; a key that never ran keeps its count.
         let previous = self.events.events.get(&event.key).cloned();
-        let (attempts, earlier) = match (&previous, decision) {
-            (None, _) => (1, Vec::new()),
+        let network_down = decision == Decision::Retry && self.last_run_network_down(&event.key);
+        // A dead-network run is free for NETWORK_RETRIES_MAX runs in a row,
+        // so a permanent fault that reads like one still ends.
+        let free = network_down
+            && previous
+                .as_ref()
+                .is_some_and(|entry| entry.network_retries < drive::NETWORK_RETRIES_MAX);
+        let (attempts, earlier, network_retries) = match (&previous, decision) {
+            (None, _) => (1, Vec::new(), 0),
             (Some(entry), Decision::Retry) => {
                 let mut earlier = entry.earlier.clone();
                 earlier.push(PastRun {
                     session: entry.session.clone(),
                     started_at: entry.started_at,
+                    network: free,
                 });
-                (entry.attempts + 1, earlier)
+                if free {
+                    (entry.attempts, earlier, entry.network_retries + 1)
+                } else {
+                    (entry.attempts + 1, earlier, entry.network_retries)
+                }
             }
             (Some(entry), Decision::Run | Decision::Skip) => {
-                (entry.attempts, entry.earlier.clone())
+                (entry.attempts, entry.earlier.clone(), entry.network_retries)
             }
         };
         self.events.events.insert(
@@ -906,6 +977,7 @@ impl Pass<'_> {
                 attempts,
                 failed_said: false,
                 earlier,
+                network_retries,
                 preview_relaunch: preview_key.is_some(),
             },
         );

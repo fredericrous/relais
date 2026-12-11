@@ -285,6 +285,11 @@ pub struct Entry {
     /// ceiling.
     #[serde(default)]
     pub earlier: Vec<PastRun>,
+    /// Runs of this event that died of a dead network without counting as an
+    /// attempt; past [`NETWORK_RETRIES_MAX`] every later one counts, until
+    /// `rearm` resets it.
+    #[serde(default)]
+    pub network_retries: u32,
     /// The run was briefed to relaunch the ticket because its preview hold
     /// came with no plan naming it: a ticket gets that once, for as long as
     /// the pass keeps this entry (while its launch is listed, and 7 days).
@@ -298,6 +303,10 @@ pub struct PastRun {
     pub session: String,
     /// Unix seconds it was started.
     pub started_at: i64,
+    /// It died of a dead network: it counts neither as an attempt nor
+    /// toward the daily cap.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub network: bool,
 }
 
 fn one() -> u32 {
@@ -367,13 +376,43 @@ pub fn run_failed(exit: Option<i32>, result: Option<&[u8]>, session: &str) -> bo
     }
 }
 
+/// Seconds a run that failed on a dead network waits before another starts.
+pub const NETWORK_BACKOFF_SECS: i64 = 600;
+
+/// How many consecutive dead-network runs of one event are free (about four
+/// hours at the backoff); a permanent fault that looks like one then counts.
+pub const NETWORK_RETRIES_MAX: u32 = 24;
+
+/// Whether a failed run's result is a connection error: it never reached the
+/// API, so it does not count as an attempt.
+pub fn run_network_down(result: Option<&[u8]>) -> bool {
+    result.is_some_and(crate::programme::launch::network_down)
+}
+
+/// Which given-up events `relais programme rearm` puts back.
+#[derive(Debug, Clone, Default)]
+pub struct RearmFilter {
+    /// Only events whose last run started at or after this Unix second.
+    pub from: Option<i64>,
+    /// Only events whose last run started before this Unix second.
+    pub to: Option<i64>,
+    /// Only the events of this ticket.
+    pub ticket: Option<String>,
+}
+
 /// How many runs the store holds that started within the last 24 hours,
 /// retries included.
 pub fn runs_in_day(entries: &BTreeMap<String, Entry>, now: i64) -> usize {
     entries
         .values()
         .flat_map(|entry| {
-            std::iter::once(entry.started_at).chain(entry.earlier.iter().map(|run| run.started_at))
+            std::iter::once(entry.started_at).chain(
+                entry
+                    .earlier
+                    .iter()
+                    .filter(|run| !run.network)
+                    .map(|run| run.started_at),
+            )
         })
         .filter(|at| now - at < DAY_SECS)
         .count()
@@ -466,6 +505,32 @@ pub fn budget_hold(
 }
 
 impl Store {
+    /// Puts each given-up entry that `filter` selects back to pending with its
+    /// attempts reset, and returns `(key, ticket)` of each. The entry keeps its
+    /// last session, which the next pass reads as a failed run and replaces.
+    pub fn rearm(&mut self, filter: &RearmFilter) -> Vec<(String, Option<String>)> {
+        let mut done = Vec::new();
+        for (key, entry) in &mut self.events {
+            // Only an event whose give-up was reported: one whose attempts are
+            // spent but not yet said is reported by the next pass first.
+            let selected = entry.failed_said
+                && filter.from.is_none_or(|from| entry.started_at >= from)
+                && filter.to.is_none_or(|to| entry.started_at < to)
+                && filter
+                    .ticket
+                    .as_ref()
+                    .is_none_or(|ticket| entry.ticket.as_ref() == Some(ticket));
+            if selected {
+                entry.state = RunState::Pending;
+                entry.attempts = 0;
+                entry.network_retries = 0;
+                entry.failed_said = false;
+                done.push((key.clone(), entry.ticket.clone()));
+            }
+        }
+        done
+    }
+
     /// Reads the store: an absent file is empty, a corrupt one an error
     /// (a pass that cannot trust it starts nothing).
     pub fn read(path: &Path) -> io::Result<Self> {
@@ -660,6 +725,7 @@ mod tests {
             attempts: 1,
             failed_said: false,
             earlier: Vec::new(),
+            network_retries: 0,
             preview_relaunch: false,
         }
     }
@@ -782,10 +848,12 @@ mod tests {
             PastRun {
                 session: "s0".into(),
                 started_at: 90 + DAY_SECS,
+                network: false,
             },
             PastRun {
                 session: "old".into(),
                 started_at: 0,
+                network: false,
             },
         ];
         events.insert("c".into(), retried);
@@ -981,5 +1049,58 @@ mod tests {
         let today = ask(None);
         assert!(today.contains("hold it: leave the ticket open"));
         assert!(!today.contains("ADR-0098"));
+    }
+
+    #[test]
+    fn network_down_runs_do_not_count_toward_the_daily_cap() {
+        let mut with_network_run = entry(RunState::Started, 100);
+        with_network_run.earlier = vec![
+            PastRun {
+                session: "n".into(),
+                started_at: 90,
+                network: true,
+            },
+            PastRun {
+                session: "r".into(),
+                started_at: 95,
+                network: false,
+            },
+        ];
+        let entries = BTreeMap::from([("k".to_string(), with_network_run)]);
+        assert_eq!(runs_in_day(&entries, 200), 2);
+    }
+
+    #[test]
+    fn rearm_resets_only_the_given_up_events_the_filter_selects() {
+        let mut given_up = entry(RunState::Started, 100);
+        given_up.failed_said = true;
+        given_up.attempts = 3;
+        given_up.network_retries = 24;
+        given_up.ticket = Some("t1".into());
+        let mut other = given_up.clone();
+        other.ticket = Some("t2".into());
+        let live = entry(RunState::Started, 100);
+        let mut store = Store::default();
+        store.events.insert("a".into(), given_up);
+        store.events.insert("b".into(), other);
+        store.events.insert("c".into(), live);
+        let filter = RearmFilter {
+            ticket: Some("t1".into()),
+            to: Some(101),
+            ..RearmFilter::default()
+        };
+        assert_eq!(
+            store.rearm(&filter),
+            vec![("a".to_string(), Some("t1".to_string()))]
+        );
+        assert_eq!(store.events["a"].attempts, 0);
+        assert_eq!(store.events["a"].network_retries, 0);
+        assert!(!store.events["a"].failed_said);
+        assert_eq!(store.events["b"].attempts, 3);
+        let late = RearmFilter {
+            to: Some(100),
+            ..RearmFilter::default()
+        };
+        assert!(store.rearm(&late).is_empty());
     }
 }

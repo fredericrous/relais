@@ -236,6 +236,15 @@ pub fn page_of(event: &Value, now: DateTime<Utc>) -> Option<Page> {
             );
             (format!("wait_held {wait}"), text)
         }
+        // A dead network failed the drive's event runs: one page a day per
+        // programme, since their attempts are not spent and they retry.
+        "network_down" => {
+            let programme = field("programme")?;
+            let text = format!(
+                "NETWORK DOWN {programme}\nModel runs cannot reach the API; they retry on their own once it is back."
+            );
+            (format!("network_down {programme} {day}"), text)
+        }
         "kill_switch_tripped" => {
             let source = field("source").unwrap_or_else(|| "unknown".into());
             let reason = field("reason").unwrap_or_default();

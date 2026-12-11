@@ -315,6 +315,31 @@ pub fn read_result(bytes: &[u8], session: &str) -> SessionResult {
     }
 }
 
+/// Whether `bytes` hold the result of a session that never reached the API:
+/// an error result whose text names a refused or unreachable connection
+/// (`ECONNREFUSED` and its kin). Such a run says nothing about the work, only
+/// about the network, so the drive does not count it as an attempt.
+// holds-until: 2027-06-01 — Claude Code reports a typed network error; the free-run ceiling (NETWORK_RETRIES_MAX) bounds a false match
+pub fn network_down(bytes: &[u8]) -> bool {
+    let Some(object) = result_object(&String::from_utf8_lossy(bytes)) else {
+        return false;
+    };
+    if object.get("is_error").and_then(Value::as_bool) != Some(true) {
+        return false;
+    }
+    let text = object.get("result").and_then(Value::as_str).unwrap_or("");
+    [
+        "ECONNREFUSED",
+        "ENOTFOUND",
+        "EAI_AGAIN",
+        "ENETUNREACH",
+        "EHOSTUNREACH",
+        "Connection refused",
+    ]
+    .iter()
+    .any(|needle| text.contains(needle))
+}
+
 /// Whether `bytes` hold a Claude Code result object: the session got as far
 /// as printing its result.
 pub fn has_result(bytes: &[u8]) -> bool {
@@ -659,5 +684,27 @@ the push guards recognise the ticket only by it.",
         )
         .expect("ends");
         assert_eq!(none, 0);
+    }
+
+    #[test]
+    fn a_connection_error_result_is_a_dead_network_and_nothing_else_is() {
+        let result = |is_error: bool, text: &str| {
+            format!(
+                r#"{{"type":"result","is_error":{is_error},"session_id":"s","result":"{text}"}}"#
+            )
+        };
+        for needle in [
+            "ECONNREFUSED",
+            "ENOTFOUND",
+            "EAI_AGAIN",
+            "ENETUNREACH",
+            "EHOSTUNREACH",
+            "Connection refused",
+        ] {
+            assert!(network_down(result(true, needle).as_bytes()), "{needle}");
+        }
+        assert!(!network_down(result(false, "ECONNREFUSED").as_bytes()));
+        assert!(!network_down(result(true, "rate limited").as_bytes()));
+        assert!(!network_down(b"not json"));
     }
 }

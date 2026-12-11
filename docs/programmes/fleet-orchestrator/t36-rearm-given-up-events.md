@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -60,3 +60,30 @@ A merged change with tests:
 
 The command was run on this Mac, and the Resolution lists the re-armed
 events per programme.
+
+## Resolution
+
+gist: `relais programme rearm` re-arms given-up drive events, and a dead-network run no longer spends an attempt.
+
+- `relais programme rearm <slug>|--all [--from T] [--to T] [--ticket id] [--dry-run] [--json]`
+  puts given-up events (`failed_said`) back to pending with `attempts = 0`,
+  under the drive lock of each programme; it prints each event re-armed.
+- A run whose result is a connection error (`ECONNREFUSED`, `ENOTFOUND`,
+  `EAI_AGAIN`, `ENETUNREACH`, `EHOSTUNREACH`, "Connection refused") keeps its
+  attempt count, is not counted toward the 20-a-day cap, and is retried after
+  600 s; the first one of a UTC day writes a `network_down` line that the
+  notifier pages once. Each event has 24 free runs until `rearm` resets them.
+- Tests: `tests/programme_drive.rs` (rearm then handled on the next pass; a
+  dead-network run keeps its count and pages once; the 24-run ceiling), unit
+  tests in `programme/drive.rs` and `programme/launch.rs`.
+- Run on this Mac (2026-12-11, from the branch's build, before merge): the dry
+  run listed 41 events in 10 programmes, as the ticket counted. The real run
+  re-armed 38, and 3 more (programme `5d08f129c8c7-follow-ups`) a minute later
+  once its pass released the lock. Per programme (state directory name): 
+  `0a380a6b1639-follow-ups` 3, `1842bd607c38-follow-ups` 6,
+  `5a33f15a8017-follow-ups` 2, `5d08f129c8c7-follow-ups` 3,
+  `ad4d67685aed-follow-ups` 4, `c1e68009e4dc-follow-ups` 6,
+  `c1e68009e4dc-scheduled-retro` 3, `dcf488b4b56c-fleet-orchestrator` 3,
+  `dcf488b4b56c-follow-ups` 5, `dcf488b4b56c-relais-modularise` 6; total 41,
+  two of them `drained` events. Their outcome (how many reach done) is for the
+  next passes; the installed relais predates the free-run change.

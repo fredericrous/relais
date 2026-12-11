@@ -815,6 +815,7 @@ fn start_one(
             attempts,
             failed_said: false,
             earlier,
+            network_retries: 0,
             preview_relaunch: false,
         },
     );
