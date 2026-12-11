@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f79-launch-brief-names-ticket-plan
 repos: [relais]
 adrs: []
@@ -81,7 +81,7 @@ ticket, which the skill lands with no plan.
 
 ## Phases
 
-- [ ] Phase 1 — the sentence and its test: `crates/relais/src/programme/launch.rs`, `crates/relais/src/cli/programme/launch.rs`, `changes/f79-launch-brief-names-ticket-plan.md`, `docs/programmes/follow-ups/f79-launch-brief-names-ticket-plan.md`
+- [x] Phase 1 — the sentence and its test: `crates/relais/src/programme/launch.rs`, `crates/relais/src/cli/programme/launch.rs`, `changes/f79-launch-brief-names-ticket-plan.md`, `docs/programmes/follow-ups/f79-launch-brief-names-ticket-plan.md`
 
 ## Decision log
 
@@ -90,9 +90,11 @@ ticket, which the skill lands with no plan.
 
 ## Verification
 
-- Phase 1: `cargo test -p relais --lib the_brief_names`, with `BriefFacts { repo: "alpha", repo_path: /r/alpha, slug: "p", id: "t2", .. }` → the brief holds each needle added to the test's existing loop (`docs/plans/<date>-<slug>.md`, `ticket: alpha:p/t2`, `the push guards recognise the ticket only by it`), and the test is red with the sentence removed → (observed result recorded at the close)
+- Phase 1: `cargo test -p relais --lib the_brief_names`, with `BriefFacts { repo: "alpha", repo_path: /r/alpha, slug: "p", id: "t2", .. }` → the brief holds each needle added to the test's existing loop (`docs/plans/<date>-<slug>.md`, `ticket: alpha:p/t2`, `the push guards recognise the ticket only by it`), and the test is red with the sentence removed → observed 2026-12-11: `the_brief_names_the_ticket_both_sessions_and_the_last_line ... ok` with the sentence; with only "the first commit is the plan" reworded, `FAILED`, the whole sentence `not in` the brief; restored, green again
 - A focused test is the check: `launch` has no dry run, and a real launch starts a session.
 
 ## Outcome
+
+Shipped: the sentence in `brief()`, the `repo` field on `BriefFacts` (both construction sites), the test, a changelog fragment and the ticket's Resolution. The test asserts the whole rendered sentence, as Codex asked, and that no unfilled `<repo>:` is left. Carried findings: 2, 3, 4, 5 and 6 are done (5 as a comment at the launcher's call site and on the field); 1 is `deliberate:` the Picture and Goal keep the placeholder form, since the reviewed body is frozen and Behaviour states the key is filled in. The skill's protocol text is unchanged.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix,codex body-sha=e146fc43a320 -->
