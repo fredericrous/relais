@@ -80,7 +80,7 @@ gist: greengate 6.15.0 places, sizes and signs `platform=x86_64-linux` gates on 
 - **Quota.** Raise only the detached sub-quota, `limits.memory` 4Gi to 8Gi
   (homelab #1630); the namespace stays 12Gi. One 8Gi pod plus one 4Gi Job pod
   fit; a second Job pod waits, and CPU (4.1 + 2 + 2 of 8) is the same. The wait
-  is accepted, not removed: Argo retries a quota-refused pod. Not measured here.
+  is accepted, not removed: Argo retries a quota-refused pod until the gate's timeout. Not measured here: holds-until t34's first `cargo test` run on the lane while both Job slots are busy, which records the wait against the lane timeout.
 - **Image.** The Mac was on `gate-runner:main-6a5cf6b`; its global
   `greengate.cluster.image` is now t35's `main-f0f1560@sha256:0e3577af...`, the
   homelab's own pin.
@@ -93,12 +93,14 @@ gist: greengate 6.15.0 places, sizes and signs `platform=x86_64-linux` gates on 
   `main` had limits cpu 4, memory 7936Mi and `TMPDIR=/cache/tmp`, `wait` 256Mi
   (the 8Gi pod was admitted, so the 8Gi quota is live); the Workflow succeeded;
   `greengate cluster collect` found the signer's ConfigMap block `platform
-  x86_64-linux`, `gates pre-push-linuxprobe`. The laptop skipped it quietly.
+  x86_64-linux`, `gates pre-push-linuxprobe`. On the laptop (macOS) the same fixture printed one stderr line, `greengate: pre-push-linuxprobe skipped: needs x86_64-linux (host: macos)`, and the rehearsal still passed (exit 0, nothing on stdout, no stamp). `greengate list --json` on the fixture showed `platform` `x86_64-linux`, `cpu` 4, `memory_gib` 8.
   The fixture repo had no `allowed_signers`, so greengate refused the block for
   that repo; relais's CI lists `cluster-signer@x86_64-linux` already (t32).
 - **For t34.** The snapshot remote needs a repo under `greengate-snapshots/`;
   only `relais` exists there, so the proof borrowed that name. A first attempt
   with a quoted `sh -c "..."` command failed on its own quoting, not on the lane.
 
-Follow-ups: none new. The plan's skip line and JSON field names differ from what
-shipped (`... (host: <os>)`, `memory_gib`); the changelog states what shipped.
+Follow-up: measure the quota wait at t34's first lane run (see Quota).
+Shipped differently from the plan: the skip line reads `skipped: needs
+x86_64-linux (host: <os>)` and the `list --json` field is `memory_gib`; the
+changelog states what shipped.

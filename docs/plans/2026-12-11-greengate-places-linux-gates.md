@@ -89,6 +89,10 @@ is selected by `eligible`, sized as declared, and its pass signs as
 
 none.
 
+## Shipped differently
+
+The skip line is `greengate: <id> skipped: needs x86_64-linux (host: <os>)` and the `list --json` field is `memory_gib`, not `memory`.
+
 ## Full reviews (reference)
 
 Round 1 and 2 verdicts: backend, lang:rust, platform, tui, unix, all approve-with-changes. Round 2 carried into implementation: test the wrapper (exit 125, spaces in argv, unwritable TMPDIR); print `waiting for cluster quota` on the first refusal and record the measured wait, with the lane timeout a stated multiple; prove `limits.memory` 8Gi live before the release; `list --json` fields `platform`, `cpu`, `memory`; accepted grammar `cpu=1..4`, `memory=1Gi..8Gi`; rollback reverts t34's declaration, then the quota; the skip prints once per gate on stderr and a test asserts no stamp.
