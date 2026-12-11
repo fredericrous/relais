@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -40,3 +40,26 @@ preview approval, on a branch with no plan naming `ticket:`, gets the
 relaunch instruction (add `docs/plans/<date>-<slug>.md` with the ticket
 front matter, land, do not hold). A test covers that case and one where the
 plan exists, which keeps the existing held handling.
+
+## Resolution
+
+gist: a `HELD` that names a preview, on a branch with no plan naming the ticket, is relaunched once instead of held, and the launcher tells the new session to add the plan.
+
+The check is a pre-check in code, before the model run. `load::branch_plan`
+greps the committed plans of `prog/<slug>/<id>` (local and `origin`) for a
+`ticket:` line equal to the ticket's key. For a `Held` event whose reason
+contains `preview`, the pass asks it; only "the branch exists and no plan
+names the ticket" changes the event's brief, which then says the preview is
+not a hold reason (ADR-0098), to record no hold, and to relaunch. A ticket
+gets that once: the event's entry in `events.json` is marked
+`preview_relaunch`, a retry of the same event keeps it, and a later preview
+`HELD` of the same ticket is judged as before.
+
+`relais programme launch` reads the same thing for every launch, so the
+relaunched session's brief says the branch carries no such plan, to add it as
+the next commit and land, and that a push-preview refusal is never a hold
+reason. No flag was added.
+
+A branch that cannot be read keeps the old handling, with one warning.
+
+Plan: [docs/plans/2026-12-11-held-preview-checked-against-plan.md](../../plans/2026-12-11-held-preview-checked-against-plan.md).

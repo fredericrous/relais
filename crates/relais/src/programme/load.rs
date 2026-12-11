@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use std::time::Duration;
 
-use greenlift_core::procs::{ProcessEnd, RunError};
+use greenlift_core::procs::{Ended, ProcessEnd, RunError};
 
 use super::gitgate::Gate;
 
@@ -445,22 +445,36 @@ fn run_git(
     repo: &Path,
     run: impl FnMut() -> Result<ProcessEnd, RunError>,
 ) -> Result<String, ProgrammeError> {
+    let output = run_git_ended(gate, repo, run)?;
+    if !output.ended.succeeded() {
+        return Err(git_failed(repo, &output));
+    }
+    Ok(output.stdout)
+}
+
+/// [`run_git`] without the judgement of the exit status: the caller reads
+/// the [`ProcessEnd`], for a git command whose non-zero exit is an answer.
+fn run_git_ended(
+    gate: &Gate,
+    repo: &Path,
+    run: impl FnMut() -> Result<ProcessEnd, RunError>,
+) -> Result<ProcessEnd, ProgrammeError> {
     #[cfg(test)]
     if tests::OUT_OF_FILES.with(std::cell::Cell::get) {
         return Err(ProgrammeError::OutOfFiles {
             repo: repo.to_path_buf(),
         });
     }
-    let output = gate
-        .run(run, run_out_of_files)
-        .map_err(|error| run_failed(repo, &error))?;
-    if !output.ended.succeeded() {
-        return Err(ProgrammeError::Git {
-            repo: repo.to_path_buf(),
-            detail: format!("{}: {}", output.ended.describe(), output.stderr.trim()),
-        });
+    gate.run(run, run_out_of_files)
+        .map_err(|error| run_failed(repo, &error))
+}
+
+/// The error of a git process that did not end with exit 0.
+fn git_failed(repo: &Path, output: &ProcessEnd) -> ProgrammeError {
+    ProgrammeError::Git {
+        repo: repo.to_path_buf(),
+        detail: format!("{}: {}", output.ended.describe(), output.stderr.trim()),
     }
-    Ok(output.stdout)
 }
 
 /// Whether a git run failed for lack of file descriptors, read on the io
@@ -506,6 +520,84 @@ pub fn main_checkout(gate: &Gate, dir: &Path) -> Result<PathBuf, ProgrammeError>
         Some(parent) if is_dot_git => Ok(parent.to_path_buf()),
         _ => Ok(common),
     }
+}
+
+/// What a ticket's branch says of its plan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BranchPlan {
+    /// A committed plan under `docs/plans` names the ticket.
+    Named,
+    /// The branch exists and no plan under `docs/plans` names the ticket.
+    Missing,
+    /// Neither `prog/<slug>/<id>` nor `origin/prog/<slug>/<id>` exists.
+    NoBranch,
+}
+
+/// Whether a committed plan on `prog/<slug>/<id>` (local or `origin`) has a
+/// `ticket:` line equal to `key`. Committed plans only: an uncommitted one
+/// reads as [`BranchPlan::Missing`]. The grep passes `-G --no-line-number
+/// --no-column --no-color` so the user's `grep.*` config cannot change its
+/// output; exit 1 with no output is "no line", any other end is an error.
+pub fn branch_plan(
+    gate: &Gate,
+    repo: &Path,
+    slug: &str,
+    id: &str,
+    key: &str,
+) -> Result<BranchPlan, ProgrammeError> {
+    let local = format!("refs/heads/prog/{slug}/{id}");
+    let remote = format!("refs/remotes/origin/prog/{slug}/{id}");
+    let printed = git_stdout(
+        gate,
+        repo,
+        &["for-each-ref", "--format=%(refname)", &local, &remote],
+    )?;
+    let refs: Vec<&str> = printed
+        .lines()
+        .map(str::trim)
+        .filter(|name| *name == local || *name == remote)
+        .collect();
+    if refs.is_empty() {
+        return Ok(BranchPlan::NoBranch);
+    }
+    for name in refs {
+        let output = run_git_ended(gate, repo, || {
+            let mut command = greenlift_core::git::git_command(repo);
+            command.args([
+                "grep",
+                "-h",
+                "-G",
+                "--no-line-number",
+                "--no-column",
+                "--no-color",
+                "-e",
+                "^ticket:",
+                name,
+                "--",
+                "docs/plans",
+            ]);
+            greenlift_core::procs::run_with_timeout(command, GIT_TIMEOUT, None, None)
+        })?;
+        match output.ended {
+            Ended::Exited(0) => {}
+            Ended::Exited(1) if output.stdout.is_empty() => continue,
+            _ => return Err(git_failed(repo, &output)),
+        }
+        if output.stdout.lines().any(|line| names_ticket(line, key)) {
+            return Ok(BranchPlan::Named);
+        }
+    }
+    Ok(BranchPlan::Missing)
+}
+
+/// Whether a `ticket:` line, less a trailing ` #` comment and the `\r`,
+/// spaces and quotes around the value, is exactly `key`.
+fn names_ticket(line: &str, key: &str) -> bool {
+    let Some(value) = line.strip_prefix("ticket:") else {
+        return false;
+    };
+    let value = value.split(" #").next().unwrap_or(value);
+    value.trim_matches(['\r', ' ', '"', '\'']) == key
 }
 
 /// The ids that a local branch or an `origin` remote-tracking branch named
@@ -1920,6 +2012,78 @@ mod tests {
             "git {args:?}: {}",
             String::from_utf8_lossy(&out.stderr)
         );
+    }
+
+    /// Commits `docs/plans/x.md` with `body` on a new branch `name`.
+    fn branch_with_plan(repo: &Path, name: &str, body: &str) {
+        git(repo, &["checkout", "-q", "-b", name]);
+        std::fs::create_dir_all(repo.join("docs/plans")).expect("dir");
+        std::fs::write(repo.join("docs/plans/x.md"), body).expect("plan");
+        git(repo, &["add", "-A"]);
+        git(repo, &["commit", "-q", "-m", "plan"]);
+        git(repo, &["checkout", "-q", "-"]);
+    }
+
+    fn plan_of(repo: &Path, id: &str) -> BranchPlan {
+        branch_plan(&Gate::new(4), repo, "p", id, "alpha:p/t2").expect("answered")
+    }
+
+    fn branch_plan_answers(repo: &Path) {
+        assert_eq!(plan_of(repo, "t2"), BranchPlan::NoBranch);
+        // A branch whose tree has no docs/plans.
+        git(repo, &["branch", "prog/p/t2"]);
+        assert_eq!(plan_of(repo, "t2"), BranchPlan::Missing);
+        // Another ticket's branch names t2, and t2 has no branch of its own.
+        branch_with_plan(repo, "prog/p/t20", "---\nticket: alpha:p/t2\n---\n");
+        git(repo, &["branch", "-D", "prog/p/t2"]);
+        assert_eq!(plan_of(repo, "t2"), BranchPlan::NoBranch);
+        branch_with_plan(repo, "prog/p/t2", "---\nticket: alpha:p/t20\n---\n");
+        assert_eq!(plan_of(repo, "t2"), BranchPlan::Missing);
+        git(repo, &["branch", "-D", "prog/p/t2"]);
+        branch_with_plan(repo, "prog/p/t2", "---\nticket: alpha:p/t2\n---\n");
+        assert_eq!(plan_of(repo, "t2"), BranchPlan::Named);
+        git(repo, &["branch", "-D", "prog/p/t2"]);
+        branch_with_plan(
+            repo,
+            "prog/p/t2",
+            "---\r\nticket: \"alpha:p/t2\"  # why\r\n---\r\n",
+        );
+        assert_eq!(plan_of(repo, "t2"), BranchPlan::Named);
+        // A local ref without the plan beside an origin ref with it.
+        git(repo, &["branch", "-D", "prog/p/t2"]);
+        git(repo, &["branch", "prog/p/t2"]);
+        assert_eq!(plan_of(repo, "t2"), BranchPlan::Missing);
+        git(
+            repo,
+            &["update-ref", "refs/remotes/origin/prog/p/t2", "prog/p/t20"],
+        );
+        assert_eq!(plan_of(repo, "t2"), BranchPlan::Named);
+    }
+
+    #[test]
+    fn branch_plan_reads_the_committed_plans_of_the_ticket_branch() {
+        let repo = committed_repo("load-branch-plan");
+        branch_plan_answers(&repo);
+    }
+
+    #[test]
+    fn branch_plan_answers_the_same_under_the_users_grep_config() {
+        let repo = committed_repo("load-branch-plan-cfg");
+        for (key, value) in [
+            ("grep.lineNumber", "true"),
+            ("grep.column", "true"),
+            ("grep.patternType", "fixed"),
+        ] {
+            git(&repo, &["config", key, value]);
+        }
+        branch_plan_answers(&repo);
+    }
+
+    #[test]
+    fn branch_plan_is_an_error_when_git_cannot_read_the_repository() {
+        let scratch = greenlift_core::test_support::short_temp_dir("load-branch-plan-err");
+        let error = branch_plan(&Gate::new(4), &scratch, "p", "t2", "k");
+        assert!(error.is_err());
     }
 
     #[test]

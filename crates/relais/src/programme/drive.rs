@@ -16,6 +16,8 @@ use std::path::{Path, PathBuf};
 use greenlift_core::fsutil::write_atomic_with_mode;
 use serde::{Deserialize, Serialize};
 
+use super::load::BranchPlan;
+
 /// The environment variable that names the model for a clean `DONE`.
 pub const SMALL_MODEL_ENV: &str = "RELAIS_DRIVE_SMALL_MODEL";
 /// The environment variable that names the model for everything else.
@@ -153,6 +155,42 @@ impl LaunchRow {
     }
 }
 
+/// Whether a `HELD` reason names a preview (ADR-0098): `push-preview`, or
+/// "needs a preview approval".
+// holds-until: a wrong match costs one relaunch at most, since a ticket gets
+// the override once.
+pub fn names_preview(detail: &str) -> bool {
+    detail.to_lowercase().contains("preview")
+}
+
+/// The ticket key a held event's run is told to relaunch, when the session
+/// held for a preview and its branch carries no plan naming the ticket.
+/// `read` answers the branch's plan (`None` when it could not be read) and
+/// runs only when nothing else decides. `entries` are the store's: an entry
+/// of the event's own key that is marked keeps the override (a retry or a
+/// recovery), one of the same ticket under another key ends it.
+pub fn preview_without_plan(
+    event: &Event,
+    key: &str,
+    read: &mut dyn FnMut() -> Option<BranchPlan>,
+    entries: &BTreeMap<String, Entry>,
+) -> Option<String> {
+    if event.kind != EventKind::Held || !names_preview(&event.detail) {
+        return None;
+    }
+    let marked = |entry: &Entry| entry.preview_relaunch && entry.ticket == event.ticket;
+    if entries.get(&event.key).is_some_and(marked) {
+        return Some(key.to_string());
+    }
+    if entries
+        .iter()
+        .any(|(other, entry)| *other != event.key && marked(entry))
+    {
+        return None;
+    }
+    (read() == Some(BranchPlan::Missing)).then(|| key.to_string())
+}
+
 /// The most of a session's final answer a brief carries, in characters.
 const ANSWER_CHARS: usize = 6000;
 
@@ -245,6 +283,10 @@ pub struct Entry {
     /// ceiling.
     #[serde(default)]
     pub earlier: Vec<PastRun>,
+    /// The run was briefed to relaunch the ticket because its preview hold
+    /// came with no plan naming it: a ticket gets that once.
+    #[serde(default)]
+    pub preview_relaunch: bool,
 }
 
 /// A failed run of an event, kept when another run replaced it.
@@ -527,6 +569,7 @@ pub fn brief(
     ticket_file: &str,
     session: &str,
     answer: Option<&str>,
+    preview_without_plan: Option<&str>,
 ) -> String {
     let repo = repo.display();
     let id = event.ticket.as_deref().unwrap_or("?");
@@ -540,6 +583,18 @@ concerned), remove from `## Not yet specified` what the answer made precise, and
 is now past the Destination. Make those edits in one PR and merge it on green; `relais programme check` \
 must exit 0. When nothing needs folding, change nothing.",
             event.detail
+        ),
+        EventKind::Held if preview_without_plan.is_some() => format!(
+            "The session of ticket {id} reported HELD: {detail}. A preview is never a hold reason in a drive \
+(ADR-0098): the push-preview guard passes a ticket's push once the branch's plan names the ticket, and \
+branch prog/{slug}/{id} carries no plan under docs/plans/ with `ticket: {key}` in its front matter. Do not \
+hold it and record no hold. Relaunch it: `relais programme claim {slug} {id} --session {session}` then \
+`relais programme launch {slug} {id} --driver {session} --detach` (its branch holds the work; the launch \
+brief tells the new session to add the plan `docs/plans/<date>-<slug>.md` with that front matter, land, and \
+not hold for a preview). Hold it only when its report or its branch shows another reason that needs a \
+secret, sudo or a physical step.",
+            detail = event.detail,
+            key = preview_without_plan.unwrap_or_default(),
         ),
         EventKind::Held | EventKind::Ended => format!(
             "The session of ticket {id} {what}: {detail}. Read its branch prog/{slug}/{id} and its PR, then decide: \
@@ -603,6 +658,7 @@ mod tests {
             attempts: 1,
             failed_said: false,
             earlier: Vec::new(),
+            preview_relaunch: false,
         }
     }
 
@@ -795,6 +851,7 @@ mod tests {
             "docs/programmes/prog/t3.md",
             "sess",
             None,
+            None,
         );
         assert!(text.contains("t3"));
         assert!(text.contains("ended without a report"));
@@ -805,7 +862,15 @@ mod tests {
             ticket: None,
             detail: "open: none".into(),
         };
-        let closing = brief(&drained, Path::new("/r"), "prog", "map.md", "sess", None);
+        let closing = brief(
+            &drained,
+            Path::new("/r"),
+            "prog",
+            "map.md",
+            "sess",
+            None,
+            None,
+        );
         assert!(closing.contains("## Handoff"));
         let folded = brief(
             &event,
@@ -814,7 +879,98 @@ mod tests {
             "docs/programmes/prog/t3.md",
             "sess",
             Some("follow-up: tidy"),
+            None,
         );
         assert!(folded.contains("follow-up: tidy"));
+    }
+
+    const PREVIEW: &str = "HELD push-preview guard needs a person's approval of a browser preview";
+
+    fn held(key: &str, detail: &str) -> Event {
+        Event {
+            key: key.into(),
+            kind: EventKind::Held,
+            ticket: Some("t3".into()),
+            detail: detail.into(),
+        }
+    }
+
+    fn marked(key: &str, ticket: &str) -> (String, Entry) {
+        let mut marked = entry(RunState::Started, 0);
+        marked.ticket = Some(ticket.into());
+        marked.preview_relaunch = true;
+        (key.into(), marked)
+    }
+
+    fn judged(
+        event: &Event,
+        plan: Option<BranchPlan>,
+        entries: &BTreeMap<String, Entry>,
+    ) -> Option<String> {
+        preview_without_plan(event, "alpha:p/t3", &mut || plan, entries)
+    }
+
+    #[test]
+    fn preview_without_plan_overrides_a_plan_less_preview_hold_once_per_ticket() {
+        let none = BTreeMap::new();
+        let event = held("s1", PREVIEW);
+        let key = Some("alpha:p/t3".to_string());
+        assert_eq!(judged(&event, Some(BranchPlan::Missing), &none), key);
+        let own: BTreeMap<_, _> = [marked("s1", "t3")].into();
+        assert_eq!(judged(&event, Some(BranchPlan::Named), &own), key);
+        assert_eq!(judged(&event, None, &own), key);
+        for read in [Some(BranchPlan::Named), Some(BranchPlan::NoBranch), None] {
+            assert_eq!(judged(&event, read, &none), None);
+        }
+        let other: BTreeMap<_, _> = [marked("s0", "t3")].into();
+        assert_eq!(judged(&event, Some(BranchPlan::Missing), &other), None);
+        let another_ticket: BTreeMap<_, _> = [marked("s0", "t9")].into();
+        assert_eq!(
+            judged(&event, Some(BranchPlan::Missing), &another_ticket),
+            key
+        );
+        let sudo = held("s1", "HELD needs sudo");
+        assert_eq!(judged(&sudo, Some(BranchPlan::Missing), &none), None);
+        let ended = Event {
+            kind: EventKind::Ended,
+            ..held("s1", PREVIEW)
+        };
+        assert_eq!(judged(&ended, Some(BranchPlan::Missing), &none), None);
+    }
+
+    #[test]
+    fn preview_relaunch_loads_false_from_an_older_store_and_round_trips() {
+        let mut stored = serde_json::to_value(entry(RunState::Started, 1)).unwrap();
+        stored.as_object_mut().unwrap().remove("preview_relaunch");
+        let old: Entry = serde_json::from_value(stored).unwrap();
+        assert!(!old.preview_relaunch);
+        let (_, marked) = marked("k", "t3");
+        let text = serde_json::to_string(&marked).unwrap();
+        assert_eq!(serde_json::from_str::<Entry>(&text).unwrap(), marked);
+        assert!(marked.preview_relaunch);
+    }
+
+    #[test]
+    fn a_held_preview_is_told_to_relaunch_only_when_its_plan_is_missing() {
+        assert!(names_preview(PREVIEW));
+        assert!(names_preview("HELD needs a preview approval"));
+        assert!(!names_preview("HELD needs sudo"));
+        let event = held("s1", PREVIEW);
+        let ask =
+            |named: Option<&str>| brief(&event, Path::new("/r"), "p", "f.md", "sess", None, named);
+        let relaunch = ask(Some("alpha:p/t3"));
+        for want in [
+            "ADR-0098",
+            "ticket: alpha:p/t3",
+            "Do not hold it",
+            "relais programme claim p t3 --session sess",
+            "relais programme launch p t3 --driver sess --detach",
+        ] {
+            assert!(relaunch.contains(want), "{want}: {relaunch}");
+        }
+        assert!(!relaunch.contains("record `held:"));
+        let today = ask(None);
+        assert!(today.contains("hold it: leave the ticket open"));
+        assert!(!today.contains("ADR-0098"));
     }
 }

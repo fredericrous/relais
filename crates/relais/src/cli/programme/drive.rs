@@ -186,6 +186,9 @@ fn run_ended(runs_dir: &Path, session: &str) -> bool {
 
 /// What one pass knows while it runs.
 struct Pass<'a> {
+    gate: &'a relais::programme::gitgate::Gate,
+    /// The repository's name, as `claim` keys a plan's `ticket:` by.
+    repo: String,
     slug: &'a str,
     dry_run: bool,
     relais: &'a dyn Relais,
@@ -337,6 +340,8 @@ fn pass(
     };
     let interrupted = || interrupt::pending().is_some();
     let mut pass = Pass {
+        gate,
+        repo: state.repo.clone(),
         slug,
         dry_run: args.dry_run,
         relais,
@@ -819,6 +824,31 @@ impl Pass<'_> {
         }
     }
 
+    /// The ticket key a held event's run is told to relaunch, when its reason
+    /// names a preview and its branch carries no plan naming the ticket. A
+    /// branch that cannot be read is warned about once and judged as reported.
+    fn preview_without_plan(&mut self, event: &Event, repo_dir: &Path) -> Option<String> {
+        let id = event.ticket.as_deref()?;
+        let key = relais::programme::plan_holder::ticket_key(&self.repo, self.slug, id);
+        let (gate, slug) = (self.gate, self.slug);
+        let mut unread = None;
+        let mut read = || match load::branch_plan(gate, repo_dir, slug, id, &key) {
+            Ok(plan) => Some(plan),
+            Err(error) => {
+                unread = Some(error.to_string());
+                None
+            }
+        };
+        let chosen = drive::preview_without_plan(event, &key, &mut read, &self.events.events);
+        if let Some(text) = unread {
+            let line = text.lines().next().unwrap_or_default();
+            self.warn(format!(
+                "could not read the plans of prog/{slug}/{id}: {line}; the hold is judged as reported"
+            ));
+        }
+        chosen
+    }
+
     /// Writes the event's key, then spawns the run; a failed spawn puts the
     /// key back as it was, so the next tick retries with the same count.
     fn start_run(
@@ -831,6 +861,7 @@ impl Pass<'_> {
     ) -> Result<bool, CliError> {
         let answer = self.answer_of(event);
         let slug = self.slug;
+        let preview_key = self.preview_without_plan(event, repo_dir);
         let run_session = session::new_session_id().map_err(io_error)?;
         let runs_dir = self.own_dir.join("runs");
         std::fs::create_dir_all(&runs_dir).map_err(io_error)?;
@@ -866,9 +897,19 @@ impl Pass<'_> {
                 attempts,
                 failed_said: false,
                 earlier,
+                preview_relaunch: preview_key.is_some(),
             },
         );
         self.events.write(&self.store_path).map_err(io_error)?;
+        if let (Some(key), Some(id)) = (&preview_key, &event.ticket) {
+            let retry = previous
+                .as_ref()
+                .is_some_and(|entry| entry.preview_relaunch);
+            self.report.say(format!(
+                "event held {id}: preview with no plan naming {key}, relaunch asked; no hold recorded{}",
+                if retry { " (a retry of the same event)" } else { "" }
+            ));
+        }
         let ticket_file = event.ticket.as_ref().map_or_else(
             || format!("docs/programmes/{slug}/map.md"),
             |id| format!("docs/programmes/{slug}/{id}.md"),
@@ -885,6 +926,7 @@ impl Pass<'_> {
                 &ticket_file,
                 &run_session,
                 answer.as_deref(),
+                preview_key.as_deref(),
             ),
             model: Some(model.to_string()),
             budget_cap: None,
@@ -1615,7 +1657,10 @@ mod tests {
         };
         let interrupted = || relais.raised.get();
         let mut report = Report::default();
+        let gate = relais::programme::gitgate::Gate::new(1);
         let mut pass = Pass {
+            gate: &gate,
+            repo: "alpha".to_string(),
             slug: "p",
             dry_run: false,
             relais: &relais,
@@ -1703,7 +1748,10 @@ mod tests {
         };
         let interrupted = || false;
         let mut report = Report::default();
+        let gate = relais::programme::gitgate::Gate::new(1);
         let mut pass = Pass {
+            gate: &gate,
+            repo: "alpha".to_string(),
             slug: "p",
             dry_run: false,
             relais: &relais,

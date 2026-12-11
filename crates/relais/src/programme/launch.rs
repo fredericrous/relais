@@ -117,6 +117,8 @@ pub struct BriefFacts<'a> {
     pub kind: &'a str,
     pub session: &'a str,
     pub driver: &'a str,
+    /// The ticket's branch exists and no committed plan names the ticket.
+    pub plan_missing: bool,
 }
 
 /// The prompt a ticket session starts on: where its ticket and map are,
@@ -131,9 +133,18 @@ pub fn brief(facts: &BriefFacts<'_>) -> String {
         kind,
         session,
         driver,
+        plan_missing,
     } = facts;
     let repo = repo_path.display();
     let ticket = plan_holder::ticket_key(repo_name, slug, id);
+    let missing = if *plan_missing {
+        format!(
+            " The branch prog/{slug}/{id} already exists and carries no such plan: when the ticket changes code or config, \
+add it as the next commit, before any push, then land. A push-preview refusal is never a hold reason in a drive (ADR-0098)."
+        )
+    } else {
+        String::new()
+    };
     let heading = TICKET_PROTOCOL_HEADING.trim_start_matches('#').trim();
     format!(
         "You are a ticket agent in a relais programme drive, started by `relais programme launch` as your own session. \
@@ -143,7 +154,7 @@ Your session id is {session}; the driver's is {driver}. The driver claimed the t
 a `relais programme claim` you run refreshes it. Never pass --steal, do not enter plan mode, and do not touch the map's Handoff or any other ticket.\n\n\
 Follow the \"{heading}\" section of the relais `programme` skill for a {kind} ticket, on the branch prog/{slug}/{id}. \
 When the ticket changes code or config, the first commit is the plan `docs/plans/<date>-<slug>.md` with `ticket: {ticket}` in its front matter: \
-the push guards recognise the ticket only by it.\n\n\
+the push guards recognise the ticket only by it.{missing}\n\n\
 End your final answer with exactly one last line: `DONE <PR>` or `HELD <reason>`."
     )
 }
@@ -562,7 +573,7 @@ mod tests {
 
     #[test]
     fn the_brief_names_the_ticket_both_sessions_and_the_last_line() {
-        let text = brief(&BriefFacts {
+        let facts = |plan_missing| BriefFacts {
             repo_path: Path::new("/r/alpha"),
             repo: "alpha",
             slug: "p",
@@ -570,7 +581,14 @@ mod tests {
             kind: "task",
             session: "sess-u",
             driver: "sess-d",
-        });
+            plan_missing,
+        };
+        let text = brief(&facts(false));
+        let missing = "The branch prog/p/t2 already exists and carries no such plan: when the ticket \
+changes code or config, add it as the next commit, before any push, then land. A push-preview refusal \
+is never a hold reason in a drive (ADR-0098).";
+        assert!(!text.contains(missing));
+        assert!(brief(&facts(true)).contains(missing));
         for needle in [
             "git -C /r/alpha show origin/main:docs/programmes/p/t2.md",
             "sess-u",

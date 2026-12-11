@@ -303,6 +303,7 @@ pub(crate) fn launch_command(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliErr
             return Err(error);
         }
     }
+    let plan_missing = ticket_plan_missing(gate, &programme.repo_dir, &target.repo, slug, id);
     let launch = Launch {
         session: session_id.clone(),
         driver: target.driver.clone(),
@@ -317,6 +318,7 @@ pub(crate) fn launch_command(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliErr
             kind,
             session: &session_id,
             driver: &target.driver,
+            plan_missing,
         }),
         model: args.model.map(str::to_string),
         budget_cap: args.budget_cap.map(str::to_string),
@@ -363,6 +365,30 @@ fn refuse_paused(
         state.repo
     );
     CliOutcome::NeedsDecision
+}
+
+/// Whether the ticket's branch exists and no committed plan names the
+/// ticket. A branch that cannot be read is said on stderr and is not told to
+/// add a plan: the launch goes on.
+fn ticket_plan_missing(
+    gate: &relais::programme::gitgate::Gate,
+    repo_dir: &Path,
+    repo: &str,
+    slug: &str,
+    id: &str,
+) -> bool {
+    let key = relais::programme::plan_holder::ticket_key(repo, slug, id);
+    match relais::programme::load::branch_plan(gate, repo_dir, slug, id, &key) {
+        Ok(plan) => plan == relais::programme::load::BranchPlan::Missing,
+        Err(error) => {
+            let text = error.to_string();
+            let line = text.lines().next().unwrap_or_default();
+            eprintln!(
+                "relais: warning: could not read the plans of prog/{slug}/{id}: {line}; the session is not told to add a plan"
+            );
+            false
+        }
+    }
 }
 
 /// The claim is the ticket session's now: frees greenbelay's record of the

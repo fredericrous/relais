@@ -91,7 +91,7 @@ The programme skill's Drive section gains one sentence saying the same.
 
 ## Phases
 
-- [ ] Phase 1 — the read, both briefs, their tests: `crates/relais/src/programme/load.rs`, `crates/relais/src/programme/drive.rs`, `crates/relais/src/programme/launch.rs`, `crates/relais/src/cli/programme/drive.rs`, `crates/relais/src/cli/programme/launch.rs`, `claude-plugin/skills/programme/SKILL.md`, `changes/f80-held-preview-checked-against-plan.md`, `docs/programmes/follow-ups/f80-held-preview-checked-against-plan.md`
+- [x] Phase 1 — the read, both briefs, their tests: `crates/relais/src/programme/load.rs`, `crates/relais/src/programme/drive.rs`, `crates/relais/src/programme/launch.rs`, `crates/relais/src/cli/programme/drive.rs`, `crates/relais/src/cli/programme/launch.rs`, `claude-plugin/skills/programme/SKILL.md`, `changes/f80-held-preview-checked-against-plan.md`, `docs/programmes/follow-ups/f80-held-preview-checked-against-plan.md`
 
 ## Decision log
 
@@ -110,8 +110,24 @@ The programme skill's Drive section gains one sentence saying the same.
 - `cargo test -p relais --lib the_brief_names`: `launch::brief` with `plan_missing: true` holds the new sentence; with `false` it does not.
 - A focused test is the check: a real pass would start a model run and a session. Each is red with its sentence or code branch removed.
 
+## Verification record
+
+Observed 2026-12-11, in the task worktree:
+
+- `cargo test -p relais --lib branch_plan` → 3 passed: the fixture's answers (no branch, a tree with no `docs/plans`, `t20` beside `t2`, the exact key, a CRLF line with quotes and a comment, a local ref without the plan beside an origin ref with it), the same answers under `grep.lineNumber`, `grep.column` and `grep.patternType=fixed`, and an unreadable repository as an error. With `--no-line-number --no-column` removed, the config test fails.
+- `cargo test -p relais --lib preview_without_plan` → passed; with `Missing` widened to any answer, failed.
+- `cargo test -p relais --lib preview_relaunch` → passed; with `#[serde(default)]` removed, failed.
+- `cargo test -p relais --lib a_held_preview` → passed; with the relaunch arm of `brief` disabled, failed.
+- `cargo test -p relais --lib the_brief_names` → passed; with the sentence removed from the brief, failed.
+- `cargo test -p relais --lib programme` → passed; `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check` → clean.
+- The grep on real refs: on this branch, which carries this plan, it prints one line naming `relais:follow-ups/f80-held-preview-checked-against-plan`; on `origin/main` at 79aaae48d it prints none.
+
 ## Outcome
 
-Pending.
+Shipped as planned: `load::branch_plan`, `drive::names_preview`, `drive::preview_without_plan`, `Entry.preview_relaunch`, the relaunch text in `drive::brief`, `BriefFacts.plan_missing` and its sentence, the wiring in the pass and the launcher, one sentence in the programme skill, a changelog fragment and the ticket's Resolution. `cli/programme/watch/roots.rs` gained the new field in its `Entry` literal, a file the phase did not name.
+
+Carried findings, done: the grep flags and their config test; exit 1 with output is an error; the pass line ends `; no hold recorded` and marks a retry; the event's own marked entry gives `Some(key)` in the test; the serde tests. `deliberate:` an empty git error cannot print a bare `: ;`, since the error text always starts with how the process ended; the read-error warning has no pass-level test, since `start_run` spawns a real model run, and the pure function is tested for "a read error → `None`"; the two `branch_plan` Verification bullets stay as reviewed; the crash between the mark and the spawn, seen from another event key, costs one event its relaunch brief and is judged as before.
+
+The implementation ran through relais (run-6625b0e0c86aa-12750); its worker was killed before a terminal result, and its preserved edits were verified and finished by hand.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix,codex body-sha=8757f393b02e -->

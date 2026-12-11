@@ -815,6 +815,7 @@ fn start_one(
             attempts,
             failed_said: false,
             earlier,
+            preview_relaunch: false,
         },
     );
     if let Err(error) = store.write(store_path) {
