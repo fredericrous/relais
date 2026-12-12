@@ -653,7 +653,7 @@ fn open_viewer_with(
         viewed.ticket,
         &command,
         &relais::programme::watch::resume::watch_dir(state),
-        true,
+        SkipStamp::Honour,
     );
 }
 
@@ -719,7 +719,23 @@ pub(super) fn open_resumed_viewer_with(
             super::shell_quote(&label)
         )
     };
-    open_pane_for(cli, RESUMED_TAB, &label, &command, watch_dir, false);
+    open_pane_for(
+        cli,
+        RESUMED_TAB,
+        &label,
+        &command,
+        watch_dir,
+        SkipStamp::Ignore,
+    );
+}
+
+/// Whether a failure that t38 stamped earlier in the tick keeps herdr from
+/// being asked: a launch honours it; a resume opens its pane once, with no
+/// later try, so it asks anyway (and still stamps its own failure).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SkipStamp {
+    Honour,
+    Ignore,
 }
 
 /// The one place a viewer pane is opened: `command` is built from the
@@ -730,7 +746,7 @@ fn open_pane_for(
     pane: &str,
     command: &dyn Fn(&str) -> String,
     watch_dir: &Path,
-    honour_skip: bool,
+    skip: SkipStamp,
 ) {
     use relais::programme::herdr;
     if herdr::disabled() {
@@ -739,7 +755,7 @@ fn open_pane_for(
     // A herdr that failed earlier in this tick is not asked again by a
     // launch; a resume opens its pane once and has no later try, so it
     // asks anyway (rare), and still stamps a failure.
-    if honour_skip && herdr::skip_stamped(watch_dir, now_unix(), herdr::SKIP_WINDOW) {
+    if skip == SkipStamp::Honour && herdr::skip_stamped(watch_dir, now_unix(), herdr::SKIP_WINDOW) {
         return;
     }
     let installed = cli.is_some();

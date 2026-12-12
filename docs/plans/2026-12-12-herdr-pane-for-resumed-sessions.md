@@ -40,14 +40,14 @@ detaching shell when the process ends). The follower ends when that file is
 non-empty (`ended (exit <n>)`, `exit unknown` if unparsable), when `--pid` is
 gone and the file is still empty after a 2 s grace (`ended (exit unknown: no exit file)`), or after 48 h. It
 then prints the `cd <dir-quoted> && claude --resume <id>` line on its own line,
-plain text, renames its pane `<label> [ended]`, and exits 0 whatever the
+plain text, renames its pane `<label> [ended]` (not after the 48 h stop: the session may still run), and exits 0 whatever the
 resume's code. It writes no file. Without these flags the follower is
 unchanged. Tests: exit file `3`, empty-then-`3`, garbage, pid gone, a stale
 other-stem file ignored, lone-flag usage error.
 
 ### Phase 2: opening it, in `crates/relais/src/cli/programme/launch.rs`, `crates/relais/src/cli/programme/watch.rs` and `crates/relais/src/cli/programme/watch/roots.rs`
-A `Viewed`-free `open_viewer_for(tab, label, command, watch_dir)` that
-`open_viewer_with` also delegates to (herdr calls bounded at 3 s as in t35, one
+A `Viewed`-free `open_pane_for(cli, tab, pane, command, watch_dir, skip)` (t38's skip stamp: a launch honours it, a resume ignores it but still stamps a failure) that
+`open_viewer_with` also delegates to (herdr calls bounded as in t35, one
 deduped watch-log line on failure). The resume paths call it after the resume
 succeeded (`Ok(pid)` arm at `watch.rs` spawn and `roots.rs` spawn_resume), once
 the stamp is already written and the `Action` built, so a pane failure cannot
@@ -60,10 +60,10 @@ action `Resumed` with one log line.
 ## Verification
 
 - Resume of a driver with a fake herdr: pane `driver abcd1234` recorded in tab `sessions`; a second resume of that session reuses it.
-- Exit file `3`: the follower prints `ended (exit 3)` and the resume line, and renames the pane `driver abcd1234 [ended]`.
-- herdr absent or failing: the action stays `Resumed`, one watch-log line; the herdr client's one budget of 3 s for all its calls bounds the added latency (no thread: the tick process exits when done).
+- Exit file `3`: the follower prints `ended (exit 3)` and the resume line (tested through `wait_resumed`); the `[ended]` rename is `mark_ended`, the t35 code path, checked by reading and by the live tick.
+- herdr absent or failing: the action stays `Resumed`, one watch-log line; the herdr client's one budget (`TOTAL`, 6 s) per resume bounds the added latency (no thread: the tick process exits when done).
 - Process gone with an empty file: after a 2 s grace, `ended (exit unknown: no exit file)`.
-- `cargo test -p relais`; `cargo clippy --all-targets -- -D warnings`. After release, the share of resumes with a pane and the herdr watch-log lines per day show whether it holds; a resume delayed past 3 s is a rollback. Success writes no log line (rejected: one per resume is noise).
+- `cargo test -p relais`; `cargo clippy --all-targets -- -D warnings`. After release, the share of resumes with a pane and the herdr watch-log lines per day show whether it holds; a resume delayed past that budget is a rollback. Success writes no log line (rejected: one per resume is noise).
 
 ## Code review
 
