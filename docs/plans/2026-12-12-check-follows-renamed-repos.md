@@ -31,11 +31,11 @@ Unit test over a temp root: a checkout `new-name` with origin
 still reports, with the sweep message; the `ghost` CLI test follows the new
 text. `cargo test -p relais programme`.
 
-## Code review
-
-backend
-
 Observed (cargo test, `programme` and `--test it programme_cli`, all pass):
 - `other` with origin `git@host:owner/old-name.git`, `repos = ["old-name"]`: `check` exit 0.
 - plus `twin` with origin `https://host/owner/old-name`: exit 2, stderr names `old-name`.
 - `ghost`: exit 2 with the exact new message, asserted in the `unknown-repo` case.
+
+## Code review
+
+backend
