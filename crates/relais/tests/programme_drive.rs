@@ -1249,6 +1249,46 @@ fn a_run_that_dies_of_a_full_disk_keeps_its_attempt_count() {
 }
 
 #[test]
+fn a_disk_full_hold_is_recorded_once_as_disk_low_and_spends_nothing() {
+    let world = World::new("diskhold");
+    assert!(world.drive(&[]).status.success());
+    world.wait_for_results(3);
+    let (t1, state_dir) = t1_launch(&world);
+    let run = "00000000-0000-4000-8000-0000000000fc";
+    let runs = state_dir.join("runs");
+    std::fs::create_dir_all(&runs).expect("runs dir");
+    std::fs::write(runs.join(format!("{run}.exit")), "1\n").expect("exit");
+    // No result: the run's stderr alone names the full disk.
+    std::fs::write(
+        runs.join(format!("{run}.err")),
+        "write: No space left on device\n",
+    )
+    .expect("err");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs();
+    edit_store(&world, |store| {
+        store["events"][&t1] = serde_json::json!({
+            "session": run, "state": "started", "kind": "done", "ticket": "t1",
+            "started_at": now, "pid": null, "process_start": null,
+            "attempts": 2, "network_retries": 0
+        });
+    });
+    for _ in 0..2 {
+        let out = world.drive(&[]);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+    }
+    let store = store_of(&state_dir);
+    assert_eq!(store["events"][&t1]["attempts"], 2, "{store}");
+    assert_eq!(store["events"][&t1]["session"], run, "{store}");
+    let lines =
+        std::fs::read_to_string(world.state.join("orchestrator/events.jsonl")).unwrap_or_default();
+    assert_eq!(lines.matches("\"disk_full\"").count(), 1, "{lines}");
+    assert!(lines.contains("\"cause\":\"disk_low\""), "{lines}");
+}
+
+#[test]
 fn a_run_that_fails_for_another_cause_still_spends_its_attempt() {
     let world = World::new("otherfail");
     assert!(world.drive(&[]).status.success());

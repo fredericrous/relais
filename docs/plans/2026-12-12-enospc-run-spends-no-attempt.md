@@ -18,8 +18,8 @@ failure still spends its attempt.
 - `launch::disk_full(bytes)`: a result or stderr text naming `ENOSPC` or
   `No space left on device`.
 - `drive::run_disk_full`, beside `run_network_down`.
-- cli drive: `last_run_network_down` becomes `last_run_environment`, returning
-  `Network` or `Disk`; a disk-full run is free under the same
+- cli drive: `last_run_network_down` stays, `last_run_disk_full` joins it and
+  `last_run_cause` returns `Network` or `Disk`; a disk-full run is free under the same
   `NETWORK_RETRIES_MAX` ceiling and `PastRun.network` marker, backs off
   `NETWORK_BACKOFF_SECS`, and the first one of a UTC day appends one
   `disk_full` line (`cause: "disk_low"`, the class `cause-counts.py` calls
