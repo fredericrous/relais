@@ -36,6 +36,16 @@ The three parts:
    ticket's branch `prog/<slug>/<id>` and its worktree. Once the PR reads
    merged, it removes that worktree under the same gates. A `HELD` ticket
    keeps its worktree: a relaunch continues there.
+
+   Measured on the 2026-12-12 hand sweep: of 136 held worktrees (40 GB),
+   85 were held as "PR merged, awaiting a release tag", yet the ones
+   checked had their HEAD already on `origin/main` and a clean tree. They
+   missed the content gate only because their HEAD had moved under 24 h
+   ago (`MIN_IDLE_HOURS`), the guard against a worktree a task has just
+   created. At fold time the drive knows the session has ended, so that
+   guard (and the release gate, which is about deployment, not about
+   losing work) should not keep a finished ticket's worktree. Say in the
+   Resolution whether the hand sweep's own gate should change too.
 2. **On a schedule.** About once an hour, the tick runs the full sweep
    (`sweep.py --apply`, or a relais-native port of its gates) for what (1)
    misses: hand-made worktrees, `/tmp` leftovers, abandoned branches.
