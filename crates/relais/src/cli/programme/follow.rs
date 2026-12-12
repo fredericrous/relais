@@ -427,7 +427,7 @@ mod tests {
         assert_eq!(out.lines, 1);
     }
 
-    /// Only a closed pipe is a quiet exit.
+    /// Only a closed pipe or pane is a quiet exit.
     #[test]
     fn only_a_closed_pipe_or_pane_is_a_quiet_exit() {
         let pipe = std::io::Error::from(std::io::ErrorKind::BrokenPipe);
@@ -437,7 +437,7 @@ mod tests {
         // A closed pty gives EIO (pilot: herdr pane close with SIGHUP ignored).
         #[cfg(unix)]
         {
-            let pty = std::io::Error::from_raw_os_error(5); // EIO
+            let pty = std::io::Error::from_raw_os_error(5); // EIO on macOS and Linux
             assert!(matches!(stopped(&pty), CliOutcome::Accepted));
         }
         let full = std::io::Error::from(std::io::ErrorKind::StorageFull);

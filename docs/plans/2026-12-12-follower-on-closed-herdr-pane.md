@@ -24,7 +24,7 @@ Pilot result (live herdr, a probe that writes a line every 0.3 s on a pane's tty
 
 ## Phases
 
-- [ ] Phase 1 — `stopped` also reads `raw_os_error() == Some(libc::EIO)` as a closed pane (quiet `Accepted`; behind `#[cfg(unix)]`, with `libc` moved from `[target.'cfg(unix)'.dev-dependencies]` to `[target.'cfg(unix)'.dependencies]` in `crates/relais/Cargo.toml`), in `crates/relais/src/cli/programme/follow.rs`, with the `stopped` doc comment updated and the test `only_a_closed_pipe_is_a_quiet_exit` renamed `only_a_closed_pipe_or_pane_is_a_quiet_exit` and extended: `Error::from_raw_os_error(libc::EIO)` is quiet while `StorageFull` still fails; the ticket's Resolution `docs/programmes/fleet-orchestrator/t41-pilot-follower-on-closed-herdr-pane.md` records the pilot (macOS) and its platform; `changes/t41-follower-closed-pane-eio.md`
+- [x] Phase 1 — `stopped` also reads `raw_os_error() == Some(libc::EIO)` as a closed pane (quiet `Accepted`; behind `#[cfg(unix)]`, with `libc` moved from `[target.'cfg(unix)'.dev-dependencies]` to `[target.'cfg(unix)'.dependencies]` in `crates/relais/Cargo.toml`), in `crates/relais/src/cli/programme/follow.rs`, with the `stopped` doc comment updated and the test `only_a_closed_pipe_is_a_quiet_exit` renamed `only_a_closed_pipe_or_pane_is_a_quiet_exit` and extended: `Error::from_raw_os_error(libc::EIO)` is quiet while `StorageFull` still fails; the ticket's Resolution `docs/programmes/fleet-orchestrator/t41-pilot-follower-on-closed-herdr-pane.md` records the pilot (macOS) and its platform; `changes/t41-follower-closed-pane-eio.md`
 
 ## Verification
 
