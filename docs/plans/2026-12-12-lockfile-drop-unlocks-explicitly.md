@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 plan-id: p-01M9NWH6E3N7QFB53XD8MEZFRD
 branch: prog/follow-ups/f100-lock-drop-unlock-explicit
 repos: [relais]
@@ -70,5 +70,11 @@ Observed before the push:
 - `cargo clippy -p greenlift-core -p relais --all-targets -D warnings`: ok.
 - `cargo test -p relais --lib`: 1541 passed, 1 failed (`ipc::tests::a_missing_endpoint_is_not_found_and_a_stale_one_is_refused`); it passes alone, and no code of this change touches ipc.
 - Windows: `cargo check --target x86_64-pc-windows-msvc` fails here building `libsqlite3-sys` (no cross C headers), before reaching this crate; the `UnlockFile` path is therefore unverified in this session and is checked by the Windows CI job on the PR.
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes, then Delta: fixed same-line reasons, plan verification worded as observed; Windows unlock comment moved on-line after the delta.
+- backend, unix (sonnet): approve; lang:rust: approve-with-changes, delta approve (release drops before the assert).
+- deliberate: Windows range literals 0 and 1 stay literals beside the shared `TOKEN_OFFSET_HIGH`.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=e0aa3e8859e0 -->
