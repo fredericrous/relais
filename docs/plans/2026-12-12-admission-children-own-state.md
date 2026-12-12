@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/relais-modularise/t30-admission-children-own-state
 repos: [relais]
 adrs: [ADR-0089, ADR-0040, ADR-0080]
@@ -58,6 +58,11 @@ only; `AdmissionState` holds the type, `pub(super)` so `mod.rs` can name it):
 
 ## Outcome
 Observed before the push: `cargo test -p greenlift-admission` 170 passed, 1 ignored (171); `#[test]` fn names identical to origin/main (diff of sorted names); `cargo fmt --check`, `cargo clippy --workspace --all-targets -D warnings`, `check-child-cycles.py` (CYCLES: none), `check-module-cycles.py` all exit 0; grep shows each moved field named only in its owner file; the `.write_leases` hits in `decision.rs`, `lifecycle.rs` and `status.rs` are calls of `release_held_by` and `holders()` on the `WriteLeases` type, and `group.finished` in `groups.rs` is an unrelated field. The 171-test claim is checked for `-p greenlift-admission` only: no other crate changed, and clippy over the whole workspace passes. `TrainingStarts` and `WriteLeases` reach their map as `.0` inside their owner file: deliberate, the map is confined to that file, which is what the ticket asks (reviewers' low finding on method-only access carried).
+
+## Implementation review
+- implementation-review: r1 approve-with-changes (Outcome grep claim, missing assertion, names) fixed; delta approve. opus.
+- code-review backend: approve (low: assertion, fixed). lang:rust: approve-with-changes, delta approve; `.0` access `deliberate`, imports carried.
+- code-review architect: approve-with-changes, delta approve; `.0` deliberate; default probe construction carried.
 
 ## Decision log
 - 2026-12-12: no plan-mode approval: an afk ticket under the approved programme (ADR-0080).
