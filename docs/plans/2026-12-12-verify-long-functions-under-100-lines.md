@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 plan-id: p-01M9NS6WRCRZD3KR5B57QDZAPK
 branch: prog/follow-ups/f95-verify-long-functions-under-100-lines
 repos: [relais]
@@ -85,5 +85,11 @@ relais: backend, lang:rust (unix, tui left out: no CLI or output change)
 - `greenspotter-size` output is the commit gate's at the push; until then the awk line spans below are the measure.
 - Line spans (awk): `run_attempt` 219 → 96, `acceptance_gaps` 117 → 41; both waiver comments deleted, the heartbeat `holds-until` kept.
 - `cargo clippy -p greenlift-verify --all-targets`: clean.
+
+## Implementation review
+
+- implementation-review (opus): round 1 and three deltas; finally approve. Fixed: duplicate test dropped, `check_gap` test added, `Option<&Admitted>`, doc blocks kept on their tests.
+- backend: approve; `drop(admitted)`, event order and `HumanSignOff` guard traced equivalent. Unreadable-log test `deliberate: no portable way to make one`.
+- lang:rust: approve after delta; `admit_check<'a>` lifetime and eager `to_string` `deliberate: clippy clean, behaviour identical`.
 
 <!-- panel: repos=relais adds=lang:rust reviewers=backend,lang:rust,tui,unix body-sha=1855b8309e3a -->
