@@ -1,0 +1,16 @@
+greengate-provenance-v1
+commit 0ee53d109f8d44ed021a63a118c54599afde053c
+tree 74839babaeb4264fe7d15005a5f2a81dbea5cf9f
+canon 0cbe9b1d01697013f171ece46a005f6d7929725a
+patch a5f727c5ef7634dc97347f295b7e144dfde8b5e9
+plan docs/plans/2026-12-12-enospc-run-spends-no-attempt.md beffd7afe5d4bec725d823b24e2de133b76bb2b972294781d87ec2d8dc4f0d2b
+review reviewed 2dee274727625a2f52dcfb317b5aabf350590f401f02f60b5b96b7add648eb24
+preview not-required
+producer greenbelay 6.31.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAPcaLb4TUe+FwXEIpO+7veOtVlHTCJfSl1CQHLK91d9
+9EcQYLTYFFvHLgLngvQCuR2hjY7QoCb2ZqKczQC6sNCw==
+-----END SSH SIGNATURE-----
