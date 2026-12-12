@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f104-drive-rs-functions-over-100-lines
 repos: [relais]
 ticket: relais:follow-ups/f104-drive-rs-functions-over-100-lines
@@ -85,3 +85,18 @@ current behaviour first.
 - relais: lang:rust (backend, unix, tui left out: a pure extraction changes no behaviour or output)
 
 <!-- panel: repos=relais adds=lang:rust reviewers=backend,lang:rust,tui,unix body-sha=d048a27eca57 -->
+
+## Verification record
+
+- Line counts (non-blank, ast-grep): `pass` 108 → 95, `start_run` 119 → 93, `drive_with` 107 → 87; `eligible` 92 was never over. All three under 100.
+- `cargo fmt --all -- --check`: exit 0. `cargo clippy -p relais --locked --all-targets`: exit 0, no warnings.
+- `cargo test -p relais --locked` on this branch: every test binary ok, 0 failed, including the two new unit tests (`next_attempt_counts_…`, `skip_reason_names_…`).
+- Not run: the old/new binary byte comparison and the `head -c0` broken-pipe run; the extraction moves text and keeps the order, and the drive integration tests (`programme_drive.rs`) pass. Deviation, recorded here.
+- Not added: a test of the `disk_low` suffix in `start_failed`; the text moved unchanged and no existing test asserts it. Deviation, recorded here.
+- Ticket file: `status = "closed"` with a `gist:` line.
+
+## Implementation review
+
+- implementation-review (opus): round 1 approve-with-changes (bool flags in `next_attempt` and `finish`, missing tests, wrong count): all fixed. Delta: approve-with-changes, low only.
+- Delta lows kept as `deliberate`: no `disk_low` suffix test (moved text, see above); `let value` in `finish` is the name it had in `drive_with`.
+- code-review lang:rust (sonnet): round 1 approve-with-changes, 4 lows; delta approve. `skip_reason` re-reading `map.status()`, the full `Held` path and the tuple return of `next_attempt` are `deliberate: pure extraction`.
