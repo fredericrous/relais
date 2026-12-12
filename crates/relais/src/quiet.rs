@@ -1,3 +1,4 @@
+// holds-until: 2027-03-31 — single-file module kept whole until relais-modularise decides whether it joins a package
 //! The watcher behind `relais quiet watch --protocol`: it polls the
 //! active-run directory that amont and amont-agent write one JSON entry
 //! into per quiet run, tails each run's log, and prints the protocol

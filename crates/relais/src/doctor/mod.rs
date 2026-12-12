@@ -1,3 +1,4 @@
+// holds-until: 2027-03-31 — directory package kept whole until relais-modularise splits it
 //! Environment diagnosis (SPEC §3: `relais doctor`).
 //!
 //! Checks the directories in effect, git, the Claude Code binary and its

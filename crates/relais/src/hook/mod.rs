@@ -1,3 +1,4 @@
+// holds-until: 2027-03-31 — directory package kept whole until relais-modularise splits it
 //! The hook recorder and the live hook handler for Claude Code hook
 //! payloads.
 //!

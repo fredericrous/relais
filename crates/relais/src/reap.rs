@@ -1,3 +1,4 @@
+// holds-until: 2027-03-31 — single-file module kept whole until relais-modularise decides whether it joins a package
 //! Reaping an orphaned run: moving it out of a non-terminal state once its
 //! driver is gone, from either the CLI or the coordinator daemon.
 //!

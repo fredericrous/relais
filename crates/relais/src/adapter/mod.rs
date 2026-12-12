@@ -1,3 +1,4 @@
+// holds-until: 2027-03-31 — directory package kept whole until relais-modularise splits it
 //! Execution backends (SPEC §8, §15, §20).
 //!
 //! relais never launches Claude Code itself: every dispatch is a native

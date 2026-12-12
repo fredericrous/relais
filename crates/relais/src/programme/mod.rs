@@ -1,3 +1,4 @@
+// holds-until: 2027-03-31 — directory package kept whole until relais-modularise splits it
 //! Programme maps (SPEC §31): `docs/programmes/<slug>/map.md` plus one
 //! TOML-frontmatter ticket file per decision, read and queried, never
 //! written; [`claim`] is the one store, kept in the state directory and
