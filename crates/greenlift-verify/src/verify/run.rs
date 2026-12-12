@@ -1636,6 +1636,37 @@ mod tests {
     /// about it. Reclassifying a timeout as unrunnable at a candidate
     /// would let a hanging test through instead of failing it; that
     /// judgement is made only at the base, in the runner (SPEC §10).
+    #[cfg(unix)]
+    #[test]
+    fn a_program_that_cannot_be_executed_ends_its_events_once_with_no_exit() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = greenlift_core::test_support::short_temp_dir("vf-noexec");
+        let program = dir.join("not-executable");
+        std::fs::write(&program, "#!/bin/sh\n").expect("program");
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o644)).expect("mode");
+        let artifacts = dir.join("run-x");
+        let events = Events::for_run("run-x", &artifacts);
+        let result = run_observed(
+            &dir,
+            &command(&[program.to_str().expect("utf-8 path")], 10),
+            &dir.join("logs"),
+            "noexec@0",
+            "base-cmd0",
+            &events,
+            None,
+        );
+        assert!(matches!(result, Err(VerifyError::Io(_))), "{result:?}");
+        let text = std::fs::read_to_string(artifacts.join("events.jsonl")).expect("events");
+        assert_eq!(text.matches("\"check_started\"").count(), 1, "{text}");
+        let ended: Vec<_> = text
+            .lines()
+            .filter(|l| l.contains("\"check_ended\""))
+            .collect();
+        assert_eq!(ended.len(), 1, "{text}");
+        assert!(ended[0].contains("\"exit\":null"), "{}", ended[0]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     #[test]
     fn a_candidate_check_the_wall_clock_kills_is_a_failure_not_unrunnable() {
         let dir = temp_dir("candidate-timeout");

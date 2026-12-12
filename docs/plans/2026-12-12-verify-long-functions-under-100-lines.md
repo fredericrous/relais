@@ -75,11 +75,12 @@ relais: backend, lang:rust (unix, tui left out: no CLI or output change)
 ## Decision log
 
 - Waivers removed, not renewed: the ticket asks for the cut.
+- The outcome assembly stayed in `run_attempt`; `admit_check`, `record_growth`, `exit_status`, `read_declared_junit`, `check_command_and_log` and a `Watch` struct were extracted instead, since the assembly needs eleven inputs.
 
 
 ## Observed
 
-- `cargo test -p greenlift-verify`: 235 passed, 2 ignored, 1 passed (other target) before and after; no test added or removed. The existing tests cover not-found, timeout, cancel and each evidence kind, so no characterization test was added (`deliberate`).
+- `cargo test -p greenlift-verify`: 235 passed, 2 ignored, 1 passed (other target) before; 236 and 1 after, the one added test being `a_program_that_cannot_be_executed_ends_its_events_once_with_no_exit` (a spawn error other than NotFound: one `check_ended`, `exit` null). Not-found, timeout and cancel are covered by existing tests. An unreadable log after a run has no portable way to be made, so no test (`deliberate`).
 - Line spans (awk): `run_attempt` 219 → 96, `acceptance_gaps` 117 → 41; both waiver comments deleted, the heartbeat `holds-until` kept.
 - `cargo clippy -p greenlift-verify --all-targets`: clean.
 
