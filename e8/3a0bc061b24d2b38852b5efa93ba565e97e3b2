@@ -1,0 +1,18 @@
+greengate-provenance-v1
+commit f84004c0a5466ed2bb0ad821fe1f49cdc5794b72
+tree e83a0bc061b24d2b38852b5efa93ba565e97e3b2
+canon 09b11046c5082c52585de22bdfc6f562b81df61d
+patch 3c01117e85758cf7e514c59aa0fd9d8843bc34ec
+plan docs/plans/2026-12-12-split-seats-settle-store.md bed78a6be77f83c24a50dd47d5f0ed8c9a1d4dd3852150ce658f725ad77632a6
+review reviewed d34cb4952737b051d24c8fa195fb0ee05e6597395312235022da89ee1e063d8c
+code-review backend reviewed d34cb4952737b051d24c8fa195fb0ee05e6597395312235022da89ee1e063d8c
+code-review lang:rust reviewed d34cb4952737b051d24c8fa195fb0ee05e6597395312235022da89ee1e063d8c
+preview not-required
+producer greenbelay 6.31.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAtqJk325aRKtQo/ZaycoZvybxY0NXj4pqJlOHrCfq4x
+eFgo6542mUpo0MCSwTmQOpdTbgl3vGVdQ/DNzbCGMGDQ==
+-----END SSH SIGNATURE-----
