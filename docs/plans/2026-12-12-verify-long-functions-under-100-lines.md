@@ -54,7 +54,7 @@ waivers are gone, and behaviour is unchanged.
 
 ## Phases
 
-- [ ] Phase 1 — split both functions: `crates/greenlift-verify/src/verify/run.rs`, `crates/greenlift-verify/src/verify/settle.rs`.
+- [x] Phase 1 — split both functions: `crates/greenlift-verify/src/verify/run.rs`, `crates/greenlift-verify/src/verify/settle.rs`.
 
 ## Non-goals
 
@@ -76,5 +76,11 @@ relais: backend, lang:rust (unix, tui left out: no CLI or output change)
 
 - Waivers removed, not renewed: the ticket asks for the cut.
 
+
+## Observed
+
+- `cargo test -p greenlift-verify`: 235 passed, 2 ignored, 1 passed (other target) before and after; no test added or removed. The existing tests cover not-found, timeout, cancel and each evidence kind, so no characterization test was added (`deliberate`).
+- Line spans (awk): `run_attempt` 219 → 96, `acceptance_gaps` 117 → 41; both waiver comments deleted, the heartbeat `holds-until` kept.
+- `cargo clippy -p greenlift-verify --all-targets`: clean.
 
 <!-- panel: repos=relais adds=lang:rust reviewers=backend,lang:rust,tui,unix body-sha=1855b8309e3a -->
