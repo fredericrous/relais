@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -45,4 +45,22 @@ re-export is kept at the old path.
 
 ## Resolution
 
-(open)
+gist: seats.rs (909 lines) split into the book (485), `settle_store` (209: the `seat-settles.json` format, read and write behind `load`/`save`) and `settle_queue` (247: queue, cap and flush of waiting settles).
+
+The jobs, in non-blank production lines after the split:
+
+- `seats.rs` (485): the seat book. Leases, reservations, the sync, renew and
+  release passes, the failure log. It no longer knows the settle file's shape
+  or the flush protocol.
+- `seats/settle_store.rs` (209): the file `seat-settles.json`: its name, row
+  types, holder-kind names, `load`, `save` and `waiting_settles`. Hides the
+  JSON format and the 0o600 atomic write; has its own unit tests.
+- `seats/settle_queue.rs` (247): `impl Book` for the queue of settles the
+  primary has not booked: push, cap, reserve, flush, with `Pass`. Hides when
+  and how a settle reaches the shared counter.
+
+Public paths are unchanged (`settles_path`, `waiting_settles`, `WaitingSettle`,
+`WaitingSettlesError`, `SeatBook`, `LogSink` re-exported from `seats`). The
+`holds-until` waiver on `seats.rs` is removed. The first cut (the store alone)
+left `seats.rs` at 722, so the queue moved too, as the plan's size step said.
+
