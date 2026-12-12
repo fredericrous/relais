@@ -96,6 +96,11 @@ code:
 **Trigger.** The scheduled job fires on the host.
 **Outcome.** Dead sessions are freed or resumed, root sessions are judged, every eligible programme is driven one pass, and the pager runs.
 
+### cli:relais programme reap
+
+**Trigger.** The tick's drive pass, its hourly sweep, or a person runs it for one programme or every one, optionally with `--dry-run`.
+**Outcome.** The worktree of each closed ticket with no session at work is removed when its work is on origin, its tree is clean and no process is inside it, and each one kept is printed with the reason; nothing is removed when a probe cannot answer.
+
 ### cli:relais programme notify
 
 **Trigger.** The tick, or a person, asks for what nothing else can settle to be paged, and for the day's digest.
@@ -177,6 +182,9 @@ code:
 - On notional spend (a subscription), the step in force is the higher of a rolling 5-hour window, which falls as spend rolls off, and the week's pace, which only rises within a day.
 - A ticket or map with `model_floor = "opus"` or `budget_downshift = "never"` keeps its sessions off the cheaper model a budget step would move them to, and each step held back is logged.
 - A ticket session stopped by the budget cap is held, and relaunched once after the next UTC midnight.
+- A closed ticket's `prog/<slug>/<id>` worktree is removed only when its tree is clean, its HEAD (or its squash-merged content) is on `origin/<base>`, no process has its working directory inside it and the fetch answered; a probe that cannot answer keeps it, and `--force` is never used.
+- Below the free-space floor (`RELAIS_DISK_FLOOR_GIB`, 20 GiB by default) a drive pass claims and launches nothing and runs no event model run, the tick resumes no session, and one `disk_low` page goes out per episode.
+- About once an hour (every 10 minutes while the disk is low) the tick reaps every programme's closed tickets and starts the worktree sweep detached, once at a time.
 
 ## Notes
 

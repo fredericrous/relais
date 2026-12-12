@@ -50,3 +50,10 @@ where
         .spawn_scoped(scope, work)
         .expect("failed to spawn thread")
 }
+
+/// Whether a tick or reap step writes what it decides, or only says it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Effects {
+    Write,
+    DryRun,
+}

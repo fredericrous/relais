@@ -9,6 +9,7 @@ use relais::programme::disk_floor;
 use relais::programme::load;
 use relais::programme::model::Status;
 use relais::programme::reap::{self, Reaped};
+use relais::programme::Effects;
 
 use super::{
     default_root, print_stdout, programme_error, resolve_dir, CliError, CliOutcome, Fetch, Format,
@@ -18,7 +19,7 @@ pub(crate) struct ReapArgs<'a> {
     pub(crate) slug: Option<&'a str>,
     pub(crate) dir: Option<&'a Path>,
     pub(crate) root: Option<&'a Path>,
-    pub(crate) dry_run: bool,
+    pub(crate) effects: Effects,
     pub(crate) format: Format,
 }
 
@@ -27,8 +28,9 @@ pub(super) fn reap_step(
     repo_dir: &Path,
     slug: &str,
     reapable: &BTreeSet<String>,
-    dry_run: bool,
+    effects: Effects,
     state_dir: &Path,
+    interrupted: &dyn Fn() -> bool,
 ) -> Reaped {
     let Some(sweep_dir) = reap::default_sweep_dir() else {
         return Reaped {
@@ -41,7 +43,8 @@ pub(super) fn reap_step(
             repo_dir,
             slug,
             reapable,
-            dry_run,
+            effects,
+            interrupted,
             sweep_dir: &sweep_dir,
             lock_dir: &relais::programme::orchestrator::dir(state_dir),
             sweep_running: relais::programme::sweep_spawn::alive(state_dir),
@@ -50,6 +53,9 @@ pub(super) fn reap_step(
         &reap::Real,
     )
 }
+
+/// How long `programme launches` may take for one programme.
+const LAUNCHES_WALL: std::time::Duration = std::time::Duration::from_secs(120);
 
 fn io_error(cause: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> CliError {
     CliError::Operational {
@@ -67,16 +73,17 @@ fn running(slug: &str, dir: &Path) -> Result<BTreeSet<String>, CliError> {
         .arg(dir)
         .args(["--json", "--no-fetch"])
         .stdin(std::process::Stdio::null());
-    let output = command.output().map_err(io_error)?;
-    if !output.status.success() {
+    let ended = greenlift_core::procs::run_with_timeout(command, LAUNCHES_WALL, None, None)
+        .map_err(|cause| io_error(format!("{cause:?}")))?;
+    if !ended.ended.succeeded() {
         return Err(io_error(format!(
-            "launches {slug} exited {:?}: {}",
-            output.status.code(),
-            String::from_utf8_lossy(&output.stderr).trim()
+            "launches {slug} {}: {}",
+            ended.ended.describe(),
+            ended.stderr.trim()
         )));
     }
     let rows: Vec<relais::programme::drive::LaunchRow> =
-        serde_json::from_slice(&output.stdout).map_err(io_error)?;
+        serde_json::from_str(&ended.stdout).map_err(io_error)?;
     Ok(rows
         .into_iter()
         .filter(|row| !row.over())
@@ -84,14 +91,17 @@ fn running(slug: &str, dir: &Path) -> Result<BTreeSet<String>, CliError> {
         .collect())
 }
 
+/// The `reap` subcommand: a bad `RELAIS_DISK_FLOOR_GIB` is a usage error.
 pub(crate) fn reap_command(args: &ReapArgs<'_>) -> Result<CliOutcome, CliError> {
-    reap_with(args)
-}
-
-fn reap_with(args: &ReapArgs<'_>) -> Result<CliOutcome, CliError> {
     disk_floor::floor_bytes(&|name| std::env::var(name).ok()).map_err(|error| CliError::Usage {
         detail: error.to_string(),
     })?;
+    reap_with(args)
+}
+
+/// The reap itself, for the subcommand and the tick (which tolerates a bad
+/// floor: it must keep guarding the disk).
+pub(super) fn reap_with(args: &ReapArgs<'_>) -> Result<CliOutcome, CliError> {
     let gate = &relais::programme::gitgate::Gate::for_open_files();
     let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
     let mut maps: Vec<(String, PathBuf)> = Vec::new();
@@ -107,8 +117,11 @@ fn reap_with(args: &ReapArgs<'_>) -> Result<CliOutcome, CliError> {
             let root = match args.root {
                 Some(root) => root.to_path_buf(),
                 None => std::env::var_os("RELAIS_PROGRAMME_ROOT")
-                    .filter(|value| !value.is_empty())
-                    .map_or_else(|| default_root(gate), |value| Ok(PathBuf::from(value)))?,
+                    .filter(|configured| !configured.is_empty())
+                    .map_or_else(
+                        || default_root(gate),
+                        |configured| Ok(PathBuf::from(configured)),
+                    )?,
             };
             for repo in load::repositories_with_programmes(&root).map_err(programme_error)? {
                 match load::programmes_of(gate, &repo) {
@@ -155,11 +168,13 @@ fn reap_with(args: &ReapArgs<'_>) -> Result<CliOutcome, CliError> {
             &programme.repo_dir,
             &slug,
             &reapable,
-            args.dry_run,
+            args.effects,
             &state_dir,
+            &|| greenlift_core::procs::interrupt::pending().is_some(),
         );
         if let Some(note) = &one.note {
             eprintln!("relais: reap {slug}: {note}");
+            failed |= note.starts_with("UNKNOWN");
         }
         all.entries.extend(one.entries);
     }

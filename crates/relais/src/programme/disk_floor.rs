@@ -126,12 +126,12 @@ pub fn tick(
     probe: &dyn DiskProbe,
     paths: &[PathBuf],
     floor: u64,
-    dry_run: bool,
+    effects: super::Effects,
 ) -> Option<Low> {
     let reading = tightest(probe, paths);
     let free = reading.as_ref().map(|(_, free)| *free);
     let low = check(probe, paths, floor);
-    if dry_run {
+    if effects == super::Effects::DryRun {
         return low;
     }
     let file = episode_path(state_dir);
@@ -145,8 +145,8 @@ pub fn tick(
                     "free_bytes": low.free,
                     "floor_bytes": low.floor,
                 });
-                // The file first: a failed page append is retried next tick
-                // only when the file is absent, so write it last.
+                // The event first; the file is written only once the page
+                // line is out, so a failed append is retried next tick.
                 let line = serde_json::json!({
                     "at": at,
                     "kind": "disk_low",
@@ -181,6 +181,7 @@ pub fn tick(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::programme::Effects;
     use greenlift_core::disk::Volume;
 
     #[derive(Debug)]
@@ -207,7 +208,7 @@ mod tests {
 
     fn scratch(name: &str) -> PathBuf {
         let path = std::env::temp_dir().join(format!("relais-floor-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&path);
+        let _ = std::fs::remove_dir_all(&path); // a fresh scratch: absence is fine
         std::fs::create_dir_all(&path).expect("scratch");
         path
     }
@@ -251,8 +252,8 @@ mod tests {
         let probe = Stub::new(5 * GIB);
         let paths = vec![state.clone()];
         let floor = 20 * GIB;
-        assert!(tick(&state, &probe, &paths, floor, false).is_some());
-        assert!(tick(&state, &probe, &paths, floor, false).is_some());
+        assert!(tick(&state, &probe, &paths, floor, Effects::Write).is_some());
+        assert!(tick(&state, &probe, &paths, floor, Effects::Write).is_some());
         let events = || {
             std::fs::read_to_string(super::super::orchestrator::events_path(&state))
                 .unwrap_or_default()
@@ -262,10 +263,10 @@ mod tests {
         };
         assert_eq!(events(), 1);
         probe.set(30 * GIB);
-        assert!(tick(&state, &probe, &paths, floor, false).is_none());
+        assert!(tick(&state, &probe, &paths, floor, Effects::Write).is_none());
         assert!(!episode_path(&state).exists());
         probe.set(5 * GIB);
-        tick(&state, &probe, &paths, floor, false);
+        tick(&state, &probe, &paths, floor, Effects::Write);
         assert_eq!(events(), 2);
     }
 
@@ -273,7 +274,14 @@ mod tests {
     fn a_dry_run_writes_nothing() {
         let state = scratch("dry");
         let probe = Stub::new(5 * GIB);
-        assert!(tick(&state, &probe, std::slice::from_ref(&state), 20 * GIB, true).is_some());
+        assert!(tick(
+            &state,
+            &probe,
+            std::slice::from_ref(&state),
+            20 * GIB,
+            Effects::DryRun
+        )
+        .is_some());
         assert!(!episode_path(&state).exists());
     }
 }

@@ -25,6 +25,8 @@ use relais::programme::launch::record;
 use relais::programme::launch::{self as session, ClaudeCode, Launch, Launcher};
 use relais::programme::load::{self, Source};
 use relais::programme::model::MapStatus;
+use relais::programme::sweep_spawn::Cadence;
+use relais::programme::Effects;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -431,12 +433,18 @@ impl Pass<'_> {
         if reapable.is_empty() {
             return;
         }
+        let effects = if self.dry_run {
+            Effects::DryRun
+        } else {
+            Effects::Write
+        };
         let reaped = super::reap::reap_step(
             repo_dir,
             self.slug,
             &reapable,
-            self.dry_run,
+            effects,
             &self.state_dir,
+            self.interrupted,
         );
         if let Some(note) = &reaped.note {
             self.warn(format!("reap: {note}"));
@@ -1458,7 +1466,15 @@ struct Eligible {
 }
 
 pub(crate) fn drive_command(args: &DriveArgs<'_>) -> Result<CliOutcome, CliError> {
-    drive_with(args, &SelfExec, &greenlift_core::disk::StatvfsProbe)
+    let floor = relais::programme::disk_floor::floor_bytes(&|name| std::env::var(name).ok())
+        .map_err(|error| CliError::Usage {
+            detail: error.to_string(),
+        })?;
+    drive_with(
+        args,
+        &SelfExec,
+        (&greenlift_core::disk::StatvfsProbe, floor),
+    )
 }
 
 /// The maps a `drive` call runs: the one named, else every eligible one,
@@ -1518,7 +1534,7 @@ fn log_pass(report: &Report, failure: Option<&CliError>, prefix: &str) {
 pub(crate) fn drive_with(
     args: &DriveArgs<'_>,
     relais: &dyn Relais,
-    probe: &dyn greenlift_core::disk::DiskProbe,
+    disk: (&dyn greenlift_core::disk::DiskProbe, u64),
 ) -> Result<CliOutcome, CliError> {
     // Models are validated before anything starts, so a typo never shows up
     // as a failed detached run nobody reads: a usage error, exit 2.
@@ -1526,10 +1542,6 @@ pub(crate) fn drive_with(
     for kind in [EventKind::Done, EventKind::Held] {
         drive::model_for(kind, &env).map_err(model_error)?;
     }
-    let floor =
-        relais::programme::disk_floor::floor_bytes(&env).map_err(|error| CliError::Usage {
-            detail: error.to_string(),
-        })?;
     let gate = &relais::programme::gitgate::Gate::for_open_files();
     let Eligible {
         targets,
@@ -1561,16 +1573,7 @@ pub(crate) fn drive_with(
         }
         let (slug, label) = (&target.slug, &target.label);
         let mut report = Report::default();
-        let failure = pass(
-            gate,
-            slug,
-            &target.dir,
-            args,
-            relais,
-            (probe, floor),
-            &mut report,
-        )
-        .err();
+        let failure = pass(gate, slug, &target.dir, args, relais, disk, &mut report).err();
         let prefix = if many {
             format!("{label}: ")
         } else {
@@ -1652,6 +1655,11 @@ pub(crate) fn tick_command(args: &TickArgs<'_>) -> Result<CliOutcome, CliError> 
     interrupt::defer().map_err(io_error)?;
     let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
     let floor = relais::programme::disk_floor::floor_or_default();
+    let effects = if args.dry_run {
+        Effects::DryRun
+    } else {
+        Effects::Write
+    };
     let mut watched_paths = vec![state_dir.clone()];
     watched_paths.extend(
         args.root
@@ -1666,7 +1674,7 @@ pub(crate) fn tick_command(args: &TickArgs<'_>) -> Result<CliOutcome, CliError> 
         &greenlift_core::disk::StatvfsProbe,
         &watched_paths,
         floor,
-        args.dry_run,
+        effects,
     );
     let watched = if args.dry_run {
         eprintln!("relais: --dry-run: the watch is skipped (it ends and resumes sessions)");
@@ -1689,16 +1697,28 @@ pub(crate) fn tick_command(args: &TickArgs<'_>) -> Result<CliOutcome, CliError> 
         eprintln!("relais: interrupted after the watch; the drive did not run");
         return Ok(signal_outcome(signal));
     }
-    let driven = drive_command(&DriveArgs {
-        slug: None,
-        root: args.root,
-        dir: None,
-        fetch: Fetch::Origin,
-        dry_run: args.dry_run,
-        format: Format::Text,
-    });
+    // The tick tolerates a bad floor variable (`floor_or_default` said so):
+    // it must keep guarding the disk, so it does not go through the strict
+    // `drive_command`.
+    let driven = drive_with(
+        &DriveArgs {
+            slug: None,
+            root: args.root,
+            dir: None,
+            fetch: Fetch::Origin,
+            dry_run: args.dry_run,
+            format: Format::Text,
+        },
+        &SelfExec,
+        (&greenlift_core::disk::StatvfsProbe, floor),
+    );
     if !args.dry_run && interrupt::pending().is_none() {
-        sweep_hourly(&state_dir, args.root, low.is_some());
+        let cadence = if low.is_some() {
+            Cadence::DiskLow
+        } else {
+            Cadence::Hourly
+        };
+        sweep_hourly(&state_dir, args.root, cadence);
     }
     let notified = notify(args);
     if let Some(signal) = interrupt::pending() {
@@ -1714,35 +1734,43 @@ pub(crate) fn tick_command(args: &TickArgs<'_>) -> Result<CliOutcome, CliError> 
     }
 }
 
-/// About once an hour (every 10 minutes while the disk is low): reap every
-/// map's closed tickets, then start the hand sweep detached for what that
-/// misses. A missing script is one stderr line, never a tick failure.
-fn sweep_hourly(state_dir: &Path, root: Option<&Path>, low: bool) {
-    let now = now_unix();
-    let stamp = relais::programme::sweep_spawn::read_stamp(state_dir);
-    if !relais::programme::sweep_spawn::due(now, stamp, low) {
+/// About once an hour (every 10 minutes while the disk is low): claim the
+/// due time, reap every map's closed tickets, then start the hand sweep
+/// detached for what that misses. A missing script is one stderr line,
+/// never a tick failure.
+fn sweep_hourly(state_dir: &Path, root: Option<&Path>, cadence: Cadence) {
+    use relais::programme::sweep_spawn::{self, Started};
+    if !sweep_spawn::claim_due(state_dir, now_unix(), cadence) {
         return;
     }
-    if let Err(error) = super::reap::reap_command(&super::reap::ReapArgs {
-        slug: None,
-        dir: None,
-        root,
-        dry_run: false,
-        format: Format::Text,
-    }) {
-        eprintln!("relais: reap --all failed: {error}");
+    // A sweep that still runs keeps every worktree anyway: skip the reap.
+    if !sweep_spawn::alive(state_dir) {
+        let reaped = super::reap::reap_with(&super::reap::ReapArgs {
+            slug: None,
+            dir: None,
+            root,
+            effects: Effects::Write,
+            format: Format::Text,
+        });
+        match reaped {
+            Ok(CliOutcome::Accepted) => {}
+            Ok(other) => eprintln!(
+                "relais: reap --all ended with exit {}",
+                crate::cli::outcome::exit_code(&other)
+            ),
+            Err(error) => eprintln!("relais: reap --all failed: {error}"),
+        }
     }
-    let script = relais::programme::sweep_spawn::script();
-    match relais::programme::sweep_spawn::maybe_start(state_dir, now, low, &script, "python3") {
-        relais::programme::sweep_spawn::Started::Skipped(why) => {
-            eprintln!("relais: sweep not started: {why}");
-        }
-        relais::programme::sweep_spawn::Started::Spawned(pid) => {
-            eprintln!(
-                "relais: sweep started (pid {pid}); see sweep.log in the orchestrator directory"
-            );
-        }
-        _ => {}
+    let Some(script) = sweep_spawn::script() else {
+        eprintln!("relais: sweep not started: HOME is not set; set RELAIS_SWEEP_SCRIPT");
+        return;
+    };
+    match sweep_spawn::start(state_dir, &script, "python3") {
+        Started::Skipped(why) => eprintln!("relais: sweep not started: {why}"),
+        Started::Spawned(pid) => eprintln!(
+            "relais: sweep started (pid {pid}); see sweep.log in the orchestrator directory"
+        ),
+        Started::Running => {}
     }
 }
 
