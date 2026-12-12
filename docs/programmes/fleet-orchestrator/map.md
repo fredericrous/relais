@@ -61,9 +61,9 @@ ADR-0092's "starting a programme is the person's call".
 ## Handoff
 
 2026-12-12, drained: nothing runs; nothing is ready except t44, which only its
-Handoff holds (f106). Three tickets are open, all held; the rest are closed.
+Handoff holds (f106). Two tickets are open, both held; the rest are closed.
 
-Closed: t01 to t10, t13, t16, t21, t23, t26 to t36, t38 to t43. Dropped
+Closed: t01 to t10, t13, t16, t21, t23, t26 to t43. Dropped
 (not reused): t11, t12, t14, t15, t17, t18, t20, t22, t24, t25. Once
 installed, the tick drives every approved or standing, unpaused programme;
 a model runs only per event (t27).
@@ -72,8 +72,6 @@ Held, with reasons:
 - [t19](t19-session-notifier.md): the code is merged; the live proof waits
   on the person's Discord `sessions` webhook and on the install step below
   (hitl).
-- [t37](t37-rearmed-events-reach-done.md): afk, due 2026-12-13; it measures
-  whether the 41 re-armed drive events reached done and cannot run before then.
 - [t44](t44-first-real-reap-run-frees.md): afk; the first real
   `relais programme reap --all` cannot run until the install step below is
   done, because the installed relais has no `programme reap`. Its hold is
@@ -91,7 +89,7 @@ Steps only the person can run:
   relaunch t19.
 - After the install, relaunch t44; it records the first real reap run.
 
-The programme stays `approved`, not `done`, until t19, t37 and t44 close.
+The programme stays `approved`, not `done`, until t19 and t44 close.
 
 Spend: the daily ceiling was lifted by the person on 2026-12-08 and
 2026-12-09; t28 and t34 replace it with a graded budget once installed.
