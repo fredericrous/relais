@@ -266,9 +266,11 @@ fn record_stop(script: &mut Scripted, gate: &LocalGate, dispatch: &str, report: 
         .push(gate.native_stopped(dispatch, report).expect("stopped"));
 }
 
-/// Waits for `ready`, polling, up to a deadline.
+/// Waits for `ready`, polling. A failure panics at the caller's line. The
+/// deadline only bounds a failure, so it is long enough for a loaded host.
+#[track_caller]
 fn wait_for(ready: impl Fn() -> bool) {
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
     while !ready() {
         assert!(
             std::time::Instant::now() < deadline,
@@ -278,11 +280,22 @@ fn wait_for(ready: impl Fn() -> bool) {
     }
 }
 
+/// Sets the flag when dropped.
+struct RunOver(Arc<std::sync::atomic::AtomicBool>);
+
+impl Drop for RunOver {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::Release);
+    }
+}
+
 /// What the backend under test shows a scripted plugin of its own state.
 struct Observed {
     offsets: Arc<std::sync::Mutex<BTreeMap<PathBuf, u64>>>,
     guard_off_lines: Arc<std::sync::Mutex<Vec<String>>>,
     shadow_lines: Arc<std::sync::Mutex<Vec<String>>>,
+    /// Set once the run has written its last line.
+    over: Arc<std::sync::atomic::AtomicBool>,
 }
 
 fn run_plugin(
@@ -304,10 +317,31 @@ fn run_plugin(
     let mut script = Scripted::default();
     let mut agents: BTreeMap<String, Agent> = BTreeMap::new();
     let mut spawned = 0;
-    // Until the wire closes; once `done` has been read, only a short grace
-    // for anything written after it (which the stream tests would catch).
-    let mut patience = Duration::from_secs(30);
-    while let Ok(line) = lines.recv_timeout(patience) {
+    // Until the run is over: the engine's thread sets `over` after its last
+    // write, so every line is already queued and the loop drains them, then
+    // ends. A worker thread may still hold the wire, so the wire closing is
+    // not the signal, and a fixed grace after `done` fails on a loaded host.
+    // The run's guard sets `over` on every exit, so this only bounds a hung engine call.
+    let hung = std::time::Instant::now() + Duration::from_secs(300);
+    loop {
+        assert!(
+            std::time::Instant::now() < hung,
+            "the run never ended: the scripted plugin waited 300 s"
+        );
+        let line = match lines.recv_timeout(Duration::from_millis(20)) {
+            Ok(line) => line,
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if !observed.over.load(std::sync::atomic::Ordering::Acquire) {
+                    continue;
+                }
+                match lines.try_recv() {
+                    Ok(line) => line,
+                    // Empty: everything the run wrote is read. Disconnected: no more can come.
+                    Err(_) => break,
+                }
+            }
+        };
         let value: serde_json::Value =
             serde_json::from_str(&line).expect("every line on the wire is json");
         script.lines.push(value.clone());
@@ -315,10 +349,7 @@ fn run_plugin(
         let word = text("relais").expect("every line is a protocol object");
         let (dispatch_id, agent_id, prompt, fresh) = match word.as_str() {
             "event" => continue,
-            "done" => {
-                patience = Duration::from_millis(300);
-                continue;
-            }
+            "done" => continue,
             "stop" => {
                 let dispatch = text("dispatch").expect("dispatch");
                 let stopped_agent = text("agent");
@@ -580,6 +611,45 @@ fn run_plugin(
     script
 }
 
+#[test]
+fn the_scripted_plugin_reads_a_line_written_long_after_done() {
+    let gate = Arc::new(LocalGate::new(
+        ConcurrencyLimits::default(),
+        greenlift_ledger::now_rfc3339,
+    ));
+    let (lines, rx) = mpsc::channel();
+    let over = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let observed = Observed {
+        offsets: Arc::default(),
+        guard_off_lines: Arc::default(),
+        shadow_lines: Arc::default(),
+        over: Arc::clone(&over),
+    };
+    let plugin = std::thread::spawn(move || {
+        run_plugin(
+            gate,
+            rx,
+            PathBuf::new(),
+            Plugin::Obeys,
+            fixes_at_once,
+            observed,
+        )
+    });
+    lines
+        .send(r#"{"relais":"done"}"#.to_string())
+        .expect("done");
+    // A loaded host can write the next line later than any fixed grace; the
+    // sender stays alive, as a worker thread's does.
+    std::thread::sleep(Duration::from_millis(500));
+    lines
+        .send(r#"{"relais":"event"}"#.to_string())
+        .expect("the plugin still reads after done");
+    over.store(true, std::sync::atomic::Ordering::Release);
+    let script = plugin.join().expect("the scripted plugin");
+    assert_eq!(script.lines.len(), 2, "{:?}", script.lines);
+    drop(lines);
+}
+
 /// What an agent of this kind ends its turn with.
 fn answer_of(kind: &str) -> &'static str {
     match kind {
@@ -634,7 +704,7 @@ impl Native {
 
 fn waits(hello_lapse: Duration) -> Waits {
     Waits {
-        spawn: Duration::from_secs(5),
+        spawn: Duration::from_secs(30),
         hello_lapse,
         transcript_lookups: 3,
     }
@@ -803,10 +873,14 @@ fn run_native_launching(
         prices,
     );
     let parent_gate = Arc::clone(&gate);
+    let over = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    // Set on every exit path, a panic in the run included.
+    let over_guard = RunOver(Arc::clone(&over));
     let observed = Observed {
         offsets: Arc::clone(&backend.followed_offsets),
         guard_off_lines: Arc::clone(&backend.guard_off_lines),
         shadow_lines: Arc::clone(&backend.shadow_lines),
+        over: Arc::clone(&over),
     };
     let session = std::thread::spawn(move || {
         run_plugin(parent_gate, rx, projects, cast.plugin, cast.work, observed)
@@ -834,7 +908,8 @@ fn run_native_launching(
         .lock()
         .expect("the guard-off lines")
         .clone();
-    // Every holder of the wire gone ends the plugin's loop.
+    // The run wrote its last line: the plugin drains what is queued and ends.
+    drop(over_guard);
     drop(backend);
     drop(wire);
     let script = session.join().expect("the scripted plugin");
@@ -2304,7 +2379,7 @@ fn timed_out_run_settling(
         Cast { plugin, work },
         Some(prices()),
         Waits {
-            spawn: Duration::from_secs(2),
+            spawn: Duration::from_secs(30),
             hello_lapse: Duration::from_secs(120),
             transcript_lookups: 3,
         },
