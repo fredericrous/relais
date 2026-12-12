@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -29,3 +29,13 @@ checked the same way?
 If the check finds a cycle, the split is fixed, not the check.
 The `greengate.conf` line is not in this ticket: it needs the person's `greengate trust`
 (see t28 for the same step on admission).
+
+## Resolution
+
+gist: `make lint` and CI run the child-cycle check on the verify, policy and doctor children.
+
+Yes. `make lint` already ran policy and doctor; it gained the verify line. CI gained
+all three. The verify check exited 2 on main (`use super::*;` in `terminal_tests.rs`,
+a glob the check refuses, not a cycle); the split was fixed by naming
+`run_observed`, the check left alone. Each of the three prints `CYCLES: none`.
+The `greengate.conf` line stays the person's `greengate trust` step (as t28).

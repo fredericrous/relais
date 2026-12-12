@@ -73,14 +73,17 @@ jobs:
       # `policy` is pure. Python 3 is on the runner image and on the
       # workstation; nothing else is installed for this.
       - run: python3 scripts/check-module-cycles.py
-      # No cycle between the children of the five split directories
-      # (ledger, runner, cli, coordinator, admission), which
+      # No cycle between the children of the eight split directories
+      # (ledger, runner, cli, coordinator, admission, verify, policy, doctor), which
       # check-module-cycles.py cannot see (it stops at the top-level module).
       - run: python3 scripts/check-child-cycles.py crates/greenlift-ledger/src
       - run: python3 scripts/check-child-cycles.py crates/relais/src/runner
       - run: python3 scripts/check-child-cycles.py crates/relais/src/cli
       - run: python3 scripts/check-child-cycles.py crates/relais/src/coordinator
       - run: python3 scripts/check-child-cycles.py crates/greenlift-admission/src/admission
+      - run: python3 scripts/check-child-cycles.py crates/greenlift-verify/src/verify
+      - run: python3 scripts/check-child-cycles.py crates/greenlift-policy/src
+      - run: python3 scripts/check-child-cycles.py crates/relais/src/doctor
       # The deletion check's pure logic, on fixtures (no cargo, no network).
       - run: python3 scripts/test_mutants_check.py
       # The CI platform scripts (classifier, plan, release guard), on

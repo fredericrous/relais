@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use greenlift_core::protocol::Events;
 use greenlift_policy::policy::CommandSpec;
 
-use super::*;
+use super::run_observed;
 
 /// Set in the helper: which check it runs.
 const CASE_ENV: &str = "RELAIS_TERMINAL_TEST_CASE";
