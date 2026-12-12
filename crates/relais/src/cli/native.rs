@@ -3,6 +3,7 @@
 use super::ctx::cwd;
 use super::ctx::load_machine_pricing;
 use super::ctx::open_ledger;
+use super::ctx::out_line;
 use super::ctx::print_document;
 use super::ctx::project_dir;
 use super::ctx::read_stdin;
@@ -165,11 +166,11 @@ pub(crate) fn native_cancel_command(
             Ok(CliOutcome::UnknownRun)
         }
         CancelStanding::Settled(line) => {
-            println!("{line}");
+            out_line!("{line}");
             Ok(CliOutcome::Accepted)
         }
         CancelStanding::Live { session: owner } if owner.as_deref() != Some(session) => {
-            println!(
+            out_line!(
                 "run {run_id} belongs to live session {}; cancel it from that session",
                 owner.as_deref().unwrap_or("(none recorded)")
             );
@@ -182,7 +183,7 @@ pub(crate) fn native_cancel_command(
                 run_id: run_id.to_string(),
             }) {
                 Ok(relais::coordinator::Response::Cancelled { .. }) => {
-                    println!("{}", await_cancel(&ledger, &run)?);
+                    out_line!("{}", await_cancel(&ledger, &run)?);
                     Ok(CliOutcome::Accepted)
                 }
                 Ok(other) => {
@@ -277,7 +278,7 @@ pub(crate) fn native_contract_command(shape: ContractPath) -> Result<CliOutcome,
     match written {
         Ok(path) => {
             match shape {
-                ContractPath::Absolute => println!("{}", path.display()),
+                ContractPath::Absolute => out_line!("{}", path.display()),
                 ContractPath::Relative => {
                     let relative = match cwd() {
                         Ok(here) => relative_task_path(&here, &root, &path).ok_or_else(|| {
@@ -291,7 +292,7 @@ pub(crate) fn native_contract_command(shape: ContractPath) -> Result<CliOutcome,
                         Err(e) => Err(format!("the cwd could not be read: {e}")),
                     };
                     match relative {
-                        Ok(shown) => println!("{shown}"),
+                        Ok(shown) => out_line!("{shown}"),
                         // Fails open (the absolute path still runs), and
                         // says so: that path names the worktree in the
                         // driver's argv (f26).
@@ -299,7 +300,7 @@ pub(crate) fn native_contract_command(shape: ContractPath) -> Result<CliOutcome,
                             eprintln!(
                                 "relais native contract: --relative: {why}; printed the path absolute"
                             );
-                            println!("{}", path.display());
+                            out_line!("{}", path.display());
                         }
                     }
                 }
@@ -383,7 +384,7 @@ pub(crate) fn native_command(cmd: NativeCommand) -> Result<CliOutcome, CliError>
             if end {
                 operational(ledger.end_decide_nonce(&session), "native decide-nonce")?;
             } else {
-                println!(
+                out_line!(
                     "{}",
                     operational(ledger.mint_decide_nonce(&session), "native decide-nonce")?
                 );
@@ -522,7 +523,7 @@ pub(crate) fn router_state_command(session: &str) -> CliOutcome {
         .and_then(|state| serde_json::to_string(&state).map_err(|e| e.to_string()));
     match answered {
         Ok(text) => {
-            println!("{text}");
+            out_line!("{text}");
             CliOutcome::Accepted
         }
         Err(e) => {
@@ -547,7 +548,7 @@ pub(crate) fn gate_stamp_command(repo: &std::path::Path) -> CliOutcome {
         .and_then(|stamp| serde_json::to_string(&stamp).map_err(|e| e.to_string()))
     {
         Ok(text) => {
-            println!("{text}");
+            out_line!("{text}");
             CliOutcome::Accepted
         }
         Err(e) => {
@@ -573,7 +574,7 @@ pub(crate) fn review_outcome_labels(
     match read(&settings) {
         Ok(Some(labelled)) => Ok(Some(labelled)),
         Ok(None) => {
-            println!("no reviewer outcomes at {}", settings.ledger.display());
+            out_line!("no reviewer outcomes at {}", settings.ledger.display());
             Ok(None)
         }
         Err(e) => {
@@ -599,9 +600,9 @@ pub(crate) fn review_outcome_preview(
         Err(outcome) => return outcome,
     };
     for line in labelled.lines() {
-        println!("{line}");
+        out_line!("{line}");
     }
-    println!("{}", labelled.summary());
+    out_line!("{}", labelled.summary());
     CliOutcome::Accepted
 }
 
@@ -625,7 +626,7 @@ pub(crate) fn review_outcome_ingest(
             return CliOutcome::OperationalFailure;
         }
     };
-    println!("{}", labelled.summary_after(unmatched));
+    out_line!("{}", labelled.summary_after(unmatched));
     CliOutcome::Accepted
 }
 
@@ -900,7 +901,7 @@ pub(crate) fn native_status_command(
                 Ok(None) => {}
                 Err(e) => eprintln!("relais native status: no current state for {run}: {e}"),
             }
-            println!("{timeline}");
+            out_line!("{timeline}");
             Ok(CliOutcome::Accepted)
         }
         Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => {
@@ -975,7 +976,7 @@ pub(crate) fn native_status_of_session(
     if !intents.is_empty() {
         printed["intents"] = serde_json::Value::Array(intents);
     }
-    println!("{printed}");
+    out_line!("{printed}");
     Ok(CliOutcome::Accepted)
 }
 

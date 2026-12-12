@@ -355,6 +355,77 @@ pub(crate) fn write_document(out: &mut impl std::io::Write, text: &str) -> std::
     }
 }
 
+/// Whether a stdout write already ended (closed pipe, or a failure said
+/// once): every later `out_line!` is then a no-op (f101).
+static STDOUT_ENDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// What ends a quiet write: a newline (`println!`) or nothing (`print!`).
+#[derive(Clone, Copy)]
+pub(crate) enum LineEnd {
+    Newline,
+    Bare,
+}
+
+/// Write formatted text to stdout. A closed pipe (`BrokenPipe`) is dropped
+/// quietly, as in `write_document`: the reader left, and the exit code
+/// still says what the command did (a command's side effects finish; its
+/// remaining lines are skipped). Any other failure is said once on stderr,
+/// never a panic. Either way the later writes are skipped, process-wide
+/// (f101).
+pub(crate) fn quiet_stdout(args: std::fmt::Arguments<'_>, end: LineEnd) {
+    quiet_write(
+        &mut std::io::stdout().lock(),
+        &mut std::io::stderr(),
+        &STDOUT_ENDED,
+        args,
+        end,
+    );
+}
+
+fn quiet_write(
+    out: &mut impl std::io::Write,
+    err: &mut impl std::io::Write,
+    ended: &std::sync::atomic::AtomicBool,
+    args: std::fmt::Arguments<'_>,
+    end: LineEnd,
+) {
+    use std::sync::atomic::Ordering::Relaxed;
+    if ended.load(Relaxed) {
+        return;
+    }
+    let wrote = match end {
+        LineEnd::Newline => writeln!(out, "{args}"),
+        LineEnd::Bare => write!(out, "{args}"),
+    }
+    .and_then(|()| out.flush());
+    if let Err(e) = wrote {
+        ended.store(true, Relaxed);
+        if e.kind() != std::io::ErrorKind::BrokenPipe {
+            let _ = writeln!(err, "relais: writing stdout: {e}"); // stderr may be closed too: a failed note is not a panic
+        }
+    }
+}
+
+/// `println!` that ends quietly on a closed stdout pipe (f101).
+macro_rules! out_line {
+    () => {
+        $crate::cli::ctx::quiet_stdout(format_args!(""), $crate::cli::ctx::LineEnd::Newline)
+    };
+    ($($arg:tt)*) => {
+        $crate::cli::ctx::quiet_stdout(format_args!($($arg)*), $crate::cli::ctx::LineEnd::Newline)
+    };
+}
+
+/// `print!` that ends quietly on a closed stdout pipe (f101).
+macro_rules! out_text {
+    ($($arg:tt)*) => {
+        $crate::cli::ctx::quiet_stdout(format_args!($($arg)*), $crate::cli::ctx::LineEnd::Bare)
+    };
+}
+
+pub(crate) use out_line;
+pub(crate) use out_text;
+
 /// The repository policy a cycle reads when there is no `relais.toml`.
 pub(crate) fn default_repo_policy() -> Result<RepoPolicy, CliError> {
     RepoPolicy::from_toml_str(&format!(
@@ -928,6 +999,64 @@ mod home_drift_warning_tests {
                 census("fn a_command() {}\nimpl Helper {\n    fn build(&self) {\n        shared_state();\n    }\n}\n"),
                 vec![("impl Helper".to_string(), 1)]
             );
+        }
+    }
+
+    mod quiet_write_tests {
+        use super::super::{quiet_write, LineEnd};
+        use std::io::{Error, ErrorKind, Write};
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        struct Failing(ErrorKind);
+        impl Write for Failing {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                Err(Error::from(self.0))
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        #[test]
+        fn a_closed_pipe_is_silent_and_ends_the_writes() {
+            let ended = AtomicBool::new(false);
+            let mut err = Vec::new();
+            quiet_write(
+                &mut Failing(ErrorKind::BrokenPipe),
+                &mut err,
+                &ended,
+                format_args!("x"),
+                LineEnd::Newline,
+            );
+            assert!(err.is_empty());
+            assert!(ended.load(Ordering::Relaxed));
+            let mut out = Vec::new();
+            quiet_write(
+                &mut out,
+                &mut err,
+                &ended,
+                format_args!("y"),
+                LineEnd::Newline,
+            );
+            assert!(out.is_empty(), "a later write is a no-op");
+        }
+
+        #[test]
+        fn another_failure_is_said_once() {
+            let ended = AtomicBool::new(false);
+            let mut err = Vec::new();
+            for _ in 0..3 {
+                quiet_write(
+                    &mut Failing(ErrorKind::PermissionDenied),
+                    &mut err,
+                    &ended,
+                    format_args!("x"),
+                    LineEnd::Bare,
+                );
+            }
+            let said = String::from_utf8(err).expect("utf8");
+            assert_eq!(said.lines().count(), 1, "{said}");
+            assert!(said.starts_with("relais: writing stdout: "), "{said}");
         }
     }
 
