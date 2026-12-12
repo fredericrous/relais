@@ -642,7 +642,7 @@ fn open_viewer_with(
         .map(relais::programme::watch::resume::watch_dir);
     // A herdr that failed earlier in this tick is not asked again.
     if let Some(dir) = &watch_dir {
-        if herdr::skip_stamped(dir, now_unix(), 55) {
+        if herdr::skip_stamped(dir, now_unix(), herdr::SKIP_WINDOW) {
             return;
         }
     }
@@ -668,7 +668,7 @@ fn open_viewer_with(
         if installed {
             herdr::stamp_skip(&dir, now_unix());
         }
-        herdr::note_cause(&dir, &cause, now_unix(), 55);
+        herdr::note_cause(&dir, &cause, now_unix(), herdr::SKIP_WINDOW);
     }
 }
 
@@ -899,6 +899,7 @@ mod tests {
     }
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn a_hung_herdr_costs_a_tick_one_wait_not_one_per_launch() {
         use std::os::unix::fs::PermissionsExt;
@@ -929,6 +930,23 @@ mod tests {
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
         let made = std::fs::read_to_string(&calls).unwrap();
         assert_eq!(made.lines().count(), 1, "{made}");
+    }
+
+    #[test]
+    fn an_absent_herdr_stamps_no_skip() {
+        let state = greenlift_core::test_support::temp_dir("viewer-absent");
+        open_viewer_with(
+            None,
+            &Viewed {
+                repo: "relais",
+                slug: "prog",
+                ticket: "t01",
+                session: "s",
+                cwd: Path::new("/"),
+            },
+            &state.join("launches"),
+        );
+        assert!(!state.join("watch").join("herdr-skip").exists());
     }
 
     #[test]

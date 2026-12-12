@@ -25,4 +25,6 @@ After a herdr failure, the tick's later launches skip herdr at once.
 
 ## Verification
 
-`cargo test -p relais herdr` and `cargo test -p relais viewer`.
+`cargo test -p relais a_hung_herdr an_absent_herdr`: with a fake herdr that
+hangs, three launches make 1 herdr call in about 3 s (without the stamp: 3
+calls, about 9 s); with no herdr installed no stamp file exists.

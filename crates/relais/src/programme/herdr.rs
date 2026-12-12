@@ -31,6 +31,9 @@ pub const TIMEOUT: Duration = Duration::from_secs(3);
 /// How long all the calls of one launch may take together.
 pub const TOTAL: Duration = Duration::from_secs(6);
 
+/// How long a stamped herdr failure stands in for "this tick", in seconds.
+pub const SKIP_WINDOW: i64 = 55;
+
 /// Panes of ended sessions a tab keeps; the next launch closes the oldest
 /// beyond it.
 pub const ENDED_CAP: usize = 6;
