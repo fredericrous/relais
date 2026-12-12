@@ -1631,11 +1631,6 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    /// A candidate check the wall clock kills is a failure, full stop —
-    /// `unrunnable` keeps meaning "command not found" and says nothing
-    /// about it. Reclassifying a timeout as unrunnable at a candidate
-    /// would let a hanging test through instead of failing it; that
-    /// judgement is made only at the base, in the runner (SPEC §10).
     #[cfg(unix)]
     #[test]
     fn a_program_that_cannot_be_executed_ends_its_events_once_with_no_exit() {
@@ -1667,6 +1662,11 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// A candidate check the wall clock kills is a failure, full stop —
+    /// `unrunnable` keeps meaning "command not found" and says nothing
+    /// about it. Reclassifying a timeout as unrunnable at a candidate
+    /// would let a hanging test through instead of failing it; that
+    /// judgement is made only at the base, in the runner (SPEC §10).
     #[test]
     fn a_candidate_check_the_wall_clock_kills_is_a_failure_not_unrunnable() {
         let dir = temp_dir("candidate-timeout");
