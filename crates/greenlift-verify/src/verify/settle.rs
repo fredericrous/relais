@@ -837,11 +837,6 @@ mod tests {
         })
     }
 
-    /// SPEC §10: a mandatory criterion whose declared evidence never
-    /// produced anything to check is a gap in the SAME report the
-    /// required-check gaps live in, not a second acceptance path — so a
-    /// candidate whose only mandatory criterion is unmet is refused by
-    /// the mechanism that already refuses gaps.
     /// A named check the profile defines is a gap only while no outcome
     /// carries its label: the run that produced one settles it.
     #[test]
@@ -902,6 +897,11 @@ mod tests {
         assert!(gaps.is_empty(), "{gaps:?}");
     }
 
+    /// SPEC §10: a mandatory criterion whose declared evidence never
+    /// produced anything to check is a gap in the SAME report the
+    /// required-check gaps live in, not a second acceptance path — so a
+    /// candidate whose only mandatory criterion is unmet is refused by
+    /// the mechanism that already refuses gaps.
     #[test]
     fn a_candidate_whose_only_mandatory_criterion_is_unmet_is_not_accepted() {
         let profile = VerificationProfile {
