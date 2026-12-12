@@ -94,4 +94,10 @@ None.
 
 Round 1: tui approve; backend, rust, unix approve-with-changes (all applied). Round 2: rust approve; backend approve-with-changes, two low notes carried into implementation: add a pre-split JSON fixture case to the store test; panel line wording. Carried: save returns `(usize, io::Result<()>)`.
 
+### Outcome
+Step 4 fired: the store alone left `seats.rs` at 722, so `Pass` and the settle
+queue methods of `Book` (`push_settle` to `flush_settles`) moved to
+`seats/settle_queue.rs` as an `impl Book`. Result: 485, 209 and 247 non-blank
+production lines.
+
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=ed94a500330b -->
