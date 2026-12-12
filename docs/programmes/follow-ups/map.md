@@ -171,6 +171,10 @@ ticket here until it is resolved or moved into a programme of its own.
   the CI pin follows the machine. amont pins greentopo 3.0.1 (greengate
   #564), the version the Mac runs, and greentopo's `hook install --check`
   names a pin that differs from the running binary.
+- [f53](f53-chrono-rustsec-audit.md) (2026-12-10, closed, #803): no chrono
+  release clears RUSTSEC-2026-0543 (unmaintained, all versions affected);
+  `.cargo/audit.toml` ignores it by id until 2027-03-10. Follow-ups: f93
+  (the expiry), f94 (four yanked crates), amont f57 (the audit record key).
 
 ## Handoff
 
