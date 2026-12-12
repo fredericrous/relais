@@ -1,6 +1,6 @@
 ---
 ticket: relais:follow-ups/f91-reap-unclaimed-out-parameter
-status: open
+status: done
 ---
 # reap_unclaimed returns the reaped ids
 
@@ -17,3 +17,8 @@ output parameter (`functions.no-hidden-side-effects`).
 
 ## Code review
 backend
+
+## Result
+`cargo test -p greenlift-admission`: expected the reap tests (`unclaimed_reaped`
+asserted at reconcile.rs) to pass unchanged; actual: all passed, 0 failed.
+Clippy runs in the pre-commit gate (deferred to CI on a busy host).
