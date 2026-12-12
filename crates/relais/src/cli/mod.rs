@@ -2444,7 +2444,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(seen, 8);
+        assert_eq!(seen, 9);
     }
 
     #[test]
