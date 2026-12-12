@@ -25,6 +25,8 @@ use relais::programme::launch::record;
 use relais::programme::launch::{self as session, ClaudeCode, Launch, Launcher};
 use relais::programme::load::{self, Source};
 use relais::programme::model::MapStatus;
+use relais::programme::sweep_spawn::Cadence;
+use relais::programme::Effects;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -222,6 +224,8 @@ struct Pass<'a> {
     /// Those of them that reported `DONE`.
     done: BTreeSet<String>,
     launched: usize,
+    /// Set when the disk is under its floor: the pass starts nothing.
+    disk_low: Option<relais::programme::disk_floor::Low>,
     /// The day's budget step and each open ticket's overrides (t28).
     budget: PassBudget,
     report: &'a mut Report,
@@ -276,6 +280,7 @@ fn pass(
     dir: &Path,
     args: &DriveArgs<'_>,
     relais: &dyn Relais,
+    disk: (&dyn greenlift_core::disk::DiskProbe, u64),
     report: &mut Report,
 ) -> Result<(), CliError> {
     let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
@@ -339,6 +344,9 @@ fn pass(
         relaunch: Vec::new(),
     };
     let interrupted = || interrupt::pending().is_some();
+    let (probe, floor) = disk;
+    let disk_low =
+        relais::programme::disk_floor::check(probe, &[state_dir.clone(), repo_dir.clone()], floor);
     let mut pass = Pass {
         gate,
         repo: state.repo.clone(),
@@ -366,6 +374,7 @@ fn pass(
         over: Vec::new(),
         done: BTreeSet::new(),
         launched: 0,
+        disk_low,
         budget: pass_budget,
         report,
     };
@@ -378,6 +387,15 @@ impl Pass<'_> {
     fn steps(&mut self, repo_dir: &Path) -> Result<(), CliError> {
         self.promote_executed()?;
         self.read_launches()?;
+        self.reap_closed(repo_dir);
+        if let Some(low) = self.disk_low.clone() {
+            // Under the floor the pass starts nothing and runs no event
+            // model run; its events stay for when space is back.
+            let line = low.line();
+            eprintln!("relais: {}: {line}", self.slug);
+            self.report.skipped = Some(line);
+            return Ok(());
+        }
         self.read_frontier()?;
         self.start_ready()?;
         self.add_drained();
@@ -407,6 +425,38 @@ impl Pass<'_> {
             self.events.write(&self.store_path).map_err(io_error)?;
         }
         Ok(())
+    }
+
+    /// Removes the worktrees of closed tickets with no session at work (t42).
+    fn reap_closed(&mut self, repo_dir: &Path) {
+        let reapable: BTreeSet<String> = self.closed.difference(&self.running).cloned().collect();
+        if reapable.is_empty() {
+            return;
+        }
+        let effects = Effects::from_dry_run(self.dry_run);
+        let reaped = super::reap::reap_step(
+            repo_dir,
+            self.slug,
+            &reapable,
+            effects,
+            &self.state_dir,
+            self.interrupted,
+        );
+        if let Some(note) = &reaped.note {
+            self.warn(format!("reap: {note}"));
+        }
+        for entry in &reaped.entries {
+            for line in entry.lines() {
+                self.report.say(line);
+            }
+        }
+        if !reaped.entries.is_empty() {
+            let summary = reaped.summary();
+            self.report.say(summary);
+        }
+        if reaped.troubled() {
+            self.report.failures += 1;
+        }
     }
 
     fn run(&self, parts: &[&str], tail: &[&str]) -> Result<Ran, CliError> {
@@ -1412,7 +1462,15 @@ struct Eligible {
 }
 
 pub(crate) fn drive_command(args: &DriveArgs<'_>) -> Result<CliOutcome, CliError> {
-    drive_with(args, &SelfExec)
+    let floor = relais::programme::disk_floor::floor_bytes(&|name| std::env::var(name).ok())
+        .map_err(|error| CliError::Usage {
+            detail: error.to_string(),
+        })?;
+    drive_with(
+        args,
+        &SelfExec,
+        (&greenlift_core::disk::StatvfsProbe, floor),
+    )
 }
 
 /// The maps a `drive` call runs: the one named, else every eligible one,
@@ -1472,6 +1530,7 @@ fn log_pass(report: &Report, failure: Option<&CliError>, prefix: &str) {
 pub(crate) fn drive_with(
     args: &DriveArgs<'_>,
     relais: &dyn Relais,
+    disk: (&dyn greenlift_core::disk::DiskProbe, u64),
 ) -> Result<CliOutcome, CliError> {
     // Models are validated before anything starts, so a typo never shows up
     // as a failed detached run nobody reads: a usage error, exit 2.
@@ -1510,7 +1569,7 @@ pub(crate) fn drive_with(
         }
         let (slug, label) = (&target.slug, &target.label);
         let mut report = Report::default();
-        let failure = pass(gate, slug, &target.dir, args, relais, &mut report).err();
+        let failure = pass(gate, slug, &target.dir, args, relais, disk, &mut report).err();
         let prefix = if many {
             format!("{label}: ")
         } else {
@@ -1590,6 +1649,25 @@ pub(crate) fn tick_command(args: &TickArgs<'_>) -> Result<CliOutcome, CliError> 
     // Deferred before the watch, which ends and resumes sessions: a stop
     // lets the step under way finish.
     interrupt::defer().map_err(io_error)?;
+    let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
+    let floor = relais::programme::disk_floor::floor_or_default();
+    let effects = Effects::from_dry_run(args.dry_run);
+    let mut watched_paths = vec![state_dir.clone()];
+    watched_paths.extend(
+        args.root
+            .map(Path::to_path_buf)
+            .or_else(|| std::env::var_os("RELAIS_PROGRAMME_ROOT").map(PathBuf::from))
+            .or_else(|| std::env::var_os("HOME").map(PathBuf::from)),
+    );
+    // The page is once per episode (the episode file); the line is the
+    // pass's own, so a dry run prints it from the drive below.
+    let low = relais::programme::disk_floor::tick(
+        &state_dir,
+        &greenlift_core::disk::StatvfsProbe,
+        &watched_paths,
+        floor,
+        effects,
+    );
     let watched = if args.dry_run {
         eprintln!("relais: --dry-run: the watch is skipped (it ends and resumes sessions)");
         Ok(CliOutcome::Accepted)
@@ -1598,7 +1676,9 @@ pub(crate) fn tick_command(args: &TickArgs<'_>) -> Result<CliOutcome, CliError> 
             slug: None,
             dir: None,
             end_dead: true,
-            resume: true,
+            // Under the floor a dead session's claim is freed but nothing
+            // is resumed.
+            resume: low.is_none(),
             format: Format::Text,
         })
     };
@@ -1609,14 +1689,29 @@ pub(crate) fn tick_command(args: &TickArgs<'_>) -> Result<CliOutcome, CliError> 
         eprintln!("relais: interrupted after the watch; the drive did not run");
         return Ok(signal_outcome(signal));
     }
-    let driven = drive_command(&DriveArgs {
-        slug: None,
-        root: args.root,
-        dir: None,
-        fetch: Fetch::Origin,
-        dry_run: args.dry_run,
-        format: Format::Text,
-    });
+    // The tick tolerates a bad floor variable (`floor_or_default` said so):
+    // it must keep guarding the disk, so it does not go through the strict
+    // `drive_command`.
+    let driven = drive_with(
+        &DriveArgs {
+            slug: None,
+            root: args.root,
+            dir: None,
+            fetch: Fetch::Origin,
+            dry_run: args.dry_run,
+            format: Format::Text,
+        },
+        &SelfExec,
+        (&greenlift_core::disk::StatvfsProbe, floor),
+    );
+    if !args.dry_run && interrupt::pending().is_none() {
+        let cadence = if low.is_some() {
+            Cadence::DiskLow
+        } else {
+            Cadence::Hourly
+        };
+        sweep_hourly(&state_dir, args.root, cadence);
+    }
     let notified = notify(args);
     if let Some(signal) = interrupt::pending() {
         eprintln!("relais: interrupted; the tick stopped after its step");
@@ -1628,6 +1723,46 @@ pub(crate) fn tick_command(args: &TickArgs<'_>) -> Result<CliOutcome, CliError> 
     match (ticked, notified) {
         (Ok(CliOutcome::Accepted), false) => Ok(CliOutcome::OperationalFailure),
         (ticked, _) => ticked,
+    }
+}
+
+/// About once an hour (every 10 minutes while the disk is low): claim the
+/// due time, reap every map's closed tickets, then start the hand sweep
+/// detached for what that misses. A missing script is one stderr line,
+/// never a tick failure.
+fn sweep_hourly(state_dir: &Path, root: Option<&Path>, cadence: Cadence) {
+    use relais::programme::sweep_spawn::{self, Started};
+    if !sweep_spawn::claim_due(state_dir, now_unix(), cadence) {
+        return;
+    }
+    // A sweep that still runs keeps every worktree anyway: skip the reap.
+    if !sweep_spawn::alive(state_dir) {
+        let reaped = super::reap::reap_with(&super::reap::ReapArgs {
+            slug: None,
+            dir: None,
+            root,
+            effects: Effects::Write,
+            format: Format::Text,
+        });
+        match reaped {
+            Ok(CliOutcome::Accepted) => {}
+            Ok(other) => eprintln!(
+                "relais: reap --all ended with exit {}",
+                crate::cli::outcome::exit_code(&other)
+            ),
+            Err(error) => eprintln!("relais: reap --all failed: {error}"),
+        }
+    }
+    let Some(script) = sweep_spawn::script() else {
+        eprintln!("relais: sweep not started: HOME is not set; set RELAIS_SWEEP_SCRIPT");
+        return;
+    };
+    match sweep_spawn::start(state_dir, &script, "python3") {
+        Started::Skipped(why) => eprintln!("relais: sweep not started: {why}"),
+        Started::Spawned(pid) => eprintln!(
+            "relais: sweep started (pid {pid}); see sweep.log in the orchestrator directory"
+        ),
+        Started::Running => {}
     }
 }
 
@@ -1758,6 +1893,7 @@ mod tests {
             over: Vec::new(),
             done: BTreeSet::new(),
             launched: 0,
+            disk_low: None,
             budget: PassBudget::default(),
             report: &mut report,
         };
@@ -1849,6 +1985,7 @@ mod tests {
             over: Vec::new(),
             done: BTreeSet::new(),
             launched: 0,
+            disk_low: None,
             budget: PassBudget {
                 day: "2026-12-08".into(),
                 step,
@@ -1870,6 +2007,80 @@ mod tests {
             .chain((pending > 0).then(|| json!({"kind": "pending_event"})))
             .collect();
         (relais.calls.into_inner(), events, store)
+    }
+
+    /// The calls one `steps` run makes with the disk `low` or not, and why
+    /// the report says it skipped.
+    fn steps_calls(
+        name: &str,
+        low: Option<relais::programme::disk_floor::Low>,
+    ) -> (Vec<String>, Option<String>) {
+        let temp = greenlift_core::test_support::short_temp_dir(name);
+        let state = temp.to_path_buf();
+        let relais = Recording {
+            launches: "[]".to_string(),
+            calls: RefCell::new(Vec::new()),
+        };
+        let interrupted = || false;
+        let mut report = Report::default();
+        let gate = relais::programme::gitgate::Gate::new(1);
+        let mut pass = Pass {
+            gate: &gate,
+            repo: "alpha".to_string(),
+            slug: "p",
+            dry_run: false,
+            relais: &relais,
+            interrupted: &interrupted,
+            state_dir: state.clone(),
+            own_dir: state.join("own"),
+            store_path: state.join("events.json"),
+            events: Store::default(),
+            pass_session: "pass".to_string(),
+            dir_arg: "d".to_string(),
+            now: 0,
+            open: ["t1"].map(str::to_string).into(),
+            closed: BTreeSet::new(),
+            titles: BTreeMap::new(),
+            status: Some(MapStatus::Approved),
+            running: BTreeSet::new(),
+            evented: BTreeSet::new(),
+            listed: BTreeSet::new(),
+            pending: Vec::new(),
+            ready: Vec::new(),
+            unlaunched: BTreeSet::new(),
+            over: Vec::new(),
+            done: BTreeSet::new(),
+            launched: 0,
+            disk_low: low,
+            budget: PassBudget::default(),
+            report: &mut report,
+        };
+        pass.steps(&state).expect("the pass runs");
+        let skipped = pass.report.skipped.clone();
+        let names = relais
+            .calls
+            .into_inner()
+            .iter()
+            .map(|call| call.get(1).cloned().unwrap_or_default())
+            .collect();
+        (names, skipped)
+    }
+
+    #[test]
+    fn under_the_floor_a_pass_reads_launches_but_reads_no_frontier_and_starts_nothing() {
+        let low = relais::programme::disk_floor::Low {
+            mount: "/".into(),
+            free: 5 << 30,
+            floor: 20 << 30,
+        };
+        let (calls, skipped) = steps_calls("floor-low", Some(low));
+        assert_eq!(calls, ["launches"]);
+        assert!(skipped
+            .expect("skipped")
+            .starts_with("disk low: 5.0 GiB free under the 20.0 GiB floor on /"));
+        let (calls, skipped) = steps_calls("floor-ok", None);
+        assert!(calls.contains(&"frontier".to_string()), "{calls:?}");
+        assert_eq!(skipped, None);
     }
 
     /// Starts no process: keeps each brief it was handed.
@@ -1964,6 +2175,7 @@ mod tests {
             over: Vec::new(),
             done: BTreeSet::new(),
             launched: 0,
+            disk_low: None,
             budget: PassBudget {
                 day: "2026-12-11".into(),
                 step: budget::Step::default(),

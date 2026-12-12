@@ -1,0 +1,1113 @@
+//! The fold-time worktree removal (t42): a closed ticket's `prog/<slug>/<id>`
+//! worktree goes once its work is on `origin/<base>`.
+//!
+//! The gates are the content and local gates of
+//! `~/.claude/skills/worktree-sweep/sweep.py`: a clean tree, HEAD (or its
+//! squashed content) on origin, no process inside, never `--force`. Two of
+//! sweep.py's gates are dropped on purpose: the idle-hours guard (a closed
+//! ticket with no running launch has ended) and the release-tag gate (about
+//! deployment, not about losing work). A probe that cannot answer is
+//! UNKNOWN and never removes. Removals are written to sweep.py's own
+//! `removing.jsonl` and `removed.jsonl`, so its process stop sees them.
+//!
+//! Every external command goes through [`Runner`], so tests stub the
+//! processes; the git cases of the tests run on real temporary repositories.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use greenlift_core::procs::{run_with_timeout, Ended};
+use serde_json::json;
+
+use super::Effects;
+
+/// What a probe printed, or why it could not run.
+pub struct Out {
+    pub code: i32,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+/// Runs one external command with a wall timeout; `Err` is a spawn failure
+/// or a timeout.
+pub trait Runner {
+    fn run(&self, program: &str, args: &[&str], cwd: &Path, wall: Duration) -> Result<Out, String>;
+}
+
+/// The real processes.
+pub struct Real;
+
+impl Runner for Real {
+    fn run(&self, program: &str, args: &[&str], cwd: &Path, wall: Duration) -> Result<Out, String> {
+        let mut command = std::process::Command::new(program);
+        command.args(args).current_dir(cwd);
+        let end = run_with_timeout(command, wall, None, None).map_err(|e| format!("{e:?}"))?;
+        match end.ended {
+            Ended::Exited(code) => Ok(Out {
+                code,
+                stdout: end.stdout,
+                stderr: end.stderr,
+            }),
+            other => Err(other.describe()),
+        }
+    }
+}
+
+const FETCH_WALL: Duration = Duration::from_secs(60);
+const PROBE_WALL: Duration = Duration::from_secs(20);
+/// `git worktree remove` has no timeout in sweep.py: a killed git half
+/// deletes the tree. An hour stands for "none" here.
+const REMOVE_WALL: Duration = Duration::from_secs(3600);
+/// Removals one pass makes; the rest are reported `deferred`.
+pub const MAX_REMOVALS: usize = 5;
+
+/// One entry of `git worktree list --porcelain`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Worktree {
+    pub path: PathBuf,
+    pub branch: Option<String>,
+    pub locked: bool,
+    pub prunable: bool,
+}
+
+/// The worktrees `git worktree list --porcelain` printed, main first.
+pub fn parse_worktrees(text: &str) -> Vec<Worktree> {
+    let mut all: Vec<Worktree> = Vec::new();
+    for line in text.lines() {
+        if let Some(path) = line.strip_prefix("worktree ") {
+            all.push(Worktree {
+                path: PathBuf::from(path),
+                branch: None,
+                locked: false,
+                prunable: false,
+            });
+        } else if let Some(last) = all.last_mut() {
+            if let Some(branch) = line.strip_prefix("branch ") {
+                last.branch = Some(branch.to_string());
+            } else if line == "locked" || line.starts_with("locked ") {
+                last.locked = true;
+            } else if line == "prunable" || line.starts_with("prunable ") {
+                last.prunable = true;
+            }
+        }
+    }
+    all
+}
+
+/// What became of one worktree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Verdict {
+    Removed(u64),
+    Would(u64),
+    Kept(String),
+    /// A probe could not answer: kept, and the pass exits 1.
+    Unknown(String),
+    /// The removal itself failed: kept, and the pass exits 1.
+    Failed(String),
+    Deferred,
+}
+
+/// One worktree's line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub branch: String,
+    pub path: PathBuf,
+    pub verdict: Verdict,
+}
+
+impl Entry {
+    /// The report lines: the verdict, then the path indented.
+    pub fn lines(&self) -> Vec<String> {
+        let head = match &self.verdict {
+            Verdict::Removed(bytes) => format!(
+                "removed {} {}",
+                self.branch,
+                super::disk_floor::human(*bytes)
+            ),
+            Verdict::Would(bytes) => format!(
+                "would remove {} {}",
+                self.branch,
+                super::disk_floor::human(*bytes)
+            ),
+            Verdict::Kept(why) | Verdict::Failed(why) => {
+                format!("kept {}: {why}", self.branch)
+            }
+            Verdict::Unknown(why) => format!("kept {}: UNKNOWN: {why}", self.branch),
+            Verdict::Deferred => format!("kept {}: deferred to the next pass", self.branch),
+        };
+        vec![head, format!("  {}", self.path.display())]
+    }
+
+    pub fn json(&self) -> serde_json::Value {
+        let (outcome, bytes, why) = match &self.verdict {
+            Verdict::Removed(size) => ("removed", Some(*size), None),
+            Verdict::Would(size) => ("would_remove", Some(*size), None),
+            Verdict::Kept(reason) => ("kept", None, Some(reason.clone())),
+            Verdict::Unknown(reason) => ("unknown", None, Some(reason.clone())),
+            Verdict::Failed(reason) => ("failed", None, Some(reason.clone())),
+            Verdict::Deferred => ("deferred", None, None),
+        };
+        json!({"branch": self.branch, "path": self.path, "result": outcome, "bytes": bytes, "reason": why})
+    }
+}
+
+/// What one reap pass did.
+#[derive(Debug, Default)]
+pub struct Reaped {
+    pub entries: Vec<Entry>,
+    /// A line for the whole pass (busy, sweep running) instead of entries.
+    pub note: Option<String>,
+}
+
+impl Reaped {
+    pub fn freed(&self) -> u64 {
+        self.entries
+            .iter()
+            .map(|entry| match entry.verdict {
+                Verdict::Removed(size) | Verdict::Would(size) => size,
+                Verdict::Kept(_) | Verdict::Unknown(_) | Verdict::Failed(_) | Verdict::Deferred => {
+                    0
+                }
+            })
+            .sum()
+    }
+
+    pub fn removed(&self) -> usize {
+        self.entries
+            .iter()
+            .filter(|e| matches!(e.verdict, Verdict::Removed(_) | Verdict::Would(_)))
+            .count()
+    }
+
+    /// True when the pass could not look (an UNKNOWN note) at all.
+    pub fn note_is_unknown(&self) -> bool {
+        self.note
+            .as_deref()
+            .is_some_and(|note| note.starts_with("UNKNOWN"))
+    }
+
+    /// True when a gate read UNKNOWN or a removal failed.
+    pub fn troubled(&self) -> bool {
+        self.entries
+            .iter()
+            .any(|e| matches!(e.verdict, Verdict::Unknown(_) | Verdict::Failed(_)))
+    }
+
+    /// The closing line of a report.
+    pub fn summary(&self) -> String {
+        format!(
+            "reap: {} removed ({} freed), {} kept",
+            self.removed(),
+            super::disk_floor::human(self.freed()),
+            self.entries.len() - self.removed()
+        )
+    }
+}
+
+/// What a pass asks of the reaper.
+pub struct Request<'a> {
+    /// A checkout of the map's repository.
+    pub repo_dir: &'a Path,
+    pub slug: &'a str,
+    /// Tickets that read closed and have no running launch.
+    pub reapable: &'a BTreeSet<String>,
+    pub effects: super::Effects,
+    /// A signal asked the pass to stop: the rest is `deferred`.
+    pub interrupted: &'a dyn Fn() -> bool,
+    /// Where `removed.jsonl` and `removing.jsonl` live.
+    pub sweep_dir: &'a Path,
+    /// Where `reap.lock` lives (`<state>/orchestrator`).
+    pub lock_dir: &'a Path,
+    /// The hourly sweep is running: keep everything.
+    pub sweep_running: bool,
+    pub max_removals: usize,
+}
+
+/// `~/.claude/worktree-sweep`, sweep.py's state directory.
+pub fn default_sweep_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".claude/worktree-sweep"))
+}
+
+fn real(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+fn now_secs() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |elapsed| elapsed.as_secs_f64())
+}
+
+/// One O_APPEND write of one line, as sweep.py's `_append_line`.
+fn append(file: &Path, record: &serde_json::Value) -> std::io::Result<()> {
+    use std::io::Write;
+    if let Some(parent) = file.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut handle = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(file)?;
+    handle.write_all(format!("{record}\n").as_bytes())
+}
+
+/// Process ids with a working directory under `root`, from one `lsof`:
+/// `Ok(vec![])` when none, `Err` when lsof could not tell.
+fn busy_pids(runner: &dyn Runner, cwd: &Path) -> Result<Vec<(u32, PathBuf)>, String> {
+    let answer = runner
+        .run("lsof", &["-a", "-d", "cwd", "-Fpn"], cwd, PROBE_WALL)
+        .map_err(|cause| format!("lsof: {cause}"))?;
+    // Exit 1 with nothing on either stream is lsof's "found none".
+    let none = answer.code == 1 && answer.stdout.is_empty() && answer.stderr.trim().is_empty();
+    if answer.code > 1 || (answer.code == 1 && !none) {
+        return Err(format!("lsof exit {}", answer.code));
+    }
+    let mut found = Vec::new();
+    let mut pid = None;
+    for line in answer.stdout.lines() {
+        if let Some(pid_text) = line.strip_prefix('p') {
+            pid = pid_text.parse::<u32>().ok();
+        } else if let (Some(path), Some(pid)) = (line.strip_prefix('n'), pid) {
+            found.push((pid, PathBuf::from(path)));
+        }
+    }
+    Ok(found)
+}
+
+fn inside(table: &[(u32, PathBuf)], path: &Path) -> Option<u32> {
+    let root = real(path);
+    table
+        .iter()
+        .find(|(_, cwd)| real(cwd).starts_with(&root))
+        .map(|(pid, _)| *pid)
+}
+
+fn git(runner: &dyn Runner, dir: &Path, args: &[&str], wall: Duration) -> Result<Out, String> {
+    runner
+        .run("git", args, dir, wall)
+        .map_err(|e| format!("git {}: {e}", args.first().copied().unwrap_or("")))
+}
+
+/// How a worktree fared at the gates.
+enum Gate {
+    Pass,
+    Keep(String),
+    Unknown(String),
+}
+
+fn unknown(why: String) -> Gate {
+    Gate::Unknown(why)
+}
+
+/// The local gates that are re-run right before a removal.
+fn local_gates(runner: &dyn Runner, wt: &Worktree, table: &[(u32, PathBuf)]) -> Gate {
+    let status = match git(
+        runner,
+        &wt.path,
+        &["status", "--porcelain", "--untracked-files=all"],
+        PROBE_WALL,
+    ) {
+        Ok(out) if out.code == 0 => out.stdout,
+        Ok(out) => return unknown(format!("git status exit {}", out.code)),
+        Err(e) => return unknown(e),
+    };
+    let changes = status.lines().count();
+    if changes > 0 {
+        return Gate::Keep(format!("dirty: {changes} change(s)"));
+    }
+    if let Some(pid) = inside(table, &wt.path) {
+        return Gate::Keep(format!("in use by pid {pid}"));
+    }
+    Gate::Pass
+}
+
+fn content_gate(runner: &dyn Runner, wt: &Worktree, base: &str) -> Gate {
+    let head = match git(runner, &wt.path, &["rev-parse", "HEAD"], PROBE_WALL) {
+        Ok(out) if out.code == 0 => out.stdout.trim().to_string(),
+        Ok(out) => return unknown(format!("git rev-parse exit {}", out.code)),
+        Err(e) => return unknown(e),
+    };
+    match git(
+        runner,
+        &wt.path,
+        &["merge-base", "--is-ancestor", "HEAD", base],
+        PROBE_WALL,
+    ) {
+        Ok(out) if out.code == 0 => return Gate::Pass,
+        Ok(out) if out.code == 1 => {}
+        Ok(out) => return unknown(format!("git merge-base exit {}", out.code)),
+        Err(e) => return unknown(e),
+    }
+    let not_on = || {
+        Gate::Keep(format!(
+            "HEAD {} not on {base}",
+            head.chars().take(9).collect::<String>()
+        ))
+    };
+    // A squash or rebase merge puts the content on base under another sha:
+    // merging HEAD into base changes nothing.
+    let merge = git(
+        runner,
+        &wt.path,
+        &["merge-tree", "--write-tree", base, "HEAD"],
+        PROBE_WALL,
+    );
+    let base_tree = git(
+        runner,
+        &wt.path,
+        &["rev-parse", &format!("{base}^{{tree}}")],
+        PROBE_WALL,
+    );
+    match (merge, base_tree) {
+        (Ok(merge), Ok(tree)) if merge.code == 0 && tree.code == 0 => {
+            if merge.stdout.lines().next().map(str::trim) == Some(tree.stdout.trim()) {
+                Gate::Pass
+            } else {
+                not_on()
+            }
+        }
+        // A conflict is an answer: not merged.
+        (Ok(merge), Ok(tree)) if merge.code == 1 && tree.code == 0 => not_on(),
+        (Ok(merge), _) if merge.code > 1 => unknown(format!("git merge-tree exit {}", merge.code)),
+        (Err(cause), _) | (_, Err(cause)) => unknown(cause),
+        _ => unknown("git merge-tree gave no answer".into()),
+    }
+}
+
+fn owns_toplevel(runner: &dyn Runner, wt: &Worktree) -> bool {
+    wt.path.join(".git").is_file()
+        && git(
+            runner,
+            &wt.path,
+            &["rev-parse", "--show-toplevel"],
+            PROBE_WALL,
+        )
+        .ok()
+        .filter(|out| out.code == 0)
+        .is_some_and(|out| real(Path::new(out.stdout.trim())) == real(&wt.path))
+}
+
+fn base_of(runner: &dyn Runner, repo: &Path) -> String {
+    git(
+        runner,
+        repo,
+        &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+        PROBE_WALL,
+    )
+    .ok()
+    .filter(|out| out.code == 0)
+    .map(|out| out.stdout.trim().to_string())
+    .filter(|name| name.starts_with("origin/"))
+    .unwrap_or_else(|| "origin/main".into())
+}
+
+/// One entry per worktree of `mine`, all kept for the same reason.
+fn kept_all(mine: &[(String, Worktree)], verdict: fn(String) -> Verdict, why: &str) -> Vec<Entry> {
+    mine.iter()
+        .map(|(branch, wt)| Entry {
+            branch: branch.clone(),
+            path: wt.path.clone(),
+            verdict: verdict(why.to_string()),
+        })
+        .collect()
+}
+
+/// Removes the closed tickets' worktrees that pass every gate.
+pub fn reap(request: &Request<'_>, runner: &dyn Runner) -> Reaped {
+    let mut reaped = Reaped::default();
+    let listed = match git(
+        runner,
+        request.repo_dir,
+        &["worktree", "list", "--porcelain"],
+        PROBE_WALL,
+    ) {
+        Ok(out) if out.code == 0 => parse_worktrees(&out.stdout),
+        Ok(out) => {
+            reaped.note = Some(format!("UNKNOWN: git worktree list exit {}", out.code));
+            return reaped;
+        }
+        Err(cause) => {
+            reaped.note = Some(format!("UNKNOWN: {cause}"));
+            return reaped;
+        }
+    };
+    let prefix = format!("refs/heads/prog/{}/", request.slug);
+    let mut mine: Vec<(String, Worktree)> = Vec::new();
+    for wt in listed.iter().skip(1) {
+        let Some(branch) = &wt.branch else { continue };
+        let Some(id) = branch.strip_prefix(&prefix) else {
+            continue;
+        };
+        if request.reapable.contains(id) {
+            mine.push((
+                branch.trim_start_matches("refs/heads/").to_string(),
+                wt.clone(),
+            ));
+        }
+    }
+    if mine.is_empty() {
+        return reaped;
+    }
+    if request.sweep_running {
+        reaped.entries = kept_all(&mine, Verdict::Kept, "sweep running");
+        return reaped;
+    }
+    let _lock = match request.effects {
+        Effects::DryRun => None,
+        Effects::Write => {
+            let path = request.lock_dir.join("reap.lock");
+            if let Err(cause) = std::fs::create_dir_all(request.lock_dir) {
+                reaped.note = Some(format!("UNKNOWN: {}: {cause}", request.lock_dir.display()));
+                return reaped;
+            }
+            match greenlift_core::procs::LockFile::try_acquire_private(&path) {
+                Ok(Some(lock)) => Some(lock),
+                Ok(None) => {
+                    reaped.note = Some("reap busy".into());
+                    return reaped;
+                }
+                Err(cause) => {
+                    reaped.note = Some(format!("UNKNOWN: reap.lock: {cause}"));
+                    return reaped;
+                }
+            }
+        }
+    };
+    match git(runner, request.repo_dir, &["fetch", "origin"], FETCH_WALL) {
+        Ok(out) if out.code == 0 => {}
+        Ok(_) | Err(_) => {
+            reaped.entries = kept_all(&mine, Verdict::Unknown, "fetch failed");
+            return reaped;
+        }
+    }
+    let base = base_of(runner, request.repo_dir);
+    let table = match busy_pids(runner, request.repo_dir) {
+        Ok(table) => table,
+        Err(why) => {
+            reaped.entries = kept_all(&mine, Verdict::Unknown, &why);
+            return reaped;
+        }
+    };
+    let mut removals = 0;
+    for (branch, wt) in mine {
+        let verdict = if (request.interrupted)() {
+            Verdict::Deferred
+        } else {
+            decide(request, runner, &wt, &base, &table, removals)
+        };
+        if matches!(
+            verdict,
+            Verdict::Removed(_) | Verdict::Would(_) | Verdict::Failed(_)
+        ) {
+            removals += 1;
+        }
+        reaped.entries.push(Entry {
+            branch,
+            path: wt.path.clone(),
+            verdict,
+        });
+    }
+    reaped
+}
+
+fn decide(
+    request: &Request<'_>,
+    runner: &dyn Runner,
+    wt: &Worktree,
+    base: &str,
+    table: &[(u32, PathBuf)],
+    removals_so_far: usize,
+) -> Verdict {
+    let kept = |gate: Gate| match gate {
+        Gate::Pass => None,
+        Gate::Keep(why) => Some(Verdict::Kept(why)),
+        Gate::Unknown(why) => Some(Verdict::Unknown(why)),
+    };
+    if wt.locked {
+        return Verdict::Kept("locked".into());
+    }
+    if wt.prunable || !wt.path.exists() {
+        return Verdict::Kept("prunable".into());
+    }
+    if wt.path.join(".no-sweep").exists() {
+        return Verdict::Kept("opted out (.no-sweep)".into());
+    }
+    if !owns_toplevel(runner, wt) {
+        return Verdict::Kept("not its own top level".into());
+    }
+    if let Some(verdict) = kept(local_gates(runner, wt, table)) {
+        return verdict;
+    }
+    if let Some(verdict) = kept(content_gate(runner, wt, base)) {
+        return verdict;
+    }
+    if removals_so_far >= request.max_removals {
+        return Verdict::Deferred;
+    }
+    let bytes = greenlift_core::disk::tree_bytes(&wt.path);
+    if request.effects == Effects::DryRun {
+        return Verdict::Would(bytes);
+    }
+    // A fresh look right before the removal; a probe that cannot answer
+    // here keeps the worktree, as it does at the first look.
+    let fresh = match busy_pids(runner, &wt.path) {
+        Ok(fresh) => fresh,
+        Err(why) => return Verdict::Unknown(why),
+    };
+    if let Some(verdict) = kept(local_gates(runner, wt, &fresh)) {
+        return verdict;
+    }
+    remove(request, runner, wt, bytes)
+}
+
+fn remove(request: &Request<'_>, runner: &dyn Runner, wt: &Worktree, bytes: u64) -> Verdict {
+    let path = real(&wt.path);
+    let primary = real(request.repo_dir);
+    let head = git(runner, &wt.path, &["rev-parse", "HEAD"], PROBE_WALL)
+        .ok()
+        .map(|out| out.stdout.trim().to_string())
+        .unwrap_or_default();
+    let ticket = wt
+        .branch
+        .as_deref()
+        .and_then(|branch| branch.rsplit('/').next())
+        .unwrap_or_default();
+    // sweep.py's order: removed.jsonl, then removing.jsonl, then git.
+    let removed = json!({
+        "path": path, "primary": primary, "time": now_secs(),
+        "branch": wt.branch, "ticket": ticket, "programme": request.slug, "by": "relais",
+    });
+    if append(&request.sweep_dir.join("removed.jsonl"), &removed).is_err() {
+        return Verdict::Failed("could not record the removal in removed.jsonl".into());
+    }
+    let attempt = json!({"path": path, "primary": primary, "head": head, "time": now_secs()});
+    let removing = request.sweep_dir.join("removing.jsonl");
+    if append(&removing, &attempt).is_err() {
+        return Verdict::Failed("could not record the removal in removing.jsonl".into());
+    }
+    let cleared = || {
+        let line = json!({"path": path, "cleared": true, "time": now_secs()});
+        if let Err(cause) = append(&removing, &line) {
+            eprintln!(
+                "relais: reap: could not clear the attempt on {}: {cause}",
+                path.display()
+            );
+        }
+    };
+    // A failed watch-del is ignored, as sweep.py ignores it (it logs only).
+    let watch_del = runner.run(
+        "watchman",
+        &["watch-del", &path.to_string_lossy()],
+        request.repo_dir,
+        Duration::from_secs(30),
+    );
+    drop(watch_del);
+    match git(
+        runner,
+        request.repo_dir,
+        &["worktree", "remove", &wt.path.to_string_lossy()],
+        REMOVE_WALL,
+    ) {
+        Ok(out) if out.code == 0 => Verdict::Removed(bytes),
+        Ok(out) => {
+            cleared();
+            let first = out.stderr.lines().next().unwrap_or("").trim().to_string();
+            Verdict::Failed(format!("git worktree remove exit {}: {first}", out.code))
+        }
+        Err(cause) => {
+            cleared();
+            Verdict::Failed(cause)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sh(dir: &Path, args: &[&str]) -> String {
+        let out = std::process::Command::new("git")
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+            ])
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .expect("git runs");
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
+    /// An origin, a clone on `main` holding one commit, and a sweep dir.
+    struct World {
+        root: PathBuf,
+        clone: PathBuf,
+        sweep: PathBuf,
+        lock: PathBuf,
+    }
+
+    fn world(name: &str) -> World {
+        let root =
+            real(&std::env::temp_dir().join(format!("relais-reap-{name}-{}", std::process::id())));
+        let _ = std::fs::remove_dir_all(&root); // a fresh scratch: absence is fine
+        std::fs::create_dir_all(&root).expect("root");
+        let origin = root.join("origin.git");
+        let clone = root.join("clone");
+        sh(&root, &["init", "--bare", "-b", "main", "origin.git"]);
+        sh(&root, &["clone", origin.to_str().expect("utf8"), "clone"]);
+        sh(&clone, &["checkout", "-B", "main"]);
+        std::fs::write(clone.join("a.txt"), "a\n").expect("write");
+        sh(&clone, &["add", "a.txt"]);
+        sh(&clone, &["commit", "-m", "a"]);
+        sh(&clone, &["push", "-u", "origin", "main"]);
+        sh(&clone, &["remote", "set-head", "origin", "main"]);
+        World {
+            sweep: root.join("sweep"),
+            lock: root.join("lock"),
+            root,
+            clone,
+        }
+    }
+
+    impl World {
+        /// A worktree on `prog/p/<id>` at origin/main.
+        fn worktree(&self, id: &str) -> PathBuf {
+            let path = self.root.join(format!("wt-{id}"));
+            sh(
+                &self.clone,
+                &[
+                    "worktree",
+                    "add",
+                    "--no-track",
+                    "-b",
+                    &format!("prog/p/{id}"),
+                    path.to_str().expect("utf8"),
+                    "origin/main",
+                ],
+            );
+            real(&path)
+        }
+
+        fn request<'a>(&'a self, reapable: &'a BTreeSet<String>, effects: Effects) -> Request<'a> {
+            Request {
+                repo_dir: &self.clone,
+                slug: "p",
+                reapable,
+                effects,
+                interrupted: &|| false,
+                sweep_dir: &self.sweep,
+                lock_dir: &self.lock,
+                sweep_running: false,
+                max_removals: MAX_REMOVALS,
+            }
+        }
+
+        fn log(&self, name: &str) -> String {
+            std::fs::read_to_string(self.sweep.join(name)).unwrap_or_default()
+        }
+    }
+
+    fn ids(list: &[&str]) -> BTreeSet<String> {
+        list.iter().map(|id| (*id).to_string()).collect()
+    }
+
+    /// The real git, with the other probes stubbed.
+    #[derive(Default)]
+    struct Stub {
+        lsof: Option<Result<(i32, String, String), String>>,
+        fail_remove: bool,
+    }
+
+    impl Runner for Stub {
+        fn run(
+            &self,
+            program: &str,
+            args: &[&str],
+            cwd: &Path,
+            wall: Duration,
+        ) -> Result<Out, String> {
+            if program == "lsof" {
+                return match &self.lsof {
+                    Some(Ok((code, stdout, stderr))) => Ok(Out {
+                        code: *code,
+                        stdout: stdout.clone(),
+                        stderr: stderr.clone(),
+                    }),
+                    Some(Err(e)) => Err(e.clone()),
+                    None => Ok(Out {
+                        code: 1,
+                        stdout: String::new(),
+                        stderr: String::new(),
+                    }),
+                };
+            }
+            if program == "watchman" {
+                return Err("no watchman".into());
+            }
+            if self.fail_remove && args.starts_with(&["worktree", "remove"]) {
+                return Ok(Out {
+                    code: 1,
+                    stdout: String::new(),
+                    stderr: "refused\n".into(),
+                });
+            }
+            Real.run(program, args, cwd, wall)
+        }
+    }
+
+    fn only(reaped: &Reaped) -> &Verdict {
+        assert_eq!(reaped.entries.len(), 1, "{:?}", reaped.entries);
+        &reaped.entries[0].verdict
+    }
+
+    #[test]
+    fn a_merged_clean_worktree_is_removed_and_recorded() {
+        let fixture = world("merged");
+        let path = fixture.worktree("t1");
+        let reaped = reap(
+            &fixture.request(&ids(&["t1"]), Effects::Write),
+            &Stub::default(),
+        );
+        assert!(
+            matches!(only(&reaped), Verdict::Removed(_)),
+            "{:?}",
+            reaped.entries
+        );
+        assert!(!path.exists());
+        assert!(fixture
+            .log("removed.jsonl")
+            .contains(&path.to_string_lossy().to_string()));
+        assert!(fixture.log("removed.jsonl").contains("\"by\":\"relais\""));
+        assert!(fixture.log("removed.jsonl").contains("\"ticket\":\"t1\""));
+        assert!(fixture.log("removed.jsonl").contains("\"programme\":\"p\""));
+        assert!(fixture.log("removing.jsonl").contains("\"head\""));
+        assert_eq!(reaped.entries[0].branch, "prog/p/t1");
+        assert!(reaped.summary().starts_with("reap: 1 removed ("));
+    }
+
+    #[test]
+    fn a_squash_merged_branch_is_removed() {
+        let fixture = world("squash");
+        let path = fixture.worktree("t1");
+        std::fs::write(path.join("b.txt"), "b\n").expect("write");
+        sh(&path, &["add", "b.txt"]);
+        sh(&path, &["commit", "-m", "work"]);
+        // The same content reaches origin/main under another commit.
+        std::fs::write(fixture.clone.join("b.txt"), "b\n").expect("write");
+        sh(&fixture.clone, &["add", "b.txt"]);
+        sh(&fixture.clone, &["commit", "-m", "squash"]);
+        sh(&fixture.clone, &["push", "origin", "main"]);
+        let reaped = reap(
+            &fixture.request(&ids(&["t1"]), Effects::Write),
+            &Stub::default(),
+        );
+        assert!(
+            matches!(only(&reaped), Verdict::Removed(_)),
+            "{:?}",
+            reaped.entries
+        );
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn an_unpushed_commit_keeps_the_worktree() {
+        let fixture = world("unpushed");
+        let path = fixture.worktree("t1");
+        std::fs::write(path.join("c.txt"), "c\n").expect("write");
+        sh(&path, &["add", "c.txt"]);
+        sh(&path, &["commit", "-m", "mine"]);
+        let reaped = reap(
+            &fixture.request(&ids(&["t1"]), Effects::Write),
+            &Stub::default(),
+        );
+        assert!(
+            matches!(only(&reaped), Verdict::Kept(why) if why.contains("not on origin/main")),
+            "{:?}",
+            reaped.entries
+        );
+        assert!(path.exists());
+        assert!(fixture.log("removed.jsonl").is_empty());
+    }
+
+    #[test]
+    fn a_dirty_tree_and_an_untracked_file_each_keep_it() {
+        let fixture = world("dirty");
+        let path = fixture.worktree("t1");
+        std::fs::write(path.join("untracked.txt"), "x").expect("write");
+        let reaped = reap(
+            &fixture.request(&ids(&["t1"]), Effects::Write),
+            &Stub::default(),
+        );
+        assert!(matches!(only(&reaped), Verdict::Kept(why) if why == "dirty: 1 change(s)"));
+        std::fs::remove_file(path.join("untracked.txt")).expect("rm");
+        std::fs::write(path.join("a.txt"), "changed\n").expect("write");
+        let reaped = reap(
+            &fixture.request(&ids(&["t1"]), Effects::Write),
+            &Stub::default(),
+        );
+        assert!(matches!(only(&reaped), Verdict::Kept(why) if why.starts_with("dirty")));
+        assert!(path.exists());
+    }
+
+    #[test]
+    fn a_fetch_failure_is_unknown_and_removes_nothing() {
+        let fixture = world("fetch");
+        let path = fixture.worktree("t1");
+        sh(
+            &fixture.clone,
+            &["remote", "set-url", "origin", "/nonexistent/origin.git"],
+        );
+        let reaped = reap(
+            &fixture.request(&ids(&["t1"]), Effects::Write),
+            &Stub::default(),
+        );
+        assert!(matches!(only(&reaped), Verdict::Unknown(why) if why.contains("fetch failed")));
+        assert!(reaped.troubled());
+        assert!(path.exists());
+    }
+
+    #[test]
+    fn a_process_in_the_worktree_keeps_it_and_a_lsof_failure_is_unknown() {
+        let fixture = world("lsof");
+        let path = fixture.worktree("t1");
+        let inside = Stub {
+            lsof: Some(Ok((
+                0,
+                format!("p4242\nn{}/src\n", path.display()),
+                String::new(),
+            ))),
+            ..Stub::default()
+        };
+        let reaped = reap(&fixture.request(&ids(&["t1"]), Effects::Write), &inside);
+        assert!(matches!(only(&reaped), Verdict::Kept(why) if why == "in use by pid 4242"));
+        for lsof in [
+            Some(Err("timed out".to_string())),
+            Some(Ok((2, String::new(), "boom".to_string()))),
+            Some(Ok((1, String::new(), "warning".to_string()))),
+        ] {
+            let broken = Stub {
+                lsof,
+                ..Stub::default()
+            };
+            let reaped = reap(&fixture.request(&ids(&["t1"]), Effects::Write), &broken);
+            assert!(matches!(only(&reaped), Verdict::Unknown(why) if why.contains("lsof")));
+        }
+        assert!(path.exists());
+    }
+
+    #[test]
+    fn open_tickets_locks_and_opt_outs_keep_theirs() {
+        let fixture = world("kept");
+        let open = fixture.worktree("t1");
+        let optout = fixture.worktree("t2");
+        std::fs::write(optout.join(".no-sweep"), "").expect("write");
+        let locked = fixture.worktree("t3");
+        sh(
+            &fixture.clone,
+            &["worktree", "lock", locked.to_str().expect("utf8")],
+        );
+        // t1 is not reapable (open or running): not even listed.
+        let reaped = reap(
+            &fixture.request(&ids(&["t2", "t3"]), Effects::Write),
+            &Stub::default(),
+        );
+        assert_eq!(reaped.entries.len(), 2);
+        let why = |branch: &str| match &reaped
+            .entries
+            .iter()
+            .find(|e| e.branch == branch)
+            .expect("entry")
+            .verdict
+        {
+            Verdict::Kept(why) => why.clone(),
+            other => panic!("{other:?}"),
+        };
+        assert!(why("prog/p/t2").contains(".no-sweep"));
+        assert_eq!(why("prog/p/t3"), "locked");
+        assert!(open.exists() && optout.exists() && locked.exists());
+    }
+
+    #[test]
+    fn a_dry_run_writes_nothing_and_says_would() {
+        let fixture = world("dry");
+        let path = fixture.worktree("t1");
+        let reaped = reap(
+            &fixture.request(&ids(&["t1"]), Effects::DryRun),
+            &Stub::default(),
+        );
+        assert!(matches!(only(&reaped), Verdict::Would(_)));
+        assert!(reaped.entries[0].lines()[0].starts_with("would remove prog/p/t1 "));
+        assert!(path.exists());
+        assert!(
+            fixture.log("removed.jsonl").is_empty() && fixture.log("removing.jsonl").is_empty()
+        );
+        assert!(!fixture.lock.join("reap.lock").exists());
+    }
+
+    #[test]
+    fn a_refused_removal_writes_a_cleared_line_and_keeps_the_worktree() {
+        let fixture = world("refused");
+        let path = fixture.worktree("t1");
+        let stub = Stub {
+            fail_remove: true,
+            ..Stub::default()
+        };
+        let reaped = reap(&fixture.request(&ids(&["t1"]), Effects::Write), &stub);
+        assert!(matches!(only(&reaped), Verdict::Failed(why) if why.contains("refused")));
+        assert!(path.exists());
+        assert!(fixture.log("removing.jsonl").contains("\"cleared\":true"));
+    }
+
+    #[test]
+    fn a_held_lock_skips_and_a_running_sweep_keeps_everything() {
+        let fixture = world("lock");
+        fixture.worktree("t1");
+        std::fs::create_dir_all(&fixture.lock).expect("dir");
+        let _held =
+            greenlift_core::procs::LockFile::try_acquire_private(&fixture.lock.join("reap.lock"))
+                .expect("lock")
+                .expect("free");
+        let reaped = reap(
+            &fixture.request(&ids(&["t1"]), Effects::Write),
+            &Stub::default(),
+        );
+        assert_eq!(reaped.note.as_deref(), Some("reap busy"));
+        let one = ids(&["t1"]);
+        let mut request = fixture.request(&one, Effects::Write);
+        request.sweep_running = true;
+        let reaped = reap(&request, &Stub::default());
+        assert!(matches!(only(&reaped), Verdict::Kept(why) if why == "sweep running"));
+    }
+
+    #[test]
+    fn removals_per_pass_are_capped() {
+        let fixture = world("cap");
+        for n in 0..3 {
+            fixture.worktree(&format!("t{n}"));
+        }
+        let three = ids(&["t0", "t1", "t2"]);
+        let mut request = fixture.request(&three, Effects::Write);
+        request.max_removals = 2;
+        let reaped = reap(&request, &Stub::default());
+        let removed = reaped
+            .entries
+            .iter()
+            .filter(|e| matches!(e.verdict, Verdict::Removed(_)))
+            .count();
+        let deferred = reaped
+            .entries
+            .iter()
+            .filter(|e| e.verdict == Verdict::Deferred)
+            .count();
+        assert_eq!((removed, deferred), (2, 1));
+    }
+
+    /// Answers the first lsof call with none and every later one with a failure.
+    struct LsofFailsSecond {
+        calls: std::cell::Cell<u32>,
+    }
+
+    impl Runner for LsofFailsSecond {
+        fn run(
+            &self,
+            program: &str,
+            args: &[&str],
+            cwd: &Path,
+            wall: Duration,
+        ) -> Result<Out, String> {
+            if program == "lsof" {
+                self.calls.set(self.calls.get() + 1);
+                return if self.calls.get() == 1 {
+                    Ok(Out {
+                        code: 1,
+                        stdout: String::new(),
+                        stderr: String::new(),
+                    })
+                } else {
+                    Err("timed out".into())
+                };
+            }
+            Stub::default().run(program, args, cwd, wall)
+        }
+    }
+
+    #[test]
+    fn an_lsof_failure_at_the_last_look_keeps_the_worktree_and_records_nothing() {
+        let fixture = world("lsof-second");
+        let path = fixture.worktree("t1");
+        let flaky = LsofFailsSecond {
+            calls: std::cell::Cell::new(0),
+        };
+        let reaped = reap(&fixture.request(&ids(&["t1"]), Effects::Write), &flaky);
+        assert!(
+            matches!(only(&reaped), Verdict::Unknown(why) if why.contains("lsof")),
+            "{:?}",
+            reaped.entries
+        );
+        assert!(path.exists());
+        assert!(fixture.log("removed.jsonl").is_empty());
+    }
+
+    #[test]
+    fn a_signal_defers_the_rest() {
+        let fixture = world("signal");
+        let path = fixture.worktree("t1");
+        let one = ids(&["t1"]);
+        let mut request = fixture.request(&one, Effects::Write);
+        request.interrupted = &|| true;
+        let reaped = reap(&request, &Stub::default());
+        assert_eq!(only(&reaped), &Verdict::Deferred);
+        assert!(path.exists());
+    }
+
+    #[test]
+    fn a_line_written_here_loads_in_sweep_py() {
+        let Some(script) = super::super::sweep_spawn::script() else {
+            eprintln!("skipped: HOME is not set");
+            return;
+        };
+        if !script.is_file()
+            || std::process::Command::new("python3")
+                .arg("--version")
+                .output()
+                .is_err()
+        {
+            eprintln!("skipped: python3 or {} is absent", script.display());
+            return;
+        }
+        let fixture = world("sweeppy");
+        let path = fixture.worktree("t1");
+        reap(
+            &fixture.request(&ids(&["t1"]), Effects::Write),
+            &Stub::default(),
+        );
+        let program = "import importlib.util,sys,pathlib\n\
+            spec=importlib.util.spec_from_file_location('sweep',sys.argv[1]);m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)\n\
+            m.REMOVED_FILE=pathlib.Path(sys.argv[2])/'removed.jsonl'\n\
+            print(sorted(str(p) for p in m.read_removed()))";
+        let out = std::process::Command::new("python3")
+            .args(["-I", "-c", program])
+            .arg(&script)
+            .arg(&fixture.sweep)
+            .output()
+            .expect("python runs");
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            text.contains(&path.to_string_lossy().to_string()),
+            "{text} {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}

@@ -9,6 +9,7 @@ pub mod analysis;
 pub mod budget;
 pub mod capacity;
 pub mod claim;
+pub mod disk_floor;
 pub mod drive;
 pub mod frontier;
 pub mod gitgate;
@@ -22,7 +23,9 @@ pub mod owner_record;
 pub mod parse;
 pub mod pause;
 pub mod plan_holder;
+pub mod reap;
 pub mod session_state;
+pub mod sweep_spawn;
 pub mod wants;
 pub mod watch;
 
@@ -46,4 +49,22 @@ where
         .name(WORKER_THREAD_NAME.into())
         .spawn_scoped(scope, work)
         .expect("failed to spawn thread")
+}
+
+/// Whether a tick or reap step writes what it decides, or only says it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Effects {
+    Write,
+    DryRun,
+}
+
+impl Effects {
+    /// What a `--dry-run` flag asks for.
+    pub const fn from_dry_run(dry_run: bool) -> Self {
+        if dry_run {
+            Self::DryRun
+        } else {
+            Self::Write
+        }
+    }
 }

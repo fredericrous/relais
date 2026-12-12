@@ -1,0 +1,1 @@
+`relais programme tick` removes a closed ticket's worktree once its work is on origin (`relais programme reap` runs that step alone), starts the worktree sweep about hourly, and under a free-space floor (`RELAIS_DISK_FLOOR_GIB`, default 20 GiB) starts and resumes nothing, runs no event model run, and pages once (fleet-orchestrator t42).
