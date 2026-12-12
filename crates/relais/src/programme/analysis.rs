@@ -21,6 +21,8 @@ pub enum Standing {
     InFlight {
         holder: Holder,
     },
+    /// Open and unblocked, but its `## Handoff` holds it (`held: <reason>`).
+    Held(String),
     Closed,
     OutOfScope,
 }
@@ -44,6 +46,7 @@ pub struct Counts {
     pub frontier: usize,
     pub blocked: usize,
     pub in_flight: usize,
+    pub held: usize,
     pub closed: usize,
     pub out_of_scope: usize,
 }
@@ -94,7 +97,10 @@ pub fn standings(
                             .cloned()
                             .collect();
                         if blockers.is_empty() {
-                            Standing::Frontier
+                            match &ticket.handoff_held {
+                                Some(reason) => Standing::Held(reason.clone()),
+                                None => Standing::Frontier,
+                            }
                         } else {
                             Standing::Blocked(blockers)
                         }
@@ -113,11 +119,12 @@ pub fn counts(standings: &BTreeMap<String, Standing>) -> Counts {
             Standing::Frontier => counts.frontier += 1,
             Standing::Blocked(_) => counts.blocked += 1,
             Standing::InFlight { .. } => counts.in_flight += 1,
+            Standing::Held(_) => counts.held += 1,
             Standing::Closed => counts.closed += 1,
             Standing::OutOfScope => counts.out_of_scope += 1,
         }
     }
-    counts.open = counts.frontier + counts.blocked + counts.in_flight;
+    counts.open = counts.frontier + counts.blocked + counts.in_flight + counts.held;
     counts
 }
 
@@ -145,6 +152,7 @@ pub fn relations(
                 Some(
                     Standing::Frontier
                     | Standing::InFlight { .. }
+                    | Standing::Held(_)
                     | Standing::Closed
                     | Standing::OutOfScope,
                 )
@@ -711,6 +719,7 @@ mod tests {
             look_at_tmp: None,
             has_before_count: false,
             has_resolution: status == Status::Closed,
+            handoff_held: None,
             gist: None,
             status_line: 4,
             blocked_by_line: 5,
@@ -723,6 +732,40 @@ mod tests {
             invariant: None,
             overrides: Default::default(),
         }
+    }
+
+    #[test]
+    fn a_handoff_held_ticket_stands_held_not_on_the_frontier() {
+        let mut held = ticket("H", Status::Open, &[]);
+        held.handoff_held = Some("wait".into());
+        let mut blocked = ticket("K", Status::Open, &["H"]);
+        blocked.handoff_held = Some("wait".into());
+        let mut claimed = ticket("C", Status::Open, &[]);
+        claimed.handoff_held = Some("wait".into());
+        let mut closed = ticket("D", Status::Closed, &[]);
+        closed.handoff_held = Some("wait".into());
+        let claims = BTreeMap::from([(
+            "C".to_string(),
+            Hold {
+                holder: ClaimHolder::Session {
+                    id: "s".to_string(),
+                    kind: Kind::Work,
+                },
+                since: 1,
+            },
+        )]);
+        let tickets = set(vec![held, blocked, claimed, closed]);
+        let all = standings(&tickets, "p", &BTreeMap::new(), &claims);
+        assert_eq!(all["H"], Standing::Held("wait".to_string()));
+        assert_eq!(all["K"], Standing::Blocked(vec!["H".to_string()]));
+        assert!(matches!(all["C"], Standing::InFlight { .. }));
+        assert_eq!(all["D"], Standing::Closed);
+        let total = counts(&all);
+        assert_eq!((total.held, total.open), (1, 3));
+        assert_eq!(
+            total.open + total.closed + total.out_of_scope,
+            tickets.len()
+        );
     }
 
     fn set(tickets: Vec<Ticket>) -> BTreeMap<String, Ticket> {

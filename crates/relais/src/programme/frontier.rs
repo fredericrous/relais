@@ -192,6 +192,7 @@ pub fn ready(
                         Some(
                             Standing::InFlight { .. }
                             | Standing::Blocked(_)
+                            | Standing::Held(_)
                             | Standing::Closed
                             | Standing::OutOfScope,
                         )

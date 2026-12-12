@@ -102,6 +102,9 @@ pub struct Ticket {
     /// window is recorded in the ticket.
     pub has_before_count: bool,
     pub has_resolution: bool,
+    /// The reason on a `held:` line under the ticket's own `## Handoff`:
+    /// the frontier keeps the ticket off until a person removes the line.
+    pub handoff_held: Option<String>,
     /// The one-line decision a closed ticket's Resolution states: its
     /// `gist:` line, else its first line that is not `decided-by:`.
     pub gist: Option<String>,

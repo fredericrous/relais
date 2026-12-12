@@ -237,6 +237,25 @@ fn view_store() -> Option<claim::Store> {
     claim_store().ok() // no home directory: no claim can have been written, so a listing marks nothing held
 }
 
+/// The stderr line for a ticket its `## Handoff` holds: the reason's first
+/// line, without control characters, at most 50 characters.
+fn held_line(id: &str, reason: &str) -> String {
+    const LIMIT: usize = 50;
+    let first: String = reason
+        .lines()
+        .next()
+        .unwrap_or("")
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect();
+    let cut = if first.chars().count() > LIMIT {
+        format!("{}...", first.chars().take(LIMIT).collect::<String>())
+    } else {
+        first
+    };
+    format!("{id} held (handoff): {cut}")
+}
+
 fn tip_of(standing: &Standing, now_unix: i64) -> Option<Tip<'_>> {
     match standing {
         Standing::InFlight { holder } => Some(Tip {
@@ -248,7 +267,11 @@ fn tip_of(standing: &Standing, now_unix: i64) -> Option<Tip<'_>> {
                 Holder::Claim(hold) => age_secs(now_unix, hold.since),
             },
         }),
-        Standing::Frontier | Standing::Blocked(_) | Standing::Closed | Standing::OutOfScope => None,
+        Standing::Frontier
+        | Standing::Blocked(_)
+        | Standing::Held(_)
+        | Standing::Closed
+        | Standing::OutOfScope => None,
     }
 }
 
@@ -325,12 +348,21 @@ pub(crate) fn frontier_command(
             }
             (Standing::InFlight { .. }, Listing::ReadyOnly)
             | (
-                Standing::Frontier | Standing::Blocked(_) | Standing::Closed | Standing::OutOfScope,
+                Standing::Frontier
+                | Standing::Blocked(_)
+                | Standing::Held(_)
+                | Standing::Closed
+                | Standing::OutOfScope,
                 Listing::ReadyOnly | Listing::WithInFlight,
             ) => None,
         })
         .collect();
     order_frontier(&mut shown, |(ticket, _)| ticket.due);
+    for ticket in programme.tickets.values() {
+        if let Standing::Held(reason) = &standings[&ticket.id] {
+            eprintln!("{}", held_line(&ticket.id, reason));
+        }
+    }
     if let (true, Some(held)) = (shown.is_empty(), &paused) {
         eprintln!("{} is paused: {}", programme.slug, held.line());
     } else if shown.is_empty() {
@@ -398,6 +430,7 @@ pub(crate) fn show_command(
             Standing::Blocked(by) => Some((t, by)),
             Standing::Frontier
             | Standing::InFlight { .. }
+            | Standing::Held(_)
             | Standing::Closed
             | Standing::OutOfScope => None,
         })
@@ -1696,6 +1729,7 @@ enum StatusView {
     Frontier,
     Blocked,
     InFlight,
+    Held,
     OutOfScope,
 }
 
@@ -1705,6 +1739,7 @@ impl From<&Standing> for StatusView {
             Standing::Frontier => Self::Frontier,
             Standing::Blocked(_) => Self::Blocked,
             Standing::InFlight { .. } => Self::InFlight,
+            Standing::Held(_) => Self::Held,
             Standing::Closed => Self::Closed,
             Standing::OutOfScope => Self::OutOfScope,
         }
@@ -2372,6 +2407,17 @@ fn parked_output(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_held_line_is_one_short_clean_line() {
+        assert_eq!(
+            super::held_line("t1", "wait\nmore"),
+            "t1 held (handoff): wait"
+        );
+        let long = "é".repeat(80);
+        let line = super::held_line("t1", &long);
+        assert!(line.ends_with("...") && line.chars().count() < 80);
+    }
+
     use super::*;
 
     #[test]

@@ -92,6 +92,24 @@ fn look_at_scan(lines: &[&str], body: &[(usize, &str)]) -> (Option<(usize, Strin
 /// The decision a `## Resolution` states in one line: its first non-empty
 /// `gist: <text>` line, else its first non-empty line that does not start
 /// `decided-by:`. `body` is the ticket's lines outside fences.
+/// The reason on a `held:` line under the ticket's `## Handoff`: a hold the
+/// frontier honours until the line is removed.
+fn handoff_held(body: &[(usize, &str)]) -> Option<String> {
+    let start = body
+        .iter()
+        .position(|(_, l)| l.trim_end() == "## Handoff")?;
+    body[start + 1..]
+        .iter()
+        .map(|(_, l)| *l)
+        .take_while(|l| !l.starts_with("## "))
+        .find_map(|l| {
+            let line = l.trim();
+            let prefix = line.get(..5).filter(|p| p.eq_ignore_ascii_case("held:"))?;
+            let reason = line[prefix.len()..].trim();
+            Some(if reason.is_empty() { "held" } else { reason }.to_string())
+        })
+}
+
 fn resolution_gist(body: &[(usize, &str)]) -> Option<String> {
     let start = body
         .iter()
@@ -384,6 +402,7 @@ pub fn parse_ticket(id: &str, text: &str) -> (Option<Ticket>, Vec<Problem>) {
     } else {
         None
     };
+    let handoff_held = handoff_held(&body);
     let has_look_at = has_section("## Look at");
     let has_answer_looks_like = has_section("## Answer looks like");
     let (look_at_tmp, has_before_count) = look_at_scan(&lines, &body);
@@ -412,6 +431,7 @@ pub fn parse_ticket(id: &str, text: &str) -> (Option<Ticket>, Vec<Problem>) {
         look_at_tmp,
         has_before_count,
         has_resolution,
+        handoff_held,
         gist,
         status_line: key_line("status"),
         blocked_by_line: key_line("blocked_by"),
@@ -760,6 +780,30 @@ mod tests {
         assert_eq!(ticket.blocked_by_line, 5);
         assert!(ticket.has_question && !ticket.has_resolution);
         assert!(!ticket.has_look_at && !ticket.has_answer_looks_like);
+    }
+
+    #[test]
+    fn a_held_line_under_the_ticket_handoff_is_read() {
+        let held = |tail: &str| {
+            let text = format!("{TICKET}\n{tail}");
+            parse_ticket("B", &text).0.expect("ticket").handoff_held
+        };
+        assert_eq!(
+            held("## Handoff\n\nheld: wait for X\n"),
+            Some("wait for X".into())
+        );
+        assert_eq!(
+            held("## Handoff\r\n\r\nHeld: wait\r\n"),
+            Some("wait".into())
+        );
+        assert_eq!(held("## Handoff\n\nheld:\n"), Some("held".into()));
+        assert_eq!(held("## Handoff\n\nnothing\n"), None);
+        assert_eq!(held("## Notes\n\nheld: x\n"), None);
+        assert_eq!(held("## Handoff\n\n```\nheld: x\n```\n"), None);
+        assert_eq!(
+            held("## Handoff\n\nsoon\n\n## Resolution\n\nheld: x\n"),
+            None
+        );
     }
 
     /// `TICKET` with `look_at` as its `## Look at` section (starting on line
