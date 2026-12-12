@@ -1,0 +1,19 @@
+---
+ticket: relais:follow-ups/f91-reap-unclaimed-out-parameter
+status: open
+---
+# reap_unclaimed returns the reaped ids
+
+## Problem
+`AdmissionState::reap_unclaimed` fills `report: &mut ReconcileReport`, an
+output parameter (`functions.no-hidden-side-effects`).
+
+## Change
+`reap_unclaimed(&mut self, now) -> Vec<String>` returns the reaped ids;
+`reconcile` assigns them to `report.unclaimed_reaped`. Behaviour is unchanged.
+
+## Verification
+`cargo test -p greenlift-admission`, clippy.
+
+## Code review
+backend
