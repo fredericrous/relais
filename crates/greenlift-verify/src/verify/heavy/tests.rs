@@ -1692,11 +1692,26 @@ mod host_slots {
         with_slots.slots = Some(slots_dir.clone());
         with_slots.sizing = Some(greenharness_slots::Sizing::Fixed(1));
         with_slots.budgets = budgets_on(&clock, 600);
-        with_slots.events = Events::for_run_on(
-            "run-p",
-            &dir,
-            greenlift_core::protocol::Wire::to(std::io::sink()),
-        );
+        // What the wait has announced so far, as the pane would read it: the
+        // events file is not flushed while the wait runs, the wire is.
+        #[derive(Clone, Default)]
+        struct Said(Arc<Mutex<String>>);
+        impl std::io::Write for Said {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0
+                    .lock()
+                    .expect("said")
+                    .push_str(&String::from_utf8_lossy(bytes));
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let said = Said::default();
+        let heard = Arc::clone(&said.0);
+        with_slots.events =
+            Events::for_run_on("run-p", &dir, greenlift_core::protocol::Wire::to(said));
         with_slots.announce_every = Duration::from_millis(1);
         with_slots.poll = Duration::from_millis(5);
         // A wait announces its place before it sleeps, once the clock has
@@ -1725,7 +1740,23 @@ mod host_slots {
         with_slots.stall_window = Duration::from_secs(5);
         with_slots.sleeper = Advancing::then(&clock, move |number| {
             let mut tried = noted.lock().expect("tried");
-            if tried.moved.is_none() && number >= 3 {
+            // The pane must have been told place 2, by a poll that read the
+            // queue, before the job moves: under load every poll up to here
+            // can miss the admission lock and tell it nothing.
+            let told = |place: u64| {
+                heard
+                    .lock()
+                    .expect("said")
+                    .lines()
+                    .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+                    .map(|line| line["event"].clone())
+                    .any(|e| {
+                        e["kind"] == "waiting_for_slot"
+                            && e["position"] == place
+                            && e["behind"].is_string()
+                    })
+            };
+            if tried.moved.is_none() && number >= 3 && told(2) {
                 let queue = greenharness_slots::queue_in(&queue_dir).unwrap_or_default();
                 let job = queue.iter().find(|j| {
                     matches!(j.state, JobState::Waiting { .. })
@@ -1753,8 +1784,12 @@ mod host_slots {
                     }
                 }
             }
-            let moved_at = tried.moved.as_ref().map(|(_, at)| *at);
-            if moved_at.is_some_and(|at| number >= at + 3) || number >= 400 {
+            // The holder lets go once the pane has been told place 0 by a
+            // poll that read the queue. A poll that missed the admission
+            // lock under load announces a place it never read (no holder
+            // named), so only a named-holder line counts (f97).
+            let told_zero = tried.moved.is_some() && told(0);
+            if told_zero || number >= 400 {
                 release.lock().expect("held").take();
             }
         });
@@ -1789,6 +1824,9 @@ mod host_slots {
             .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
             .map(|line| line["event"].clone())
             .filter(|e| e["kind"] == "waiting_for_slot" && e["class"] == "host_slot")
+            // A poll that missed the admission lock read no queue: it names
+            // no holder and its place is a placeholder, not a sample.
+            .filter(|e| e["behind"].is_string())
             .filter_map(|e| e["position"].as_u64())
             .collect();
         assert_eq!(places.first(), Some(&2), "{written}");

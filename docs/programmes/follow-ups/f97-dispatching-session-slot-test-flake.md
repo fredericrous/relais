@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -36,3 +36,38 @@ the test race, and how does it wait on that event instead?
 A repro on a loaded host that goes red, then a fix that waits on the event it
 raced. Afterwards the test passes in 16 runs under f54's harness, with no
 assertion loosened. Or a Resolution says why it cannot be reproduced.
+
+gist: a poll that misses the host-slot admission lock under load reads an empty queue and announces place 0; the test now moves the job and releases the holder only after a poll that read the queue announced place 2 and place 0, and ignores lines naming no holder.
+
+2026-12-12. Reproduced on `origin/main`: 4 red of 16 runs under f54's harness
+(6 `yes` burners, `xargs -P 4`, direct `verify::heavy` runs), at
+`tests.rs:1794` (`left: Some(0), right: Some(2)`).
+
+Cause: `Waiter::poll_with` returns `Queue::default()` (position 0, no
+holders) when it misses the admission flock without blocking (a sibling's
+forked child can hold it, f54's cause). The wait announced that placeholder as
+place 0. The test moved the job at sleep 3 and released the holder 3 waits
+after, whether or not any poll had read the queue, so the pane's first line was
+a placeholder 0, or the real 2 never came before the move.
+
+Fix, test only: the events wire is captured; the sleeper moves the job only
+after a place-2 line that names a holder (`behind`) was announced, and releases
+the holder only after a place-0 line naming a holder; the places assertions
+read only lines naming a holder. A try at the production side (keep the last
+real place on a lock miss) broke two other wait tests under load and was not
+kept. The production wart (the pane can be told a transient place 0 on a lock
+miss) is unchanged.
+
+After: 0 red of 16 in two runs of the harness (the only red is
+`cargo_pins_the_host_slot_for_tests`, red in every direct run by design, f48):
+
+```bash
+# usage: repro.sh <test binary> <runs> <parallel> <filter>; test binary from
+# `cargo test -p greenlift-verify --lib --no-run`; kill the `yes` jobs after
+B=$1; N=${2:-24}; P=${3:-4}; FILTER=${4:-verify::heavy}
+out=$(mktemp -d /tmp/f97.XXXX); pids=()
+for _ in 1 2 3 4 5 6; do yes >/dev/null & pids+=($!); done
+trap 'kill "${pids[@]}" 2>/dev/null' EXIT
+seq 1 "$N" | xargs -P "$P" -I{} bash -c "\"$B\" $FILTER > $out/run{}.log 2>&1"
+grep -h "^test .*FAILED" "$out"/*.log | sort | uniq -c
+```
