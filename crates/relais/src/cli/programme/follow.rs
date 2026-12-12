@@ -137,14 +137,16 @@ pub(crate) fn follow_command(session_id: &str, cwd: Option<&Path>) -> Result<Cli
 
 /// How a follower that could not write ends. A closed pipe or pane is the
 /// normal case (exit 0, like `head` closing a pipe; Rust ignores SIGPIPE, so
-/// it arrives as an error); any other error is told on stderr and fails.
+/// it arrives as an error; `NotConnected` is a closed socket or pane, with
+/// nobody left to tell); any other error is told on stderr and fails.
 /// `mark_ended` is skipped either way: the pane is gone or unwritable.
 fn stopped(error: &std::io::Error) -> CliOutcome {
     use std::io::ErrorKind::{BrokenPipe, NotConnected};
     if matches!(error.kind(), BrokenPipe | NotConnected) {
         return CliOutcome::Accepted;
     }
-    eprintln!("relais: follow stopped: {error}");
+    // Not `eprintln!`: it panics when stderr is closed too (a dead pane).
+    let _ = writeln!(std::io::stderr(), "relais: follow stopped: {error}");
     CliOutcome::OperationalFailure
 }
 
@@ -235,12 +237,14 @@ mod tests {
             repo_key: "r".into(),
             slug: "s".into(),
             ticket: "t1".into(),
-            session: "sess".into(),
+            session: "t39-no-such-session-id".into(),
             driver: "d".into(),
             pid,
             started: None,
             launcher_pid: None,
-            launched_at: 0,
+            launched_at: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |elapsed| elapsed.as_secs() as i64),
             actor: false,
             resume: None,
             heartbeat: None,
@@ -254,7 +258,15 @@ mod tests {
         let dir = greenlift_core::test_support::temp_dir("follow-closed");
         let mut out = Closing { ok: 0, lines: 0 };
         let live = record(Some(std::process::id()));
-        assert!(pump(&mut out, &mut Tail::new(), &dir, "sess", None, live).is_err());
+        assert!(pump(
+            &mut out,
+            &mut Tail::new(),
+            &dir,
+            "t39-no-such-session-id",
+            None,
+            live
+        )
+        .is_err());
     }
 
     /// The loop's own write is checked: the header is accepted, a transcript
@@ -272,7 +284,15 @@ mod tests {
         tail.path = Some(transcript);
         let mut out = Closing { ok: 1, lines: 0 };
         let live = record(Some(std::process::id()));
-        assert!(pump(&mut out, &mut tail, &dir, "sess", None, live).is_err());
+        assert!(pump(
+            &mut out,
+            &mut tail,
+            &dir,
+            "t39-no-such-session-id",
+            None,
+            live
+        )
+        .is_err());
         assert_eq!(out.lines, 1);
     }
 
@@ -292,15 +312,16 @@ mod tests {
     #[test]
     fn a_closed_stdout_at_the_end_line_is_an_error() {
         let dir = greenlift_core::test_support::temp_dir("follow-end");
-        // pid 0 never runs, so the session reads as ended at once.
+        // No pid and no process with this session in its argv: the session
+        // reads as ended at once.
         let mut out = Closing { ok: 1, lines: 0 };
         assert!(pump(
             &mut out,
             &mut Tail::new(),
             &dir,
-            "sess",
+            "t39-no-such-session-id",
             None,
-            record(Some(0))
+            record(None)
         )
         .is_err());
         let mut open = Closing { ok: 99, lines: 0 };
@@ -308,9 +329,9 @@ mod tests {
             &mut open,
             &mut Tail::new(),
             &dir,
-            "sess",
+            "t39-no-such-session-id",
             None,
-            record(Some(0))
+            record(None)
         )
         .is_ok());
         assert_eq!(open.lines, 3);
