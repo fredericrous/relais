@@ -54,7 +54,10 @@ only; `AdmissionState` holds the type, `pub(super)` so `mod.rs` can name it):
 - `rg -n '\.(finished|finished_order|stopped|stopped_order|disk_floor|disk_probe|disk_measured|training_started|write_leases)\b' crates/greenlift-admission/src/admission` expects hits only inside the owner file of each field (`lifecycle.rs`, `decision.rs`, `training.rs`, `write_lease.rs`), plus `status.rs` for the `status().write_leases` snapshot field, which is a different struct.
 
 ## Phases
-- [ ] Phase 1: move the four fields, verify, review, land. Paths: `crates/greenlift-admission/src/admission/mod.rs`, `crates/greenlift-admission/src/admission/lifecycle.rs`, `crates/greenlift-admission/src/admission/decision.rs`, `crates/greenlift-admission/src/admission/training.rs`, `crates/greenlift-admission/src/admission/write_lease.rs`, `crates/greenlift-admission/src/admission/native.rs`, `crates/greenlift-admission/src/admission/status.rs`.
+- [x] Phase 1: move the four fields, verify, review, land. Paths: `crates/greenlift-admission/src/admission/mod.rs`, `crates/greenlift-admission/src/admission/lifecycle.rs`, `crates/greenlift-admission/src/admission/decision.rs`, `crates/greenlift-admission/src/admission/training.rs`, `crates/greenlift-admission/src/admission/write_lease.rs`, `crates/greenlift-admission/src/admission/native.rs`, `crates/greenlift-admission/src/admission/status.rs`.
+
+## Outcome
+Observed before the push: `cargo test -p greenlift-admission` 170 passed, 1 ignored (171); `#[test]` fn names identical to origin/main (diff of sorted names); `cargo fmt --check`, `cargo clippy --workspace --all-targets -D warnings`, `check-child-cycles.py` (CYCLES: none), `check-module-cycles.py` all exit 0; grep shows each moved field named only in its owner file (`group.finished` in `groups.rs` is an unrelated field).
 
 ## Decision log
 - 2026-12-12: no plan-mode approval: an afk ticket under the approved programme (ADR-0080).
