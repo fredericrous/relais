@@ -80,7 +80,8 @@ relais: backend, lang:rust (unix, tui left out: no CLI or output change)
 
 ## Observed
 
-- `cargo test -p greenlift-verify`: 235 passed, 2 ignored, 1 passed (other target) before; 236 and 1 after, the one added test being `a_program_that_cannot_be_executed_ends_its_events_once_with_no_exit` (a spawn error other than NotFound: one `check_ended`, `exit` null). Not-found, timeout and cancel are covered by existing tests. An unreadable log after a run has no portable way to be made, so no test (`deliberate`).
+- `cargo test -p greenlift-verify`: 235 passed, 2 ignored, 1 passed (other target) before and after, no test added. Existing tests cover each error path: not-found, timeout, cancel, and a spawn error other than NotFound (`a_check_that_cannot_start_still_ends_in_the_events`). An unreadable log after a run has no portable way to be made, so no test (`deliberate`).
+- `greenspotter-size` output is the commit gate's at the push; until then the awk line spans below are the measure.
 - Line spans (awk): `run_attempt` 219 → 96, `acceptance_gaps` 117 → 41; both waiver comments deleted, the heartbeat `holds-until` kept.
 - `cargo clippy -p greenlift-verify --all-targets`: clean.
 
