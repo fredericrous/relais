@@ -36,3 +36,7 @@ The person runs `greengate trust` (pre-commit refuses the edit until then, as wi
 ## Resolution
 
 Open. The `greengate.conf` edit is the person's `greengate trust` step (see t28 and t29).
+
+## Handoff
+
+held: the answer is a `greengate.conf` edit, and pre-commit refuses it until the person runs `greengate trust` (`greengate.conf changed since it was trusted`), which an agent cannot do. No branch or PR exists. To finish, the person adds the three lines from "Answer looks like" next to the other `child-cycles-*` lines, runs `greengate trust`, then `greengate agents-md` (staging AGENTS.md if it changes), commits, and closes the ticket.
