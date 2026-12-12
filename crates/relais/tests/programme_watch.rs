@@ -131,6 +131,8 @@ impl World {
         }
         command
             .env("RELAIS_STATE_DIR", &self.state)
+            // A resume opens a viewer pane (t40): never in the host's herdr.
+            .env("RELAIS_HERDR", "off")
             // The host's ANTHROPIC_API_KEY must not make the spend real.
             .env("RELAIS_ORCHESTRATOR_SPEND", "notional")
             .env("CLAUDE_CONFIG_DIR", &self.config)

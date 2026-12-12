@@ -636,39 +636,145 @@ fn open_viewer_with(
     viewed: &Viewed<'_>,
     launches: &Path,
 ) {
-    use relais::programme::herdr;
-    let watch_dir = launches
-        .parent()
-        .map(relais::programme::watch::resume::watch_dir);
-    // A herdr that failed earlier in this tick is not asked again.
-    if let Some(dir) = &watch_dir {
-        if herdr::skip_stamped(dir, now_unix(), herdr::SKIP_WINDOW) {
-            return;
+    let command = |exe: &str| {
+        format!(
+            "{} programme follow {} --cwd {}",
+            super::shell_quote(exe),
+            super::shell_quote(viewed.session),
+            super::shell_quote(&viewed.cwd.to_string_lossy())
+        )
+    };
+    let Some(state) = launches.parent() else {
+        return;
+    };
+    open_pane_for(
+        cli,
+        &format!("{}/{}", viewed.repo, viewed.slug),
+        viewed.ticket,
+        &command,
+        &relais::programme::watch::resume::watch_dir(state),
+        SkipStamp::Honour,
+    );
+}
+
+/// The tab of the sessions the watcher resumes: global, since a driver
+/// spans programmes (fleet-orchestrator t40).
+const RESUMED_TAB: &str = "sessions";
+
+/// What kind of session the watcher resumed.
+#[derive(Clone, Copy)]
+pub(super) enum ResumedRole {
+    Driver,
+    Root,
+}
+
+impl ResumedRole {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Driver => "driver",
+            Self::Root => "root",
         }
+    }
+}
+
+/// A session the watcher resumed (fleet-orchestrator t40).
+pub(super) struct ResumedView<'a> {
+    pub(super) role: ResumedRole,
+    pub(super) session: &'a str,
+    pub(super) cwd: &'a Path,
+    pub(super) exit_file: &'a Path,
+    pub(super) pid: u32,
+}
+
+/// Puts the viewer pane of a resumed session in herdr's `sessions` tab. As
+/// for a launch, herdr is never on the path: a failure is one watch-log line.
+pub(super) fn open_resumed_viewer(view: &ResumedView<'_>, watch_dir: &Path) {
+    open_resumed_viewer_with(
+        relais::programme::herdr::Cli::from_environment(),
+        view,
+        watch_dir,
+    );
+}
+
+/// `driver abcd1234`: the role and the session's first eight characters.
+fn resumed_label(role: ResumedRole, session: &str) -> String {
+    let short: String = session.chars().take(8).collect();
+    format!("{} {short}", role.as_str())
+}
+
+pub(super) fn open_resumed_viewer_with(
+    cli: Option<relais::programme::herdr::Cli>,
+    view: &ResumedView<'_>,
+    watch_dir: &Path,
+) {
+    let label = resumed_label(view.role, view.session);
+    let command = |exe: &str| {
+        format!(
+            "{} programme follow {} --cwd {} --exit-file {} --pid {} --label {}",
+            super::shell_quote(exe),
+            super::shell_quote(view.session),
+            super::shell_quote(&view.cwd.to_string_lossy()),
+            super::shell_quote(&view.exit_file.to_string_lossy()),
+            view.pid,
+            super::shell_quote(&label)
+        )
+    };
+    open_pane_for(
+        cli,
+        RESUMED_TAB,
+        &label,
+        &command,
+        watch_dir,
+        SkipStamp::Ignore,
+    );
+}
+
+/// Whether a failure that t38 stamped earlier in the tick keeps herdr from
+/// being asked: a launch honours it; a resume opens its pane once, with no
+/// later try, so it asks anyway (and still stamps its own failure).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SkipStamp {
+    Honour,
+    Ignore,
+}
+
+/// The one place a viewer pane is opened: `command` is built from the
+/// running executable; a failure goes to the watch log, once a tick.
+fn open_pane_for(
+    cli: Option<relais::programme::herdr::Cli>,
+    tab: &str,
+    pane: &str,
+    command: &dyn Fn(&str) -> String,
+    watch_dir: &Path,
+    skip: SkipStamp,
+) {
+    use relais::programme::herdr;
+    if herdr::disabled() {
+        return;
+    }
+    // A herdr that failed earlier in this tick is not asked again by a
+    // launch; a resume opens its pane once and has no later try, so it
+    // asks anyway (rare), and still stamps a failure.
+    if skip == SkipStamp::Honour && herdr::skip_stamped(watch_dir, now_unix(), herdr::SKIP_WINDOW) {
+        return;
     }
     let installed = cli.is_some();
     let opened = (|| {
         let cli = cli.ok_or_else(|| "herdr is not installed".to_string())?;
         let exe = std::env::current_exe().map_err(|error| error.to_string())?;
-        let command = format!(
-            "{} programme follow {} --cwd {}",
-            super::shell_quote(&exe.to_string_lossy()),
-            super::shell_quote(viewed.session),
-            super::shell_quote(&viewed.cwd.to_string_lossy())
-        );
         herdr::open(
             &cli,
-            &format!("{}/{}", viewed.repo, viewed.slug),
-            viewed.ticket,
-            &command,
+            tab,
+            pane,
+            &command(&exe.to_string_lossy()),
             herdr::ENDED_CAP,
         )
     })();
-    if let (Err(cause), Some(dir)) = (opened, watch_dir) {
+    if let Err(cause) = opened {
         if installed {
-            herdr::stamp_skip(&dir, now_unix());
+            herdr::stamp_skip(watch_dir, now_unix());
         }
-        herdr::note_cause(&dir, &cause, now_unix(), herdr::SKIP_WINDOW);
+        herdr::note_cause(watch_dir, &cause, now_unix(), herdr::SKIP_WINDOW);
     }
 }
 
@@ -947,6 +1053,57 @@ mod tests {
             &state.join("launches"),
         );
         assert!(!state.join("watch").join("herdr-skip").exists());
+    }
+
+    #[test]
+    fn a_missing_herdr_is_logged_when_a_resume_opens_its_pane() {
+        let state = greenlift_core::test_support::temp_dir("resumed-viewer");
+        open_resumed_viewer_with(
+            Some(relais::programme::herdr::Cli::with_program(
+                state.join("no-herdr"),
+            )),
+            &ResumedView {
+                role: ResumedRole::Driver,
+                session: "abcd1234-0000",
+                cwd: Path::new("/"),
+                exit_file: &state.join("s.exit"),
+                pid: 1,
+            },
+            &state,
+        );
+        let log = std::fs::read_to_string(state.join("actions.log")).expect("log");
+        assert!(log.contains("herdr: could not run"), "{log}");
+    }
+
+    #[test]
+    fn a_resume_asks_herdr_even_after_a_launch_stamped_a_failure() {
+        let state = greenlift_core::test_support::temp_dir("resumed-stamped");
+        relais::programme::herdr::stamp_skip(&state, now_unix());
+        open_resumed_viewer_with(
+            Some(relais::programme::herdr::Cli::with_program(
+                state.join("no-herdr"),
+            )),
+            &ResumedView {
+                role: ResumedRole::Root,
+                session: "abcd1234-0000",
+                cwd: Path::new("/"),
+                exit_file: &state.join("s.exit"),
+                pid: 1,
+            },
+            &state,
+        );
+        let log = std::fs::read_to_string(state.join("actions.log")).expect("log");
+        assert!(log.contains("herdr: could not run"), "{log}");
+    }
+
+    #[test]
+    fn a_resumed_pane_is_named_for_its_role_and_session() {
+        assert_eq!(
+            resumed_label(ResumedRole::Driver, "abcd1234-5678"),
+            "driver abcd1234"
+        );
+        assert_eq!(resumed_label(ResumedRole::Root, "ab"), "root ab");
+        assert_eq!(RESUMED_TAB, "sessions");
     }
 
     #[test]

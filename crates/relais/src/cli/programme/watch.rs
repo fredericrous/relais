@@ -887,12 +887,25 @@ impl Actor<'_> {
             return (vec![failed], false);
         }
         let action = match self.resumer.resume(&resume) {
-            Ok(pid) => Action::Resumed {
-                session,
-                slugs,
-                pid,
-                cwd,
-            },
+            Ok(pid) => {
+                // A viewer for the person; the action is already decided.
+                super::launch::open_resumed_viewer(
+                    &super::launch::ResumedView {
+                        role: super::launch::ResumedRole::Driver,
+                        session: &session,
+                        cwd: &cwd,
+                        exit_file: &resume.files()[2],
+                        pid,
+                    },
+                    self.watch,
+                );
+                Action::Resumed {
+                    session,
+                    slugs,
+                    pid,
+                    cwd,
+                }
+            }
             Err(error) => Action::Failed {
                 session,
                 why: error.to_string(),

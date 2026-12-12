@@ -25,6 +25,11 @@ pub const WORKSPACE: &str = "relais";
 /// job's `PATH` does not reach.
 pub const PROGRAM_ENV: &str = "RELAIS_HERDR";
 
+/// `RELAIS_HERDR=off`: no viewer pane is opened and nothing is logged.
+pub fn disabled() -> bool {
+    std::env::var(PROGRAM_ENV).is_ok_and(|value| value == "off")
+}
+
 /// How long one herdr call may take before the launch goes on without it.
 pub const TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -73,6 +78,9 @@ impl Cli {
     /// `RELAIS_HERDR`, else `herdr` on `PATH`, else its usual homes; `None`
     /// when herdr is not installed.
     pub fn from_environment() -> Option<Self> {
+        if disabled() {
+            return None;
+        }
         let program = match std::env::var_os(PROGRAM_ENV).filter(|value| !value.is_empty()) {
             Some(program) => PathBuf::from(program),
             None => on_path("herdr").or_else(|| {
@@ -563,6 +571,28 @@ mod tests {
             pane("w1:p6", "w1:t2", "t01-a [ended]"),
         ];
         let pane = open(&api, "relais/prog", "t01-a", "go", 6).unwrap();
+        assert_eq!(pane, "w1:p6");
+        assert!(!api
+            .calls()
+            .iter()
+            .any(|call| call.starts_with("pane split")));
+    }
+
+    #[test]
+    fn an_ended_pane_keeps_its_label_before_the_mark() {
+        assert_eq!(ended_name("driver abcd1234"), "driver abcd1234 [ended]");
+    }
+
+    #[test]
+    fn a_resumed_session_reuses_its_pane_in_the_sessions_tab() {
+        let mut api = Fake::empty();
+        api.workspaces = vec![json!({"label": "relais", "workspace_id": "w1"})];
+        api.tabs = vec![json!({"label": "sessions", "tab_id": "w1:t2"})];
+        api.panes = vec![
+            pane("w1:p5", "w1:t2", "root ffff0000"),
+            pane("w1:p6", "w1:t2", "driver abcd1234 [ended]"),
+        ];
+        let pane = open(&api, "sessions", "driver abcd1234", "go", 6).unwrap();
         assert_eq!(pane, "w1:p6");
         assert!(!api
             .calls()

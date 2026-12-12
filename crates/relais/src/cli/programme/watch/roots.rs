@@ -518,13 +518,31 @@ fn spawn_resume(pass: &RootTick<'_>, session: &str, cwd: Option<PathBuf>) -> Vec
         output_stem: outputs.join(format!("{session}-{}", pass.now)),
     };
     match pass.resumer.resume(&resume) {
-        Ok(pid) => vec![Action::RootResumed {
-            session: session.to_string(),
-            pid,
-            cwd,
-        }],
+        Ok(pid) => {
+            show_resume(pass, &resume, pid);
+            vec![Action::RootResumed {
+                session: session.to_string(),
+                pid,
+                cwd,
+            }]
+        }
         Err(error) => failed(&error.to_string(), Some(&cwd)),
     }
+}
+
+/// The viewer pane of a resumed root session, for the person; the action is
+/// already decided, so a failure here changes nothing.
+fn show_resume(pass: &RootTick<'_>, resume: &Resume, pid: u32) {
+    crate::cli::programme::launch::open_resumed_viewer(
+        &crate::cli::programme::launch::ResumedView {
+            role: crate::cli::programme::launch::ResumedRole::Root,
+            session: &resume.session,
+            cwd: &resume.cwd,
+            exit_file: &resume.files()[2],
+            pid,
+        },
+        &rules::watch_dir(pass.state_dir),
+    );
 }
 
 /// What a person does once a run is given up: a relay's line is run by
