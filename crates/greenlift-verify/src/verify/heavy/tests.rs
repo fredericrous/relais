@@ -1710,6 +1710,7 @@ mod host_slots {
         }
         let said = Said::default();
         let heard = Arc::clone(&said.0);
+        let said_so_far = Arc::clone(&said.0);
         with_slots.events =
             Events::for_run_on("run-p", &dir, greenlift_core::protocol::Wire::to(said));
         with_slots.announce_every = Duration::from_millis(1);
@@ -1718,11 +1719,13 @@ mod host_slots {
         // moved, so from the third sleep on the pane has been told place 2.
         // From then each wait tries the moves until one lands (the admission
         // lock can read busy for a few polls while another test forks). The
-        // holder lets go three waits after the move, so place 0 is announced
-        // first. After 400 waits it lets go anyway, and a short stall window
-        // ends an unmoved wait, so a move that never lands fails the asserts
-        // below instead of hanging. (The events file is read only after the
-        // grant: it is not flushed while the wait runs.)
+        // holder lets go once a poll that read the queue (a line naming the
+        // holder) has told the pane place 0. After 400 waits it lets go
+        // anyway, and a short stall window (on the manual clock) ends an
+        // unmoved wait, so a move that never lands fails the asserts below
+        // instead of hanging. The wire is read live; the events file only
+        // after the grant: it is not flushed while the wait runs.
+        //
         // What each try answered: the other session's refusal, the owner's
         // move and the wait it landed on, and the last answer that was
         // neither (a busy lock, an `age-floor` on a slow host), so a move
@@ -1795,19 +1798,24 @@ mod host_slots {
         });
         let granted = with_slots.admit(&ask(&BTreeMap::new(), 1));
         let tried = tried.lock().expect("tried").clone();
-        let lease = granted.unwrap_or_else(|stop| {
-            panic!(
-                "the moved job is granted: {stop:?}; last other answer: {:?}",
-                tried.last_other
+        let wire = |tried: &Tried| {
+            format!(
+                "last other answer: {:?}; wire: {}",
+                tried.last_other,
+                said_so_far.lock().expect("said")
             )
-        });
+        };
+        let lease = granted
+            .unwrap_or_else(|stop| panic!("the moved job is granted: {stop:?}; {}", wire(&tried)));
         let refused = tried
             .refused
-            .unwrap_or_else(|| panic!("another session was refused: {:?}", tried.last_other));
+            .clone()
+            .unwrap_or_else(|| panic!("another session was refused: {}", wire(&tried)));
         assert_eq!(refused.limit(), "own-session", "{}", refused.describe());
         let (moved, _) = tried
             .moved
-            .unwrap_or_else(|| panic!("the owner moved its job: {:?}", tried.last_other));
+            .clone()
+            .unwrap_or_else(|| panic!("the owner moved its job: {}", wire(&tried)));
         assert_eq!((moved.from, moved.to), (2, 0), "{moved:?}");
         // Granted ahead of both: the two other waiters still wait.
         let waiting: Vec<_> = greenharness_slots::queue_in(&slots_dir)
