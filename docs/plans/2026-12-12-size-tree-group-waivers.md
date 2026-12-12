@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f88-size-tree-gate-on-untouched-files
 repos: [relais]
 ticket: relais:follow-ups/f88-size-tree-gate-on-untouched-files
@@ -46,10 +46,17 @@ are untouched and not waivable by these group waivers.
 
 ## Verification
 
-- `greenspotter size --tree` → exit 0 (was 1, 13 findings).
-- `greenspotter size count --tree` → still 33 files over 1000, same as merge-base.
-- `cargo check -p relais`, `cargo fmt --check` and `cargo clippy -p relais` pass (comment-only change); `head -n1` on each of the 13 files shows the waiver and `git diff --stat` shows 13 files, +1 line each.
-- Negative control: remove the waiver from `quiet.rs` alone; `greenspotter size --tree` exits 1 with exactly that one finding (read with `echo $?`, no pipe). Restore it.
+Observed on the pushed tree:
+
+- `greenspotter size --tree` → exit 0 (was 1 with 13 group findings); `size count --tree` → 33 over 1000, equal to the merge-base.
+- Negative control (waiver deleted from `quiet.rs` in a throwaway commit) → exit 1, one finding naming the `quiet` group.
+- `cargo fmt --check` and `cargo check -p relais` → exit 0 (gates; clippy deferred to CI by the busy host).
+- `git diff --stat origin/main` → 13 source files +1 line each, plus the ticket file +11/−1 and the plan.
+- Carried: the output does not name the waived groups (greenspotter prints nothing on a pass).
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes; plan status, diff-stat wording and ticket wording fixed; no code finding; drift candidate (no feature owns `shared_state`) deliberate: comment-only.
 
 ## Code review
 
@@ -59,4 +66,5 @@ Declared code review for relais: none — comment-only change, no logic, data or
 Your steps: none.
 
 
-<!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=63bfd0a47aa3 -->
+
+<!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=050db9e9308a -->
