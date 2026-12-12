@@ -44,7 +44,9 @@ after `done`. `wait_for` (10 s to 60 s) and the spawn answers of `waits()` and
 are longer. The tests that set a short wait on purpose, and
 `max_wall_seconds = 3`, are the behaviour under test and stay.
 
-Measured with 48 `yes` processes on 12 cores (load 22, then 400 to 480): three
-runs of `cargo test -p relais runner::tests::native`, 44 of 44 each, 126 to 134 s.
-Plan: `docs/plans/2026-12-12-native-tests-host-load.md`. Carried from review:
-`wait_for`'s panic message does not name what it awaited.
+Measured with 48 `yes` processes on 12 cores: three runs of
+`cargo test -p relais runner::tests::native`, 44 of 44 each, 126 to 134 s. The
+first started at load 22 (the shared host's usual level, so there is no idle
+run to compare) and the load rose to 411 by its end; the second and third ran
+at 300 to 480. `wait_for`'s failure now panics at the caller's line
+(`#[track_caller]`). Plan: `docs/plans/2026-12-12-native-tests-host-load.md`.

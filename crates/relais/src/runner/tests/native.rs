@@ -266,8 +266,9 @@ fn record_stop(script: &mut Scripted, gate: &LocalGate, dispatch: &str, report: 
         .push(gate.native_stopped(dispatch, report).expect("stopped"));
 }
 
-/// Waits for `ready`, polling. The deadline only bounds a failure, so it is
-/// long enough for a loaded host.
+/// Waits for `ready`, polling. A failure panics at the caller's line. The
+/// deadline only bounds a failure, so it is long enough for a loaded host.
+#[track_caller]
 fn wait_for(ready: impl Fn() -> bool) {
     let deadline = std::time::Instant::now() + Duration::from_secs(60);
     while !ready() {
@@ -320,7 +321,13 @@ fn run_plugin(
     // write, so every line is already queued and the loop drains them, then
     // ends. A worker thread may still hold the wire, so the wire closing is
     // not the signal, and a fixed grace after `done` fails on a loaded host.
+    // The run's guard sets `over` on every exit, so this only bounds a hung engine call.
+    let hung = std::time::Instant::now() + Duration::from_secs(300);
     loop {
+        assert!(
+            std::time::Instant::now() < hung,
+            "the run never ended: the scripted plugin waited 300 s"
+        );
         let line = match lines.recv_timeout(Duration::from_millis(20)) {
             Ok(line) => line,
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -330,6 +337,7 @@ fn run_plugin(
                 }
                 match lines.try_recv() {
                     Ok(line) => line,
+                    // Empty: everything the run wrote is read. Disconnected: no more can come.
                     Err(_) => break,
                 }
             }
