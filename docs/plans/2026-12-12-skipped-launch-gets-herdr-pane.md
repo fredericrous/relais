@@ -11,7 +11,7 @@ ticket: relais:follow-ups/f89-skipped-launch-gets-no-herdr-pane
 After a herdr failure, launches in the next 55 s skip herdr (t38), so they
 get no pane and leave no log line. Decision: a skipped launch is queued, and
 the next launch that reaches herdr and succeeds opens the queued panes too;
-each skip leaves one line in the watch log.
+each skip whose queue entry is written leaves one line in the watch log (a write that fails, rare, is silent: a viewer never fails a launch).
 
 ## Approach
 
