@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f92-native-tests-fail-under-host-load
 repos: [relais]
 ticket: relais:follow-ups/f92-native-tests-fail-under-host-load
@@ -61,6 +61,11 @@ wait, or a bound that only a failure reaches.
 - A deterministic regression test: `run_plugin` fed `done`, then a line more than 300 ms later, records that line. It fails on a 300 ms grace.
 - `cargo test -p relais runner::tests::native` on an idle host: every test passes and none takes near 30 s.
 - The same command with the host loaded by 48 busy processes on 12 cores (`uptime` load >= 40), three runs in a row, all passing; the load generators run in their own process group, a `trap 'kill 0' EXIT INT TERM` stops them, and the test command is not piped.
+
+## Implementation review
+
+- implementation-review: approve-with-changes. Fixed: `wait_for` panics at the caller's line; the idle-run gap is stated in the Resolution (the shared host never idles). `tests.no-real-waits` on the 500 ms test: fine, the grace is the property under test.
+- code-review lang:rust: approve-with-changes. Fixed: a 300 s bound on the loop (`reliability.every-wait-is-bounded`), a comment on `Err(_)`. Deliberate: the long `std::sync::atomic` paths match the module's style.
 
 ## Non-goals
 
