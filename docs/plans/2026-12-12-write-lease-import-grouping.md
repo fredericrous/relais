@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f103-write-lease-import-grouping
 repos: [relais]
 ticket: relais:follow-ups/f103-write-lease-import-grouping
@@ -64,3 +64,15 @@ match them.
 - relais: lang:rust (backend, unix, tui left out: an import reorder changes no behaviour or output)
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=23f1eb84ca2d -->
+
+## Verification record
+
+- `cargo fmt --all -- --check`: exit 0.
+- `cargo test -p greenlift-admission --locked` on this branch: 170 passed, 1 ignored (171 tests in all); on `origin/main` the same: 170 passed, 1 ignored.
+- `git diff --stat` on the code commit: `write_lease.rs` (1 insertion, 2 deletions) and the ticket's Resolution; nothing else.
+
+## Implementation review
+
+- implementation-review (opus): approve; no findings. Its note that "171 passed" was unobserved is handled in the PR body, which records 170 passed and 1 ignored.
+- code-review lang:rust (sonnet): approve; no findings; tests and rustfmt grouping checked.
+- Delta after the rebase onto origin/main (PR #916): both seats approve, no findings; fmt and the crate tests re-run on the rebased HEAD: 170 passed, 1 ignored.
