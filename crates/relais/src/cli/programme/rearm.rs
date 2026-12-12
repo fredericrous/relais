@@ -1,7 +1,11 @@
 //! `relais programme rearm`: puts the events a drive gave up back to pending,
 //! with their attempts reset, so the next pass handles them like new events
 //! (fleet-orchestrator t36). It works on each programme's `events.json`
-//! under its drive lock, the lock a pass holds.
+//! under its drive lock, the lock a pass holds; `--dry-run` reads without it.
+//!
+//! `--json` prints one envelope: `{"dry_run": bool, "programmes":
+//! [{"programme", "rearmed": [{"event", "ticket"}]}], "skipped":
+//! [{"programme", "reason"}]}`.
 
 use std::path::Path;
 
@@ -156,32 +160,51 @@ pub(crate) fn rearm_command(args: &RearmArgs<'_>) -> Result<CliOutcome, CliError
                 objects.push(json!({
                     "programme": name,
                     "rearmed": done.iter().map(|(key, ticket)| json!({"event": key, "ticket": ticket})).collect::<Vec<_>>(),
-                    "dry_run": args.dry_run,
                 }));
             }
             Ok(None) => {
                 eprintln!("relais: {name}: busy: a pass holds its drive lock; retry: relais programme rearm {}", args.slug.unwrap_or("--all"));
-                skipped.push(json!({"programme": name, "skipped": "busy"}));
+                skipped.push(json!({"programme": name, "reason": "busy"}));
                 failed = true;
             }
             Err(error) => {
                 eprintln!("relais: {name}: {error}");
-                skipped.push(json!({"programme": name, "skipped": error.to_string()}));
+                skipped.push(json!({"programme": name, "reason": error.to_string()}));
                 failed = true;
             }
         }
     }
+    print_report(args, &lines, &objects, &skipped)?;
+    Ok(if failed {
+        CliOutcome::OperationalFailure
+    } else {
+        CliOutcome::Accepted
+    })
+}
+
+/// Prints what the run did: the one JSON envelope, or the text lines and the
+/// stderr summary.
+fn print_report(
+    args: &RearmArgs<'_>,
+    lines: &str,
+    objects: &[Value],
+    skipped: &[Value],
+) -> Result<(), CliError> {
     let total: usize = objects
         .iter()
         .map(|o| o["rearmed"].as_array().map_or(0, Vec::len))
         .sum();
     match args.format {
         Format::Json => {
-            objects.extend(skipped);
-            print_stdout(&format!("{}\n", Value::Array(objects)))?;
+            let envelope = json!({
+                "dry_run": args.dry_run,
+                "programmes": objects,
+                "skipped": skipped,
+            });
+            print_stdout(&format!("{envelope}\n"))?;
         }
         Format::Text => {
-            print_stdout(&lines)?;
+            print_stdout(lines)?;
             let (verb, next) = if args.dry_run {
                 ("would re-arm", "run without --dry-run to apply")
             } else {
@@ -191,13 +214,12 @@ pub(crate) fn rearm_command(args: &RearmArgs<'_>) -> Result<CliOutcome, CliError
                 "{verb} {total} event(s) in {} programme(s); {next}",
                 objects.len()
             );
+            if args.dry_run {
+                eprintln!("a dry run takes no lock: the list may be stale while a drive pass runs");
+            }
         }
     }
-    Ok(if failed {
-        CliOutcome::OperationalFailure
-    } else {
-        CliOutcome::Accepted
-    })
+    Ok(())
 }
 
 /// Whether a re-arm is written or only listed.
@@ -208,6 +230,7 @@ enum Mode {
 }
 
 /// One programme's re-arm under its drive lock; `None` when a pass holds it.
+/// A preview takes no lock and never returns `None`.
 fn rearm_one(
     drive_dir: &Path,
     name: &str,
@@ -215,9 +238,17 @@ fn rearm_one(
     filter: &RearmFilter,
     mode: Mode,
 ) -> Result<Option<Rearmed>, CliError> {
-    let lock_path = drive_dir.join(format!("{name}.lock"));
-    let Some(_lock) = LockFile::try_acquire_private(&lock_path).map_err(io_error)? else {
-        return Ok(None);
+    // A preview writes nothing and `Store::write` replaces the file whole, so
+    // it reads without the lock; its list may be stale while a pass runs.
+    let _lock = match mode {
+        Mode::Apply => {
+            let lock_path = drive_dir.join(format!("{name}.lock"));
+            let Some(lock) = LockFile::try_acquire_private(&lock_path).map_err(io_error)? else {
+                return Ok(None);
+            };
+            Some(lock)
+        }
+        Mode::Preview => None,
     };
     let path = dir.join("events.json");
     let mut store = Store::read(&path).map_err(io_error)?;
