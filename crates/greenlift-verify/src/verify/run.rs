@@ -13,7 +13,7 @@ use greenlift_core::protocol::{Event, Events};
 use greenlift_policy::policy::{CommandSpec, VerificationProfile};
 
 use super::{
-    follow, parse_report, stamps, wall_clock, Ask, CheckEnd, CheckOutcome, CheckTiming,
+    follow, parse_report, stamps, wall_clock, Admitted, Ask, CheckEnd, CheckOutcome, CheckTiming,
     HeavyAdmission, JunitArtifact, JunitReport, LeaseStop, VerifyError, HOST_SLOT_ENV,
 };
 
@@ -180,7 +180,6 @@ fn retryable(outcome: &CheckOutcome, admission: &HeavyAdmission<'_>) -> bool {
     }
 }
 
-// holds-until: 2027-03-01 — greenspotter-size: `run_attempt` is 219 lines (limit 100), moved whole by the t22 split; holds while it stays one attempt's spawn-wait-record sequence, and ends when it gains a branch
 /// One run of one command: the body of [`run_observed_within`].
 fn run_attempt(run: ObservedRun<'_>) -> Result<CheckOutcome, VerifyError> {
     let ObservedRun {
@@ -197,152 +196,38 @@ fn run_attempt(run: ObservedRun<'_>) -> Result<CheckOutcome, VerifyError> {
     std::fs::create_dir_all(logs_dir)?;
     let queued_at = wall_clock();
     let queued = std::time::Instant::now();
-    // A cancelled queue wait runs nothing; every other refusal is the
-    // caller's to end the run on.
-    let admitted = match admission.admit(&Ask {
-        phase: log_stem,
-        label,
-        weight: spec.heavy_weight(),
-        env: &spec.env,
-        cancel,
-    }) {
-        Ok(admitted) => Some(admitted),
-        Err(LeaseStop::Cancelled) => None,
-        Err(stop) => return Err(VerifyError::Lease(stop)),
-    };
+    let admitted = admit_check(run)?;
     let admitted_at = admitted.is_some().then(wall_clock);
     let slot_wait_ms = queued.elapsed().as_millis() as u64;
     let timeout = admission.budgets.clip(own_timeout);
     let clipped = timeout < own_timeout;
-    let heartbeat_every = admission.heartbeat_every;
     // The tree as it is before the check writes to it: what it grew by is
     // the estimate its next lease reserves (SPEC §23).
     let tree_before = (admitted.is_some() && admission.tracks_growth())
         .then(|| greenlift_core::disk::tree_bytes(dir));
-    // A report the candidate itself committed is not this command's
-    // result: clear it, so what is read afterwards was written by the run.
-    let junit_file = spec
-        .junit
-        .as_deref()
-        .and_then(|relative| junit_file(dir, relative));
-    if let Some(file) = &junit_file {
-        match std::fs::remove_file(file) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(VerifyError::Io(e)),
-        }
-    }
-    let log_path = logs_dir.join(format!("{log_stem}.log"));
-    greenlift_core::storage_full::at(greenlift_core::storage_full::Site::Log)?;
-    let log_file = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(true)
-        .write(true)
-        .open(&log_path)?;
-    let command = check_command(spec, dir, log_file.try_clone()?, log_file);
-    // A check never reads a terminal: no stdin, no controlling terminal
-    // (relais#383). A new session also makes it its own process group, so
-    // the group kill and CPU sampling below are unchanged.
-    let mut command = greenlift_core::procs::own_session(command);
-    if let Some(admitted) = &admitted {
-        // The runner holds the host slots (`admitted`), never the check:
-        // their descriptors are close-on-exec, so nothing the check leaves
-        // behind keeps one. When it holds them, `GREENHARNESS_HOST_SLOT=held` must
-        // come from the admission alone, not from an environment the
-        // runner inherited.
-        if admitted.host_slots() > 0 {
-            command.env_remove(HOST_SLOT_ENV);
-        }
-        command.envs(admitted.env());
-    }
+    let junit_file = clear_stale_junit(dir, spec)?;
+    let (command, log_path) = check_command_and_log(spec, dir, logs_dir, log_stem, &admitted)?;
     events.emit(Event::CheckStarted {
         label: label.to_string(),
         argv: spec.argv.clone(),
     });
     let started_at = admitted.is_some().then(wall_clock);
     let started = std::time::Instant::now();
-    // Every way out after `check_started` says the check ended: an
-    // error is reported with no exit status, never left open.
-    let ended_with = |exit: Option<i32>, passed_under_warn: Vec<String>| {
-        events.emit(Event::CheckEnded {
-            label: label.to_string(),
-            exit,
-            duration_ms: started.elapsed().as_millis() as u64,
-            passed_under_warn,
-        });
-    };
-    let ended = match admitted.as_ref().map(|_| command.spawn()) {
-        // Cancelled while queued: the check never started.
-        None => Ended::Cancelled,
-        Some(Ok(mut child)) => {
-            let tied = admitted
-                .as_ref()
-                .is_none_or(|admitted| admitted.bound_to_group(child.id(), events));
-            // A lease the coordinator could not tie to the group is kept
-            // alive by heartbeats for as long as the check runs.
-            let finished = AtomicBool::new(false);
-            // The whole process group goes when the check ends, however
-            // it ends: a `cargo test` grandchild left running in a
-            // worktree that is about to be removed corrupts the next
-            // thing that reads it (audit V1).
-            let waited = std::thread::scope(|scope| {
-                if let (Some(admitted), false) = (&admitted, tied) {
-                    let finished = &finished;
-                    scope.spawn(move || admitted.keep_alive(finished, heartbeat_every));
-                }
-                let waited = wait_following(
-                    &mut child,
-                    timeout,
-                    &log_path,
-                    label,
-                    events,
-                    cancel,
-                    greenlift_core::protocol::HEARTBEAT_INTERVAL,
-                );
-                finished.store(true, std::sync::atomic::Ordering::SeqCst);
-                waited
-            });
-            match waited {
-                Ok(ended) => ended,
-                Err(e) => {
-                    ended_with(None, Vec::new());
-                    return Err(e);
-                }
-            }
-        }
-        // A program that is not there is the same fact whether relais
-        // spawned it directly or a shell looked for it: the shell says
-        // "command not found" and exits 127, and so does this. Written
-        // into the log so the evidence reads the same either way, and
-        // recorded as an outcome — not a runner failure — so the
-        // baseline can say "unrunnable" instead of "interrupted" (see
-        // `unrunnable`). Only NotFound: a program that exists and cannot
-        // be executed is a different problem, not an install away.
-        Some(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {
-            use std::io::Write as _;
-            let mut log = std::fs::OpenOptions::new().append(true).open(&log_path)?;
-            let message = format!("relais: {}: command not found", spec.argv[0]);
-            writeln!(log, "{message}")?;
-            // No follower runs for a command that never started, so the
-            // line the log got is sent as its output here.
-            events.emit(Event::Output {
-                label: label.to_string(),
-                text: format!("{message}\n"),
-                elided_bytes: 0,
-            });
-            Ended::Exited(COMMAND_NOT_FOUND)
-        }
-        Some(Err(e)) => {
-            ended_with(None, Vec::new());
-            return Err(VerifyError::Io(e));
-        }
-    };
-    if let (Some(before), false) = (tree_before, matches!(ended, Ended::Cancelled)) {
-        admission.disk.growth.record(
+    let ended = spawn_and_wait(
+        command,
+        spec,
+        &Watch {
+            admitted: admitted.as_ref(),
+            timeout,
+            log_path: &log_path,
             label,
-            greenlift_core::disk::tree_bytes(dir).saturating_sub(before),
-        );
-    }
+            events,
+            cancel,
+            heartbeat_every: admission.heartbeat_every,
+            started,
+        },
+    )?;
+    record_growth(run, tree_before, ended);
     // The group is gone (`wait_for_exit` kills it on every path): the
     // tokens and host slots go back now.
     drop(admitted);
@@ -359,16 +244,13 @@ fn run_attempt(run: ObservedRun<'_>) -> Result<CheckOutcome, VerifyError> {
         slot_wait_ms,
         cached: false,
     };
-    let exit = match ended {
-        Ended::Exited(code) => Some(code),
-        Ended::TimedOut | Ended::Cancelled | Ended::Signalled => None,
-    };
+    let exit = exit_status(ended);
     let log_bytes = match std::fs::read(&log_path) {
         Ok(bytes) => bytes,
         Err(e) => {
             // The status is still the process's own; only the warn-pass
             // reading is lost with the log.
-            ended_with(exit, Vec::new());
+            emit_ended(events, label, started, exit, Vec::new());
             return Err(e.into());
         }
     };
@@ -376,14 +258,8 @@ fn run_attempt(run: ObservedRun<'_>) -> Result<CheckOutcome, VerifyError> {
     // must not push greengate's per-gate report lines out of reach.
     let passed_under_warn =
         stamps::passed_under_warn(&spec.argv, ended, &String::from_utf8_lossy(&log_bytes));
-    ended_with(exit, passed_under_warn.clone());
-    let junit = match spec.junit {
-        Some(_) => Some(read_junit(
-            junit_file.as_deref(),
-            &logs_dir.join(format!("{log_stem}.junit.xml")),
-        )?),
-        None => None,
-    };
+    emit_ended(events, label, started, exit, passed_under_warn.clone());
+    let junit = read_declared_junit(run, junit_file.as_deref())?;
     Ok(CheckOutcome {
         carried_from: None,
         label: label.to_string(),
@@ -399,6 +275,222 @@ fn run_attempt(run: ObservedRun<'_>) -> Result<CheckOutcome, VerifyError> {
         clipped,
         timing: Some(timing),
         passed_under_warn,
+    })
+}
+
+/// Wait for the check's lease. A cancelled queue wait runs nothing; every
+/// other refusal is the caller's to end the run on.
+fn admit_check<'a>(run: ObservedRun<'a>) -> Result<Option<Admitted<'a>>, VerifyError> {
+    match run.admission.admit(&Ask {
+        phase: run.log_stem,
+        label: run.label,
+        weight: run.spec.heavy_weight(),
+        env: &run.spec.env,
+        cancel: run.cancel,
+    }) {
+        Ok(admitted) => Ok(Some(admitted)),
+        Err(LeaseStop::Cancelled) => Ok(None),
+        Err(stop) => Err(VerifyError::Lease(stop)),
+    }
+}
+
+/// What the tree grew by while the check ran, kept for the next lease's
+/// estimate; a cancelled check ran nothing worth measuring.
+fn record_growth(run: ObservedRun<'_>, before: Option<u64>, ended: Ended) {
+    if let (Some(before), false) = (before, matches!(ended, Ended::Cancelled)) {
+        run.admission.disk.growth.record(
+            run.label,
+            greenlift_core::disk::tree_bytes(run.dir).saturating_sub(before),
+        );
+    }
+}
+
+/// The exit status of a check that exited; none for any other end.
+fn exit_status(ended: Ended) -> Option<i32> {
+    match ended {
+        Ended::Exited(code) => Some(code),
+        Ended::TimedOut | Ended::Cancelled | Ended::Signalled => None,
+    }
+}
+
+/// The check's JUnit report, when its spec declares one, kept beside its log.
+fn read_declared_junit(
+    run: ObservedRun<'_>,
+    junit_file: Option<&Path>,
+) -> Result<Option<JunitReport>, VerifyError> {
+    match run.spec.junit {
+        Some(_) => {
+            let kept = run.logs_dir.join(format!("{}.junit.xml", run.log_stem));
+            Ok(Some(read_junit(junit_file, &kept)?))
+        }
+        None => Ok(None),
+    }
+}
+
+/// A report the candidate itself committed is not this command's result:
+/// clear it, so what is read afterwards was written by the run. Returns the
+/// report's path when the spec declares one.
+fn clear_stale_junit(dir: &Path, spec: &CommandSpec) -> Result<Option<PathBuf>, VerifyError> {
+    let junit_file = spec
+        .junit
+        .as_deref()
+        .and_then(|relative| junit_file(dir, relative));
+    if let Some(file) = &junit_file {
+        match std::fs::remove_file(file) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(VerifyError::Io(e)),
+        }
+    }
+    Ok(junit_file)
+}
+
+/// The check's command with its merged log open as stdout and stderr, in
+/// its own session, and the host-slot environment of its admission.
+fn check_command_and_log(
+    spec: &CommandSpec,
+    dir: &Path,
+    logs_dir: &Path,
+    log_stem: &str,
+    admitted: &Option<Admitted<'_>>,
+) -> Result<(Command, PathBuf), VerifyError> {
+    let log_path = logs_dir.join(format!("{log_stem}.log"));
+    greenlift_core::storage_full::at(greenlift_core::storage_full::Site::Log)?;
+    let log_file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(true)
+        .write(true)
+        .open(&log_path)?;
+    let command = check_command(spec, dir, log_file.try_clone()?, log_file);
+    // A check never reads a terminal: no stdin, no controlling terminal
+    // (relais#383). A new session also makes it its own process group, so
+    // the group kill and CPU sampling below are unchanged.
+    let mut command = greenlift_core::procs::own_session(command);
+    if let Some(admitted) = admitted {
+        // The runner holds the host slots (`admitted`), never the check:
+        // their descriptors are close-on-exec, so nothing the check leaves
+        // behind keeps one. When it holds them, `GREENHARNESS_HOST_SLOT=held` must
+        // come from the admission alone, not from an environment the
+        // runner inherited.
+        if admitted.host_slots() > 0 {
+            command.env_remove(HOST_SLOT_ENV);
+        }
+        command.envs(admitted.env());
+    }
+    Ok((command, log_path))
+}
+
+/// Everything the wait on one started check needs, besides its command.
+struct Watch<'a> {
+    admitted: Option<&'a Admitted<'a>>,
+    timeout: Duration,
+    log_path: &'a Path,
+    label: &'a str,
+    events: &'a Events,
+    cancel: Option<&'a AtomicBool>,
+    heartbeat_every: Duration,
+    started: std::time::Instant,
+}
+
+/// Every way out after `check_started` says the check ended: an error is
+/// reported with no exit status, never left open.
+fn emit_ended(
+    events: &Events,
+    label: &str,
+    started: std::time::Instant,
+    exit: Option<i32>,
+    passed_under_warn: Vec<String>,
+) {
+    events.emit(Event::CheckEnded {
+        label: label.to_string(),
+        exit,
+        duration_ms: started.elapsed().as_millis() as u64,
+        passed_under_warn,
+    });
+}
+
+/// Start the check and wait for it; a check never started (cancelled while
+/// queued) is [`Ended::Cancelled`]. A failure here ends the check's events
+/// with no exit status.
+fn spawn_and_wait(
+    mut command: Command,
+    spec: &CommandSpec,
+    watch: &Watch<'_>,
+) -> Result<Ended, VerifyError> {
+    let Watch {
+        label,
+        events,
+        started,
+        log_path,
+        ..
+    } = *watch;
+    match watch.admitted.map(|_| command.spawn()) {
+        // Cancelled while queued: the check never started.
+        None => Ok(Ended::Cancelled),
+        Some(Ok(child)) => wait_with_lease(child, watch).inspect_err(|_| {
+            emit_ended(events, label, started, None, Vec::new());
+        }),
+        // A program that is not there is the same fact whether relais
+        // spawned it directly or a shell looked for it: the shell says
+        // "command not found" and exits 127, and so does this. Written
+        // into the log so the evidence reads the same either way, and
+        // recorded as an outcome — not a runner failure — so the
+        // baseline can say "unrunnable" instead of "interrupted" (see
+        // `unrunnable`). Only NotFound: a program that exists and cannot
+        // be executed is a different problem, not an install away.
+        Some(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+            use std::io::Write as _;
+            let mut log = std::fs::OpenOptions::new().append(true).open(log_path)?;
+            let message = format!("relais: {}: command not found", spec.argv[0]);
+            writeln!(log, "{message}")?;
+            // No follower runs for a command that never started, so the
+            // line the log got is sent as its output here.
+            events.emit(Event::Output {
+                label: label.to_string(),
+                text: format!("{message}\n"),
+                elided_bytes: 0,
+            });
+            Ok(Ended::Exited(COMMAND_NOT_FOUND))
+        }
+        Some(Err(e)) => {
+            emit_ended(events, label, started, None, Vec::new());
+            Err(VerifyError::Io(e))
+        }
+    }
+}
+
+/// Wait for a spawned check, keeping its lease alive when the coordinator
+/// could not tie the lease to the check's process group.
+fn wait_with_lease(
+    mut child: std::process::Child,
+    watch: &Watch<'_>,
+) -> Result<Ended, VerifyError> {
+    let tied = watch
+        .admitted
+        .is_none_or(|admitted| admitted.bound_to_group(child.id(), watch.events));
+    // A lease the coordinator could not tie to the group is kept alive by
+    // heartbeats for as long as the check runs.
+    let finished = AtomicBool::new(false);
+    // The whole process group goes when the check ends, however it ends: a
+    // `cargo test` grandchild left running in a worktree that is about to
+    // be removed corrupts the next thing that reads it (audit V1).
+    std::thread::scope(|scope| {
+        if let (Some(admitted), false) = (watch.admitted, tied) {
+            let finished = &finished;
+            let every = watch.heartbeat_every;
+            scope.spawn(move || admitted.keep_alive(finished, every));
+        }
+        let waited = wait_following(
+            &mut child,
+            watch.timeout,
+            watch.log_path,
+            watch.label,
+            watch.events,
+            watch.cancel,
+            greenlift_core::protocol::HEARTBEAT_INTERVAL,
+        );
+        finished.store(true, std::sync::atomic::Ordering::SeqCst);
+        waited
     })
 }
 

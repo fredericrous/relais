@@ -14,7 +14,6 @@ use super::{
     VerificationReport,
 };
 
-// holds-until: 2027-03-01 — greenspotter-size: `acceptance_gaps` is 117 lines (limit 100), moved whole by the t22 split; holds while it stays one pass over the declared criteria, and ends when it gains an evidence kind
 /// Mandatory criteria whose declared evidence produced nothing to
 /// check: a gap in this same report, not a second acceptance path — the
 /// run is refused by the mechanism that already refuses gaps (SPEC §10).
@@ -47,96 +46,16 @@ pub fn acceptance_gaps(
         if !entry.mandatory() {
             continue;
         }
-        match entry.evidence() {
-            Some(Evidence::Check { name }) => match named_command(profile, name) {
-                Some(spec) => {
-                    let label = check_label(spec);
-                    if !checks.iter().any(|check| check.label == label) {
-                        gaps.push(AcceptanceGap {
-                            criterion_id: entry.id(),
-                            missing: MissingEvidence::CheckProducedNothing { name: name.clone() },
-                        });
-                    }
-                }
-                None => gaps.push(AcceptanceGap {
-                    criterion_id: entry.id(),
-                    missing: MissingEvidence::CheckUndefined { name: name.clone() },
-                }),
-            },
+        let missing = match entry.evidence() {
+            Some(Evidence::Check { name }) => check_gap(name, profile, checks),
             Some(Evidence::HumanSignOff) if !signoffs.contains(&entry.id()) => {
-                gaps.push(AcceptanceGap {
-                    criterion_id: entry.id(),
-                    missing: MissingEvidence::SignOffUnrecorded,
-                })
+                Some(MissingEvidence::SignOffUnrecorded)
             }
-            Some(Evidence::Holdout { name }) => {
-                let missing = match holdouts.iter().find(|run| run.name == *name) {
-                    None => Some(MissingEvidence::HoldoutNotRun { name: name.clone() }),
-                    Some(run) => match run.outcome {
-                        HoldoutVerdict::Passed => None,
-                        HoldoutVerdict::Failed => Some(MissingEvidence::HoldoutFailed {
-                            name: name.clone(),
-                            failing: run.failing(),
-                        }),
-                        HoldoutVerdict::TimedOut => {
-                            Some(MissingEvidence::HoldoutTimedOut { name: name.clone() })
-                        }
-                        HoldoutVerdict::DidNotBuild => {
-                            Some(MissingEvidence::HoldoutDidNotBuild { name: name.clone() })
-                        }
-                    },
-                };
-                gaps.extend(missing.map(|missing| AcceptanceGap {
-                    criterion_id: entry.id(),
-                    missing,
-                }));
-            }
-            Some(Evidence::AmontGate { gate }) => match gate_coverage.get(gate) {
-                Some(Ok(true)) => {}
-                Some(Ok(false)) | None => gaps.push(AcceptanceGap {
-                    criterion_id: entry.id(),
-                    missing: MissingEvidence::GateNotCovered { gate: gate.clone() },
-                }),
-                Some(Err(cause)) => gaps.push(AcceptanceGap {
-                    criterion_id: entry.id(),
-                    missing: MissingEvidence::GateUnavailable {
-                        gate: gate.clone(),
-                        detail: cause.to_string(),
-                    },
-                }),
-            },
-            // A named test is a gap when no report can settle it: no
-            // command declares one, or none of the reports that were read
-            // contains that id. A test that WAS reported and failed or
-            // was skipped is a gap too: a command can exit 0 over a
-            // skipped test (pytest, nextest), and that is not a pass.
+            Some(Evidence::Holdout { name }) => holdout_gap(name, holdouts),
+            Some(Evidence::AmontGate { gate }) => gate_gap(gate, gate_coverage),
             Some(Evidence::Test {
                 name: Some(test), ..
-            }) => match find_named_test(test, profile, checks) {
-                NamedTest::NoReportDeclared => gaps.push(AcceptanceGap {
-                    criterion_id: entry.id(),
-                    missing: MissingEvidence::NoPerTestResults { test: test.clone() },
-                }),
-                NamedTest::NotReported { unreadable } => gaps.push(AcceptanceGap {
-                    criterion_id: entry.id(),
-                    missing: MissingEvidence::TestNotReported {
-                        test: test.clone(),
-                        unreadable,
-                    },
-                }),
-                NamedTest::Reported(settlement) => {
-                    if settlement.outcome != TestOutcome::Passed {
-                        gaps.push(AcceptanceGap {
-                            criterion_id: entry.id(),
-                            missing: MissingEvidence::TestNotPassed {
-                                test: test.clone(),
-                                outcome: settlement.outcome,
-                                command: settlement.command,
-                            },
-                        });
-                    }
-                }
-            },
+            }) => test_gap(test, profile, checks),
             // An unnamed test runs inside the profile's own commands and
             // an LLM review is the reviewer's verdict: both are settled
             // by the report as a whole, so neither can come up empty on
@@ -146,10 +65,95 @@ pub fn acceptance_gaps(
             Some(
                 Evidence::Test { name: None, .. } | Evidence::LlmReview | Evidence::HumanSignOff,
             )
-            | None => {}
-        }
+            | None => None,
+        };
+        gaps.extend(missing.map(|missing| AcceptanceGap {
+            criterion_id: entry.id(),
+            missing,
+        }));
     }
     gaps
+}
+
+/// A named check with no outcome, or one no profile defines.
+fn check_gap(
+    name: &str,
+    profile: &VerificationProfile,
+    checks: &[CheckOutcome],
+) -> Option<MissingEvidence> {
+    match named_command(profile, name) {
+        Some(spec) => {
+            let label = check_label(spec);
+            (!checks.iter().any(|check| check.label == label)).then(|| {
+                MissingEvidence::CheckProducedNothing {
+                    name: name.to_string(),
+                }
+            })
+        }
+        None => Some(MissingEvidence::CheckUndefined {
+            name: name.to_string(),
+        }),
+    }
+}
+
+/// A holdout that did not run, or did not pass.
+fn holdout_gap(name: &str, holdouts: &[HoldoutRun]) -> Option<MissingEvidence> {
+    let name = name.to_string();
+    match holdouts.iter().find(|run| run.name == name) {
+        None => Some(MissingEvidence::HoldoutNotRun { name }),
+        Some(run) => match run.outcome {
+            HoldoutVerdict::Passed => None,
+            HoldoutVerdict::Failed => Some(MissingEvidence::HoldoutFailed {
+                name,
+                failing: run.failing(),
+            }),
+            HoldoutVerdict::TimedOut => Some(MissingEvidence::HoldoutTimedOut { name }),
+            HoldoutVerdict::DidNotBuild => Some(MissingEvidence::HoldoutDidNotBuild { name }),
+        },
+    }
+}
+
+/// An amont gate not covered (or not mentioned, which reads the same), or
+/// one whose coverage could not be asked.
+fn gate_gap(
+    gate: &str,
+    gate_coverage: &BTreeMap<String, Result<bool, AttestError>>,
+) -> Option<MissingEvidence> {
+    match gate_coverage.get(gate) {
+        Some(Ok(true)) => None,
+        Some(Ok(false)) | None => Some(MissingEvidence::GateNotCovered {
+            gate: gate.to_string(),
+        }),
+        Some(Err(cause)) => Some(MissingEvidence::GateUnavailable {
+            gate: gate.to_string(),
+            detail: cause.to_string(),
+        }),
+    }
+}
+
+/// A named test is a gap when no report can settle it: no command declares
+/// one, or none of the reports that were read contains that id. A test that
+/// WAS reported and failed or was skipped is a gap too: a command can exit 0
+/// over a skipped test (pytest, nextest), and that is not a pass.
+fn test_gap(
+    test: &str,
+    profile: &VerificationProfile,
+    checks: &[CheckOutcome],
+) -> Option<MissingEvidence> {
+    let test = test.to_string();
+    match find_named_test(&test, profile, checks) {
+        NamedTest::NoReportDeclared => Some(MissingEvidence::NoPerTestResults { test }),
+        NamedTest::NotReported { unreadable } => {
+            Some(MissingEvidence::TestNotReported { test, unreadable })
+        }
+        NamedTest::Reported(settlement) => {
+            (settlement.outcome != TestOutcome::Passed).then_some(MissingEvidence::TestNotPassed {
+                test,
+                outcome: settlement.outcome,
+                command: settlement.command,
+            })
+        }
+    }
 }
 
 /// One mandatory criterion whose declared evidence is missing, kept as
