@@ -16,7 +16,7 @@ impl AdmissionState {
     /// the same as an explicit [`Self::withdraw`] — nothing ran, nothing
     /// settles, and the ID is not remembered as finished (SPEC §23's
     /// A14) — except that nobody asked for it.
-    fn reap_unclaimed(&mut self, now: Instant, report: &mut ReconcileReport) {
+    fn reap_unclaimed(&mut self, now: Instant) -> Vec<String> {
         let abandoned: Vec<String> = self
             .dispatches
             .iter()
@@ -26,10 +26,10 @@ impl AdmissionState {
             })
             .map(|(id, _)| id.clone())
             .collect();
-        for id in abandoned {
-            self.discard_unclaimed(&id, now);
-            report.unclaimed_reaped.push(id);
+        for id in &abandoned {
+            self.discard_unclaimed(id, now);
         }
+        abandoned
     }
 
     /// Lease reconciliation. `alive(pid)` is the process table.
@@ -44,8 +44,10 @@ impl AdmissionState {
     ///   signalled: `Terminate` once, `Kill` once a grace period later,
     ///   then nothing (C5). The state machine sends neither.
     pub fn reconcile(&mut self, now: Instant, alive: &dyn Fn(u32) -> bool) -> ReconcileReport {
-        let mut report = ReconcileReport::default();
-        self.reap_unclaimed(now, &mut report);
+        let mut report = ReconcileReport {
+            unclaimed_reaped: self.reap_unclaimed(now),
+            ..ReconcileReport::default()
+        };
         let ids: Vec<String> = self.dispatches.keys().cloned().collect();
         for id in ids {
             // A lease tied to a process group is judged by

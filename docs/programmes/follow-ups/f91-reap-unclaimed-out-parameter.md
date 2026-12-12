@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -23,3 +23,10 @@ out of a file split. Should it return the reaped ids instead (`functions.no-hidd
 
 `reap_unclaimed` returns the reaped ids, its caller folds them into `ReconcileReport`, and no
 test changes its outcome. Or a Resolution says why the output parameter stays.
+
+## Resolution
+
+gist: `reap_unclaimed` returns the reaped ids and `reconcile` builds `ReconcileReport.unclaimed_reaped` from them; no test changed.
+
+The output parameter is gone (`functions.no-hidden-side-effects`); behaviour is
+unchanged and `cargo test -p greenlift-admission` passes.
