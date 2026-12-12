@@ -1243,18 +1243,19 @@ mod tests {
     }
 
     /// The flake's mechanism, made deterministic: a child forked while a
-    /// prune holds its lock, and paused before exec, keeps the lock held
-    /// after the prune released it; once the child execs, the lock is free.
+    /// prune holds its lock, and paused before exec, owns a copy of the
+    /// descriptor. `LockFile` unlocks explicitly at drop, so the next prune
+    /// runs at once, with the child still paused.
     /// Ignored in the suite: the paused child copies every descriptor in the
     /// test binary, other tests' locks included, so it runs alone:
     /// `cargo test -p relais --lib
-    /// prune::tests::a_lock_copy_held_by_a_forked_child_reads_as_held --
+    /// prune::tests::a_lock_copy_held_by_a_forked_child_does_not_block_prune_after_drop --
     /// --ignored --exact`, never with `--include-ignored`, which runs it
     /// beside the rest of the suite.
     #[cfg(unix)]
     #[test]
     #[ignore = "pauses a forked child holding every descriptor; run alone"]
-    fn a_lock_copy_held_by_a_forked_child_reads_as_held() {
+    fn a_lock_copy_held_by_a_forked_child_does_not_block_prune_after_drop() {
         use std::io::{Read, Write};
         use std::os::fd::{AsRawFd, FromRawFd};
         use std::os::unix::process::CommandExt;
@@ -1318,22 +1319,14 @@ mod tests {
         assert!(matches!(first, AutoPrune::Ran(_)), "{first:?}");
         // Past the throttle, so only the lock can stop the next prune.
         let later = SystemTime::now() + DAY + Duration::from_secs(3600);
-        let held = auto_prune(&ledger, &state, 30 * DAY, later, &|_, _| {
-            panic!("the child's copy holds the lock")
-        })
-        .unwrap();
-        assert!(matches!(held, AutoPrune::Held), "{held:?}");
-        // The child execs 500 ms from now, while the helper is already
-        // waiting: one call alone would still read `Held` here.
-        let releaser = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(500));
-            drop(release);
-        });
-        let after = past_held(Duration::from_secs(5), || {
-            auto_prune(&ledger, &state, 30 * DAY, later, &|_, _| Applied::default()).unwrap()
-        });
-        assert!(matches!(after, AutoPrune::Ran(_)), "{after:?}");
-        releaser.join().expect("releaser");
+        // The child is still paused, holding its copy; no retry, no release.
+        let after =
+            auto_prune(&ledger, &state, 30 * DAY, later, &|_, _| Applied::default()).unwrap();
+        assert!(
+            matches!(after, AutoPrune::Ran(_)),
+            "{after:?}: a forked child's copy kept the lock; `LockFile::drop` must call `imp::unlock`"
+        );
+        drop(release);
         let child = spawner.into_inner().expect("spawned").join();
         assert!(child.expect("join").expect("status").success());
         std::fs::remove_dir_all(&state).ok(); // best-effort scratch cleanup
