@@ -636,33 +636,94 @@ fn open_viewer_with(
     viewed: &Viewed<'_>,
     launches: &Path,
 ) {
+    let command = |exe: &str| {
+        format!(
+            "{} programme follow {} --cwd {}",
+            super::shell_quote(exe),
+            super::shell_quote(viewed.session),
+            super::shell_quote(&viewed.cwd.to_string_lossy())
+        )
+    };
+    let Some(state) = launches.parent() else {
+        return;
+    };
+    open_pane_for(
+        cli,
+        &format!("{}/{}", viewed.repo, viewed.slug),
+        viewed.ticket,
+        &command,
+        &relais::programme::watch::resume::watch_dir(state),
+    );
+}
+
+/// The tab of the sessions the watcher resumes: global, since a driver
+/// spans programmes (fleet-orchestrator t40).
+const RESUMED_TAB: &str = "sessions";
+
+/// A session the watcher resumed (fleet-orchestrator t40).
+pub(super) struct ResumedView<'a> {
+    /// `driver` or `root`.
+    pub(super) role: &'a str,
+    pub(super) session: &'a str,
+    pub(super) cwd: &'a Path,
+    pub(super) exit_file: &'a Path,
+    pub(super) pid: u32,
+}
+
+/// Puts the viewer pane of a resumed session in herdr's `sessions` tab. As
+/// for a launch, herdr is never on the path: a failure is one watch-log line.
+pub(super) fn open_resumed_viewer(view: &ResumedView<'_>, watch_dir: &Path) {
+    open_resumed_viewer_with(
+        relais::programme::herdr::Cli::from_environment(),
+        view,
+        watch_dir,
+    );
+}
+
+pub(super) fn open_resumed_viewer_with(
+    cli: Option<relais::programme::herdr::Cli>,
+    view: &ResumedView<'_>,
+    watch_dir: &Path,
+) {
+    let short: String = view.session.chars().take(8).collect();
+    let label = format!("{} {short}", view.role);
+    let command = |exe: &str| {
+        format!(
+            "{} programme follow {} --cwd {} --exit-file {} --pid {} --label {}",
+            super::shell_quote(exe),
+            super::shell_quote(view.session),
+            super::shell_quote(&view.cwd.to_string_lossy()),
+            super::shell_quote(&view.exit_file.to_string_lossy()),
+            view.pid,
+            super::shell_quote(&label)
+        )
+    };
+    open_pane_for(cli, RESUMED_TAB, &label, &command, watch_dir);
+}
+
+/// The one place a viewer pane is opened: `command` is built from the
+/// running executable; a failure goes to the watch log, once a tick.
+fn open_pane_for(
+    cli: Option<relais::programme::herdr::Cli>,
+    tab: &str,
+    pane: &str,
+    command: &dyn Fn(&str) -> String,
+    watch_dir: &Path,
+) {
     use relais::programme::herdr;
     let opened = (|| {
         let cli = cli.ok_or_else(|| "herdr is not installed".to_string())?;
         let exe = std::env::current_exe().map_err(|error| error.to_string())?;
-        let command = format!(
-            "{} programme follow {} --cwd {}",
-            super::shell_quote(&exe.to_string_lossy()),
-            super::shell_quote(viewed.session),
-            super::shell_quote(&viewed.cwd.to_string_lossy())
-        );
         herdr::open(
             &cli,
-            &format!("{}/{}", viewed.repo, viewed.slug),
-            viewed.ticket,
-            &command,
+            tab,
+            pane,
+            &command(&exe.to_string_lossy()),
             herdr::ENDED_CAP,
         )
     })();
     if let Err(cause) = opened {
-        if let Some(state) = launches.parent() {
-            herdr::note_cause(
-                &relais::programme::watch::resume::watch_dir(state),
-                &cause,
-                now_unix(),
-                55,
-            );
-        }
+        herdr::note_cause(watch_dir, &cause, now_unix(), 55);
     }
 }
 
@@ -892,6 +953,26 @@ mod tests {
         assert!(log.contains("herdr: could not run"), "{log}");
     }
     use super::*;
+
+    #[test]
+    fn a_missing_herdr_is_logged_when_a_resume_opens_its_pane() {
+        let state = greenlift_core::test_support::temp_dir("resumed-viewer");
+        open_resumed_viewer_with(
+            Some(relais::programme::herdr::Cli::with_program(
+                state.join("no-herdr"),
+            )),
+            &ResumedView {
+                role: "driver",
+                session: "abcd1234-0000",
+                cwd: Path::new("/"),
+                exit_file: &state.join("s.exit"),
+                pid: 1,
+            },
+            &state,
+        );
+        let log = std::fs::read_to_string(state.join("actions.log")).expect("log");
+        assert!(log.contains("herdr: could not run"), "{log}");
+    }
 
     #[test]
     fn only_an_existing_branch_with_no_plan_naming_the_ticket_is_plan_missing() {

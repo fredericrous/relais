@@ -51,13 +51,14 @@ use self::plan::{plan_command, PlanFormat};
 use self::programme::{
     capacity_command as programme_capacity_command, check_command as programme_check_command,
     claim_command as programme_claim_command, drive_command as programme_drive_command,
-    follow_command as programme_follow_command, frontier_command as programme_frontier_command,
-    launch_command as programme_launch_command, launches_command as programme_launches_command,
-    list_command as programme_list_command, next_command as programme_next_command,
-    notify_command as programme_notify_command, rearm_command as programme_rearm_command,
-    release_command as programme_release_command, session_command as programme_session_command,
-    show_command as programme_show_command, tick_command as programme_tick_command,
-    wait_command as programme_wait_command,
+    follow_command as programme_follow_command,
+    follow_resumed_command as programme_follow_resumed_command,
+    frontier_command as programme_frontier_command, launch_command as programme_launch_command,
+    launches_command as programme_launches_command, list_command as programme_list_command,
+    next_command as programme_next_command, notify_command as programme_notify_command,
+    rearm_command as programme_rearm_command, release_command as programme_release_command,
+    session_command as programme_session_command, show_command as programme_show_command,
+    tick_command as programme_tick_command, wait_command as programme_wait_command,
     warn_next_claim_deprecated as programme_warn_next_claim_deprecated,
     watch_command as programme_watch_command, Caller as ProgrammeNotifyCaller,
     DriveArgs as ProgrammeDriveArgs, Fetch, Format, LaunchArgs as ProgrammeLaunchArgs,
@@ -724,6 +725,16 @@ pub(crate) enum ProgrammeCommand {
         /// The directory the session started in, for the resume command
         #[arg(long)]
         cwd: Option<PathBuf>,
+        /// Follow a session the watcher resumed (no launch record): it ends
+        /// when this file holds the resume's exit status
+        #[arg(long, requires_all = ["pid", "label"])]
+        exit_file: Option<PathBuf>,
+        /// The resumed process, whose absence with no exit file ends the follow
+        #[arg(long, requires_all = ["exit_file", "label"])]
+        pid: Option<u32>,
+        /// The pane's name, renamed `<label> [ended]` at the end
+        #[arg(long, requires_all = ["exit_file", "pid"])]
+        label: Option<String>,
     },
     /// Wait for the session `launch` started on a ticket to end, then print
     /// its `DONE <PR>` or `HELD <reason>` line as `launch` does
@@ -2194,9 +2205,22 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 fetch: Fetch::from_no_fetch_flag(no_fetch),
                 format: Format::from_json_flag(json),
             }),
-            ProgrammeCommand::Follow { session, cwd } => {
-                programme_follow_command(&session, cwd.as_deref())
-            }
+            ProgrammeCommand::Follow {
+                session,
+                cwd,
+                exit_file,
+                pid,
+                label,
+            } => match (exit_file, pid, label) {
+                (Some(exit_file), Some(pid), Some(label)) => programme_follow_resumed_command(
+                    &session,
+                    cwd.as_deref(),
+                    &exit_file,
+                    pid,
+                    &label,
+                ),
+                _ => programme_follow_command(&session, cwd.as_deref()),
+            },
             ProgrammeCommand::Wait {
                 slug,
                 id,

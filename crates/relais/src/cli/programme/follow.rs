@@ -167,3 +167,122 @@ fn mark_ended(ticket: &str) {
         let _ = cli.call(&["pane", "rename", &pane, &herdr::ended_name(ticket)]);
     }
 }
+
+/// How long a gone process may take to leave its exit file.
+const GRACE: Duration = Duration::from_secs(2);
+
+/// A resumed session ends after this long even with no exit file.
+const RESUMED_LIMIT: Duration = Duration::from_secs(48 * 3600);
+
+/// How a resume's exit file reads: `None` while it is absent or empty (the
+/// shell may be mid-write), else the status or `unknown`.
+fn read_exit(path: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    Some(match text.parse::<i32>() {
+        Ok(code) => code.to_string(),
+        Err(_) => "unknown".to_string(),
+    })
+}
+
+fn process_alive(pid: u32) -> bool {
+    std::process::Command::new("kill")
+        .args(["-0", &pid.to_string()])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+/// `follow` for a session the watcher resumed (t40): no launch record, so
+/// the end is the resume's exit file, the process's absence, or 48 h.
+pub(crate) fn follow_resumed_command(
+    session_id: &str,
+    cwd: Option<&Path>,
+    exit_file: &Path,
+    pid: u32,
+    label: &str,
+) -> Result<CliOutcome, CliError> {
+    say(&format!(
+        "relais: following {label} (session {session_id}); waiting for {}",
+        exit_file.display()
+    ));
+    let mut tail = Tail::new();
+    let started = std::time::Instant::now();
+    let ending = loop {
+        // Judged before the read, so what the session wrote last is read
+        // once more after it ended.
+        let exit = read_exit(exit_file);
+        // The shell writes the file just after the process ends: a gone
+        // process gets a short grace before it counts as having no file.
+        let gone = exit.is_none() && !process_alive(pid) && {
+            std::thread::sleep(GRACE);
+            read_exit(exit_file).is_none()
+        };
+        let exit = exit.or_else(|| read_exit(exit_file));
+        let expired = started.elapsed() >= RESUMED_LIMIT;
+        for entry in tail.lines(session_id) {
+            for line in herdr::render(&entry) {
+                say(&line);
+            }
+        }
+        match (exit, gone, expired) {
+            (Some(code), _, _) => break format!("ended (exit {code})"),
+            (None, true, _) => break "ended (exit unknown: no exit file)".to_string(),
+            (None, false, true) => break "stopped following after 48 h".to_string(),
+            _ => std::thread::sleep(POLL),
+        }
+    };
+    say(&ending);
+    let dir = cwd.map_or_else(|| ".".to_string(), |dir| dir.to_string_lossy().into_owned());
+    say(&format!(
+        "cd {} && claude --resume {session_id}",
+        super::shell_quote(&dir)
+    ));
+    mark_ended(label);
+    Ok(CliOutcome::Accepted)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_exit_file_reads_when_whole() {
+        let dir = greenlift_core::test_support::temp_dir("follow-exit");
+        let file = dir.join("s-1.exit");
+        assert_eq!(read_exit(&file), None, "absent");
+        std::fs::write(&file, "").unwrap();
+        assert_eq!(read_exit(&file), None, "empty");
+        std::fs::write(&file, "3\n").unwrap();
+        assert_eq!(read_exit(&file).as_deref(), Some("3"));
+        std::fs::write(&file, "x").unwrap();
+        assert_eq!(read_exit(&file).as_deref(), Some("unknown"));
+    }
+
+    #[test]
+    fn a_resumed_follow_ends_on_its_own_exit_file_only() {
+        let dir = greenlift_core::test_support::temp_dir("follow-resumed");
+        // A stale file of an earlier resume (other stem) does not end it.
+        std::fs::write(dir.join("s-1.exit"), "0").unwrap();
+        std::fs::write(dir.join("s-2.exit"), "3").unwrap();
+        let outcome = follow_resumed_command("s", Some(&dir), &dir.join("s-2.exit"), 1, "driver s");
+        assert!(outcome.is_ok());
+    }
+
+    #[test]
+    fn a_gone_process_with_no_exit_file_ends_the_follow() {
+        let dir = greenlift_core::test_support::temp_dir("follow-gone");
+        // pid u32::MAX - 1 is no process.
+        let outcome = follow_resumed_command(
+            "s",
+            Some(&dir),
+            &dir.join("never.exit"),
+            u32::MAX - 1,
+            "driver s",
+        );
+        assert!(outcome.is_ok());
+    }
+}
