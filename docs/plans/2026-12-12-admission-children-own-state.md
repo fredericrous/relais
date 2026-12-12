@@ -38,12 +38,12 @@ Four fields leave `AdmissionState` for a type their owner defines (private field
 only; `AdmissionState` holds the type, `pub(super)` so `mod.rs` can name it):
 - `lifecycle.rs` `TerminalMemory` (shared by `decision`, `training`, `native`, `mod.rs`; they depend on it one way, `lifecycle` depends on none of them; confirm with `check-child-cycles.py`): `finished`, `finished_order`, `stopped`, `stopped_order`
   (the bounded FIFO of settled dispatch ids and of agents that ended unbound; each set and its order queue are updated only inside one method, so eviction cannot desynchronise them; the existing eviction test checks `finished_len`, and an existing test gains an assertion that `take_stopped` leaves no order entry; no test is added). Methods:
-  `remember_terminal`, `is_finished`, `remember_stopped`, `take_stopped`, `has_stopped`.
+  `remember_finished` (`AdmissionState` keeps thin `remember_terminal`/`remember_stopped` wrappers), `is_finished`, `remember_stopped`, `take_stopped`, `has_stopped`.
   `decision`, `training`, `native` and `mod.rs` ask `is_finished` / `has_stopped`.
 - `decision.rs` `DiskMeter` (`#[derive(Debug)]`): `disk_floor`, `disk_probe`, `disk_measured` (floor, probe, cache). `floor()` returns `u64` by value and `volumes_for(&mut self, paths, now)` returns an owned `Vec`, so the `shortfall` closure's `&self` borrow still compiles.
 - `training.rs`: `training_started` becomes a `TrainingStarts` map type.
 - `write_lease.rs` `WriteLeases`: `write_leases` and `WriteLease`; `decision` and `lifecycle`
-  call `release_held_by(dispatch_id)`; `status` calls `held()` for the snapshot.
+  call `release_held_by(dispatch_id)`; `status` calls `holders()` for the snapshot.
 
 ## Verification
 - Save `cargo test --workspace -- --list` before editing. `cargo test -p greenlift-admission` and `cargo test --workspace`: 171 tests before and
@@ -57,7 +57,7 @@ only; `AdmissionState` holds the type, `pub(super)` so `mod.rs` can name it):
 - [x] Phase 1: move the four fields, verify, review, land. Paths: `crates/greenlift-admission/src/admission/mod.rs`, `crates/greenlift-admission/src/admission/lifecycle.rs`, `crates/greenlift-admission/src/admission/decision.rs`, `crates/greenlift-admission/src/admission/training.rs`, `crates/greenlift-admission/src/admission/write_lease.rs`, `crates/greenlift-admission/src/admission/native.rs`, `crates/greenlift-admission/src/admission/status.rs`.
 
 ## Outcome
-Observed before the push: `cargo test -p greenlift-admission` 170 passed, 1 ignored (171); `#[test]` fn names identical to origin/main (diff of sorted names); `cargo fmt --check`, `cargo clippy --workspace --all-targets -D warnings`, `check-child-cycles.py` (CYCLES: none), `check-module-cycles.py` all exit 0; grep shows each moved field named only in its owner file (`group.finished` in `groups.rs` is an unrelated field).
+Observed before the push: `cargo test -p greenlift-admission` 170 passed, 1 ignored (171); `#[test]` fn names identical to origin/main (diff of sorted names); `cargo fmt --check`, `cargo clippy --workspace --all-targets -D warnings`, `check-child-cycles.py` (CYCLES: none), `check-module-cycles.py` all exit 0; grep shows each moved field named only in its owner file; the `.write_leases` hits in `decision.rs`, `lifecycle.rs` and `status.rs` are calls of `release_held_by` and `holders()` on the `WriteLeases` type, and `group.finished` in `groups.rs` is an unrelated field. The 171-test claim is checked for `-p greenlift-admission` only: no other crate changed, and clippy over the whole workspace passes. `TrainingStarts` and `WriteLeases` reach their map as `.0` inside their owner file: deliberate, the map is confined to that file, which is what the ticket asks (reviewers' low finding on method-only access carried).
 
 ## Decision log
 - 2026-12-12: no plan-mode approval: an afk ticket under the approved programme (ADR-0080).
