@@ -755,14 +755,16 @@ pub fn clone_unsupported(error: &io::Error) -> bool {
 /// locks are mandatory and a lock over the content would stop anybody
 /// else reading the PID written there.
 ///
-/// One caveat, and it is the kernel's: the lock belongs to the open
-/// file description, and `fork` copies it. A process spawned while the
-/// lock is held owns a copy of the descriptor until it `exec`s, which
-/// closes it (Rust opens files close-on-exec). So for the microseconds
-/// of somebody else's fork/exec, a released lock can still read as
-/// held. Election already answers that by retrying — `ensure_running`
-/// starts a daemon and pings until it answers — so the window costs a
-/// poll, never a wedge.
+/// The lock belongs to the open file description, and `fork` copies
+/// the descriptor: a process spawned while the lock is held owns a copy
+/// until it `exec`s (Rust opens files close-on-exec). Closing the file
+/// alone would leave the lock held for that window, so `drop` unlocks
+/// explicitly first (`flock(LOCK_UN)` acts on the description, so every
+/// copy is released at once; Windows has no fork-copy window and
+/// unlocks the same byte range for one contract). Only a process that
+/// is killed, or one that drops a forked copy of a held `LockFile`
+/// itself, ends the lock any other way; the latter would release the
+/// parent's lock early, and nothing forks and then runs this `Drop`.
 ///
 /// This is what makes coordinator election atomic (SPEC §23: "atomically
 /// elect one coordinator"). A PID written into a file is not: after a
@@ -779,8 +781,9 @@ pub struct LockFile {
 impl LockFile {
     /// Take the lock without blocking. `Ok(None)` = somebody else holds
     /// it (a live coordinator); `Err` = the file could not be opened or
-    /// locked at all. The lock is released when the returned value is
-    /// dropped, and by the kernel if this process dies holding it.
+    /// locked at all. The lock is released as soon as the returned value
+    /// is dropped, even while a forked child still holds a copy of the
+    /// descriptor, and by the kernel if this process dies holding it.
     pub fn try_acquire(path: &Path) -> io::Result<Option<Self>> {
         Self::try_acquire_with(path, std::fs::OpenOptions::new())
     }
@@ -826,6 +829,15 @@ impl LockFile {
         self.file.seek(SeekFrom::Start(0))?;
         write!(self.file, "{}", std::process::id())?;
         self.file.flush()
+    }
+}
+
+impl Drop for LockFile {
+    /// Release the lock now, while the file is still open, rather than
+    /// when the last copy of the descriptor closes. A failure is ignored:
+    /// the close that follows releases the lock anyway.
+    fn drop(&mut self) {
+        imp::unlock(&self.file);
     }
 }
 
@@ -1521,6 +1533,15 @@ mod imp {
         }
     }
 
+    pub fn unlock(file: &std::fs::File) {
+        use std::os::unix::io::AsRawFd;
+        // SAFETY: releases the advisory lock on a descriptor this process
+        // owns; `LOCK_UN` never blocks. It acts on the open file
+        // description, so a fork-copied descriptor is released with it.
+        // A failure is ignored: the close that follows drops the lock.
+        let _ = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_UN) }; // close releases anyway
+    }
+
     pub fn parent_pid() -> Option<u32> {
         // SAFETY: getppid has no failure mode and touches no memory.
         Some(unsafe { libc::getppid() } as u32)
@@ -1623,7 +1644,7 @@ mod imp {
         CloseHandle, GetLastError, ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER,
         ERROR_LOCK_VIOLATION, INVALID_HANDLE_VALUE, STILL_ACTIVE,
     };
-    use windows_sys::Win32::Storage::FileSystem::LockFile;
+    use windows_sys::Win32::Storage::FileSystem::{LockFile, UnlockFile};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
         TH32CS_SNAPPROCESS,
@@ -1705,6 +1726,19 @@ mod imp {
         error.kind() == io::ErrorKind::Unsupported
     }
 
+    /// The high half of the lock's byte offset, shared by lock and unlock.
+    const TOKEN_OFFSET_HIGH: u32 = 1;
+
+    pub fn unlock(file: &std::fs::File) {
+        use std::os::windows::io::AsRawHandle;
+        // SAFETY: releases the one-byte range `try_lock_exclusive` locks, on
+        // a handle this process owns and that is still open. A failure
+        // (the range was not locked) is ignored: the close that follows
+        // drops any lock anyway.
+        let handle = file.as_raw_handle() as _;
+        let _ = unsafe { UnlockFile(handle, 0, TOKEN_OFFSET_HIGH, 1, 0) }; // close releases anyway
+    }
+
     pub fn try_lock_exclusive(file: &std::fs::File) -> io::Result<bool> {
         use std::os::windows::io::AsRawHandle;
         // ONE byte, four gigabytes past anything the file will ever
@@ -1713,7 +1747,6 @@ mod imp {
         // every other process READING the PID inside it, which is the
         // one thing that content is for. A range nothing reads is a
         // pure token, and locking past end-of-file is legal.
-        const TOKEN_OFFSET_HIGH: u32 = 1;
         // SAFETY: an exclusive byte-range lock on a handle this process
         // owns. `LockFile` never blocks — it fails immediately when the
         // range is already locked, which is `LOCK_NB` — and the lock
@@ -2257,30 +2290,39 @@ mod tests {
             "the PID is written, as information"
         );
         drop(held);
-        // With a little patience: a process this suite spawns elsewhere
-        // can hold an inherited copy of the descriptor for the moment
-        // between fork and exec, and the lock lives as long as any copy
-        // does. Close-on-exec ends it, microseconds later — see the
-        // note on `LockFile`.
         assert!(
-            acquire_within(&path, std::time::Duration::from_secs(5)).is_some(),
+            LockFile::try_acquire(&path).expect("reacquire").is_some(),
             "the lock goes with its holder, leaving the file behind"
         );
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    /// Take the lock, giving a fork/exec window time to close.
-    fn acquire_within(path: &std::path::Path, patience: std::time::Duration) -> Option<LockFile> {
-        let deadline = std::time::Instant::now() + patience;
-        loop {
-            if let Ok(Some(lock)) = LockFile::try_acquire(path) {
-                return Some(lock);
-            }
-            if std::time::Instant::now() >= deadline {
-                return None;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
+    /// A fork copies the descriptor, so a copy outlives the holder's close.
+    /// A `dup` shares the open file description the same way: the lock must
+    /// still be released at drop, with the copy open.
+    #[cfg(unix)]
+    #[test]
+    fn drop_releases_the_lock_while_a_descriptor_copy_is_open() {
+        use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+        let dir = crate::test_support::temp_dir("lock-copy");
+        let path = dir.join("copy.lock");
+        let held = LockFile::try_acquire(&path)
+            .expect("acquire")
+            .expect("nobody holds it");
+        // SAFETY: `dup` of a descriptor this test owns; the new one is
+        // wrapped at once, so it closes on every path.
+        let copy = unsafe {
+            let fd = libc::dup(held.file.as_raw_fd());
+            assert!(fd >= 0, "dup");
+            OwnedFd::from_raw_fd(fd)
+        };
+        drop(held);
+        assert!(
+            LockFile::try_acquire(&path).expect("reacquire").is_some(),
+            "lock still held after the holder dropped: a descriptor copy kept it; `LockFile::drop` must call `imp::unlock`"
+        );
+        drop(copy);
+        std::fs::remove_dir_all(&dir).ok(); // best-effort scratch cleanup
     }
 
     // C5: the escalation the coordinator reaches for one grace period
