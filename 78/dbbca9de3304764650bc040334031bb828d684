@@ -1,0 +1,20 @@
+greengate-provenance-v1
+commit ceaee4d0f51a7084d318f0caa1448a1a3e4e4a2a
+tree 78dbbca9de3304764650bc040334031bb828d684
+canon 6ba4c781bfccf38cd676a6aa425dbd4a3bbe9687
+patch 8e2a0d5cbe2d045de7d4d9ca56fc32a27d728dc4
+plan docs/plans/2026-12-12-tick-reaps-worktrees-guards-disk.md 06c9bf5e16ff2e6e677f2c1b3b81f25710f2734068fcdbdcf65724457fcba9dd
+review reviewed d7025931081d2329ae28a58e4220e4f69a9fa96cfa4361dfa0bbce5f9e80e315
+code-review backend reviewed d7025931081d2329ae28a58e4220e4f69a9fa96cfa4361dfa0bbce5f9e80e315
+code-review lang:rust reviewed d7025931081d2329ae28a58e4220e4f69a9fa96cfa4361dfa0bbce5f9e80e315
+code-review unix reviewed d7025931081d2329ae28a58e4220e4f69a9fa96cfa4361dfa0bbce5f9e80e315
+code-review architect reviewed d7025931081d2329ae28a58e4220e4f69a9fa96cfa4361dfa0bbce5f9e80e315
+preview not-required
+producer greenbelay 6.31.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAR+VEd9bOJssOijr4MBEwUObzBSBws2rOR0XYLQRkTy
+zdPApqB5Kok+28Tb+xKbhR4lR1fz1vG0XP0Xe3za9hCw==
+-----END SSH SIGNATURE-----
