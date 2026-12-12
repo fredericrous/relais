@@ -1,9 +1,8 @@
 //! One writer per worktree (SPEC §23): the exclusive write lease a
 //! writing dispatch holds and verification waits on.
 
-use std::time::Instant;
-
 use std::collections::BTreeMap;
+use std::time::Instant;
 
 use super::{AdmissionState, ReleaseWriteOutcome, WriteLeaseOutcome};
 
