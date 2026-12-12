@@ -1,3 +1,4 @@
+// holds-until: 2027-03-31 — single-file module kept whole until relais-modularise decides whether it joins a package
 //! Cleanup the state directory accumulates otherwise (programme "one
 //! verdict per tree", ticket t00): a finished run's empty
 //! `verify/<run>/` directory, and old `runs/<run>/` artifact directories.

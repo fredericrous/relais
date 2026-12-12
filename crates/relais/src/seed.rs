@@ -1,3 +1,4 @@
+// holds-until: 2027-03-31 — single-file module kept whole until relais-modularise decides whether it joins a package
 //! Writing a described set of runs into a fresh ledger (`relais dataset
 //! seed`, library side).
 //!

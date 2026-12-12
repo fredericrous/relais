@@ -1,3 +1,4 @@
+// holds-until: 2027-03-31 — directory package kept whole until relais-modularise splits it
 //! Context packages (SPEC §7, §18).
 //!
 //! The manifest carries contract hash, base SHA, policy hash, tool

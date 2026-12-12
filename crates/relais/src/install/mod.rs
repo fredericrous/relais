@@ -1,3 +1,4 @@
+// holds-until: 2027-03-31 — directory package kept whole until relais-modularise splits it
 //! Claude Code integration (SPEC §3).
 //!
 //! `relais install --claude` proposes a small namespaced set of agent

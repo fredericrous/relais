@@ -1,3 +1,4 @@
+// holds-until: 2027-03-31 — directory package kept whole until relais-modularise splits it
 //! The shared per-user coordinator (SPEC §23).
 //!
 //! One coordinator per OS user, started lazily by the CLI, elected

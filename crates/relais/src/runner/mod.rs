@@ -1,3 +1,4 @@
+// holds-until: 2027-03-31 — directory package kept whole until relais-modularise splits it
 //! Attempt lifecycle (SPEC §9, §19).
 //!
 //! States: prepared, running, verifying, repairing, escalating, accepted,

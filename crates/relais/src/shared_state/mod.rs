@@ -1,3 +1,4 @@
+// holds-until: 2027-03-31 — directory package kept whole until relais-modularise splits it
 //! The seam between relais and the state several nodes must agree on
 //! (programme agents-many-nodes, an-t06 and an-t14).
 //!
