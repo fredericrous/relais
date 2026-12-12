@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/relais-modularise/t28-split-seats
 repos: [relais]
 ticket: relais:relais-modularise/t28-split-seats
@@ -46,7 +46,7 @@ That is the hidden decision (ADR-0089), not a line move.
 
 ## Phases
 
-- [ ] Phase 1 — move the store: `crates/relais/src/coordinator/seats.rs`, `crates/relais/src/coordinator/seats/settle_store.rs`.
+- [x] Phase 1 — move the store: `crates/relais/src/coordinator/seats.rs`, `crates/relais/src/coordinator/seats/settle_store.rs`, `crates/relais/src/coordinator/seats/settle_queue.rs`.
 
 
 1. Create `seats/settle_store.rs` holding `SETTLES_FILE`, `settles_path`,
@@ -99,5 +99,16 @@ Step 4 fired: the store alone left `seats.rs` at 722, so `Pass` and the settle
 queue methods of `Book` (`push_settle` to `flush_settles`) moved to
 `seats/settle_queue.rs` as an `impl Book`. Result: 485, 209 and 247 non-blank
 production lines.
+
+### Observed
+- Test count: `cargo test -p relais --lib coordinator::seats` 35 passed, 0 failed (30 on origin/main plus 5 new store tests).
+- Log literals: sorted string literals of origin/main `seats.rs` and of `seats.rs` + `settle_store.rs` + `settle_queue.rs` diff empty (24 each).
+- `cargo fmt --check`, `cargo clippy --all-targets`, `scripts/check-module-cycles.py` and `check-child-cycles.py crates/relais/src/coordinator` exit 0.
+- Production lines: 485, 209, 247 (all under 700).
+
+## Implementation review
+- implementation-review (opus): round 1 and delta approve-with-changes; bool helper, doc link, test assertions fixed, plan ticks and observations recorded; test variable name `ticket` kept `deliberate: test-local, avoids a third round`.
+- backend: approve-with-changes; unsaveable test added; log order and comment wrap `deliberate: harmless, moved unchanged`.
+- lang:rust: approve-with-changes; doc link fixed; the rest `deliberate: behaviour matches old code`.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=ed94a500330b -->
