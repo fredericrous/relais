@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -21,3 +21,26 @@ Filed from [t42](t42-tick-cleans-worktrees-and-guards-disk.md)'s Resolution. A l
 ## Answer looks like
 
 A test in which a launch whose spawn fails with ENOSPC records no spent attempt and the ticket stays launchable, and a test in which the same launch failing for another reason still spends one. The Resolution names the record the launch writes.
+
+## Resolution
+
+gist: an event run that dies of a full disk (ENOSPC) spends no attempt and is retried after a backoff; any other failure still spends one.
+
+The premise needed one correction. A launch whose spawn itself fails never
+spent an attempt: `start_run` puts the key back as it was, and a failed ticket
+`launch --detach` releases its claim, so the ticket is relaunched on the next
+tick. The attempt is spent when a spawned run *dies* of ENOSPC (a result or
+stderr that names it). That is now the t36 shape:
+
+- `launch::disk_full` reads `ENOSPC` / `No space left on device` in the run's
+  result or stderr file; `drive::run_disk_full` wraps it.
+- The cli drive treats such a run like a dead network: free under the same
+  `NETWORK_RETRIES_MAX` ceiling, marked `network: true` in `earlier`, held back
+  `NETWORK_BACKOFF_SECS`.
+- The record it writes: one budget-events line a UTC day,
+  `{"kind":"disk_full","cause":"disk_low","source":"drive","programme":…}`.
+  `cause: "disk_low"` is the class `run-lessons/cause-counts.py` already calls
+  infra. It is not paged: the t42 `disk_low` page belongs to the floor.
+- Tests: `a_run_that_dies_of_a_full_disk_keeps_its_attempt_count` and
+  `a_run_that_fails_for_another_cause_still_spends_its_attempt`
+  (`tests/programme_drive.rs`), `a_full_disk_text_is_disk_full_and_nothing_else_is`.
