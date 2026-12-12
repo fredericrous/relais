@@ -653,6 +653,7 @@ fn open_viewer_with(
         viewed.ticket,
         &command,
         &relais::programme::watch::resume::watch_dir(state),
+        true,
     );
 }
 
@@ -718,7 +719,7 @@ pub(super) fn open_resumed_viewer_with(
             super::shell_quote(&label)
         )
     };
-    open_pane_for(cli, RESUMED_TAB, &label, &command, watch_dir);
+    open_pane_for(cli, RESUMED_TAB, &label, &command, watch_dir, false);
 }
 
 /// The one place a viewer pane is opened: `command` is built from the
@@ -729,13 +730,16 @@ fn open_pane_for(
     pane: &str,
     command: &dyn Fn(&str) -> String,
     watch_dir: &Path,
+    honour_skip: bool,
 ) {
     use relais::programme::herdr;
     if herdr::disabled() {
         return;
     }
-    // A herdr that failed earlier in this tick is not asked again.
-    if herdr::skip_stamped(watch_dir, now_unix(), herdr::SKIP_WINDOW) {
+    // A herdr that failed earlier in this tick is not asked again by a
+    // launch; a resume opens its pane once and has no later try, so it
+    // asks anyway (rare), and still stamps a failure.
+    if honour_skip && herdr::skip_stamped(watch_dir, now_unix(), herdr::SKIP_WINDOW) {
         return;
     }
     let installed = cli.is_some();
@@ -1044,6 +1048,27 @@ mod tests {
             )),
             &ResumedView {
                 role: ResumedRole::Driver,
+                session: "abcd1234-0000",
+                cwd: Path::new("/"),
+                exit_file: &state.join("s.exit"),
+                pid: 1,
+            },
+            &state,
+        );
+        let log = std::fs::read_to_string(state.join("actions.log")).expect("log");
+        assert!(log.contains("herdr: could not run"), "{log}");
+    }
+
+    #[test]
+    fn a_resume_asks_herdr_even_after_a_launch_stamped_a_failure() {
+        let state = greenlift_core::test_support::temp_dir("resumed-stamped");
+        relais::programme::herdr::stamp_skip(&state, now_unix());
+        open_resumed_viewer_with(
+            Some(relais::programme::herdr::Cli::with_program(
+                state.join("no-herdr"),
+            )),
+            &ResumedView {
+                role: ResumedRole::Root,
                 session: "abcd1234-0000",
                 cwd: Path::new("/"),
                 exit_file: &state.join("s.exit"),

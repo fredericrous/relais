@@ -242,12 +242,13 @@ type Say<'a> = &'a mut dyn FnMut(&str) -> std::io::Result<()>;
 /// it ended. A gone process (`alive` says so; a pid owned by another user
 /// reads as gone and a reused pid as alive, which the limit bounds) gets a
 /// short grace before it counts as having no exit file. A write error (a
-/// closed pane) stops it, as in `pump`.
+/// closed pane) stops it, as in `pump`. The flag says the session ended:
+/// after the 48 h limit it may still run, and its pane is not marked ended.
 fn wait_resumed(
     wait: &Resumed<'_>,
     alive: &dyn Fn(u32) -> bool,
     say: Say<'_>,
-) -> std::io::Result<String> {
+) -> std::io::Result<(String, bool)> {
     let mut tail = Tail::new();
     let started = std::time::Instant::now();
     loop {
@@ -257,17 +258,17 @@ fn wait_resumed(
             exit = read_exit(wait.exit_file);
             if exit.is_none() {
                 drain(&mut tail, wait.session, say)?;
-                return Ok("ended (exit unknown: no exit file)".to_string());
+                return Ok(("ended (exit unknown: no exit file)".to_string(), true));
             }
         }
         // Judged before the read, so what the session wrote last is read
         // once more after it ended.
         drain(&mut tail, wait.session, say)?;
         if let Some(code) = exit {
-            return Ok(format!("ended (exit {code})"));
+            return Ok((format!("ended (exit {code})"), true));
         }
         if started.elapsed() >= wait.limit {
-            return Ok("stopped following after 48 h".to_string());
+            return Ok(("stopped following after 48 h".to_string(), false));
         }
         std::thread::sleep(POLL);
     }
@@ -293,7 +294,8 @@ pub(crate) fn follow_resumed_command(
     label: &str,
 ) -> Result<CliOutcome, CliError> {
     let mut out = std::io::stdout().lock();
-    let run = |out: &mut std::io::StdoutLock<'_>| -> std::io::Result<()> {
+    let mut over = false;
+    let mut run = |out: &mut std::io::StdoutLock<'_>| -> std::io::Result<()> {
         say(
             out,
             &format!(
@@ -301,7 +303,7 @@ pub(crate) fn follow_resumed_command(
                 exit_file.display()
             ),
         )?;
-        let ending = wait_resumed(
+        let (ending, ended) = wait_resumed(
             &Resumed {
                 session: session_id,
                 exit_file,
@@ -312,6 +314,7 @@ pub(crate) fn follow_resumed_command(
             &greenlift_core::procs::alive,
             &mut |line| say(out, line),
         )?;
+        over = ended;
         say(out, &ending)?;
         let dir = cwd.map_or_else(|| ".".to_string(), |dir| dir.to_string_lossy().into_owned());
         say(
@@ -325,7 +328,9 @@ pub(crate) fn follow_resumed_command(
     if let Err(error) = run(&mut out) {
         return Ok(stopped(&error));
     }
-    mark_ended(label);
+    if over {
+        mark_ended(label);
+    }
     Ok(CliOutcome::Accepted)
 }
 
@@ -467,7 +472,9 @@ mod tests {
             limit,
             grace: Duration::from_millis(20),
         };
-        wait_resumed(&wait, &|pid| pid == 1, &mut |_| Ok(())).unwrap()
+        wait_resumed(&wait, &|pid| pid == 1, &mut |_| Ok(()))
+            .unwrap()
+            .0
     }
 
     #[test]
@@ -528,7 +535,7 @@ mod tests {
             limit: Duration::from_secs(30),
             grace: Duration::from_millis(300),
         };
-        let ending = wait_resumed(&wait, &|_| false, &mut |_| Ok(())).unwrap();
+        let ending = wait_resumed(&wait, &|_| false, &mut |_| Ok(())).unwrap().0;
         writer.join().unwrap();
         assert_eq!(ending, "ended (exit 0)");
     }
