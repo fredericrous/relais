@@ -1042,6 +1042,72 @@ fn a_given_up_event_is_rearmed_by_the_command_and_handled_on_the_next_pass() {
         text(&dry.stdout)
     );
     assert_eq!(store_of(&state_dir)["events"][&t1]["attempts"], 3);
+    // --json is one envelope. A dry run takes no lock, so one holding the
+    // lock still lists the event; a real run skips that programme as busy.
+    let lock = std::fs::read_dir(world.state.join("drive"))
+        .expect("drive dir")
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.extension().is_some_and(|x| x == "lock"))
+        .expect("a lock file");
+    let held = greenlift_core::procs::LockFile::try_acquire_private(&lock)
+        .expect("lock io")
+        .expect("free");
+    let before = std::fs::read_to_string(state_dir.join("events.json")).expect("store");
+    let dry = world.run(&["rearm", "p", "--dry-run", "--json"]);
+    assert!(dry.status.success(), "{}", text(&dry.stderr));
+    let env: Value = serde_json::from_str(&text(&dry.stdout)).expect("one json envelope");
+    assert_eq!(env["dry_run"], true, "{env}");
+    assert_eq!(env["skipped"], serde_json::json!([]), "{env}");
+    assert_eq!(
+        env["programmes"][0]["rearmed"][0]["event"],
+        t1.as_str(),
+        "{env}"
+    );
+    assert_eq!(env["programmes"][0]["rearmed"][0]["ticket"], "t1", "{env}");
+    assert_eq!(
+        std::fs::read_to_string(state_dir.join("events.json")).expect("store"),
+        before
+    );
+    let dry_text = world.run(&["rearm", "p", "--dry-run"]);
+    assert!(dry_text.status.success(), "{}", text(&dry_text.stderr));
+    assert!(
+        text(&dry_text.stderr).contains("may be stale"),
+        "{}",
+        text(&dry_text.stderr)
+    );
+    let busy = world.run(&["rearm", "p", "--json"]);
+    assert!(!busy.status.success(), "{}", text(&busy.stderr));
+    let env: Value = serde_json::from_str(&text(&busy.stdout)).expect("one json envelope");
+    assert_eq!(env["dry_run"], false, "{env}");
+    assert_eq!(env["programmes"], serde_json::json!([]), "{env}");
+    assert_eq!(env["skipped"][0]["reason"], "busy", "{env}");
+    assert!(env["skipped"][0]["programme"].is_string(), "{env}");
+    assert_eq!(
+        std::fs::read_to_string(state_dir.join("events.json")).expect("store"),
+        before
+    );
+    drop(held);
+    let nothing = world.run(&["rearm", "p", "--ticket", "t9", "--json"]);
+    assert!(nothing.status.success(), "{}", text(&nothing.stderr));
+    let env: Value = serde_json::from_str(&text(&nothing.stdout)).expect("one json envelope");
+    assert_eq!(
+        env,
+        serde_json::json!({"dry_run": false, "programmes": [], "skipped": []})
+    );
+    let applied = world.run(&["rearm", "p", "--ticket", "t1", "--json"]);
+    assert!(applied.status.success(), "{}", text(&applied.stderr));
+    let env: Value = serde_json::from_str(&text(&applied.stdout)).expect("one json envelope");
+    assert_eq!(env["dry_run"], false, "{env}");
+    assert_eq!(env["programmes"][0]["rearmed"][0]["ticket"], "t1", "{env}");
+    assert_eq!(store_of(&state_dir)["events"][&t1]["attempts"], 0);
+    edit_store(&world, |store| {
+        store["events"][&t1] = serde_json::json!({
+            "session": run, "state": "started", "kind": "done", "ticket": "t1",
+            "started_at": 1000, "pid": null, "process_start": null,
+            "attempts": 3, "failed_said": true, "emitted": true, "network_retries": 5
+        });
+    });
     let rearm = world.run(&["rearm", "p", "--ticket", "t1"]);
     let said = text(&rearm.stdout);
     assert!(rearm.status.success(), "{said}{}", text(&rearm.stderr));
