@@ -265,7 +265,13 @@ One pass, under the programme's drive lock (a busy lock skips the pass):
   lifts. A ticket still held after its
   run is appended as `ticket_held` to
   `<state>/orchestrator/events.jsonl`, the file the notifier reads to page
-  the person.
+  the person;
+- a pass removes the worktree of a closed ticket with no session at work
+  (`prog/<slug>/<id>`) once its work is on `origin/<base>`: a clean tree, no
+  process inside, never `--force`; a probe that cannot answer keeps it
+  (`relais programme reap` runs this step alone). Under a free-space floor
+  (`RELAIS_DISK_FLOOR_GIB`, default 20) a pass starts nothing and the tick
+  pages `disk_low` once; about hourly the tick starts the worktree sweep.
 
 The person's controls are `relais orchestrator stop` and `start`, the spend
 ceiling, and a map's `pause` key. A session with a terminal attached is the

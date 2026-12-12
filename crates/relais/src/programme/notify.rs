@@ -253,6 +253,23 @@ pub fn page_of(event: &Value, now: DateTime<Utc>) -> Option<Page> {
             );
             (format!("kill_switch_tripped {source} {at_text}"), text)
         }
+        // The disk fell under its floor (t42): one page per episode, which
+        // the tick bounds with its episode file; `at` makes the identity.
+        "disk_low" => {
+            let mount = field("mount").unwrap_or_else(|| "?".into());
+            let gib = |name: &str| {
+                event
+                    .get(name)
+                    .and_then(Value::as_u64)
+                    .map_or_else(|| "?".into(), super::disk_floor::human)
+            };
+            let text = format!(
+                "DISK LOW {mount} - {} free, floor {}\nThe tick starts nothing and sweeps worktrees; it resumes on its own once space is back.\nFree space, or run: relais programme reap --all",
+                gib("free_bytes"),
+                gib("floor_bytes")
+            );
+            (format!("disk_low {at_text}"), text)
+        }
         _ => return None,
     };
     Some(Page {
@@ -464,6 +481,20 @@ mod tests {
 
     fn now() -> DateTime<Utc> {
         parse_at("2026-12-08T18:00:00Z").expect("now")
+    }
+
+    #[test]
+    fn a_disk_low_event_pages_with_free_space_and_the_remedy() {
+        let event = json!({"at": "2026-12-08T17:59:00Z", "kind": "disk_low", "mount": "/",
+            "free_bytes": 10_u64 * 1024 * 1024 * 1024, "floor_bytes": 20_u64 * 1024 * 1024 * 1024});
+        let page = page_of(&event, now()).expect("page");
+        assert_eq!(page.identity, "disk_low 2026-12-08T17:59:00Z");
+        assert!(page
+            .text
+            .starts_with("DISK LOW / - 10.0 GiB free, floor 20.0 GiB\n"));
+        assert!(page
+            .text
+            .ends_with("Free space, or run: relais programme reap --all"));
     }
 
     fn held(at: &str, ticket: &str, event: &str) -> Value {

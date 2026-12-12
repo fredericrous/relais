@@ -9,6 +9,7 @@ pub mod analysis;
 pub mod budget;
 pub mod capacity;
 pub mod claim;
+pub mod disk_floor;
 pub mod drive;
 pub mod frontier;
 pub mod gitgate;
@@ -22,7 +23,9 @@ pub mod owner_record;
 pub mod parse;
 pub mod pause;
 pub mod plan_holder;
+pub mod reap;
 pub mod session_state;
+pub mod sweep_spawn;
 pub mod wants;
 pub mod watch;
 

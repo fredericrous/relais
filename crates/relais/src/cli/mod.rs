@@ -56,14 +56,15 @@ use self::programme::{
     frontier_command as programme_frontier_command, launch_command as programme_launch_command,
     launches_command as programme_launches_command, list_command as programme_list_command,
     next_command as programme_next_command, notify_command as programme_notify_command,
-    rearm_command as programme_rearm_command, release_command as programme_release_command,
-    session_command as programme_session_command, show_command as programme_show_command,
-    tick_command as programme_tick_command, wait_command as programme_wait_command,
+    reap_command as programme_reap_command, rearm_command as programme_rearm_command,
+    release_command as programme_release_command, session_command as programme_session_command,
+    show_command as programme_show_command, tick_command as programme_tick_command,
+    wait_command as programme_wait_command,
     warn_next_claim_deprecated as programme_warn_next_claim_deprecated,
     watch_command as programme_watch_command, Caller as ProgrammeNotifyCaller,
     DriveArgs as ProgrammeDriveArgs, Fetch, Format, LaunchArgs as ProgrammeLaunchArgs,
     LaunchesArgs as ProgrammeLaunchesArgs, Listing, NotifyArgs as ProgrammeNotifyArgs,
-    RearmArgs as ProgrammeRearmArgs, TickArgs as ProgrammeTickArgs,
+    ReapArgs as ProgrammeReapArgs, RearmArgs as ProgrammeRearmArgs, TickArgs as ProgrammeTickArgs,
     WatchArgs as ProgrammeWatchArgs,
 };
 use self::protocol::{announce_unstarted, open_protocol};
@@ -897,6 +898,31 @@ pub(crate) enum ProgrammeCommand {
         #[arg(long)]
         ticket: Option<String>,
         /// Print what would be re-armed; write nothing
+        #[arg(long)]
+        dry_run: bool,
+        /// Machine-readable output
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove the worktrees of closed tickets (`prog/<slug>/<id>`) whose
+    /// work is on `origin/<base>`: a clean tree, no process inside, never
+    /// `--force`; a probe that cannot answer keeps the worktree. Prints
+    /// each worktree kept or removed and the space freed. Exit 0 when the
+    /// pass ran, 1 when a removal failed or a gate read UNKNOWN, 2 on usage.
+    Reap {
+        /// The programme to reap
+        #[arg(required_unless_present = "all", value_parser = programme_slug)]
+        slug: Option<String>,
+        /// Every programme under the root, done ones included
+        #[arg(long, conflicts_with = "slug")]
+        all: bool,
+        /// The programme's directory (default docs/programmes/<slug>)
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// The directory whose repositories hold the maps (with --all)
+        #[arg(long)]
+        root: Option<PathBuf>,
+        /// Print what would be removed; write nothing
         #[arg(long)]
         dry_run: bool,
         /// Machine-readable output
@@ -2275,6 +2301,20 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 from: from.as_deref(),
                 to: to.as_deref(),
                 ticket: ticket.as_deref(),
+                dry_run,
+                format: Format::from_json_flag(json),
+            }),
+            ProgrammeCommand::Reap {
+                slug,
+                all: _,
+                dir,
+                root,
+                dry_run,
+                json,
+            } => programme_reap_command(&ProgrammeReapArgs {
+                slug: slug.as_deref(),
+                dir: dir.as_deref(),
+                root: root.as_deref(),
                 dry_run,
                 format: Format::from_json_flag(json),
             }),
