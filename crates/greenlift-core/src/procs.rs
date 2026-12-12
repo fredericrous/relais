@@ -1539,7 +1539,7 @@ mod imp {
         // owns; `LOCK_UN` never blocks. It acts on the open file
         // description, so a fork-copied descriptor is released with it.
         // A failure is ignored: the close that follows drops the lock.
-        let _ = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_UN) };
+        let _ = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_UN) }; // close releases anyway
     }
 
     pub fn parent_pid() -> Option<u32> {
@@ -1736,6 +1736,7 @@ mod imp {
         // (the range was not locked) is ignored: the close that follows
         // drops any lock anyway.
         let _ = unsafe { UnlockFile(file.as_raw_handle() as _, 0, TOKEN_OFFSET_HIGH, 1, 0) };
+        // close releases anyway
     }
 
     pub fn try_lock_exclusive(file: &std::fs::File) -> io::Result<bool> {
@@ -2321,7 +2322,7 @@ mod tests {
             "lock still held after the holder dropped: a descriptor copy kept it; `LockFile::drop` must call `imp::unlock`"
         );
         drop(copy);
-        std::fs::remove_dir_all(&dir).ok();
+        std::fs::remove_dir_all(&dir).ok(); // best-effort scratch cleanup
     }
 
     // C5: the escalation the coordinator reaches for one grace period

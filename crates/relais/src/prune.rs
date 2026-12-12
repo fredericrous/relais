@@ -1322,11 +1322,11 @@ mod tests {
         // The child is still paused, holding its copy; no retry, no release.
         let after =
             auto_prune(&ledger, &state, 30 * DAY, later, &|_, _| Applied::default()).unwrap();
+        drop(release); // before the assert, so a failure leaves no paused child
         assert!(
             matches!(after, AutoPrune::Ran(_)),
             "{after:?}: a forked child's copy kept the lock; `LockFile::drop` must call `imp::unlock`"
         );
-        drop(release);
         let child = spawner.into_inner().expect("spawned").join();
         assert!(child.expect("join").expect("status").success());
         std::fs::remove_dir_all(&state).ok(); // best-effort scratch cleanup

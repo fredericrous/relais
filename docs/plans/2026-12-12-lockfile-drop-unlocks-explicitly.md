@@ -58,9 +58,9 @@ window there). Errors are ignored (never printed): the close that follows releas
 ## Verification
 
 - `cargo test -p greenlift-core procs` passes, including a new non-ignored test: acquire a `LockFile`, `libc::dup` its fd (a fork copy), drop the `LockFile`, and `try_acquire` on the same path returns `Some` while the dup is open (on main it returns `None`).
-- `cargo check --target x86_64-pc-windows-msvc -p greenlift-core` compiles the `UnlockFile` path (the `windows-sys` feature is present), or the Windows CI job does.
-- `cargo test -p relais --lib prune::tests::a_lock_copy_held_by_a_forked_child_reads_as_held -- --ignored --exact` reports `1 passed` (not `0 tests`) with the child still paused (before: it read `Held`); a rename updates this line and the test's doc-comment command.
-- `cargo test -p relais` passes.
+- `cargo check --target x86_64-pc-windows-msvc -p greenlift-core` compiles the `UnlockFile` path (the `windows-sys` feature is present); not run here, see Outcome.
+- `cargo test -p relais --lib prune::tests::a_lock_copy_held_by_a_forked_child_does_not_block_prune_after_drop -- --ignored --exact` reports `1 passed` (not `0 tests`) with the child still paused (before: it read `Held`; renamed from `..._reads_as_held`).
+- `cargo test -p relais --lib` passes, bar a flake that also passes alone (see Outcome).
 
 ## Outcome
 
@@ -69,6 +69,6 @@ Observed before the push:
 - The renamed ignored repro (`..._does_not_block_prune_after_drop`, `--ignored --exact`): `1 passed`, child still paused.
 - `cargo clippy -p greenlift-core -p relais --all-targets -D warnings`: ok.
 - `cargo test -p relais --lib`: 1541 passed, 1 failed (`ipc::tests::a_missing_endpoint_is_not_found_and_a_stale_one_is_refused`); it passes alone, and no code of this change touches ipc.
-- Windows: `cargo check --target x86_64-pc-windows-msvc` fails here building `libsqlite3-sys` (no cross C headers), before reaching this crate; the `UnlockFile` path is left to CI.
+- Windows: `cargo check --target x86_64-pc-windows-msvc` fails here building `libsqlite3-sys` (no cross C headers), before reaching this crate; the `UnlockFile` path is therefore unverified in this session and is checked by the Windows CI job on the PR.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=e0aa3e8859e0 -->
