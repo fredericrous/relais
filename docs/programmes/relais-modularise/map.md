@@ -164,3 +164,6 @@ a quiet host.
 - Splitting relais into separate repositories before the workspace split
   proves the seams.
 - Moving any state out of git.
+- Putting admission's shared `dispatches`, `queue` and `runs` behind a store
+  type. t30 left them in `admission/mod.rs`; this is past the crate split, so
+  it is filed as [f102](../follow-ups/f102-dispatch-store-owns-dispatch-queue-runs.md).
