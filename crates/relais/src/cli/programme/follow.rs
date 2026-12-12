@@ -88,10 +88,11 @@ fn alive(record: &LaunchRecord, launches: &Path) -> bool {
     record::liveness(record, now, false, None).session_alive
 }
 
-fn say(line: &str) {
-    let mut out = std::io::stdout().lock();
-    let _ = writeln!(out, "{line}");
-    let _ = out.flush();
+/// Writes one line and flushes it. A failure (a closed pane or pipe) is the
+/// follower's signal to stop: nothing reads what it prints (t39).
+fn say(out: &mut impl Write, line: &str) -> std::io::Result<()> {
+    writeln!(out, "{line}")?;
+    out.flush()
 }
 
 /// How the session ended, as the line the pane shows.
@@ -116,7 +117,7 @@ fn end_line(launches: &Path, session_id: &str) -> String {
 pub(crate) fn follow_command(session_id: &str, cwd: Option<&Path>) -> Result<CliOutcome, CliError> {
     let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
     let launches = record::launches_dir(&state_dir);
-    let Some(mut record) = read_record(&launches, session_id) else {
+    let Some(record) = read_record(&launches, session_id) else {
         return Err(CliError::Usage {
             detail: format!(
                 "no launch record for session {session_id}\nsee: relais programme launches <slug>"
@@ -124,21 +125,58 @@ pub(crate) fn follow_command(session_id: &str, cwd: Option<&Path>) -> Result<Cli
         });
     };
     let ticket = record.ticket.clone();
-    say(&format!(
-        "relais: following {} {} {} (session {session_id})",
-        record.repo, record.slug, ticket
-    ));
+    let mut out = std::io::stdout().lock();
+    // A closed stdout ends the follower quietly: there is no pane to tell.
     let mut tail = Tail::new();
+    if let Err(error) = pump(&mut out, &mut tail, &launches, session_id, cwd, record) {
+        return Ok(stopped(&error));
+    }
+    mark_ended(&ticket);
+    Ok(CliOutcome::Accepted)
+}
+
+/// How a follower that could not write ends. A closed pipe or pane is the
+/// normal case (exit 0, like `head` closing a pipe; Rust ignores SIGPIPE, so
+/// it arrives as an error; `NotConnected` is a closed socket or pane, with
+/// nobody left to tell); any other error is told on stderr and fails.
+/// `mark_ended` is skipped either way: the pane is gone or unwritable.
+fn stopped(error: &std::io::Error) -> CliOutcome {
+    use std::io::ErrorKind::{BrokenPipe, NotConnected};
+    if matches!(error.kind(), BrokenPipe | NotConnected) {
+        return CliOutcome::Accepted;
+    }
+    // Not `eprintln!`: it panics when stderr is closed too (a dead pane).
+    let _ = writeln!(std::io::stderr(), "relais: follow stopped: {error}"); // stderr closed too: nobody is left to tell
+    CliOutcome::OperationalFailure
+}
+
+/// Prints the transcript until the session ends, then its end line. Returns
+/// the first write error, so a follower whose stdout is gone stops polling.
+fn pump(
+    out: &mut impl Write,
+    tail: &mut Tail,
+    launches: &Path,
+    session_id: &str,
+    cwd: Option<&Path>,
+    mut record: LaunchRecord,
+) -> std::io::Result<()> {
+    say(
+        out,
+        &format!(
+            "relais: following {} {} {} (session {session_id})",
+            record.repo, record.slug, record.ticket
+        ),
+    )?;
     loop {
         // Judged before the read, so what the session wrote last is read
         // once more after it ended.
-        if let Some(fresh) = read_record(&launches, session_id) {
+        if let Some(fresh) = read_record(launches, session_id) {
             record = fresh;
         }
-        let running = alive(&record, &launches);
+        let running = alive(&record, launches);
         for entry in tail.lines(session_id) {
             for line in herdr::render(&entry) {
-                say(&line);
+                say(out, &line)?;
             }
         }
         if !running {
@@ -146,14 +184,15 @@ pub(crate) fn follow_command(session_id: &str, cwd: Option<&Path>) -> Result<Cli
         }
         std::thread::sleep(POLL);
     }
-    say(&end_line(&launches, session_id));
+    say(out, &end_line(launches, session_id))?;
     let dir = cwd.map_or_else(|| ".".to_string(), |dir| dir.to_string_lossy().into_owned());
-    say(&format!(
-        "cd {} && claude --resume {session_id}",
-        super::shell_quote(&dir)
-    ));
-    mark_ended(&ticket);
-    Ok(CliOutcome::Accepted)
+    say(
+        out,
+        &format!(
+            "cd {} && claude --resume {session_id}",
+            super::shell_quote(&dir)
+        ),
+    )
 }
 
 /// Renames the pane this follower runs in, so the next launch can count and
@@ -165,5 +204,136 @@ fn mark_ended(ticket: &str) {
     };
     if let Some(cli) = herdr::Cli::from_environment() {
         let _ = cli.call(&["pane", "rename", &pane, &herdr::ended_name(ticket)]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Accepts `ok` writes, then fails like a closed pipe.
+    struct Closing {
+        ok: usize,
+        lines: usize,
+    }
+
+    impl Write for Closing {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            if self.lines >= self.ok {
+                return Err(std::io::ErrorKind::BrokenPipe.into());
+            }
+            self.lines += buf.iter().filter(|byte| **byte == b'\n').count();
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn record(pid: Option<u32>) -> LaunchRecord {
+        LaunchRecord {
+            version: 1,
+            repo: "r".into(),
+            repo_key: "r".into(),
+            slug: "s".into(),
+            ticket: "t1".into(),
+            session: "t39-no-such-session-id".into(),
+            driver: "d".into(),
+            pid,
+            started: None,
+            launcher_pid: None,
+            launched_at: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |elapsed| elapsed.as_secs() as i64),
+            actor: false,
+            resume: None,
+            heartbeat: None,
+        }
+    }
+
+    /// t39: a follower whose stdout is closed returns at its first failed
+    /// write, even while its session still runs, instead of polling on.
+    #[test]
+    fn a_closed_stdout_ends_the_follower_while_the_session_runs() {
+        let dir = greenlift_core::test_support::temp_dir("follow-closed");
+        let mut out = Closing { ok: 0, lines: 0 };
+        let live = record(Some(std::process::id()));
+        assert!(pump(
+            &mut out,
+            &mut Tail::new(),
+            &dir,
+            "t39-no-such-session-id",
+            None,
+            live
+        )
+        .is_err());
+    }
+
+    /// The loop's own write is checked: the header is accepted, a transcript
+    /// line is not, and the session still runs.
+    #[test]
+    fn a_closed_stdout_ends_the_follower_at_a_transcript_line() {
+        let dir = greenlift_core::test_support::temp_dir("follow-line");
+        let transcript = dir.join("t.jsonl");
+        std::fs::write(
+            &transcript,
+            "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"hello\"}]}}\n",
+        )
+        .unwrap();
+        let mut tail = Tail::new();
+        tail.path = Some(transcript);
+        let mut out = Closing { ok: 1, lines: 0 };
+        let live = record(Some(std::process::id()));
+        assert!(pump(
+            &mut out,
+            &mut tail,
+            &dir,
+            "t39-no-such-session-id",
+            None,
+            live
+        )
+        .is_err());
+        assert_eq!(out.lines, 1);
+    }
+
+    /// Only a closed pipe is a quiet exit.
+    #[test]
+    fn only_a_closed_pipe_is_a_quiet_exit() {
+        let pipe = std::io::Error::from(std::io::ErrorKind::BrokenPipe);
+        assert!(matches!(stopped(&pipe), CliOutcome::Accepted));
+        let gone = std::io::Error::from(std::io::ErrorKind::NotConnected);
+        assert!(matches!(stopped(&gone), CliOutcome::Accepted));
+        let full = std::io::Error::from(std::io::ErrorKind::StorageFull);
+        assert!(matches!(stopped(&full), CliOutcome::OperationalFailure));
+    }
+
+    /// The end line and the resume command are written too: a pane closed
+    /// at the end is an error, and an open one gets all three lines.
+    #[test]
+    fn a_closed_stdout_at_the_end_line_is_an_error() {
+        let dir = greenlift_core::test_support::temp_dir("follow-end");
+        // No pid and no process with this session in its argv: the session
+        // reads as ended at once.
+        let mut out = Closing { ok: 1, lines: 0 };
+        assert!(pump(
+            &mut out,
+            &mut Tail::new(),
+            &dir,
+            "t39-no-such-session-id",
+            None,
+            record(None)
+        )
+        .is_err());
+        let mut open = Closing { ok: 99, lines: 0 };
+        assert!(pump(
+            &mut open,
+            &mut Tail::new(),
+            &dir,
+            "t39-no-such-session-id",
+            None,
+            record(None)
+        )
+        .is_ok());
+        assert_eq!(open.lines, 3);
     }
 }
