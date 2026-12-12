@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f75-relais-resume-plan-phase-3-tick
 repos: [relais]
 ticket: decisions:follow-ups/f75-relais-resume-plan-phase-3-tick
@@ -19,4 +19,8 @@ the observed result and set `status: done`. Nothing else changes.
 
 ## Phases
 
-- [ ] Phase 1 — edit that plan's Phase 3 row and its front matter.
+- [x] Phase 1 — edit that plan's Phase 3 row and its front matter.
+
+## Verification results
+
+- Read the edited plan: Phase 3 is `[x]` with the observed result, front matter `status: done`; facts match the closed t19 ticket (relais 0.70.0, 73 ready in 5 repositories, 1.46 s).
