@@ -265,8 +265,9 @@ Phases 1 to 4 are implemented and verified below; phase 5 (the measured first ru
 
 ## Implementation review
 
-- implementation-review: round 1 approve-with-changes (lsof failure swallowed at the last look, uncommented discards, flag/out parameters, catch-all arms, unbounded commands, names, bad-floor tick, stamp order); fixed. Delta approve-with-changes: two discards and weak names fixed, `ticket` field tested.
-- backend, lang:rust, unix, architect: round 1 approve-with-changes, Delta approve (backend) or approve-with-changes (rest); fixed: typed note check, `Effects::from_dry_run`, comments. `deliberate:` String probe errors (small module, no caller matches kinds); `Entry::lines` stays in `programme/reap.rs` and `script()`/`RELAIS_PROGRAMME_ROOT` reads stay (follow-up: module shape); two `reap` module names; `LAUNCHES_WALL` 120 s; anonymous `(probe, floor)` tuple.
+- implementation-review: round 1 approve-with-changes (lsof failure swallowed at the last look, uncommented discards, flag/out parameters, catch-all arms, unbounded commands, names, bad-floor tick, stamp order), all fixed; Delta approve-with-changes (weak names, two discards), fixed; last Delta approve (tree d7025931); about 6 min each.
+- backend, lang:rust, unix, architect: round 1 approve-with-changes, fixed; last Delta approve for all four on tree d7025931.
+- `deliberate:` String probe errors (small module, no caller matches kinds); a string UNKNOWN note behind `Reaped::note_is_unknown` (typed note is a follow-up); `Entry::lines` in `programme/reap.rs`; `script()` and `RELAIS_PROGRAMME_ROOT` reads in the library; two `reap` module names; `LAUNCHES_WALL` 120 s; the anonymous `(probe, floor)` tuple.
 
 ## Decision log
 
