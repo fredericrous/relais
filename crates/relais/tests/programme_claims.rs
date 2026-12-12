@@ -1723,3 +1723,44 @@ fn a_refused_relais_claim_never_asks_greenbelay() {
     assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
     assert_eq!(fake.calls(), Vec::<String>::new());
 }
+
+#[test]
+fn a_path_and_a_slug_name_the_same_ticket_claim() {
+    let world = World::new("pathslug");
+    world.programme("alpha", "p", &[("t1", "afk", None)]);
+    let first = world.claim("alpha", "p", "t1", "s1");
+    assert_eq!(first.status.code(), Some(0), "{}", text(&first.stderr));
+    let files = claim_files(&world);
+
+    // The same session by a path, relative, absolute and with a slash: a refresh of the one claim.
+    let absolute = world.root.join("alpha/docs/programmes/p");
+    for path in [
+        "docs/programmes/p",
+        "docs/programmes/p/",
+        absolute.to_str().expect("utf8"),
+    ] {
+        let again = world.claim("alpha", path, "t1", "s1");
+        assert_eq!(
+            again.status.code(),
+            Some(0),
+            "{path}: {}",
+            text(&again.stderr)
+        );
+        assert!(
+            text(&again.stderr).contains("relais: refreshed your claim on alpha p t1\n"),
+            "{path}: {}",
+            text(&again.stderr)
+        );
+    }
+    // Another session by a path is refused by the slug's claim; no second key appears.
+    let other = world.claim("alpha", "docs/programmes/p", "t1", "s2");
+    assert_eq!(other.status.code(), Some(3), "{}", text(&other.stderr));
+    assert_eq!(claim_files(&world), files);
+
+    // Any other path is a usage error, not a claim under a new key.
+    let bad = world.claim("alpha", "elsewhere/p", "t1", "s1");
+    assert_eq!(bad.status.code(), Some(2), "{}", text(&bad.stderr));
+    assert_eq!(text(&bad.stdout), "");
+    assert!(text(&bad.stderr).contains("\"elsewhere/p\" is not a programme slug"));
+    assert_eq!(claim_files(&world), files);
+}

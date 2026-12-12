@@ -598,7 +598,8 @@ pub(crate) enum ProgrammeCommand {
     /// While the map's `pause` holds, only the refresh of your own live `work`
     /// claim passes; any other claim exits 8.
     Claim {
-        /// The programme's slug
+        /// The programme's slug (or a path ending docs/programmes/<slug>)
+        #[arg(value_parser = programme_slug)]
         slug: String,
         /// The ticket's id
         id: String,
@@ -633,7 +634,8 @@ pub(crate) enum ProgrammeCommand {
     /// a usage error, 3 when the claim is not the driver's, 4 when the
     /// session ended without a report.
     Launch {
-        /// The programme's slug
+        /// The programme's slug (or a path ending docs/programmes/<slug>)
+        #[arg(value_parser = programme_slug)]
         slug: String,
         /// The ticket's id
         id: String,
@@ -686,7 +688,8 @@ pub(crate) enum ProgrammeCommand {
     /// Exit 0; 1 when the state directory cannot be read; 2 on a usage
     /// error.
     Launches {
-        /// The programme's slug
+        /// The programme's slug (or a path ending docs/programmes/<slug>)
+        #[arg(value_parser = programme_slug)]
         slug: String,
         /// A directory inside the map's repository (default: the current one)
         #[arg(long)]
@@ -717,7 +720,8 @@ pub(crate) enum ProgrammeCommand {
     /// gave up, 2 on a usage error, 4 when the session ended without a
     /// report, 10 when the ticket has no launch record.
     Wait {
-        /// The programme's slug
+        /// The programme's slug (or a path ending docs/programmes/<slug>)
+        #[arg(value_parser = programme_slug)]
         slug: String,
         /// The ticket's id
         id: String,
@@ -751,7 +755,7 @@ pub(crate) enum ProgrammeCommand {
     /// error.
     Watch {
         /// The programme's slug (or `--all`)
-        #[arg(required_unless_present = "all")]
+        #[arg(required_unless_present = "all", value_parser = programme_slug)]
         slug: Option<String>,
         /// Every programme with claims, instead of one
         #[arg(long, conflicts_with_all = ["slug", "dir"])]
@@ -815,7 +819,7 @@ pub(crate) enum ProgrammeCommand {
     /// pass failed, 2 on a usage error.
     Drive {
         /// The programme's slug (or `--all`)
-        #[arg(required_unless_present = "all")]
+        #[arg(required_unless_present = "all", value_parser = programme_slug)]
         slug: Option<String>,
         /// Every eligible programme under the root, instead of one
         #[arg(long, conflicts_with_all = ["slug", "dir"])]
@@ -848,7 +852,7 @@ pub(crate) enum ProgrammeCommand {
     /// started; `--ticket` by ticket.
     Rearm {
         /// The programme's slug (or `--all`)
-        #[arg(required_unless_present = "all")]
+        #[arg(required_unless_present = "all", value_parser = programme_slug)]
         slug: Option<String>,
         /// Every programme with a drive state, instead of one
         #[arg(long, conflicts_with = "slug")]
@@ -902,7 +906,8 @@ pub(crate) enum ProgrammeCommand {
     },
     /// Delete this session's claim on a ticket
     Release {
-        /// The programme's slug
+        /// The programme's slug (or a path ending docs/programmes/<slug>)
+        #[arg(value_parser = programme_slug)]
         slug: String,
         /// The ticket's id
         id: String,
@@ -1469,6 +1474,30 @@ pub(crate) fn router_source(source: Option<RouterSource>) -> greenlift_routing::
         Some(RouterSource::PluginAsk) => greenlift_routing::router::Source::PluginAsk,
         None => greenlift_routing::router::Source::Cli,
     }
+}
+
+/// A programme's slug as the claim commands name it. A path to the
+/// programme (`docs/programmes/<slug>`, absolute, relative or with a trailing
+/// slash) is reduced to its slug, so a path and a slug name one claim key; any
+/// other separator-bearing or dot-only text is a usage error (exit 2).
+fn programme_slug(text: &str) -> Result<String, String> {
+    let trimmed = text.trim_end_matches('/');
+    let parts: Vec<&str> = trimmed.split('/').collect();
+    let slug = match parts.as_slice() {
+        [one] => *one,
+        [.., "docs", "programmes", last] => *last,
+        _ => {
+            return Err(format!(
+                "{text:?} is not a programme slug: give the slug, or a path ending in docs/programmes/<slug>"
+            ))
+        }
+    };
+    if slug.is_empty() || slug == "." || slug == ".." {
+        return Err(format!(
+            "{text:?} is not a programme slug: a slug is one name, not empty, \".\" or \"..\""
+        ));
+    }
+    Ok(slug.to_string())
 }
 
 /// `--since` of `report runs`: a date (`2026-11-08`, read as UTC
@@ -2272,6 +2301,70 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every `slug` argument under `programme` carries the parser (a ninth
+    /// site without it fails here).
+    #[test]
+    fn every_programme_slug_argument_reduces_a_path() {
+        use clap::CommandFactory;
+        let mut seen = 0;
+        let root = Cli::command();
+        let programme = root.find_subcommand("programme").expect("programme");
+        for sub in programme.get_subcommands() {
+            for _ in sub.get_arguments().filter(|a| a.get_id() == "slug") {
+                seen += 1;
+                let mut argv = vec!["relais", "programme", sub.get_name()];
+                for positional in sub.get_positionals() {
+                    argv.push(if positional.get_id() == "slug" {
+                        "docs/programmes/x"
+                    } else {
+                        "v"
+                    });
+                }
+                let matches = root
+                    .clone()
+                    .try_get_matches_from(&argv)
+                    .unwrap_or_else(|e| panic!("{argv:?}: {e}"));
+                let (_, programme_matches) = matches.subcommand().expect("programme");
+                let (_, sub_matches) = programme_matches.subcommand().expect("sub");
+                assert_eq!(
+                    sub_matches.get_one::<String>("slug").map(String::as_str),
+                    Some("x"),
+                    "{}",
+                    sub.get_name()
+                );
+            }
+        }
+        assert_eq!(seen, 8);
+    }
+
+    #[test]
+    fn a_programme_path_reduces_to_its_slug_and_other_paths_are_refused() {
+        for (given, slug) in [
+            ("p", "p"),
+            ("docs/programmes/p", "p"),
+            ("docs/programmes/p/", "p"),
+            ("/r/alpha/docs/programmes/p", "p"),
+            ("./docs/programmes/p", "p"),
+        ] {
+            assert_eq!(programme_slug(given).as_deref(), Ok(slug), "{given}");
+        }
+        for bad in [
+            "",
+            ".",
+            "..",
+            "a/b",
+            "a//b",
+            "docs/p",
+            "docs/programmes/",
+            "docs/programmes/..",
+            "docs/programmes//x",
+            "docs/programmes/x/map.md",
+            "/",
+        ] {
+            assert!(programme_slug(bad).is_err(), "{bad:?}");
+        }
+    }
     use greenlift_ledger::Ledger;
     pub(crate) fn temp_ledger(label: &str) -> (Ledger, greenlift_core::test_support::TempDir) {
         // Through the shared helper, not a hand-rolled path: this one
