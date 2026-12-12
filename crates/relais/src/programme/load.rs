@@ -1943,8 +1943,8 @@ mod tests {
             &checkout,
             &["remote", "add", "origin", "git@host:owner/old-name.git"],
         );
-        assert!(checkout_with_origin_named(&*root, "old-name"));
-        assert!(!checkout_with_origin_named(&*root, "other"));
+        assert!(checkout_with_origin_named(&root, "old-name"));
+        assert!(!checkout_with_origin_named(&root, "other"));
         let twin = root.join("twin");
         std::fs::create_dir(&twin).expect("dir");
         git(&twin, &["init", "-q"]);
@@ -1953,7 +1953,7 @@ mod tests {
             &["remote", "add", "origin", "https://host/owner/old-name"],
         );
         assert!(
-            !checkout_with_origin_named(&*root, "old-name"),
+            !checkout_with_origin_named(&root, "old-name"),
             "two checkouts claim the name: ambiguous, so unresolved"
         );
         assert_eq!(origin_name("https://h/o/x.git/"), Some("x"));
