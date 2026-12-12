@@ -48,7 +48,7 @@ window there). Errors are ignored (never printed): the close that follows releas
 
 ## Phases
 
-- [ ] Phase 1 — `crates/greenlift-core/src/procs.rs`: the `Drop`, `imp::unlock`
+- [x] Phase 1 — `crates/greenlift-core/src/procs.rs`: the `Drop`, `imp::unlock`
   on both platforms, both `LockFile` doc comments (the fork caveat and `try_acquire`) rewritten, the notes at `notify/tests.rs:88` and `claim/store.rs:29` checked and kept or reworded; `findReferences` on `LockFile` confirms nothing moves its field out; each `unsafe` block carries a SAFETY comment;
   `crates/relais/src/prune.rs`: the `#[ignore]` repro asserts the prune runs
   right after the holder drops, with no retry and no release of the child, and a failure message that names the cause (`LockFile::drop` must call `imp::unlock`);
@@ -61,5 +61,14 @@ window there). Errors are ignored (never printed): the close that follows releas
 - `cargo check --target x86_64-pc-windows-msvc -p greenlift-core` compiles the `UnlockFile` path (the `windows-sys` feature is present), or the Windows CI job does.
 - `cargo test -p relais --lib prune::tests::a_lock_copy_held_by_a_forked_child_reads_as_held -- --ignored --exact` reports `1 passed` (not `0 tests`) with the child still paused (before: it read `Held`); a rename updates this line and the test's doc-comment command.
 - `cargo test -p relais` passes.
+
+## Outcome
+
+Observed before the push:
+- `cargo test -p greenlift-core --lib procs`: ok, including the new `drop_releases_the_lock_while_a_descriptor_copy_is_open`.
+- The renamed ignored repro (`..._does_not_block_prune_after_drop`, `--ignored --exact`): `1 passed`, child still paused.
+- `cargo clippy -p greenlift-core -p relais --all-targets -D warnings`: ok.
+- `cargo test -p relais --lib`: 1541 passed, 1 failed (`ipc::tests::a_missing_endpoint_is_not_found_and_a_stale_one_is_refused`); it passes alone, and no code of this change touches ipc.
+- Windows: `cargo check --target x86_64-pc-windows-msvc` fails here building `libsqlite3-sys` (no cross C headers), before reaching this crate; the `UnlockFile` path is left to CI.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=e0aa3e8859e0 -->
