@@ -40,6 +40,10 @@ case "$brief" in
       printf '{"type":"result","is_error":true,"session_id":"%s","terminal_reason":"api_error","result":"API Error: Connection refused (ECONNREFUSED)"}\n' "$sid"
       exit 1
     fi
+    if [ -n "$FAKE_DISK_FULL" ]; then
+      printf '{"type":"result","is_error":true,"session_id":"%s","result":"Error: ENOSPC: no space left on device, write"}\n' "$sid"
+      exit 1
+    fi
     if [ -n "$FAKE_FAIL_RUNS" ]; then
       printf '{"type":"result","is_error":true,"session_id":"%s","result":"rate limited"}\n' "$sid"
       exit 1
@@ -176,6 +180,7 @@ impl World {
             .env("PATH", path)
             .env("RELAIS_STATE_DIR", &self.state)
             .env("RELAIS_CONFIG_DIR", self.root.join("config"))
+            .env("RELAIS_DISK_FLOOR_GIB", "1")
             .env("GREENGATE_HOST_SLOTS", "4")
             .env("GREENHARNESS_SLOT_DIR", self.root.join("slots"))
             .env("FAKE_DIR", &self.out);
@@ -1137,6 +1142,8 @@ fn a_given_up_event_is_rearmed_by_the_command_and_handled_on_the_next_pass() {
     world.wait_for_runs(before + 1);
 }
 
+const DISK_RESULT: &str = r#"{"type":"result","is_error":true,"session_id":"@","result":"Error: ENOSPC: no space left on device, write"}"#;
+
 /// A t1 event whose last run died of a dead network, on `attempts`.
 fn net_dead_t1(world: &World, attempts: u32, retries: u32) -> (String, PathBuf) {
     let (t1, state_dir) = t1_launch(world);
@@ -1203,6 +1210,79 @@ fn a_launch_that_hits_a_dead_network_keeps_its_attempt_count() {
     let lines =
         std::fs::read_to_string(world.state.join("orchestrator/events.jsonl")).unwrap_or_default();
     assert_eq!(lines.matches("\"network_down\"").count(), 1, "{lines}");
+}
+
+#[test]
+fn a_run_that_dies_of_a_full_disk_keeps_its_attempt_count() {
+    let world = World::new("diskfull");
+    assert!(world.drive(&[]).status.success());
+    world.wait_for_results(3);
+    let (t1, state_dir) = t1_launch(&world);
+    let run = "00000000-0000-4000-8000-0000000000fe";
+    let runs = state_dir.join("runs");
+    std::fs::create_dir_all(&runs).expect("runs dir");
+    std::fs::write(runs.join(format!("{run}.exit")), "1\n").expect("exit");
+    std::fs::write(
+        runs.join(format!("{run}.json")),
+        DISK_RESULT.replace('@', run),
+    )
+    .expect("result");
+    edit_store(&world, |store| {
+        store["events"][&t1] = serde_json::json!({
+            "session": run, "state": "started", "kind": "done", "ticket": "t1",
+            "started_at": 0, "pid": null, "process_start": null,
+            "attempts": 2, "network_retries": 0
+        });
+    });
+    let out = world.drive(&[]);
+    assert!(
+        text(&out.stdout).contains("starting another"),
+        "{}",
+        text(&out.stdout)
+    );
+    let store = store_of(&state_dir);
+    assert_eq!(store["events"][&t1]["attempts"], 2, "{store}");
+    assert_eq!(
+        store["events"][&t1]["earlier"][0]["network"], true,
+        "{store}"
+    );
+}
+
+#[test]
+fn a_run_that_fails_for_another_cause_still_spends_its_attempt() {
+    let world = World::new("otherfail");
+    assert!(world.drive(&[]).status.success());
+    world.wait_for_results(3);
+    let (t1, state_dir) = t1_launch(&world);
+    let run = "00000000-0000-4000-8000-0000000000fd";
+    let runs = state_dir.join("runs");
+    std::fs::create_dir_all(&runs).expect("runs dir");
+    std::fs::write(runs.join(format!("{run}.exit")), "1\n").expect("exit");
+    std::fs::write(
+        runs.join(format!("{run}.json")),
+        r#"{"type":"result","is_error":true,"session_id":"S","result":"rate limited"}"#
+            .replace('S', run),
+    )
+    .expect("result");
+    edit_store(&world, |store| {
+        store["events"][&t1] = serde_json::json!({
+            "session": run, "state": "started", "kind": "done", "ticket": "t1",
+            "started_at": 0, "pid": null, "process_start": null,
+            "attempts": 1, "network_retries": 0
+        });
+    });
+    let out = world.drive(&[]);
+    assert!(
+        text(&out.stdout).contains("starting another"),
+        "{}",
+        text(&out.stdout)
+    );
+    let store = store_of(&state_dir);
+    assert_eq!(store["events"][&t1]["attempts"], 2, "{store}");
+    assert!(
+        store["events"][&t1]["earlier"][0].get("network").is_none(),
+        "{store}"
+    );
 }
 
 #[test]
