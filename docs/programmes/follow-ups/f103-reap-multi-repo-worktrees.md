@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -20,3 +20,14 @@ Filed from [t42](../fleet-orchestrator/t42-tick-cleans-worktrees-and-guards-disk
 ## Answer looks like
 
 A decision in the Resolution: either `reap` covers each repository in `repos` with a test that a merged multi-repo ticket's worktrees in two repositories both go, or the hourly sweep stays the owner and the Resolution says why.
+
+## Resolution
+
+gist: the hourly sweep stays the owner of a multi-repo ticket's worktrees in other repositories; `reap` keeps to the map's repository.
+
+decided-by: agent (ADR-0080); reopen: set status = "open" in docs/programmes/follow-ups/f103-reap-multi-repo-worktrees.md
+
+- `reap` takes one `repo_dir` (`Request`, `crates/relais/src/programme/reap.rs`) and lists that repository's worktrees for `refs/heads/prog/<slug>/<id>`. Nothing in the repository maps a name in a ticket's `repos` to a checkout on disk, so covering them means inventing a resolver that guesses paths under `~/Developer`, and a wrong guess aims a removal at the wrong tree.
+- `sweep.py` already audits every repository under `~/Developer` and every worktree wherever it lives. It applies the same gates to each (clean tree, HEAD on origin or squash-merged, no process inside, no live claim) and, since f102, a 30 minute idle guard for every branch. A closed ticket's `prog/*` worktree in another repository is removed at its next hourly run, so the only cost of leaving it there is up to one hour of disk.
+- A second owner would duplicate the gates in two places and let them drift, which is the situation t42 chose to avoid by sharing `removed.jsonl` and `removing.jsonl` between the two.
+- No code change. A test for "worktrees in two repositories both go" would pin a behaviour `reap` does not have. Reopen if the one-hour delay shows up as a disk-floor stop (`disk_floor`) caused by other repositories' worktrees.
