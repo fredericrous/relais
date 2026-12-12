@@ -20,3 +20,7 @@ Filed from [t42](t42-tick-cleans-worktrees-and-guards-disk.md)'s Resolution, whi
 ## Answer looks like
 
 A Resolution that states the GiB freed by the first real `reap --all`, the removals the dry run predicted and the real run made, and any worktree the dry run listed that the real run kept, with its gate.
+
+## Handoff
+
+held: the first real `relais programme reap --all` cannot run until the person's install step in the map's Handoff is done (stop the orchestrator, `relais install --watcher --write`, start it, on a release that holds t42): the installed relais has no `programme reap`. Once it is installed, relaunch the ticket.
