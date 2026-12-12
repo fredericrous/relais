@@ -447,7 +447,7 @@ pub fn note_cause(watch_dir: &Path, cause: &str, now: i64, within: i64) {
         || now.to_string(),
         |time| time.format("%Y-%m-%dT%H:%M:%SZ").to_string(),
     );
-    let line = format!("{when} - herdr: {cause}; the launch went ahead without a pane tickets=-\n");
+    let line = format!("{when} - herdr: {cause}; the launch went ahead tickets=-\n");
     if super::watch::resume::append_log(&super::watch::resume::log_path(watch_dir), &[line]).is_ok()
     {
         let _ = std::fs::write(&stamp, format!("{now} {cause}"));
@@ -468,6 +468,75 @@ pub fn skip_stamped(watch_dir: &Path, now: i64, within: i64) -> bool {
 pub fn stamp_skip(watch_dir: &Path, now: i64) {
     let _ = std::fs::create_dir_all(watch_dir);
     let _ = std::fs::write(watch_dir.join("herdr-skip"), now.to_string());
+}
+
+/// A launch the skip stamp passed over, kept until herdr answers again.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Pending {
+    pub tab: String,
+    pub pane: String,
+    pub command: String,
+    pub at: i64,
+}
+
+/// The most skipped launches kept, and how long one waits for its pane.
+const PENDING_CAP: usize = 12;
+const PENDING_AGE: i64 = 24 * 3600;
+
+fn pending_path(watch_dir: &Path) -> std::path::PathBuf {
+    watch_dir.join("herdr-pending")
+}
+
+/// Appends `entry` to the launches waiting for a pane, and says whether it
+/// was written. A failure is not an error: a viewer is never worth failing a
+/// launch.
+pub fn queue_pending(watch_dir: &Path, entry: &Pending) -> bool {
+    use std::io::Write;
+    let _ = std::fs::create_dir_all(watch_dir);
+    let Ok(line) = serde_json::to_string(entry) else {
+        return false;
+    };
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(pending_path(watch_dir))
+        .and_then(|mut file| writeln!(file, "{line}"))
+        .is_ok()
+}
+
+/// Takes the waiting launches, oldest first: the file is removed, entries
+/// older than a day are dropped, and only the newest `PENDING_CAP` stay.
+pub fn take_pending(watch_dir: &Path, now: i64) -> Vec<Pending> {
+    let path = pending_path(watch_dir);
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return Vec::new();
+    };
+    let _ = std::fs::remove_file(&path);
+    let mut all: Vec<Pending> = text
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .filter(|entry: &Pending| now - entry.at < PENDING_AGE)
+        .collect();
+    // A ticket queued twice keeps its newest entry.
+    let mut seen = std::collections::HashSet::new();
+    all.reverse();
+    all.retain(|entry| seen.insert((entry.tab.clone(), entry.pane.clone())));
+    all.reverse();
+    all.sort_by_key(|entry| entry.at);
+    let extra = all.len().saturating_sub(PENDING_CAP);
+    all.drain(..extra);
+    all
+}
+
+/// One line in the watch log for a launch the stamp skipped.
+pub fn note_skipped(watch_dir: &Path, ticket: &str, now: i64) {
+    let when = chrono::DateTime::from_timestamp(now, 0).map_or_else(
+        || now.to_string(),
+        |time| time.format("%Y-%m-%dT%H:%M:%SZ").to_string(),
+    );
+    let line =
+        format!("{when} - herdr: skipped; {ticket} gets its pane when herdr answers tickets=-\n");
+    let _ = super::watch::resume::append_log(&super::watch::resume::log_path(watch_dir), &[line]);
 }
 
 #[cfg(test)]
@@ -527,6 +596,33 @@ mod tests {
 
     fn pane(id: &str, tab: &str, label: &str) -> Value {
         json!({"pane_id": id, "tab_id": tab, "label": label})
+    }
+
+    #[test]
+    fn pending_drops_the_old_dedupes_and_keeps_the_newest_twelve() {
+        let dir = greenlift_core::test_support::temp_dir("pending");
+        let entry = |pane: &str, at: i64| Pending {
+            tab: "t".into(),
+            pane: pane.into(),
+            command: "c".into(),
+            at,
+        };
+        let now = 1_000_000;
+        queue_pending(&dir, &entry("stale", now - PENDING_AGE - 1));
+        for n in 0..14 {
+            queue_pending(&dir, &entry(&format!("p{n:02}"), now - 100 + n));
+        }
+        queue_pending(&dir, &entry("p13", now));
+        let taken = take_pending(&dir, now);
+        let panes: Vec<&str> = taken.iter().map(|e| e.pane.as_str()).collect();
+        assert_eq!(taken.len(), PENDING_CAP, "{panes:?}");
+        assert!(
+            !panes.contains(&"stale") && !panes.contains(&"p00"),
+            "{panes:?}"
+        );
+        assert_eq!(panes.iter().filter(|p| **p == "p13").count(), 1);
+        assert_eq!(panes.last(), Some(&"p13"));
+        assert!(take_pending(&dir, now).is_empty());
     }
 
     #[test]

@@ -752,29 +752,71 @@ fn open_pane_for(
     if herdr::disabled() {
         return;
     }
+    let now = now_unix();
+    // Queues this launch for its pane; whether an entry was written.
+    let queued = || {
+        let Ok(exe) = std::env::current_exe() else {
+            return false;
+        };
+        if skip == SkipStamp::Ignore {
+            return false;
+        }
+        herdr::queue_pending(
+            watch_dir,
+            &herdr::Pending {
+                tab: tab.to_string(),
+                pane: pane.to_string(),
+                command: command(&exe.to_string_lossy()),
+                at: now,
+            },
+        )
+    };
     // A herdr that failed earlier in this tick is not asked again by a
-    // launch; a resume opens its pane once and has no later try, so it
-    // asks anyway (rare), and still stamps a failure.
-    if skip == SkipStamp::Honour && herdr::skip_stamped(watch_dir, now_unix(), herdr::SKIP_WINDOW) {
+    // launch: it waits for its pane until herdr answers, and says so. A
+    // resume opens its pane once and has no later try, so it asks anyway
+    // (rare), and still stamps a failure.
+    if skip == SkipStamp::Honour && herdr::skip_stamped(watch_dir, now, herdr::SKIP_WINDOW) {
+        if queued() {
+            herdr::note_skipped(watch_dir, pane, now);
+        }
         return;
     }
-    let installed = cli.is_some();
-    let opened = (|| {
-        let cli = cli.ok_or_else(|| "herdr is not installed".to_string())?;
-        let exe = std::env::current_exe().map_err(|error| error.to_string())?;
-        herdr::open(
-            &cli,
-            tab,
-            pane,
-            &command(&exe.to_string_lossy()),
-            herdr::ENDED_CAP,
-        )
-    })();
-    if let Err(cause) = opened {
-        if installed {
-            herdr::stamp_skip(watch_dir, now_unix());
+    let Some(cli) = cli else {
+        herdr::note_cause(watch_dir, "herdr is not installed", now, herdr::SKIP_WINDOW);
+        return;
+    };
+    let open = |tab: &str, pane: &str, command: &str| {
+        herdr::open(&cli, tab, pane, command, herdr::ENDED_CAP)
+    };
+    let waiting = herdr::take_pending(watch_dir, now);
+    let mut cause = match std::env::current_exe() {
+        Ok(exe) => open(tab, pane, &command(&exe.to_string_lossy())).err(),
+        Err(error) => Some(error.to_string()),
+    };
+    if cause.is_some() {
+        // The launch has no pane yet: it waits like a skipped one.
+        let _ = queued();
+    }
+    // The launches the stamp skipped get their panes now; the first one
+    // herdr refuses stays queued, with those after it.
+    let mut refused = cause.is_some();
+    for entry in waiting {
+        if entry.tab == tab && entry.pane == pane {
+            continue;
         }
-        herdr::note_cause(watch_dir, &cause, now_unix(), herdr::SKIP_WINDOW);
+        if !refused {
+            if let Err(error) = open(&entry.tab, &entry.pane, &entry.command) {
+                cause = Some(error);
+                refused = true;
+            } else {
+                continue;
+            }
+        }
+        let _ = herdr::queue_pending(watch_dir, &entry);
+    }
+    if let Some(cause) = cause {
+        herdr::stamp_skip(watch_dir, now);
+        herdr::note_cause(watch_dir, &cause, now, herdr::SKIP_WINDOW);
     }
 }
 
@@ -1036,6 +1078,115 @@ mod tests {
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
         let made = std::fs::read_to_string(&calls).unwrap();
         assert_eq!(made.lines().count(), 1, "{made}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_skipped_launch_is_logged_and_paned_once_herdr_answers() {
+        use std::os::unix::fs::PermissionsExt;
+        let state = greenlift_core::test_support::temp_dir("viewer-pending");
+        let launches = state.join("launches");
+        let watch = state.join("watch");
+        let calls = state.join("calls");
+        let fake = state.join("herdr");
+        // Fails while `down` exists; otherwise answers one workspace, tab and
+        // pane, and records each pane rename.
+        std::fs::write(
+            &fake,
+            format!(
+                "#!/bin/sh\nif [ -e {d} ]; then exit 1; fi\ncase \"$1 $2\" in\n\
+                 'workspace list') echo '{{\"result\":{{\"workspaces\":[{{\"label\":\"relais\",\"workspace_id\":\"w\"}}]}}}}';;\n\
+                 'tab list') echo '{{\"result\":{{\"tabs\":[{{\"label\":\"relais/prog\",\"tab_id\":\"t\"}}]}}}}';;\n\
+                 'pane list') echo '{{\"result\":{{\"panes\":[{{\"pane_id\":\"p1\",\"tab_id\":\"t\",\"label\":\"\"}}]}}}}';;\n\
+                 'pane split') echo '{{\"result\":{{\"pane\":{{\"pane_id\":\"p2\"}}}}}}';;\n\
+                 'pane rename') echo \"$4\" >> {c}; echo '{{\"result\":{{}}}}';;\n\
+                 *) echo '{{\"result\":{{}}}}';;\n\
+                 esac\n",
+                d = state.join("down").display(),
+                c = calls.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(state.join("down"), "").unwrap();
+        let launch = |ticket: &str| {
+            open_viewer_with(
+                Some(relais::programme::herdr::Cli::with_program(fake.clone())),
+                &Viewed {
+                    repo: "relais",
+                    slug: "prog",
+                    ticket,
+                    session: ticket,
+                    cwd: Path::new("/"),
+                },
+                &launches,
+            );
+        };
+        launch("t01"); // fails and stamps
+        launch("t02"); // skipped
+        let log = std::fs::read_to_string(watch.join("actions.log")).expect("log");
+        assert!(log.contains("t02 gets its pane"), "{log}");
+        // The stamp lapses and herdr answers.
+        std::fs::remove_file(state.join("down")).unwrap();
+        std::fs::remove_file(watch.join("herdr-skip")).unwrap();
+        launch("t03");
+        let made = std::fs::read_to_string(&calls).expect("calls");
+        for ticket in ["t01", "t02", "t03"] {
+            assert!(made.lines().any(|line| line == ticket), "{ticket}: {made}");
+        }
+        assert!(!watch.join("herdr-pending").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_refused_queued_pane_stays_queued_and_the_launch_is_not() {
+        use std::os::unix::fs::PermissionsExt;
+        let state = greenlift_core::test_support::temp_dir("viewer-refused");
+        let launches = state.join("launches");
+        let watch = state.join("watch");
+        let fake = state.join("herdr");
+        // Refuses to name the pane of t02 only.
+        std::fs::write(
+            &fake,
+            "#!/bin/sh\nif [ \"$1 $2 $4\" = 'pane rename t02' ]; then exit 1; fi\n\
+             case \"$1 $2\" in\n\
+             'workspace list') echo '{\"result\":{\"workspaces\":[{\"label\":\"relais\",\"workspace_id\":\"w\"}]}}';;\n\
+             'tab list') echo '{\"result\":{\"tabs\":[{\"label\":\"relais/prog\",\"tab_id\":\"t\"}]}}';;\n\
+             'pane list') echo '{\"result\":{\"panes\":[{\"pane_id\":\"p1\",\"tab_id\":\"t\",\"label\":\"\"}]}}';;\n\
+             'pane split') echo '{\"result\":{\"pane\":{\"pane_id\":\"p2\"}}}';;\n\
+             *) echo '{\"result\":{}}';;\n\
+             esac\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        relais::programme::herdr::queue_pending(
+            &watch,
+            &relais::programme::herdr::Pending {
+                tab: "relais/prog".into(),
+                pane: "t02".into(),
+                command: "t02".into(),
+                at: now_unix(),
+            },
+        );
+        open_viewer_with(
+            Some(relais::programme::herdr::Cli::with_program(fake.clone())),
+            &Viewed {
+                repo: "relais",
+                slug: "prog",
+                ticket: "t03",
+                session: "t03",
+                cwd: Path::new("/"),
+            },
+            &launches,
+        );
+        let waiting = std::fs::read_to_string(watch.join("herdr-pending")).expect("queue");
+        assert!(
+            waiting.contains("t02") && !waiting.contains("t03"),
+            "{waiting}"
+        );
+        let log = std::fs::read_to_string(watch.join("actions.log")).expect("log");
+        assert!(log.contains("the launch went ahead"), "{log}");
+        assert!(!log.contains("t03 gets its pane"), "{log}");
     }
 
     #[test]
