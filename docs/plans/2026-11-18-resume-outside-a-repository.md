@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: feat/resume-outside-a-repository
 repos: [relais, amont-agent, decisions]
 adrs: [ADR-0075, ADR-0077]
@@ -193,11 +193,16 @@ advice (inbox.rs:178) is relative to that repository.
   `child_checkouts`, unit tests), `tests/hook.rs` (a SessionStart at a
   scratch root with two inboxes), `docs/index.md`, `CHANGELOG.md`. PR →
   merge-when-green → greenbelay minor release → install.
-- [ ] Phase 3 — record (decisions):
+- [x] Phase 3 — record (decisions):
   `docs/programmes/session-boundaries/t19-resume-outside-a-repository.md`
   (Resolution: the decision, the releases, the live proof; `status =
   "closed"` after the Phase 1 proof, without waiting for Phase 2), `docs/programmes/session-boundaries/map.md`
   (the Done line and the Handoff).
+  Done in decisions#256 (merged 2026-11-18): t19 closed. Observed: with
+  relais 0.70.0 at `~/Developer/Perso`, `clear` printed `relais/programmes:
+  73 ready in 5 repositories under … (not a repository)` with decisions
+  expanded, 1.46 s wall; greenbelay 6.5.0 printed the `in amont: cd …`
+  notice.
 
 ## Verification
 
