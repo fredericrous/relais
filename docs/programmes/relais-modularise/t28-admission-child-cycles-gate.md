@@ -29,3 +29,7 @@ doctor checks run in `make lint` but have no gate line either; that is left to t
 the person runs `greengate trust` on it, and a commit that adds a cycle among the admission
 children is refused at pre-commit. AGENTS.md is regenerated with `greengate agents-md` in the
 same change if it changes.
+
+## Handoff
+
+held: the answer is a `greengate.conf` edit, and pre-commit refuses it until the person runs `greengate trust` (`greengate.conf changed since it was trusted`), which an agent cannot do. No branch or PR exists. To finish, the person adds the line from "Answer looks like" next to the other `child-cycles-*` lines, runs `greengate trust`, then `greengate agents-md` (staging AGENTS.md if it changes), commits, and closes the ticket.
