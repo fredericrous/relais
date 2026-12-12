@@ -87,7 +87,7 @@ every gate below passes; otherwise it is kept and the reason is logged.
 - Every probe (fetch, status, merge-tree, lsof) has a timeout (fetch 60 s, others 20 s); a timeout is UNKNOWN. `git worktree remove` has none, as in sweep.py.
 - Just before each removal the pass re-runs the status and cwd checks for that worktree.
 - One reap at a time: `<state>/orchestrator/reap.lock` (non-blocking flock); a held lock skips the step with `reap busy`. While the hourly sweep's pid is alive, the step keeps every worktree with `sweep running`.
-- At most 5 removals a pass; the rest are reported `deferred`. The fetch runs only when a closed ticket has a candidate worktree. The step runs every pass, with no stamp.
+- At most 5 removals a pass, and none after a signal; the rest are reported `deferred`. The fetch runs only when a closed ticket has a candidate worktree. The step runs every pass, with no stamp.
 - These are sweep.py's content gate and local gates. Two of its gates are
   dropped, as the ticket asks:
   - `MIN_IDLE_HOURS` guards a task that has just started. A closed ticket
@@ -177,14 +177,14 @@ every gate below passes; otherwise it is kept and the reason is logged.
 
 ## Phases
 
-- [ ] Phase 1 — disk floor:
+- [x] Phase 1 — disk floor:
   - `crates/relais/src/programme/disk_floor.rs` (new): floor parse, the
     low check over a probe, the episode file;
   - `crates/relais/src/programme/mod.rs`;
   - `crates/relais/src/cli/programme/drive.rs`: pass gate, tick watch
     resume, episode page;
   - `crates/relais/src/programme/notify.rs`: `disk_low` arm.
-- [ ] Phase 2 — fold-time reap:
+- [x] Phase 2 — fold-time reap:
   - `crates/relais/src/programme/reap.rs` (new): worktree list parse, the
     gates, the jsonl lines, the removal over an injectable git and lsof
     runner, held by `Pass` as a new field beside `relais` so pass tests
@@ -193,12 +193,12 @@ every gate below passes; otherwise it is kept and the reason is logged.
   - `crates/relais/src/cli/programme/reap.rs` (new) and
     `crates/relais/src/cli/programme.rs`, `crates/relais/src/cli/mod.rs`:
     the `reap` subcommand.
-- [ ] Phase 3 — hourly sweep:
+- [x] Phase 3 — hourly sweep:
   - `crates/relais/src/programme/sweep_spawn.rs` (new): stamp, pid and the
     due decision, pure;
   - `crates/relais/src/cli/programme/drive.rs`: the spawn from
     `tick_command`.
-- [ ] Phase 4 — docs and notes:
+- [x] Phase 4 — docs and notes:
   - `claude-plugin/skills/programme/SKILL.md`: one bullet in "Drive a
     programme";
   - `changes/t42-tick-reaps-worktrees.md`;
@@ -245,6 +245,28 @@ every gate below passes; otherwise it is kept and the reason is logged.
   - `relais programme reap --all --dry-run` lists would-remove and kept
     lines against the real worktrees.
 - Before the push, `cargo clippy` and the greengate pre-commit gate.
+
+## Outcome
+
+Phases 1 to 4 are implemented and verified below; phase 5 (the measured first run) follows the merge, in a docs PR.
+
+| Check | Input → expected → actual |
+|---|---|
+| merged clean worktree | real temp repos, HEAD on origin/main → removed, both jsonl lines written → observed (`programme::reap` tests) |
+| squash-merged branch | same content under another sha → removed → observed |
+| keeps | unpushed commit, dirty, untracked, fetch failure, lsof process / failure / failure at the last look, `.no-sweep`, locked, held lock, sweep running, signal → worktree kept → observed |
+| refused removal | git refuses → `cleared` line, worktree kept → observed |
+| dry run | `would remove`, nothing written → observed |
+| sweep.py reads our line | python3 `read_removed` on the written file → parses → observed |
+| floor | stub probe under floor → pass reads launches only, `disk low` line; above → frontier read (`under_the_floor_…` test); two ticks → one `disk_low` event, new episode pages again → observed |
+| `page_of` | `disk_low` renders → observed |
+| spawn | fake script: log appended, returns before the script ends, pid file alive, second start is `Running`; stamp written even with no script → observed |
+| piloted | `RELAIS_DISK_FLOOR_GIB=100000 relais programme tick --dry-run` printed `disk low: 10.3 GiB free under the 100000.0 GiB floor on /; starting nothing` for every map and a `would remove` for one real worktree; `RELAIS_DISK_FLOOR_GIB=abc relais programme reap --all` → exit 2 naming the variable → observed |
+
+## Implementation review
+
+- implementation-review: round 1 approve-with-changes (lsof failure swallowed at the last look, uncommented discards, flag/out parameters, catch-all arms, unbounded commands, names, bad-floor tick, stamp order); fixed. Delta approve-with-changes: two discards and weak names fixed, `ticket` field tested.
+- backend, lang:rust, unix, architect: round 1 approve-with-changes, Delta approve (backend) or approve-with-changes (rest); fixed: typed note check, `Effects::from_dry_run`, comments. `deliberate:` String probe errors (small module, no caller matches kinds); `Entry::lines` stays in `programme/reap.rs` and `script()`/`RELAIS_PROGRAMME_ROOT` reads stay (follow-up: module shape); two `reap` module names; `LAUNCHES_WALL` 120 s; anonymous `(probe, floor)` tuple.
 
 ## Decision log
 
