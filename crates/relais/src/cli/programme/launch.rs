@@ -660,10 +660,25 @@ fn open_viewer_with(
 /// spans programmes (fleet-orchestrator t40).
 const RESUMED_TAB: &str = "sessions";
 
+/// What kind of session the watcher resumed.
+#[derive(Clone, Copy)]
+pub(super) enum ResumedRole {
+    Driver,
+    Root,
+}
+
+impl ResumedRole {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Driver => "driver",
+            Self::Root => "root",
+        }
+    }
+}
+
 /// A session the watcher resumed (fleet-orchestrator t40).
 pub(super) struct ResumedView<'a> {
-    /// `driver` or `root`.
-    pub(super) role: &'a str,
+    pub(super) role: ResumedRole,
     pub(super) session: &'a str,
     pub(super) cwd: &'a Path,
     pub(super) exit_file: &'a Path,
@@ -680,13 +695,18 @@ pub(super) fn open_resumed_viewer(view: &ResumedView<'_>, watch_dir: &Path) {
     );
 }
 
+/// `driver abcd1234`: the role and the session's first eight characters.
+fn resumed_label(role: ResumedRole, session: &str) -> String {
+    let short: String = session.chars().take(8).collect();
+    format!("{} {short}", role.as_str())
+}
+
 pub(super) fn open_resumed_viewer_with(
     cli: Option<relais::programme::herdr::Cli>,
     view: &ResumedView<'_>,
     watch_dir: &Path,
 ) {
-    let short: String = view.session.chars().take(8).collect();
-    let label = format!("{} {short}", view.role);
+    let label = resumed_label(view.role, view.session);
     let command = |exe: &str| {
         format!(
             "{} programme follow {} --cwd {} --exit-file {} --pid {} --label {}",
@@ -711,6 +731,9 @@ fn open_pane_for(
     watch_dir: &Path,
 ) {
     use relais::programme::herdr;
+    if herdr::disabled() {
+        return;
+    }
     let opened = (|| {
         let cli = cli.ok_or_else(|| "herdr is not installed".to_string())?;
         let exe = std::env::current_exe().map_err(|error| error.to_string())?;
@@ -962,7 +985,7 @@ mod tests {
                 state.join("no-herdr"),
             )),
             &ResumedView {
-                role: "driver",
+                role: ResumedRole::Driver,
                 session: "abcd1234-0000",
                 cwd: Path::new("/"),
                 exit_file: &state.join("s.exit"),
@@ -972,6 +995,16 @@ mod tests {
         );
         let log = std::fs::read_to_string(state.join("actions.log")).expect("log");
         assert!(log.contains("herdr: could not run"), "{log}");
+    }
+
+    #[test]
+    fn a_resumed_pane_is_named_for_its_role_and_session() {
+        assert_eq!(
+            resumed_label(ResumedRole::Driver, "abcd1234-5678"),
+            "driver abcd1234"
+        );
+        assert_eq!(resumed_label(ResumedRole::Root, "ab"), "root ab");
+        assert_eq!(RESUMED_TAB, "sessions");
     }
 
     #[test]

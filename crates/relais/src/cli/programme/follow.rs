@@ -188,12 +188,55 @@ fn read_exit(path: &Path) -> Option<String> {
     })
 }
 
-fn process_alive(pid: u32) -> bool {
-    std::process::Command::new("kill")
-        .args(["-0", &pid.to_string()])
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
+/// What a resumed follow waits on.
+struct Resumed<'a> {
+    session: &'a str,
+    exit_file: &'a Path,
+    pid: u32,
+    limit: Duration,
+    grace: Duration,
+}
+
+/// Prints the resumed session's transcript until it ends, and returns how
+/// it ended. A gone process (`alive` says so; a pid owned by another user
+/// reads as gone and a reused pid as alive, which the limit bounds) gets a
+/// short grace before it counts as having no exit file.
+fn wait_resumed(
+    wait: &Resumed<'_>,
+    alive: &dyn Fn(u32) -> bool,
+    say: &mut dyn FnMut(&str),
+) -> String {
+    let mut tail = Tail::new();
+    let started = std::time::Instant::now();
+    loop {
+        let mut exit = read_exit(wait.exit_file);
+        if exit.is_none() && !alive(wait.pid) {
+            std::thread::sleep(wait.grace);
+            exit = read_exit(wait.exit_file);
+            if exit.is_none() {
+                drain(&mut tail, wait.session, say);
+                return "ended (exit unknown: no exit file)".to_string();
+            }
+        }
+        // Judged before the read, so what the session wrote last is read
+        // once more after it ended.
+        drain(&mut tail, wait.session, say);
+        if let Some(code) = exit {
+            return format!("ended (exit {code})");
+        }
+        if started.elapsed() >= wait.limit {
+            return "stopped following after 48 h".to_string();
+        }
+        std::thread::sleep(POLL);
+    }
+}
+
+fn drain(tail: &mut Tail, session: &str, say: &mut dyn FnMut(&str)) {
+    for entry in tail.lines(session) {
+        for line in herdr::render(&entry) {
+            say(&line);
+        }
+    }
 }
 
 /// `follow` for a session the watcher resumed (t40): no launch record, so
@@ -209,32 +252,17 @@ pub(crate) fn follow_resumed_command(
         "relais: following {label} (session {session_id}); waiting for {}",
         exit_file.display()
     ));
-    let mut tail = Tail::new();
-    let started = std::time::Instant::now();
-    let ending = loop {
-        // Judged before the read, so what the session wrote last is read
-        // once more after it ended.
-        let exit = read_exit(exit_file);
-        // The shell writes the file just after the process ends: a gone
-        // process gets a short grace before it counts as having no file.
-        let gone = exit.is_none() && !process_alive(pid) && {
-            std::thread::sleep(GRACE);
-            read_exit(exit_file).is_none()
-        };
-        let exit = exit.or_else(|| read_exit(exit_file));
-        let expired = started.elapsed() >= RESUMED_LIMIT;
-        for entry in tail.lines(session_id) {
-            for line in herdr::render(&entry) {
-                say(&line);
-            }
-        }
-        match (exit, gone, expired) {
-            (Some(code), _, _) => break format!("ended (exit {code})"),
-            (None, true, _) => break "ended (exit unknown: no exit file)".to_string(),
-            (None, false, true) => break "stopped following after 48 h".to_string(),
-            _ => std::thread::sleep(POLL),
-        }
-    };
+    let ending = wait_resumed(
+        &Resumed {
+            session: session_id,
+            exit_file,
+            pid,
+            limit: RESUMED_LIMIT,
+            grace: GRACE,
+        },
+        &greenlift_core::procs::alive,
+        &mut |line| say(line),
+    );
     say(&ending);
     let dir = cwd.map_or_else(|| ".".to_string(), |dir| dir.to_string_lossy().into_owned());
     say(&format!(
@@ -248,6 +276,17 @@ pub(crate) fn follow_resumed_command(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn wait(exit_file: &Path, pid: u32, limit: Duration) -> String {
+        let wait = Resumed {
+            session: "s",
+            exit_file,
+            pid,
+            limit,
+            grace: Duration::from_millis(20),
+        };
+        wait_resumed(&wait, &|pid| pid == 1, &mut |_| {})
+    }
 
     #[test]
     fn an_exit_file_reads_when_whole() {
@@ -263,26 +302,61 @@ mod tests {
     }
 
     #[test]
-    fn a_resumed_follow_ends_on_its_own_exit_file_only() {
-        let dir = greenlift_core::test_support::temp_dir("follow-resumed");
-        // A stale file of an earlier resume (other stem) does not end it.
+    fn a_resume_ends_on_its_own_exit_file_and_not_a_stale_one() {
+        let dir = greenlift_core::test_support::temp_dir("follow-own");
         std::fs::write(dir.join("s-1.exit"), "0").unwrap();
-        std::fs::write(dir.join("s-2.exit"), "3").unwrap();
-        let outcome = follow_resumed_command("s", Some(&dir), &dir.join("s-2.exit"), 1, "driver s");
-        assert!(outcome.is_ok());
+        let own = dir.join("s-2.exit");
+        std::fs::write(&own, "").unwrap();
+        let writer = {
+            let own = own.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(700));
+                std::fs::write(own, "3").unwrap();
+            })
+        };
+        // Pid 1 is alive for the fake, so only the file can end it.
+        assert_eq!(wait(&own, 1, Duration::from_secs(30)), "ended (exit 3)");
+        writer.join().unwrap();
     }
 
     #[test]
-    fn a_gone_process_with_no_exit_file_ends_the_follow() {
+    fn a_gone_process_with_no_exit_file_ends_after_the_grace() {
         let dir = greenlift_core::test_support::temp_dir("follow-gone");
-        // pid u32::MAX - 1 is no process.
-        let outcome = follow_resumed_command(
-            "s",
-            Some(&dir),
-            &dir.join("never.exit"),
-            u32::MAX - 1,
-            "driver s",
+        assert_eq!(
+            wait(&dir.join("never.exit"), 2, Duration::from_secs(30)),
+            "ended (exit unknown: no exit file)"
         );
-        assert!(outcome.is_ok());
+    }
+
+    #[test]
+    fn a_file_written_during_the_grace_counts() {
+        let dir = greenlift_core::test_support::temp_dir("follow-grace");
+        let own = dir.join("s-3.exit");
+        let writer = {
+            let own = own.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(5));
+                std::fs::write(own, "0").unwrap();
+            })
+        };
+        let wait = Resumed {
+            session: "s",
+            exit_file: &own,
+            pid: 2,
+            limit: Duration::from_secs(30),
+            grace: Duration::from_millis(300),
+        };
+        let ending = wait_resumed(&wait, &|_| false, &mut |_| {});
+        writer.join().unwrap();
+        assert_eq!(ending, "ended (exit 0)");
+    }
+
+    #[test]
+    fn a_follow_past_its_limit_stops() {
+        let dir = greenlift_core::test_support::temp_dir("follow-limit");
+        assert_eq!(
+            wait(&dir.join("never.exit"), 1, Duration::ZERO),
+            "stopped following after 48 h"
+        );
     }
 }

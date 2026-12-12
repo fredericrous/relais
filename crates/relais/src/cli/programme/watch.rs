@@ -891,7 +891,7 @@ impl Actor<'_> {
                 // A viewer for the person; the action is already decided.
                 super::launch::open_resumed_viewer(
                     &super::launch::ResumedView {
-                        role: "driver",
+                        role: super::launch::ResumedRole::Driver,
                         session: &session,
                         cwd: &cwd,
                         exit_file: &resume.files()[2],

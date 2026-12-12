@@ -730,7 +730,7 @@ pub(crate) enum ProgrammeCommand {
         #[arg(long, requires_all = ["pid", "label"])]
         exit_file: Option<PathBuf>,
         /// The resumed process, whose absence with no exit file ends the follow
-        #[arg(long, requires_all = ["exit_file", "label"])]
+        #[arg(long, requires_all = ["exit_file", "label"], value_parser = clap::value_parser!(u32).range(1..))]
         pid: Option<u32>,
         /// The pane's name, renamed `<label> [ended]` at the end
         #[arg(long, requires_all = ["exit_file", "pid"])]

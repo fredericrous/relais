@@ -535,7 +535,7 @@ fn spawn_resume(pass: &RootTick<'_>, session: &str, cwd: Option<PathBuf>) -> Vec
 fn show_resume(pass: &RootTick<'_>, resume: &Resume, pid: u32) {
     crate::cli::programme::launch::open_resumed_viewer(
         &crate::cli::programme::launch::ResumedView {
-            role: "root",
+            role: crate::cli::programme::launch::ResumedRole::Root,
             session: &resume.session,
             cwd: &resume.cwd,
             exit_file: &resume.files()[2],
