@@ -174,6 +174,22 @@ pub(crate) fn rearm_command(args: &RearmArgs<'_>) -> Result<CliOutcome, CliError
             }
         }
     }
+    print_report(args, &lines, &objects, &skipped)?;
+    Ok(if failed {
+        CliOutcome::OperationalFailure
+    } else {
+        CliOutcome::Accepted
+    })
+}
+
+/// Prints what the run did: the one JSON envelope, or the text lines and the
+/// stderr summary.
+fn print_report(
+    args: &RearmArgs<'_>,
+    lines: &str,
+    objects: &[Value],
+    skipped: &[Value],
+) -> Result<(), CliError> {
     let total: usize = objects
         .iter()
         .map(|o| o["rearmed"].as_array().map_or(0, Vec::len))
@@ -188,7 +204,7 @@ pub(crate) fn rearm_command(args: &RearmArgs<'_>) -> Result<CliOutcome, CliError
             print_stdout(&format!("{envelope}\n"))?;
         }
         Format::Text => {
-            print_stdout(&lines)?;
+            print_stdout(lines)?;
             let (verb, next) = if args.dry_run {
                 ("would re-arm", "run without --dry-run to apply")
             } else {
@@ -203,11 +219,7 @@ pub(crate) fn rearm_command(args: &RearmArgs<'_>) -> Result<CliOutcome, CliError
             }
         }
     }
-    Ok(if failed {
-        CliOutcome::OperationalFailure
-    } else {
-        CliOutcome::Accepted
-    })
+    Ok(())
 }
 
 /// Whether a re-arm is written or only listed.
