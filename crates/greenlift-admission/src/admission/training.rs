@@ -1,12 +1,19 @@
 //! The Training lease (SPEC §17, §23): one training cycle on the host at a
 //! time, deferred to other sessions' live agents when asked.
 
+use std::collections::BTreeMap;
 use std::time::Instant;
 
 use super::{
     AdmissionCount, AdmissionState, Attribution, Binding, CapGroup, Decision, DispatchRequest,
     Lifecycle, Refusal, ResourceClass, TrainingDecision, TrainingHolder,
 };
+
+/// When each Training lease holder took it (RFC 3339 from the holder),
+/// keyed by dispatch. Read only to name a holder; entries whose dispatch
+/// is gone are dropped on the next lookup.
+#[derive(Debug, Default)]
+pub(super) struct TrainingStarts(BTreeMap<String, String>);
 
 impl AdmissionState {
     /// Ask for the Training lease WITHOUT queueing (SPEC §17): granted, or
@@ -33,7 +40,7 @@ impl AdmissionState {
         alive: &dyn Fn(u32) -> bool,
     ) -> TrainingDecision {
         let request = self.resolve_caller(request);
-        if self.finished.contains(&request.dispatch_id) {
+        if self.terminal.is_finished(&request.dispatch_id) {
             return TrainingDecision::Refused {
                 code: Refusal::AlreadyFinished,
                 detail: format!("dispatch {} already ran and settled", request.dispatch_id),
@@ -78,6 +85,7 @@ impl AdmissionState {
         );
         self.bind_checked(&dispatch_id, None, Some(pid), now);
         self.training_started
+            .0
             .insert(dispatch_id, started_at.to_string());
         TrainingDecision::Granted
     }
@@ -88,7 +96,7 @@ impl AdmissionState {
         self.settle(dispatch_id, Some(0), now);
         self.release(dispatch_id, now);
         self.finish_run(run_id);
-        self.training_started.remove(dispatch_id);
+        self.training_started.0.remove(dispatch_id);
     }
 
     /// Free every Training seat whose bound process is not alive.
@@ -106,13 +114,14 @@ impl AdmissionState {
         for id in dead {
             self.settle(&id, None, now);
             self.release(&id, now);
-            self.training_started.remove(&id);
+            self.training_started.0.remove(&id);
         }
     }
 
     /// The Training seat holder, if one holds it.
     fn training_holder(&mut self) -> Option<TrainingHolder> {
         self.training_started
+            .0
             .retain(|id, _| self.dispatches.contains_key(id));
         self.dispatches
             .iter()
@@ -121,7 +130,7 @@ impl AdmissionState {
             })
             .map(|(id, dispatch)| TrainingHolder {
                 pid: dispatch.binding.pid(),
-                started_at: self.training_started.get(id).cloned().unwrap_or_default(),
+                started_at: self.training_started.0.get(id).cloned().unwrap_or_default(),
             })
     }
 

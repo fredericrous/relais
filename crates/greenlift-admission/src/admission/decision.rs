@@ -2,6 +2,7 @@
 //! limits, the class caps and the disk floor, admitted or queued, and the
 //! queue drained in fair, aged order.
 
+use std::collections::BTreeMap;
 use std::time::Instant;
 
 use super::{
@@ -26,6 +27,85 @@ fn min_opt_i64(a: Option<i64>, b: Option<i64>) -> Option<i64> {
     }
 }
 
+/// The disk floor and how free space is measured: what `decision` asks
+/// before it lets a heavy lease run. Nothing else reads it.
+#[derive(Debug)]
+pub(super) struct DiskMeter {
+    /// The floor in bytes; zero: none.
+    floor: u64,
+    probe: std::sync::Arc<dyn greenlift_core::disk::DiskProbe>,
+    /// The last measurement of each path (`None`: it could not be
+    /// measured) and when it was taken, so the queue is not re-measured
+    /// on every poll. See `volumes_for`.
+    measured: BTreeMap<String, (Option<greenlift_core::disk::Volume>, Instant)>,
+}
+
+impl Default for DiskMeter {
+    fn default() -> Self {
+        Self {
+            floor: 0,
+            probe: std::sync::Arc::new(greenlift_core::disk::StatvfsProbe),
+            measured: BTreeMap::new(),
+        }
+    }
+}
+
+impl DiskMeter {
+    fn set(&mut self, floor: u64, probe: std::sync::Arc<dyn greenlift_core::disk::DiskProbe>) {
+        self.floor = floor;
+        self.probe = probe;
+        self.measured.clear();
+    }
+
+    fn floor(&self) -> u64 {
+        self.floor
+    }
+
+    /// The volumes of `paths`, one per device in the order first met, as
+    /// `greenlift_core::disk::volumes` returns them, but a path measured less than
+    /// `DISK_PROBE_TTL` before `now` is not measured again. Probing a path
+    /// first drops every entry older than the TTL, which bounds the cache
+    /// to the paths asked about within it.
+    fn volumes_for(&mut self, paths: &[String], now: Instant) -> Vec<greenlift_core::disk::Volume> {
+        let fresh =
+            |measured_at: Instant| now.saturating_duration_since(measured_at) < DISK_PROBE_TTL;
+        let mut found: Vec<greenlift_core::disk::Volume> = Vec::new();
+        for path in paths {
+            let cached = self
+                .measured
+                .get(path)
+                .filter(|(_, measured_at)| fresh(*measured_at))
+                .map(|(volume, _)| volume.clone());
+            let volume = match cached {
+                Some(volume) => volume,
+                None => {
+                    self.measured
+                        .retain(|_, (_, measured_at)| fresh(*measured_at));
+                    let volume = self.probe.volume_of(std::path::Path::new(path));
+                    self.measured.insert(path.clone(), (volume.clone(), now));
+                    volume
+                }
+            };
+            if let Some(volume) = volume {
+                if !found.iter().any(|seen| seen.id == volume.id) {
+                    found.push(volume);
+                }
+            }
+        }
+        found
+    }
+
+    #[cfg(test)]
+    pub(super) fn measured_len(&self) -> usize {
+        self.measured.len()
+    }
+
+    #[cfg(test)]
+    pub(super) fn measured_contains(&self, path: &str) -> bool {
+        self.measured.contains_key(path)
+    }
+}
+
 impl AdmissionState {
     /// How deep in its run's agent tree a dispatch this state holds sits
     /// (0 for a top-level dispatch); `None` for a dispatch it does not hold.
@@ -43,44 +123,7 @@ impl AdmissionState {
         floor: u64,
         probe: std::sync::Arc<dyn greenlift_core::disk::DiskProbe>,
     ) {
-        self.disk_floor = floor;
-        self.disk_probe = probe;
-        self.disk_measured.clear();
-    }
-
-    /// The volumes of `paths`, one per device in the order first met, as
-    /// `greenlift_core::disk::volumes` returns them, but a path measured less than
-    /// `DISK_PROBE_TTL` before `now` is not measured again. Probing a path
-    /// first drops every entry older than the TTL, which bounds the cache
-    /// to the paths asked about within it.
-    fn volumes_for(&mut self, paths: &[String], now: Instant) -> Vec<greenlift_core::disk::Volume> {
-        let fresh =
-            |measured_at: Instant| now.saturating_duration_since(measured_at) < DISK_PROBE_TTL;
-        let mut found: Vec<greenlift_core::disk::Volume> = Vec::new();
-        for path in paths {
-            let cached = self
-                .disk_measured
-                .get(path)
-                .filter(|(_, measured_at)| fresh(*measured_at))
-                .map(|(volume, _)| volume.clone());
-            let volume = match cached {
-                Some(volume) => volume,
-                None => {
-                    self.disk_measured
-                        .retain(|_, (_, measured_at)| fresh(*measured_at));
-                    let volume = self.disk_probe.volume_of(std::path::Path::new(path));
-                    self.disk_measured
-                        .insert(path.clone(), (volume.clone(), now));
-                    volume
-                }
-            };
-            if let Some(volume) = volume {
-                if !found.iter().any(|seen| seen.id == volume.id) {
-                    found.push(volume);
-                }
-            }
-        }
-        found
+        self.disk.set(floor, probe);
     }
 
     /// Why the disk holds this request, if it does: a volume it writes
@@ -93,14 +136,15 @@ impl AdmissionState {
         now: Instant,
     ) -> Option<greenlift_core::disk::Shortfall> {
         let ask = request.disk.as_ref()?;
-        if self.disk_floor == 0 {
+        let floor = self.disk.floor();
+        if floor == 0 {
             return None;
         }
-        let volumes = self.volumes_for(&ask.paths, now);
+        let volumes = self.disk.volumes_for(&ask.paths, now);
         greenlift_core::disk::shortfall(
             &volumes,
             |id| self.reserved_on(id),
-            self.disk_floor,
+            floor,
             ask.estimate_bytes,
         )
     }
@@ -192,7 +236,7 @@ impl AdmissionState {
         // already ran is refused, not re-admitted. `AlreadyAdmitted` is
         // the answer while the entry lives; once it is gone, the entry
         // cannot say so, and the terminal set does.
-        if self.finished.contains(&request.dispatch_id) {
+        if self.terminal.is_finished(&request.dispatch_id) {
             return Decision::Refused {
                 code: Refusal::AlreadyFinished,
                 detail: format!(
@@ -488,6 +532,7 @@ impl AdmissionState {
         let disk = request.disk.as_ref().map(|ask| DiskHold {
             estimate: ask.estimate_bytes,
             volumes: self
+                .disk
                 .volumes_for(&ask.paths, now)
                 .iter()
                 .map(|volume| volume.id)
@@ -547,8 +592,7 @@ impl AdmissionState {
             }
             run.last_activity = now;
         }
-        self.write_leases
-            .retain(|_, lease| lease.holder != dispatch_id);
+        self.write_leases.release_held_by(dispatch_id);
         self.drain(now);
     }
 
@@ -690,7 +734,7 @@ mod tests {
         ));
         // A path asked about once, at t0, and never again: the next miss
         // past the TTL evicts it.
-        state.volumes_for(&["/ccc".to_string()], t0);
+        state.disk.volumes_for(&["/ccc".to_string()], t0);
         disk.available.store(1_000, Ordering::SeqCst);
         let early = t0 + DISK_PROBE_TTL / 2;
         assert!(matches!(
@@ -700,8 +744,8 @@ mod tests {
         let later = t0 + DISK_PROBE_TTL;
         assert!(granted(state.request(&request, later)));
         assert_eq!(disk.probes.load(Ordering::SeqCst), 5);
-        assert!(!state.disk_measured.contains_key("/ccc"), "evicted");
-        assert_eq!(state.disk_measured.len(), 2);
+        assert!(!state.disk.measured_contains("/ccc"), "evicted");
+        assert_eq!(state.disk.measured_len(), 2);
     }
 
     /// A lease admitted on a cached reading is reserved before the next

@@ -16,7 +16,7 @@
 //! that supplies both. Each child module holds one job of the state machine
 //! as an `impl AdmissionState` block; the state's internals stay here.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use greenlift_policy::policy::ConcurrencyLimits;
@@ -387,15 +387,6 @@ enum GroupLadder {
     Killed,
 }
 
-/// One worktree's exclusive write lease (SPEC §23: "concurrent writers
-/// need separate worktrees or explicitly non-overlapping write leases;
-/// scope checks alone are not filesystem isolation").
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct WriteLease {
-    holder: String,
-    since: Instant,
-}
-
 #[derive(Debug, Clone)]
 struct Run {
     session_id: String,
@@ -436,24 +427,15 @@ pub struct AdmissionState {
     runs: BTreeMap<String, Run>,
     dispatches: BTreeMap<String, Dispatch>,
     queue: Vec<Queued>,
-    /// Dispatch IDs that reached a terminal state, newest last, capped
-    /// at `TERMINAL_MEMORY`. Kept as a queue for the eviction order and
-    /// a set for the lookup; the two always hold the same IDs.
-    finished_order: VecDeque<String>,
-    finished: BTreeSet<String>,
-    /// Exclusive write leases by worktree path (SPEC §23).
-    write_leases: BTreeMap<String, WriteLease>,
+    /// Settled dispatch IDs and agents that ended unbound; owned by
+    /// `lifecycle`, which alone writes it.
+    terminal: lifecycle::TerminalMemory,
+    /// Exclusive write leases by worktree path; owned by `write_lease`.
+    write_leases: write_lease::WriteLeases,
     /// Ceiling on seats held beyond a class cap by resumed parents.
     max_over_admitted: Option<u32>,
     /// How long a hook-admitted agent's lease is held before it lapses.
     agent_lease_ttl: Duration,
-    /// Agents whose end (`settle_by_agent`) arrived before anything was
-    /// bound to them, keyed by `(session_id, agent_id)`, newest last and
-    /// capped at `TERMINAL_MEMORY` like `finished`. A synchronous spawn's
-    /// `SubagentStop` precedes the `PostToolUse` that binds it, so the
-    /// bind has to be able to find out that its agent is already over.
-    stopped_order: VecDeque<(String, String)>,
-    stopped: BTreeSet<(String, String)>,
     /// Every dispatch ever admitted, by source, for as long as this
     /// process runs — kept apart from `dispatches` because a released and
     /// settled dispatch is removed from that map, and the enforcement
@@ -462,10 +444,8 @@ pub struct AdmissionState {
     /// The native dispatches relais asked the parent session to run
     /// (`native.rs`), each keyed by a dispatch above.
     native: native::NativeRegistry,
-    /// When each Training lease holder took it (RFC 3339 from the holder),
-    /// keyed by dispatch. Read only to name a holder; entries whose
-    /// dispatch is gone are dropped on the next lookup.
-    training_started: BTreeMap<String, String>,
+    /// When each Training lease holder took it; owned by `training`.
+    training_started: training::TrainingStarts,
     /// Changes to the persisted group bindings not yet written; the
     /// coordinator takes them after each request and each sweep.
     group_journal: Vec<GroupChange>,
@@ -476,13 +456,8 @@ pub struct AdmissionState {
     /// Whether a group recorded with this leader start time still has a
     /// member. Injectable so a test decides what the process table says.
     group_probe: fn(u32, Option<&str>) -> bool,
-    /// The disk floor in bytes (zero: none) and how space is measured.
-    disk_floor: u64,
-    disk_probe: std::sync::Arc<dyn greenlift_core::disk::DiskProbe>,
-    /// The last measurement of each path (`None`: it could not be
-    /// measured) and when it was taken, so the queue is not re-measured
-    /// on every poll. See `volumes_for`.
-    disk_measured: BTreeMap<String, (Option<greenlift_core::disk::Volume>, Instant)>,
+    /// The disk floor and how space is measured; owned by `decision`.
+    disk: decision::DiskMeter,
     /// In-place workers a run lost: held until their stop is seen.
     orphans: orphan::OrphanTable,
     /// How the markers those orphans fence are read and written.
@@ -609,21 +584,16 @@ impl AdmissionState {
             runs: BTreeMap::new(),
             dispatches: BTreeMap::new(),
             queue: Vec::new(),
-            finished_order: VecDeque::new(),
-            finished: BTreeSet::new(),
-            write_leases: BTreeMap::new(),
+            terminal: lifecycle::TerminalMemory::default(),
+            write_leases: write_lease::WriteLeases::default(),
             agent_lease_ttl: DEFAULT_AGENT_LEASE_TTL,
-            stopped_order: VecDeque::new(),
-            stopped: BTreeSet::new(),
             admitted_by_source: BTreeMap::new(),
             native: native::NativeRegistry::default(),
-            training_started: BTreeMap::new(),
+            training_started: training::TrainingStarts::default(),
             group_journal: Vec::new(),
             group_journal_end: 0,
             group_probe: greenlift_core::procs::group_alive,
-            disk_floor: 0,
-            disk_probe: std::sync::Arc::new(greenlift_core::disk::StatvfsProbe),
-            disk_measured: BTreeMap::new(),
+            disk: decision::DiskMeter::default(),
             orphans: orphan::OrphanTable::default(),
             orphan_fence: std::sync::Arc::new(NoFence),
             orphan_journal: None,
@@ -770,10 +740,10 @@ impl AdmissionState {
             report.agent_id = agent;
             self.orphans.note_named(report.clone());
         }
-        let remembered = report.agent_id.as_deref().is_some_and(|agent| {
-            self.stopped
-                .contains(&(report.session_id.clone(), agent.to_string()))
-        });
+        let remembered = report
+            .agent_id
+            .as_deref()
+            .is_some_and(|agent| self.terminal.has_stopped(&report.session_id, agent));
         let prior_stop = if stopped || remembered {
             orphan::PriorStop::Seen
         } else {

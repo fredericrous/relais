@@ -382,7 +382,7 @@ impl AdmissionState {
         ask: &NativeAsk,
     ) -> RegisterOutcome {
         let Some(dispatch) = self.dispatches.get(dispatch_id) else {
-            return if self.finished.contains(dispatch_id) {
+            return if self.terminal.is_finished(dispatch_id) {
                 RegisterOutcome::Finished
             } else {
                 RegisterOutcome::UnknownDispatch
@@ -423,7 +423,7 @@ impl AdmissionState {
         now: Instant,
     ) -> ClaimOutcome {
         let Some(dispatch) = self.dispatches.get(dispatch_id) else {
-            return if self.finished.contains(dispatch_id) {
+            return if self.terminal.is_finished(dispatch_id) {
                 ClaimOutcome::Finished
             } else {
                 ClaimOutcome::UnknownDispatch
@@ -780,7 +780,7 @@ impl AdmissionState {
             Some(record) => NativeProgress::Known {
                 state: record.state.clone(),
             },
-            None if self.finished.contains(dispatch_id) => NativeProgress::Finished,
+            None if self.terminal.is_finished(dispatch_id) => NativeProgress::Finished,
             None => NativeProgress::Unknown,
         }
     }
@@ -990,7 +990,7 @@ mod tests {
         ));
         // The stop never went through `settle_by_agent`, so nothing is
         // remembered to settle some later dispatch of this agent.
-        assert!(state.stopped.is_empty());
+        assert!(state.terminal.stopped_is_empty());
     }
 
     #[test]
@@ -1082,7 +1082,10 @@ mod tests {
             }
         );
         assert!(state.dispatches.contains_key("d1"), "still held");
-        assert!(state.stopped.is_empty(), "nothing remembered either");
+        assert!(
+            state.terminal.stopped_is_empty(),
+            "nothing remembered either"
+        );
         // The plugin's stop then lands, and the runner reads it.
         state.stop_native("s1", "a1", Some("done".into()));
         assert!(matches!(
