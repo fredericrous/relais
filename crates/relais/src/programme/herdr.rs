@@ -470,6 +470,75 @@ pub fn stamp_skip(watch_dir: &Path, now: i64) {
     let _ = std::fs::write(watch_dir.join("herdr-skip"), now.to_string());
 }
 
+/// A launch the skip stamp passed over, kept until herdr answers again.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Pending {
+    pub tab: String,
+    pub pane: String,
+    pub command: String,
+    pub at: i64,
+}
+
+/// The most skipped launches kept, and how long one waits for its pane.
+const PENDING_CAP: usize = 12;
+const PENDING_AGE: i64 = 24 * 3600;
+
+fn pending_path(watch_dir: &Path) -> std::path::PathBuf {
+    watch_dir.join("herdr-pending")
+}
+
+/// Appends `entry` to the launches waiting for a pane. A failure to write is
+/// dropped: a viewer is never worth failing a launch.
+pub fn queue_pending(watch_dir: &Path, entry: &Pending) {
+    use std::io::Write;
+    let _ = std::fs::create_dir_all(watch_dir);
+    let Ok(line) = serde_json::to_string(entry) else {
+        return;
+    };
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(pending_path(watch_dir))
+    {
+        let _ = writeln!(file, "{line}");
+    }
+}
+
+/// Takes the waiting launches, oldest first: the file is removed, entries
+/// older than a day are dropped, and only the newest `PENDING_CAP` stay.
+pub fn take_pending(watch_dir: &Path, now: i64) -> Vec<Pending> {
+    let path = pending_path(watch_dir);
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return Vec::new();
+    };
+    let _ = std::fs::remove_file(&path);
+    let mut all: Vec<Pending> = text
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .filter(|entry: &Pending| now - entry.at < PENDING_AGE)
+        .collect();
+    // A ticket queued twice keeps its newest entry.
+    let mut seen = std::collections::HashSet::new();
+    all.reverse();
+    all.retain(|entry| seen.insert((entry.tab.clone(), entry.pane.clone())));
+    all.reverse();
+    all.sort_by_key(|entry| entry.at);
+    let extra = all.len().saturating_sub(PENDING_CAP);
+    all.drain(..extra);
+    all
+}
+
+/// One line in the watch log for a launch the stamp skipped.
+pub fn note_skipped(watch_dir: &Path, ticket: &str, now: i64) {
+    let when = chrono::DateTime::from_timestamp(now, 0).map_or_else(
+        || now.to_string(),
+        |time| time.format("%Y-%m-%dT%H:%M:%SZ").to_string(),
+    );
+    let line =
+        format!("{when} - herdr: skipped; {ticket} gets its pane when herdr answers tickets=-\n");
+    let _ = super::watch::resume::append_log(&super::watch::resume::log_path(watch_dir), &[line]);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
