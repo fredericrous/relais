@@ -8,7 +8,7 @@ ticket: relais:follow-ups/f87-feature-map-rearm
 
 ## Goal
 
-`features/work-programme-tickets.md` gains a `cli:relais programme rearm` scenario, its After line, and two rules: the connection-error free-run rule (no attempt, no daily cap, 600 s retry, 24 free runs, one `network_down` line a UTC day, paged once) and rearm's lock and slug behaviour. Source: t36 Resolution.
+`features/work-programme-tickets.md` gains a `cli:relais programme rearm` scenario, its After line, and two rules: the connection-error free-run rule (no attempt, no daily cap, 600 s retry, 24 free runs, a programme's first `network_down` line of a UTC day, paged) and rearm's lock and slug behaviour. Source: t36 Resolution.
 
 ## Features
 
@@ -25,4 +25,4 @@ Declared code review for relais: none — a feature-map text change.
 
 ## Implementation review
 
-- implementation-review: approve-with-changes; plan verification, per-programme wording, split rule and Features section fixed.
+- implementation-review: round 1 approve-with-changes, all fixed; delta approve-with-changes (plan wording), fixed.
