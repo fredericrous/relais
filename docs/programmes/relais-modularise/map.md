@@ -114,35 +114,41 @@ met: the build time after a one-line edit, and the size of the largest file.
 
 ## Handoff
 
-2026-12-11, boundary: the drive stopped; t26 and t27 are closed, t25 waits on
-a quiet host.
+2026-12-12, drained: nothing runs and nothing is ready; the three open
+tickets wait on the person or on a quiet host.
 
-- Done in this drive: t25's profile change (`debug = 0`, #804), t27 policy
-  split (#844) and t26 doctor split (#845). relais made both splits and read
-  their fmt and clippy verdicts as absent although its own logs stamped them
-  passing, so both were landed by hand and recorded `salvaged`.
-- Where the targets stand:
-  - Rebuild: t25 is open. No quiet window has been found since #804; the
-    one tried on 2026-12-11 ran at load 33-63 from work outside the slot
-    queue, and its samples are recorded as not counting
-    ([t25](t25-dev-profile-no-debuginfo.md#waits)).
-  - File size: 45 production files are over 700 non-blank production lines
-    (47 before t26 and t27, test-only modules left out). The largest is
-    `cli/programme.rs` at 2062, which waits for the `programme` crate; the
-    largest free to split is `cli/mod.rs` at 1438.
+- Done since the last handoff: t21 admission split, t22 verify split, t23
+  coordinator split, t24 report split, t29 verify child-cycles wiring, t30
+  admission children own their state (#905), t31 seats split. Earlier: t25's
+  profile change (`debug = 0`, #804), t26 doctor split (#845), t27 policy
+  split (#844).
+- Held, with reasons:
+  - [t28](t28-admission-child-cycles-gate.md) and
+    [t32](t32-gate-verify-policy-doctor-children.md): each is a
+    `greengate.conf` edit, and pre-commit refuses it until `greengate trust`
+    is run, which an agent cannot do.
+  - [t25](t25-dev-profile-no-debuginfo.md): needs a quiet-host rebuild
+    measure; no window found since #804 (load 33-63 with no slot held).
+- The person's steps:
+  1. Add the `child-cycles-*` lines named under "Answer looks like" in t28
+     (admission) and t32 (verify, policy, doctor) to `greengate.conf`, next
+     to the other `child-cycles-*` lines.
+  2. Run `greengate trust`, then `greengate agents-md` (stage AGENTS.md if it
+     changes), commit, and close t28 and t32.
+  3. Run t25's rebuild check when `greengate slots` shows no holder and the
+     one-minute load stays under 8, then close t25 against the 10 s target.
+  4. Decide epic-vocabulary's t01
+     (`docs/programmes/epic-vocabulary/t01-vocabulary.md`, `proposed`): the
+     `programme` crate, the tool rename and the `programme` / `cli/programme`
+     file splits all wait for it.
 - Live state: none in flight.
-- Next: t25's quiet-host check, when `greengate slots` shows no holder and
-  the load stays under 8. Then chart the next file splits from the count
-  above.
-- Held on the person: epic-vocabulary's t01
-  (`docs/programmes/epic-vocabulary/t01-vocabulary.md`) is `proposed`. The
-  `programme` crate, the tool rename and the splits of the `programme` and
-  `cli/programme` files all wait for it.
+- Next, once the above land: chart the next file splits from a fresh count of
+  production files over 700 non-blank lines (45 on 2026-12-11, before t31;
+  `cli/mod.rs` at 1438 is the largest free to split).
 - Decided by the person, 2026-12-10: test time is not a target of this
   programme.
-- Lessons: a slot-quiet host is not a quiet host: the load rose to 63 with
-  no slot held. A quiet-host measure needs the load read, not only the slots.
-  relais's fmt/clippy gap appeared on every split run this drive; read the
+- Lessons: a slot-quiet host is not a quiet host; read the load, not only the
+  slots. relais read fmt/clippy verdicts as absent on split runs; read the
   run's logs before deciding.
 
 ## Not yet specified
