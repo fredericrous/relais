@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -83,3 +83,14 @@ The three parts:
   tree, an unpushed commit and a live session each keep it; the floor
   blocks launches and lifts.
 - The Resolution states how much the first real run freed.
+
+## Resolution
+
+gist: the drive pass removes a closed ticket's worktree once its work is on origin, the tick runs the hand sweep hourly, and a 20 GiB free-space floor stops launches and pages once.
+
+- Fold time: every pass (and `relais programme reap [<slug> | --all] [--dry-run] [--json]`) removes the `prog/<slug>/<id>` worktree of a ticket that reads closed with no session at work, under sweep.py's content and local gates: clean tree, HEAD on `origin/<base>` or its content squash-merged, no process with its cwd inside, a fetch that answered; never `--force`. An UNKNOWN probe keeps it. A `HELD` ticket is open, so its worktree stays. Removals use sweep.py's own `removing.jsonl` and `removed.jsonl`, so its process stop sees them (`crates/relais/src/programme/reap.rs`).
+- Hourly: the tick runs `reap --all`, then starts `sweep.py --apply` detached (every 10 minutes while the disk is low), logging to `<state>/orchestrator/sweep.log` (`sweep_spawn.rs`).
+- Floor: `RELAIS_DISK_FLOOR_GIB` (default 20). Under it a pass reads launches (ended claims are freed), reaps, then claims and launches nothing and runs no event model run; the tick resumes no dead session and pages `disk_low` once per episode (`disk_floor.rs`, notifier arm).
+- Does the hand sweep's own gate change? Yes, in `sweep.py` (not in this repository): a worktree whose branch is `prog/*` with a closed ticket should skip `MIN_IDLE_HOURS`; 85 of the 136 held worktrees on 2026-12-12 were held only by it. Filed as a follow-up.
+- Follow-ups: a launch that fails on ENOSPC keeps its attempt (t36's shape); multi-repo tickets' worktrees in other repositories are left to the hourly sweep.
+- First real run: recorded in a follow-up docs PR after the merge (plan phase 5); on 2026-12-12 the disk read 10 GiB free with the floor at 20.
