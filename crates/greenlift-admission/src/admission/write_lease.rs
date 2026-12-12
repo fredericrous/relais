@@ -3,7 +3,38 @@
 
 use std::time::Instant;
 
-use super::{AdmissionState, ReleaseWriteOutcome, WriteLease, WriteLeaseOutcome};
+use std::collections::BTreeMap;
+
+use super::{AdmissionState, ReleaseWriteOutcome, WriteLeaseOutcome};
+
+/// One worktree's exclusive write lease (SPEC §23: "concurrent writers
+/// need separate worktrees or explicitly non-overlapping write leases;
+/// scope checks alone are not filesystem isolation").
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct WriteLease {
+    holder: String,
+    since: Instant,
+}
+
+/// The write leases by worktree path. Only this file reads or writes the
+/// map; other jobs drop a finished dispatch's leases or list the holders.
+#[derive(Debug, Default)]
+pub(super) struct WriteLeases(BTreeMap<String, WriteLease>);
+
+impl WriteLeases {
+    /// A worker that is over does not still hold a worktree.
+    pub(super) fn release_held_by(&mut self, dispatch_id: &str) {
+        self.0.retain(|_, lease| lease.holder != dispatch_id);
+    }
+
+    /// Worktree path and holder of every lease, in path order.
+    pub(super) fn holders(&self) -> BTreeMap<String, String> {
+        self.0
+            .iter()
+            .map(|(worktree, lease)| (worktree.clone(), lease.holder.clone()))
+            .collect()
+    }
+}
 
 impl AdmissionState {
     /// Take the exclusive write lease on a worktree for a dispatch
@@ -24,13 +55,13 @@ impl AdmissionState {
         dispatch_id: &str,
         now: Instant,
     ) -> WriteLeaseOutcome {
-        match self.write_leases.get(worktree) {
+        match self.write_leases.0.get(worktree) {
             Some(lease) if lease.holder == dispatch_id => WriteLeaseOutcome::Taken,
             Some(lease) => WriteLeaseOutcome::HeldBy {
                 holder: lease.holder.clone(),
             },
             None => {
-                self.write_leases.insert(
+                self.write_leases.0.insert(
                     worktree.to_string(),
                     WriteLease {
                         holder: dispatch_id.to_string(),
@@ -46,9 +77,9 @@ impl AdmissionState {
     /// asking is a bug or a race, and silently freeing somebody else's
     /// lease is how two writers end up in one worktree.
     pub fn release_write(&mut self, worktree: &str, dispatch_id: &str) -> ReleaseWriteOutcome {
-        match self.write_leases.get(worktree) {
+        match self.write_leases.0.get(worktree) {
             Some(lease) if lease.holder == dispatch_id => {
-                self.write_leases.remove(worktree);
+                self.write_leases.0.remove(worktree);
                 ReleaseWriteOutcome::Released
             }
             Some(_) | None => ReleaseWriteOutcome::NotTheHolder,
@@ -58,12 +89,13 @@ impl AdmissionState {
     /// How many dispatches are writing this worktree: what root
     /// verification waits to reach zero (SPEC §23).
     pub fn writers_active(&self, worktree: &str) -> u32 {
-        u32::from(self.write_leases.contains_key(worktree))
+        u32::from(self.write_leases.0.contains_key(worktree))
     }
 
     /// Who holds a worktree's write lease, and since when.
     pub fn write_lease_holder(&self, worktree: &str) -> Option<(&str, Instant)> {
         self.write_leases
+            .0
             .get(worktree)
             .map(|lease| (lease.holder.as_str(), lease.since))
     }

@@ -373,11 +373,7 @@ impl AdmissionState {
             over_admitted,
             bound_processes,
             leased_agents,
-            write_leases: self
-                .write_leases
-                .iter()
-                .map(|(worktree, lease)| (worktree.clone(), lease.holder.clone()))
-                .collect(),
+            write_leases: self.write_leases.holders(),
             active_by_source,
             admitted_by_source: self
                 .admitted_by_source

@@ -2,6 +2,7 @@
 //! lease, heartbeat, wait and resume, release, settle, withdraw, and
 //! cancellation of a dispatch, a run or a session.
 
+use std::collections::{BTreeSet, VecDeque};
 use std::time::Instant;
 
 use super::{
@@ -9,6 +10,88 @@ use super::{
     GroupChange, HeartbeatStatus, Lifecycle, LifecycleOutcome, PendingSignal, Provenance,
     ResumeOutcome, Signal, SpendBooked, WaitOutcome, WithdrawOutcome, TERMINAL_MEMORY,
 };
+
+/// What the coordinator remembers of dispatches and agents that ended:
+/// the settled dispatch ids (a repeat is refused, C8) and the agents
+/// whose end arrived before anything was bound to them. Both are bounded
+/// and FIFO at `TERMINAL_MEMORY`: forgetting the oldest is what a restart
+/// would do anyway. Only `lifecycle` writes it; other jobs ask.
+///
+/// Each is a queue for the eviction order and a set for the lookup; the
+/// two always hold the same keys.
+#[derive(Debug, Default)]
+pub(super) struct TerminalMemory {
+    finished_order: VecDeque<String>,
+    finished: BTreeSet<String>,
+    /// Keyed by `(session_id, agent_id)`. A synchronous spawn's
+    /// `SubagentStop` precedes the `PostToolUse` that binds it, so the
+    /// bind has to be able to find out that its agent is already over.
+    stopped_order: VecDeque<(String, String)>,
+    stopped: BTreeSet<(String, String)>,
+}
+
+impl TerminalMemory {
+    /// Whether this dispatch id reached a terminal state.
+    pub(super) fn is_finished(&self, dispatch_id: &str) -> bool {
+        self.finished.contains(dispatch_id)
+    }
+
+    /// Whether this agent was seen to end with nothing bound to it.
+    pub(super) fn has_stopped(&self, session_id: &str, agent_id: &str) -> bool {
+        self.stopped
+            .contains(&(session_id.to_string(), agent_id.to_string()))
+    }
+
+    /// Remember a settled dispatch ID, evicting the oldest past the cap.
+    fn remember_finished(&mut self, dispatch_id: &str) {
+        if !self.finished.insert(dispatch_id.to_string()) {
+            return;
+        }
+        self.finished_order.push_back(dispatch_id.to_string());
+        while self.finished_order.len() > TERMINAL_MEMORY {
+            if let Some(oldest) = self.finished_order.pop_front() {
+                self.finished.remove(&oldest);
+            }
+        }
+    }
+
+    /// Remember an agent that ended with nothing bound to it, evicting
+    /// the oldest past the cap.
+    fn remember_stopped(&mut self, session_id: &str, agent_id: &str) {
+        let key = (session_id.to_string(), agent_id.to_string());
+        if !self.stopped.insert(key.clone()) {
+            return;
+        }
+        self.stopped_order.push_back(key);
+        while self.stopped_order.len() > TERMINAL_MEMORY {
+            if let Some(oldest) = self.stopped_order.pop_front() {
+                self.stopped.remove(&oldest);
+            }
+        }
+    }
+
+    /// Take an agent's remembered end back out; whether it was there.
+    fn take_stopped(&mut self, key: &(String, String)) -> bool {
+        let found = self.stopped.remove(key);
+        if found {
+            self.stopped_order.retain(|stopped| stopped != key);
+        }
+        found
+    }
+
+    #[cfg(test)]
+    pub(super) fn finished_len(&self) -> usize {
+        assert_eq!(self.finished.len(), self.finished_order.len());
+        self.finished.len()
+    }
+
+    #[cfg(test)]
+    pub(super) fn stopped_is_empty(&self) -> bool {
+        // The set and its order queue are emptied together.
+        assert_eq!(self.stopped.len(), self.stopped_order.len());
+        self.stopped.is_empty()
+    }
+}
 
 /// Mark a dispatch cancelled, keeping the first cancellation's moment:
 /// the escalation clock starts when the cancellation did, not when a
@@ -143,8 +226,7 @@ impl AdmissionState {
             .get(dispatch_id)
             .map(|dispatch| (dispatch.session_id.clone(), agent_id.to_string()));
         if let Some(key) = key {
-            if self.stopped.remove(&key) {
-                self.stopped_order.retain(|stopped| stopped != &key);
+            if self.terminal.take_stopped(&key) {
                 self.settle(dispatch_id, None, now);
                 self.release(dispatch_id, now);
             }
@@ -190,16 +272,7 @@ impl AdmissionState {
     /// Remember an agent that ended with nothing bound to it, evicting
     /// the oldest past the cap.
     fn remember_stopped(&mut self, session_id: &str, agent_id: &str) {
-        let key = (session_id.to_string(), agent_id.to_string());
-        if !self.stopped.insert(key.clone()) {
-            return;
-        }
-        self.stopped_order.push_back(key);
-        while self.stopped_order.len() > TERMINAL_MEMORY {
-            if let Some(oldest) = self.stopped_order.pop_front() {
-                self.stopped.remove(&oldest);
-            }
-        }
+        self.terminal.remember_stopped(session_id, agent_id);
     }
 
     pub fn heartbeat(&mut self, dispatch_id: &str, now: Instant) -> HeartbeatStatus {
@@ -428,22 +501,13 @@ impl AdmissionState {
         // A worker that is over does not still hold a worktree
         // (SPEC §23: verification waits for write leases to be
         // released, and a lease nobody can release never is).
-        self.write_leases
-            .retain(|_, lease| lease.holder != dispatch_id);
+        self.write_leases.release_held_by(dispatch_id);
         self.remember_terminal(dispatch_id);
     }
 
     /// Remember a settled dispatch ID, evicting the oldest past the cap.
     fn remember_terminal(&mut self, dispatch_id: &str) {
-        if !self.finished.insert(dispatch_id.to_string()) {
-            return;
-        }
-        self.finished_order.push_back(dispatch_id.to_string());
-        while self.finished_order.len() > TERMINAL_MEMORY {
-            if let Some(oldest) = self.finished_order.pop_front() {
-                self.finished.remove(&oldest);
-            }
-        }
+        self.terminal.remember_finished(dispatch_id);
     }
 
     fn descendants(&self, root: &str) -> Vec<String> {
@@ -765,6 +829,10 @@ mod tests {
             state.parentage("d1").is_none(),
             "both ends have arrived, so the dispatch is gone"
         );
+        assert!(
+            state.terminal.stopped_is_empty(),
+            "the bind took the remembered stop out of the set and its order queue"
+        );
         assert_eq!(
             state.request(&req("d3", "run-a", "tab-a"), t0),
             Decision::Granted
@@ -837,14 +905,14 @@ mod tests {
         for n in 0..TERMINAL_MEMORY {
             state.remember_terminal(&format!("filler-{n}"));
         }
-        assert_eq!(state.finished.len(), TERMINAL_MEMORY);
+        assert_eq!(state.terminal.finished_len(), TERMINAL_MEMORY);
         assert!(
-            !state.finished.contains("d1"),
+            !state.terminal.is_finished("d1"),
             "the oldest fell out of the window"
         );
         assert!(state
-            .finished
-            .contains(&format!("filler-{}", TERMINAL_MEMORY - 1)));
+            .terminal
+            .is_finished(&format!("filler-{}", TERMINAL_MEMORY - 1)));
     }
 
     #[test]
