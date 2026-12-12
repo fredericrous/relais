@@ -49,7 +49,13 @@ ticket: relais:follow-ups/f94-yanked-crates-lock-bump
 - `cargo audit --deny warnings` before: 4 yanked warnings; after: exit 0.
 - `cargo update` printed four `Updating` lines: serde, serde_core, serde_derive 1.0.229 → 1.0.230, pin-project-lite 0.2.17 → 0.2.19; `git diff --stat` lists only `Cargo.lock` and the ticket.
 - `cargo check --workspace --locked`: exit 0.
-- `cargo test --workspace --locked`: stopped by the 10 min limit; the crates that finished (7 result lines) passed, none failed. The push gate runs the rest.
+- `cargo test --workspace --locked`: stopped by the 10 min limit; the crates that finished (7 result lines) passed, none failed. The pre-push gate (`amont land`) runs the full workspace tests on this tree; the land is the check for the rest.
+- `git diff --text -U0 Cargo.lock`: 16 changed version and checksum lines (4 crates × version and checksum, old and new), no other crate.
+
+## Implementation review
+
+- implementation-review: approve-with-changes; test-run gap recorded above (land runs the rest), Resolution wording fixed. Drift: `Cargo.lock` unmapped, advisory.
+- code-review backend: approve; the binary lock diff checked with `--text`. lang:rust: approve; no findings.
 
 ## Non-goals
 

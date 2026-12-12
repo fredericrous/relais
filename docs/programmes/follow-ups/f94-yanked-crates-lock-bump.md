@@ -24,4 +24,4 @@ A `Cargo.lock` bump after which `cargo audit` prints no warning, or the crate th
 
 gist: `cargo update -p` onto serde, serde_core, serde_derive 1.0.230 and pin-project-lite 0.2.19 clears all four yanked warnings; no crate holds one back.
 
-`cargo audit` on the bumped lock prints no warning. Only `Cargo.lock` changed.
+`cargo audit` on the bumped lock prints no warning. No manifest or code changed; only `Cargo.lock`.
