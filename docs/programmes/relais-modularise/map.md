@@ -153,10 +153,10 @@ a quiet host.
   `mcp__relais__*` ids move once, with epic-vocabulary's migration, after
   its t01. The baseline re-measure and the pre-cut cleanup
   (rustdoc links, `git_command`) are done.
-- File splits past t26, t27 and t28 (`coordinator/seats.rs`, 909, filed
-  from t23): 45 files are over 700 production lines
-  (2026-12-11). Chart
-  them a few at a time, from a fresh count. Leave the `programme` and
+- File splits past t26 and t27: 45 files were over 700 production lines
+  (2026-12-11). t31 (the seats split, `coordinator/seats.rs`, 909, filed from
+  t23) has since split it, so it is no longer one of them. Chart
+  the rest a few at a time, from a fresh count. Leave the `programme` and
   `cli/programme` files until the `programme` crate is cut.
 
 ## Out of scope
