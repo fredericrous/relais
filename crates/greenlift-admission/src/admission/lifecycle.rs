@@ -829,6 +829,10 @@ mod tests {
             state.parentage("d1").is_none(),
             "both ends have arrived, so the dispatch is gone"
         );
+        assert!(
+            state.terminal.stopped_is_empty(),
+            "the bind took the remembered stop out of the set and its order queue"
+        );
         assert_eq!(
             state.request(&req("d3", "run-a", "tab-a"), t0),
             Decision::Granted
