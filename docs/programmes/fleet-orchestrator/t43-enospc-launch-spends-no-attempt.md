@@ -41,6 +41,13 @@ stderr that names it). That is now the t36 shape:
   `{"kind":"disk_full","cause":"disk_low","source":"drive","programme":…}`.
   `cause: "disk_low"` is the class `run-lessons/cause-counts.py` already calls
   infra. It is not paged: the t42 `disk_low` page belongs to the floor.
-- Tests: `a_run_that_dies_of_a_full_disk_keeps_its_attempt_count` and
+- Tests: `a_run_that_dies_of_a_full_disk_keeps_its_attempt_count`,
+  `a_disk_full_hold_is_recorded_once_as_disk_low_and_spends_nothing` and
   `a_run_that_fails_for_another_cause_still_spends_its_attempt`
-  (`tests/programme_drive.rs`), `a_full_disk_text_is_disk_full_and_nothing_else_is`.
+  (`crates/relais/tests/programme_drive.rs`), and
+  `a_full_disk_text_is_disk_full_and_nothing_else_is` (`launch.rs`).
+- The stderr match is loose on purpose: any `ENOSPC` or `No space left on
+  device` in a run's result or stderr counts. The launcher writes no text of
+  its own on a full disk (the words come from the OS or the worker), so there
+  is nothing narrower to match. A run it misreads stays free only up to
+  `NETWORK_RETRIES_MAX`.

@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -19,3 +19,14 @@ Filed from t43's review nits (`fleet-orchestrator`, 2026-12-12, PR #916). The Re
 ## Answer looks like
 
 The t43 Resolution names all four tests. The stderr match is either kept with a Resolution line that says why it is loose, or narrowed to the text the launcher writes on a full disk.
+
+## Resolution
+
+gist: t43's Resolution now names all four tests; the stderr match stays loose, with a line saying why.
+
+The four: `a_run_that_dies_of_a_full_disk_keeps_its_attempt_count`,
+`a_disk_full_hold_is_recorded_once_as_disk_low_and_spends_nothing`,
+`a_run_that_fails_for_another_cause_still_spends_its_attempt` and the unit test
+`a_full_disk_text_is_disk_full_and_nothing_else_is`. `launch::disk_full` is not
+narrowed: the launcher writes no full-disk text of its own to match, and a
+misread run is bounded by `NETWORK_RETRIES_MAX`.
