@@ -770,6 +770,35 @@ fn a_json_document_into_a_closed_pipe_exits_without_a_panic() {
     }
 }
 
+/// f101: text-mode `status` and the `native` plugin commands' lines into a
+/// pipe nobody reads are not a panic: exit 0, empty stderr. `println!`
+/// turned the first write into exit 101 and a `panicked` line.
+#[test]
+fn text_and_native_output_into_a_closed_pipe_exits_quietly() {
+    let scratch = Scratch::with_machine_toml("shared-state-text-pipe", "schema_version = 1\n");
+    for args in [
+        &["status"][..],
+        &[
+            "native",
+            "review-outcome",
+            "--ledger",
+            "/nonexistent/relais-f101/ledger.jsonl",
+        ][..],
+    ] {
+        let (reader, writer) = std::io::pipe().expect("a pipe");
+        drop(reader);
+        let out = scratch
+            .command_in(BIN, &repo_root())
+            .args(args)
+            .stdout(Stdio::from(writer))
+            .stderr(Stdio::piped())
+            .output()
+            .expect("relais runs");
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {out:?}");
+        assert!(out.stderr.is_empty(), "{args:?}: {out:?}");
+    }
+}
+
 /// f58: `report runs --json` is on the an-t32 contract: a ledger it cannot
 /// open is one `{error, exit}` object on stdout, whose `exit` is the
 /// process's, and one `relais:` line on stderr.
