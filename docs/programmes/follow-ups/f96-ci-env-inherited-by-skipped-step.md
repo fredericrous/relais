@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -19,3 +19,9 @@ Filed from the relais inbox (2026-12-10, session fc1da841), from f50's final ans
 ## Answer looks like
 
 Either the env moves onto every cargo step in the `lint`, `test`, `msrv` and `audit` jobs (or onto a job-level `env:` on each of those four jobs, if the lint accepts it), so the lint is clean and the skipped step inherits nothing, with CI still green; or a Resolution says why the inherited env on a skipped step is harmless and that the warning is accepted.
+
+## Resolution
+
+gist: the inherited `CARGO_TERM_COLOR` on a skipped step is harmless; the warning is accepted and `ci.yaml` stays as it is.
+
+The workflow-level `env:` holds one variable, `CARGO_TERM_COLOR: always`, which only colours cargo's output. A step skipped by its `if:` runs no command, so it reads no variable and nothing in the run depends on it. The `lint`, `test`, `msrv` and `audit` jobs all want the same value, so moving it onto each cargo step (or four job-level blocks) would repeat it in many places and leave the skipped `suite` step inheriting it just the same at job level. Dropping the `if:` would run the suite twice where a signature already covers it (`ci.skip-needs-the-same-command`). The warning stands as accepted; I found no greengate check in `greengate list --json` that reports it, so it could not be reproduced here.
