@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -20,3 +20,10 @@ Filed from f52 (#806), whose Resolution left this as "Follow-up, not taken". `fl
 ## Answer looks like
 
 Either `LockFile` unlocks explicitly on Unix (and Windows, for one contract), with the repro passing without its retry and every `LockFile` caller (about 15 production `try_acquire` sites, among them `programme/claim/store.rs`, the lock f01 hit) unchanged in behaviour; or a Resolution says why the contract stays as documented and which retry covers the window.
+
+## Resolution
+
+gist: duplicate of f100 (#913), which already made `LockFile` unlock explicitly at drop; no change here.
+
+- f100 was filed from the same f52 follow-up and landed `impl Drop for LockFile` (`flock(LOCK_UN)` on Unix, `UnlockFile` on Windows) and the repro without its retry. Checked on origin/main: `crates/greenlift-core/src/procs.rs` holds the `Drop` impl.
+- Nothing left to do for this ticket. See [f100](f100-lock-drop-unlock-explicit.md).
