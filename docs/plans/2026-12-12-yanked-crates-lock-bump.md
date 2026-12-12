@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 plan-id: p-01M9NS5T9W5MPNA5RBYK3XGWZZ
 branch: prog/follow-ups/f94-yanked-crates-lock-bump
 repos: [relais]
@@ -43,6 +43,13 @@ ticket: relais:follow-ups/f94-yanked-crates-lock-bump
 ## Code review
 
 - relais: backend, lang:rust (unix, tui left out: no output change)
+
+## Verification record
+
+- `cargo audit --deny warnings` before: 4 yanked warnings; after: exit 0.
+- `cargo update` printed four `Updating` lines: serde, serde_core, serde_derive 1.0.229 → 1.0.230, pin-project-lite 0.2.17 → 0.2.19; `git diff --stat` lists only `Cargo.lock` and the ticket.
+- `cargo check --workspace --locked`: exit 0.
+- `cargo test --workspace --locked`: stopped by the 10 min limit; the crates that finished (7 result lines) passed, none failed. The push gate runs the rest.
 
 ## Non-goals
 
