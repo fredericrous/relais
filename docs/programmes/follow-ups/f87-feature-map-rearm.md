@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -26,3 +26,10 @@ its delta say?
 
 The feature map names `rearm` (its flags and what it changes) and the
 free-run rule, in the file's existing voice; `greengate` docs checks pass.
+
+## Resolution
+
+gist: the feature map names `relais programme rearm` and the connection-error free-run rule.
+
+- `features/work-programme-tickets.md` gains the scenario `cli:relais programme rearm` (with its After line) and two rules: the free-run rule (no attempt, no daily cap, 600 s retry, 24 free runs per event, first one of a UTC day writes `network_down`, paged once) and rearm's busy-lock and slug behaviour. Facts from t36's Resolution.
+- Plan: `docs/plans/2026-12-12-feature-map-rearm.md`.
