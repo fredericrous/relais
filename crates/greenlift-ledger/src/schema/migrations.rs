@@ -1285,4 +1285,16 @@ pub(crate) const MIGRATIONS: &[(&str, &str)] = &[
     ALTER TABLE router_tasks ADD COLUMN outcome_uncorrected TEXT;
     "#,
     ),
+    (
+        // The projected run status reads each run's latest transition, and
+        // `transitions` had no index on `run_id`, so every status read
+        // scanned the whole table once per run (the reap sweep cost seconds
+        // of CPU every 15 s). Expand-only: an index nothing older reads;
+        // older binaries still refuse the newer schema version, as with
+        // every migration.
+        "v51",
+        r#"
+    CREATE INDEX IF NOT EXISTS idx_transitions_run ON transitions(run_id, id);
+    "#,
+    ),
 ];
