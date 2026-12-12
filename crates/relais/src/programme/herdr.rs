@@ -1,0 +1,661 @@
+//! Viewer panes in herdr (fleet-orchestrator t35).
+//!
+//! herdr is a viewer only. A ticket session stays a headless `claude -p`
+//! process the tick started; [`open`] puts one pane per ticket in herdr's
+//! `relais` workspace, in a tab per programme, and the pane runs
+//! `relais programme follow`, which prints the transcript. Nothing here
+//! starts, attaches to or signals a session, so t21's attached rule is
+//! unchanged: the follower has a terminal, the `claude` process has none.
+//!
+//! herdr is never on the launch's critical path: every call is bounded by a
+//! timeout, and a failure is a cause string the caller logs, never an error
+//! the launch returns.
+
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+
+/// The workspace every viewer pane lives in.
+pub const WORKSPACE: &str = "relais";
+
+/// The program run instead of `herdr`: a test's fake, or a path the launchd
+/// job's `PATH` does not reach.
+pub const PROGRAM_ENV: &str = "RELAIS_HERDR";
+
+/// How long one herdr call may take before the launch goes on without it.
+pub const TIMEOUT: Duration = Duration::from_secs(3);
+
+/// How long all the calls of one launch may take together.
+pub const TOTAL: Duration = Duration::from_secs(6);
+
+/// Panes of ended sessions a tab keeps; the next launch closes the oldest
+/// beyond it.
+pub const ENDED_CAP: usize = 6;
+
+/// The marker a follower puts on its pane's name once its session ended.
+pub const ENDED_MARK: &str = " [ended]";
+
+/// Where `herdr` is looked for when `PATH` does not have it (a launchd job's
+/// `PATH` is `/usr/bin:/bin:/usr/sbin:/sbin`).
+const FALLBACKS: &[&str] = &["/usr/local/bin/herdr", "/opt/homebrew/bin/herdr"];
+
+/// One call to herdr's socket API through its CLI: the JSON `result`, or why
+/// there is none.
+pub trait Api {
+    fn call(&self, args: &[&str]) -> Result<Value, String>;
+}
+
+/// The `herdr` program.
+pub struct Cli {
+    program: PathBuf,
+    timeout: Duration,
+    /// When this client's calls, all together, stop: a slow herdr costs a
+    /// launch this much once, not once per call.
+    until: Instant,
+}
+
+impl Cli {
+    /// The client for the herdr program at `program`.
+    pub fn with_program(program: PathBuf) -> Self {
+        Self {
+            program,
+            timeout: TIMEOUT,
+            until: Instant::now() + TOTAL,
+        }
+    }
+
+    /// `RELAIS_HERDR`, else `herdr` on `PATH`, else its usual homes; `None`
+    /// when herdr is not installed.
+    pub fn from_environment() -> Option<Self> {
+        let program = match std::env::var_os(PROGRAM_ENV).filter(|value| !value.is_empty()) {
+            Some(program) => PathBuf::from(program),
+            None => on_path("herdr").or_else(|| {
+                FALLBACKS
+                    .iter()
+                    .map(PathBuf::from)
+                    .find(|path| path.is_file())
+            })?,
+        };
+        Some(Self::with_program(program))
+    }
+}
+
+fn on_path(name: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|dir| dir.join(name))
+        .find(|candidate| candidate.is_file())
+}
+
+impl Api for Cli {
+    fn call(&self, args: &[&str]) -> Result<Value, String> {
+        let left = self.until.saturating_duration_since(Instant::now());
+        let limit = self.timeout.min(left);
+        if limit.is_zero() {
+            return Err("herdr is slow: the launch's time for it is spent".to_string());
+        }
+        let mut child = Command::new(&self.program)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|error| format!("could not run {}: {error}", self.program.display()))?;
+        let mut stdout = child.stdout.take();
+        let (sender, bytes) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(out) = stdout.as_mut() {
+                let _ = out.read_to_end(&mut bytes);
+            }
+            let _ = sender.send(bytes);
+        });
+        let started = Instant::now();
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) if started.elapsed() >= limit => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!(
+                        "herdr {} took over {} s",
+                        args.first().copied().unwrap_or(""),
+                        limit.as_secs().max(1)
+                    ));
+                }
+                Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+                Err(error) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!("could not wait for herdr: {error}"));
+                }
+            }
+        };
+        // A server herdr left running may hold the pipe open: the read is
+        // bounded by what is left of the limit.
+        let bytes = bytes
+            .recv_timeout(
+                limit
+                    .saturating_sub(started.elapsed())
+                    .max(Duration::from_millis(200)),
+            )
+            .map_err(|_| format!("herdr {} left its output open", args.join(" ")))?;
+        let value: Value = serde_json::from_slice(&bytes)
+            .map_err(|_| format!("herdr {} answered no JSON ({status})", args.join(" ")))?;
+        if let Some(error) = value.get("error") {
+            let message = error
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("an error");
+            return Err(message.lines().next().unwrap_or(message).to_string());
+        }
+        match value.get("result") {
+            Some(result) => Ok(result.clone()),
+            None if status.success() => Ok(Value::Null),
+            None => Err(format!("herdr {} failed ({status})", args.join(" "))),
+        }
+    }
+}
+
+fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+    value.get(key)?.as_str()
+}
+
+fn id_of(value: &Value, path: &[&str], key: &str) -> Result<String, String> {
+    let mut at = value;
+    for step in path {
+        at = at
+            .get(step)
+            .ok_or_else(|| format!("herdr's answer has no {step}"))?;
+    }
+    text(at, key)
+        .map(str::to_string)
+        .ok_or_else(|| format!("herdr's answer has no {key}"))
+}
+
+/// A pane's number in its id (`w1:p12` is 12), for oldest-first order.
+fn pane_number(id: &str) -> u64 {
+    id.rsplit(":p")
+        .next()
+        .and_then(|number| number.parse().ok())
+        .unwrap_or(0)
+}
+
+/// Whether a pane named `label` is `ticket`'s, ended or not.
+fn is_ticket_pane(label: &str, ticket: &str) -> bool {
+    label == ticket || label.strip_prefix(ticket) == Some(ENDED_MARK)
+}
+
+/// The pane name of a ticket whose session ended.
+pub fn ended_name(ticket: &str) -> String {
+    format!("{ticket}{ENDED_MARK}")
+}
+
+/// Opens, or reuses, the pane of `ticket` in the tab `tab_label` of the
+/// `relais` workspace and runs `command` in it. Returns the pane id, or the
+/// cause herdr could not be used.
+pub fn open(
+    api: &dyn Api,
+    tab_label: &str,
+    ticket: &str,
+    command: &str,
+    cap: usize,
+) -> Result<String, String> {
+    let workspaces = api.call(&["workspace", "list"])?;
+    let existing = workspaces
+        .get("workspaces")
+        .and_then(Value::as_array)
+        .and_then(|all| all.iter().find(|ws| text(ws, "label") == Some(WORKSPACE)))
+        .and_then(|ws| text(ws, "workspace_id").map(str::to_string));
+    // A pane and tab that exist only because the workspace or the tab was
+    // just made: the first session takes them instead of leaving them blank.
+    let mut fresh: Option<(Option<String>, String)> = None;
+    let workspace = match existing {
+        Some(id) => id,
+        None => {
+            let made = api.call(&["workspace", "create", "--label", WORKSPACE, "--no-focus"])?;
+            let tab = id_of(&made, &["tab"], "tab_id")?;
+            let pane = id_of(&made, &["root_pane"], "pane_id")?;
+            fresh = Some((Some(tab), pane));
+            id_of(&made, &["workspace"], "workspace_id")?
+        }
+    };
+    let tabs = api.call(&["tab", "list", "--workspace", &workspace])?;
+    let tab = tabs
+        .get("tabs")
+        .and_then(Value::as_array)
+        .and_then(|all| all.iter().find(|tab| text(tab, "label") == Some(tab_label)))
+        .and_then(|tab| text(tab, "tab_id").map(str::to_string));
+    let tab = match tab {
+        Some(id) => id,
+        None => match fresh.take() {
+            Some((Some(tab), pane)) => {
+                api.call(&["tab", "rename", &tab, tab_label])?;
+                fresh = Some((None, pane));
+                tab
+            }
+            _ => {
+                let made = api.call(&[
+                    "tab",
+                    "create",
+                    "--workspace",
+                    &workspace,
+                    "--label",
+                    tab_label,
+                    "--no-focus",
+                ])?;
+                let pane = id_of(&made, &["root_pane"], "pane_id")?;
+                fresh = Some((None, pane));
+                id_of(&made, &["tab"], "tab_id")?
+            }
+        },
+    };
+    let panes = api.call(&["pane", "list", "--workspace", &workspace])?;
+    let mut in_tab: Vec<(String, String)> = panes
+        .get("panes")
+        .and_then(Value::as_array)
+        .map(|all| {
+            all.iter()
+                .filter(|pane| text(pane, "tab_id") == Some(tab.as_str()))
+                .filter_map(|pane| {
+                    Some((
+                        text(pane, "pane_id")?.to_string(),
+                        text(pane, "label").unwrap_or_default().to_string(),
+                    ))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    in_tab.sort_by_key(|(id, _)| pane_number(id));
+    let reused = in_tab
+        .iter()
+        .find(|(_, label)| is_ticket_pane(label, ticket))
+        .map(|(id, _)| id.clone());
+    let pane = match (reused, fresh) {
+        (Some(id), _) => id,
+        (None, Some((_, root))) => root,
+        (None, None) => split_pane(api, &in_tab, tab_label, cap)?,
+    };
+    api.call(&["pane", "rename", &pane, ticket])?;
+    api.call(&["pane", "run", &pane, command])?;
+    Ok(pane)
+}
+
+/// Makes room in a tab with no pane for the ticket, then splits one off:
+/// the oldest ended panes beyond `cap` are closed first, and a launch never
+/// closes the pane it is about to reuse.
+fn split_pane(
+    api: &dyn Api,
+    in_tab: &[(String, String)],
+    tab_label: &str,
+    cap: usize,
+) -> Result<String, String> {
+    let ended: Vec<&String> = in_tab
+        .iter()
+        .filter(|(_, label)| label.ends_with(ENDED_MARK))
+        .map(|(id, _)| id)
+        .collect();
+    let mut closed: Vec<&String> = Vec::new();
+    for id in ended.iter().take(ended.len().saturating_sub(cap)) {
+        if api.call(&["pane", "close", id]).is_ok() {
+            closed.push(id);
+        }
+    }
+    let open: Vec<&(String, String)> = in_tab
+        .iter()
+        .filter(|(id, _)| !closed.contains(&id))
+        .collect();
+    let Some((last, _)) = open
+        .iter()
+        .rev()
+        .find(|(_, label)| !label.ends_with(ENDED_MARK))
+        .or_else(|| open.last())
+    else {
+        return Err(format!("tab {tab_label} has no pane to split"));
+    };
+    let direction = if open.len().is_multiple_of(2) {
+        "right"
+    } else {
+        "down"
+    };
+    let made = api.call(&[
+        "pane",
+        "split",
+        last,
+        "--direction",
+        direction,
+        "--no-focus",
+    ])?;
+    id_of(&made, &["pane"], "pane_id")
+}
+
+/// One transcript line as readable lines: assistant text, each tool call's
+/// name and short argument, and a failed tool result. No raw JSON.
+pub fn render(entry: &Value) -> Vec<String> {
+    let Some(content) = entry.get("message").and_then(|m| m.get("content")) else {
+        return Vec::new();
+    };
+    let kind = text(entry, "type").unwrap_or_default();
+    // A user turn that is plain text is the brief or a nudge, not output.
+    if content.is_string() {
+        return Vec::new();
+    }
+    let mut lines = Vec::new();
+    for part in content.as_array().into_iter().flatten() {
+        match (kind, text(part, "type")) {
+            ("assistant", Some("text")) => {
+                for line in text(part, "text").unwrap_or_default().lines() {
+                    if !line.trim().is_empty() {
+                        lines.push(crate::programme::launch::printable(line));
+                    }
+                }
+            }
+            ("assistant", Some("tool_use")) => lines.push(tool_line(part)),
+            ("user", Some("tool_result"))
+                if part.get("is_error").and_then(Value::as_bool) == Some(true) =>
+            {
+                let body = match part.get("content") {
+                    Some(Value::String(body)) => body.clone(),
+                    Some(Value::Array(items)) => items
+                        .iter()
+                        .filter_map(|item| text(item, "text"))
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                    _ => String::new(),
+                };
+                let first = body.lines().find(|line| !line.trim().is_empty());
+                lines.push(format!(
+                    "! error: {}",
+                    cut(&crate::programme::launch::printable(
+                        first.unwrap_or("tool failed")
+                    ))
+                ));
+            }
+            _ => {}
+        }
+    }
+    lines
+}
+
+const ARGUMENT_CHARS: usize = 100;
+
+fn cut(text: &str) -> String {
+    if text.chars().count() <= ARGUMENT_CHARS {
+        return text.to_string();
+    }
+    let kept: String = text.chars().take(ARGUMENT_CHARS - 1).collect();
+    format!("{}…", kept.trim_end())
+}
+
+/// `> Name argument`: the argument is the call's description, command, file
+/// or pattern, whichever the tool has first.
+fn tool_line(call: &Value) -> String {
+    let name = text(call, "name").unwrap_or("tool");
+    let input = call.get("input");
+    let argument = [
+        "description",
+        "command",
+        "file_path",
+        "pattern",
+        "path",
+        "url",
+    ]
+    .iter()
+    .find_map(|key| input.and_then(|input| text(input, key)))
+    .map(|argument| argument.split_whitespace().collect::<Vec<_>>().join(" "))
+    .filter(|argument| !argument.is_empty());
+    match argument {
+        Some(argument) => format!(
+            "> {} {}",
+            crate::programme::launch::printable(name),
+            cut(&crate::programme::launch::printable(&argument))
+        ),
+        None => format!("> {}", crate::programme::launch::printable(name)),
+    }
+}
+
+/// Writes `cause` to the watch log unless the same cause was written in the
+/// last `within` seconds: herdr down is one line per tick, not one per
+/// launch. A failure to write is dropped: nothing is paged for a viewer.
+pub fn note_cause(watch_dir: &Path, cause: &str, now: i64, within: i64) {
+    let cause = cause.replace(['\r', '\n'], " ");
+    let cause = cause.as_str();
+    let stamp = watch_dir.join("herdr-cause");
+    if let Ok(last) = std::fs::read_to_string(&stamp) {
+        if let Some((at, same)) = last.split_once(' ') {
+            let recent = at.parse::<i64>().is_ok_and(|at| now - at < within);
+            if recent && same.trim() == cause {
+                return;
+            }
+        }
+    }
+    let when = chrono::DateTime::from_timestamp(now, 0).map_or_else(
+        || now.to_string(),
+        |time| time.format("%Y-%m-%dT%H:%M:%SZ").to_string(),
+    );
+    let line = format!("{when} - herdr: {cause}; the launch went ahead without a pane tickets=-\n");
+    if super::watch::resume::append_log(&super::watch::resume::log_path(watch_dir), &[line]).is_ok()
+    {
+        let _ = std::fs::write(&stamp, format!("{now} {cause}"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::cell::RefCell;
+
+    /// A herdr with a fixed layout that records every call.
+    struct Fake {
+        workspaces: Vec<Value>,
+        tabs: Vec<Value>,
+        panes: Vec<Value>,
+        calls: RefCell<Vec<String>>,
+        down: bool,
+    }
+
+    impl Fake {
+        fn empty() -> Self {
+            Self {
+                workspaces: Vec::new(),
+                tabs: Vec::new(),
+                panes: Vec::new(),
+                calls: RefCell::new(Vec::new()),
+                down: false,
+            }
+        }
+        fn calls(&self) -> Vec<String> {
+            self.calls.borrow().clone()
+        }
+    }
+
+    impl Api for Fake {
+        fn call(&self, args: &[&str]) -> Result<Value, String> {
+            self.calls.borrow_mut().push(args.join(" "));
+            if self.down {
+                return Err("no herdr server is running".into());
+            }
+            Ok(match (args[0], args[1]) {
+                ("workspace", "list") => json!({"workspaces": self.workspaces}),
+                ("workspace", "create") => json!({
+                    "workspace": {"workspace_id": "w2"},
+                    "tab": {"tab_id": "w2:t1"},
+                    "root_pane": {"pane_id": "w2:p1"}
+                }),
+                ("tab", "list") => json!({"tabs": self.tabs}),
+                ("tab", "create") => json!({
+                    "tab": {"tab_id": "w1:t9"},
+                    "root_pane": {"pane_id": "w1:p20"}
+                }),
+                ("pane", "list") => json!({"panes": self.panes}),
+                ("pane", "split") => json!({"pane": {"pane_id": "w1:p30"}}),
+                _ => json!({}),
+            })
+        }
+    }
+
+    fn pane(id: &str, tab: &str, label: &str) -> Value {
+        json!({"pane_id": id, "tab_id": tab, "label": label})
+    }
+
+    #[test]
+    fn a_missing_workspace_and_tab_are_made_and_the_first_pane_reused() {
+        let api = Fake::empty();
+        let pane = open(&api, "relais/prog", "t01-a", "relais programme follow s", 6).unwrap();
+        assert_eq!(pane, "w2:p1");
+        assert_eq!(
+            api.calls(),
+            [
+                "workspace list",
+                "workspace create --label relais --no-focus",
+                "tab list --workspace w2",
+                "tab rename w2:t1 relais/prog",
+                "pane list --workspace w2",
+                "pane rename w2:p1 t01-a",
+                "pane run w2:p1 relais programme follow s",
+            ]
+        );
+    }
+
+    #[test]
+    fn an_existing_tab_gets_a_split_pane() {
+        let mut api = Fake::empty();
+        api.workspaces = vec![json!({"label": "relais", "workspace_id": "w1"})];
+        api.tabs = vec![json!({"label": "relais/prog", "tab_id": "w1:t2"})];
+        api.panes = vec![pane("w1:p5", "w1:t2", "t00-z")];
+        let pane = open(&api, "relais/prog", "t01-a", "go", 6).unwrap();
+        assert_eq!(pane, "w1:p30");
+        assert!(api
+            .calls()
+            .contains(&"pane split w1:p5 --direction down --no-focus".to_string()));
+    }
+
+    #[test]
+    fn a_resumed_ticket_reuses_its_pane_found_by_name() {
+        let mut api = Fake::empty();
+        api.workspaces = vec![json!({"label": "relais", "workspace_id": "w1"})];
+        api.tabs = vec![json!({"label": "relais/prog", "tab_id": "w1:t2"})];
+        api.panes = vec![
+            pane("w1:p5", "w1:t2", "t00-z"),
+            pane("w1:p6", "w1:t2", "t01-a [ended]"),
+        ];
+        let pane = open(&api, "relais/prog", "t01-a", "go", 6).unwrap();
+        assert_eq!(pane, "w1:p6");
+        assert!(!api
+            .calls()
+            .iter()
+            .any(|call| call.starts_with("pane split")));
+    }
+
+    #[test]
+    fn ended_panes_beyond_the_cap_are_closed_oldest_first() {
+        let mut api = Fake::empty();
+        api.workspaces = vec![json!({"label": "relais", "workspace_id": "w1"})];
+        api.tabs = vec![json!({"label": "relais/prog", "tab_id": "w1:t2"})];
+        api.panes = vec![
+            pane("w1:p10", "w1:t2", "t10 [ended]"),
+            pane("w1:p2", "w1:t2", "t02 [ended]"),
+            pane("w1:p3", "w1:t2", "t03 [ended]"),
+            pane("w1:p4", "w1:t2", "t04"),
+            // Another tab's pane is never touched.
+            pane("w1:p1", "w1:t1", "t01 [ended]"),
+        ];
+        open(&api, "relais/prog", "t11", "go", 2).unwrap();
+        let closes: Vec<String> = api
+            .calls()
+            .into_iter()
+            .filter(|call| call.starts_with("pane close"))
+            .collect();
+        assert_eq!(closes, ["pane close w1:p2"]);
+    }
+
+    #[test]
+    fn a_server_that_is_down_is_a_cause_and_nothing_else() {
+        let mut api = Fake::empty();
+        api.down = true;
+        let cause = open(&api, "relais/prog", "t01", "go", 6).unwrap_err();
+        assert_eq!(cause, "no herdr server is running");
+        assert_eq!(api.calls().len(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_slow_herdr_is_cut_off_at_the_timeout() {
+        let dir = greenlift_core::test_support::temp_dir("herdr");
+        let script = dir.join("herdr");
+        std::fs::write(
+            &script,
+            "#!/bin/sh\n[ \"$1\" = prime ] && exit 0\nsleep 5\n",
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            greenlift_core::test_support::prime_script(&script);
+        }
+        let cli = Cli {
+            program: script,
+            timeout: Duration::from_millis(200),
+            until: Instant::now() + Duration::from_secs(60),
+        };
+        let started = Instant::now();
+        let cause = cli.call(&["workspace", "list"]).unwrap_err();
+        assert!(cause.contains("took over"), "{cause}");
+        assert!(started.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn the_transcript_reads_as_lines_without_json() {
+        let assistant = json!({"type": "assistant", "message": {"content": [
+            {"type": "text", "text": "Reading the ticket.\n\nThen the code."},
+            {"type": "tool_use", "name": "Read", "input": {"file_path": "/a/b.rs"}},
+            {"type": "tool_use", "name": "Bash", "input": {"command": "cargo  test", "description": "Run tests"}},
+            {"type": "tool_use", "name": "TodoWrite", "input": {"todos": []}}
+        ]}});
+        assert_eq!(
+            render(&assistant),
+            [
+                "Reading the ticket.",
+                "Then the code.",
+                "> Read /a/b.rs",
+                "> Bash Run tests",
+                "> TodoWrite"
+            ]
+        );
+        let failed = json!({"type": "user", "message": {"content": [
+            {"type": "tool_result", "is_error": true, "content": "boom\nmore"}
+        ]}});
+        assert_eq!(render(&failed), ["! error: boom"]);
+        let fine = json!({"type": "user", "message": {"content": [
+            {"type": "tool_result", "content": "ok"}
+        ]}});
+        assert!(render(&fine).is_empty());
+    }
+
+    #[test]
+    fn a_spent_launch_deadline_runs_nothing() {
+        let cli = Cli {
+            program: PathBuf::from("/nonexistent/herdr"),
+            timeout: Duration::from_secs(3),
+            until: Instant::now(),
+        };
+        let cause = cli.call(&["workspace", "list"]).unwrap_err();
+        assert!(cause.contains("time for it is spent"), "{cause}");
+    }
+
+    #[test]
+    fn a_cause_is_logged_once_a_tick() {
+        let dir = greenlift_core::test_support::temp_dir("herdr");
+        note_cause(&dir, "server down", 1000, 55);
+        note_cause(&dir, "server down", 1010, 55);
+        note_cause(&dir, "another", 1011, 55);
+        note_cause(&dir, "another", 1100, 55);
+        let log = std::fs::read_to_string(super::super::watch::resume::log_path(&dir)).unwrap();
+        assert_eq!(log.lines().count(), 3, "{log}");
+    }
+}

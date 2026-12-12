@@ -51,12 +51,13 @@ use self::plan::{plan_command, PlanFormat};
 use self::programme::{
     capacity_command as programme_capacity_command, check_command as programme_check_command,
     claim_command as programme_claim_command, drive_command as programme_drive_command,
-    frontier_command as programme_frontier_command, launch_command as programme_launch_command,
-    launches_command as programme_launches_command, list_command as programme_list_command,
-    next_command as programme_next_command, notify_command as programme_notify_command,
-    rearm_command as programme_rearm_command, release_command as programme_release_command,
-    session_command as programme_session_command, show_command as programme_show_command,
-    tick_command as programme_tick_command, wait_command as programme_wait_command,
+    follow_command as programme_follow_command, frontier_command as programme_frontier_command,
+    launch_command as programme_launch_command, launches_command as programme_launches_command,
+    list_command as programme_list_command, next_command as programme_next_command,
+    notify_command as programme_notify_command, rearm_command as programme_rearm_command,
+    release_command as programme_release_command, session_command as programme_session_command,
+    show_command as programme_show_command, tick_command as programme_tick_command,
+    wait_command as programme_wait_command,
     warn_next_claim_deprecated as programme_warn_next_claim_deprecated,
     watch_command as programme_watch_command, Caller as ProgrammeNotifyCaller,
     DriveArgs as ProgrammeDriveArgs, Fetch, Format, LaunchArgs as ProgrammeLaunchArgs,
@@ -704,6 +705,22 @@ pub(crate) enum ProgrammeCommand {
         /// Machine-readable output
         #[arg(long)]
         json: bool,
+    },
+    /// Print a launched session's transcript as readable lines until it ends
+    ///
+    /// What a herdr viewer pane runs for each ticket session the tick
+    /// starts: assistant text, each tool call's name and short argument,
+    /// and errors, read from the session's transcript. When the session
+    /// ends it prints the `DONE <PR>` or `HELD <reason>` line and the
+    /// `cd <dir> && claude --resume <session>` command, and exits. It only
+    /// reads files: it never signals or attaches to the session. Exit 0
+    /// after the end, 2 when the session has no launch record.
+    Follow {
+        /// The session id `launch` printed
+        session: String,
+        /// The directory the session started in, for the resume command
+        #[arg(long)]
+        cwd: Option<PathBuf>,
     },
     /// Wait for the session `launch` started on a ticket to end, then print
     /// its `DONE <PR>` or `HELD <reason>` line as `launch` does
@@ -2138,6 +2155,9 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 fetch: Fetch::from_no_fetch_flag(no_fetch),
                 format: Format::from_json_flag(json),
             }),
+            ProgrammeCommand::Follow { session, cwd } => {
+                programme_follow_command(&session, cwd.as_deref())
+            }
             ProgrammeCommand::Wait {
                 slug,
                 id,

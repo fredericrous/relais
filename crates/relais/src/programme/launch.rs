@@ -69,7 +69,7 @@ const IDENTITY_NAMES: &[&str] = &[
 
 /// Prefixes of identity variables: a child session's link to its parent,
 /// and the parent's messaging channel.
-const IDENTITY_PREFIXES: &[&str] = &["CLAUDE_CODE_CHILD_", "CLAUDE_CODE_MESSAGING_"];
+const IDENTITY_PREFIXES: &[&str] = &["CLAUDE_CODE_CHILD_", "CLAUDE_CODE_MESSAGING_", "HERDR_"];
 
 /// Whether `name` is one of the driver's identity variables.
 pub fn is_identity_variable(name: &OsStr) -> bool {
@@ -498,6 +498,7 @@ mod tests {
             "CLAUDE_CODE_MESSAGING_TOKEN",
             "RELAIS_SESSION_ID",
             "RELAIS_DRIVER_SESSION",
+            "HERDR_PANE_ID",
         ] {
             assert!(is_identity_variable(OsStr::new(name)), "{name}");
         }

@@ -25,12 +25,14 @@ use super::outcome::{CliError, CliOutcome};
 
 mod capacity;
 mod drive;
+mod follow;
 mod launch;
 mod launches;
 mod notify;
 mod rearm;
 pub(crate) use capacity::capacity_command;
 pub(crate) use drive::{drive_command, tick_command, DriveArgs, TickArgs};
+pub(crate) use follow::follow_command;
 pub(crate) use launch::{launch_command, LaunchArgs};
 pub(crate) use notify::{notify_command, Caller, NotifyArgs};
 pub(crate) use rearm::{rearm_command, RearmArgs};
