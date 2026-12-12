@@ -146,7 +146,7 @@ fn stopped(error: &std::io::Error) -> CliOutcome {
         return CliOutcome::Accepted;
     }
     // Not `eprintln!`: it panics when stderr is closed too (a dead pane).
-    let _ = writeln!(std::io::stderr(), "relais: follow stopped: {error}");
+    let _ = writeln!(std::io::stderr(), "relais: follow stopped: {error}"); // stderr closed too: nobody is left to tell
     CliOutcome::OperationalFailure
 }
 

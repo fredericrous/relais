@@ -31,7 +31,7 @@ In `crates/relais/src/cli/programme/follow.rs`: `say` takes a writer and returns
 ## Verification
 
 - `cargo test -p relais --bin relais follow`: the closed-stdout tests pass.
-- Piloted: `relais programme follow <session> | head -n1` against a session still emitting lines: the process is gone within 5 s, exit 0, empty stderr; with `>/dev/full` it exits non-zero with a stderr line. A closed herdr pane is not piloted (its signal may differ); an idle session lingers until its next write.
+- Pilot (not run, see Outcome): `relais programme follow <session> | head -n1` against a session still emitting lines: the process is gone within 5 s, exit 0, empty stderr; with `>/dev/full` it exits non-zero with a stderr line. A closed herdr pane is not piloted (its signal may differ); an idle session lingers until its next write.
 - `cargo clippy -p relais --all-targets -- -D warnings` is clean.
 
 ## Code review
@@ -41,7 +41,7 @@ In `crates/relais/src/cli/programme/follow.rs`: `say` takes a writer and returns
 ## Outcome
 
 - `cargo test -p relais --bin relais follow`: 4 follower tests pass: closed writer ends `pump` at the header, at a transcript line while the record reads alive (`launched_at` now), and at the end line; an open writer gets 3 lines; only `BrokenPipe` and `NotConnected` are quiet exits.
-- `cargo clippy -p relais --all-targets -- -D warnings`: clean (before the review fixes; `cargo fmt` and the pre-commit gate ran after).
+- `cargo clippy -p relais --all-targets -- -D warnings`: clean on the tree of the closing commit.
 - Not run: the `| head -n1` and `>/dev/full` pilots and a closed herdr pane. They need a live launched session; the unit tests cover the same write paths. An idle session lingers until its next write.
 
 ## Implementation review
