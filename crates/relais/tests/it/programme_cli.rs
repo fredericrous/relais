@@ -473,7 +473,7 @@ fn check_follows_a_renamed_checkout_by_its_origin() {
     );
     let out = world.programme(&["check"]);
     assert_eq!(out.status.code(), Some(2));
-    assert!(text(&out.stderr).contains("repos names `old-name`"));
+    assert!(text(&out.stderr).contains("repos names `old-name`, which is not a git repository under the root (nor the origin of exactly one); after a checkout rename"));
 }
 
 #[test]

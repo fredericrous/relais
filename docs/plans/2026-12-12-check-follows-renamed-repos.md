@@ -18,7 +18,7 @@ rename (amont-agent to greenbelay) breaks every ticket naming the old name.
 In `Programme::problems` (`programme/load.rs`) a `repos` name with no
 directory of that name is also accepted when exactly one checkout under the
 root has an `origin` URL whose last path segment (minus `.git`) is that name.
-When nothing matches, the dangling-name problem keeps its text and gains the
+When nothing matches, the dangling-name problem keeps its text and gains the clause "(nor the origin of exactly one)" and the
 one remedy: rename the ticket's `repos` entry to the checkout's directory
 name, as one `repos`-only sweep over docs/programmes.
 
@@ -35,4 +35,7 @@ text. `cargo test -p relais programme`.
 
 backend
 
-Observed: `cargo test -p relais programme` and the `--test it programme_cli` run (with a CLI test through `check`, renamed and ambiguous) pass.
+Observed (cargo test, `programme` and `--test it programme_cli`, all pass):
+- `other` with origin `git@host:owner/old-name.git`, `repos = ["old-name"]`: `check` exit 0.
+- plus `twin` with origin `https://host/owner/old-name`: exit 2, stderr names `old-name`.
+- `ghost`: exit 2 with the exact new message, asserted in the `unknown-repo` case.
