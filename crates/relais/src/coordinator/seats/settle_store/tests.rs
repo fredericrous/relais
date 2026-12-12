@@ -1,10 +1,17 @@
 use super::*;
 use crate::shared_state::{Principal, PrincipalKind};
 
-fn settle(dispatch: &str, with_reservation: bool) -> PendingSettle {
+fn unreserved_settle(dispatch: &str) -> PendingSettle {
+    PendingSettle {
+        reservation: None,
+        ..reserved_settle(dispatch)
+    }
+}
+
+fn reserved_settle(dispatch: &str) -> PendingSettle {
     PendingSettle {
         dispatch: dispatch.into(),
-        reservation: with_reservation.then(|| Reservation {
+        reservation: Some(Reservation {
             id: format!("r-{dispatch}"),
             amount: MicroUsd::from_micros(5),
             seat: LeaseToken {
@@ -30,7 +37,7 @@ fn settle(dispatch: &str, with_reservation: bool) -> PendingSettle {
 fn save_then_load_round_trips_with_owner_only_mode() {
     let dir = greenlift_core::test_support::temp_dir("store-rt");
     let path = dir.join(SETTLES_FILE);
-    let settles = vec![settle("a", true), settle("b", false)];
+    let settles = vec![reserved_settle("a"), unreserved_settle("b")];
     let saved = save(&path, &settles);
     assert_eq!(saved.unsaveable, 0);
     saved.written.unwrap();
@@ -48,7 +55,7 @@ fn save_then_load_round_trips_with_owner_only_mode() {
 fn saving_an_empty_list_removes_the_file_and_a_missing_file_loads_none() {
     let dir = greenlift_core::test_support::temp_dir("store-empty");
     let path = dir.join(SETTLES_FILE);
-    save(&path, &[settle("a", false)]).written.unwrap();
+    save(&path, &[unreserved_settle("a")]).written.unwrap();
     save(&path, &[]).written.unwrap();
     assert!(!path.exists());
     save(&path, &[]).written.unwrap();
@@ -64,6 +71,7 @@ fn a_hand_written_pre_split_file_still_reads() {
         r#"{"settles":[{"dispatch":"d","actual":4,"since":9,"tries":0,"reservation":null}]}"#,
     )
     .unwrap();
+    assert_eq!(load(&path).unwrap().unwrap().len(), 1);
     assert_eq!(
         waiting_settles(&path).unwrap(),
         vec![WaitingSettle {
@@ -83,4 +91,19 @@ fn an_unknown_holder_kind_is_an_error() {
     )
     .unwrap();
     assert!(matches!(load(&path), Err(SettleFileError::HolderKind(k)) if k == "alien"));
+}
+
+#[test]
+fn a_settle_whose_reservation_is_not_under_a_seat_is_counted_unsaveable() {
+    let dir = greenlift_core::test_support::temp_dir("store-unsaveable");
+    let path = dir.join(SETTLES_FILE);
+    let mut ticket = reserved_settle("t");
+    if let Some(reservation) = ticket.reservation.as_mut() {
+        reservation.seat.resource = ResourceId::Intent("i".into());
+    }
+    let kept = unreserved_settle("k");
+    let saved = save(&path, &[ticket, kept.clone()]);
+    assert_eq!(saved.unsaveable, 1);
+    saved.written.unwrap();
+    assert_eq!(load(&path).unwrap(), Some(vec![kept]));
 }

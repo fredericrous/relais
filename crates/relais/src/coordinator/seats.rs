@@ -123,7 +123,7 @@ struct Book {
     /// handler that granted the dispatch.
     refused: BTreeMap<String, SeatRefusal>,
     /// Settles the primary has not taken yet, oldest first. They survive a
-    /// restart in [`SETTLES_FILE`] when the book has one.
+    /// restart in [`settle_store::SETTLES_FILE`] when the book has one.
     settles: Vec<PendingSettle>,
     /// Where the waiting settles are kept, when they are (an external
     /// layer and a ledger); `None` writes nothing.
