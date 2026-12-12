@@ -1735,8 +1735,8 @@ mod imp {
         // a handle this process owns and that is still open. A failure
         // (the range was not locked) is ignored: the close that follows
         // drops any lock anyway.
-        let _ = unsafe { UnlockFile(file.as_raw_handle() as _, 0, TOKEN_OFFSET_HIGH, 1, 0) };
-        // close releases anyway
+        let handle = file.as_raw_handle() as _;
+        let _ = unsafe { UnlockFile(handle, 0, TOKEN_OFFSET_HIGH, 1, 0) }; // close releases anyway
     }
 
     pub fn try_lock_exclusive(file: &std::fs::File) -> io::Result<bool> {
