@@ -734,6 +734,11 @@ fn open_pane_for(
     if herdr::disabled() {
         return;
     }
+    // A herdr that failed earlier in this tick is not asked again.
+    if herdr::skip_stamped(watch_dir, now_unix(), herdr::SKIP_WINDOW) {
+        return;
+    }
+    let installed = cli.is_some();
     let opened = (|| {
         let cli = cli.ok_or_else(|| "herdr is not installed".to_string())?;
         let exe = std::env::current_exe().map_err(|error| error.to_string())?;
@@ -746,7 +751,10 @@ fn open_pane_for(
         )
     })();
     if let Err(cause) = opened {
-        herdr::note_cause(watch_dir, &cause, now_unix(), 55);
+        if installed {
+            herdr::stamp_skip(watch_dir, now_unix());
+        }
+        herdr::note_cause(watch_dir, &cause, now_unix(), herdr::SKIP_WINDOW);
     }
 }
 
@@ -976,6 +984,56 @@ mod tests {
         assert!(log.contains("herdr: could not run"), "{log}");
     }
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_hung_herdr_costs_a_tick_one_wait_not_one_per_launch() {
+        use std::os::unix::fs::PermissionsExt;
+        let state = greenlift_core::test_support::temp_dir("viewer-hung");
+        let launches = state.join("launches");
+        let calls = state.join("calls");
+        let fake = state.join("herdr");
+        std::fs::write(
+            &fake,
+            format!("#!/bin/sh\necho x >> {}\nexec sleep 30\n", calls.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let started = std::time::Instant::now();
+        for _ in 0..3 {
+            open_viewer_with(
+                Some(relais::programme::herdr::Cli::with_program(fake.clone())),
+                &Viewed {
+                    repo: "relais",
+                    slug: "prog",
+                    ticket: "t01",
+                    session: "s",
+                    cwd: Path::new("/"),
+                },
+                &launches,
+            );
+        }
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        let made = std::fs::read_to_string(&calls).unwrap();
+        assert_eq!(made.lines().count(), 1, "{made}");
+    }
+
+    #[test]
+    fn an_absent_herdr_stamps_no_skip() {
+        let state = greenlift_core::test_support::temp_dir("viewer-absent");
+        open_viewer_with(
+            None,
+            &Viewed {
+                repo: "relais",
+                slug: "prog",
+                ticket: "t01",
+                session: "s",
+                cwd: Path::new("/"),
+            },
+            &state.join("launches"),
+        );
+        assert!(!state.join("watch").join("herdr-skip").exists());
+    }
 
     #[test]
     fn a_missing_herdr_is_logged_when_a_resume_opens_its_pane() {
