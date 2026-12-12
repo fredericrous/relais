@@ -1,0 +1,19 @@
+greengate-provenance-v1
+commit d2064abfaa27bf5a2e4d630067eb5f996817a1f2
+tree 67b62244dcbae7eeb3a655d9e6626e068ac90dd1
+canon 5cfbc7e80755840392868bb92f4de4ea72a88856
+patch 4910bdb750368ee706e6304cc9a1eb131369a900
+plan docs/plans/2026-12-12-admission-children-own-state.md 917b6d00fc8118b28e7d008c28404ec735eab934b79fa90f876f7ec9dc2a2d5b
+review reviewed ef2fe50dbbea65d00737d53765e1687eca4b48d6d19e31d9a5ce02af5789a6f0
+code-review backend carried 8317753d641089434aef2628d44fc1e10023dccc9ef8708679af9c593c94df28
+code-review lang:rust reviewed ef2fe50dbbea65d00737d53765e1687eca4b48d6d19e31d9a5ce02af5789a6f0
+code-review architect reviewed ef2fe50dbbea65d00737d53765e1687eca4b48d6d19e31d9a5ce02af5789a6f0
+preview not-required
+producer greenbelay 6.31.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAJ2fKleqICrua6QjDOoeClShNN/3kaFeg3eejD5DNYg
+n/3Pod9rwAC3a5GEZ41PzadKu5bsFjSRjR8UhNQ4PJBQ==
+-----END SSH SIGNATURE-----
