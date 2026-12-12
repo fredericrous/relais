@@ -453,7 +453,7 @@ pub fn skip_stamped(watch_dir: &Path, now: i64, within: i64) -> bool {
     std::fs::read_to_string(watch_dir.join("herdr-skip"))
         .ok()
         .and_then(|at| at.trim().parse::<i64>().ok())
-        .is_some_and(|at| now - at < within)
+        .is_some_and(|at| (0..within).contains(&(now - at)))
 }
 
 /// Stamps a herdr failure at `now`.
