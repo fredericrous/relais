@@ -443,6 +443,22 @@ pub fn note_cause(watch_dir: &Path, cause: &str, now: i64, within: i64) {
     }
 }
 
+/// Whether a herdr failure was stamped less than `within` seconds before
+/// `now`: the launches that follow in the same tick skip herdr at once
+/// (fleet-orchestrator t38), so a hung herdr costs the tick one wait.
+pub fn skip_stamped(watch_dir: &Path, now: i64, within: i64) -> bool {
+    std::fs::read_to_string(watch_dir.join("herdr-skip"))
+        .ok()
+        .and_then(|at| at.trim().parse::<i64>().ok())
+        .is_some_and(|at| now - at < within)
+}
+
+/// Stamps a herdr failure at `now`.
+pub fn stamp_skip(watch_dir: &Path, now: i64) {
+    let _ = std::fs::create_dir_all(watch_dir);
+    let _ = std::fs::write(watch_dir.join("herdr-skip"), now.to_string());
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
