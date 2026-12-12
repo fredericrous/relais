@@ -163,7 +163,16 @@ fn reap_with(args: &ReapArgs<'_>) -> Result<CliOutcome, CliError> {
         }
         all.entries.extend(one.entries);
     }
-    match args.format {
+    print_report(&all, args.format)?;
+    Ok(if failed || all.troubled() {
+        CliOutcome::OperationalFailure
+    } else {
+        CliOutcome::Accepted
+    })
+}
+
+fn print_report(all: &Reaped, format: Format) -> Result<(), CliError> {
+    match format {
         Format::Json => {
             let worktrees: Vec<_> = all.entries.iter().map(reap::Entry::json).collect();
             print_stdout(&format!(
@@ -188,9 +197,5 @@ fn reap_with(args: &ReapArgs<'_>) -> Result<CliOutcome, CliError> {
             print_stdout(&out)?;
         }
     }
-    Ok(if failed || all.troubled() {
-        CliOutcome::OperationalFailure
-    } else {
-        CliOutcome::Accepted
-    })
+    Ok(())
 }

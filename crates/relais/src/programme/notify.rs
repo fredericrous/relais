@@ -257,18 +257,7 @@ pub fn page_of(event: &Value, now: DateTime<Utc>) -> Option<Page> {
         // the tick bounds with its episode file; `at` makes the identity.
         "disk_low" => {
             let mount = field("mount").unwrap_or_else(|| "?".into());
-            let gib = |name: &str| {
-                event
-                    .get(name)
-                    .and_then(Value::as_u64)
-                    .map_or_else(|| "?".into(), super::disk_floor::human)
-            };
-            let text = format!(
-                "DISK LOW {mount} - {} free, floor {}\nThe tick starts nothing and sweeps worktrees; it resumes on its own once space is back.\nFree space, or run: relais programme reap --all",
-                gib("free_bytes"),
-                gib("floor_bytes")
-            );
-            (format!("disk_low {at_text}"), text)
+            (format!("disk_low {at_text}"), disk_low_text(&mount, event))
         }
         _ => return None,
     };
@@ -277,6 +266,21 @@ pub fn page_of(event: &Value, now: DateTime<Utc>) -> Option<Page> {
         at: at_text.to_string(),
         text,
     })
+}
+
+/// The page of a `disk_low` event (t42).
+fn disk_low_text(mount: &str, event: &Value) -> String {
+    let gib = |name: &str| {
+        event
+            .get(name)
+            .and_then(Value::as_u64)
+            .map_or_else(|| "?".into(), super::disk_floor::human)
+    };
+    format!(
+        "DISK LOW {mount} - {} free, floor {}\nThe tick starts nothing and sweeps worktrees; it resumes on its own once space is back.\nFree space, or run: relais programme reap --all",
+        gib("free_bytes"),
+        gib("floor_bytes")
+    )
 }
 
 /// The JSON a webhook post carries: no mention ever pings.

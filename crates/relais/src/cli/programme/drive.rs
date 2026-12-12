@@ -342,6 +342,7 @@ fn pass(
         relaunch: Vec::new(),
     };
     let interrupted = || interrupt::pending().is_some();
+    let (probe, floor) = disk;
     let disk_low =
         relais::programme::disk_floor::check(probe, &[state_dir.clone(), repo_dir.clone()], floor);
     let mut pass = Pass {
@@ -1566,8 +1567,7 @@ pub(crate) fn drive_with(
             &target.dir,
             args,
             relais,
-            probe,
-            floor,
+            (probe, floor),
             &mut report,
         )
         .err();
