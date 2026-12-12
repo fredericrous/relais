@@ -86,6 +86,11 @@ code:
 **Trigger.** The tick, or a person, runs one pass of the drive loop over a programme or every eligible one.
 **Outcome.** The ready tickets the free slots allow are claimed and started as sessions, and each new session report gets one model run that folds it into the map.
 
+### cli:relais programme rearm
+
+**Trigger.** A person asks for a programme's given-up drive events, or every programme's with `--all`, to be started again, optionally narrowed with `--from`, `--to` or `--ticket`, or only listed with `--dry-run`.
+**Outcome.** Each given-up event in range goes back to pending with its attempts and free runs reset, under the programme's drive lock, and is printed; the next pass handles it like a new event.
+
 ### cli:relais programme tick
 
 **Trigger.** The scheduled job fires on the host.
@@ -158,6 +163,9 @@ code:
 - A drive pass starts nothing while the orchestrator is stopped, the map is not approved or standing, or its pause holds; a pass already running on the programme is not doubled.
 - A drive pass gives each new session report one model run, a small model for a closure and a larger one for a hold, an end with no report or a drained map; at most 3 runs a pass and 20 a programme in 24 hours, and an event whose run fails is started at most 3 times in all.
 - The tick drives every eligible programme even when its watch failed.
+- A drive run that fails with a connection error (`ECONNREFUSED`, `ENOTFOUND`, `EAI_AGAIN`, `ENETUNREACH`, `EHOSTUNREACH`, "Connection refused") spends no attempt and no part of the daily cap, and is retried after 600 s; each event has 24 such free runs, after which a failure counts as an attempt, until `rearm` resets them. A programme's first one of a UTC day writes a `network_down` line, which the notifier pages.
+- `rearm` skips a programme whose drive lock is busy and does the others.
+- `rearm` refuses a slug that names no programme, or more than one.
 - A background session with no ticket that died mid-turn is resumed at once, after 1 minute and after 5 minutes, then given up once with a command to resume it by hand.
 - A resume that exits non-zero is logged as failed once, by a later tick, with the command to resume it by hand; a driver closed by SIGTERM or SIGHUP is not resumed.
 - A session attached to a terminal is never resumed or restarted by the tick; it is only listed.
@@ -190,6 +198,7 @@ After, per Scenario (the source of `depends_on`):
 - `cli:relais programme watch`: -
 - `cli:relais programme capacity`: -
 - `cli:relais programme drive`: -
+- `cli:relais programme rearm`: -
 - `cli:relais programme tick`: -
 - `cli:relais programme notify`: -
 - `cli:relais orchestrator`: -
