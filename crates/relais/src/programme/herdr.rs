@@ -582,6 +582,7 @@ mod tests {
         assert_eq!(api.calls().len(), 1);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_slow_herdr_is_cut_off_at_the_timeout() {
         let dir = greenlift_core::test_support::temp_dir("herdr");
