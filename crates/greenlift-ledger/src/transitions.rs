@@ -1961,4 +1961,31 @@ mod tests {
         }
         assert!(!unknown.contains("relais"), "{unknown}");
     }
+
+    /// The projected status of every run must look its latest transition up
+    /// by index: a full scan of `transitions` per run made the reap sweep
+    /// cost seconds of CPU on a real ledger.
+    #[test]
+    fn projected_status_reads_transitions_through_an_index() {
+        let (ledger, _dir) = temp_ledger();
+        let sql = format!("EXPLAIN QUERY PLAN SELECT id, {PROJECTED_STATUS} FROM runs");
+        let mut stmt = ledger.conn.prepare(&sql).expect("prepare");
+        let details: Vec<String> = stmt
+            .query_map([], |row| row.get::<_, String>(3))
+            .expect("plan")
+            .collect::<std::result::Result<_, _>>()
+            .expect("rows");
+        assert!(
+            !details
+                .iter()
+                .any(|d| d == "SCAN t" || d.starts_with("SCAN t ")),
+            "full scan of transitions: {details:?}"
+        );
+        assert!(
+            details
+                .iter()
+                .any(|d| d.contains("t USING") && d.contains("INDEX")),
+            "no index on transitions: {details:?}"
+        );
+    }
 }
