@@ -338,12 +338,20 @@ pub fn out_of_descriptors(error: &io::Error) -> bool {
     imp::out_of_descriptors(error)
 }
 
-/// Is this write error the one a closed pty gives?
+/// Is this the write error a closed pty gives?
 ///
 /// A terminal whose pane was closed fails the next write with `EIO`, not
-/// `EPIPE` (herdr pane close, SIGHUP ignored). Always false off unix.
+/// `EPIPE` (herdr pane close, SIGHUP ignored). `EIO` alone is only a
+/// necessary condition: a disk fails with it too, so pair it with
+/// [`stdout_is_regular_file`]. Always false off unix.
 pub fn closed_terminal(error: &io::Error) -> bool {
     imp::closed_terminal(error)
+}
+
+/// Is standard output a regular file (a redirect to disk)? `fstat` works on
+/// a hung-up pty where `isatty` can fail. Always false off unix.
+pub fn stdout_is_regular_file() -> bool {
+    imp::stdout_is_regular_file()
 }
 
 /// The parent of this process, when the platform can say.
@@ -1298,6 +1306,15 @@ mod imp {
         error.raw_os_error() == Some(libc::EIO)
     }
 
+    pub fn stdout_is_regular_file() -> bool {
+        // SAFETY: `fstat` fills a zeroed `stat` for fd 1; a failure leaves
+        // it unread.
+        unsafe {
+            let mut st: libc::stat = std::mem::zeroed();
+            libc::fstat(1, &mut st) == 0 && (st.st_mode & libc::S_IFMT) == libc::S_IFREG
+        }
+    }
+
     #[cfg(target_os = "linux")]
     pub fn peer_uid(fd: std::os::unix::io::RawFd) -> io::Result<u32> {
         // SAFETY: `getsockopt` fills a `ucred` whose size is passed in
@@ -1721,6 +1738,10 @@ mod imp {
     }
 
     pub fn closed_terminal(_error: &io::Error) -> bool {
+        false
+    }
+
+    pub fn stdout_is_regular_file() -> bool {
         false
     }
 
