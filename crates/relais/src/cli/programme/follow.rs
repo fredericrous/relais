@@ -302,7 +302,7 @@ mod tests {
     }
 
     #[test]
-    fn a_resume_ends_on_its_own_exit_file_and_not_a_stale_one() {
+    fn a_resume_ends_when_its_own_exit_file_is_written() {
         let dir = greenlift_core::test_support::temp_dir("follow-own");
         std::fs::write(dir.join("s-1.exit"), "0").unwrap();
         let own = dir.join("s-2.exit");

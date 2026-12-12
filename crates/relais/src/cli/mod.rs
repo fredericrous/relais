@@ -718,7 +718,9 @@ pub(crate) enum ProgrammeCommand {
     /// ends it prints the `DONE <PR>` or `HELD <reason>` line and the
     /// `cd <dir> && claude --resume <session>` command, and exits. It only
     /// reads files: it never signals or attaches to the session. Exit 0
-    /// after the end, 2 when the session has no launch record.
+    /// after the end, 2 when the session has no launch record. With
+    /// `--exit-file` (a session the watcher resumed) it needs no launch
+    /// record and exits 0 whatever the session's own status.
     Follow {
         /// The session id `launch` printed
         session: String,
@@ -2355,6 +2357,19 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_resumed_follow_needs_all_three_flags() {
+        let parse = |words: &[&str]| {
+            let mut args = vec!["relais", "programme", "follow", "s"];
+            args.extend_from_slice(words);
+            Cli::try_parse_from(args).map(|_| ())
+        };
+        assert!(parse(&["--pid", "5"]).is_err());
+        assert!(parse(&["--exit-file", "f", "--label", "x"]).is_err());
+        assert!(parse(&["--exit-file", "f", "--label", "x", "--pid", "0"]).is_err());
+        assert!(parse(&["--exit-file", "f", "--label", "x", "--pid", "5"]).is_ok());
+    }
 
     /// Every `slug` argument under `programme` carries the parser (a ninth
     /// site without it fails here).

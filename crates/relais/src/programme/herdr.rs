@@ -75,6 +75,9 @@ impl Cli {
     /// `RELAIS_HERDR`, else `herdr` on `PATH`, else its usual homes; `None`
     /// when herdr is not installed.
     pub fn from_environment() -> Option<Self> {
+        if disabled() {
+            return None;
+        }
         let program = match std::env::var_os(PROGRAM_ENV).filter(|value| !value.is_empty()) {
             Some(program) => PathBuf::from(program),
             None => on_path("herdr").or_else(|| {
@@ -554,6 +557,11 @@ mod tests {
             .calls()
             .iter()
             .any(|call| call.starts_with("pane split")));
+    }
+
+    #[test]
+    fn an_ended_pane_keeps_its_label_before_the_mark() {
+        assert_eq!(ended_name("driver abcd1234"), "driver abcd1234 [ended]");
     }
 
     #[test]
