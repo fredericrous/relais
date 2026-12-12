@@ -23,8 +23,8 @@ Both functions are below 100 lines, with their helpers split out and private to 
 
 ## Resolution
 
-gist: `run_attempt` 219 → 96 lines and `acceptance_gaps` 117 → 41, split into private helpers in their own files; both `holds-until` waivers removed, behaviour unchanged.
+gist: `run_attempt` 219 → 96 lines and `acceptance_gaps` 117 → 41, split into private helpers in the same files; both `holds-until` waivers removed, behaviour unchanged.
 
 - `run.rs`: `admit_check`, `clear_stale_junit`, `check_command_and_log`, `spawn_and_wait` (with `wait_with_lease`, `emit_ended`, a `Watch` struct), `record_growth`, `exit_status`, `read_declared_junit`. `settle.rs`: `check_gap`, `holdout_gap`, `gate_gap`, `test_gap`.
-- `cargo test -p greenlift-verify`: 235 passed, 2 ignored, 1 passed before and after; clippy clean.
+- `cargo test -p greenlift-verify`: 235 passed before, 236 after (one test added for `check_gap`), 1 passed in the other target; clippy clean.
 - Plan: `docs/plans/2026-12-12-verify-long-functions-under-100-lines.md`.

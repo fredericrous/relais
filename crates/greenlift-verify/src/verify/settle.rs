@@ -842,6 +842,66 @@ mod tests {
     /// required-check gaps live in, not a second acceptance path — so a
     /// candidate whose only mandatory criterion is unmet is refused by
     /// the mechanism that already refuses gaps.
+    /// A named check the profile defines is a gap only while no outcome
+    /// carries its label: the run that produced one settles it.
+    #[test]
+    fn a_defined_check_with_no_outcome_is_a_gap_and_with_one_is_not() {
+        let profile = VerificationProfile {
+            setup: Vec::new(),
+            commands: vec![named("lint", &["sh", "-c", "true"], 10)],
+            amont_checks: Vec::new(),
+            amont_waivers: Vec::new(),
+            inputs: Vec::new(),
+            cache_baseline: false,
+        };
+        let entries = vec![declared(
+            "lint is clean",
+            greenlift_core::acceptance::Evidence::Check {
+                name: "lint".into(),
+            },
+        )];
+        let gaps = acceptance_gaps(
+            &entries,
+            &profile,
+            &[],
+            &HashSet::new(),
+            &BTreeMap::new(),
+            &[],
+        );
+        assert_eq!(gaps.len(), 1, "{gaps:?}");
+        assert_eq!(
+            gaps[0].missing,
+            MissingEvidence::CheckProducedNothing {
+                name: "lint".into()
+            }
+        );
+        let ran = vec![CheckOutcome {
+            carried_from: None,
+            passed_under_warn: Vec::new(),
+            label: check_label(&profile.commands[0]),
+            argv: profile.commands[0].argv.clone(),
+            ended: Ended::Exited(0).into(),
+            log_path: "x.log".into(),
+            log_sha256: "h".into(),
+            junit: None,
+            attempts: Vec::new(),
+            flaky: false,
+            flaky_reason: None,
+            applied_limit_ms: 0,
+            clipped: false,
+            timing: None,
+        }];
+        let gaps = acceptance_gaps(
+            &entries,
+            &profile,
+            &ran,
+            &HashSet::new(),
+            &BTreeMap::new(),
+            &[],
+        );
+        assert!(gaps.is_empty(), "{gaps:?}");
+    }
+
     #[test]
     fn a_candidate_whose_only_mandatory_criterion_is_unmet_is_not_accepted() {
         let profile = VerificationProfile {

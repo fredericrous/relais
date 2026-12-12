@@ -75,12 +75,13 @@ relais: backend, lang:rust (unix, tui left out: no CLI or output change)
 ## Decision log
 
 - Waivers removed, not renewed: the ticket asks for the cut.
+- No test for an unreadable log after a run: no portable way to make one (`deliberate`).
 - The outcome assembly stayed in `run_attempt`; `admit_check`, `record_growth`, `exit_status`, `read_declared_junit`, `check_command_and_log` and a `Watch` struct were extracted instead, since the assembly needs eleven inputs.
 
 
 ## Observed
 
-- `cargo test -p greenlift-verify`: 235 passed, 2 ignored, 1 passed (other target) before and after, no test added. Existing tests cover each error path: not-found, timeout, cancel, and a spawn error other than NotFound (`a_check_that_cannot_start_still_ends_in_the_events`). An unreadable log after a run has no portable way to be made, so no test (`deliberate`).
+- `cargo test -p greenlift-verify`: 235 passed, 2 ignored, 1 passed (other target) before; 236 and 1 after. The added test is `a_defined_check_with_no_outcome_is_a_gap_and_with_one_is_not` (`check_gap`, the negated arm). Existing tests cover the other `acceptance_gaps` kinds and each `run_attempt` error path: not-found, timeout, cancel, and a spawn error other than NotFound (`a_check_that_cannot_start_still_ends_in_the_events`).
 - `greenspotter-size` output is the commit gate's at the push; until then the awk line spans below are the measure.
 - Line spans (awk): `run_attempt` 219 → 96, `acceptance_gaps` 117 → 41; both waiver comments deleted, the heartbeat `holds-until` kept.
 - `cargo clippy -p greenlift-verify --all-targets`: clean.

@@ -206,7 +206,8 @@ fn run_attempt(run: ObservedRun<'_>) -> Result<CheckOutcome, VerifyError> {
     let tree_before = (admitted.is_some() && admission.tracks_growth())
         .then(|| greenlift_core::disk::tree_bytes(dir));
     let junit_file = clear_stale_junit(dir, spec)?;
-    let (command, log_path) = check_command_and_log(spec, dir, logs_dir, log_stem, &admitted)?;
+    let (command, log_path) =
+        check_command_and_log(spec, dir, logs_dir, log_stem, admitted.as_ref())?;
     events.emit(Event::CheckStarted {
         label: label.to_string(),
         argv: spec.argv.clone(),
@@ -352,7 +353,7 @@ fn check_command_and_log(
     dir: &Path,
     logs_dir: &Path,
     log_stem: &str,
-    admitted: &Option<Admitted<'_>>,
+    admitted: Option<&Admitted<'_>>,
 ) -> Result<(Command, PathBuf), VerifyError> {
     let log_path = logs_dir.join(format!("{log_stem}.log"));
     greenlift_core::storage_full::at(greenlift_core::storage_full::Site::Log)?;
