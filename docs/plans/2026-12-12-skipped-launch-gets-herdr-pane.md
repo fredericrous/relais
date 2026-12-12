@@ -22,6 +22,9 @@ each skip leaves one line in the watch log.
   `herdr: skipped; <ticket> gets its pane when herdr answers`. After a
   successful open, the queue is taken and each entry opened through the same
   `herdr::open`; one that fails is queued again and stamps the skip. A launch whose own herdr call fails is queued like a skipped one.
+- Any open that reaches herdr (a resume too) drains the queue oldest first and
+  stops at the first refusal, re-queueing it and the rest. The queued command
+  is built when queued, with the then-current executable.
 - The pane runs `programme follow <session>`, which reads the transcript,
   so a pane opened after the session ended still shows it.
 

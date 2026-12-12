@@ -753,28 +753,33 @@ fn open_pane_for(
         return;
     }
     let now = now_unix();
+    // Queues this launch for its pane; whether an entry was written.
     let queued = || {
-        if skip == SkipStamp::Honour {
-            if let Ok(exe) = std::env::current_exe() {
-                herdr::queue_pending(
-                    watch_dir,
-                    &herdr::Pending {
-                        tab: tab.to_string(),
-                        pane: pane.to_string(),
-                        command: command(&exe.to_string_lossy()),
-                        at: now,
-                    },
-                );
-            }
+        let Ok(exe) = std::env::current_exe() else {
+            return false;
+        };
+        if skip == SkipStamp::Ignore {
+            return false;
         }
+        herdr::queue_pending(
+            watch_dir,
+            &herdr::Pending {
+                tab: tab.to_string(),
+                pane: pane.to_string(),
+                command: command(&exe.to_string_lossy()),
+                at: now,
+            },
+        );
+        true
     };
     // A herdr that failed earlier in this tick is not asked again by a
     // launch: it waits for its pane until herdr answers, and says so. A
     // resume opens its pane once and has no later try, so it asks anyway
     // (rare), and still stamps a failure.
     if skip == SkipStamp::Honour && herdr::skip_stamped(watch_dir, now, herdr::SKIP_WINDOW) {
-        queued();
-        herdr::note_skipped(watch_dir, pane, now);
+        if queued() {
+            herdr::note_skipped(watch_dir, pane, now);
+        }
         return;
     }
     let Some(cli) = cli else {
@@ -791,7 +796,7 @@ fn open_pane_for(
     };
     if cause.is_some() {
         // The launch has no pane yet: it waits like a skipped one.
-        queued();
+        let _ = queued();
     }
     // The launches the stamp skipped get their panes now; the first one
     // herdr refuses stays queued, with those after it.

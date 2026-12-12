@@ -447,7 +447,7 @@ pub fn note_cause(watch_dir: &Path, cause: &str, now: i64, within: i64) {
         || now.to_string(),
         |time| time.format("%Y-%m-%dT%H:%M:%SZ").to_string(),
     );
-    let line = format!("{when} - herdr: {cause}; the launch went ahead without a pane tickets=-\n");
+    let line = format!("{when} - herdr: {cause}; the launch went ahead tickets=-\n");
     if super::watch::resume::append_log(&super::watch::resume::log_path(watch_dir), &[line]).is_ok()
     {
         let _ = std::fs::write(&stamp, format!("{now} {cause}"));
@@ -596,6 +596,33 @@ mod tests {
 
     fn pane(id: &str, tab: &str, label: &str) -> Value {
         json!({"pane_id": id, "tab_id": tab, "label": label})
+    }
+
+    #[test]
+    fn pending_drops_the_old_dedupes_and_keeps_the_newest_twelve() {
+        let dir = greenlift_core::test_support::temp_dir("pending");
+        let entry = |pane: &str, at: i64| Pending {
+            tab: "t".into(),
+            pane: pane.into(),
+            command: "c".into(),
+            at,
+        };
+        let now = 1_000_000;
+        queue_pending(&dir, &entry("stale", now - PENDING_AGE - 1));
+        for n in 0..14 {
+            queue_pending(&dir, &entry(&format!("p{n:02}"), now - 100 + n));
+        }
+        queue_pending(&dir, &entry("p13", now));
+        let taken = take_pending(&dir, now);
+        let panes: Vec<&str> = taken.iter().map(|e| e.pane.as_str()).collect();
+        assert_eq!(taken.len(), PENDING_CAP, "{panes:?}");
+        assert!(
+            !panes.contains(&"stale") && !panes.contains(&"p00"),
+            "{panes:?}"
+        );
+        assert_eq!(panes.iter().filter(|p| **p == "p13").count(), 1);
+        assert_eq!(panes.last(), Some(&"p13"));
+        assert!(take_pending(&dir, now).is_empty());
     }
 
     #[test]
