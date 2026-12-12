@@ -300,3 +300,23 @@ test('models rebuilt from status launch no child', async ($: any, on: any) => {
   await settle(engine)
   expect(launches(engine)).toEqual([])
 })
+
+test('a successor that exits 9 with no done line tells the model it needed review', async ($: any, on: any) => {
+  const engine = await startedRun($, on)
+  engine.stream.push(
+    'stdout',
+    event(WIDENED_RUN, 0, { kind: 'outcome', state: 'cancelled', receipt: null, reason: 'widened', successor_intent: successor }),
+  )
+  await settle(engine)
+  await engine.clock.advance(200)
+  await settle(engine)
+  expect(launches(engine).length).toBe(1)
+  engine.feed('intent-w').push('stderr', 'needs_review: the reviewer could not be launched\n')
+  engine.feed('intent-w').end(9)
+  await settle(engine)
+  await engine.clock.advance(200)
+  await settle(engine)
+  const prompts = engine.calls.prompts.map((p: any) => p.text).join('\n')
+  expect(prompts).toContain('code 9 (needs_review)')
+  expect(prompts).toContain('reviewer could not be launched')
+})

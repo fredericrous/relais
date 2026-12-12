@@ -396,7 +396,10 @@ async function startChild(fx: Fx, store: Store, argvOf: string[], cwd: string) {
 export function childOf(store: Store, request: { argv?: string[] }): Child | undefined {
   const argv = JSON.stringify(request.argv ?? [])
   const index = store.starting.findIndex(c => c.argv === argv)
-  return index < 0 ? undefined : store.starting.splice(index, 1)[0]
+  if (index < 0) return undefined
+  const [child] = store.starting.splice(index, 1)
+  child.hooked = true
+  return child
 }
 
 export type Carry = { out: string; err: string }
@@ -414,8 +417,16 @@ export async function onChunk(fx: Fx, store: Store, child: Child, carry: Carry, 
 async function drain(fx: Fx, store: Store, child: Child, stream: any) {
   let exit: { code: number | null } | undefined
   try {
+    const carry = { out: '', err: '' }
     let step = await stream.next()
-    while (!step.done) step = await stream.next()
+    while (!step.done) {
+      // The `process.spawn` hook folds the chunks of a child it claimed; one
+      // spawned where the hook does not run (a successor launched from inside
+      // its predecessor's hook frame) would otherwise be read by no one, and
+      // its outcome would never reach the model.
+      if (!child.hooked) await onChunk(fx, store, child, carry, step.value)
+      step = await stream.next()
+    }
     exit = step.value
   } catch (reason) {
     const now = await fx.clock.now()
@@ -633,16 +644,24 @@ export function summaryText(summary: unknown): string {
   return changed ? `Changed: ${changed}`.slice(0, MAX_SUMMARY) : ''
 }
 
+// The outcome a relais exit code names (`exit_code` in cli/outcome.rs): what a
+// child that exited with no `done` line still tells the model.
+const EXIT_OUTCOME: Record<number, string> = { 3: 'blocked', 4: 'failed', 6: 'interrupted', 7: 'cancelled', 8: 'needs_decision', 9: 'needs_review' }
+
 // A child that exited with its run still live was cut off. One that exited
 // without a `done` line at all (a panic, a refusal before the protocol was
 // up) still tells the model: the skill waits for an outcome, and silence
 // would leave it waiting.
 function endUnfinished(store: Store, child: Child, code: number | null, now: number) {
+  const named = code === null ? undefined : EXIT_OUTCOME[code]
+  const exited = `relais exited${code === null ? '' : ` with code ${code}${named ? ` (${named})` : ''}`}`
   if (!child.doneSeen) {
     const tail = (child.stderrTail ?? []).join('\n')
     store.verdicts.push(
       [
-        `relais exited${code === null ? '' : ` with code ${code}`} without an outcome. Nothing was accepted.`,
+        `${exited} without an outcome. Nothing was accepted.`,
+        // A code that names an outcome means the run reached one: its reason is in the ledger.
+        named ? `The run ended ${named}; read its reason with mcp__relais__status.` : '',
         tail ? `Its last output:\n${tail}` : '',
       ]
         .filter(Boolean)
@@ -651,9 +670,8 @@ function endUnfinished(store: Store, child: Child, code: number | null, now: num
   }
   const model = store.models[child.key]
   if (!model || !isLive(model)) return
-  const state = code === 0 ? 'ended' : 'interrupted'
-  const note = `relais exited${code === null ? '' : ` with code ${code}`}`
-  const noted = applyEvent(model, { kind: 'stderr', text: note }, now)
+  const state = code === 0 ? 'ended' : named ?? 'interrupted'
+  const noted = applyEvent(model, { kind: 'stderr', text: exited }, now)
   store.models = { ...store.models, [child.key]: applyEvent(noted, { kind: 'outcome', state, receipt: null }, now) }
 }
 
