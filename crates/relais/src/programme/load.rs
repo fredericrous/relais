@@ -285,7 +285,9 @@ impl Programme {
                         Path::new(name.as_str()).components().next(),
                         Some(std::path::Component::Normal(_))
                     );
-                single && root.join(name).join(".git").exists() && root.join(name).is_dir()
+                single
+                    && ((root.join(name).join(".git").exists() && root.join(name).is_dir())
+                        || checkout_with_origin_named(root, name))
             })
             .cloned()
             .collect();
@@ -1324,6 +1326,48 @@ fn choose(
     })
 }
 
+/// The last path segment of a remote URL, without a trailing `.git`.
+fn origin_name(url: &str) -> Option<&str> {
+    let url = url.trim().trim_end_matches('/');
+    let url = url.strip_suffix(".git").unwrap_or(url);
+    url.rsplit(['/', ':']).next().filter(|n| !n.is_empty())
+}
+
+/// Whether exactly one checkout directly under `root` has an `origin` whose
+/// repository name is `name`: a renamed checkout directory still resolves
+/// the name its tickets were written with. Reads `.git/config` only.
+fn checkout_with_origin_named(root: &Path, name: &str) -> bool {
+    let Ok(repos) = repositories(root) else {
+        return false;
+    };
+    let matching = repos
+        .iter()
+        .filter(|repo| {
+            std::fs::read_to_string(repo.join(".git").join("config"))
+                .ok()
+                .and_then(|config| {
+                    let mut in_origin = false;
+                    for line in config.lines() {
+                        let line = line.trim();
+                        if line.starts_with('[') {
+                            in_origin = line.replace(' ', "") == "[remote\"origin\"]";
+                        } else if in_origin {
+                            if let Some(url) = line
+                                .strip_prefix("url")
+                                .and_then(|r| r.trim_start().strip_prefix('='))
+                            {
+                                return Some(origin_name(url) == Some(name));
+                            }
+                        }
+                    }
+                    None
+                })
+                .unwrap_or(false)
+        })
+        .count();
+    matching == 1
+}
+
 /// The repositories directly under `root`, sorted: main checkouts only (a
 /// `.git` directory), since a linked worktree is reached through its main
 /// checkout.
@@ -1887,6 +1931,32 @@ mod tests {
         git(&scratch, &["init", "-q"]);
         git(&scratch, &["commit", "-q", "--allow-empty", "-m", "init"]);
         scratch
+    }
+
+    #[test]
+    fn a_renamed_checkout_answers_to_the_name_of_its_origin() {
+        let root = greenlift_core::test_support::short_temp_dir("renamed-origin");
+        let checkout = root.join("new-name");
+        std::fs::create_dir(&checkout).expect("dir");
+        git(&checkout, &["init", "-q"]);
+        git(
+            &checkout,
+            &["remote", "add", "origin", "git@host:owner/old-name.git"],
+        );
+        assert!(checkout_with_origin_named(&*root, "old-name"));
+        assert!(!checkout_with_origin_named(&*root, "other"));
+        let twin = root.join("twin");
+        std::fs::create_dir(&twin).expect("dir");
+        git(&twin, &["init", "-q"]);
+        git(
+            &twin,
+            &["remote", "add", "origin", "https://host/owner/old-name"],
+        );
+        assert!(
+            !checkout_with_origin_named(&*root, "old-name"),
+            "two checkouts claim the name: ambiguous, so unresolved"
+        );
+        assert_eq!(origin_name("https://h/o/x.git/"), Some("x"));
     }
 
     #[cfg(unix)]

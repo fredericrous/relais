@@ -429,7 +429,10 @@ fn check_reports_each_problem_with_path_and_line_and_nothing_on_stdout() {
                     &ticket("open", "[]", Some("[\"ghost\"]"), "Name of D", None),
                 )
             },
-            "D.md:6: repos names `ghost`, which is not a git repository under the root".to_string(),
+            "D.md:6: repos names `ghost`, which is not a git repository under the root \
+             (nor the origin of one); after a checkout rename, run one repos-only \
+             sweep of docs/programmes to the checkout's directory name"
+                .to_string(),
         ),
     ];
     for (tag, edit, expected) in cases {
