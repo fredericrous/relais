@@ -31,3 +31,7 @@ CI lacks all three.
 ## Code review
 
 relais: none — a CI wiring line and one import in a test module.
+
+## Implementation review
+
+- implementation-review: approve; no findings. Drift: two `unmapped` (CI wiring owned by no feature), advisory.
