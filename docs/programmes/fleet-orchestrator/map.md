@@ -36,24 +36,7 @@ ADR-0092's "starting a programme is the person's call".
   - Session state is read from hooks (t26) instead of transcript age and
     waits; t01 had read only signals from outside the process.
   - The pause tickets t13 to t15 are one ticket (t13).
-  - The cluster tickets (t11, t12, t25) wait in `## Handoff
-
-2026-12-09, drive stopped with nothing ready. Closed this drive: t16, t27,
-t28, t29, t30, t31, t32, t33, t34 (relais PRs 754 to 773). One ticket is open,
-[t19](t19-session-notifier.md): the code is merged and the live proof waits
-on the person's Discord `sessions` webhook (steps in the ticket).
-
-Steps only the person can run:
-- `relais orchestrator stop`, `relais install --watcher --write`, then
-  `relais orchestrator start`, so the installed job runs `programme tick`
-  (t27). The installed relais predates t19 and t21 to t34; install a release
-  that holds them first.
-- Create the webhook file for t19 and run its live proof.
-
-Spend: the daily ceiling was lifted by the person on 2026-12-08 and
-2026-12-09; t28 and t34 replace it with a graded budget once released.
-
-## Not yet specified`
+  - The cluster tickets (t11, t12, t25) wait in `## Not yet specified` below
     until homelab agents-many-nodes an-t41 and homelab-offload t02 and t16
     land.
   - Dropped ids (t11, t12, t14, t15, t17, t18, t20, t22, t24, t25) are not
@@ -74,6 +57,27 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
 - Open follow-ups that sit in this space and stay where they are:
   follow-ups f68 (a failed resume is logged, SIGTERM'd drivers) and f69
   (launch status in the pane).
+
+## Handoff
+
+2026-12-12, drained with nothing ready. Every ticket is closed except two
+(t35, t36 and t38 to t41 closed since the last handoff).
+
+Held, with reasons:
+- [t19](t19-session-notifier.md): the code is merged; the live proof waits
+  on the person's Discord `sessions` webhook (hitl).
+- [t37](t37-rearmed-events-reach-done.md): afk, due 2026-12-13; it measures
+  whether the 41 re-armed drive events reached done and cannot run earlier.
+
+Steps only the person can run:
+- `relais orchestrator stop`, `relais install --watcher --write`, then
+  `relais orchestrator start`, so the installed job runs `programme tick`
+  (t27). The installed relais predates t19 and t21 to t41; install a release
+  that holds them first.
+- Create the webhook file for t19 and run its live proof.
+
+Spend: the daily ceiling was lifted by the person on 2026-12-08 and
+2026-12-09; t28 and t34 replace it with a graded budget once released.
 
 ## Decisions so far
 
