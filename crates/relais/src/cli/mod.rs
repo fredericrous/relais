@@ -2315,7 +2315,7 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 slug: slug.as_deref(),
                 dir: dir.as_deref(),
                 root: root.as_deref(),
-                effects: effects_of(dry_run),
+                effects: relais::programme::Effects::from_dry_run(dry_run),
                 format: Format::from_json_flag(json),
             }),
             ProgrammeCommand::Tick {
@@ -2589,14 +2589,5 @@ mod tests {
             };
             assert_eq!(answer.terminal_state(), expected, "{answer:?}");
         }
-    }
-}
-
-/// `--dry-run` as the programme steps take it.
-fn effects_of(dry_run: bool) -> relais::programme::Effects {
-    if dry_run {
-        relais::programme::Effects::DryRun
-    } else {
-        relais::programme::Effects::Write
     }
 }

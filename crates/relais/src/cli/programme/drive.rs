@@ -433,11 +433,7 @@ impl Pass<'_> {
         if reapable.is_empty() {
             return;
         }
-        let effects = if self.dry_run {
-            Effects::DryRun
-        } else {
-            Effects::Write
-        };
+        let effects = Effects::from_dry_run(self.dry_run);
         let reaped = super::reap::reap_step(
             repo_dir,
             self.slug,
@@ -1655,11 +1651,7 @@ pub(crate) fn tick_command(args: &TickArgs<'_>) -> Result<CliOutcome, CliError> 
     interrupt::defer().map_err(io_error)?;
     let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
     let floor = relais::programme::disk_floor::floor_or_default();
-    let effects = if args.dry_run {
-        Effects::DryRun
-    } else {
-        Effects::Write
-    };
+    let effects = Effects::from_dry_run(args.dry_run);
     let mut watched_paths = vec![state_dir.clone()];
     watched_paths.extend(
         args.root

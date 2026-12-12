@@ -184,7 +184,7 @@ mod tests {
 
     fn scratch(name: &str) -> PathBuf {
         let path = std::env::temp_dir().join(format!("relais-sweep-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&path);
+        let _ = std::fs::remove_dir_all(&path); // a fresh scratch: absence is fine
         std::fs::create_dir_all(&path).expect("scratch");
         path
     }

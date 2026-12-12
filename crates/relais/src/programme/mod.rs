@@ -57,3 +57,14 @@ pub enum Effects {
     Write,
     DryRun,
 }
+
+impl Effects {
+    /// What a `--dry-run` flag asks for.
+    pub const fn from_dry_run(dry_run: bool) -> Self {
+        if dry_run {
+            Self::DryRun
+        } else {
+            Self::Write
+        }
+    }
+}

@@ -120,7 +120,7 @@ pub fn episode(free: Option<u64>, floor: u64, open: bool) -> Episode {
 }
 
 /// The tick's part: page once when an episode opens, clear the file when it
-/// ends. Returns the low state of this reading. `dry_run` writes nothing.
+/// ends. Returns the low state of this reading. `Effects::DryRun` writes nothing.
 pub fn tick(
     state_dir: &Path,
     probe: &dyn DiskProbe,

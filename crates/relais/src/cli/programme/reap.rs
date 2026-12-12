@@ -15,6 +15,9 @@ use super::{
     default_root, print_stdout, programme_error, resolve_dir, CliError, CliOutcome, Fetch, Format,
 };
 
+/// How long `programme launches` may take for one programme.
+const LAUNCHES_WALL: std::time::Duration = std::time::Duration::from_secs(120);
+
 pub(crate) struct ReapArgs<'a> {
     pub(crate) slug: Option<&'a str>,
     pub(crate) dir: Option<&'a Path>,
@@ -53,9 +56,6 @@ pub(super) fn reap_step(
         &reap::Real,
     )
 }
-
-/// How long `programme launches` may take for one programme.
-const LAUNCHES_WALL: std::time::Duration = std::time::Duration::from_secs(120);
 
 fn io_error(cause: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> CliError {
     CliError::Operational {
@@ -174,7 +174,7 @@ pub(super) fn reap_with(args: &ReapArgs<'_>) -> Result<CliOutcome, CliError> {
         );
         if let Some(note) = &one.note {
             eprintln!("relais: reap {slug}: {note}");
-            failed |= note.starts_with("UNKNOWN");
+            failed |= one.note_is_unknown();
         }
         all.entries.extend(one.entries);
     }
