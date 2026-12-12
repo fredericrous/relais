@@ -1,0 +1,1 @@
+`relais programme follow` now exits 0 quietly when its stdout write fails with `EIO` and stdout is not a regular file, which is what a closed herdr pane gives a follower that ignores SIGHUP; before, it printed `relais: follow stopped: Input/output error` and failed. An `EIO` on stdout redirected to a file still fails and says so (t41).
