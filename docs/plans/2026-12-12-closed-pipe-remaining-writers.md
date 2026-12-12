@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f101-closed-pipe-remaining-writers
 repos: [relais]
 adrs: []
@@ -45,19 +45,20 @@ f58 made `--json` documents end quietly on a closed stdout pipe. Text-mode `rela
 
 ### Phase 1: the writer, the two commands, the test
 
-- [ ] `quiet_stdout`, `out_line!`, `out_text!` in `crates/relais/src/cli/ctx.rs`.
-- [ ] `status.rs`, `native.rs` switched.
-- [ ] Unit test in `crates/relais/src/cli/ctx.rs`: the inner writer over a failing `Write`: BrokenPipe is silent and latched, another error is reported once and latched.
-- [ ] Integration test in `crates/relais/tests/shared_state_cli.rs`: `status` and `native review-outcome` with the pipe built by `std::io::pipe()` and its reader dropped before spawn exit 0, stderr empty; `explain` needs a seeded run and is covered by the same macro, deliberate.
-- [ ] Resolution and `status = "closed"` in `docs/programmes/follow-ups/f101-closed-pipe-remaining-writers.md`.
+- [x] `quiet_stdout`, `out_line!`, `out_text!` in `crates/relais/src/cli/ctx.rs`.
+- [x] `status.rs`, `native.rs` switched.
+- [x] Unit test in `crates/relais/src/cli/ctx.rs`: the inner writer over a failing `Write`: BrokenPipe is silent and latched, another error is reported once and latched.
+- [x] Integration test in `crates/relais/tests/shared_state_cli.rs`: `status` and `native review-outcome` with the pipe built by `std::io::pipe()` and its reader dropped before spawn exit 0, stderr empty; `explain` needs a seeded run and is covered by the same macro, deliberate.
+- [x] Resolution and `status = "closed"` in `docs/programmes/follow-ups/f101-closed-pipe-remaining-writers.md`.
 
 ## Verification
 
 | Check | Input | Expected | Actual |
 |---|---|---|---|
-| Closed pipe | `status`, `native review-outcome --ledger <missing>` (prints `no reviewer outcomes at …` on stdout), reader dropped before spawn | exit 0 (the code when captured), empty stderr | |
-| Before the fix | same test on `println!` | exit 101, `panicked` | |
-| Lint | `cargo clippy -p relais --all-targets -- -D warnings` | clean | |
+| Closed pipe | `status`, `native review-outcome --ledger <missing>` (prints `no reviewer outcomes at …` on stdout), reader dropped before spawn | exit 0 (the code when captured), empty stderr | as expected (`text_and_native_output_into_a_closed_pipe_exits_quietly` ok) |
+| Before the fix | same test on `println!` | exit 101, `panicked` | not re-run: the ticket reports the panic of `status`; the pre-fix state is the `println!` this diff removes |
+| Latch | unit test: inner writer failing with BrokenPipe, then another error, then writing again | BrokenPipe: no stderr line; other error: one line; later writes no-ops | 2 `quiet_write_tests` ok |
+| Lint | `cargo clippy -p relais --all-targets -- -D warnings` | clean | clean |
 
 ## Code review
 
