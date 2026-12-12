@@ -23,6 +23,6 @@ Each named function cut below 100 lines, with the behaviour unchanged and the dr
 
 ## Resolution
 
-Yes, cut by pure extraction in `cli/programme/drive.rs`; the three functions were `pass` (108 non-blank lines), `start_run` (119) and `drive_with` (about 105). Now `pass` is 95, `start_run` 88 and `drive_with` 89. Helpers: `skip_reason` (the status, paused and working-tree skips, called in the same order before the lock), `next_attempt` (the attempt and network-retry counters), `start_failed` (the failed-spawn restore and warning) and `finish` (the closing print, interrupt notice and failed summary). Order of effects and messages unchanged. Plan: `docs/plans/2026-12-12-drive-functions-under-100-lines.md`.
+Yes, cut by pure extraction in `cli/programme/drive.rs`; the three functions were `pass` (108 non-blank lines), `start_run` (119) and `drive_with` (107). Now `pass` is 95, `start_run` 93 and `drive_with` 87. Helpers: `skip_reason` (the status, paused and working-tree skips, called in the same order before the lock), `next_attempt` (the attempt and network-retry counters, with a `RetryCost` instead of a bool), `start_failed` (the failed-spawn restore and warning) and `finish` (the closing print, interrupt notice and failed summary). Order of effects and messages unchanged. Plan: `docs/plans/2026-12-12-drive-functions-under-100-lines.md`.
 
 gist: `pass`, `start_run` and `drive_with` in drive.rs cut under 100 lines by extracting `skip_reason`, `next_attempt`, `start_failed` and `finish`; no behaviour change.
