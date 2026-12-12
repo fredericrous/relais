@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f86-rearm-json-and-dry-run
 repos: [relais]
 ticket: relais:follow-ups/f86-rearm-json-and-dry-run
@@ -40,5 +40,19 @@ taking the drive lock, so it never waits on a live pass.
 
 ## Code review
 - relais: backend, lang:rust, unix (no screen change; no new module boundary)
+
+## Full reviews (reference)
+
+### Outcome
+
+- `cargo test -p relais --test programme_drive`: pass. With the lock held, a dry run exits 0, lists the event and leaves `events.json` byte-identical; a real run exits non-zero with `skipped[0].reason == "busy"`; no match gives empty arrays; an applied run resets `attempts` to 0.
+- Not tested: an unreadable `events.json` landing in `skipped` (the unchanged `Err` arm).
+
+### Implementation review
+
+- implementation-review: approve-with-changes; 2 low `deliberate:` (applied-run `skipped` assert is covered by the empty and dry runs; `env` name kept short in a test scope). Feature delta left to f87.
+- backend: approve; 3 low deliberate (no consumer outside docs, no tag has the command, `Store::write` renames atomically).
+- lang:rust: approve-with-changes; 5 low/medium `deliberate:` (no consumer; `reason` documented as `busy` or text; Option kept; `total` is trivial; one test kept for its shared setup).
+- unix: approve; 1 low deliberate (shape replaced before any release tag).
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,unix,tui,architect,po body-sha=94f7b98c863e -->
