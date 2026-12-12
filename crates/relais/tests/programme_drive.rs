@@ -170,6 +170,8 @@ impl World {
                 command.env_remove(&key);
             }
         }
+        // Never the person's herdr: a test launch opened viewer panes in it.
+        command.env("RELAIS_HERDR", "off");
         let path = format!(
             "{}:{}",
             self.bin_dir.display(),
@@ -297,6 +299,31 @@ fn a_pass_launches_the_ready_tickets_and_leaves_the_blocked_one() {
     for id in ["t1", "t2", "t3"] {
         assert!(log.contains(&format!(" launched {id} ")), "{log}");
     }
+}
+
+/// A test pass never reaches the person's herdr: with `RELAIS_HERDR` unset,
+/// a launch finds `herdr` on `PATH` (or `/usr/local/bin`) and opened viewer
+/// panes, whose follower then read "no launch record" in the live session.
+#[test]
+fn a_pass_under_test_never_calls_herdr() {
+    let world = World::new("noherdr");
+    let called = world.root.join("herdr-called");
+    let fake = world.bin_dir.join("herdr");
+    std::fs::write(
+        &fake,
+        format!("#!/bin/sh\necho \"$@\" >> '{}'\n", called.display()),
+    )
+    .expect("fake herdr");
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let out = world.drive(&[]);
+    let stdout = text(&out.stdout);
+    assert!(out.status.success(), "{stdout}\n{}", text(&out.stderr));
+    assert!(stdout.contains("launched t1"), "{stdout}");
+    assert!(
+        !called.exists(),
+        "a test launch called herdr: {}",
+        std::fs::read_to_string(&called).unwrap_or_default()
+    );
 }
 
 #[test]
