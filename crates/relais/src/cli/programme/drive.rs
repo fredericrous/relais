@@ -47,6 +47,46 @@ pub(crate) struct DriveArgs<'a> {
     pub(crate) format: Format,
 }
 
+/// Why a failed event run is the environment's, not the ticket's: it spends
+/// no attempt and is retried after a backoff.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EnvCause {
+    Network,
+    Disk,
+}
+
+impl EnvCause {
+    /// The budget-events kind of the line that says it.
+    fn kind(self) -> &'static str {
+        match self {
+            Self::Network => "network_down",
+            Self::Disk => "disk_full",
+        }
+    }
+
+    /// The failure cause the run lessons class as infrastructure.
+    fn cause(self) -> Option<&'static str> {
+        match self {
+            Self::Network => None,
+            Self::Disk => Some("disk_low"),
+        }
+    }
+
+    fn reason(self) -> &'static str {
+        match self {
+            Self::Network => "an event run could not reach the API (connection refused); its attempts are not spent",
+            Self::Disk => "an event run died of a full disk (ENOSPC); its attempts are not spent",
+        }
+    }
+
+    fn said(self) -> &'static str {
+        match self {
+            Self::Network => "network down: event runs fail to connect",
+            Self::Disk => "disk full: event runs fail to write",
+        }
+    }
+}
+
 /// One command's end: its exit status, stdout and stderr.
 pub(crate) struct Ran {
     pub(crate) code: i32,
@@ -834,13 +874,36 @@ impl Pass<'_> {
         drive::run_network_down(result.ok().as_deref())
     }
 
-    /// Holds a retry back while the network is down. The first held event
-    /// of a UTC day is written to the pass log and the pager's file, once
-    /// (a kill-switch-like condition); the rest wait silently.
-    fn network_backoff(&mut self, key: &str) -> bool {
-        if !self.last_run_network_down(key) {
+    /// Whether the last run of `key` died of a full disk (t43): the
+    /// environment's failure like a dead network, so no attempt is spent.
+    fn last_run_disk_full(&self, key: &str) -> bool {
+        let Some(entry) = self.events.events.get(key) else {
             return false;
+        };
+        let runs = self.own_dir.join("runs");
+        let result = std::fs::read(record::result_path(&runs, &entry.session)).ok();
+        let err = std::fs::read(record::err_path(&runs, &entry.session)).ok();
+        drive::run_disk_full(result.as_deref(), err.as_deref())
+    }
+
+    /// The environment cause of the last run of `key`, if it was one.
+    fn last_run_cause(&self, key: &str) -> Option<EnvCause> {
+        if self.last_run_network_down(key) {
+            Some(EnvCause::Network)
+        } else if self.last_run_disk_full(key) {
+            Some(EnvCause::Disk)
+        } else {
+            None
         }
+    }
+
+    /// Holds a retry back while the network is down or the disk is full. The
+    /// first held event of a UTC day is written to the pass log and the
+    /// budget events, once; the rest wait silently.
+    fn network_backoff(&mut self, key: &str) -> bool {
+        let Some(cause) = self.last_run_cause(key) else {
+            return false;
+        };
         let Some(started_at) = self.events.events.get(key).map(|entry| entry.started_at) else {
             return false;
         };
@@ -854,21 +917,25 @@ impl Pass<'_> {
         if self
             .events
             .budget
-            .first_today(&day, "network_down", self.slug)
+            .first_today(&day, cause.kind(), self.slug)
         {
-            let line = json!({
+            let mut line = json!({
                 "at": relais::programme::orchestrator::now_rfc3339(),
-                "kind": "network_down",
+                "kind": cause.kind(),
                 "source": "drive",
                 "programme": self.slug,
-                "reason": "an event run could not reach the API (connection refused); its attempts are not spent",
+                "reason": cause.reason(),
             });
+            if let Some(class) = cause.cause() {
+                line["cause"] = json!(class);
+            }
             self.append_budget(line);
             if let Err(error) = self.events.write(&self.store_path) {
                 self.warn(format!("could not write events.json: {error}"));
             }
             self.report.say(format!(
-                "network down: event runs fail to connect; retrying each after {} s, attempts kept",
+                "{}; retrying each after {} s, attempts kept",
+                cause.said(),
                 drive::NETWORK_BACKOFF_SECS
             ));
         }
@@ -986,7 +1053,7 @@ impl Pass<'_> {
         // A retry (the last run executed and failed) counts one more attempt
         // and keeps that run's session; a key that never ran keeps its count.
         let previous = self.events.events.get(&event.key).cloned();
-        let network_down = decision == Decision::Retry && self.last_run_network_down(&event.key);
+        let network_down = decision == Decision::Retry && self.last_run_cause(&event.key).is_some();
         // A dead-network run is free for NETWORK_RETRIES_MAX runs in a row,
         // so a permanent fault that reads like one still ends.
         let free = network_down
@@ -1078,7 +1145,12 @@ impl Pass<'_> {
                     None => self.events.events.remove(&event.key),
                 };
                 self.events.write(&self.store_path).map_err(io_error)?;
-                self.warn(format!("failed event {}: {error}", event.key));
+                let cause = if drive::run_disk_full(Some(error.to_string().as_bytes()), None) {
+                    " (disk_low: the attempt is kept)"
+                } else {
+                    ""
+                };
+                self.warn(format!("failed event {}: {error}{cause}", event.key));
                 Ok(false)
             }
         }

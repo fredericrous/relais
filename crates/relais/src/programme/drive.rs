@@ -389,6 +389,15 @@ pub fn run_network_down(result: Option<&[u8]>) -> bool {
     result.is_some_and(crate::programme::launch::network_down)
 }
 
+/// Whether a failed run died of a full disk (t43): the environment's failure,
+/// so it does not count as an attempt, like a dead network.
+pub fn run_disk_full(result: Option<&[u8]>, err: Option<&[u8]>) -> bool {
+    result
+        .into_iter()
+        .chain(err)
+        .any(crate::programme::launch::disk_full)
+}
+
 /// Which given-up events `relais programme rearm` puts back.
 #[derive(Debug, Clone, Default)]
 pub struct RearmFilter {

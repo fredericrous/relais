@@ -340,6 +340,15 @@ pub fn network_down(bytes: &[u8]) -> bool {
     .any(|needle| text.contains(needle))
 }
 
+/// Whether `bytes` name a full disk (`ENOSPC`): a run that died writing is the
+/// environment's failure, not the ticket's (t43). Any text counts: the result
+/// object's message or a plain stderr.
+// holds-until: 2027-06-01 — Claude Code reports a typed disk error; the free-run ceiling (NETWORK_RETRIES_MAX) bounds a false match
+pub fn disk_full(bytes: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(bytes).to_lowercase();
+    text.contains("enospc") || text.contains("no space left on device")
+}
+
 /// Whether `bytes` hold a Claude Code result object: the session got as far
 /// as printing its result.
 pub fn has_result(bytes: &[u8]) -> bool {
@@ -707,5 +716,12 @@ the push guards recognise the ticket only by it.",
         assert!(!network_down(result(false, "ECONNREFUSED").as_bytes()));
         assert!(!network_down(result(true, "rate limited").as_bytes()));
         assert!(!network_down(b"not json"));
+    }
+
+    #[test]
+    fn a_full_disk_text_is_disk_full_and_nothing_else_is() {
+        assert!(disk_full(b"Error: ENOSPC: no space left on device, write"));
+        assert!(disk_full(b"write failed: No space left on device"));
+        assert!(!disk_full(b"rate limited"));
     }
 }
