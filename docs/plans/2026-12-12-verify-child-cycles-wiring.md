@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 plan-id: t29-verify-child-cycles-wiring
 branch: prog/relais-modularise/t29-verify-child-cycles-wiring
 repos: [relais]

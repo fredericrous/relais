@@ -38,6 +38,7 @@ lint:
 	python3 scripts/check-child-cycles.py crates/relais/src/cli
 	python3 scripts/check-child-cycles.py crates/relais/src/coordinator
 	python3 scripts/check-child-cycles.py crates/greenlift-admission/src/admission
+	python3 scripts/check-child-cycles.py crates/greenlift-verify/src/verify
 	python3 scripts/check-child-cycles.py crates/greenlift-policy/src
 	python3 scripts/check-child-cycles.py crates/relais/src/doctor
 
