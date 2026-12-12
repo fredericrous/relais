@@ -1,0 +1,1 @@
+`relais programme check` accepts a ticket's `repos` name when exactly one checkout under the root has an `origin` of that name, so a renamed checkout directory no longer breaks it; an unmatched name now says to run a repos-only sweep (follow-ups f59).
