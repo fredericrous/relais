@@ -138,11 +138,15 @@ pub(crate) fn follow_command(session_id: &str, cwd: Option<&Path>) -> Result<Cli
 /// How a follower that could not write ends. A closed pipe or pane is the
 /// normal case (exit 0, like `head` closing a pipe; Rust ignores SIGPIPE, so
 /// it arrives as an error; `NotConnected` is a closed socket or pane, with
-/// nobody left to tell); any other error is told on stderr and fails.
+/// nobody left to tell; `EIO` is a write to a pty whose pane was closed, seen
+/// when SIGHUP is ignored, and also a real disk error on a redirected stdout,
+/// which then exits quietly too); any other error is told on stderr and fails.
 /// `mark_ended` is skipped either way: the pane is gone or unwritable.
 fn stopped(error: &std::io::Error) -> CliOutcome {
     use std::io::ErrorKind::{BrokenPipe, NotConnected};
-    if matches!(error.kind(), BrokenPipe | NotConnected) {
+    if matches!(error.kind(), BrokenPipe | NotConnected)
+        || greenlift_core::procs::closed_terminal(error)
+    {
         return CliOutcome::Accepted;
     }
     // Not `eprintln!`: it panics when stderr is closed too (a dead pane).
@@ -425,11 +429,17 @@ mod tests {
 
     /// Only a closed pipe is a quiet exit.
     #[test]
-    fn only_a_closed_pipe_is_a_quiet_exit() {
+    fn only_a_closed_pipe_or_pane_is_a_quiet_exit() {
         let pipe = std::io::Error::from(std::io::ErrorKind::BrokenPipe);
         assert!(matches!(stopped(&pipe), CliOutcome::Accepted));
         let gone = std::io::Error::from(std::io::ErrorKind::NotConnected);
         assert!(matches!(stopped(&gone), CliOutcome::Accepted));
+        // A closed pty gives EIO (pilot: herdr pane close with SIGHUP ignored).
+        #[cfg(unix)]
+        {
+            let pty = std::io::Error::from_raw_os_error(5); // EIO
+            assert!(matches!(stopped(&pty), CliOutcome::Accepted));
+        }
         let full = std::io::Error::from(std::io::ErrorKind::StorageFull);
         assert!(matches!(stopped(&full), CliOutcome::OperationalFailure));
     }

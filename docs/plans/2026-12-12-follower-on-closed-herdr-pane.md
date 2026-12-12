@@ -1,5 +1,5 @@
 ---
-status: open
+status: done
 branch: prog/fleet-orchestrator/t41-pilot-follower-on-closed-herdr-pane
 repos: [relais]
 ticket: relais:fleet-orchestrator/t41-pilot-follower-on-closed-herdr-pane

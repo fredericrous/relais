@@ -338,6 +338,14 @@ pub fn out_of_descriptors(error: &io::Error) -> bool {
     imp::out_of_descriptors(error)
 }
 
+/// Is this write error the one a closed pty gives?
+///
+/// A terminal whose pane was closed fails the next write with `EIO`, not
+/// `EPIPE` (herdr pane close, SIGHUP ignored). Always false off unix.
+pub fn closed_terminal(error: &io::Error) -> bool {
+    imp::closed_terminal(error)
+}
+
 /// The parent of this process, when the platform can say.
 pub fn parent_pid() -> Option<u32> {
     imp::parent_pid()
@@ -1286,6 +1294,10 @@ mod imp {
         )
     }
 
+    pub fn closed_terminal(error: &io::Error) -> bool {
+        error.raw_os_error() == Some(libc::EIO)
+    }
+
     #[cfg(target_os = "linux")]
     pub fn peer_uid(fd: std::os::unix::io::RawFd) -> io::Result<u32> {
         // SAFETY: `getsockopt` fills a `ucred` whose size is passed in
@@ -1706,6 +1718,10 @@ mod imp {
     /// surface. Neither passes on a retry.
     pub fn out_of_descriptors(error: &io::Error) -> bool {
         matches!(error.raw_os_error(), Some(10024) | Some(4))
+    }
+
+    pub fn closed_terminal(_error: &io::Error) -> bool {
+        false
     }
 
     pub fn parent_pid() -> Option<u32> {
