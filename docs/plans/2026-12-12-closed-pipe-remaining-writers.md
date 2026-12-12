@@ -65,4 +65,11 @@ f58 made `--json` documents end quietly on a closed stdout pipe. Text-mode `rela
 - relais: backend, lang:rust, unix, tui
 
 
-<!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=7f9cc0d24f70 -->
+## Implementation review
+
+- implementation-review (opus): round 1 approve-with-changes, two blocking (`newline` flag, same-line reason) fixed with `LineEnd`; Delta approve.
+- backend (sonnet): approve-with-changes twice; deliberate: a real stdout failure still exits 0, filed as f104; `explain` untested (same macro).
+- lang:rust (sonnet): approve-with-changes, then approve; stderr lock and process-wide doc fixed.
+- unix (sonnet): approve-with-changes twice; deliberate: exit 0 on ENOSPC (f104), `explain` untested; side effects finish after a closed pipe, in the doc.
+
+<!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=e874282549cd -->
