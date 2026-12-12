@@ -71,5 +71,7 @@ f58 made `--json` documents end quietly on a closed stdout pipe. Text-mode `rela
 - backend (sonnet): approve-with-changes twice; deliberate: a real stdout failure still exits 0, filed as f104; `explain` untested (same macro).
 - lang:rust (sonnet): approve-with-changes, then approve; stderr lock and process-wide doc fixed.
 - unix (sonnet): approve-with-changes twice; deliberate: exit 0 on ENOSPC (f104), `explain` untested; side effects finish after a closed pipe, in the doc.
+- tui (sonnet): approve-with-changes on the rebased tree; output text unchanged; deliberate: exit 0 on a real write failure (f104), `resume` lines move with f104.
+- After the rebase (tree 0c1f0f535da5): implementation-review, lang:rust approve; backend, unix approve-with-changes, same deliberate items.
 
-<!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=e874282549cd -->
+<!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=85d1fd6858fd -->
