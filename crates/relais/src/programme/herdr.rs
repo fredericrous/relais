@@ -487,21 +487,21 @@ fn pending_path(watch_dir: &Path) -> std::path::PathBuf {
     watch_dir.join("herdr-pending")
 }
 
-/// Appends `entry` to the launches waiting for a pane. A failure to write is
-/// dropped: a viewer is never worth failing a launch.
-pub fn queue_pending(watch_dir: &Path, entry: &Pending) {
+/// Appends `entry` to the launches waiting for a pane, and says whether it
+/// was written. A failure is not an error: a viewer is never worth failing a
+/// launch.
+pub fn queue_pending(watch_dir: &Path, entry: &Pending) -> bool {
     use std::io::Write;
     let _ = std::fs::create_dir_all(watch_dir);
     let Ok(line) = serde_json::to_string(entry) else {
-        return;
+        return false;
     };
-    if let Ok(mut file) = std::fs::OpenOptions::new()
+    std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(pending_path(watch_dir))
-    {
-        let _ = writeln!(file, "{line}");
-    }
+        .and_then(|mut file| writeln!(file, "{line}"))
+        .is_ok()
 }
 
 /// Takes the waiting launches, oldest first: the file is removed, entries

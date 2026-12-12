@@ -769,8 +769,7 @@ fn open_pane_for(
                 command: command(&exe.to_string_lossy()),
                 at: now,
             },
-        );
-        true
+        )
     };
     // A herdr that failed earlier in this tick is not asked again by a
     // launch: it waits for its pane until herdr answers, and says so. A
@@ -813,7 +812,7 @@ fn open_pane_for(
                 continue;
             }
         }
-        herdr::queue_pending(watch_dir, &entry);
+        let _ = herdr::queue_pending(watch_dir, &entry);
     }
     if let Some(cause) = cause {
         herdr::stamp_skip(watch_dir, now);
