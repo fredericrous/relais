@@ -637,6 +637,16 @@ fn open_viewer_with(
     launches: &Path,
 ) {
     use relais::programme::herdr;
+    let watch_dir = launches
+        .parent()
+        .map(relais::programme::watch::resume::watch_dir);
+    // A herdr that failed earlier in this tick is not asked again.
+    if let Some(dir) = &watch_dir {
+        if herdr::skip_stamped(dir, now_unix(), herdr::SKIP_WINDOW) {
+            return;
+        }
+    }
+    let installed = cli.is_some();
     let opened = (|| {
         let cli = cli.ok_or_else(|| "herdr is not installed".to_string())?;
         let exe = std::env::current_exe().map_err(|error| error.to_string())?;
@@ -654,15 +664,11 @@ fn open_viewer_with(
             herdr::ENDED_CAP,
         )
     })();
-    if let Err(cause) = opened {
-        if let Some(state) = launches.parent() {
-            herdr::note_cause(
-                &relais::programme::watch::resume::watch_dir(state),
-                &cause,
-                now_unix(),
-                55,
-            );
+    if let (Err(cause), Some(dir)) = (opened, watch_dir) {
+        if installed {
+            herdr::stamp_skip(&dir, now_unix());
         }
+        herdr::note_cause(&dir, &cause, now_unix(), herdr::SKIP_WINDOW);
     }
 }
 
@@ -892,6 +898,56 @@ mod tests {
         assert!(log.contains("herdr: could not run"), "{log}");
     }
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_hung_herdr_costs_a_tick_one_wait_not_one_per_launch() {
+        use std::os::unix::fs::PermissionsExt;
+        let state = greenlift_core::test_support::temp_dir("viewer-hung");
+        let launches = state.join("launches");
+        let calls = state.join("calls");
+        let fake = state.join("herdr");
+        std::fs::write(
+            &fake,
+            format!("#!/bin/sh\necho x >> {}\nexec sleep 30\n", calls.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let started = std::time::Instant::now();
+        for _ in 0..3 {
+            open_viewer_with(
+                Some(relais::programme::herdr::Cli::with_program(fake.clone())),
+                &Viewed {
+                    repo: "relais",
+                    slug: "prog",
+                    ticket: "t01",
+                    session: "s",
+                    cwd: Path::new("/"),
+                },
+                &launches,
+            );
+        }
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        let made = std::fs::read_to_string(&calls).unwrap();
+        assert_eq!(made.lines().count(), 1, "{made}");
+    }
+
+    #[test]
+    fn an_absent_herdr_stamps_no_skip() {
+        let state = greenlift_core::test_support::temp_dir("viewer-absent");
+        open_viewer_with(
+            None,
+            &Viewed {
+                repo: "relais",
+                slug: "prog",
+                ticket: "t01",
+                session: "s",
+                cwd: Path::new("/"),
+            },
+            &state.join("launches"),
+        );
+        assert!(!state.join("watch").join("herdr-skip").exists());
+    }
 
     #[test]
     fn only_an_existing_branch_with_no_plan_naming_the_ticket_is_plan_missing() {
