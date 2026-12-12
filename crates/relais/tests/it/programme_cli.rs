@@ -430,7 +430,7 @@ fn check_reports_each_problem_with_path_and_line_and_nothing_on_stdout() {
                 )
             },
             "D.md:6: repos names `ghost`, which is not a git repository under the root \
-             (nor the origin of one); after a checkout rename, run one repos-only \
+             (nor the origin of exactly one); after a checkout rename, run one repos-only \
              sweep of docs/programmes to the checkout's directory name"
                 .to_string(),
         ),
@@ -448,6 +448,32 @@ fn check_reports_each_problem_with_path_and_line_and_nothing_on_stdout() {
             "{tag}"
         );
     }
+}
+
+#[test]
+fn check_follows_a_renamed_checkout_by_its_origin() {
+    let world = World::new("renamed");
+    git(
+        &world.root.join("other"),
+        &["remote", "add", "origin", "git@host:owner/old-name.git"],
+    );
+    world.write(
+        "D.md",
+        &ticket("open", "[]", Some("[\"old-name\"]"), "Name of D", None),
+    );
+    let out = world.programme(&["check"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    // A second checkout with the same origin name makes it ambiguous.
+    let twin = world.root.join("twin");
+    std::fs::create_dir_all(&twin).expect("twin dir");
+    git(&twin, &["init", "-q"]);
+    git(
+        &twin,
+        &["remote", "add", "origin", "https://host/owner/old-name"],
+    );
+    let out = world.programme(&["check"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(text(&out.stderr).contains("repos names `old-name`"));
 }
 
 #[test]

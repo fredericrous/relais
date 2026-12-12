@@ -34,3 +34,5 @@ text. `cargo test -p relais programme`.
 ## Code review
 
 backend
+
+Observed: `cargo test -p relais programme` and the `--test it programme_cli` run (with a CLI test through `check`, renamed and ambiguous) pass.

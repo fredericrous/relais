@@ -219,7 +219,7 @@ pub fn check(
                     ticket.repos_line,
                     format!(
                         "repos names `{repo}`, which is not a git repository under the root \
-                         (nor the origin of one); after a checkout rename, run one repos-only \
+                         (nor the origin of exactly one); after a checkout rename, run one repos-only \
                          sweep of docs/programmes to the checkout's directory name"
                     ),
                 ));
