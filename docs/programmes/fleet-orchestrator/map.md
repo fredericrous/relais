@@ -60,24 +60,41 @@ ADR-0092's "starting a programme is the person's call".
 
 ## Handoff
 
-2026-12-12, drained with nothing ready. Every ticket is closed except two
-(t35, t36 and t38 to t41 closed since the last handoff).
+2026-12-12, drained: nothing runs; nothing is ready except t44, which only its
+Handoff holds (f106). Three tickets are open, all held; the rest are closed.
+
+Closed: t01 to t10, t13, t16, t21, t23, t26 to t36, t38 to t43. Dropped
+(not reused): t11, t12, t14, t15, t17, t18, t20, t22, t24, t25. Once
+installed, the tick drives every approved or standing, unpaused programme;
+a model runs only per event (t27).
 
 Held, with reasons:
 - [t19](t19-session-notifier.md): the code is merged; the live proof waits
-  on the person's Discord `sessions` webhook (hitl).
+  on the person's Discord `sessions` webhook and on the install step below
+  (hitl).
 - [t37](t37-rearmed-events-reach-done.md): afk, due 2026-12-13; it measures
-  whether the 41 re-armed drive events reached done and cannot run earlier.
+  whether the 41 re-armed drive events reached done and cannot run before then.
+- [t44](t44-first-real-reap-run-frees.md): afk; the first real
+  `relais programme reap --all` cannot run until the install step below is
+  done, because the installed relais has no `programme reap`. Its hold is
+  this Handoff only; the frontier may not read it (follow-up
+  [f106](../follow-ups/f106-frontier-ignores-handoff-held.md)).
 
 Steps only the person can run:
 - `relais orchestrator stop`, `relais install --watcher --write`, then
   `relais orchestrator start`, so the installed job runs `programme tick`
-  (t27). The installed relais predates t19 and t21 to t41; install a release
-  that holds them first.
-- Create the webhook file for t19 and run its live proof.
+  (t27). The installed relais predates t19 and t21 to t43; install a release
+  that holds them first. This also unblocks t19's live proof and t44.
+- Create the Discord `sessions` channel and its webhook, set the phone's
+  notifications for it to All Messages, write the URL to
+  `~/.config/relais/discord-sessions-webhook` (t19 step 1, mode 600), then
+  relaunch t19.
+- After the install, relaunch t44; it records the first real reap run.
+
+The programme stays `approved`, not `done`, until t19, t37 and t44 close.
 
 Spend: the daily ceiling was lifted by the person on 2026-12-08 and
-2026-12-09; t28 and t34 replace it with a graded budget once released.
+2026-12-09; t28 and t34 replace it with a graded budget once installed.
 
 ## Decisions so far
 
