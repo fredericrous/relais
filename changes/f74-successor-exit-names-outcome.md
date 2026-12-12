@@ -1,0 +1,1 @@
+A successor intent run that exits without a `done` line (for example `needs_review`, exit 9) now tells the model which outcome the exit code names and where to read its reason, and its pipe is read even when the spawn hook does not claim it (follow-ups f74).

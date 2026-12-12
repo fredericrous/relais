@@ -48,6 +48,8 @@ export type Child = {
   doneSeen?: boolean
   // The successor intents this child's outcome already launched.
   launched?: string[]
+  // Claimed by the `process.spawn` hook, which then reads its output.
+  hooked?: boolean
   // The last stderr lines, for that message.
   stderrTail?: string[]
 }
