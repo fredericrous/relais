@@ -957,7 +957,7 @@ pub(crate) enum ProgrammeCommand {
     /// Nothing is reserved: the driver claims each ticket itself.
     Next {
         /// The programme just left, as `<repo>:<slug>`
-        #[arg(long)]
+        #[arg(long, value_parser = programme_from)]
         from: Option<String>,
         /// Accepted for older callers; reserves nothing
         #[arg(long, hide = true)]
@@ -1498,6 +1498,16 @@ fn programme_slug(text: &str) -> Result<String, String> {
         ));
     }
     Ok(slug.to_string())
+}
+
+/// `next --from <repo>:<slug>`, the slug half reduced as [`programme_slug`].
+fn programme_from(text: &str) -> Result<String, String> {
+    match text.split_once(':') {
+        Some((repo, slug)) if !repo.is_empty() && !slug.is_empty() => {
+            Ok(format!("{repo}:{}", programme_slug(slug)?))
+        }
+        _ => Err(format!("--from {text}: expected <repo>:<slug>")),
+    }
 }
 
 /// `--since` of `report runs`: a date (`2026-11-08`, read as UTC
@@ -2339,6 +2349,17 @@ mod tests {
     }
 
     #[test]
+    fn next_from_reduces_the_slug_half() {
+        assert_eq!(
+            programme_from("alpha:docs/programmes/p/").as_deref(),
+            Ok("alpha:p")
+        );
+        assert_eq!(programme_from("alpha:p").as_deref(), Ok("alpha:p"));
+        assert!(programme_from("alpha:a/b").is_err());
+        assert!(programme_from("alpha").is_err());
+    }
+
+    #[test]
     fn a_programme_path_reduces_to_its_slug_and_other_paths_are_refused() {
         for (given, slug) in [
             ("p", "p"),
@@ -2346,6 +2367,7 @@ mod tests {
             ("docs/programmes/p/", "p"),
             ("/r/alpha/docs/programmes/p", "p"),
             ("./docs/programmes/p", "p"),
+            ("a/docs/programmes/p", "p"),
         ] {
             assert_eq!(programme_slug(given).as_deref(), Ok(slug), "{given}");
         }
@@ -2359,6 +2381,7 @@ mod tests {
             "docs/programmes/",
             "docs/programmes/..",
             "docs/programmes//x",
+            "docs/programmes/x/y",
             "docs/programmes/x/map.md",
             "/",
         ] {

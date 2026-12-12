@@ -40,7 +40,7 @@ all see the reduced slug, so one ticket has one claim key.
 `cargo test -p relais programme_claims` and the cli unit test; `cargo clippy`. Observable checks (input → expected): `claim docs/programmes/x t08` → claim key `x`, exit 0; `claim /abs/docs/programmes/x/ t08` → key `x`; `claim x t08` from a second session after the path claim → exit 3, one claim file; `claim a/b t08`, `claim ..`, `claim ''` → exit 2, no file written.
 The claim output (text and `--json`) names the reduced slug. The `--help` text of each slug argument mentions the path form and wraps at 80 columns.
 Fog: an already-written path-keyed claim file is left to expire; none is
-migrated.
+migrated; `next --from <repo>:<slug>` reduces its slug half the same way.
 
 ## Code review
 
