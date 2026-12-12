@@ -180,7 +180,6 @@ impl Reaped {
             .count()
     }
 
-    /// True when a gate read UNKNOWN or a removal failed.
     /// True when the pass could not look (an UNKNOWN note) at all.
     pub fn note_is_unknown(&self) -> bool {
         self.note
@@ -188,6 +187,7 @@ impl Reaped {
             .is_some_and(|note| note.starts_with("UNKNOWN"))
     }
 
+    /// True when a gate read UNKNOWN or a removal failed.
     pub fn troubled(&self) -> bool {
         self.entries
             .iter()

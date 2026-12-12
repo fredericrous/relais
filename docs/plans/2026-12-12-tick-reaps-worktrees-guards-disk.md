@@ -241,7 +241,7 @@ every gate below passes; otherwise it is kept and the reason is logged.
   the pid is alive, and a missing script is a skip.
 - A piloted run:
   - `RELAIS_DISK_FLOOR_GIB=10000 relais programme tick --dry-run` (the built
-    binary) prints the `disk low` line and `would` nothing;
+    binary) prints the `disk low` line, launches nothing and lists `would remove` lines;
   - `relais programme reap --all --dry-run` lists would-remove and kept
     lines against the real worktrees.
 - Before the push, `cargo clippy` and the greengate pre-commit gate.
