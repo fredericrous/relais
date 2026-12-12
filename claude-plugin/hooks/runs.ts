@@ -420,10 +420,9 @@ async function drain(fx: Fx, store: Store, child: Child, stream: any) {
     const carry = { out: '', err: '' }
     let step = await stream.next()
     while (!step.done) {
-      // The `process.spawn` hook folds the chunks of a child it claimed; one
-      // spawned where the hook does not run (a successor launched from inside
-      // its predecessor's hook frame) would otherwise be read by no one, and
-      // its outcome would never reach the model.
+      // The `process.spawn` hook folds the chunks of a child it claimed. A
+      // child it did not claim would be read by no one (hypothesis, not proved:
+      // a successor launched from inside its predecessor's hook frame, f74).
       if (!child.hooked) await onChunk(fx, store, child, carry, step.value)
       step = await stream.next()
     }
@@ -646,7 +645,7 @@ export function summaryText(summary: unknown): string {
 
 // The outcome a relais exit code names (`exit_code` in cli/outcome.rs): what a
 // child that exited with no `done` line still tells the model.
-const EXIT_OUTCOME: Record<number, string> = { 3: 'blocked', 4: 'failed', 6: 'interrupted', 7: 'cancelled', 8: 'needs_decision', 9: 'needs_review' }
+const EXIT_OUTCOME: Record<number, string> = { 3: 'blocked', 4: 'failed', 5: 'budget_exhausted', 6: 'interrupted', 7: 'cancelled', 8: 'needs_decision', 9: 'needs_review' }
 
 // A child that exited with its run still live was cut off. One that exited
 // without a `done` line at all (a panic, a refusal before the protocol was
@@ -659,7 +658,7 @@ function endUnfinished(store: Store, child: Child, code: number | null, now: num
     const tail = (child.stderrTail ?? []).join('\n')
     store.verdicts.push(
       [
-        `${exited} without an outcome. Nothing was accepted.`,
+        `${exited} without ${named ? 'a `done` line' : 'an outcome'}. Nothing was accepted.`,
         // A code that names an outcome means the run reached one: its reason is in the ledger.
         named ? `The run ended ${named}; read its reason with mcp__relais__status.` : '',
         tail ? `Its last output:\n${tail}` : '',

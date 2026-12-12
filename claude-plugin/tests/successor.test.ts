@@ -317,6 +317,6 @@ test('a successor that exits 9 with no done line tells the model it needed revie
   await engine.clock.advance(200)
   await settle(engine)
   const prompts = engine.calls.prompts.map((p: any) => p.text).join('\n')
-  expect(prompts).toContain('code 9 (needs_review)')
+  expect(prompts).toContain('code 9 (needs_review) without a `done` line')
   expect(prompts).toContain('reviewer could not be launched')
 })

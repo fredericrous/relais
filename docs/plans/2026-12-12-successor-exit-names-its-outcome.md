@@ -17,7 +17,7 @@ of the successor's lines (events, stderr, `done`) reached the model.
 ## Approach
 
 - The plugin's `endUnfinished` names the outcome a known exit code stands for
-  (3 blocked, 4 failed, 6 interrupted, 7 cancelled, 8 needs_decision,
+  (3 blocked, 4 failed, 5 budget_exhausted, 6 interrupted, 7 cancelled, 8 needs_decision,
   9 needs_review), tells the model to read the reason with
   `mcp__relais__status`, and ends the pane's run in that state, not
   `interrupted`.
@@ -31,9 +31,15 @@ of the successor's lines (events, stderr, `done`) reached the model.
 
 ## Verification
 
-- Test: a successor that ends 9 with no `done` line gives a prompt naming
-  `code 9 (needs_review)` with its last output.
-- `claude plugin test` in `claude-plugin/`.
+- Test `a successor that exits 9 with no done line tells the model it needed
+  review` (`successor.test.ts`): the prompt reads `code 9 (needs_review)
+  without a done line` and carries the last stderr line; it was red before
+  (`without an outcome. Nothing was accepted.` only).
+- `claude plugin test` in `claude-plugin/`: 629 tests pass on the last run; earlier runs had one red, a 5000 ms
+  timeout in an unrelated test (`10,000 seeded task starts…`, and on another
+  run `all-dim rows…`); no other failure.
+- The `drain` fallback has no test: the test engine always routes the spawn
+  through the hook. It is a guard whose cause is a hypothesis.
 
 ## Code review
 
