@@ -8,6 +8,10 @@ missing here.
 
 ## Unreleased
 
+## v0.111.0
+
+relais reads greentopo's `--json` error message where greentopo 4.0.0 writes it. When `greentopo resolve --json` fails (exit 1, 2 or 3), greentopo 4.x puts its one-line error document on stderr and leaves stdout empty. relais used to read only stdout, so it reported `unparseable output: ""`. It now reads the document from stderr first, then from stdout (greentopo 3.x), then takes the first stderr line (a usage error is plain text there). Any exit other than 0 and 4–7 is reported as a failure, never as a verdict. Its exit code is the process's own, and greentopo's text in the message is cut to 200 characters with control characters escaped.
+
 ## v0.110.0
 
 `relais programme drive` now finishes half-done tickets before it starts new ones, and gives event runs a fairer cap. A pass with an `ended` or `held` event left without a model run (over the cap, or in network or disk backoff) launches no ready ticket for that programme and says why: `held back launches: N ended/held ticket(s) wait for their event run`. Pending events run in the order ended, held, drained, relay and waiting, then done, so a judgement is never stuck behind closure folds. The cap is split by kind: `done` runs (the small model) get their own 6 a pass and 200 a day, counted over `done` entries only, while judgement runs (every other kind, the root relay and wait runs included) keep 3 a pass but now get 60 a day instead of 20, counted over the other entries. The `over the run cap` line is said once per event per day for a programme (kept in `capped.txt` under its drive state directory), not on every pass.
