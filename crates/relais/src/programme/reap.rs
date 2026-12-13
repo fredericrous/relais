@@ -233,6 +233,27 @@ fn real(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
+/// `path` canonicalized through its longest existing ancestor, the rest
+/// appended as written: a process cwd that is gone, or not readable, still
+/// gets the canonical spelling of where it was (Windows `\\?\` and long
+/// names, macOS `/private`), so it compares with a canonical root.
+fn real_through_ancestor(path: &Path) -> PathBuf {
+    let mut tail = Vec::new();
+    let mut base = path;
+    loop {
+        if let Ok(found) = std::fs::canonicalize(base) {
+            return tail.iter().rev().fold(found, |acc, part| acc.join(part));
+        }
+        match (base.parent(), base.file_name()) {
+            (Some(parent), Some(name)) => {
+                tail.push(name.to_owned());
+                base = parent;
+            }
+            _ => return path.to_path_buf(),
+        }
+    }
+}
+
 fn now_secs() -> f64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -276,14 +297,13 @@ fn busy_pids(runner: &dyn Runner, cwd: &Path) -> Result<Vec<(u32, PathBuf)>, Str
 }
 
 /// The first process whose working directory is under `path`. Both sides
-/// are canonicalized, and the raw paths are compared too: a cwd that cannot
-/// be canonicalized (gone, or unreadable) keeps its raw spelling, which on
-/// Windows never prefixes the `\\?\` form of the canonical root.
+/// are canonicalized (the cwd through its longest existing ancestor), and
+/// the raw paths are compared too.
 fn inside(table: &[(u32, PathBuf)], path: &Path) -> Option<u32> {
     let root = real(path);
     table
         .iter()
-        .find(|(_, cwd)| real(cwd).starts_with(&root) || cwd.starts_with(path))
+        .find(|(_, cwd)| real_through_ancestor(cwd).starts_with(&root) || cwd.starts_with(path))
         .map(|(pid, _)| *pid)
 }
 
@@ -769,6 +789,18 @@ mod tests {
             }
             Real.run(program, args, cwd, wall)
         }
+    }
+
+    #[test]
+    fn a_gone_cwd_takes_the_canonical_spelling_of_its_existing_ancestor() {
+        let fixture = world("ancestor");
+        let path = fixture.worktree("t1");
+        let gone = path.join("gone/deeper");
+        assert_eq!(
+            real_through_ancestor(&gone),
+            real(&path).join("gone").join("deeper")
+        );
+        assert_eq!(inside(&[(7, gone)], &path), Some(7));
     }
 
     fn only(reaped: &Reaped) -> &Verdict {
