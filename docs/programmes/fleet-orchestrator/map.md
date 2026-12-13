@@ -60,7 +60,7 @@ ADR-0092's "starting a programme is the person's call".
 
 ## Handoff
 
-2026-12-12, drained: nothing runs; nothing is ready except t44, which only its
+2026-12-13, drained: nothing runs; nothing is ready except t44, which only its
 Handoff holds (f106). Two tickets are open, both held; the rest are closed.
 
 Closed: t01 to t10, t13, t16, t21, t23, t26 to t43. Dropped
