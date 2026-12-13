@@ -171,8 +171,7 @@ fn states_line(log: &str) -> Option<Vec<(String, String)>> {
     let line = log
         .lines()
         .map(strip_ansi)
-        .filter(|l| l.trim_start().starts_with(STATES_PREFIX))
-        .next_back()?;
+        .rfind(|l| l.trim_start().starts_with(STATES_PREFIX))?;
     let json = line.trim_start().strip_prefix(STATES_PREFIX)?;
     let map: BTreeMap<String, String> = serde_json::from_str(json).ok()?;
     Some(map.into_iter().collect())
