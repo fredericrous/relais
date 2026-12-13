@@ -473,8 +473,7 @@ fn pass(
     } = claim_target_read(gate, slug, Some(dir), &store, now, args.fetch)?;
     let status = map.status();
     if let Some(reason) = skip_reason(&map, paused.as_ref(), &source, slug) {
-        // The fold's own merge pauses the map before the next pass: a pass
-        // skipped for a pause still reads the fold answers (f116).
+        // A pause still reads fold answers: the fold's merge paused it (f116).
         if let (Some(held), false) = (paused.as_ref(), args.dry_run) {
             read_drift_while_paused(&state_dir, &state.key.repo_key, slug, &map, held);
         }
