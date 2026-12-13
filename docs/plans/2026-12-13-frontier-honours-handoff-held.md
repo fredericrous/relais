@@ -46,10 +46,10 @@ ticket's own `## Handoff` keep it off the frontier.
   `Held` variant (serialized `"held"`), covered by a `status --json` test;
   existing `Ticket` test literals get `handoff_held: None`.
 - Output: `relais programme frontier` and `status` print a line per
-  Handoff-held ticket, `<id> held (handoff): <reason>`, with the next step
-  (remove the `held:` line from its `## Handoff`); plain text, same without a
+  Handoff-held ticket, `<id> held (handoff): <reason>` (frontier: stderr; status: stdout;
+  lifting a hold means removing the `held:` line, said in the Resolution); plain text, same without a
   TTY; the reason is cut to its first line, control characters dropped,
-  about 60 characters. The frontier's exit code is unchanged.
+  at most 50 characters. The frontier's exit code is unchanged.
 - Tests: parse (held / no section / held outside Handoff / inside a code
   fence / empty reason / case / CRLF); standings (`blocked_by=[]` + `held: X`
   gives `Held("X")`, absent from `ready`; blocked wins; closed unaffected;

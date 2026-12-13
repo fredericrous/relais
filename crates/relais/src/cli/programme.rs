@@ -446,7 +446,11 @@ pub(crate) fn show_command(
         .values()
         .filter_map(|t| match &standings[&t.id] {
             Standing::Held(reason) => Some((t, reason)),
-            _ => None,
+            Standing::Frontier
+            | Standing::Blocked(_)
+            | Standing::InFlight { .. }
+            | Standing::Closed
+            | Standing::OutOfScope => None,
         })
         .collect();
     let (decisions, map_notes) = decisions_view(&programme);
