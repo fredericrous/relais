@@ -162,6 +162,7 @@ code:
 - The check refuses a `model_floor` other than haiku, sonnet or opus, and a `budget_downshift` other than never, on the line that sets it.
 - A map may name its goals, non-goals and stop conditions by id in an optional `## Goal anchor`; the check reports an item without an id, a repeated id and an anchor with no goal, each on its line, and a map without the anchor checks as before.
 - On a map with a goal anchor, the check refuses an open ticket that serves no goal, and any ticket whose `serves` names an id the anchor lacks or a non-goal or stop condition; a ticket carrying `serves` on a map without the anchor is refused.
+- On a map with a goal anchor, a closure's fold ends with a `drift: serves|widens|contradicts` line; each fold answer is read once, a `contradicts` is appended as `drift_contradicts` and paged, and a fold with no drift line as `drift_missing`. When no pause is on the map, the drive starts no ticket until a pass sees any `pause`, which releases the hold; a pass skipped for a pause still reads the fold answers.
 - A ticket session's plan copies the goals its ticket serves and its `invariant`, and its plan and implementation reviews judge each step against them.
 - A session started empty is told the ready tickets.
 - A programme map that does not follow the layout is reported, never silently read.

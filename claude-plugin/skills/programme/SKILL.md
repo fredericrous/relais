@@ -266,6 +266,17 @@ One pass, under the programme's drive lock (a busy lock skips the pass):
   run is appended as `ticket_held` to
   `<state>/orchestrator/events.jsonl`, the file the notifier reads to page
   the person;
+- on a map with a `## Goal anchor`, the fold judges the closed ticket against
+  it and ends its answer with `drift: serves|widens|contradicts — <line>`.
+  `widens` files a `grilling` ticket the widening follow-ups wait on;
+  `contradicts` files a `mode = "hitl"` decision ticket and sets the map's
+  `pause` until it closes, in the fold's PR. The next pass appends
+  `drift_contradicts` to `events.jsonl` and the notifier pages `PAUSED`, or
+  `HELD` when no pause is seen; a fold with no drift line is recorded as
+  `drift_missing`. When no pause
+  landed, the drive starts nothing: any `pause` on the map releases that
+  hold, so a person who judges the verdict wrong adds a pause, then removes
+  it;
 - a pass removes the worktree of a closed ticket with no session at work
   (`prog/<slug>/<id>`) once its work is on `origin/<base>`: a clean tree, no
   process inside, never `--force`; a probe that cannot answer keeps it
