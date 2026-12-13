@@ -184,6 +184,10 @@ ticket here until it is resolved or moved into a programme of its own.
   `start_failed`, `finish`). No behaviour change. Two checks were skipped and
   are filed as f139 (the disk-full warning has no test) and f123 (no byte
   comparison with the old binary).
+- [f123](f123-drive-extraction-binary-comparison.md) (closed 2026-12-13, #991):
+  the old and new drive binaries give the same exit code, stdout and stderr on
+  16 fixture drive paths, so no fix is filed. The interrupted pass and the busy
+  lock were not compared; existing tests cover both.
 - [f70](f70-ticket-demand-wait-measure.md) (2026-12-13, closed, #930): the
   ticket wait cannot be measured from retained data (no per-pass capacity
   answers, no claim-time pair), so ADR-0017 stays unchanged, with no evidence
