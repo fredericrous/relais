@@ -72,6 +72,7 @@ impl ClaudeCode {
             args.push("--model".into());
             args.push(model.into());
         }
+        args.extend(NO_MCP_SERVERS.iter().map(|arg| (*arg).into()));
         args
     }
 
@@ -220,8 +221,20 @@ fn resume_argv(program: &Path, resume: &Resume) -> Vec<std::ffi::OsString> {
         args.push("--model".into());
         args.push(model.into());
     }
+    args.extend(NO_MCP_SERVERS.iter().map(|arg| (*arg).into()));
     args
 }
+
+/// The MCP servers a headless run may load: none. A run that inherits the
+/// user's global config starts every server in it (chrome-devtools and
+/// chrome-live each start a Chrome-driving process), and a ticket or model run
+/// has no use for them; 185 such processes loaded a 12-core machine to a load
+/// of about 665 on 2026-12-13.
+const NO_MCP_SERVERS: [&str; 3] = [
+    "--strict-mcp-config",
+    "--mcp-config",
+    r#"{"mcpServers":{}}"#,
+];
 
 /// What [`ClaudeCode::resume`] resumes, and where its output goes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -396,6 +409,42 @@ mod tests {
             output_stem: PathBuf::from("/tmp/s-1"),
             model: model.map(str::to_string),
         }
+    }
+
+    #[test]
+    fn a_launch_loads_no_mcp_servers_from_the_global_config() {
+        let launch = Launch {
+            session: "s-1".into(),
+            driver: "d-1".into(),
+            name: "follow-ups/t1".into(),
+            cwd: PathBuf::from("/tmp"),
+            brief: "do it".into(),
+            model: None,
+            budget_cap: None,
+            permission_mode: "bypassPermissions".into(),
+            result_file: PathBuf::from("/tmp/s-1.json"),
+        };
+        let argv = ClaudeCode {
+            program: PathBuf::from("claude"),
+        }
+        .session_args(&launch);
+        let at = argv
+            .iter()
+            .position(|arg| arg == "--strict-mcp-config")
+            .expect("--strict-mcp-config");
+        assert_eq!(argv[at + 1], "--mcp-config");
+        assert_eq!(argv[at + 2], r#"{"mcpServers":{}}"#);
+    }
+
+    #[test]
+    fn a_resume_loads_no_mcp_servers_from_the_global_config() {
+        let argv = resume_argv(Path::new("claude"), &resume_on(None));
+        let at = argv
+            .iter()
+            .position(|arg| arg == "--strict-mcp-config")
+            .expect("--strict-mcp-config");
+        assert_eq!(argv[at + 1], "--mcp-config");
+        assert_eq!(argv[at + 2], r#"{"mcpServers":{}}"#);
     }
 
     #[test]
