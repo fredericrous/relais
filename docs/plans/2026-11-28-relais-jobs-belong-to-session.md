@@ -1,7 +1,7 @@
 ---
 status: active
 branch: fix/hsa-t24-relais-job-session
-repos: [relais, greengate]
+repos: [relais, amont]
 adrs: []
 plan-id: p-01M8H30RWXW4Q61YH0FMPZ17C5
 ---
