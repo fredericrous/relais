@@ -607,6 +607,8 @@ fn names_ticket(line: &str, key: &str) -> bool {
 /// The ids that a local branch or an `origin` remote-tracking branch named
 /// `prog/<slug>/<id>` works, each with the latest committer date (Unix
 /// seconds) among its refs.
+/// Each ref and the default branch are read as commit ids once, so a branch
+/// that moves during the listing is judged on one tip.
 fn branch_tips(
     gate: &Gate,
     repo: &Path,
@@ -619,19 +621,31 @@ fn branch_tips(
         repo,
         &[
             "for-each-ref",
-            "--format=%(refname)\t%(committerdate:unix)",
+            "--format=%(refname)\t%(objectname)\t%(committerdate:unix)",
             &local,
             &remote,
         ],
     )?;
-    let base = origin_default(gate, repo)?;
+    let base = match origin_default(gate, repo)? {
+        // a base that does not resolve keeps every branch held
+        Some(base) => answered(git_stdout(
+            gate,
+            repo,
+            &["rev-parse", "--verify", "-q", &format!("{base}^{{commit}}")],
+        ))?
+        .map(|id| id.trim().to_string())
+        .filter(|id| !id.is_empty()),
+        None => None,
+    };
     let mut tips: BTreeMap<String, i64> = BTreeMap::new();
     for line in printed.lines() {
-        let Some((name, date)) = line.split_once('\t') else {
+        let mut fields = line.splitn(3, '\t');
+        let (Some(name), Some(tip), Some(date)) = (fields.next(), fields.next(), fields.next())
+        else {
             continue;
         };
         if let Some(base) = &base {
-            if branch_is_merged(gate, repo, base, name)? {
+            if branch_is_merged(gate, repo, base, tip)? {
                 continue; // its work is on the default branch: it holds nothing
             }
         }
@@ -654,32 +668,43 @@ fn branch_tips(
     Ok(tips)
 }
 
-/// Whether the branch `rev` carries commits of its own whose work `base`
-/// already holds: merging it into `base` changes nothing, as after a squash or
-/// rebase merge (another sha). A branch with no commit of its own
-/// is a fresh claim, not a merged one.
-// holds-until: claims or `gh` tell a branch merged by merge commit or
-// fast-forward (its tip is on `base`) from a fresh claim.
+/// Whether the branch whose tip is the commit `tip` is merged into the
+/// default branch whose tip is the commit `base`, in one of two cases:
+///
+/// - it carries commits of its own whose work `base` already holds: merging
+///   it into `base` changes nothing, as after a squash or rebase merge
+///   (another sha);
+/// - it carries no commit of its own and its tip is on `base` but off its
+///   first-parent history: it came in as the second parent of a merge commit.
+///
+/// A tip that is `base`'s tip or on its first-parent history is a fresh
+/// claim, cut from the default branch: not merged.
+// holds-until: claims or `gh` tell a branch merged by fast-forward (its tip
+// is on `base`'s first-parent history) from a fresh claim.
 /// Offline: git alone, no `gh`. A git
-/// too old for `merge-tree --write-tree`, or a conflict, reads as not merged.
+/// too old for `merge-tree --write-tree`, a conflict, or any git failure reads
+/// as not merged.
 fn branch_is_merged(
     gate: &Gate,
     repo: &Path,
     base: &str,
-    rev: &str,
+    tip: &str,
 ) -> Result<bool, ProgrammeError> {
     let ahead = answered(git_stdout(
         gate,
         repo,
-        &["rev-list", "--count", &format!("{base}..{rev}")],
+        &["rev-list", "--count", &format!("{base}..{tip}")],
     ))?;
-    if !ahead.is_some_and(|n| n.trim().parse::<u64>().is_ok_and(|n| n > 0)) {
+    let Some(ahead) = ahead.and_then(|n| n.trim().parse::<u64>().ok()) else {
         return Ok(false);
+    };
+    if ahead == 0 {
+        return merged_as_second_parent(gate, repo, base, tip);
     }
     let merged = answered(git_stdout(
         gate,
         repo,
-        &["merge-tree", "--write-tree", base, rev],
+        &["merge-tree", "--write-tree", base, tip],
     ))?;
     let tree = answered(git_stdout(
         gate,
@@ -688,6 +713,40 @@ fn branch_is_merged(
     ))?;
     Ok(matches!((merged, tree), (Some(m), Some(t))
         if m.lines().next().map(str::trim) == Some(t.trim())))
+}
+
+/// Whether `tip`, an ancestor of `base`, lies off `base`'s first-parent
+/// history. The first-parent walk from `base` stops at the first commit `tip`
+/// reaches, so the first parent of the last commit it prints is `tip` exactly
+/// when `tip` is on that history. No commit printed (`tip` is `base`), a git
+/// failure, or an unreadable answer reads as not merged.
+fn merged_as_second_parent(
+    gate: &Gate,
+    repo: &Path,
+    base: &str,
+    tip: &str,
+) -> Result<bool, ProgrammeError> {
+    let walked = answered(git_stdout(
+        gate,
+        repo,
+        &[
+            "log",
+            "--first-parent",
+            "--format=%P",
+            &format!("{tip}..{base}"),
+        ],
+    ))?;
+    let Some(walked) = walked else {
+        return Ok(false);
+    };
+    let Some(parent) = walked
+        .lines()
+        .last() // a root commit prints an empty line: not merged
+        .and_then(|line| line.split_whitespace().next())
+    else {
+        return Ok(false);
+    };
+    Ok(parent != tip.trim())
 }
 
 /// Where a programme is read from.

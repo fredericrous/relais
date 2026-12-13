@@ -66,7 +66,7 @@ A known limit, accepted: a ticket branch cut from another branch's commit rather
 
 ## Phases
 
-- [ ] Phase 1 — the first-parent case and its test: `crates/relais/src/programme/load.rs`, `crates/relais/tests/it/programme_cli.rs`, `changes/f82-merge-commit-prog-branch-released.md`, `docs/SPEC.md`, `docs/programmes/follow-ups/f82-merge-commit-prog-branch-holds-ticket.md`
+- [x] Phase 1 — the first-parent case and its test: `crates/relais/src/programme/load.rs`, `crates/relais/tests/it/programme_cli.rs`, `changes/f82-merge-commit-prog-branch-released.md`, `docs/SPEC.md`, `docs/programmes/follow-ups/f82-merge-commit-prog-branch-holds-ticket.md`
 
 ## Verification
 
