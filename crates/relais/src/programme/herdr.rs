@@ -792,6 +792,13 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn a_blank_answer_with_exit_zero_is_success() {
+        let (cli, _dir) = script_cli("printf '\\n  \\n'");
+        assert_eq!(cli.call(&["pane", "run", "w1:p1", "x"]), Ok(Value::Null));
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn an_empty_answer_with_a_failing_exit_is_an_error() {
         let (cli, _dir) = script_cli("exit 1");
         let cause = cli.call(&["pane", "run", "w1:p1", "x"]).unwrap_err();

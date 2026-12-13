@@ -20,4 +20,4 @@ this covers every subcommand alike. Tests: a fake herdr script exits 0 with
 empty stdout (`Ok(Null)`); exits 1 with empty stdout (`Err`).
 
 ## Verification
-`cargo test -p relais herdr`.
+`cargo test -p relais --lib herdr`, all pass: `exit 0` gives `Ok(Null)`; blank output with exit 0 gives `Ok(Null)`; `exit 1` gives an `Err` containing "failed"; `echo oops` gives an `Err` containing "answered no JSON".
