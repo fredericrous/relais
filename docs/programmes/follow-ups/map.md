@@ -194,6 +194,18 @@ ticket here until it is resolved or moved into a programme of its own.
   that serves no goal. The drift line and the tripwire are f116 and f117;
   anchoring agents-many-nodes (homelab t25) and blue-factory (blue-factory
   follow-ups f01) wait for a release carrying f73.
+- [f88](f88-size-tree-gate-on-untouched-files.md) (2026-12-12, closed, #868):
+  the `greenspotter-size-tree` gate reads the whole committed tree, so it
+  printed 13 group findings on origin/main and no file finding. Those are
+  answered with `holds-until: 2027-03-31` waivers on line 1 of each entry
+  file, and the gate is unchanged (ADR-0089). Filed f133 for the renewal and
+  f134 for the unrun over-limit push case.
+- [f133](f133-size-tree-waivers-renewal.md) (2026-12-13, open): renew or
+  split the 13 size-tree waivers before they lapse on 2027-03-31; the
+  relais-modularise programme owns it, with no ticket there yet.
+- [f134](f134-over-limit-growth-push-fails.md) (2026-12-13, open): f88 says
+  a push adding lines to an over-limit file still fails. Its session did not
+  run that case; check it on a throwaway staged change.
 
 ## Handoff
 
