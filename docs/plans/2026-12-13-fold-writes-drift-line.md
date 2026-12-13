@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f116-fold-writes-drift-line
 repos: [relais]
 adrs: []
@@ -84,5 +84,13 @@ On a map with a `## Goal anchor`, the fold's model run judges the closed ticket 
 - A fold run with no `DONE`/`HELD` line counts as failed (`run_failed`) and is retried, so its drift line is not read; only cleanly ended runs are.
 - Implementation review: the page and digest say `HELD`, not `PAUSED`, when no pause is seen; the paused-pass read reports lock and store errors on stderr; `drift::read` branches on a `Finding` enum.
 - Carried tui findings implemented: page line cut at 160 with `...`, digest `drift` line with the reason cut at 80, `unchecked` section, hold stderr line naming the release.
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes, Delta approve-with-changes, final Delta approve; fixed: paused-pass errors reported, dry-run and live tests, page row wording, plan text, undriven-map guard, feature Rule; 91k+61k+39k tokens.
+- backend (sonnet): approve-with-changes, Delta approve; fixed: live-pass and paused-pass tests, swallowed errors, "no pause seen" wording; 43k+32k.
+- lang:rust (sonnet): approve-with-changes, Delta approve; fixed: `Finding` enum, `ticket_of`, visibility; deliberate: `push_str(&format!)` kept, as in the rest of notify.rs; 41k+27k.
+- unix (sonnet): approve-with-changes, Delta approve; deliberate: a paused pass's store-write failure stays on stderr (no report step), a held pass exits 0 (changelog says so); 42k+27k.
+- tui (sonnet): approve-with-changes, Delta approve; fixed: `HELD` vs `PAUSED`, two-line held message, release steps on the page, `drift_missing` wording; 38k+27k.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=c4f6fb40f73a -->
