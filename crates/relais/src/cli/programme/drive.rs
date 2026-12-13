@@ -412,14 +412,24 @@ fn read_drift_while_paused(
         anchored: doc.goal_anchor.is_some(),
         until: Some(&held.until),
     };
-    let lock_path = drive::lock_path(state_dir, repo_key, map.slug);
-    let Ok(Some(_lock)) = LockFile::try_acquire_private(&lock_path) else {
-        return;
+    let say = |what: &str, path: &Path, error: std::io::Error| {
+        eprintln!(
+            "relais: {slug}: could not {what} {}: {error}",
+            path.display()
+        );
     };
-    let own_dir = drive::programme_dir(state_dir, repo_key, map.slug);
+    let lock_path = drive::lock_path(state_dir, repo_key, slug);
+    // A busy lock is another pass, which reads the answers itself.
+    let _lock = match LockFile::try_acquire_private(&lock_path) {
+        Ok(Some(lock)) => lock,
+        Ok(None) => return,
+        Err(error) => return say("lock", &lock_path, error),
+    };
+    let own_dir = drive::programme_dir(state_dir, repo_key, slug);
     let store_path = own_dir.join("events.json");
-    let Ok(mut store) = Store::read(&store_path) else {
-        return;
+    let mut store = match Store::read(&store_path) {
+        Ok(store) => store,
+        Err(error) => return say("read", &store_path, error),
     };
     let read = drift::read(
         &mut store,
@@ -429,15 +439,11 @@ fn read_drift_while_paused(
         &drift::Events(state_dir),
     );
     for line in read.lines.iter().chain(&read.warnings) {
-        eprintln!("relais: {}: {line}", map.slug);
+        eprintln!("relais: {slug}: {line}");
     }
     if read.changed {
         if let Err(error) = store.write(&store_path) {
-            eprintln!(
-                "relais: {}: could not write {}: {error}",
-                map.slug,
-                store_path.display()
-            );
+            say("write", &store_path, error);
         }
     }
 }
@@ -563,11 +569,12 @@ impl Pass<'_> {
         let waiting = self.events_waiting_for_a_run();
         let drift_held = drift::holding(&self.events);
         if !drift_held.is_empty() {
-            let line = drift::held_line(self.slug, &drift_held);
-            if !self.dry_run {
-                eprintln!("relais: {}: {line}", self.slug);
+            for line in drift::held_lines(self.slug, &drift_held) {
+                if !self.dry_run {
+                    eprintln!("relais: {}: {line}", self.slug);
+                }
+                self.report.say(line);
             }
-            self.report.say(line);
         } else if waiting == 0 {
             self.start_ready()?;
         } else if !self.ready.is_empty() {
@@ -2669,29 +2676,35 @@ mod tests {
         }
     }
 
-    /// The commands a dry-run pass asks for, its store holding one fold run
-    /// whose `drift_hold` is `held`, and what it reported.
-    fn drift_pass(name: &str, held: bool) -> (Vec<String>, Vec<String>) {
-        let temp = greenlift_core::test_support::short_temp_dir(name);
-        let state = temp.to_path_buf();
+    /// A started fold run of `t9`, its answer on disk under `runs`.
+    fn fold_run(runs: &Path, answer: &str) -> Entry {
+        std::fs::create_dir_all(runs).unwrap();
+        let result =
+            json!({"type": "result", "is_error": false, "session_id": "r1", "result": answer});
+        std::fs::write(record::result_path(runs, "r1"), result.to_string()).unwrap();
+        let mut fold = entry(1, 0);
+        fold.session = "r1".into();
+        fold.ticket = Some("t9".into());
+        fold
+    }
+
+    /// The commands one pass asks for with `fold` in its store (`t1` ready),
+    /// what it reported, and its store after.
+    fn drift_pass(state: &Path, fold: Entry, dry_run: bool) -> (Vec<String>, Vec<String>, Store) {
         let relais = ReadyOne(RefCell::new(Vec::new()));
         let interrupted = || false;
         let mut report = Report::default();
         let gate = relais::programme::gitgate::Gate::new(1);
         let mut events = Store::default();
-        let mut fold = entry(1, 0);
-        fold.ticket = Some("t9".into());
-        fold.drift_said = true;
-        fold.drift_hold = held;
         events.events.insert("done:t9".into(), fold);
         let mut pass = Pass {
             gate: &gate,
             repo: "alpha".to_string(),
             slug: "p",
-            dry_run: true,
+            dry_run,
             relais: &relais,
             interrupted: &interrupted,
-            state_dir: state.clone(),
+            state_dir: state.to_path_buf(),
             own_dir: state.join("own"),
             store_path: state.join("events.json"),
             events,
@@ -2716,31 +2729,85 @@ mod tests {
             budget: PassBudget::default(),
             report: &mut report,
         };
-        pass.steps(&state).expect("the pass runs");
+        pass.steps(state).expect("the pass runs");
         let said = pass.report.lines.clone();
-        (relais.0.into_inner(), said)
+        let store = pass.events.clone();
+        (relais.0.into_inner(), said, store)
+    }
+
+    fn drift_events(state: &Path) -> Vec<Value> {
+        std::fs::read_to_string(relais::programme::orchestrator::events_path(state))
+            .unwrap_or_default()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+
+    const HELD: &str = "drift: held: t9 contradicted the goal anchor, no pause seen";
+
+    #[test]
+    fn a_live_pass_reads_a_contradicts_answer_appends_it_and_starts_nothing() {
+        let temp = greenlift_core::test_support::short_temp_dir("drift-live");
+        let fold = fold_run(
+            &temp.join("own").join("runs"),
+            "drift: contradicts — builds a hold\nDONE 7",
+        );
+        let (calls, said, store) = drift_pass(&temp, fold, false);
+        assert!(!calls.contains(&"capacity".to_string()), "{calls:?}");
+        assert!(said.iter().any(|line| line == HELD), "{said:?}");
+        assert!(store.events["done:t9"].drift_hold && store.events["done:t9"].drift_said);
+        let events = drift_events(&temp);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["kind"], "drift_contradicts");
+        assert_eq!(events[0]["line"], "builds a hold");
     }
 
     #[test]
-    fn a_drift_hold_starts_nothing_and_without_it_the_ready_ticket_starts() {
-        let (calls, said) = drift_pass("drift-held", true);
-        assert!(!calls.contains(&"capacity".to_string()), "{calls:?}");
-        assert!(
-            said.iter()
-                .any(|line| line.starts_with("drift: p held: t9")),
-            "{said:?}"
-        );
-        let (calls, said) = drift_pass("drift-free", false);
+    fn a_dry_run_reads_no_drift_and_a_pass_without_a_hold_starts_the_ready_ticket() {
+        let temp = greenlift_core::test_support::short_temp_dir("drift-dry");
+        let runs = temp.join("own").join("runs");
+        let fold = fold_run(&runs, "drift: contradicts - x\nDONE 7");
+        let (calls, said, store) = drift_pass(&temp, fold, true);
+        assert!(drift_events(&temp).is_empty());
+        assert!(!store.events["done:t9"].drift_said);
         assert!(calls.contains(&"capacity".to_string()), "{calls:?}");
         assert!(
             said.iter().any(|line| line == "would launch t1"),
             "{said:?}"
         );
+        let mut held = fold_run(&runs, "DONE 7");
+        held.drift_said = true;
+        held.drift_hold = true;
+        let (calls, said, _) = drift_pass(&temp, held, true);
+        assert!(!calls.contains(&"capacity".to_string()), "{calls:?}");
+        assert!(said.iter().any(|line| line == HELD), "{said:?}");
+    }
+
+    #[test]
+    fn a_pass_skipped_for_a_pause_still_records_the_fold_answer_with_its_until() {
+        let temp = greenlift_core::test_support::short_temp_dir("drift-paused-pass");
+        let own = drive::programme_dir(&temp, "k", "p");
+        let mut store = Store::default();
+        let fold = fold_run(&own.join("runs"), "drift: contradicts - x\nDONE 7");
+        store.events.insert("done:t9".into(), fold);
+        store.write(&own.join("events.json")).unwrap();
+        let (doc, _) = relais::programme::parse::parse_map("## Destination\nx\n");
+        let held = relais::programme::pause::Held {
+            reason: "drift: x".into(),
+            until: "relais:p/d1".into(),
+            unreadable: None,
+        };
+        read_drift_while_paused(&temp, "k", "p", &doc, &held);
+        let events = drift_events(&temp);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["until"], "relais:p/d1");
+        let after = Store::read(&own.join("events.json")).unwrap();
+        assert!(after.events["done:t9"].drift_said);
+        assert!(!after.events["done:t9"].drift_hold);
     }
 
     #[test]
     fn settle_keeps_a_held_fold_run_past_its_week() {
-        let temp = greenlift_core::test_support::short_temp_dir("drift-settle");
         let mut store = Store::default();
         let mut held = entry(1, 0);
         held.drift_hold = true;
@@ -2752,7 +2819,6 @@ mod tests {
             .retain(|key, entry| retained(key, entry, &BTreeSet::new(), now));
         assert!(store.events.contains_key("held"));
         assert!(!store.events.contains_key("old"));
-        drop(temp);
     }
 
     /// Starts no process: keeps each brief it was handed.

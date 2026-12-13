@@ -271,8 +271,9 @@ One pass, under the programme's drive lock (a busy lock skips the pass):
   `widens` files a `grilling` ticket the widening follow-ups wait on;
   `contradicts` files a `mode = "hitl"` decision ticket and sets the map's
   `pause` until it closes, in the fold's PR. The next pass appends
-  `drift_contradicts` to `events.jsonl` and the notifier pages `PAUSED`; a
-  fold with no drift line is recorded as `drift_missing`. When no pause
+  `drift_contradicts` to `events.jsonl` and the notifier pages `PAUSED`, or
+  `HELD` when no pause is seen; a fold with no drift line is recorded as
+  `drift_missing`. When no pause
   landed, the drive starts nothing: any `pause` on the map releases that
   hold, so a person who judges the verdict wrong adds a pause, then removes
   it;

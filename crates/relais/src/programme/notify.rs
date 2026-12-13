@@ -335,7 +335,7 @@ pub struct DigestInput {
     /// From `session_given_up` lines.
     pub given_up: Vec<String>,
     /// From `drift_contradicts` lines: maps paused, or held, by a drift.
-    pub paused: Vec<String>,
+    pub drift: Vec<String>,
     /// From `drift_missing` lines: anchored folds with no drift line.
     pub unchecked: Vec<String>,
     /// From `kill_switch_tripped` lines.
@@ -375,7 +375,7 @@ pub fn digest_text(input: &DigestInput) -> String {
     section(&mut text, "closed", &input.closed);
     section(&mut text, "held", &input.held);
     section(&mut text, "given up", &input.given_up);
-    for (name, items) in [("paused", &input.paused), ("unchecked", &input.unchecked)] {
+    for (name, items) in [("drift", &input.drift), ("unchecked", &input.unchecked)] {
         if !items.is_empty() {
             section(&mut text, name, items);
         }
@@ -428,12 +428,20 @@ impl DigestInput {
                     field("session").unwrap_or_else(|| "?".into())
                 )),
                 Some("session_given_up") => self.given_up.push(named()),
-                Some("drift_contradicts") => self.paused.push(format!(
-                    "{} PAUSED: drift contradicts - {}",
+                Some("drift_contradicts") => self.drift.push(format!(
+                    "{} {}: drift contradicts - {}",
                     named(),
+                    if field("until").is_some() {
+                        "PAUSED"
+                    } else {
+                        "HELD, no pause"
+                    },
                     cut(&drift_line(event), DIGEST_LINE_MAX)
                 )),
-                Some("drift_missing") => self.unchecked.push(format!("{} no drift line", named())),
+                Some("drift_missing") => self.unchecked.push(format!(
+                    "{} no drift line; check the fold's answer",
+                    named()
+                )),
                 Some("kill_switch_tripped") => self.stops.push(format!(
                     "{} at {}",
                     field("source").unwrap_or_else(|| "?".into()),
@@ -498,14 +506,16 @@ fn drift_page(event: &Value, day: &str) -> Option<(String, String)> {
     let field = |name: &str| event.get(name).and_then(Value::as_str).map(clean);
     let programme = field("programme")?;
     let ticket = field("ticket")?;
-    let line = cut(&drift_line(event), PAGE_LINE_MAX);
-    let until = field("until").map_or_else(
-        || "HOLD, no pause landed: add a pause to its map to release".to_string(),
-        |until| format!("decide: {until}"),
-    );
-    let mut text = format!(
-        "PAUSED {programme} - drift contradicts the goal anchor\n{ticket}:\n{line}\n{until}"
-    );
+    let line = cut(&format!("{ticket}: {}", drift_line(event)), PAGE_LINE_MAX);
+    let mut text = match field("until") {
+        Some(until) => format!(
+            "PAUSED {programme} - drift contradicts the goal anchor\n{line}\ndecide: {until}"
+        ),
+        None => format!(
+            "HELD {programme} - drift contradicts the goal anchor, no pause seen\n{line}\n\
+add a pause to docs/programmes/{programme}/map.md, then remove it"
+        ),
+    };
     if let Some(run) = field("event") {
         text.push_str(&format!("\nclaude --resume {run}"));
     }
@@ -573,16 +583,20 @@ mod tests {
         assert_eq!(page.identity, "drift_contradicts p/t1 2026-12-08");
         assert_eq!(
             page.text,
-            "PAUSED p - drift contradicts the goal anchor\nt1:\nbuilds a hold\ndecide: relais:p/d1\nclaude --resume r1"
+            "PAUSED p - drift contradicts the goal anchor\nt1: builds a hold\ndecide: relais:p/d1\nclaude --resume r1"
         );
         let held = page_of(&drift("drift_contradicts", at, None, "x"), now()).expect("paged");
-        assert!(held.text.contains("HOLD, no pause landed"), "{}", held.text);
+        assert_eq!(
+            held.text,
+            "HELD p - drift contradicts the goal anchor, no pause seen\nt1: x\n\
+add a pause to docs/programmes/p/map.md, then remove it\nclaude --resume r1"
+        );
         let long = page_of(
             &drift("drift_contradicts", at, None, &"y".repeat(200)),
             now(),
         )
         .expect("paged");
-        let line = long.text.lines().nth(2).expect("line");
+        let line = long.text.lines().nth(1).expect("line");
         assert_eq!(line.chars().count(), PAGE_LINE_MAX);
         assert!(line.ends_with("..."));
         assert!(long.text.lines().all(|line| line.chars().count() <= 160));
@@ -597,14 +611,21 @@ mod tests {
             drift("drift_contradicts", at, None, "builds a hold"),
             drift("drift_missing", at, None, ""),
         ]);
+        digest.add_events(&[drift("drift_contradicts", at, Some("relais:p/d1"), "y")]);
         assert_eq!(
-            digest.paused,
-            ["p/t1 PAUSED: drift contradicts - builds a hold"]
+            digest.drift,
+            [
+                "p/t1 HELD, no pause: drift contradicts - builds a hold",
+                "p/t1 PAUSED: drift contradicts - y"
+            ]
         );
-        assert_eq!(digest.unchecked, ["p/t1 no drift line"]);
+        assert_eq!(
+            digest.unchecked,
+            ["p/t1 no drift line; check the fold's answer"]
+        );
         assert!(digest.held.is_empty() && digest.other.is_empty());
         let text = digest_text(&digest);
-        assert!(text.contains("paused (1): p/t1 PAUSED"), "{text}");
+        assert!(text.contains("drift (2): p/t1 HELD, no pause"), "{text}");
         assert!(text.contains("unchecked (1): p/t1 no drift line"), "{text}");
     }
 

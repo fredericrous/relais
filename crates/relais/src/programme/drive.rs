@@ -741,7 +741,8 @@ pub enum Drift {
 }
 
 impl Drift {
-    pub fn word(self) -> &'static str {
+    #[cfg(test)]
+    fn word(self) -> &'static str {
         match self {
             Self::Serves => "serves",
             Self::Widens => "widens",
@@ -775,7 +776,7 @@ pub fn parse_drift(answer: &str) -> Option<(Drift, String)> {
 }
 
 /// At most this many characters of a drift line travel in an event.
-pub const DRIFT_LINE_MAX: usize = 200;
+const DRIFT_LINE_MAX: usize = 200;
 
 /// `text` as one clean line: control characters dropped, whitespace runs
 /// collapsed to one space, at most [`DRIFT_LINE_MAX`] characters.

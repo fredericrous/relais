@@ -70,37 +70,20 @@ pub(super) fn read(
         let Some(answer) = clean_answer(runs_dir, &entry.session) else {
             continue;
         };
-        let ticket = entry.ticket.clone().unwrap_or_else(|| "?".into());
-        let line = match drive::parse_drift(&answer) {
-            Some((Drift::Contradicts, why)) => Some(json!({
-                "at": relais::programme::orchestrator::now_rfc3339(),
-                "kind": "drift_contradicts",
-                "programme": map.slug,
-                "ticket": ticket,
-                "line": why,
-                "until": map.until,
-                "event": entry.session,
-            })),
+        let ticket = ticket_of(entry).to_string();
+        let finding = match drive::parse_drift(&answer) {
+            Some((Drift::Contradicts, why)) => Some(Finding::Contradicts(why)),
             Some(_) => None,
-            None if map.anchored => Some(json!({
-                "at": relais::programme::orchestrator::now_rfc3339(),
-                "kind": "drift_missing",
-                "programme": map.slug,
-                "ticket": ticket,
-                "event": entry.session,
-            })),
+            None if map.anchored => Some(Finding::Missing),
             None => None,
         };
-        if let Some(line) = line {
-            if let Err(error) = sink.append(&line) {
-                read.warnings.push(format!(
-                    "could not append {}: {error}",
-                    line["kind"].as_str().unwrap_or("drift")
-                ));
+        if let Some(finding) = &finding {
+            if let Err(error) = sink.append(&finding.event(map, &ticket, &entry.session)) {
+                read.warnings
+                    .push(format!("could not append {}: {error}", finding.kind()));
                 continue;
             }
-            if line["kind"] == "drift_contradicts" {
-                let why = line["line"].as_str().unwrap_or_default();
+            if let Finding::Contradicts(why) = finding {
                 read.lines.push(contradicts_line(map, &ticket, why));
                 entry.drift_hold = map.until.is_none();
             }
@@ -117,35 +100,71 @@ pub(super) fn read(
     read
 }
 
+/// What a fold answer's drift line asks the pass to record.
+enum Finding {
+    /// `contradicts`, with its line.
+    Contradicts(String),
+    /// An anchored map's fold wrote no drift line.
+    Missing,
+}
+
+impl Finding {
+    fn kind(&self) -> &'static str {
+        match self {
+            Self::Contradicts(_) => "drift_contradicts",
+            Self::Missing => "drift_missing",
+        }
+    }
+
+    /// Its `events.jsonl` line.
+    fn event(&self, map: MapState<'_>, ticket: &str, run: &str) -> Value {
+        let mut line = json!({
+            "at": relais::programme::orchestrator::now_rfc3339(),
+            "kind": self.kind(),
+            "programme": map.slug,
+            "ticket": ticket,
+            "event": run,
+        });
+        if let Self::Contradicts(why) = self {
+            line["line"] = json!(why);
+            line["until"] = json!(map.until);
+        }
+        line
+    }
+}
+
+fn ticket_of(entry: &Entry) -> &str {
+    entry.ticket.as_deref().unwrap_or("?")
+}
+
 /// The tickets whose `contradicts` holds the drive.
 pub(super) fn holding(store: &Store) -> Vec<String> {
     store
         .events
         .values()
         .filter(|entry| entry.drift_hold)
-        .map(|entry| entry.ticket.clone().unwrap_or_else(|| "?".into()))
+        .map(|entry| ticket_of(entry).to_string())
         .collect()
 }
 
-/// The stderr line of a pass the hold keeps from starting tickets.
-pub(super) fn held_line(slug: &str, tickets: &[String]) -> String {
-    format!(
-        "drift: {slug} held: {} contradicted the goal anchor and no pause landed; \
-add a `pause` to docs/programmes/{slug}/map.md to release the hold, then remove it to resume",
-        tickets.join(", ")
-    )
+/// The stderr lines of a pass the hold keeps from starting tickets: the
+/// cause, then the way out.
+pub(super) fn held_lines(slug: &str, tickets: &[String]) -> [String; 2] {
+    [
+        format!(
+            "drift: held: {} contradicted the goal anchor, no pause seen",
+            tickets.join(", ")
+        ),
+        format!("  add a pause to docs/programmes/{slug}/map.md, then remove it"),
+    ]
 }
 
 fn contradicts_line(map: MapState<'_>, ticket: &str, why: &str) -> String {
-    let slug = map.slug;
-    match map.until {
-        Some(until) => format!(
-            "drift: {slug}/{ticket} contradicts the goal anchor ({why}); map paused until {until}"
-        ),
-        None => format!(
-            "drift: {slug}/{ticket} contradicts the goal anchor ({why}); no pause landed, so the drive starts nothing"
-        ),
-    }
+    let then = match map.until {
+        Some(until) => format!("map paused until {until}"),
+        None => "no pause seen: the drive starts nothing".to_string(),
+    };
+    format!("drift: {ticket} contradicts the goal anchor ({why}); {then}")
 }
 
 /// The final answer of a run that ended cleanly: exit 0 (or none recorded)
@@ -232,7 +251,7 @@ mod tests {
         assert_eq!(lines[0]["event"], "r1");
         assert!(lines[0]["at"].as_str().is_some());
         assert!(
-            first.lines[0].contains("no pause landed"),
+            first.lines[0].contains("no pause seen"),
             "{:?}",
             first.lines
         );
