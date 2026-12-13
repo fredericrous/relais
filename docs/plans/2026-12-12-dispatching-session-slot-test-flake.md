@@ -1,5 +1,5 @@
 ---
-status: open
+status: done
 plan-id: p-01M9NS5T9W5MPNA5RBYK3XGWZ1
 branch: prog/follow-ups/f97-dispatching-session-slot-test-flake
 repos: [relais]
@@ -35,7 +35,7 @@ Test only, in `crates/greenlift-verify/src/verify/heavy/tests.rs`; no assertion
 is loosened beyond ignoring placeholder lines (no named holder):
 - capture the wire the events go to (a shared `Arc<Mutex<String>>` writer given to `Wire::to`, which flushes every line, so the sleeper can parse it mid-wait; "naming a holder" is the event's `behind` field (a string), read as JSON, not rendered text); the sleeper moves the job only once a
   place-2 line naming a holder was announced, and releases the holder only once
-  a place-0 line naming a holder was announced (the `number >= 3` floor, the `moved.is_none()` guard and the 400-wait backstop stay; if no holder-naming line ever appears the backstop releases and the asserts fail printing the captured wire, never a hang);
+  a place-0 line naming a holder was announced (the `number >= 3` floor, the `moved.is_none()` guard and the 400-wait backstop stay);
 - the final places check reads only lines naming a holder, filtered before all three assertions (first is 2, contains 0, 2s then only 0s).
 Each wait that does not release the holder also sleeps 20 ms of real time
 (the manual clock spends none), so a sibling's forked child can exec and let

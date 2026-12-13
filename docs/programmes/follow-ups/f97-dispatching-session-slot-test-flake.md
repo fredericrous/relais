@@ -58,7 +58,8 @@ the holder only after a place-0 line naming a holder; the places assertions
 read only lines naming a holder. While the sleeper waits on a line it also
 sleeps 20 ms of real time (the manual clock spends none), so a sibling's
 forked child has time to exec and let go of the admission lock, and the
-400-wait backstop spans seconds, not microseconds (review finding). A try at the production side (keep the last
+400-wait backstop spans seconds, not microseconds (review finding).
+A try at the production side (keep the last
 real place on a lock miss) broke two other wait tests under load and was not
 kept. The production wart (the pane can be told a transient place 0 on a lock
 miss) is unchanged.
@@ -81,7 +82,7 @@ clean.
 # is from `cargo test -p greenlift-verify --lib --no-run`.
 # exits 0 only when <test> reads `ok` in every run's log
 B=$1; N=${2:-16}; P=${3:-4}; FILTER=${4:-verify::heavy}
-T=${5:-the_dispatching_session_moves_its_relais_job_ahead_and_no_other_can}
+T=${5:-verify::heavy::tests::host_slots::the_dispatching_session_moves_its_relais_job_ahead_and_no_other_can}
 out=$(mktemp -d /tmp/f97.XXXX); echo "logs in $out" >&2; pids=()
 trap 'kill "${pids[@]}" 2>/dev/null' EXIT
 trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
@@ -89,7 +90,7 @@ for _ in 1 2 3 4 5 6; do yes >/dev/null & pids+=($!); done
 seq 1 "$N" | xargs -P "$P" -I{} \
   bash -c '"$1" "$2" >"$3/run$4.log" 2>&1' _ "$B" "$FILTER" "$out" {}
 grep -h "^test .*FAILED" "$out"/*.log | sort | uniq -c
-ok=$(grep -l "$T \.\.\. ok" "$out"/*.log | wc -l | tr -d ' ')
+ok=$(grep -lF "test $T ... ok" "$out"/*.log | wc -l | tr -d ' ')
 echo "$T: $ok of $N ok"
 [ "$ok" -eq "$N" ]
 ```
