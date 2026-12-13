@@ -1,9 +1,9 @@
 ---
 status: done
 plan-id: f109-pass-log-capacity-answers
-branch: prog/follow-ups/f109-pass-log-records-capacity-answers
+branch: prog/follow-ups/f124-pass-log-records-capacity-answers
 repos: [relais]
-ticket: relais:follow-ups/f109-pass-log-records-capacity-answers
+ticket: relais:follow-ups/f124-pass-log-records-capacity-answers
 ---
 # Record each drive pass's capacity answer
 
@@ -48,7 +48,7 @@ Declared code review for relais: none — a small logging change.
 ## Decision log
 
 - The plan panel (`plan-review`) was not run: a ticket agent under `claude -p` landed a small logging change; recorded here as accepted.
-- `launched_at - claimed_at` is near zero by design (a driver claims right before it launches); the wait is the `ready>0 free=0` passes. Recorded in the ticket's Resolution and f126.
+- `launched_at - claimed_at` is near zero by design (a driver claims right before it launches); the wait is the `ready>0 free=0` passes. Recorded in the ticket's Resolution and f132.
 
 ## Implementation review
 

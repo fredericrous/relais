@@ -53,5 +53,5 @@ gist: each drive pass now writes its capacity answer to `pass.log`, and a launch
   run of passes with `ready>0 free=0` before a pass launches the ticket; `claimed_at` dates the claim itself.
 - Wants history is not kept: `programme-wants/` stays one overwritten record per map; the `capacity` lines carry
   demand and cushion per pass instead.
-- Not done here: the f70 measure rerun needs 7 fresh days of these lines. It is filed as f126 (due 2026-12-21).
+- Not done here: the f70 measure rerun needs 7 fresh days of these lines. It is filed as f132 (due 2026-12-21).
 - decided-by: agent (ADR-0080)
