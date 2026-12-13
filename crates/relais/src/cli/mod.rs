@@ -59,12 +59,11 @@ use self::programme::{
     reap_command as programme_reap_command, rearm_command as programme_rearm_command,
     release_command as programme_release_command, session_command as programme_session_command,
     show_command as programme_show_command, tick_command as programme_tick_command,
-    wait_command as programme_wait_command,
-    warn_next_claim_deprecated as programme_warn_next_claim_deprecated,
-    watch_command as programme_watch_command, Caller as ProgrammeNotifyCaller,
-    DriveArgs as ProgrammeDriveArgs, Fetch, Format, LaunchArgs as ProgrammeLaunchArgs,
-    LaunchesArgs as ProgrammeLaunchesArgs, Listing, NotifyArgs as ProgrammeNotifyArgs,
-    ReapArgs as ProgrammeReapArgs, RearmArgs as ProgrammeRearmArgs, TickArgs as ProgrammeTickArgs,
+    wait_command as programme_wait_command, watch_command as programme_watch_command,
+    Caller as ProgrammeNotifyCaller, DriveArgs as ProgrammeDriveArgs, Fetch, Format,
+    LaunchArgs as ProgrammeLaunchArgs, LaunchesArgs as ProgrammeLaunchesArgs, Listing,
+    NotifyArgs as ProgrammeNotifyArgs, ReapArgs as ProgrammeReapArgs,
+    RearmArgs as ProgrammeRearmArgs, TickArgs as ProgrammeTickArgs,
     WatchArgs as ProgrammeWatchArgs,
 };
 use self::protocol::{announce_unstarted, open_protocol};
@@ -592,11 +591,10 @@ pub(crate) enum ProgrammeCommand {
         #[arg(long, value_name = "REF")]
         with_ref: Option<String>,
     },
-    /// Take a ticket for this session as `work`, so no handoff names it to
-    /// another; exit 3 when another live session holds it as `work`
+    /// Take a ticket for this session as `work`; exit 3 when another live
+    /// session holds it as `work`
     ///
-    /// A `handoff` claim may be taken over, and the session's own claim is
-    /// refreshed. The session is `--session`, else `RELAIS_SESSION_ID`, else
+    /// The session's own claim is refreshed. The session is `--session`, else `RELAIS_SESSION_ID`, else
     /// `CLAUDE_CODE_SESSION_ID`; with none of them the command exits 2.
     /// While the map's `pause` holds, only the refresh of your own live `work`
     /// claim passes; any other claim exits 8.
@@ -977,8 +975,7 @@ pub(crate) enum ProgrammeCommand {
     /// Which programme ticket a session holds by claim, with that programme's
     /// tickets and standings; read-only
     ///
-    /// The session's own `work` claim, else its own `handoff`, else a live
-    /// `handoff` of the `--previous` session. With no claim the answer is
+    /// The session's most recently refreshed live claim. With no claim the answer is
     /// `{"programme": null, "reason": "none"|"expired"}`. The session is
     /// `--session`, else `RELAIS_SESSION_ID`, else `CLAUDE_CODE_SESSION_ID`;
     /// with none of them the command exits 2. A map that cannot be read is
@@ -989,8 +986,10 @@ pub(crate) enum ProgrammeCommand {
         /// The session id (default: from the environment)
         #[arg(long)]
         session: Option<String>,
-        /// The session this one replaced; only its `handoff` claims count
-        #[arg(long)]
+        /// Accepted and ignored, for plugins older than this release that
+        /// pass it after a /clear
+        // holds-until: 2027-03-01 — installed plugins no longer pass --previous
+        #[arg(long, hide = true)]
         previous: Option<String>,
         /// A directory inside the map's repository (default: the current
         /// one), used only to find the map
@@ -1015,9 +1014,6 @@ pub(crate) enum ProgrammeCommand {
         /// The programme just left, as `<repo>:<slug>`
         #[arg(long, value_parser = programme_from)]
         from: Option<String>,
-        /// Accepted for older callers; reserves nothing
-        #[arg(long, hide = true)]
-        claim: bool,
         /// Directory holding the repositories (default: the parent of the
         /// current repository's main checkout, else the current directory)
         #[arg(long)]
@@ -2345,34 +2341,27 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
             } => programme_release_command(&slug, &id, dir.as_deref(), session.as_deref()),
             ProgrammeCommand::Session {
                 session,
-                previous,
+                previous: _,
                 dir,
                 json,
                 no_fetch,
             } => programme_session_command(
                 session.as_deref(),
-                previous.as_deref(),
                 dir.as_deref(),
                 Format::from_json_flag(json),
                 Fetch::from_no_fetch_flag(no_fetch),
             ),
             ProgrammeCommand::Next {
                 from,
-                claim,
                 root,
                 session,
                 json,
-            } => {
-                if claim {
-                    programme_warn_next_claim_deprecated();
-                }
-                programme_next_command(
-                    from.as_deref(),
-                    root.as_deref(),
-                    session.as_deref(),
-                    Format::from_json_flag(json),
-                )
-            }
+            } => programme_next_command(
+                from.as_deref(),
+                root.as_deref(),
+                session.as_deref(),
+                Format::from_json_flag(json),
+            ),
         },
         Command::Evidence { cmd } => match cmd {
             EvidenceCommand::Attach {

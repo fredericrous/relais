@@ -90,8 +90,7 @@ does **not** type-check `register.ts`; the tests carry the behaviour.
 - **Programme.** When the session holds a programme claim, the pane shows
   where it stands as a window around the current ticket, under the runs and
   with or without one: `programme <slug> · <repo>`, `✓ N closed`, the last
-  closed blocker, `▶ <id> <name> ◀ you` (`◀ next` right after a `/clear`, when
-  the claim is the previous session's handoff), the ticket's dependents
+  closed blocker, `▶ <id> <name> ◀ you`, the ticket's dependents
   (`○` ready, `·` blocked with what it needs, `▶ … (in flight)`, at most 4
   then `+n more`), `ready: <id> (due MM-DD) · …` in relais's order, and a
   counts line. The plugin draws the JSON of `relais programme session --json
@@ -100,9 +99,7 @@ does **not** type-check `register.ts`; the tests carry the behaviour.
   flush and bounded at 5 s: at `session.start`, after `/clear`, `/resume` and
   `/branch`, and after a main-chain Bash call naming `relais programme claim`,
   `release`, `next` or `launch`. Each reply is bound to the session that asked and to
-  the newest read; an older one is dropped. After a `/clear`, the
-  successor's read passes `--previous <session>`, so the view can still name
-  a `handoff` claim of the ended session; nothing takes it over. An older
+  the newest read; an older one is dropped. An older
   relais (exit 2, `unrecognized subcommand 'session'`) gives one dim row,
   `programme view needs a newer relais · relais install`, and is not asked
   again; exit 1 keeps the last view with one dim note. The first read of a

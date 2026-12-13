@@ -350,20 +350,9 @@ mod tests {
     }
 
     #[test]
-    fn expired_and_handoff_claims_name_nobody() {
+    fn expired_and_unparsed_claims_name_nobody() {
         let mut records = BTreeMap::new();
         records.insert("t1".into(), work("gone", None, 0, 0));
-        records.insert(
-            "t2".into(),
-            ClaimRecord::Parsed(Claim {
-                session: "h".into(),
-                kind: Kind::Handoff,
-                claimed_at: NOW,
-                refreshed_at: NOW,
-                from: None,
-                repo: "/r".into(),
-            }),
-        );
         records.insert("t3".into(), ClaimRecord::Unparsed { modified_at: NOW });
         assert!(sessions(&records, NOW).is_empty());
     }

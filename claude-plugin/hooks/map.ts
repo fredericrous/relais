@@ -28,7 +28,7 @@ export type ProgrammeCounts = {
   out_of_scope: number
 }
 
-export type ProgrammeKind = 'work' | 'handoff'
+export type ProgrammeKind = 'work'
 
 // A claimed ticket whose map was read.
 export type ProgrammeMap = {
@@ -36,7 +36,7 @@ export type ProgrammeMap = {
   slug: string
   ticket: string
   kind: ProgrammeKind
-  holder: 'self' | 'previous'
+  holder: 'self'
   counts: ProgrammeCounts
   tickets: ProgrammeTicket[]
   ready: string[]
@@ -160,9 +160,8 @@ export function programmeLayers(view: ProgrammeView, width: number): ProgrammeLa
   }
   const byId = new Map(view.tickets.map(t => [t.id, t]))
   const current = byId.get(view.ticket)
-  const marker = view.holder === 'previous' ? ' ◀ next' : ' ◀ you'
   const currentRow: Row = {
-    text: named('▶ ', `${view.ticket} ${current?.name ?? ''}`.trim(), marker, columns),
+    text: named('▶ ', `${view.ticket} ${current?.name ?? ''}`.trim(), ' ◀ you', columns),
     bold: true,
   }
   const reducedCounts: Row = { text: cutToCells(allCountsText(view.counts), columns), dim: true }

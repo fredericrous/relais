@@ -798,7 +798,7 @@ mod tests {
                 Hold {
                     holder: ClaimHolder::Session {
                         id: "s2".to_string(),
-                        kind: Kind::Handoff,
+                        kind: Kind::Work,
                     },
                     since: 6,
                 },

@@ -147,26 +147,32 @@ impl World {
 }
 
 impl World {
-    /// A `handoff` claim of `session` on `id`, as `next --claim` wrote one
-    /// before a drive named the programme (an old relais still may).
-    fn reserve(&self, repo: &str, slug: &str, id: &str, session: &str) {
+    fn claim_key(&self, repo: &str, slug: &str) -> ClaimKey {
         let dir = self.root.join(repo);
         let common = relais::programme::load::git_common_dir(
             &relais::programme::gitgate::Gate::new(1),
             &dir,
         )
         .expect("common dir");
-        let key = ClaimKey {
+        ClaimKey {
             repo_key: claim::repo_key(&common),
             slug: slug.to_string(),
-        };
-        let store = Store::in_state_dir(&self.state);
+        }
+    }
+
+    /// A claim file of the retired `handoff` kind, as an older relais wrote
+    /// one, with a fresh mtime.
+    fn old_handoff(&self, repo: &str, slug: &str, id: &str, session: &str) {
+        let key = self.claim_key(repo, slug);
+        let dir = self.state.join("claims").join(&key.repo_key).join(slug);
+        std::fs::create_dir_all(&dir).expect("claims dir");
         let now = claim::now_unix();
-        let lock = store.lock(&key, claim::LOCK_WAIT, now).expect("lock");
-        let display = dir.to_str().expect("utf8");
-        assert!(lock
-            .reserve_handoff(id, session, display, now)
-            .expect("reserve"));
+        let display = self.root.join(repo);
+        let text = format!(
+            "session = \"{session}\"\nkind = \"handoff\"\nclaimed_at = {now}\nrefreshed_at = {now}\nrepo = \"{}\"\n",
+            display.display()
+        );
+        std::fs::write(dir.join(format!("{id}.toml")), text).expect("handoff file");
     }
 }
 
@@ -197,20 +203,11 @@ fn next_names_the_drive_with_every_ready_ticket_no_claim_holds_and_reserves_noth
     assert_eq!(text(&out.stdout), "alpha p drive\tt2 t3\n");
     assert_eq!(text(&out.stderr), "");
 
-    // Twice, by two sessions, `--claim` or not: the same line, no claim written.
-    let again = world.next("you", &["--from", "alpha:p", "--claim"]);
+    // Twice, by two sessions: the same line, no claim written.
+    let again = world.next("you", &["--from", "alpha:p"]);
     assert_eq!(again.status.code(), Some(0), "{}", text(&again.stderr));
     assert_eq!(text(&again.stdout), "alpha p drive\tt2 t3\n");
-    assert!(
-        text(&again.stderr).contains("next --claim is deprecated: it reserves nothing"),
-        "{}",
-        text(&again.stderr)
-    );
-    assert!(
-        text(&again.stderr).contains("relais programme claim <slug> <id>"),
-        "{}",
-        text(&again.stderr)
-    );
+    assert_eq!(text(&again.stderr), "");
     assert_eq!(claim_files(&world), before, "nothing is reserved");
     assert_eq!(text(&again.stdout), text(&out.stdout));
     // An old caller's parse of the third field: `drive` is no ticket.
@@ -231,7 +228,7 @@ fn next_names_the_drive_with_every_ready_ticket_no_claim_holds_and_reserves_noth
     )
     .expect("opens")
     .expect("free");
-    let busy = world.next("me", &["--from", "alpha:p", "--claim"]);
+    let busy = world.next("me", &["--from", "alpha:p"]);
     assert_eq!(busy.status.code(), Some(0), "{}", text(&busy.stderr));
     assert_eq!(text(&busy.stdout), text(&out.stdout));
     assert_eq!(claim_files(&world), before);
@@ -452,27 +449,47 @@ fn a_lock_that_stays_held_exits_1_naming_the_lock_and_the_retry() {
 }
 
 #[test]
-fn two_concurrent_takeovers_of_one_handoff_claim_give_one_winner() {
+fn two_concurrent_claims_over_an_old_handoff_file_give_one_winner() {
     let world = Arc::new(World::new("takeover"));
     world.programme("alpha", "p", &[("t1", "afk", None)]);
-    world.reserve("alpha", "p", "t1", "old");
+    world.old_handoff("alpha", "p", "t1", "old");
+    let key = world.claim_key("alpha", "p");
     let barrier = Arc::new(Barrier::new(2));
     let handles: Vec<_> = ["racer-a", "racer-b"]
         .into_iter()
         .map(|session| {
-            let (world, barrier) = (Arc::clone(&world), Arc::clone(&barrier));
+            let (world, key, barrier) = (Arc::clone(&world), key.clone(), Arc::clone(&barrier));
             std::thread::spawn(move || {
                 barrier.wait();
-                world.claim("alpha", "p", "t1", session).status.code()
+                let store = Store::in_state_dir(&world.state);
+                let now = claim::now_unix();
+                let lock = store.lock(&key, claim::LOCK_WAIT, now).expect("lock");
+                lock.claim_work("t1", session, "/r", claim::Contest::Refuse, now)
+                    .expect("claim_work")
             })
         })
         .collect();
-    let mut codes: Vec<Option<i32>> = handles
+    let taken: Vec<claim::Taken> = handles
         .into_iter()
         .map(|handle| handle.join().expect("thread"))
         .collect();
-    codes.sort();
-    assert_eq!(codes, [Some(0), Some(3)]);
+    let created = taken
+        .iter()
+        .filter(|t| {
+            matches!(
+                t,
+                claim::Taken::Claimed {
+                    how: claim::Acquired::Created,
+                    ..
+                }
+            )
+        })
+        .count();
+    let refused = taken
+        .iter()
+        .filter(|t| matches!(t, claim::Taken::Refused { .. }))
+        .count();
+    assert_eq!((created, refused), (1, 1), "{taken:?}");
 }
 
 fn programme_dir(world: &World, repo: &str, slug: &str) -> String {
@@ -1151,8 +1168,10 @@ fn programme_adopt_is_gone_and_exits_2_as_an_unrecognized_subcommand() {
 }
 
 #[test]
-fn next_help_hides_the_deprecated_claim_flag() {
+fn next_help_names_no_claim_flag_and_the_flag_is_refused() {
     let world = World::new("next-help");
+    let refused = world.run(&["next", "--claim"]);
+    assert_eq!(refused.status.code(), Some(2), "{}", text(&refused.stderr));
     let out = world.run(&["next", "--help"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     assert!(
@@ -1459,10 +1478,10 @@ fn a_holders_refresh_passes_a_paused_map_and_every_other_claim_is_refused() {
 }
 
 #[test]
-fn a_held_handoff_on_a_paused_map_is_refused_not_taken_over() {
+fn an_old_handoff_file_on_a_paused_map_is_refused_not_taken_over() {
     let world = World::new("pause-handoff");
     world.programme("alpha", "p", &[("t1", "afk", None)]);
-    world.reserve("alpha", "p", "t1", "s1");
+    world.old_handoff("alpha", "p", "t1", "s1");
     world.set_front_matter("alpha", "p", PAUSED_ALPHA_UNTIL_2999);
     let before = claim_bytes(&world);
     let out = world.claim("alpha", "p", "t1", "s1");

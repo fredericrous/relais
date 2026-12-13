@@ -71,7 +71,7 @@ export function launchTargetOf(command: string): LaunchTarget | undefined {
 
 export type ReadSource = 'start' | 'clear' | 'resume' | 'fork' | 'command'
 
-const argvOf = (session: string, dir: string | undefined, previous: string | undefined) => [
+const argvOf = (session: string, dir: string | undefined) => [
   'relais',
   'programme',
   'session',
@@ -80,7 +80,6 @@ const argvOf = (session: string, dir: string | undefined, previous: string | und
   '--session',
   session,
   ...(dir ? ['--dir', dir] : []),
-  ...(previous ? ['--previous', previous] : []),
 ]
 
 const oneLine = (text: unknown) => String(text ?? '').split('\n').find(line => line.trim() !== '')?.trim() ?? ''
@@ -112,11 +111,11 @@ function isTicket(ticket: any): boolean {
 export function decodeView(programme: unknown): ProgrammeView | undefined {
   const view: any = programme
   if (view === null || typeof view !== 'object') return undefined
-  const isKnown = isText(view.repo) && isText(view.slug) && isText(view.ticket) && (view.kind === 'work' || view.kind === 'handoff')
+  const isKnown = isText(view.repo) && isText(view.slug) && isText(view.ticket) && view.kind === 'work'
   if (!isKnown) return undefined
   if (isText(view.error)) return view as ProgrammeView
   const isMap =
-    (view.holder === 'self' || view.holder === 'previous') &&
+    view.holder === 'self' &&
     view.counts !== null &&
     typeof view.counts === 'object' &&
     COUNT_FIELDS.every(field => isCount(view.counts[field])) &&
@@ -141,11 +140,9 @@ function viewOf(stdout: string): { kind: 'none' } | { kind: 'view'; view: Progra
 // Reads the programme the session holds. Detached by every caller: it never
 // delays a hook, and a reply that is older than the newest read, or belongs
 // to another session, is dropped.
-export async function readProgramme(fx: Fx, store: Store, source: ReadSource = 'start') {
+export async function readProgramme(fx: Fx, store: Store, _source: ReadSource = 'start') {
   const memory = store.programme
   if (store.closed || memory.isOlder) return
-  // A resume or fork passes no --previous.
-  if (source === 'resume' || source === 'fork') memory.previous = undefined
   let session: unknown
   try {
     session = await fx.session.id()
@@ -163,7 +160,7 @@ export async function readProgramme(fx: Fx, store: Store, source: ReadSource = '
   const seq = memory.seq
   memory.newest = seq
   const reply = await withinBound(fx, PROGRAMME_BOUND_MS, () =>
-    fx.process.run(argvOf(session as string, store.router.cwd, memory.previous), {
+    fx.process.run(argvOf(session as string, store.router.cwd), {
       ...(store.router.cwd ? { cwd: store.router.cwd } : {}),
       timeoutMs: PROGRAMME_BOUND_MS,
     }),
@@ -217,16 +214,14 @@ export async function readProgramme(fx: Fx, store: Store, source: ReadSource = '
 }
 
 // A session ended: its view, its launch rows and every read still pending
-// are dropped, and a /clear's session becomes `--previous` for the one that
-// follows, which also keeps the launch target.
-export function onProgrammeSessionEnd(store: Store, reason: string, ended: string | undefined) {
+// are dropped; a /clear keeps the launch target.
+export function onProgrammeSessionEnd(store: Store, reason: string, _ended: string | undefined) {
   const memory = store.programme
   memory.session = undefined
   memory.shown = undefined
   memory.note = memory.isOlder ? OLDER_RELAIS_ROW : undefined
   memory.newest = memory.seq + 1
   memory.seq = memory.newest
-  memory.previous = reason === 'clear' ? ended : undefined
   const launches = memory.launches
   launches.shown = undefined
   launches.note = launches.isOlder ? OLDER_LAUNCHES_ROW : undefined

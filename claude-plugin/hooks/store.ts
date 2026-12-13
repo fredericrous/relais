@@ -70,8 +70,6 @@ export type ProgrammeMemory = {
   isOlder: boolean
   // Sessions whose first programme read opened the pane.
   opened: Set<string>
-  // The session a /clear just ended: `--previous` for its successor.
-  previous: string | undefined
   // The launched tickets of a programme (follow-ups f69).
   launches: LaunchesMemory
 }
@@ -281,7 +279,6 @@ export const createStore = (): Store => ({
     note: undefined,
     isOlder: false,
     opened: new Set(),
-    previous: undefined,
     launches: { seq: 0, newest: 0, target: undefined, shown: undefined, note: undefined, isOlder: false },
   },
   liveTail: undefined,

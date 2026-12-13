@@ -15,10 +15,9 @@ use std::collections::BTreeSet;
 use chrono::NaiveDate;
 
 pub use rules::{
-    held, repo_key, resolve_session, Claim, ClaimKey, ClaimRecord, Claimant, Contest, Elsewhere,
-    Hold, Holder, Kind, Next, Pick, ProgrammeState, ReadyTicket, Resolution, SessionClaim,
-    SessionClaims, Unreadable, FUTURE_SKEW_SECS, HANDOFF_HOLD_SECS, UNPARSEABLE_HOLD_SECS,
-    WORK_HOLD_SECS,
+    held, repo_key, resolve_session, Claim, ClaimKey, ClaimRecord, Contest, Elsewhere, Hold,
+    Holder, Kind, Next, Pick, ProgrammeState, ReadyTicket, Resolution, SessionClaim, SessionClaims,
+    Unreadable, FUTURE_SKEW_SECS, UNPARSEABLE_HOLD_SECS, WORK_HOLD_SECS,
 };
 pub use store::{
     now_unix, Acquired, ClaimError, Event, Pass, Released, SlugLock, Store, Taken, LOCK_WAIT,
@@ -249,14 +248,6 @@ mod tests {
     }
 
     #[test]
-    fn a_handoff_claim_holds_for_r_after_it_was_made_and_not_a_second_longer() {
-        assert!(held(&claim(Kind::Handoff, HANDOFF_HOLD_SECS, 0), NOW));
-        assert!(!held(&claim(Kind::Handoff, HANDOFF_HOLD_SECS + 1, 0), NOW));
-        // A handoff is not extended by a refresh.
-        assert!(!held(&claim(Kind::Handoff, HANDOFF_HOLD_SECS + 1, 1), NOW));
-    }
-
-    #[test]
     fn a_claim_that_does_not_parse_holds_for_a_minute() {
         let unparsed = |age: i64| ClaimRecord::Unparsed {
             modified_at: NOW - age,
@@ -345,7 +336,8 @@ mod tests {
 
         // A held first ticket is passed over inside the from programme.
         let lock = fixture.store.lock(&from.key, LOCK_WAIT, NOW).unwrap();
-        assert!(lock.reserve_handoff("t1", "s9", "/r/a", NOW).unwrap());
+        lock.claim_work("t1", "s9", "/r/a", Contest::Refuse, NOW)
+            .unwrap();
         drop(lock);
         assert_eq!(chosen(Some(&from)), "a:own:t2");
     }
@@ -373,7 +365,7 @@ mod tests {
             .store
             .lock(&busy.key, LOCK_WAIT, NOW)
             .unwrap()
-            .reserve_handoff("y1", "s9", "/r/c", NOW)
+            .claim_work("y1", "s9", "/r/c", Contest::Refuse, NOW)
             .unwrap();
         let many = programme("d", "many", vec![afk("z1"), afk("z2")]);
         let others = [far.clone(), busy, many.clone()];
@@ -444,7 +436,7 @@ mod tests {
             .store
             .lock(&busy.key, LOCK_WAIT, NOW)
             .unwrap()
-            .reserve_handoff("t1", "s9", "/r/a", NOW)
+            .claim_work("t1", "s9", "/r/a", Contest::Refuse, NOW)
             .unwrap();
         let mut branch = programme("b", "branch", vec![afk("t1"), afk("t2")]);
         branch.branch_held.insert("t9".into());
@@ -499,23 +491,19 @@ mod tests {
     }
 
     #[test]
-    fn claiming_takes_over_a_handoff_refuses_a_live_work_claim_and_steals_on_request() {
+    fn claiming_refuses_a_live_work_claim_and_steals_on_request() {
         let fixture = fixture("claim");
         let key = ClaimKey {
             repo_key: "k".into(),
             slug: "p".into(),
         };
         let lock = fixture.store.lock(&key, LOCK_WAIT, NOW).unwrap();
-        assert!(lock.reserve_handoff("t1", "old", "/r", NOW).unwrap());
         assert_eq!(
             lock.claim_work("t1", "a", "/r", Contest::Refuse, NOW)
                 .unwrap(),
             Taken::Claimed {
-                how: Acquired::TookOver,
-                from: Some(Holder::Session {
-                    id: "old".into(),
-                    kind: Kind::Handoff
-                })
+                how: Acquired::Created,
+                from: None
             }
         );
         assert_eq!(
@@ -755,9 +743,9 @@ mod tests {
         );
     }
 
-    fn claimed_ticket(resolution: &Resolution) -> Option<(&str, Claimant)> {
+    fn claimed_ticket(resolution: &Resolution) -> Option<&str> {
         match resolution {
-            Resolution::Claimed { claim, claimant } => Some((claim.id.as_str(), *claimant)),
+            Resolution::Claimed(claim) => Some(claim.id.as_str()),
             Resolution::Nothing { .. } => None,
         }
     }
@@ -768,44 +756,13 @@ mod tests {
             .unwrap();
     }
 
-    fn write_handoff(store: &Store, programme: &str, id: &str, session: &str, now: i64) {
-        let lock = store.lock(&key_of(programme), LOCK_WAIT, now).unwrap();
-        assert!(lock.reserve_handoff(id, session, "/r", now).unwrap());
-    }
-
     #[test]
-    fn own_work_beats_own_handoff() {
+    fn the_most_recently_refreshed_claim_is_resolved() {
         let fixture = fixture("resolve-work");
-        write_handoff(&fixture.store, "p", "t1", "s1", NOW);
+        write_work(&fixture.store, "p", "t1", "s1", NOW - 10);
         write_work(&fixture.store, "p", "t2", "s1", NOW);
         let own = fixture.store.claims_of("s1", NOW).unwrap();
-        let resolution = resolve_session(&own, None);
-        assert_eq!(claimed_ticket(&resolution), Some(("t2", Claimant::Own)));
-    }
-
-    #[test]
-    fn own_handoff_beats_a_previous_handoff() {
-        let fixture = fixture("resolve-handoff");
-        write_handoff(&fixture.store, "p", "t1", "s1", NOW);
-        write_handoff(&fixture.store, "q", "t9", "s0", NOW);
-        let own = fixture.store.claims_of("s1", NOW).unwrap();
-        let previous = fixture.store.claims_of("s0", NOW).unwrap();
-        let resolution = resolve_session(&own, Some(&previous));
-        assert_eq!(claimed_ticket(&resolution), Some(("t1", Claimant::Own)));
-        let only_previous = resolve_session(&SessionClaims::default(), Some(&previous));
-        assert_eq!(
-            claimed_ticket(&only_previous),
-            Some(("t9", Claimant::Previous))
-        );
-    }
-
-    #[test]
-    fn a_previous_work_claim_is_never_chosen() {
-        let fixture = fixture("resolve-previous-work");
-        write_work(&fixture.store, "p", "t1", "s0", NOW);
-        let previous = fixture.store.claims_of("s0", NOW).unwrap();
-        let resolution = resolve_session(&SessionClaims::default(), Some(&previous));
-        assert_eq!(resolution, Resolution::Nothing { expired: false });
+        assert_eq!(claimed_ticket(&resolve_session(&own)), Some("t2"));
     }
 
     #[test]
@@ -814,21 +771,96 @@ mod tests {
         write_work(&fixture.store, "p", "t1", "s1", NOW - WORK_HOLD_SECS - 10);
         let own = fixture.store.claims_of("s1", NOW).unwrap();
         assert!(own.live.is_empty());
-        assert_eq!(
-            resolve_session(&own, None),
-            Resolution::Nothing { expired: true }
-        );
+        assert_eq!(resolve_session(&own), Resolution::Nothing { expired: true });
     }
 
     #[test]
     fn a_work_claim_of_an_ended_session_is_ignored() {
         let fixture = fixture("resolve-ended");
         write_work(&fixture.store, "p", "t1", "s1", NOW);
-        write_handoff(&fixture.store, "p", "t2", "s1", NOW);
         fixture.store.mark_ended("s1", NOW).unwrap();
         let own = fixture.store.claims_of("s1", NOW).unwrap();
-        let kinds: Vec<Kind> = own.live.iter().map(|found| found.claim.kind).collect();
-        assert_eq!(kinds, vec![Kind::Handoff]);
+        assert!(own.live.is_empty());
         assert!(own.expired.is_empty());
+    }
+
+    /// A claim file of the retired `handoff` kind, as an older relais wrote
+    /// it, with a fresh mtime.
+    fn write_old_handoff(fixture: &Fixture, id: &str) {
+        let dir = fixture.scratch.to_path_buf().join("claims/k/p");
+        std::fs::create_dir_all(&dir).unwrap();
+        let text = format!(
+            "session = \"old\"\nkind = \"handoff\"\nclaimed_at = {NOW}\nrefreshed_at = {NOW}\nrepo = \"/r\"\n"
+        );
+        std::fs::write(dir.join(format!("{id}.toml")), text).unwrap();
+    }
+
+    #[test]
+    fn an_old_handoff_file_reads_as_expired_and_is_swept() {
+        let fixture = fixture("old-handoff");
+        write_old_handoff(&fixture, "t1");
+        let key = key_of("p");
+        let now = now_unix();
+        assert!(!fixture.store.held_ids(&key, now).unwrap().contains("t1"));
+        assert!(!fixture.store.holds(&key, now).unwrap().contains_key("t1"));
+        let open: BTreeSet<String> = BTreeSet::from(["t1".to_string()]);
+        let holds = fixture.store.holds(&key, now).unwrap();
+        assert_eq!(
+            crate::programme::capacity::in_flight(&holds, &open).count,
+            0
+        );
+        let lock = fixture.store.lock(&key, LOCK_WAIT, now).unwrap();
+        lock.sweep(&BTreeSet::new(), now).unwrap();
+        assert!(fixture.store.records(&key).unwrap().is_empty());
+        let log = std::fs::read_to_string(fixture.scratch.to_path_buf().join("claims/log.jsonl"))
+            .unwrap();
+        assert!(
+            log.lines()
+                .any(|line| line.contains("\"event\":\"expire\"") && line.contains("\"t1\"")),
+            "{log}"
+        );
+    }
+
+    #[test]
+    fn claiming_over_an_old_handoff_file_creates_a_fresh_claim() {
+        let fixture = fixture("old-handoff-claim");
+        write_old_handoff(&fixture, "t1");
+        let lock = fixture
+            .store
+            .lock(&key_of("p"), LOCK_WAIT, now_unix())
+            .unwrap();
+        assert_eq!(
+            lock.claim_work("t1", "other", "/r", Contest::Refuse, now_unix())
+                .unwrap(),
+            Taken::Claimed {
+                how: Acquired::Created,
+                from: None
+            }
+        );
+        let written =
+            std::fs::read_to_string(fixture.scratch.to_path_buf().join("claims/k/p/t1.toml"))
+                .unwrap();
+        assert!(written.contains("kind = \"work\""), "{written}");
+    }
+
+    #[test]
+    fn a_corrupt_claim_file_that_is_not_a_handoff_holds_for_a_minute() {
+        let fixture = fixture("corrupt-held");
+        let dir = fixture.scratch.to_path_buf().join("claims/k/p");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("t1.toml"), "not = [toml").unwrap();
+        std::fs::write(dir.join("t2.toml"), "kind = \"bogus\"\nsession = \"x\"\n").unwrap();
+        std::fs::write(dir.join("t3.toml"), "kind = 7\n").unwrap();
+        let held = fixture.store.held_ids(&key_of("p"), now_unix()).unwrap();
+        assert_eq!(
+            held,
+            BTreeSet::from(["t1".to_string(), "t2".to_string(), "t3".to_string()])
+        );
+        let later = now_unix() + UNPARSEABLE_HOLD_SECS + 1;
+        assert!(fixture
+            .store
+            .held_ids(&key_of("p"), later)
+            .unwrap()
+            .is_empty());
     }
 }

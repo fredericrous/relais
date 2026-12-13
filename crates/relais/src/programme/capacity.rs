@@ -29,8 +29,7 @@ pub struct InFlight {
 
 /// The tickets in flight among `holds` (the live claims, by the ticket id
 /// of their file name): `work` claims, and claim files that do not parse,
-/// on an id `open` names. A handoff claim, or a claim on a closed or
-/// unknown id, runs no ticket.
+/// on an id `open` names. A claim on a closed or unknown id runs no ticket.
 pub fn in_flight(holds: &BTreeMap<String, Hold>, open: &BTreeSet<String>) -> InFlight {
     let mut found = InFlight::default();
     for (id, hold) in holds {
@@ -47,10 +46,6 @@ pub fn in_flight(holds: &BTreeMap<String, Hold>, open: &BTreeSet<String>) -> InF
                 *claims = claims.saturating_add(1);
             }
             Holder::Unreadable => found.count = found.count.saturating_add(1),
-            Holder::Session {
-                kind: Kind::Handoff,
-                ..
-            } => {}
         }
     }
     found
@@ -257,14 +252,13 @@ mod tests {
     }
 
     #[test]
-    fn handoff_claims_and_closed_or_unknown_ids_are_not_in_flight() {
+    fn closed_or_unknown_ids_are_not_in_flight() {
         let holds = BTreeMap::from([
             ("t1".to_string(), hold("S1", Kind::Work)),
-            ("t2".to_string(), hold("S2", Kind::Handoff)),
             ("t3".to_string(), hold("S3", Kind::Work)),
             ("close-t9".to_string(), hold("S4", Kind::Work)),
         ]);
-        let flight = in_flight(&holds, &open(&["t1", "t2"]));
+        let flight = in_flight(&holds, &open(&["t1"]));
         assert_eq!(flight.count, 1);
         assert_eq!(
             flight.claims_by_session,

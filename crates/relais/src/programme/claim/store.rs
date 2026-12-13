@@ -113,7 +113,6 @@ fn io_error(operation: &'static str, path: &Path) -> impl FnOnce(std::io::Error)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event {
     Create,
-    Takeover,
     Refresh,
     Steal,
     Release,
@@ -127,7 +126,6 @@ impl Event {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Create => "create",
-            Self::Takeover => "takeover",
             Self::Refresh => "refresh",
             Self::Steal => "steal",
             Self::Release => "release",
@@ -153,6 +151,20 @@ fn modified_unix(path: &Path) -> i64 {
         .unwrap_or(0) // an unreadable mtime reads as 1970: the file is old, so a broken claim does not hold forever
 }
 
+/// Whether a claim file is of the retired `handoff` kind: no clock holds it,
+/// so it reads as 1970 and is swept as expired.
+fn is_retired_handoff(text: &str) -> bool {
+    toml::from_str::<toml::Table>(text)
+        .ok()
+        .and_then(|table| {
+            table
+                .get("kind")
+                .and_then(toml::Value::as_str)
+                .map(|k| k == "handoff")
+        })
+        .unwrap_or(false)
+}
+
 fn read_record(path: &Path) -> Result<Option<ClaimRecord>, ClaimError> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
@@ -167,6 +179,7 @@ fn read_record(path: &Path) -> Result<Option<ClaimRecord>, ClaimError> {
     };
     Ok(Some(match toml::from_str::<Claim>(&text) {
         Ok(claim) => ClaimRecord::Parsed(claim),
+        Err(_) if is_retired_handoff(&text) => ClaimRecord::Unparsed { modified_at: 0 },
         Err(_) => ClaimRecord::Unparsed {
             modified_at: modified_unix(path),
         },
@@ -261,7 +274,7 @@ impl Store {
                 let ClaimRecord::Parsed(claim) = &record else {
                     continue;
                 };
-                if claim.session != session || (ended && claim.kind == Kind::Work) {
+                if claim.session != session || ended {
                     continue;
                 }
                 if held(&record, now) {
@@ -361,9 +374,8 @@ impl Store {
         })
     }
 
-    /// Deletes every `work` claim of an ended session and keeps its
-    /// `handoff` claims, waiting for the programme locks no longer than
-    /// [`ONCE_GRACE`] for the whole pass. When a lock stayed busy, or a
+    /// Deletes every claim of an ended session, waiting for the programme
+    /// locks no longer than [`ONCE_GRACE`] for the whole pass. When a lock stayed busy, or a
     /// programme failed, the claims there stay, `ended/<session>` is written
     /// (without a lock) and the next locked write in a programme applies it.
     pub fn end_session_once(&self, session: &str, now: i64) -> Result<Pass, ClaimError> {
@@ -583,8 +595,6 @@ pub struct SlugLock<'a> {
 pub enum Acquired {
     /// No live claim held it.
     Created,
-    /// A `handoff` claim became the session's `work`.
-    TookOver,
     /// The session already held it as `work`.
     Refreshed,
     /// Another session's live `work` claim was taken.
@@ -597,8 +607,7 @@ pub enum Taken {
     /// The claim was written; the event says how.
     Claimed {
         how: Acquired,
-        /// The holder the ticket came from: the handoff it took over, or the
-        /// claim it stole; `None` when it was created or refreshed.
+        /// The holder the ticket came from: the claim it stole; `None` when it was created or refreshed.
         from: Option<Holder>,
     },
     /// Another live session holds the ticket as `work`.
@@ -671,7 +680,7 @@ impl SlugLock<'_> {
         let mut refreshed = 0;
         for (id, record) in read_all(&self.dir)? {
             if let ClaimRecord::Parsed(claim) = record {
-                if claim.session == session && claim.kind == Kind::Work {
+                if claim.session == session {
                     self.write(
                         &id,
                         &Claim {
@@ -687,8 +696,7 @@ impl SlugLock<'_> {
         Ok(refreshed)
     }
 
-    /// Deletes this programme's `work` claims of `session`; its `handoff`
-    /// claims stay.
+    /// Deletes this programme's claims of `session`.
     fn remove_work(&self, session: &str, now: i64) -> Result<usize, ClaimError> {
         let mut removed = 0;
         for (id, record) in read_all(&self.dir)? {
@@ -728,7 +736,7 @@ impl SlugLock<'_> {
     }
 
     /// Takes `id` for `session` as `work`: a new claim, a refresh of its own,
-    /// a takeover of a `handoff`, or (with [`Contest::Steal`]) another session's `work`.
+    /// or (with [`Contest::Steal`]) another session's `work`.
     pub fn claim_work(
         &self,
         id: &str,
@@ -753,27 +761,10 @@ impl SlugLock<'_> {
                 self.log_record(Event::Expire, id, record, now)?;
                 (fresh(None, now), Event::Create, None)
             }
-            Some(ClaimRecord::Parsed(held_claim)) if held_claim.session == session => {
-                let event = match held_claim.kind {
-                    Kind::Work => Event::Refresh,
-                    Kind::Handoff => Event::Takeover,
-                };
-                (
-                    fresh(held_claim.from.clone(), held_claim.claimed_at),
-                    event,
-                    None,
-                )
-            }
-            Some(
-                record @ ClaimRecord::Parsed(Claim {
-                    kind: Kind::Handoff,
-                    session: handed_by,
-                    ..
-                }),
-            ) => (
-                fresh(Some(handed_by.clone()), now),
-                Event::Takeover,
-                Some(record.holder()),
+            Some(ClaimRecord::Parsed(held_claim)) if held_claim.session == session => (
+                fresh(held_claim.from.clone(), held_claim.claimed_at),
+                Event::Refresh,
+                None,
             ),
             Some(record) => match contest {
                 Contest::Refuse => {
@@ -795,7 +786,6 @@ impl SlugLock<'_> {
         self.write(id, &claim)?;
         self.log(event, id, Some((session, Kind::Work)), now)?;
         let how = match event {
-            Event::Takeover => Acquired::TookOver,
             Event::Refresh => Acquired::Refreshed,
             Event::Steal => Acquired::Stole,
             Event::Create | Event::Release | Event::Sweep | Event::Expire | Event::Skipped => {
@@ -821,35 +811,6 @@ impl SlugLock<'_> {
                 holder: record.holder(),
             }),
         }
-    }
-
-    /// Writes a `handoff` claim on `id` unless it is held; whether it was written.
-    /// No command writes this kind any more (drive-only t14): it is kept as the
-    /// fixture writer for the tests of the kind's readers, and goes with the kind.
-    pub fn reserve_handoff(
-        &self,
-        id: &str,
-        session: &str,
-        repo_display: &str,
-        now: i64,
-    ) -> Result<bool, ClaimError> {
-        if let Some(record) = read_all(&self.dir)?.remove(id) {
-            if held(&record, now) {
-                return Ok(false);
-            }
-            self.log_record(Event::Expire, id, &record, now)?;
-        }
-        let claim = Claim {
-            session: session.to_string(),
-            kind: Kind::Handoff,
-            claimed_at: now,
-            refreshed_at: now,
-            from: None,
-            repo: repo_display.to_string(),
-        };
-        self.write(id, &claim)?;
-        self.log(Event::Create, id, Some((session, Kind::Handoff)), now)?;
-        Ok(true)
     }
 }
 

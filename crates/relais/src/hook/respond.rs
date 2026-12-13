@@ -2828,7 +2828,7 @@ mod tests {
 
     mod claims {
         use super::*;
-        use crate::programme::claim::{ClaimKey, ClaimRecord, Contest, Kind, Store, LOCK_WAIT};
+        use crate::programme::claim::{ClaimKey, ClaimRecord, Contest, Store, LOCK_WAIT};
 
         const SESSION: &str = "session-aaaa";
 
@@ -2872,7 +2872,6 @@ mod tests {
             let lock = store.lock(&key(), LOCK_WAIT, claim::now_unix()).unwrap();
             lock.claim_work("t1", SESSION, "/r", Contest::Refuse, then)
                 .unwrap();
-            assert!(lock.reserve_handoff("t2", SESSION, "/r", then).unwrap());
             lock.claim_work("t3", "someone-else", "/r", Contest::Refuse, then)
                 .unwrap();
             drop(lock);
@@ -2911,15 +2910,15 @@ mod tests {
                 started.elapsed()
             );
             assert_eq!(handled.answer, HookAnswer::Silent);
-            assert_eq!(claim_ids(&store), ["t2", "t3"], "the local pass still ran");
+            assert_eq!(claim_ids(&store), ["t3"], "the local pass still ran");
         }
 
         #[test]
-        fn a_session_end_deletes_the_sessions_work_claims_and_keeps_its_handoff_claims() {
+        fn a_session_end_deletes_the_sessions_work_claims() {
             let (_scratch, store) = store_with_claims("hook-end", 0);
             let handled = run(&lifecycle("SessionEnd", None, SESSION), &store);
             assert_eq!(handled.answer, HookAnswer::Silent);
-            assert_eq!(claim_ids(&store), ["t2", "t3"]);
+            assert_eq!(claim_ids(&store), ["t3"]);
         }
 
         #[test]
@@ -2940,9 +2939,6 @@ mod tests {
                 assert!(
                     age("t3") >= 3_600 - 5,
                     "{source}: another session's claim is untouched"
-                );
-                assert!(
-                    matches!(&records["t2"], ClaimRecord::Parsed(c) if c.kind == Kind::Handoff)
                 );
             }
         }
@@ -3034,7 +3030,7 @@ mod tests {
             holder.join().unwrap();
             assert_eq!(
                 claim_ids(&store),
-                ["t1", "t2", "t3"],
+                ["t1", "t3"],
                 "nothing deleted under a busy lock"
             );
             assert!(scratch
@@ -3043,7 +3039,7 @@ mod tests {
                 .join(SESSION)
                 .exists());
             drop(store.lock(&key(), LOCK_WAIT, claim::now_unix()).unwrap());
-            assert_eq!(claim_ids(&store), ["t2", "t3"]);
+            assert_eq!(claim_ids(&store), ["t3"]);
         }
     }
 }
