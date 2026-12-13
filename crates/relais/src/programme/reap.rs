@@ -275,11 +275,15 @@ fn busy_pids(runner: &dyn Runner, cwd: &Path) -> Result<Vec<(u32, PathBuf)>, Str
     Ok(found)
 }
 
+/// The first process whose working directory is under `path`. Both sides
+/// are canonicalized, and the raw paths are compared too: a cwd that cannot
+/// be canonicalized (gone, or unreadable) keeps its raw spelling, which on
+/// Windows never prefixes the `\\?\` form of the canonical root.
 fn inside(table: &[(u32, PathBuf)], path: &Path) -> Option<u32> {
     let root = real(path);
     table
         .iter()
-        .find(|(_, cwd)| real(cwd).starts_with(&root))
+        .find(|(_, cwd)| real(cwd).starts_with(&root) || cwd.starts_with(path))
         .map(|(pid, _)| *pid)
 }
 
@@ -786,9 +790,9 @@ mod tests {
             reaped.entries
         );
         assert!(!path.exists());
-        assert!(fixture
-            .log("removed.jsonl")
-            .contains(&path.to_string_lossy().to_string()));
+        // The log is JSON: a Windows path's backslashes are escaped there.
+        let logged = serde_json::to_string(&path.to_string_lossy()).expect("json");
+        assert!(fixture.log("removed.jsonl").contains(&logged));
         assert!(fixture.log("removed.jsonl").contains("\"by\":\"relais\""));
         assert!(fixture.log("removed.jsonl").contains("\"ticket\":\"t1\""));
         assert!(fixture.log("removed.jsonl").contains("\"programme\":\"p\""));
