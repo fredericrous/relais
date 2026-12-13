@@ -13,8 +13,8 @@ Filed from f116's Resolution. When a fold answer says `drift: contradicts` and n
 
 ## Look at
 
-- `cli/programme/drift.rs`: `Entry.drift_hold` and `settle`.
-- The notifier's `HELD … no pause seen` page, which prints the release steps.
+- `programme/drive.rs` (`Entry.drift_hold`), `cli/programme/drive.rs` (`settle`), `cli/programme/drift.rs` (where the hold is set and cleared).
+- The notifier's `HELD … no pause seen` page, which prints the release steps (`programme/notify.rs`).
 
 ## Answer looks like
 
