@@ -2479,4 +2479,23 @@ fn a_prog_branch_merged_by_merge_commit_holds_no_ticket() {
     commit_file(&alpha, "later.txt", "later\n", "later");
     git(&alpha, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
     assert_eq!(ids(&world.programme(&["frontier"]).stdout), ["B", "D"]);
+
+    // Only the remote-tracking ref is left: it is merged too.
+    git(
+        &alpha,
+        &[
+            "update-ref",
+            "refs/remotes/origin/prog/demo/D",
+            "refs/heads/prog/demo/D",
+        ],
+    );
+    git(&alpha, &["branch", "-q", "-D", "prog/demo/D"]);
+    assert_eq!(ids(&world.programme(&["frontier"]).stdout), ["B", "D"]);
+
+    // With no origin default branch, nothing reads as merged: the branch
+    // holds its ticket and stderr stays quiet.
+    git(&alpha, &["update-ref", "-d", "refs/remotes/origin/main"]);
+    let out = world.programme(&["frontier"]);
+    assert_eq!(ids(&out.stdout), ["B"]);
+    assert_eq!(text(&out.stderr), "");
 }

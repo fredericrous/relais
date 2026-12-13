@@ -56,7 +56,14 @@ indistinguishable from a fresh claim and still holds it; SPEC
 "Standing" names `git push origin --delete` as its release. Claims and
 worktrees are not read here: a live claim holds its ticket by itself.
 
-Test: `a_prog_branch_merged_by_merge_commit_holds_no_ticket`. Piloted on
-this repository: the branch's `frontier` additionally lists f49 and f90,
-whose branches merged by merge commit in #774 and #882.
+Test: `a_prog_branch_merged_by_merge_commit_holds_no_ticket` (a local
+branch, then the remote-tracking ref alone, then no origin default: held,
+stderr empty). Piloted on this repository's live refs
+(`relais programme frontier docs/programmes/follow-ups`): both builds exit
+0, and the branch's output equals the installed v0.110 build's plus f49
+and f90, whose branches merged by merge commit in #774 and #882 (160 and
+52 first-parent commits behind main; the deepest zero-ahead `prog/` ref
+here is 276). `frontier` took 21.8 s on the debug build against 15.4 s on
+the installed release build, on a loaded host: within 2x. One
+first-parent walk 849 commits deep takes 0.06 s.
 

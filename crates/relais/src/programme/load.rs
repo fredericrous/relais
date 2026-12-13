@@ -607,6 +607,7 @@ fn names_ticket(line: &str, key: &str) -> bool {
 /// The ids that a local branch or an `origin` remote-tracking branch named
 /// `prog/<slug>/<id>` works, each with the latest committer date (Unix
 /// seconds) among its refs.
+///
 /// Each ref and the default branch are read as commit ids once, so a branch
 /// that moves during the listing is judged on one tip.
 fn branch_tips(
@@ -644,17 +645,17 @@ fn branch_tips(
         else {
             continue;
         };
-        if let Some(base) = &base {
-            if branch_is_merged(gate, repo, base, tip)? {
-                continue; // its work is on the default branch: it holds nothing
-            }
-        }
         let Some(id) = name
             .strip_prefix(&local)
             .or_else(|| name.strip_prefix(&remote))
         else {
             continue;
         };
+        if let Some(base) = &base {
+            if branch_is_merged(gate, repo, base, tip)? {
+                continue; // its work is on the default branch: it holds nothing
+            }
+        }
         let committed = date
             .trim()
             .parse::<i64>()
@@ -679,11 +680,12 @@ fn branch_tips(
 ///
 /// A tip that is `base`'s tip or on its first-parent history is a fresh
 /// claim, cut from the default branch: not merged.
+///
+/// Offline, in both cases: git alone, no `gh`. A git too old for
+/// `merge-tree --write-tree`, a conflict, or any other git failure reads as
+/// not merged.
 // holds-until: claims or `gh` tell a branch merged by fast-forward (its tip
 // is on `base`'s first-parent history) from a fresh claim.
-/// Offline: git alone, no `gh`. A git
-/// too old for `merge-tree --write-tree`, a conflict, or any git failure reads
-/// as not merged.
 fn branch_is_merged(
     gate: &Gate,
     repo: &Path,
@@ -741,7 +743,7 @@ fn merged_as_second_parent(
     };
     let Some(parent) = walked
         .lines()
-        .last() // a root commit prints an empty line: not merged
+        .next_back() // a root commit prints an empty line: not merged
         .and_then(|line| line.split_whitespace().next())
     else {
         return Ok(false);
