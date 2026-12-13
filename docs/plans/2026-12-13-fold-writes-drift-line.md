@@ -55,27 +55,33 @@ On a map with a `## Goal anchor`, the fold's model run judges the closed ticket 
 
 ### Phase 1: brief and parser
 
-- [ ] `crates/relais/src/programme/drive.rs`: `Said`, the drift brief, `parse_drift`, `Entry.drift_said` and `drift_hold`; brief and parser tests (non-final, `Drift:` case, unknown verdict, empty text, multi-byte dash, control characters, 10 kB line).
+- [x] `crates/relais/src/programme/drive.rs`: `Said`, the drift brief, `parse_drift`, `Entry.drift_said` and `drift_hold`; brief and parser tests (non-final, `Drift:` case, unknown verdict, empty text, multi-byte dash, control characters, 10 kB line).
 
 ### Phase 2: the pass
 
-- [ ] `crates/relais/src/cli/programme/drive.rs`: `read_drift` in live and pause-skipped passes, the hold, tests: an ended fold run answering `drift: contradicts — x` appends one event across two passes; unpaused, it starts nothing; a failed run is not read; a missing line appends `drift_missing`; a pause clears the hold; an old held entry survives `settle`; a dry run changes nothing.
+- [x] `crates/relais/src/cli/programme/drive.rs`: `read_drift` in live and pause-skipped passes, the hold, tests: an ended fold run answering `drift: contradicts — x` appends one event across two passes; unpaused, it starts nothing; a failed run is not read; a missing line appends `drift_missing`; a pause clears the hold; an old held entry survives `settle`; a dry run changes nothing.
 
 ### Phase 3: page, digest, skill
 
-- [ ] `crates/relais/src/programme/notify.rs`: page, identity, stale `None`, digest line, `drift_missing` never paged, with tests.
-- [ ] `claude-plugin/skills/programme/SKILL.md`: one paragraph.
+- [x] `crates/relais/src/programme/notify.rs`: page, identity, stale `None`, digest line, `drift_missing` never paged, with tests.
+- [x] `claude-plugin/skills/programme/SKILL.md`: one paragraph.
 
 ## Verification
 
 | Check | Input | Expected | Actual |
 |---|---|---|---|
-| Brief | anchored / unanchored Done event | drift line named only when anchored | |
-| Parser | `drift: serves - a`, `Drift: Widens — b`, `drift: contradicts: c`, `drift: maybe - d`, none, 10 kB, control characters | serves a, widens b, contradicts c, none, none, 200 chars, stripped | |
-| Pass | ended fold run, `drift: contradicts — x`, two passes | one `drift_contradicts` line | |
-| Hold | same, map unpaused | no ticket started; cleared once paused | |
-| Missing | anchored fold answer, no drift line | one `drift_missing` | |
-| Page | the event twice the same day | one page, decide line; digest line | |
-| Lint | `cargo clippy -p relais --all-targets -- -D warnings` | clean | |
+| Brief | anchored / unanchored Done event | drift line named only when anchored | `a_fold_brief_names_the_drift_line_only_on_an_anchored_map` ok |
+| Parser | `drift: serves - a`, `Drift: Widens — b`, `drift: contradicts: c`, `drift: maybe - d`, none, 10 kB, control characters | serves a, widens b, contradicts c, none, none, 200 chars, stripped | `parse_drift_reads_the_last_drift_line_whatever_its_case_and_dash` ok |
+| Pass | ended fold run, `drift: contradicts — x`, two passes | one `drift_contradicts` line | `a_contradicts_answer_appends_one_event_holds_and_is_read_once` ok |
+| Hold | same, map unpaused | no ticket started; cleared once paused | `a_drift_hold_starts_nothing_and_without_it_the_ready_ticket_starts`, `settle_keeps_a_held_fold_run_past_its_week` ok |
+| Missing | anchored fold answer, no drift line | one `drift_missing` | `serves_and_widens_append_nothing_and_a_missing_line_is_recorded_on_an_anchored_map` ok |
+| Page | the event twice the same day | one page, decide line; digest line | `a_drift_contradicts_line_pages_paused_with_its_decision_and_a_missing_one_never_pages` ok |
+| Lint | `cargo clippy -p relais --all-targets -- -D warnings` | clean | clean |
+
+## Decision log
+
+- The read and its event writes live in a new `crates/relais/src/cli/programme/drift.rs` (behind a `Sink` trait for tests) rather than growing `cli/programme/drive.rs` past 2,900 lines.
+- A fold run with no `DONE`/`HELD` line counts as failed (`run_failed`) and is retried, so its drift line is not read; only cleanly ended runs are.
+- Carried tui findings implemented: page line cut at 160 with `...`, digest `paused` line with the reason cut at 80, `unchecked` section, hold stderr line naming the release.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=c4f6fb40f73a -->

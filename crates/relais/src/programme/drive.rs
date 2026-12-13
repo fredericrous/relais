@@ -330,6 +330,14 @@ pub struct Entry {
     /// the pass keeps this entry (while its launch is listed, and 7 days).
     #[serde(default)]
     pub preview_relaunch: bool,
+    /// A fold run's answer was read for its drift line (f116), and a
+    /// `contradicts` appended as `drift_contradicts`: once per run.
+    #[serde(default)]
+    pub drift_said: bool,
+    /// That `contradicts` was read while the map had no `pause`: the pass
+    /// starts no ticket until a pass sees the map paused, which clears it.
+    #[serde(default)]
+    pub drift_hold: bool,
 }
 
 /// A failed run of an event, kept when another run replaced it.
@@ -673,18 +681,100 @@ fn stem(repo_key: &str, slug: &str) -> String {
     format!("{}-{}", clean(repo_key), clean(slug))
 }
 
+/// What a brief knows beyond its event: the ticket session's final answer,
+/// when it gave one; the ticket key a plan-less preview hold relaunches; and
+/// whether the map has a `## Goal anchor`, which makes a fold judge drift.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Said<'a> {
+    pub answer: Option<&'a str>,
+    pub preview_without_plan: Option<&'a str>,
+    pub anchored: bool,
+}
+
+/// The fold's drift instruction, on a map with a `## Goal anchor` (f73
+/// point 3): its last line is read back by [`parse_drift`].
+const DRIFT_BRIEF: &str = " The map has a `## Goal anchor`: judge the closed ticket's change \
+against it, and end your answer with `drift: serves|widens|contradicts — <one line>` just before your \
+report line. `serves`: fold as above. `widens` (it adds work no G goal names): file a `grilling` decision \
+ticket in this map asking whether <what widened> belongs to G<n>, and give each follow-up that widens \
+`blocked_by` on it instead of absorbing it. `contradicts` (it works against a G goal, or serves an N \
+non-goal or passes an S stop): in the same PR, file a decision ticket with `mode = \"hitl\"` and set the \
+map's front matter `pause = { reason = \"drift: <line>\", until = \"<repo>:<slug>/<decision id>\" }`, \
+which holds the drive until the person closes that ticket.";
+
+/// A fold's drift verdict against the map's goal anchor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Drift {
+    Serves,
+    Widens,
+    Contradicts,
+}
+
+impl Drift {
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Serves => "serves",
+            Self::Widens => "widens",
+            Self::Contradicts => "contradicts",
+        }
+    }
+}
+
+/// The last `drift: <verdict> — <line>` line of a fold's answer: the verdict
+/// and its line (empty when none follows). A dash, an en or em dash, or a
+/// colon separates them; an unknown verdict reads as no drift line.
+pub fn parse_drift(answer: &str) -> Option<(Drift, String)> {
+    let line = answer
+        .lines()
+        .rev()
+        .map(|line| line.trim().trim_matches('`').trim())
+        .find(|line| line.to_ascii_lowercase().starts_with("drift:"))?;
+    let rest = line["drift:".len()..].trim_start();
+    let end = rest
+        .find(|c: char| !c.is_ascii_alphabetic())
+        .unwrap_or(rest.len());
+    let verdict = match rest[..end].to_ascii_lowercase().as_str() {
+        "serves" => Drift::Serves,
+        "widens" => Drift::Widens,
+        "contradicts" => Drift::Contradicts,
+        _ => return None,
+    };
+    let why = rest[end..]
+        .trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '—' | '–' | '-' | ':'));
+    Some((verdict, one_line(why)))
+}
+
+/// At most this many characters of a drift line travel in an event.
+pub const DRIFT_LINE_MAX: usize = 200;
+
+/// `text` as one clean line: control characters dropped, whitespace runs
+/// collapsed to one space, at most [`DRIFT_LINE_MAX`] characters.
+fn one_line(text: &str) -> String {
+    text.split_whitespace()
+        .map(|word| word.chars().filter(|c| !c.is_control()).collect::<String>())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(DRIFT_LINE_MAX)
+        .collect()
+}
+
 /// The brief of an event's model run: the ticket file and the event are its
-/// whole context. `answer` is the ticket session's final answer, when it
-/// gave one.
+/// whole context.
 pub fn brief(
     event: &Event,
     repo: &Path,
     slug: &str,
     ticket_file: &str,
     session: &str,
-    answer: Option<&str>,
-    preview_without_plan: Option<&str>,
+    said: &Said<'_>,
 ) -> String {
+    let Said {
+        answer,
+        preview_without_plan,
+        anchored,
+    } = *said;
     let repo = repo.display();
     let id = event.ticket.as_deref().unwrap_or("?");
     let task = match (event.kind, preview_without_plan) {
@@ -695,8 +785,9 @@ with why. Then, from its final answer below and its Resolution: file each follow
 a ticket (in this map when it is within the Destination, else in the follow-ups map of the repository \
 concerned), remove from `## Not yet specified` what the answer made precise, and mark out of scope what \
 is now past the Destination. Make those edits in one PR and merge it on green; `relais programme check` \
-must exit 0. When nothing needs folding, change nothing.",
-            event.detail
+must exit 0. When nothing needs folding, change nothing.{drift}",
+            event.detail,
+            drift = if anchored { DRIFT_BRIEF } else { "" },
         ),
         (EventKind::Held, Some(key)) => format!(
             "The session of ticket {id} reported HELD: {detail}. A preview is never a hold reason in a drive \
@@ -773,6 +864,8 @@ mod tests {
             earlier: Vec::new(),
             network_retries: 0,
             preview_relaunch: false,
+            drift_said: false,
+            drift_hold: false,
         }
     }
 
@@ -988,8 +1081,7 @@ mod tests {
             "prog",
             "docs/programmes/prog/t3.md",
             "sess",
-            None,
-            None,
+            &Said::default(),
         );
         assert!(text.contains("t3"));
         assert!(text.contains("ended without a report"));
@@ -1006,8 +1098,7 @@ mod tests {
             "prog",
             "map.md",
             "sess",
-            None,
-            None,
+            &Said::default(),
         );
         assert!(closing.contains("## Handoff"));
         let folded = brief(
@@ -1016,10 +1107,95 @@ mod tests {
             "prog",
             "docs/programmes/prog/t3.md",
             "sess",
-            Some("follow-up: tidy"),
-            None,
+            &Said {
+                answer: Some("follow-up: tidy"),
+                ..Said::default()
+            },
         );
         assert!(folded.contains("follow-up: tidy"));
+    }
+
+    #[test]
+    fn a_fold_brief_names_the_drift_line_only_on_an_anchored_map() {
+        let done = Event {
+            key: "s1".into(),
+            kind: EventKind::Done,
+            ticket: Some("t3".into()),
+            detail: "DONE 9".into(),
+        };
+        let ask = |anchored| {
+            brief(
+                &done,
+                Path::new("/r"),
+                "prog",
+                "t3.md",
+                "sess",
+                &Said {
+                    anchored,
+                    ..Said::default()
+                },
+            )
+        };
+        let anchored = ask(true);
+        for want in [
+            "drift: serves|widens|contradicts — <one line>",
+            "`grilling` decision ticket",
+            "blocked_by",
+            "mode = \"hitl\"",
+            "pause = { reason = \"drift: <line>\"",
+        ] {
+            assert!(anchored.contains(want), "{want}");
+        }
+        assert!(
+            anchored.find("drift: serves").unwrap()
+                < anchored.find("End your final answer").unwrap()
+        );
+        assert!(!ask(false).contains("drift:"));
+    }
+
+    #[test]
+    fn parse_drift_reads_the_last_drift_line_whatever_its_case_and_dash() {
+        let read = |text: &str| parse_drift(text).map(|(drift, line)| (drift.word(), line));
+        assert_eq!(read("drift: serves - a"), Some(("serves", "a".into())));
+        assert_eq!(
+            read("x\nDrift: Widens — b\nDONE 1"),
+            Some(("widens", "b".into()))
+        );
+        assert_eq!(
+            read("`drift: contradicts: c`"),
+            Some(("contradicts", "c".into()))
+        );
+        assert_eq!(
+            read("drift: contradicts – en dash"),
+            Some(("contradicts", "en dash".into()))
+        );
+        assert_eq!(
+            read("drift: contradicts"),
+            Some(("contradicts", String::new()))
+        );
+        assert_eq!(
+            read("drift: serves - old\ndrift: contradicts - new"),
+            Some(("contradicts", "new".into()))
+        );
+        assert_eq!(read("drift: maybe - d"), None);
+        assert_eq!(read("DONE 1"), None);
+        assert_eq!(
+            read("drift: contradicts - a\u{1b}[31m  b\r\tc"),
+            Some(("contradicts", "a[31m b c".into()))
+        );
+        let long = format!("drift: contradicts - {}", "é".repeat(10_000));
+        let (_, line) = parse_drift(&long).unwrap();
+        assert_eq!(line.chars().count(), DRIFT_LINE_MAX);
+    }
+
+    #[test]
+    fn an_older_store_entry_reads_with_no_drift_marks() {
+        let mut stored = serde_json::to_value(entry(RunState::Started, 1)).unwrap();
+        let object = stored.as_object_mut().unwrap();
+        object.remove("drift_said");
+        object.remove("drift_hold");
+        let old: Entry = serde_json::from_value(stored).unwrap();
+        assert!(!old.drift_said && !old.drift_hold);
     }
 
     const PREVIEW: &str = "HELD push-preview guard needs a person's approval of a browser preview";
@@ -1101,8 +1277,19 @@ mod tests {
         assert!(names_preview("HELD needs a preview approval"));
         assert!(!names_preview("HELD needs sudo"));
         let event = held("s1", PREVIEW);
-        let ask =
-            |named: Option<&str>| brief(&event, Path::new("/r"), "p", "f.md", "sess", None, named);
+        let ask = |named: Option<&str>| {
+            brief(
+                &event,
+                Path::new("/r"),
+                "p",
+                "f.md",
+                "sess",
+                &Said {
+                    preview_without_plan: named,
+                    ..Said::default()
+                },
+            )
+        };
         let relaunch = ask(Some("alpha:p/t3"));
         for want in [
             "ADR-0098",

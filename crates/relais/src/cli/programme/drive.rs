@@ -30,6 +30,7 @@ use relais::programme::Effects;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use super::drift;
 use super::{
     claim_target_read, default_root, now_unix, print_stdout, programme_error, resolve_dir,
     CliError, CliOutcome, Fetch, Format, Loaded,
@@ -226,6 +227,18 @@ fn run_seen(entry: &Entry, runs_dir: &Path) -> RunSeen {
     }
 }
 
+/// Whether `settle` keeps an event's entry: a drained key (dropping it would
+/// write the same closing Handoff again), a drift hold (it lifts only on a
+/// pause, f116), a key whose launch is still on record (its event would fire
+/// again), a live run, or one under a week old.
+fn retained(key: &str, entry: &Entry, listed: &BTreeSet<String>, now: i64) -> bool {
+    entry.kind == EventKind::Drained
+        || entry.drift_hold
+        || listed.contains(key)
+        || alive(entry)
+        || now - entry.started_at < 7 * 24 * 3600
+}
+
 /// Whether a run left its end on disk: a parseable exit file or a non-empty
 /// result.
 fn run_ended(runs_dir: &Path, session: &str) -> bool {
@@ -256,6 +269,8 @@ struct Pass<'a> {
     titles: BTreeMap<String, String>,
     closed: BTreeSet<String>,
     status: Option<MapStatus>,
+    /// The map has a `## Goal anchor`: its folds write a drift line (f116).
+    anchored: bool,
     /// Tickets whose session runs (or is unrecorded).
     running: BTreeSet<String>,
     /// Tickets left to an event: its run is under way, or its newest launch
@@ -383,6 +398,39 @@ fn skip_reason(
     None
 }
 
+/// The drift read of a pass skipped for a pause, under the pass's lock; a
+/// busy lock leaves it to the next pass.
+fn read_drift_while_paused(state_dir: &Path, repo_key: &str, map: drift::MapState<'_>) {
+    let lock_path = drive::lock_path(state_dir, repo_key, map.slug);
+    let Ok(Some(_lock)) = LockFile::try_acquire_private(&lock_path) else {
+        return;
+    };
+    let own_dir = drive::programme_dir(state_dir, repo_key, map.slug);
+    let store_path = own_dir.join("events.json");
+    let Ok(mut store) = Store::read(&store_path) else {
+        return;
+    };
+    let read = drift::read(
+        &mut store,
+        &own_dir.join("runs"),
+        map,
+        &alive,
+        &drift::Events(state_dir),
+    );
+    for line in read.lines.iter().chain(&read.warnings) {
+        eprintln!("relais: {}: {line}", map.slug);
+    }
+    if read.changed {
+        if let Err(error) = store.write(&store_path) {
+            eprintln!(
+                "relais: {}: could not write {}: {error}",
+                map.slug,
+                store_path.display()
+            );
+        }
+    }
+}
+
 /// One programme, one pass: the gate, then the steps in order. `report`
 /// holds what the pass did even when it ends in an error.
 fn pass(
@@ -414,6 +462,16 @@ fn pass(
     } = claim_target_read(gate, slug, Some(dir), &store, now, args.fetch)?;
     let status = map.status();
     if let Some(reason) = skip_reason(&map, paused.as_ref(), &source, slug) {
+        // The fold's own merge pauses the map before the next pass: a pass
+        // skipped for a pause still reads the fold answers (f116).
+        if let (Some(held), false) = (paused.as_ref(), args.dry_run) {
+            let map = drift::MapState {
+                slug,
+                anchored: map.goal_anchor.is_some(),
+                until: Some(&held.until),
+            };
+            read_drift_while_paused(&state_dir, &state.key.repo_key, map);
+        }
         report.skipped = Some(reason);
         return Ok(());
     }
@@ -463,6 +521,7 @@ fn pass(
         titles: state.open.clone(),
         closed: state.closed.iter().cloned().collect(),
         status,
+        anchored: loaded.map.goal_anchor.is_some(),
         running: BTreeSet::new(),
         evented: BTreeSet::new(),
         listed: BTreeSet::new(),
@@ -484,6 +543,7 @@ fn pass(
 impl Pass<'_> {
     fn steps(&mut self, repo_dir: &Path) -> Result<(), CliError> {
         self.promote_executed()?;
+        self.read_drift()?;
         self.read_launches()?;
         self.reap_closed(repo_dir);
         if let Some(low) = self.disk_low.clone() {
@@ -496,7 +556,14 @@ impl Pass<'_> {
         }
         self.read_frontier()?;
         let waiting = self.events_waiting_for_a_run();
-        if waiting == 0 {
+        let drift_held = drift::holding(&self.events);
+        if !drift_held.is_empty() {
+            let line = drift::held_line(self.slug, &drift_held);
+            if !self.dry_run {
+                eprintln!("relais: {}: {line}", self.slug);
+            }
+            self.report.say(line);
+        } else if waiting == 0 {
             self.start_ready()?;
         } else if !self.ready.is_empty() {
             self.report.say(format!(
@@ -506,6 +573,37 @@ impl Pass<'_> {
         self.add_drained();
         self.run_events(repo_dir)?;
         self.settle()
+    }
+
+    /// Reads each ended fold run's drift line once (f116). A live pass runs
+    /// only on an unpaused map, so a `contradicts` read here holds the drive.
+    fn read_drift(&mut self) -> Result<(), CliError> {
+        if self.dry_run {
+            return Ok(());
+        }
+        let map = drift::MapState {
+            slug: self.slug,
+            anchored: self.anchored,
+            until: None,
+        };
+        let read = drift::read(
+            &mut self.events,
+            &self.own_dir.join("runs"),
+            map,
+            &alive,
+            &drift::Events(&self.state_dir),
+        );
+        for line in &read.lines {
+            eprintln!("relais: {}: {line}", self.slug);
+            self.report.say(line.clone());
+        }
+        for warning in read.warnings {
+            self.warn(warning);
+        }
+        if read.changed {
+            self.events.write(&self.store_path).map_err(io_error)?;
+        }
+        Ok(())
     }
 
     /// A `pending` key whose run did execute and has ended (the pass died, or
@@ -1275,6 +1373,8 @@ impl Pass<'_> {
                 earlier,
                 network_retries,
                 preview_relaunch: preview_key.is_some(),
+                drift_said: false,
+                drift_hold: false,
             },
         );
         self.events.write(&self.store_path).map_err(io_error)?;
@@ -1293,8 +1393,11 @@ impl Pass<'_> {
                 slug,
                 &ticket_file,
                 &run_session,
-                answer.as_deref(),
-                preview_key.as_deref(),
+                &drive::Said {
+                    answer: answer.as_deref(),
+                    preview_without_plan: preview_key.as_deref(),
+                    anchored: self.anchored,
+                },
             ),
             model: Some(model.to_string()),
             budget_cap: None,
@@ -1411,16 +1514,10 @@ impl Pass<'_> {
             self.warn(warning);
         }
         let before = self.events.events.len();
-        // A drained key stays: dropping it would write the same closing
-        // Handoff again a week later. A key whose launch is still on record
-        // stays too, or its event would fire again.
         let listed = &self.listed;
-        self.events.events.retain(|key, entry| {
-            entry.kind == EventKind::Drained
-                || listed.contains(key)
-                || alive(entry)
-                || now - entry.started_at < 7 * 24 * 3600
-        });
+        self.events
+            .events
+            .retain(|key, entry| retained(key, entry, listed, now));
         if changed || self.events.events.len() != before {
             self.events.write(&self.store_path).map_err(io_error)?;
         }
@@ -2128,6 +2225,8 @@ mod tests {
             earlier: Vec::new(),
             network_retries,
             preview_relaunch: false,
+            drift_said: false,
+            drift_hold: false,
         }
     }
 
@@ -2232,6 +2331,7 @@ mod tests {
             titles: BTreeMap::new(),
             closed: BTreeSet::new(),
             status: Some(MapStatus::Approved),
+            anchored: false,
             running: BTreeSet::new(),
             evented: BTreeSet::new(),
             listed: BTreeSet::new(),
@@ -2290,6 +2390,7 @@ mod tests {
             titles: BTreeMap::new(),
             closed: BTreeSet::new(),
             status: Some(MapStatus::Approved),
+            anchored: false,
             running: BTreeSet::new(),
             evented: BTreeSet::new(),
             listed: BTreeSet::new(),
@@ -2439,6 +2540,7 @@ mod tests {
             closed: BTreeSet::new(),
             titles: BTreeMap::new(),
             status: Some(MapStatus::Approved),
+            anchored: false,
             running: BTreeSet::new(),
             evented: BTreeSet::new(),
             listed: BTreeSet::new(),
@@ -2505,6 +2607,7 @@ mod tests {
             closed: BTreeSet::new(),
             titles: BTreeMap::new(),
             status: Some(MapStatus::Approved),
+            anchored: false,
             running: BTreeSet::new(),
             evented: BTreeSet::new(),
             listed: BTreeSet::new(),
@@ -2544,6 +2647,113 @@ mod tests {
         let (calls, skipped) = steps_calls("floor-ok", None);
         assert!(calls.contains(&"frontier".to_string()), "{calls:?}");
         assert_eq!(skipped, None);
+    }
+
+    /// Answers like `Recording`, with `t1` ready on the frontier.
+    struct ReadyOne(RefCell<Vec<String>>);
+
+    impl Relais for ReadyOne {
+        fn run(&self, args: &[String]) -> std::io::Result<Ran> {
+            let name = args.get(1).cloned().unwrap_or_default();
+            let stdout = match name.as_str() {
+                "capacity" => r#"{"free":5}"#,
+                "launches" => "[]",
+                "frontier" => r#"[{"id":"t1"}]"#,
+                _ => "",
+            };
+            self.0.borrow_mut().push(name);
+            Ok(Ran {
+                code: 0,
+                stdout: stdout.to_string(),
+                stderr: String::new(),
+            })
+        }
+    }
+
+    /// The commands a dry-run pass asks for, its store holding one fold run
+    /// whose `drift_hold` is `held`, and what it reported.
+    fn drift_pass(name: &str, held: bool) -> (Vec<String>, Vec<String>) {
+        let temp = greenlift_core::test_support::short_temp_dir(name);
+        let state = temp.to_path_buf();
+        let relais = ReadyOne(RefCell::new(Vec::new()));
+        let interrupted = || false;
+        let mut report = Report::default();
+        let gate = relais::programme::gitgate::Gate::new(1);
+        let mut events = Store::default();
+        let mut fold = entry(1, 0);
+        fold.ticket = Some("t9".into());
+        fold.drift_said = true;
+        fold.drift_hold = held;
+        events.events.insert("done:t9".into(), fold);
+        let mut pass = Pass {
+            gate: &gate,
+            repo: "alpha".to_string(),
+            slug: "p",
+            dry_run: true,
+            relais: &relais,
+            interrupted: &interrupted,
+            state_dir: state.clone(),
+            own_dir: state.join("own"),
+            store_path: state.join("events.json"),
+            events,
+            pass_session: "pass".to_string(),
+            dir_arg: "d".to_string(),
+            now: 0,
+            open: ["t1"].map(str::to_string).into(),
+            closed: BTreeSet::new(),
+            titles: BTreeMap::new(),
+            status: Some(MapStatus::Approved),
+            anchored: true,
+            running: BTreeSet::new(),
+            evented: BTreeSet::new(),
+            listed: BTreeSet::new(),
+            pending: Vec::new(),
+            ready: Vec::new(),
+            unlaunched: BTreeSet::new(),
+            over: Vec::new(),
+            done: BTreeSet::new(),
+            launched: 0,
+            disk_low: None,
+            budget: PassBudget::default(),
+            report: &mut report,
+        };
+        pass.steps(&state).expect("the pass runs");
+        let said = pass.report.lines.clone();
+        (relais.0.into_inner(), said)
+    }
+
+    #[test]
+    fn a_drift_hold_starts_nothing_and_without_it_the_ready_ticket_starts() {
+        let (calls, said) = drift_pass("drift-held", true);
+        assert!(!calls.contains(&"capacity".to_string()), "{calls:?}");
+        assert!(
+            said.iter()
+                .any(|line| line.starts_with("drift: p held: t9")),
+            "{said:?}"
+        );
+        let (calls, said) = drift_pass("drift-free", false);
+        assert!(calls.contains(&"capacity".to_string()), "{calls:?}");
+        assert!(
+            said.iter().any(|line| line == "would launch t1"),
+            "{said:?}"
+        );
+    }
+
+    #[test]
+    fn settle_keeps_a_held_fold_run_past_its_week() {
+        let temp = greenlift_core::test_support::short_temp_dir("drift-settle");
+        let mut store = Store::default();
+        let mut held = entry(1, 0);
+        held.drift_hold = true;
+        store.events.insert("held".into(), held);
+        store.events.insert("old".into(), entry(1, 0));
+        let now = 10 * 24 * 3600;
+        store
+            .events
+            .retain(|key, entry| retained(key, entry, &BTreeSet::new(), now));
+        assert!(store.events.contains_key("held"));
+        assert!(!store.events.contains_key("old"));
+        drop(temp);
     }
 
     /// Starts no process: keeps each brief it was handed.
@@ -2629,6 +2839,7 @@ mod tests {
             closed: BTreeSet::new(),
             titles: BTreeMap::new(),
             status: Some(MapStatus::Approved),
+            anchored: false,
             running: BTreeSet::new(),
             evented: BTreeSet::new(),
             listed: BTreeSet::new(),

@@ -836,6 +836,8 @@ fn start_one(
             earlier,
             network_retries: 0,
             preview_relaunch: false,
+            drift_said: false,
+            drift_hold: false,
         },
     );
     if let Err(error) = store.write(store_path) {

@@ -24,6 +24,7 @@ use serde_json::{json, Value};
 use super::outcome::{CliError, CliOutcome};
 
 mod capacity;
+mod drift;
 mod drive;
 mod follow;
 mod launch;
