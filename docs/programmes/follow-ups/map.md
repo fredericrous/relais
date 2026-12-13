@@ -182,7 +182,7 @@ ticket here until it is resolved or moved into a programme of its own.
   #931): `pass`, `start_run` and `drive_with` in `cli/programme/drive.rs` are
   under 100 lines, by pure extraction (`skip_reason`, `next_attempt`,
   `start_failed`, `finish`). No behaviour change. Two checks were skipped and
-  are filed as f122 (the disk-full warning has no test) and f123 (no byte
+  are filed as f139 (the disk-full warning has no test) and f123 (no byte
   comparison with the old binary).
 - [f70](f70-ticket-demand-wait-measure.md) (2026-12-13, closed, #930): the
   ticket wait cannot be measured from retained data (no per-pass capacity
