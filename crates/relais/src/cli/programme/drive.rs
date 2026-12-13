@@ -106,6 +106,14 @@ struct FrontierRow {
 #[derive(Deserialize)]
 struct CapacityAnswer {
     free: usize,
+    /// The slots a standing map leaves to waiting ticket maps; absent in a
+    /// fake's answer.
+    #[serde(default)]
+    demand: usize,
+    #[serde(default)]
+    cushion: usize,
+    #[serde(default)]
+    yielded_to: Vec<String>,
 }
 
 /// Runs one of relais's own commands: the real one re-executes this
@@ -732,6 +740,8 @@ impl Pass<'_> {
             tail.extend(["--ready", &count]);
         }
         let answer: CapacityAnswer = self.ask(&["programme", "capacity"], &tail)?;
+        let launched_before = self.launched;
+        let mut failure = None;
         for id in self.ready.clone().iter().take(answer.free) {
             if (self.interrupted)() {
                 break;
@@ -739,9 +749,16 @@ impl Pass<'_> {
             if self.dry_run {
                 self.report.say(format!("would launch {id}"));
                 self.report.launched += 1;
-            } else {
-                self.start_one(id)?;
+            } else if let Err(error) = self.start_one(id) {
+                failure = Some(error);
+                break;
             }
+        }
+        if !self.dry_run {
+            self.log_capacity(&answer, launched_before);
+        }
+        if let Some(error) = failure {
+            return Err(error);
         }
         if self.launched > 0 {
             // What is still unclaimed stops counting the launched as demand.
@@ -755,6 +772,21 @@ impl Pass<'_> {
             }
         }
         Ok(())
+    }
+
+    /// The pass's capacity answer, one `pass.log` line (f109), so the wait of
+    /// ready tickets can be counted later: `capacity ready=R free=F demand=D
+    /// cushion=C launched=L`, and ` yielded=<slugs>` when a standing map
+    /// left slots to ticket maps.
+    fn log_capacity(&mut self, answer: &CapacityAnswer, launched_before: usize) {
+        let line = capacity_line(
+            self.ready.len(),
+            answer,
+            self.launched.saturating_sub(launched_before),
+        );
+        if let Err(error) = pass_log(&self.own_dir, &line) {
+            self.warn(format!("could not write pass.log: {error}"));
+        }
     }
 
     fn start_one(&mut self, id: &str) -> Result<(), CliError> {
@@ -1560,6 +1592,19 @@ fn io_error(cause: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> CliEr
     }
 }
 
+/// The `capacity` line of `pass.log`: what the pass was answered for its
+/// ready tickets and how many it launched.
+fn capacity_line(ready: usize, answer: &CapacityAnswer, launched: usize) -> String {
+    let mut line = format!(
+        "capacity ready={ready} free={} demand={} cushion={} launched={launched}",
+        answer.free, answer.demand, answer.cushion
+    );
+    if !answer.yielded_to.is_empty() {
+        line.push_str(&format!(" yielded={}", answer.yielded_to.join(",")));
+    }
+    line
+}
+
 /// One timestamped line of a programme's `pass.log`.
 fn pass_log(own_dir: &Path, text: &str) -> std::io::Result<()> {
     std::fs::create_dir_all(own_dir)?;
@@ -2203,6 +2248,121 @@ mod tests {
         pass.start_ready().expect("the pass runs");
         pass.release_unlaunched();
         relais.calls.into_inner()
+    }
+
+    #[derive(PartialEq)]
+    enum PassMode {
+        Live,
+        DryRun,
+    }
+
+    /// Runs `start_ready` for two ready tickets against `Recording` (capacity
+    /// answers free 5) with `pass.log` in `own_dir`; the file's text.
+    fn pass_log_after_start_ready(mode: PassMode) -> String {
+        let relais = Recording {
+            launches: String::new(),
+            calls: RefCell::new(Vec::new()),
+        };
+        pass_log_with(&relais, mode).1
+    }
+
+    /// `start_ready`'s result and the `pass.log` text, against `relais`.
+    fn pass_log_with(relais: &dyn Relais, mode: PassMode) -> (Result<(), CliError>, String) {
+        let interrupted = || false;
+        let mut report = Report::default();
+        let gate = relais::programme::gitgate::Gate::new(1);
+        let own_dir = greenlift_core::test_support::short_temp_dir("f109-pass-log");
+        let mut pass = Pass {
+            gate: &gate,
+            repo: "alpha".to_string(),
+            slug: "p",
+            dry_run: mode == PassMode::DryRun,
+            relais,
+            interrupted: &interrupted,
+            state_dir: PathBuf::new(),
+            own_dir: own_dir.to_path_buf(),
+            store_path: PathBuf::new(),
+            events: Store::default(),
+            pass_session: "pass".to_string(),
+            dir_arg: "d".to_string(),
+            now: 0,
+            open: BTreeSet::new(),
+            titles: BTreeMap::new(),
+            closed: BTreeSet::new(),
+            status: Some(MapStatus::Approved),
+            running: BTreeSet::new(),
+            evented: BTreeSet::new(),
+            listed: BTreeSet::new(),
+            pending: Vec::new(),
+            ready: vec!["t1".to_string(), "t2".to_string()],
+            unlaunched: BTreeSet::new(),
+            over: Vec::new(),
+            done: BTreeSet::new(),
+            launched: 0,
+            disk_low: None,
+            budget: PassBudget::default(),
+            report: &mut report,
+        };
+        let result = pass.start_ready();
+        (
+            result,
+            std::fs::read_to_string(own_dir.join("pass.log")).unwrap_or_default(),
+        )
+    }
+
+    /// A relais whose `claim` cannot run: the capacity answer still comes.
+    struct ClaimFails;
+
+    impl Relais for ClaimFails {
+        fn run(&self, args: &[String]) -> std::io::Result<Ran> {
+            match args.get(1).map(String::as_str) {
+                Some("claim") => Err(std::io::Error::other("no relais")),
+                _ => Ok(Ran {
+                    code: 0,
+                    stdout: r#"{"free":2}"#.to_string(),
+                    stderr: String::new(),
+                }),
+            }
+        }
+    }
+
+    #[test]
+    fn a_failing_claim_still_logs_the_capacity_answer() {
+        let (result, log) = pass_log_with(&ClaimFails, PassMode::Live);
+        assert!(result.is_err());
+        assert!(
+            log.lines()
+                .any(|line| line.ends_with("capacity ready=2 free=2 demand=0 cushion=0 launched=0")),
+            "{log}"
+        );
+    }
+
+    #[test]
+    fn a_live_pass_logs_its_capacity_answer_and_a_dry_run_does_not() {
+        let log = pass_log_after_start_ready(PassMode::Live);
+        assert!(
+            log.lines()
+                .any(|line| line.ends_with("capacity ready=2 free=5 demand=0 cushion=0 launched=2")),
+            "{log}"
+        );
+        assert_eq!(pass_log_after_start_ready(PassMode::DryRun), "");
+    }
+
+    #[test]
+    fn capacity_line_names_the_answer() {
+        let answer: CapacityAnswer = serde_json::from_str(
+            r#"{"free":0,"demand":1,"cushion":1,"yielded_to":["a","b"],"pools":[]}"#,
+        )
+        .expect("parses");
+        assert_eq!(
+            capacity_line(3, &answer, 0),
+            "capacity ready=3 free=0 demand=1 cushion=1 launched=0 yielded=a,b"
+        );
+        let bare: CapacityAnswer = serde_json::from_str(r#"{"free":2}"#).expect("parses");
+        assert_eq!(
+            capacity_line(2, &bare, 2),
+            "capacity ready=2 free=2 demand=0 cushion=0 launched=2"
+        );
     }
 
     /// Answers every command with exit 0 and records each one whole;

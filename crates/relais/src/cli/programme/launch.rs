@@ -66,6 +66,9 @@ struct Target<'a> {
     reclaim: String,
     /// The session runs in a cluster actor.
     actor: bool,
+    /// The driver's claim's last refresh, read from the claim
+    /// `drivers_claim` found (f109).
+    claimed_at: Option<i64>,
 }
 
 impl Target<'_> {
@@ -144,6 +147,7 @@ impl Target<'_> {
             actor: self.actor,
             resume: self.actor.then(|| actor_resume(session)).flatten(),
             heartbeat: None,
+            claimed_at: self.claimed_at,
         }
     }
 }
@@ -252,7 +256,7 @@ pub(crate) fn launch_command(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliErr
         eprintln!("lift with: relais orchestrator start");
         return Ok(CliOutcome::Blocked);
     }
-    let target = Target {
+    let mut target = Target {
         slug,
         id,
         repo: state.repo.clone(),
@@ -273,9 +277,11 @@ pub(crate) fn launch_command(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliErr
         actor: args.actor
             || std::env::var_os(relais::programme::launch::LAUNCHER_ENV)
                 .is_some_and(|value| !value.is_empty()),
+        claimed_at: None,
     };
-    if let Some(refused) = drivers_claim(&target, now)? {
-        return Ok(refused);
+    match drivers_claim(&target, now)? {
+        Ok(since) => target.claimed_at = Some(since),
+        Err(refused) => return Ok(refused),
     }
     let session_id = session::new_session_id().map_err(|cause| CliError::Operational {
         operation: "programme launch: a session id",
@@ -416,26 +422,31 @@ enum Completion {
     Detach,
 }
 
-/// `None` when the ticket's live claim is the driver's `work` claim; else
-/// the refusal, already said on stderr.
-fn drivers_claim(target: &Target<'_>, now: i64) -> Result<Option<CliOutcome>, CliError> {
+/// `Ok` with the claim's last refresh when the ticket's live claim is the
+/// driver's `work` claim; else `Err` with the refusal, already said on stderr.
+fn drivers_claim(target: &Target<'_>, now: i64) -> Result<Result<i64, CliOutcome>, CliError> {
     let holder = match target.store.lock(&target.state.key, claim::LOCK_WAIT, now) {
         Ok(_lock) => {
             let holds = target
                 .store
                 .holds(&target.state.key, now)
                 .map_err(claim_io)?;
-            holds.get(target.id).map(|hold| hold.holder.clone())
+            holds
+                .get(target.id)
+                .map(|hold| (hold.holder.clone(), hold.since))
         }
-        Err(error) => return claim_outcome(error, &target.retry).map(Some),
+        Err(error) => return claim_outcome(error, &target.retry).map(Err),
     };
     Ok(match holder {
-        None => Some(target.not_claimed()),
-        Some(claim::Holder::Session {
-            id: holder,
-            kind: claim::Kind::Work,
-        }) if holder == target.driver => None,
-        Some(other) => Some(target.held_by(&holder_label(&other))),
+        None => Err(target.not_claimed()),
+        Some((
+            claim::Holder::Session {
+                id: holder,
+                kind: claim::Kind::Work,
+            },
+            since,
+        )) if holder == target.driver => Ok(since),
+        Some((other, _)) => Err(target.held_by(&holder_label(&other))),
     })
 }
 
@@ -1334,6 +1345,7 @@ mod tests {
             actor: false,
             resume: None,
             heartbeat: None,
+            claimed_at: None,
         }
     }
 

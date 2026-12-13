@@ -60,6 +60,12 @@ pub struct LaunchRecord {
     /// actor's writer may fill it as well.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub heartbeat: Option<Heartbeat>,
+    /// Unix seconds of the driver's claim's last refresh, as the launcher read
+    /// it just before it handed the claim over (f109); a driver claims
+    /// right before it launches, so this is the claim time. `None` on a
+    /// record written before the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claimed_at: Option<i64>,
 }
 
 /// What a running session last did: its last tool call's label and the
@@ -567,7 +573,23 @@ mod tests {
             actor: false,
             resume: None,
             heartbeat: None,
+            claimed_at: None,
         }
+    }
+
+    #[test]
+    fn a_record_without_claimed_at_still_parses() {
+        let mut old_record_json = serde_json::to_value(record(None)).expect("json");
+        old_record_json
+            .as_object_mut()
+            .expect("object")
+            .remove("claimed_at");
+        let parsed: LaunchRecord = serde_json::from_value(old_record_json).expect("old record");
+        assert_eq!(parsed.claimed_at, None);
+        let mut record_with_claim = record(None);
+        record_with_claim.claimed_at = Some(990);
+        let text = serde_json::to_string(&record_with_claim).expect("json");
+        assert!(text.contains("\"claimed_at\":990"));
     }
 
     fn live(session_alive: bool, launcher_alive: bool, claim_held: bool) -> Liveness {
