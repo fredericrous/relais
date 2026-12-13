@@ -58,8 +58,9 @@ refresh of its own live work claim, which exits 0, and `next --from` parks.
 An optional `charter_tickets = <n>` key records the number of ticket files at
 approval (it needs a relais that knows the key: an older one reads the map as
 invalid). A drive pass on a map holding more than `2 * n` ticket files starts
-nothing and appends `scope_tripwire` to `orchestrator/events.jsonl`, until the
-person raises `charter_tickets` or pauses the map.
+nothing and appends `scope_tripwire` to `orchestrator/events.jsonl` (once per
+distinct ticket count), until the person raises `charter_tickets` or pauses the
+map.
 
 `## Goal anchor` is optional and makes the Destination checkable. Each item
 is `- <id>: <text>`, the id `G<n>` (a goal), `N<n>` (a non-goal) or `S<n>`

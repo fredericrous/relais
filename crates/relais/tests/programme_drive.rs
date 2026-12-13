@@ -1526,6 +1526,27 @@ fn a_map_past_twice_its_charter_starts_nothing_and_says_so_once() {
 }
 
 #[test]
+fn a_dry_run_on_a_tripped_map_says_so_and_writes_nothing() {
+    let world = World::new("tripdry");
+    set_charter(&world, "1");
+    let out = world.drive(&["--dry-run"]);
+    let stdout = text(&out.stdout);
+    assert!(
+        stdout.contains("idle: scope tripwire: 4 tickets"),
+        "{stdout}"
+    );
+    assert_eq!(tripwire_lines(&world), 0);
+    let markers = std::fs::read_dir(world.state.join("drive"))
+        .map(|dir| {
+            dir.flatten()
+                .filter(|entry| entry.path().join("scope_tripwire").exists())
+                .count()
+        })
+        .unwrap_or(0);
+    assert_eq!(markers, 0, "a dry run leaves no marker");
+}
+
+#[test]
 fn a_map_without_charter_tickets_has_no_tripwire() {
     let world = World::new("nocharter");
     let out = world.drive(&[]);

@@ -399,21 +399,31 @@ fn skip_reason(
     None
 }
 
-/// The tripwire's line when the map holds more than twice its
-/// `charter_tickets` ticket files (closed ones included), else `None`.
-fn scope_tripwire(map: &MapDoc, tickets: usize, slug: &str) -> Option<String> {
-    let charter = map.charter_tickets?;
-    let count = u64::try_from(tickets).unwrap_or(u64::MAX);
-    (count > 2 * u64::from(charter)).then(|| {
+/// A map holding more than twice its `charter_tickets` ticket files.
+struct Tripwire {
+    tickets: usize,
+    charter: u32,
+}
+
+impl Tripwire {
+    /// `None` when the map has no charter or is within it. The count takes
+    /// every ticket file, closed ones included.
+    fn of(map: &MapDoc, tickets: usize) -> Option<Self> {
+        let charter = map.charter_tickets?;
+        let count = u64::try_from(tickets).unwrap_or(u64::MAX);
+        (count > 2 * u64::from(charter)).then_some(Self { tickets, charter })
+    }
+
+    fn line(&self) -> String {
         format!(
-            "scope tripwire: {count} tickets > 2 x charter_tickets {charter}; raise it in {} or pause",
-            map_file(slug)
+            "scope tripwire: {} tickets > 2 x charter_tickets {}; raise it or pause",
+            self.tickets, self.charter
         )
-    })
+    }
 }
 
 /// Appends `scope_tripwire` to `events.jsonl` once per `(tickets,
-/// charter_tickets)` pair, and drops the marker when the map is back under
+/// charter_tickets)` pair, or drops the marker when the map is back under
 /// its charter. The event goes first, then the marker (temp file and
 /// rename): a crash between them repeats one event and loses none, and an
 /// unreadable marker counts as unseen.
@@ -421,12 +431,10 @@ fn note_tripwire(
     state_dir: &Path,
     own_dir: &Path,
     slug: &str,
-    map: &MapDoc,
-    tickets: usize,
-    tripped: bool,
+    tripwire: Option<&Tripwire>,
 ) -> std::io::Result<()> {
     let marker = own_dir.join("scope_tripwire");
-    let (Some(charter), true) = (map.charter_tickets, tripped) else {
+    let Some(Tripwire { tickets, charter }) = tripwire else {
         return match std::fs::remove_file(&marker) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
             _ => Ok(()),
@@ -450,37 +458,9 @@ fn note_tripwire(
     std::fs::rename(&temp, &marker)
 }
 
-/// Sets the report's tripwire and records it, unless this is a dry run.
-fn trip_scope(
-    report: &mut Report,
-    state_dir: &Path,
-    own_dir: &Path,
-    loaded: &relais::programme::load::Programme,
-    dry_run: bool,
-) {
-    let tickets = loaded.tickets.len();
-    report.tripwire = scope_tripwire(&loaded.map, tickets, &loaded.slug);
-    if dry_run {
-        return;
-    }
-    let tripped = report.tripwire.is_some();
-    if let Err(error) = note_tripwire(
-        state_dir,
-        own_dir,
-        &loaded.slug,
-        &loaded.map,
-        tickets,
-        tripped,
-    ) {
-        eprintln!(
-            "relais: {}: could not record scope_tripwire: {error}",
-            loaded.slug
-        );
-    }
-}
-
 /// One programme, one pass: the gate, then the steps in order. `report`
 /// holds what the pass did even when it ends in an error.
+// holds-until: 2027-03-01 — the pass setup splits from its steps once the fleet-orchestrator tickets settle
 fn pass(
     gate: &relais::programme::gitgate::Gate,
     slug: &str,
@@ -529,7 +509,14 @@ fn pass(
         .load(gate)
         .map_err(programme_error)?;
     let repo_dir = loaded.repo_dir.clone();
-    trip_scope(report, &state_dir, &own_dir, &loaded, args.dry_run);
+    let tripwire = Tripwire::of(&loaded.map, loaded.tickets.len());
+    report.tripwire = tripwire.as_ref().map(Tripwire::line);
+    if !args.dry_run {
+        if let Err(error) = note_tripwire(&state_dir, &own_dir, slug, tripwire.as_ref()) {
+            report.failures += 1;
+            eprintln!("relais: {slug}: could not record scope_tripwire: {error}");
+        }
+    }
     let day = relais::programme::orchestrator::today();
     let pass_budget = PassBudget {
         step: budget::current_step(&state_dir, &day, chrono::Utc::now()),
@@ -593,7 +580,7 @@ impl Pass<'_> {
         }
         self.read_frontier()?;
         let waiting = self.events_waiting_for_a_run();
-        if let Some(line) = self.report.tripwire.clone() {
+        if let Some(line) = &self.report.tripwire {
             eprintln!("relais: {}: {line}", self.slug);
         } else if waiting == 0 {
             self.start_ready()?;

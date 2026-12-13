@@ -222,6 +222,16 @@ fn parse_due(raw_due: &toml::Value) -> Result<chrono::NaiveDate, &'static str> {
 
 const DUE_NOT_A_DATE: &str = "due must be a date as \"YYYY-MM-DD\"";
 
+/// What the map's leading `+++` block says.
+#[derive(Default)]
+struct FrontMatter {
+    metadata: MapMetadata,
+    pause: Option<Pause>,
+    charter_tickets: Option<u32>,
+    overrides: Overrides,
+    problems: Vec<Problem>,
+}
+
 // holds-until: 2027-03-01 — the programme command surface is split into a module per command once the fleet-orchestrator tickets settle
 /// The ticket `id` read from `text`. The ticket is `None` when its
 /// frontmatter cannot be read or its type, mode or status is missing or
@@ -451,13 +461,16 @@ pub fn parse_ticket(id: &str, text: &str) -> (Option<Ticket>, Vec<Problem>) {
 // holds-until: 2027-03-01 — the programme command surface is split into a module per command once the fleet-orchestrator tickets settle
 /// The optional leading `+++` block of `map.md`: its status and approval
 /// date, or that the block is absent (legacy) or present but invalid.
-fn parse_map_front_matter(lines: &[&str]) -> (MapMetadata, Option<Pause>, Overrides, Vec<Problem>) {
+fn parse_map_front_matter(lines: &[&str]) -> FrontMatter {
     if lines.first().map(|l| l.trim_end()) != Some(FENCE_OF_FRONTMATTER) {
-        return (MapMetadata::Legacy, None, Overrides::default(), Vec::new());
+        return FrontMatter::default();
     }
     let mut problems = Vec::new();
-    let invalid =
-        |problems: Vec<Problem>| (MapMetadata::Invalid, None, Overrides::default(), problems);
+    let invalid = |problems: Vec<Problem>| FrontMatter {
+        metadata: MapMetadata::Invalid,
+        problems,
+        ..FrontMatter::default()
+    };
     let Some(close) = lines
         .iter()
         .skip(1)
@@ -570,50 +583,38 @@ fn parse_map_front_matter(lines: &[&str]) -> (MapMetadata, Option<Pause>, Overri
         Some(status) if problems.is_empty() => MapMetadata::Set { status, approved },
         Some(_) | None => MapMetadata::Invalid,
     };
+    // After the approval is judged: a bad value is reported without
+    // voiding it, and the key then reads as unset.
+    let charter_tickets = table.get("charter_tickets").and_then(|raw| {
+        parse_charter(raw)
+            .map_err(|why| problems.push(problem(MAP_FILE, key_line("charter_tickets"), why)))
+            .ok()
+    });
     // Like a bad `pause`, a bad override is reported without voiding the
     // map's approval: it only reads as unset.
     let (overrides, override_problems) = parse_overrides(&table, MAP_FILE, &key_line);
     problems.extend(override_problems);
-    (metadata, pause, overrides, problems)
+    FrontMatter {
+        metadata,
+        pause,
+        charter_tickets,
+        overrides,
+        problems,
+    }
 }
 
-/// The map's `charter_tickets` key: the ticket count the person approved.
-/// Like a bad `pause`, a bad value is a problem that leaves the approval
-/// standing; the key then reads as unset.
-fn parse_charter(lines: &[&str]) -> (Option<u32>, Vec<Problem>) {
-    let Some(close) = lines
-        .iter()
-        .skip(1)
-        .position(|l| l.trim_end() == FENCE_OF_FRONTMATTER)
-        .map(|offset| offset + 1)
-        .filter(|_| lines.first().map(|l| l.trim_end()) == Some(FENCE_OF_FRONTMATTER))
-    else {
-        return (None, Vec::new());
-    };
-    let frontmatter_lines = &lines[1..close];
-    let Ok(table) = toml::from_str::<toml::Table>(&frontmatter_lines.join("\n")) else {
-        return (None, Vec::new());
-    };
-    let Some(raw) = table.get("charter_tickets") else {
-        return (None, Vec::new());
-    };
+/// The `charter_tickets` value: a positive integer that fits `u32`.
+fn parse_charter(raw: &toml::Value) -> Result<u32, String> {
     match raw.as_integer().and_then(|n| u32::try_from(n).ok()) {
-        Some(n) if n > 0 => (Some(n), Vec::new()),
+        Some(n) if n > 0 => Ok(n),
         _ => {
             let shown = match raw {
                 toml::Value::String(text) => format!("\"{text}\""),
                 other => other.to_string(),
             };
-            (
-                None,
-                vec![problem(
-                    MAP_FILE,
-                    key_line_in(frontmatter_lines, "charter_tickets"),
-                    format!(
-                        "charter_tickets must be a positive integer, got {shown} (e.g. charter_tickets = 4)"
-                    ),
-                )],
-            )
+            Err(format!(
+                "charter_tickets must be a positive integer, got {shown} (e.g. charter_tickets = 4)"
+            ))
         }
     }
 }
@@ -658,9 +659,13 @@ fn parse_pause(raw: &toml::Value) -> Result<Pause, String> {
 /// and a problem for each section missing, repeated or out of order.
 pub fn parse_map(text: &str) -> (MapDoc, Vec<Problem>) {
     let lines: Vec<&str> = text.lines().collect();
-    let (metadata, pause, overrides, mut problems) = parse_map_front_matter(&lines);
-    let (charter_tickets, charter_problems) = parse_charter(&lines);
-    problems.extend(charter_problems);
+    let FrontMatter {
+        metadata,
+        pause,
+        charter_tickets,
+        overrides,
+        mut problems,
+    } = parse_map_front_matter(&lines);
     let headings: Vec<(usize, String)> = prose_lines(&lines, 0)
         .into_iter()
         .filter_map(|(index, l)| {
@@ -1437,6 +1442,6 @@ mod tests {
                 "{bad}: {problems:?}"
             );
         }
-        assert_eq!(parse_map(&format!("{MAP_BODY}")).0.charter_tickets, None);
+        assert_eq!(parse_map(MAP_BODY).0.charter_tickets, None);
     }
 }
