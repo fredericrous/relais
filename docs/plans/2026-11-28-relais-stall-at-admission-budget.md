@@ -1,7 +1,7 @@
 ---
 status: active
 branch: fix/hsa-t33-stall-at-admission-budget
-repos: [relais, amont]
+repos: [relais, greengate]
 adrs: [ADR-0015]
 plan-id: p-01M8J5FGBBBY4CAV8FB32NB2KZ
 ---

@@ -3,7 +3,7 @@ type = "research"
 mode = "afk"
 status = "closed"
 blocked_by = ["t23-gate-platform-inventory"]
-repos = ["homelab", "amont", "relais"]
+repos = ["homelab", "greengate", "relais"]
 +++
 # How a cold pod builds a Rust gate without a full rebuild
 

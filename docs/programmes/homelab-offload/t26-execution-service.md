@@ -3,7 +3,7 @@ type = "grilling"
 mode = "hitl"
 status = "closed"
 blocked_by = []
-repos = ["amont", "homelab", "relais"]
+repos = ["greengate", "homelab", "relais"]
 +++
 # How work handed to the cluster outlives the laptop
 

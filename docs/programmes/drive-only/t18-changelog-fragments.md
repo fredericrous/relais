@@ -3,7 +3,7 @@ type = "task"
 mode = "afk"
 status = "closed"
 blocked_by = ["t16-changelog-conflicts-serialise-a-drive"]
-repos = ["amont", "skills", "relais"]
+repos = ["greengate", "skills", "relais"]
 +++
 # A PR writes a release-note fragment, a release collects them
 

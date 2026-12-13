@@ -3,7 +3,7 @@ type = "research"
 mode = "afk"
 status = "closed"
 blocked_by = ["t20-stamp-platform-rule"]
-repos = ["amont", "decisions"]
+repos = ["greengate", "decisions"]
 +++
 # How amont earns and signs a stamp for a tree a pod verified
 

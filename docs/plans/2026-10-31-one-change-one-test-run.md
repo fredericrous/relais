@@ -1,7 +1,7 @@
 ---
 status: active
 branch: chore/relais-profile-drop-msrv-audit
-repos: [relais, amont]
+repos: [relais, greengate]
 adrs: [decisions:ADR-0009, decisions:ADR-0041, amont:ADR-0013, amont:ADR-0014]
 ---
 # One change, one test run: cut duplicated checks on the laptop

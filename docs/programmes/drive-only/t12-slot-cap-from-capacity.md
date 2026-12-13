@@ -3,7 +3,7 @@ type = "research"
 mode = "afk"
 status = "closed"
 blocked_by = ["t05-launcher-in-relais"]
-repos = ["relais", "amont"]
+repos = ["relais", "greengate"]
 +++
 # Where the concurrency cap comes from
 
