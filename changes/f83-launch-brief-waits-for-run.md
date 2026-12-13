@@ -1,1 +1,0 @@
-The brief of `relais programme launch` now tells a ticket session that its turn ending takes its relais runs down (`driver_gone`), so it waits for an open run in foreground `sleep 60; relais status <run>` calls and reports `HELD` on a run that does not succeed (follow-ups f83).
