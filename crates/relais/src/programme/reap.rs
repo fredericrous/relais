@@ -780,6 +780,8 @@ mod tests {
     fn a_merged_clean_worktree_is_removed_and_recorded() {
         let fixture = world("merged");
         let path = fixture.worktree("t1");
+        // The log records the canonical path (`\\?\` on Windows, /private on macOS).
+        let expected = real(&path);
         let reaped = reap(
             &fixture.request(&ids(&["t1"]), Effects::Write),
             &Stub::default(),
@@ -790,9 +792,14 @@ mod tests {
             reaped.entries
         );
         assert!(!path.exists());
-        // The log is JSON: a Windows path's backslashes are escaped there.
-        let logged = serde_json::to_string(&path.to_string_lossy()).expect("json");
-        assert!(fixture.log("removed.jsonl").contains(&logged));
+        let log = fixture.log("removed.jsonl");
+        let record: serde_json::Value =
+            serde_json::from_str(log.lines().next().expect("one record")).expect("json line");
+        assert_eq!(
+            record["path"].as_str().map(Path::new),
+            Some(expected.as_path()),
+            "{log}"
+        );
         assert!(fixture.log("removed.jsonl").contains("\"by\":\"relais\""));
         assert!(fixture.log("removed.jsonl").contains("\"ticket\":\"t1\""));
         assert!(fixture.log("removed.jsonl").contains("\"programme\":\"p\""));
