@@ -352,6 +352,36 @@ pub struct PastRun {
     pub network: bool,
 }
 
+impl Entry {
+    /// A fresh `pending` entry for a run about to start: first attempt, no
+    /// earlier runs, no marks.
+    pub fn pending(
+        session: String,
+        kind: EventKind,
+        ticket: Option<String>,
+        started_at: i64,
+    ) -> Self {
+        Self {
+            session,
+            state: RunState::Pending,
+            kind,
+            ticket,
+            started_at,
+            pid: None,
+            process_start: None,
+            emitted: false,
+            stale_said: false,
+            attempts: 1,
+            failed_said: false,
+            earlier: Vec::new(),
+            network_retries: 0,
+            preview_relaunch: false,
+            drift_said: false,
+            drift_hold: false,
+        }
+    }
+}
+
 fn one() -> u32 {
     1
 }

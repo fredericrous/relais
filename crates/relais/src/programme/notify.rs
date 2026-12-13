@@ -193,27 +193,7 @@ pub fn page_of(event: &Value, now: DateTime<Utc>) -> Option<Page> {
             (format!("ticket_held {programme}/{ticket} {day}"), text)
         }
         // A fold judged a ticket to contradict the map's goal anchor (f116).
-        "drift_contradicts" => {
-            let programme = field("programme")?;
-            let ticket = field("ticket")?;
-            let line = cut(&drift_line(event), PAGE_LINE_MAX);
-            let until = event
-                .get("until")
-                .and_then(Value::as_str)
-                .map(clean)
-                .map_or_else(|| "HOLD, no pause landed: the drive starts nothing until a pause is added to its map".to_string(),
-                    |until| format!("decide: {until}"));
-            let mut text = format!(
-                "PAUSED {programme} - drift contradicts the goal anchor\n{ticket}:\n{line}\n{until}"
-            );
-            if let Some(event) = field("event") {
-                text.push_str(&format!("\nclaude --resume {event}"));
-            }
-            (
-                format!("drift_contradicts {programme}/{ticket} {day}"),
-                text,
-            )
-        }
+        "drift_contradicts" => drift_page(event, &day)?,
         "session_given_up" => {
             let session = field("session")?;
             let reason = field("reason").unwrap_or_else(|| "given up".into());
@@ -511,6 +491,29 @@ pub fn parse_at(text: &str) -> Option<DateTime<Utc>> {
 const PAGE_LINE_MAX: usize = 160;
 /// A drift line in the digest.
 const DIGEST_LINE_MAX: usize = 80;
+
+/// The page of a `drift_contradicts` line (f116): the map paused, or held
+/// with no pause, and the decision that lifts it.
+fn drift_page(event: &Value, day: &str) -> Option<(String, String)> {
+    let field = |name: &str| event.get(name).and_then(Value::as_str).map(clean);
+    let programme = field("programme")?;
+    let ticket = field("ticket")?;
+    let line = cut(&drift_line(event), PAGE_LINE_MAX);
+    let until = field("until").map_or_else(
+        || "HOLD, no pause landed: add a pause to its map to release".to_string(),
+        |until| format!("decide: {until}"),
+    );
+    let mut text = format!(
+        "PAUSED {programme} - drift contradicts the goal anchor\n{ticket}:\n{line}\n{until}"
+    );
+    if let Some(run) = field("event") {
+        text.push_str(&format!("\nclaude --resume {run}"));
+    }
+    Some((
+        format!("drift_contradicts {programme}/{ticket} {day}"),
+        text,
+    ))
+}
 
 /// A drift event's `line`, whole, with no control character.
 fn drift_line(event: &Value) -> String {

@@ -822,22 +822,9 @@ fn start_one(
     store.events.insert(
         candidate.key.clone(),
         Entry {
-            session: run.clone(),
-            state: RunState::Pending,
-            kind: candidate.event_kind(),
-            ticket: None,
-            started_at: pass.now,
-            pid: None,
-            process_start: None,
-            emitted: false,
-            stale_said: false,
             attempts,
-            failed_said: false,
             earlier,
-            network_retries: 0,
-            preview_relaunch: false,
-            drift_said: false,
-            drift_hold: false,
+            ..Entry::pending(run.clone(), candidate.event_kind(), None, pass.now)
         },
     );
     if let Err(error) = store.write(store_path) {

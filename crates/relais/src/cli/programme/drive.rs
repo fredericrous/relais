@@ -400,7 +400,18 @@ fn skip_reason(
 
 /// The drift read of a pass skipped for a pause, under the pass's lock; a
 /// busy lock leaves it to the next pass.
-fn read_drift_while_paused(state_dir: &Path, repo_key: &str, map: drift::MapState<'_>) {
+fn read_drift_while_paused(
+    state_dir: &Path,
+    repo_key: &str,
+    slug: &str,
+    doc: &MapDoc,
+    held: &relais::programme::pause::Held,
+) {
+    let map = drift::MapState {
+        slug,
+        anchored: doc.goal_anchor.is_some(),
+        until: Some(&held.until),
+    };
     let lock_path = drive::lock_path(state_dir, repo_key, map.slug);
     let Ok(Some(_lock)) = LockFile::try_acquire_private(&lock_path) else {
         return;
@@ -465,12 +476,7 @@ fn pass(
         // The fold's own merge pauses the map before the next pass: a pass
         // skipped for a pause still reads the fold answers (f116).
         if let (Some(held), false) = (paused.as_ref(), args.dry_run) {
-            let map = drift::MapState {
-                slug,
-                anchored: map.goal_anchor.is_some(),
-                until: Some(&held.until),
-            };
-            read_drift_while_paused(&state_dir, &state.key.repo_key, map);
+            read_drift_while_paused(&state_dir, &state.key.repo_key, slug, &map, held);
         }
         report.skipped = Some(reason);
         return Ok(());
@@ -1359,22 +1365,16 @@ impl Pass<'_> {
         self.events.events.insert(
             event.key.clone(),
             Entry {
-                session: run_session.clone(),
-                state: RunState::Pending,
-                kind: event.kind,
-                ticket: event.ticket.clone(),
-                started_at: self.now,
-                pid: None,
-                process_start: None,
-                emitted: false,
-                stale_said: false,
                 attempts,
-                failed_said: false,
                 earlier,
                 network_retries,
                 preview_relaunch: preview_key.is_some(),
-                drift_said: false,
-                drift_hold: false,
+                ..Entry::pending(
+                    run_session.clone(),
+                    event.kind,
+                    event.ticket.clone(),
+                    self.now,
+                )
             },
         );
         self.events.write(&self.store_path).map_err(io_error)?;
