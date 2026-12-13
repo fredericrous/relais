@@ -66,7 +66,9 @@ met: the build time after a one-line edit, and the size of the largest file.
   becomes its own tool; the stories wait for t04's names. Targets: a one-line
   edit in `verify/` or `runner/` rebuilds in ≤ 10 s, and no production file
   exceeds 700 non-blank lines (56 files do today)
-  ([t02](t02-seams.md)).
+  ([t02](t02-seams.md)). The rebuild target moved to ≤ 12 s on 2026-12-13,
+  the person's call after `debug = 0` measured 10.6 s and 11.8 s
+  ([t25](t25-dev-profile-no-debuginfo.md)).
 - Wait loop: relais waits for a host slot through greengate's one loop,
   `greenharness-slots` 5.5's `wait_in_line_paced`, where the caller owns the
   pause between polls. `load_average` gives way to `load1`. About 12
@@ -114,32 +116,26 @@ met: the build time after a one-line edit, and the size of the largest file.
 
 ## Handoff
 
-2026-12-12, drained: nothing runs and nothing is ready; the three open
+2026-12-13, drained: nothing runs and nothing is ready; the two open
 tickets wait on the person.
 
 - Done since the last handoff: t21 admission split, t22 verify split, t23
   coordinator split, t24 report split, t29 verify child-cycles wiring, t30
-  admission children own their state (#905), t31 seats split. Earlier: t25's
-  profile change (`debug = 0`, #804), t26 doctor split (#845), t27 policy
-  split (#844).
+  admission children own their state (#905), t31 seats split, t25 closed
+  (`debug = 0`, #804; measured 10.6 s and 11.8 s, target moved to 12 s by the
+  person). Earlier: t26 doctor split (#845), t27 policy split (#844).
 - Held, with reasons:
   - [t28](t28-admission-child-cycles-gate.md) and
     [t32](t32-gate-verify-policy-doctor-children.md): each is a
     `greengate.conf` edit, and pre-commit refuses it until `greengate trust`
     is run, which an agent cannot do.
-  - [t25](t25-dev-profile-no-debuginfo.md): measured on a quiet host on
-    2026-12-13: medians 10.6 s (`runner/mod.rs`) and 11.8 s (`repo.rs`),
-    both over the 10 s target, so it waits on the person (`hitl`).
 - The person's steps:
   1. Add the `child-cycles-*` lines named under "Answer looks like" in t28
      (admission) and t32 (verify, policy, doctor) to `greengate.conf`, next
      to the other `child-cycles-*` lines.
   2. Run `greengate trust`, then `greengate agents-md` (stage AGENTS.md if it
      changes), commit, and close t28 and t32.
-  3. Decide t25 (see its "Held on the person"): move the target to 12 s,
-     chart the next lever (`runner`'s tests out of the lib test build), or
-     both.
-  4. Decide epic-vocabulary's t01
+  3. Decide epic-vocabulary's t01
      (`docs/programmes/epic-vocabulary/t01-vocabulary.md`, `proposed`): the
      `programme` crate, the tool rename and the `programme` / `cli/programme`
      file splits all wait for it.
