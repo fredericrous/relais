@@ -32,6 +32,7 @@ No: `write_lease.rs` had its `std` imports split across two groups, with a blank
 `decision.rs`, `training.rs`) keep one `std` group, sorted, then a blank line, then `use super::…`.
 Fixed: `write_lease.rs` now has one sorted `std` group matching them. The `.0` access is untouched.
 Tests: `greenlift-admission` reports 170 passed, 1 ignored, the same on `origin/main` and on this
-branch; `cargo fmt --all -- --check` exits 0. Plan: `docs/plans/2026-12-12-write-lease-import-grouping.md`.
+branch; `cargo fmt --all -- --check` exits 0. Plan: `docs/plans/2026-12-12-write-lease-import-grouping.md`
+(its `ticket:` names this ticket as f103; renumbered f110 in the f70 fold).
 
 gist: `write_lease.rs` std imports grouped like the sibling child modules; no behaviour change.
