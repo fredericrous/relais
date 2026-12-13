@@ -422,8 +422,8 @@ enum Completion {
     Detach,
 }
 
-/// `None` when the ticket's live claim is the driver's `work` claim; else
-/// the refusal, already said on stderr.
+/// `Ok` with the claim's last refresh when the ticket's live claim is the
+/// driver's `work` claim; else `Err` with the refusal, already said on stderr.
 fn drivers_claim(target: &Target<'_>, now: i64) -> Result<Result<i64, CliOutcome>, CliError> {
     let holder = match target.store.lock(&target.state.key, claim::LOCK_WAIT, now) {
         Ok(_lock) => {

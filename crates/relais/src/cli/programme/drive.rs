@@ -2327,7 +2327,7 @@ mod tests {
     }
 
     #[test]
-    fn a_failing_launch_still_logs_the_capacity_answer() {
+    fn a_failing_claim_still_logs_the_capacity_answer() {
         let (result, log) = pass_log_with(&ClaimFails, PassMode::Live);
         assert!(result.is_err());
         assert!(
