@@ -156,11 +156,27 @@ pub const EXIT_UNSTAMPED: i32 = 4;
 /// so the command exits [`EXIT_UNSTAMPED`] although the gate passed. The
 /// reason may carry a `; …` suffix (the completion could not be recorded),
 /// which changes nothing about the pass.
-// holds-until: greengate's `amont stamps --json` or `run --stamp` reports a
-// warn pass as a machine state. Until then this matches the human report
-// line of greengate `run_stamp.rs` `report()`, pinned on greengate's side by
+// The machine state is greengate's `greengate-states {json}` line, the last
+// line of `report()` (f185); the prose below is the fallback for a greengate
+// that predates it, pinned on greengate's side by
 // `a_warn_pass_is_not_stamped_but_completed` (greengate#566).
 const PASSED_UNDER_WARN: &str = "passed under warn";
+
+/// Prefix of greengate's machine line: `greengate-states {"<id>":"<state>"}`.
+const STATES_PREFIX: &str = "greengate-states ";
+
+/// The last states line of `log` as (id, state) pairs, `None` when the log
+/// has none (an older greengate) or the last one does not parse.
+fn states_line(log: &str) -> Option<Vec<(String, String)>> {
+    let line = log
+        .lines()
+        .map(strip_ansi)
+        .filter(|l| l.trim_start().starts_with(STATES_PREFIX))
+        .next_back()?;
+    let json = line.trim_start().strip_prefix(STATES_PREFIX)?;
+    let map: BTreeMap<String, String> = serde_json::from_str(json).ok()?;
+    Some(map.into_iter().collect())
+}
 
 /// The gate ids an `amont run --stamp` command passed under `warn`, when
 /// that is the whole of why it exited [`EXIT_UNSTAMPED`] (f167). Empty for
@@ -186,6 +202,19 @@ pub fn passed_under_warn(argv: &[String], ended: Ended, log: &str) -> Vec<String
             .iter()
             .any(|gate| id == gate || id.strip_prefix("pre-push-") == Some(gate))
     };
+    if let Some(states) = states_line(log) {
+        // The machine state decides: every gate of the argv is stamped,
+        // covered or passed under warn, else exit 4 stays a failure.
+        let mut ids = Vec::new();
+        for (id, state) in states.iter().filter(|(id, _)| named(id)) {
+            match state.as_str() {
+                "passed-under-warn" => ids.push(id.clone()),
+                "stamped" | "covered" => {}
+                _ => return Vec::new(),
+            }
+        }
+        return ids;
+    }
     let mut ids = Vec::new();
     for line in log.lines() {
         let line = strip_ansi(line);
@@ -595,6 +624,51 @@ mod tests {
         assert!(passed_under_warn(&argv, Ended::Exited(1), WARN_PASS).is_empty());
         assert!(passed_under_warn(&argv, Ended::Exited(0), WARN_PASS).is_empty());
         assert!(passed_under_warn(&names(&["sh", "-c", "x"]), four, WARN_PASS).is_empty());
+    }
+
+    /// f185: greengate's states line decides when the log has one, whatever
+    /// the prose says; anything but a warn pass among the argv's gates keeps
+    /// exit 4 a failure.
+    #[test]
+    fn a_warn_pass_is_read_from_the_states_line() {
+        let argv = names(&["amont", "run", "--stamp", "advice", "clippy"]);
+        let four = Ended::Exited(EXIT_UNSTAMPED);
+        let warn = |log: &str| passed_under_warn(&argv, four, log);
+        let ids = names(&["pre-push-advice"]);
+        let line = |json: &str| format!("prose reworded\n{STATES_PREFIX}{json}\n");
+        assert_eq!(
+            warn(&line(
+                r#"{"pre-push-advice":"passed-under-warn","pre-commit-clippy":"stamped","pre-push-clippy":"covered"}"#
+            )),
+            ids
+        );
+        // Coloured and indented, as a wrapper might print it.
+        assert_eq!(
+            warn(&format!(
+                "  \u{1b}[0m{STATES_PREFIX}{{\"pre-push-advice\":\"passed-under-warn\"}}\n"
+            )),
+            ids
+        );
+        // `warned` and every other state is not a pass; a gate off the argv is ignored.
+        for state in ["not-stamped", "deferred", "failed"] {
+            let json =
+                format!(r#"{{"pre-push-advice":"passed-under-warn","pre-push-clippy":"{state}"}}"#);
+            assert!(warn(&line(&json)).is_empty(), "{state}");
+        }
+        assert_eq!(
+            warn(&line(
+                r#"{"pre-push-advice":"passed-under-warn","pre-push-other":"failed"}"#
+            )),
+            ids
+        );
+        // The last line wins, a malformed one falls back to the prose.
+        assert!(warn(&format!(
+            "{}{}",
+            line(r#"{"pre-push-advice":"passed-under-warn"}"#),
+            line(r#"{"pre-push-advice":"not-stamped"}"#)
+        ))
+        .is_empty());
+        assert_eq!(warn(&format!("{WARN_PASS}\n{STATES_PREFIX}nope\n")), ids);
     }
 
     /// f167: a warn-passed id that amont answers `absent` is no gap, and it
