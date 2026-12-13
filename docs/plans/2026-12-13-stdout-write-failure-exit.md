@@ -10,7 +10,7 @@ plan-id: p-01M9Q8FPVNHFQRSZQ3KZ4XRAB4
 
 ## Review panel
 
-👉 **Decide:** none — approve if a failed stdout write turning an exit 0 into 1 closes f109.
+👉 **Decide:** none — approve if a failed stdout write turning an exit 0 into 1 closes f125.
 📍 relais · 1 phase · next: Phase 1. Panel: backend, lang:rust, tui, unix (sonnet); codex: not run (programme ticket agent).
 **Changed by review:** settle before the protocol announcements; first failure decides; panic-101 interim noted.
 **Verdicts:** round 1: 4 approve-with-changes; round 2: backend, tui approve, unix, rust approve-with-changes (low: carried into implementation); words 335 → 419 (×1.25).

@@ -361,7 +361,7 @@ static STDOUT_ENDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 
 /// Whether a stdout write failed for a reason other than a closed pipe
 /// (ENOSPC, EIO): the output the reader got is truncated, so a command that
-/// would exit 0 exits 1 instead ([`settle_stdout`], f109).
+/// would exit 0 exits 1 instead ([`settle_stdout`], f125).
 static STDOUT_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// What ends a quiet write: a newline (`println!`) or nothing (`print!`).
@@ -406,7 +406,7 @@ fn quiet_write(
     }
     .and_then(|()| out.flush());
     // The first failure decides: only it can set `failed`, so a closed pipe
-    // that ended the writes first masks a later ENOSPC (f109).
+    // that ended the writes first masks a later ENOSPC (f125).
     if let Err(e) = wrote {
         let first = !ended.swap(true, Relaxed);
         if first && e.kind() != std::io::ErrorKind::BrokenPipe {
@@ -423,7 +423,7 @@ fn quiet_write(
 /// that ended `Accepted` but whose stdout write failed (not a closed pipe)
 /// is an `OperationalFailure`, since the reader saw truncated output. Any
 /// other outcome stands: it already says the command did not succeed, and
-/// the stderr line names the write (f109).
+/// the stderr line names the write (f125).
 pub(crate) fn settle_stdout(outcome: CliOutcome) -> CliOutcome {
     let delivery = if STDOUT_FAILED.load(std::sync::atomic::Ordering::Relaxed) {
         StdoutDelivery::Truncated

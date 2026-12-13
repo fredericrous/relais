@@ -800,7 +800,7 @@ fn text_and_native_output_into_a_closed_pipe_exits_quietly() {
     }
 }
 
-/// f109: a stdout that fails for a reason other than a closed pipe (ENOSPC on
+/// f125: a stdout that fails for a reason other than a closed pipe (ENOSPC on
 /// `/dev/full`) says so once on stderr and turns an otherwise-0 exit into 1.
 #[cfg(target_os = "linux")]
 #[test]
