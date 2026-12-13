@@ -80,32 +80,94 @@ fn string_field(entry: &serde_json::Value, field: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Parse `greentopo resolve <key> --json` output (SEMANTICS.md v1.2.0 is the
-/// normative contract): the payload carries `state` and `exit`; an error
-/// envelope is `{"ok": false, "exit": N, "error": "..."}`.
-pub fn parse_greentopo_output(exit_code: i32, stdout: &str) -> GreentopoVerdict {
+/// The longest stretch of greentopo's own text a [`GreentopoVerdict::ToolFailure`]
+/// detail carries, in characters, before escaping.
+const DETAIL_CHARS: usize = 200;
+
+/// `text` cut to [`DETAIL_CHARS`] characters, then each control character
+/// escaped, so none reaches a terminal and an escape is never cut in half.
+fn clipped(text: &str) -> String {
+    let mut out: String = text
+        .chars()
+        .take(DETAIL_CHARS)
+        .map(|c| {
+            if c.is_control() {
+                c.escape_debug().to_string()
+            } else {
+                c.to_string()
+            }
+        })
+        .collect();
+    if text.chars().nth(DETAIL_CHARS).is_some() {
+        out.push_str("...");
+    }
+    out
+}
+
+/// The `error` of a greentopo `--json` error document, `{"ok": false,
+/// "error": "...", ...}`, when `line` is one.
+fn error_document(line: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
+    if value.get("ok") != Some(&serde_json::Value::Bool(false)) {
+        return None;
+    }
+    value.get("error")?.as_str().map(str::to_string)
+}
+
+/// Whether greentopo answered: exits 0 and 4–7 are verdicts, on stdout
+/// (SEMANTICS.md §14); every other exit is a failure.
+fn is_verdict_exit(exit_code: i32) -> bool {
+    exit_code == 0 || (4..=7).contains(&exit_code)
+}
+
+/// The message of a failed `greentopo resolve --json`, in order: the error
+/// document on stderr (greentopo 4.x writes it there, one line, so the scan
+/// runs from the last line back past any warning before it); the document
+/// on stdout (greentopo 3.x); the first non-empty stderr line (a usage error
+/// is plain text even under `--json`); else stdout, which did not parse.
+fn failure_detail(exit_code: i32, stdout: &str, stderr: &str) -> String {
+    let from_stderr = stderr.lines().rev().find_map(error_document);
+    if let Some(error) = from_stderr.or_else(|| error_document(stdout)) {
+        return clipped(&error);
+    }
+    match stderr.lines().map(str::trim).find(|line| !line.is_empty()) {
+        Some(line) => format!("greentopo resolve exited {exit_code}: {}", clipped(line)),
+        None => format!(
+            "greentopo resolve exited {exit_code}: unparseable output: \"{}\"",
+            clipped(stdout)
+        ),
+    }
+}
+
+/// Parse `greentopo resolve <key> --json` (SEMANTICS.md is the normative
+/// contract). A verdict (exit 0, 4–7) is read from stdout and carries
+/// `state`; any other exit is a [`GreentopoVerdict::ToolFailure`] with the
+/// process exit code, its message read as [`failure_detail`] says, whatever
+/// stdout holds.
+pub fn parse_greentopo_output(exit_code: i32, stdout: &str, stderr: &str) -> GreentopoVerdict {
+    if !is_verdict_exit(exit_code) {
+        return GreentopoVerdict::ToolFailure {
+            exit: exit_code,
+            detail: failure_detail(exit_code, stdout, stderr),
+        };
+    }
     let value: serde_json::Value = match serde_json::from_str(stdout.trim()) {
         Ok(value) => value,
         Err(_) => {
             return GreentopoVerdict::ToolFailure {
                 exit: exit_code,
                 detail: format!(
-                    "greentopo resolve exited {exit_code}: unparseable output: {stdout:?}"
+                    "greentopo resolve exited {exit_code}: unparseable output: \"{}\"",
+                    clipped(stdout)
                 ),
             }
         }
     };
-    if value.get("ok") == Some(&serde_json::Value::Bool(false)) {
-        let detail = value
-            .get("error")
-            .and_then(|e| e.as_str())
-            .unwrap_or("greentopo reported a tool failure")
-            .to_string();
-        let exit = value
-            .get("exit")
-            .and_then(|e| e.as_i64())
-            .unwrap_or(exit_code as i64) as i32;
-        return GreentopoVerdict::ToolFailure { exit, detail };
+    if let Some(error) = error_document(stdout) {
+        return GreentopoVerdict::ToolFailure {
+            exit: exit_code,
+            detail: clipped(&error),
+        };
     }
     match value.get("state").and_then(|s| s.as_str()) {
         Some("active") => GreentopoVerdict::Active {
@@ -590,7 +652,9 @@ pub fn greentopo_resolve_in(
         cancel,
     ) {
         Ok(end) => match end.ended {
-            greenlift_core::procs::Ended::Exited(code) => parse_greentopo_output(code, &end.stdout),
+            greenlift_core::procs::Ended::Exited(code) => {
+                parse_greentopo_output(code, &end.stdout, &end.stderr)
+            }
             other => GreentopoVerdict::ToolFailure {
                 exit: -1,
                 detail: format!(
@@ -1473,7 +1537,8 @@ mod tests {
             parse_greentopo_output(
                 0,
                 r#"{"state":"active","exit":0,"key":"storage.object-store","adr":"ADR-0021",
-                    "choice":"RGW behind Ceph","reason":"one storage plane"}"#
+                    "choice":"RGW behind Ceph","reason":"one storage plane"}"#,
+                ""
             ),
             GreentopoVerdict::Active {
                 adr: "ADR-0021".into(),
@@ -1482,13 +1547,14 @@ mod tests {
             }
         );
         assert_eq!(
-            parse_greentopo_output(4, r#"{"state":"undecided","exit":4,"key":"k"}"#),
+            parse_greentopo_output(4, r#"{"state":"undecided","exit":4,"key":"k"}"#, ""),
             GreentopoVerdict::Undecided
         );
         assert_eq!(
             parse_greentopo_output(
                 5,
-                r#"{"state":"contradiction","exit":5,"heads":[{"adr":"ADR-0001"},{"adr":"ADR-0002"}]}"#
+                r#"{"state":"contradiction","exit":5,"heads":[{"adr":"ADR-0001"},{"adr":"ADR-0002"}]}"#,
+                ""
             ),
             GreentopoVerdict::Contradiction {
                 heads: vec!["ADR-0001".into(), "ADR-0002".into()],
@@ -1496,13 +1562,13 @@ mod tests {
             }
         );
         assert_eq!(
-            parse_greentopo_output(6, r#"{"state":"retired","exit":6,"adr":"ADR-0002"}"#),
+            parse_greentopo_output(6, r#"{"state":"retired","exit":6,"adr":"ADR-0002"}"#, ""),
             GreentopoVerdict::Retired {
                 adr: "ADR-0002".into()
             }
         );
         assert_eq!(
-            parse_greentopo_output(7, r#"{"state":"unknown","exit":7,"key":"k"}"#),
+            parse_greentopo_output(7, r#"{"state":"unknown","exit":7,"key":"k"}"#, ""),
             GreentopoVerdict::Unknown
         );
     }
@@ -1510,24 +1576,197 @@ mod tests {
     #[test]
     fn tool_failures_stay_distinct_from_verdicts() {
         assert_eq!(
-            parse_greentopo_output(3, r#"{"ok":false,"exit":3,"error":"unreadable corpus"}"#),
+            parse_greentopo_output(
+                3,
+                r#"{"ok":false,"exit":3,"error":"unreadable corpus"}"#,
+                ""
+            ),
             GreentopoVerdict::ToolFailure {
                 exit: 3,
                 detail: "unreadable corpus".into()
             }
         );
         assert_eq!(
-            parse_greentopo_output(1, "not json at all"),
+            parse_greentopo_output(1, "not json at all", ""),
             GreentopoVerdict::ToolFailure {
                 exit: 1,
                 detail: "greentopo resolve exited 1: unparseable output: \"not json at all\""
                     .into()
             }
         );
-        let verdict = parse_greentopo_output(0, r#"{"state":"weird"}"#);
+        let verdict = parse_greentopo_output(0, r#"{"state":"weird"}"#, "");
         assert!(
             matches!(verdict, GreentopoVerdict::ToolFailure { .. }),
             "{verdict:?}"
+        );
+    }
+
+    fn failure(exit: i32, detail: &str) -> GreentopoVerdict {
+        GreentopoVerdict::ToolFailure {
+            exit,
+            detail: detail.into(),
+        }
+    }
+
+    const BOOM: &str = r#"{"error":"boom","exit":3,"findings":[],"ok":false}"#;
+
+    /// greentopo 4.x writes the error document of a failure on stderr and
+    /// leaves stdout empty, whichever of exits 1, 2 and 3 it ended with.
+    #[test]
+    fn a_4x_failure_reads_its_message_from_stderr() {
+        for exit in [1, 2, 3] {
+            assert_eq!(
+                parse_greentopo_output(exit, "", &format!("{BOOM}\n")),
+                failure(exit, "boom")
+            );
+        }
+    }
+
+    /// greentopo 3.x wrote the same document on stdout.
+    #[test]
+    fn a_3x_failure_reads_its_message_from_stdout() {
+        assert_eq!(parse_greentopo_output(3, BOOM, ""), failure(3, "boom"));
+    }
+
+    #[test]
+    fn stderr_wins_when_both_streams_hold_a_document() {
+        let stdout = r#"{"error":"from stdout","exit":3,"ok":false}"#;
+        let stderr = r#"{"error":"from stderr","exit":3,"ok":false}"#;
+        assert_eq!(
+            parse_greentopo_output(3, stdout, stderr),
+            failure(3, "from stderr")
+        );
+    }
+
+    #[test]
+    fn a_warning_line_before_the_document_does_not_hide_it() {
+        let stderr = format!("warning: corpus has 2 drafts\n{BOOM}\n");
+        assert_eq!(parse_greentopo_output(3, "", &stderr), failure(3, "boom"));
+    }
+
+    /// A usage error is plain text on stderr even under `--json`: its first
+    /// non-empty line is the message, and only that line.
+    #[test]
+    fn a_plain_text_usage_error_gives_its_first_line() {
+        let stderr = "\nerror: unexpected argument '--frob'\n\nUsage: greentopo resolve <KEY>\n";
+        assert_eq!(
+            parse_greentopo_output(2, "", stderr),
+            failure(
+                2,
+                "greentopo resolve exited 2: error: unexpected argument '--frob'"
+            )
+        );
+    }
+
+    #[test]
+    fn a_long_or_escaped_stderr_line_is_capped_and_escaped() {
+        let long = "x".repeat(10 * 1024);
+        let GreentopoVerdict::ToolFailure { detail, .. } = parse_greentopo_output(2, "", &long)
+        else {
+            panic!("a failure");
+        };
+        assert_eq!(
+            detail,
+            format!(
+                "greentopo resolve exited 2: {}...",
+                "x".repeat(DETAIL_CHARS)
+            )
+        );
+        let ansi = "\u{1b}[31merror\u{1b}[0m: bad";
+        let GreentopoVerdict::ToolFailure { detail, .. } = parse_greentopo_output(2, "", ansi)
+        else {
+            panic!("a failure");
+        };
+        assert!(!detail.contains('\u{1b}'), "{detail}");
+        assert!(detail.contains("\\u{1b}[31merror"), "{detail}");
+        let document = r#"{"error":"\u001b[31mred","exit":3,"ok":false}"#;
+        assert_eq!(
+            parse_greentopo_output(3, "", document),
+            failure(3, "\\u{1b}[31mred")
+        );
+    }
+
+    #[test]
+    fn an_unparseable_stdout_is_capped_too() {
+        let long = "y".repeat(10 * 1024);
+        assert_eq!(
+            parse_greentopo_output(1, &long, ""),
+            failure(
+                1,
+                &format!(
+                    "greentopo resolve exited 1: unparseable output: \"{}...\"",
+                    "y".repeat(DETAIL_CHARS)
+                )
+            )
+        );
+    }
+
+    /// An exit outside 0 and 4–7 is never a verdict, and its exit code is the
+    /// process's, not the document's `exit` field.
+    #[test]
+    fn a_non_verdict_exit_is_a_failure_whatever_stdout_says() {
+        assert_eq!(
+            parse_greentopo_output(137, "", "Killed\n"),
+            failure(137, "greentopo resolve exited 137: Killed")
+        );
+        let verdict = r#"{"state":"active","exit":0,"adr":"ADR-0021"}"#;
+        assert!(matches!(
+            parse_greentopo_output(3, verdict, ""),
+            GreentopoVerdict::ToolFailure { exit: 3, .. }
+        ));
+        assert_eq!(
+            parse_greentopo_output(2, "", r#"{"error":"boom","exit":3,"ok":false}"#),
+            failure(2, "boom")
+        );
+    }
+
+    /// A verdict is read from stdout; noise on stderr changes nothing.
+    #[test]
+    fn a_verdict_ignores_stderr() {
+        assert_eq!(
+            parse_greentopo_output(
+                4,
+                r#"{"state":"undecided","exit":4,"key":"k"}"#,
+                &format!("warning: slow corpus\n{BOOM}\n")
+            ),
+            GreentopoVerdict::Undecided
+        );
+    }
+
+    /// A fake greentopo at `dir/greentopo` running `body`.
+    #[cfg(unix)]
+    fn fake_greentopo(dir: &Path, body: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        let greentopo = dir.join("greentopo");
+        std::fs::write(&greentopo, format!("#!/bin/sh\n{body}\n")).expect("write");
+        std::fs::set_permissions(&greentopo, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod");
+        greenlift_core::test_support::prime_script(&greentopo);
+    }
+
+    /// Through the real caller: the document on stderr is the message, and
+    /// with a different document on each stream the stderr one wins, so a
+    /// caller that swapped the two streams fails here.
+    #[cfg(unix)]
+    #[test]
+    fn the_caller_hands_both_streams_to_the_parser() {
+        let dir = greenlift_core::test_support::temp_dir("greentopo-stderr-doc");
+        fake_greentopo(&dir, &format!("printf '%s\\n' '{BOOM}' >&2\nexit 3"));
+        assert_eq!(resolve_with_path(&dir, None, &dir), failure(3, "boom"));
+
+        let both = greenlift_core::test_support::temp_dir("greentopo-both-docs");
+        fake_greentopo(
+            &both,
+            concat!(
+                r#"printf '%s\n' '{"error":"stdout-message","exit":3,"ok":false}'"#,
+                "\n",
+                r#"printf '%s\n' '{"error":"stderr-message","exit":3,"ok":false}' >&2"#,
+                "\nexit 3"
+            ),
+        );
+        assert_eq!(
+            resolve_with_path(&both, None, &both),
+            failure(3, "stderr-message")
         );
     }
 
@@ -1568,10 +1807,12 @@ mod tests {
         let two_adrs = parse_greentopo_output(
             5,
             r#"{"state":"contradiction","exit":5,"matched_scope":null,"heads":[{"adr":"ADR-0010"},{"adr":"ADR-0020"}],"by_scope":[{"scope":"duro-stack","adr":"ADR-0010"},{"scope":"*","adr":"ADR-0020"}]}"#,
+            "",
         );
         let one_adr = parse_greentopo_output(
             5,
             r#"{"state":"contradiction","exit":5,"matched_scope":null,"heads":[{"adr":"ADR-0010"}],"by_scope":[{"scope":"duro-stack","adr":"ADR-0010"},{"scope":"*","adr":"ADR-0010"}]}"#,
+            "",
         );
         for verdict in [two_adrs, one_adr] {
             let GreentopoVerdict::Contradiction { heads, by_scope } = verdict else {
@@ -1866,7 +2107,7 @@ mod tests {
             !matches!(verdict, GreentopoVerdict::NotInstalled),
             "greentopo is installed, so its absence is not confirmed: {verdict:?}"
         );
-        assert_eq!(verdict, parse_greentopo_output(3, ""), "{verdict:?}");
+        assert_eq!(verdict, parse_greentopo_output(3, "", ""), "{verdict:?}");
     }
 
     /// The old `aval` binary is never spawned: with only it on PATH,
