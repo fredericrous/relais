@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f109-stdout-write-failure-exit
 repos: [relais]
 adrs: []
@@ -55,14 +55,21 @@ plan-id: p-01M9Q8FPVNHFQRSZQ3KZ4XRAB4
 
 | Check | Input | Expected | Actual |
 |---|---|---|---|
-| Latch and flag | failing writers, BrokenPipe vs other | flag only for other | 4 `quiet_write_tests` ok |
+| Latch and flag | failing writers, BrokenPipe vs other | flag only for other | 4 `quiet_write_tests` ok (re-run after the enum) |
 | Settle | `settle_with` over Accepted/NeedsDecision | only Accepted turns to 1 | `a_failed_stdout_turns_only_accepted_into_an_operational_failure` ok |
-| Real binary | `status`, `native review-outcome` with stdout `/dev/full` (Linux) | exit 1, one stderr line | test written (`#[cfg(target_os = "linux")]`, runs on CI); not run on this macOS host, which has no `/dev/full` |
-| Closed pipe | `status` with the reader dropped (existing test) | exit 0, empty stderr | `text_and_native_output_into_a_closed_pipe_exits_quietly` ok (28 tests of `shared_state_cli` ok) |
-| Lint | `cargo clippy -p relais --all-targets -- -D warnings` | clean | clean |
+| Real binary | `status`, `native review-outcome`, `resume --prune-runs` with stdout `/dev/full` (Linux), each first on a normal stdout as a control (exit 0) | exit 1, one stderr line | test written (`#[cfg(target_os = "linux")]`, runs on CI); not run on this macOS host, which has no `/dev/full` |
+| Closed pipe | `status` with the reader dropped (existing test) | exit 0, empty stderr | `status`, `native review-outcome`, `resume --prune-runs`: `text_and_native_output_into_a_closed_pipe_exits_quietly` ok (re-run after the last change) |
+| Lint | `cargo clippy -p relais --all-targets -- -D warnings` | clean | clean (re-run after the enum) |
 
 ## Code review
 
 - relais: backend, lang:rust, unix (tui left out: no output text change)
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes, then Delta approve-with-changes; fixed: `settle_with` bool became the `StdoutDelivery` enum (flag-argument rule), flush test asserts the flag, `holds-until` names the limit; deliberate: the `(other, _)` arm keeps every non-`Accepted` code on purpose; 43k+66k tokens, 42+83 s.
+- backend (sonnet): approve-with-changes, then Delta approve; fixed: `resume --prune-runs` in both tests, a normal-stdout control run, the resume exit-1 meaning in the Resolution; 33k+27k tokens.
+- lang:rust (sonnet): approve-with-changes, then Delta approve; fixed: test import path, first-failure comment; deliberate: the catch-all arm (types.exhaustive-matching), only `Accepted` changes.
+- unix (sonnet): approve-with-changes, then Delta approve; fixed: f126 named, control run; deliberate: `decide-nonce` has no test of its own (same `quiet_stdout` path, needs seeded state); the Linux test runs on CI only.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=6718dc35db74 -->
