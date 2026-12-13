@@ -55,6 +55,12 @@ ticket as `<repo>:<slug>/<id>` that lifts the pause when it reads closed on
 its origin (a repository that cannot be read keeps it). While it holds, no
 tool lists the programme as ready, `claim` exits 8 except for a session's
 refresh of its own live work claim, which exits 0, and `next --from` parks.
+An optional `charter_tickets = <n>` key records the number of ticket files at
+approval (it needs a relais that knows the key: an older one reads the map as
+invalid). A drive pass on a map holding more than `2 * n` ticket files starts
+nothing and appends `scope_tripwire` to `orchestrator/events.jsonl` (once per
+distinct ticket count), until the person raises `charter_tickets` or pauses the
+map.
 
 `## Goal anchor` is optional and makes the Destination checkable. Each item
 is `- <id>: <text>`, the id `G<n>` (a goal), `N<n>` (a non-goal) or `S<n>`
@@ -183,7 +189,8 @@ Resolution.
    person's own hitl tickets; Not yet specified; Out of scope; and what the
    research changed. Then ask with AskUserQuestion, options `Approve`,
    `Request changes` and `Discard`:
-   - `Approve`: set `status = "approved"` and `approved = "<today>"`.
+   - `Approve`: set `status = "approved"`, `approved = "<today>"` and
+     `charter_tickets = <the number of ticket files>`.
    - `Request changes`: edit the map, then ask again.
    - `Discard`: ask whether to keep the map as `abandoned` (findings on
      record, why in `## Handoff`) or delete it.

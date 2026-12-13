@@ -1469,3 +1469,87 @@ fn a_rearmed_event_whose_last_run_died_of_the_network_stays_free() {
     assert_eq!(store["events"][&t1]["attempts"], 0, "{store}");
     assert_eq!(store["events"][&t1]["network_retries"], 1, "{store}");
 }
+
+/// Commits the map with `charter_tickets = <n>` after its `approved` line.
+fn set_charter(world: &World, charter: &str) {
+    let map = world.map_dir().join("map.md");
+    let now = std::fs::read_to_string(&map).expect("map");
+    let base = now
+        .lines()
+        .filter(|line| !line.starts_with("charter_tickets"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    std::fs::write(
+        &map,
+        base.replace(
+            "approved = \"2026-12-06\"\n",
+            &format!("approved = \"2026-12-06\"\ncharter_tickets = {charter}\n"),
+        ) + "\n",
+    )
+    .expect("charter");
+    git(&world.repo(), &["commit", "-q", "-am", "charter"]);
+    git(&world.repo(), &["push", "-q", "origin", "main"]);
+}
+
+fn tripwire_lines(world: &World) -> usize {
+    std::fs::read_to_string(world.state.join("orchestrator/events.jsonl"))
+        .unwrap_or_default()
+        .lines()
+        .filter(|line| line.contains("\"scope_tripwire\""))
+        .count()
+}
+
+#[test]
+fn a_map_past_twice_its_charter_starts_nothing_and_says_so_once() {
+    let world = World::new("tripwire");
+    set_charter(&world, "1"); // 4 ticket files > 2 x 1
+    for _ in 0..2 {
+        let out = world.drive(&[]);
+        let stdout = text(&out.stdout);
+        assert!(out.status.success(), "{stdout}\n{}", text(&out.stderr));
+        assert!(!stdout.contains("launched"), "{stdout}");
+        assert!(
+            stdout.contains("idle: scope tripwire: 4 tickets > 2 x charter_tickets 1"),
+            "{stdout}"
+        );
+    }
+    assert_eq!(tripwire_lines(&world), 1, "one event over two passes");
+    // Raising the key lifts it: the next pass launches and drops the marker.
+    set_charter(&world, "2"); // 4 == 2 x 2, the boundary
+    let out = world.drive(&[]);
+    let stdout = text(&out.stdout);
+    assert!(stdout.contains("launched t1"), "{stdout}");
+    assert_eq!(tripwire_lines(&world), 1, "no new event");
+    set_charter(&world, "1");
+    world.drive(&[]);
+    assert_eq!(tripwire_lines(&world), 2, "a fresh trip says so again");
+}
+
+#[test]
+fn a_dry_run_on_a_tripped_map_says_so_and_writes_nothing() {
+    let world = World::new("tripdry");
+    set_charter(&world, "1");
+    let out = world.drive(&["--dry-run"]);
+    let stdout = text(&out.stdout);
+    assert!(
+        stdout.contains("idle: scope tripwire: 4 tickets"),
+        "{stdout}"
+    );
+    assert_eq!(tripwire_lines(&world), 0);
+    let markers = std::fs::read_dir(world.state.join("drive"))
+        .map(|dir| {
+            dir.flatten()
+                .filter(|entry| entry.path().join("scope_tripwire").exists())
+                .count()
+        })
+        .unwrap_or(0);
+    assert_eq!(markers, 0, "a dry run leaves no marker");
+}
+
+#[test]
+fn a_map_without_charter_tickets_has_no_tripwire() {
+    let world = World::new("nocharter");
+    let out = world.drive(&[]);
+    assert!(text(&out.stdout).contains("launched t1"));
+    assert_eq!(tripwire_lines(&world), 0);
+}

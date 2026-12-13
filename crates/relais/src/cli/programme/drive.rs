@@ -152,6 +152,9 @@ struct Report {
     /// Steps that failed without ending the pass.
     failures: usize,
     skipped: Option<String>,
+    /// Set when the map holds more than twice its `charter_tickets`: the
+    /// pass starts nothing and says so.
+    tripwire: Option<String>,
     /// The programme's state directory, once the pass knows it.
     own_dir: Option<PathBuf>,
 }
@@ -165,16 +168,29 @@ impl Report {
         match &self.skipped {
             Some(reason) => format!("idle: {reason}"),
             None if self.launched + self.events + self.held + self.failures == 0 => {
-                "idle: nothing to start".to_string()
+                match &self.tripwire {
+                    Some(line) => format!("idle: {line}"),
+                    None => "idle: nothing to start".to_string(),
+                }
             }
-            None if self.failures > 0 => format!(
-                "pass: {} launched, {} events, {} held, {} failed",
-                self.launched, self.events, self.held, self.failures
-            ),
-            None => format!(
-                "pass: {} launched, {} events, {} held",
-                self.launched, self.events, self.held
-            ),
+            None => {
+                let tripped = if self.tripwire.is_some() {
+                    "; scope tripwire"
+                } else {
+                    ""
+                };
+                if self.failures > 0 {
+                    format!(
+                        "pass: {} launched, {} events, {} held, {} failed{tripped}",
+                        self.launched, self.events, self.held, self.failures
+                    )
+                } else {
+                    format!(
+                        "pass: {} launched, {} events, {} held{tripped}",
+                        self.launched, self.events, self.held
+                    )
+                }
+            }
         }
     }
 }
@@ -398,6 +414,65 @@ fn skip_reason(
     None
 }
 
+/// A map holding more than twice its `charter_tickets` ticket files.
+struct Tripwire {
+    tickets: usize,
+    charter: u32,
+}
+
+impl Tripwire {
+    /// `None` when the map has no charter or is within it. The count takes
+    /// every ticket file, closed ones included.
+    fn of(map: &MapDoc, tickets: usize) -> Option<Self> {
+        let charter = map.charter_tickets?;
+        let count = u64::try_from(tickets).unwrap_or(u64::MAX);
+        (count > 2 * u64::from(charter)).then_some(Self { tickets, charter })
+    }
+
+    fn line(&self) -> String {
+        format!(
+            "scope tripwire: {} tickets > 2 x charter_tickets {}; raise it or pause",
+            self.tickets, self.charter
+        )
+    }
+}
+
+/// Appends `scope_tripwire` to `events.jsonl` once per `(tickets,
+/// charter_tickets)` pair, or drops the marker when the map is back under
+/// its charter. The event goes first, then the marker (temp file and
+/// rename): a crash between them repeats one event and loses none, and an
+/// unreadable marker counts as unseen.
+fn note_tripwire(
+    state_dir: &Path,
+    own_dir: &Path,
+    slug: &str,
+    tripwire: Option<&Tripwire>,
+) -> std::io::Result<()> {
+    let marker = own_dir.join("scope_tripwire");
+    let Some(Tripwire { tickets, charter }) = tripwire else {
+        return match std::fs::remove_file(&marker) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        };
+    };
+    let key = format!("{tickets} {charter}");
+    if std::fs::read_to_string(&marker).is_ok_and(|seen| seen.trim() == key) {
+        return Ok(());
+    }
+    let line = json!({
+        "at": relais::programme::orchestrator::now_rfc3339(),
+        "kind": "scope_tripwire",
+        "programme": slug,
+        "tickets": tickets,
+        "charter_tickets": charter,
+    });
+    relais::programme::orchestrator::append_json(state_dir, &line)?;
+    std::fs::create_dir_all(own_dir)?;
+    let temp = own_dir.join("scope_tripwire.tmp");
+    std::fs::write(&temp, format!("{key}\n"))?;
+    std::fs::rename(&temp, &marker)
+}
+
 /// The drift read of a pass skipped for a pause, under the pass's lock; a
 /// busy lock leaves it to the next pass.
 fn read_drift_while_paused(
@@ -454,6 +529,7 @@ fn read_drift_while_paused(
 
 /// One programme, one pass: the gate, then the steps in order. `report`
 /// holds what the pass did even when it ends in an error.
+// holds-until: 2027-03-01 — the pass setup splits from its steps once the fleet-orchestrator tickets settle
 fn pass(
     gate: &relais::programme::gitgate::Gate,
     slug: &str,
@@ -506,6 +582,14 @@ fn pass(
         .load(gate)
         .map_err(programme_error)?;
     let repo_dir = loaded.repo_dir.clone();
+    let tripwire = Tripwire::of(&loaded.map, loaded.tickets.len());
+    report.tripwire = tripwire.as_ref().map(Tripwire::line);
+    if !args.dry_run {
+        if let Err(error) = note_tripwire(&state_dir, &own_dir, slug, tripwire.as_ref()) {
+            report.failures += 1;
+            eprintln!("relais: {slug}: could not record scope_tripwire: {error}");
+        }
+    }
     let day = relais::programme::orchestrator::today();
     let pass_budget = PassBudget {
         step: budget::current_step(&state_dir, &day, chrono::Utc::now()),
@@ -579,6 +663,8 @@ impl Pass<'_> {
                 }
                 self.report.say(line);
             }
+        } else if let Some(line) = &self.report.tripwire {
+            eprintln!("relais: {}: {line}", self.slug);
         } else if waiting == 0 {
             self.start_ready()?;
         } else if !self.ready.is_empty() {
