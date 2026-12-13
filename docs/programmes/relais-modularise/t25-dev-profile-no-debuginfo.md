@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "hitl"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -78,13 +78,15 @@ Both medians are over the 10 s target, by 6 % and 18 %. t20's estimates
 (7.4 s and 6.7-9.7 s) were optimistic: `debug = 0` helps, but alone it does
 not reach the target.
 
-## Held on the person
+## Resolution
 
-Per "Answer looks like", the ticket waits on the person (`mode = "hitl"`):
+gist: `debug = 0` brings a one-line edit to 10.6 s (`runner/mod.rs`) and 11.8 s (`repo.rs`) on a quiet host; the person moved the rebuild target from 10 s to 12 s, which both meet, and no further lever is charted.
 
-1. **Move the target** to 12 s, which both files meet today, and close t25.
-2. **Chart the next lever**: move `runner`'s tests out of the lib's test
-   build (t20: about 10 %). That would bring `runner/mod.rs` near 9.5 s, but
-   `repo.rs` sits in `greenlift-verify`, upstream of `relais`, and t20 gave
-   no figure for it, so it may stay over 10 s.
-3. **Both**: move the target now and chart the lever as its own ticket.
+decided-by: person (2026-12-13, option 1 of "Held on the person"); reopen: set status = "open" in docs/programmes/relais-modularise/t25-dev-profile-no-debuginfo.md
+
+- The profile change merged as #804; the measurement is above.
+- The programme's rebuild target is now 12 s (the map's Decisions line for
+  t02 says so). The 1-2 s gap to 10 s did not justify moving `runner`'s tests
+  out of the lib's test build, the next lever t20 named (about 10 %, and no
+  figure for `repo.rs`, which sits upstream in `greenlift-verify`).
+- Reopen, or chart that lever, if a quiet-host median goes over 12 s.
