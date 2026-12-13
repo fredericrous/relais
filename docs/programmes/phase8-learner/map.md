@@ -1,3 +1,7 @@
++++
+status = "approved"
+approved = "2026-12-13"
++++
 # relais learns which model a stratum needs
 
 ## Destination
