@@ -55,13 +55,22 @@ a placeholder 0, or the real 2 never came before the move.
 Fix, test only: the events wire is captured; the sleeper moves the job only
 after a place-2 line that names a holder (`behind`) was announced, and releases
 the holder only after a place-0 line naming a holder; the places assertions
-read only lines naming a holder. A try at the production side (keep the last
+read only lines naming a holder. While the sleeper waits on a line it also
+sleeps 20 ms of real time (the manual clock spends none), so a sibling's
+forked child has time to exec and let go of the admission lock, and the
+400-wait backstop spans seconds, not microseconds (review finding). A try at the production side (keep the last
 real place on a lock miss) broke two other wait tests under load and was not
 kept. The production wart (the pane can be told a transient place 0 on a lock
 miss) is unchanged.
 
 After: 0 red of 16 in two runs of the harness (the only red is
-`cargo_pins_the_host_slot_for_tests`, red in every direct run by design, f48):
+`cargo_pins_the_host_slot_for_tests`, red in every direct run by design, f48).
+2026-12-13, rebased on origin/main: 16 of 16 `ok` before the real-time pause,
+and 12 of 12 `ok` after it. That second run was stopped at 20 min with the
+host's load average near 560. With the move withheld (gate forced false), the
+test fails without hanging: `the moved job is granted: Exhausted(Total); …
+wire: {… "position":2, … "behind":"other: …"}`. `cargo clippy -p
+greenlift-verify --tests` is clean.
 
 ```bash
 # usage: repro.sh <test binary> <runs> <parallel> <filter>; test binary from
@@ -69,7 +78,9 @@ After: 0 red of 16 in two runs of the harness (the only red is
 B=$1; N=${2:-24}; P=${3:-4}; FILTER=${4:-verify::heavy}
 out=$(mktemp -d /tmp/f97.XXXX); pids=()
 for _ in 1 2 3 4 5 6; do yes >/dev/null & pids+=($!); done
-trap 'kill "${pids[@]}" 2>/dev/null' EXIT
+trap 'kill "${pids[@]}" 2>/dev/null' EXIT INT TERM HUP
 seq 1 "$N" | xargs -P "$P" -I{} bash -c "\"$B\" $FILTER > $out/run{}.log 2>&1"
+echo "logs in $out"
 grep -h "^test .*FAILED" "$out"/*.log | sort | uniq -c
+! grep -qh "^test .*FAILED" "$out"/*.log   # exit 1 when any run is red
 ```

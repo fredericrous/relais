@@ -1716,8 +1716,8 @@ mod host_slots {
         with_slots.announce_every = Duration::from_millis(1);
         with_slots.poll = Duration::from_millis(5);
         // A wait announces its place before it sleeps, once the clock has
-        // moved, so from the third sleep on the pane has been told place 2.
-        // From then each wait tries the moves until one lands (the admission
+        // moved. Once a poll that read the queue has told the pane place 2,
+        // each wait tries the moves until one lands (the admission
         // lock can read busy for a few polls while another test forks). The
         // holder lets go once a poll that read the queue (a line naming the
         // holder) has told the pane place 0. After 400 waits it lets go
@@ -1751,6 +1751,7 @@ mod host_slots {
                     .lock()
                     .expect("said")
                     .lines()
+                    // A line still being written does not parse yet.
                     .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
                     .map(|line| line["event"].clone())
                     .any(|e| {
@@ -1794,6 +1795,13 @@ mod host_slots {
             let told_zero = tried.moved.is_some() && told(0);
             if told_zero || number >= 400 {
                 release.lock().expect("held").take();
+            } else {
+                // The manual clock spends no real time: while the gate waits
+                // on a line, give a sibling's forked child the real time it
+                // needs to exec and let go of the admission lock (f54), so
+                // the 400-wait backstop spans seconds, not microseconds.
+                drop(tried);
+                std::thread::sleep(Duration::from_millis(20));
             }
         });
         let granted = with_slots.admit(&ask(&BTreeMap::new(), 1));
