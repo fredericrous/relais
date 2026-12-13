@@ -233,6 +233,27 @@ fn real(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
+/// `path` canonicalized through its longest existing ancestor, the rest
+/// appended as written: a process cwd that is gone, or not readable, still
+/// gets the canonical spelling of where it was (Windows `\\?\` and long
+/// names, macOS `/private`), so it compares with a canonical root.
+fn real_through_ancestor(path: &Path) -> PathBuf {
+    let mut tail = Vec::new();
+    let mut base = path;
+    loop {
+        if let Ok(found) = std::fs::canonicalize(base) {
+            return tail.iter().rev().fold(found, |acc, part| acc.join(part));
+        }
+        match (base.parent(), base.file_name()) {
+            (Some(parent), Some(name)) => {
+                tail.push(name.to_owned());
+                base = parent;
+            }
+            _ => return path.to_path_buf(),
+        }
+    }
+}
+
 fn now_secs() -> f64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -275,11 +296,14 @@ fn busy_pids(runner: &dyn Runner, cwd: &Path) -> Result<Vec<(u32, PathBuf)>, Str
     Ok(found)
 }
 
+/// The first process whose working directory is under `path`. Both sides
+/// are canonicalized (the cwd through its longest existing ancestor), and
+/// the raw paths are compared too.
 fn inside(table: &[(u32, PathBuf)], path: &Path) -> Option<u32> {
     let root = real(path);
     table
         .iter()
-        .find(|(_, cwd)| real(cwd).starts_with(&root))
+        .find(|(_, cwd)| real_through_ancestor(cwd).starts_with(&root) || cwd.starts_with(path))
         .map(|(pid, _)| *pid)
 }
 
@@ -767,6 +791,18 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_gone_cwd_takes_the_canonical_spelling_of_its_existing_ancestor() {
+        let fixture = world("ancestor");
+        let path = fixture.worktree("t1");
+        let gone = path.join("gone/deeper");
+        assert_eq!(
+            real_through_ancestor(&gone),
+            real(&path).join("gone").join("deeper")
+        );
+        assert_eq!(inside(&[(7, gone)], &path), Some(7));
+    }
+
     fn only(reaped: &Reaped) -> &Verdict {
         assert_eq!(reaped.entries.len(), 1, "{:?}", reaped.entries);
         &reaped.entries[0].verdict
@@ -776,6 +812,8 @@ mod tests {
     fn a_merged_clean_worktree_is_removed_and_recorded() {
         let fixture = world("merged");
         let path = fixture.worktree("t1");
+        // The log records the canonical path (`\\?\` on Windows, /private on macOS).
+        let expected = real(&path);
         let reaped = reap(
             &fixture.request(&ids(&["t1"]), Effects::Write),
             &Stub::default(),
@@ -786,9 +824,14 @@ mod tests {
             reaped.entries
         );
         assert!(!path.exists());
-        assert!(fixture
-            .log("removed.jsonl")
-            .contains(&path.to_string_lossy().to_string()));
+        let log = fixture.log("removed.jsonl");
+        let record: serde_json::Value =
+            serde_json::from_str(log.lines().next().expect("one record")).expect("json line");
+        assert_eq!(
+            record["path"].as_str().map(Path::new),
+            Some(expected.as_path()),
+            "{log}"
+        );
         assert!(fixture.log("removed.jsonl").contains("\"by\":\"relais\""));
         assert!(fixture.log("removed.jsonl").contains("\"ticket\":\"t1\""));
         assert!(fixture.log("removed.jsonl").contains("\"programme\":\"p\""));

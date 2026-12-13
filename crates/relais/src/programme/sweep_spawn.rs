@@ -208,6 +208,9 @@ mod tests {
         assert!(matches!(started, Started::Skipped(why) if why.contains("RELAIS_SWEEP_SCRIPT")));
     }
 
+    // Unix only: the script runs under `sh`, and the start time that makes
+    // the pid file alive is read with `ps`, which Windows does not have.
+    #[cfg(unix)]
     #[test]
     fn the_spawn_logs_and_returns_before_the_script_ends() {
         let state = scratch("spawn");

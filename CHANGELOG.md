@@ -8,6 +8,26 @@ missing here.
 
 ## Unreleased
 
+## v0.109.0
+
+The brief `relais programme launch` gives a ticket session now says that, when the ticket changes code or config, the first commit is the plan `docs/plans/<date>-<slug>.md` with the ticket's own `ticket: <repo>:<slug>/<id>` key filled in, and that the push guards recognise the ticket only by it (follow-ups f79). A session that skipped that file had its push refused and reported `HELD`.
+
+A `HELD` report whose reason names a preview, on a ticket branch that carries no plan naming the ticket, is now relaunched by the drive instead of recorded as a hold, once per ticket, and `relais programme launch` tells a session started on such a branch to add the plan and land (follow-ups f80). A preview refusal there came from the missing plan, not from a need for a person (ADR-0098).
+
+The `conformance` feature of the `relais` crate now builds on its own: it enables greenlift-core's `testing` feature, which its suite needs, so a client such as `relais-primary` no longer needs its own dev-dependency on greenlift-core (follow-ups f78). The contract changes from "`conformance` plus the client's own dev-dependency on greenlift-core" to "`conformance` implies `testing`": enable `conformance` from `[dev-dependencies]` only, never `[dependencies]`, since it also builds greenlift-core's failpoints and PTY helpers. `make lint` and CI now check the crate with that feature alone.
+
+The brief of `relais programme launch` now tells a ticket session that its turn ending takes its relais runs down (`driver_gone`), so it waits for an open run in foreground `sleep 60; relais status <run>` calls and reports `HELD` on a run that does not succeed (follow-ups f83).
+
+`relais programme follow` now exits 0 quietly when its stdout write fails with `EIO` and stdout is not a regular file, which is what a closed herdr pane gives a follower that ignores SIGHUP; before, it printed `relais: follow stopped: Input/output error` and failed. An `EIO` on stdout redirected to a file still fails and says so (t41).
+
+A successor intent run that exits without a `done` line (for example `needs_review`, exit 9) now tells the model which outcome the exit code names and where to read its reason, and its pipe is read even when the spawn hook does not claim it (follow-ups f74).
+
+`relais programme check` accepts a ticket's `repos` name when exactly one checkout under the root has an `origin` of that name, so a renamed checkout directory no longer breaks it; an unmatched name now says to run a repos-only sweep (follow-ups f59).
+
+`relais programme tick` removes a closed ticket's worktree once its work is on origin (`relais programme reap` runs that step alone), starts the worktree sweep about hourly, and under a free-space floor (`RELAIS_DISK_FLOOR_GIB`, default 20 GiB) starts and resumes nothing, runs no event model run, and pages once (fleet-orchestrator t42).
+
+`relais programme launch` now opens a viewer pane in herdr for each ticket session it starts (workspace `relais`, one tab per programme, the pane named after the ticket), running `relais programme follow <session>` so the person can watch the session live; the follower marks its pane `[ended]` when the session ends, and a launch closes a tab's ended panes beyond the last 6. The sessions the watcher resumes get a pane in the `sessions` tab, named `driver <id>` or `root <id>`. herdr is never on a launch's path: a failure writes one watch-log line per cause; the launches that follow within about a minute skip herdr, each say so in the log, and get their pane when herdr answers again (`RELAIS_HERDR=off` turns the panes off; `RELAIS_HERDR=<path>` names the program) (fleet-orchestrator t35, t38, t40; follow-ups f89).
+
 ## v0.108.0
 
 The tick's daily spend now counts the sessions it resumed (fleet-orchestrator t33). A dead driver or a dead detached root session that `relais programme watch --all --resume` resumes spent outside the budget; the measure behind `orchestrator/spend.json`, the budget steps and the real-spend stop now reads their resume stamps (`watch/resumed/`, `watch/roots/resumed/`) and counts each from its first resume today. A resumed session is never estimated: an unreadable one keeps its recorded rows and leaves the spend a lower bound, with one stderr line, as does an unreadable stamp. A session counted twice (a launch record written twice) now counts once.
