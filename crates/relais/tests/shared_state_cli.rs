@@ -784,6 +784,7 @@ fn text_and_native_output_into_a_closed_pipe_exits_quietly() {
             "--ledger",
             "/nonexistent/relais-f101/ledger.jsonl",
         ][..],
+        &["resume", "--prune-runs"][..],
     ] {
         let (reader, writer) = std::io::pipe().expect("a pipe");
         drop(reader);
@@ -796,6 +797,51 @@ fn text_and_native_output_into_a_closed_pipe_exits_quietly() {
             .expect("relais runs");
         assert_eq!(out.status.code(), Some(0), "{args:?}: {out:?}");
         assert!(out.stderr.is_empty(), "{args:?}: {out:?}");
+    }
+}
+
+/// f125: a stdout that fails for a reason other than a closed pipe (ENOSPC on
+/// `/dev/full`) says so once on stderr and turns an otherwise-0 exit into 1.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_full_stdout_exits_one_with_one_stderr_line() {
+    let scratch = Scratch::with_machine_toml("shared-state-full-stdout", "schema_version = 1\n");
+    for args in [
+        &["status"][..],
+        &[
+            "native",
+            "review-outcome",
+            "--ledger",
+            "/nonexistent/relais-f109/ledger.jsonl",
+        ][..],
+        &["resume", "--prune-runs"][..],
+    ] {
+        let full = std::fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/full")
+            .expect("/dev/full");
+        // The control: the same command on a normal stdout ends 0, so the 1
+        // below can only come from the failed write.
+        let ok = scratch
+            .command_in(BIN, &repo_root())
+            .args(args)
+            .output()
+            .expect("relais runs");
+        assert_eq!(ok.status.code(), Some(0), "{args:?}: {ok:?}");
+        let out = scratch
+            .command_in(BIN, &repo_root())
+            .args(args)
+            .stdout(Stdio::from(full))
+            .stderr(Stdio::piped())
+            .output()
+            .expect("relais runs");
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {out:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(stderr.lines().count(), 1, "{args:?}: {stderr}");
+        assert!(
+            stderr.starts_with("relais: writing stdout failed: "),
+            "{stderr}"
+        );
     }
 }
 

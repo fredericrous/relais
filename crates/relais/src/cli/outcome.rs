@@ -48,6 +48,12 @@
 //! `router-envelope`) use 0, 1 and 2 only: 2 is a bad payload or
 //! invocation (nothing written), 1 a failure to retry.
 //!
+//! A command that would exit 0 exits 1 when its stdout write failed for a
+//! reason other than a closed pipe (ENOSPC, EIO): the reader got truncated
+//! output, and one `relais: writing stdout failed` line on stderr names it.
+//! A closed pipe stays quiet and keeps the exit the command decided; any other
+//! code stands.
+//!
 //! README.md carries the same table for people who do not read source.
 
 use std::path::PathBuf;

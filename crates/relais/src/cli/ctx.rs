@@ -359,6 +359,11 @@ pub(crate) fn write_document(out: &mut impl std::io::Write, text: &str) -> std::
 /// once): every later `out_line!` is then a no-op (f101).
 static STDOUT_ENDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Whether a stdout write failed for a reason other than a closed pipe
+/// (ENOSPC, EIO): the output the reader got is truncated, so a command that
+/// would exit 0 exits 1 instead ([`settle_stdout`], f125).
+static STDOUT_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// What ends a quiet write: a newline (`println!`) or nothing (`print!`).
 #[derive(Clone, Copy)]
 pub(crate) enum LineEnd {
@@ -377,6 +382,7 @@ pub(crate) fn quiet_stdout(args: std::fmt::Arguments<'_>, end: LineEnd) {
         &mut std::io::stdout().lock(),
         &mut std::io::stderr(),
         &STDOUT_ENDED,
+        &STDOUT_FAILED,
         args,
         end,
     );
@@ -386,6 +392,7 @@ fn quiet_write(
     out: &mut impl std::io::Write,
     err: &mut impl std::io::Write,
     ended: &std::sync::atomic::AtomicBool,
+    failed: &std::sync::atomic::AtomicBool,
     args: std::fmt::Arguments<'_>,
     end: LineEnd,
 ) {
@@ -398,16 +405,45 @@ fn quiet_write(
         LineEnd::Bare => write!(out, "{args}"),
     }
     .and_then(|()| out.flush());
-    // holds-until: a caller needs a failed stdout write (ENOSPC, EIO) in its
-    // exit code — the command's decided exit stands today; f125 decides it.
+    // The first failure decides: only it can set `failed`, so a closed pipe
+    // that ended the writes first masks a later ENOSPC (f125).
     if let Err(e) = wrote {
         let first = !ended.swap(true, Relaxed);
         if first && e.kind() != std::io::ErrorKind::BrokenPipe {
+            failed.store(true, Relaxed);
             let _ = writeln!(
                 err,
                 "relais: writing stdout failed: {e}; output is incomplete"
             ); // stderr may be closed too: a failed note is not a panic
         }
+    }
+}
+
+/// The outcome the process exits with once stdout is accounted for: a command
+/// that ended `Accepted` but whose stdout write failed (not a closed pipe)
+/// is an `OperationalFailure`, since the reader saw truncated output. Any
+/// other outcome stands: it already says the command did not succeed, and
+/// the stderr line names the write (f125).
+pub(crate) fn settle_stdout(outcome: CliOutcome) -> CliOutcome {
+    let delivery = if STDOUT_FAILED.load(std::sync::atomic::Ordering::Relaxed) {
+        StdoutDelivery::Truncated
+    } else {
+        StdoutDelivery::Whole
+    };
+    settle_with(outcome, delivery)
+}
+
+/// Whether the reader got every byte the command wrote to stdout.
+#[derive(Clone, Copy)]
+enum StdoutDelivery {
+    Whole,
+    Truncated,
+}
+
+fn settle_with(outcome: CliOutcome, delivery: StdoutDelivery) -> CliOutcome {
+    match (outcome, delivery) {
+        (CliOutcome::Accepted, StdoutDelivery::Truncated) => CliOutcome::OperationalFailure,
+        (other, _) => other,
     }
 }
 
@@ -1025,21 +1061,28 @@ mod home_drift_warning_tests {
         #[test]
         fn a_closed_pipe_is_silent_and_ends_the_writes() {
             let ended = AtomicBool::new(false);
+            let failed = AtomicBool::new(false);
             let mut err = Vec::new();
             quiet_write(
                 &mut Failing(ErrorKind::BrokenPipe),
                 &mut err,
                 &ended,
+                &failed,
                 format_args!("x"),
                 LineEnd::Newline,
             );
             assert!(err.is_empty());
             assert!(ended.load(Ordering::Relaxed));
+            assert!(
+                !failed.load(Ordering::Relaxed),
+                "a closed pipe is not a failure"
+            );
             let mut out = Vec::new();
             quiet_write(
                 &mut out,
                 &mut err,
                 &ended,
+                &failed,
                 format_args!("y"),
                 LineEnd::Newline,
             );
@@ -1049,12 +1092,14 @@ mod home_drift_warning_tests {
         #[test]
         fn another_failure_is_said_once() {
             let ended = AtomicBool::new(false);
+            let failed = AtomicBool::new(false);
             let mut err = Vec::new();
             for _ in 0..3 {
                 quiet_write(
                     &mut Failing(ErrorKind::PermissionDenied),
                     &mut err,
                     &ended,
+                    &failed,
                     format_args!("x"),
                     LineEnd::Bare,
                 );
@@ -1064,6 +1109,26 @@ mod home_drift_warning_tests {
             assert!(
                 said.starts_with("relais: writing stdout failed: "),
                 "{said}"
+            );
+            assert!(failed.load(Ordering::Relaxed), "a real failure is flagged");
+        }
+
+        #[test]
+        fn a_failed_stdout_turns_only_accepted_into_an_operational_failure() {
+            use super::super::{settle_with, StdoutDelivery};
+            use crate::cli::outcome::CliOutcome;
+            assert_eq!(
+                settle_with(CliOutcome::Accepted, StdoutDelivery::Truncated),
+                CliOutcome::OperationalFailure
+            );
+            assert_eq!(
+                settle_with(CliOutcome::Accepted, StdoutDelivery::Whole),
+                CliOutcome::Accepted
+            );
+            assert_eq!(
+                settle_with(CliOutcome::NeedsDecision, StdoutDelivery::Truncated),
+                CliOutcome::NeedsDecision,
+                "a code that already says it did not succeed stands"
             );
         }
 
@@ -1081,11 +1146,13 @@ mod home_drift_warning_tests {
         #[test]
         fn a_failed_flush_ends_the_writes_as_a_failed_write_does() {
             let ended = AtomicBool::new(false);
+            let failed = AtomicBool::new(false);
             let mut err = Vec::new();
             quiet_write(
                 &mut FlushFails(ErrorKind::BrokenPipe),
                 &mut err,
                 &ended,
+                &failed,
                 format_args!("x"),
                 LineEnd::Newline,
             );
@@ -1093,15 +1160,18 @@ mod home_drift_warning_tests {
             assert!(ended.load(Ordering::Relaxed));
 
             let ended = AtomicBool::new(false);
+            let failed = AtomicBool::new(false);
             quiet_write(
                 &mut FlushFails(ErrorKind::Other),
                 &mut err,
                 &ended,
+                &failed,
                 format_args!("x"),
                 LineEnd::Newline,
             );
             assert_eq!(String::from_utf8(err).expect("utf8").lines().count(), 1);
             assert!(ended.load(Ordering::Relaxed));
+            assert!(failed.load(Ordering::Relaxed));
         }
     }
 
