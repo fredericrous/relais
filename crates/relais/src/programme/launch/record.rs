@@ -179,7 +179,10 @@ impl ExitRead {
     /// be unchecked. `NoShell` is not: no shell here can write a status, so
     /// `wait` stays silent for it.
     pub fn is_unchecked(self) -> bool {
-        matches!(self, Self::Gone | Self::TimedOut)
+        match self {
+            Self::Gone | Self::TimedOut => true,
+            Self::Status(_) | Self::NoShell => false,
+        }
     }
 }
 
