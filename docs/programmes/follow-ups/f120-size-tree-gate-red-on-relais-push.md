@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -20,3 +20,13 @@ Filed from f76's session's final answer (PR #822). Its local `pre-push greenspot
 ## Answer looks like
 
 Either a Resolution that names the new finding and the waiver or split that answers it, with `greenspotter size --tree` on origin/main passing as f88 describes; or a Resolution that shows the gate red on origin/main itself and files the change to make it pass in the repository that owns the gate.
+
+## Resolution
+
+gist: neither a new finding nor a waiver gap: f76's red push ran before f88's waivers existed (they merged 2026-12-12, two days after PR #822), and `greenspotter size --tree` on origin/main passes today, as f88 describes.
+
+- **Timeline.** PR #822 (f76) was committed 2026-12-10 19:32–19:46 UTC and merged 20:10 UTC the same day. f88's waiver commits (`bde80322d`, `a4f8cb2d3`) landed on main through PR #868, merged 2026-12-12 01:35 UTC. The title's "after f88's waivers" therefore does not hold: at f76's push the 13 package-group findings were unwaived, which is what the red report printed. The title is kept so the ticket's name still resolves.
+- **Gate on origin/main (`970210eca`).** `greenspotter size --tree` prints nothing and exits 0. `greenspotter size count --tree` reports 32 files over 1000 lines, equal to the merge-base's 32 (f88 recorded 33 at its time; the ratchet is still level). It counts 14 package groups over 300 lines: the 13 f88 waived until `2027-03-31`, plus `cli` (`crates/relais/src/cli/mod.rs`), waived until `2027-01-06` by `e2175e734` on 2026-12-06. Every group is answered, so the gate does not print one.
+- **Answer.** No new finding, and no waiver that misses what the gate reads. f88's Resolution matches origin/main, and the gate needs no change in greenspotter or relais.
+- **Expiry.** The `cli` waiver lapses first, on 2027-01-06; the 13 lapse on 2027-03-31. Renewal or splitting belongs to relais-modularise (lapse tracked in f149).
+- **Not changed.** The gate stays advisory and whole-tree (f88, greenspotter f06).
