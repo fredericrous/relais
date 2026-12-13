@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -36,3 +36,21 @@ to `pass.log`, and should a launch record carry the claim time, so the f70 measu
 A Resolution that names the line format written per pass and the launch-record field added, with one
 sample line, and says whether wants history is kept. Then rerun the f70 measure over a fresh 7 days
 against a baseline taken from the same record, and record the three numbers and a verdict on ADR-0017.
+
+## Resolution
+
+gist: each drive pass now writes its capacity answer to `pass.log`, and a launch record carries the claim time.
+
+- `pass.log` line, written once per pass that asked for capacity (a ready ticket existed; not on `--dry-run`),
+  after that pass's launches: `capacity ready=<R> free=<F> demand=<D> cushion=<C> launched=<L>`, with
+  ` yielded=<slugs>` appended when a standing map left slots to ticket maps. Sample:
+  `2026-12-13T10:00:00+00:00 capacity ready=3 free=0 demand=1 cushion=1 launched=0 yielded=a,b`.
+  `ready=R free=0` is a ticket that waited. The digest reads only `launched` and `done` words, so the new word
+  changes no count.
+- Launch record: `launches/<session>.launch.json` gains `claimed_at` (unix seconds, the driver's claim as the
+  launcher read it just before the handover; absent on older records). `launched_at - claimed_at` is the
+  claim-to-spawn wait per ticket.
+- Wants history is not kept: `programme-wants/` stays one overwritten record per map; the `capacity` lines carry
+  demand and cushion per pass instead.
+- Not done here: the f70 measure rerun needs 7 fresh days of these lines. It is filed as f126 (due 2026-12-21).
+- decided-by: agent (ADR-0080)

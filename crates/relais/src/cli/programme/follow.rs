@@ -385,6 +385,7 @@ mod tests {
             actor: false,
             resume: None,
             heartbeat: None,
+            claimed_at: None,
         }
     }
 

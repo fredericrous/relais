@@ -738,6 +738,13 @@ mod tests {
             None
         );
         assert_eq!(
+            pass_line(
+                "2026-12-07T10:00:00+00:00 capacity ready=1 free=0 demand=0 cushion=1 launched=0",
+                "2026-12-07"
+            ),
+            None
+        );
+        assert_eq!(
             pass_line("2026-12-08T10:00:00+00:00 done t1", "2026-12-07"),
             None
         );

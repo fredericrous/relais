@@ -106,6 +106,14 @@ struct FrontierRow {
 #[derive(Deserialize)]
 struct CapacityAnswer {
     free: usize,
+    /// The slots a standing map leaves to waiting ticket maps; absent in a
+    /// fake's answer.
+    #[serde(default)]
+    demand: usize,
+    #[serde(default)]
+    cushion: usize,
+    #[serde(default)]
+    yielded_to: Vec<String>,
 }
 
 /// Runs one of relais's own commands: the real one re-executes this
@@ -732,6 +740,7 @@ impl Pass<'_> {
             tail.extend(["--ready", &count]);
         }
         let answer: CapacityAnswer = self.ask(&["programme", "capacity"], &tail)?;
+        let launched_before = self.launched;
         for id in self.ready.clone().iter().take(answer.free) {
             if (self.interrupted)() {
                 break;
@@ -742,6 +751,9 @@ impl Pass<'_> {
             } else {
                 self.start_one(id)?;
             }
+        }
+        if !self.dry_run {
+            self.log_capacity(&answer, launched_before);
         }
         if self.launched > 0 {
             // What is still unclaimed stops counting the launched as demand.
@@ -755,6 +767,21 @@ impl Pass<'_> {
             }
         }
         Ok(())
+    }
+
+    /// The pass's capacity answer, one `pass.log` line (f109), so the wait of
+    /// ready tickets can be counted later: `capacity ready=R free=F demand=D
+    /// cushion=C launched=L`, and ` yielded=<slugs>` when a standing map
+    /// left slots to ticket maps.
+    fn log_capacity(&mut self, answer: &CapacityAnswer, launched_before: usize) {
+        let line = capacity_line(
+            self.ready.len(),
+            answer,
+            self.launched.saturating_sub(launched_before),
+        );
+        if let Err(error) = pass_log(&self.own_dir, &line) {
+            self.warn(format!("could not write pass.log: {error}"));
+        }
     }
 
     fn start_one(&mut self, id: &str) -> Result<(), CliError> {
@@ -1560,6 +1587,19 @@ fn io_error(cause: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> CliEr
     }
 }
 
+/// The `capacity` line of `pass.log`: what the pass was answered for its
+/// ready tickets and how many it launched.
+fn capacity_line(ready: usize, answer: &CapacityAnswer, launched: usize) -> String {
+    let mut line = format!(
+        "capacity ready={ready} free={} demand={} cushion={} launched={launched}",
+        answer.free, answer.demand, answer.cushion
+    );
+    if !answer.yielded_to.is_empty() {
+        line.push_str(&format!(" yielded={}", answer.yielded_to.join(",")));
+    }
+    line
+}
+
 /// One timestamped line of a programme's `pass.log`.
 fn pass_log(own_dir: &Path, text: &str) -> std::io::Result<()> {
     std::fs::create_dir_all(own_dir)?;
@@ -2203,6 +2243,23 @@ mod tests {
         pass.start_ready().expect("the pass runs");
         pass.release_unlaunched();
         relais.calls.into_inner()
+    }
+
+    #[test]
+    fn capacity_line_names_the_answer() {
+        let answer: CapacityAnswer = serde_json::from_str(
+            r#"{"free":0,"demand":1,"cushion":1,"yielded_to":["a","b"],"pools":[]}"#,
+        )
+        .expect("parses");
+        assert_eq!(
+            capacity_line(3, &answer, 0),
+            "capacity ready=3 free=0 demand=1 cushion=1 launched=0 yielded=a,b"
+        );
+        let bare: CapacityAnswer = serde_json::from_str(r#"{"free":2}"#).expect("parses");
+        assert_eq!(
+            capacity_line(2, &bare, 2),
+            "capacity ready=2 free=2 demand=0 cushion=0 launched=2"
+        );
     }
 
     /// Answers every command with exit 0 and records each one whole;

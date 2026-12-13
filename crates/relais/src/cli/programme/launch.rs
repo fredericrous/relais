@@ -66,6 +66,10 @@ struct Target<'a> {
     reclaim: String,
     /// The session runs in a cluster actor.
     actor: bool,
+    /// When the driver's claim on the ticket was last written, read by
+    /// `drivers_claim` (f109); it is the claim time, since a driver claims
+    /// just before it launches.
+    claimed_at: std::cell::Cell<Option<i64>>,
 }
 
 impl Target<'_> {
@@ -144,6 +148,7 @@ impl Target<'_> {
             actor: self.actor,
             resume: self.actor.then(|| actor_resume(session)).flatten(),
             heartbeat: None,
+            claimed_at: self.claimed_at.get(),
         }
     }
 }
@@ -273,6 +278,7 @@ pub(crate) fn launch_command(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliErr
         actor: args.actor
             || std::env::var_os(relais::programme::launch::LAUNCHER_ENV)
                 .is_some_and(|value| !value.is_empty()),
+        claimed_at: std::cell::Cell::new(None),
     };
     if let Some(refused) = drivers_claim(&target, now)? {
         return Ok(refused);
@@ -425,7 +431,10 @@ fn drivers_claim(target: &Target<'_>, now: i64) -> Result<Option<CliOutcome>, Cl
                 .store
                 .holds(&target.state.key, now)
                 .map_err(claim_io)?;
-            holds.get(target.id).map(|hold| hold.holder.clone())
+            holds.get(target.id).map(|hold| {
+                target.claimed_at.set(Some(hold.since));
+                hold.holder.clone()
+            })
         }
         Err(error) => return claim_outcome(error, &target.retry).map(Some),
     };
@@ -1334,6 +1343,7 @@ mod tests {
             actor: false,
             resume: None,
             heartbeat: None,
+            claimed_at: None,
         }
     }
 

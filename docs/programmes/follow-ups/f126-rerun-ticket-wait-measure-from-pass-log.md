@@ -1,0 +1,26 @@
++++
+type = "task"
+mode = "afk"
+status = "open"
+blocked_by = []
+repos = ["relais"]
+due = "2026-12-21"
++++
+# Rerun the ticket-wait measure from the pass.log capacity lines
+
+## Question
+
+f109 made `pass.log` record `capacity ready=R free=F demand=D cushion=C launched=L` per pass and launch records carry
+`claimed_at`. Over the 7 days after the release carrying f109, compute the three f70 numbers (see
+`f70-ticket-demand-wait-measure.md`): passes with `ready>0 free=0`, claim-to-spawn wait (`launched_at - claimed_at`),
+and the hours follow-ups yielded (`yielded=`). Take the baseline from the same record. Give a verdict on ADR-0017.
+The agent judges, on request.
+
+## Look at
+
+- `<state dir>/orchestrator/` drive dirs' `pass.log`, `<state dir>/launches/*.launch.json`.
+- `f70-ticket-demand-wait-measure.md` and f109's Resolution for the line format.
+
+## Answer looks like
+
+A Resolution with the three numbers, the baseline, and a verdict on ADR-0017.
