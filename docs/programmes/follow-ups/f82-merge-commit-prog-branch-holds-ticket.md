@@ -60,10 +60,13 @@ Test: `a_prog_branch_merged_by_merge_commit_holds_no_ticket` (a local
 branch, then the remote-tracking ref alone, then no origin default: held,
 stderr empty). Piloted on this repository's live refs
 (`relais programme frontier docs/programmes/follow-ups`): both builds exit
-0, and the branch's output equals the installed v0.110 build's plus f49
+0, and the branch's output equals the pre-change build's (installed
+v0.110.0, whose `crates/relais/src/programme` and `cli/programme` match
+main's) plus f49
 and f90, whose branches merged by merge commit in #774 and #882 (160 and
 52 first-parent commits behind main; the deepest zero-ahead `prog/` ref
 here is 276). `frontier` took 21.8 s on the debug build against 15.4 s on
-the installed release build, on a loaded host: within 2x. One
+the installed release build, on a host at load 180 on 12 cores: within 2x,
+though a debug build makes that bound loose; the walk itself is cheap. One
 first-parent walk 849 commits deep takes 0.06 s.
 
