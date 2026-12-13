@@ -220,6 +220,11 @@ ticket here until it is resolved or moved into a programme of its own.
   `drift_contradicts` and holds the drive until a `pause` lands. The release
   command is filed as f163. The fold renumbered the duplicate f151 herdr ticket
   to f164 and dropped a second copy of f154 (retire-hidden-session-previous).
+- [f110](f110-homelab-pins-tag-drops-greenlift-dev-dep.md) (2026-12-13, closed, relais#989;
+  the client change is relais-fabric#8, merged at `5d64dec`): `relais-primary-client`
+  pins relais `v0.111.0` and no longer dev-depends on greenlift-core; `conformance`
+  stays under `[dev-dependencies]` only. Its `RELAIS_VERSION` (still v0.107.0) is
+  out of scope below.
 
 ## Handoff
 
@@ -309,6 +314,9 @@ None.
 
 ## Out of scope
 
+- The `RELAIS_VERSION` file in `relais-fabric` (still v0.107.0, the private-build
+  tag) after f110's client pin. f110 left it alone; it lives in relais-fabric, past
+  this map's Destination, and bumping it is the person's call.
 - A report-only-new-groups change to the `greenspotter-size-tree` gate
   (ADR-0089's signal, `code.size-signals`). f88 did not take it; greenspotter
   follow-up f06 records it as the person's call.
