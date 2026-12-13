@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/t02-relais-reads-json-errors-on-stderr
 repos: [relais]
 adrs: []
@@ -88,7 +88,10 @@ the exit code. This ships in a relais release before greentopo 4.0.0.
 
 ## Phases
 
-- Phase 1: `crates/relais/src/context/mod.rs`, `changes/<fragment>.md`.
+- [x] Phase 1: `crates/relais/src/context/mod.rs`, `changes/<fragment>.md`.
+  The branch also carries `chore(adr): refresh the fleet pack`: the
+  pack was behind (`greentopo add --check` exit 1), and worktree-task's
+  Start step refreshes it on the task branch.
 
 ## Verification
 
@@ -97,11 +100,25 @@ the exit code. This ships in a relais release before greentopo 4.0.0.
   empty (3.x) → `boom`; stderr `error: unexpected argument`, exit 2 →
   the detail holds that line. Checked by the new tests under
   `cargo test -p relais context::`.
+  Actual: `cargo test -p relais --lib context::` gives 110 passed, 0
+  failed. Among them: `a_4x_failure_reads_its_message_from_stderr` →
+  `boom` for exits 1, 2 and 3; `a_3x_failure_reads_its_message_from_stdout`
+  → `boom`; `a_plain_text_usage_error_gives_its_first_line` →
+  `greentopo resolve exited 2: error: unexpected argument '--frob'`.
+  `cargo clippy -p relais --all-targets -D warnings` is clean.
 - Through the real caller: a `#[cfg(unix)]` test drives
   `resolve_with_path` with a fake `greentopo` script that writes the
   document on stderr, leaves stdout empty and exits 3 (as the existing
   fake-script test near ~1852 does); the verdict's detail is `boom`. It
   fails if the caller swaps the two streams.
+  Actual: `the_caller_hands_both_streams_to_the_parser` passes, giving
+  `ToolFailure { exit: 3, detail: "boom" }`, and with a different
+  document on each stream it gives `"stderr-message"`. Swapping the
+  caller's arguments makes it fail (`left: "stdout-message"`).
+- Real greentopo: greentopo main (3.1.0-dev, with PR #76) on a broken
+  corpus exits 3 with stdout empty and the one-line document on stderr.
+  The installed 3.0.1 prints the same document on stdout. These are the
+  two shapes the tests feed in.
 
 Rollback: revert the PR before the tag; after the tag, a fix ships as
 the next version.
@@ -110,6 +127,13 @@ the next version.
 
 - No change to `guidance.rs` failure messages.
 - No greentopo minimum version check.
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes in round 1 and two deltas; fixed the `value` and `c` names; plan actuals and the pack line written; deliberate: the `is_bidi_format` name and the missing U+2028/FEFF assertion (doc comment states them); 85k+30k+35k, 105 s.
+- backend (sonnet): approve; deliberate: plain-text stderr drops stdout (the plan's order); pack refresh is the Start step's; 53k, 26 s.
+- lang:rust (sonnet): approve-with-changes, then approve; fixed: one stdout parse, bidi escape, verdict exits as `matches!`; 30k+17k, 26 s.
+- deliberate: `greentopo_resolve_in` is 104 lines (warn); it was about 102 before, and rustfmt wrapped the caller's arm.
 
 ## Code review
 - relais: backend, lang:rust (unix, tui left out: an internal parser; no flag, output or terminal change)
