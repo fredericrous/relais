@@ -24,7 +24,7 @@ use relais::programme::drive::{
 use relais::programme::launch::record;
 use relais::programme::launch::{self as session, ClaudeCode, Launch, Launcher};
 use relais::programme::load::{self, Source};
-use relais::programme::model::MapStatus;
+use relais::programme::model::{MapDoc, MapStatus};
 use relais::programme::sweep_spawn::Cadence;
 use relais::programme::Effects;
 use serde::Deserialize;
@@ -301,6 +301,41 @@ fn command(parts: &[&str], tail: &[&str]) -> Vec<String> {
         .collect()
 }
 
+/// Whether a retry of a dead-network run is free or counts as an attempt.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum RetryCost {
+    Free,
+    Counted,
+}
+
+/// The attempt count, earlier runs and free network retries a run of the
+/// event's key starts with, given the last run recorded for it.
+fn next_attempt(
+    previous: Option<&Entry>,
+    decision: Decision,
+    cost: RetryCost,
+) -> (u32, Vec<PastRun>, u32) {
+    match (previous, decision) {
+        (None, _) => (1, Vec::new(), 0),
+        (Some(entry), Decision::Retry) => {
+            let mut earlier = entry.earlier.clone();
+            earlier.push(PastRun {
+                session: entry.session.clone(),
+                started_at: entry.started_at,
+                network: cost == RetryCost::Free,
+            });
+            if cost == RetryCost::Free {
+                (entry.attempts, earlier, entry.network_retries + 1)
+            } else {
+                (entry.attempts + 1, earlier, entry.network_retries)
+            }
+        }
+        (Some(entry), Decision::Run | Decision::Skip) => {
+            (entry.attempts, entry.earlier.clone(), entry.network_retries)
+        }
+    }
+}
+
 /// What a command that did not exit 0 said first.
 fn first_line(ran: &std::io::Result<Ran>) -> String {
     match ran {
@@ -310,6 +345,34 @@ fn first_line(ran: &std::io::Result<Ran>) -> String {
         ),
         Err(error) => error.to_string(),
     }
+}
+
+/// Why a pass starts nothing on this map, in the order the checks run: not
+/// approved or standing, paused, or local work in the checkout.
+fn skip_reason(
+    map: &MapDoc,
+    paused: Option<&relais::programme::pause::Held>,
+    source: &Source,
+    slug: &str,
+) -> Option<String> {
+    if !matches!(
+        map.status(),
+        Some(MapStatus::Approved | MapStatus::Standing)
+    ) {
+        return Some(format!(
+            "map is {} (the tick drives approved or standing maps; a hand drive runs the rest)",
+            map.status_label()
+        ));
+    }
+    if let Some(held) = paused {
+        return Some(format!("paused: {}", held.line()));
+    }
+    if matches!(source, Source::WorkingTree) {
+        return Some(format!(
+            "local programme work in the checkout of {slug}: land or push it"
+        ));
+    }
+    None
 }
 
 /// One programme, one pass: the gate, then the steps in order. `report`
@@ -342,21 +405,8 @@ fn pass(
         ..
     } = claim_target_read(gate, slug, Some(dir), &store, now, args.fetch)?;
     let status = map.status();
-    if !matches!(status, Some(MapStatus::Approved | MapStatus::Standing)) {
-        report.skipped = Some(format!(
-            "map is {} (the tick drives approved or standing maps; a hand drive runs the rest)",
-            map.status_label()
-        ));
-        return Ok(());
-    }
-    if let Some(held) = paused {
-        report.skipped = Some(format!("paused: {}", held.line()));
-        return Ok(());
-    }
-    if matches!(source, Source::WorkingTree) {
-        report.skipped = Some(format!(
-            "local programme work in the checkout of {slug}: land or push it"
-        ));
+    if let Some(reason) = skip_reason(&map, paused.as_ref(), &source, slug) {
+        report.skipped = Some(reason);
         return Ok(());
     }
     let lock_path = drive::lock_path(&state_dir, &state.key.repo_key, slug);
@@ -1060,25 +1110,12 @@ impl Pass<'_> {
             && previous
                 .as_ref()
                 .is_some_and(|entry| entry.network_retries < drive::NETWORK_RETRIES_MAX);
-        let (attempts, earlier, network_retries) = match (&previous, decision) {
-            (None, _) => (1, Vec::new(), 0),
-            (Some(entry), Decision::Retry) => {
-                let mut earlier = entry.earlier.clone();
-                earlier.push(PastRun {
-                    session: entry.session.clone(),
-                    started_at: entry.started_at,
-                    network: free,
-                });
-                if free {
-                    (entry.attempts, earlier, entry.network_retries + 1)
-                } else {
-                    (entry.attempts + 1, earlier, entry.network_retries)
-                }
-            }
-            (Some(entry), Decision::Run | Decision::Skip) => {
-                (entry.attempts, entry.earlier.clone(), entry.network_retries)
-            }
+        let cost = if free {
+            RetryCost::Free
+        } else {
+            RetryCost::Counted
         };
+        let (attempts, earlier, network_retries) = next_attempt(previous.as_ref(), decision, cost);
         self.events.events.insert(
             event.key.clone(),
             Entry {
@@ -1139,21 +1176,29 @@ impl Pass<'_> {
                 ));
                 Ok(true)
             }
-            Err(error) => {
-                match previous {
-                    Some(entry) => self.events.events.insert(event.key.clone(), entry),
-                    None => self.events.events.remove(&event.key),
-                };
-                self.events.write(&self.store_path).map_err(io_error)?;
-                let cause = if drive::run_disk_full(Some(error.to_string().as_bytes()), None) {
-                    " (disk_low: the attempt is kept)"
-                } else {
-                    ""
-                };
-                self.warn(format!("failed event {}: {error}{cause}", event.key));
-                Ok(false)
-            }
+            Err(error) => self.start_failed(event, previous, &error),
         }
+    }
+
+    /// A spawn that failed puts the event's key back as it was, then warns.
+    fn start_failed(
+        &mut self,
+        event: &Event,
+        previous: Option<Entry>,
+        error: &std::io::Error,
+    ) -> Result<bool, CliError> {
+        match previous {
+            Some(entry) => self.events.events.insert(event.key.clone(), entry),
+            None => self.events.events.remove(&event.key),
+        };
+        self.events.write(&self.store_path).map_err(io_error)?;
+        let cause = if drive::run_disk_full(Some(error.to_string().as_bytes()), None) {
+            " (disk_low: the attempt is kept)"
+        } else {
+            ""
+        };
+        self.warn(format!("failed event {}: {error}{cause}", event.key));
+        Ok(false)
     }
 
     /// The digest counts the day's `done` lines of pass.log as closures: a
@@ -1684,16 +1729,27 @@ pub(crate) fn drive_with(
             "lines": report.lines,
         }));
     }
+    finish(args, objects, &out, &failed)
+}
+
+/// The end of a drive: what the passes printed, then the interrupt notice or
+/// the failed summary, and the outcome they decide.
+fn finish(
+    args: &DriveArgs<'_>,
+    objects: Vec<Value>,
+    out: &str,
+    failed: &[String],
+) -> Result<CliOutcome, CliError> {
     match args.format {
         Format::Json => {
-            let value = if many {
+            let value = if args.slug.is_none() {
                 Value::Array(objects)
             } else {
                 objects.into_iter().next().unwrap_or(Value::Null)
             };
             print_stdout(&format!("{value}\n"))?;
         }
-        Format::Text => print_stdout(&out)?,
+        Format::Text => print_stdout(out)?,
     }
     if let Some(signal) = interrupt::pending() {
         eprintln!("relais: interrupted; nothing new was started");
@@ -1900,6 +1956,71 @@ fn signal_outcome(signal: Interrupt) -> CliOutcome {
 mod tests {
     use super::*;
     use std::cell::{Cell, RefCell};
+
+    fn entry(attempts: u32, network_retries: u32) -> Entry {
+        Entry {
+            session: "s1".to_string(),
+            state: RunState::Started,
+            kind: EventKind::Done,
+            ticket: None,
+            started_at: 7,
+            pid: None,
+            process_start: None,
+            emitted: false,
+            stale_said: false,
+            attempts,
+            failed_said: false,
+            earlier: Vec::new(),
+            network_retries,
+            preview_relaunch: false,
+        }
+    }
+
+    #[test]
+    fn next_attempt_counts_a_first_run_a_free_retry_a_counted_retry_and_a_rerun() {
+        assert_eq!(
+            next_attempt(None, Decision::Run, RetryCost::Counted),
+            (1, Vec::new(), 0)
+        );
+        let last = entry(2, 1);
+        let (attempts, earlier, network) =
+            next_attempt(Some(&last), Decision::Retry, RetryCost::Free);
+        assert_eq!(
+            (attempts, network, earlier.len(), earlier[0].network),
+            (2, 2, 1, true)
+        );
+        let (attempts, earlier, network) =
+            next_attempt(Some(&last), Decision::Retry, RetryCost::Counted);
+        assert_eq!(
+            (attempts, network, earlier.len(), earlier[0].network),
+            (3, 1, 1, false)
+        );
+        assert_eq!(
+            next_attempt(Some(&last), Decision::Run, RetryCost::Counted),
+            (2, Vec::new(), 1)
+        );
+    }
+
+    #[test]
+    fn skip_reason_names_a_working_tree_map_and_passes_an_approved_one_from_a_ref() {
+        let (map, _) = relais::programme::parse::parse_map(
+            "+++\nstatus = \"approved\"\napproved = \"2026-12-01\"\n+++\n## Destination\nx\n",
+        );
+        assert_eq!(
+            skip_reason(&map, None, &Source::WorkingTree, "p").as_deref(),
+            Some("local programme work in the checkout of p: land or push it")
+        );
+        let proposed = relais::programme::parse::parse_map(
+            "+++\nstatus = \"proposed\"\n+++\n## Destination\nx\n",
+        )
+        .0;
+        assert!(skip_reason(&proposed, None, &Source::WorkingTree, "p")
+            .is_some_and(|reason| reason.starts_with("map is proposed")));
+        assert_eq!(
+            skip_reason(&map, None, &Source::Ref("origin/main".into()), "p"),
+            None
+        );
+    }
 
     /// Answers every command with exit 0, and raises the interrupt once the
     /// command named `at` has run.
