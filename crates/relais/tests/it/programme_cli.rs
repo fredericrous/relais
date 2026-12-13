@@ -2423,3 +2423,79 @@ fn a_prog_branch_whose_work_is_on_the_default_branch_holds_no_ticket() {
     git(&alpha, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
     assert_eq!(ids(&world.programme(&["frontier"]).stdout), ["B", "D"]);
 }
+
+#[test]
+fn a_prog_branch_merged_by_merge_commit_holds_no_ticket() {
+    let world = World::new("merge-commit-branch");
+    let alpha = world.root.join("alpha");
+    let current = text(
+        &git_command(&alpha)
+            .args(["branch", "--show-current"])
+            .output()
+            .expect("git")
+            .stdout,
+    );
+    let current = current.trim().to_string();
+    git(&alpha, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+
+    // A fresh claim at main's tip holds its ticket.
+    git(&alpha, &["branch", "prog/demo/D"]);
+    assert_eq!(ids(&world.programme(&["frontier"]).stdout), ["B"]);
+
+    // Main advances by a first-parent commit: the claim, now behind, still
+    // holds it.
+    commit_file(&alpha, "other.txt", "other\n", "unrelated");
+    git(&alpha, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    assert_eq!(ids(&world.programme(&["frontier"]).stdout), ["B"]);
+
+    // The branch gets one commit and lands by merge commit, with no claim
+    // and no worktree: its ticket is ready.
+    git(&alpha, &["checkout", "-q", "prog/demo/D"]);
+    commit_file(&alpha, "work.txt", "done\n", "work");
+    git(&alpha, &["checkout", "-q", &current]);
+    git(
+        &alpha,
+        &[
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "commit.gpgsign=false",
+            "merge",
+            "-q",
+            "--no-ff",
+            "-m",
+            "merge D",
+            "prog/demo/D",
+        ],
+    );
+    git(&alpha, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    assert_eq!(ids(&world.programme(&["frontier"]).stdout), ["B", "D"]);
+
+    // Main advances past the merge: the branch, behind it, stays merged.
+    commit_file(&alpha, "later.txt", "later\n", "later");
+    git(&alpha, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    assert_eq!(ids(&world.programme(&["frontier"]).stdout), ["B", "D"]);
+
+    // Only the remote-tracking ref is left: it is merged too.
+    git(
+        &alpha,
+        &[
+            "update-ref",
+            "refs/remotes/origin/prog/demo/D",
+            "refs/heads/prog/demo/D",
+        ],
+    );
+    git(&alpha, &["branch", "-q", "-D", "prog/demo/D"]);
+    assert_eq!(ids(&world.programme(&["frontier"]).stdout), ["B", "D"]);
+
+    // With no origin default branch, nothing reads as merged: the branch
+    // holds its ticket and stderr stays quiet.
+    git(&alpha, &["update-ref", "-d", "refs/remotes/origin/main"]);
+    let out = world.programme(&["frontier"]);
+    assert_eq!(ids(&out.stdout), ["B"]);
+    assert_eq!(text(&out.stderr), "");
+}
