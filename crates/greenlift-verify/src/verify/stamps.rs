@@ -184,7 +184,9 @@ fn states_line(log: &str) -> Option<Vec<(String, String)>> {
 /// gate is not stamped for another reason (deferred, warned, failed under
 /// warn, could not run, judged nothing). A non-empty answer is a pass.
 ///
-/// The log is greengate's own report, one line per gate, `<sign> <id>
+/// When the log has greengate's `greengate-states` line (f185) it alone
+/// decides; a log without a parseable one is read as prose, below. The log
+/// is greengate's own report, one line per gate, `<sign> <id>
 /// <what>`, colour codes aside: `not stamped: <reason>`, or `deferred, no
 /// host slot freed — not stamped`. Only a line whose `<id>` is a gate the
 /// argv names (or its `pre-commit-`/`pre-push-` id) is read, so output the
@@ -205,10 +207,18 @@ pub fn passed_under_warn(argv: &[String], ended: Ended, log: &str) -> Vec<String
     if let Some(states) = states_line(log) {
         // The machine state decides: every gate of the argv is stamped,
         // covered or passed under warn, else exit 4 stays a failure.
+        let of_argv = |id: &str| {
+            named(id)
+                || gates
+                    .iter()
+                    .any(|gate| id.strip_prefix("pre-commit-") == Some(gate))
+        };
         let mut ids = Vec::new();
-        for (id, state) in states.iter().filter(|(id, _)| named(id)) {
+        for (id, state) in states.iter().filter(|(id, _)| of_argv(id)) {
             match state.as_str() {
-                "passed-under-warn" => ids.push(id.clone()),
+                // Only a push gate passes under warn; a commit-time id
+                // never excuses a stamp gap.
+                "passed-under-warn" if named(id) => ids.push(id.clone()),
                 "stamped" | "covered" => {}
                 _ => return Vec::new(),
             }
@@ -662,6 +672,8 @@ mod tests {
             ids
         );
         // The last line wins, a malformed one falls back to the prose.
+        let commit = r#"{"pre-push-advice":"passed-under-warn","pre-commit-clippy":"not-stamped"}"#;
+        assert!(warn(&line(commit)).is_empty());
         assert!(warn(&format!(
             "{}{}",
             line(r#"{"pre-push-advice":"passed-under-warn"}"#),

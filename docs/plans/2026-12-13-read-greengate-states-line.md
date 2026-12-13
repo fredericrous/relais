@@ -29,7 +29,9 @@ help text name it.
 `passed_under_warn` reads the last `greengate-states` line when the log has
 one (a gate is a warn pass iff its state is `passed-under-warn`, and any other
 `not-stamped`/`deferred`/`failed` state of an argv gate still keeps exit 4 a
-failure) and falls back to the prose for a greengate that predates it. The
+failure) and falls back to the prose for a greengate that predates it (or whose last
+states line does not parse). A `pre-commit-<gate>` entry in any state but
+`stamped`/`covered` also keeps it a failure; it never counts as a pass. The
 `holds-until` comment goes.
 
 ## Decision: `warned`
@@ -40,8 +42,13 @@ produced a finding a person should see, and only a gate that ran clean under
 
 ## Verification
 
-`cargo test -p greengate --test it run_stamp`; relais unit tests for both
-readers.
+Input: a log ending in a states line. Expected: a warn pass only when every
+argv gate is `stamped`, `covered` or `passed-under-warn`. Observed:
+`cargo test -p greenlift-verify stamps` passed, including
+`a_warn_pass_is_read_from_the_states_line` (`pre-commit-clippy: not-stamped`
+and `pre-push-clippy: deferred` keep exit 4 a failure) and the unchanged prose
+test `a_warn_pass_is_read_from_the_report_and_nothing_else_is`. greengate's
+side is its own PR.
 
 ## Code review
 
