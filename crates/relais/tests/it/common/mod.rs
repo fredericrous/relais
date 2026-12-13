@@ -16,6 +16,8 @@ pub fn relais(bin: &str) -> Command {
             command.env_remove(&key);
         }
     }
+    // Never the person's herdr: a test launch opened viewer panes in it.
+    command.env("RELAIS_HERDR", "off");
     command
 }
 
