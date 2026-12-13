@@ -115,7 +115,7 @@ met: the build time after a one-line edit, and the size of the largest file.
 ## Handoff
 
 2026-12-12, drained: nothing runs and nothing is ready; the three open
-tickets wait on the person or on a quiet host.
+tickets wait on the person.
 
 - Done since the last handoff: t21 admission split, t22 verify split, t23
   coordinator split, t24 report split, t29 verify child-cycles wiring, t30
@@ -127,16 +127,18 @@ tickets wait on the person or on a quiet host.
     [t32](t32-gate-verify-policy-doctor-children.md): each is a
     `greengate.conf` edit, and pre-commit refuses it until `greengate trust`
     is run, which an agent cannot do.
-  - [t25](t25-dev-profile-no-debuginfo.md): needs a quiet-host rebuild
-    measure; no window found since #804 (load 33-63 with no slot held).
+  - [t25](t25-dev-profile-no-debuginfo.md): measured on a quiet host on
+    2026-12-13: medians 10.6 s (`runner/mod.rs`) and 11.8 s (`repo.rs`),
+    both over the 10 s target, so it waits on the person (`hitl`).
 - The person's steps:
   1. Add the `child-cycles-*` lines named under "Answer looks like" in t28
      (admission) and t32 (verify, policy, doctor) to `greengate.conf`, next
      to the other `child-cycles-*` lines.
   2. Run `greengate trust`, then `greengate agents-md` (stage AGENTS.md if it
      changes), commit, and close t28 and t32.
-  3. Run t25's rebuild check when `greengate slots` shows no holder and the
-     one-minute load stays under 8, then close t25 against the 10 s target.
+  3. Decide t25 (see its "Held on the person"): move the target to 12 s,
+     chart the next lever (`runner`'s tests out of the lib test build), or
+     both.
   4. Decide epic-vocabulary's t01
      (`docs/programmes/epic-vocabulary/t01-vocabulary.md`, `proposed`): the
      `programme` crate, the tool rename and the `programme` / `cli/programme`
