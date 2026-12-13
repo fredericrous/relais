@@ -36,7 +36,7 @@ the exact status text that names the place and the reason.
 
 ## Resolution
 
-gist: the laptop's load5 per CPU (leave at 0.75 or more, return below 0.5) decides only for `platform=any` gates and, later, read-only worker runs of opted-in repositories; the order is laptop, cluster lane, an agents-many-nodes node, then wait on the laptop; status prints `place <laptop|cluster|node> [<name>]  reason <code>: <detail>`.
+gist: the laptop's load5 per CPU (leave at 0.75 or more, return below 0.5) decides only for `platform=any` gates and, later, read-only worker runs of opted-in repositories; the order is laptop, cluster lane, an agents-many-nodes node, then wait on the laptop (an `x86_64-linux` gate defers to CI instead); status prints `place <laptop|cluster|node|deferred> [<name>]  reason <code>: <detail>`.
 
 decided-by: agent (ADR-0080); reopen: set status = "open" in docs/programmes/homelab-offload/t08-placement-policy.md
 
@@ -91,7 +91,7 @@ Each branch of the grilling and the answer taken (the recommended option):
 4. **Status text.** Plain text, no colour carrying meaning. Every run line
    in `relais status` and the ledger carries:
 
-   `place <laptop|cluster|node> [<name>]  reason <code>: <detail>`
+   `place <laptop|cluster|node|deferred> [<name>]  reason <code>: <detail>`
 
    Codes: `below-threshold`, `load-over-threshold`, `slot-wait`,
    `platform-bound`, `pinned`, `not-opted-in`, `cluster-unavailable`,
