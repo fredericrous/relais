@@ -119,22 +119,25 @@ fn error_document(line: &str) -> Option<String> {
     error_of(&serde_json::from_str(line.trim()).ok()?)
 }
 
-/// The zero-width and bidirectional formatting characters, which can make
+/// The zero-width, line-separator and bidirectional formatting characters,
+/// which `char::is_control` misses and which can make
 /// a terminal show text other than what was written.
-fn is_bidi_format(c: char) -> bool {
+fn is_bidi_format(character: char) -> bool {
     matches!(
-        c,
-        '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+        character,
+        '\u{061C}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{2028}'..='\u{202E}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{FEFF}'
     )
 }
 
-/// The exits that are verdicts, written on stdout (SEMANTICS.md §14):
+/// Whether `exit_code` is a verdict, written on stdout (SEMANTICS.md §14):
 /// 0 is `active`; 4–7 are `undecided`, `contradiction`, `retired` and
 /// `unknown`. Every other exit is a failure.
-const VERDICT_EXITS: [std::ops::RangeInclusive<i32>; 2] = [0..=0, 4..=7];
-
 fn is_verdict_exit(exit_code: i32) -> bool {
-    VERDICT_EXITS.iter().any(|exits| exits.contains(&exit_code))
+    matches!(exit_code, 0 | 4..=7)
 }
 
 /// The message of a failed `greentopo resolve --json`, in order: the error
@@ -169,7 +172,7 @@ pub fn parse_greentopo_output(exit_code: i32, stdout: &str, stderr: &str) -> Gre
         };
     }
     let value: serde_json::Value = match serde_json::from_str(stdout.trim()) {
-        Ok(document) => document,
+        Ok(value) => value,
         Err(_) => {
             return GreentopoVerdict::ToolFailure {
                 exit: exit_code,
