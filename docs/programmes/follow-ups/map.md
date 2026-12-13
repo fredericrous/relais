@@ -215,6 +215,11 @@ ticket here until it is resolved or moved into a programme of its own.
   f156; the greenspotter-cli-probe pre-push timeout as f157. Duplicate ids that
   `programme check` reported renumbered (the later file of each pair): f140,
   f141, f142, f143 and f144 to f151-f155.
+- [f116](f116-fold-writes-drift-line.md) (2026-12-13, closed, #974): on an
+  anchored map the fold's brief asks for a `drift:` line; `contradicts` appends
+  `drift_contradicts` and holds the drive until a `pause` lands. The release
+  command is filed as f163. The fold renumbered the duplicate f151 herdr ticket
+  to f164 and dropped a second copy of f154 (retire-hidden-session-previous).
 
 ## Handoff
 
