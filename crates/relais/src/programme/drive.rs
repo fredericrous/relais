@@ -27,10 +27,14 @@ pub const SMALL_MODEL: &str = "haiku";
 /// The larger model when nothing overrides it.
 pub const LARGE_MODEL: &str = "opus";
 
-/// Model runs one pass starts at most.
+/// Judgement runs (every kind but `done`) one pass starts at most.
 pub const RUNS_PER_PASS: usize = 3;
-/// Model runs a programme gets in a rolling 24 hours at most.
-pub const RUNS_PER_DAY: usize = 20;
+/// Judgement runs a programme gets in a rolling 24 hours at most.
+pub const RUNS_PER_DAY: usize = 60;
+/// Small-model `done` runs one pass starts at most.
+pub const DONE_RUNS_PER_PASS: usize = 6;
+/// Small-model `done` runs a programme gets in a rolling 24 hours at most.
+pub const DONE_RUNS_PER_DAY: usize = 200;
 /// Starts an event gets at most: a run that failed (no result, an error
 /// result, a non-zero exit) is started again until this many.
 pub const MAX_ATTEMPTS: u32 = 3;
@@ -75,6 +79,37 @@ impl EventKind {
     /// larger one for anything that needs a judgement.
     pub fn small(self) -> bool {
         matches!(self, Self::Done)
+    }
+
+    /// The runs a pass may start of this kind's allowance: `done` runs have
+    /// their own, every judgement kind shares the other.
+    pub fn runs_per_pass(self) -> usize {
+        if self.small() {
+            DONE_RUNS_PER_PASS
+        } else {
+            RUNS_PER_PASS
+        }
+    }
+
+    /// The runs a rolling day allows of this kind's allowance.
+    pub fn runs_per_day(self) -> usize {
+        if self.small() {
+            DONE_RUNS_PER_DAY
+        } else {
+            RUNS_PER_DAY
+        }
+    }
+
+    /// The order a pass runs events in (lowest first): a ticket's judgement
+    /// is never stuck behind closure folds.
+    pub fn priority(self) -> u8 {
+        match self {
+            Self::Ended => 0,
+            Self::Held => 1,
+            Self::Drained => 2,
+            Self::Relay | Self::Waiting => 3,
+            Self::Done => 4,
+        }
     }
 }
 
@@ -409,11 +444,13 @@ pub struct RearmFilter {
     pub ticket: Option<String>,
 }
 
-/// How many runs the store holds that started within the last 24 hours,
-/// retries included.
-pub fn runs_in_day(entries: &BTreeMap<String, Entry>, now: i64) -> usize {
+/// How many runs of `kind`'s allowance the store holds that started within
+/// the last 24 hours, retries included: `done` entries count against the
+/// `done` allowance, every other entry against the judgement one.
+pub fn runs_in_day(entries: &BTreeMap<String, Entry>, now: i64, kind: EventKind) -> usize {
     entries
         .values()
+        .filter(|entry| entry.kind.small() == kind.small())
         .flat_map(|entry| {
             std::iter::once(entry.started_at).chain(
                 entry
@@ -739,6 +776,28 @@ mod tests {
         }
     }
 
+    #[test]
+    fn runs_in_day_counts_each_kind_against_its_own_allowance() {
+        let mut events = BTreeMap::new();
+        for index in 0..3 {
+            events.insert(format!("d{index}"), entry(RunState::Started, 100));
+        }
+        let mut ended = entry(RunState::Started, 100);
+        ended.kind = EventKind::Ended;
+        ended.earlier = vec![PastRun {
+            session: "e0".into(),
+            started_at: 90,
+            network: false,
+        }];
+        events.insert("e".into(), ended);
+        let mut held = entry(RunState::Started, 100);
+        held.kind = EventKind::Held;
+        events.insert("h".into(), held);
+        assert_eq!(runs_in_day(&events, 200, EventKind::Done), 3);
+        assert_eq!(runs_in_day(&events, 200, EventKind::Ended), 3);
+        assert_eq!(runs_in_day(&events, 200, EventKind::Relay), 3);
+    }
+
     fn no_env(_: &str) -> Option<String> {
         None
     }
@@ -850,8 +909,8 @@ mod tests {
         let mut events = BTreeMap::new();
         events.insert("a".into(), entry(RunState::Started, 100));
         events.insert("b".into(), entry(RunState::Started, 100 + DAY_SECS));
-        assert_eq!(runs_in_day(&events, 200 + DAY_SECS), 1);
-        assert_eq!(runs_in_day(&events, 200), 2);
+        assert_eq!(runs_in_day(&events, 200 + DAY_SECS, EventKind::Done), 1);
+        assert_eq!(runs_in_day(&events, 200, EventKind::Done), 2);
         let mut retried = entry(RunState::Started, 100 + DAY_SECS);
         retried.earlier = vec![
             PastRun {
@@ -866,7 +925,7 @@ mod tests {
             },
         ];
         events.insert("c".into(), retried);
-        assert_eq!(runs_in_day(&events, 200 + DAY_SECS), 3);
+        assert_eq!(runs_in_day(&events, 200 + DAY_SECS, EventKind::Done), 3);
     }
 
     #[test]
@@ -1076,7 +1135,7 @@ mod tests {
             },
         ];
         let entries = BTreeMap::from([("k".to_string(), with_network_run)]);
-        assert_eq!(runs_in_day(&entries, 200), 2);
+        assert_eq!(runs_in_day(&entries, 200, EventKind::Done), 2);
     }
 
     #[test]

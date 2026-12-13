@@ -166,7 +166,9 @@ code:
 - A session started empty is told the ready tickets.
 - A programme map that does not follow the layout is reported, never silently read.
 - A drive pass starts nothing while the orchestrator is stopped, the map is not approved or standing, or its pause holds; a pass already running on the programme is not doubled.
-- A drive pass gives each new session report one model run, a small model for a closure and a larger one for a hold, an end with no report or a drained map; at most 3 runs a pass and 20 a programme in 24 hours, and an event whose run fails is started at most 3 times in all.
+- A drive pass gives each new session report one model run, a small model for a closure and a larger one for a hold, an end with no report or a drained map; judgement runs (every kind but a closure) at most 3 a pass and 60 a programme in 24 hours, closure runs at most 6 a pass and 200 in 24 hours, each counted over its own kind, and an event whose run fails is started at most 3 times in all.
+- A drive pass runs a programme's events in the order ended, held, drained, relay and waiting, then closure; while an ended or held event is left without a run (over its cap, or in network or disk backoff), the pass launches no new ticket of that programme and says so once when a ticket was ready.
+- A drive pass says an event's `over the run cap` line once per event and day, not on every pass.
 - The tick drives every eligible programme even when its watch failed.
 - A drive run that fails with a connection error (`ECONNREFUSED`, `ENOTFOUND`, `EAI_AGAIN`, `ENETUNREACH`, `EHOSTUNREACH`, "Connection refused") spends no attempt and no part of the daily cap, and is retried after 600 s; each event has 24 such free runs, after which a failure counts as an attempt, until `rearm` resets them. A programme's first one of a UTC day writes a `network_down` line, which the notifier pages.
 - `rearm` skips a programme whose drive lock is busy and does the others.

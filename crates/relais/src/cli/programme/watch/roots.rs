@@ -765,8 +765,9 @@ fn start_runs(pass: &RootTick<'_>, judged: &[Judged], relays: &[Relay]) -> Vec<A
             }
             Some(_) => continue,
         };
-        if started >= drive::RUNS_PER_PASS
-            || drive::runs_in_day(&store.events, pass.now) >= drive::RUNS_PER_DAY
+        if started >= candidate.event_kind().runs_per_pass()
+            || drive::runs_in_day(&store.events, pass.now, candidate.event_kind())
+                >= candidate.event_kind().runs_per_day()
         {
             capped.push(format!(
                 "held back {} run for {}: over the run cap",
