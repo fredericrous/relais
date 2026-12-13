@@ -99,7 +99,7 @@ impl ClaimRecord {
 }
 
 /// Whether a claim still holds its ticket at `now`: a `work` claim until
-/// N after its last refresh, a file that does not parse for a minute. The limit itself still holds,
+/// [`WORK_HOLD_SECS`] after its last refresh, a file that does not parse for a minute. The limit itself still holds,
 /// and a timestamp more than [`FUTURE_SKEW_SECS`] ahead of `now` does not.
 pub fn held(record: &ClaimRecord, now: i64) -> bool {
     let (since, limit) = match record {

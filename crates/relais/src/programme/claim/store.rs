@@ -5,7 +5,7 @@
 //! `claims/<repo-key>/<slug>/.lock`, taken for up to the caller's wait, under
 //! which the claims are re-read before they are written. A claim is written
 //! with `fsutil::write_atomic_with_mode`, so a killed writer never leaves a
-//! partial file. Every create, takeover, refresh, steal, release, sweep and
+//! partial file. Every create, refresh, steal, release, sweep and
 //! expiry appends one line to `claims/log.jsonl`.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -154,15 +154,10 @@ fn modified_unix(path: &Path) -> i64 {
 /// Whether a claim file is of the retired `handoff` kind: no clock holds it,
 /// so it reads as 1970 and is swept as expired.
 fn is_retired_handoff(text: &str) -> bool {
+    // A file that is not a TOML table at all is not a retired handoff: it
+    // keeps the corrupt file's grace.
     toml::from_str::<toml::Table>(text)
-        .ok()
-        .and_then(|table| {
-            table
-                .get("kind")
-                .and_then(toml::Value::as_str)
-                .map(|k| k == "handoff")
-        })
-        .unwrap_or(false)
+        .is_ok_and(|table| table.get("kind").and_then(toml::Value::as_str) == Some("handoff"))
 }
 
 fn read_record(path: &Path) -> Result<Option<ClaimRecord>, ClaimError> {

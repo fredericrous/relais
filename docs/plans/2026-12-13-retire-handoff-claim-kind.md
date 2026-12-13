@@ -99,7 +99,7 @@ never as a held ticket.
 
 ## Phases
 
-- [ ] Phase 1: the change above, one PR. Files: `crates/relais/src/programme/claim/rules.rs`, `crates/relais/src/programme/claim/store.rs`, `crates/relais/src/programme/claim.rs`, `crates/relais/src/programme/capacity.rs`, `crates/relais/src/programme/watch.rs`, `crates/relais/src/programme/analysis.rs`, `crates/relais/src/cli/programme.rs`, `crates/relais/src/cli/mod.rs`, `crates/relais/src/hook/respond.rs`, `crates/relais/src/shared_state/fake.rs`, `crates/relais/tests/programme_session.rs`, `crates/relais/tests/programme_claims.rs`, `claude-plugin/hooks/programme.ts`, `claude-plugin/hooks/store.ts`, `claude-plugin/hooks/map.ts`, `claude-plugin/tests/programme.test.ts`, `claude-plugin/tests/map.test.ts`, `claude-plugin/README.md`, `changes/retire-handoff-claim-kind.md`.
+- [x] Phase 1: the change above, one PR. Files: `crates/relais/src/programme/claim/rules.rs`, `crates/relais/src/programme/claim/store.rs`, `crates/relais/src/programme/claim.rs`, `crates/relais/src/programme/capacity.rs`, `crates/relais/src/programme/watch.rs`, `crates/relais/src/programme/analysis.rs`, `crates/relais/src/cli/programme.rs`, `crates/relais/src/cli/mod.rs`, `crates/relais/src/hook/respond.rs`, `crates/relais/src/shared_state/fake.rs`, `crates/relais/tests/programme_session.rs`, `crates/relais/tests/programme_claims.rs`, `claude-plugin/hooks/programme.ts`, `claude-plugin/hooks/store.ts`, `claude-plugin/hooks/map.ts`, `claude-plugin/tests/programme.test.ts`, `claude-plugin/tests/map.test.ts`, `claude-plugin/README.md`, `changes/retire-handoff-claim-kind.md`.
 
 ## Verification
 
@@ -115,7 +115,7 @@ Actuals (2026-12-13, by hand on the worktree, load 20–110):
   every integration binary green except
   `programme_cli::a_ctrl_c_during_the_fetch_leaves_no_fetch_and_no_lock`
   (`programme list`, exit 0 for SIGINT), which this change does not touch
-  and which passes alone: a load flake, filed as a follow-up.
+  and which passes alone: a load flake, reported as a follow-up in the ticket's DONE report.
 - The greps print nothing in `crates/`; in `claude-plugin/hooks`, `previous`
   hits only unrelated locals and comments.
 - With the `read_record` branch removed, both old-file tests fail

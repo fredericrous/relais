@@ -450,7 +450,7 @@ fn a_lock_that_stays_held_exits_1_naming_the_lock_and_the_retry() {
 
 #[test]
 fn two_concurrent_claims_over_an_old_handoff_file_give_one_winner() {
-    let world = Arc::new(World::new("takeover"));
+    let world = Arc::new(World::new("old-handoff"));
     world.programme("alpha", "p", &[("t1", "afk", None)]);
     world.old_handoff("alpha", "p", "t1", "old");
     let key = world.claim_key("alpha", "p");
@@ -1488,11 +1488,6 @@ fn an_old_handoff_file_on_a_paused_map_is_refused_not_taken_over() {
     assert_eq!(out.status.code(), Some(8), "{}", text(&out.stderr));
     assert!(
         text(&out.stderr).starts_with("p is paused:"),
-        "{}",
-        text(&out.stderr)
-    );
-    assert!(
-        !text(&out.stderr).contains("took over"),
         "{}",
         text(&out.stderr)
     );
