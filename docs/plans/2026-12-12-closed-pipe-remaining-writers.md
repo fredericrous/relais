@@ -33,11 +33,11 @@ f58 made `--json` documents end quietly on a closed stdout pipe. Text-mode `rela
 
 - No change to any output text or shape, and a closed pipe never changes the exit code a command had decided.
 - No `SIGPIPE` reset in `main`.
-- The other text commands (`resume`, `recipe`, `install`, `plan`, `replay`, `orchestrator`, `coordinator`, `learn`, `run`) keep `println!`: out of this ticket's two groups, filed as a follow-up.
+- The other text commands (`resume`, `recipe`, `install`, `plan`, `replay`, `orchestrator`, `coordinator`, `learn`, `run`, `doctor`) keep `println!`: out of this ticket's two groups, filed in f109.
 
 ## Behaviour
 
-- `cli::ctx::quiet_stdout` plus the `out_line!` / `out_text!` macros write to a locked stdout and flush; `BrokenPipe` is dropped and latched (every later write is a no-op); any other error is one `relais: writing stdout: <err>` stderr line, then latched too, never a panic. The exit code is not changed by a failed stdout write (as `decide --json` and `feedback --json`): plumbing an error through every call site of commands whose exit contract is set is a follow-up. The BrokenPipe rule is `write_document`'s.
+- `cli::ctx::quiet_stdout` plus the `out_line!` / `out_text!` macros write to a locked stdout and flush; `BrokenPipe` is dropped and latched (every later write is a no-op); any other error is one `relais: writing stdout failed: <err>; output is incomplete` stderr line, then latched too, never a panic. The exit code is not changed by a failed stdout write (as `decide --json` and `feedback --json`): plumbing an error through every call site of commands whose exit contract is set is f109, marked `holds-until:` in `quiet_write`. The BrokenPipe rule is `write_document`'s.
 - `crates/relais/src/cli/status.rs` and `crates/relais/src/cli/native.rs` use them in place of `println!` / `print!`.
 - Deliberate, no code change: `counter::emit`, `programme::print_stdout`, `learn export-tasks`, `print_hook_answer` and the notifier already end quietly and write raw text with no added newline (a hook answer or a stream the reader parses byte for byte); `write_document` appends a newline, so moving them would change their bytes. They stay, and the Resolution says why.
 
@@ -57,7 +57,7 @@ f58 made `--json` documents end quietly on a closed stdout pipe. Text-mode `rela
 |---|---|---|---|
 | Closed pipe | `status`, `native review-outcome --ledger <missing>` (prints `no reviewer outcomes at …` on stdout), reader dropped before spawn | exit 0 (the code when captured), empty stderr | as expected (`text_and_native_output_into_a_closed_pipe_exits_quietly` ok) |
 | Before the fix | same test on `println!` | exit 101, `panicked` | not re-run: the ticket reports the panic of `status`; the pre-fix state is the `println!` this diff removes |
-| Latch | unit test: inner writer failing with BrokenPipe, then another error, then writing again | BrokenPipe: no stderr line; other error: one line; later writes no-ops | 2 `quiet_write_tests` ok |
+| Latch | unit test: inner writer failing with BrokenPipe, then another error, then writing again | BrokenPipe: no stderr line; other error: one line; later writes no-ops | 3 `quiet_write_tests` ok (a failed flush included) |
 | Lint | `cargo clippy -p relais --all-targets -- -D warnings` | clean | clean |
 
 ## Code review
@@ -67,11 +67,10 @@ f58 made `--json` documents end quietly on a closed stdout pipe. Text-mode `rela
 
 ## Implementation review
 
-- implementation-review (opus): round 1 approve-with-changes, two blocking (`newline` flag, same-line reason) fixed with `LineEnd`; Delta approve.
-- backend (sonnet): approve-with-changes twice; deliberate: a real stdout failure still exits 0, filed as f104; `explain` untested (same macro).
-- lang:rust (sonnet): approve-with-changes, then approve; stderr lock and process-wide doc fixed.
-- unix (sonnet): approve-with-changes twice; deliberate: exit 0 on ENOSPC (f104), `explain` untested; side effects finish after a closed pipe, in the doc.
-- tui (sonnet): approve-with-changes on the rebased tree; output text unchanged; deliberate: exit 0 on a real write failure (f104), `resume` lines move with f104.
-- After the rebase (tree 0c1f0f535da5): implementation-review, lang:rust approve; backend, unix approve-with-changes, same deliberate items.
+- Session 1 (round 1, Delta, rebase): every seat approve or approve-with-changes; `LineEnd` replaced the flag; deliberate: exit 0 on a real stdout failure (f109), `explain` untested (same macro).
+- implementation-review (opus), after the rebase onto main: approve-with-changes, then Delta approve-with-changes; fixed: `holds-until:` in `quiet_write`, f109 names the other `println!` commands, stale f104 note, `doctor` in Non-goals; 59k+25k tokens, 45+33 s.
+- backend (sonnet): approve-with-changes, then Delta approve; fixed: `decide-nonce` in f109; deliberate: exit 0 (f109), no `router-state` closed-pipe case (same macro); 30k+15k, 17+10 s.
+- lang:rust (sonnet): approve-with-changes, then Delta approve; fixed: `swap` latch, failed-flush test. unix (sonnet): approve-with-changes twice; deliberate: exit 0 and `resume` lines (f109, panel decision).
+- tui (sonnet): approve, then Delta approve; fixed: the stderr line says the output is incomplete; deliberate: `explain` untested; 27k+15k, 13+8 s.
 
-<!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=85d1fd6858fd -->
+<!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=3932adc627e7 -->
