@@ -37,6 +37,8 @@ A repro on a loaded host that goes red, then a fix that waits on the event it
 raced. Afterwards the test passes in 16 runs under f54's harness, with no
 assertion loosened. Or a Resolution says why it cannot be reproduced.
 
+## Resolution
+
 gist: a poll that misses the host-slot admission lock under load reads an empty queue and announces place 0; the test now moves the job and releases the holder only after a poll that read the queue announced place 2 and place 0, and ignores lines naming no holder.
 
 2026-12-12. Reproduced on `origin/main`: 4 red of 16 runs under f54's harness
