@@ -194,6 +194,10 @@ ticket here until it is resolved or moved into a programme of its own.
   that serves no goal. The drift line and the tripwire are f116 and f117;
   anchoring agents-many-nodes (homelab t25) and blue-factory (blue-factory
   follow-ups f01) wait for a release carrying f73.
+- [f109](f109-herdr-pane-run-empty-answer.md) (2026-12-13, closed, #957):
+  an empty herdr stdout with exit 0 reads as `Ok(Null)` in `Cli::call`, for
+  every subcommand; a failing exit and non-JSON output stay errors. The live
+  tick check is f138.
 
 ## Handoff
 
