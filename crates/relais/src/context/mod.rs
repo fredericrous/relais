@@ -84,14 +84,15 @@ fn string_field(entry: &serde_json::Value, field: &str) -> Option<String> {
 /// detail carries, in characters, before escaping.
 const DETAIL_CHARS: usize = 200;
 
-/// `text` cut to [`DETAIL_CHARS`] characters, then each control character
-/// escaped, so none reaches a terminal and an escape is never cut in half.
+/// `text` cut to [`DETAIL_CHARS`] characters, then each control or
+/// bidirectional formatting character escaped, so none reaches a terminal
+/// and an escape is never cut in half.
 fn clipped(text: &str) -> String {
     let mut out: String = text
         .chars()
         .take(DETAIL_CHARS)
         .map(|c| {
-            if c.is_control() {
+            if c.is_control() || is_bidi_format(c) {
                 c.escape_debug().to_string()
             } else {
                 c.to_string()
@@ -105,19 +106,35 @@ fn clipped(text: &str) -> String {
 }
 
 /// The `error` of a greentopo `--json` error document, `{"ok": false,
-/// "error": "...", ...}`, when `line` is one.
-fn error_document(line: &str) -> Option<String> {
-    let value: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
-    if value.get("ok") != Some(&serde_json::Value::Bool(false)) {
+/// "error": "...", ...}`, when `document` is one.
+fn error_of(document: &serde_json::Value) -> Option<String> {
+    if document.get("ok") != Some(&serde_json::Value::Bool(false)) {
         return None;
     }
-    value.get("error")?.as_str().map(str::to_string)
+    document.get("error")?.as_str().map(str::to_string)
 }
 
-/// Whether greentopo answered: exits 0 and 4–7 are verdicts, on stdout
-/// (SEMANTICS.md §14); every other exit is a failure.
+/// [`error_of`] for one line of text that may be a JSON error document.
+fn error_document(line: &str) -> Option<String> {
+    error_of(&serde_json::from_str(line.trim()).ok()?)
+}
+
+/// The zero-width and bidirectional formatting characters, which can make
+/// a terminal show text other than what was written.
+fn is_bidi_format(c: char) -> bool {
+    matches!(
+        c,
+        '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+    )
+}
+
+/// The exits that are verdicts, written on stdout (SEMANTICS.md §14):
+/// 0 is `active`; 4–7 are `undecided`, `contradiction`, `retired` and
+/// `unknown`. Every other exit is a failure.
+const VERDICT_EXITS: [std::ops::RangeInclusive<i32>; 2] = [0..=0, 4..=7];
+
 fn is_verdict_exit(exit_code: i32) -> bool {
-    exit_code == 0 || (4..=7).contains(&exit_code)
+    VERDICT_EXITS.iter().any(|exits| exits.contains(&exit_code))
 }
 
 /// The message of a failed `greentopo resolve --json`, in order: the error
@@ -152,7 +169,7 @@ pub fn parse_greentopo_output(exit_code: i32, stdout: &str, stderr: &str) -> Gre
         };
     }
     let value: serde_json::Value = match serde_json::from_str(stdout.trim()) {
-        Ok(value) => value,
+        Ok(document) => document,
         Err(_) => {
             return GreentopoVerdict::ToolFailure {
                 exit: exit_code,
@@ -163,7 +180,7 @@ pub fn parse_greentopo_output(exit_code: i32, stdout: &str, stderr: &str) -> Gre
             }
         }
     };
-    if let Some(error) = error_document(stdout) {
+    if let Some(error) = error_of(&value) {
         return GreentopoVerdict::ToolFailure {
             exit: exit_code,
             detail: clipped(&error),
@@ -1679,6 +1696,12 @@ mod tests {
         };
         assert!(!detail.contains('\u{1b}'), "{detail}");
         assert!(detail.contains("\\u{1b}[31merror"), "{detail}");
+        let GreentopoVerdict::ToolFailure { detail, .. } =
+            parse_greentopo_output(2, "", "error: \u{202E}txt.exe")
+        else {
+            panic!("a failure");
+        };
+        assert!(!detail.contains('\u{202E}'), "{detail}");
         let document = r#"{"error":"\u001b[31mred","exit":3,"ok":false}"#;
         assert_eq!(
             parse_greentopo_output(3, "", document),
