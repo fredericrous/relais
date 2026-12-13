@@ -65,8 +65,10 @@ Each branch of the grilling and the answer taken (the recommended option):
      then applies only above the threshold; greengate sends them whenever
      the opt-in is set today. The change is a follow-up that writes that
      superseding record.
-   - When the lane is unavailable, an `x86_64-linux` gate follows t21's
-     step 3 (deferred; CI runs it) and never waits on the laptop.
+   - When the lane is unavailable, an `x86_64-linux` gate skips t21's
+     step 2 (it cannot run on the laptop) and goes to ADR-0013's deferral:
+     no stamp, and CI runs it. Where `onBusy` is not `defer`, the push waits
+     for the lane as it does today. It never runs on the laptop.
    - Worker runs: none leave until t02 lands. Then only `inspect` and other
      read-only tasks of an opted-in repository, with no secret in scope;
      implementation runs follow only after their result path (t04) has been
@@ -75,7 +77,8 @@ Each branch of the grilling and the answer taken (the recommended option):
      first entries.
    - A pinned choice (`--cluster`, `amont.rehearse.cluster`) overrides the
      signal for that run.
-3. **Order of preference.** laptop while below the threshold; else the
+3. **Order of preference.** For `platform=any` gates and eligible worker
+   runs (an `x86_64-linux` gate skips the laptop: lane, else deferral): laptop while below the threshold; else the
    cluster lane (wk-3, `relais-batch`/`gate-batch`, under its quota); else a
    node of the agents-many-nodes programme (its an-t05, an-t07 and an-t08:
    Happier machines running Agent Substrate actors; Coder is only a
@@ -92,10 +95,11 @@ Each branch of the grilling and the answer taken (the recommended option):
 
    Codes: `below-threshold`, `load-over-threshold`, `slot-wait`,
    `platform-bound`, `pinned`, `not-opted-in`, `cluster-unavailable`,
-   `node-busy`. Examples:
+   `node-busy`, `deferred-to-ci`. Examples:
    - `place laptop  reason below-threshold: load5 3.1 of 12 CPUs (limit 9.0)`
    - `place cluster wk-3  reason load-over-threshold: load5 14.2 >= 9.0 (12 CPUs)`
    - `place laptop  reason cluster-unavailable: lane quota full, waiting`
+   - `place deferred  reason deferred-to-ci: x86_64-linux gate, lane quota full, CI runs it`
 
 Follow-ups (not built here): greengate decides `platform=any` placement by
 this signal; relais computes and records the place and reason on each run;
