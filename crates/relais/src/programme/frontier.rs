@@ -192,6 +192,7 @@ pub fn ready(
                         Some(
                             Standing::InFlight { .. }
                             | Standing::Blocked(_)
+                            | Standing::Held(_)
                             | Standing::Closed
                             | Standing::OutOfScope,
                         )
@@ -248,6 +249,12 @@ pub fn has_handoff(map_text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_held_standing_is_not_ready() {
+        assert!(!is_ready(&Standing::Held("x".into())));
+        assert!(is_ready(&Standing::Frontier));
+    }
 
     #[test]
     fn an_age_is_written_in_its_largest_whole_unit() {
