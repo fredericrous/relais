@@ -8,6 +8,10 @@ missing here.
 
 ## Unreleased
 
+## v0.110.0
+
+`relais programme drive` now finishes half-done tickets before it starts new ones, and gives event runs a fairer cap. A pass with an `ended` or `held` event left without a model run (over the cap, or in network or disk backoff) launches no ready ticket for that programme and says why: `held back launches: N ended/held ticket(s) wait for their event run`. Pending events run in the order ended, held, drained, relay and waiting, then done, so a judgement is never stuck behind closure folds. The cap is split by kind: `done` runs (the small model) get their own 6 a pass and 200 a day, counted over `done` entries only, while judgement runs (every other kind, the root relay and wait runs included) keep 3 a pass but now get 60 a day instead of 20, counted over the other entries. The `over the run cap` line is said once per event per day for a programme (kept in `capped.txt` under its drive state directory), not on every pass.
+
 ## v0.109.0
 
 The brief `relais programme launch` gives a ticket session now says that, when the ticket changes code or config, the first commit is the plan `docs/plans/<date>-<slug>.md` with the ticket's own `ticket: <repo>:<slug>/<id>` key filled in, and that the push guards recognise the ticket only by it (follow-ups f79). A session that skipped that file had its push refused and reported `HELD`.
