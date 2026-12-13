@@ -33,3 +33,28 @@ A merged change with no `Kind::Handoff` left, a test that an old `handoff`
 file on disk is read as expired, and `cargo test` green. The decisions text
 that still names handoff reservations (work.programme-map, ADR-0095) is a
 separate inbox line, to be amended in the decisions corpus.
+
+## Handoff
+
+2026-12-13, held: relais run `run-6627bb0e49ced-5b4e` ended
+`budget_exhausted`. No check failed. Its total time ran out in the host
+admission queue (load 25–590, 9–15 jobs waiting), and verification never
+got past `make toolchain`.
+
+- Committed on `prog/follow-ups/f84-retire-handoff-claim-kind`: the
+  reviewed plan, `docs/plans/2026-12-13-retire-handoff-claim-kind.md`
+  (040c7155b; panel approve, codex approve), and this section.
+- The candidate: 18 modified files and
+  `changes/retire-handoff-claim-kind.md`, +293 −439. It is left
+  uncommitted in the worktree `../relais-wt-f84` on the node that ran it,
+  and also kept as
+  `~/.local/state/relais/runs/run-6627bb0e49ced-5b4e/candidate-1.patch`.
+  It is unverified.
+- Next: run a relais `kind: "verify"` with `candidate: {run:
+  "run-6627bb0e49ced-5b4e"}`, when the host is quieter, or run the
+  default profile by hand on the worktree. Then commit the candidate,
+  write the plan's Verification actuals, run F4b (implementation-review
+  with backend, lang:rust and lang:typescript), `amont land` and
+  merge-when-green.
+- On another node: neither the candidate nor the patch is there. Run the
+  plan again from its Approach.
