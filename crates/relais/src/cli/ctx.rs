@@ -398,10 +398,15 @@ fn quiet_write(
         LineEnd::Bare => write!(out, "{args}"),
     }
     .and_then(|()| out.flush());
+    // holds-until: a caller needs a failed stdout write (ENOSPC, EIO) in its
+    // exit code — the command's decided exit stands today; f109 decides it.
     if let Err(e) = wrote {
-        ended.store(true, Relaxed);
-        if e.kind() != std::io::ErrorKind::BrokenPipe {
-            let _ = writeln!(err, "relais: writing stdout: {e}"); // stderr may be closed too: a failed note is not a panic
+        let first = !ended.swap(true, Relaxed);
+        if first && e.kind() != std::io::ErrorKind::BrokenPipe {
+            let _ = writeln!(
+                err,
+                "relais: writing stdout failed: {e}; output is incomplete"
+            ); // stderr may be closed too: a failed note is not a panic
         }
     }
 }
@@ -1056,7 +1061,47 @@ mod home_drift_warning_tests {
             }
             let said = String::from_utf8(err).expect("utf8");
             assert_eq!(said.lines().count(), 1, "{said}");
-            assert!(said.starts_with("relais: writing stdout: "), "{said}");
+            assert!(
+                said.starts_with("relais: writing stdout failed: "),
+                "{said}"
+            );
+        }
+
+        /// Writes succeed; only the flush fails, as told.
+        struct FlushFails(ErrorKind);
+        impl Write for FlushFails {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Err(Error::from(self.0))
+            }
+        }
+
+        #[test]
+        fn a_failed_flush_ends_the_writes_as_a_failed_write_does() {
+            let ended = AtomicBool::new(false);
+            let mut err = Vec::new();
+            quiet_write(
+                &mut FlushFails(ErrorKind::BrokenPipe),
+                &mut err,
+                &ended,
+                format_args!("x"),
+                LineEnd::Newline,
+            );
+            assert!(err.is_empty());
+            assert!(ended.load(Ordering::Relaxed));
+
+            let ended = AtomicBool::new(false);
+            quiet_write(
+                &mut FlushFails(ErrorKind::Other),
+                &mut err,
+                &ended,
+                format_args!("x"),
+                LineEnd::Newline,
+            );
+            assert_eq!(String::from_utf8(err).expect("utf8").lines().count(), 1);
+            assert!(ended.load(Ordering::Relaxed));
         }
     }
 

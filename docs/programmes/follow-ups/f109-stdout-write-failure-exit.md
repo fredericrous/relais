@@ -9,7 +9,7 @@ repos = ["relais"]
 
 ## Question
 
-Filed from f101's Resolution. `quiet_stdout` says a non-`BrokenPipe` stdout failure (ENOSPC, EIO) once on stderr and latches, but the command still exits 0, so the plugin reading `native router-state` or `gate-stamp` sees success with truncated output. Should a process-wide "stdout failed" flag turn an otherwise-0 exit into `OperationalFailure` at the dispatch? Also move `resume`'s own `println!` lines onto `out_line!` with `print_pending_intents`.
+Filed from f101's Resolution. `quiet_stdout` says a non-`BrokenPipe` stdout failure (ENOSPC, EIO) once on stderr and latches, but the command still exits 0, so the plugin reading `native router-state` or `gate-stamp` sees success with truncated output. Should a process-wide "stdout failed" flag turn an otherwise-0 exit into `OperationalFailure` at the dispatch? This includes `native decide-nonce`, which mints a nonce and then prints it: on a failed write the nonce exists but nobody received it. Also move `resume`'s own `println!` lines onto `out_line!` with `print_pending_intents`, and decide whether the other text commands still on `println!` (`recipe`, `install`, `plan`, `replay`, `orchestrator`, `coordinator`, `learn`, `run`, `doctor`) move onto it too: they still panic on a closed pipe.
 
 ## Look at
 
