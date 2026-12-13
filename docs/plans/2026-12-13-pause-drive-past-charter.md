@@ -68,4 +68,10 @@ Two programmes grew far past what was approved and no gate noticed (ticket f117)
 
 - relais: backend, lang:rust
 
+## Implementation review
+
+- implementation-review (opus): approve-with-changes, Delta approve; fixed: flag arguments and `&mut` output parameter (`Tripwire` type, `note_tripwire(Option<&Tripwire>)`), idle line under 80 columns, dry-run test, failed write counted; deliberate: feature drift (a feature file line for the tripwire) left for later, advisory.
+- backend (sonnet): approve-with-changes, Delta approve-with-changes (low); fixed: failures counted, wording once per distinct count, second parse removed; deliberate: the dry-run marker check reads `drive/` as the code does.
+- lang:rust (sonnet): approve-with-changes, Delta approve-with-changes (low); fixed: typed tripwire, `FrontMatter` struct, clone, `format!`; deliberate: bare `io::Error` text, `map_err` push closure kept as the file's style.
+
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=05e5ca9dcd41 -->
