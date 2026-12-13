@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -34,27 +34,18 @@ file on disk is read as expired, and `cargo test` green. The decisions text
 that still names handoff reservations (work.programme-map, ADR-0095) is a
 separate inbox line, to be amended in the decisions corpus.
 
-## Handoff
+## Resolution
 
-2026-12-13, held: relais run `run-6627bb0e49ced-5b4e` ended
-`budget_exhausted`. No check failed. Its total time ran out in the host
-admission queue (load 25–590, 9–15 jobs waiting), and verification never
-got past `make toolchain`.
+gist: the `handoff` claim kind is gone; an old `handoff` file reads as expired and is swept.
 
-- Committed on `prog/follow-ups/f84-retire-handoff-claim-kind`: the
-  reviewed plan, `docs/plans/2026-12-13-retire-handoff-claim-kind.md`
-  (040c7155b; panel approve, codex approve), and this section.
-- The candidate: 18 modified files and
-  `changes/retire-handoff-claim-kind.md`, +293 −439. It is left
-  uncommitted in the worktree `../relais-wt-f84` on the node that ran it,
-  and also kept as
-  `~/.local/state/relais/runs/run-6627bb0e49ced-5b4e/candidate-1.patch`.
-  It is unverified.
-- Next: run a relais `kind: "verify"` with `candidate: {run:
-  "run-6627bb0e49ced-5b4e"}`, when the host is quieter, or run the
-  default profile by hand on the worktree. Then commit the candidate,
-  write the plan's Verification actuals, run F4b (implementation-review
-  with backend, lang:rust and lang:typescript), `amont land` and
-  merge-when-green.
-- On another node: neither the candidate nor the patch is there. Run the
-  plan again from its Approach.
+`claim::Kind` keeps `Work` alone (still `kind = "work"` on disk).
+`read_record` reads a file whose `kind` is the string `"handoff"` as
+`Unparsed { modified_at: 0 }`: never held, not counted in flight, swept
+with an `expire` line, and `claim_work` over it creates a fresh claim; any
+other corrupt file keeps its 60 s hold. `reserve_handoff`, the takeover
+arm (`Event::Takeover`, `Acquired::TookOver`), `Claimant`, `KindView::Handoff`
+and the hidden `next --claim` are removed (breaking: an old caller gets
+exit 2). `session --previous` stays hidden and ignored until installed
+plugins stop passing it (holds-until 2027-03-01); the plugin no longer
+passes it. f43's liveness check is not needed. Plan:
+`docs/plans/2026-12-13-retire-handoff-claim-kind.md`.

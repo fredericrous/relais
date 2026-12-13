@@ -109,6 +109,22 @@ never as a held ticket.
 - `sh scripts/plugin-test.sh` (through `make plugin`) green.
 - Piloted: with a scratch `RELAIS_STATE_DIR`, write a `kind = "handoff"` claim file by hand; `relais programme session --session x --previous y --json` exits 0 with `reason: none`; `relais programme next --claim` exits 2 (unknown flag).
 
+Actuals (2026-12-13, by hand on the worktree, load 20–110):
+
+- clippy clean. `cargo test -p relais`: lib 1558 passed, bin 176 passed,
+  every integration binary green except
+  `programme_cli::a_ctrl_c_during_the_fetch_leaves_no_fetch_and_no_lock`
+  (`programme list`, exit 0 for SIGINT), which this change does not touch
+  and which passes alone: a load flake, filed as a follow-up.
+- The greps print nothing in `crates/`; in `claude-plugin/hooks`, `previous`
+  hits only unrelated locals and comments.
+- With the `read_record` branch removed, both old-file tests fail
+  (`held_ids` holds `t1`; `claim_work` returns `Refused { Unreadable }`).
+- Plugin suite: 620 passed; the 5 failures are the 5000 ms timeout under
+  load, in files this change does not touch, twice; `map` and `programme`
+  tests pass.
+- Pilot as written: `reason: none`, exit 0; `next --claim` exit 2.
+
 Rollback: revert the PR before the tag; after the tag, a fix ships as the
 next version.
 
