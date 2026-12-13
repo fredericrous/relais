@@ -67,6 +67,7 @@ production.
 
 ## Decisions so far
 
+- [Which laptop-load signal and rules choose the place for each run](t08-placement-policy.md): `load5 / ncpu` on the laptop leaves at 0.75 or more and returns below 0.5, and a slot wait over 60 s also sends an eligible run away; `platform=any` gates in opted-in repositories move only above that signal, `x86_64-linux` gates always run on the lane or defer to CI and never run on the laptop, and worker runs wait for t02; order laptop, cluster lane, an agents-many-nodes node, then wait on the laptop; status prints `place <laptop|cluster|node|deferred> [<name>]  reason <code>: <detail>`. *(decided-by agent, ADR-0080, reopenable.)* This supersedes greengate ADR-0016's executor order for `platform=any` gates, which greengate's follow-up records. Recording and printing the place is [t40](t40-place-on-each-run.md); the thresholds are measured in [t41](t41-revisit-placement-thresholds.md).
 - [relais `cargo-test` runs on the cluster and CI's Linux leg skips on it](t34-cargo-test-cluster-gate.md): the pre-push gate `cargo-test-linux` (`platform=x86_64-linux`, 4 CPU, 8Gi, `tini -s -- cargo test`) runs on the lane in 5m39s, is signed by `cluster-signer@x86_64-linux`, and CI's `test (ubuntu-latest)` leg skips on it (#841's last run: the job took 37 s, read from its start and end times, against about 7 min); macOS and Windows still run. A second concurrent run waits one suite (5m24s) for the 8Gi quota, well inside the lane timeout.
 - [`greengate land` publishes the cluster block for a gate the laptop skips](t39-land-publishes-cluster-block.md): with the in-cluster signer, greengate 6.15.1 publishes every filed block that verifies for the pushed tree; it never satisfies the laptop's gate (ADR-0015). npm got it as 6.15.2 (relais follow-ups f81).
 - [greengate places, sizes and signs an `x86_64-linux` gate](t38-greengate-places-linux-gates.md): greengate 6.15.0 reads `platform=x86_64-linux [cpu=] [memory=]`, the lane runs it with `TMPDIR` beside `target/` under tini, and the unchanged signer signs it `x86_64-linux`; the detached quota is 8Gi (homelab #1630) and a busy-slot wait is accepted, to be measured at t34.
@@ -110,7 +111,7 @@ the ones with no open blocker):
 
 - [t24](t24-litellm-live-test.md): only cluster reachability to the proxy is
   confirmed.
-- [t02](t02-remote-launcher.md), [t08](t08-placement-policy.md),
+- [t02](t02-remote-launcher.md),
   [t11](t11-auto-adjust-loop.md), [t16](t16-remote-run-visibility.md),
   [t17](t17-remote-failure-fallback.md): worker pods and placement. These
   assume the laptop is the controller. The programme agents-many-nodes (homelab
@@ -140,3 +141,7 @@ preemption).
     empty. Check `df -h /` before a Rust-heavy drive.
 
 ## Out of scope
+
+- Placement on an agents-many-nodes node (the `node` place of
+  [t08](t08-placement-policy.md)): past the Destination, which names the laptop
+  and the homelab cluster. The homelab programme agents-many-nodes decides it.
