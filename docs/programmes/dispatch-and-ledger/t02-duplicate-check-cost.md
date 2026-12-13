@@ -3,7 +3,7 @@ type = "research"
 mode = "afk"
 status = "closed"
 blocked_by = []
-repos = ["relais", "amont"]
+repos = ["relais", "greengate"]
 +++
 # How much check and review time relais spends that a later gate repeats
 

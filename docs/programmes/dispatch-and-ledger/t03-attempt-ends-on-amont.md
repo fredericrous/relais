@@ -3,7 +3,7 @@ type = "research"
 mode = "afk"
 status = "closed"
 blocked_by = []
-repos = ["relais", "amont"]
+repos = ["relais", "greengate"]
 +++
 # What stops amont's push gate from reusing a relais candidate's verdict
 

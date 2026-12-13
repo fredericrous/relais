@@ -3,7 +3,7 @@ type = "research"
 mode = "afk"
 status = "out-of-scope"
 blocked_by = []
-repos = ["relais", "amont"]
+repos = ["relais", "greengate"]
 +++
 # What relais's documented interface to amont must specify
 

@@ -3,7 +3,7 @@ type = "grilling"
 mode = "hitl"
 status = "closed"
 blocked_by = ["t01-verdict-consumers", "t03-attempt-ends-on-amont"]
-repos = ["relais", "amont"]
+repos = ["relais", "greengate"]
 +++
 # When relais runs a baseline
 
