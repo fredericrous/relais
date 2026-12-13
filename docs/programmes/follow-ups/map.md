@@ -181,7 +181,7 @@ ticket here until it is resolved or moved into a programme of its own.
 - [f70](f70-ticket-demand-wait-measure.md) (2026-12-13, closed, #930): the
   ticket wait cannot be measured from retained data (no per-pass capacity
   answers, no claim-time pair), so ADR-0017 stays unchanged, with no evidence
-  either way. Filed f109 to record the answers and rerun the measure.
+  either way. Filed f124 to record the answers and rerun the measure.
 - [f73](f73-goal-anchor-and-drift-line.md) (2026-12-10, closed, #819): a
   map's optional `## Goal anchor` (G/N/S ids) and a ticket's `serves` and
   `invariant` are built; `check` refuses an open ticket of an anchored map
