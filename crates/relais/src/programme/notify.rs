@@ -192,6 +192,8 @@ pub fn page_of(event: &Value, now: DateTime<Utc>) -> Option<Page> {
             }
             (format!("ticket_held {programme}/{ticket} {day}"), text)
         }
+        // A fold judged a ticket to contradict the map's goal anchor (f116).
+        "drift_contradicts" => drift_page(event, &day)?,
         "session_given_up" => {
             let session = field("session")?;
             let reason = field("reason").unwrap_or_else(|| "given up".into());
@@ -332,6 +334,10 @@ pub struct DigestInput {
     pub held: Vec<String>,
     /// From `session_given_up` lines.
     pub given_up: Vec<String>,
+    /// From `drift_contradicts` lines: maps paused, or held, by a drift.
+    pub drift: Vec<String>,
+    /// From `drift_missing` lines: anchored folds with no drift line.
+    pub unchecked: Vec<String>,
     /// From `kill_switch_tripped` lines.
     pub stops: Vec<String>,
     /// Other `events.jsonl` kinds (t28's budget lines), counted.
@@ -369,6 +375,11 @@ pub fn digest_text(input: &DigestInput) -> String {
     section(&mut text, "closed", &input.closed);
     section(&mut text, "held", &input.held);
     section(&mut text, "given up", &input.given_up);
+    for (name, items) in [("drift", &input.drift), ("unchecked", &input.unchecked)] {
+        if !items.is_empty() {
+            section(&mut text, name, items);
+        }
+    }
     section(&mut text, "kill switch", &input.stops);
     section(&mut text, "resumed", &input.resumed);
     match input.relayed {
@@ -417,6 +428,20 @@ impl DigestInput {
                     field("session").unwrap_or_else(|| "?".into())
                 )),
                 Some("session_given_up") => self.given_up.push(named()),
+                Some("drift_contradicts") => self.drift.push(format!(
+                    "{} {}: drift contradicts - {}",
+                    named(),
+                    if field("until").is_some() {
+                        "PAUSED"
+                    } else {
+                        "HELD, no pause"
+                    },
+                    cut(&drift_line(event), DIGEST_LINE_MAX)
+                )),
+                Some("drift_missing") => self.unchecked.push(format!(
+                    "{} no drift line; check the fold's answer",
+                    named()
+                )),
                 Some("kill_switch_tripped") => self.stops.push(format!(
                     "{} at {}",
                     field("source").unwrap_or_else(|| "?".into()),
@@ -470,6 +495,56 @@ pub fn parse_at(text: &str) -> Option<DateTime<Utc>> {
         .map(|at| at.with_timezone(&Utc))
 }
 
+/// A drift line on a page: past this many characters it is cut with `...`.
+const PAGE_LINE_MAX: usize = 160;
+/// A drift line in the digest.
+const DIGEST_LINE_MAX: usize = 80;
+
+/// The page of a `drift_contradicts` line (f116): the map paused, or held
+/// with no pause, and the decision that lifts it.
+fn drift_page(event: &Value, day: &str) -> Option<(String, String)> {
+    let field = |name: &str| event.get(name).and_then(Value::as_str).map(clean);
+    let programme = field("programme")?;
+    let ticket = field("ticket")?;
+    let line = cut(&format!("{ticket}: {}", drift_line(event)), PAGE_LINE_MAX);
+    let mut text = match field("until") {
+        Some(until) => format!(
+            "PAUSED {programme} - drift contradicts the goal anchor\n{line}\ndecide: {until}"
+        ),
+        None => format!(
+            "HELD {programme} - drift contradicts the goal anchor, no pause seen\n{line}\n\
+add a pause to docs/programmes/{programme}/map.md, then remove it"
+        ),
+    };
+    if let Some(run) = field("event") {
+        text.push_str(&format!("\nclaude --resume {run}"));
+    }
+    Some((
+        format!("drift_contradicts {programme}/{ticket} {day}"),
+        text,
+    ))
+}
+
+/// A drift event's `line`, whole, with no control character.
+fn drift_line(event: &Value) -> String {
+    event
+        .get("line")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect()
+}
+
+/// `text` cut to `max` characters, the last three `...` when it was cut.
+fn cut(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let kept: String = text.chars().take(max.saturating_sub(3)).collect();
+    format!("{kept}...")
+}
+
 /// A field copied from a log line: no control character (a newline would
 /// forge a line of the page), at most [`FIELD_MAX`] characters.
 fn clean(text: &str) -> String {
@@ -485,6 +560,73 @@ mod tests {
 
     fn now() -> DateTime<Utc> {
         parse_at("2026-12-08T18:00:00Z").expect("now")
+    }
+
+    fn drift(kind: &str, at: &str, until: Option<&str>, line: &str) -> Value {
+        json!({"at": at, "kind": kind, "programme": "p", "ticket": "t1",
+               "line": line, "until": until, "event": "r1"})
+    }
+
+    #[test]
+    fn a_drift_contradicts_line_pages_paused_with_its_decision_and_a_missing_one_never_pages() {
+        let at = "2026-12-08T10:00:00+00:00";
+        let page = page_of(
+            &drift(
+                "drift_contradicts",
+                at,
+                Some("relais:p/d1"),
+                "builds a hold",
+            ),
+            now(),
+        )
+        .expect("paged");
+        assert_eq!(page.identity, "drift_contradicts p/t1 2026-12-08");
+        assert_eq!(
+            page.text,
+            "PAUSED p - drift contradicts the goal anchor\nt1: builds a hold\ndecide: relais:p/d1\nclaude --resume r1"
+        );
+        let held = page_of(&drift("drift_contradicts", at, None, "x"), now()).expect("paged");
+        assert_eq!(
+            held.text,
+            "HELD p - drift contradicts the goal anchor, no pause seen\nt1: x\n\
+add a pause to docs/programmes/p/map.md, then remove it\nclaude --resume r1"
+        );
+        let long = page_of(
+            &drift("drift_contradicts", at, None, &"y".repeat(200)),
+            now(),
+        )
+        .expect("paged");
+        let line = long.text.lines().nth(1).expect("line");
+        assert_eq!(line.chars().count(), PAGE_LINE_MAX);
+        assert!(line.ends_with("..."));
+        assert!(long.text.lines().all(|line| line.chars().count() <= 160));
+        let stale = drift("drift_contradicts", "2026-11-01T10:00:00+00:00", None, "x");
+        assert_eq!(page_of(&stale, now()), None);
+        assert_eq!(page_of(&drift("drift_missing", at, None, ""), now()), None);
+        let mut digest = DigestInput {
+            day: "2026-12-08".into(),
+            ..DigestInput::default()
+        };
+        digest.add_events(&[
+            drift("drift_contradicts", at, None, "builds a hold"),
+            drift("drift_missing", at, None, ""),
+        ]);
+        digest.add_events(&[drift("drift_contradicts", at, Some("relais:p/d1"), "y")]);
+        assert_eq!(
+            digest.drift,
+            [
+                "p/t1 HELD, no pause: drift contradicts - builds a hold",
+                "p/t1 PAUSED: drift contradicts - y"
+            ]
+        );
+        assert_eq!(
+            digest.unchecked,
+            ["p/t1 no drift line; check the fold's answer"]
+        );
+        assert!(digest.held.is_empty() && digest.other.is_empty());
+        let text = digest_text(&digest);
+        assert!(text.contains("drift (2): p/t1 HELD, no pause"), "{text}");
+        assert!(text.contains("unchecked (1): p/t1 no drift line"), "{text}");
     }
 
     #[test]

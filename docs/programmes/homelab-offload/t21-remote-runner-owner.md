@@ -3,7 +3,7 @@ type = "grilling"
 mode = "hitl"
 status = "closed"
 blocked_by = ["t22-stamp-from-remote-run"]
-repos = ["amont", "relais"]
+repos = ["greengate", "relais"]
 +++
 # Which tool runs a gate on the cluster
 

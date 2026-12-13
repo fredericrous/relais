@@ -3,7 +3,7 @@ type = "grilling"
 mode = "hitl"
 status = "closed"
 blocked_by = ["t07-slot-model", "t21-remote-runner-owner"]
-repos = ["relais", "amont"]
+repos = ["relais", "greengate"]
 +++
 # Who owns the cluster lease protocol
 

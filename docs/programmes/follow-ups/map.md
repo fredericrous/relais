@@ -182,7 +182,7 @@ ticket here until it is resolved or moved into a programme of its own.
   #931): `pass`, `start_run` and `drive_with` in `cli/programme/drive.rs` are
   under 100 lines, by pure extraction (`skip_reason`, `next_attempt`,
   `start_failed`, `finish`). No behaviour change. Two checks were skipped and
-  are filed as f122 (the disk-full warning has no test) and f123 (no byte
+  are filed as f139 (the disk-full warning has no test) and f123 (no byte
   comparison with the old binary).
 - [f70](f70-ticket-demand-wait-measure.md) (2026-12-13, closed, #930): the
   ticket wait cannot be measured from retained data (no per-pass capacity
@@ -194,6 +194,11 @@ ticket here until it is resolved or moved into a programme of its own.
   that serves no goal. The drift line and the tripwire are f116 and f117;
   anchoring agents-many-nodes (homelab t25) and blue-factory (blue-factory
   follow-ups f01) wait for a release carrying f73.
+- [f109](f109-herdr-pane-run-empty-answer.md) (2026-12-13, closed, #957):
+  an empty herdr stdout with exit 0 reads as `Ok(Null)` in `Cli::call`, for
+  every subcommand; a failing exit and non-JSON output stay errors. The live
+  tick check is f138.
+- [f88](f88-size-tree-gate-on-untouched-files.md) (2026-12-12, closed, #868): waive, do not change the gate. The `size --tree` findings on main's own tree are 13 package groups, answered by `holds-until: 2027-03-31` waivers on each group's entry file; the file ratchet and staged growth are unchanged. The waiver renewal is f149 and the growth case is f150.
 
 ## Handoff
 
@@ -283,4 +288,6 @@ None.
 
 ## Out of scope
 
-None.
+- A report-only-new-groups change to the `greenspotter-size-tree` gate
+  (ADR-0089's signal, `code.size-signals`). f88 did not take it; greenspotter
+  follow-up f06 records it as the person's call.

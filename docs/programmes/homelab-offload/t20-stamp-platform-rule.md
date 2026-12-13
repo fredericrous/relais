@@ -3,7 +3,7 @@ type = "grilling"
 mode = "hitl"
 status = "closed"
 blocked_by = []
-repos = ["amont", "decisions"]
+repos = ["greengate", "decisions"]
 +++
 # May a stamp earned in a Linux pod satisfy the laptop's gate
 

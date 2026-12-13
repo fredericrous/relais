@@ -3,7 +3,7 @@ type = "grilling"
 mode = "hitl"
 status = "closed"
 blocked_by = ["t22-stamp-from-remote-run"]
-repos = ["amont", "homelab"]
+repos = ["greengate", "homelab"]
 +++
 # Where the pod's attestation signing key lives
 

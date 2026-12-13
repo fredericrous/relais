@@ -3,7 +3,7 @@ type = "research"
 mode = "afk"
 status = "closed"
 blocked_by = []
-repos = ["amont", "relais", "homelab"]
+repos = ["greengate", "relais", "homelab"]
 +++
 # Which gates in the fleet are platform-independent, and which repos are Linux-primary
 

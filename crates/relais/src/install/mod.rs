@@ -1555,6 +1555,8 @@ mod tests {
             "RELAIS_DRIVE_SMALL_MODEL",
             "At most 3 judgement runs a pass and 60 a day per programme",
             "`ticket_held`",
+            "`drift: serves|widens|contradicts — <line>`",
+            "`drift_contradicts`",
             "relais orchestrator stop",
             "Never enter plan mode while a drive runs",
             // The ticket protocol is the brief every launch builds.
