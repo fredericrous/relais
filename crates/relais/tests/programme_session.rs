@@ -105,8 +105,8 @@ impl World {
             .expect("relais runs")
     }
 
-    /// A `handoff` claim of `session` on `id`, as an older `next --claim`
-    /// wrote one before `next` named a drive.
+    /// A claim file of the retired `handoff` kind, as an older relais wrote
+    /// one.
     fn handoff(&self, id: &str, session: &str) {
         let repo = self.repo();
         let common = relais::programme::load::git_common_dir(
@@ -114,19 +114,15 @@ impl World {
             &repo,
         )
         .expect("common dir");
-        let key = relais::programme::claim::ClaimKey {
-            repo_key: relais::programme::claim::repo_key(&common),
-            slug: "p".to_string(),
-        };
-        let store = relais::programme::claim::Store::in_state_dir(&self.state);
+        let key = relais::programme::claim::repo_key(&common);
+        let dir = self.state.join("claims").join(key).join("p");
+        std::fs::create_dir_all(&dir).expect("claims dir");
         let now = relais::programme::claim::now_unix();
-        let lock = store
-            .lock(&key, relais::programme::claim::LOCK_WAIT, now)
-            .expect("lock");
-        let display = repo.to_str().expect("utf8");
-        assert!(lock
-            .reserve_handoff(id, session, display, now)
-            .expect("reserve"));
+        let text = format!(
+            "session = \"{session}\"\nkind = \"handoff\"\nclaimed_at = {now}\nrefreshed_at = {now}\nrepo = \"{}\"\n",
+            repo.display()
+        );
+        std::fs::write(dir.join(format!("{id}.toml")), text).expect("handoff file");
     }
 
     fn claim(&self, id: &str, session: &str) {
@@ -278,15 +274,23 @@ fn text_output_is_one_line_with_the_slug_ticket_and_kind() {
 }
 
 #[test]
-fn a_handoff_of_the_previous_session_answers_as_previous() {
+fn the_hidden_previous_flag_is_accepted_and_ignored_with_no_stderr() {
     let world = World::new("previous");
     world.handoff("t2", "sess-old");
-    let answer =
-        document(&world.session(&["--session", "sess-new", "--previous", "sess-old", "--json"]));
-    assert_eq!(answer["programme"]["holder"], "previous");
-    assert_eq!(answer["programme"]["kind"], "handoff");
-    let without = document(&world.session(&["--session", "sess-new", "--json"]));
-    assert_eq!(without["programme"], Value::Null);
+    let out = world.session(&["--session", "sess-new", "--previous", "sess-old", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stderr), "");
+    let answer = document(&out);
+    assert_eq!(answer["programme"], Value::Null);
+}
+
+#[test]
+fn an_old_handoff_file_answers_none_for_its_session() {
+    let world = World::new("old-handoff");
+    world.handoff("t2", "sess-old");
+    let answer = document(&world.session(&["--session", "sess-old", "--json"]));
+    assert_eq!(answer["programme"], Value::Null);
+    assert_eq!(answer["reason"], "none");
 }
 
 #[test]
@@ -370,7 +374,7 @@ fn a_dir_in_another_repository_falls_through_to_the_claims_own_repository() {
 }
 
 #[test]
-fn a_work_claim_wins_over_a_handoff_held_at_the_same_time() {
+fn a_work_claim_answers_whatever_an_old_handoff_file_is_beside_it() {
     let world = World::new("both");
     world.handoff("t2", "sess-own");
     world.claim("t4", "sess-own");

@@ -1362,8 +1362,8 @@ mod tests {
     }
 
     #[test]
-    fn a_session_end_gives_back_the_shared_work_and_keeps_the_handoff_file() {
-        use crate::programme::claim::{ClaimKey, Contest, Store, LOCK_WAIT};
+    fn a_session_end_gives_back_the_shared_work() {
+        use crate::programme::claim::{ClaimKey, Contest, Store};
         let dir = greenlift_core::test_support::temp_dir("fake-node-session");
         let store = Store::in_state_dir(&dir);
         let key = ClaimKey {
@@ -1388,11 +1388,6 @@ mod tests {
             },
         )
         .expect("claimed");
-        let lock = store.lock(&key, LOCK_WAIT, now).expect("lock");
-        assert!(lock
-            .reserve_handoff("t2", &me.id, "/r", now)
-            .expect("reserve"));
-        drop(lock);
         let pass = node::end_session(&state, &store, "session-me", now + 1, None);
         pass.shared.expect("given back");
         pass.local.expect("claim files");
@@ -1402,9 +1397,6 @@ mod tests {
             TicketAnswer::Granted(_)
         ));
         let records = store.records(&key).expect("records");
-        assert!(
-            !records.contains_key("t1") && records.contains_key("t2"),
-            "{records:?}"
-        );
+        assert!(!records.contains_key("t1"), "{records:?}");
     }
 }

@@ -15,9 +15,6 @@ use crate::programme::model::Mode;
 /// p99 gap between commits in one session over 14 days was 7.51 h
 /// (session-boundaries t26, Phase 0, 2026-11-19).
 pub const WORK_HOLD_SECS: i64 = 8 * 3600;
-/// How long a `handoff` claim holds a ticket after it was made (R): the
-/// relay delivers within seconds, and a person may clear by hand later.
-pub const HANDOFF_HOLD_SECS: i64 = 2 * 3600;
 /// How long a claim file that does not parse holds its ticket.
 pub const UNPARSEABLE_HOLD_SECS: i64 = 60;
 /// How far ahead of the clock a claim's timestamp may lie and still count:
@@ -30,15 +27,12 @@ pub const FUTURE_SKEW_SECS: i64 = 60;
 pub enum Kind {
     /// The holder is working the ticket.
     Work,
-    /// A session that is about to end named the ticket for its successor.
-    Handoff,
 }
 
 impl Kind {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Work => "work",
-            Self::Handoff => "handoff",
         }
     }
 }
@@ -52,7 +46,7 @@ pub struct Claim {
     pub claimed_at: i64,
     /// Unix seconds.
     pub refreshed_at: i64,
-    /// The session that handed the ticket off, when this claim took one over.
+    /// The session this claim stole the ticket from, when it stole one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
     /// The map repository's path, for display.
@@ -105,8 +99,7 @@ impl ClaimRecord {
 }
 
 /// Whether a claim still holds its ticket at `now`: a `work` claim until
-/// N after its last refresh, a `handoff` claim until R after it was made,
-/// a file that does not parse for a minute. The limit itself still holds,
+/// [`WORK_HOLD_SECS`] after its last refresh, a file that does not parse for a minute. The limit itself still holds,
 /// and a timestamp more than [`FUTURE_SKEW_SECS`] ahead of `now` does not.
 pub fn held(record: &ClaimRecord, now: i64) -> bool {
     let (since, limit) = match record {
@@ -115,11 +108,6 @@ pub fn held(record: &ClaimRecord, now: i64) -> bool {
             refreshed_at,
             ..
         }) => (*refreshed_at, WORK_HOLD_SECS),
-        ClaimRecord::Parsed(Claim {
-            kind: Kind::Handoff,
-            claimed_at,
-            ..
-        }) => (*claimed_at, HANDOFF_HOLD_SECS),
         ClaimRecord::Unparsed { modified_at } => (*modified_at, UNPARSEABLE_HOLD_SECS),
     };
     let age = now.saturating_sub(since);
@@ -177,7 +165,7 @@ pub struct ClaimKey {
 
 /// Whether `record` is a `work` claim of `session`.
 pub(super) fn is_work_of(record: &ClaimRecord, session: &str) -> bool {
-    matches!(record, ClaimRecord::Parsed(c) if c.session == session && c.kind == Kind::Work)
+    matches!(record, ClaimRecord::Parsed(c) if c.session == session)
 }
 
 /// One claim of a session, with the programme and ticket it is on.
@@ -196,70 +184,39 @@ pub struct SessionClaims {
     pub expired: Vec<Kind>,
 }
 
-/// Whose claim answered.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Claimant {
-    /// The asking session's own claim.
-    Own,
-    /// A handoff the session it replaced left behind.
-    Previous,
-}
-
 /// Which claim a session holds, and why there is none.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Resolution {
-    Claimed {
-        claim: SessionClaim,
-        claimant: Claimant,
-    },
+    Claimed(SessionClaim),
     Nothing {
-        /// A claim of the session (or a handoff of its predecessor) was
-        /// found, but it no longer holds.
+        /// A claim of the session was found, but it no longer holds.
         expired: bool,
     },
 }
 
-/// The claim a session holds: its own `work` claim, else its own `handoff`
-/// (each the most recently refreshed first), else a live `handoff` of the
-/// session it replaced. The replaced session's `work` claims are never
-/// read: they end with it, and one a tombstone has not yet removed is not
-/// the successor's.
-pub fn resolve_session(own: &SessionClaims, previous: Option<&SessionClaims>) -> Resolution {
-    let newest = |claims: &SessionClaims, kind: Kind| {
-        claims
-            .live
-            .iter()
-            .filter(|found| found.claim.kind == kind)
-            .max_by(|a, b| {
-                a.claim
-                    .refreshed_at
-                    .cmp(&b.claim.refreshed_at)
-                    .then_with(|| {
-                        (&b.key.repo_key, &b.key.slug, &b.id).cmp(&(
-                            &a.key.repo_key,
-                            &a.key.slug,
-                            &a.id,
-                        ))
-                    })
-            })
-            .cloned()
-    };
-    let own_claim = newest(own, Kind::Work).or_else(|| newest(own, Kind::Handoff));
-    if let Some(claim) = own_claim {
-        return Resolution::Claimed {
-            claim,
-            claimant: Claimant::Own,
-        };
-    }
-    if let Some(claim) = previous.and_then(|claims| newest(claims, Kind::Handoff)) {
-        return Resolution::Claimed {
-            claim,
-            claimant: Claimant::Previous,
-        };
-    }
-    Resolution::Nothing {
-        expired: !own.expired.is_empty()
-            || previous.is_some_and(|claims| claims.expired.contains(&Kind::Handoff)),
+/// The claim a session holds: its most recently refreshed live claim.
+pub fn resolve_session(own: &SessionClaims) -> Resolution {
+    let newest = own
+        .live
+        .iter()
+        .max_by(|a, b| {
+            a.claim
+                .refreshed_at
+                .cmp(&b.claim.refreshed_at)
+                .then_with(|| {
+                    (&b.key.repo_key, &b.key.slug, &b.id).cmp(&(
+                        &a.key.repo_key,
+                        &a.key.slug,
+                        &a.id,
+                    ))
+                })
+        })
+        .cloned();
+    match newest {
+        Some(claim) => Resolution::Claimed(claim),
+        None => Resolution::Nothing {
+            expired: !own.expired.is_empty(),
+        },
     }
 }
 

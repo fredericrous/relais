@@ -160,35 +160,14 @@ test('a reply for a session that has ended is dropped', async ($: any, on: any) 
   expect(texts.some(t => t.includes('session-1'))).toBe(false)
 })
 
-test('--previous names the session a /clear ended, for its successor only', async ($: any, on: any) => {
+test('no read passes --previous, after a clear or otherwise', async ($: any, on: any) => {
   const engine = await started($, on)
   await $.session.end({ reason: 'clear', sessionId: 'session-1' })
   engine.script.sessionId = 'session-2'
   await $.session.start(START)
   await settle(engine)
-  const successor = reads(engine)[reads(engine).length - 1].argv
-  expect(successor.slice(successor.indexOf('--session'))).toEqual(['--session', 'session-2', '--dir', '/repo', '--previous', 'session-1'])
-  await $.classic.SessionStart({ source: 'resume' })
-  await settle(engine)
   expect(reads(engine)[reads(engine).length - 1].argv).not.toContain('--previous')
-})
-
-for (const source of ['resume', 'fork']) {
-  test(`a ${source} after a clear passes no --previous`, async ($: any, on: any) => {
-    const engine = await started($, on)
-    await $.session.end({ reason: 'clear', sessionId: 'session-1' })
-    engine.script.sessionId = 'session-2'
-    await $.classic.SessionStart({ source })
-    await settle(engine)
-    expect(reads(engine)[reads(engine).length - 1].argv).not.toContain('--previous')
-  })
-}
-
-test('a session that ended by resume leaves no --previous behind', async ($: any, on: any) => {
-  const engine = await started($, on)
-  await $.session.end({ reason: 'resume', sessionId: 'session-1' })
-  engine.script.sessionId = 'session-2'
-  await $.session.start(START)
+  await $.classic.SessionStart({ source: 'resume' })
   await settle(engine)
   expect(reads(engine)[reads(engine).length - 1].argv).not.toContain('--previous')
 })
@@ -250,8 +229,8 @@ test('/relais-status counts the programme reads and the tails in one line', asyn
 })
 
 const brokenReplies: [string, Record<string, unknown>][] = [
-  ['a kind that is neither work nor handoff', { kind: 'other' }],
-  ['a holder that is neither self nor previous', { holder: 'nobody' }],
+  ['a kind that is not work', { kind: 'handoff' }],
+  ['a holder that is not self', { holder: 'previous' }],
   ['counts with fields missing', { counts: { closed: 0 } }],
   [
     'a ticket status outside the set',
@@ -279,10 +258,10 @@ test('an exit code other than 0, 1 or 2 sets the stale note', async ($: any, on:
   expect(texts.filter(t => t.startsWith('programme view may be stale')).length).toBe(1)
 })
 
-// drive-only t14: a /clear no longer adopts the ended session's handoff; the
-// successor's read still passes it as --previous, so the view can name it.
+// drive-only t14: a /clear adopts nothing; the successor's read names no
+// previous session.
 
-test('a clear runs no adopt; the successor reads with --previous', async ($: any, on: any) => {
+test('a clear runs no adopt; the successor reads without --previous', async ($: any, on: any) => {
   const engine = await started($, on)
   engine.script.runResult = (argv: string[]) => (argv[2] === 'session' ? answer(view('t19')) : other(argv))
   await $.session.end({ reason: 'clear', sessionId: 'session-1' })
@@ -293,7 +272,7 @@ test('a clear runs no adopt; the successor reads with --previous', async ($: any
   expect(programme.some(c => c.argv[2] === 'adopt')).toBe(false)
   expect(reads(engine).length).toBe(2)
   expect(reads(engine)[1].argv).toEqual([
-    'relais', 'programme', 'session', '--json', '--no-fetch', '--session', 'session-2', '--dir', '/repo', '--previous', 'session-1',
+    'relais', 'programme', 'session', '--json', '--no-fetch', '--session', 'session-2', '--dir', '/repo',
   ])
   expect(reads(engine)[1].init.timeoutMs).toBe(5000)
 })

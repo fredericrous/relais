@@ -134,11 +134,6 @@ test('the golden answer draws the window around the current ticket', () => {
   expect(programmeStatus(golden())).toBe('▶ p t2')
 })
 
-test('a handoff of the previous session says next, not you', () => {
-  const view = { ...golden(), holder: 'previous' as const }
-  expect(texts(view)).toContain('▶ t2 Second ◀ next')
-})
-
 test('dependents carry ready, blocked and in flight glyphs; closed and out of scope never do', () => {
   const view: ProgrammeMap = {
     ...golden(),

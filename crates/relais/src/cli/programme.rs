@@ -1609,10 +1609,6 @@ fn claimed_line(
     let repo = &state.repo;
     match (how, from) {
         (claim::Acquired::Created, _) => format!("claimed {repo} {slug} {id}"),
-        (claim::Acquired::TookOver, Some(from)) => {
-            format!("took over {repo} {slug} {id} from {}", from.short())
-        }
-        (claim::Acquired::TookOver, None) => format!("took over {repo} {slug} {id}"),
         (claim::Acquired::Refreshed, _) => format!("refreshed your claim on {repo} {slug} {id}"),
         (claim::Acquired::Stole, Some(from)) => {
             format!("took {repo} {slug} {id} from {} (--steal)", from.short())
@@ -1637,9 +1633,9 @@ fn holds_own_claim(
 }
 
 /// Whether `session` holds ticket `id` of `state`'s programme as a live `work`
-/// claim. Unlike `holds_own_claim`, this excludes `handoff` claims and the
-/// work claims of an ended session (`claims_of` skips those), so a paused map
-/// never revives either.
+/// claim. Unlike `holds_own_claim`, this excludes the
+/// claims of an ended session (`claims_of` skips those), so a paused map
+/// never revives one.
 fn holds_live_work_claim(
     store: &claim::Store,
     state: &claim::ProgrammeState,
@@ -1651,7 +1647,7 @@ fn holds_live_work_claim(
     Ok(claims
         .live
         .iter()
-        .any(|live| live.key == state.key && live.id == id && live.claim.kind == claim::Kind::Work))
+        .any(|live| live.key == state.key && live.id == id))
 }
 
 /// Asks greenbelay's board, once, who works on `keys` (see
@@ -1782,14 +1778,12 @@ impl From<&Standing> for StatusView {
 #[serde(rename_all = "snake_case")]
 enum KindView {
     Work,
-    Handoff,
 }
 
 impl From<claim::Kind> for KindView {
     fn from(kind: claim::Kind) -> Self {
         match kind {
             claim::Kind::Work => Self::Work,
-            claim::Kind::Handoff => Self::Handoff,
         }
     }
 }
@@ -1798,7 +1792,6 @@ impl KindView {
     fn as_str(self) -> &'static str {
         match self {
             Self::Work => "work",
-            Self::Handoff => "handoff",
         }
     }
 }
@@ -1808,16 +1801,6 @@ impl KindView {
 enum HolderView {
     #[serde(rename = "self")]
     Own,
-    Previous,
-}
-
-impl From<claim::Claimant> for HolderView {
-    fn from(claimant: claim::Claimant) -> Self {
-        match claimant {
-            claim::Claimant::Own => Self::Own,
-            claim::Claimant::Previous => Self::Previous,
-        }
-    }
 }
 
 #[derive(Serialize)]
@@ -1947,7 +1930,6 @@ fn session_map_dir(
 fn session_map_view(
     gate: &relais::programme::gitgate::Gate,
     held: &claim::SessionClaim,
-    claimant: claim::Claimant,
     programme_dir: &Path,
     store: &claim::Store,
     fetch: Fetch,
@@ -1988,7 +1970,7 @@ fn session_map_view(
         slug: held.key.slug.clone(),
         ticket: held.id.clone(),
         kind: held.claim.kind.into(),
-        holder: claimant.into(),
+        holder: HolderView::Own,
         counts: analysis::counts(&standings).into(),
         tickets,
         ready: ready.iter().map(|ticket| ticket.id.clone()).collect(),
@@ -2010,7 +1992,6 @@ fn json_line<T: Serialize>(answer: &T) -> Result<String, CliError> {
 /// no claim is swept, refreshed or written.
 pub(crate) fn session_command(
     session: Option<&str>,
-    previous: Option<&str>,
     dir: Option<&Path>,
     format: Format,
     fetch: Fetch,
@@ -2028,12 +2009,8 @@ pub(crate) fn session_command(
     let store = claim_store()?;
     let now = now_unix();
     let own = store.claims_of(&session, now).map_err(claim_io)?;
-    let before = match previous.map(str::trim).filter(|p| !p.is_empty()) {
-        Some(previous) => Some(store.claims_of(previous, now).map_err(claim_io)?),
-        None => None,
-    };
-    let (held, claimant) = match claim::resolve_session(&own, before.as_ref()) {
-        claim::Resolution::Claimed { claim, claimant } => (claim, claimant),
+    let held = match claim::resolve_session(&own) {
+        claim::Resolution::Claimed(claim) => claim,
         claim::Resolution::Nothing { expired } => {
             let reason = if expired {
                 Absence::Expired
@@ -2055,7 +2032,7 @@ pub(crate) fn session_command(
     let cwd = std::env::current_dir().ok(); // only locates the map: without it the claim's own path is tried
     let dir = dir.map(Path::to_path_buf).or(cwd);
     let map = session_map_dir(gate, &held, dir.as_deref()).and_then(|programme_dir| {
-        session_map_view(gate, &held, claimant, &programme_dir, &store, fetch, now)
+        session_map_view(gate, &held, &programme_dir, &store, fetch, now)
     });
     match map {
         Ok(view) => {
@@ -2150,13 +2127,6 @@ pub(crate) fn release_command(
             );
             let ends = match &holder {
                 claim::Holder::Session {
-                    kind: claim::Kind::Handoff,
-                    ..
-                } => format!(
-                    "when it is taken over or after {} h",
-                    claim::HANDOFF_HOLD_SECS / 3600
-                ),
-                claim::Holder::Session {
                     kind: claim::Kind::Work,
                     ..
                 } => format!(
@@ -2172,18 +2142,6 @@ pub(crate) fn release_command(
             Ok(CliOutcome::Blocked)
         }
     }
-}
-
-/// The notice for the hidden `next --claim`. A drive line names the programme
-/// and its ready tickets; the driver claims each ticket under the session it
-/// starts for it (ADR-0092), so `--claim` is read for old callers and
-/// reserves nothing.
-pub(crate) fn warn_next_claim_deprecated() {
-    // A closed stderr must not panic a deprecation notice.
-    let _ = writeln!(
-        std::io::stderr(),
-        "relais: next --claim is deprecated: it reserves nothing; claim each ticket with relais programme claim <slug> <id>"
-    );
 }
 
 // holds-until: 2027-03-01 — the programme command surface is split into a module per command once the fleet-orchestrator tickets settle
