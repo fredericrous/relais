@@ -254,9 +254,9 @@ One pass, under the programme's drive lock (a busy lock skips the pass):
   no report and a drained map go to the larger one (read the branch and the PR,
   then relaunch, close or hold with a reason; write the closing `## Handoff`
   PR and, when every ticket is closed, `status = "done"`). Both are named by
-  `RELAIS_DRIVE_SMALL_MODEL` and `RELAIS_DRIVE_LARGE_MODEL`. At most 3 model
-  runs a pass and 20 a day per programme, and their cost counts toward the
-  spend ceiling. A run that fails is retried up to 3 times, then reported;
+  `RELAIS_DRIVE_SMALL_MODEL` and `RELAIS_DRIVE_LARGE_MODEL`. At most 3 judgement
+  runs a pass and 60 a day per programme (`done` runs have their own 6 a pass
+  and 200 a day), and their cost counts toward the spend ceiling. A run that fails is retried up to 3 times, then reported;
   each run works in its own worktree;
 - a ticket held by its run stays held until someone launches it by hand
   (`relais programme claim` then `launch`). On a paused map both exit 8 and

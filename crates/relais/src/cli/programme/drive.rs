@@ -487,7 +487,14 @@ impl Pass<'_> {
             return Ok(());
         }
         self.read_frontier()?;
-        self.start_ready()?;
+        let waiting = self.events_waiting_for_a_run();
+        if waiting == 0 {
+            self.start_ready()?;
+        } else if !self.ready.is_empty() {
+            self.report.say(format!(
+                "held back launches: {waiting} ended/held ticket(s) wait for their event run"
+            ));
+        }
         self.add_drained();
         self.run_events(repo_dir)?;
         self.settle()
@@ -846,12 +853,96 @@ impl Pass<'_> {
         });
     }
 
-    /// One model run per event, at most RUNS_PER_PASS and RUNS_PER_DAY.
+    /// How many pending `ended` and `held` events this pass will leave
+    /// without a model run: over the judgement cap, or in network or disk
+    /// backoff. A ticket half done is finished before a new one starts, so
+    /// a pass with any starts no ready ticket. It changes nothing.
+    fn events_waiting_for_a_run(&self) -> usize {
+        let mut events: Vec<&Event> = self
+            .pending
+            .iter()
+            .filter(|event| matches!(event.kind, EventKind::Ended | EventKind::Held))
+            .collect();
+        events.sort_by_key(|event| event.kind.priority());
+        let in_day = drive::runs_in_day(&self.events.events, self.now, EventKind::Ended);
+        let mut started = 0usize;
+        // Runs the day count gains: a free network or disk retry gains none,
+        // as `start_run` keeps its dead run out of the count.
+        let mut added = 0usize;
+        let mut waiting = 0usize;
+        for event in events {
+            let decision = self.decide(&event.key);
+            if decision == Decision::Skip {
+                continue;
+            }
+            let previous = self.events.events.get(&event.key);
+            let env_cause =
+                decision == Decision::Retry && self.last_run_cause(&event.key).is_some();
+            let backing_off = env_cause
+                && previous
+                    .is_some_and(|entry| self.now - entry.started_at < drive::NETWORK_BACKOFF_SECS);
+            if backing_off
+                || started >= event.kind.runs_per_pass()
+                || in_day + added >= event.kind.runs_per_day()
+            {
+                waiting += 1;
+                continue;
+            }
+            started += 1;
+            let free = env_cause
+                && previous.is_some_and(|entry| entry.network_retries < drive::NETWORK_RETRIES_MAX);
+            if !free {
+                added += 1;
+            }
+        }
+        waiting
+    }
+
+    /// Whether the over-the-cap line of `key` is new today. Said keys are
+    /// kept in `capped.txt` of the programme's own drive directory, one
+    /// `<key> <day>` per line, and the days gone by are dropped.
+    fn cap_line_is_new(&self, key: &str) -> bool {
+        let day = (self.now / 86_400).to_string();
+        let path = self.own_dir.join("capped.txt");
+        let before = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(error) => {
+                eprintln!("relais: could not read {}: {error}", path.display());
+                String::new()
+            }
+        };
+        let mut kept: Vec<&str> = before
+            .lines()
+            .filter(|line| line.rsplit_once(' ').is_some_and(|(_, said)| said == day))
+            .collect();
+        let line = format!("{key} {day}");
+        if kept.contains(&line.as_str()) {
+            return false;
+        }
+        if self.dry_run {
+            return true;
+        }
+        kept.push(&line);
+        let written = std::fs::create_dir_all(&self.own_dir)
+            .and_then(|()| greenlift_core::fsutil::write_atomic(&path, &kept.join("\n")));
+        if let Err(error) = written {
+            eprintln!("relais: could not write {}: {error}", path.display());
+        }
+        true
+    }
+
+    /// One model run per event, in the order ended, held, drained, relay and
+    /// waiting, then done. A kind's runs are at most its `runs_per_pass` and
+    /// `runs_per_day`: `done` runs have their own allowance.
     fn run_events(&mut self, repo_dir: &Path) -> Result<(), CliError> {
         let env = |name: &str| std::env::var(name).ok();
         let launcher = ClaudeCode::from_environment();
-        let mut started_now = 0usize;
-        for event in std::mem::take(&mut self.pending) {
+        let mut started_judgement = 0usize;
+        let mut started_done = 0usize;
+        let mut events = std::mem::take(&mut self.pending);
+        events.sort_by_key(|event| event.kind.priority());
+        for event in events {
             if (self.interrupted)() {
                 break;
             }
@@ -864,14 +955,22 @@ impl Pass<'_> {
             if decision == Decision::Retry && self.network_backoff(&event.key) {
                 continue;
             }
-            if started_now >= drive::RUNS_PER_PASS
-                || drive::runs_in_day(&self.events.events, self.now) >= drive::RUNS_PER_DAY
+            let started_now = if event.kind.small() {
+                started_done
+            } else {
+                started_judgement
+            };
+            if started_now >= event.kind.runs_per_pass()
+                || drive::runs_in_day(&self.events.events, self.now, event.kind)
+                    >= event.kind.runs_per_day()
             {
-                self.report.say(format!(
-                    "event {} {}: over the run cap",
-                    event.kind.word(),
-                    event.key
-                ));
+                if self.cap_line_is_new(&event.key) {
+                    self.report.say(format!(
+                        "event {} {}: over the run cap",
+                        event.kind.word(),
+                        event.key
+                    ));
+                }
                 continue;
             }
             let mut model = drive::model_for(event.kind, &env).map_err(model_error)?;
@@ -893,6 +992,13 @@ impl Pass<'_> {
                     event.kind.word(),
                     event.key
                 ));
+                // A dry run counts what it would start, so it says what a
+                // real pass does.
+                if event.kind.small() {
+                    started_done += 1;
+                } else {
+                    started_judgement += 1;
+                }
                 continue;
             }
             if decision == Decision::Retry {
@@ -903,7 +1009,11 @@ impl Pass<'_> {
                 ));
             }
             if self.start_run(&launcher, &event, decision, &model, repo_dir)? {
-                started_now += 1;
+                if event.kind.small() {
+                    started_done += 1;
+                } else {
+                    started_judgement += 1;
+                }
             }
         }
         Ok(())

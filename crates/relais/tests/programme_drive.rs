@@ -779,7 +779,7 @@ fn the_daily_cap_starts_no_run() {
     )
     .expect("dir");
     edit_store(&world, |store| {
-        for index in 0..20 {
+        for index in 0..60 {
             store["events"][format!("seed-{index}")] = serde_json::json!({
                 "session": format!("00000000-0000-4000-8000-{index:012}"),
                 "state": "started", "kind": "drained", "ticket": null,
@@ -791,8 +791,81 @@ fn the_daily_cap_starts_no_run() {
     let out = world.drive(&[]);
     let stdout = text(&out.stdout);
     assert!(stdout.contains("over the run cap"), "{stdout}");
-    assert!(!stdout.contains(" -> "), "{stdout}");
-    assert_eq!(world.runs(), "");
+    assert!(!stdout.contains(" -> opus"), "{stdout}");
+    assert!(!world.runs().contains("opus"), "{}", world.runs());
+}
+
+/// Seeds `count` started runs of `kind` that began now, so they fill a day's
+/// allowance without a process behind them.
+fn seed_runs(world: &World, kind: &str, count: usize) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs();
+    edit_store(world, |store| {
+        for index in 0..count {
+            store["events"][format!("seed-{kind}-{index}")] = serde_json::json!({
+                "session": format!("00000000-0000-4000-8000-{index:012}"),
+                "state": "started", "kind": kind, "ticket": null,
+                "started_at": now, "pid": null, "process_start": null,
+                "failed_said": true
+            });
+        }
+    });
+}
+
+#[test]
+fn a_pending_ended_event_over_the_cap_holds_back_every_launch() {
+    let world = World::new("holdback");
+    assert!(world.drive(&[]).status.success());
+    world.wait_for_results(3);
+    let map_dir = world.map_dir();
+    std::fs::write(map_dir.join("t5.md"), ticket("open", "", "Five")).expect("ticket");
+    git(&world.repo(), &["add", "docs/programmes/p/t5.md"]);
+    git(&world.repo(), &["commit", "-q", "-m", "t5"]);
+    git(&world.repo(), &["push", "-q", "origin", "main"]);
+    seed_runs(&world, "drained", 60);
+    let out = world.drive(&[]);
+    let stdout = text(&out.stdout);
+    assert!(
+        stdout.contains("held back launches: 2 ended/held ticket(s) wait for their event run"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("launched t5"), "{stdout}");
+    assert!(!stdout.contains("claimed t5"), "{stdout}");
+}
+
+#[test]
+fn done_runs_leave_the_judgement_allowance_and_ended_runs_go_first() {
+    let world = World::new("kinds");
+    assert!(world.drive(&[]).status.success());
+    world.wait_for_results(3);
+    let dry = text(&world.drive(&["--dry-run"]).stdout);
+    let at = |word: &str| {
+        dry.find(&format!("would run {word} "))
+            .unwrap_or_else(|| panic!("no {word} run in {dry}"))
+    };
+    assert!(at("ended") < at("held") && at("held") < at("done"), "{dry}");
+    // More than the judgement allowance: a single shared cap would stop them.
+    seed_runs(&world, "done", 65);
+    let out = world.drive(&[]);
+    assert!(out.status.success(), "{}", text(&out.stdout));
+    world.wait_for_runs(3);
+    let runs = world.runs();
+    assert!(runs.contains("\tended"), "{runs}");
+    assert!(runs.contains("\theld"), "{runs}");
+}
+
+#[test]
+fn the_run_cap_line_is_said_once_per_event_a_day() {
+    let world = World::new("capsay");
+    assert!(world.drive(&[]).status.success());
+    world.wait_for_results(3);
+    seed_runs(&world, "drained", 60);
+    let first = text(&world.drive(&[]).stdout);
+    assert!(first.contains("over the run cap"), "{first}");
+    let second = text(&world.drive(&[]).stdout);
+    assert!(!second.contains("over the run cap"), "{second}");
 }
 
 #[test]

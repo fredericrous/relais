@@ -1553,7 +1553,7 @@ mod tests {
             "A ticket session is never a subagent",
             "a model runs only for an event",
             "RELAIS_DRIVE_SMALL_MODEL",
-            "At most 3 model runs a pass and 20 a day per programme",
+            "At most 3 judgement runs a pass and 60 a day per programme",
             "`ticket_held`",
             "relais orchestrator stop",
             "Never enter plan mode while a drive runs",
