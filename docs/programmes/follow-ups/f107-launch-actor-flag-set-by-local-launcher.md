@@ -30,6 +30,11 @@ and of the `actor` field depend on the current meaning?
   (`args.actor`, the `--actor` flag, or a non-empty `RELAIS_LAUNCHER`).
 - The reader that uses it to decide the session's registry:
   `crates/relais/src/cli/programme/watch.rs:98`.
+- Other callers that branch on it, each of which changes behaviour for a
+  local `RELAIS_LAUNCHER` launch: `crates/relais/src/cli/programme/launch.rs:288`
+  (refuses a launch whose actor record is missing), `launch.rs:529` (skips the
+  local viewer when `actor` is set), and `crates/relais/src/cli/programme/launches.rs:89,105,449`
+  (liveness and heartbeat).
 - `LAUNCHER_ENV` in `crates/relais/src/programme/launch.rs` (line 38).
 
 ## Answer looks like
