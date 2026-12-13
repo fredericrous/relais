@@ -47,7 +47,7 @@ plan-id: p-01M9Q8FPVNHFQRSZQ3KZ4XRAB4
 ### Phase 1: flag, settle, resume, tests
 
 - [x] `STDOUT_FAILED`, `settle_stdout` in `crates/relais/src/cli/ctx.rs`; called in `main` of `crates/relais/src/cli/mod.rs`.
-- [x] `crates/relais/src/cli/resume.rs` on `out_line!`.
+- [x] `crates/relais/src/cli/resume.rs` on `out_line!` (two long report functions there carry a `holds-until` for the size gate).
 - [x] Exit-code table in `crates/relais/src/cli/outcome.rs`.
 - [x] Unit tests in `crates/relais/src/cli/ctx.rs` (flag set only on a real failure; `settle_with` table) and a Linux integration test in `crates/relais/tests/shared_state_cli.rs` with stdout on `/dev/full`.
 

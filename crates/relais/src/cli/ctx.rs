@@ -405,6 +405,8 @@ fn quiet_write(
         LineEnd::Bare => write!(out, "{args}"),
     }
     .and_then(|()| out.flush());
+    // The first failure decides: only it can set `failed`, so a closed pipe
+    // that ended the writes first masks a later ENOSPC (f109).
     if let Err(e) = wrote {
         let first = !ended.swap(true, Relaxed);
         if first && e.kind() != std::io::ErrorKind::BrokenPipe {
@@ -423,16 +425,25 @@ fn quiet_write(
 /// other outcome stands: it already says the command did not succeed, and
 /// the stderr line names the write (f109).
 pub(crate) fn settle_stdout(outcome: CliOutcome) -> CliOutcome {
-    settle_with(
-        outcome,
-        STDOUT_FAILED.load(std::sync::atomic::Ordering::Relaxed),
-    )
+    let delivery = if STDOUT_FAILED.load(std::sync::atomic::Ordering::Relaxed) {
+        StdoutDelivery::Truncated
+    } else {
+        StdoutDelivery::Whole
+    };
+    settle_with(outcome, delivery)
 }
 
-fn settle_with(outcome: CliOutcome, stdout_failed: bool) -> CliOutcome {
-    match outcome {
-        CliOutcome::Accepted if stdout_failed => CliOutcome::OperationalFailure,
-        other => other,
+/// Whether the reader got every byte the command wrote to stdout.
+#[derive(Clone, Copy)]
+enum StdoutDelivery {
+    Whole,
+    Truncated,
+}
+
+fn settle_with(outcome: CliOutcome, delivery: StdoutDelivery) -> CliOutcome {
+    match (outcome, delivery) {
+        (CliOutcome::Accepted, StdoutDelivery::Truncated) => CliOutcome::OperationalFailure,
+        (other, _) => other,
     }
 }
 
@@ -1104,18 +1115,18 @@ mod home_drift_warning_tests {
 
         #[test]
         fn a_failed_stdout_turns_only_accepted_into_an_operational_failure() {
-            use super::super::super::outcome::CliOutcome;
-            use super::super::settle_with;
+            use super::super::{settle_with, StdoutDelivery};
+            use crate::cli::outcome::CliOutcome;
             assert_eq!(
-                settle_with(CliOutcome::Accepted, true),
+                settle_with(CliOutcome::Accepted, StdoutDelivery::Truncated),
                 CliOutcome::OperationalFailure
             );
             assert_eq!(
-                settle_with(CliOutcome::Accepted, false),
+                settle_with(CliOutcome::Accepted, StdoutDelivery::Whole),
                 CliOutcome::Accepted
             );
             assert_eq!(
-                settle_with(CliOutcome::NeedsDecision, true),
+                settle_with(CliOutcome::NeedsDecision, StdoutDelivery::Truncated),
                 CliOutcome::NeedsDecision,
                 "a code that already says it did not succeed stands"
             );
@@ -1160,6 +1171,7 @@ mod home_drift_warning_tests {
             );
             assert_eq!(String::from_utf8(err).expect("utf8").lines().count(), 1);
             assert!(ended.load(Ordering::Relaxed));
+            assert!(failed.load(Ordering::Relaxed));
         }
     }
 

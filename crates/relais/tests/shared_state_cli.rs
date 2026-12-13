@@ -784,6 +784,7 @@ fn text_and_native_output_into_a_closed_pipe_exits_quietly() {
             "--ledger",
             "/nonexistent/relais-f101/ledger.jsonl",
         ][..],
+        &["resume", "--prune-runs"][..],
     ] {
         let (reader, writer) = std::io::pipe().expect("a pipe");
         drop(reader);
@@ -813,11 +814,20 @@ fn a_full_stdout_exits_one_with_one_stderr_line() {
             "--ledger",
             "/nonexistent/relais-f109/ledger.jsonl",
         ][..],
+        &["resume", "--prune-runs"][..],
     ] {
         let full = std::fs::OpenOptions::new()
             .write(true)
             .open("/dev/full")
             .expect("/dev/full");
+        // The control: the same command on a normal stdout ends 0, so the 1
+        // below can only come from the failed write.
+        let ok = scratch
+            .command_in(BIN, &repo_root())
+            .args(args)
+            .output()
+            .expect("relais runs");
+        assert_eq!(ok.status.code(), Some(0), "{args:?}: {ok:?}");
         let out = scratch
             .command_in(BIN, &repo_root())
             .args(args)

@@ -776,7 +776,7 @@ pub(crate) fn retire_in_place(
     })
 }
 
-// holds-until: 2027-01-06 — one report with its steps; splitting it is its own refactor
+// holds-until: 2027-01-06 — function length over the greenspotter-size limit of 100 lines; splitting this report is its own refactor
 /// [`retire_in_place`] with its report lines handed to `say`, so `relais
 /// decide` can fold them into its own answer instead of printing them.
 pub(crate) fn retire_in_place_saying(
@@ -942,7 +942,7 @@ impl Prune {
     }
 }
 
-// holds-until: 2027-01-06 — a long text report; splitting it is its own refactor
+// holds-until: 2027-01-06 — function length over the greenspotter-size limit of 100 lines; splitting this report is its own refactor
 /// `relais resume --prune-runs [<days>] [--write]`: list the run
 /// directories old enough to go (30 days by default), with the ledger's
 /// verdict on each and the evidence rows deleting it would leave
