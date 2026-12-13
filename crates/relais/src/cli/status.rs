@@ -1,6 +1,7 @@
 //! `relais status` and `relais explain`.
 
 use super::ctx::{home_drift_lines, open_ledger};
+use super::ctx::{out_line, out_text};
 use super::outcome::operational;
 use super::outcome::CliError;
 use super::outcome::CliOutcome;
@@ -54,7 +55,7 @@ pub(crate) fn listed_intents(ledger: &Ledger) -> Vec<greenlift_ledger::Successor
 /// One line per listed intent, for `status` and `resume`.
 pub(crate) fn print_pending_intents(ledger: &Ledger) {
     for intent in listed_intents(ledger) {
-        println!(
+        out_line!(
             "pending successor intent {} (decided run {}, {}): launch with `relais run --intent {}`",
             intent.intent_id,
             intent.predecessor,
@@ -62,7 +63,7 @@ pub(crate) fn print_pending_intents(ledger: &Ledger) {
             intent.intent_id
         );
         if let (Some(refusal), Some(retry)) = (&intent.refusal, intent.retry_after()) {
-            println!("  last launch refused: {refusal} (retry after {retry})");
+            out_line!("  last launch refused: {refusal} (retry after {retry})");
         }
     }
 }
@@ -114,9 +115,9 @@ pub(crate) fn status_command(run_id: Option<&str>) -> Result<CliOutcome, CliErro
                 report::runs_report(&ledger, "2000-01-01T00:00:00+00:00", None),
                 "status",
             )?;
-            print!("{}", report.render());
+            out_text!("{}", report.render());
             for fence in worker_fences_here() {
-                println!("{fence}");
+                out_line!("{fence}");
             }
             print_pending_intents(&ledger);
             Ok(CliOutcome::Accepted)
@@ -128,12 +129,12 @@ pub(crate) fn status_command(run_id: Option<&str>) -> Result<CliOutcome, CliErro
             };
             let cost = operational(ledger.run_cost(&run_id), "status")?;
             let attempts = operational(ledger.attempt_count(&run_id), "status")?;
-            println!("{run_id}: {state} (attempts: {attempts}, cost: {cost})");
+            out_line!("{run_id}: {state} (attempts: {attempts}, cost: {cost})");
             for line in home_drift_lines(&ledger, &run_id) {
-                println!("{line}");
+                out_line!("{line}");
             }
             if let Some(fence) = worker_fence_of_run(&ledger, &run_id) {
-                println!("{fence}");
+                out_line!("{fence}");
             }
             print_pending_intents(&ledger);
             Ok(CliOutcome::Accepted)
@@ -153,16 +154,16 @@ pub(crate) fn explain_command(run_id: &str) -> Result<CliOutcome, CliError> {
     let run_dir = paths::runs_dir().map_err(CliError::Home)?.join(run_id);
     let route_file = run_dir.join("route.txt");
     match std::fs::read_to_string(&route_file) {
-        Ok(route) => print!("{route}"),
+        Ok(route) => out_text!("{route}"),
         // The route note is written per run and is not part of the
         // ledger: an older run, or one that never got that far, simply
         // has none.
-        Err(_) => println!("(no route note was recorded for this run)"),
+        Err(_) => out_line!("(no route note was recorded for this run)"),
     }
-    println!("run: {run_id}");
-    println!("artifacts: {}", run_dir.display());
+    out_line!("run: {run_id}");
+    out_line!("artifacts: {}", run_dir.display());
     for transition in &transitions {
-        println!(
+        out_line!(
             "  {} -> {} ({})",
             transition
                 .from_state
@@ -177,17 +178,17 @@ pub(crate) fn explain_command(run_id: &str) -> Result<CliOutcome, CliError> {
             .and_then(|detail| detail.get("detail"))
             .and_then(|value| value.as_str())
         {
-            println!("      {detail}");
+            out_line!("      {detail}");
         }
     }
     for line in home_drift_lines(&ledger, &run) {
-        println!("{line}");
+        out_line!("{line}");
     }
     let children = operational(ledger.child_runs(&run), "explain")?;
     if !children.is_empty() {
-        println!("work packages (SPEC §19; each a run of its own, costed into this one):");
+        out_line!("work packages (SPEC §19; each a run of its own, costed into this one):");
         for child in &children {
-            println!(
+            out_line!(
                 "  {}: {} {} (attempts: {}, cost: {})",
                 child.package,
                 child.run,
@@ -203,7 +204,7 @@ pub(crate) fn explain_command(run_id: &str) -> Result<CliOutcome, CliError> {
             .zip(decision.resolved_at.as_deref())
             .zip(decision.actor.as_deref());
         if let Some(((resolution, resolved_at), actor)) = resolved {
-            println!(
+            out_line!(
                 "decision: {} ({}) -> {} by {actor} at {resolved_at} (waited {}s){}",
                 decision.raised_state,
                 decision.raised_reason,
@@ -216,7 +217,7 @@ pub(crate) fn explain_command(run_id: &str) -> Result<CliOutcome, CliError> {
                     .unwrap_or_default()
             );
         } else {
-            println!(
+            out_line!(
                 "decision: open since {} ({}: {}), waiting {}s",
                 decision.raised_at,
                 decision.raised_state,
@@ -227,9 +228,9 @@ pub(crate) fn explain_command(run_id: &str) -> Result<CliOutcome, CliError> {
     }
     let cost = operational(ledger.run_cost(&run), "explain")?;
     let completeness = operational(ledger.run_cost_completeness(&run), "explain")?;
-    println!("cost: {}", report::cost_line(cost, completeness));
+    out_line!("cost: {}", report::cost_line(cost, completeness));
     if let Some((receipt, _hash)) = operational(ledger.receipt(&run), "explain")? {
-        println!(
+        out_line!(
             "receipt: candidate {} ({} attempt(s), [{}])",
             receipt["candidate_sha"].as_str().unwrap_or("?"),
             receipt["attempts"].as_i64().unwrap_or(0),
@@ -248,7 +249,7 @@ pub(crate) fn explain_command(run_id: &str) -> Result<CliOutcome, CliError> {
     // feedback must not hide an earlier run's outcome when THAT run is
     // the one being explained (SPEC §20, issue #98).
     if let Some(stored) = operational(ledger.outcome_of_run(&run), "explain")? {
-        println!(
+        out_line!(
             "outcome: {}{}",
             stored.outcome.kind.as_str(),
             stored
@@ -262,19 +263,19 @@ pub(crate) fn explain_command(run_id: &str) -> Result<CliOutcome, CliError> {
     }
     let evidence = operational(ledger.evidence(&run), "explain")?;
     if !evidence.is_empty() {
-        println!("evidence:");
+        out_line!("evidence:");
         for row in &evidence {
             // Read through the typed row, not the positional tuple this
             // replaced — a caller here cannot print the kind where it
             // meant to print the path.
-            print!("  {}: {}", row.kind, row.path);
+            out_text!("  {}: {}", row.kind, row.path);
             if let Some(tool) = &row.tool {
-                print!(" via {tool}");
+                out_text!(" via {tool}");
             }
             if let Some(criterion_id) = &row.criterion_id {
-                print!(" for {criterion_id}");
+                out_text!(" for {criterion_id}");
             }
-            println!();
+            out_line!();
         }
     }
     Ok(CliOutcome::Accepted)
