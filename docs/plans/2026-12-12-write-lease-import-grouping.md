@@ -2,7 +2,7 @@
 status: done
 branch: prog/follow-ups/f103-write-lease-import-grouping
 repos: [relais]
-ticket: relais:follow-ups/f103-write-lease-import-grouping
+ticket: relais:follow-ups/f109-write-lease-import-grouping
 plan-id: p-01M9P2JAHW4NVJ7TNJJD0DPJT9
 ---
 # Group the imports in write_lease.rs like its siblings
@@ -39,7 +39,7 @@ match them.
 ## Phases
 
 - Phase 1 — `crates/greenlift-admission/src/admission/write_lease.rs` (the
-  import block) and `docs/programmes/follow-ups/f103-write-lease-import-grouping.md`
+  import block) and `docs/programmes/follow-ups/f109-write-lease-import-grouping.md`
   (the Resolution and status).
 
 ## Verification
