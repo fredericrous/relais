@@ -174,6 +174,13 @@ impl ExitRead {
             Self::NoShell | Self::Gone | Self::TimedOut => None,
         }
     }
+
+    /// Whether a status was expected and never came, so a report is said to
+    /// be unchecked. `NoShell` is not: no shell here can write a status, so
+    /// `wait` stays silent for it.
+    pub fn is_unchecked(self) -> bool {
+        matches!(self, Self::Gone | Self::TimedOut)
+    }
 }
 
 /// The exit status of `record`'s session, waited for. A session writes its
@@ -955,6 +962,9 @@ mod tests {
         let start = Instant::now();
         let read = await_exit(&dir, &record(Some(1)), QUICK, 1_000, || {});
         assert_eq!(read, ExitRead::NoShell);
+        assert!(!read.is_unchecked(), "no shell is silent, not unchecked");
+        assert!(ExitRead::Gone.is_unchecked() && ExitRead::TimedOut.is_unchecked());
+        assert!(!ExitRead::Status(0).is_unchecked());
         assert!(start.elapsed() < QUICK.grace, "{:?}", start.elapsed());
     }
 

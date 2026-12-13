@@ -366,9 +366,10 @@ fn exit_status(
     let why = match read {
         record::ExitRead::Gone => "it ended without one".to_string(),
         record::ExitRead::TimedOut => format!("it still ran after {} s", EXIT_SETTLE.as_secs()),
+        // `NoShell`: no shell here writes a status, so nothing is said.
         record::ExitRead::Status(_) | record::ExitRead::NoShell => String::new(),
     };
-    if !why.is_empty() && report.is_some() {
+    if read.is_unchecked() && report.is_some() {
         eprintln!(
             "relais: warning: no exit status for session {session} ({why}); its report is unchecked"
         );

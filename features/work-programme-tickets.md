@@ -155,7 +155,7 @@ code:
 - A claim of the calling session's own is also recorded in greenbelay's owner store when greenbelay is installed; nothing greenbelay answers changes the claim's exit status.
 - A launched ticket session holds the ticket's claim, and keeps it when the launcher stops waiting.
 - The launch brief tells a ticket session that, when the ticket changes code or config, the first commit is the plan `docs/plans/<date>-<slug>.md` with the ticket's filled `ticket: <repo>:<slug>/<id>` key in its front matter, and that the push guards recognise the ticket only by it; the brief test `the_brief_names_the_ticket_both_sessions_and_the_last_line` asserts that sentence and that no key is left unfilled.
-- A waited-on session's report is printed with its exit status once the status is written, for a bounded time; a report left without a status is said to be unchecked.
+- A waited-on session's report is printed with its exit status once the status is written, for a bounded time; a report left without a status, because the session ended without one or still ran at the bound, is said to be unchecked; a session with no detaching shell to write a status (a remote session, a non-Unix host) is not waited on and nothing is said for it.
 - A launch on a paused map starts nothing and releases only the driver's own claim on the ticket.
 - A dead session's claims are freed only on request, as its SessionEnd would.
 - The check lists every problem in a map and its tickets, each with its file.
