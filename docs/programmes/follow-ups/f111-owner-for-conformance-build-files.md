@@ -26,10 +26,9 @@ gist: the conformance build files stay unowned in the feature map; CI and `make 
 
 No owner entry. A feature is an ability (one actor, one moment, one verb), and
 `crates/relais/Cargo.toml`, `Makefile` and `.github/workflows/ci.yaml` are not
-one: they are build files every change passes through. Listing them under a
-feature's `code:` would make that feature match nearly every pull request, which
-fills the 8-feature cap of the `# Features for the changed paths` block and
-trips `code-overlap` against the features that own the sources. A feature for
+one: they are build files. Listing them under a
+feature's `code:` would add a non-ability feature to the block of every pull request
+that touches a dependency, make or CI file, using one of its 8 slots. A feature for
 "build the conformance kit" would have only a Cargo feature line and two
 commands as its Rules, which are design choices, not caller-visible outcomes
 (`harness.feature-map`, ADR-0099).
@@ -37,7 +36,7 @@ commands as its Rules, which are design choices, not caller-visible outcomes
 The break the review feared is caught already. The `conformance` check runs in
 `make lint` and in CI's `lint` job, so a change to any of the three files that
 breaks the external client's build fails there before merge. The `[features]`
-comment in `crates/relais/Cargo.toml` and the step name in `ci.yaml` and
-`Makefile` each point at the other two. f78 added them for this.
+comment in `crates/relais/Cargo.toml`, the Makefile `lint:` lines and the CI
+`lint` step each point at the other two. f78 added them for this.
 
 decided-by: agent (ADR-0080); reopen: set status = "open" in docs/programmes/follow-ups/f111-owner-for-conformance-build-files.md
