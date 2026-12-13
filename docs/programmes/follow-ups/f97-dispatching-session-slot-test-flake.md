@@ -65,22 +65,31 @@ miss) is unchanged.
 
 After: 0 red of 16 in two runs of the harness (the only red is
 `cargo_pins_the_host_slot_for_tests`, red in every direct run by design, f48).
-2026-12-13, rebased on origin/main: 16 of 16 `ok` before the real-time pause,
-and 12 of 12 `ok` after it. That second run was stopped at 20 min with the
-host's load average near 560. With the move withheld (gate forced false), the
-test fails without hanging: `the moved job is granted: Exhausted(Total); …
-wire: {… "position":2, … "behind":"other: …"}`. `cargo clippy -p
-greenlift-verify --tests` is clean.
+2026-12-13, rebased on origin/main, a third and fourth run under the harness
+below. 16 of 16 `ok` before the real-time pause. 16 of 16 `ok` on the pushed
+commit, after it (rc 0, runs of 118-274 s each at a load average of 60-100).
+A 12-run pass at a load average near 560 was 12 of 12 `ok` before it was
+stopped at 20 min. With the move withheld (gate forced false), the test fails
+without hanging: `the moved job is granted: Exhausted(Total); … wire: {…
+"position":2, … "behind":"other: …"}`. `cargo test -p greenlift-verify --lib
+-- verify::heavy` is green, and `cargo clippy -p greenlift-verify --tests` is
+clean.
 
 ```bash
-# usage: repro.sh <test binary> <runs> <parallel> <filter>; test binary from
-# `cargo test -p greenlift-verify --lib --no-run`; kill the `yes` jobs after
-B=$1; N=${2:-24}; P=${3:-4}; FILTER=${4:-verify::heavy}
-out=$(mktemp -d /tmp/f97.XXXX); pids=()
+#!/bin/bash
+# usage: repro.sh <test binary> [runs] [parallel] [filter] [test]; the binary
+# is from `cargo test -p greenlift-verify --lib --no-run`.
+# exits 0 only when <test> reads `ok` in every run's log
+B=$1; N=${2:-16}; P=${3:-4}; FILTER=${4:-verify::heavy}
+T=${5:-the_dispatching_session_moves_its_relais_job_ahead_and_no_other_can}
+out=$(mktemp -d /tmp/f97.XXXX); echo "logs in $out" >&2; pids=()
+trap 'kill "${pids[@]}" 2>/dev/null' EXIT
+trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
 for _ in 1 2 3 4 5 6; do yes >/dev/null & pids+=($!); done
-trap 'kill "${pids[@]}" 2>/dev/null' EXIT INT TERM HUP
-seq 1 "$N" | xargs -P "$P" -I{} bash -c "\"$B\" $FILTER > $out/run{}.log 2>&1"
-echo "logs in $out"
+seq 1 "$N" | xargs -P "$P" -I{} \
+  bash -c '"$1" "$2" >"$3/run$4.log" 2>&1' _ "$B" "$FILTER" "$out" {}
 grep -h "^test .*FAILED" "$out"/*.log | sort | uniq -c
-! grep -qh "^test .*FAILED" "$out"/*.log   # exit 1 when any run is red
+ok=$(grep -l "$T \.\.\. ok" "$out"/*.log | wc -l | tr -d ' ')
+echo "$T: $ok of $N ok"
+[ "$ok" -eq "$N" ]
 ```
