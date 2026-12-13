@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -24,3 +24,9 @@ Should an empty stdout with a successful exit status read as `Ok(Value::Null)`, 
 ## Answer looks like
 
 A test in which a fake herdr exits 0 with empty stdout on `pane run`: `open` returns the pane id, no skip stamp and no pending entry are written, and nothing reaches the watch log. A non-zero exit with empty stdout is still an error. Then a live tick launch on the new release opens its pane with no `answered no JSON` line in `watch/actions.log`.
+
+## Resolution
+
+gist: an empty herdr answer with a successful exit reads as Ok(Null) in Cli::call; a failing exit stays an error.
+
+Yes to both: the check sits before the JSON parse, so every herdr subcommand is covered alike. Non-empty non-JSON stays an error. Tests: exit 0 empty, exit 1 empty, non-JSON. Live tick check on the next release is left to the driver.
