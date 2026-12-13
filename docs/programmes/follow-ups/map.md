@@ -175,14 +175,18 @@ ticket here until it is resolved or moved into a programme of its own.
   release clears RUSTSEC-2026-0543 (unmaintained, all versions affected);
   `.cargo/audit.toml` ignores it by id until 2027-03-10. Follow-ups: f93
   (the expiry), f94 (four yanked crates), amont f57 (the audit record key).
-- [f103](f103-write-lease-import-grouping.md) (2026-12-12, closed 2026-12-12,
+- [f110](f110-write-lease-import-grouping.md) (was f103; 2026-12-12, closed 2026-12-12,
   #919): `write_lease.rs` has one sorted `std` import group, like its
   sibling child modules. No behaviour change; the `.0` access is untouched.
+- [f70](f70-ticket-demand-wait-measure.md) (2026-12-13, closed, #930): the
+  ticket wait cannot be measured from retained data (no per-pass capacity
+  answers, no claim-time pair), so ADR-0017 stays unchanged, with no evidence
+  either way. Filed f109 to record the answers and rerun the measure.
 - [f104](f104-drive-rs-functions-over-100-lines.md) (2026-12-12, closed 2026-12-13,
   #931): `pass`, `start_run` and `drive_with` in `drive.rs` are cut under 100
   lines by pure extraction (`skip_reason`, `next_attempt`, `start_failed`,
-  `finish`), order of effects unchanged. Follow-ups: f109 (the planned
-  old/new binary diff was not run), f110 (no test pins the `disk_low` suffix
+  `finish`), order of effects unchanged. Follow-ups: f112 (the planned
+  old/new binary diff was not run), f113 (no test pins the `disk_low` suffix
   of `start_failed`).
 
 ## Handoff
