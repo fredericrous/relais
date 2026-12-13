@@ -200,6 +200,14 @@ ticket here until it is resolved or moved into a programme of its own.
   tick check is f138.
 - [f88](f88-size-tree-gate-on-untouched-files.md) (2026-12-12, closed, #868): waive, do not change the gate. The `size --tree` findings on main's own tree are 13 package groups, answered by `holds-until: 2027-03-31` waivers on each group's entry file; the file ratchet and staged growth are unchanged. The waiver renewal is f149 and the growth case is f150.
 
+- [f97](f97-dispatching-session-slot-test-flake.md) (2026-12-13, closed, #926): the
+  dispatching-session host-slot test raced a poll that missed the admission
+  lock and announced place 0. The test now acts only on lines naming a holder;
+  16 of 16 runs pass under f54's harness. Production's placeholder 0 is filed as
+  f156; the greenspotter-cli-probe pre-push timeout as f157. Duplicate ids that
+  `programme check` reported renumbered (the later file of each pair): f140,
+  f141, f142, f143 and f144 to f151-f155.
+
 ## Handoff
 
 2026-12-11, drive stopped (nothing running; left: f83 ready, then f82, f85
