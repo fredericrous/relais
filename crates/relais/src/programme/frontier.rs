@@ -251,6 +251,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_held_standing_is_not_ready() {
+        assert!(!is_ready(&Standing::Held("x".into())));
+        assert!(is_ready(&Standing::Frontier));
+    }
+
+    #[test]
     fn an_age_is_written_in_its_largest_whole_unit() {
         assert_eq!(format_age(0), "0m");
         assert_eq!(format_age(300), "5m");

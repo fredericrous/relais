@@ -239,7 +239,7 @@ fn view_store() -> Option<claim::Store> {
 
 /// The stderr line for a ticket its `## Handoff` holds: the reason's first
 /// line, without control characters, at most 50 characters.
-fn held_line(id: &str, reason: &str) -> String {
+fn handoff_held_line(id: &str, reason: &str) -> String {
     const LIMIT: usize = 50;
     let first: String = reason
         .lines()
@@ -315,6 +315,7 @@ fn counts_json(counts: &Counts) -> Value {
         "frontier": counts.frontier,
         "blocked": counts.blocked,
         "in_flight": counts.in_flight,
+        "held": counts.held,
         "closed": counts.closed,
         "out_of_scope": counts.out_of_scope,
     })
@@ -360,7 +361,7 @@ pub(crate) fn frontier_command(
     order_frontier(&mut shown, |(ticket, _)| ticket.due);
     for ticket in programme.tickets.values() {
         if let Standing::Held(reason) = &standings[&ticket.id] {
-            eprintln!("{}", held_line(&ticket.id, reason));
+            eprintln!("{}", handoff_held_line(&ticket.id, reason));
         }
     }
     if let (true, Some(held)) = (shown.is_empty(), &paused) {
@@ -368,8 +369,8 @@ pub(crate) fn frontier_command(
     } else if shown.is_empty() {
         let counts = analysis::counts(&standings);
         eprintln!(
-            "no open ticket is ready: {} blocked, {} in flight",
-            counts.blocked, counts.in_flight
+            "no open ticket is ready: {} blocked, {} in flight, {} held",
+            counts.blocked, counts.in_flight, counts.held
         );
         eprintln!("next: relais programme show {}", dir.display());
     }
@@ -440,6 +441,14 @@ pub(crate) fn show_command(
         .values()
         .filter_map(|t| tip_of(&standings[&t.id], now).map(|tip| (t, tip)))
         .collect();
+    let held: Vec<(&Ticket, &String)> = programme
+        .tickets
+        .values()
+        .filter_map(|t| match &standings[&t.id] {
+            Standing::Held(reason) => Some((t, reason)),
+            _ => None,
+        })
+        .collect();
     let (decisions, map_notes) = decisions_view(&programme);
     let out = match format {
         Format::Json => format!(
@@ -450,6 +459,9 @@ pub(crate) fn show_command(
                 "counts": counts_json(&counts),
                 "blocked": blocked.iter().map(|(t, by)| json!({
                     "id": t.id, "name": t.name, "blocked_by": by,
+                })).collect::<Vec<_>>(),
+                "held": held.iter().map(|(t, reason)| json!({
+                    "id": t.id, "name": t.name, "reason": reason,
                 })).collect::<Vec<_>>(),
                 "in_flight": in_flight.iter().map(|(t, tip)| json!({
                     "id": t.id, "name": t.name,
@@ -476,11 +488,12 @@ pub(crate) fn show_command(
                 found.source.label()
             );
             text.push_str(&format!(
-                "open {} (frontier {}, blocked {}, in flight {}), closed {}, out of scope {}\n",
+                "open {} (frontier {}, blocked {}, in flight {}, held {}), closed {}, out of scope {}\n",
                 counts.open,
                 counts.frontier,
                 counts.blocked,
                 counts.in_flight,
+                counts.held,
                 counts.closed,
                 counts.out_of_scope
             ));
@@ -493,6 +506,12 @@ pub(crate) fn show_command(
                         ticket.id,
                         by.join(", ")
                     ));
+                }
+            }
+            if !held.is_empty() {
+                text.push_str("\nHeld (handoff)\n");
+                for (ticket, reason) in &held {
+                    text.push_str(&format!("  {}\n", handoff_held_line(&ticket.id, reason)));
                 }
             }
             if !in_flight.is_empty() {
@@ -2410,11 +2429,11 @@ mod tests {
     #[test]
     fn a_held_line_is_one_short_clean_line() {
         assert_eq!(
-            super::held_line("t1", "wait\nmore"),
+            super::handoff_held_line("t1", "wait\nmore"),
             "t1 held (handoff): wait"
         );
         let long = "é".repeat(80);
-        let line = super::held_line("t1", &long);
+        let line = super::handoff_held_line("t1", &long);
         assert!(line.ends_with("...") && line.chars().count() < 80);
     }
 

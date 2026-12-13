@@ -89,11 +89,9 @@ fn look_at_scan(lines: &[&str], body: &[(usize, &str)]) -> (Option<(usize, Strin
     (temporary, before_count)
 }
 
-/// The decision a `## Resolution` states in one line: its first non-empty
-/// `gist: <text>` line, else its first non-empty line that does not start
-/// `decided-by:`. `body` is the ticket's lines outside fences.
 /// The reason on a `held:` line under the ticket's `## Handoff`: a hold the
-/// frontier honours until the line is removed.
+/// frontier honours until the line is removed. The line starts with `held:`
+/// (no list marker).
 fn handoff_held(body: &[(usize, &str)]) -> Option<String> {
     let start = body
         .iter()
@@ -110,6 +108,9 @@ fn handoff_held(body: &[(usize, &str)]) -> Option<String> {
         })
 }
 
+/// The decision a `## Resolution` states in one line: its first non-empty
+/// `gist: <text>` line, else its first non-empty line that does not start
+/// `decided-by:`. `body` is the ticket's lines outside fences.
 fn resolution_gist(body: &[(usize, &str)]) -> Option<String> {
     let start = body
         .iter()

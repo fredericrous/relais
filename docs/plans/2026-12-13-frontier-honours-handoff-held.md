@@ -40,7 +40,7 @@ ticket's own `## Handoff` keep it off the frontier.
 - `analysis.rs`: an open, unblocked, unclaimed ticket with `handoff_held`
   stands as the new `Standing::Held(reason)`, not `Frontier`; every exhaustive
   match (`counts`, `relations`, `frontier::ready`, and the matches in
-  `cli/programme.rs`, `cli/native.rs`, `cli/coordinator.rs`) treats it as not
+  `cli/programme.rs`) treats it as not
   ready. `Counts` gains a `held` field, and `open` = frontier + blocked + in_flight +
   held, so totals still add up. `StatusView` in `cli/programme.rs` gains a
   `Held` variant (serialized `"held"`), covered by a `status --json` test;
@@ -67,7 +67,7 @@ ticket's own `## Handoff` keep it off the frontier.
   `crates/relais/src/programme/model.rs`,
   `crates/relais/src/programme/analysis.rs`,
   `crates/relais/src/programme/frontier.rs`, `crates/relais/src/cli/programme.rs`,
-  `crates/relais/src/cli/native.rs`, `crates/relais/src/cli/coordinator.rs` and
+  and
   `docs/programmes/follow-ups/f106-frontier-ignores-handoff-held.md`.
 
 ## Verification
