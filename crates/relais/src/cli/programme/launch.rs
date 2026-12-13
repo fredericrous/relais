@@ -66,8 +66,8 @@ struct Target<'a> {
     reclaim: String,
     /// The session runs in a cluster actor.
     actor: bool,
-    /// The driver's claim's last refresh, set by `drivers_claim` when it
-    /// finds the claim (f109).
+    /// The driver's claim's last refresh, read from the claim
+    /// `drivers_claim` found (f109).
     claimed_at: Option<i64>,
 }
 
@@ -279,8 +279,9 @@ pub(crate) fn launch_command(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliErr
                 .is_some_and(|value| !value.is_empty()),
         claimed_at: None,
     };
-    if let Some(refused) = drivers_claim(&mut target, now)? {
-        return Ok(refused);
+    match drivers_claim(&target, now)? {
+        Ok(since) => target.claimed_at = Some(since),
+        Err(refused) => return Ok(refused),
     }
     let session_id = session::new_session_id().map_err(|cause| CliError::Operational {
         operation: "programme launch: a session id",
@@ -423,7 +424,7 @@ enum Completion {
 
 /// `None` when the ticket's live claim is the driver's `work` claim; else
 /// the refusal, already said on stderr.
-fn drivers_claim(target: &mut Target<'_>, now: i64) -> Result<Option<CliOutcome>, CliError> {
+fn drivers_claim(target: &Target<'_>, now: i64) -> Result<Result<i64, CliOutcome>, CliError> {
     let holder = match target.store.lock(&target.state.key, claim::LOCK_WAIT, now) {
         Ok(_lock) => {
             let holds = target
@@ -434,21 +435,18 @@ fn drivers_claim(target: &mut Target<'_>, now: i64) -> Result<Option<CliOutcome>
                 .get(target.id)
                 .map(|hold| (hold.holder.clone(), hold.since))
         }
-        Err(error) => return claim_outcome(error, &target.retry).map(Some),
+        Err(error) => return claim_outcome(error, &target.retry).map(Err),
     };
     Ok(match holder {
-        None => Some(target.not_claimed()),
+        None => Err(target.not_claimed()),
         Some((
             claim::Holder::Session {
                 id: holder,
                 kind: claim::Kind::Work,
             },
             since,
-        )) if holder == target.driver => {
-            target.claimed_at = Some(since);
-            None
-        }
-        Some((other, _)) => Some(target.held_by(&holder_label(&other))),
+        )) if holder == target.driver => Ok(since),
+        Some((other, _)) => Err(target.held_by(&holder_label(&other))),
     })
 }
 

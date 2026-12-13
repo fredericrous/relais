@@ -2250,13 +2250,24 @@ mod tests {
         relais.calls.into_inner()
     }
 
+    #[derive(PartialEq)]
+    enum PassMode {
+        Live,
+        DryRun,
+    }
+
     /// Runs `start_ready` for two ready tickets against `Recording` (capacity
     /// answers free 5) with `pass.log` in `own_dir`; the file's text.
-    fn pass_log_after_start_ready(dry_run: bool) -> String {
+    fn pass_log_after_start_ready(mode: PassMode) -> String {
         let relais = Recording {
             launches: String::new(),
             calls: RefCell::new(Vec::new()),
         };
+        pass_log_with(&relais, mode).1
+    }
+
+    /// `start_ready`'s result and the `pass.log` text, against `relais`.
+    fn pass_log_with(relais: &dyn Relais, mode: PassMode) -> (Result<(), CliError>, String) {
         let interrupted = || false;
         let mut report = Report::default();
         let gate = relais::programme::gitgate::Gate::new(1);
@@ -2265,8 +2276,8 @@ mod tests {
             gate: &gate,
             repo: "alpha".to_string(),
             slug: "p",
-            dry_run,
-            relais: &relais,
+            dry_run: mode == PassMode::DryRun,
+            relais,
             interrupted: &interrupted,
             state_dir: PathBuf::new(),
             own_dir: own_dir.to_path_buf(),
@@ -2292,19 +2303,49 @@ mod tests {
             budget: PassBudget::default(),
             report: &mut report,
         };
-        pass.start_ready().expect("the pass runs");
-        std::fs::read_to_string(own_dir.join("pass.log")).unwrap_or_default()
+        let result = pass.start_ready();
+        (
+            result,
+            std::fs::read_to_string(own_dir.join("pass.log")).unwrap_or_default(),
+        )
+    }
+
+    /// A relais whose `claim` cannot run: the capacity answer still comes.
+    struct ClaimFails;
+
+    impl Relais for ClaimFails {
+        fn run(&self, args: &[String]) -> std::io::Result<Ran> {
+            match args.get(1).map(String::as_str) {
+                Some("claim") => Err(std::io::Error::other("no relais")),
+                _ => Ok(Ran {
+                    code: 0,
+                    stdout: r#"{"free":2}"#.to_string(),
+                    stderr: String::new(),
+                }),
+            }
+        }
+    }
+
+    #[test]
+    fn a_failing_launch_still_logs_the_capacity_answer() {
+        let (result, log) = pass_log_with(&ClaimFails, PassMode::Live);
+        assert!(result.is_err());
+        assert!(
+            log.lines()
+                .any(|line| line.ends_with("capacity ready=2 free=2 demand=0 cushion=0 launched=0")),
+            "{log}"
+        );
     }
 
     #[test]
     fn a_live_pass_logs_its_capacity_answer_and_a_dry_run_does_not() {
-        let log = pass_log_after_start_ready(false);
+        let log = pass_log_after_start_ready(PassMode::Live);
         assert!(
             log.lines()
                 .any(|line| line.ends_with("capacity ready=2 free=5 demand=0 cushion=0 launched=2")),
             "{log}"
         );
-        assert_eq!(pass_log_after_start_ready(true), "");
+        assert_eq!(pass_log_after_start_ready(PassMode::DryRun), "");
     }
 
     #[test]
