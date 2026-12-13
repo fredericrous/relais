@@ -1832,6 +1832,10 @@ pub(crate) fn main() {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| dispatch(cli.command)));
     let outcome = match dispatched {
         Ok(Ok(outcome)) => {
+            // A stdout write that failed for a reason other than a closed
+            // pipe left the reader truncated output: an otherwise-0 exit is
+            // 1, and the protocol channel is told the same (f109).
+            let outcome = ctx::settle_stdout(outcome);
             if channel.is_some() {
                 announce_unstarted(outcome, None);
             }

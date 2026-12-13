@@ -46,20 +46,20 @@ plan-id: p-01M9Q8FPVNHFQRSZQ3KZ4XRAB4
 
 ### Phase 1: flag, settle, resume, tests
 
-- [ ] `STDOUT_FAILED`, `settle_stdout` in `crates/relais/src/cli/ctx.rs`; called in `main` of `crates/relais/src/cli/mod.rs`.
-- [ ] `crates/relais/src/cli/resume.rs` on `out_line!`.
-- [ ] Exit-code table in `crates/relais/src/cli/outcome.rs`.
-- [ ] Unit tests in `crates/relais/src/cli/ctx.rs` (flag set only on a real failure; `settle_with` table) and a Linux integration test in `crates/relais/tests/shared_state_cli.rs` with stdout on `/dev/full`.
+- [x] `STDOUT_FAILED`, `settle_stdout` in `crates/relais/src/cli/ctx.rs`; called in `main` of `crates/relais/src/cli/mod.rs`.
+- [x] `crates/relais/src/cli/resume.rs` on `out_line!`.
+- [x] Exit-code table in `crates/relais/src/cli/outcome.rs`.
+- [x] Unit tests in `crates/relais/src/cli/ctx.rs` (flag set only on a real failure; `settle_with` table) and a Linux integration test in `crates/relais/tests/shared_state_cli.rs` with stdout on `/dev/full`.
 
 ## Verification
 
 | Check | Input | Expected | Actual |
 |---|---|---|---|
-| Latch and flag | failing writers, BrokenPipe vs other | flag only for other | |
-| Settle | `settle_with` over Accepted/NeedsDecision | only Accepted turns to 1 | |
-| Real binary | `status`, `native review-outcome` with stdout `/dev/full` (Linux) | exit 1, one stderr line | |
-| Closed pipe | `status` with the reader dropped (existing test) | exit 0, empty stderr | |
-| Lint | `cargo clippy -p relais --all-targets -- -D warnings` | clean | |
+| Latch and flag | failing writers, BrokenPipe vs other | flag only for other | 4 `quiet_write_tests` ok |
+| Settle | `settle_with` over Accepted/NeedsDecision | only Accepted turns to 1 | `a_failed_stdout_turns_only_accepted_into_an_operational_failure` ok |
+| Real binary | `status`, `native review-outcome` with stdout `/dev/full` (Linux) | exit 1, one stderr line | test written (`#[cfg(target_os = "linux")]`, runs on CI); not run on this macOS host, which has no `/dev/full` |
+| Closed pipe | `status` with the reader dropped (existing test) | exit 0, empty stderr | `text_and_native_output_into_a_closed_pipe_exits_quietly` ok (28 tests of `shared_state_cli` ok) |
+| Lint | `cargo clippy -p relais --all-targets -- -D warnings` | clean | clean |
 
 ## Code review
 

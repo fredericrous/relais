@@ -1,6 +1,7 @@
 //! `relais resume` and the retirement of runs.
 
 use super::ctx::open_ledger;
+use super::ctx::out_line;
 use super::ctx::project_dir;
 use super::outcome::operational;
 use super::outcome::CliError;
@@ -159,7 +160,7 @@ fn attest_worker_stopped(ledger: &Ledger, run: &RunId) -> Result<Option<CliOutco
         }),
         "resume",
     )?;
-    println!(
+    out_line!(
         "{run}: recorded your word that the worker of dispatch {} has stopped",
         orphan.dispatch
     );
@@ -200,7 +201,7 @@ pub(crate) fn resume_command(
                     };
                 }
                 OrphanOutcome::KeptAlive(why) => {
-                    println!(
+                    out_line!(
                         "{run_id}: kept, silent past its threshold but {why}; resume does not \
                          re-dispatch while a worker may be running, `relais coordinator cancel \
                          --run {run_id}` stops it"
@@ -212,14 +213,14 @@ pub(crate) fn resume_command(
     }
     let reconciliation = reconcile_run(&ledger, &run)?;
     if state.is_terminal() {
-        println!("{run_id} is already terminal: {state}");
+        out_line!("{run_id} is already terminal: {state}");
         return match retire {
             Retire::Keep => Ok(CliOutcome::Accepted),
             Retire::Retire => retire_run(&ledger, &run, state, &reconciliation),
         };
     }
     if !reconciliation.may_reconcile() {
-        println!(
+        out_line!(
             "{run_id} is {state} with worker(s) still live: {}. Resume does not re-dispatch \
              while a worker may be running; `relais coordinator cancel --run {run_id}` stops \
              it, `relais explain {run_id}` shows the evidence",
@@ -235,7 +236,7 @@ pub(crate) fn resume_command(
     }
     let detail = reconciliation.detail();
     record_resume_interruption(&ledger, &run, state, &detail)?;
-    println!(
+    out_line!(
         "{run_id}: {state} -> interrupted ({detail}). Changes are preserved under {}; nothing \
          was replayed. Start a NEW run with a revised contract if the task is still wanted",
         paths::runs_dir()
@@ -345,7 +346,7 @@ pub(crate) fn interrupt_orphan(
     };
     match reaped {
         relais::reap::Reaped::Moved(message) => {
-            println!("{message}");
+            out_line!("{message}");
             Ok(OrphanOutcome::Ended(State::Interrupted))
         }
         relais::reap::Reaped::AlreadyMoved => {
@@ -491,7 +492,7 @@ fn auto_prune_command(ledger: &Ledger, state_dir: &Path, days: u64) -> CliOutcom
     let mut bytes = 0u64;
     for dir in &report.removed {
         bytes += dir.bytes;
-        println!(
+        out_line!(
             "prune  {}  {}d  {}  {} evidence rows left dangling",
             dir.run,
             dir.age.as_secs() / 86_400,
@@ -499,7 +500,7 @@ fn auto_prune_command(ledger: &Ledger, state_dir: &Path, days: u64) -> CliOutcom
             dir.dangling
         );
     }
-    println!(
+    out_line!(
         "auto-prune {}: pruned {} of {} older than {days}d ({})",
         greenlift_ledger::now_rfc3339(),
         report.removed.len(),
@@ -528,7 +529,7 @@ fn retire_all(ledger: &Ledger, state_dir: &Path) -> Result<CliOutcome, CliError>
             // Each was named on its own line: this is not an empty scan.
             return Ok(CliOutcome::OperationalFailure);
         }
-        println!("no run worktree is retained under {}", state_dir.display());
+        out_line!("no run worktree is retained under {}", state_dir.display());
         return Ok(CliOutcome::Accepted);
     }
     // A marker relais cannot read is kept for the person: not a success.
@@ -562,7 +563,7 @@ fn retire_all(ledger: &Ledger, state_dir: &Path) -> Result<CliOutcome, CliError>
             Some(CliOutcome::Accepted) => {}
             Some(_) => failed = true,
             None => {
-                println!(
+                out_line!(
                     "{run}: kept, {} has a marker the ledger does not match",
                     path.display()
                 );
@@ -592,7 +593,7 @@ pub(crate) fn settle_state(
     path: &Path,
 ) -> Result<Option<State>, CliError> {
     let Some(state) = operational(ledger.run_status(run), "resume")? else {
-        println!("{run}: kept, no such run on record ({})", path.display());
+        out_line!("{run}: kept, no such run on record ({})", path.display());
         return Ok(None);
     };
     if state.is_terminal() {
@@ -602,7 +603,7 @@ pub(crate) fn settle_state(
         return match interrupt_orphan(ledger, run, state, &orphan)? {
             OrphanOutcome::Ended(ended) => Ok(Some(ended)),
             OrphanOutcome::KeptAlive(why) => {
-                println!(
+                out_line!(
                     "{run}: kept, silent past its threshold but {why} ({})",
                     path.display()
                 );
@@ -610,7 +611,7 @@ pub(crate) fn settle_state(
             }
         };
     }
-    println!("{run}: kept, the run is {state} ({})", path.display());
+    out_line!("{run}: kept, the run is {state} ({})", path.display());
     Ok(None)
 }
 
@@ -632,14 +633,14 @@ pub(crate) fn in_place_leftovers() -> InPlaceScan {
     let here = match project_dir() {
         Ok(here) => here,
         Err(e) => {
-            println!("interrupted in-place runs are not looked for: {e}");
+            out_line!("interrupted in-place runs are not looked for: {e}");
             return InPlaceScan::default();
         }
     };
     let worktrees = match workspace::worktree_paths(&here) {
         Ok(worktrees) => worktrees,
         Err(e) => {
-            println!("interrupted in-place runs are not looked for: {e}");
+            out_line!("interrupted in-place runs are not looked for: {e}");
             return InPlaceScan::default();
         }
     };
@@ -656,7 +657,7 @@ pub(crate) fn in_place_leftovers() -> InPlaceScan {
                 );
                 for bad in left.unreadable {
                     found.unreadable += 1;
-                    println!(
+                    out_line!(
                         "kept, {}: {} cannot be read ({}); look at the tree, and delete the file once you have",
                         path.display(),
                         bad.path.display(),
@@ -666,7 +667,7 @@ pub(crate) fn in_place_leftovers() -> InPlaceScan {
             }
             Err(e) => {
                 found.unreadable += 1;
-                println!("kept, {}: {e}", path.display());
+                out_line!("kept, {}: {e}", path.display());
             }
         }
     }
@@ -726,7 +727,7 @@ pub(crate) fn retire_verification_checkout(
     path: &Path,
 ) -> Retired {
     if !reconciliation.all_provably_dead() {
-        println!(
+        out_line!(
             "{run}: kept, a dispatch may still write it: {} ({})",
             reconciliation.refusal(),
             path.display()
@@ -735,14 +736,14 @@ pub(crate) fn retire_verification_checkout(
     }
     match workspace::retire_verification(path) {
         Ok(workspace::VerifyRetirement::Removed { bytes_reclaimed }) => {
-            println!(
+            out_line!(
                 "{run}: removed verification checkout {} — {bytes_reclaimed} bytes reclaimed",
                 path.display()
             );
             Retired::Retired
         }
         Ok(workspace::VerifyRetirement::Modified { files }) => {
-            println!(
+            out_line!(
                 "{run}: kept, verification checkout {} has tracked modifications: {}",
                 path.display(),
                 files.join("; ")
@@ -771,10 +772,11 @@ pub(crate) fn retire_in_place(
 ) -> Result<Option<CliOutcome>, CliError> {
     let runs_dir = paths::runs_dir().map_err(CliError::Home)?;
     retire_in_place_saying(ledger, run, state, reconciliation, &runs_dir, &mut |line| {
-        println!("{line}");
+        out_line!("{line}");
     })
 }
 
+// holds-until: 2027-01-06 — one report with its steps; splitting it is its own refactor
 /// [`retire_in_place`] with its report lines handed to `say`, so `relais
 /// decide` can fold them into its own answer instead of printing them.
 pub(crate) fn retire_in_place_saying(
@@ -940,6 +942,7 @@ impl Prune {
     }
 }
 
+// holds-until: 2027-01-06 — a long text report; splitting it is its own refactor
 /// `relais resume --prune-runs [<days>] [--write]`: list the run
 /// directories old enough to go (30 days by default), with the ledger's
 /// verdict on each and the evidence rows deleting it would leave
@@ -1001,23 +1004,23 @@ pub(crate) fn prune_runs_command(days: u64, prune: Prune) -> Result<CliOutcome, 
                 prunable += 1;
                 bytes += dir.bytes;
                 dangling_total += dangling.len();
-                println!(
+                out_line!(
                     "prune  {}  {days_old}d  {}  {} evidence rows left dangling",
                     dir.run,
                     human_bytes(dir.bytes),
                     dangling.len()
                 );
                 for (kind, path) in dangling {
-                    println!("         dangling  {kind}  {path}");
+                    out_line!("         dangling  {kind}  {path}");
                 }
             }
             RunVerdict::Kept(why) => {
                 *kept_by_label.entry(why.label()).or_default() += 1;
-                println!("keep   {}  {days_old}d  {why}", dir.run)
+                out_line!("keep   {}  {days_old}d  {why}", dir.run)
             }
         }
     }
-    println!(
+    out_line!(
         "{prunable} of {} run directories older than {days}d are prunable ({}, {dangling_total} evidence rows)",
         plan.len(),
         human_bytes(bytes)
@@ -1027,7 +1030,7 @@ pub(crate) fn prune_runs_command(days: u64, prune: Prune) -> Result<CliOutcome, 
             .iter()
             .map(|(label, count)| format!("{count} {label}"))
             .collect();
-        println!(
+        out_line!(
             "kept {}: {}",
             kept_by_label.values().sum::<usize>(),
             tally.join(", ")
@@ -1086,7 +1089,7 @@ pub(crate) fn retire_run(
         .filter(|(worktree, _)| worktree.run_id == run.as_str())
         .collect();
     if retained.is_empty() {
-        println!("{run}: no worktree is retained");
+        out_line!("{run}: no worktree is retained");
         return Ok(CliOutcome::Accepted);
     }
     let mut failed = false;
@@ -1124,7 +1127,7 @@ pub(crate) fn retire_worktree(
     path: &Path,
 ) -> Result<Retired, CliError> {
     if !reconciliation.all_provably_dead() {
-        println!(
+        out_line!(
             "{run}: kept, a dispatch may still write it: {} ({})",
             reconciliation.refusal(),
             path.display()
@@ -1132,11 +1135,11 @@ pub(crate) fn retire_worktree(
         return Ok(Retired::Kept);
     }
     let Some(workspace) = operational(ledger.run_workspace(run), "resume")? else {
-        println!("{run}: kept, the run is not on record ({})", path.display());
+        out_line!("{run}: kept, the run is not on record ({})", path.display());
         return Ok(Retired::Kept);
     };
     let Some(base_sha) = workspace.base_sha else {
-        println!(
+        out_line!(
             "{run}: kept, the run never resolved a base to name its tree against ({})",
             path.display()
         );
@@ -1153,14 +1156,14 @@ pub(crate) fn retire_worktree(
     let (reason, detail, retired) = match workspace::retire(&worktree, run.as_str(), &artifacts) {
         Ok(retirement) => {
             match &retirement.exported {
-                Some(exported) => println!(
+                Some(exported) => out_line!(
                     "{run}: retired {} — {} written, patch {}, {} bytes reclaimed",
                     path.display(),
                     exported.reference,
                     exported.patch_path.display(),
                     retirement.bytes_reclaimed
                 ),
-                None => println!(
+                None => out_line!(
                     "{run}: retired {} — its tree was already a named candidate, {} bytes \
                      reclaimed",
                     path.display(),
