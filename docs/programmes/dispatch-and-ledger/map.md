@@ -1,3 +1,7 @@
++++
+status = "done"
+approved = "2026-11-10"
++++
 # relais checks once and reviews nowhere twice
 
 ## Destination
