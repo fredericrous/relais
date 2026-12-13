@@ -178,6 +178,12 @@ ticket here until it is resolved or moved into a programme of its own.
 - [f103](f103-write-lease-import-grouping.md) (2026-12-12, closed 2026-12-12,
   #919): `write_lease.rs` has one sorted `std` import group, like its
   sibling child modules. No behaviour change; the `.0` access is untouched.
+- [f104](f104-drive-rs-functions-over-100-lines.md) (2026-12-12, closed 2026-12-13,
+  #931): `pass`, `start_run` and `drive_with` in `drive.rs` are cut under 100
+  lines by pure extraction (`skip_reason`, `next_attempt`, `start_failed`,
+  `finish`), order of effects unchanged. Follow-ups: f109 (the planned
+  old/new binary diff was not run), f110 (no test pins the `disk_low` suffix
+  of `start_failed`).
 
 ## Handoff
 
