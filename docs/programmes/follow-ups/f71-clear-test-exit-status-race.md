@@ -51,7 +51,7 @@ waited on the `.exit` file.
 
 Found on the way: `launch` marks any `RELAIS_LAUNCHER` launch `actor = true`,
 even when the local detaching shell runs it. So the fix keys on the exit
-file existing, not on `actor`.
+file existing, not on `actor`. Filed as [f107](f107-launch-actor-flag-set-by-local-launcher.md).
 
 Evidence:
 - `wait_reports_the_exit_status_of_a_session_that_lingers_after_its_result`

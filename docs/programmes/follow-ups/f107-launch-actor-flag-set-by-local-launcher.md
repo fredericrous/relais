@@ -26,8 +26,10 @@ and of the `actor` field depend on the current meaning?
 
 - `crates/relais/src/programme/launch/record.rs`: the `actor` field (around
   line 51), `read_actors`, and the comment in `await_exit` (around 188).
-- The writer of `actor` in `launch` (find it with LSP: workspaceSymbol for
-  `LaunchRecord`, then findReferences on `actor`).
+- The writer of `actor`: `crates/relais/src/cli/programme/launch.rs:273`
+  (`args.actor`, the `--actor` flag, or a non-empty `RELAIS_LAUNCHER`).
+- The reader that uses it to decide the session's registry:
+  `crates/relais/src/cli/programme/watch.rs:98`.
 - `LAUNCHER_ENV` in `crates/relais/src/programme/launch.rs` (line 38).
 
 ## Answer looks like
