@@ -1,0 +1,18 @@
+greengate-provenance-v1
+commit b86674dd9504a30fbed16e48bf6636f5eb426b12
+tree 3de27dfc23ab19b5a91539ae7ca86f5b7fa98a0f
+canon 799323209702c41c895ebd00e08894939faec70e
+patch aed428f24b9d4e461a654ebdfbad1da267f618ed
+plan docs/plans/2026-12-13-pause-drive-past-charter.md 45753a45fa53fd9c28d0506b98cedfca90d90481344a73853ef4ca90e96399d3
+review reviewed 51f981946f425cc9ea261724dc0353b8247d649248eb8179fd78829acc15fb10
+code-review backend reviewed 51f981946f425cc9ea261724dc0353b8247d649248eb8179fd78829acc15fb10
+code-review lang:rust reviewed 51f981946f425cc9ea261724dc0353b8247d649248eb8179fd78829acc15fb10
+preview not-required
+producer greenbelay 6.31.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAYZfvAdfVW2VemamBKHA/r9OQeX394FrnFQ323nIVuO
+cLGcThvg5gVH3pXj+vrdIFEO/Q+6wOSZRQ4Ldbgv5uAA==
+-----END SSH SIGNATURE-----
