@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 due = "2026-12-13"
@@ -43,3 +43,29 @@ the po notes carried into implementation); the want records under
 Three numbers and a verdict: the median and p90 ticket wait before and
 after v0.105.0, the hours follow-ups yielded (and those at `free: 0` with
 no ticket claimed), and "keep ADR-0017" or the formula change to make.
+
+## Resolution
+
+gist: not measurable from retained data; ADR-0017 stays, and the wait needs a history record before the measure can run.
+
+The three numbers cannot be computed. Read on 2026-12-13 (v0.105.0 shipped
+2026-12-06):
+
+- `<state>/programme-wants/` holds one record per map (`ready`, `refreshed`),
+  overwritten in place: no history, and no `demand` or `cushion` field, so
+  the hours of yielding are not recorded anywhere.
+- The drive's `pass.log` lines are `launched`, `done` and `pass` counts only.
+  No `waiting: … (leaving slots to …)` or `free: 0` line is written, and the
+  oldest log starts 2026-12-10, after the release, so there is no baseline.
+- `launches/<id>.json` are the sessions' own outputs, with no claim-time
+  pair to give a wait; the files dated 2026-12-04..06 number 34.
+- `claims/` holds only live claims.
+
+Neither revisit trigger can be tested, so neither fired: ADR-0017's formula
+is kept unchanged. This is an absence of evidence, not a confirmation.
+
+Follow-up: record each pass's capacity answer (free, demand, cushion, whether
+a ticket was claimed) as a line in `pass.log`, then rerun the measure over a
+fresh 7 days against a baseline from the same record.
+
+decided-by: agent (ADR-0080); reopen: set status = "open" in docs/programmes/follow-ups/f70-ticket-demand-wait-measure.md
