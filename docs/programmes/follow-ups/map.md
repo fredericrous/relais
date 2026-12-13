@@ -175,6 +175,9 @@ ticket here until it is resolved or moved into a programme of its own.
   release clears RUSTSEC-2026-0543 (unmaintained, all versions affected);
   `.cargo/audit.toml` ignores it by id until 2027-03-10. Follow-ups: f93
   (the expiry), f94 (four yanked crates), amont f57 (the audit record key).
+- [f103](f103-write-lease-import-grouping.md) (2026-12-12, closed 2026-12-12,
+  #919): `write_lease.rs` has one sorted `std` import group, like its
+  sibling child modules. No behaviour change; the `.0` access is untouched.
 
 ## Handoff
 
