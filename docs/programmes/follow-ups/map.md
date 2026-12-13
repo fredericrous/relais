@@ -198,6 +198,14 @@ ticket here until it is resolved or moved into a programme of its own.
   an empty herdr stdout with exit 0 reads as `Ok(Null)` in `Cli::call`, for
   every subcommand; a failing exit and non-JSON output stay errors. The live
   tick check is f138.
+- [f85](f85-catch-answers-live.md) (closed 2026-12-13, #942): on a live
+  Claude Code 2.1.291 session, a thrown hook on `onboard`, `trust`,
+  `trust_holdouts`, `decide` and `feedback` answers its caller with its
+  `.catch`, as f28's plugin tests say; no change. Not measured: 2.1.346, and
+  a throw from a real `process.run` failure (only an injected one). Its push
+  ran the `greenspotter-cli-probe` gate past 600 s, filed as f160. Folding it
+  met parallel folds renumbering duplicate ids into new duplicates, filed as
+  f161.
 - [f88](f88-size-tree-gate-on-untouched-files.md) (2026-12-12, closed, #868): waive, do not change the gate. The `size --tree` findings on main's own tree are 13 package groups, answered by `holds-until: 2027-03-31` waivers on each group's entry file; the file ratchet and staged growth are unchanged. The waiver renewal is f149 and the growth case is f150.
 
 ## Handoff
@@ -224,8 +232,8 @@ continued on the existing `prog/` branches.
   - f83 is ready: a launched ticket session ended its turn and killed its own
     relais run, twice on f82. Its session must keep waiting on its relais run
     in the foreground, because it can die the same way.
-  - f85 is ready (afk): check f28's five `.catch` answers in a live session
-    on the 2.1.291 CI pin.
+  - f85 is closed (#942): f28's five `.catch` answers hold live on the
+    2.1.291 CI pin.
   - f82 waits on f83 (a merged `prog/` branch still holds its ticket; f78 was
     held by its filing branch, #832, until the driver deleted it). Its local
     branch carries the plan commit, so `frontier` shows f82 in flight, not
@@ -267,8 +275,8 @@ continued on the existing `prog/` branches.
     did not decide the call: the hook threw and the tool ran whatever
     `.catch` returned. A guard catches its own `$` failures inside the hook
     body (f25). f28 measured the five registered-tool hooks in plugin test:
-    their `.catch` answers the caller. Live, on the 2.1.291 CI pin, is open
-    as f85.
+    their `.catch` answers the caller. f85 found the same live on the
+    2.1.291 CI pin.
   - Until the reinstall, a worker that outlives its driver still cannot be
     stopped from the session: wait for its turn to end (watch its
     transcript for `end_turn`), then salvage the tree.
