@@ -399,7 +399,7 @@ fn quiet_write(
     }
     .and_then(|()| out.flush());
     // holds-until: a caller needs a failed stdout write (ENOSPC, EIO) in its
-    // exit code — the command's decided exit stands today; f109 decides it.
+    // exit code — the command's decided exit stands today; f125 decides it.
     if let Err(e) = wrote {
         let first = !ended.swap(true, Relaxed);
         if first && e.kind() != std::io::ErrorKind::BrokenPipe {
