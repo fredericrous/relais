@@ -36,7 +36,7 @@ the exact status text that names the place and the reason.
 
 ## Resolution
 
-gist: the laptop's load5 per CPU (leave at 0.75 or more, return below 0.5) decides only for `platform=any` gates and, later, read-only worker runs of opted-in repositories; the order is laptop, cluster lane, Coder node, then wait on the laptop; status prints `place <laptop|cluster|coder> [node] reason <code>: <text>`.
+gist: the laptop's load5 per CPU (leave at 0.75 or more, return below 0.5) decides only for `platform=any` gates and, later, read-only worker runs of opted-in repositories; the order is laptop, cluster lane, an agents-many-nodes node, then wait on the laptop; status prints `place <laptop|cluster|node> [<name>]  reason <code>: <detail>`.
 
 decided-by: agent (ADR-0080); reopen: set status = "open" in docs/programmes/homelab-offload/t08-placement-policy.md
 
@@ -54,31 +54,41 @@ Each branch of the grilling and the answer taken (the recommended option):
      t13 found 82% of runs waited on a slot, so a slot wait over 60 s sends
      an eligible run away even with low load.
    - Cluster health is a precondition, not a signal: a lane with no free
-     quota, a down API or no `executor cluster` leaves the run on the laptop.
+     quota, a down API or no opt-in leaves an eligible run on the laptop.
 2. **What may leave.**
    - Gates declared `platform=x86_64-linux` always run on the lane, load or
      not, since the laptop cannot satisfy them (t32, t34).
    - Gates declared `platform=any` move only under the signal, and only in a
      repository that opts in with `set executor cluster` (the opt-in of t21).
-     This changes greengate, which today sends them whenever the opt-in is
-     set; the change is a follow-up.
+     This supersedes greengate ADR-0016's executor order (`External::run`
+     asks the `cluster` module first) and t21's failure-order step 1, which
+     then applies only above the threshold; greengate sends them whenever
+     the opt-in is set today. The change is a follow-up that writes that
+     superseding record.
+   - When the lane is unavailable, an `x86_64-linux` gate follows t21's
+     step 3 (deferred; CI runs it) and never waits on the laptop.
    - Worker runs: none leave until t02 lands. Then only `inspect` and other
      read-only tasks of an opted-in repository, with no secret in scope;
      implementation runs follow only after their result path (t04) has been
-     seen live. The repository allowlist is the opt-in; the first entries are
-     relais, homelab and greengate.
+     seen live. A worker allowlist, separate from the gate setting
+     `executor cluster`, names the repositories; t02 writes it and sets its
+     first entries.
    - A pinned choice (`--cluster`, `amont.rehearse.cluster`) overrides the
      signal for that run.
 3. **Order of preference.** laptop while below the threshold; else the
    cluster lane (wk-3, `relais-batch`/`gate-batch`, under its quota); else a
-   Coder workspace node when one is configured and free; else stay on the
-   laptop and wait. A run is never failed for want of a place. Later nodes
-   from agents-many-nodes append after the Coder node, so this ticket stays
-   valid when they arrive.
+   node of the agents-many-nodes programme (its an-t05, an-t07 and an-t08:
+   Happier machines running Agent Substrate actors; Coder is only a
+   fallback there) when one is configured and free; else stay on the laptop
+   and wait. A run is never failed for want of a place. The Update's "Coder
+   node" reads as "node": more nodes append after the first, so this ticket
+   stays valid. Each node's coordinator reads its own `load5 / ncpu`; this
+   ticket decides the laptop's, and an-t02/an-t04 carry it to a relais that
+   lives elsewhere.
 4. **Status text.** Plain text, no colour carrying meaning. Every run line
    in `relais status` and the ledger carries:
 
-   `place <laptop|cluster|coder> [<node>]  reason <code>: <detail>`
+   `place <laptop|cluster|node> [<name>]  reason <code>: <detail>`
 
    Codes: `below-threshold`, `load-over-threshold`, `slot-wait`,
    `platform-bound`, `pinned`, `not-opted-in`, `cluster-unavailable`,
