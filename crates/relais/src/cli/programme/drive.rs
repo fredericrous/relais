@@ -418,6 +418,11 @@ fn read_drift_while_paused(
             path.display()
         );
     };
+    let own_dir = drive::programme_dir(state_dir, repo_key, slug);
+    // A map never driven has no state yet, so no fold answer to read.
+    if !own_dir.exists() {
+        return;
+    }
     let lock_path = drive::lock_path(state_dir, repo_key, slug);
     // A busy lock is another pass, which reads the answers itself.
     let _lock = match LockFile::try_acquire_private(&lock_path) {
@@ -425,7 +430,6 @@ fn read_drift_while_paused(
         Ok(None) => return,
         Err(error) => return say("lock", &lock_path, error),
     };
-    let own_dir = drive::programme_dir(state_dir, repo_key, slug);
     let store_path = own_dir.join("events.json");
     let mut store = match Store::read(&store_path) {
         Ok(store) => store,
