@@ -28,7 +28,7 @@ No owner entry. A feature is an ability (one actor, one moment, one verb), and
 `crates/relais/Cargo.toml`, `Makefile` and `.github/workflows/ci.yaml` are not
 one: they are build files. Listing them under a
 feature's `code:` would add a non-ability feature to the block of every pull request
-that touches a dependency, make or CI file, using one of its 8 slots. A feature for
+that touches one of the three files, using one of its 8 slots. A feature for
 "build the conformance kit" would have only a Cargo feature line and two
 commands as its Rules, which are design choices, not caller-visible outcomes
 (`harness.feature-map`, ADR-0099).
