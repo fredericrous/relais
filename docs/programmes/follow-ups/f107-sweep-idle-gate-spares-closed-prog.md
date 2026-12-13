@@ -24,7 +24,7 @@ A sweep run that removes a closed-ticket `prog/*` worktree whose HEAD moved unde
 
 gist: the hand sweep's idle guard is already 30 min for every branch (`MIN_IDLE_MINUTES`, not 24 h), so no `prog/*` special case is needed; no closed-ticket worktree is held by the guard now.
 
-decided-by: agent (ADR-0080); reopen: set status = "open" in docs/programmes/follow-ups/f102-sweep-idle-gate-spares-closed-prog.md
+decided-by: agent (ADR-0080); reopen: set status = "open" in docs/programmes/follow-ups/f107-sweep-idle-gate-spares-closed-prog.md
 
 - The premise is stale. `~/.claude/skills/worktree-sweep/sweep.py` already sets `MIN_IDLE_MINUTES = 30` (line 93), and its comment cites the same 2026-12-12 finding (24 h held 85 merged worktrees). `SKILL.md` line 88 says 30 min. The 24 h figure the ticket reads is the superseded value.
 - The answer's two acceptance points hold in a dry run on 2026-12-12 (`sweep.py --json --repo relais`): `prog/follow-ups/f94`, `f95` and `f96` read `SWEEP`, with `HEAD on origin/main, nothing else held`; `prog/follow-ups/f100` and `f101` read `HOLD`, with `ticket claim live`, so a live session keeps its worktree.
