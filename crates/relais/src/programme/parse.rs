@@ -493,6 +493,7 @@ fn parse_map_front_matter(lines: &[&str]) -> (MapMetadata, Option<Pause>, Overri
             "status",
             "approved",
             "pause",
+            "charter_tickets",
             "model_floor",
             "budget_downshift",
         ]
@@ -576,6 +577,47 @@ fn parse_map_front_matter(lines: &[&str]) -> (MapMetadata, Option<Pause>, Overri
     (metadata, pause, overrides, problems)
 }
 
+/// The map's `charter_tickets` key: the ticket count the person approved.
+/// Like a bad `pause`, a bad value is a problem that leaves the approval
+/// standing; the key then reads as unset.
+fn parse_charter(lines: &[&str]) -> (Option<u32>, Vec<Problem>) {
+    let Some(close) = lines
+        .iter()
+        .skip(1)
+        .position(|l| l.trim_end() == FENCE_OF_FRONTMATTER)
+        .map(|offset| offset + 1)
+        .filter(|_| lines.first().map(|l| l.trim_end()) == Some(FENCE_OF_FRONTMATTER))
+    else {
+        return (None, Vec::new());
+    };
+    let frontmatter_lines = &lines[1..close];
+    let Ok(table) = toml::from_str::<toml::Table>(&frontmatter_lines.join("\n")) else {
+        return (None, Vec::new());
+    };
+    let Some(raw) = table.get("charter_tickets") else {
+        return (None, Vec::new());
+    };
+    match raw.as_integer().and_then(|n| u32::try_from(n).ok()) {
+        Some(n) if n > 0 => (Some(n), Vec::new()),
+        _ => {
+            let shown = match raw {
+                toml::Value::String(text) => format!("\"{text}\""),
+                other => other.to_string(),
+            };
+            (
+                None,
+                vec![problem(
+                    MAP_FILE,
+                    key_line_in(frontmatter_lines, "charter_tickets"),
+                    format!(
+                        "charter_tickets must be a positive integer, got {shown} (e.g. charter_tickets = 4)"
+                    ),
+                )],
+            )
+        }
+    }
+}
+
 const PAUSE_SHAPE: &str = "`pause` must be `{ reason = \"why\", until = \"YYYY-MM-DD\" }`, where `until` is a day or a ticket as `<repo>:<slug>/<id>`";
 
 /// The `pause` key's table: a non-empty `reason` and an `until`, nothing else.
@@ -617,6 +659,8 @@ fn parse_pause(raw: &toml::Value) -> Result<Pause, String> {
 pub fn parse_map(text: &str) -> (MapDoc, Vec<Problem>) {
     let lines: Vec<&str> = text.lines().collect();
     let (metadata, pause, overrides, mut problems) = parse_map_front_matter(&lines);
+    let (charter_tickets, charter_problems) = parse_charter(&lines);
+    problems.extend(charter_problems);
     let headings: Vec<(usize, String)> = prose_lines(&lines, 0)
         .into_iter()
         .filter_map(|(index, l)| {
@@ -692,6 +736,7 @@ pub fn parse_map(text: &str) -> (MapDoc, Vec<Problem>) {
         out_of_scope: section_text("Out of scope"),
         metadata,
         pause,
+        charter_tickets,
         overrides,
     };
     (doc, problems)
@@ -1366,5 +1411,32 @@ mod tests {
             "section `## Notes` is out of order: the order is `## Destination`, `## Notes`, \
              `## Decisions so far`, `## Not yet specified`, `## Out of scope`"
         );
+    }
+
+    #[test]
+    fn charter_tickets_is_read_and_a_bad_value_is_a_problem_that_keeps_the_approval() {
+        let map = |key: &str| {
+            parse_map(&format!(
+                "+++\nstatus = \"approved\"\napproved = \"2026-12-03\"\n{key}\n+++\n{MAP_BODY}"
+            ))
+        };
+        let (doc, problems) = map("charter_tickets = 4");
+        assert_eq!((doc.charter_tickets, problems.len()), (Some(4), 0));
+        for bad in [
+            "charter_tickets = 0",
+            "charter_tickets = \"x\"",
+            "charter_tickets = -1",
+        ] {
+            let (doc, problems) = map(bad);
+            assert_eq!(doc.charter_tickets, None, "{bad}");
+            assert!(doc.runnable(), "{bad}: the approval stands");
+            assert!(
+                problems.iter().any(|p| p
+                    .message
+                    .contains("charter_tickets must be a positive integer")),
+                "{bad}: {problems:?}"
+            );
+        }
+        assert_eq!(parse_map(&format!("{MAP_BODY}")).0.charter_tickets, None);
     }
 }

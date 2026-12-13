@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f117-pause-drive-past-charter
 repos: [relais]
 adrs: []
@@ -49,20 +49,20 @@ Two programmes grew far past what was approved and no gate noticed (ticket f117)
 
 ### Phase 1: key, tripwire, skill text
 
-- [ ] Key in `crates/relais/src/programme/parse.rs` and `crates/relais/src/programme/model.rs`.
-- [ ] Tripwire in `crates/relais/src/cli/programme/drive.rs`.
-- [ ] `claude-plugin/skills/programme/SKILL.md` Approve step and the front-matter paragraph.
-- [ ] Tests: parse unit tests; drive-pass tests in `crates/relais/tests/programme_drive.rs`.
+- [x] Key in `crates/relais/src/programme/parse.rs` and `crates/relais/src/programme/model.rs`.
+- [x] Tripwire in `crates/relais/src/cli/programme/drive.rs`.
+- [x] `claude-plugin/skills/programme/SKILL.md` Approve step and the front-matter paragraph.
+- [x] Tests: parse unit tests; drive-pass tests in `crates/relais/tests/programme_drive.rs`.
 
 ## Verification
 
-| Check    | Input                             | Expected                                                                     | Actual |
-| -------- | --------------------------------- | ---------------------------------------------------------------------------- | ------ |
-| Parse    | `charter_tickets = 4`, `0`, `"x"` | 4 read; the others a problem                                                 |        |
-| Tripped  | 4 tickets, `charter_tickets = 1`  | no `launched`, exit 0, `scope_tripwire` once in events.jsonl over two passes |        |
-| Boundary | 4 tickets, `charter_tickets = 2`  | launches as before                                                           |        |
-| Resume   | tripped map, key raised           | next pass launches; marker deleted                                           |        |
-| No key   | map without `charter_tickets`     | launches, no event                                                           |        |
+| Check    | Input                             | Expected                                                                     | Actual                                                                                                  |
+| -------- | --------------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Parse    | `charter_tickets = 4`, `0`, `"x"` | 4 read; the others a problem                                                 | `charter_tickets_is_read_and_a_bad_value_is_a_problem_that_keeps_the_approval` ok (4, 0, "x", -1)       |
+| Tripped  | 4 tickets, `charter_tickets = 1`  | no `launched`, exit 0, `scope_tripwire` once in events.jsonl over two passes | `a_map_past_twice_its_charter_starts_nothing_and_says_so_once` ok: no launch, one event over two passes |
+| Boundary | 4 tickets, `charter_tickets = 2`  | launches as before                                                           | same test: `launched t1` at 4 == 2 x 2, no new event                                                    |
+| Resume   | tripped map, key raised           | next pass launches; marker deleted                                           | same test: key raised launches; lowered again emits a second event                                      |
+| No key   | map without `charter_tickets`     | launches, no event                                                           | `a_map_without_charter_tickets_has_no_tripwire` ok                                                      |
 
 ## Code review
 

@@ -249,6 +249,9 @@ pub struct Pause {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MapDoc {
     pub pause: Option<Pause>,
+    /// `charter_tickets`: the ticket count at approval. A drive pass starts
+    /// nothing while the map holds more than twice this many ticket files.
+    pub charter_tickets: Option<u32>,
     pub destination: String,
     pub decisions: String,
     pub out_of_scope: String,
