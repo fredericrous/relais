@@ -54,13 +54,14 @@ taken before (t01) and after, shows the effect.
 - [What the session records when it found a workaround](t05-workaround-record.md): symptom, fix, pinned paths, evidence; nudged after a repair
 - [Where a lesson appears in a sibling run](t06-where-lessons-go.md): worker block of about 8 KiB, and the reviewer reports a repeat
 - [When a lesson is a promotion candidate](t09-promotion-thresholds.md): 3 sessions, 7 days, one inbox line
+- [Where lessons are stored](t10-lesson-storage.md): the relais ledger, per machine, keyed by repository; no committed lesson file
 
 ## Handoff
 
 2026-11-19, charting session: the map, research t01, t02, t04, t07 and the
 person's answers to t03, t05, t06, t09 are on branch
-`docs/programme-run-lessons`. Next: [Where lessons are stored](t10-lesson-storage.md),
-then one build plan in plan mode (review panel) covering t02's grammar and
+`docs/programme-run-lessons`. Where lessons are stored (t10) is closed, so the
+next step is one build plan in plan mode (review panel) covering t02's grammar and
 findings table, the lessons store, `relais lesson add|retire`, delivery to
 worker and reviewer, and the nudge hook. The after-count reruns
 `t01-repeat-baseline.py` 14 days after that release.
@@ -71,6 +72,10 @@ worker and reviewer, and the nudge hook. The after-count reruns
   worktree-task F4b, the plan review panel) feed the same channel.
 - How a lesson's effect is attributed in the after-count when routing, the
   model and the base also changed in the same period.
+- Whether lessons reach runs on other machines (t10's fog). t10 ruled a
+  per-machine ledger is not a gap in the Destination, but the Notes' "any
+  later run in the same repository" may say otherwise. Waits for the
+  after-count; a committed export is the only option named so far.
 
 ## Out of scope
 
