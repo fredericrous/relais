@@ -1,5 +1,5 @@
 +++
-status = "approved"
+status = "done"
 approved = "2026-12-13"
 +++
 # relais runs learn from their siblings
@@ -58,13 +58,37 @@ taken before (t01) and after, shows the effect.
 
 ## Handoff
 
-2026-11-19, charting session: the map, research t01, t02, t04, t07 and the
-person's answers to t03, t05, t06, t09 are on branch
-`docs/programme-run-lessons`. Where lessons are stored (t10) is closed, so the
-next step is one build plan in plan mode (review panel) covering t02's grammar and
-findings table, the lessons store, `relais lesson add|retire`, delivery to
-worker and reviewer, and the nudge hook. The after-count reruns
-`t01-repeat-baseline.py` 14 days after that release.
+Drained 2026-12-13. Every ticket is closed or out of scope.
+
+**Done**
+
+- Research closed: t01 (repeat baseline, measured), t02 (finding shape),
+  t04 (invalidation), t07 (wrong lessons).
+- Decided with the person: t03, t05, t06, t09, and t10 (lesson storage).
+- Out of scope: t08 (cross-repository lessons). The person chose
+  same-repository siblings.
+
+**Held**
+
+- The build is not started. The 2026-11-19 handoff named one plan covering
+  t02's grammar and findings table, the lessons store, `relais lesson
+  add|retire`, delivery to worker and reviewer, and the nudge hook. No ticket
+  here covers it, and no plan was written. On `origin/main` at 9396b705f, a
+  grep for `lesson add` finds only this map and t05, so nothing is built.
+- The after-count is not due. It needs the build released first.
+- The three items under "Not yet specified" stay open. The after-count
+  decides the third.
+
+**The person's steps**
+
+1. Decide how the build is taken on: a new programme, or one plan in plan
+   mode, as the 2026-11-19 handoff named.
+2. After the build is released, wait 14 days, then rerun
+   `python3 -I docs/programmes/run-lessons/t01-repeat-baseline.py -x`. It
+   counts the whole ledger, so the after-count also needs runs split by
+   release date. How to attribute the effect is in "Not yet specified".
+3. Settle the three "Not yet specified" items once the after-count exists,
+   or earlier if the build's scope forces one.
 
 ## Not yet specified
 
