@@ -1,5 +1,5 @@
 ---
-status: open
+status: done
 branch: prog/follow-ups/f109-herdr-pane-run-empty-answer
 repos: [relais]
 adrs: []

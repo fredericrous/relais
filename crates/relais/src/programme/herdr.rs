@@ -154,6 +154,15 @@ impl Api for Cli {
                     .max(Duration::from_millis(200)),
             )
             .map_err(|_| format!("herdr {} left its output open", args.join(" ")))?;
+        // `pane run` and its kind print nothing on success: an empty answer
+        // with a successful exit is the same as JSON with no `result`.
+        if bytes.iter().all(u8::is_ascii_whitespace) {
+            return if status.success() {
+                Ok(Value::Null)
+            } else {
+                Err(format!("herdr {} failed ({status})", args.join(" ")))
+            };
+        }
         let value: Value = serde_json::from_slice(&bytes)
             .map_err(|_| format!("herdr {} answered no JSON ({status})", args.join(" ")))?;
         if let Some(error) = value.get("error") {
@@ -752,6 +761,49 @@ mod tests {
         let cause = cli.call(&["workspace", "list"]).unwrap_err();
         assert!(cause.contains("took over"), "{cause}");
         assert!(started.elapsed() < Duration::from_secs(3));
+    }
+
+    #[cfg(unix)]
+    fn script_cli(body: &str) -> (Cli, impl Sized) {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = greenlift_core::test_support::temp_dir("herdr");
+        let script = dir.join("herdr");
+        std::fs::write(
+            &script,
+            format!("#!/bin/sh\n[ \"$1\" = prime ] && exit 0\n{body}\n"),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        greenlift_core::test_support::prime_script(&script);
+        let cli = Cli {
+            program: script,
+            timeout: Duration::from_secs(5),
+            until: Instant::now() + Duration::from_secs(60),
+        };
+        (cli, dir)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_empty_answer_with_exit_zero_is_success() {
+        let (cli, _dir) = script_cli("exit 0");
+        assert_eq!(cli.call(&["pane", "run", "w1:p1", "x"]), Ok(Value::Null));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_empty_answer_with_a_failing_exit_is_an_error() {
+        let (cli, _dir) = script_cli("exit 1");
+        let cause = cli.call(&["pane", "run", "w1:p1", "x"]).unwrap_err();
+        assert!(cause.contains("failed"), "{cause}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_non_json_answer_is_still_an_error() {
+        let (cli, _dir) = script_cli("echo oops");
+        let cause = cli.call(&["pane", "run", "w1:p1", "x"]).unwrap_err();
+        assert!(cause.contains("answered no JSON"), "{cause}");
     }
 
     #[test]
