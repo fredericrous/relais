@@ -60,10 +60,10 @@ pub struct LaunchRecord {
     /// actor's writer may fill it as well.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub heartbeat: Option<Heartbeat>,
-    /// Unix seconds the driver claimed the ticket, as the launcher read the
-    /// claim just before it handed it over (f109): `launched_at` minus this
-    /// is the ticket's wait between claim and spawn. `None` on a record
-    /// written before the field, or when the claim could not be read.
+    /// Unix seconds of the driver's claim's last refresh, as the launcher read
+    /// it just before it handed the claim over (f109); a driver claims
+    /// right before it launches, so this is the claim time. `None` on a
+    /// record written before the field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claimed_at: Option<i64>,
 }
@@ -579,13 +579,16 @@ mod tests {
 
     #[test]
     fn a_record_without_claimed_at_still_parses() {
-        let mut value = serde_json::to_value(record(None)).expect("json");
-        value.as_object_mut().expect("object").remove("claimed_at");
-        let parsed: LaunchRecord = serde_json::from_value(value).expect("old record");
+        let mut old_record_json = serde_json::to_value(record(None)).expect("json");
+        old_record_json
+            .as_object_mut()
+            .expect("object")
+            .remove("claimed_at");
+        let parsed: LaunchRecord = serde_json::from_value(old_record_json).expect("old record");
         assert_eq!(parsed.claimed_at, None);
-        let mut with = record(None);
-        with.claimed_at = Some(990);
-        let text = serde_json::to_string(&with).expect("json");
+        let mut record_with_claim = record(None);
+        record_with_claim.claimed_at = Some(990);
+        let text = serde_json::to_string(&record_with_claim).expect("json");
         assert!(text.contains("\"claimed_at\":990"));
     }
 

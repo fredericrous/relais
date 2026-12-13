@@ -48,8 +48,9 @@ gist: each drive pass now writes its capacity answer to `pass.log`, and a launch
   `ready=R free=0` is a ticket that waited. The digest reads only `launched` and `done` words, so the new word
   changes no count.
 - Launch record: `launches/<session>.launch.json` gains `claimed_at` (unix seconds, the driver's claim as the
-  launcher read it just before the handover; absent on older records). `launched_at - claimed_at` is the
-  claim-to-spawn wait per ticket.
+  launcher read it just before the handover; absent on older records). A driver claims right before it
+  launches, so `launched_at - claimed_at` is near zero: it times the spawn, not a ticket's wait. The wait is the
+  run of passes with `ready>0 free=0` before a pass launches the ticket; `claimed_at` dates the claim itself.
 - Wants history is not kept: `programme-wants/` stays one overwritten record per map; the `capacity` lines carry
   demand and cushion per pass instead.
 - Not done here: the f70 measure rerun needs 7 fresh days of these lines. It is filed as f126 (due 2026-12-21).

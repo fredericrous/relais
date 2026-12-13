@@ -741,6 +741,7 @@ impl Pass<'_> {
         }
         let answer: CapacityAnswer = self.ask(&["programme", "capacity"], &tail)?;
         let launched_before = self.launched;
+        let mut failure = None;
         for id in self.ready.clone().iter().take(answer.free) {
             if (self.interrupted)() {
                 break;
@@ -748,12 +749,16 @@ impl Pass<'_> {
             if self.dry_run {
                 self.report.say(format!("would launch {id}"));
                 self.report.launched += 1;
-            } else {
-                self.start_one(id)?;
+            } else if let Err(error) = self.start_one(id) {
+                failure = Some(error);
+                break;
             }
         }
         if !self.dry_run {
             self.log_capacity(&answer, launched_before);
+        }
+        if let Some(error) = failure {
+            return Err(error);
         }
         if self.launched > 0 {
             // What is still unclaimed stops counting the launched as demand.
@@ -2243,6 +2248,63 @@ mod tests {
         pass.start_ready().expect("the pass runs");
         pass.release_unlaunched();
         relais.calls.into_inner()
+    }
+
+    /// Runs `start_ready` for two ready tickets against `Recording` (capacity
+    /// answers free 5) with `pass.log` in `own_dir`; the file's text.
+    fn pass_log_after_start_ready(dry_run: bool) -> String {
+        let relais = Recording {
+            launches: String::new(),
+            calls: RefCell::new(Vec::new()),
+        };
+        let interrupted = || false;
+        let mut report = Report::default();
+        let gate = relais::programme::gitgate::Gate::new(1);
+        let own_dir = greenlift_core::test_support::short_temp_dir("f109-pass-log");
+        let mut pass = Pass {
+            gate: &gate,
+            repo: "alpha".to_string(),
+            slug: "p",
+            dry_run,
+            relais: &relais,
+            interrupted: &interrupted,
+            state_dir: PathBuf::new(),
+            own_dir: own_dir.to_path_buf(),
+            store_path: PathBuf::new(),
+            events: Store::default(),
+            pass_session: "pass".to_string(),
+            dir_arg: "d".to_string(),
+            now: 0,
+            open: BTreeSet::new(),
+            titles: BTreeMap::new(),
+            closed: BTreeSet::new(),
+            status: Some(MapStatus::Approved),
+            running: BTreeSet::new(),
+            evented: BTreeSet::new(),
+            listed: BTreeSet::new(),
+            pending: Vec::new(),
+            ready: vec!["t1".to_string(), "t2".to_string()],
+            unlaunched: BTreeSet::new(),
+            over: Vec::new(),
+            done: BTreeSet::new(),
+            launched: 0,
+            disk_low: None,
+            budget: PassBudget::default(),
+            report: &mut report,
+        };
+        pass.start_ready().expect("the pass runs");
+        std::fs::read_to_string(own_dir.join("pass.log")).unwrap_or_default()
+    }
+
+    #[test]
+    fn a_live_pass_logs_its_capacity_answer_and_a_dry_run_does_not() {
+        let log = pass_log_after_start_ready(false);
+        assert!(
+            log.lines()
+                .any(|line| line.ends_with("capacity ready=2 free=5 demand=0 cushion=0 launched=2")),
+            "{log}"
+        );
+        assert_eq!(pass_log_after_start_ready(true), "");
     }
 
     #[test]

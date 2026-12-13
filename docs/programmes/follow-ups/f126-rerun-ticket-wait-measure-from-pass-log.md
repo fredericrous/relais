@@ -12,7 +12,7 @@ due = "2026-12-21"
 
 f109 made `pass.log` record `capacity ready=R free=F demand=D cushion=C launched=L` per pass and launch records carry
 `claimed_at`. Over the 7 days after the release carrying f109, compute the three f70 numbers (see
-`f70-ticket-demand-wait-measure.md`): passes with `ready>0 free=0`, claim-to-spawn wait (`launched_at - claimed_at`),
+`f70-ticket-demand-wait-measure.md`): passes with `ready>0 free=0` (the wait, counted as the time from a ticket's first such pass to its `launched` line), spawn time (`launched_at - claimed_at`, near zero by design),
 and the hours follow-ups yielded (`yielded=`). Take the baseline from the same record. Give a verdict on ADR-0017.
 The agent judges, on request.
 
