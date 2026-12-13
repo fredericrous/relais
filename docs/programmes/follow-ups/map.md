@@ -175,13 +175,19 @@ ticket here until it is resolved or moved into a programme of its own.
   release clears RUSTSEC-2026-0543 (unmaintained, all versions affected);
   `.cargo/audit.toml` ignores it by id until 2027-03-10. Follow-ups: f93
   (the expiry), f94 (four yanked crates), amont f57 (the audit record key).
-- [f110](f110-write-lease-import-grouping.md) (was f103; 2026-12-12, closed 2026-12-12,
+- [f121](f121-write-lease-import-grouping.md) (was f103; 2026-12-12, closed 2026-12-12,
   #919): `write_lease.rs` has one sorted `std` import group, like its
   sibling child modules. No behaviour change; the `.0` access is untouched.
 - [f70](f70-ticket-demand-wait-measure.md) (2026-12-13, closed, #930): the
   ticket wait cannot be measured from retained data (no per-pass capacity
   answers, no claim-time pair), so ADR-0017 stays unchanged, with no evidence
   either way. Filed f109 to record the answers and rerun the measure.
+- [f73](f73-goal-anchor-and-drift-line.md) (2026-12-10, closed, #819): a
+  map's optional `## Goal anchor` (G/N/S ids) and a ticket's `serves` and
+  `invariant` are built; `check` refuses an open ticket of an anchored map
+  that serves no goal. The drift line and the tripwire are f116 and f117;
+  anchoring agents-many-nodes (homelab t25) and blue-factory (blue-factory
+  follow-ups f01) wait for a release carrying f73.
 
 ## Handoff
 
