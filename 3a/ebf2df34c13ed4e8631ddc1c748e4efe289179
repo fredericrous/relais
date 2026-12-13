@@ -1,0 +1,20 @@
+greengate-provenance-v1
+commit 9373c62708bb9839ec84cc03cca1c11c2770933b
+tree 3aebf2df34c13ed4e8631ddc1c748e4efe289179
+canon e2c6c630f08127116168c41c16175226c068411e
+patch 84748eadafecb3597545523c1cd486ef54d0c0ab
+plan docs/plans/2026-12-13-fold-writes-drift-line.md e3f5f4618ef3f4e0d73c1376a3f41ec134b82b712c975853a913ef5744f90e25
+review reviewed f081c5a5879767c94cf9a521d1944bd9d2ac31b7dbd6836328ef2ad6ec5f5ea8
+code-review backend reviewed f081c5a5879767c94cf9a521d1944bd9d2ac31b7dbd6836328ef2ad6ec5f5ea8
+code-review lang:rust reviewed f081c5a5879767c94cf9a521d1944bd9d2ac31b7dbd6836328ef2ad6ec5f5ea8
+code-review unix reviewed f081c5a5879767c94cf9a521d1944bd9d2ac31b7dbd6836328ef2ad6ec5f5ea8
+code-review tui reviewed f081c5a5879767c94cf9a521d1944bd9d2ac31b7dbd6836328ef2ad6ec5f5ea8
+preview not-required
+producer greenbelay 6.31.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAi1vn4oSiW7BbIZpY6U3WItsENLXlfc4Pd5WcUWo3Kx
+MYdmOsmDsTIm2i8+yoq0i3+h0D2cP0xcgy5KATleQrAg==
+-----END SSH SIGNATURE-----
