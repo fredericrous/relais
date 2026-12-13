@@ -368,9 +368,14 @@ pub(crate) fn frontier_command(
         eprintln!("{} is paused: {}", programme.slug, held.line());
     } else if shown.is_empty() {
         let counts = analysis::counts(&standings);
+        let held = if counts.held > 0 {
+            format!(", {} held", counts.held)
+        } else {
+            String::new()
+        };
         eprintln!(
-            "no open ticket is ready: {} blocked, {} in flight, {} held",
-            counts.blocked, counts.in_flight, counts.held
+            "no open ticket is ready: {} blocked, {} in flight{held}",
+            counts.blocked, counts.in_flight
         );
         eprintln!("next: relais programme show {}", dir.display());
     }
@@ -491,13 +496,17 @@ pub(crate) fn show_command(
                 programme.map.destination,
                 found.source.label()
             );
+            let held_count = if counts.held > 0 {
+                format!(", held {}", counts.held)
+            } else {
+                String::new()
+            };
             text.push_str(&format!(
-                "open {} (frontier {}, blocked {}, in flight {}, held {}), closed {}, out of scope {}\n",
+                "open {} (frontier {}, blocked {}, in flight {}{held_count}), closed {}, out of scope {}\n",
                 counts.open,
                 counts.frontier,
                 counts.blocked,
                 counts.in_flight,
-                counts.held,
                 counts.closed,
                 counts.out_of_scope
             ));
