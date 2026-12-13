@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f122-brief-rule-names-plan-commit
 repos: [relais]
 adrs: []
@@ -44,19 +44,23 @@ The launch brief tells a ticket session that a code or config ticket's first com
 
 ### Phase 1: the Rule
 
-- [ ] Add the Rule after the launched-session Rules in `features/work-programme-tickets.md`.
-- [ ] Check `changes/` and the repository's changelog rule; add a fragment if it asks for one for a `features/` edit.
+- [x] Add the Rule after the launched-session Rules in `features/work-programme-tickets.md`.
+- [x] Check `changes/` and the repository's changelog rule; add a fragment if it asks for one for a `features/` edit.
 
 ## Verification
 
-| Check | Input | Expected |
-|---|---|---|
-| Brief test | `cargo test -p relais the_brief_names_the_ticket` | passes: the sentence is asserted |
-| Rule matches brief | grep the Rule and `launch.rs:156` for `docs/plans/<date>-<slug>.md`, `ticket: <repo>:<slug>/<id>` and `push guards` | all three in both |
-| Feature check | the exact check command from `AGENTS.md` | exit 0 with the Rule present |
+| Check | Input | Expected | Actual |
+|---|---|---|---|
+| Brief test | `cargo test -p relais the_brief_names_the_ticket` | passes | 1 test ok (`greenbelay quiet`, rc 0) |
+| Rule matches brief | grep the Rule and `launch.rs:156-157` for `docs/plans/<date>-<slug>.md`, `push guards`; the Rule's `ticket: <repo>:<slug>/<id>` against `ticket: {ticket}` in `brief()` (the test asserts the filled `ticket: alpha:p/t2`) | each phrase in both | Rule at `features/work-programme-tickets.md:157` matches `launch.rs:156-157` |
+| Feature check | commit gate (`greengate`), `relais programme check docs/programmes/follow-ups` | exit 0 | 25 checks passed; check rc 0 |
 
 ## Code review
 
 - relais: none — one documentation Rule, no code change
 
-<!-- panel: repos=relais adds= reviewers=backend body-sha=ba2f147a95b3 -->
+## Implementation review
+
+- implementation-review (opus): approve-with-changes; fixed: phase ticked, Actual column added, `{ticket}` placeholder wording in the check. Deliberate: no fragment (internal feature Rule); `features/` unmapped drift is pre-existing, not this change.
+
+<!-- panel: repos=relais adds= reviewers=backend body-sha=64accd59cd96 -->
