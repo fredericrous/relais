@@ -43,6 +43,8 @@ keys:
     description: How many host slots a standing map's driver leaves for the ready tickets of approved programmes, and how that demand is recorded and ages out
   routing.learned-adjustment:
     description: What router-state serves for an activated stratum (one tier step down, never a model or a probability), whether the stratum keeps exploring, and what it yields to
+  routing.learned-activation:
+    description: Whether relais serves a learned adjustment for a stratum that passes the four gates without a person, inside what grant, what rolls it back, and whether SPEC §16 is amended
   routing.task-type-research:
     description: Whether a change may run below the implementation tier, on what evidence, what keeps a Sonnet arm accruing beside it, and what rolls it back
   workspace.local-reuse:
