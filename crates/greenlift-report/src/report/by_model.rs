@@ -15,6 +15,39 @@ use greenlift_core::lifecycle::{Reason, State};
 use greenlift_ledger::{DecisionRecord, Ledger, LedgerError};
 use serde::Serialize;
 
+/// Whether the transition that landed this run in `Accepted` carries a
+/// person's own answer (`relais decide --answer approve`) rather than
+/// relais's own checks and review (`Reason::ChecksAndReviewPassed`) — or
+/// the run reached `AcceptedByPerson` at all, which is never anything
+/// but a person's own answer (`relais decide --answer salvaged`): the
+/// fact the report's accepted-by-relais/accepted-by-person split is read
+/// off, since nothing else on the run records who judged it. `false` for
+/// a run that never reached either state.
+///
+/// The transition wanted is the one that ENTERED the accepted state,
+/// which is why `from_state` is part of the test. A run keeps recording
+/// transitions after it becomes terminal — retiring its worktree writes
+/// an `accepted -> accepted` row — so the LAST row landing on `Accepted`
+/// is usually that retirement, and reading its reason reports every
+/// person-approved run as relais-approved. The same same-state row
+/// defeated `decide --answer approve`'s gap check (#43) and the v6
+/// decision backfill (#44); this is the third reader to meet it.
+pub(super) fn accepted_by_person(ledger: &Ledger, run_id: &RunId) -> Result<bool, LedgerError> {
+    Ok(ledger
+        .transitions(run_id)?
+        .iter()
+        .find(|transition| {
+            matches!(
+                transition.to_state,
+                State::Accepted | State::AcceptedByPerson
+            ) && transition.from_state != Some(transition.to_state)
+        })
+        .is_some_and(|transition| {
+            transition.reason == Reason::DecisionApproved.as_str()
+                || transition.reason == Reason::DecisionSalvaged.as_str()
+        }))
+}
+
 /// The row of the runs whose worker recorded no model: kept apart from the
 /// `salvage_unknown` containment bucket, which is about something else.
 pub const NO_WORKER_MODEL: &str = "(no worker model)";
@@ -259,7 +292,7 @@ fn bucket_of(
         return Ok(Bucket::Salvage(decision.candidate_contained, actor));
     }
     if status == State::Accepted {
-        return Ok(if super::build::accepted_by_person(ledger, run)? {
+        return Ok(if accepted_by_person(ledger, run)? {
             Bucket::AcceptedByAnswer
         } else {
             Bucket::AcceptedByRelais

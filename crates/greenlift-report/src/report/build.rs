@@ -13,39 +13,6 @@ use super::{
     REPORT_SCHEMA_VERSION,
 };
 
-/// Whether the transition that landed this run in `Accepted` carries a
-/// person's own answer (`relais decide --answer approve`) rather than
-/// relais's own checks and review (`Reason::ChecksAndReviewPassed`) — or
-/// the run reached `AcceptedByPerson` at all, which is never anything
-/// but a person's own answer (`relais decide --answer salvaged`): the
-/// fact the report's accepted-by-relais/accepted-by-person split is read
-/// off, since nothing else on the run records who judged it. `false` for
-/// a run that never reached either state.
-///
-/// The transition wanted is the one that ENTERED the accepted state,
-/// which is why `from_state` is part of the test. A run keeps recording
-/// transitions after it becomes terminal — retiring its worktree writes
-/// an `accepted -> accepted` row — so the LAST row landing on `Accepted`
-/// is usually that retirement, and reading its reason reports every
-/// person-approved run as relais-approved. The same same-state row
-/// defeated `decide --answer approve`'s gap check (#43) and the v6
-/// decision backfill (#44); this is the third reader to meet it.
-pub(super) fn accepted_by_person(ledger: &Ledger, run_id: &RunId) -> Result<bool, LedgerError> {
-    Ok(ledger
-        .transitions(run_id)?
-        .iter()
-        .find(|transition| {
-            matches!(
-                transition.to_state,
-                State::Accepted | State::AcceptedByPerson
-            ) && transition.from_state != Some(transition.to_state)
-        })
-        .is_some_and(|transition| {
-            transition.reason == Reason::DecisionApproved.as_str()
-                || transition.reason == Reason::DecisionSalvaged.as_str()
-        }))
-}
-
 fn spend_line(ledger: &Ledger, since: &str, purpose: RunPurpose) -> Result<SpendLine, LedgerError> {
     let (cost, cost_completeness, runs) = ledger.purpose_spend_since(since, purpose)?;
     Ok(SpendLine {
@@ -388,7 +355,7 @@ fn task_line(
     for run_id in runs_of_task {
         if ledger.run_status(run_id)?.is_some_and(State::is_accepted) {
             accepted_task = true;
-            if accepted_by_person(ledger, run_id)? {
+            if by_model::accepted_by_person(ledger, run_id)? {
                 accepted_task_by_person = true;
             }
         }
