@@ -123,6 +123,13 @@ From this programme's research tickets:
   question d1-2 unknown` reads drawn 14 (14%) against undrawn 159 (5%) on
   2026-12-13, a 9-point gap inside the 15-point margin; no stop row. The
   stratum is projected to reach 20 drawn on 2027-01-07.
+- [t03](t03-adjustment-shape.md): an activated stratum is served one tier
+  step down (`step: -1`, with `activation_id`), never a model or a
+  probability. It explores up: with probability ε the task gets the table's
+  tier. A subagent stratum's adjustment yields only to the person's
+  constraints (pins, named or excluded model, mode other than `on`,
+  hold-out). Recorded as ADR-0018; served and applied by
+  [t16](t16-learned-adjustment-serving.md).
 
 ## Handoff
 
@@ -292,12 +299,6 @@ sessions rejoin the headline** (hitl).
 - How Laya's second job (export of input, drawn tier, outcome, total cost;
   "does this tier succeed") is compared with the strata learner under the
   same gates, and whether it is worth running at all after D35.
-- Whether an activated stratum changes the exploration draw inside it
-  (explore around the new tier, or freeze it), and whether ε moves.
-- How an adjustment on a subagent stratum interacts with the parent's
-  `model` preference and the person's pins (session-router plan §6):
-  answered for agents declaring `preferred-model` by D37 (pinned, never
-  adjusted); open for a parent's `model` on other agents.
 - Whether the learner's evaluation runs at session start in `router-state`
   (latency budget) or only on demand and at `relais report`.
 
