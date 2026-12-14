@@ -491,9 +491,9 @@ pub struct Pending {
 /// The most skipped launches kept, and how long one waits for its pane.
 const PENDING_CAP: usize = 12;
 const PENDING_AGE: i64 = 24 * 3600;
-/// A queue claimed by a take: this prefix and the taker's pid.
-/// How old another take's claim must be before this take adopts it.
-const CLAIM_STALE: std::time::Duration = std::time::Duration::from_secs(300);
+/// How many seconds old another take's claim must be before this take adopts it.
+const CLAIM_STALE: i64 = 300;
+/// A queue claimed by a take: this prefix, the claim time and the taker's pid.
 const TAKING: &str = "herdr-pending.taking.";
 
 fn pending_path(watch_dir: &Path) -> std::path::PathBuf {
@@ -530,7 +530,7 @@ fn take_pending_with(watch_dir: &Path, now: i64, after_claim: impl FnOnce()) -> 
     // replace one another's claim. Another take's claim is read only once it
     // is `CLAIM_STALE` old, a crash's leftover; a live take is left alone. A
     // file that cannot be read stays for the next take.
-    let mine = watch_dir.join(format!("{TAKING}{}", std::process::id()));
+    let mine = watch_dir.join(format!("{TAKING}{now}.{}", std::process::id()));
     // holds-until: an append that opened the queue before the rename and
     // writes after the read lands in the claimed file and is lost (one
     // `writeln`); a launch that races a tick this closely has no pane, which
@@ -550,12 +550,16 @@ fn take_pending_with(watch_dir: &Path, now: i64, after_claim: impl FnOnce()) -> 
                 .is_some_and(|name| name.starts_with(TAKING))
         })
         .filter(|path| {
+            // The claim time is in the name: a rename keeps the queue's own
+            // mtime, which says nothing of when it was claimed.
             *path == mine
-                || std::fs::metadata(path)
-                    .and_then(|meta| meta.modified())
-                    .ok()
-                    .and_then(|time| time.elapsed().ok())
-                    .is_some_and(|age| age >= CLAIM_STALE)
+                || path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .and_then(|name| name.strip_prefix(TAKING))
+                    .and_then(|rest| rest.split('.').next())
+                    .and_then(|time| time.parse::<i64>().ok())
+                    .is_none_or(|claimed| now - claimed >= CLAIM_STALE)
         });
     for path in leftovers {
         if let Ok(read) = std::fs::read_to_string(&path) {
@@ -721,14 +725,8 @@ mod tests {
     fn a_file_a_crashed_take_left_is_read_with_the_queue() {
         let dir = greenlift_core::test_support::temp_dir("pending-crash");
         queue_pending(&dir, &queued("old")).expect("queue");
-        let claim = dir.join("herdr-pending.taking.1");
+        let claim = dir.join("herdr-pending.taking.0.1");
         std::fs::rename(dir.join("herdr-pending"), &claim).expect("mv");
-        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(600);
-        std::fs::File::options()
-            .write(true)
-            .open(&claim)
-            .and_then(|file| file.set_modified(old))
-            .expect("age");
         let mut newer = queued("new");
         newer.at += 1;
         queue_pending(&dir, &newer).expect("queue");
@@ -743,7 +741,7 @@ mod tests {
     fn a_live_takes_fresh_claim_is_left_alone() {
         let dir = greenlift_core::test_support::temp_dir("pending-live");
         queue_pending(&dir, &queued("theirs")).expect("queue");
-        let claim = dir.join("herdr-pending.taking.1");
+        let claim = dir.join("herdr-pending.taking.999999.1");
         std::fs::rename(dir.join("herdr-pending"), &claim).expect("mv");
         assert!(take_pending(&dir, 1_000_000).is_empty());
         assert!(claim.exists());
@@ -752,18 +750,13 @@ mod tests {
     #[test]
     fn a_ticket_in_two_claims_keeps_its_newest_entry() {
         let dir = greenlift_core::test_support::temp_dir("pending-dup");
-        let claim = dir.join("herdr-pending.taking.1");
+        let claim = dir.join("herdr-pending.taking.0.1");
         let mut older = queued("p");
         older.at -= 10;
+        queue_pending(&dir, &queued("p")).expect("queue");
         queue_pending(&dir, &older).expect("queue");
         std::fs::rename(dir.join("herdr-pending"), &claim).expect("mv");
-        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(600);
-        std::fs::File::options()
-            .write(true)
-            .open(&claim)
-            .and_then(|file| file.set_modified(old))
-            .expect("age");
-        queue_pending(&dir, &queued("p")).expect("queue");
+        queue_pending(&dir, &older).expect("queue");
         let taken = take_pending(&dir, 1_000_000);
         assert_eq!(taken.len(), 1);
         assert_eq!(taken[0].at, 1_000_000);

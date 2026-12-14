@@ -23,6 +23,6 @@ A merged change in which an entry appended during `take_pending` survives, with 
 
 ## Resolution
 
-gist: `take_pending` renames the queue to `herdr-pending.taking.<pid>` before reading it, so an entry appended meanwhile lands in a fresh queue file for the next take.
+gist: `take_pending` renames the queue to `herdr-pending.taking.<time>.<pid>` before reading it, so an entry appended meanwhile lands in a fresh queue file for the next take.
 
 Rename, not a lock: an append must never block or fail a launch for a viewer. A `.taking.*` file left by a crash is read with the next take, and one that cannot be read is kept. Accepted window: an append that opened the file before the rename and writes after the read (one `writeln`). Tests: `an_entry_appended_after_the_claim_survives_for_the_next_take`, `a_file_a_crashed_take_left_is_read_with_the_queue`. Plan: `docs/plans/2026-12-14-herdr-take-pending-rename.md`.
