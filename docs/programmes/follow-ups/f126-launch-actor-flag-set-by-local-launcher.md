@@ -52,8 +52,12 @@ gist: No change: `actor` means "the launcher is not the `claude` this host can s
 Both run through the same local detaching shell, with an `.exit` file beside
 the record, and a wrapper that starts an actor and returns looks the same as a
 fake that runs here. The variable is the person's declaration, documented as
-"a wrapper that runs the session in a cluster actor" (CHANGELOG, an-t49) and
-used by the cluster path and `RELAIS_LAUNCHER_RESUME`. Setting `actor` only
+"a wrapper that runs the session in a cluster actor" (the doc comment on
+`LAUNCHER_ENV`) and
+used by the cluster path and `RELAIS_LAUNCHER_RESUME`. The CHANGELOG
+(an-t49) says a `RELAIS_LAUNCHER` launch "is recorded as a cluster actor"; it
+also calls the variable the test seam the tests use, so the local use is known
+and was accepted with it. Setting `actor` only
 from `--actor` would make a real wrapper judged `dead` and relaunched, which
 is the bug an-t49 fixed. A local fake that is read as an actor loses only what
 `actor` costs, listed per caller:
@@ -67,8 +71,18 @@ is the bug an-t49 fixed. A local fake that is read as an actor loses only what
   record's heartbeat is the only one there is.
 - `watch.rs` / `read_actors`: a session with no process here reads `unknown`,
   never `dead`: the safe reading for a launcher whose process this host cannot
-  identify. A local fake that ends is read from its exit file, as f71 did.
+  identify. The cost: a local `RELAIS_LAUNCHER` session that dies with no
+  tombstone stays `unknown`, `--end-dead` does not free its claim, and the
+  claim holds until it expires (8 h). `watch` does not read the `.exit` file.
+  Accepted: the declared users are tests and cluster wrappers; a follow-up may
+  let `watch` read the exit file for an actor that has one.
+- `actor_resume` (`launch.rs`): a resume command is recorded only for an
+  actor; for a local launcher with `RELAIS_LAUNCHER_RESUME` unset it is `None`.
+  Right as is.
+- The `unknown <session>: runs in a cluster actor` stderr line (`watch.rs`):
+  wording is wrong for a local fake but only advisory.
 - `await_exit` keys on the exit file, not `actor`, for exactly this reason.
 
 Nothing depends on `actor` meaning "cluster" beyond "not visible to `pgrep`".
-No code change; the doc comment on `record.rs` `actor` already says so.
+No code change. The `record.rs` doc comment on `actor` says "cluster actor";
+the `await_exit` comment says any `RELAIS_LAUNCHER` sets it, local or not.
