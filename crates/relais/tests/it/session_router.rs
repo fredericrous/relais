@@ -1192,3 +1192,132 @@ fn day_files_stay_private_under_a_permissive_umask() {
     assert_eq!(code(&status), 0, "{}", stderr(&status));
     assert_mode(&out, 0o600);
 }
+
+// --- a learned adjustment is served to a plugin that echoes its id (ADR-0018) ---
+
+fn sample_activation(world: &World) -> i64 {
+    let row = greenlift_ledger::RouterActivation {
+        id: 0,
+        relation: "subagent".into(),
+        kind: "review".into(),
+        band: "d3".into(),
+        scope: "module".into(),
+        adjustment_json: r#"{"step":-1}"#.into(),
+        adjustment_version: 1,
+        label_policy_version: 2,
+        evidence_fingerprint: "f".into(),
+        drawn_strong: 30,
+        evaluate_json: "{}".into(),
+        activated_at: "2026-12-14T10:00:00Z".into(),
+        activated_by: "person".into(),
+        envelope_json: None,
+    };
+    match world.ledger().record_router_activation(&row).unwrap() {
+        greenlift_ledger::ActivationWrite::Recorded(id) => id,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn an_active_row_is_served_only_when_the_plugin_says_it_echoes() {
+    let world = World::new("adjust");
+    let id = sample_activation(&world);
+    let args = ["native", "router-state", "--session", "s"];
+    let plain = world.relais(&args);
+    let plain_state = world.state_json(&plain);
+    assert_eq!(plain_state["adjustments"], serde_json::json!([]));
+    for value in ["", "foo"] {
+        let other = world.state_json(&world.relais_env(&args, "RELAIS_ROUTER_ECHOES", value));
+        assert_eq!(other, plain_state, "value {value:?}");
+    }
+    let served =
+        world.state_json(&world.relais_env(&args, "RELAIS_ROUTER_ECHOES", "activation_id"));
+    assert_eq!(
+        served["adjustments"],
+        serde_json::json!([{
+            "relation": "subagent", "kind": "review", "band": "d3",
+            "scope": "module", "step": -1, "activation_id": id
+        }])
+    );
+    // Setting the row inactive stops the serving on the next call.
+    rusqlite::Connection::open(world.ledger_path())
+        .unwrap()
+        .execute("UPDATE router_activations SET rolled_back_at = 'now'", [])
+        .unwrap();
+    let after = world.state_json(&world.relais_env(&args, "RELAIS_ROUTER_ECHOES", "activation_id"));
+    assert_eq!(after["adjustments"], serde_json::json!([]));
+}
+
+#[test]
+fn a_row_of_another_version_is_skipped_on_stderr_and_stdout_stays_one_document() {
+    let world = World::new("adjust-v2");
+    sample_activation(&world);
+    rusqlite::Connection::open(world.ledger_path())
+        .unwrap()
+        .execute("UPDATE router_activations SET adjustment_version = 2", [])
+        .unwrap();
+    let output = world.relais_env(
+        &["native", "router-state", "--session", "s"],
+        "RELAIS_ROUTER_ECHOES",
+        "activation_id",
+    );
+    let state = world.state_json(&output);
+    assert_eq!(state["adjustments"], serde_json::json!([]));
+    assert!(
+        stderr(&output).contains("adjustment_version 2; this relais serves 1; skipped"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn router_state_with_no_ledger_serves_no_adjustments() {
+    let world = World::new("adjust-none");
+    let state = world.state_json(&world.relais_env(
+        &["native", "router-state", "--session", "s"],
+        "RELAIS_ROUTER_ECHOES",
+        "activation_id",
+    ));
+    assert_eq!(state["adjustments"], serde_json::json!([]));
+    assert!(state["accepts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|a| a == "activation_id"));
+}
+
+#[test]
+fn router_observe_stores_a_decisions_activation_id_and_refuses_a_bad_one() {
+    let world = World::new("observe-id");
+    let with = |id: serde_json::Value| {
+        let mut value: serde_json::Value =
+            serde_json::from_str(&batch("s", "t1", "completed_verified", "claude-haiku-5-5"))
+                .unwrap();
+        value["records"][0]["activation_id"] = id;
+        value.to_string()
+    };
+    let good = world.relais_stdin(&["native", "router-observe"], &with(serde_json::json!(3)));
+    assert_eq!(code(&good), 0, "{}", stderr(&good));
+    let stored: Option<i64> = rusqlite::Connection::open(world.ledger_path())
+        .unwrap()
+        .query_row("SELECT activation_id FROM router_decisions", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(stored, Some(3));
+    for bad in [
+        serde_json::json!(0),
+        serde_json::json!(-1),
+        serde_json::json!("x"),
+        serde_json::json!(1.5),
+    ] {
+        let output = world.relais_stdin(&["native", "router-observe"], &with(bad.clone()));
+        assert_eq!(code(&output), 2, "{bad}: {}", stderr(&output));
+        assert!(
+            stderr(&output).contains("activation_id")
+                && stderr(&output).contains("expected a positive integer"),
+            "{bad}: {}",
+            stderr(&output)
+        );
+    }
+}

@@ -1313,4 +1313,43 @@ pub(crate) const MIGRATIONS: &[(&str, &str)] = &[
     );
     "#,
     ),
+    (
+        // The learner's activations (phase8-learner t04, t16): one row per
+        // activation of a stratum, the rollback in the same row, and one
+        // active row per stratum enforced by the partial unique index
+        // (`kind` and `scope` hold `*` for a merged stratum, never NULL,
+        // so the index sees them). A decision records the activation it
+        // was made under, and a stop row the label policy it was counted
+        // under (NULL before this step). Expand-only: a table and two
+        // nullable columns nothing older reads; an older binary refuses
+        // the newer version, as with every migration.
+        "v53",
+        r#"
+    CREATE TABLE router_activations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        relation TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        band TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        adjustment_json TEXT NOT NULL,
+        adjustment_version INTEGER NOT NULL,
+        label_policy_version INTEGER NOT NULL,
+        evidence_fingerprint TEXT NOT NULL,
+        drawn_strong INTEGER NOT NULL,
+        evaluate_json TEXT NOT NULL,
+        activated_at TEXT NOT NULL,
+        activated_by TEXT NOT NULL,
+        envelope_json TEXT,
+        rolled_back_at TEXT,
+        rollback_source TEXT,
+        rollback_reason TEXT,
+        rollback_counts_json TEXT
+    );
+    CREATE UNIQUE INDEX router_activations_one_active
+        ON router_activations (relation, kind, band, scope)
+        WHERE rolled_back_at IS NULL;
+    ALTER TABLE router_decisions ADD COLUMN activation_id INTEGER;
+    ALTER TABLE router_exploration_stops ADD COLUMN label_policy_version INTEGER;
+    "#,
+    ),
 ];

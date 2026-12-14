@@ -200,14 +200,15 @@ fn file_hashes(files: Vec<String>) -> Result<Vec<String>, String> {
 
 /// What this relais accepts on the wire beyond the v0.35 form: the
 /// `answered` outcome, a task's `parent_task_id` and `parent_link_recorded`,
-/// its `unmatched_checks`, and its `outcome_uncorrected`. `router-state` serves the list as `accepts`,
+/// its `unmatched_checks`, its `outcome_uncorrected`, and a decision's `activation_id`. `router-state` serves the list as `accepts`,
 /// so the plugin sends the new form only to a relais that lists it, whatever
 /// its version number.
-pub const WIRE_ACCEPTS: [&str; 4] = [
+pub const WIRE_ACCEPTS: [&str; 5] = [
     "answered",
     "parent_task_id",
     "unmatched_checks",
     "outcome_uncorrected",
+    "activation_id",
 ];
 
 /// The build and test runners whose argv prefix may be stored; the plugin's
@@ -311,6 +312,10 @@ struct Decision {
     would_pass_gate: bool,
     #[serde(default)]
     table_version: Option<u32>,
+    /// The activation the decision was made under; read as a value so a
+    /// wrong type names the field in the error.
+    #[serde(default)]
+    activation_id: Option<serde_json::Value>,
     at: String,
 }
 
@@ -564,6 +569,7 @@ fn decision(d: Decision) -> Result<RouterRecord, String> {
     timestamp("at", &d.at)?;
     unit("propensity", d.propensity)?;
     unit("draw", d.draw)?;
+    let activation_id = activation_id(d.activation_id.as_ref())?;
     Ok(RouterRecord::Decision(RouterDecisionRow {
         relation: one_of(
             "relation",
@@ -603,8 +609,22 @@ fn decision(d: Decision) -> Result<RouterRecord, String> {
         draw: d.draw,
         would_pass_gate: d.would_pass_gate,
         table_version: d.table_version,
+        activation_id,
         at: d.at,
     }))
+}
+
+/// A decision's `activation_id`: absent or null is none; otherwise a
+/// positive integer (ADR-0018 §4).
+fn activation_id(value: Option<&serde_json::Value>) -> Result<Option<i64>, String> {
+    match value {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(value) => value
+            .as_i64()
+            .filter(|id| *id > 0)
+            .map(Some)
+            .ok_or_else(|| format!("activation_id is {value}: expected a positive integer")),
+    }
 }
 
 fn usage(u: Usage) -> Result<RouterRecord, String> {

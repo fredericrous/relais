@@ -437,6 +437,17 @@ test('mode_effective follows router-state: on routes with no plugin store record
   expect(observed(engine, 'decision').every((d: any) => d.mode_effective === 'on')).toBe(true)
 })
 
+test('the router-state call says the plugin echoes activation_id, in the child environment only', async ($: any, on: any) => {
+  const engine = await routedSession($, on)
+  await personTurn($, engine, 'rename foo to bar, tests exist')
+  await endSession($, engine)
+  const calls = nativeCalls(engine.calls, 'router-state')
+  expect(calls.length > 0).toBe(true)
+  for (const call of calls) expect(call.init.env).toEqual({ RELAIS_ROUTER_ECHOES: 'activation_id' })
+  // The observe call carries no such variable.
+  for (const call of nativeCalls(engine.calls, 'router-observe')) expect(call.init?.env?.RELAIS_ROUTER_ECHOES).toBe(undefined)
+})
+
 test('mode_effective: router-state in shadow (no envelope) routes nothing and says nothing', async ($: any, on: any) => {
   const engine = await routedSession($, on, { state: { mode: 'shadow', mode_reason: 'no envelope', envelope: null } })
   const { steps } = await personTurn($, engine, 'rename foo to bar, tests exist')

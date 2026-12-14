@@ -78,6 +78,22 @@ export type RouterState = {
   // parent link, unmatched checks). Empty from a relais that predates it, so
   // records go in the v0.35 form whatever the relais version number.
   accepts: string[]
+  // The learned adjustments in force (ADR-0018): empty from a relais that
+  // does not serve them, and always empty unless `accepts` lists
+  // `activation_id`, the id this plugin echoes with every decision made
+  // under one.
+  adjustments: Adjustment[]
+}
+
+// One activated stratum: the table's tier is lowered one step for a task in
+// it. `kind` and `scope` may be `*` (a merged stratum).
+export type Adjustment = {
+  relation: 'new_task' | 'subagent'
+  kind: string
+  band: 'd1-2' | 'd3' | 'd4-5'
+  scope: string
+  step: -1
+  activation_id: number
 }
 
 // What a check proves. `gate` is an amont stamp, read at task end.
@@ -137,6 +153,14 @@ export type TaskState = {
   // The task started one tier below the table's choice, by the exploration
   // draw: its floor stays one below the table's for the whole task.
   exploredDown: boolean
+  // The activation this task was decided under (ADR-0018): set on both its
+  // arms, the adjusted one and the explore-up one, so every decision of the
+  // task carries it. Absent on a task stored before it existed.
+  activationId?: number
+  // The task started one tier below the table's choice by an adjustment: its
+  // floor stays one below the table's, like `exploredDown`. Not derived from
+  // `explored`, which means "raised" on the explore-up arm.
+  adjustedDown?: boolean
   // Each correction of this task and the files edited since it (paths, not
   // hashes), the last CORRECTIONS_MAX. Absent on a task stored by 0.72.0.
   corrections?: CorrectionWindow[]
@@ -168,6 +192,10 @@ export type Decision = {
   override: boolean
   wouldPassGate: boolean
   exploration?: Exploration
+  // The activation the decision was made under (both arms), and whether the
+  // adjustment lowered the task's tier.
+  activationId?: number
+  adjustedDown?: boolean
 }
 
 export const CLASSIFIER_MAX_TOKENS = 160
@@ -339,6 +367,7 @@ export function parseRouterState(text: unknown): RouterState | undefined {
   const rules = Array.isArray(raw.capability_table?.rules)
     ? raw.capability_table.rules.filter((r: any) => r && typeof r.when === 'object' && TIERS.includes(r.tier))
     : []
+  const accepts: string[] = Array.isArray(raw.accepts) ? raw.accepts.filter((a: unknown) => typeof a === 'string') : []
   return {
     mode: oneOf(['on', 'shadow', 'off'] as const, raw.mode, 'shadow'),
     mode_reason: typeof raw.mode_reason === 'string' ? raw.mode_reason : undefined,
@@ -359,8 +388,42 @@ export function parseRouterState(text: unknown): RouterState | undefined {
     pin_sources: parsePinSources(raw.pin_sources),
     excluded_models: Array.isArray(raw.excluded_models) ? raw.excluded_models.filter((m: unknown) => typeof m === 'string') : [],
     ...parseChecks(raw),
-    accepts: Array.isArray(raw.accepts) ? raw.accepts.filter((a: unknown) => typeof a === 'string') : [],
+    accepts,
+    adjustments: accepts.includes('activation_id') ? parseAdjustments(raw.adjustments) : [],
   }
+}
+
+const BANDS = ['d1-2', 'd3', 'd4-5'] as const
+
+// The entries this plugin can read; one it cannot (an unknown relation or
+// band, a `step` other than -1, no positive integer id) is ignored.
+export function parseAdjustments(raw: unknown): Adjustment[] {
+  if (!Array.isArray(raw)) return []
+  const out: Adjustment[] = []
+  for (const e of raw) {
+    if (!e || typeof e !== 'object') continue
+    if (e.relation !== 'new_task' && e.relation !== 'subagent') continue
+    if (!BANDS.includes(e.band)) continue
+    if (typeof e.kind !== 'string' || e.kind === '' || typeof e.scope !== 'string' || e.scope === '') continue
+    if (e.step !== -1) continue
+    if (!Number.isInteger(e.activation_id) || e.activation_id <= 0) continue
+    out.push({ relation: e.relation, kind: e.kind, band: e.band, scope: e.scope, step: -1, activation_id: e.activation_id })
+  }
+  return out
+}
+
+// The difficulty band a stratum is keyed by (`explore::band` in Rust).
+export const bandOf = (difficulty: number): Adjustment['band'] => (difficulty <= 2 ? 'd1-2' : difficulty === 3 ? 'd3' : 'd4-5')
+
+// The adjustment that applies to a task start of this relation and class: the
+// most specific entry (fewest `*`), ties to the lowest id. None unless the
+// mode is `on` and the session is not held out (ADR-0018 §3).
+export function adjustmentFor(state: RouterState, relation: Adjustment['relation'], c: Class): Adjustment | undefined {
+  if (state.mode !== 'on' || state.holdout) return undefined
+  const stars = (a: Adjustment) => (a.kind === '*' ? 1 : 0) + (a.scope === '*' ? 1 : 0)
+  return state.adjustments
+    .filter(a => a.relation === relation && a.band === bandOf(c.difficulty) && (a.kind === '*' || a.kind === c.kind) && (a.scope === '*' || a.scope === c.scope))
+    .sort((a, b) => stars(a) - stars(b) || a.activation_id - b.activation_id)[0]
 }
 
 const PIN_SOURCES = ['own', 'preferred', 'machine'] as const
@@ -422,7 +485,7 @@ const stepDown = (tier: Tier): Tier => TIERS[Math.max(0, rank(tier) - 1)]
 // exploration draw lowered, never below research.
 const floorTier = (state: RouterState, task: TaskState): Tier => {
   const table = tableTier(state.capability_table, task.class)
-  return task.exploredDown ? stepDown(table) : table
+  return task.exploredDown || task.adjustedDown ? stepDown(table) : table
 }
 
 // The capability table's tier for a classification: the first rule whose
@@ -506,6 +569,8 @@ export function decisionOf(
     override: task.override,
     wouldPassGate,
     ...(exploration ? { exploration } : {}),
+    // A continuation of an adjusted task carries its activation.
+    ...(task.activationId ? { activationId: task.activationId } : {}),
   }
 }
 
@@ -691,12 +756,28 @@ function startTask(input: MainInput, cls: Classification): MainOutput {
   // Below /model only through the table's research rule.
   let tier = table
   if (sessionTier && rank(table) < rank(sessionTier) && table !== 'research') tier = sessionTier
-  // Exploration: below epsilon the initial tier is one step lower, never
-  // below research. At research nothing can be lowered.
-  const exploration = exploreAt(input, tier)
-  if (exploration?.explored) {
-    tier = stepDown(tier)
-    task.exploredDown = true
+  // A learned adjustment (ADR-0018): the table's tier one step down, kept
+  // above `/model`'s tier except at research, and only where it lowers what
+  // the start would otherwise get. The draw then runs against it: below
+  // epsilon the task gets the unadjusted tier (explore up).
+  const adjustment = adjustmentFor(state, 'new_task', c)
+  const adjusted = adjustment ? adjustedTier(state, table, tier, sessionTier) : undefined
+  let exploration: Exploration | undefined
+  if (adjustment && adjusted) {
+    exploration = exploreAt(input, tier)
+    if (!exploration?.explored) {
+      tier = adjusted
+      task.adjustedDown = true
+    }
+    task.activationId = adjustment.activation_id
+  } else {
+    // Exploration: below epsilon the initial tier is one step lower, never
+    // below research. At research nothing can be lowered.
+    exploration = exploreAt(input, tier)
+    if (exploration?.explored) {
+      tier = stepDown(tier)
+      task.exploredDown = true
+    }
   }
   task.tier = tier
   let reason: Reason = 'table'
@@ -712,10 +793,27 @@ function startTask(input: MainInput, cls: Classification): MainOutput {
       // The request stays on the model it was on.
       if (fromTier) task.tier = fromTier
       task.override = false
+      // The gate held the previous tier: no adjustment was applied (ADR-0018 §1).
+      if (task.activationId) {
+        task.activationId = undefined
+        task.adjustedDown = false
+        exploration = undefined
+      }
     }
   }
   task.lastReason = reason
   return { task, ended, decision: decisionOf(state, task, reason, wouldPassGate, exploration), relation: 'new_task', reassess: [] }
+}
+
+// The tier an adjustment gives a start whose unadjusted tier is `control`:
+// the table's tier one step down (never below research), kept at `/model`'s
+// tier except at research when there is one; undefined where that is not
+// below `control` or its model is excluded (nothing is applied).
+function adjustedTier(state: RouterState, table: Tier, control: Tier, sessionTier?: Tier): Tier | undefined {
+  let tier = stepDown(table)
+  if (sessionTier && rank(tier) < rank(sessionTier) && tier !== 'research') tier = sessionTier
+  if (rank(tier) >= rank(control) || state.excluded_models.includes(state.tiers[tier].model)) return undefined
+  return tier
 }
 
 // The draw for a task start, keyed by (seed, session, task id) so the ledger
@@ -1640,6 +1738,33 @@ export function decideSpawn(input: {
   if (cls.confidence < LOW_CONFIDENCE || state.excluded_models.includes(model)) {
     return { decision: { tier, model, effort: null, reason: 'abstained', override: false, wouldPassGate: true }, isRouted: false, class: c }
   }
+  // A learned adjustment applies over the parent's `model` preference (a
+  // pin or a person-named model returned above): one tier down, with the
+  // draw against it (below epsilon the table's tier, explore up).
+  const adjustment = adjustmentFor(state, 'subagent', c)
+  if (adjustment) {
+    const lowered = stepDown(tier)
+    if (lowered !== tier && !state.excluded_models.includes(state.tiers[lowered].model)) {
+      const exploration = input.taskId ? drawAt(state, input.session, input.taskId, tier) : undefined
+      const adjustedDown = !exploration?.explored
+      const chosen = adjustedDown ? lowered : tier
+      return {
+        decision: {
+          tier: chosen,
+          model: state.tiers[chosen].model,
+          effort: state.tiers[chosen].effort,
+          reason: 'table',
+          override: true,
+          wouldPassGate: true,
+          exploration,
+          activationId: adjustment.activation_id,
+          adjustedDown,
+        },
+        isRouted: true,
+        class: c,
+      }
+    }
+  }
   // Exploration: below epsilon the subagent starts one tier lower, never
   // below research, and never on a model the person excluded (then nothing
   // is drawn). A new subagent has no cache, so no gate applies.
@@ -1707,6 +1832,9 @@ export function decisionRecord(input: {
     draw: input.decision.exploration?.draw ?? null,
     would_pass_gate: input.decision.wouldPassGate,
     table_version: input.tableVersion ?? null,
+    // Only a decision made under an adjustment, so a relais that does not
+    // accept the field never sees it.
+    ...(input.decision.activationId ? { activation_id: input.decision.activationId } : {}),
     at: iso(input.now),
   }
 }

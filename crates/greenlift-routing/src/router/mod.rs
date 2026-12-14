@@ -9,8 +9,9 @@
 //! This file is the adapter: it reads machine.toml, the repository's
 //! policy, the agent definitions, the environment and the ledger, and
 //! hands values to the pure modules beside it (`table`, `mode`, `outcome`,
-//! `holdout`, `stats`, `wire`, `pins`, `state`, `report`). R1 has no
-//! learner: `adjustments` is always empty.
+//! `holdout`, `stats`, `wire`, `pins`, `state`, `report`). No learner
+//! runs here: `adjustments` serves the ledger's active activations to a
+//! plugin that echoes their id (ADR-0018), and nothing here writes one.
 
 pub mod capture;
 pub mod explore;
@@ -170,6 +171,7 @@ fn exploration_stopped(path: &Path, epsilon_in_force: bool) -> bool {
                 drawn_bad: check.drawn_bad,
                 undrawn: check.undrawn,
                 undrawn_bad: check.undrawn_bad,
+                label_policy_version: Some(explore::ROUTER_LABEL_POLICY_VERSION),
             })?;
         }
         Ok(check.stop)
@@ -181,6 +183,24 @@ fn exploration_stopped(path: &Path, epsilon_in_force: bool) -> bool {
                 "relais native router-state: warning: the ledger could not be read ({e}); exploration stop rule not applied"
             );
             false
+        }
+    }
+}
+
+/// The active activations, read only when the ledger already exists. A
+/// ledger that cannot be read is said and served as none (`adjustments` is
+/// then `[]`): the command never fails for it.
+fn active_activations(path: &Path) -> Vec<greenlift_ledger::RouterActivation> {
+    if !path.exists() {
+        return Vec::new();
+    }
+    match Ledger::open(path).and_then(|ledger| ledger.active_router_activations()) {
+        Ok(rows) => rows,
+        Err(e) => {
+            eprintln!(
+                "relais native router-state: warning: the ledger could not be read ({e}); no adjustments"
+            );
+            Vec::new()
         }
     }
 }
@@ -200,6 +220,24 @@ pub fn router_state(
     let mut dirs: Vec<PathBuf> = user_agents_dir().into_iter().collect();
     dirs.push(root.join(".claude").join("agents"));
     let env_mode = std::env::var(mode::MODE_ENV).ok();
+    let echoes_activation =
+        state::echoes_activation(std::env::var(state::ECHOES_ENV).ok().as_deref());
+    let activations = if echoes_activation {
+        active_activations(&ledger_path)
+    } else {
+        Vec::new()
+    };
+    let (served, skipped) = state::adjustments(&activations, echoes_activation);
+    if !activations.is_empty() {
+        eprintln!(
+            "relais native router-state: adjustments served {}, skipped {}",
+            served.len(),
+            skipped.len()
+        );
+    }
+    for line in &skipped {
+        eprintln!("relais native router-state: warning: {line}");
+    }
     Ok(state::build(state::Inputs {
         session,
         machine: &machine,
@@ -211,6 +249,8 @@ pub fn router_state(
             &ledger_path,
             machine.session_routing.effective_epsilon() > 0.0,
         ),
+        activations,
+        echoes_activation,
     }))
 }
 
