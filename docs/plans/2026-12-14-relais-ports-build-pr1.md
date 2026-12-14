@@ -41,7 +41,7 @@ PR 1 of the eleven relais PRs in the decided ports rewrite (decisions `docs/plan
 
 ## Outcome and rollback
 
-No operator-visible change. The benefit is that PR 2a onward can add port traits without rusqlite in the dependency graph. Roll back if any CLI output differs or any ledger error classifies differently from base.
+No operator-visible change. The benefit is that PR 2a onward can add port traits that name no rusqlite type. Roll back if any CLI output differs or any ledger error classifies differently from base.
 
 ## Code review
 
@@ -49,22 +49,32 @@ No operator-visible change. The benefit is that PR 2a onward can add port traits
 
 ## Behaviour
 
-- `crates/greenlift-ports` depends on `greenlift-core`, `greenlift-policy`, serde, serde_json and chrono; never on `greenlift-admission`, rusqlite or libc. `greenlift-policy` is unused today and no lint enforces it, so PR 1 does not list it; the first port PR that needs it adds it.
+- `crates/greenlift-ports` depends directly on `greenlift-core`, serde, serde_json and chrono (each with its argument in the manifest); it names no `greenlift-admission`, rusqlite or libc itself. `greenlift-core` still carries rusqlite (`storage_full`) and libc (`procs`), so the transitive graph is not clean until core splits, which is outside this plan. `greenlift-policy` is unused today and no lint enforces it, so PR 1 does not list it; the first port PR that needs it adds it.
 - `LedgerError::Backend(BackendError)`: `BackendError { source: Box<dyn Error + Send + Sync>, busy, constraint, storage_full }`, the three flags read once when the ledger converts a `rusqlite::Error` (`error::backend`). The plan wrote `Backend(Box<dyn Error>)` plus flags; the struct is the same data in one place. `Display` stays `ledger: {inner}`; `is_storage_full`, `is_busy` and `is_constraint` answer from the flags.
-- The orphan rule forbids `impl From<rusqlite::Error> for LedgerError` in the ledger: every `?` on a rusqlite result in `greenlift-ledger` becomes `.db()?` through a crate-private `SqlResultExt` (about 470 sites, rewritten from the compiler's own spans), and the two `map_err`/`into` sites call `error::backend`. No consumer outside the ledger matched `Sqlite`.
+- The orphan rule forbids `impl From<rusqlite::Error> for LedgerError` in the ledger: every `?` on a rusqlite result in `greenlift-ledger` becomes `.db()?` through a crate-private `SqlResultExt` (about 470 sites, rewritten from the compiler's own spans), and the three `map_err`/`into` sites (`lib.rs` close, `runs.rs` twice) call `error::backend`. No consumer outside the ledger matched `Sqlite`.
 - Moved verbatim (move-only, `scripts/check-move-only.py`): `clock.rs`, `routed_by.rs`, and the type definitions and impls of the six values; `EvidenceKind::parse` becomes `pub` because it can no longer be `pub(super)` across crates.
 
 ## Verification
 
-- `cargo check --workspace --all-targets` clean; `cargo test --workspace` passes with the test count of the merge base (the moved `clock` and `routed_by` tests run in `greenlift-ports`).
-- A new test pins `Display` (`ledger: database or disk is full`) and `is_storage_full() == true` for a full-disk SQLite error converted by `error::backend`, in `greenlift-ledger`. A table test over `error::backend` pins the `busy`, `constraint` and `storage_full` flags for BUSY, LOCKED, a constraint violation and a full disk, and that `source()` reaches the `rusqlite::Error`. The existing busy-retry test still passes.
-- `rg -n 'rusqlite|libc|greenlift-admission' crates/greenlift-ports/Cargo.toml` matches nothing; `cargo tree -p greenlift-ports -e normal,dev,build` has none of them.
-- `rg 'LedgerError::Sqlite|Sqlite\(' crates` matches nothing at head; no `{:?}` of a `LedgerError` reaches user output (checked by `rg` on its call sites).
-- Under `NO_COLOR=1`, a loop over the subcommands captures `relais <sub> --help`, and three failing ledger invocations (a missing ledger path, a read-only ledger, a busy database) are captured with stdout, stderr and `$?` kept apart, at base and at head; the `diff` of the captures is empty.
-- `make lint` green; the `cargo test --workspace` wall time (median of 3 warm runs) is reported against base, not gated.
+Input → expected → actual, observed before the push:
 
-## Phases
+- `cargo check --workspace --all-targets` → clean → clean (warnings none after the `Deserialize` import fix).
+- `cargo test -p greenlift-ledger -p greenlift-ports` → all pass → 194 + 5 passed, 0 failed (the moved `clock` and `routed_by` tests run in `greenlift-ports`; the push gate runs `cargo test --workspace`).
+- A table test over `error::backend` for BUSY, BUSY_SNAPSHOT, LOCKED, CONSTRAINT, CONSTRAINT_UNIQUE, READONLY, CANTOPEN and FULL → the `busy`, `constraint` and `storage_full` flags, the `ledger: ` prefix and a `rusqlite::Error` behind the `source` field → passes; the full-disk message is pinned as `ledger: database or disk is full`. `LedgerError` has no `source()` chain, as before the move.
+- `cargo test` busy-retry tests (`a_busy_refusal_lasting_60ms_is_waited_out`, the deadline test) → unchanged → pass.
+- `rg -n 'rusqlite|libc|greenlift-admission' crates/greenlift-ports/Cargo.toml` → no code dependency → only comments match; the direct edges are `greenlift-core`, serde, serde_json and chrono. `greenlift-core` carries rusqlite and libc, so the transitive graph is not clean: the plan's first wording ("never rusqlite or libc") held only for direct edges, narrowed here on the implementation review's finding.
+- `rg 'LedgerError::Sqlite'` over `crates` → nothing → nothing; `{:?}` of a `LedgerError` reaches no user output (the reviewers read the call sites).
+- Under `NO_COLOR=1`, `relais <sub> --help` for every subcommand, and `status`, `report`, `explain nosuchrun`, `counter` against a missing state directory, a read-only one and a corrupt `ledger.db`, stdout, stderr and `$?` kept apart, base (`origin/main`) against head → empty diff → `diff -r` of 66 captures empty. A busy-database invocation was not captured: the `busy` flag is pinned by the table test.
+- `scripts/check-module-cycles.py` → no cycles with `greenlift-ports` registered → "58 modules, no cycles".
 
-- [ ] Phase 1 — the crate and the moves: `crates/greenlift-ports/**`, `crates/greenlift-ledger/**`, `Cargo.toml`, `Cargo.lock`
+## Implementation review
+
+- implementation-review round 1: rework (dependency claim wrong through core, a `_ =>` arm, undocumented manifest dependencies); all fixed, `deliberate` none; Delta follows.
+- code-review profiles round 1: backend, lang:rust, architect approve-with-changes; unix, tui approve. Kept as `deliberate: no source() chain, the same as before the move`; fixed: extended-code rows, doc wording, exhaustive match.
+
+## Decision log
+
+- 2026-12-14 — the ports crate's direct edges are checked, not its transitive graph, because `greenlift-core` carries rusqlite and libc and splitting core is outside the parent plan; the agent decided (programme drive).
+- 2026-12-14 — `BackendError` is a struct with three flags rather than `Backend(Box<dyn Error>)`; an enum of kinds was considered by the Rust reviewer and left, because the three tests are read independently by callers.
 
 <!-- panel: repos=relais adds=contract reviewers=architect,backend,lang:rust,po,tui,unix body-sha=ef23fa29e642 -->
