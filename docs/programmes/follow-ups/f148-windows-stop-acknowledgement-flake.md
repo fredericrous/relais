@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -30,3 +30,13 @@ too short on a loaded Windows runner, the same shape as
 Either the test waits on the spawn event rather than a fixed 1 s, or its limit
 scales with the runner, and it passes in repeated runs on `windows-latest`.
 Or a Resolution says why the 1 s stays fixed and what settles it.
+
+## Resolution
+
+gist: duplicate of f145, already fixed on main: the test's spawn wait is 30 s.
+
+This ticket repeats [f145](f145-windows-stop-acknowledgement-flake.md), filed
+from the same f80 Resolution. f145 raised
+`a_stop_that_is_never_acknowledged_ends_lost_with_no_second_attempt` from a 1 s
+spawn wait to 30 s (wall time 5 s), merged in #1038 and present on
+origin/main. No further change.
