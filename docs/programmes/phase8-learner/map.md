@@ -132,8 +132,25 @@ From this programme's research tickets:
   constraints (pins, named or excluded model, mode other than `on`,
   hold-out). Recorded as ADR-0018; served and applied by
   [t16](t16-learned-adjustment-serving.md).
+- [t05](t05-adoption-adr.md): a stratum that passes all four gates is
+  activated only under a separate `[session_routing] auto_activate` grant
+  the person records, so routing `on` never implies activation; a rollback is
+  the early trigger or `router rollback`. Recorded as ADR-0019: it narrows
+  ADR-0001 for activation and extends ADR-0003; SPEC §30 gains an Activation
+  paragraph, §16 is unamended. The learner is evaluated by `relais router
+  evaluate` on demand or from a cycle, and by `relais report`, never in
+  `router-state`.
 
 ## Handoff
+
+2026-12-14, t05 closed (learned activation, ADR-0019). PR #1020 merged
+(`862db63c3`). Its Resolution is `decided-by: agent (ADR-0080)` on a
+`mode = "hitl"` ticket; whether ADR-0080 covers that is filed as
+[f173](../follow-ups/f173-hitl-grilling-decided-by-agent.md). Not yet
+specified: the learner's evaluation placement is answered and removed.
+Next: [t16](t16-learned-adjustment-serving.md), the serving build, now
+unblocked; then [t17](t17-bash-files-live-count.md), due 2026-12-28.
+Earlier entry:
 
 2026-12-14, t15 closed (files a task writes through Bash). PR #1007 merged
 (`7281fec6`). The plugin records the paths a succeeded Bash command plainly
@@ -317,8 +334,6 @@ sessions rejoin the headline** (hitl).
 - How Laya's second job (export of input, drawn tier, outcome, total cost;
   "does this tier succeed") is compared with the strata learner under the
   same gates, and whether it is worth running at all after D35.
-- Whether the learner's evaluation runs at session start in `router-state`
-  (latency budget) or only on demand and at `relais report`.
 
 ## Out of scope
 
