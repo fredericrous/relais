@@ -37,5 +37,5 @@ Branches:
 1. **Which decision:** the extension of ADR-0001 and ADR-0003 as asked (envelope, four gates, automatic rollback), plus a separate `auto_activate` switch so routing `on` never implies activation (the map: whether automatic activation is on is the person's).
 2. **SPEC:** §30 amended (Activation paragraph); §16 not amended, because a count comparison trains nothing; a Laya backend would amend it.
 3. **ADR number:** 0019 (0018 was taken by t03; the learning-loop plan's 0015 reference is stale).
-4. **Where the learner runs:** on demand and at `relais report`, never in `router-state` (settles that open fog item).
+4. **Where the learner runs:** activated only by `relais router evaluate` on demand or from a cycle; `relais report` evaluates and prints; never in `router-state` (settles that open fog item).
 5. **Unwritten here:** the serving plan. No serving plan exists yet, so the record lands alone; the build plans cite it.
