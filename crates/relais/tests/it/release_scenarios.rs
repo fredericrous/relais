@@ -3101,9 +3101,9 @@ fn an_uncovered_amont_gate_is_a_gap_not_a_silent_pass() {
 /// A person's answer ends the run they answered (SPEC §9): `approve`
 /// assigns `accepted`, and every other answer — `reject`, `revise`,
 /// `decided`, `abandon` — assigns `cancelled`. All five raise their
-/// decision the same way here (a scope-exceeded run carries no
-/// verification gaps, so `approve` is not refused) and each gets a run
-/// of its own so one answer's transition cannot be read off another's.
+/// decision the same way here and each gets a run of its own so one
+/// answer's transition cannot be read off another's. A scope-exceeded
+/// stop is the exception for `approve`: it is refused (SPEC §8).
 #[test]
 fn every_decide_answer_ends_the_run_they_answered_with_its_own_terminal_status() {
     let answers: [(&str, &str); 5] = [
@@ -3150,6 +3150,17 @@ fn every_decide_answer_ends_the_run_they_answered_with_its_own_terminal_status()
             "--actor",
             "orchestrator",
         ]);
+        if answer == "approve" {
+            // A scope violation is never approved (SPEC §8): the answer is
+            // refused and the run stays open.
+            assert_eq!(
+                decide.status.code(),
+                Some(2),
+                "{answer}: {}",
+                text(&decide.stderr)
+            );
+            continue;
+        }
         assert_eq!(
             decide.status.code(),
             Some(0),
@@ -3344,14 +3355,12 @@ fn a_human_sign_off_gap_is_cleared_only_by_decide_and_then_feedback_accepts_it()
     );
 }
 
-/// A run whose acceptance criterion the contract's own scope excludes
-/// (SPEC §9) reaches `needs_decision` before the runner ever writes a
-/// receipt — there is nothing to seal yet. `relais decide --answer
-/// approve` still accepts it (a person's answer, not relais's own
-/// checks), and `relais feedback` about it has no candidate to verify —
-/// this is the case a receipt-less accepted run exists for.
+/// A run stopped on `scope_exceeded` (SPEC §8, §9) reaches `needs_decision`
+/// before the runner ever writes a receipt. `relais decide --answer approve`
+/// refuses it — a scope violation is never accepted — so the run stays
+/// open, and `relais feedback` has no accepted run to record against.
 #[test]
-fn relais_feedback_accepts_a_person_approved_run_with_no_receipt() {
+fn approving_a_scope_exceeded_run_is_refused_and_feedback_finds_it_unaccepted() {
     let world = World::new("feedback-no-receipt");
     let hash = world.write_policy_stopping_on_scope(3);
     world.write_machine(&hash, "");
@@ -3390,27 +3399,11 @@ fn relais_feedback_accepts_a_person_approved_run_with_no_receipt() {
         "--actor",
         "orchestrator",
     ]);
-    assert_eq!(decide.status.code(), Some(0), "{}", text(&decide.stderr));
-
-    // A scope-exceeded run finished its attempt, so the LEDGER knows
-    // what it built even though no receipt does. That, not the caller,
-    // is what a `--candidate` is checked against: naming another sha is
-    // refused exactly as it would be against a receipt.
-    let wrong_candidate = world.relais(&[
-        "feedback",
-        &run_id,
-        "--outcome",
-        "accepted",
-        "--actor",
-        "orchestrator",
-        "--candidate",
-        "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
-    ]);
-    assert_eq!(
-        wrong_candidate.status.code(),
-        Some(2),
-        "a candidate the run never produced is not recordable as the one it did: {}",
-        text(&wrong_candidate.stderr)
+    assert_eq!(decide.status.code(), Some(2), "{}", text(&decide.stderr));
+    assert!(
+        text(&decide.stderr).contains("never approved"),
+        "{}",
+        text(&decide.stderr)
     );
 
     let feedback = world.relais(&[
@@ -3421,10 +3414,10 @@ fn relais_feedback_accepts_a_person_approved_run_with_no_receipt() {
         "--actor",
         "orchestrator",
     ]);
-    assert_eq!(
+    assert_ne!(
         feedback.status.code(),
         Some(0),
-        "an accepted run with no receipt still accepts feedback: {}",
+        "a refused approval leaves no accepted run to give feedback on: {}",
         text(&feedback.stderr)
     );
 }
