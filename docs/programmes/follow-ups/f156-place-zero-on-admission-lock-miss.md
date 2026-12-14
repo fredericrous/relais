@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -23,3 +23,9 @@ Should the production wait hold the last real place on a lock miss, or otherwise
 ## Answer looks like
 
 A Resolution that either stops the pane from receiving a placeholder 0 on a lock miss, with the two wait tests that broke green under f54's harness, or shows that the placeholder cannot be avoided without the same breakage and says where the decision lives.
+
+## Resolution
+
+gist: a lock-missed poll (`waiting` 0) now re-announces the last real place instead of "place 0"; the wait tests stay green under f54's harness.
+
+2026-12-15. `take` in `heavy.rs` tells the pane the last real `(position, behind)` when the waiter's poll returns the empty placeholder queue; a real queue counts the waiter itself (`waiting >= 1`), so `waiting == 0` marks the placeholder. Before any real place was read, nothing changes. f97's breakage did not recur: under its harness (6 `yes` burners, `xargs -P 4`, 16 runs of `verify::heavy`) 16 of 16 runs had every test green except `cargo_pins_the_host_slot_for_tests` (red by design, f48), and the f97 dispatching test was 16 of 16 ok. `cargo test -p greenlift-verify --lib -- verify::heavy` is green unloaded. Plan: docs/plans/2026-12-15-place-zero-on-lock-miss.md.

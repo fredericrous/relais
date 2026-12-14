@@ -1755,6 +1755,7 @@ mod slots {
             ceiling: Duration::MAX,
         };
         let mut joined_at: Option<usize> = None;
+        let mut last_real: Option<(usize, Option<String>)> = None;
         let mut beat_warned = false;
         // The line's stall clock is the sleeper's: real time in a run, the
         // test's own clock in a test (f11).
@@ -1765,9 +1766,19 @@ mod slots {
             |_| {},
             |step| {
                 let (position, behind) = match (step, joined_at) {
+                    // A poll that missed the admission lock reads an empty
+                    // queue (`waiting` 0; a real one counts this waiter): it
+                    // is no place, so the last real one is told again (f156).
+                    (Pause::Waiting(queued), _) if queued.waiting == 0 && last_real.is_some() => {
+                        last_real.clone().unwrap_or_default()
+                    }
                     (Pause::Waiting(queued), _) => {
                         joined_at = Some(queued.position);
-                        (queued.position, behind(queued))
+                        let real = (queued.position, behind(queued));
+                        if queued.waiting > 0 {
+                            last_real = Some(real.clone());
+                        }
+                        real
                     }
                     (Pause::Retrying { .. }, Some(position)) => (position, None),
                     // Not joined yet: the slots cannot be used, said once.
