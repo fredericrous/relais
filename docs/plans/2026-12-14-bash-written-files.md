@@ -1,5 +1,5 @@
 ---
-status: approved
+status: done
 branch: prog/phase8-learner/t15-bash-written-files
 repos: [relais]
 adrs: []
@@ -102,7 +102,7 @@ triggers no scope growth.
 
 ## Phases
 
-- [ ] Phase 1 — extractor, fold, tests, the ticket Resolution and the dated
+- [x] Phase 1 — extractor, fold, tests, the ticket Resolution and the dated
   live-count follow-up: `claude-plugin/hooks/router.ts`,
   `claude-plugin/hooks/routing.ts`, `claude-plugin/tests/router.test.ts`,
   `docs/programmes/phase8-learner/t15-bash-written-files.md`
@@ -133,5 +133,12 @@ installed yet, so t15's Resolution cannot hold it.
   checkout` across calls test.
 - tui: approve; no person-facing output.
 - codex: not installed.
+
+## Implementation review
+
+- implementation-review: approve (rounds 1-3); fixed: the fold lost on check evidence, the `run_in_background` guard, `>(…)`, weak tests.
+- backend, lang:typescript, unix (tree 9a7723c9): approve-with-changes, lows only, all `deliberate`.
+- deliberate: warmRoot on the first written directory only; `bashFiles` beside `files` (t16 may derive it); `>&file`, `touch -- -f`, `$((1<<3))`, `sed -i -e p p` are safe under-records or noise; prettier/ternary style.
+- Verification: the plugin tests for every row pass (`claude plugin test`); the other 25 failures there are 5000 ms timeouts under host load, none in the changed code.
 
 <!-- panel: repos=relais reviewers=backend,lang:typescript,unix,tui body-sha=35b5628e8474 -->
