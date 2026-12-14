@@ -19,6 +19,7 @@ after:  poll misses flock -> waiting 0 and a real place known -> pane: that plac
 
 - In `crates/greenlift-verify/src/verify/heavy.rs`, `take`: a `Pause::Waiting` queue with `waiting == 0` (a real queue counts this waiter, so it is the lock-miss placeholder) re-announces the last real `(position, behind)`. Before any real place was read, behaviour is unchanged.
 - Verified under f54's harness (6 `yes` burners, `xargs -P 4`, 16 runs): all of `verify::heavy` green except `cargo_pins_the_host_slot_for_tests` (red by design, f48).
+- A unit test (`a_lock_missed_poll_repeats_the_last_real_place`) feeds real 2 of 3, a miss, real 1 of 2, a miss and expects the told places 2, 2, 1, 1; `placed` is the pure helper holding the choice.
 
 ## Goal
 The pane is never told a placeholder place after it has read a real one.

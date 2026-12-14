@@ -2010,6 +2010,27 @@ mod host_slots {
         assert_eq!(slots::behind(&greenharness_slots::Queue::default()), None);
     }
 
+    /// f156: a lock-missed poll (an empty queue, `waiting` 0) never tells the
+    /// pane place 0 once a real place was read.
+    #[test]
+    fn a_lock_missed_poll_repeats_the_last_real_place() {
+        let real = |position, waiting| greenharness_slots::Queue {
+            position,
+            waiting,
+            unknown: 1,
+            ..Default::default()
+        };
+        let miss = greenharness_slots::Queue::default();
+        let mut last = None;
+        // Before any real place the placeholder is all there is.
+        assert_eq!(slots::placed(&miss, &mut last), (0, None));
+        let told: Vec<usize> = [real(2, 3), miss.clone(), real(1, 2), miss]
+            .iter()
+            .map(|q| slots::placed(q, &mut last).0)
+            .collect();
+        assert_eq!(told, [2, 2, 1, 1]);
+    }
+
     /// ADR-0015, amended 2026-11-28 (t33): with the default window of an
     /// 1800 s budget, a line at the head with no admission for more than
     /// 300 s has not stalled; it has at the budget. Driven through the
