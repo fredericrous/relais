@@ -496,21 +496,19 @@ fn pending_path(watch_dir: &Path) -> std::path::PathBuf {
     watch_dir.join("herdr-pending")
 }
 
-/// Appends `entry` to the launches waiting for a pane, and says whether it
-/// was written. A failure is not an error: a viewer is never worth failing a
-/// launch.
-pub fn queue_pending(watch_dir: &Path, entry: &Pending) -> bool {
+/// Appends `entry` to the launches waiting for a pane, and gives the error
+/// when it was not written. A failure is not fatal: a viewer is never worth
+/// failing a launch, but the caller logs it (`note_unqueued`).
+pub fn queue_pending(watch_dir: &Path, entry: &Pending) -> Result<(), String> {
     use std::io::Write;
     let _ = std::fs::create_dir_all(watch_dir);
-    let Ok(line) = serde_json::to_string(entry) else {
-        return false;
-    };
+    let line = serde_json::to_string(entry).map_err(|error| error.to_string())?;
     std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(pending_path(watch_dir))
         .and_then(|mut file| writeln!(file, "{line}"))
-        .is_ok()
+        .map_err(|error| error.to_string())
 }
 
 /// Takes the waiting launches, oldest first: the file is removed, entries
@@ -545,6 +543,19 @@ pub fn note_skipped(watch_dir: &Path, ticket: &str, now: i64) {
     );
     let line =
         format!("{when} - herdr: skipped; {ticket} gets its pane when herdr answers tickets=-\n");
+    let _ = super::watch::resume::append_log(&super::watch::resume::log_path(watch_dir), &[line]);
+}
+
+/// One watch-log line for a launch whose queue entry could not be written:
+/// it gets no pane later, and the line names it and the error.
+pub fn note_unqueued(watch_dir: &Path, ticket: &str, error: &str, now: i64) {
+    let when = chrono::DateTime::from_timestamp(now, 0).map_or_else(
+        || now.to_string(),
+        |time| time.format("%Y-%m-%dT%H:%M:%SZ").to_string(),
+    );
+    let error = error.replace(['\r', '\n'], " ");
+    let line =
+        format!("{when} - herdr: could not queue; {ticket} gets no pane ({error}) tickets=-\n");
     let _ = super::watch::resume::append_log(&super::watch::resume::log_path(watch_dir), &[line]);
 }
 
@@ -617,11 +628,11 @@ mod tests {
             at,
         };
         let now = 1_000_000;
-        queue_pending(&dir, &entry("stale", now - PENDING_AGE - 1));
+        queue_pending(&dir, &entry("stale", now - PENDING_AGE - 1)).expect("queue");
         for n in 0..14 {
-            queue_pending(&dir, &entry(&format!("p{n:02}"), now - 100 + n));
+            queue_pending(&dir, &entry(&format!("p{n:02}"), now - 100 + n)).expect("queue");
         }
-        queue_pending(&dir, &entry("p13", now));
+        queue_pending(&dir, &entry("p13", now)).expect("queue");
         let taken = take_pending(&dir, now);
         let panes: Vec<&str> = taken.iter().map(|e| e.pane.as_str()).collect();
         assert_eq!(taken.len(), PENDING_CAP, "{panes:?}");
