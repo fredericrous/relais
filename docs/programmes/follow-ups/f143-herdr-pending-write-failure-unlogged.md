@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -19,3 +19,9 @@ Filed from f89 (#876), whose last review round flagged it. A launch that the her
 ## Answer looks like
 
 A merged change in which a failed queue write leaves a watch-log line naming the ticket, with a test that a queue file that cannot be written is logged; or a Resolution that says why it stays silent.
+
+## Resolution
+
+gist: duplicate of f141, already merged (#1021): a failed herdr-pending write logs `herdr: could not queue; <ticket> gets no pane (<error>)`.
+
+`queue_pending` returns the error and `queue_or_note` in `cli/programme/launch.rs` logs it through `herdr::note_unqueued`, naming the ticket; the test is `a_queue_file_that_cannot_be_written_is_logged_with_its_ticket`. No further change.
