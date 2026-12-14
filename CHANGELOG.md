@@ -8,7 +8,7 @@ missing here.
 
 ## Unreleased
 
-A run that stops on `scope_exceeded` now asks the orchestrating session to judge it. Its outcome message says to read the out-of-scope paths and their diff (`candidate-latest.patch` beside the receipt) against the objective. Then `revise` with `widen_scope` when the objective needs those edits, `revise` with a rewritten `successor_contract` when the worker strayed or the contract was wrong, and `reject` or `abandon` when the direction is wrong. The relais skill says the same. Until now it told the session to answer every such stop with `widen_scope`. The overflows relais settles itself (test-only, one small file) are unchanged.
+A run that stops on `scope_exceeded` now asks the orchestrating session to judge it. Its outcome message says to read the out-of-scope paths and their diff (the candidate's patch in the run's artifacts directory) against the objective. Then `revise` with `widen_scope` when the objective needs those edits, `revise` with a rewritten `successor_contract` when the worker strayed or the contract was wrong, and `reject` or `abandon` when the direction is wrong. The relais skill says the same. Until now it told the session to answer every such stop with `widen_scope`. The overflows relais settles itself (test-only, one small file) are unchanged.
 
 ## v0.111.0
 
