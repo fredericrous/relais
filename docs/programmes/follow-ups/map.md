@@ -259,6 +259,12 @@ ticket here until it is resolved or moved into a programme of its own.
   and stays there; the two extra herdr calls per open this costs are accepted.
   The live check is f179; the test gap on the workspace scope of that lookup
   is f180.
+- [f153](f153-lint-required-status-check-on-main.md) (2026-12-14, closed, #1055):
+  `main` has no branch protection and no rulesets, so `lint` is not a required
+  check; f111's "fails before merge" holds only through `merge-when-green`.
+  Requiring it (and whether `test` and `msrv` join) is the person's settings
+  change, filed as f181. The fold renumbered that ticket from f180, which
+  f164's test gap already used.
 
 ## Handoff
 
