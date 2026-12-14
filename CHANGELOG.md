@@ -8,6 +8,8 @@ missing here.
 
 ## Unreleased
 
+A run that stops on `scope_exceeded` now asks the orchestrating session to judge it. Its outcome message says to read the out-of-scope paths and their diff (`candidate-latest.patch` beside the receipt) against the objective. Then `revise` with `widen_scope` when the objective needs those edits, `revise` with a rewritten `successor_contract` when the worker strayed or the contract was wrong, and `reject` or `abandon` when the direction is wrong. The relais skill says the same. Until now it told the session to answer every such stop with `widen_scope`. The overflows relais settles itself (test-only, one small file) are unchanged.
+
 ## v0.111.0
 
 relais reads greentopo's `--json` error message where greentopo 4.0.0 writes it. When `greentopo resolve --json` fails (exit 1, 2 or 3), greentopo 4.x puts its one-line error document on stderr and leaves stdout empty. relais used to read only stdout, so it reported `unparseable output: ""`. It now reads the document from stderr first, then from stdout (greentopo 3.x), then takes the first stderr line (a usage error is plain text there). Any exit other than 0 and 4–7 is reported as a failure, never as a verdict. Its exit code is the process's own, and greentopo's text in the message is cut to 200 characters with control characters escaped.

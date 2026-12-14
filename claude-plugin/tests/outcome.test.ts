@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 import { event, line, settle, startedRun, startQueued } from './support.ts'
-import { DECIDE_STEP, FEEDBACK_STEP } from '../hooks/runs.ts'
+import { DECIDE_STEP, FEEDBACK_STEP, NEXT_STEP } from '../hooks/runs.ts'
 
 const RUN = 'run-65d322006dd13-c35c'
 
@@ -402,6 +402,22 @@ test('an outcome whose decision is still open goes out byte for byte', async ($:
   expect(statusCalls(engine).length).toBe(1)
   // The check has its own timeout, not the status tool's ten seconds.
   expect(statusCalls(engine)[0].init.timeoutMs).toBe(1000)
+})
+
+test('a scope_exceeded outcome asks the orchestrator to judge before it decides', async ($: any, on: any) => {
+  const engine = await startedRun($, on)
+  engine.script.runResult = (argv: string[]) => (argv[2] === 'status' ? statusWith(argv[4], stillOpen) : ok())
+  engine.stream.push(
+    'stdout',
+    phase(0, 'running') + needsDecision({ code: 'scope_exceeded', detail: 'the diff leaves the contract scope: src/other.rs (+40 -2)' }),
+  )
+  await settle(engine)
+  await tick(engine)
+  const text = engine.calls.prompts[0].text as string
+  expect(text).toContain(NEXT_STEP.scope_exceeded)
+  expect(text).toContain('Judge it, do not widen by reflex')
+  // The judgment comes before the generic closing line, which still follows.
+  expect(text.indexOf(NEXT_STEP.scope_exceeded)).toBeLessThan(text.indexOf(DECIDE_STEP))
 })
 
 const failOpen = (name: string, reply: (argv: string[]) => any) =>
