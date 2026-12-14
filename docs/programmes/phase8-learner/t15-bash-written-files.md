@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -39,3 +39,31 @@ One rule, decided before gate 4 reads `files_json`:
 Either way, a count over revert rows written after the plugin carrying the
 rule is installed: how many still miss, against t13's 7 of 14 (counted from
 the 2026-12-03T22:30Z cutoff).
+
+## Resolution
+
+gist: record the paths a succeeded Bash command plainly writes (redirections, `tee`, `touch`, `sed -i`, `cp`/`mv` destination) in `files_json`; everything else stays unknown.
+
+The rule, decided before gate 4 reads `files_json` (plan
+`docs/plans/2026-12-14-bash-written-files.md`, panel of 4): the plugin's
+`bashWrittenPaths` reads the command, cuts heredocs outside quotes, follows
+`cd` and `( … )`, and adds absolute paths to the task's files (and open
+correction windows) exactly as an Edit's `file_path` is. Skipped: any word
+with `$`, a backtick, `~` or a glob, `/dev/*`, a directory destination
+(`cp a dir/`, `-t`), the `mv` source, a `-i.bak` backup. Capped at 64 Bash
+paths per task, deduped against Edit files. Interpreter code (`python3 -c`),
+formatters, `perl -i` and scripts are not read: the task keeps `maybeWrote`,
+so it labels `unknown`, never `answered` (extraction never clears it). Only a
+call that succeeded records (not `deny`, `isError`, `run_in_background`); a
+segment after `&&`/`||` that did not run may over-record, which is accepted.
+It sets neither `hasEdit` nor `editedSinceCheck` and triggers no scope
+growth.
+
+t02's miss query therefore sees Bash-written files from the plugin carrying
+this rule on; rows before it keep the old blindness. Known misses that stay:
+`mv` sources, interpreter writes, `cp a dir` (a directory, never matches).
+
+**Count after install: not measurable yet.** The plugin carrying the rule
+is not released or installed. The count is filed as
+[t16](t16-bash-files-live-count.md), due 2026-12-28: how many `revert` rows
+written after the install still name unrecorded files, against 7 of 14.
