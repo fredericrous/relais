@@ -31,12 +31,12 @@ full disk. No test asserts it.
 Lift the suffix choice out of `start_failed` into a private pure function
 `spawn_failure_cause(error: &std::io::Error) -> &'static str`, which
 `start_failed` calls. Behaviour is unchanged: the helper body is the existing `run_disk_full(Some(error.to_string().as_bytes()), None)` if/else moved over, and `start_failed` keeps its `{error}{cause}` format. Two unit tests in the file's
-`tests` module: an `io::Error::from_raw_os_error(28)` (Display: "No space left on device (os error 28)", built so the test goes through the real Display text, not `ErrorKind::StorageFull`) yields exactly the
+`tests` module: an `io::Error::other("No space left on device (os error 28)")` (fixed text, platform-independent; Display: "No space left on device (os error 28)", built so the test goes through the real Display text, not `ErrorKind::StorageFull`) yields exactly the
 suffix ` (disk_low: the attempt is kept)`; a `NotFound` error yields the empty string.
 
 ## Phases
 
-- [ ] Phase 1 — extract the helper and test it: `crates/relais/src/cli/programme/drive.rs`
+- [x] Phase 1 — extract the helper and test it: `crates/relais/src/cli/programme/drive.rs`
 
 ## Non-goals
 
