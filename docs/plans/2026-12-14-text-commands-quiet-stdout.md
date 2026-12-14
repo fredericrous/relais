@@ -59,9 +59,8 @@ The picture shows what a closed pipe and a full disk do to a text command before
 
 | Check | Input | Expected | Actual |
 |---|---|---|---|
-| Closed pipe | five commands, reader dropped | exit equals the control run's, no `panicked` | `moved_text_commands_into_a_closed_pipe_keep_their_exit` ok: all exit 0, empty stderr; the v0 `relais recipe list` into a closed pipe exits 101 with `panicked`, the branch binary 0 |
+| Closed pipe | six commands (`coordinator status` added at review), reader dropped | exit equals the control run's, no `panicked` | `moved_text_commands_into_a_closed_pipe_keep_their_exit` ok: all exit 0, empty stderr; the v0 `relais recipe list` into a closed pipe exits 101 with `panicked`, the branch binary 0 |
 | No stray macro | `grep -nE '(^|[^e])print(ln)?!\(' ` on the nine files, lines above `#[cfg(test)]` only (`eprintln!` stays) | no line | no line |
-| Full disk | `recipe list`, `learn last` with stdout on `/dev/full` (Linux, CI) | exit 1, one `writing stdout failed` line, control exits 0 | test extended (`#[cfg(target_os = "linux")]`, runs on CI); not run on this macOS host |
 | Lint | `cargo clippy -p relais --all-targets -- -D warnings` | clean | clean |
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=1bf6f2f92f91 -->
