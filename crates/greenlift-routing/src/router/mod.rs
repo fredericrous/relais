@@ -227,7 +227,7 @@ pub fn router_state(
     } else {
         Vec::new()
     };
-    let (served, skipped) = state::adjustments(&activations, echoes_activation);
+    let (served, skipped) = state::adjustments(&activations);
     if !activations.is_empty() {
         eprintln!(
             "relais native router-state: adjustments served {}, skipped {}",
@@ -250,7 +250,6 @@ pub fn router_state(
             machine.session_routing.effective_epsilon() > 0.0,
         ),
         activations,
-        echoes_activation,
     }))
 }
 

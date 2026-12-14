@@ -150,12 +150,11 @@ pub struct Inputs<'a> {
     /// The exploration stop rule fired (`explore::stop_check`): epsilon is
     /// served as 0.
     pub exploration_stopped: bool,
-    /// The active activations (`router_activations`), served as
-    /// `adjustments` only when `echoes_activation` is set.
+    /// The active activations (`router_activations`) to serve as
+    /// `adjustments`. The caller reads them only for a plugin that said it
+    /// echoes `activation_id` ([`ECHOES_ENV`], ADR-0018 §5), so it is empty
+    /// for any other.
     pub activations: Vec<RouterActivation>,
-    /// The plugin said it echoes `activation_id`
-    /// ([`ECHOES_ENV`]): ADR-0018 §5.
-    pub echoes_activation: bool,
 }
 
 /// The environment variable a plugin sets on its `router-state` call to say
@@ -165,8 +164,8 @@ pub const ECHOES_ENV: &str = "RELAIS_ROUTER_ECHOES";
 
 /// The value of [`ECHOES_ENV`] that says it: exactly `activation_id`, or
 /// one item of a comma list. Any other or empty value is unset.
-pub fn echoes_activation(value: Option<&str>) -> bool {
-    value.is_some_and(|v| v.split(',').any(|item| item.trim() == "activation_id"))
+pub fn echoes_activation(echoes_env: Option<&str>) -> bool {
+    echoes_env.is_some_and(|list| list.split(',').any(|item| item.trim() == "activation_id"))
 }
 
 /// The adjustment shape this relais serves (ADR-0018 §6).
@@ -176,17 +175,10 @@ const RELATIONS: [&str; 2] = ["new_task", "subagent"];
 const BANDS: [&str; 3] = ["d1-2", "d3", "d4-5"];
 
 /// `adjustments` for the active activations, and one line for each row not
-/// served (another version, or a stratum this relais cannot read). Entries
-/// are served only to a plugin that echoes the id.
-pub fn adjustments(
-    activations: &[RouterActivation],
-    echoes_activation: bool,
-) -> (Vec<serde_json::Value>, Vec<String>) {
+/// served (another version, or a stratum this relais cannot read).
+pub fn adjustments(activations: &[RouterActivation]) -> (Vec<serde_json::Value>, Vec<String>) {
     let mut served = Vec::new();
     let mut skipped = Vec::new();
-    if !echoes_activation {
-        return (served, skipped);
-    }
     for row in activations {
         if row.adjustment_version != ADJUSTMENT_VERSION {
             skipped.push(format!(
@@ -380,7 +372,7 @@ pub fn build(inputs: Inputs<'_>) -> RouterState {
         excluded_models: routing.excluded_models.clone(),
         checks,
         check_kinds,
-        adjustments: adjustments(&inputs.activations, inputs.echoes_activation).0,
+        adjustments: adjustments(&inputs.activations).0,
         accepts: super::wire::WIRE_ACCEPTS.to_vec(),
     }
 }
@@ -403,7 +395,6 @@ mod tests {
             definition_pins: vec![],
             exploration_stopped: false,
             activations: vec![],
-            echoes_activation: false,
         }
     }
 
@@ -427,11 +418,10 @@ mod tests {
     }
 
     #[test]
-    fn an_active_row_is_served_only_to_a_plugin_that_echoes_the_id() {
+    fn an_active_row_is_served_with_the_stratum_step_and_id() {
         let machine = machine("");
         let mut served = inputs(&machine, None);
         served.activations = vec![activation(7, 1, "d3")];
-        served.echoes_activation = true;
         assert_eq!(
             build(served).adjustments,
             vec![serde_json::json!({
@@ -439,21 +429,16 @@ mod tests {
                 "scope": "*", "step": -1, "activation_id": 7
             })]
         );
-        let mut silent = inputs(&machine, None);
-        silent.activations = vec![activation(7, 1, "d3")];
-        assert!(build(silent).adjustments.is_empty());
+        assert!(build(inputs(&machine, None)).adjustments.is_empty());
     }
 
     #[test]
     fn a_row_of_another_version_or_an_unreadable_stratum_is_skipped_with_a_line() {
-        let (served, skipped) = adjustments(
-            &[
-                activation(1, 2, "d3"),
-                activation(2, 1, "d9"),
-                activation(3, 1, "d4-5"),
-            ],
-            true,
-        );
+        let (served, skipped) = adjustments(&[
+            activation(1, 2, "d3"),
+            activation(2, 1, "d9"),
+            activation(3, 1, "d4-5"),
+        ]);
         assert_eq!(served.len(), 1);
         assert_eq!(served[0]["activation_id"], 3);
         assert_eq!(skipped.len(), 2);

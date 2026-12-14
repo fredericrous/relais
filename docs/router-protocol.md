@@ -131,7 +131,7 @@ Record kinds (field `kind`):
   "parse_ok": true, "latency_ms": 350, "at": "RFC3339" }
 ```
 
-`activation_id` on a decision is optional and a positive integer; anything else (0, a negative, a string, a float) is a bad payload, exit 2, and the error names the field. Absent stores NULL. A plugin writes it only when `accepts` lists `activation_id`.
+`activation_id` on a decision is optional and a positive integer; anything else (0, a negative, a string, a float) is a bad payload, exit 2, and the error names the field. Absent stores NULL. It is not a foreign key: it may name a row the ledger no longer holds, so a reader joins on it with a LEFT JOIN. A plugin writes it only when `accepts` lists `activation_id`.
 
 
 - **`classification`** is one classifier call, kept to train a local model on (relais ADR-0002). The plugin sends one for every call, prompt or spawn, including a reply that did not parse (`answer: null`, `parse_ok: false`), and fails open if it cannot. `answer` is the plugin's parse of the reply, every field; `explicit`, `user_model` and `user_model_for` are optional and default to `none`, `null`, `null`; `latency_ms` is optional. `parse_ok` and `answer` must agree. relais writes `input` (and `answer.explicit.quote`) to a local day file, `<state dir>/classifier/<YYYY-MM-DD>.jsonl` (0700 directory, 0600 files, secret shapes redacted, files deleted after 90 days), and the rest to `router_classifications` with the SHA-256 of `input` instead of the text. With `[session_routing] keep_classifier_inputs = false`, `RELAIS_SESSION_ROUTING=off` or routing off, relais drops these records and writes neither. An older relais refuses the kind (exit 2).

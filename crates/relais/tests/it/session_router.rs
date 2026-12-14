@@ -1321,3 +1321,26 @@ fn router_observe_stores_a_decisions_activation_id_and_refuses_a_bad_one() {
         );
     }
 }
+
+#[test]
+fn an_unreadable_ledger_serves_no_adjustments_and_never_fails_router_state() {
+    let world = World::new("adjust-corrupt");
+    std::fs::create_dir_all(&world.state).unwrap();
+    std::fs::write(
+        world.ledger_path(),
+        "this is not a sqlite database, just text",
+    )
+    .unwrap();
+    let output = world.relais_env(
+        &["native", "router-state", "--session", "s"],
+        "RELAIS_ROUTER_ECHOES",
+        "activation_id",
+    );
+    let state = world.state_json(&output);
+    assert_eq!(state["adjustments"], serde_json::json!([]));
+    assert!(
+        stderr(&output).contains("could not be read"),
+        "{}",
+        stderr(&output)
+    );
+}

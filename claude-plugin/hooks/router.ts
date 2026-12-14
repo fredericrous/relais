@@ -397,16 +397,19 @@ const BANDS = ['d1-2', 'd3', 'd4-5'] as const
 
 // The entries this plugin can read; one it cannot (an unknown relation or
 // band, a `step` other than -1, no positive integer id) is ignored.
+const isBand = (band: unknown): band is Adjustment['band'] => BANDS.some(b => b === band)
+
 export function parseAdjustments(raw: unknown): Adjustment[] {
   if (!Array.isArray(raw)) return []
   const out: Adjustment[] = []
-  for (const e of raw) {
-    if (!e || typeof e !== 'object') continue
+  for (const entry of raw as unknown[]) {
+    if (!entry || typeof entry !== 'object') continue
+    const e = entry as Record<string, unknown>
     if (e.relation !== 'new_task' && e.relation !== 'subagent') continue
-    if (!BANDS.includes(e.band)) continue
+    if (!isBand(e.band)) continue
     if (typeof e.kind !== 'string' || e.kind === '' || typeof e.scope !== 'string' || e.scope === '') continue
     if (e.step !== -1) continue
-    if (!Number.isInteger(e.activation_id) || e.activation_id <= 0) continue
+    if (typeof e.activation_id !== 'number' || !Number.isInteger(e.activation_id) || e.activation_id <= 0) continue
     out.push({ relation: e.relation, kind: e.kind, band: e.band, scope: e.scope, step: -1, activation_id: e.activation_id })
   }
   return out
@@ -570,7 +573,7 @@ export function decisionOf(
     wouldPassGate,
     ...(exploration ? { exploration } : {}),
     // A continuation of an adjusted task carries its activation.
-    ...(task.activationId ? { activationId: task.activationId } : {}),
+    ...(task.activationId !== undefined ? { activationId: task.activationId } : {}),
   }
 }
 
@@ -794,7 +797,7 @@ function startTask(input: MainInput, cls: Classification): MainOutput {
       if (fromTier) task.tier = fromTier
       task.override = false
       // The gate held the previous tier: no adjustment was applied (ADR-0018 §1).
-      if (task.activationId) {
+      if (task.activationId !== undefined) {
         task.activationId = undefined
         task.adjustedDown = false
         exploration = undefined
@@ -1834,7 +1837,7 @@ export function decisionRecord(input: {
     table_version: input.tableVersion ?? null,
     // Only a decision made under an adjustment, so a relais that does not
     // accept the field never sees it.
-    ...(input.decision.activationId ? { activation_id: input.decision.activationId } : {}),
+    ...(input.decision.activationId !== undefined ? { activation_id: input.decision.activationId } : {}),
     at: iso(input.now),
   }
 }

@@ -200,8 +200,8 @@ fn file_hashes(files: Vec<String>) -> Result<Vec<String>, String> {
 
 /// What this relais accepts on the wire beyond the v0.35 form: the
 /// `answered` outcome, a task's `parent_task_id` and `parent_link_recorded`,
-/// its `unmatched_checks`, its `outcome_uncorrected`, and a decision's `activation_id`. `router-state` serves the list as `accepts`,
-/// so the plugin sends the new form only to a relais that lists it, whatever
+/// its `unmatched_checks`, its `outcome_uncorrected`, and a decision's
+/// `activation_id`. `router-state` serves the list as `accepts`, so the plugin sends the new form only to a relais that lists it, whatever
 /// its version number.
 pub const WIRE_ACCEPTS: [&str; 5] = [
     "answered",
@@ -616,14 +616,14 @@ fn decision(d: Decision) -> Result<RouterRecord, String> {
 
 /// A decision's `activation_id`: absent or null is none; otherwise a
 /// positive integer (ADR-0018 §4).
-fn activation_id(value: Option<&serde_json::Value>) -> Result<Option<i64>, String> {
-    match value {
+fn activation_id(sent: Option<&serde_json::Value>) -> Result<Option<i64>, String> {
+    match sent {
         None | Some(serde_json::Value::Null) => Ok(None),
-        Some(value) => value
+        Some(sent_id) => sent_id
             .as_i64()
             .filter(|id| *id > 0)
             .map(Some)
-            .ok_or_else(|| format!("activation_id is {value}: expected a positive integer")),
+            .ok_or_else(|| format!("activation_id is {sent_id}: expected a positive integer")),
     }
 }
 

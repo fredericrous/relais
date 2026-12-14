@@ -710,7 +710,7 @@ test('bash writes: withBashFiles dedupes, spares edits, and stops at the cap', (
   expect(task.files).toEqual(['/w/a.ts'])
 })
 
-// --- a learned adjustment (ADR-0018) ----------------------------------------------
+// A learned adjustment (ADR-0018)
 
 const ENTRY = { relation: 'new_task', kind: 'edit', band: 'd3', scope: 'local', step: -1, activation_id: 7 }
 const adjusted = (entries: unknown[] = [ENTRY], over: Record<string, unknown> = {}) =>

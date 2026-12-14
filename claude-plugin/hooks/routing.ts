@@ -560,8 +560,8 @@ async function afterSpawn(
     // A drawn spawn keeps its lowered floor: its own re-runs may raise the
     // tier to one step under the table's, never back to it.
     // The adjusted arm's `explored` means "raised": its floor is `adjustedDown`.
-    task.exploredDown = !spawn.decision.activationId && !!spawn.decision.exploration?.explored
-    if (spawn.decision.activationId) {
+    task.exploredDown = spawn.decision.activationId === undefined && !!spawn.decision.exploration?.explored
+    if (spawn.decision.activationId !== undefined) {
       task.activationId = spawn.decision.activationId
       task.adjustedDown = !!spawn.decision.adjustedDown
     }
