@@ -606,10 +606,10 @@ test('a Bash write that is also a check keeps its files; a background, denied or
   const engine = await routedSession($, on)
   await personTurn($, engine, 'rename foo to bar, tests exist')
   await toolCall($, engine, bash('cargo test > /repo/src/lib.rs'), passingCheck)
+  // no Edit of lib.rs below: the file must come from the check's own redirection
   await toolCall($, engine, { ...bash('touch /repo/bg.txt'), run_in_background: true }, { result: {}, text: '' })
   await toolCall($, engine, bash('touch /repo/denied.txt'), { deny: 'no' })
   await toolCall($, engine, bash('touch /repo/failed.txt'), { isError: true, result: 'Exit code 1', text: 'Exit code 1' })
-  await toolCall($, engine, edit('/repo/src/lib.rs'), { result: 'ok', text: 'ok' })
   await endSession($, engine)
   const [task] = observed(engine, 'task')
   expect(task.files).toEqual([LIB_HASH])

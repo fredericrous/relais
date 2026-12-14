@@ -653,16 +653,16 @@ export function onToolResult(fx: Fx, store: Store, e: any, result: any, now: num
   }
 }
 
-// A Bash command that succeeded in reverting files (`git revert`, `git
-// checkout -- …`, `git restore …`): recorded against the task in progress,
-// with the files hashed as the task's own are, so R2 can match it to the task
-// that edited them. The row is queued when the hashing and the lookups end,
-// with the task, state and session of this call, and the task's end waits for it.
 // A Bash call that finished and succeeded: a command to read for what it did.
 function bashCallSucceeded(e: any, result: any): boolean {
   return String(e.tool) === 'Bash' && typeof e.command === 'string' && e.run_in_background !== true && !!result && result.deny === undefined && !result.isError
 }
 
+// A Bash command that succeeded in reverting files (`git revert`, `git
+// checkout -- …`, `git restore …`): recorded against the task in progress,
+// with the files hashed as the task's own are, so R2 can match it to the task
+// that edited them. The row is queued when the hashing and the lookups end,
+// with the task, state and session of this call, and the task's end waits for it.
 function noteRevert(fx: Fx, store: Store, state: RouterState, task: TaskState, e: any, result: any, now: number) {
   if (String(e.tool) !== 'Bash' || !bashCallSucceeded(e, result)) return
   const r = store.router
