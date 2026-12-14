@@ -511,14 +511,31 @@ pub fn queue_pending(watch_dir: &Path, entry: &Pending) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
-/// Takes the waiting launches, oldest first: the file is removed, entries
-/// older than a day are dropped, and only the newest `PENDING_CAP` stay.
+/// Takes the waiting launches, oldest first: the file is renamed away before
+/// it is read, so an entry appended meanwhile lands in a new queue file for
+/// the next take. Entries older than a day are dropped, and only the newest
+/// `PENDING_CAP` stay.
 pub fn take_pending(watch_dir: &Path, now: i64) -> Vec<Pending> {
-    let path = pending_path(watch_dir);
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        return Vec::new();
-    };
-    let _ = std::fs::remove_file(&path);
+    take_pending_with(watch_dir, now, || {})
+}
+
+/// [`take_pending`], running `after_claim` once the queue is renamed and
+/// before it is read: the point a concurrent append used to be lost at.
+fn take_pending_with(watch_dir: &Path, now: i64, after_claim: impl FnOnce()) -> Vec<Pending> {
+    let taking = watch_dir.join("herdr-pending.taking");
+    // A file a crashed take left behind is read too, first.
+    let mut text = std::fs::read_to_string(&taking).unwrap_or_default();
+    let claimed = std::fs::rename(pending_path(watch_dir), &taking).is_ok();
+    after_claim();
+    if claimed {
+        if let Ok(fresh) = std::fs::read_to_string(&taking) {
+            if !text.is_empty() && !text.ends_with('\n') {
+                text.push('\n');
+            }
+            text.push_str(&fresh);
+        }
+    }
+    let _ = std::fs::remove_file(&taking);
     let mut all: Vec<Pending> = text
         .lines()
         .filter_map(|line| serde_json::from_str(line).ok())
@@ -643,6 +660,42 @@ mod tests {
         assert_eq!(panes.iter().filter(|p| **p == "p13").count(), 1);
         assert_eq!(panes.last(), Some(&"p13"));
         assert!(take_pending(&dir, now).is_empty());
+    }
+
+    fn queued(pane: &str) -> Pending {
+        Pending {
+            tab: "t".into(),
+            pane: pane.into(),
+            command: "c".into(),
+            at: 1_000_000,
+        }
+    }
+
+    #[test]
+    fn an_entry_appended_after_the_claim_survives_for_the_next_take() {
+        let dir = greenlift_core::test_support::temp_dir("pending-race");
+        queue_pending(&dir, &queued("first")).expect("queue");
+        let taken = take_pending_with(&dir, 1_000_000, || {
+            queue_pending(&dir, &queued("late")).expect("queue");
+        });
+        assert_eq!(taken.len(), 1);
+        assert_eq!(taken[0].pane, "first");
+        let next = take_pending(&dir, 1_000_000);
+        assert_eq!(next.len(), 1);
+        assert_eq!(next[0].pane, "late");
+    }
+
+    #[test]
+    fn a_file_a_crashed_take_left_is_read_with_the_queue() {
+        let dir = greenlift_core::test_support::temp_dir("pending-crash");
+        queue_pending(&dir, &queued("old")).expect("queue");
+        std::fs::rename(dir.join("herdr-pending"), dir.join("herdr-pending.taking")).expect("mv");
+        queue_pending(&dir, &queued("new")).expect("queue");
+        let panes: Vec<String> = take_pending(&dir, 1_000_000)
+            .into_iter()
+            .map(|e| e.pane)
+            .collect();
+        assert_eq!(panes, ["old", "new"]);
     }
 
     #[test]
