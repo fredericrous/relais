@@ -19,16 +19,15 @@ plan-id: p-01M9SFDXK6JYP9247W5A9BKS2K
 ## Picture
 
 ```
- greenspotter.toml [architecture]     CI lint job and make lint
-   only_in rusqlite: ledger, storage    greenspotter 0.22.1, ast-grep
-   only_in libc: core procs             0.51.0 (sha256 pinned)
-   cycles on                            greenspotter check .
- first: 4 cycles on main broken (report, hook, programme x2)
- claude-plugin/hooks: 35 TypeScript edges waived
+ greenspotter.toml: no [architecture]   CI lint job and make lint
+   holds-until plugin hooks acyclic      greenspotter 0.22.1, ast-grep
+                                         0.51.0 (sha256), lint-tools,
+                                         greenspotter check .
+ 4 Rust cycles on main broken (report, hook, programme x2)
  check-child-cycles.py stays until PR 8
 ```
 
-The picture shows the partial contract, the gate that runs it, and the cycles broken before it.
+The picture shows the cycles broken, the pinned tools and the check that will carry the contract once it lands.
 
 ## Goal
 
@@ -54,53 +53,53 @@ Measured with greenspotter 0.22.1 (adr-lint was renamed greenspotter; the versio
 
 ## Code review
 
-- relais: backend, lang:rust, platform (unix and tui left out: no command-line or output change; architect left out: the design was reviewed in t13; lang:typescript left out: the TypeScript change is comment lines only)
+- relais: backend, lang:rust, platform (unix and tui left out: no command-line or output change; architect left out: the design was reviewed in t13)
 
 ## Behaviour
 
-- The four cycles are broken by moving items, with no logic change, in one commit per cycle (bisectable), before the contract commit:
+- The four cycles are broken by moving items, with no logic change, in one commit per cycle (bisectable):
   - `report`: `accepted_by_person` moves from `build.rs` to `by_model.rs` (`build` already imports `by_model`);
-  - `hook`: `Coverage`, `Gathered`, `Skip`, `SkipReason`, `GATHER_ERROR_MAX` and `GATHER_THREAD_NAME` move from `respond.rs` to a new leaf `hook/gather.rs` (declared in `hook/mod.rs`); `respond.rs` and `resume.rs` import them from it, and `respond` re-exports what outside callers name;
+  - `hook`: `Coverage`, `Gathered`, `Skip`, `SkipReason`, `GATHER_ERROR_MAX` and `GATHER_THREAD_NAME` move from `respond.rs` to a new leaf `hook/gather.rs` (declared in `hook/mod.rs`); `respond.rs` and `resume.rs` import them from it, no re-export is needed, since nothing outside `hook` names them;
   - `programme` (frontier, load, pause): `has_handoff` moves from `frontier.rs` to `load.rs` with its fence test, keeping `pub`; the method `Programme::paused` (the one `load → pause` edge, a call to `pause::held`) moves into an `impl Programme` block in `pause.rs`, so `Held` stays in `pause` and `read_at_origin` stays `pub(super)` in `load.rs`;
   - `programme` (session_state, watch): `watch/host.rs` moves to a sibling leaf `programme/host.rs` and takes `is_uuid`, `Argv` and `RegistryAnswer` from `watch.rs` with it; `watch` re-exports all of them as today (`cli/programme/watch.rs` names `watch::RegistryAnswer`); `session_state` imports `super::host`, so `watch` and `watch/roots.rs` depend on `session_state` one way only.
-- `greenspotter.toml` gains `[architecture]`: `only_in` `rusqlite` in `crates/greenlift-ledger/**` and `crates/greenlift-core/src/storage_full*`; `only_in` `libc`, `windows_sys` in `crates/greenlift-core/src/procs*`; `[architecture.cycles] check = true`.
+- `greenspotter.toml` gains no `[architecture]` yet: a comment with `holds-until: 2027-03-31` says the contract (`only_in` `rusqlite` in `crates/greenlift-ledger/**` and `crates/greenlift-core/src/storage_full*`; `only_in` `libc`, `windows_sys` in `crates/greenlift-core/src/procs*`; cycles on) lands once `claude-plugin/hooks` is acyclic. Its 35 TypeScript cycle edges would fail the cycle check, which reads every language, and `general.no-disabled-safety` rules out waiving them or writing `cycles.check = false`.
 - CI `lint` job: one install step fetches greenspotter 0.22.1 (`greenharness/greenspotter`) and ast-grep 0.51.0 (`ast-grep/ast-grep`, its required version) with `gh release download` (the API path the 2026-11-08 comment requires), each into its own new directory under `$RUNNER_TEMP`, checks each with `sha256sum -c -` before unpacking, extracts only the `ast-grep` member of the zip with `unzip -j` (so `sg`, `newgrp` on Linux, never reaches PATH), appends both directories to `$GITHUB_PATH` and prints both `--version`s. Then `greenspotter sync --check` (moved off 0.20.0) and `greenspotter check .` run as later steps, bare: exit 1 (findings) and 3 (could not run) both fail the job.
-- `make lint`'s first recipe line, before `cargo fmt`, checks both binaries: `command -v`, then the whole `--version` line compared with `=` to `greenspotter 0.22.1` and `ast-grep 0.51.0` (so `0.22.10` is refused). It tests both before reporting, prints `lint: <tool> <found version|not found>, <version> required (install: <release>)` on stderr for each, and exits 1. `greenspotter check .` runs bare after `cargo check`, before the Python cycle scripts.
-- The 35 TypeScript cycle edges in `claude-plugin/hooks` each carry `// greenspotter: allow components.acyclic-dependencies -- <reason>` on the line above the import (comments only; untangling the hub is an inbox follow-up), so the whole tree checks clean and the commit gate refuses only a new cycle.
+- `make lint-tools`, a prerequisite of `lint` (so it runs before `cargo fmt`), checks both binaries: `command -v`, then the whole `--version` line compared with `=` to `greenspotter 0.22.1` and `ast-grep 0.51.0` (so `0.22.10` is refused). It tests both before reporting, prints `lint: <tool> <found version|not found>, <version> required (install: <command>)` on stderr for each, and exits 1. CI runs `make lint-tools` after its install step, so a pin bumped in one file and not the other fails CI. `greenspotter check .` runs bare after `cargo check`, before the Python cycle scripts.
 - The comments that say a contributor need not install greenspotter for `make lint` (`ci.yaml`, `Makefile`) are rewritten to say it now needs both binaries.
-- `greengate.conf` already blocks `pre-commit-greenspotter-check` on staged files: from this PR on, a staged file in a new cycle is refused at commit. Rollback is a revert of the PR; no data is written.
+- `greengate.conf` already blocks `pre-commit-greenspotter-check` on staged files; with no contract it checks the exact code rules only, as today. Rollback is a revert of the PR; no data is written.
 
 ## Verification
 
 - After each cycle commit: `cargo test -p relais -p greenlift-report` passes, including the moved `has_handoff` fence test.
-- `greenspotter check .` on the branch: exit 0, no findings (main: exit 1, 11 Rust and 35 TypeScript findings).
+- `greenspotter check .` on the branch: exit 0, no findings; `greenspotter layers summary` prints nothing.
 - `greenspotter sync --check` with 0.22.1 on the branch: exit 0.
-- TypeScript, in a scratch worktree: a new unwaived two-file cycle in `claude-plugin/hooks` gives one finding per new edge and nothing else; with the 35 waivers stripped, `greenspotter check .` exits 1 with exactly 35 TypeScript findings.
-- `git diff origin/main -- claude-plugin` adds only lines matching `^\+\s*// greenspotter: allow ` (35, in 12 files), and the plugin's tests (`make plugin`) pass.
-- The planted proof above, rerun on the branch head in a scratch worktree: one finding per planted cycle; `only_in` planted for `rusqlite` (in `runner`), `libc` and `windows_sys` (outside `procs*`), each flagged.
+- TypeScript, in a scratch worktree with the contract: a new two-file cycle in `claude-plugin/hooks` gives one finding per new edge; main has exactly 35 TypeScript cycle findings (the evidence for the deferral).
+- `git diff origin/main -- claude-plugin` is empty.
+- The planted proof above, rerun on the branch head with the contract in a scratch worktree: one finding per planted cycle; `only_in` planted for `rusqlite` (in `runner`), `libc` and `windows_sys` (outside `procs*`), each flagged.
 - `make lint` green; with greenspotter missing from `PATH`, or a fake greenspotter or ast-grep printing a wrong version (`0.22.10`, `0.50.0`), it fails on stderr naming the tool, exit non-zero, in under a second.
-- `cargo test --workspace`: the same test count as `main`, wall time within 10% of `main`'s.
+- The test count of the moved code equals the merge base's (`#[test]` in `programme/`, `hook/`, `greenlift-report`); `cargo test --workspace` runs at the push gate.
 - CI's `lint` job green on the PR.
 
 ## Phases
 
 - [x] Phase 1 — cycles broken: `crates/greenlift-report/src/report/build.rs`, `crates/greenlift-report/src/report/by_model.rs`, `crates/relais/src/hook/respond.rs`, `crates/relais/src/hook/resume.rs`, `crates/relais/src/hook/gather.rs`, `crates/relais/src/hook/mod.rs`, `crates/relais/src/programme/frontier.rs`, `crates/relais/src/programme/load.rs`, `crates/relais/src/programme/pause.rs`, `crates/relais/src/programme/session_state.rs`, `crates/relais/src/programme/watch.rs`, `crates/relais/src/programme/watch/roots.rs`, `crates/relais/src/programme/watch/host.rs`, `crates/relais/src/programme/host.rs`, `crates/relais/src/programme/mod.rs`, `crates/relais/src/cli/programme/watch.rs`
-- [x] Phase 2 — contract and gates: `greenspotter.toml`, `.github/workflows/ci.yaml`, `Makefile`, `claude-plugin/hooks/agents.ts`, `claude-plugin/hooks/callbacks.ts`, `claude-plugin/hooks/consent.ts`, `claude-plugin/hooks/events.ts`, `claude-plugin/hooks/map.ts`, `claude-plugin/hooks/pane.ts`, `claude-plugin/hooks/quiet-watch.ts`, `claude-plugin/hooks/routing.ts`, `claude-plugin/hooks/runs.ts`, `claude-plugin/hooks/store.ts`, `claude-plugin/hooks/transcript.ts`, `claude-plugin/hooks/ui.ts`
+- [x] Phase 2 — gates, contract deferred: `greenspotter.toml`, `.github/workflows/ci.yaml`, `Makefile`, `features/admit-agents-under-limits.md`
 
 ## Verification record
 
-- `greenspotter check .` on the branch head: exit 0, no findings, 15.5 s; on main with the contract: 11 Rust and 35 TypeScript findings.
+- `greenspotter check .` on the branch head (no contract): exit 0, no findings; `layers summary` prints nothing (0 bytes). With the contract, 15.5 s and exit 0 only with the waivers the implementation review refused; on main, 11 Rust and 35 TypeScript cycle findings.
 - After the cycle commits: `cargo check -p relais -p greenlift-report --all-targets` clean; `cargo clippy -p relais -p greenlift-report --all-targets -- -D warnings` clean; `cargo test -p greenlift-report` 91 passed; `cargo test -p relais --lib -- programme:: hook::` 461 passed, including the moved `programme::load::tests::a_handoff_heading_inside_a_fence_is_not_one` and `a_held_pause_keeps_a_programme_out_of_ready_until_its_day`. `cargo test --workspace` runs at the push gate (`cargo-test-linux`), not locally: the host was at load 40 to 90 with 10 to 14 jobs queued.
 - `greenspotter sync --check` with 0.22.1: exit 0.
 - Planted proof on the branch head (scratch worktree): a finding in each of the 8 directories, for the `doctor` re-export cycle, and `boundaries.own-the-interface` for `rusqlite` in `runner/config.rs`, `libc` in `admission/gate.rs` and `windows_sys` in `admission/decision.rs`. TypeScript: a new two-file cycle in `claude-plugin/hooks` gives one finding per new edge; with the waivers stripped, exactly 35 findings, exit 1.
-- `git diff origin/main -- claude-plugin`: 35 added lines, all waivers, in 12 files, nothing else. `scripts/plugin-test.sh`: 626 pass, 6 fail, every failure a 5000 ms timeout in a 10 000-draw property test at load average 63; CI's plugin job is the record.
-- `make lint`'s tool check: with greenspotter and ast-grep missing from `PATH`, or fakes printing `greenspotter 0.22.10` and `ast-grep 0.50.0`, it prints one `lint: …` line per tool on stderr and fails in about 1 s. The full `make lint` was not run locally (clippy deferred to CI twice for host load); CI's `lint` job is its record.
+- `git diff origin/main -- claude-plugin`: empty (the waivers were reverted after the implementation review).
+- `make lint-tools`: with greenspotter and ast-grep missing from `PATH`, or fakes printing `greenspotter 0.22.10` and `ast-grep 0.50.0`, it prints one `lint: …` line per tool, each with an install command, on stderr and fails in about 1 s; with the real binaries, exit 0. The full `make lint` was not run locally (host load 40 to 90); CI's `lint` job is its record.
+- Test count of the moved code: 552 `#[test]` at the merge base `a99eafac3` and at HEAD (main has 553 since: #1003 added one in `report/mod.rs`).
 - CI's `install greenspotter and ast-grep` step: the 0.22.1 tarball holds `greenspotter-0.22.1-x86_64-unknown-linux-gnu/greenspotter` and its sha256 matches; the ast-grep zip holds `ast-grep` and `sg`, sha256 measured from the 0.51.0 release asset.
 
 ## Decision log
 
 - 2026-12-14 — `Programme::paused` moves to `pause.rs` instead of `Held` moving to `load.rs`: `load` also called `pause::held`, so the reviewed cut left the cycle.
-- 2026-12-14 — the plugin's TypeScript cycles are waived edge by edge, not fixed and not excluded: the contract has no per-language or per-path cycle scope, a fix is a plugin refactor outside this PR, and dropping `cycles` would undo the decided gate.
-- 2026-12-14 — CI and `make lint` check `.`, not `crates`, so they see what the commit gate sees.
+- 2026-12-14 — the `[architecture]` contract is deferred, not landed with waivers: the cycle check reads TypeScript too, `claude-plugin/hooks` has 35 real cycle edges (type-only imports count, ADR-0054), and the implementation review ruled their waivers out under `general.no-disabled-safety` (a suppression needs a cause outside the repository). `cycles.check = false` would turn a rule off in configuration, the same rule. Untangling the plugin hooks is a value-import refactor of its render path (`pane` → `transcript` → `ui` → `pane`), outside this PR. It is filed as a follow-up and blocks the contract and PR 8.
+- 2026-12-14 — CI and `make lint` check `.`, not `crates`, so they see what the commit gate sees (a staged rename widens it to the whole tree).
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,lang:typescript,platform,tui,unix body-sha=d285fbaa3c53 -->
