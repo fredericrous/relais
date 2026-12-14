@@ -1533,11 +1533,7 @@ impl Pass<'_> {
             None => self.events.events.remove(&event.key),
         };
         self.events.write(&self.store_path).map_err(io_error)?;
-        let cause = if drive::run_disk_full(Some(error.to_string().as_bytes()), None) {
-            " (disk_low: the attempt is kept)"
-        } else {
-            ""
-        };
+        let cause = spawn_failure_cause(error);
         self.warn(format!("failed event {}: {error}{cause}", event.key));
         Ok(false)
     }
@@ -2300,6 +2296,16 @@ fn signal_outcome(signal: Interrupt) -> CliOutcome {
     }
 }
 
+/// The suffix of a failed spawn's warning: a full disk is named, since the
+/// attempt is kept (t43).
+fn spawn_failure_cause(error: &std::io::Error) -> &'static str {
+    if drive::run_disk_full(Some(error.to_string().as_bytes()), None) {
+        " (disk_low: the attempt is kept)"
+    } else {
+        ""
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2324,6 +2330,21 @@ mod tests {
             drift_said: false,
             drift_hold: false,
         }
+    }
+
+    #[test]
+    fn a_full_disk_spawn_failure_warns_with_the_disk_low_suffix() {
+        let error = std::io::Error::other("No space left on device (os error 28)");
+        assert_eq!(
+            spawn_failure_cause(&error),
+            " (disk_low: the attempt is kept)"
+        );
+    }
+
+    #[test]
+    fn an_ordinary_spawn_failure_warns_without_the_suffix() {
+        let error = std::io::Error::from(std::io::ErrorKind::NotFound);
+        assert_eq!(spawn_failure_cause(&error), "");
     }
 
     #[test]
