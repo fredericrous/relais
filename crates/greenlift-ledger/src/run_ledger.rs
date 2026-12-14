@@ -227,11 +227,13 @@ mod tests {
     use greenlift_core::lifecycle::{RunPurpose, UsagePhase};
     use greenlift_ports::RunLedger;
 
-    /// Every method of the run-owned ports, written through `&dyn RunLedger`
-    /// and read back through the inherent method (or the port, where the
-    /// ledger has no other reader). A forwarding body that recursed into the
-    /// trait method would overflow the stack here, and one that passed its
-    /// arguments in the wrong order would read back a different value.
+    /// Every method of the run-owned ports, called through `&dyn RunLedger`,
+    /// and read back where the ledger has a reader (the inherent method, or
+    /// the port). A forwarding body that recursed into the trait method would
+    /// overflow the stack here; the write-only methods (`set_run_purpose`,
+    /// `finish_attempt`, `publish_candidate`, the evidence, receipt, snapshot
+    /// and timing writers) are shown to forward and succeed, not to store each
+    /// argument in its own column.
     #[test]
     fn the_ports_forward_to_the_ledger_through_a_trait_object() {
         let (ledger, _dir) = temp_ledger();
@@ -356,21 +358,23 @@ mod tests {
         assert!(port.live_dispatches().unwrap().is_empty());
 
         // TransitionLog
+        let before = port.run_status(&parent).unwrap().expect("run has a state");
         let moved = port
             .transition_if(
-                State::Failed,
+                before,
                 &Transition {
                     run_id: parent.clone(),
                     attempt_id: None,
-                    from_state: Some(State::Failed),
-                    to_state: State::Accepted,
+                    from_state: Some(before),
+                    to_state: State::Failed,
                     reason: "port test".into(),
                     detail: None,
                     at: port.now(),
                 },
             )
             .unwrap();
-        assert!(moved || port.run_status(&parent).unwrap().is_some());
+        assert!(moved, "the expected state held, so the transition applied");
+        assert_eq!(port.run_status(&parent).unwrap(), Some(State::Failed));
         assert_eq!(
             port.human_signoffs(&parent).unwrap(),
             Ledger::human_signoffs(&ledger, &parent).unwrap()
