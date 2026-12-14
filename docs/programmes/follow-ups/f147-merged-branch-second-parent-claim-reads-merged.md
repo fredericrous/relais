@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -22,3 +22,9 @@ Should the code guard it (for example, also require that no live claim or worktr
 ## Answer looks like
 
 Either a merged fix with a test for a claim cut from a second-parent commit, or the comment and SPEC naming the limit. The Resolution says which and why.
+
+## Resolution
+
+gist: no guard; `branch_is_merged`'s `holds-until:` comment and SPEC "Standing" name the second-parent claim limit
+
+A guard needs claims or worktrees, which the loader does not read (f82: a live claim holds its ticket by itself), and git alone cannot tell a fresh claim on a second-parent commit from a merge-commit merge. Claims are cut from the default branch's tip, so the case is rare and costs one early release. Plan `docs/plans/2026-12-14-f147-second-parent-claim-limit.md`.
