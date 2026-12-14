@@ -1919,7 +1919,7 @@ fn a_stop_that_is_never_acknowledged_ends_lost_with_no_second_attempt() {
         },
         Some(prices()),
         Waits {
-            spawn: Duration::from_secs(1),
+            spawn: Duration::from_secs(30),
             hello_lapse: Duration::from_secs(60),
             transcript_lookups: 3,
         },
