@@ -40,7 +40,9 @@ set `Waits::spawn` to 1 s, but the spawn is not what it tests (the scripted
 plugin answers it from its own thread, and the test expects a spawn followed by
 `stop_unacknowledged`). Only a failure reaches the bound, so a loaded
 `windows-latest` runner could only flake it into `native_spawn_missing`. It is
-now 30 s, like the other failure-only spawn waits f92 raised; the 600 ms spawn
+now 30 s, like the other failure-only spawn waits f92 raised, and the
+test's wall time is 5 s so the unacknowledged stop still ends at once (the stop's
+grace is the spawn wait, capped by the wall); the 600 ms spawn
 test keeps its short wait because the time is what it tests. Not run on
 Windows: the shape matches f92 and f46. Plan:
 `docs/plans/2026-12-14-windows-stop-ack-flake.md`.
