@@ -64,9 +64,11 @@ export const FEEDBACK_STEP =
 const MAX_SUMMARY = 4000
 const STDERR_TAIL = 5
 
-// What the model does next when a run is refused for a reason it can fix
-// with the person: the tool that asks them.
-const NEXT_STEP: Record<string, string> = {
+// What the model does next for a stop reason that has one: the tool that
+// asks the person, or the judgment the orchestrator makes.
+export const NEXT_STEP: Record<string, string> = {
+  scope_exceeded:
+    "The candidate writes outside the contract's write scope, and relais did not settle it as a test-only or one-small-file overflow. Judge it, do not widen by reflex: read the out-of-scope paths and their diff (the candidate's patch in the run's artifacts directory, candidate-latest.patch for a single-worker run) against the objective. If the objective needs those edits, answer revise with widen_scope. If the worker strayed or the contract was wrong, answer revise with a successor_contract you write. If the direction is wrong, answer reject or abandon. Do not approve: relais would record it, but a scope violation is never to be accepted (SPEC §8). Put the evidence in note.",
   no_policy:
     'This repository has no relais.toml yet. Call mcp__relais__onboard with this cwd: it asks the person which checks to use and whether relais may run them, then call mcp__relais__run again.',
   missing_trust_grant:

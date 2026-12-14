@@ -112,10 +112,24 @@ up, and the person answers there.
      "the candidate is kept" and names `candidate {run, index}`), is
      recovered with `"kind": "verify"` naming that candidate, never with
      a `change` run or `revise`.
-   - **A run stopped on `scope_exceeded`.** Answer it with
-     `mcp__relais__decide` `answer: "revise"` and `widen_scope: true`
-     (or `successor_contract` for a contract you write): relais records
-     the successor and the plugin launches it; do not start it yourself. relais validates the contract and saves it
+   - **A run stopped on `scope_exceeded`.** relais already settles a
+     test-only or one-small-file overflow itself, so what reaches you is
+     yours to judge. Never widen by reflex. Read the out-of-scope paths
+     and their diff (the candidate's patch in the run's artifacts
+     directory, `candidate-latest.patch` for a single-worker run) against
+     the objective, then answer with `mcp__relais__decide`:
+
+     - the objective needs those edits: `answer: "revise"`, `widen_scope: true`;
+     - the worker strayed, or the contract was wrong: `answer: "revise"`
+       with a `successor_contract` you write;
+     - the direction is wrong: `reject` or `abandon`.
+
+     Do not approve: relais would record it, but a scope violation is
+     never to be accepted (SPEC §8). The `note` names the evidence. For a
+     revise, relais records the successor and the plugin launches it; do
+     not start it yourself.
+
+   relais validates the contract and saves it
    under `.relais/tasks/`; a refusal names the field to fix. Write no
    task file and run no `relais plan` yourself. The tool starts the run
    and returns at once. To replay a recorded run, call
