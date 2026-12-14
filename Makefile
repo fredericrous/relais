@@ -29,8 +29,8 @@ toolchain:
 ## ast-grep") and then runs `make lint-tools`, so the two pins cannot drift.
 GREENSPOTTER_VERSION := greenspotter 0.22.1
 AST_GREP_VERSION := ast-grep 0.51.0
-GREENSPOTTER_INSTALL := gh release download v0.22.1 --repo greenharness/greenspotter --pattern 'greenspotter-0.22.1-<target>.tar.gz'
-AST_GREP_INSTALL := cargo install ast-grep --version 0.51.0 --locked
+GREENSPOTTER_INSTALL := https://github.com/greenharness/greenspotter/releases/tag/v0.22.1
+AST_GREP_INSTALL := https://github.com/ast-grep/ast-grep/releases/tag/0.51.0
 
 ## Fails in about a second, naming each tool that is missing or at another
 ## version, before the minutes of cargo below.
@@ -65,6 +65,9 @@ lint: lint-tools
 	python3 scripts/check-child-cycles.py crates/greenlift-verify/src/verify
 	python3 scripts/check-child-cycles.py crates/greenlift-policy/src
 	python3 scripts/check-child-cycles.py crates/relais/src/doctor
+	@# Until greenspotter.toml's cycle check lands (its holds-until), so the
+	@# report cycle broken in the ports build PR 0b stays broken.
+	python3 scripts/check-child-cycles.py crates/greenlift-report/src/report
 
 test:
 	$(CARGO) test

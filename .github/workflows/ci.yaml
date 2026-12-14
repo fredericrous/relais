@@ -125,6 +125,8 @@ jobs:
       - run: python3 scripts/check-child-cycles.py crates/greenlift-verify/src/verify
       - run: python3 scripts/check-child-cycles.py crates/greenlift-policy/src
       - run: python3 scripts/check-child-cycles.py crates/relais/src/doctor
+      # Until greenspotter.toml's cycle check lands (its holds-until).
+      - run: python3 scripts/check-child-cycles.py crates/greenlift-report/src/report
       # The deletion check's pure logic, on fixtures (no cargo, no network).
       - run: python3 scripts/test_mutants_check.py
       # The CI platform scripts (classifier, plan, release guard), on
