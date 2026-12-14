@@ -111,11 +111,8 @@ impl Drop for ScratchIndex {
 }
 
 fn git(repo: &Path, index: &Path) -> Command {
-    let mut command = Command::new("git");
+    let mut command = greenlift_core::git::git_command(repo);
     command
-        .current_dir(repo)
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
         .env("GIT_INDEX_FILE", index)
         .stdin(Stdio::null())
         .stdout(Stdio::null())

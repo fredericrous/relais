@@ -460,7 +460,6 @@ dependencies = [
  "greenharness-slots",
  "greenlift-admission",
  "greenlift-core",
- "greenlift-ledger",
  "greenlift-policy",
  "greenlift-routing",
  "quick-xml",

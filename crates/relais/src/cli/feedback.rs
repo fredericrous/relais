@@ -3,9 +3,9 @@
 use super::ctx::open_ledger;
 use super::ctx::refusal;
 use super::ctx::Refusal;
+use super::decision_proof::read_decide_proof;
 use super::decision_record::print_error_object;
 use super::decision_record::print_refusal;
-use super::decision_record::read_decide_proof;
 use super::decision_record::write_object;
 use super::outcome::operational;
 use super::outcome::CliError;

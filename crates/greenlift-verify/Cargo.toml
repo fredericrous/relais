@@ -15,7 +15,6 @@ publish = false
 greenlift-core = { path = "../greenlift-core" }
 greenlift-policy = { path = "../greenlift-policy" }
 greenlift-admission = { path = "../greenlift-admission" }
-greenlift-ledger = { path = "../greenlift-ledger" }
 greenlift-routing = { path = "../greenlift-routing" }
 # Receipts and payloads derive Serialize/Deserialize.
 serde = { version = "1", features = ["derive"] }

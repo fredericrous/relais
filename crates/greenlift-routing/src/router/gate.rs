@@ -4,7 +4,6 @@
 //! parser is pure; `read` is the only function that runs git.
 
 use std::path::Path;
-use std::process::Command;
 
 use serde::Serialize;
 
@@ -130,9 +129,7 @@ impl std::fmt::Display for GateError {
 impl std::error::Error for GateError {}
 
 fn git(repo: &Path, args: &[&str]) -> Result<std::process::Output, GateError> {
-    Command::new("git")
-        .arg("-C")
-        .arg(repo)
+    greenlift_core::git::git_command(repo)
         .args(args)
         .env("LC_ALL", "C")
         .output()
@@ -183,6 +180,7 @@ pub fn read(repo: &Path) -> Result<GateStamp, GateError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
 
     fn run_git(repo: &Path, args: &[&str]) {
         let out = Command::new("git")

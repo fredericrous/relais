@@ -3,7 +3,7 @@
 //! one (`exhaustion`).
 //!
 //! It sits on `greenlift-core`, `greenlift-policy`, `greenlift-admission`,
-//! `greenlift-ledger` and `greenlift-routing` and names nothing above them.
+//! `greenlift-routing` and names nothing above them.
 
 pub mod exhaustion;
 pub mod repo;

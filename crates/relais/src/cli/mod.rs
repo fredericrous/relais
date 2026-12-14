@@ -5,6 +5,7 @@ pub(crate) mod coordinator;
 pub(crate) mod counter;
 pub(crate) mod ctx;
 pub(crate) mod decide;
+pub(crate) mod decision_proof;
 pub(crate) mod decision_record;
 use self::decision_record::error_object_under_json;
 pub(crate) mod doctor;

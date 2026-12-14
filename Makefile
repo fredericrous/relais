@@ -14,7 +14,7 @@ all: check
 ## `lint` ends with the architecture gates, which the compiler cannot
 ## state: a cycle between two modules of one crate compiles happily.
 ##
-## All five gates, and green means all five RAN: `msrv`, `audit` and `plugin`
+## Every gate below, and green means each of them RAN: `msrv`, `audit` and `plugin`
 ## fail rather than skipping unless MSRV_SKIP_OK / AUDIT_SKIP_OK /
 ## PLUGIN_SKIP_OK say otherwise, because a target that exits 0 on "I could
 ## not check" is worse than no target at all.
