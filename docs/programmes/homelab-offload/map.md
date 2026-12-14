@@ -120,19 +120,28 @@ the ones with no open blocker):
 
 ## Handoff
 
-2026-12-11, drive stopped (nothing running). The person's choice of
-2026-12-10 (relais follow-ups f63, option b) is done: t31 to t39 closed,
-and relais's `cargo test` runs on the cluster with CI's Linux leg skipping
-on its signature (t34, #841). On the way: t36 (gate pod DNS) and t37 (wk-3
-preemption).
+2026-12-14, programme drained: nothing running, nothing ready. The map stays
+`approved` because five tickets are still open. Done since 2026-12-11: t08
+and t41 closed (t08's placement signal is built as t40 and t42), so the
+placement work the earlier handoff listed as open is no longer open.
 
-- Next:
-  - Open, the person's: t08 (placement policy, grilling) and t24 (live
-    LiteLLM test), both hitl.
-  - t02, t11, t16, t17 wait on the homelab programme agents-many-nodes.
-  - Unobserved: t37's `ci-heavy` change has not yet been seen through a
-    heavy-runner burst with a `gate-batch` pod on wk-3 (no `Preempted`
-    event on a gate pod is the check).
+- Held, with reasons:
+  - [t02](t02-remote-launcher.md), [t11](t11-auto-adjust-loop.md),
+    [t16](t16-remote-run-visibility.md), [t17](t17-remote-failure-fallback.md):
+    worker pods and placement, which assume the laptop is the controller.
+    Blocked on the homelab programme agents-many-nodes, which decides where
+    sessions and the coordinator live. Revisit them against it before working
+    them. t02 also waits on t24.
+  - [t24](t24-litellm-live-test.md): the live LiteLLM test is hitl. Only
+    cluster reachability to the proxy is confirmed.
+- The person's steps:
+  - Run t24's live LiteLLM test (per-key budget enforcement, and whether
+    Claude Code runs through the route; see t06). Its result unblocks t02.
+  - Decide the agents-many-nodes question with the homelab programme, then
+    reopen t02, t11, t16 and t17 against it.
+- Unobserved: t37's `ci-heavy` change has not yet been seen through a
+  heavy-runner burst with a `gate-batch` pod on wk-3 (no `Preempted`
+  event on a gate pod is the check).
 - Lessons:
   - A held ticket's report is in the launch record's `result`
     (`~/.local/state/relais/launches/<session>.json`). The ticket's
