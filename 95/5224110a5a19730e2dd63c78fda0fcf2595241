@@ -11,3 +11,17 @@ F0veynb1B9mEPADfwAAAALZ3JlZW5zdW1taXQAAAAAAAAABnNoYTUxMgAAAFMAAAALc3No
 LWVkMjU1MTkAAABAvUwLmVW4Tj40yn1L8wP/+DxRoaHsYEWXIyUcpaZjgwOgygrY5FdFvB
 uOc+nc4klfr+UZlfVe7/oedovppPYqCw==
 -----END SSH SIGNATURE-----
+
+greensummit-v2
+tree 0b5afd33c956b70ad6e2f06774bee6d943adcd89
+gates pre-push-cargo-test
+platform aarch64-macos
+canon 672795ccc226d908f30a3a3293a83f71fa3bfe0b
+greengate attest-sign-macos-latest
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgwe+FHUie+0YKuEzx3YjiV6jyIC
+F0veynb1B9mEPADfwAAAALZ3JlZW5zdW1taXQAAAAAAAAABnNoYTUxMgAAAFMAAAALc3No
+LWVkMjU1MTkAAABAN/kHc3wV/f00qFZZcQ686O4wKcluzmPAYns1krJBnCsfQg34hBNhjI
+xolimjBFGoSFARNEdjaVfxE3y2e5WuDA==
+-----END SSH SIGNATURE-----
