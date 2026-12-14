@@ -539,7 +539,7 @@ fn take_pending_with(watch_dir: &Path, now: i64, after_claim: impl FnOnce()) -> 
     let _ = std::fs::rename(pending_path(watch_dir), &mine);
     after_claim();
     let mut text = String::new();
-    let leftovers = std::fs::read_dir(watch_dir)
+    let candidates: Vec<std::path::PathBuf> = std::fs::read_dir(watch_dir)
         .into_iter()
         .flatten()
         .flatten()
@@ -560,14 +560,29 @@ fn take_pending_with(watch_dir: &Path, now: i64, after_claim: impl FnOnce()) -> 
                     .and_then(|rest| rest.split('.').next())
                     .and_then(|time| time.parse::<i64>().ok())
                     .is_none_or(|claimed| now - claimed >= CLAIM_STALE)
-        });
-    for path in leftovers {
-        if let Ok(read) = std::fs::read_to_string(&path) {
-            text.push_str(&read);
-            if !text.ends_with('\n') {
-                text.push('\n');
+        })
+        .collect();
+    for (n, path) in candidates.into_iter().enumerate() {
+        // A stale leftover is claimed by a rename only one take wins, before
+        // it is read: two takes meeting the same file never both read it.
+        let path = if path == mine {
+            path
+        } else {
+            let adopted = watch_dir.join(format!("{TAKING}{now}.{}.{n}", std::process::id()));
+            if std::fs::rename(&path, &adopted).is_err() {
+                continue;
             }
-            let _ = std::fs::remove_file(&path);
+            adopted
+        };
+        match std::fs::read_to_string(&path) {
+            Ok(read) => {
+                text.push_str(&read);
+                if !text.ends_with('\n') {
+                    text.push('\n');
+                }
+                let _ = std::fs::remove_file(&path);
+            }
+            Err(_) => {}
         }
     }
     let mut all: Vec<Pending> = text
@@ -735,6 +750,44 @@ mod tests {
             .map(|e| e.pane)
             .collect();
         assert_eq!(panes, ["old", "new"]);
+    }
+
+    #[test]
+    fn two_takes_over_one_stale_leftover_read_it_once() {
+        for round in 0..50 {
+            let dir = greenlift_core::test_support::temp_dir("pending-stale-race");
+            queue_pending(&dir, &queued("only")).expect("queue");
+            std::fs::rename(
+                dir.join("herdr-pending"),
+                dir.join("herdr-pending.taking.0.1"),
+            )
+            .expect("mv");
+            let gate = std::sync::Arc::new(std::sync::Barrier::new(2));
+            let takes: Vec<_> = (0..2)
+                .map(|_| {
+                    let (dir, gate) = (dir.to_path_buf(), gate.clone());
+                    std::thread::spawn(move || {
+                        gate.wait();
+                        take_pending(&dir, 1_000_000).len()
+                    })
+                })
+                .collect();
+            let total: usize = takes.into_iter().map(|t| t.join().unwrap()).sum();
+            assert_eq!(total, 1, "round {round}");
+        }
+    }
+
+    #[test]
+    fn a_stale_leftover_is_gone_after_a_take() {
+        let dir = greenlift_core::test_support::temp_dir("pending-stale-gone");
+        queue_pending(&dir, &queued("x")).expect("queue");
+        std::fs::rename(
+            dir.join("herdr-pending"),
+            dir.join("herdr-pending.taking.0.1"),
+        )
+        .expect("mv");
+        assert_eq!(take_pending(&dir, 1_000_000).len(), 1);
+        assert!(take_pending(&dir, 1_000_000).is_empty());
     }
 
     #[test]

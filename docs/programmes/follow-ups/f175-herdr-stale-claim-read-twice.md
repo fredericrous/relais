@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -19,3 +19,9 @@ Filed from [f142](f142-herdr-take-pending-loses-concurrent-entry.md)'s final ans
 ## Answer looks like
 
 A merged change in which only one of two concurrent takes reads a stale leftover, with a test of two takes over one file; or a Resolution that says why a double pane is accepted.
+
+## Resolution
+
+gist: `take_pending` claims a stale `.taking.*` leftover by renaming it to its own name before reading it, so of two concurrent takes only the one whose rename succeeds reads it.
+
+The loser's rename fails and it skips the file. A crash between rename and read leaves a file with a fresh claim time, read again after 5 minutes. Tests: `two_takes_over_one_stale_leftover_read_it_once` (two threads, 50 rounds), `a_stale_leftover_is_gone_after_a_take`. Plan: `docs/plans/2026-12-14-herdr-stale-claim-rename.md`.
