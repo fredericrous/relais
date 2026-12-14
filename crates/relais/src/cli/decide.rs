@@ -3,10 +3,10 @@
 use super::ctx::load_contract;
 use super::ctx::refusal;
 use super::ctx::Refusal;
+use super::decision_proof::read_decide_proof;
 use super::decision_record::answer_error;
 use super::decision_record::print_error_object;
 use super::decision_record::print_refusal;
-use super::decision_record::read_decide_proof;
 use super::decision_record::write_object;
 use super::decision_record::Decided;
 use super::decision_record::Decision;
