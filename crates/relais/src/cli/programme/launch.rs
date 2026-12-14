@@ -767,11 +767,12 @@ fn open_pane_for(
     // Queues this launch for its pane; whether an entry was written. A
     // write that fails, or an executable that cannot be named, leaves a
     // watch-log line naming the ticket.
+    let exe = std::env::current_exe().map_err(|error| error.to_string());
     let queued = || {
         if skip == SkipStamp::Ignore {
             return false;
         }
-        queue_launch(watch_dir, std::env::current_exe(), tab, pane, command, now)
+        queue_launch(watch_dir, exe.clone(), tab, pane, command, now)
     };
     // A herdr that failed earlier in this tick is not asked again by a
     // launch: it waits for its pane until herdr answers, and says so. A
@@ -791,9 +792,9 @@ fn open_pane_for(
         herdr::open(&cli, tab, pane, command, herdr::ENDED_CAP)
     };
     let waiting = herdr::take_pending(watch_dir, now);
-    let mut cause = match std::env::current_exe() {
+    let mut cause = match &exe {
         Ok(exe) => open(tab, pane, &command(&exe.to_string_lossy())).err(),
-        Err(error) => Some(error.to_string()),
+        Err(error) => Some(error.clone()),
     };
     if cause.is_some() {
         // The launch has no pane yet: it waits like a skipped one.
@@ -823,11 +824,11 @@ fn open_pane_for(
 }
 
 /// Queues the launch of `pane` for its pane to come: its command is built
-/// from `exe`. An `exe` that cannot be named is logged like a write that
-/// fails, naming the ticket; the answer is whether an entry was written.
+/// from `exe`, the result of `current_exe()`. An `exe` that cannot be named
+/// is logged like a write that fails, naming the ticket; the answer is whether an entry was written.
 fn queue_launch(
     watch_dir: &Path,
-    exe: std::io::Result<std::path::PathBuf>,
+    exe: Result<std::path::PathBuf, String>,
     tab: &str,
     pane: &str,
     command: &dyn Fn(&str) -> String,
@@ -1219,7 +1220,7 @@ mod tests {
         std::fs::create_dir_all(&watch).unwrap();
         let queued = queue_launch(
             &watch,
-            Err(std::io::Error::other("gone")),
+            Err("gone".to_string()),
             "relais/prog",
             "t08",
             &|exe| exe.to_string(),
@@ -1269,7 +1270,7 @@ mod tests {
         std::fs::write(
             &fake,
             format!(
-                "#!/bin/sh\nmkdir -p {}\nexit 1\n",
+                "#!/bin/sh\nmkdir -p '{}'\nexit 1\n",
                 watch.join("herdr-pending").display()
             ),
         )
@@ -1304,7 +1305,7 @@ mod tests {
         std::fs::write(
             &fake,
             format!(
-                "#!/bin/sh\nif [ \"$1 $2 $4\" = 'pane rename t11' ]; then mkdir -p {}; exit 1; fi\n\
+                "#!/bin/sh\nif [ \"$1 $2 $4\" = 'pane rename t11' ]; then mkdir -p '{}'; exit 1; fi\n\
                  case \"$1 $2\" in\n\
                  'workspace list') echo '{{\"result\":{{\"workspaces\":[{{\"label\":\"relais\",\"workspace_id\":\"w\"}}]}}}}';;\n\
                  'tab list') echo '{{\"result\":{{\"tabs\":[{{\"label\":\"relais/prog\",\"tab_id\":\"t\"}}]}}}}';;\n\

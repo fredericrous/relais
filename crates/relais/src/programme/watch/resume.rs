@@ -545,13 +545,13 @@ pub fn prompt(slugs: &[String], at: i64) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn utc_stamp_is_the_watch_log_time() {
-        assert_eq!(super::utc_stamp(0), "1970-01-01T00:00:00Z");
-        assert_eq!(super::utc_stamp(i64::MAX), i64::MAX.to_string());
+        assert_eq!(utc_stamp(0), "1970-01-01T00:00:00Z");
+        assert_eq!(utc_stamp(i64::MAX), i64::MAX.to_string());
     }
-
-    use super::*;
 
     const NOW: i64 = 1_800_000_000;
 
