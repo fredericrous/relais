@@ -251,6 +251,14 @@ ticket here until it is resolved or moved into a programme of its own.
   none stays on `println!`. `run --protocol` needed no exception: its channel is
   `Wire::process()`. The `println!` sites in `decide`, `evidence`, `feedback`,
   `report`, `trust` and `programme launch` are filed as f178.
+- [f164](f164-herdr-space-per-repo.md) (2026-12-14, closed, #1045): `open`
+  splits a `<repo>/<slug>` label into the repository's workspace and the
+  slug's tab; a label with no `/` stays in `relais`, and the old `relais`
+  workspace is reused as relais's own space, not renamed. Pending entries keep
+  the `<repo>/<slug>` label. A pane found in a legacy tab of `relais` is reused
+  and stays there; the two extra herdr calls per open this costs are accepted.
+  The live check is f179; the test gap on the workspace scope of that lookup
+  is f180.
 
 ## Handoff
 
