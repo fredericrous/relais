@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f133-ctrl-c-fetch-test-fails-under-load
 repos: [relais]
 ticket: relais:follow-ups/f133-ctrl-c-fetch-test-fails-under-load
@@ -54,6 +54,12 @@ The test failed in a full `cargo test` run on a loaded host and passes alone. It
 
 ## Code review
 - relais: backend, lang:rust, unix, tui (ui, ops and contract left out: a test-only edit in one file)
+
+## Implementation review
+
+- implementation-review: round 1 approve-with-changes; fixed: killpg result comment, guard disarms once the group is empty, all messages print elapsed. Delta: the "cancel path waits the 10 s backstop" mutation was not run, deliberate: relais has no SIGINT handler to slow down; recorded in the ticket Resolution.
+- code-review backend, lang:rust, unix, tui: approve (backend approve-with-changes in round 1, approve on the delta); a STOP_BOUND const and the failure messages were taken.
+- Observed: 20 of 20 under 48 `yes` on 12 cores (load 105 to 194), stop 1.3 to 1.8 ms; leak mutation failed at `group not empty after 30.1s`; 1 µs stop bound failed with the new message.
 
 ## Full reviews (reference)
 
