@@ -51,17 +51,17 @@ The picture shows what a closed pipe and a full disk do to a text command before
 
 ### Phase 1: move the nine commands, test
 
-- [ ] `recipe.rs`, `install.rs`, `plan.rs`, `replay.rs`, `orchestrator.rs`, `coordinator.rs`, `learn.rs`, `run.rs`, `doctor.rs` in `crates/relais/src/cli/`.
-- [ ] A test in `crates/relais/tests/shared_state_cli.rs`, beside `text_and_native_output_into_a_closed_pipe_exits_quietly`: `doctor`, `recipe list`, `install --claude` (a preview: it writes nothing), `learn last` and `orchestrator start` (a no-op when nothing is stopped), in a `Scratch` with `HOME` and the state dir inside it. Each runs once on a normal stdout (the control: exit 0, stdout not empty, so the pipe gets a write), then with the reader dropped before spawn; it asserts the same exit, and no `panicked` or `writing stdout` on stderr.
-- [ ] Add `recipe list` and `learn last` to the Linux `/dev/full` test `a_full_stdout_exits_one_with_one_stderr_line` in `crates/relais/tests/shared_state_cli.rs`.
+- [x] `recipe.rs`, `install.rs`, `plan.rs`, `replay.rs`, `orchestrator.rs`, `coordinator.rs`, `learn.rs`, `run.rs`, `doctor.rs` in `crates/relais/src/cli/`.
+- [x] A test in `crates/relais/tests/shared_state_cli.rs`, beside `text_and_native_output_into_a_closed_pipe_exits_quietly`: `doctor`, `recipe list`, `install --claude` (a preview: it writes nothing), `learn last` and `orchestrator start` (a no-op when nothing is stopped), in a `Scratch` with `HOME` and the state dir inside it. Each runs once on a normal stdout (the control: exit 0, stdout not empty, so the pipe gets a write), then with the reader dropped before spawn; it asserts the same exit, and no `panicked` or `writing stdout` on stderr.
+- [x] Add `recipe list` and `learn last` to the Linux `/dev/full` test `a_full_stdout_exits_one_with_one_stderr_line` in `crates/relais/tests/shared_state_cli.rs`.
 
 ## Verification
 
 | Check | Input | Expected | Actual |
 |---|---|---|---|
-| Closed pipe | five commands, reader dropped | exit equals the control run's, no `panicked` | |
-| No stray macro | `grep -nE '(^|[^e])print(ln)?!\(' ` on the nine files, lines above `#[cfg(test)]` only (`eprintln!` stays) | no line | |
-| Full disk | `recipe list`, `learn last` with stdout on `/dev/full` (Linux, CI) | exit 1, one `writing stdout failed` line, control exits 0 | |
-| Lint | `cargo clippy -p relais --all-targets -- -D warnings` | clean | |
+| Closed pipe | five commands, reader dropped | exit equals the control run's, no `panicked` | `moved_text_commands_into_a_closed_pipe_keep_their_exit` ok: all exit 0, empty stderr; the v0 `relais recipe list` into a closed pipe exits 101 with `panicked`, the branch binary 0 |
+| No stray macro | `grep -nE '(^|[^e])print(ln)?!\(' ` on the nine files, lines above `#[cfg(test)]` only (`eprintln!` stays) | no line | no line |
+| Full disk | `recipe list`, `learn last` with stdout on `/dev/full` (Linux, CI) | exit 1, one `writing stdout failed` line, control exits 0 | test extended (`#[cfg(target_os = "linux")]`, runs on CI); not run on this macOS host |
+| Lint | `cargo clippy -p relais --all-targets -- -D warnings` | clean | clean |
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=1bf6f2f92f91 -->
