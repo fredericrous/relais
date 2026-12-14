@@ -1,0 +1,19 @@
+greengate-provenance-v1
+commit 30d54e9623af8878b03e9b9cbb56ef395fa06f25
+tree 5e4964ee42b2a8b8f380c9849875677c4b0c3936
+canon a5c4a5daabc46ff4bbbcef2371298c29ed6308d1
+patch 95be2323e7c8b4f7f9ca3347d7c8a0a39225bda0
+plan docs/plans/2026-12-14-relais-ports-build-pr0b.md 07abb7c673e5faa722595c01bea3d79407abc30ec604631bca426d80db92983f
+review reviewed 62301f12b8813350866cd2b0c593b2ef95c3439b2ca1b97270daea23a7536e54
+code-review backend reviewed 62301f12b8813350866cd2b0c593b2ef95c3439b2ca1b97270daea23a7536e54
+code-review lang:rust reviewed 62301f12b8813350866cd2b0c593b2ef95c3439b2ca1b97270daea23a7536e54
+code-review platform reviewed 62301f12b8813350866cd2b0c593b2ef95c3439b2ca1b97270daea23a7536e54
+preview not-required
+producer greenbelay 6.31.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABApDoIvwvoxpvjiqKkYQFlo3SDhNaOuuvjTjSw2RvYhr
+8SOPx9Xmxs3clXq7yI1XhugmgwsV2K5zvUvq4z3IW7Cg==
+-----END SSH SIGNATURE-----
