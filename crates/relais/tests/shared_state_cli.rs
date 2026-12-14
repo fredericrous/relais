@@ -801,10 +801,12 @@ fn text_and_native_output_into_a_closed_pipe_exits_quietly() {
 }
 
 /// f146: the text commands that moved from `println!` onto `out_line!`
-/// (`doctor`, `recipe`, `install`, `learn`, `orchestrator`) end quietly into a
+/// (`doctor`, `recipe`, `install`, `learn`, `orchestrator`, `coordinator`) end quietly into a
 /// closed pipe: the exit code is the one the same command has on a normal
 /// stdout, and stderr holds no panic. `install --claude` only previews and
 /// `orchestrator start` is a no-op when nothing is stopped: no side effect.
+/// `coordinator status` reports that none serves. `plan`, `replay` and `run`
+/// need a task contract; they share the same macros.
 #[test]
 fn moved_text_commands_into_a_closed_pipe_keep_their_exit() {
     let scratch = Scratch::with_machine_toml("shared-state-moved-pipe", "schema_version = 1\n");
@@ -814,6 +816,7 @@ fn moved_text_commands_into_a_closed_pipe_keep_their_exit() {
         &["install", "--claude"][..],
         &["learn", "last"][..],
         &["orchestrator", "start"][..],
+        &["coordinator", "status"][..],
     ] {
         // The control: exit 0 and some stdout, so the closed pipe below
         // gets a write and the run exercises the quiet path.

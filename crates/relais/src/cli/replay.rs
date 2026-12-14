@@ -56,7 +56,7 @@ pub(crate) fn announce_replay_done(
         });
 }
 
-// holds-until: 2027-01-14 — function length over the greenspotter-size limit of 100 lines; f146 only swapped its print macros, splitting it is its own refactor
+// holds-until: 2027-01-14 — function length over the greenspotter-size limit of 100 lines, until this function is split into one helper per output section
 pub(crate) fn replay_command(
     task: &str,
     recipe: &Path,

@@ -2,8 +2,9 @@
 
 use super::ctx::load_repo_policy;
 use super::ctx::open_ledger;
+use super::ctx::out_line;
+use super::ctx::out_text;
 use super::ctx::tuning_bounds;
-use super::ctx::{out_line, out_text};
 use super::outcome::operational;
 use super::outcome::CliError;
 use super::outcome::CliOutcome;

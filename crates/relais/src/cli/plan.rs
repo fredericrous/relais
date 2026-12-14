@@ -4,8 +4,9 @@ use super::ctx::load_contract;
 use super::ctx::load_machine;
 use super::ctx::load_repo_policy;
 use super::ctx::open_ledger;
+use super::ctx::out_line;
+use super::ctx::out_text;
 use super::ctx::resolve_task_override;
-use super::ctx::{out_line, out_text};
 use super::learn::harness_identity;
 use super::learn::learned_registry;
 use super::outcome::operational;
@@ -174,7 +175,7 @@ pub(crate) fn plan_json(
     Ok(outcome)
 }
 
-// holds-until: 2027-01-14 — function length over the greenspotter-size limit of 100 lines; f146 only swapped its print macros, splitting it is its own refactor
+// holds-until: 2027-01-14 — function length over the greenspotter-size limit of 100 lines, until this function is split into one helper per output section
 pub(crate) fn plan_command(
     task: &Path,
     revise: Option<&str>,

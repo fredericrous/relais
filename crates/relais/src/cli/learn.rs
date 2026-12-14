@@ -1,4 +1,4 @@
-// holds-until: 2027-01-14 — growth over the greenspotter-size limit of 200 lines in 30 days; f146 only swapped its print macros and added the size waivers
+// holds-until: 2027-01-14 — 30-day growth over the greenspotter-size limit of 200 lines, until the window passes the learning-cycle additions
 //! The learning commands: the registry, datasets, training, promotion,
 //! rollback, export and import, and the learning envelope.
 
@@ -7,9 +7,10 @@ use super::ctx::default_repo_policy;
 use super::ctx::load_machine;
 use super::ctx::load_repo_policy;
 use super::ctx::open_ledger;
+use super::ctx::out_line;
+use super::ctx::out_text;
 use super::ctx::print_document;
 use super::ctx::registry;
-use super::ctx::{out_line, out_text};
 use super::decision_record::print_error_object;
 use super::outcome::operational;
 use super::outcome::CliError;
@@ -135,7 +136,7 @@ pub(crate) fn latest_dataset() -> Result<greenlift_routing::learn::dataset::Data
     })
 }
 
-// holds-until: 2027-01-14 — function length over the greenspotter-size limit of 100 lines; f146 only swapped its print macros, splitting it is its own refactor
+// holds-until: 2027-01-14 — function length over the greenspotter-size limit of 100 lines, until this function is split into one helper per output section
 pub(crate) fn dataset_build_command() -> Result<CliOutcome, CliError> {
     let (_, repo) = load_repo_policy()?;
     let ledger = open_ledger()?;
@@ -618,7 +619,7 @@ impl Drop for TrainingGuard {
     }
 }
 
-// holds-until: 2027-01-14 — function length over the greenspotter-size limit of 100 lines; f146 only swapped its print macros, splitting it is its own refactor
+// holds-until: 2027-01-14 — function length over the greenspotter-size limit of 100 lines, until this function is split into one helper per output section
 /// `relais learn cycle [--if-due] [--json] [--log <path>] [-q]` (SPEC §17).
 ///
 /// Order matters: the Training lease comes first, before the due check and

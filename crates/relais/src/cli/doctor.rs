@@ -2,9 +2,10 @@
 
 use super::ctx::load_repo_policy;
 use super::ctx::machine_of;
+use super::ctx::out_line;
+use super::ctx::out_text;
 use super::ctx::print_document;
 use super::ctx::project_dir;
-use super::ctx::{out_line, out_text};
 use super::decision_record::write_object;
 use super::outcome::operational;
 use super::outcome::CliError;
