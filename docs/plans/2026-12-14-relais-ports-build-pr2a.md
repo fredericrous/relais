@@ -56,7 +56,7 @@ No operator-visible change. Roll back if any test changes result, the workspace 
 - Traits, by ledger source file: `RunRecords` (runs: 15 methods), `UsageBooks` (usage: 9), `TransitionLog` (transitions: 2), `EvidenceLog` (evidence 3, snapshot 1, check timing 1). `RunLedger: RunRecords + UsageBooks + TransitionLog + EvidenceLog + LedgerClock` with a blanket impl. `LedgerClock { fn now(&self) -> String; fn clock(&self) -> Arc<dyn Clock>; }` is a new trait: `Clock` is `Send + Sync` and `Ledger` is `!Sync`, so `Clock` cannot be a supertrait. Signatures are the ledger's own, so `Ledger`'s impl forwards by a macro-free delegation written `Ledger::method(self, ..)`, so a renamed or privatised inherent method fails to compile instead of recursing into the trait method. Every method is non-generic, so object safety holds by construction.
 - Value types moved verbatim into `greenlift-ports` (move-only): `ChildRun`, `ChildOf`, `CandidatePublication`, `LiveDispatch`, `UsageEvent` with `CostKind`, `Booking`, `EvidenceOrigin`, `VerificationSnapshot`, `CheckTimingRow`. Each depends only on `greenlift-core`; the ledger re-exports each, so no consumer path changes.
 - `thread::scope` and `!Sync`: `&dyn RunLedger` without `+ Sync` has the profile of `&Ledger` (a rusqlite `Connection` is `Send`, not `Sync`), so nothing new crosses a thread; the switch PR's compile is the proof.
-- Object safety: a test in `greenlift-ports` coerces a stub to `&dyn RunLedger`, and one in the ledger coerces `&Ledger`, then runs a write and a read of every trait method through `&dyn RunLedger` on a real `Ledger`, comparing with the inherent call (a recursive forwarding body would overflow the stack). Types move with their `Display`, `Debug` and serde derives unchanged, to `crates/greenlift-ports/src/run_ledger.rs`. A test pins the `Display` of `BackendError` and `LedgerError::Busy` and the constructor.
+- Object safety: a test in `greenlift-ports` narrows a `&dyn RunLedger` to its parts at compile time (a stub of 33 methods would only restate the traits), and one in the ledger proves the blanket impl for `Ledger`: coerces `&Ledger`, then runs a write and a read of every trait method through `&dyn RunLedger` on a real `Ledger`, comparing with the inherent call (a recursive forwarding body would overflow the stack). Types move with their `Display`, `Debug` and serde derives unchanged, to `crates/greenlift-ports/src/run_ledger.rs`. A test pins the `Display` of `BackendError` and `LedgerError::Busy` and the constructor.
 
 ## Verification
 
@@ -69,12 +69,14 @@ No operator-visible change. Roll back if any test changes result, the workspace 
 
 ## Phases
 
-- [ ] Phase 1 — traits, moved value types, impl, object-safety tests, carried PR 1 items: `crates/greenlift-ports/src/lib.rs`, `crates/greenlift-ports/src/run_ledger.rs`, `crates/greenlift-ports/src/error.rs`, `crates/greenlift-ledger/src/lib.rs`, `crates/greenlift-ledger/src/error.rs` (its `BackendError { .. }` literal moves to the constructor), `crates/greenlift-ledger/src/runs.rs`, `crates/greenlift-ledger/src/usage.rs`, `crates/greenlift-ledger/src/transitions.rs`, `crates/greenlift-ledger/src/evidence.rs`, `crates/greenlift-ledger/src/snapshot.rs`, `crates/greenlift-ledger/src/check_timings.rs`
+- [x] Phase 1 — traits, moved value types, impl, object-safety tests, carried PR 1 items: `crates/greenlift-ports/src/lib.rs`, `crates/greenlift-ports/src/run_ledger.rs`, `crates/greenlift-ports/src/error.rs`, `crates/greenlift-ledger/src/lib.rs`, `crates/greenlift-ledger/src/run_ledger.rs` (the forwarding impl), `crates/greenlift-ledger/src/error.rs` (its `BackendError { .. }` literal moves to the constructor), `crates/greenlift-ledger/src/runs.rs`, `crates/greenlift-ledger/src/usage.rs`, `crates/greenlift-ledger/src/transitions.rs`, `crates/greenlift-ledger/src/evidence.rs`, `crates/greenlift-ledger/src/snapshot.rs`, `crates/greenlift-ledger/src/check_timings.rs`
 
 ## Decision log
 
 - 2026-12-14 — split at the `RunConfig` change, on the compiler census above (57 methods, three PR groups).
 - 2026-12-14 — no `+ Sync` on the port: `Ledger` is `!Sync` today.
+- 2026-12-14 — `RunLedger` has a fifth part, `LedgerClock`, because `Clock` is `Send + Sync` and a ledger is not (rust seat, round 1).
+- 2026-12-14 — implementation review: the dyn round-trip test was widened to every one of the 33 methods; `RoutedBy`-style untyped arguments (`finish_dispatch(&str)`, `stop_reason: String`) and `Actor::from_stored`/`LEGACY_ACTORS` in the ports crate are carried to the switch PR and PR 7.
 
 ## Full reviews (reference)
 

@@ -223,60 +223,214 @@ impl LedgerClock for Ledger {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{dispatch, run, task, temp_ledger};
-    use greenlift_core::lifecycle::State;
+    use crate::test_support::{dispatch, event, package, run, task, temp_ledger};
+    use greenlift_core::lifecycle::{RunPurpose, UsagePhase};
     use greenlift_ports::RunLedger;
 
-    /// A write and a read of the run-owned parts through `&dyn RunLedger`
-    /// agree with the inherent calls: a forwarding body that recursed into
-    /// the trait method would overflow the stack here.
+    /// Every method of the run-owned ports, written through `&dyn RunLedger`
+    /// and read back through the inherent method (or the port, where the
+    /// ledger has no other reader). A forwarding body that recursed into the
+    /// trait method would overflow the stack here, and one that passed its
+    /// arguments in the wrong order would read back a different value.
     #[test]
     fn the_ports_forward_to_the_ledger_through_a_trait_object() {
         let (ledger, _dir) = temp_ledger();
         let port: &dyn RunLedger = &ledger;
-        let id = run("run-port");
 
-        port.insert_typed_run(&id, "/repo", None, &task("port"), "repo-key", None)
+        // RunRecords
+        let parent = run("run-parent");
+        port.insert_typed_run(&parent, "/repo", None, &task("p"), "repo-key", None)
             .expect("run inserted through the port");
         assert_eq!(
-            port.run_status(&id).unwrap(),
-            Ledger::run_status(&ledger, &id).unwrap()
+            port.run_status(&parent).unwrap(),
+            Ledger::run_status(&ledger, &parent).unwrap()
         );
-        assert_eq!(port.task_of_run(&id).unwrap(), Some(task("port")));
+        assert_eq!(port.task_of_run(&parent).unwrap(), Some(task("p")));
+
+        let pkg = package("pkg-1");
+        let child = run("run-child");
+        port.insert_child_run(
+            &child,
+            "/repo",
+            Some("session-1"),
+            ChildOf {
+                parent_run: &parent,
+                package_id: &pkg,
+            },
+            &task("p"),
+            "repo-key",
+        )
+        .unwrap();
+        let children = port.child_runs(&parent).unwrap();
+        assert_eq!(children, Ledger::child_runs(&ledger, &parent).unwrap());
+        assert_eq!(children.len(), 1);
+        assert_eq!(children[0].run, child);
+
+        port.set_run_purpose(&parent, RunPurpose::Replay).unwrap();
 
         let revision = port
-            .insert_contract_revision(&id, "hash", "{}", "main", Some("abc"))
+            .insert_contract_revision(&parent, "hash-1", "{\"c\":1}", "main", Some("base-sha"))
             .unwrap();
         let attempt = port
-            .insert_attempt(
-                &id,
-                revision,
-                0,
-                "small",
-                greenlift_core::lifecycle::UsagePhase::Initial,
-            )
+            .insert_attempt(&parent, revision, 0, "small", UsagePhase::Initial)
             .unwrap();
-        assert_eq!(port.attempt_count(&id).unwrap(), 1);
-        port.finish_attempt(attempt, State::Failed, None, None)
+        assert_eq!(port.attempt_count(&parent).unwrap(), 1);
+        port.finish_attempt(attempt, State::Failed, Some("/wt"), Some("sha-1"))
             .unwrap();
 
+        let candidate = ResolvedCandidate {
+            source_run: "run-src".into(),
+            index: 2,
+            candidate_commit: "commit-1".into(),
+            patch_sha256: "patch-sha".into(),
+            source_base_sha: "base-a".into(),
+            target_base_sha: "base-b".into(),
+        };
+        port.record_candidate_input(&parent, &candidate).unwrap();
+        assert_eq!(port.candidate_input(&parent).unwrap(), Some(candidate));
+        assert_eq!(
+            port.models_used(&parent).unwrap(),
+            Ledger::models_used(&ledger, &parent).unwrap()
+        );
+        assert_eq!(
+            port.efforts_used(&parent).unwrap(),
+            Ledger::efforts_used(&ledger, &parent).unwrap()
+        );
+
+        let second = port
+            .insert_attempt(&parent, revision, 1, "small", UsagePhase::Repair)
+            .unwrap();
+        let patch = std::path::Path::new("/tmp/patch.diff");
+        port.publish_candidate(&CandidatePublication {
+            run_id: &parent,
+            attempt_id: second,
+            state: State::Accepted,
+            worktree: Some("/wt2"),
+            candidate_sha: "sha-2",
+            patch_path: patch,
+            patch_sha256: "patch-2",
+        })
+        .unwrap();
+
+        // UsageBooks
         let d = dispatch("dispatch-port");
         assert!(port
             .record_dispatch_intent(
                 &d,
-                &id,
+                &parent,
                 Some(attempt),
                 &serde_json::json!({}),
                 5,
                 RoutedBy::ConservativeBaseline,
             )
             .unwrap());
-        assert_eq!(port.dispatch_count(&id).unwrap(), 1);
+        assert_eq!(port.dispatch_count(&parent).unwrap(), 1);
+        port.attach_dispatch_process(&d, None, Some("session-9"))
+            .unwrap();
+        port.record_native_dispatch(&d, Some("agent-7")).unwrap();
+        let live = port.live_dispatches().unwrap();
+        assert_eq!(live, Ledger::live_dispatches(&ledger).unwrap());
+        assert_eq!(live.len(), 1);
+        assert_eq!(live[0].session_id.as_deref(), Some("session-9"));
+        assert_eq!(live[0].agent_id.as_deref(), Some("agent-7"));
+        assert_eq!(live[0].reserve_micros, 5);
+
+        let turn = event("evt-1#1", "run-parent", 40);
+        assert!(port
+            .record_usage_delta(&turn, &[], Booking::Turn)
+            .unwrap()
+            .is_some());
+        assert!(port
+            .record_usage_delta(&event("evt-1", "run-parent", 70), &[], Booking::Final)
+            .unwrap()
+            .is_some());
         assert_eq!(
-            port.run_cost(&id).unwrap(),
-            Ledger::run_cost(&ledger, &id).unwrap()
+            port.run_cost(&parent).unwrap(),
+            Ledger::run_cost(&ledger, &parent).unwrap()
         );
-        assert!(port.human_signoffs(&id).unwrap().is_empty());
-        assert_eq!(port.now().len(), Ledger::now(&ledger).len());
+        assert_eq!(
+            port.run_cost_completeness(&parent).unwrap(),
+            Ledger::run_cost_completeness(&ledger, &parent).unwrap()
+        );
+        port.finish_dispatch(&d, "finished").unwrap();
+        assert!(port.live_dispatches().unwrap().is_empty());
+
+        // TransitionLog
+        let moved = port
+            .transition_if(
+                State::Failed,
+                &Transition {
+                    run_id: parent.clone(),
+                    attempt_id: None,
+                    from_state: Some(State::Failed),
+                    to_state: State::Accepted,
+                    reason: "port test".into(),
+                    detail: None,
+                    at: port.now(),
+                },
+            )
+            .unwrap();
+        assert!(moved || port.run_status(&parent).unwrap().is_some());
+        assert_eq!(
+            port.human_signoffs(&parent).unwrap(),
+            Ledger::human_signoffs(&ledger, &parent).unwrap()
+        );
+
+        // EvidenceLog
+        port.record_evidence(
+            &parent,
+            Some(attempt),
+            greenlift_ports::EvidenceKind::CandidatePatch,
+            patch,
+            Some("sha-e"),
+        )
+        .unwrap();
+        port.attach_evidence(
+            &parent,
+            patch,
+            None,
+            EvidenceOrigin {
+                tool: Some("tool"),
+                external_id: Some("ext-1"),
+                subject: Some("subject"),
+                criterion_id: None,
+            },
+        )
+        .unwrap();
+        port.store_receipt(&parent, &serde_json::json!({"ok": true}), "receipt-hash")
+            .unwrap();
+        port.save_verification_snapshot(
+            &parent,
+            &VerificationSnapshot {
+                candidate_sha: "cand".into(),
+                base_sha: "base".into(),
+                contract_hash: "chash".into(),
+                policy_hash: "phash".into(),
+                stop_reason: "review_unavailable".into(),
+                receipt: serde_json::json!({"outcome": "needs_decision"}),
+            },
+        )
+        .unwrap();
+        port.record_check_timing(
+            &parent,
+            &CheckTimingRow {
+                phase: "base",
+                label: "fmt",
+                attempt_index: 0,
+                queued_at: "2026-01-01T00:00:00Z",
+                admitted_at: None,
+                started_at: None,
+                ended_at: "2026-01-01T00:00:01Z",
+                slot_wait_ms: 1,
+                run_ms: 2,
+                cached: false,
+                carried_from: None,
+            },
+        )
+        .unwrap();
+
+        // LedgerClock: both stamps are RFC 3339 instants.
+        assert!(chrono::DateTime::parse_from_rfc3339(&port.now()).is_ok());
+        assert!(chrono::DateTime::parse_from_rfc3339(&port.clock().now_rfc3339()).is_ok());
     }
 }

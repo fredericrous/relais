@@ -19,7 +19,8 @@ pub struct BackendError {
 impl BackendError {
     /// A backend failure with the three flags a caller acts on, read by the
     /// adapter that converts its own error. Outside this crate this is the
-    /// only way to build one: the struct may gain a flag.
+    /// only way to build one: the struct may gain a flag. The flags are, in
+    /// order, `busy`, `constraint`, `storage_full`.
     pub fn new(
         source: Box<dyn std::error::Error + Send + Sync>,
         busy: bool,
