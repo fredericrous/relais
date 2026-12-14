@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -32,3 +32,12 @@ Should the rule name the no-shell case as silent, or should `wait` say
 Either the rule's wording narrowed to name the no-shell case as silent, with
 the reason (no shell can write a status here), or `wait` prints the unchecked
 warning for `NoShell` too, with a test that pins whichever is chosen.
+
+## Resolution
+
+gist: `wait` stays silent for the no-shell case; Rule 7 now names it, and a test pins it.
+
+A session with no `.exit` file (remote, non-Unix) has no shell that could write a
+status, so a missing one says nothing about its report. Rule 7 in
+`features/work-programme-tickets.md` names both cases. `ExitRead::is_unchecked`
+(Gone, TimedOut) drives the warning; the `NoShell` test asserts it false.
