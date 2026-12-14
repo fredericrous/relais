@@ -24,7 +24,22 @@ check: toolchain lint test msrv audit plugin
 toolchain:
 	@echo "using: $$($(CARGO) --version)  (pinned: $$(sed -n 's/^channel = \"\(.*\)\"/\1/p' rust-toolchain.toml))"
 
+## The two binaries `greenspotter check` needs, at the versions CI pins
+## (.github/workflows/ci.yaml, "install greenspotter and ast-grep").
+GREENSPOTTER_VERSION := greenspotter 0.22.1
+AST_GREP_VERSION := ast-grep 0.51.0
+
 lint:
+	@rc=0; \
+	for want in "$(GREENSPOTTER_VERSION)" "$(AST_GREP_VERSION)"; do \
+		tool=$${want%% *}; \
+		if ! command -v "$$tool" >/dev/null 2>&1; then \
+			echo "lint: $$tool not found, $$want required (install: the release pinned in .github/workflows/ci.yaml)" >&2; rc=1; \
+		elif [ "$$("$$tool" --version 2>/dev/null)" != "$$want" ]; then \
+			echo "lint: $$("$$tool" --version 2>/dev/null) found, $$want required (install: the release pinned in .github/workflows/ci.yaml)" >&2; rc=1; \
+		fi; \
+	done; \
+	exit $$rc
 	$(CARGO) fmt --all --check
 	$(CARGO) clippy --all-targets -- -D warnings
 	@echo "lint: relais with the conformance feature alone (about 1.5 min locally); on failure see [features] in crates/relais/Cargo.toml"
@@ -32,6 +47,7 @@ lint:
 	@# dev-dependency on greenlift-core with `testing` would be built and
 	@# hide a feature that no longer enables what its suite needs.
 	$(CARGO) check -p relais --no-default-features --features conformance
+	greenspotter check .
 	python3 scripts/check-module-cycles.py
 	python3 scripts/check-child-cycles.py crates/greenlift-ledger/src
 	python3 scripts/check-child-cycles.py crates/relais/src/runner

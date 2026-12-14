@@ -5,7 +5,9 @@
 import type { Fx } from './fx.ts'
 import { parseProtocolLine, splitLines } from './lines.ts'
 import { drawnQuiet, foldQuiet } from './quiet.ts'
+// greenspotter: allow components.acyclic-dependencies -- the hooks share store.ts as a hub, a cycle older than the contract; untangling it is a relais follow-up
 import { after, detach, type Store } from './store.ts'
+// greenspotter: allow components.acyclic-dependencies -- the hooks share store.ts as a hub, a cycle older than the contract; untangling it is a relais follow-up
 import { markDirty, openPane } from './ui.ts'
 
 const WATCHER_ARGV = ['relais', 'quiet', 'watch', '--protocol']

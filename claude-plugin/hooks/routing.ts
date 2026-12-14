@@ -5,7 +5,9 @@
 // catches, and a failure leaves the request as it was.
 
 import type { Fx } from './fx.ts'
+// greenspotter: allow components.acyclic-dependencies -- the hooks share store.ts as a hub, a cycle older than the contract; untangling it is a relais follow-up
 import { note } from './agents.ts'
+// greenspotter: allow components.acyclic-dependencies -- the hooks share store.ts as a hub, a cycle older than the contract; untangling it is a relais follow-up
 import { escapeDisplay, NOT_NOW } from './consent.ts'
 import {
   CLASSIFIER_MAX_TOKENS,
@@ -60,7 +62,9 @@ import {
   type RouterState,
   type TaskState,
 } from './router.ts'
+// greenspotter: allow components.acyclic-dependencies -- the hooks share store.ts as a hub, a cycle older than the contract; untangling it is a relais follow-up
 import { after, detach, type Store } from './store.ts'
+// greenspotter: allow components.acyclic-dependencies -- the hooks share store.ts as a hub, a cycle older than the contract; untangling it is a relais follow-up
 import { markDirty } from './ui.ts'
 import { runFallingBackHome } from './home-cwd.ts'
 

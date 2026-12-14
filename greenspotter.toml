@@ -8,3 +8,20 @@ run = ["target/debug/relais"]
 # ADR-0089 code.size-signals: warn only. Defaults: ceiling 1000, growth 200 lines in 30 d,
 # function 100 lines, package group 300 lines.
 package_root = "crates/relais/src"
+
+# The [architecture] contract (ADR-0056), partial until the ports rewrite
+# lands (decisions docs/plans/2026-12-13-relais-ports-rewrite.md, PR 8
+# adds the layers). Run by `make lint` and CI as `greenspotter check .`.
+# Layers do not span packages: crate order is Cargo's, and a crate kept to
+# some modules is an `only_in` entry.
+[[architecture.only_in]]
+imports = ["rusqlite"]
+paths = ["crates/greenlift-ledger/**", "crates/greenlift-core/src/storage_full*"]
+
+[[architecture.only_in]]
+imports = ["libc", "windows_sys"]
+paths = ["crates/greenlift-core/src/procs*"]
+
+# No cycle among sibling modules, in every crate and in claude-plugin (TS).
+[architecture.cycles]
+check = true

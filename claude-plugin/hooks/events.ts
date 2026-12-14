@@ -3,6 +3,7 @@
 // every one of those reads and writes goes through.
 
 import type { Fx } from './fx.ts'
+// greenspotter: allow components.acyclic-dependencies -- the hooks share store.ts as a hub, a cycle older than the contract; untangling it is a relais follow-up
 import type { Store } from './store.ts'
 
 const EVENTS_KEY = 'relais.programmeEvents'

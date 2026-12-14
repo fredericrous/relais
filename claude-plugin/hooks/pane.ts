@@ -3,9 +3,12 @@
 // with its live output, capped by the rows the pane gets.
 
 import type { Fx } from './fx.ts'
+// greenspotter: allow components.acyclic-dependencies -- the hooks share store.ts as a hub, a cycle older than the contract; untangling it is a relais follow-up
 import { tailRows, type TranscriptState } from './transcript.ts'
 import { MAX_TRANSCRIPT_ROWS, TAIL_CHARS } from './limits.ts'
+// greenspotter: allow components.acyclic-dependencies -- the hooks share store.ts as a hub, a cycle older than the contract; untangling it is a relais follow-up
 import { cutToCells, launchesSummary, launchRows, staleLaunchesSummary, programmeLayers, type LaunchesShown, type ProgrammeLayers, type ProgrammeView } from './map.ts'
+// greenspotter: allow components.acyclic-dependencies -- the hooks share store.ts as a hub, a cycle older than the contract; untangling it is a relais follow-up
 import type { TailMessage } from './store.ts'
 import { MAX_QUIET_LINES, quietElapsed, type QuietRun } from './quiet.ts'
 import {

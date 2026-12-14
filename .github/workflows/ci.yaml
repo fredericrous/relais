@@ -69,6 +69,42 @@ jobs:
       # needs. On failure see [features] in crates/relais/Cargo.toml.
       - name: conformance feature alone (~1.5 min; on failure see crates/relais/Cargo.toml)
         run: cargo check -p relais --no-default-features --features conformance
+      # greenspotter and the ast-grep it drives, pinned by checksum, so a
+      # moved tag fails here. `make lint` checks the same two versions.
+      # Fetched through the API (`gh release download`), not the public
+      # download URL: that CDN path returned 504 for this asset for hours on
+      # 2026-11-08 while the API served it. Only the `ast-grep` member of the
+      # zip is unpacked: its `sg` is `newgrp` on Linux.
+      - name: install greenspotter and ast-grep
+        env:
+          GREENSPOTTER: "0.22.1"
+          GREENSPOTTER_SHA256: 2d41aaa2fe2b442d1a282784476924e2f8c74e6ad4c08d348927deb36403442f
+          AST_GREP: "0.51.0"
+          AST_GREP_SHA256: a7eead5552d3a8daad70f5d50d935da44bd0c138e946b5b0a96b1d38169fa639
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gs="$RUNNER_TEMP/greenspotter" ag="$RUNNER_TEMP/ast-grep"
+          mkdir "$gs" "$ag"
+          name="greenspotter-$GREENSPOTTER-x86_64-unknown-linux-gnu"
+          gh release download "v$GREENSPOTTER" --repo greenharness/greenspotter \
+            --pattern "$name.tar.gz" --dir "$gs"
+          echo "$GREENSPOTTER_SHA256  $gs/$name.tar.gz" | sha256sum -c -
+          tar -xzf "$gs/$name.tar.gz" -C "$gs" --strip-components=1 "$name/greenspotter"
+          gh release download "$AST_GREP" --repo ast-grep/ast-grep \
+            --pattern app-x86_64-unknown-linux-gnu.zip --dir "$ag"
+          echo "$AST_GREP_SHA256  $ag/app-x86_64-unknown-linux-gnu.zip" | sha256sum -c -
+          unzip -j "$ag/app-x86_64-unknown-linux-gnu.zip" ast-grep -d "$ag"
+          echo "$gs" >> "$GITHUB_PATH"
+          echo "$ag" >> "$GITHUB_PATH"
+          "$gs/greenspotter" --version
+          "$ag/ast-grep" --version
+      # general.no-disabled-safety: the clippy settings that refuse a
+      # reasonless `#[allow]` are still in Cargo.toml (ADR-0044).
+      - run: greenspotter sync --check
+      # The [architecture] contract of greenspotter.toml (ADR-0056): the
+      # `only_in` crates and no cycle among sibling modules, Rust and TypeScript.
+      - run: greenspotter check .
       # The third command of `make lint`: the module graph is acyclic and
       # `policy` is pure. Python 3 is on the runner image and on the
       # workstation; nothing else is installed for this.
@@ -89,26 +125,6 @@ jobs:
       # The CI platform scripts (classifier, plan, release guard), on
       # fixtures and a throwaway history.
       - run: python3 scripts/test_ci_platform.py
-      # general.no-disabled-safety: the clippy settings that refuse a
-      # reasonless `#[allow]` are still in Cargo.toml (ADR-0044). The
-      # release tarball is pinned by its checksum, so a moved tag fails here.
-      # CI only, not `make lint`: a contributor need not install greenspotter to
-      # build relais, and the commit gate's clippy already refuses an `#[allow]`.
-      # Fetched through the API (`gh release download`), not the public
-      # download URL: that CDN path returned 504 for this asset for hours on
-      # 2026-11-08 while the API served it.
-      - name: greenspotter sync --check
-        env:
-          GREENSPOTTER: "0.20.0"
-          GREENSPOTTER_SHA256: f189d5a10fd7d94f2a08947d2292420417eecec490d15633e18d78a167becfc8
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          name="greenspotter-$GREENSPOTTER-x86_64-unknown-linux-gnu"
-          gh release download "v$GREENSPOTTER" --repo greenharness/greenspotter \
-            --pattern "$name.tar.gz" --dir "$RUNNER_TEMP"
-          echo "$GREENSPOTTER_SHA256  $RUNNER_TEMP/$name.tar.gz" | sha256sum -c -
-          tar -xzf "$RUNNER_TEMP/$name.tar.gz" -C "$RUNNER_TEMP"
-          "$RUNNER_TEMP/$name/greenspotter" sync --check
 
   # `make test`: the library suite plus the release scenarios, which drive
   # the real binary against a fake `claude`, a temporary repository and a
