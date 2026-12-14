@@ -764,7 +764,8 @@ fn open_pane_for(
         return;
     }
     let now = now_unix();
-    // Queues this launch for its pane; whether an entry was written.
+    // Queues this launch for its pane; whether an entry was written. A
+    // write that fails leaves a watch-log line naming the ticket.
     let queued = || {
         let Ok(exe) = std::env::current_exe() else {
             return false;
@@ -772,7 +773,7 @@ fn open_pane_for(
         if skip == SkipStamp::Ignore {
             return false;
         }
-        herdr::queue_pending(
+        queue_or_note(
             watch_dir,
             &herdr::Pending {
                 tab: tab.to_string(),
@@ -823,11 +824,24 @@ fn open_pane_for(
                 continue;
             }
         }
-        let _ = herdr::queue_pending(watch_dir, &entry);
+        queue_or_note(watch_dir, &entry);
     }
     if let Some(cause) = cause {
         herdr::stamp_skip(watch_dir, now);
         herdr::note_cause(watch_dir, &cause, now, herdr::SKIP_WINDOW);
+    }
+}
+
+/// Queues `entry` for its pane; a write that fails is logged, naming its
+/// ticket, and says `false`.
+fn queue_or_note(watch_dir: &Path, entry: &relais::programme::herdr::Pending) -> bool {
+    use relais::programme::herdr;
+    match herdr::queue_pending(watch_dir, entry) {
+        Ok(()) => true,
+        Err(error) => {
+            herdr::note_unqueued(watch_dir, &entry.pane, &error, now_unix());
+            false
+        }
     }
 }
 
@@ -1150,6 +1164,32 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn a_queue_file_that_cannot_be_written_is_logged_with_its_ticket() {
+        let state = greenlift_core::test_support::temp_dir("viewer-unqueued");
+        let launches = state.join("launches");
+        let watch = state.join("watch");
+        std::fs::create_dir_all(&watch).unwrap();
+        // A directory in the queue's place cannot be appended to.
+        std::fs::create_dir(watch.join("herdr-pending")).unwrap();
+        relais::programme::herdr::stamp_skip(&watch, now_unix());
+        open_viewer_with(
+            None,
+            &Viewed {
+                repo: "relais",
+                slug: "prog",
+                ticket: "t07",
+                session: "t07",
+                cwd: Path::new("/"),
+            },
+            &launches,
+        );
+        let log = std::fs::read_to_string(watch.join("actions.log")).expect("log");
+        assert!(log.contains("could not queue; t07 gets no pane ("), "{log}");
+        assert!(!log.contains("t07 gets its pane"), "{log}");
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn a_refused_queued_pane_stays_queued_and_the_launch_is_not() {
         use std::os::unix::fs::PermissionsExt;
         let state = greenlift_core::test_support::temp_dir("viewer-refused");
@@ -1170,7 +1210,7 @@ mod tests {
         )
         .unwrap();
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-        relais::programme::herdr::queue_pending(
+        let _ = relais::programme::herdr::queue_pending(
             &watch,
             &relais::programme::herdr::Pending {
                 tab: "relais/prog".into(),
