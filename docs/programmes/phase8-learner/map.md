@@ -135,6 +135,17 @@ From this programme's research tickets:
 
 ## Handoff
 
+2026-12-14, t15 closed (files a task writes through Bash). PR #1007 merged
+(`7281fec6`). The plugin records the paths a succeeded Bash command plainly
+writes (redirections, `tee`, `touch`, `sed -i`, the `cp`/`mv` destination)
+as the task's files. A task that writes through Bash keeps its `unknown`
+label even where the writes are recorded; interpreter writes, `mv` sources
+and directory destinations are not recorded at all. The count of
+revert rows that still miss is not measurable until the plugin carrying the
+rule is installed; it is filed as [t17](t17-bash-files-live-count.md), due
+2026-12-28 (filed first as t16, renumbered because t16 is the serving ticket).
+Earlier entry:
+
 2026-12-14, t03 folded (ADR-0018, the learned adjustment's shape). Its
 two Not yet specified items are answered and removed. [t16](t16-learned-adjustment-serving.md)
 is filed for the serving and plugin build, blocked by t05. Next: t05.

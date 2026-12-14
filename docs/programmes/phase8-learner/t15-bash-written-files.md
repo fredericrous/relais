@@ -65,5 +65,5 @@ this rule on; rows before it keep the old blindness. Known misses that stay:
 
 **Count after install: not measurable yet.** The plugin carrying the rule
 is not released or installed. The count is filed as
-[t16](t16-bash-files-live-count.md), due 2026-12-28: how many `revert` rows
+[t17](t17-bash-files-live-count.md), due 2026-12-28: how many `revert` rows
 written after the install still name unrecorded files, against 7 of 14.
