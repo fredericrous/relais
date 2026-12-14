@@ -18,6 +18,8 @@ publish = false
 greenlift-core = { path = "../greenlift-core" }
 greenlift-policy = { path = "../greenlift-policy" }
 greenlift-admission = { path = "../greenlift-admission" }
+# The values and the error the ports name; re-exported here until the last port PR.
+greenlift-ports = { path = "../greenlift-ports" }
 # Row types derive Serialize/Deserialize; `RoutedBy` is a wire name.
 serde = { version = "1", features = ["derive"] }
 # Payload columns are JSON.

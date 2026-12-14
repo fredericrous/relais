@@ -4,6 +4,7 @@
 //! declaration and supplied contents. The snapshot lives here, not in the
 //! fetch cache, so evicting a cached commit never loses what was reviewed.
 
+use crate::error::SqlResultExt;
 use rusqlite::{params, OptionalExtension};
 
 use greenlift_admission::holdout::HoldoutConfirmation;
@@ -28,22 +29,24 @@ impl Ledger {
     /// for the same store, repository and name. One statement, so the
     /// fingerprint and its snapshot are never apart.
     pub fn confirm_holdout(&self, record: &ConfirmationRecord<'_>) -> Result<()> {
-        self.conn.execute(
-            "INSERT OR REPLACE INTO holdout_confirmations
+        self.conn
+            .execute(
+                "INSERT OR REPLACE INTO holdout_confirmations
                 (store, repo, name, fingerprint, store_sha, snapshot_json, confirmed_at,
                  confirmed_via)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            params![
-                record.store,
-                record.repo,
-                record.name,
-                record.fingerprint,
-                record.store_sha,
-                record.snapshot_json,
-                self.now(),
-                record.confirmed_via
-            ],
-        )?;
+                params![
+                    record.store,
+                    record.repo,
+                    record.name,
+                    record.fingerprint,
+                    record.store_sha,
+                    record.snapshot_json,
+                    self.now(),
+                    record.confirmed_via
+                ],
+            )
+            .db()?;
         Ok(())
     }
 
@@ -54,8 +57,7 @@ impl Ledger {
         repo: &str,
         name: &str,
     ) -> Result<Option<HoldoutConfirmation>> {
-        Ok(self
-            .conn
+        self.conn
             .query_row(
                 "SELECT fingerprint, store_sha, snapshot_json, confirmed_at
                    FROM holdout_confirmations
@@ -70,7 +72,8 @@ impl Ledger {
                     })
                 },
             )
-            .optional()?)
+            .optional()
+            .db()
     }
 }
 

@@ -1,95 +1,14 @@
 //! Evidence bound to a run, its transitions and its receipt.
 
+use crate::error::SqlResultExt;
 use std::path::Path;
 
 use rusqlite::{params, OptionalExtension};
 
 use greenlift_core::ids::RunId;
+use greenlift_ports::EvidenceKind;
 
 use super::{parse_state, Ledger, LedgerError, Result, Transition};
-
-/// What an evidence row is: every kind this ledger has ever stored, plus
-/// the two this package introduces. A stored name this binary does not
-/// know is a corrupt row (`parse_evidence_kind`), never silently dropped
-/// or coerced into one of these.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EvidenceKind {
-    /// A named check's log, from the verification profile.
-    CheckLog,
-    /// The context manifest assembled for a dispatch.
-    ContextManifest,
-    /// A worker's own result text.
-    WorkerResult,
-    /// A candidate's exported patch.
-    CandidatePatch,
-    /// A reviewer's result text.
-    ReviewResult,
-    /// A stored receipt.
-    Receipt,
-    /// A declared setup's log.
-    SetupLog,
-    /// Evidence another tool produced, recorded by `relais evidence
-    /// attach` and decided about by nothing here.
-    ExternalAttestation,
-    /// A person's sign-off, recorded as evidence like any other kind.
-    HumanSignOff,
-    /// The JUnit report a command wrote, kept as its check log is.
-    JunitReport,
-    /// Nothing produces this any more (the OS sandbox's denial report); the
-    /// ledger may still hold it.
-    SandboxDenials,
-    /// What relais did differently for a native worker than it asked
-    /// (SPEC §23): a continuation keeps its agent's own effort.
-    NativeNote,
-    /// One watched home file that changed while the run was active
-    /// (SPEC §8). A warning only: no state or decision follows from it.
-    HomeDrift,
-}
-
-impl EvidenceKind {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::CheckLog => "check_log",
-            Self::ContextManifest => "context_manifest",
-            Self::WorkerResult => "worker_result",
-            Self::CandidatePatch => "candidate_patch",
-            Self::ReviewResult => "review_result",
-            Self::Receipt => "receipt",
-            Self::SetupLog => "setup_log",
-            Self::ExternalAttestation => "external_attestation",
-            Self::HumanSignOff => "human_sign_off",
-            Self::JunitReport => "junit_report",
-            Self::SandboxDenials => "sandbox_denials",
-            Self::NativeNote => "native_note",
-            Self::HomeDrift => "home_drift",
-        }
-    }
-
-    pub(super) fn parse(stored: &str) -> Option<Self> {
-        match stored {
-            "check_log" => Some(Self::CheckLog),
-            "context_manifest" => Some(Self::ContextManifest),
-            "worker_result" => Some(Self::WorkerResult),
-            "candidate_patch" => Some(Self::CandidatePatch),
-            "review_result" => Some(Self::ReviewResult),
-            "receipt" => Some(Self::Receipt),
-            "setup_log" => Some(Self::SetupLog),
-            "external_attestation" => Some(Self::ExternalAttestation),
-            "human_sign_off" => Some(Self::HumanSignOff),
-            "junit_report" => Some(Self::JunitReport),
-            "sandbox_denials" => Some(Self::SandboxDenials),
-            "native_note" => Some(Self::NativeNote),
-            "home_drift" => Some(Self::HomeDrift),
-            _ => None,
-        }
-    }
-}
-
-impl std::fmt::Display for EvidenceKind {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.as_str())
-    }
-}
 
 /// Where a piece of evidence came from and what it is about — every
 /// field optional, so a row `record_evidence` writes (nothing here) and
@@ -174,24 +93,26 @@ impl Ledger {
         sha256: Option<&str>,
         origin: EvidenceOrigin,
     ) -> Result<()> {
-        self.conn.execute(
-            "INSERT INTO evidence
+        self.conn
+            .execute(
+                "INSERT INTO evidence
                 (run_id, attempt_id, kind, path, sha256, at,
                  tool, external_id, subject, criterion_id)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-            params![
-                run_id.as_str(),
-                attempt_id,
-                kind.as_str(),
-                path.to_string_lossy(),
-                sha256,
-                self.now(),
-                origin.tool,
-                origin.external_id,
-                origin.subject,
-                origin.criterion_id,
-            ],
-        )?;
+                params![
+                    run_id.as_str(),
+                    attempt_id,
+                    kind.as_str(),
+                    path.to_string_lossy(),
+                    sha256,
+                    self.now(),
+                    origin.tool,
+                    origin.external_id,
+                    origin.subject,
+                    origin.criterion_id,
+                ],
+            )
+            .db()?;
         Ok(())
     }
 
@@ -201,19 +122,27 @@ impl Ledger {
     /// them, so a run directory can be cited by runs other than its own.
     pub fn evidence_under(&self, dir: &std::path::Path) -> Result<Vec<(String, String)>> {
         let prefix = format!("{}{}", dir.to_string_lossy(), std::path::MAIN_SEPARATOR);
-        let mut stmt = self.conn.prepare(
-            "SELECT kind, path FROM evidence
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT kind, path FROM evidence
               WHERE substr(path, 1, length(?1)) = ?1 ORDER BY id",
-        )?;
-        let rows = stmt.query_map([prefix.as_str()], |row| Ok((row.get(0)?, row.get(1)?)))?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+            )
+            .db()?;
+        let rows = stmt
+            .query_map([prefix.as_str()], |row| Ok((row.get(0)?, row.get(1)?)))
+            .db()?;
+        rows.collect::<std::result::Result<Vec<_>, _>>().db()
     }
 
     pub fn evidence(&self, run_id: &RunId) -> Result<Vec<EvidenceRow>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT kind, path, sha256, tool, external_id, subject, criterion_id
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT kind, path, sha256, tool, external_id, subject, criterion_id
                FROM evidence WHERE run_id = ?1 ORDER BY id",
-        )?;
+            )
+            .db()?;
         type Row = (
             String,
             String,
@@ -223,18 +152,20 @@ impl Ledger {
             Option<String>,
             Option<String>,
         );
-        let rows = stmt.query_map([run_id.as_str()], |row| {
-            Ok((
-                row.get(0)?,
-                row.get(1)?,
-                row.get(2)?,
-                row.get(3)?,
-                row.get(4)?,
-                row.get(5)?,
-                row.get(6)?,
-            ))
-        })?;
-        let rows: Vec<Row> = rows.collect::<std::result::Result<Vec<_>, _>>()?;
+        let rows = stmt
+            .query_map([run_id.as_str()], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                    row.get(6)?,
+                ))
+            })
+            .db()?;
+        let rows: Vec<Row> = rows.collect::<std::result::Result<Vec<_>, _>>().db()?;
         rows.into_iter()
             .map(
                 |(kind, path, sha256, tool, external_id, subject, criterion_id)| {
@@ -253,10 +184,13 @@ impl Ledger {
     }
 
     pub fn transitions(&self, run_id: &RunId) -> Result<Vec<Transition>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT run_id, attempt_id, from_state, to_state, reason, detail_json, at
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT run_id, attempt_id, from_state, to_state, reason, detail_json, at
              FROM transitions WHERE run_id = ?1 ORDER BY id",
-        )?;
+            )
+            .db()?;
         // The rows come back raw and are interpreted here: a state this
         // binary does not know is a LedgerError, not a panic in the
         // middle of `explain`.
@@ -269,18 +203,20 @@ impl Ledger {
             Option<String>,
             String,
         );
-        let rows = stmt.query_map([run_id.as_str()], |row| {
-            Ok((
-                row.get(0)?,
-                row.get(1)?,
-                row.get(2)?,
-                row.get(3)?,
-                row.get(4)?,
-                row.get(5)?,
-                row.get(6)?,
-            ))
-        })?;
-        let rows: Vec<Row> = rows.collect::<std::result::Result<Vec<_>, _>>()?;
+        let rows = stmt
+            .query_map([run_id.as_str()], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                    row.get(6)?,
+                ))
+            })
+            .db()?;
+        let rows: Vec<Row> = rows.collect::<std::result::Result<Vec<_>, _>>().db()?;
         rows.into_iter()
             .map(
                 |(run_id, attempt_id, from_state, to_state, reason, detail, at)| {
@@ -309,16 +245,18 @@ impl Ledger {
         receipt_json: &serde_json::Value,
         hash: &str,
     ) -> Result<()> {
-        self.conn.execute(
-            "INSERT OR REPLACE INTO receipts (run_id, receipt_json, hash, at)
+        self.conn
+            .execute(
+                "INSERT OR REPLACE INTO receipts (run_id, receipt_json, hash, at)
              VALUES (?1, ?2, ?3, ?4)",
-            params![
-                run_id.as_str(),
-                serde_json::to_string(receipt_json).expect("receipt serializes"),
-                hash,
-                self.now()
-            ],
-        )?;
+                params![
+                    run_id.as_str(),
+                    serde_json::to_string(receipt_json).expect("receipt serializes"),
+                    hash,
+                    self.now()
+                ],
+            )
+            .db()?;
         Ok(())
     }
 
@@ -330,7 +268,8 @@ impl Ledger {
                 [run_id.as_str()],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
-            .optional()?;
+            .optional()
+            .db()?;
         // A receipt is the run's evidence; a stored one that will not
         // parse is reported, so `explain` prints the rest of what it
         // knows instead of aborting.

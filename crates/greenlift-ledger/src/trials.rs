@@ -1,6 +1,7 @@
 //! Trials: controlled comparisons, their settlement, ground truth and the
 //! recipe promotions they authorise.
 
+use crate::error::SqlResultExt;
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
@@ -432,7 +433,7 @@ impl Ledger {
             settled.cost,
             settled.duration_ms,
         )?;
-        transaction.commit()?;
+        transaction.commit().db()?;
         Ok(())
     }
 
@@ -446,7 +447,8 @@ impl Ledger {
                 [trial_id.as_str()],
                 |row| row.get(0),
             )
-            .optional()?;
+            .optional()
+            .db()?;
         stored
             .flatten()
             .map(|json| {
@@ -466,12 +468,15 @@ impl Ledger {
     /// counts as: the caller passes the per-trial ceiling, so an
     /// unsettled or unpriced trial can never read as free.
     pub fn trial_usage_since(&self, since: &str, unknown_cost_micros: i64) -> Result<TrialUsage> {
-        let (trials, spend_micros): (i64, i64) = self.conn.query_row(
-            "SELECT COUNT(*), COALESCE(SUM(COALESCE(cost_micros, ?2)), 0)
+        let (trials, spend_micros): (i64, i64) = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*), COALESCE(SUM(COALESCE(cost_micros, ?2)), 0)
                FROM trials WHERE created_at >= ?1",
-            params![since, unknown_cost_micros],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )?;
+                params![since, unknown_cost_micros],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .db()?;
         Ok(TrialUsage {
             trials: u32::try_from(trials).unwrap_or(u32::MAX),
             spend_micros,
@@ -480,32 +485,34 @@ impl Ledger {
 
     pub fn insert_trial(&self, trial: &NewTrial<'_>) -> Result<()> {
         let now = self.now();
-        self.conn.execute(
-            "INSERT INTO trials
+        self.conn
+            .execute(
+                "INSERT INTO trials
                 (trial_id, task_id, source_run_id, incumbent_recipe_id,
                  arm_recipe_id, arm_index, assignment_probability, seed,
                  base_sha, contract_hash, verification_profile_hash,
                  workspace_isolation, created_at, arms_json, arm_run_id, design_sha256)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
-            params![
-                trial.trial_id.as_str(),
-                trial.task_id.as_str(),
-                trial.source_run_id.as_str(),
-                trial.incumbent_recipe_id,
-                trial.arm_recipe_id,
-                trial.arm_index,
-                trial.assignment_probability,
-                trial.seed as i64,
-                trial.base_sha,
-                trial.contract_hash,
-                trial.verification_profile_hash,
-                trial.workspace_isolation,
-                now,
-                trial.arms_json,
-                trial.arm_run_id.as_str(),
-                trial.design_sha256,
-            ],
-        )?;
+                params![
+                    trial.trial_id.as_str(),
+                    trial.task_id.as_str(),
+                    trial.source_run_id.as_str(),
+                    trial.incumbent_recipe_id,
+                    trial.arm_recipe_id,
+                    trial.arm_index,
+                    trial.assignment_probability,
+                    trial.seed as i64,
+                    trial.base_sha,
+                    trial.contract_hash,
+                    trial.verification_profile_hash,
+                    trial.workspace_isolation,
+                    now,
+                    trial.arms_json,
+                    trial.arm_run_id.as_str(),
+                    trial.design_sha256,
+                ],
+            )
+            .db()?;
         Ok(())
     }
 
@@ -532,21 +539,24 @@ impl Ledger {
         cost: TrialCost,
         duration_ms: i64,
     ) -> Result<()> {
-        let changed = self.conn.execute(
-            "UPDATE trials SET outcome = ?2, accepted_without_escalation = ?3,
+        let changed = self
+            .conn
+            .execute(
+                "UPDATE trials SET outcome = ?2, accepted_without_escalation = ?3,
                 cost_micros = ?4, cost_completeness = ?5, duration_ms = ?6,
                 settled_at = ?7
              WHERE trial_id = ?1 AND outcome IS NULL",
-            params![
-                trial_id.as_str(),
-                outcome.as_str(),
-                accepted_without_escalation,
-                cost.cost().map(MicroUsd::to_micros),
-                serde_json::to_string(&cost.completeness()).expect("completeness serializes"),
-                duration_ms,
-                self.now(),
-            ],
-        )?;
+                params![
+                    trial_id.as_str(),
+                    outcome.as_str(),
+                    accepted_without_escalation,
+                    cost.cost().map(MicroUsd::to_micros),
+                    serde_json::to_string(&cost.completeness()).expect("completeness serializes"),
+                    duration_ms,
+                    self.now(),
+                ],
+            )
+            .db()?;
         if changed != 1 {
             return Err(LedgerError::Corrupt {
                 what: "trials.settle".into(),
@@ -564,20 +574,22 @@ impl Ledger {
     /// a recipe promoted twice has two rows, and none is ever rewritten.
     pub fn record_recipe_promotion(&self, promotion: &NewRecipePromotion<'_>) -> Result<()> {
         let trial_ids: Vec<&str> = promotion.trial_ids.iter().map(TrialId::as_str).collect();
-        self.conn.execute(
-            "INSERT INTO recipe_promotions
+        self.conn
+            .execute(
+                "INSERT INTO recipe_promotions
                 (recipe_id, recipe_name, revision, task_type, gate, trial_ids_json, promoted_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![
-                promotion.recipe_id,
-                promotion.recipe_name,
-                promotion.revision,
-                promotion.task_type,
-                promotion.gate,
-                serde_json::to_string(&trial_ids).expect("trial ids serialize"),
-                self.now(),
-            ],
-        )?;
+                params![
+                    promotion.recipe_id,
+                    promotion.recipe_name,
+                    promotion.revision,
+                    promotion.task_type,
+                    promotion.gate,
+                    serde_json::to_string(&trial_ids).expect("trial ids serialize"),
+                    self.now(),
+                ],
+            )
+            .db()?;
         Ok(())
     }
 
@@ -586,19 +598,21 @@ impl Ledger {
         let mut stmt = self.conn.prepare(
             "SELECT recipe_id, recipe_name, revision, task_type, gate, trial_ids_json, promoted_at
                FROM recipe_promotions WHERE recipe_id = ?1 ORDER BY promotion_id",
-        )?;
-        let rows = stmt.query_map([recipe_id], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, u32>(2)?,
-                row.get::<_, String>(3)?,
-                row.get::<_, String>(4)?,
-                row.get::<_, String>(5)?,
-                row.get::<_, String>(6)?,
-            ))
-        })?;
-        let rows: Vec<_> = rows.collect::<std::result::Result<Vec<_>, _>>()?;
+        ).db()?;
+        let rows = stmt
+            .query_map([recipe_id], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, u32>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, String>(5)?,
+                    row.get::<_, String>(6)?,
+                ))
+            })
+            .db()?;
+        let rows: Vec<_> = rows.collect::<std::result::Result<Vec<_>, _>>().db()?;
         rows.into_iter()
             .map(
                 |(recipe_id, recipe_name, revision, task_type, gate, trials, promoted_at)| {
@@ -630,12 +644,17 @@ impl Ledger {
 
     /// One trial by id, or `None` when no such trial is recorded.
     pub fn trial(&self, trial_id: &TrialId) -> Result<Option<TrialRow>> {
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT {} FROM trials WHERE trial_id = ?1",
-            Self::TRIAL_COLUMNS
-        ))?;
-        let rows = stmt.query_map([trial_id.as_str()], Self::trial_columns)?;
-        let rows: Vec<TrialColumns> = rows.collect::<std::result::Result<Vec<_>, _>>()?;
+        let mut stmt = self
+            .conn
+            .prepare(&format!(
+                "SELECT {} FROM trials WHERE trial_id = ?1",
+                Self::TRIAL_COLUMNS
+            ))
+            .db()?;
+        let rows = stmt
+            .query_map([trial_id.as_str()], Self::trial_columns)
+            .db()?;
+        let rows: Vec<TrialColumns> = rows.collect::<std::result::Result<Vec<_>, _>>().db()?;
         rows.into_iter().next().map(parse_trial_row).transpose()
     }
 
@@ -670,11 +689,14 @@ impl Ledger {
             note: note.trim().to_string(),
             at: self.now(),
         };
-        let changed = self.conn.execute(
-            "UPDATE trials SET ground_truth = ?2, ground_truth_note = ?3, ground_truth_at = ?4
+        let changed = self
+            .conn
+            .execute(
+                "UPDATE trials SET ground_truth = ?2, ground_truth_note = ?3, ground_truth_at = ?4
               WHERE trial_id = ?1 AND ground_truth IS NULL AND outcome = 'rejected'",
-            params![trial_id.as_str(), verdict.as_str(), truth.note, truth.at],
-        )?;
+                params![trial_id.as_str(), verdict.as_str(), truth.note, truth.at],
+            )
+            .db()?;
         if changed != 1 {
             return Err(LedgerError::Corrupt {
                 what: "trials.ground_truth".into(),
@@ -691,24 +713,34 @@ impl Ledger {
     /// a row with an unrecognised outcome or cost completeness is a
     /// [`LedgerError::Corrupt`], never silently normalised.
     pub fn trials_by_task(&self, task_id: &TaskId) -> Result<Vec<TrialRow>> {
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT {} FROM trials WHERE task_id = ?1 ORDER BY created_at, trial_id",
-            Self::TRIAL_COLUMNS
-        ))?;
-        let rows = stmt.query_map([task_id.as_str()], Self::trial_columns)?;
-        let rows: Vec<TrialColumns> = rows.collect::<std::result::Result<Vec<_>, _>>()?;
+        let mut stmt = self
+            .conn
+            .prepare(&format!(
+                "SELECT {} FROM trials WHERE task_id = ?1 ORDER BY created_at, trial_id",
+                Self::TRIAL_COLUMNS
+            ))
+            .db()?;
+        let rows = stmt
+            .query_map([task_id.as_str()], Self::trial_columns)
+            .db()?;
+        let rows: Vec<TrialColumns> = rows.collect::<std::result::Result<Vec<_>, _>>().db()?;
         rows.into_iter().map(parse_trial_row).collect()
     }
 
     /// Every trial whose source run is this one, oldest first. See
     /// [`Ledger::trials_by_task`] for the corruption guarantee.
     pub fn trials_by_run(&self, source_run_id: &RunId) -> Result<Vec<TrialRow>> {
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT {} FROM trials WHERE source_run_id = ?1 ORDER BY created_at, trial_id",
-            Self::TRIAL_COLUMNS
-        ))?;
-        let rows = stmt.query_map([source_run_id.as_str()], Self::trial_columns)?;
-        let rows: Vec<TrialColumns> = rows.collect::<std::result::Result<Vec<_>, _>>()?;
+        let mut stmt = self
+            .conn
+            .prepare(&format!(
+                "SELECT {} FROM trials WHERE source_run_id = ?1 ORDER BY created_at, trial_id",
+                Self::TRIAL_COLUMNS
+            ))
+            .db()?;
+        let rows = stmt
+            .query_map([source_run_id.as_str()], Self::trial_columns)
+            .db()?;
+        let rows: Vec<TrialColumns> = rows.collect::<std::result::Result<Vec<_>, _>>().db()?;
         rows.into_iter().map(parse_trial_row).collect()
     }
 
@@ -723,12 +755,15 @@ impl Ledger {
         &self,
         recipe_ids: &std::collections::BTreeSet<String>,
     ) -> Result<Vec<TrialRow>> {
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT {} FROM trials WHERE outcome IS NOT NULL ORDER BY created_at, trial_id",
-            Self::TRIAL_COLUMNS
-        ))?;
-        let rows = stmt.query_map([], Self::trial_columns)?;
-        let rows: Vec<TrialColumns> = rows.collect::<std::result::Result<Vec<_>, _>>()?;
+        let mut stmt = self
+            .conn
+            .prepare(&format!(
+                "SELECT {} FROM trials WHERE outcome IS NOT NULL ORDER BY created_at, trial_id",
+                Self::TRIAL_COLUMNS
+            ))
+            .db()?;
+        let rows = stmt.query_map([], Self::trial_columns).db()?;
+        let rows: Vec<TrialColumns> = rows.collect::<std::result::Result<Vec<_>, _>>().db()?;
         rows.into_iter()
             .map(parse_trial_row)
             .filter(|row| match row {
@@ -742,11 +777,14 @@ impl Ledger {
     /// (RFC 3339), or `None` for a recipe never trialled: the one column the
     /// settle paths need, without loading every fact.
     pub fn first_trial_at_for_recipe(&self, recipe_id: &str) -> Result<Option<String>> {
-        let first: Option<String> = self.conn.query_row(
-            "SELECT MIN(created_at) FROM trials WHERE arm_recipe_id = ?1",
-            [recipe_id],
-            |row| row.get(0),
-        )?;
+        let first: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT MIN(created_at) FROM trials WHERE arm_recipe_id = ?1",
+                [recipe_id],
+                |row| row.get(0),
+            )
+            .db()?;
         Ok(first)
     }
 
@@ -758,12 +796,15 @@ impl Ledger {
         &self,
         recipe_ids: &std::collections::BTreeSet<String>,
     ) -> Result<Vec<TrialRow>> {
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT {} FROM trials ORDER BY created_at, trial_id",
-            Self::TRIAL_COLUMNS
-        ))?;
-        let rows = stmt.query_map([], Self::trial_columns)?;
-        let rows: Vec<TrialColumns> = rows.collect::<std::result::Result<Vec<_>, _>>()?;
+        let mut stmt = self
+            .conn
+            .prepare(&format!(
+                "SELECT {} FROM trials ORDER BY created_at, trial_id",
+                Self::TRIAL_COLUMNS
+            ))
+            .db()?;
+        let rows = stmt.query_map([], Self::trial_columns).db()?;
+        let rows: Vec<TrialColumns> = rows.collect::<std::result::Result<Vec<_>, _>>().db()?;
         rows.into_iter()
             .map(parse_trial_row)
             .filter(|row| match row {
@@ -787,16 +828,22 @@ impl Ledger {
         &self,
         recipe_ids: &std::collections::BTreeSet<String>,
     ) -> Result<Vec<TrialRow>> {
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT {}, arms_json FROM trials
+        let mut stmt = self
+            .conn
+            .prepare(&format!(
+                "SELECT {}, arms_json FROM trials
               WHERE outcome IS NOT NULL AND workspace_isolation = ?1 AND arms_json IS NOT NULL
               ORDER BY created_at, trial_id",
-            Self::TRIAL_COLUMNS
-        ))?;
-        let rows = stmt.query_map([LIVE_WORKTREE], |row| {
-            Ok((Self::trial_columns(row)?, row.get::<_, String>(23)?))
-        })?;
-        let rows: Vec<(TrialColumns, String)> = rows.collect::<std::result::Result<Vec<_>, _>>()?;
+                Self::TRIAL_COLUMNS
+            ))
+            .db()?;
+        let rows = stmt
+            .query_map([LIVE_WORKTREE], |row| {
+                Ok((Self::trial_columns(row)?, row.get::<_, String>(23)?))
+            })
+            .db()?;
+        let rows: Vec<(TrialColumns, String)> =
+            rows.collect::<std::result::Result<Vec<_>, _>>().db()?;
         let mut kept = Vec::new();
         for (columns, arms_json) in rows {
             let arms: Vec<String> =

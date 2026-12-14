@@ -1,5 +1,6 @@
 //! Typed final outcomes and the reverts found for them.
 
+use crate::error::SqlResultExt;
 use std::path::PathBuf;
 
 use rusqlite::{params, OptionalExtension};
@@ -79,18 +80,20 @@ impl Ledger {
         task_id: &TaskId,
         outcome: &Outcome,
     ) -> Result<()> {
-        self.conn.execute(
-            "INSERT INTO outcomes (run_id, task_id, candidate_sha, kind, detail_json, at)
+        self.conn
+            .execute(
+                "INSERT INTO outcomes (run_id, task_id, candidate_sha, kind, detail_json, at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![
-                run_id.as_str(),
-                task_id.as_str(),
-                outcome.detail.candidate_sha.as_deref(),
-                outcome.kind.as_str(),
-                serde_json::to_string(&outcome.detail).expect("outcome detail serializes"),
-                self.now()
-            ],
-        )?;
+                params![
+                    run_id.as_str(),
+                    task_id.as_str(),
+                    outcome.detail.candidate_sha.as_deref(),
+                    outcome.kind.as_str(),
+                    serde_json::to_string(&outcome.detail).expect("outcome detail serializes"),
+                    self.now()
+                ],
+            )
+            .db()?;
         Ok(())
     }
 
@@ -112,7 +115,8 @@ impl Ledger {
                     ))
                 },
             )
-            .optional()?;
+            .optional()
+            .db()?;
         row.map(|(run_id, task_id, kind, detail_json, at)| {
             parse_outcome_row(run_id, task_id, kind, detail_json, at)
         })
@@ -141,7 +145,8 @@ impl Ledger {
                     ))
                 },
             )
-            .optional()?;
+            .optional()
+            .db()?;
         row.map(|(run_id, task_id, kind, detail_json, at)| {
             parse_outcome_row(run_id, task_id, kind, detail_json, at)
         })
@@ -150,21 +155,26 @@ impl Ledger {
 
     /// Every outcome recorded at or after `since`, oldest first.
     pub fn outcomes_since(&self, since: &str) -> Result<Vec<StoredOutcome>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT run_id, task_id, kind, detail_json, at FROM outcomes
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT run_id, task_id, kind, detail_json, at FROM outcomes
              WHERE at >= ?1 ORDER BY id",
-        )?;
-        let rows = stmt.query_map([since], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, Option<String>>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, Option<String>>(3)?,
-                row.get::<_, String>(4)?,
-            ))
-        })?;
+            )
+            .db()?;
+        let rows = stmt
+            .query_map([since], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, String>(4)?,
+                ))
+            })
+            .db()?;
         rows.map(|row| {
-            let (run_id, task_id, kind, detail_json, at) = row?;
+            let (run_id, task_id, kind, detail_json, at) = row.db()?;
             parse_outcome_row(run_id, task_id, kind, detail_json, at)
         })
         .collect()
@@ -176,8 +186,10 @@ impl Ledger {
     /// the landed commit. `ended_at` is when the run reached that state.
     /// Replays are not changes anyone landed.
     pub fn revert_candidates(&self, since: &str) -> Result<Vec<RevertCandidate>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT runs.id, runs.task_id, runs.repo_path, t.at
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT runs.id, runs.task_id, runs.repo_path, t.at
                FROM runs
                JOIN transitions t ON t.id = (
                     SELECT MAX(id) FROM transitions
@@ -193,27 +205,30 @@ impl Ledger {
                          AND decisions.raised_state = ?6
                          AND decisions.raised_reason = ?7))
               ORDER BY runs.id",
-        )?;
-        let rows = stmt.query_map(
-            params![
-                State::Accepted.as_str(),
-                State::AcceptedByPerson.as_str(),
-                RunPurpose::Replay.as_str(),
-                since,
-                Reason::DecisionSalvaged.as_str(),
-                State::NeedsReview.as_str(),
-                Reason::ReviewFindings.as_str(),
-            ],
-            |row| {
-                Ok(RevertCandidate {
-                    run: RunId::from_stored(row.get::<_, String>(0)?),
-                    task: TaskId::from_stored(row.get::<_, String>(1)?),
-                    repo_path: PathBuf::from(row.get::<_, String>(2)?),
-                    ended_at: row.get(3)?,
-                })
-            },
-        )?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+            )
+            .db()?;
+        let rows = stmt
+            .query_map(
+                params![
+                    State::Accepted.as_str(),
+                    State::AcceptedByPerson.as_str(),
+                    RunPurpose::Replay.as_str(),
+                    since,
+                    Reason::DecisionSalvaged.as_str(),
+                    State::NeedsReview.as_str(),
+                    Reason::ReviewFindings.as_str(),
+                ],
+                |row| {
+                    Ok(RevertCandidate {
+                        run: RunId::from_stored(row.get::<_, String>(0)?),
+                        task: TaskId::from_stored(row.get::<_, String>(1)?),
+                        repo_path: PathBuf::from(row.get::<_, String>(2)?),
+                        ended_at: row.get(3)?,
+                    })
+                },
+            )
+            .db()?;
+        rows.collect::<std::result::Result<Vec<_>, _>>().db()
     }
 
     /// Record a revert relais found in git (`learn::revert`), unless the
@@ -238,14 +253,16 @@ impl Ledger {
         undo_at: chrono::DateTime<chrono::Utc>,
     ) -> Result<bool> {
         let tx = self.write_tx()?;
-        let already: bool = tx.query_row(
-            "SELECT EXISTS (SELECT 1 FROM outcomes
+        let already: bool = tx
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM outcomes
                              WHERE task_id = ?1
                                AND json_extract(detail_json, '$.source') = 'detected'
                                AND json_extract(detail_json, '$.undo_sha') = ?2)",
-            params![task_id.as_str(), undo_sha],
-            |row| row.get(0),
-        )?;
+                params![task_id.as_str(), undo_sha],
+                |row| row.get(0),
+            )
+            .db()?;
         if already {
             return Ok(false);
         }
@@ -255,7 +272,8 @@ impl Ledger {
                 [task_id.as_str()],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
-            .optional()?;
+            .optional()
+            .db()?;
         if let Some((kind, at)) = latest {
             let stands = kind == OutcomeKind::AcceptedUnchanged.as_str()
                 || kind == OutcomeKind::Corrected.as_str();
@@ -285,8 +303,9 @@ impl Ledger {
                 detail.to_string(),
                 self.now()
             ],
-        )?;
-        tx.commit()?;
+        )
+        .db()?;
+        tx.commit().db()?;
         Ok(true)
     }
 }
@@ -309,20 +328,25 @@ impl Ledger {
     /// the report's agreement between the orchestrator and git. A row with
     /// no task identity is left out: agreement is counted over tasks.
     pub fn reverted_reports(&self) -> Result<Vec<RevertedReport>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT task_id, json_extract(detail_json, '$.source'), at,
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT task_id, json_extract(detail_json, '$.source'), at,
                     json_extract(detail_json, '$.undo_at')
                FROM outcomes WHERE kind = ?1 AND task_id IS NOT NULL ORDER BY id",
-        )?;
-        let rows = stmt.query_map([OutcomeKind::Reverted.as_str()], |row| {
-            Ok(RevertedReport {
-                task: TaskId::from_stored(row.get::<_, String>(0)?),
-                source: row.get(1)?,
-                reported_at: row.get(2)?,
-                undone_at: row.get(3)?,
+            )
+            .db()?;
+        let rows = stmt
+            .query_map([OutcomeKind::Reverted.as_str()], |row| {
+                Ok(RevertedReport {
+                    task: TaskId::from_stored(row.get::<_, String>(0)?),
+                    source: row.get(1)?,
+                    reported_at: row.get(2)?,
+                    undone_at: row.get(3)?,
+                })
             })
-        })?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+            .db()?;
+        rows.collect::<std::result::Result<Vec<_>, _>>().db()
     }
 }
 

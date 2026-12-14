@@ -6,6 +6,7 @@
 //! `answered` and `unknown`, `unknown` wins in either arrival order, and a
 //! task with files is never `answered`.
 
+use crate::error::SqlResultExt;
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Duration, Utc};
@@ -575,7 +576,7 @@ impl Ledger {
                             now,
                             d.table_version,
                         ],
-                    )?;
+                    ).db()?;
                 }
                 RouterRecord::Usage(u) => {
                     tx.execute(
@@ -606,7 +607,8 @@ impl Ledger {
                             u.at,
                             now,
                         ],
-                    )?;
+                    )
+                    .db()?;
                 }
                 RouterRecord::Reassess(r) => {
                     let files = if r.event == CORRECTION_EVENT {
@@ -618,9 +620,10 @@ impl Ledger {
                                 params![session, r.task_id, key(&r.agent_id), r.event, r.at],
                                 |row| row.get(0),
                             )
-                            .optional()?;
+                            .optional()
+                            .db()?;
                         let stored_files: Vec<String> = match stored {
-                            Some(text) => files_from_json(&text, 0)?,
+                            Some(text) => files_from_json(&text, 0).db()?,
                             None => Vec::new(),
                         };
                         union(stored_files, &r.files)
@@ -652,7 +655,8 @@ impl Ledger {
                             now,
                             CORRECTION_EVENT,
                         ],
-                    )?;
+                    )
+                    .db()?;
                 }
                 RouterRecord::Task(t) => {
                     let stored = tx
@@ -664,7 +668,8 @@ impl Ledger {
                             params![session, t.task_id, key(&t.agent_id)],
                             read_task,
                         )
-                        .optional()?;
+                        .optional()
+                        .db()?;
                     let merged = match stored {
                         Some(stored) => merge_task(stored, t),
                         None => first_task(t),
@@ -737,7 +742,8 @@ impl Ledger {
                             unmatched,
                             merged.outcome_uncorrected,
                         ],
-                    )?;
+                    )
+                    .db()?;
                 }
                 RouterRecord::Classification(c) => {
                     tx.execute(
@@ -764,7 +770,8 @@ impl Ledger {
                             c.at,
                             now,
                         ],
-                    )?;
+                    )
+                    .db()?;
                 }
                 RouterRecord::TaskOutcome(o) => {
                     // Only over a stored `unknown`, and only with a real
@@ -783,11 +790,12 @@ impl Ledger {
                             o.task_id,
                             key(&o.agent_id),
                         ],
-                    )?;
+                    )
+                    .db()?;
                 }
             }
         }
-        tx.commit()?;
+        tx.commit().db()?;
         Ok(())
     }
 
@@ -806,21 +814,26 @@ impl Ledger {
         let stop: BTreeSet<&str> = stop.iter().map(String::as_str).collect();
         let mut candidates = Vec::new();
         let mut skipped_candidates = 0;
-        let mut statement = self.conn.prepare(
-            "SELECT session, task_id, ended_at, files_json FROM router_tasks
+        let mut statement = self
+            .conn
+            .prepare(
+                "SELECT session, task_id, ended_at, files_json FROM router_tasks
               WHERE agent_id = '' AND ended_at IS NOT NULL
                 AND completed_at_end IN ('completed_verified', 'completed_accepted')",
-        )?;
-        let task_rows = statement.query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
-            ))
-        })?;
+            )
+            .db()?;
+        let task_rows = statement
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
+            })
+            .db()?;
         for task_row in task_rows {
-            let (session, task_id, ended_at, files_json) = task_row?;
+            let (session, task_id, ended_at, files_json) = task_row.db()?;
             let (Some(ended_at), Ok(files)) =
                 (parse_utc(&ended_at), files_from_json(&files_json, 3))
             else {
@@ -833,34 +846,44 @@ impl Ledger {
                 files: files.into_iter().collect(),
             });
         }
-        let mut statement = self.conn.prepare(
-            "SELECT DISTINCT session, task_id FROM router_reassess
+        let mut statement = self
+            .conn
+            .prepare(
+                "SELECT DISTINCT session, task_id FROM router_reassess
               WHERE agent_id = '' AND event = ?1",
-        )?;
+            )
+            .db()?;
         let flagged: BTreeSet<TaskKey> = statement
             .query_map([FLAG_EVENT], |row| {
                 Ok(TaskKey {
                     session: row.get(0)?,
                     task_id: row.get(1)?,
                 })
-            })?
-            .collect::<rusqlite::Result<_>>()?;
-        let mut statement = self.conn.prepare(
-            "SELECT session, task_id, at, files_json FROM router_reassess
+            })
+            .db()?
+            .collect::<rusqlite::Result<_>>()
+            .db()?;
+        let mut statement = self
+            .conn
+            .prepare(
+                "SELECT session, task_id, at, files_json FROM router_reassess
               WHERE agent_id = '' AND event = ?1
               ORDER BY session, task_id, at",
-        )?;
-        let correction_rows = statement.query_map([CORRECTION_EVENT], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
-            ))
-        })?;
+            )
+            .db()?;
+        let correction_rows = statement
+            .query_map([CORRECTION_EVENT], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
+            })
+            .db()?;
         let mut charges = Vec::new();
         for correction_row in correction_rows {
-            let (session, task_id, at, files_json) = correction_row?;
+            let (session, task_id, at, files_json) = correction_row.db()?;
             let parsed = parse_utc(&at).zip(files_from_json(&files_json, 3).ok());
             let read = match &parsed {
                 None => ChargeRead::Unparsed,
@@ -910,8 +933,7 @@ impl Ledger {
         task_id: &str,
         agent_id: Option<&str>,
     ) -> Result<Option<RouterTaskRow>> {
-        Ok(self
-            .conn
+        self.conn
             .query_row(
                 &format!(
                     "SELECT {TASK_COLUMNS} FROM router_tasks
@@ -920,7 +942,8 @@ impl Ledger {
                 params![session, task_id, agent_id.unwrap_or("")],
                 read_task,
             )
-            .optional()?)
+            .optional()
+            .db()
     }
 
     /// How many rows each router table holds, in table order: decisions,
@@ -933,11 +956,12 @@ impl Ledger {
             "router_reassess",
             "router_tasks",
         ]) {
-            let n: i64 =
-                self.conn
-                    .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
-                        row.get(0)
-                    })?;
+            let n: i64 = self
+                .conn
+                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                    row.get(0)
+                })
+                .db()?;
             *slot = n.max(0) as u64;
         }
         Ok(counts)
@@ -946,11 +970,14 @@ impl Ledger {
     /// How many classifier calls are kept, and how many of them parsed:
     /// the count the first Laya run waits on.
     pub fn router_classification_counts(&self) -> Result<(u64, u64)> {
-        let (all, parsed): (i64, i64) = self.conn.query_row(
-            "SELECT COUNT(*), COALESCE(SUM(parse_ok), 0) FROM router_classifications",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )?;
+        let (all, parsed): (i64, i64) = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*), COALESCE(SUM(parse_ok), 0) FROM router_classifications",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .db()?;
         Ok((all.max(0) as u64, parsed.max(0) as u64))
     }
 
@@ -960,54 +987,64 @@ impl Ledger {
         &self,
         since: Option<&str>,
     ) -> Result<Vec<(String, RouterClassificationRow)>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT session, call_id, purpose, model, prompt_version, input_sha256,
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT session, call_id, purpose, model, prompt_version, input_sha256,
                     answer_json, parse_ok, latency_ms, at
                FROM router_classifications
               WHERE parse_ok = 1 AND answer_json IS NOT NULL AND at >= ?1
               ORDER BY at, session, call_id",
-        )?;
-        let rows = stmt.query_map(params![since.unwrap_or("")], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                RouterClassificationRow {
-                    call_id: row.get(1)?,
-                    purpose: row.get(2)?,
-                    model: row.get(3)?,
-                    prompt_version: row.get(4)?,
-                    input_sha256: row.get(5)?,
-                    answer_json: row.get(6)?,
-                    parse_ok: row.get(7)?,
-                    latency_ms: row.get::<_, Option<i64>>(8)?.map(|n| n.max(0) as u64),
-                    at: row.get(9)?,
-                },
-            ))
-        })?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+            )
+            .db()?;
+        let rows = stmt
+            .query_map(params![since.unwrap_or("")], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    RouterClassificationRow {
+                        call_id: row.get(1)?,
+                        purpose: row.get(2)?,
+                        model: row.get(3)?,
+                        prompt_version: row.get(4)?,
+                        input_sha256: row.get(5)?,
+                        answer_json: row.get(6)?,
+                        parse_ok: row.get(7)?,
+                        latency_ms: row.get::<_, Option<i64>>(8)?.map(|n| n.max(0) as u64),
+                        at: row.get(9)?,
+                    },
+                ))
+            })
+            .db()?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().db()
     }
 
     /// `(kind, difficulty, total tokens)` of every task whose outcome is
     /// one of `outcomes` and that has a class: what the per-class median
     /// priors are computed from.
     pub fn router_task_token_totals(&self, outcomes: &[&str]) -> Result<Vec<(String, u8, u64)>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT t.class_kind, t.difficulty, t.outcome, COALESCE(k.total_tokens, 0)
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT t.class_kind, t.difficulty, t.outcome, COALESCE(k.total_tokens, 0)
                FROM router_tasks t
                LEFT JOIN router_task_tokens k
                  ON k.session = t.session AND k.task_id = t.task_id AND k.agent_id = t.agent_id
               WHERE t.class_kind IS NOT NULL",
-        )?;
-        let rows = stmt.query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, i64>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, i64>(3)?,
-            ))
-        })?;
+            )
+            .db()?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, i64>(3)?,
+                ))
+            })
+            .db()?;
         let mut out = Vec::new();
         for row in rows {
-            let (kind, difficulty, outcome, total) = row?;
+            let (kind, difficulty, outcome, total) = row.db()?;
             if outcomes.contains(&outcome.as_str()) {
                 out.push((kind, difficulty.clamp(0, 255) as u8, total.max(0) as u64));
             }
@@ -1026,8 +1063,10 @@ impl Ledger {
     /// keeps the empty id on both, so any `agent_id` condition would drop
     /// drawn spawns from the stop rule. Spawn task ids are unique per session.
     pub fn router_exploration_tasks(&self) -> Result<Vec<ExplorationTask>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT d.relation, t.class_kind, t.difficulty, t.scope, t.outcome, t.started_at,
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT d.relation, t.class_kind, t.difficulty, t.scope, t.outcome, t.started_at,
                     d.explored, d.applied, d.propensity, d.holdout, t.outcome_source
                FROM router_tasks t
                JOIN router_decisions d
@@ -1045,25 +1084,28 @@ impl Ledger {
               WHERE t.class_kind IS NOT NULL AND t.scope IS NOT NULL
                 AND t.difficulty IS NOT NULL
               ORDER BY 6, 1",
-        )?;
-        let rows = stmt.query_map([], |row| {
-            let explored: bool = row.get(6)?;
-            let applied: bool = row.get(7)?;
-            let propensity: Option<f64> = row.get(8)?;
-            let holdout: bool = row.get(9)?;
-            Ok(ExplorationTask {
-                relation: row.get(0)?,
-                kind: row.get(1)?,
-                difficulty: row.get::<_, i64>(2)?.clamp(0, 255) as u8,
-                scope: row.get(3)?,
-                outcome: row.get(4)?,
-                started_at: row.get(5)?,
-                outcome_source: row.get(10)?,
-                drawn: explored && applied && !holdout,
-                undrawn: !explored && propensity.is_some() && !holdout,
+            )
+            .db()?;
+        let rows = stmt
+            .query_map([], |row| {
+                let explored: bool = row.get(6)?;
+                let applied: bool = row.get(7)?;
+                let propensity: Option<f64> = row.get(8)?;
+                let holdout: bool = row.get(9)?;
+                Ok(ExplorationTask {
+                    relation: row.get(0)?,
+                    kind: row.get(1)?,
+                    difficulty: row.get::<_, i64>(2)?.clamp(0, 255) as u8,
+                    scope: row.get(3)?,
+                    outcome: row.get(4)?,
+                    started_at: row.get(5)?,
+                    outcome_source: row.get(10)?,
+                    drawn: explored && applied && !holdout,
+                    undrawn: !explored && propensity.is_some() && !holdout,
+                })
             })
-        })?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+            .db()?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().db()
     }
 
     /// Record that the stop rule fired, unless the latest stop row already
@@ -1081,36 +1123,43 @@ impl Ledger {
                 return Ok(false);
             }
         }
-        self.conn.execute(
-            "INSERT INTO router_exploration_stops (at, drawn, drawn_bad, undrawn, undrawn_bad)
+        self.conn
+            .execute(
+                "INSERT INTO router_exploration_stops (at, drawn, drawn_bad, undrawn, undrawn_bad)
              VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![
-                stop.at,
-                stop.drawn as i64,
-                stop.drawn_bad as i64,
-                stop.undrawn as i64,
-                stop.undrawn_bad as i64
-            ],
-        )?;
+                params![
+                    stop.at,
+                    stop.drawn as i64,
+                    stop.drawn_bad as i64,
+                    stop.undrawn as i64,
+                    stop.undrawn_bad as i64
+                ],
+            )
+            .db()?;
         Ok(true)
     }
 
     /// Every stop row, oldest first.
     pub fn router_exploration_stops(&self) -> Result<Vec<RouterExplorationStop>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT at, drawn, drawn_bad, undrawn, undrawn_bad
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT at, drawn, drawn_bad, undrawn, undrawn_bad
                FROM router_exploration_stops ORDER BY id",
-        )?;
-        let rows = stmt.query_map([], |row| {
-            Ok(RouterExplorationStop {
-                at: row.get(0)?,
-                drawn: row.get::<_, i64>(1)?.max(0) as usize,
-                drawn_bad: row.get::<_, i64>(2)?.max(0) as usize,
-                undrawn: row.get::<_, i64>(3)?.max(0) as usize,
-                undrawn_bad: row.get::<_, i64>(4)?.max(0) as usize,
+            )
+            .db()?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(RouterExplorationStop {
+                    at: row.get(0)?,
+                    drawn: row.get::<_, i64>(1)?.max(0) as usize,
+                    drawn_bad: row.get::<_, i64>(2)?.max(0) as usize,
+                    undrawn: row.get::<_, i64>(3)?.max(0) as usize,
+                    undrawn_bad: row.get::<_, i64>(4)?.max(0) as usize,
+                })
             })
-        })?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+            .db()?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().db()
     }
 
     /// Record an envelope write or removal.
@@ -1121,49 +1170,60 @@ impl Ledger {
                 epsilon_max,
                 source,
                 at,
-            } => self.conn.execute(
-                "INSERT INTO router_provenance (kind, granted_by, epsilon_max, source, at)
+            } => self
+                .conn
+                .execute(
+                    "INSERT INTO router_provenance (kind, granted_by, epsilon_max, source, at)
                  VALUES ('envelope', ?1, ?2, ?3, ?4)",
-                params![by, epsilon_max, source, at],
-            )?,
-            RouterProvenance::EnvelopeRemoved { source, at } => self.conn.execute(
-                "INSERT INTO router_provenance (kind, source, at)
+                    params![by, epsilon_max, source, at],
+                )
+                .db()?,
+            RouterProvenance::EnvelopeRemoved { source, at } => self
+                .conn
+                .execute(
+                    "INSERT INTO router_provenance (kind, source, at)
                  VALUES ('envelope_off', ?1, ?2)",
-                params![source, at],
-            )?,
+                    params![source, at],
+                )
+                .db()?,
         };
         Ok(())
     }
 
     /// Every provenance row, oldest first.
     pub fn router_provenance(&self) -> Result<Vec<RouterProvenance>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT kind, granted_by, epsilon_max, source, at
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT kind, granted_by, epsilon_max, source, at
                FROM router_provenance ORDER BY id",
-        )?;
-        let rows = stmt.query_map([], |row| {
-            let kind: String = row.get(0)?;
-            match kind.as_str() {
-                "envelope_off" => Ok(RouterProvenance::EnvelopeRemoved {
-                    source: row.get(3)?,
-                    at: row.get(4)?,
-                }),
-                "envelope" => Ok(RouterProvenance::Envelope {
-                    by: row.get::<_, Option<String>>(1)?.unwrap_or_default(),
-                    epsilon_max: row.get::<_, Option<f64>>(2)?.unwrap_or(0.0),
-                    source: row.get(3)?,
-                    at: row.get(4)?,
-                }),
-                // A kind this binary never writes is a ledger it does not
-                // understand, not an envelope.
-                other => Err(rusqlite::Error::FromSqlConversionFailure(
-                    0,
-                    rusqlite::types::Type::Text,
-                    format!("unknown router provenance kind `{other}`").into(),
-                )),
-            }
-        })?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+            )
+            .db()?;
+        let rows = stmt
+            .query_map([], |row| {
+                let kind: String = row.get(0)?;
+                match kind.as_str() {
+                    "envelope_off" => Ok(RouterProvenance::EnvelopeRemoved {
+                        source: row.get(3)?,
+                        at: row.get(4)?,
+                    }),
+                    "envelope" => Ok(RouterProvenance::Envelope {
+                        by: row.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                        epsilon_max: row.get::<_, Option<f64>>(2)?.unwrap_or(0.0),
+                        source: row.get(3)?,
+                        at: row.get(4)?,
+                    }),
+                    // A kind this binary never writes is a ledger it does not
+                    // understand, not an envelope.
+                    other => Err(rusqlite::Error::FromSqlConversionFailure(
+                        0,
+                        rusqlite::types::Type::Text,
+                        format!("unknown router provenance kind `{other}`").into(),
+                    )),
+                }
+            })
+            .db()?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().db()
     }
 
     /// The sessions with a task started at or after `since`, with all of
@@ -1173,60 +1233,75 @@ impl Ledger {
             "session IN (SELECT DISTINCT session FROM router_tasks WHERE started_at >= ?1)";
         let mut window = RouterWindow::default();
         {
-            let mut stmt = self.conn.prepare(&format!(
-                "SELECT session, {TASK_COLUMNS} FROM router_tasks WHERE {in_window}
+            let mut stmt = self
+                .conn
+                .prepare(&format!(
+                    "SELECT session, {TASK_COLUMNS} FROM router_tasks WHERE {in_window}
                   ORDER BY session, started_at, task_id, agent_id"
-            ))?;
-            let rows = stmt.query_map([since], |row| {
-                Ok((row.get::<_, String>(0)?, read_task_at(row, 1)?))
-            })?;
+                ))
+                .db()?;
+            let rows = stmt
+                .query_map([since], |row| {
+                    Ok((row.get::<_, String>(0)?, read_task_at(row, 1)?))
+                })
+                .db()?;
             for row in rows {
-                window.tasks.push(row?);
+                window.tasks.push(row.db()?);
             }
         }
         {
-            let mut stmt = self.conn.prepare(&format!(
-                "SELECT session, task_id, turn_id, step, agent_id, source, model, input_tokens,
+            let mut stmt = self
+                .conn
+                .prepare(&format!(
+                    "SELECT session, task_id, turn_id, step, agent_id, source, model, input_tokens,
                         output_tokens, cache_read_input_tokens, cache_creation_input_tokens, at
                    FROM router_usage WHERE {in_window}
                   ORDER BY session, agent_id, at, turn_id, step"
-            ))?;
-            let rows = stmt.query_map([since], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    RouterUsageRow {
-                        task_id: row.get(1)?,
-                        turn_id: unkey(row.get(2)?),
-                        step: row.get::<_, i64>(3)?.max(0) as u32,
-                        agent_id: unkey(row.get(4)?),
-                        source: row.get(5)?,
-                        model: row.get(6)?,
-                        input_tokens: row.get::<_, i64>(7)?.max(0) as u64,
-                        output_tokens: row.get::<_, i64>(8)?.max(0) as u64,
-                        cache_read_input_tokens: row.get::<_, i64>(9)?.max(0) as u64,
-                        cache_creation_input_tokens: row.get::<_, i64>(10)?.max(0) as u64,
-                        at: row.get(11)?,
-                    },
                 ))
-            })?;
+                .db()?;
+            let rows = stmt
+                .query_map([since], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        RouterUsageRow {
+                            task_id: row.get(1)?,
+                            turn_id: unkey(row.get(2)?),
+                            step: row.get::<_, i64>(3)?.max(0) as u32,
+                            agent_id: unkey(row.get(4)?),
+                            source: row.get(5)?,
+                            model: row.get(6)?,
+                            input_tokens: row.get::<_, i64>(7)?.max(0) as u64,
+                            output_tokens: row.get::<_, i64>(8)?.max(0) as u64,
+                            cache_read_input_tokens: row.get::<_, i64>(9)?.max(0) as u64,
+                            cache_creation_input_tokens: row.get::<_, i64>(10)?.max(0) as u64,
+                            at: row.get(11)?,
+                        },
+                    ))
+                })
+                .db()?;
             for row in rows {
-                window.usage.push(row?);
+                window.usage.push(row.db()?);
             }
         }
         {
-            let mut stmt = self.conn.prepare(&format!(
-                "SELECT session, holdout, applied FROM router_decisions WHERE {in_window}
+            let mut stmt = self
+                .conn
+                .prepare(&format!(
+                    "SELECT session, holdout, applied FROM router_decisions WHERE {in_window}
                   ORDER BY session"
-            ))?;
-            let rows = stmt.query_map([since], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, bool>(1)?,
-                    row.get::<_, bool>(2)?,
                 ))
-            })?;
+                .db()?;
+            let rows = stmt
+                .query_map([since], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, bool>(1)?,
+                        row.get::<_, bool>(2)?,
+                    ))
+                })
+                .db()?;
             for row in rows {
-                window.decisions.push(row?);
+                window.decisions.push(row.db()?);
             }
         }
         Ok(window)

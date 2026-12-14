@@ -4,6 +4,7 @@
 //! measured. A row holds instants and durations only; the check's log and
 //! verdict stay in the evidence rows and the receipt.
 
+use crate::error::SqlResultExt;
 use rusqlite::params;
 
 use greenlift_core::ids::RunId;
@@ -53,26 +54,28 @@ impl Ledger {
     /// Record one run of a check; the same (run, phase, label, attempt)
     /// again replaces the row, so a re-entered verification is safe.
     pub fn record_check_timing(&self, run_id: &RunId, row: &CheckTimingRow<'_>) -> Result<()> {
-        self.conn.execute(
-            "INSERT OR REPLACE INTO check_timings
+        self.conn
+            .execute(
+                "INSERT OR REPLACE INTO check_timings
                 (run_id, phase, label, attempt_index, queued_at, admitted_at, started_at,
                  ended_at, slot_wait_ms, run_ms, cached, carried_from)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
-            params![
-                run_id.as_str(),
-                row.phase,
-                row.label,
-                i64::from(row.attempt_index),
-                row.queued_at,
-                row.admitted_at,
-                row.started_at,
-                row.ended_at,
-                i64::try_from(row.slot_wait_ms).unwrap_or(i64::MAX),
-                i64::try_from(row.run_ms).unwrap_or(i64::MAX),
-                i64::from(row.cached),
-                row.carried_from,
-            ],
-        )?;
+                params![
+                    run_id.as_str(),
+                    row.phase,
+                    row.label,
+                    i64::from(row.attempt_index),
+                    row.queued_at,
+                    row.admitted_at,
+                    row.started_at,
+                    row.ended_at,
+                    i64::try_from(row.slot_wait_ms).unwrap_or(i64::MAX),
+                    i64::try_from(row.run_ms).unwrap_or(i64::MAX),
+                    i64::from(row.cached),
+                    row.carried_from,
+                ],
+            )
+            .db()?;
         Ok(())
     }
 
@@ -80,14 +83,19 @@ impl Ledger {
     /// which checks ran where reads.
     #[cfg(any(test, feature = "testing"))]
     pub fn check_timing_phases(&self, run_id: &RunId) -> Result<Vec<(String, String)>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT phase, label FROM check_timings WHERE run_id = ?1 ORDER BY phase, label",
-        )?;
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT phase, label FROM check_timings WHERE run_id = ?1 ORDER BY phase, label",
+            )
+            .db()?;
         let rows = stmt
             .query_map(params![run_id.as_str()], |row| {
                 Ok((row.get(0)?, row.get(1)?))
-            })?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
+            })
+            .db()?
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .db()?;
         Ok(rows)
     }
 
@@ -98,15 +106,20 @@ impl Ledger {
         &self,
         run_id: &RunId,
     ) -> Result<Vec<(String, String, Option<String>)>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT phase, label, carried_from FROM check_timings
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT phase, label, carried_from FROM check_timings
               WHERE run_id = ?1 ORDER BY phase, label, attempt_index",
-        )?;
+            )
+            .db()?;
         let rows = stmt
             .query_map(params![run_id.as_str()], |row| {
                 Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-            })?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
+            })
+            .db()?
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .db()?;
         Ok(rows)
     }
 
@@ -119,7 +132,7 @@ impl Ledger {
                FROM check_timings
               WHERE ended_at >= ?1
               ORDER BY label, cached, carried_from IS NOT NULL",
-        )?;
+        ).db()?;
         let rows = stmt
             .query_map(params![since], |row| {
                 Ok((
@@ -130,8 +143,10 @@ impl Ledger {
                     row.get::<_, i64>(4)?,
                     row.get::<_, i64>(5)?,
                 ))
-            })?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
+            })
+            .db()?
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .db()?;
         // (label, cached, carried) -> (attempt index, run ms, slot wait ms)
         // per row.
         type Group = ((String, bool, bool), Vec<(i64, u64, u64)>);

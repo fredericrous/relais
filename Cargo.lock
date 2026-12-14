@@ -400,6 +400,7 @@ dependencies = [
  "greenlift-admission",
  "greenlift-core",
  "greenlift-policy",
+ "greenlift-ports",
  "rusqlite",
  "serde",
  "serde_json",
@@ -415,6 +416,16 @@ dependencies = [
  "serde_json",
  "toml",
  "toml_edit",
+]
+
+[[package]]
+name = "greenlift-ports"
+version = "0.111.0"
+dependencies = [
+ "chrono",
+ "greenlift-core",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

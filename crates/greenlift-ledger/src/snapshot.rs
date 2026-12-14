@@ -6,6 +6,7 @@
 //! `relais decide <run> approve` seals the person's receipt from it, so
 //! nothing in the receipt is recomputed or invented at approval time.
 
+use crate::error::SqlResultExt;
 use rusqlite::{params, OptionalExtension};
 
 use greenlift_core::ids::RunId;
@@ -46,8 +47,9 @@ impl Ledger {
         run_id: &RunId,
         snapshot: &VerificationSnapshot,
     ) -> Result<()> {
-        self.conn.execute(
-            "INSERT INTO verification_snapshots
+        self.conn
+            .execute(
+                "INSERT INTO verification_snapshots
                 (run_id, candidate_sha, base_sha, contract_hash, policy_hash,
                  stop_reason, receipt_json, saved_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
@@ -59,26 +61,29 @@ impl Ledger {
                  stop_reason = excluded.stop_reason,
                  receipt_json = excluded.receipt_json,
                  saved_at = excluded.saved_at",
-            params![
-                run_id.as_str(),
-                snapshot.candidate_sha,
-                snapshot.base_sha,
-                snapshot.contract_hash,
-                snapshot.policy_hash,
-                snapshot.stop_reason,
-                serde_json::to_string(&snapshot.receipt).expect("a receipt serializes"),
-                self.now(),
-            ],
-        )?;
+                params![
+                    run_id.as_str(),
+                    snapshot.candidate_sha,
+                    snapshot.base_sha,
+                    snapshot.contract_hash,
+                    snapshot.policy_hash,
+                    snapshot.stop_reason,
+                    serde_json::to_string(&snapshot.receipt).expect("a receipt serializes"),
+                    self.now(),
+                ],
+            )
+            .db()?;
         Ok(())
     }
 
     /// Drop the run's snapshot: a new attempt makes it stale.
     pub fn delete_verification_snapshot(&self, run_id: &RunId) -> Result<()> {
-        self.conn.execute(
-            "DELETE FROM verification_snapshots WHERE run_id = ?1",
-            [run_id.as_str()],
-        )?;
+        self.conn
+            .execute(
+                "DELETE FROM verification_snapshots WHERE run_id = ?1",
+                [run_id.as_str()],
+            )
+            .db()?;
         Ok(())
     }
 
@@ -86,14 +91,14 @@ impl Ledger {
     /// the run's transitions.
     #[cfg(any(test, feature = "testing"))]
     pub fn verification_snapshot_saved_at(&self, run_id: &RunId) -> Result<Option<String>> {
-        Ok(self
-            .conn
+        self.conn
             .query_row(
                 "SELECT saved_at FROM verification_snapshots WHERE run_id = ?1",
                 [run_id.as_str()],
                 |row| row.get(0),
             )
-            .optional()?)
+            .optional()
+            .db()
     }
 
     /// The run's saved snapshot, if it saved one.
@@ -116,7 +121,8 @@ impl Ledger {
                     ))
                 },
             )
-            .optional()?;
+            .optional()
+            .db()?;
         row.map(
             |(candidate_sha, base_sha, contract_hash, policy_hash, stop_reason, json)| {
                 let receipt = serde_json::from_str(&json).map_err(|e| LedgerError::Corrupt {
@@ -166,7 +172,8 @@ impl Ledger {
                     [run_id.as_str()],
                     |row| row.get(0),
                 )
-                .optional()?;
+                .optional()
+                .db()?;
             return Ok(if sealed.as_deref() == Some(hash) {
                 ReceiptResolution::AlreadySealed
             } else {
@@ -182,7 +189,8 @@ impl Ledger {
                 hash,
                 self.now()
             ],
-        )?;
+        )
+        .db()?;
         tx.execute(
             "INSERT INTO evidence
                 (run_id, attempt_id, kind, path, sha256, at,
@@ -195,8 +203,9 @@ impl Ledger {
                 artifact_sha256,
                 self.now(),
             ],
-        )?;
-        tx.commit()?;
+        )
+        .db()?;
+        tx.commit().db()?;
         Ok(ReceiptResolution::Sealed)
     }
 }

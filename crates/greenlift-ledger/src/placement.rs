@@ -2,6 +2,7 @@
 //! ran, the node or lane name when there is one, one reason code and its
 //! detail. The status line is plain text; no colour carries meaning.
 
+use crate::error::SqlResultExt;
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
@@ -184,21 +185,23 @@ impl Ledger {
         run: &greenlift_core::ids::RunId,
         placement: &Placement,
     ) -> Result<()> {
-        self.conn.execute(
-            "INSERT INTO run_placements (run_id, place, name, reason, detail, recorded_at)
+        self.conn
+            .execute(
+                "INSERT INTO run_placements (run_id, place, name, reason, detail, recorded_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)
              ON CONFLICT(run_id) DO UPDATE SET
                 place = excluded.place, name = excluded.name, reason = excluded.reason,
                 detail = excluded.detail, recorded_at = excluded.recorded_at",
-            params![
-                run.as_str(),
-                placement.place.as_str(),
-                placement.name,
-                placement.reason.as_str(),
-                placement.detail,
-                self.now()
-            ],
-        )?;
+                params![
+                    run.as_str(),
+                    placement.place.as_str(),
+                    placement.name,
+                    placement.reason.as_str(),
+                    placement.detail,
+                    self.now()
+                ],
+            )
+            .db()?;
         Ok(())
     }
 
@@ -220,7 +223,8 @@ impl Ledger {
                     ))
                 },
             )
-            .optional()?;
+            .optional()
+            .db()?;
         Ok(row.and_then(|(place, name, reason, detail)| {
             Some(Placement {
                 place: Place::parse(&place)?,

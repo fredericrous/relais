@@ -4,91 +4,31 @@ use crate::RoutedBy;
 use greenlift_core::lifecycle::{RunPurpose, State};
 use greenlift_core::money::CostCompleteness;
 use greenlift_policy::policy::Tier;
+pub use greenlift_ports::{BackendError, LedgerError};
 
-#[derive(Debug)]
-pub enum LedgerError {
-    Sqlite(rusqlite::Error),
-    Io(std::io::Error),
-    /// A stored row this binary cannot read: an unknown state string, a
-    /// receipt that is not JSON. A ledger is external state — truncated,
-    /// hand-edited or written by another version — so reading one is a
-    /// fallible operation, never an assertion about what SQLite holds.
-    Corrupt {
-        what: String,
-        detail: String,
-    },
-    /// The ledger carries more applied migrations than this binary knows:
-    /// a newer relais wrote it, and writing it back could lose what that
-    /// version recorded.
-    SchemaAhead {
-        found: u64,
-        known: u64,
-    },
-    /// A read-only open met a ledger on another schema than this binary's,
-    /// older or newer. A reader that cannot migrate cannot tell what the
-    /// columns mean, so it does not read.
-    SchemaMismatch {
-        found: u64,
-        known: u64,
-    },
-    /// Another connection holds the ledger, so a write-ahead-log checkpoint
-    /// could not finish. The file is intact; closing it again once that
-    /// connection ends succeeds.
-    Busy {
-        what: String,
-    },
+/// Turn a SQLite error into the ledger's own, reading what a caller acts on
+/// once. The orphan rule keeps `From<rusqlite::Error> for LedgerError` out
+/// of this crate, so a `?` on a rusqlite result goes through [`SqlResultExt::db`].
+pub(crate) fn backend(error: rusqlite::Error) -> LedgerError {
+    LedgerError::Backend(BackendError {
+        busy: crate::is_busy(&error),
+        constraint: matches!(
+            &error,
+            rusqlite::Error::SqliteFailure(failure, _)
+                if failure.code == rusqlite::ErrorCode::ConstraintViolation
+        ),
+        storage_full: greenlift_core::storage_full::sqlite_full(&error),
+        source: Box::new(error),
+    })
 }
 
-impl LedgerError {
-    /// Does this error say the disk is full (SPEC §10)?
-    pub fn is_storage_full(&self) -> bool {
-        match self {
-            LedgerError::Io(e) => greenlift_core::storage_full::is_full(e),
-            LedgerError::Sqlite(e) => greenlift_core::storage_full::sqlite_full(e),
-            _ => false,
-        }
-    }
+pub(crate) trait SqlResultExt<T> {
+    fn db(self) -> std::result::Result<T, LedgerError>;
 }
 
-impl std::fmt::Display for LedgerError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            LedgerError::Sqlite(e) => write!(f, "ledger: {e}"),
-            LedgerError::Io(e) => write!(f, "ledger: {e}"),
-            LedgerError::Corrupt { what, detail } => {
-                write!(f, "ledger: {what} cannot be read: {detail}")
-            }
-            LedgerError::SchemaAhead { found, known } => write!(
-                f,
-                "ledger: {found} applied migration(s), this relais knows {known} — \
-                 a newer relais wrote this ledger; upgrade relais or point \
-                 RELAIS_STATE_DIR at another one"
-            ),
-            LedgerError::SchemaMismatch { found, known } => write!(
-                f,
-                "ledger: {found} applied migration(s), this relais reads {known} — \
-                 not read; the next relais that writes it migrates it"
-            ),
-            LedgerError::Busy { what } => write!(
-                f,
-                "ledger: busy: {what}; another connection is using it — \
-                 retry once it has finished"
-            ),
-        }
-    }
-}
-
-impl std::error::Error for LedgerError {}
-
-impl From<rusqlite::Error> for LedgerError {
-    fn from(e: rusqlite::Error) -> Self {
-        LedgerError::Sqlite(e)
-    }
-}
-
-impl From<std::io::Error> for LedgerError {
-    fn from(e: std::io::Error) -> Self {
-        LedgerError::Io(e)
+impl<T> SqlResultExt<T> for std::result::Result<T, rusqlite::Error> {
+    fn db(self) -> std::result::Result<T, LedgerError> {
+        self.map_err(backend)
     }
 }
 
@@ -141,4 +81,50 @@ pub(super) fn parse_cost_completeness(stored: &str) -> Result<CostCompleteness> 
         what: "trial cost completeness".into(),
         detail: e.to_string(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::error::Error as _;
+
+    fn sqlite(code: i32) -> rusqlite::Error {
+        rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(code),
+            Some("database or disk is full".into()),
+        )
+    }
+
+    #[test]
+    fn a_converted_sqlite_error_keeps_its_flags_message_and_source() {
+        // (code, busy, constraint, storage_full)
+        let table = [
+            (rusqlite::ffi::SQLITE_BUSY, true, false, false),
+            (rusqlite::ffi::SQLITE_LOCKED, false, false, false),
+            (rusqlite::ffi::SQLITE_CONSTRAINT, false, true, false),
+            (rusqlite::ffi::SQLITE_READONLY, false, false, false),
+            (rusqlite::ffi::SQLITE_CANTOPEN, false, false, false),
+            (rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE, false, true, false),
+            (rusqlite::ffi::SQLITE_BUSY_SNAPSHOT, true, false, false),
+            (rusqlite::ffi::SQLITE_FULL, false, false, true),
+        ];
+        for (code, busy, constraint, full) in table {
+            let error = backend(sqlite(code));
+            assert_eq!(error.is_busy(), busy, "busy for {code}");
+            assert_eq!(error.is_constraint(), constraint, "constraint for {code}");
+            assert_eq!(error.is_storage_full(), full, "storage full for {code}");
+            assert!(error.to_string().starts_with("ledger: "), "{error}");
+            let source = match &error {
+                LedgerError::Backend(b) => b.source.downcast_ref::<rusqlite::Error>(),
+                other => panic!("not a backend error: {other:?}"),
+            };
+            assert!(source.is_some(), "source reaches the rusqlite error");
+        }
+        let full = backend(sqlite(rusqlite::ffi::SQLITE_FULL));
+        assert!(
+            full.source().is_none(),
+            "the variant itself has no chained source"
+        );
+        assert_eq!(full.to_string(), "ledger: database or disk is full");
+    }
 }
