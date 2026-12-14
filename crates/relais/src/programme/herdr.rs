@@ -2,7 +2,7 @@
 //!
 //! herdr is a viewer only. A ticket session stays a headless `claude -p`
 //! process the tick started; [`open`] puts one pane per ticket in herdr's
-//! `relais` workspace, in a tab per programme, and the pane runs
+//! workspace of its repository, in a tab per programme, and the pane runs
 //! `relais programme follow`, which prints the transcript. Nothing here
 //! starts, attaches to or signals a session, so t21's attached rule is
 //! unchanged: the follower has a terminal, the `claude` process has none.
@@ -18,7 +18,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-/// The workspace every viewer pane lives in.
+/// The catch-all workspace: the tick's own panes, the `sessions` tab, the
+/// panes opened before there was a space per repository, and the relais
+/// repository's own space.
 pub const WORKSPACE: &str = "relais";
 
 /// The program run instead of `herdr`: a test's fake, or a path the launchd
@@ -214,8 +216,60 @@ pub fn ended_name(ticket: &str) -> String {
     format!("{ticket}{ENDED_MARK}")
 }
 
-/// Opens, or reuses, the pane of `ticket` in the tab `tab_label` of the
-/// `relais` workspace and runs `command` in it. Returns the pane id, or the
+/// Where a tab label lives: `<repo>/<slug>` is the tab `slug` of the space
+/// named `repo`; a label with no `/` (the `sessions` tab) stays in the
+/// catch-all [`WORKSPACE`]. A pending entry queued before the per-repository
+/// spaces carries the same `<repo>/<slug>` label, so it resolves unchanged.
+fn place(tab_label: &str) -> (&str, &str) {
+    match tab_label.split_once('/') {
+        Some((repo, slug)) if !repo.is_empty() && !slug.is_empty() => (repo, slug),
+        _ => (WORKSPACE, tab_label),
+    }
+}
+
+/// The id of the workspace labelled `label`, in a `workspace list` answer.
+fn workspace_named(workspaces: &Value, label: &str) -> Option<String> {
+    workspaces
+        .get("workspaces")
+        .and_then(Value::as_array)
+        .and_then(|all| all.iter().find(|ws| text(ws, "label") == Some(label)))
+        .and_then(|ws| text(ws, "workspace_id").map(str::to_string))
+}
+
+/// The pane of `ticket`, ended or not, in the tab labelled `tab` of
+/// `workspace`, when there is one.
+fn ticket_pane_in(
+    api: &dyn Api,
+    workspace: &str,
+    tab: &str,
+    ticket: &str,
+) -> Result<Option<String>, String> {
+    let tabs = api.call(&["tab", "list", "--workspace", workspace])?;
+    let Some(tab_id) = tabs
+        .get("tabs")
+        .and_then(Value::as_array)
+        .and_then(|all| all.iter().find(|t| text(t, "label") == Some(tab)))
+        .and_then(|t| text(t, "tab_id").map(str::to_string))
+    else {
+        return Ok(None);
+    };
+    let panes = api.call(&["pane", "list", "--workspace", workspace])?;
+    Ok(panes
+        .get("panes")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|pane| text(pane, "tab_id") == Some(tab_id.as_str()))
+        .filter_map(|pane| Some((text(pane, "pane_id")?, text(pane, "label")?)))
+        .find(|(_, label)| is_ticket_pane(label, ticket))
+        .map(|(id, _)| id.to_string()))
+}
+
+/// Opens, or reuses, the pane of `ticket` and runs `command` in it. A
+/// `<repo>/<slug>` `tab_label` puts the pane in the tab `slug` of the
+/// workspace `repo`; any other label is a tab of the `relais` workspace. A
+/// session whose pane the old catch-all `relais` workspace still holds, in
+/// its `<repo>/<slug>` tab, keeps that pane. Returns the pane id, or the
 /// cause herdr could not be used.
 pub fn open(
     api: &dyn Api,
@@ -224,19 +278,29 @@ pub fn open(
     command: &str,
     cap: usize,
 ) -> Result<String, String> {
+    let (space, tab_label_in_space) = place(tab_label);
     let workspaces = api.call(&["workspace", "list"])?;
-    let existing = workspaces
-        .get("workspaces")
-        .and_then(Value::as_array)
-        .and_then(|all| all.iter().find(|ws| text(ws, "label") == Some(WORKSPACE)))
-        .and_then(|ws| text(ws, "workspace_id").map(str::to_string));
+    if tab_label_in_space != tab_label {
+        // The catch-all workspace is the relais repository's space too, and
+        // the home of every pane opened before the split: a live session
+        // shown there is not given a second pane.
+        if let Some(old) = workspace_named(&workspaces, WORKSPACE) {
+            if let Some(pane) = ticket_pane_in(api, &old, tab_label, ticket)? {
+                api.call(&["pane", "rename", &pane, ticket])?;
+                api.call(&["pane", "run", &pane, command])?;
+                return Ok(pane);
+            }
+        }
+    }
+    let tab_label = tab_label_in_space;
+    let existing = workspace_named(&workspaces, space);
     // A pane and tab that exist only because the workspace or the tab was
     // just made: the first session takes them instead of leaving them blank.
     let mut fresh: Option<(Option<String>, String)> = None;
     let workspace = match existing {
         Some(id) => id,
         None => {
-            let made = api.call(&["workspace", "create", "--label", WORKSPACE, "--no-focus"])?;
+            let made = api.call(&["workspace", "create", "--label", space, "--no-focus"])?;
             let tab = id_of(&made, &["tab"], "tab_id")?;
             let pane = id_of(&made, &["root_pane"], "pane_id")?;
             fresh = Some((Some(tab), pane));
@@ -765,15 +829,22 @@ mod tests {
     #[test]
     fn a_missing_workspace_and_tab_are_made_and_the_first_pane_reused() {
         let api = Fake::empty();
-        let pane = open(&api, "relais/prog", "t01-a", "relais programme follow s", 6).unwrap();
+        let pane = open(
+            &api,
+            "homelab/prog",
+            "t01-a",
+            "relais programme follow s",
+            6,
+        )
+        .unwrap();
         assert_eq!(pane, "w2:p1");
         assert_eq!(
             api.calls(),
             [
                 "workspace list",
-                "workspace create --label relais --no-focus",
+                "workspace create --label homelab --no-focus",
                 "tab list --workspace w2",
-                "tab rename w2:t1 relais/prog",
+                "tab rename w2:t1 prog",
                 "pane list --workspace w2",
                 "pane rename w2:p1 t01-a",
                 "pane run w2:p1 relais programme follow s",
@@ -782,10 +853,88 @@ mod tests {
     }
 
     #[test]
+    fn a_repository_gets_its_own_workspace_named_after_it() {
+        let mut api = Fake::empty();
+        api.workspaces = vec![json!({"label": "relais", "workspace_id": "w1"})];
+        let pane = open(&api, "homelab/agents", "t01-a", "go", 6).unwrap();
+        assert_eq!(pane, "w2:p1");
+        assert!(api
+            .calls()
+            .contains(&"workspace create --label homelab --no-focus".to_string()));
+    }
+
+    #[test]
+    fn an_existing_repository_workspace_is_reused_with_its_tab() {
+        let mut api = Fake::empty();
+        api.workspaces = vec![
+            json!({"label": "relais", "workspace_id": "w1"}),
+            json!({"label": "homelab", "workspace_id": "w3"}),
+        ];
+        api.tabs = vec![json!({"label": "agents", "tab_id": "w3:t2"})];
+        api.panes = vec![pane("w3:p5", "w3:t2", "t00-z")];
+        let pane = open(&api, "homelab/agents", "t01-a", "go", 6).unwrap();
+        assert_eq!(pane, "w1:p30");
+        let calls = api.calls();
+        assert!(calls.contains(&"pane split w3:p5 --direction down --no-focus".to_string()));
+        assert!(!calls
+            .iter()
+            .any(|call| call.starts_with("workspace create")));
+    }
+
+    #[test]
+    fn a_legacy_pending_label_resolves_to_the_repository_space() {
+        // Entries queued before the upgrade hold `<repo>/<slug>` too.
+        assert_eq!(place("decisions/follow-ups"), ("decisions", "follow-ups"));
+        assert_eq!(place("sessions"), (WORKSPACE, "sessions"));
+        assert_eq!(place("/x"), (WORKSPACE, "/x"));
+    }
+
+    #[test]
+    fn a_session_shown_in_the_old_workspace_keeps_its_pane() {
+        let mut api = Fake::empty();
+        api.workspaces = vec![json!({"label": "relais", "workspace_id": "w1"})];
+        api.tabs = vec![json!({"label": "homelab/agents", "tab_id": "w1:t2"})];
+        api.panes = vec![pane("w1:p6", "w1:t2", "t01-a")];
+        let pane = open(&api, "homelab/agents", "t01-a", "go", 6).unwrap();
+        assert_eq!(pane, "w1:p6");
+        let calls = api.calls();
+        assert!(!calls
+            .iter()
+            .any(|call| call.starts_with("workspace create")));
+        assert!(!calls.iter().any(|call| call.starts_with("pane split")));
+    }
+
+    #[test]
+    fn the_relais_repository_shares_the_old_workspace_label() {
+        let mut api = Fake::empty();
+        api.workspaces = vec![json!({"label": "relais", "workspace_id": "w1"})];
+        api.tabs = vec![json!({"label": "relais/follow-ups", "tab_id": "w1:t2"})];
+        api.panes = vec![pane("w1:p6", "w1:t2", "t01-a [ended]")];
+        // The legacy tab's pane is reused, not duplicated into a new tab.
+        assert_eq!(
+            open(&api, "relais/follow-ups", "t01-a", "go", 6).unwrap(),
+            "w1:p6"
+        );
+        // A new session lands in the same workspace, in the slug-named tab.
+        let mut api = Fake::empty();
+        api.workspaces = vec![json!({"label": "relais", "workspace_id": "w1"})];
+        api.tabs = vec![json!({"label": "relais/follow-ups", "tab_id": "w1:t2"})];
+        api.panes = vec![pane("w1:p6", "w1:t2", "t00-z")];
+        open(&api, "relais/follow-ups", "t09-n", "go", 6).unwrap();
+        let calls = api.calls();
+        assert!(!calls
+            .iter()
+            .any(|call| call.starts_with("workspace create")));
+        assert!(
+            calls.contains(&"tab create --workspace w1 --label follow-ups --no-focus".to_string())
+        );
+    }
+
+    #[test]
     fn an_existing_tab_gets_a_split_pane() {
         let mut api = Fake::empty();
         api.workspaces = vec![json!({"label": "relais", "workspace_id": "w1"})];
-        api.tabs = vec![json!({"label": "relais/prog", "tab_id": "w1:t2"})];
+        api.tabs = vec![json!({"label": "prog", "tab_id": "w1:t2"})];
         api.panes = vec![pane("w1:p5", "w1:t2", "t00-z")];
         let pane = open(&api, "relais/prog", "t01-a", "go", 6).unwrap();
         assert_eq!(pane, "w1:p30");
@@ -798,7 +947,7 @@ mod tests {
     fn a_resumed_ticket_reuses_its_pane_found_by_name() {
         let mut api = Fake::empty();
         api.workspaces = vec![json!({"label": "relais", "workspace_id": "w1"})];
-        api.tabs = vec![json!({"label": "relais/prog", "tab_id": "w1:t2"})];
+        api.tabs = vec![json!({"label": "prog", "tab_id": "w1:t2"})];
         api.panes = vec![
             pane("w1:p5", "w1:t2", "t00-z"),
             pane("w1:p6", "w1:t2", "t01-a [ended]"),
@@ -837,7 +986,7 @@ mod tests {
     fn ended_panes_beyond_the_cap_are_closed_oldest_first() {
         let mut api = Fake::empty();
         api.workspaces = vec![json!({"label": "relais", "workspace_id": "w1"})];
-        api.tabs = vec![json!({"label": "relais/prog", "tab_id": "w1:t2"})];
+        api.tabs = vec![json!({"label": "prog", "tab_id": "w1:t2"})];
         api.panes = vec![
             pane("w1:p10", "w1:t2", "t10 [ended]"),
             pane("w1:p2", "w1:t2", "t02 [ended]"),

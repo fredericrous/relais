@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = ["f109-herdr-pane-run-empty-answer"]
 repos = ["relais"]
 +++
@@ -47,3 +47,11 @@ the new space, an existing space and tab, the legacy pending entry and the
 `relais` label collision. Checked once live: after a tick launch, `herdr
 workspace list` shows the repository space and `herdr pane list` the pane in
 it.
+
+## Resolution
+
+gist: `herdr::open` splits `<repo>/<slug>` into the repo's workspace and the slug's tab; the old `relais` workspace is reused as relais's own space.
+
+- Pending entries keep the `<repo>/<slug>` label, so those queued before the upgrade resolve unchanged. The `sessions` tab stays in `relais`.
+- A session still shown in a legacy `<repo>/<slug>` tab of the `relais` workspace keeps that pane (no second pane).
+- Tests in `herdr.rs` cover a new space, an existing space and tab, the legacy label, the legacy pane and the label collision. Not yet checked live against herdr: after the next tick launch, `herdr workspace list` should show the repository space.
