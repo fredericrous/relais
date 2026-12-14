@@ -22,7 +22,8 @@ and the plugin's side as one plan, under ADR-0018 §1–§5.
   `exploreAt`, `stepDown`), `docs/router-protocol.md`.
 - t04: `router_activations`, `router_decisions.activation_id`,
   `adjustment_json` / `adjustment_version` 1.
-- t05: the adoption ADR, written in the same PR as this plan's first slice.
+- t05: the adoption ADR. Its decision is agreed and recorded before this
+  plan is written; this plan does not wait for t05 to close inside its PR.
 
 ## Answer looks like
 

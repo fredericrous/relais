@@ -47,7 +47,9 @@ activation saved per completed task.
   slice over the two ready strata), `router rollback`, the served
   `adjustments` and the plugin's application are plans written after the
   tickets on the adjustment's shape, the activations ledger and the
-  decision record close; no ticket here is a deliverable.
+  decision record close; the serving build is tracked as
+  [t16](t16-learned-adjustment-serving.md), a task whose plan goes through
+  plan mode and `/plan-review`.
 - **Skills every session reads:** `worktree-task`, `relais`, this
   programme; a plan built for a ticket here goes through plan mode and
   `/plan-review`.
@@ -132,6 +134,11 @@ From this programme's research tickets:
   [t16](t16-learned-adjustment-serving.md).
 
 ## Handoff
+
+2026-12-14, t03 folded (ADR-0018, the learned adjustment's shape). Its
+two Not yet specified items are answered and removed. [t16](t16-learned-adjustment-serving.md)
+is filed for the serving and plugin build, blocked by t05. Next: t05.
+Earlier entry:
 
 2026-12-14, t07 closed (question stratum recheck). PR #995 merged
 (`376afc37`). On 2026-12-13, `main question d1-2 unknown` reads drawn 14
