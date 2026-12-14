@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/arch-dep-checks/t14-relais-ports-build
 repos: [relais]
 adrs: [ADR-0056, ADR-0054]
@@ -11,9 +11,9 @@ plan-id: p-01M9SFDXK6JYP9247W5A9BKS2K
 ## Review panel
 
 👉 **Decide:** none — approve if PR 0b may break the 4 cycles on main before the contract lands.
-📍 relais · 2 phases · next: Phase 1. Panel: backend, lang:rust, lang:typescript, platform, tui, unix (sonnet-5-5); codex: not installed.
+📍 relais · 2 phases done · next: PR 1. Panel: backend, lang:rust, platform, tui, unix (sonnet-5-5); codex: not installed.
 **Changed by review:** the cycle cuts named (`host.rs` leaf, `Held` into `load`); one CI install step; exact version check first in `make lint`.
-**Verdicts:** round 1: 5 approve-with-changes; round 2: 5 approve; implementation delta (TS cycles found): 4 approve, 2 approve-with-changes, then backend approve; 14 carried; words 807 → 1423 (×1.76, fixes and measured facts exempt); remove 0, merge 0.
+**Verdicts:** round 1: 5 approve-with-changes; round 2: 5 approve; implementation delta (TS cycles found): 4 approve, 2 approve-with-changes, then backend approve; deferral delta: backend approve, 4 resolved; 14 carried; words 807 → 1423 (×1.76, fixes and measured facts exempt); remove 0, merge 0.
 📄 Full reviews: [2026-12-14-relais-ports-build-pr0b.reviews.md](2026-12-14-relais-ports-build-pr0b.reviews.md)
 
 ## Picture
@@ -105,4 +105,11 @@ Measured with greenspotter 0.22.1 (adr-lint was renamed greenspotter; the versio
 - 2026-12-14 — the cycles broken in `hook` and `programme` stay unguarded until the contract, a window the deferral accepts; `report` is guarded by the script meanwhile.
 - 2026-12-14 — CI and `make lint` check `.`, not `crates`, so they see what the commit gate sees (a staged rename widens it to the whole tree).
 
-<!-- panel: repos=relais adds= reviewers=backend,lang:rust,lang:typescript,platform,tui,unix body-sha=d285fbaa3c53 -->
+## Implementation review
+
+- implementation-review (opus): approve-with-changes, then Delta approve-with-changes; waivers reverted, `holds-until` added, record filled; 2 lows deliberate: the Verification wording stands (body bound after round 2), the `lint-tools` message names the tool in its required string.
+- backend (sonnet): approve-with-changes, then Delta approve; release-page URLs, pin check in CI, feature file; 2 lows need no edit.
+- lang:rust (sonnet): approve-with-changes, then Delta approve; lows fixed.
+- platform (sonnet): approve-with-changes, then Delta approve; pins checked by `make lint-tools`; low deliberate: the `holds-until` date lives once, in `greenspotter.toml`.
+
+<!-- panel: repos=relais adds= reviewers=backend,lang:rust,platform,tui,unix body-sha=583cd0cb95ed -->
