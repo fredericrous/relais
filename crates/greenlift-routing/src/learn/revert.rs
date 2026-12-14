@@ -240,14 +240,12 @@ impl Meter {
     }
 }
 
-/// The git invocation every call here shares.
+/// The git invocation every call here shares: the core one, which scrubs
+/// every `GIT_*` variable that would redirect it (`GIT_DIR`, `GIT_WORK_TREE`,
+/// `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`).
 fn git_command(repo: &Path, args: &[&str]) -> Command {
-    let mut command = Command::new("git");
+    let mut command = greenlift_core::git::git_command(repo);
     command
-        .current_dir(repo)
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
         .args(["-c", "core.quotepath=off"])
         .args(args)
         .stdin(Stdio::null());
@@ -718,6 +716,23 @@ mod tests {
             String::from_utf8_lossy(&out.stderr)
         );
         String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    #[test]
+    fn git_command_scrubs_every_redirecting_git_variable() {
+        let command = git_command(Path::new("."), &["status"]);
+        for variable in [
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "GIT_INDEX_FILE",
+            "GIT_OBJECT_DIRECTORY",
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        ] {
+            let removed = command
+                .get_envs()
+                .any(|(key, value)| key == variable && value.is_none());
+            assert!(removed, "{variable} must be removed from the child");
+        }
     }
 
     fn day(n: i64) -> String {
