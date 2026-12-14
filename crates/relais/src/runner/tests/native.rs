@@ -1919,12 +1919,16 @@ fn a_stop_that_is_never_acknowledged_ends_lost_with_no_second_attempt() {
         },
         Some(prices()),
         Waits {
-            spawn: Duration::from_secs(1),
+            spawn: Duration::from_secs(30),
             hello_lapse: Duration::from_secs(60),
             transcript_lookups: 3,
         },
         |repo| {
             repo.execution.loop_threshold = Some(3);
+            // The unacknowledged stop waits until the attempt's wall time
+            // ends (never past the spawn wait): a short wall keeps the test
+            // quick while the spawn wait stays generous on a loaded runner.
+            repo.execution.max_wall_seconds = 5;
         },
     );
     let detail = interrupted_detail(&run.outcome);
