@@ -515,6 +515,22 @@ fn record_answer(
             format!("run {run_id} is {state}, not waiting on a person — nothing to decide"),
         ));
     }
+    if answer == DecideAnswer::Approve {
+        // A scope violation is never accepted (SPEC §8): the way on is a
+        // revised contract, or a reject.
+        let open = operational(ledger.decision_of_run(&run), "decide")?
+            .filter(|decision| decision.resolved_at.is_none());
+        if open.is_some_and(|d| d.raised_reason == Reason::ScopeExceeded.as_str()) {
+            return Ok(refusal(
+                CliOutcome::InvalidInput,
+                format!(
+                    "run {run_id} stopped on scope_exceeded, and a scope violation is never \
+                     approved — answer `revise` (`--widen-scope` or `--successor-contract`), \
+                     `reject` or `abandon`"
+                ),
+            ));
+        }
+    }
     if let Some(criterion_id) = criterion {
         if answer != DecideAnswer::Approve {
             return Ok(refusal(
@@ -1304,7 +1320,7 @@ mod tests {
                 name,
                 "/repo",
                 State::NeedsDecision,
-                Reason::ScopeExceeded,
+                Reason::WorkerLooped,
                 None,
                 None,
             );
@@ -1348,6 +1364,34 @@ mod tests {
         let approved = answer_through(&dir, "run-approve", DecideAnswer::Approve, &granting);
         assert_eq!(exit_of(&approved), 0);
         assert!(!still_open(&ledger, "run-approve"));
+    }
+
+    #[test]
+    fn approving_a_scope_exceeded_stop_is_refused_and_leaves_the_decision_open() {
+        let dir = greenlift_core::test_support::short_temp_dir("decide-scope-approve");
+        let ledger = Ledger::open(&dir.join("ledger.sqlite")).expect("ledger");
+        waiting_run(
+            &ledger,
+            "run-scope",
+            "/repo",
+            State::NeedsDecision,
+            Reason::ScopeExceeded,
+            None,
+            None,
+        );
+        let granting = Arc::new(Elsewhere::granting());
+        let refused = answer_through(&dir, "run-scope", DecideAnswer::Approve, &granting)
+            .err()
+            .expect("a scope violation is never approved");
+        assert_eq!(exit_code(&refused.outcome), 2, "{}", refused.message);
+        assert!(
+            refused.message.contains("never approved") && refused.message.contains("revise"),
+            "{}",
+            refused.message
+        );
+        assert!(still_open(&ledger, "run-scope"));
+        let rejected = answer_through(&dir, "run-scope", DecideAnswer::Reject, &granting);
+        assert_eq!(exit_of(&rejected), 0);
     }
 
     #[test]

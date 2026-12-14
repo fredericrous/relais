@@ -124,7 +124,7 @@ up, and the person answers there.
        with a `successor_contract` you write;
      - the direction is wrong: `reject` or `abandon`.
 
-     Do not approve: relais would record it, but a scope violation is
+     Do not approve: relais refuses it: a scope violation is
      never to be accepted (SPEC §8). The `note` names the evidence. For a
      revise, relais records the successor and the plugin launches it; do
      not start it yourself.
