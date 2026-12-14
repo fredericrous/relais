@@ -100,6 +100,9 @@ impl Report {
                     cost_line(phase_cost.cost, phase_cost.completeness),
                 ));
             }
+            if let Some(placement) = &run.placement {
+                out.push_str(&format!("    {}\n", placement.line()));
+            }
             if let Some(detail) = &run.final_detail {
                 out.push_str(&format!("    {}\n", truncate_chars(detail, 120)));
             }

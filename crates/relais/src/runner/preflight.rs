@@ -77,6 +77,12 @@ impl<'a> RunEngine<'a> {
                     ledger.set_run_purpose(&self.run_id, purpose)?;
                 }
                 inserted?;
+                super::placement::record_placement(
+                    ledger,
+                    &self.run_id,
+                    greenlift_core::procs::load_average_5m(),
+                    std::thread::available_parallelism().ok().map(usize::from),
+                );
                 // The run is launched (its row exists) and nothing has
                 // told the caller its id yet.
                 #[cfg(test)]

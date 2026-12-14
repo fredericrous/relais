@@ -47,8 +47,8 @@ use greenlift_ledger::{DecisionRecord, PhaseCost};
 /// status` prints, so its JSON agrees with the sentence a person sees),
 /// so a downstream parser can tell an old shape from a new one instead of
 /// guessing from key presence. 9: `never_shipped_tasks`. 10:
-/// `repair_outcomes`. 11: `advisor_data`. 12: `advisor_data` becomes `decision_labels`. 13: `harness`. 14: `holdouts`. 15: `answered`, the unknown subagents by parent and the unmatched check commands in session routing. 16: `holdouts.by_source`. 17: `harness.steps[].models[]` gains cost and tokens. 18: `auto_settled`. 19: `runs[]` gains `verification_inputs_changed`, `reviewed` and `review_level`. 20: `session_routing.exploration.label_policy_version`, `session_routing.arms[].excluded_sessions` and `session_routing.arms[].priced_completed`. 21: `model_outcomes`.
-pub const REPORT_SCHEMA_VERSION: u32 = 21;
+/// `repair_outcomes`. 11: `advisor_data`. 12: `advisor_data` becomes `decision_labels`. 13: `harness`. 14: `holdouts`. 15: `answered`, the unknown subagents by parent and the unmatched check commands in session routing. 16: `holdouts.by_source`. 17: `harness.steps[].models[]` gains cost and tokens. 18: `auto_settled`. 19: `runs[]` gains `verification_inputs_changed`, `reviewed` and `review_level`. 20: `session_routing.exploration.label_policy_version`, `session_routing.arms[].excluded_sessions` and `session_routing.arms[].priced_completed`. 21: `model_outcomes`. 22: `runs[]` gains `placement`.
+pub const REPORT_SCHEMA_VERSION: u32 = 22;
 
 /// What one purpose's runs spent in the window.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -103,6 +103,10 @@ pub struct RunLine {
     /// The review level the route settled on, when the receipt records it.
     #[serde(default)]
     pub review_level: Option<greenlift_core::contract::Review>,
+    /// Where the run took place and why (homelab-offload t40): `None` for
+    /// a run with no record.
+    #[serde(default)]
+    pub placement: Option<greenlift_ledger::Placement>,
 }
 
 /// One task's contribution to the window (SPEC §20's task spine): every
@@ -491,6 +495,7 @@ mod tests {
             verification_inputs_changed: Vec::new(),
             reviewed: None,
             review_level: None,
+            placement: None,
         }
     }
 
@@ -623,6 +628,22 @@ mod tests {
             let rendered = one_run_report(run).render();
             assert!(!rendered.contains("tests edited"), "{rendered}");
         }
+    }
+
+    /// A run's placement prints as one plain-text line under its header
+    /// (homelab-offload t40); a run with none prints no such line.
+    #[test]
+    fn a_placement_prints_under_its_run_and_an_absent_one_prints_nothing() {
+        let placed = RunLine {
+            placement: Some(greenlift_ledger::Placement::linux_gate_waiting(true)),
+            ..accepted_run(None)
+        };
+        let rendered = one_run_report(placed.clone()).render();
+        let line = placed.placement.expect("placed").line();
+        assert!(rendered.contains(&format!("    {line}\n")), "{rendered}");
+        assert!(!rendered.contains('\u{1b}'), "{rendered}");
+        let bare = one_run_report(accepted_run(None)).render();
+        assert!(!bare.contains("reason "), "{bare}");
     }
 
     /// A receipt from before ADR-0013 (no `review`, no `review_level`)

@@ -16,6 +16,28 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+/// The host's 5-minute load average (`getloadavg(3)` index 1), or `None`
+/// when it cannot be read: fewer than two samples, or a value that is not
+/// finite or is negative. Unix only; elsewhere there is no such figure.
+#[cfg(unix)]
+pub fn load_average_5m() -> Option<f64> {
+    let mut samples = [0.0_f64; 3];
+    // SAFETY: `samples` holds three f64, the count passed.
+    let read = unsafe { libc::getloadavg(samples.as_mut_ptr(), 3) };
+    sample_5m(&samples, read)
+}
+
+#[cfg(not(unix))]
+pub fn load_average_5m() -> Option<f64> {
+    None
+}
+
+/// The 5-minute sample of a `getloadavg` answer of `read` samples.
+pub fn sample_5m(samples: &[f64; 3], read: i32) -> Option<f64> {
+    let load = samples[1];
+    (read >= 2 && load.is_finite() && load >= 0.0).then_some(load)
+}
+
 /// Is there a live process with this PID? Never a signal that could
 /// terminate anything (SPEC §23: lease expiry does not prove death).
 ///
@@ -2614,5 +2636,16 @@ pub mod interrupt {
             assert_eq!(unsafe { libc::raise(libc::SIGTERM) }, 0);
             assert_eq!(pending(), Some(Interrupt::Term));
         }
+    }
+
+    #[test]
+    fn the_5m_sample_is_index_one_and_needs_two_samples() {
+        use super::sample_5m;
+        assert_eq!(sample_5m(&[1.0, 2.5, 3.0], 3), Some(2.5));
+        assert_eq!(sample_5m(&[1.0, 2.5, 0.0], 2), Some(2.5));
+        assert_eq!(sample_5m(&[1.0, 2.5, 0.0], 1), None);
+        assert_eq!(sample_5m(&[1.0, 2.5, 0.0], -1), None);
+        assert_eq!(sample_5m(&[1.0, f64::NAN, 0.0], 3), None);
+        assert_eq!(sample_5m(&[1.0, -0.5, 0.0], 3), None);
     }
 }

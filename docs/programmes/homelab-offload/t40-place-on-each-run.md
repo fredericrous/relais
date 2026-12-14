@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -37,4 +37,10 @@ run fails.
 
 ## Resolution
 
-(open)
+gist: relais records `place [name]  reason <code>: <detail>` for each root run in a new ledger table (v52) and prints it under the run in `relais status`; a waiting `x86_64-linux` gate prints `place cluster  reason cluster-unavailable: lane quota full, waiting`, and `place deferred  reason deferred-to-ci: ...` only when `onBusy` is `defer`.
+
+- Decision (the open point): a waiting `x86_64-linux` gate has the laptop excluded, so it never prints `laptop`. It prints `place cluster  reason cluster-unavailable: lane quota full, waiting`; only a gate whose `onBusy` is `defer` prints `place deferred  reason deferred-to-ci: x86_64-linux gate, lane quota full, CI runs it`. `Placement::linux_gate_waiting(on_busy_defer)` types it; it has no production caller yet (greengate or t17 will call it).
+- Built: `greenlift-ledger` `placement` (`Place`, `ReasonCode` with t08's nine codes, `Placement::decide` with the 0.75 leave and strictly-below-0.5 return thresholds), table `run_placements` (upsert, schema v52), `greenlift-core` `procs::load_average_5m` (unix only), `RunLine.placement` (report schema 22) and the line in `relais status`. Preflight records it for root runs only; an unreadable load or CPU count, or a failed write, records nothing, says so on stderr (unix) and never fails the run.
+- Today every recorded worker run is `laptop`: over the limit it reads `not-opted-in` (worker runs leave only once t02 lands); hysteresis state is not persisted between runs (preflight passes `away = false`).
+- Follow-ups: t16 shows these fields for remote runs; t17 owns the fallback; greengate calls `linux_gate_waiting`; thresholds are revisited in t41.
+- Plan: `docs/plans/2026-12-13-place-on-each-run.md`.
