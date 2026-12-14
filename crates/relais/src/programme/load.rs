@@ -678,7 +678,10 @@ fn branch_tips(
 /// `merge-tree --write-tree`, a conflict, or any other git failure reads as
 /// not merged.
 // holds-until: claims or `gh` tell a branch merged by fast-forward (its tip
-// is on `base`'s first-parent history) from a fresh claim.
+// is on `base`'s first-parent history) from a fresh claim, and a fresh claim
+// cut from a commit that entered `base` as a merge's second parent (same shape
+// as a merge-commit merge) from a merged branch; until then the second case
+// reads as merged and releases its ticket while the session works (f147).
 fn branch_is_merged(
     gate: &Gate,
     repo: &Path,
