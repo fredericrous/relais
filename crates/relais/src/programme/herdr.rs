@@ -588,6 +588,10 @@ fn take_pending_with(watch_dir: &Path, now: i64, after_claim: impl FnOnce()) -> 
                     .ok()
                     .and_then(|time| time.elapsed().ok())
                     .is_some_and(|age| age.as_secs() as i64 >= CLAIM_STALE);
+                // holds-until: the age check and the removal are two steps; a
+                // take that stalls between them can delete a fresh marker and
+                // let a third take read the file too (a double pane). It ends
+                // if a viewer's pane becomes required: `LockFile` then.
                 if old {
                     let _ = std::fs::remove_file(marker);
                 }
