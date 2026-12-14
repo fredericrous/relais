@@ -122,6 +122,17 @@ From this programme's research tickets:
 
 ## Handoff
 
+2026-12-14, t07 closed (question stratum recheck). PR #995 merged
+(`376afc37`). On 2026-12-13, `main question d1-2 unknown` reads drawn 14
+(14%, about 2 corrected) against undrawn 159 (5%, about 8 corrected). That
+is a 9-point gap, inside the 15-point margin. `router_exploration_stops`
+holds 0 rows, so the pooled stop rule has not fired. Exploration does not
+look harmful at this size: the 40% of 11-21 came from 5 tasks under label
+policy 1. No ε ticket: the gap did not hold over 15 points. Dated check:
+the stratum reaches 20 drawn on 2027-01-07. Recheck then, and file an ε
+ticket only if the gap is still over 15 points. This stays under D36's
+watch item. Next: t03. Earlier entry:
+
 2026-12-14, t13 closed (the live revert-overlap count). Plugin 0.107.0,
 reinstalled 2026-12-10, includes t10–t12. Of 14 new `revert` rows, 3 overlap
 their task's files, 4 have no files and 7 name files the task never recorded
