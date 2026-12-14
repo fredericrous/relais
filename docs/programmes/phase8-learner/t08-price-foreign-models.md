@@ -28,3 +28,11 @@ person edits machine.toml.
 
 The two entries present, and `relais report` showing no excluded sessions
 on each arm (or the remaining unpriced ids).
+
+## Handoff
+
+held: the person must add the `[[pricing.models]]` entries for
+`gpt-6.1-sol` and `qwen3.6:35b-a3b` to their relais machine config
+(agent edits to that file are refused). No branch or PR exists for this
+ticket. Once the entries are in, run `relais report`, check no session
+is excluded from cost, then close the ticket.
