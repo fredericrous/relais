@@ -224,6 +224,13 @@ ticket here until it is resolved or moved into a programme of its own.
   `drift_contradicts` and holds the drive until a `pause` lands. The release
   command is filed as f163. The fold renumbered the duplicate f151 herdr ticket
   to f164 and dropped a second copy of f154 (retire-hidden-session-previous).
+- [f127](f127-unchecked-rule-names-no-shell-case.md) (closed 2026-12-14, #998):
+  `wait` stays silent for a session with no shell to write an exit status
+  (`ExitRead::NoShell`); Rule 8 of `features/work-programme-tickets.md` (the
+  ticket called it Rule 7) names that case, and `ExitRead::is_unchecked` (Gone,
+  TimedOut) drives the warning. A missing exit file for another reason, such as
+  a deleted launches directory, also reads as no-shell: left as designed. The
+  size warning on `wait_command` is filed as f165.
 
 ## Handoff
 
