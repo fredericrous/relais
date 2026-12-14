@@ -1297,4 +1297,20 @@ pub(crate) const MIGRATIONS: &[(&str, &str)] = &[
     CREATE INDEX IF NOT EXISTS idx_transitions_run ON transitions(run_id, id);
     "#,
     ),
+    (
+        // The place each run took and why (homelab-offload t40): one row per
+        // run, replaced by a later decision. Expand-only: a new table
+        // nothing older reads; an older binary refuses the newer version.
+        "v52",
+        r#"
+    CREATE TABLE run_placements (
+        run_id TEXT PRIMARY KEY,
+        place TEXT NOT NULL,
+        name TEXT,
+        reason TEXT NOT NULL,
+        detail TEXT NOT NULL,
+        recorded_at TEXT NOT NULL
+    );
+    "#,
+    ),
 ];

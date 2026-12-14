@@ -318,6 +318,7 @@ fn run_line(
         verification_inputs_changed,
         reviewed,
         review_level,
+        placement: ledger.run_placement(run_id)?,
     })
 }
 

@@ -65,6 +65,7 @@ mod launch;
 pub mod live_trial;
 mod loop_text;
 pub mod machine;
+mod placement;
 mod preflight;
 mod prompt;
 mod review;

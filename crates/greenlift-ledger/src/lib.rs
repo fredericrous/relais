@@ -28,6 +28,7 @@ mod holdout_counts;
 mod holdout_definitions;
 mod learning;
 mod outcomes;
+mod placement;
 mod review;
 mod review_parts;
 mod routed_by;
@@ -55,6 +56,7 @@ pub use learning::{
     LearningAction, LearningCycleFinish, LearningCycleRow, LearningSource, LearningVerdict, LiveRun,
 };
 pub use outcomes::{RevertCandidate, RevertedReport, StoredOutcome};
+pub use placement::{Place, Placement, ReasonCode};
 pub use routed_by::RoutedBy;
 pub use runs::{
     CandidatePublication, ChildOf, ChildRun, ModelObservation, ModelPair, ReviewDispatch,
