@@ -222,30 +222,6 @@ pub fn ready(
     }
 }
 
-/// Whether a map has a `## Handoff` heading outside a fenced code block.
-pub fn has_handoff(map_text: &str) -> bool {
-    let mut fence: Option<(char, usize)> = None;
-    for line in map_text.lines() {
-        let trimmed = line.trim_start();
-        let marker = trimmed.chars().next().filter(|c| *c == '`' || *c == '~');
-        if let Some(marker) = marker {
-            let run = trimmed.chars().take_while(|c| *c == marker).count();
-            if run >= 3 && line.len() - trimmed.len() <= 3 {
-                match fence {
-                    None => fence = Some((marker, run)),
-                    Some((open, width)) if open == marker && run >= width => fence = None,
-                    Some(_) => {}
-                }
-                continue;
-            }
-        }
-        if fence.is_none() && line.trim_end() == "## Handoff" {
-            return true;
-        }
-    }
-    false
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -262,14 +238,5 @@ mod tests {
         assert_eq!(format_age(300), "5m");
         assert_eq!(format_age(10_800), "3h");
         assert_eq!(format_age(2 * 86_400 + 5), "2d");
-    }
-
-    #[test]
-    fn a_handoff_heading_inside_a_fence_is_not_one() {
-        assert!(has_handoff("# M\n\n## Handoff\n\ntext\n"));
-        assert!(!has_handoff("# M\n\n```\n## Handoff\n```\n"));
-        assert!(!has_handoff("# M\n\n~~~md\n## Handoff\n~~~\n"));
-        assert!(has_handoff("```\nx\n```\n## Handoff\n"));
-        assert!(!has_handoff("## Handoffs\n### Handoff\n"));
     }
 }

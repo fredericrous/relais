@@ -7,7 +7,7 @@ use std::path::Path;
 
 use chrono::NaiveDate;
 
-use super::load::read_at_origin;
+use super::load::{read_at_origin, Programme};
 use super::model::{Pause, Status, Until};
 use super::parse::parse_ticket;
 
@@ -28,6 +28,15 @@ impl Held {
             format!("; {} cannot be read: {why}", self.until)
         });
         format!("{} (until {}{note})", self.reason, self.until)
+    }
+}
+
+impl Programme {
+    /// What holds the programme back, when its map's `pause` has not
+    /// lifted today: `None` for a map with no pause or a lifted one. Reads
+    /// a ticket `until` on its origin each call, so a command calls it once.
+    pub fn paused(&self, gate: &super::gitgate::Gate, today: NaiveDate) -> Option<Held> {
+        held(gate, self.map.pause.as_ref()?, &self.root, today)
     }
 }
 

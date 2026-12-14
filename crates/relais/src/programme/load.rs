@@ -224,7 +224,7 @@ impl Programme {
         ticket_texts: Vec<(String, String)>,
     ) -> Self {
         let (map, mut file_problems) = parse_map(map_text);
-        let handoff = super::frontier::has_handoff(map_text);
+        let handoff = has_handoff(map_text);
         let mut tickets = BTreeMap::new();
         let mut unreadable = BTreeSet::new();
         for (id, text) in ticket_texts {
@@ -327,13 +327,6 @@ impl Programme {
             &working,
             &holds,
         ))
-    }
-
-    /// What holds the programme back, when its map's `pause` has not
-    /// lifted today: `None` for a map with no pause or a lifted one. Reads
-    /// a ticket `until` on its origin each call, so a command calls it once.
-    pub fn paused(&self, gate: &Gate, today: chrono::NaiveDate) -> Option<super::pause::Held> {
-        super::pause::held(gate, self.map.pause.as_ref()?, &self.root, today)
     }
 
     /// The key that names this programme's claims.
@@ -1968,9 +1961,42 @@ fn lock_files(gate: &Gate, repo: &Path) -> Vec<PathBuf> {
     locks
 }
 
+/// Whether a map has a `## Handoff` heading outside a fenced code block.
+pub fn has_handoff(map_text: &str) -> bool {
+    let mut fence: Option<(char, usize)> = None;
+    for line in map_text.lines() {
+        let trimmed = line.trim_start();
+        let marker = trimmed.chars().next().filter(|c| *c == '`' || *c == '~');
+        if let Some(marker) = marker {
+            let run = trimmed.chars().take_while(|c| *c == marker).count();
+            if run >= 3 && line.len() - trimmed.len() <= 3 {
+                match fence {
+                    None => fence = Some((marker, run)),
+                    Some((open, width)) if open == marker && run >= width => fence = None,
+                    Some(_) => {}
+                }
+                continue;
+            }
+        }
+        if fence.is_none() && line.trim_end() == "## Handoff" {
+            return true;
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_handoff_heading_inside_a_fence_is_not_one() {
+        assert!(has_handoff("# M\n\n## Handoff\n\ntext\n"));
+        assert!(!has_handoff("# M\n\n```\n## Handoff\n```\n"));
+        assert!(!has_handoff("# M\n\n~~~md\n## Handoff\n~~~\n"));
+        assert!(has_handoff("```\nx\n```\n## Handoff\n"));
+        assert!(!has_handoff("## Handoffs\n### Handoff\n"));
+    }
 
     std::thread_local! {
         /// Set on a thread, every git call on it fails as out of file
