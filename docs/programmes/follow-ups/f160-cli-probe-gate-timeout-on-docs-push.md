@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -31,3 +31,9 @@ A Resolution that says why the gate ran on a docs-only push and what bounds
 its build. Either the change in relais (pattern, profile or build) with the
 gate passing on a docs-only push, or the change filed in the follow-ups map of
 greenspotter, the repository that owns the gate.
+
+## Resolution
+
+gist: the gate's `+greenspotter.toml` pattern has no file glob, so it runs on every push; the fix is greenspotter's pack line, filed as its follow-up f09.
+
+`+greenspotter.toml` selects on the marker file alone, so any push to a repository holding `greenspotter.toml` runs `greenspotter cli-probe`, which builds `target/debug/relais` under a fixed 600 s `BUILD_DEADLINE` (`src/cli_probe.rs`). A docs-only push has no reason to build. The pack block in `greengate.conf` is generated, so relais does not edit it; the change is the pack line `*.rs,*.ts,*.tsx,*.go,*.py,greenspotter.toml+greenspotter.toml` (as `greenspotter-size-tree`), not a longer timeout. Filed in greenspotter's follow-ups map as f09 (greenharness/greenspotter PR linked from the relais PR).
