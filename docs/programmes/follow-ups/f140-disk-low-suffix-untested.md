@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -19,3 +19,9 @@ Filed from f104's session's final answer (PR #931). `start_failed` in `cli/progr
 ## Answer looks like
 
 A test in which a failed spawn whose error is a full disk warns with `(disk_low: the attempt is kept)`, and one in which an ordinary failure warns without it. Both pass with the behaviour unchanged.
+
+## Resolution
+
+gist: a pure `spawn_failure_cause` now picks the suffix, and two unit tests pin it.
+
+`start_failed` calls `spawn_failure_cause` in `crates/relais/src/cli/programme/drive.rs`. One test asserts a full-disk error gives ` (disk_low: the attempt is kept)`, and one asserts a `NotFound` error gives no suffix. Behaviour and the warning text are unchanged.
