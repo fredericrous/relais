@@ -9,12 +9,17 @@ repository.workspace = true
 authors.workspace = true
 publish = false
 
-# Between policy and admission: it depends on core only (policy is added by the first port that needs it), never on
-# admission, rusqlite or libc.
+# Between policy and admission: it names no admission, rusqlite or libc itself
+# (policy joins when a port needs it). Core, below it, still carries rusqlite and
+# libc, so the check is on this crate's direct edges.
 [dependencies]
 greenlift-core = { path = "../greenlift-core" }
+# The moved values (`Actor`, `Transition`, `RoutedBy`) derive Serialize/Deserialize
+# and are wire and ledger names; the same crate and features core already argues.
 serde = { version = "1", features = ["derive"] }
+# `Transition.detail` is a `serde_json::Value`; the same crate core already argues.
 serde_json = "1"
+# `SystemClock` stamps RFC3339 times; the same crate and features core already argues.
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 
 [lints]

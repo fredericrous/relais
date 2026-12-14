@@ -2,11 +2,12 @@
 
 /// A failure of the storage engine behind a ledger, with the three facts a
 /// caller acts on read once, at conversion, so no consumer downcasts to an
-/// engine's error type.
+/// engine's error type. `LedgerError` has no `source()` chain, as before the
+/// move: the three flags and the message are the contract.
 #[derive(Debug)]
 pub struct BackendError {
     pub source: Box<dyn std::error::Error + Send + Sync>,
-    /// Another connection holds a lock (SQLITE_BUSY): retry after a wait.
+    /// Another connection holds a lock: retry after a wait.
     pub busy: bool,
     /// A uniqueness, foreign-key or check constraint refused the write.
     pub constraint: bool,
@@ -55,7 +56,10 @@ impl LedgerError {
         match self {
             LedgerError::Io(e) => greenlift_core::storage_full::is_full(e),
             LedgerError::Backend(b) => b.storage_full,
-            _ => false,
+            LedgerError::Corrupt { .. }
+            | LedgerError::SchemaAhead { .. }
+            | LedgerError::SchemaMismatch { .. }
+            | LedgerError::Busy { .. } => false,
         }
     }
 

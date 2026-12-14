@@ -1,7 +1,7 @@
 //! The ports of relais: traits that application code (runner, routing,
 //! report) holds in place of an adapter, and the values those traits name.
-//! This crate depends on `greenlift-core` and `greenlift-policy` only: it
-//! never names SQLite or an operating-system binding.
+//! This crate depends on `greenlift-core` only (policy joins when a port needs
+//! it): it never names SQLite or an operating-system binding itself.
 
 mod clock;
 mod error;

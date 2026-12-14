@@ -1,5 +1,6 @@
 //! greenlift-ledger: the machine-local ledger (SPEC §12). It depends only on
-//! `greenlift-core`, `greenlift-policy` and `greenlift-admission`, and is
+//! `greenlift-core`, `greenlift-policy`, `greenlift-admission` and
+//! `greenlift-ports` (whose values it re-exports), and is
 //! internal to relais (`publish = false`).
 //!
 //! SQLite for records (runs, contract revisions, attempts, transitions,
@@ -121,6 +122,9 @@ const BACKOFF_CAP: std::time::Duration = std::time::Duration::from_millis(25);
 /// Whether SQLite refused because another connection holds a lock
 /// (SQLITE_BUSY). SQLITE_LOCKED is not this: it is a conflict inside one
 /// connection, a bug to report at once rather than wait out.
+///
+/// `error::backend` reads this once into `LedgerError::is_busy`, so the two
+/// cannot drift.
 fn is_busy(error: &rusqlite::Error) -> bool {
     matches!(
         error,

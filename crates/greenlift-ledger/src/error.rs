@@ -89,7 +89,10 @@ mod tests {
     use std::error::Error as _;
 
     fn sqlite(code: i32) -> rusqlite::Error {
-        rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(code), Some("x".into()))
+        rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(code),
+            Some("database or disk is full".into()),
+        )
     }
 
     #[test]
@@ -101,6 +104,8 @@ mod tests {
             (rusqlite::ffi::SQLITE_CONSTRAINT, false, true, false),
             (rusqlite::ffi::SQLITE_READONLY, false, false, false),
             (rusqlite::ffi::SQLITE_CANTOPEN, false, false, false),
+            (rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE, false, true, false),
+            (rusqlite::ffi::SQLITE_BUSY_SNAPSHOT, true, false, false),
             (rusqlite::ffi::SQLITE_FULL, false, false, true),
         ];
         for (code, busy, constraint, full) in table {
@@ -120,9 +125,6 @@ mod tests {
             full.source().is_none(),
             "the variant itself has no chained source"
         );
-        assert_eq!(
-            full.to_string(),
-            format!("ledger: {}", sqlite(rusqlite::ffi::SQLITE_FULL))
-        );
+        assert_eq!(full.to_string(), "ledger: database or disk is full");
     }
 }
