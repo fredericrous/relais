@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -20,3 +20,9 @@ Filed from f89 (#876), whose last review round flagged it. `take_pending` reads 
 ## Answer looks like
 
 A merged change in which an entry appended during `take_pending` survives, with a test that interleaves an append between the read and the clear; or a Resolution that says why the window is accepted.
+
+## Resolution
+
+gist: duplicate of f142, which stays open and carries the fix (`take_pending` claims the queue by rename before reading).
+
+f142 has the same question and answer. Its branch `prog/follow-ups/f142-herdr-take-pending-loses-concurrent-entry` already holds the fix: `take_pending` claims the queue by renaming it before it reads, with the interleaving test. f142 is still open, so the drive keeps tracking that fix to its merge. Doing the change twice would only conflict at merge. No change here.
