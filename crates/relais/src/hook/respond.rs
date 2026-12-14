@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use super::decide::{decide_or_silent, decide_session_start, CoordinatorAnswer, HookAnswer};
 use super::event::{self, HookEvent, ToolCallPhase};
+use super::gather::{Coverage, Gathered, Skip, SkipReason, GATHER_THREAD_NAME};
 use crate::programme::claim;
 use crate::runner::ADMISSION_POLL;
 use crate::shared_state::node::{self, SessionPass};
@@ -62,76 +63,6 @@ pub struct SharedClaims {
     pub warning: Option<String>,
 }
 
-/// Why a session start went without context.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SkipReason {
-    /// The gatherer had not answered when the deadline passed.
-    Deadline,
-    /// It answered with nothing: the repository holds no programme, or
-    /// nothing in it is ready.
-    Nothing,
-    /// It could not read the repository or its programmes.
-    Error,
-    /// Its thread died or could not start.
-    Failed,
-}
-
-impl SkipReason {
-    fn label(self) -> &'static str {
-        match self {
-            SkipReason::Deadline => "deadline",
-            SkipReason::Nothing => "nothing",
-            SkipReason::Error => "error",
-            SkipReason::Failed => "failed",
-        }
-    }
-}
-
-/// Why a gatherer answered with no context: the reason, and for
-/// [`SkipReason::Error`] (or a deadline that met unreadable repositories),
-/// the text of what failed, which the journal keeps as `gather_error`. The text travels beside the reason so that the reason
-/// stays `Copy`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Skip {
-    pub(crate) why: SkipReason,
-    /// Built only through [`Skip::from_parts`], which bounds it.
-    pub(crate) error: Option<String>,
-}
-
-/// The longest `gather_error` a journal line keeps: git's stderr can run
-/// long, and one line is one write.
-pub const GATHER_ERROR_MAX: usize = 512;
-
-impl Skip {
-    /// A [`SkipReason::Error`] carrying what failed.
-    pub fn error(text: impl Into<String>) -> Self {
-        Skip::from_parts(SkipReason::Error, Some(text.into()))
-    }
-
-    /// A skip with its text cut to [`GATHER_ERROR_MAX`] bytes, on a char
-    /// boundary, ending `…` when cut.
-    pub fn from_parts(why: SkipReason, error: Option<String>) -> Self {
-        let error = error.map(|mut text| {
-            if text.len() > GATHER_ERROR_MAX {
-                let mut end = GATHER_ERROR_MAX;
-                while !text.is_char_boundary(end) {
-                    end -= 1;
-                }
-                text.truncate(end);
-                text.push('…');
-            }
-            text
-        });
-        Skip { why, error }
-    }
-}
-
-impl From<SkipReason> for Skip {
-    fn from(why: SkipReason) -> Self {
-        Skip { why, error: None }
-    }
-}
-
 /// The record of one gather, for the journal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Gather {
@@ -151,36 +82,6 @@ pub enum Gather {
         elapsed: Duration,
     },
 }
-
-/// What a gather outside a repository covered: the child repositories read
-/// in time and those not.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Coverage {
-    pub read: usize,
-    pub unread: usize,
-}
-
-/// What a gatherer returns: the context text, and its coverage when it
-/// read several repositories.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Gathered {
-    pub text: String,
-    pub coverage: Option<Coverage>,
-}
-
-impl From<String> for Gathered {
-    fn from(text: String) -> Self {
-        Gathered {
-            text,
-            coverage: None,
-        }
-    }
-}
-
-/// The name of the gather thread, whose panics stay silent. Resume's
-/// per-repository readers reuse the name on purpose, so their panics stay
-/// silent too.
-pub(super) const GATHER_THREAD_NAME: &str = "relais-hook-gather";
 
 /// Keep a panic on a gather thread off stderr: on the gather thread itself,
 /// on resume's per-repository readers (which share its name), and on the
@@ -853,6 +754,7 @@ fn open_owner_only(path: &Path) -> std::io::Result<std::fs::File> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hook::gather::GATHER_ERROR_MAX;
 
     /// The claim passes through `LocalState`, as the CLI builds them on a
     /// machine with no `shared_state` key.
