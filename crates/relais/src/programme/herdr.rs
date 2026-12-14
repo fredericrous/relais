@@ -562,27 +562,31 @@ fn take_pending_with(watch_dir: &Path, now: i64, after_claim: impl FnOnce()) -> 
                     .is_none_or(|claimed| now - claimed >= CLAIM_STALE)
         })
         .collect();
-    for (n, path) in candidates.into_iter().enumerate() {
+    for path in candidates {
         // A stale leftover is claimed by a rename only one take wins, before
         // it is read: two takes meeting the same file never both read it.
         let path = if path == mine {
             path
         } else {
+            // The counter is process-wide: two takes of one process never
+            // name an adopted file alike.
+            static ADOPTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let n = ADOPTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let adopted = watch_dir.join(format!("{TAKING}{now}.{}.{n}", std::process::id()));
+            // A missing file means another take won the rename. Any other
+            // error leaves the file for the next take, as an unreadable one.
             if std::fs::rename(&path, &adopted).is_err() {
                 continue;
             }
             adopted
         };
-        match std::fs::read_to_string(&path) {
-            Ok(read) => {
-                text.push_str(&read);
-                if !text.ends_with('\n') {
-                    text.push('\n');
-                }
-                let _ = std::fs::remove_file(&path);
+        // A file that cannot be read stays for the next take.
+        if let Ok(read) = std::fs::read_to_string(&path) {
+            text.push_str(&read);
+            if !text.ends_with('\n') {
+                text.push('\n');
             }
-            Err(_) => {}
+            let _ = std::fs::remove_file(&path);
         }
     }
     let mut all: Vec<Pending> = text
@@ -787,7 +791,12 @@ mod tests {
         )
         .expect("mv");
         assert_eq!(take_pending(&dir, 1_000_000).len(), 1);
-        assert!(take_pending(&dir, 1_000_000).is_empty());
+        let left: Vec<_> = std::fs::read_dir(&*dir)
+            .expect("ls")
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
     }
 
     #[test]
