@@ -1755,6 +1755,7 @@ mod slots {
             ceiling: Duration::MAX,
         };
         let mut joined_at: Option<usize> = None;
+        let mut last_real: Option<(usize, Option<String>)> = None;
         let mut beat_warned = false;
         // The line's stall clock is the sleeper's: real time in a run, the
         // test's own clock in a test (f11).
@@ -1766,8 +1767,9 @@ mod slots {
             |step| {
                 let (position, behind) = match (step, joined_at) {
                     (Pause::Waiting(queued), _) => {
-                        joined_at = Some(queued.position);
-                        (queued.position, behind(queued))
+                        let told = placed(queued, &mut last_real);
+                        joined_at = Some(told.0);
+                        told
                     }
                     (Pause::Retrying { .. }, Some(position)) => (position, None),
                     // Not joined yet: the slots cannot be used, said once.
@@ -1902,6 +1904,26 @@ mod slots {
     /// ceiling, and a cancel ends no line.
     fn end_of(stop: &LeaseStop) -> Option<greenharness_slots::WaitEnd> {
         matches!(stop, LeaseStop::Exhausted(_)).then_some(greenharness_slots::WaitEnd::Ceiling)
+    }
+
+    /// The place the pane is told for one poll. A poll that missed the
+    /// admission lock reads an empty queue (`waiting` 0; a real one counts
+    /// this waiter): it is no place, so the last real one is told again
+    /// (f156). Before any real place, the placeholder is all there is.
+    pub(super) fn placed(
+        queued: &greenharness_slots::Queue,
+        last_real: &mut Option<(usize, Option<String>)>,
+    ) -> (usize, Option<String>) {
+        if queued.waiting == 0 {
+            if let Some(real) = last_real.as_ref() {
+                return real.clone();
+            }
+        }
+        let now = (queued.position, behind(queued));
+        if queued.waiting > 0 {
+            *last_real = Some(now.clone());
+        }
+        now
     }
 
     /// `relais: cargo test (amont-wt-x, 4m), 1 unrecorded`, or nothing when
