@@ -5,6 +5,7 @@ use super::ctx::load_contract;
 use super::ctx::load_repo_policy;
 use super::ctx::machine_of;
 use super::ctx::open_ledger;
+use super::ctx::out_line;
 use super::ctx::price_table_of;
 use super::ctx::pricing_refusals;
 use super::ctx::resolve_task_override;
@@ -646,18 +647,18 @@ pub(crate) fn run_command(
     }
     let result = match &outcome.terminal {
         Terminal::Accepted(receipt) => {
-            println!("accepted: {}", receipt.candidate_sha);
-            println!("receipt: {}/receipt.json", run_dir.display());
-            println!(
+            out_line!("accepted: {}", receipt.candidate_sha);
+            out_line!("receipt: {}/receipt.json", run_dir.display());
+            out_line!(
                 "patch:   {}/candidate-{}.patch",
                 run_dir.display(),
                 receipt.attempts
             );
-            println!(
+            out_line!(
                 "cost:    {}",
                 report::cost_line(receipt.cost, receipt.cost_completeness)
             );
-            println!("run:     {}", outcome.run_id());
+            out_line!("run:     {}", outcome.run_id());
             if let Some(line) = greenlift_verify::verify::unreviewed_test_edits_line(
                 &receipt.verification.verification_inputs_changed,
                 receipt.review.reviewed(),

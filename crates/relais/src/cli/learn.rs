@@ -1,3 +1,4 @@
+// holds-until: 2027-01-14 — 30-day growth over the greenspotter-size limit of 200 lines, until the window passes the learning-cycle additions
 //! The learning commands: the registry, datasets, training, promotion,
 //! rollback, export and import, and the learning envelope.
 
@@ -6,6 +7,8 @@ use super::ctx::default_repo_policy;
 use super::ctx::load_machine;
 use super::ctx::load_repo_policy;
 use super::ctx::open_ledger;
+use super::ctx::out_line;
+use super::ctx::out_text;
 use super::ctx::print_document;
 use super::ctx::registry;
 use super::decision_record::print_error_object;
@@ -133,6 +136,7 @@ pub(crate) fn latest_dataset() -> Result<greenlift_routing::learn::dataset::Data
     })
 }
 
+// holds-until: 2027-01-14 — function length over the greenspotter-size limit of 100 lines, until this function is split into one helper per output section
 pub(crate) fn dataset_build_command() -> Result<CliOutcome, CliError> {
     let (_, repo) = load_repo_policy()?;
     let ledger = open_ledger()?;
@@ -180,14 +184,16 @@ pub(crate) fn dataset_build_command() -> Result<CliOutcome, CliError> {
     ));
     let serialized = operational(serde_json::to_string_pretty(&dataset), "dataset build")?;
     operational(std::fs::write(&path, serialized), "dataset build")?;
-    println!(
+    out_line!(
         "dataset: {} (fingerprint {})",
         path.display(),
         dataset.fingerprint
     );
-    println!(
+    out_line!(
         "records: {} ({} accepted-without-escalation, {} not)",
-        distribution.records, distribution.accepted_without_escalation, distribution.other
+        distribution.records,
+        distribution.accepted_without_escalation,
+        distribution.other
     );
     let count_of = |source| {
         dataset
@@ -200,7 +206,7 @@ pub(crate) fn dataset_build_command() -> Result<CliOutcome, CliError> {
         count_of(greenlift_routing::learn::features::LabelSource::PersonSalvageContained);
     let by_orchestrator =
         count_of(greenlift_routing::learn::features::LabelSource::OrchestratorSalvageContained);
-    println!(
+    out_line!(
         "label sources: runner {}, person_salvage_contained {by_person}, \
          orchestrator_salvage_contained {by_orchestrator}",
         dataset.records.len() - by_person - by_orchestrator
@@ -212,26 +218,27 @@ pub(crate) fn dataset_build_command() -> Result<CliOutcome, CliError> {
             .filter(|record| record.origin == origin)
             .count()
     };
-    println!(
+    out_line!(
         "examples by origin: live {}, replay {}",
         origin_count(greenlift_routing::learn::features::Origin::Live),
         origin_count(greenlift_routing::learn::features::Origin::Replay)
     );
     for line in dataset.counterfactual_gap.render_lines() {
-        println!("{line}");
+        out_line!("{line}");
     }
-    println!("{}", reverts.summary());
+    out_line!("{}", reverts.summary());
     for line in reverts.unknown_lines() {
         eprintln!("{line}");
     }
-    println!(
+    out_line!(
         "salvage containment backfill: {} computed, {} unreachable (left unknown, excluded)",
-        backfill.recorded, backfill.unreachable
+        backfill.recorded,
+        backfill.unreachable
     );
     for (reason, count) in &backfill.unreachable_reasons {
-        println!("  unreachable x{count}: {reason}");
+        out_line!("  unreachable x{count}: {reason}");
     }
-    println!("coverage: {}", {
+    out_line!("coverage: {}", {
         let mut coverage: std::collections::BTreeMap<String, usize> =
             std::collections::BTreeMap::new();
         for record in &dataset.records {
@@ -246,11 +253,11 @@ pub(crate) fn dataset_build_command() -> Result<CliOutcome, CliError> {
             .join(", ")
     });
     if dataset.exclusions.is_empty() {
-        println!("exclusions: none");
+        out_line!("exclusions: none");
     } else {
-        println!("exclusions ({}):", dataset.exclusions.len());
+        out_line!("exclusions ({}):", dataset.exclusions.len());
         for exclusion in dataset.exclusions.iter().take(20) {
-            println!("  {exclusion}");
+            out_line!("  {exclusion}");
         }
     }
     Ok(CliOutcome::Accepted)
@@ -274,7 +281,7 @@ pub(crate) fn train_command() -> Result<CliOutcome, CliError> {
         min_supported_test_records: routing.min_supported_test_records,
         max_abstention_rate: routing.max_abstention_rate,
     };
-    println!(
+    out_line!(
         "training on {} record(s) (seed {})",
         dataset.records.len(),
         settings.solver.seed
@@ -322,12 +329,12 @@ pub(crate) fn train_command() -> Result<CliOutcome, CliError> {
     };
     let reg = registry()?;
     operational(reg.store(&artifact), "train")?;
-    print!("{}", outcome.report.render());
-    println!("candidate artifact: {artifact_id}");
+    out_text!("{}", outcome.report.render());
+    out_line!("candidate artifact: {artifact_id}");
     if outcome.report.gates.gates_passed {
-        println!("`relais promote {artifact_id}` activates it (rollback is immediate)");
+        out_line!("`relais promote {artifact_id}` activates it (rollback is immediate)");
     } else {
-        println!("gates failed; promote will refuse this artifact");
+        out_line!("gates failed; promote will refuse this artifact");
     }
     Ok(CliOutcome::Accepted)
 }
@@ -358,11 +365,12 @@ pub(crate) fn evaluate_command(artifact_id: &str) -> Result<CliOutcome, CliError
                 return Ok(CliOutcome::InvalidInput);
             }
         };
-    print!("{}", report.render());
-    println!("dataset fingerprint: {}", artifact.dataset_fingerprint);
-    println!(
+    out_text!("{}", report.render());
+    out_line!("dataset fingerprint: {}", artifact.dataset_fingerprint);
+    out_line!(
         "trained at: {} with relais {}",
-        artifact.trained_at, artifact.relais_version
+        artifact.trained_at,
+        artifact.relais_version
     );
     let failures = report.gates.failures();
     if failures.is_empty() {
@@ -400,7 +408,7 @@ pub(crate) fn promote_command(artifact_id: &str) -> Result<CliOutcome, CliError>
     });
     match swapped {
         Ok(()) => {
-            println!(
+            out_line!(
                 "promoted {artifact_id}; the previous artifact stays for `relais promote` rollback"
             );
             Ok(CliOutcome::Accepted)
@@ -506,7 +514,7 @@ impl CycleOut {
     pub(crate) fn say(&mut self, line: &str) {
         match &mut self.log {
             Some(log) => log.line(line),
-            None => println!("{line}"),
+            None => out_line!("{line}"),
         }
     }
 
@@ -550,7 +558,7 @@ impl CycleOut {
                         "{} {line}",
                         chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
                     )),
-                    None => println!("{line}"),
+                    None => out_line!("{line}"),
                 }
                 CliOutcome::Accepted
             }
@@ -611,6 +619,7 @@ impl Drop for TrainingGuard {
     }
 }
 
+// holds-until: 2027-01-14 — function length over the greenspotter-size limit of 100 lines, until this function is split into one helper per output section
 /// `relais learn cycle [--if-due] [--json] [--log <path>] [-q]` (SPEC §17).
 ///
 /// Order matters: the Training lease comes first, before the due check and
@@ -875,7 +884,7 @@ pub(crate) fn learn_last_command(json: bool) -> Result<CliOutcome, CliError> {
         print_document(&serde_json::json!({ "schema": 1, "last": last }))?;
     } else {
         match last {
-            Some(row) => println!(
+            Some(row) => out_line!(
                 "{} {}{}",
                 row.started_at,
                 row.action.as_str(),
@@ -883,7 +892,7 @@ pub(crate) fn learn_last_command(json: bool) -> Result<CliOutcome, CliError> {
                     .map(|id| format!(" {id}"))
                     .unwrap_or_default()
             ),
-            None => println!("no learning cycle has run yet"),
+            None => out_line!("no learning cycle has run yet"),
         }
     }
     Ok(CliOutcome::Accepted)
@@ -1234,7 +1243,7 @@ pub(crate) fn judge_trial_command(
         }
     };
     if json {
-        println!(
+        out_line!(
             "{}",
             serde_json::json!({
                 "trial_id": trial_id,
@@ -1245,12 +1254,12 @@ pub(crate) fn judge_trial_command(
             })
         );
     } else if already {
-        println!(
+        out_line!(
             "relais dataset judge-trial: trial {trial_id} is already judged {}; nothing changed",
             truth.verdict.as_str()
         );
     } else {
-        println!(
+        out_line!(
             "relais dataset judge-trial: trial {trial_id} judged {} at {}",
             truth.verdict.as_str(),
             truth.at
@@ -1286,7 +1295,7 @@ pub(crate) fn rollback_command(json: bool) -> Result<CliOutcome, CliError> {
             if json {
                 print_document(&serde_json::json!({ "schema": 1, "rolled_back": rolled }))?;
             } else {
-                println!("rolled back {} to {}", rolled.from, rolled.to);
+                out_line!("rolled back {} to {}", rolled.from, rolled.to);
             }
             Ok(CliOutcome::Accepted)
         }

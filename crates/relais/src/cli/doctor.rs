@@ -2,6 +2,8 @@
 
 use super::ctx::load_repo_policy;
 use super::ctx::machine_of;
+use super::ctx::out_line;
+use super::ctx::out_text;
 use super::ctx::print_document;
 use super::ctx::project_dir;
 use super::decision_record::write_object;
@@ -300,7 +302,7 @@ pub(crate) fn doctor_command(json: bool) -> Result<CliOutcome, CliError> {
             integration,
         })?;
     } else {
-        print!("{}", report.render());
+        out_text!("{}", report.render());
     }
     match report.failed() {
         true => Ok(CliOutcome::Blocked),
@@ -311,7 +313,7 @@ pub(crate) fn doctor_command(json: bool) -> Result<CliOutcome, CliError> {
 /// `relais doctor --effort-template`: just the block to paste.
 pub(crate) fn doctor_effort_template_command() -> Result<CliOutcome, CliError> {
     let (_, policy) = load_repo_policy()?;
-    print!("{}", doctor::effort_template_for(&policy));
+    out_text!("{}", doctor::effort_template_for(&policy));
     Ok(CliOutcome::Accepted)
 }
 
@@ -404,7 +406,7 @@ pub(crate) fn init_command() -> Result<CliOutcome, CliError> {
     let path = project_dir()?.join("relais.toml");
     match greenlift_verify::repo::write_init_template(&path) {
         Ok(true) => {
-            println!("{}", init_written_hint(&path));
+            out_line!("{}", init_written_hint(&path));
             Ok(CliOutcome::Accepted)
         }
         Ok(false) => {
@@ -479,7 +481,7 @@ pub(crate) fn init_detect_command(
             )?;
         } else {
             for line in skipped_lines(&proposal) {
-                println!("{line}");
+                out_line!("{line}");
             }
         }
         eprintln!(
@@ -514,7 +516,7 @@ pub(crate) fn init_detect_command(
         )?;
     } else {
         for line in proposal_lines(&proposal) {
-            println!("{line}");
+            out_line!("{line}");
         }
     }
     if write {

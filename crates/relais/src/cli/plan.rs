@@ -4,6 +4,8 @@ use super::ctx::load_contract;
 use super::ctx::load_machine;
 use super::ctx::load_repo_policy;
 use super::ctx::open_ledger;
+use super::ctx::out_line;
+use super::ctx::out_text;
 use super::ctx::resolve_task_override;
 use super::learn::harness_identity;
 use super::learn::learned_registry;
@@ -166,13 +168,14 @@ pub(crate) fn plan_json(
             })
             .collect::<Vec<_>>(),
     });
-    println!(
+    out_line!(
         "{}",
         serde_json::to_string_pretty(&value).expect("a plan decision serializes")
     );
     Ok(outcome)
 }
 
+// holds-until: 2027-01-14 — function length over the greenspotter-size limit of 100 lines, until this function is split into one helper per output section
 pub(crate) fn plan_command(
     task: &Path,
     revise: Option<&str>,
@@ -363,23 +366,25 @@ pub(crate) fn plan_command(
         );
     }
     let session = relais::coordinator::resolve_session();
-    println!("contract hash: {}", contract.hash());
-    println!("policy hash: {}", authority.authority_hash);
-    println!("repository: {repo_identity}");
-    println!("base: {} ({})", base_sha, contract.base_ref);
+    out_line!("contract hash: {}", contract.hash());
+    out_line!("policy hash: {}", authority.authority_hash);
+    out_line!("repository: {repo_identity}");
+    out_line!("base: {} ({})", base_sha, contract.base_ref);
     for gone in &skipped {
-        println!("holdout {} skipped: store unreachable", gone.name);
+        out_line!("holdout {} skipped: store unreachable", gone.name);
     }
     for attachment in &attached {
         if let Some(matched) = &attachment.matched {
-            println!(
+            out_line!(
                 "holdout {} attached: task type {}, path {}",
-                attachment.name, matched.task_type, matched.path
+                attachment.name,
+                matched.task_type,
+                matched.path
             );
             if let Some(state) = confirmations.get(&attachment.name).filter(|state| {
                 **state != greenlift_admission::holdout::ConfirmationState::Confirmed
             }) {
-                println!(
+                out_line!(
                     "holdout {} unconfirmed ({}): skipped until `relais trust holdouts` accepts it",
                     attachment.name,
                     state.as_str()
@@ -409,17 +414,17 @@ pub(crate) fn plan_command(
     }
     match authority.trust_status {
         greenlift_policy::policy::TrustStatus::Repository => {
-            println!(
+            out_line!(
                 "trust grant: repository {} (in machine.toml)",
                 greenlift_policy::policy::repo_key(&repo_identity)
             );
         }
         greenlift_policy::policy::TrustStatus::LegacyExact => {
-            println!("trust grant: {} (in machine.toml)", authority.grant_key);
+            out_line!("trust grant: {} (in machine.toml)", authority.grant_key);
         }
         greenlift_policy::policy::TrustStatus::Missing
         | greenlift_policy::policy::TrustStatus::BypassSession => {
-            println!(
+            out_line!(
                 "{}",
                 missing_grant_text(&authority.grant_key, &repo_identity)?
             );
@@ -436,7 +441,7 @@ pub(crate) fn plan_command(
     }
     match &decision {
         route::Routed::Route(routed) => {
-            print!("{}", routed.explain());
+            out_text!("{}", routed.explain());
             // Stderr, like the other advisories: the route line and the
             // ladder on stdout are unchanged by holding the effort.
             for model in routed.ladder.held() {
@@ -450,7 +455,7 @@ pub(crate) fn plan_command(
                 &contract,
                 task_override,
             )? {
-                println!("{line}");
+                out_line!("{line}");
             }
             Ok(CliOutcome::Accepted)
         }
@@ -458,7 +463,7 @@ pub(crate) fn plan_command(
             // `explain` already lists every blocker with its code; this
             // used to print them a second time on stderr, so a plan
             // blocked by one thing reported it twice.
-            print!("{}", blocked.explain());
+            out_text!("{}", blocked.explain());
             Ok(CliOutcome::Blocked)
         }
     }

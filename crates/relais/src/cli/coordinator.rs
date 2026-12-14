@@ -1,6 +1,7 @@
 //! `relais coordinator` and `relais quiet`.
 
 use super::ctx::open_ledger;
+use super::ctx::out_line;
 use super::ctx::print_document;
 use super::native::await_cancel;
 use super::native::cancel_standing;
@@ -41,6 +42,7 @@ pub(crate) enum CoordinatorStatusDocument {
     },
 }
 
+// holds-until: 2027-01-14 — function length over the greenspotter-size limit of 100 lines, until this function is split into one helper per output section
 pub(crate) fn coordinator_status_command(
     socket: &Path,
     json: bool,
@@ -87,7 +89,7 @@ pub(crate) fn coordinator_status_command(
                     cause: e.to_string(),
                 })?;
             } else {
-                println!(
+                out_line!(
                     "no coordinator is serving this user ({socket_text}); one starts on the \
                      first managed dispatch ({e})"
                 );
@@ -95,7 +97,7 @@ pub(crate) fn coordinator_status_command(
                 // daemon answering, a hook under `carry_on` refuses
                 // nothing — and saying nothing here is how that went
                 // unnoticed until it was measured.
-                println!(
+                out_line!(
                     "{}",
                     greenlift_admission::admission::enforcement_line(
                         greenlift_admission::admission::Enforcement::Observed,
@@ -113,8 +115,8 @@ pub(crate) fn coordinator_status_command(
         })?;
         return Ok(CliOutcome::Accepted);
     }
-    println!("coordinator: {socket_text}");
-    println!(
+    out_line!("coordinator: {socket_text}");
+    out_line!(
         "limits: agents {} (per session {}), heavy {}, training {}, depth {}, per run {}",
         opt(snapshot.limits.max_active_agents),
         opt(snapshot.limits.max_active_agents_per_session),
@@ -123,7 +125,7 @@ pub(crate) fn coordinator_status_command(
         opt(snapshot.limits.max_agent_depth),
         opt(snapshot.limits.max_agents_per_run),
     );
-    println!(
+    out_line!(
         "active: {} | waiting parents: {} | queued: {} | stale leases: {} | over cap: {}",
         snapshot
             .active_by_class
@@ -136,9 +138,9 @@ pub(crate) fn coordinator_status_command(
         snapshot.stale_leases,
         snapshot.over_admitted
     );
-    println!("sessions: {}", snapshot.sessions.join(", "));
+    out_line!("sessions: {}", snapshot.sessions.join(", "));
     if snapshot.adopted_pre_migration > 0 {
-        println!(
+        out_line!(
             "adopted from a pre-migration ledger row: {} — session and reservation are real, \
              parent and depth are unrecorded and enforced as root/zero",
             snapshot.adopted_pre_migration
@@ -148,22 +150,23 @@ pub(crate) fn coordinator_status_command(
         // How old the liveness check behind each binding is: the window
         // in which the OS could have recycled the number cannot be
         // closed, so it is shown (SPEC §23, C6).
-        println!("bound processes:");
+        out_line!("bound processes:");
         for (dispatch, bound) in &snapshot.bound_processes {
-            println!(
+            out_line!(
                 "  {dispatch} -> pid {} (checked alive {}s ago)",
-                bound.pid, bound.bound_for_secs
+                bound.pid,
+                bound.bound_for_secs
             );
         }
     }
     if !snapshot.write_leases.is_empty() {
-        println!("write leases:");
+        out_line!("write leases:");
         for (worktree, holder) in &snapshot.write_leases {
-            println!("  {worktree} <- {holder}");
+            out_line!("  {worktree} <- {holder}");
         }
     }
     for (run_id, run) in &snapshot.runs {
-        println!(
+        out_line!(
             "  {run_id} [{}] active {} waiting {} queued {} admitted {} | budget {} reserved {} settled {}{}{}",
             run.session_id,
             run.active,
@@ -183,7 +186,7 @@ pub(crate) fn coordinator_status_command(
             if run.cancelled { " CANCELLED" } else { "" }
         );
     }
-    println!(
+    out_line!(
         "{}",
         greenlift_admission::admission::enforcement_line(
             // This snapshot came back, so a coordinator is serving and
@@ -211,6 +214,7 @@ pub(crate) fn quiet_command(cmd: QuietCommand) -> Result<CliOutcome, CliError> {
     Ok(CliOutcome::Accepted)
 }
 
+// holds-until: 2027-01-14 — function length over the greenspotter-size limit of 100 lines, until this function is split into one helper per output section
 pub(crate) fn coordinator_command(cmd: CoordinatorCommand) -> Result<CliOutcome, CliError> {
     use relais::coordinator::{self, Request, Response};
     let socket = coordinator::socket_path().map_err(CliError::Home)?;
@@ -332,7 +336,7 @@ pub(crate) fn coordinator_command(cmd: CoordinatorCommand) -> Result<CliOutcome,
             let client = coordinator::Client::new(socket);
             match client.request(&request) {
                 Ok(Response::Cancelled { dispatches }) => {
-                    println!(
+                    out_line!(
                         "cancelled; {} bound worker process(es) signalled: {}",
                         dispatches.len(),
                         dispatches.join(", ")
@@ -360,7 +364,7 @@ pub(crate) fn coordinator_command(cmd: CoordinatorCommand) -> Result<CliOutcome,
                     // connection; a refused ping IS the daemon going
                     // away, which is what was asked for.
                     let _ = client.ping();
-                    println!("coordinator asked to stop");
+                    out_line!("coordinator asked to stop");
                     Ok(CliOutcome::Accepted)
                 }
                 Err(e) => {
@@ -383,11 +387,11 @@ pub(crate) fn finish_workerless_cancel(run_id: &str) -> Result<CliOutcome, CliEr
             Ok(CliOutcome::UnknownRun)
         }
         CancelStanding::Settled(line) => {
-            println!("{line}");
+            out_line!("{line}");
             Ok(CliOutcome::Accepted)
         }
         CancelStanding::Live { .. } => {
-            println!("{}", await_cancel(&ledger, &run)?);
+            out_line!("{}", await_cancel(&ledger, &run)?);
             Ok(CliOutcome::Accepted)
         }
     }

@@ -800,6 +800,55 @@ fn text_and_native_output_into_a_closed_pipe_exits_quietly() {
     }
 }
 
+/// f146: the text commands that moved from `println!` onto `out_line!`
+/// (`doctor`, `recipe`, `install`, `learn`, `orchestrator`, `coordinator`) end quietly into a
+/// closed pipe: the exit code is the one the same command has on a normal
+/// stdout, and stderr holds no panic. `install --claude` only previews and
+/// `orchestrator start` is a no-op when nothing is stopped: no side effect.
+/// `coordinator status` reports that none serves. `plan`, `replay` and `run`
+/// need a task contract; they share the same macros.
+#[test]
+fn moved_text_commands_into_a_closed_pipe_keep_their_exit() {
+    let scratch = Scratch::with_machine_toml("shared-state-moved-pipe", "schema_version = 1\n");
+    for args in [
+        &["doctor"][..],
+        &["recipe", "list"][..],
+        &["install", "--claude"][..],
+        &["learn", "last"][..],
+        &["orchestrator", "start"][..],
+        &["coordinator", "status"][..],
+    ] {
+        // The control: some stdout, so the closed pipe below gets a write and
+        // the run exercises the quiet path. Its exit is the command's own
+        // (`doctor` exits 3 on a host without `claude` or the integrations),
+        // never a panic.
+        let control = scratch
+            .command_in(BIN, &repo_root())
+            .args(args)
+            .output()
+            .expect("relais runs");
+        assert_ne!(control.status.code(), Some(101), "{args:?}: {control:?}");
+        assert!(!control.stdout.is_empty(), "{args:?}: {control:?}");
+        let (reader, writer) = std::io::pipe().expect("a pipe");
+        drop(reader);
+        let out = scratch
+            .command_in(BIN, &repo_root())
+            .args(args)
+            .stdout(Stdio::from(writer))
+            .stderr(Stdio::piped())
+            .output()
+            .expect("relais runs");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            out.status.code(),
+            control.status.code(),
+            "{args:?}: {stderr}"
+        );
+        assert!(!stderr.contains("panicked"), "{args:?}: {stderr}");
+        assert!(!stderr.contains("writing stdout"), "{args:?}: {stderr}");
+    }
+}
+
 /// f125: a stdout that fails for a reason other than a closed pipe (ENOSPC on
 /// `/dev/full`) says so once on stderr and turns an otherwise-0 exit into 1.
 #[cfg(target_os = "linux")]
@@ -815,6 +864,9 @@ fn a_full_stdout_exits_one_with_one_stderr_line() {
             "/nonexistent/relais-f109/ledger.jsonl",
         ][..],
         &["resume", "--prune-runs"][..],
+        // f146: two of the text commands moved onto `out_line!`.
+        &["recipe", "list"][..],
+        &["learn", "last"][..],
     ] {
         let full = std::fs::OpenOptions::new()
             .write(true)

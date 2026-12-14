@@ -2,6 +2,8 @@
 
 use super::ctx::load_repo_policy;
 use super::ctx::open_ledger;
+use super::ctx::out_line;
+use super::ctx::out_text;
 use super::ctx::tuning_bounds;
 use super::outcome::operational;
 use super::outcome::CliError;
@@ -45,11 +47,11 @@ pub(crate) fn scope_label(scope_within: &[String]) -> String {
 pub(crate) fn recipe_list_command() -> Result<CliOutcome, CliError> {
     let (_root, policy) = load_repo_policy()?;
     if policy.recipes.is_empty() {
-        println!("relais.toml declares no recipes");
+        out_line!("relais.toml declares no recipes");
         return Ok(CliOutcome::Accepted);
     }
     for recipe in &policy.recipes {
-        println!(
+        out_line!(
             "{name}\trevision={revision}\tenabled={enabled}\ttier={tier}\tkind={kind}\t\
              scope={scope}\trecipe_id={id}",
             name = recipe.name,
@@ -85,7 +87,7 @@ pub(crate) fn recipe_show_command(name: &str) -> Result<CliOutcome, CliError> {
     }
     revisions.sort_by_key(|r| r.revision);
     for recipe in revisions {
-        println!(
+        out_line!(
             "{name} revision {revision} (recipe_id={id}, enabled={enabled}, tier={tier}, \
              kind={kind}, scope={scope})",
             name = recipe.name,
@@ -102,7 +104,7 @@ pub(crate) fn recipe_show_command(name: &str) -> Result<CliOutcome, CliError> {
         // here rather than left implicit, so this command cannot be read
         // as saying those blocks take effect.
         if let Some(models) = &recipe.models {
-            println!(
+            out_line!(
                 "  models: {}",
                 serde_json::to_string(models).unwrap_or_default()
             );
@@ -131,7 +133,7 @@ pub(crate) fn recipe_show_command(name: &str) -> Result<CliOutcome, CliError> {
             ),
         ] {
             if let Some(json) = json {
-                println!("  {label}: {json} — DECLARED AND HASHED, NOT YET READ by routing");
+                out_line!("  {label}: {json} — DECLARED AND HASHED, NOT YET READ by routing");
             }
         }
     }
@@ -282,24 +284,24 @@ pub(crate) fn recipe_diff_command(candidate_path: &Path) -> Result<CliOutcome, C
                     continue;
                 }
                 any_difference = true;
-                println!("{name} revision {revision}:");
+                out_line!("{name} revision {revision}:");
                 for (field, before_json, after_json) in diffs {
-                    println!("  {field}: {before_json} -> {after_json}");
+                    out_line!("  {field}: {before_json} -> {after_json}");
                 }
             }
             (None, Some(_)) => {
                 any_difference = true;
-                println!("{name} revision {revision}: only in the candidate");
+                out_line!("{name} revision {revision}: only in the candidate");
             }
             (Some(_), None) => {
                 any_difference = true;
-                println!("{name} revision {revision}: only in the repository");
+                out_line!("{name} revision {revision}: only in the repository");
             }
             (None, None) => unreachable!("every key comes from one side or the other"),
         }
     }
     if !any_difference {
-        println!("no differences between the repository's recipes and the candidate's");
+        out_line!("no differences between the repository's recipes and the candidate's");
     }
 
     let bounds = tuning_bounds(&incumbent);
@@ -309,13 +311,13 @@ pub(crate) fn recipe_diff_command(candidate_path: &Path) -> Result<CliOutcome, C
         &bounds,
         route::CandidateAdmission::Promote,
     ) {
-        Ok(_) => println!(
+        Ok(_) => out_line!(
             "admissible: route::validate_candidate would ADMIT this candidate — admissible is \
              not approved: it runs only under the repository's grant, or a legacy grant for \
              its exact hash, and nothing here grants, \
              replays, evaluates or writes anything"
         ),
-        Err(rejection) => println!(
+        Err(rejection) => out_line!(
             "not admissible: route::validate_candidate would REJECT this candidate: \
              {rejection} — admissible is not approved either way: nothing here grants, \
              replays, evaluates or writes anything"
@@ -488,7 +490,7 @@ pub(crate) fn recipe_evaluate_command(candidate_path: &Path) -> Result<CliOutcom
         ),
         "recipe evaluate",
     )?;
-    print!("{}", report.render());
+    out_text!("{}", report.render());
     Ok(CliOutcome::Accepted)
 }
 
@@ -549,17 +551,17 @@ pub(crate) fn present_amendment(
     let path = root.join("relais.toml");
     let subject = path.display().to_string();
     let fragment = amendment.fragment(&subject).map_err(CliError::Amend)?;
-    println!("recipe revision(s) to append to {subject}:\n\n{fragment}");
+    out_line!("recipe revision(s) to append to {subject}:\n\n{fragment}");
     let resulting = amendment.resulting_policy(incumbent);
     let authority_hash = resulting.authority_hash();
     let repo_identity = greenlift_verify::repo::identity(root);
-    println!(
+    out_line!(
         "policy hash after this change: {authority_hash}\n{}",
         missing_grant_text(&grant_key(&authority_hash, &repo_identity), &repo_identity)?
     );
     match mode {
         AmendMode::Print => {
-            println!("nothing was written; re-run with --write to append the fragment");
+            out_line!("nothing was written; re-run with --write to append the fragment");
         }
         AmendMode::Write => {
             let existing = std::fs::read_to_string(&path).map_err(|cause| CliError::Read {
@@ -580,7 +582,7 @@ pub(crate) fn present_amendment(
                 .open(&path)
                 .map_err(append_failed)?;
             std::io::Write::write_all(&mut file, appendix.as_bytes()).map_err(append_failed)?;
-            println!(
+            out_line!(
                 "appended to {subject}; no trust grant was issued, so the next `relais plan` \
                  reports missing_trust_grant until the block above is pasted into machine.toml"
             );
@@ -658,16 +660,16 @@ pub(crate) fn recipe_promote_command(
         &subject,
     )
     .map_err(CliError::Amend)?;
-    println!("evaluation this rests on:");
-    print!("{}", report.render_evidence());
-    println!();
+    out_line!("evaluation this rests on:");
+    out_text!("{}", report.render_evidence());
+    out_line!();
     let outcome = present_amendment(&root, &incumbent, &amendment, mode)?;
     match mode {
         AmendMode::Print => {}
         AmendMode::Write => {
             operational(typed_gate::record(&ledger, &gate), "recipe promote")?;
             for authorisation in &gate.authorisations {
-                println!(
+                out_line!(
                     "recorded in the ledger: {} revision {} ({}) was authorised by {} trials",
                     authorisation.name,
                     authorisation.revision,
