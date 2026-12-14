@@ -48,7 +48,7 @@ No change to the warning text or to `run_disk_full`.
 
 ## Code review
 
-- relais: backend, lang:rust (unix, tui left out: no output change)
+- relais: none — one private pure helper and two unit tests; implementation-review approved (backend and rust profile reviews also ran, approve)
 
 ## Full reviews (reference)
 
