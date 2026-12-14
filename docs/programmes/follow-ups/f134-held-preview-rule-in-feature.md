@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -30,3 +30,9 @@ A Rule in `features/work-programme-tickets.md` saying that a drive relaunches,
 once per ticket, a `HELD` whose reason names a preview on a branch with no plan
 naming the ticket, and that a held preview with a plan naming the ticket is
 held as before. The features check passes with the Rule in place.
+
+## Resolution
+
+gist: `features/work-programme-tickets.md` now has a Rule that a drive relaunches, once per ticket, a preview `HELD` on a branch with no plan naming the ticket, and holds one with a plan as before.
+
+Plan: [docs/plans/2026-12-14-held-preview-rule-in-feature.md](../../plans/2026-12-14-held-preview-rule-in-feature.md).
