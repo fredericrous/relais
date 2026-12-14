@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f146-text-commands-quiet-stdout
 repos: [relais]
 adrs: []
@@ -62,5 +62,12 @@ The picture shows what a closed pipe and a full disk do to a text command before
 | Closed pipe | six commands (`coordinator status` added at review), reader dropped | exit equals the control run's, no `panicked` | `moved_text_commands_into_a_closed_pipe_keep_their_exit` ok: all exit 0, empty stderr; the v0 `relais recipe list` into a closed pipe exits 101 with `panicked`, the branch binary 0 |
 | No stray macro | `grep -nE '(^|[^e])print(ln)?!\(' ` on the nine files, lines above `#[cfg(test)]` only (`eprintln!` stays) | no line | no line |
 | Lint | `cargo clippy -p relais --all-targets -- -D warnings` | clean | clean |
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes, then Delta approve; fixed: full-disk row out of Verification (Linux CI test stays in Phase 1), waivers name their end; deliberate: lint row kept as a gate record; 90k+29k tokens, 72+26 s.
+- backend (sonnet): approve-with-changes, then Delta approve; fixed: `coordinator status` added to the closed-pipe test; remaining `println!` sites in other files filed as a follow-up; 37k+20k.
+- lang:rust (sonnet): approve-with-changes, then Delta approve; fixed: one `use` per item; deliberate: the two file-growth waivers stay, the size gate measured them; 42k+20k.
+- unix (sonnet), tui (sonnet): approve; 40k, 59k tokens.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=1bf6f2f92f91 -->
