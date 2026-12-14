@@ -491,6 +491,8 @@ pub struct Pending {
 /// The most skipped launches kept, and how long one waits for its pane.
 const PENDING_CAP: usize = 12;
 const PENDING_AGE: i64 = 24 * 3600;
+/// A queue claimed by a take: this prefix and the taker's pid.
+const TAKING: &str = "herdr-pending.taking.";
 
 fn pending_path(watch_dir: &Path) -> std::path::PathBuf {
     watch_dir.join("herdr-pending")
@@ -522,20 +524,35 @@ pub fn take_pending(watch_dir: &Path, now: i64) -> Vec<Pending> {
 /// [`take_pending`], running `after_claim` once the queue is renamed and
 /// before it is read: the point a concurrent append used to be lost at.
 fn take_pending_with(watch_dir: &Path, now: i64, after_claim: impl FnOnce()) -> Vec<Pending> {
-    let taking = watch_dir.join("herdr-pending.taking");
-    // A file a crashed take left behind is read too, first.
-    let mut text = std::fs::read_to_string(&taking).unwrap_or_default();
-    let claimed = std::fs::rename(pending_path(watch_dir), &taking).is_ok();
+    // Each take renames the queue to its own name, so two takes never
+    // replace one another's claim. A claim a crashed take left behind is read
+    // too; a file that cannot be read stays for the next take.
+    let mine = watch_dir.join(format!("{TAKING}{}", std::process::id()));
+    // holds-until: a lock shared with `queue_pending` (`LockFile`) replaces
+    // this. An append that opened the queue before the rename and writes after
+    // the read still lands in the claimed file and is lost; one `writeln`.
+    let _ = std::fs::rename(pending_path(watch_dir), &mine);
     after_claim();
-    if claimed {
-        if let Ok(fresh) = std::fs::read_to_string(&taking) {
-            if !text.is_empty() && !text.ends_with('\n') {
+    let mut text = String::new();
+    let leftovers = std::fs::read_dir(watch_dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with(TAKING))
+        });
+    for path in leftovers {
+        if let Ok(read) = std::fs::read_to_string(&path) {
+            text.push_str(&read);
+            if !text.ends_with('\n') {
                 text.push('\n');
             }
-            text.push_str(&fresh);
+            let _ = std::fs::remove_file(&path);
         }
     }
-    let _ = std::fs::remove_file(&taking);
     let mut all: Vec<Pending> = text
         .lines()
         .filter_map(|line| serde_json::from_str(line).ok())
@@ -689,8 +706,14 @@ mod tests {
     fn a_file_a_crashed_take_left_is_read_with_the_queue() {
         let dir = greenlift_core::test_support::temp_dir("pending-crash");
         queue_pending(&dir, &queued("old")).expect("queue");
-        std::fs::rename(dir.join("herdr-pending"), dir.join("herdr-pending.taking")).expect("mv");
-        queue_pending(&dir, &queued("new")).expect("queue");
+        std::fs::rename(
+            dir.join("herdr-pending"),
+            dir.join("herdr-pending.taking.1"),
+        )
+        .expect("mv");
+        let mut newer = queued("new");
+        newer.at += 1;
+        queue_pending(&dir, &newer).expect("queue");
         let panes: Vec<String> = take_pending(&dir, 1_000_000)
             .into_iter()
             .map(|e| e.pane)

@@ -16,9 +16,9 @@ ticket: relais:follow-ups/f142-herdr-take-pending-loses-concurrent-entry
 
 ## Plan
 
-1. `take_pending` renames `herdr-pending` to `herdr-pending.taking`, reads
+1. `take_pending` renames `herdr-pending` to a per-process `herdr-pending.taking.<pid>`, reads
    the renamed file and removes it. An entry appended after the rename lands
-   in a new queue file and is taken by the next tick. A `.taking` file left
+   in a new queue file and is taken by the next tick. A `.taking.*` file left
    by a crash is read first, so no entry is stranded.
 2. Residual window, accepted: an append that opened the file before the
    rename and writes after our read (one `writeln`, microseconds) still goes
