@@ -21,6 +21,7 @@
 
 pub mod decide;
 pub mod event;
+pub mod gather;
 pub mod pairing;
 pub mod respond;
 pub mod resume;

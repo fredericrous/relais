@@ -8,3 +8,9 @@ run = ["target/debug/relais"]
 # ADR-0089 code.size-signals: warn only. Defaults: ceiling 1000, growth 200 lines in 30 d,
 # function 100 lines, package group 300 lines.
 package_root = "crates/relais/src"
+
+# No [architecture] contract yet (ADR-0056). holds-until: 2027-03-31 — the
+# contract (only_in rusqlite and libc, cycles on) lands once
+# claude-plugin/hooks is acyclic: its 35 TypeScript cycle edges would fail
+# the cycle check, and general.no-disabled-safety rules out waiving them
+# (relais ports build PR 0b, decisions arch-dep-checks t14).

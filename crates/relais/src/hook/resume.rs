@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use chrono::NaiveDate;
 
-use super::respond::{Coverage, Gathered, Skip, SkipReason, GATHER_THREAD_NAME};
+use super::gather::{Coverage, Gathered, Skip, SkipReason, GATHER_THREAD_NAME};
 use crate::programme::claim::{self, Store};
 use crate::programme::frontier::{self, due_mark, format_age, Ready, ReadyRow};
 use crate::programme::gitgate::Gate;

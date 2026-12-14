@@ -16,13 +16,12 @@ use std::collections::BTreeMap;
 use super::claim::{held, Claim, ClaimRecord, Kind};
 pub use super::session_state::Marker;
 
-mod host;
 pub mod resume;
 pub mod roots;
-pub use host::{
-    probe_argv, read_registry, registry_dir, transcript_at, transcript_cwd, transcript_cwd_at,
-    transcript_last_tool, transcript_mtime, Registry, Transcripts, PGREP_BUDGET,
-    TRANSCRIPT_TAIL_BYTES,
+pub use super::host::{
+    is_uuid, probe_argv, read_registry, registry_dir, transcript_at, transcript_cwd,
+    transcript_cwd_at, transcript_last_tool, transcript_mtime, Argv, Registry, RegistryAnswer,
+    Transcripts, PGREP_BUDGET, TRANSCRIPT_TAIL_BYTES,
 };
 
 /// A live session whose transcript was last written longer ago than this
@@ -147,33 +146,6 @@ pub fn sessions(records: &BTreeMap<String, ClaimRecord>, now: i64) -> Vec<Watche
     found
 }
 
-/// What the host registry says of one session.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RegistryAnswer {
-    /// A file names it, and its pid runs.
-    Live(u32),
-    /// Every file naming it has a gone pid (a `kill -9` leaves its file).
-    Killed(u32),
-    /// The registry read whole, with at least one file, names it nowhere.
-    Nowhere,
-    /// The registry does not decide: unreadable, empty, or a file that
-    /// does not read might have named it.
-    NoAnswer,
-}
-
-/// What `pgrep -f -- <session>` said.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Argv {
-    /// A process has the session id in its arguments.
-    Running,
-    /// No process has.
-    NoMatch,
-    /// The session id is not a canonical uuid: no pattern is built from it.
-    NotProbed,
-    /// `pgrep` failed, hung or is missing.
-    NoAnswer,
-}
-
 /// Everything [`judge`] reads about one session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Evidence {
@@ -257,17 +229,6 @@ fn judge_here(watched: &Watched, evidence: &Evidence, now: i64) -> State {
 /// The transcript's age in whole minutes, `None` without one.
 pub fn silent_minutes(evidence: &Evidence, now: i64) -> Option<i64> {
     evidence.transcript_at.map(|at| (now - at).max(0) / 60)
-}
-
-/// Whether `session` is a canonical 8-4-4-4-12 hex uuid: only such an id
-/// becomes a `pgrep` pattern or a file name to look for.
-pub fn is_uuid(session: &str) -> bool {
-    let groups: Vec<&str> = session.split('-').collect();
-    groups.len() == 5
-        && groups
-            .iter()
-            .zip([8, 4, 4, 4, 12])
-            .all(|(group, len)| group.len() == len && group.chars().all(|c| c.is_ascii_hexdigit()))
 }
 
 #[cfg(test)]

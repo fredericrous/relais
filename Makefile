@@ -5,7 +5,7 @@
 # shim, which reads the pin.
 CARGO := $(shell command -v rustup >/dev/null 2>&1 && test -x "$(HOME)/.cargo/bin/cargo" && echo "$(HOME)/.cargo/bin/cargo" || echo cargo)
 
-.PHONY: all check lint test build fmt toolchain msrv audit plugin
+.PHONY: all check lint lint-tools test build fmt toolchain msrv audit plugin
 
 all: check
 
@@ -24,7 +24,30 @@ check: toolchain lint test msrv audit plugin
 toolchain:
 	@echo "using: $$($(CARGO) --version)  (pinned: $$(sed -n 's/^channel = \"\(.*\)\"/\1/p' rust-toolchain.toml))"
 
-lint:
+## The two binaries `greenspotter check` needs. CI installs the same
+## versions (.github/workflows/ci.yaml, "install greenspotter and
+## ast-grep") and then runs `make lint-tools`, so the two pins cannot drift.
+GREENSPOTTER_VERSION := greenspotter 0.22.1
+AST_GREP_VERSION := ast-grep 0.51.0
+GREENSPOTTER_INSTALL := https://github.com/greenharness/greenspotter/releases/tag/v0.22.1
+AST_GREP_INSTALL := https://github.com/ast-grep/ast-grep/releases/tag/0.51.0
+
+## Fails in about a second, naming each tool that is missing or at another
+## version, before the minutes of cargo below.
+lint-tools:
+	@rc=0; \
+	check() { \
+		if ! command -v "$$1" >/dev/null 2>&1; then \
+			echo "lint: $$1 not found, $$2 required (install: $$3)" >&2; rc=1; \
+		elif [ "$$("$$1" --version 2>/dev/null)" != "$$2" ]; then \
+			echo "lint: $$("$$1" --version 2>/dev/null) found, $$2 required (install: $$3)" >&2; rc=1; \
+		fi; \
+	}; \
+	check greenspotter "$(GREENSPOTTER_VERSION)" "$(GREENSPOTTER_INSTALL)"; \
+	check ast-grep "$(AST_GREP_VERSION)" "$(AST_GREP_INSTALL)"; \
+	exit $$rc
+
+lint: lint-tools
 	$(CARGO) fmt --all --check
 	$(CARGO) clippy --all-targets -- -D warnings
 	@echo "lint: relais with the conformance feature alone (about 1.5 min locally); on failure see [features] in crates/relais/Cargo.toml"
@@ -32,6 +55,7 @@ lint:
 	@# dev-dependency on greenlift-core with `testing` would be built and
 	@# hide a feature that no longer enables what its suite needs.
 	$(CARGO) check -p relais --no-default-features --features conformance
+	greenspotter check .
 	python3 scripts/check-module-cycles.py
 	python3 scripts/check-child-cycles.py crates/greenlift-ledger/src
 	python3 scripts/check-child-cycles.py crates/relais/src/runner
@@ -41,6 +65,9 @@ lint:
 	python3 scripts/check-child-cycles.py crates/greenlift-verify/src/verify
 	python3 scripts/check-child-cycles.py crates/greenlift-policy/src
 	python3 scripts/check-child-cycles.py crates/relais/src/doctor
+	@# Until greenspotter.toml's cycle check lands (its holds-until), so the
+	@# report cycle broken in the ports build PR 0b stays broken.
+	python3 scripts/check-child-cycles.py crates/greenlift-report/src/report
 
 test:
 	$(CARGO) test
