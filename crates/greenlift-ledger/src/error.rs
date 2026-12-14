@@ -10,16 +10,19 @@ pub use greenlift_ports::{BackendError, LedgerError};
 /// once. The orphan rule keeps `From<rusqlite::Error> for LedgerError` out
 /// of this crate, so a `?` on a rusqlite result goes through [`SqlResultExt::db`].
 pub(crate) fn backend(error: rusqlite::Error) -> LedgerError {
-    LedgerError::Backend(BackendError {
-        busy: crate::is_busy(&error),
-        constraint: matches!(
-            &error,
-            rusqlite::Error::SqliteFailure(failure, _)
-                if failure.code == rusqlite::ErrorCode::ConstraintViolation
-        ),
-        storage_full: greenlift_core::storage_full::sqlite_full(&error),
-        source: Box::new(error),
-    })
+    let busy = crate::is_busy(&error);
+    let constraint = matches!(
+        &error,
+        rusqlite::Error::SqliteFailure(failure, _)
+            if failure.code == rusqlite::ErrorCode::ConstraintViolation
+    );
+    let storage_full = greenlift_core::storage_full::sqlite_full(&error);
+    LedgerError::Backend(BackendError::new(
+        Box::new(error),
+        busy,
+        constraint,
+        storage_full,
+    ))
 }
 
 pub(crate) trait SqlResultExt<T> {

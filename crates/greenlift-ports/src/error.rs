@@ -5,6 +5,7 @@
 /// engine's error type. `LedgerError` has no `source()` chain, as before the
 /// move: the three flags and the message are the contract.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct BackendError {
     pub source: Box<dyn std::error::Error + Send + Sync>,
     /// Another connection holds a lock: retry after a wait.
@@ -13,6 +14,26 @@ pub struct BackendError {
     pub constraint: bool,
     /// The disk is full (SPEC §10).
     pub storage_full: bool,
+}
+
+impl BackendError {
+    /// A backend failure with the three flags a caller acts on, read by the
+    /// adapter that converts its own error. Outside this crate this is the
+    /// only way to build one: the struct may gain a flag. The flags are, in
+    /// order, `busy`, `constraint`, `storage_full`.
+    pub fn new(
+        source: Box<dyn std::error::Error + Send + Sync>,
+        busy: bool,
+        constraint: bool,
+        storage_full: bool,
+    ) -> Self {
+        Self {
+            source,
+            busy,
+            constraint,
+            storage_full,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -44,7 +65,9 @@ pub enum LedgerError {
     },
     /// Another connection holds the ledger, so a write-ahead-log checkpoint
     /// could not finish. The file is intact; closing it again once that
-    /// connection ends succeeds.
+    /// connection ends succeeds. Not the same as `Backend` with `busy` set
+    /// ([`LedgerError::is_busy`]): that is a statement refused for a lock and
+    /// retried by the caller; this is a close that could not checkpoint.
     Busy {
         what: String,
     },
@@ -113,6 +136,22 @@ impl From<std::io::Error> for LedgerError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_constructor_sets_the_flags_and_the_messages_are_pinned() {
+        let b = LedgerError::Backend(BackendError::new("locked".into(), true, false, false));
+        assert_eq!(b.to_string(), "ledger: locked");
+        assert!(b.is_busy() && !b.is_constraint() && !b.is_storage_full());
+        let busy = LedgerError::Busy { what: "wal".into() };
+        assert_eq!(
+            busy.to_string(),
+            "ledger: busy: wal; another connection is using it — retry once it has finished"
+        );
+        assert!(
+            !busy.is_busy(),
+            "Busy is a failed close, not a Backend lock refusal"
+        );
+    }
 
     #[test]
     fn a_backend_error_keeps_the_ledger_prefix_and_its_flags() {

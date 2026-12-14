@@ -10,27 +10,7 @@ use rusqlite::params;
 use greenlift_core::ids::RunId;
 
 use super::{Ledger, Result};
-
-/// One run of one verification command, as the ledger keeps it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CheckTimingRow<'a> {
-    /// The log prefix the run was verified under: `base`, `attempt1`, ...
-    pub phase: &'a str,
-    pub label: &'a str,
-    /// 0 for the first run, n for the n-th retry.
-    pub attempt_index: u32,
-    pub queued_at: &'a str,
-    pub admitted_at: Option<&'a str>,
-    pub started_at: Option<&'a str>,
-    pub ended_at: &'a str,
-    pub slot_wait_ms: u64,
-    pub run_ms: u64,
-    /// Reused, not run now: a report never counts it as work.
-    pub cached: bool,
-    /// Carried from the attempt that ran it (its log prefix), not run in
-    /// this phase: a report counts it apart from a base reuse.
-    pub carried_from: Option<&'a str>,
-}
+use greenlift_ports::CheckTimingRow;
 
 /// Per-label aggregate of the timings since a date: what `relais report`
 /// prints.

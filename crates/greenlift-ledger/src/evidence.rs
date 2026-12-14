@@ -9,23 +9,7 @@ use greenlift_core::ids::RunId;
 use greenlift_ports::EvidenceKind;
 
 use super::{parse_state, Ledger, LedgerError, Result, Transition};
-
-/// Where a piece of evidence came from and what it is about — every
-/// field optional, so a row `record_evidence` writes (nothing here) and
-/// a row `attach_evidence` writes (whatever the caller names) share one
-/// column set without one implying the other.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct EvidenceOrigin<'a> {
-    /// The tool that produced this evidence.
-    pub tool: Option<&'a str>,
-    /// That tool's own identifier for this evidence.
-    pub external_id: Option<&'a str>,
-    /// The subject this evidence attests to.
-    pub subject: Option<&'a str>,
-    /// The acceptance criterion this evidence answers, when it answers
-    /// one.
-    pub criterion_id: Option<&'a str>,
-}
+use greenlift_ports::EvidenceOrigin;
 
 /// One piece of evidence bound to a run, read back typed: what kind it
 /// is, where it is, and — when recorded — what it is about. Typed so a
