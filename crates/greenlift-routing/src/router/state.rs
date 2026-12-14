@@ -14,6 +14,7 @@ use super::pins::{DefinitionPin, PinSource};
 use super::stats::median;
 use super::table::{default_table, CapabilityTable};
 use greenlift_core::orchestration::PriceTable;
+use greenlift_ledger::RouterActivation;
 use greenlift_policy::policy::{MachineSettings, RepoPolicy, RoutingEnvelope, Tier};
 
 /// The fixed prior per difficulty 1–5 (plan §4), in tokens.
@@ -149,6 +150,64 @@ pub struct Inputs<'a> {
     /// The exploration stop rule fired (`explore::stop_check`): epsilon is
     /// served as 0.
     pub exploration_stopped: bool,
+    /// The active activations (`router_activations`) to serve as
+    /// `adjustments`. The caller reads them only for a plugin that said it
+    /// echoes `activation_id` ([`ECHOES_ENV`], ADR-0018 §5), so it is empty
+    /// for any other.
+    pub activations: Vec<RouterActivation>,
+}
+
+/// The environment variable a plugin sets on its `router-state` call to say
+/// it applies a learned adjustment and echoes its `activation_id` through
+/// `router-observe`. A new argv flag would make an older relais exit 2.
+pub const ECHOES_ENV: &str = "RELAIS_ROUTER_ECHOES";
+
+/// The value of [`ECHOES_ENV`] that says it: exactly `activation_id`, or
+/// one item of a comma list. Any other or empty value is unset.
+pub fn echoes_activation(echoes_env: Option<&str>) -> bool {
+    echoes_env.is_some_and(|list| list.split(',').any(|item| item.trim() == "activation_id"))
+}
+
+/// The adjustment shape this relais serves (ADR-0018 §6).
+pub const ADJUSTMENT_VERSION: i64 = 1;
+
+const RELATIONS: [&str; 2] = ["new_task", "subagent"];
+const BANDS: [&str; 3] = ["d1-2", "d3", "d4-5"];
+
+/// `adjustments` for the active activations, and one line for each row not
+/// served (another version, or a stratum this relais cannot read).
+pub fn adjustments(activations: &[RouterActivation]) -> (Vec<serde_json::Value>, Vec<String>) {
+    let mut served = Vec::new();
+    let mut skipped = Vec::new();
+    for row in activations {
+        if row.adjustment_version != ADJUSTMENT_VERSION {
+            skipped.push(format!(
+                "router_activations id {} has adjustment_version {}; this relais serves {}; skipped",
+                row.id, row.adjustment_version, ADJUSTMENT_VERSION
+            ));
+            continue;
+        }
+        if !RELATIONS.contains(&row.relation.as_str())
+            || !BANDS.contains(&row.band.as_str())
+            || row.kind.is_empty()
+            || row.scope.is_empty()
+        {
+            skipped.push(format!(
+                "router_activations id {} names a stratum this relais cannot read; skipped",
+                row.id
+            ));
+            continue;
+        }
+        served.push(serde_json::json!({
+            "relation": row.relation,
+            "kind": row.kind,
+            "band": row.band,
+            "scope": row.scope,
+            "step": -1,
+            "activation_id": row.id,
+        }));
+    }
+    (served, skipped)
 }
 
 /// What a machine-pinned agent with no definition pin is served as: the
@@ -313,7 +372,7 @@ pub fn build(inputs: Inputs<'_>) -> RouterState {
         excluded_models: routing.excluded_models.clone(),
         checks,
         check_kinds,
-        adjustments: Vec::new(),
+        adjustments: adjustments(&inputs.activations).0,
         accepts: super::wire::WIRE_ACCEPTS.to_vec(),
     }
 }
@@ -335,7 +394,65 @@ mod tests {
             completed_task_tokens: vec![],
             definition_pins: vec![],
             exploration_stopped: false,
+            activations: vec![],
         }
+    }
+
+    fn activation(id: i64, version: i64, band: &str) -> RouterActivation {
+        RouterActivation {
+            id,
+            relation: "subagent".into(),
+            kind: "review".into(),
+            band: band.into(),
+            scope: "*".into(),
+            adjustment_json: r#"{"step":-1}"#.into(),
+            adjustment_version: version,
+            label_policy_version: 2,
+            evidence_fingerprint: "f".into(),
+            drawn_strong: 30,
+            evaluate_json: "{}".into(),
+            activated_at: "2026-12-14T10:00:00Z".into(),
+            activated_by: "person".into(),
+            envelope_json: None,
+        }
+    }
+
+    #[test]
+    fn an_active_row_is_served_with_the_stratum_step_and_id() {
+        let machine = machine("");
+        let mut served = inputs(&machine, None);
+        served.activations = vec![activation(7, 1, "d3")];
+        assert_eq!(
+            build(served).adjustments,
+            vec![serde_json::json!({
+                "relation": "subagent", "kind": "review", "band": "d3",
+                "scope": "*", "step": -1, "activation_id": 7
+            })]
+        );
+        assert!(build(inputs(&machine, None)).adjustments.is_empty());
+    }
+
+    #[test]
+    fn a_row_of_another_version_or_an_unreadable_stratum_is_skipped_with_a_line() {
+        let (served, skipped) = adjustments(&[
+            activation(1, 2, "d3"),
+            activation(2, 1, "d9"),
+            activation(3, 1, "d4-5"),
+        ]);
+        assert_eq!(served.len(), 1);
+        assert_eq!(served[0]["activation_id"], 3);
+        assert_eq!(skipped.len(), 2);
+        assert!(skipped[0].contains("id 1 has adjustment_version 2; this relais serves 1; skipped"));
+    }
+
+    #[test]
+    fn the_echo_signal_is_exact_or_one_item_of_a_list() {
+        assert!(echoes_activation(Some("activation_id")));
+        assert!(echoes_activation(Some("x, activation_id")));
+        assert!(!echoes_activation(Some("")));
+        assert!(!echoes_activation(Some("foo")));
+        assert!(!echoes_activation(Some("activation_ids")));
+        assert!(!echoes_activation(None));
     }
 
     #[test]
@@ -509,7 +626,8 @@ mod tests {
                 "answered",
                 "parent_task_id",
                 "unmatched_checks",
-                "outcome_uncorrected"
+                "outcome_uncorrected",
+                "activation_id"
             ]
         );
     }

@@ -169,6 +169,9 @@ export async function loadRouterState(fx: Fx, store: Store) {
     if (r.generation === generation) r.session = session
     const result = await runFallingBackHome(fx, ['relais', 'native', 'router-state', '--session', session], {
       ...(r.cwd ? { cwd: r.cwd } : {}),
+      // Says this plugin applies a learned adjustment and echoes its
+      // `activation_id`; a relais that predates it ignores the variable.
+      env: { RELAIS_ROUTER_ECHOES: 'activation_id' },
       timeoutMs: STATE_TIMEOUT_MS,
     })
     const code = result?.exitCode
@@ -556,7 +559,12 @@ async function afterSpawn(
     task.lastReason = 'table'
     // A drawn spawn keeps its lowered floor: its own re-runs may raise the
     // tier to one step under the table's, never back to it.
-    task.exploredDown = !!spawn.decision.exploration?.explored
+    // The adjusted arm's `explored` means "raised": its floor is `adjustedDown`.
+    task.exploredDown = spawn.decision.activationId === undefined && !!spawn.decision.exploration?.explored
+    if (spawn.decision.activationId !== undefined) {
+      task.activationId = spawn.decision.activationId
+      task.adjustedDown = !!spawn.decision.adjustedDown
+    }
     if (agentId) r.subtasks[agentId] = task
     else keepUnkeyed(r, description, prompt, task)
     owner = task

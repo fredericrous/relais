@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = ["t05-adoption-adr"]
 repos = ["relais"]
 +++
@@ -35,3 +35,14 @@ A plan through plan mode and `/plan-review`, then a PR that:
   named model, excluded model, non-`on` mode and hold-out;
 - echoes `activation_id` through `router-observe` on decisions and explore-up
   draws, and keeps the `/model` and low-confidence (below 0.6) floors.
+
+## Resolution
+
+gist: `router-state` now serves each active activation as an adjustment, only to a plugin that echoes `activation_id`, and the plugin applies it below the table tier and echoes the id through `router-observe`.
+
+Built under ADR-0018 §1–§5, plan `docs/plans/2026-12-14-learned-adjustment-serving.md`.
+
+- Ledger v53: `router_activations` (one active row per stratum), `router_decisions.activation_id`, `router_exploration_stops.label_policy_version`.
+- The plugin signals it echoes with env `RELAIS_ROUTER_ECHOES=activation_id` and `accepts` lists `activation_id`. A new argv flag was rejected because an older relais would exit 2.
+- The activated stratum explores up with probability ε (table tier, propensity ε). Pins, a named or excluded model, a mode other than `on`, and hold-out all win over the adjustment. The `/model` and 0.6 floors hold.
+- `adjustments` stays empty until the activation writer, `router evaluate` and `router rollback` ship (other tickets).

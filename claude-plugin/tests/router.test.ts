@@ -18,6 +18,9 @@ import {
   newTask,
   onEvidence,
   outcomeOf,
+  adjustmentFor,
+  bandOf,
+  parseAdjustments,
   parseClassification,
   parseGateStamp,
   parseRouterState,
@@ -705,4 +708,149 @@ test('bash writes: withBashFiles dedupes, spares edits, and stops at the cap', (
   expect(grown.files.filter(file => file === '/w/a.ts').length).toBe(1)
   expect(grown.hasEdit).toBe(task.hasEdit)
   expect(task.files).toEqual(['/w/a.ts'])
+})
+
+// A learned adjustment (ADR-0018)
+
+const ENTRY = { relation: 'new_task', kind: 'edit', band: 'd3', scope: 'local', step: -1, activation_id: 7 }
+const adjusted = (entries: unknown[] = [ENTRY], over: Record<string, unknown> = {}) =>
+  parseRouterState(JSON.stringify({ ...ROUTER_STATE, accepts: [...ROUTER_STATE.accepts, 'activation_id'], adjustments: entries, ...over }))!
+const recordOf = (out: ReturnType<typeof main>) =>
+  decisionRecord({ task: out.task!, turnId: 't', agentId: null, relation: 'new_task', decision: out.decision!, mode: 'on', holdout: false, applied: true, now: 0 })
+
+test('entries are read only from a relais that accepts activation_id, and a bad entry is ignored', () => {
+  expect(adjusted().adjustments).toEqual([ENTRY])
+  expect(parseRouterState(JSON.stringify({ ...ROUTER_STATE, adjustments: [ENTRY] }))!.adjustments).toEqual([])
+  const bad = [
+    { ...ENTRY, relation: 'continuation' },
+    { ...ENTRY, band: 'd9' },
+    { ...ENTRY, step: -2 },
+    { ...ENTRY, step: 1 },
+    { ...ENTRY, activation_id: 0 },
+    { ...ENTRY, activation_id: 1.5 },
+    { ...ENTRY, activation_id: '7' },
+    { ...ENTRY, kind: '' },
+    null,
+    'x',
+  ]
+  expect(parseAdjustments([...bad, ENTRY])).toEqual([ENTRY])
+  expect(parseAdjustments('nope')).toEqual([])
+})
+
+// The same cases `explore::band` checks in Rust (crates/greenlift-routing/src/router/explore.rs).
+test('the band of a difficulty is the one Rust keys a stratum by', () => {
+  expect([1, 2, 3, 4, 5].map(bandOf)).toEqual(['d1-2', 'd1-2', 'd3', 'd4-5', 'd4-5'])
+})
+
+test('the most specific matching entry wins, ties to the lowest id; mode and hold-out switch it off', () => {
+  const wide = { ...ENTRY, kind: '*', scope: '*', activation_id: 1 }
+  const narrow = { ...ENTRY, activation_id: 9 }
+  const half = { ...ENTRY, scope: '*', activation_id: 5 }
+  const twin = { ...ENTRY, activation_id: 8 }
+  const taskClass = asClass()
+  expect(adjustmentFor(adjusted([wide, half, narrow, twin]), 'new_task', taskClass)!.activation_id).toBe(8)
+  expect(adjustmentFor(adjusted([wide, half]), 'new_task', taskClass)!.activation_id).toBe(5)
+  expect(adjustmentFor(adjusted([wide]), 'new_task', asClass({ difficulty: 4 }))).toBe(undefined)
+  expect(adjustmentFor(adjusted([wide]), 'subagent', taskClass)).toBe(undefined)
+  expect(adjustmentFor(adjusted([wide], { holdout: true }), 'new_task', taskClass)).toBe(undefined)
+  expect(adjustmentFor(adjusted([wide], { mode: 'shadow' }), 'new_task', taskClass)).toBe(undefined)
+})
+
+test('above epsilon an adjusted main task starts one tier below the table and records its activation', () => {
+  const st = adjusted()
+  const out = main({ state: st, session: SESSION, newTaskId: taskIdWhere(false) })
+  expect(out.task!.tier).toBe('research')
+  expect(out.task!.activationId).toBe(7)
+  expect(out.task!.adjustedDown).toBe(true)
+  expect(out.task!.exploredDown).toBe(false)
+  expect(out.decision!.exploration).toMatchObject({ explored: false, propensity: 0.9 })
+  expect(recordOf(out)).toMatchObject({ activation_id: 7, explored: false, propensity: 0.9, tier: 'research' })
+})
+
+test('below epsilon an adjusted main task explores up: the table tier, explored, propensity epsilon, the id', () => {
+  const out = main({ state: adjusted(), session: SESSION, newTaskId: taskIdWhere(true) })
+  expect(out.task!.tier).toBe('implementation')
+  expect(out.task!.activationId).toBe(7)
+  expect(out.task!.adjustedDown).toBe(undefined)
+  expect(out.decision!.exploration).toMatchObject({ explored: true, propensity: 0.1 })
+  expect(recordOf(out)).toMatchObject({ activation_id: 7, explored: true, propensity: 0.1, tier: 'implementation' })
+  // Its re-run is not held below the table: this arm is the control.
+  expect(rerun(adjusted(), out.task!, 'scope_growth').task.tier).toBe('implementation')
+})
+
+test('with epsilon 0 or no draw key the task is adjusted and nothing is drawn', () => {
+  for (const over of [{ epsilon: 0 }, { seed: '' }]) {
+    const out = main({ state: adjusted([ENTRY], over), session: SESSION, newTaskId: taskIdWhere(true) })
+    expect(out.task!.tier).toBe('research')
+    expect(out.decision!.exploration).toBe(undefined)
+    expect(recordOf(out)).toMatchObject({ activation_id: 7, explored: false, propensity: null, draw: null })
+  }
+})
+
+test('the adjusted arm keeps its floor on re-run, and a continuation carries the id', () => {
+  const out = main({ state: adjusted(), session: SESSION, newTaskId: taskIdWhere(false) })
+  expect(rerun(adjusted(), out.task!, 'scope_growth').task.tier).toBe('research')
+  const next = main({ state: adjusted(), task: out.task, cls: cls({ relation: 'continuation' }), session: SESSION })
+  expect(next.decision!.activationId).toBe(7)
+  expect(recordOf(next)).toMatchObject({ activation_id: 7 })
+  // An old stored task has neither field.
+  const old = { ...out.task!, activationId: undefined, adjustedDown: undefined }
+  expect(rerun(adjusted(), old, 'scope_growth').task.tier).toBe('implementation')
+})
+
+test('no adjustment applies below 0.6 confidence, to a named model, held out, in shadow, at /model, or on an excluded model', () => {
+  const id = taskIdWhere(false)
+  const none = (out: ReturnType<typeof main>) => {
+    expect(out.task!.activationId).toBe(undefined)
+    expect(!!out.task!.adjustedDown).toBe(false)
+    expect(recordOf(out)).not.toHaveProperty('activation_id')
+  }
+  none(main({ state: adjusted(), session: SESSION, newTaskId: id, cls: cls({ confidence: 0.4 }) }))
+  none(main({ state: adjusted(), session: SESSION, newTaskId: id, cls: cls({ user_model: 'opus' }) }))
+  none(main({ state: adjusted([ENTRY], { holdout: true }), session: SESSION, newTaskId: id }))
+  none(main({ state: adjusted([ENTRY], { mode: 'shadow' }), session: SESSION, newTaskId: id }))
+  none(main({ state: adjusted([ENTRY], { excluded_models: ['claude-haiku-5-5'] }), session: SESSION, newTaskId: id }))
+  // A table tier of escalation, adjusted to implementation, with /model at opus: the floor leaves nothing.
+  const hard = { ...ENTRY, band: 'd4-5' }
+  none(main({ state: adjusted([hard]), session: SESSION, newTaskId: id, cls: cls({ difficulty: 5 }), sessionModel: 'claude-opus-5-5' }))
+  // Where the table is already research there is nothing to lower.
+  none(main({ state: adjusted([{ ...ENTRY, band: 'd1-2' }]), session: SESSION, newTaskId: id, cls: cls({ difficulty: 1 }) }))
+  // The cache gate holds the previous tier: not applied, no id, no lowered floor.
+  const gated = main({ state: adjusted(), session: SESSION, newTaskId: id, contextTokens: 500_000_000 })
+  expect(gated.decision!.reason).toBe('cache_gate')
+  none(gated)
+  expect(gated.decision!.exploration).toBe(undefined)
+})
+
+test('/model keeps an adjusted task at its tier except at research', () => {
+  const hard = { ...ENTRY, band: 'd4-5' }
+  const out = main({ state: adjusted([hard]), session: SESSION, newTaskId: taskIdWhere(false), cls: cls({ difficulty: 5 }) })
+  // Table escalation, one step down is implementation, /model is sonnet: it stands.
+  expect(out.task!.tier).toBe('implementation')
+  expect(out.task!.activationId).toBe(7)
+})
+
+test('a spawn is adjusted over the parent preference, after pins and named models, and explores up below epsilon', () => {
+  const entry = { ...ENTRY, relation: 'subagent' }
+  const st = adjusted([entry])
+  const up = decideSpawn({ state: st, type: 'Explore', cls: cls(), session: SESSION, taskId: taskIdWhere(true) })
+  expect(up.decision).toMatchObject({ tier: 'implementation', activationId: 7, adjustedDown: false })
+  expect(up.decision!.exploration).toMatchObject({ explored: true, propensity: 0.1 })
+  const down = decideSpawn({ state: st, type: 'Explore', cls: cls({ user_model: 'opus' }), session: SESSION, taskId: taskIdWhere(false) })
+  expect(down.isRouted).toBe(true)
+  expect(down.decision).toMatchObject({ tier: 'research', model: 'claude-haiku-5-5', activationId: 7, adjustedDown: true })
+  expect(down.decision!.exploration).toMatchObject({ explored: false, propensity: 0.9 })
+  const record = decisionRecord({ task: newTask('x', null, 'x', asClass(), 'research', 0), turnId: null, agentId: 'a1', relation: 'subagent', decision: down.decision!, mode: 'on', holdout: false, applied: true, now: 0 })
+  expect(record).toMatchObject({ activation_id: 7 })
+  const never = [
+    decideSpawn({ state: st, type: 'pinned-agent', cls: cls(), session: SESSION, taskId: taskIdWhere(false) }),
+    decideSpawn({ state: st, type: 'Explore', cls: cls(), personModel: 'opus', session: SESSION, taskId: taskIdWhere(false) }),
+    decideSpawn({ state: st, type: 'Explore', cls: cls({ confidence: 0.2 }), session: SESSION, taskId: taskIdWhere(false) }),
+    decideSpawn({ state: adjusted([entry], { holdout: true }), type: 'Explore', cls: cls(), session: SESSION, taskId: taskIdWhere(false) }),
+    decideSpawn({ state: adjusted([entry], { excluded_models: ['claude-haiku-5-5'] }), type: 'Explore', cls: cls(), session: SESSION, taskId: taskIdWhere(false) }),
+  ]
+  for (const out of never) expect(out.decision!.activationId).toBe(undefined)
+  const quiet = decideSpawn({ state: adjusted([entry], { epsilon: 0 }), type: 'Explore', cls: cls(), session: SESSION, taskId: taskIdWhere(false) })
+  expect(quiet.decision).toMatchObject({ tier: 'research', activationId: 7 })
+  expect(quiet.decision!.exploration).toBe(undefined)
 })

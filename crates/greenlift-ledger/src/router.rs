@@ -65,6 +65,12 @@ pub struct RouterDecisionRow {
     /// The capability table's version the decision was made under; absent
     /// from a plugin that predates the field.
     pub table_version: Option<u32>,
+    /// The activation (`router_activations.id`) the decision was made under,
+    /// or an explore-up draw in its stratum; absent from a plugin that
+    /// predates the field and from a decision no adjustment applied to. Not
+    /// a foreign key: it may name a row the ledger no longer holds, so a
+    /// reader joins on it with a LEFT JOIN.
+    pub activation_id: Option<i64>,
     pub at: String,
 }
 
@@ -254,6 +260,41 @@ pub struct RouterExplorationStop {
     pub drawn_bad: usize,
     pub undrawn: usize,
     pub undrawn_bad: usize,
+    /// The label policy the counts were read under; `None` for a row
+    /// written before ledger v53, which is legacy and never equals a
+    /// current policy.
+    pub label_policy_version: Option<u32>,
+}
+
+/// One activation of a stratum (`router_activations`). `kind` and `scope`
+/// hold `*` for a merged stratum, never NULL.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RouterActivation {
+    pub id: i64,
+    pub relation: String,
+    pub kind: String,
+    pub band: String,
+    pub scope: String,
+    /// The served adjustment, versioned JSON (ADR-0018).
+    pub adjustment_json: String,
+    pub adjustment_version: i64,
+    pub label_policy_version: i64,
+    pub evidence_fingerprint: String,
+    pub drawn_strong: i64,
+    pub evaluate_json: String,
+    pub activated_at: String,
+    /// `cycle` or `person`.
+    pub activated_by: String,
+    pub envelope_json: Option<String>,
+}
+
+/// What [`Ledger::record_router_activation`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActivationWrite {
+    /// The row's id.
+    Recorded(i64),
+    /// The stratum already has an active row; nothing was written.
+    AlreadyActive,
 }
 
 /// An absent id, as a key column stores it.
@@ -535,9 +576,9 @@ impl Ledger {
                             (session, task_id, turn_id, agent_id, relation, class_kind, difficulty,
                              scope, uncertainty, verifiable, confidence, tier, model, effort, reason,
                              mode_effective, holdout, applied, explored, propensity, draw,
-                             would_pass_gate, at, recorded_at, table_version)
+                             would_pass_gate, at, recorded_at, table_version, activation_id)
                          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-                                 ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)
+                                 ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)
                          ON CONFLICT (session, task_id, turn_id, agent_id) DO UPDATE SET
                             relation = excluded.relation, class_kind = excluded.class_kind,
                             difficulty = excluded.difficulty, scope = excluded.scope,
@@ -548,7 +589,8 @@ impl Ledger {
                             holdout = excluded.holdout, applied = excluded.applied,
                             explored = excluded.explored, propensity = excluded.propensity,
                             draw = excluded.draw, would_pass_gate = excluded.would_pass_gate,
-                            at = excluded.at, table_version = excluded.table_version",
+                            at = excluded.at, table_version = excluded.table_version,
+                            activation_id = excluded.activation_id",
                         params![
                             session,
                             d.task_id,
@@ -575,6 +617,7 @@ impl Ledger {
                             d.at,
                             now,
                             d.table_version,
+                            d.activation_id,
                         ],
                     ).db()?;
                 }
@@ -1113,26 +1156,37 @@ impl Ledger {
     /// Whether a row was written.
     pub fn record_router_exploration_stop(&self, stop: &RouterExplorationStop) -> Result<bool> {
         if let Some(latest) = self.router_exploration_stops()?.pop() {
+            // A legacy row (no policy) never equals a current one, so the
+            // first row under a policy is written whatever its counts.
             if (
                 latest.drawn,
                 latest.drawn_bad,
                 latest.undrawn,
                 latest.undrawn_bad,
-            ) == (stop.drawn, stop.drawn_bad, stop.undrawn, stop.undrawn_bad)
+                latest.label_policy_version,
+            ) == (
+                stop.drawn,
+                stop.drawn_bad,
+                stop.undrawn,
+                stop.undrawn_bad,
+                stop.label_policy_version,
+            ) && stop.label_policy_version.is_some()
             {
                 return Ok(false);
             }
         }
         self.conn
             .execute(
-                "INSERT INTO router_exploration_stops (at, drawn, drawn_bad, undrawn, undrawn_bad)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
+                "INSERT INTO router_exploration_stops
+                    (at, drawn, drawn_bad, undrawn, undrawn_bad, label_policy_version)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 params![
                     stop.at,
                     stop.drawn as i64,
                     stop.drawn_bad as i64,
                     stop.undrawn as i64,
-                    stop.undrawn_bad as i64
+                    stop.undrawn_bad as i64,
+                    stop.label_policy_version
                 ],
             )
             .db()?;
@@ -1144,7 +1198,7 @@ impl Ledger {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT at, drawn, drawn_bad, undrawn, undrawn_bad
+                "SELECT at, drawn, drawn_bad, undrawn, undrawn_bad, label_policy_version
                FROM router_exploration_stops ORDER BY id",
             )
             .db()?;
@@ -1156,10 +1210,85 @@ impl Ledger {
                     drawn_bad: row.get::<_, i64>(2)?.max(0) as usize,
                     undrawn: row.get::<_, i64>(3)?.max(0) as usize,
                     undrawn_bad: row.get::<_, i64>(4)?.max(0) as usize,
+                    // A value outside u32 is an error, never read as legacy.
+                    label_policy_version: row.get::<_, Option<u32>>(5)?,
                 })
             })
             .db()?;
         rows.collect::<rusqlite::Result<Vec<_>>>().db()
+    }
+
+    /// Every active activation (not rolled back), oldest first.
+    pub fn active_router_activations(&self) -> Result<Vec<RouterActivation>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT id, relation, kind, band, scope, adjustment_json, adjustment_version,
+                        label_policy_version, evidence_fingerprint, drawn_strong, evaluate_json,
+                        activated_at, activated_by, envelope_json
+                   FROM router_activations WHERE rolled_back_at IS NULL ORDER BY id",
+            )
+            .db()?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(RouterActivation {
+                    id: row.get(0)?,
+                    relation: row.get(1)?,
+                    kind: row.get(2)?,
+                    band: row.get(3)?,
+                    scope: row.get(4)?,
+                    adjustment_json: row.get(5)?,
+                    adjustment_version: row.get(6)?,
+                    label_policy_version: row.get(7)?,
+                    evidence_fingerprint: row.get(8)?,
+                    drawn_strong: row.get(9)?,
+                    evaluate_json: row.get(10)?,
+                    activated_at: row.get(11)?,
+                    activated_by: row.get(12)?,
+                    envelope_json: row.get(13)?,
+                })
+            })
+            .db()?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().db()
+    }
+
+    /// Record an activation (its `id` field is ignored). The unique index
+    /// admits one active row per stratum: a second is `AlreadyActive` and
+    /// writes nothing.
+    pub fn record_router_activation(&self, row: &RouterActivation) -> Result<ActivationWrite> {
+        let inserted = self.conn.execute(
+            "INSERT INTO router_activations
+                (relation, kind, band, scope, adjustment_json, adjustment_version,
+                 label_policy_version, evidence_fingerprint, drawn_strong, evaluate_json,
+                 activated_at, activated_by, envelope_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            params![
+                row.relation,
+                row.kind,
+                row.band,
+                row.scope,
+                row.adjustment_json,
+                row.adjustment_version,
+                row.label_policy_version,
+                row.evidence_fingerprint,
+                row.drawn_strong,
+                row.evaluate_json,
+                row.activated_at,
+                row.activated_by,
+                row.envelope_json
+            ],
+        );
+        match inserted {
+            Ok(_) => Ok(ActivationWrite::Recorded(self.conn.last_insert_rowid())),
+            // Only the unique index is "already active"; any other
+            // constraint failure is an error.
+            Err(rusqlite::Error::SqliteFailure(e, _))
+                if e.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE =>
+            {
+                Ok(ActivationWrite::AlreadyActive)
+            }
+            Err(e) => Err(e).db(),
+        }
     }
 
     /// Record an envelope write or removal.
@@ -1539,6 +1668,7 @@ mod tests {
             draw: Some(0.05),
             would_pass_gate: true,
             table_version: Some(3),
+            activation_id: None,
             at: "2026-10-07T10:00:00Z".into(),
         };
         let answered = |source: &str, agent: Option<&str>| RouterTaskRow {
@@ -1920,6 +2050,7 @@ mod tests {
             draw: None,
             would_pass_gate: true,
             table_version: Some(3),
+            activation_id: None,
             at: "2026-10-07T10:00:00Z".into(),
         };
         ledger
@@ -2422,5 +2553,190 @@ mod tests {
             .record_router_batch("s1", &[uncorrected(Some("2026-10-07T11:00:00Z"), None)])
             .unwrap();
         assert_eq!(stored_uncorrected(&ledger), None);
+    }
+
+    fn activation(kind: &str, scope: &str) -> RouterActivation {
+        RouterActivation {
+            id: 0,
+            relation: "subagent".into(),
+            kind: kind.into(),
+            band: "d3".into(),
+            scope: scope.into(),
+            adjustment_json: r#"{"step":-1}"#.into(),
+            adjustment_version: 1,
+            label_policy_version: 2,
+            evidence_fingerprint: "f".into(),
+            drawn_strong: 30,
+            evaluate_json: "{}".into(),
+            activated_at: "2026-12-14T10:00:00Z".into(),
+            activated_by: "person".into(),
+            envelope_json: None,
+        }
+    }
+
+    #[test]
+    fn a_stratum_has_one_active_activation() {
+        let (ledger, _dir) = ledger();
+        let first = ledger
+            .record_router_activation(&activation("review", "module"))
+            .unwrap();
+        assert!(matches!(first, ActivationWrite::Recorded(id) if id > 0));
+        assert_eq!(
+            ledger
+                .record_router_activation(&activation("review", "module"))
+                .unwrap(),
+            ActivationWrite::AlreadyActive
+        );
+        // `*` is a value, so the index sees a merged stratum too.
+        assert!(matches!(
+            ledger
+                .record_router_activation(&activation("*", "*"))
+                .unwrap(),
+            ActivationWrite::Recorded(_)
+        ));
+        assert_eq!(
+            ledger
+                .record_router_activation(&activation("*", "*"))
+                .unwrap(),
+            ActivationWrite::AlreadyActive
+        );
+        assert_eq!(ledger.active_router_activations().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn another_constraint_failure_is_an_error_not_already_active() {
+        let (ledger, _dir) = ledger();
+        let mut row = activation("review", "module");
+        row.adjustment_json = String::new();
+        ledger
+            .conn
+            .execute("DROP TABLE router_activations", [])
+            .unwrap();
+        ledger
+            .conn
+            .execute(
+                "CREATE TABLE router_activations (id INTEGER PRIMARY KEY, relation TEXT NOT NULL,
+                 kind TEXT, band TEXT, scope TEXT, adjustment_json TEXT NOT NULL CHECK (adjustment_json <> ''),
+                 adjustment_version INTEGER, label_policy_version INTEGER, evidence_fingerprint TEXT,
+                 drawn_strong INTEGER, evaluate_json TEXT, activated_at TEXT, activated_by TEXT,
+                 envelope_json TEXT, rolled_back_at TEXT)",
+                [],
+            )
+            .unwrap();
+        assert!(ledger.record_router_activation(&row).is_err());
+    }
+
+    #[test]
+    fn a_rolled_back_activation_is_not_active_and_frees_its_stratum() {
+        let (ledger, _dir) = ledger();
+        let ActivationWrite::Recorded(id) = ledger
+            .record_router_activation(&activation("review", "module"))
+            .unwrap()
+        else {
+            panic!("recorded")
+        };
+        ledger
+            .conn
+            .execute(
+                "UPDATE router_activations SET rolled_back_at = 'now' WHERE id = ?1",
+                [id],
+            )
+            .unwrap();
+        assert!(ledger.active_router_activations().unwrap().is_empty());
+        assert!(matches!(
+            ledger
+                .record_router_activation(&activation("review", "module"))
+                .unwrap(),
+            ActivationWrite::Recorded(_)
+        ));
+    }
+
+    #[test]
+    fn a_decision_stores_its_activation_id() {
+        let (ledger, _dir) = ledger();
+        let mut decision = RouterDecisionRow {
+            task_id: "t1".into(),
+            turn_id: None,
+            agent_id: None,
+            relation: "subagent".into(),
+            class: None,
+            tier: "research".into(),
+            model: "claude-haiku-5-5".into(),
+            effort: None,
+            reason: "table".into(),
+            mode_effective: "on".into(),
+            holdout: false,
+            applied: true,
+            explored: false,
+            propensity: Some(0.9),
+            draw: Some(0.5),
+            would_pass_gate: true,
+            table_version: Some(1),
+            activation_id: Some(7),
+            at: "2026-12-14T10:00:00Z".into(),
+        };
+        let stored = |ledger: &Ledger| -> Option<i64> {
+            ledger
+                .conn
+                .query_row("SELECT activation_id FROM router_decisions", [], |r| {
+                    r.get(0)
+                })
+                .unwrap()
+        };
+        ledger
+            .record_router_batch("s", &[RouterRecord::Decision(decision.clone())])
+            .unwrap();
+        assert_eq!(stored(&ledger), Some(7));
+        decision.activation_id = None;
+        ledger
+            .record_router_batch("s", &[RouterRecord::Decision(decision)])
+            .unwrap();
+        assert_eq!(stored(&ledger), None);
+    }
+
+    fn stop(policy: Option<u32>) -> RouterExplorationStop {
+        RouterExplorationStop {
+            at: "2026-12-14T10:00:00Z".into(),
+            drawn: 20,
+            drawn_bad: 8,
+            undrawn: 30,
+            undrawn_bad: 3,
+            label_policy_version: policy,
+        }
+    }
+
+    #[test]
+    fn a_legacy_stop_row_does_not_suppress_the_first_row_under_a_policy() {
+        let (ledger, _dir) = ledger();
+        ledger
+            .conn
+            .execute(
+                "INSERT INTO router_exploration_stops (at, drawn, drawn_bad, undrawn, undrawn_bad)
+                 VALUES ('2026-12-01T00:00:00Z', 20, 8, 30, 3)",
+                [],
+            )
+            .unwrap();
+        assert_eq!(
+            ledger.router_exploration_stops().unwrap()[0].label_policy_version,
+            None
+        );
+        assert!(ledger
+            .record_router_exploration_stop(&stop(Some(2)))
+            .unwrap());
+        // The same counts under the same policy are not written twice.
+        assert!(!ledger
+            .record_router_exploration_stop(&stop(Some(2)))
+            .unwrap());
+        // The same counts under another policy are a new row.
+        assert!(ledger
+            .record_router_exploration_stop(&stop(Some(3)))
+            .unwrap());
+        let policies: Vec<Option<u32>> = ledger
+            .router_exploration_stops()
+            .unwrap()
+            .iter()
+            .map(|row| row.label_policy_version)
+            .collect();
+        assert_eq!(policies, [None, Some(2), Some(3)]);
     }
 }

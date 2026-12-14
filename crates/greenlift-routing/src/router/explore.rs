@@ -25,9 +25,7 @@ pub const STOP_MARGIN: f64 = 0.15;
 /// report. Version 1: every outcome but `unknown` and `answered` is strong.
 /// Version 2: also a question task's own `answered` (`outcome_source` is
 /// `own`, never a backfilled or parent-derived one), as a positive.
-// holds-until: the first stop row written under policy 2, or a rollback to
-// a v1 binary; then `router_exploration_stops` gains `label_policy_version`,
-// with no default for existing rows, and the stop dedup keys on it.
+/// A stop row records the policy it was counted under (ledger v53).
 pub const ROUTER_LABEL_POLICY_VERSION: u32 = 2;
 
 /// The difficulty band a stratum is keyed by.
