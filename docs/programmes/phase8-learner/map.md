@@ -135,7 +135,7 @@ look harmful at this size: the 40% of 11-21 came from 5 tasks under label
 policy 1. No ε ticket: the gap did not hold over 15 points. Dated check:
 the stratum is projected to reach 20 drawn on 2027-01-07. Recheck then, and file an ε
 ticket only if the gap is still over 15 points. This stays under D36's
-watch item. Next: t03. Earlier entry:
+watch item. Next: t05, the decision record (hitl). Earlier entry:
 
 2026-12-14, t13 closed (the live revert-overlap count). Plugin 0.107.0,
 reinstalled 2026-12-10, includes t10–t12. Of 14 new `revert` rows, 3 overlap
