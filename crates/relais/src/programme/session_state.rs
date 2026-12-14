@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
-use super::watch::{is_uuid, read_registry, RegistryAnswer};
+use super::host::{is_uuid, read_registry, RegistryAnswer};
 
 /// How much of a file's end is read to find its last line.
 const TAIL_BYTES: u64 = 4096;
@@ -422,7 +422,7 @@ pub struct RegistryIdentity {
 
 /// The identity of the live process the registry in `registry_dir` names for
 /// `session`; `None` when it names none (or only gone ones). Read by
-/// [`super::watch::read_registry`], so a file of a `peerProtocol` this build
+/// [`super::host::read_registry`], so a file of a `peerProtocol` this build
 /// does not know is no evidence here either.
 pub fn registry_identity(
     registry_dir: &Path,

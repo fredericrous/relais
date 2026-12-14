@@ -14,6 +14,7 @@ pub mod drive;
 pub mod frontier;
 pub mod gitgate;
 pub mod herdr;
+mod host;
 pub mod launch;
 pub mod load;
 pub mod model;

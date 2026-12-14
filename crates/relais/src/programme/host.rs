@@ -1,11 +1,10 @@
-//! The readers that gather [`super::judge`]'s evidence from the host:
+//! The readers that gather [`super::watch::judge`]'s evidence from the host:
 //! Claude Code's session registry, `pgrep` and the transcripts' mtimes.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use super::{is_uuid, Argv, RegistryAnswer};
 use crate::programme::launch::record::Heartbeat;
 
 /// How long one `pgrep` may take before it is killed and read as no
@@ -356,6 +355,44 @@ fn tail_find<T>(
         let entry: serde_json::Value = serde_json::from_str(line).ok()?;
         find(&entry)
     })
+}
+
+/// What the host registry says of one session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RegistryAnswer {
+    /// A file names it, and its pid runs.
+    Live(u32),
+    /// Every file naming it has a gone pid (a `kill -9` leaves its file).
+    Killed(u32),
+    /// The registry read whole, with at least one file, names it nowhere.
+    Nowhere,
+    /// The registry does not decide: unreadable, empty, or a file that
+    /// does not read might have named it.
+    NoAnswer,
+}
+
+/// What `pgrep -f -- <session>` said.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Argv {
+    /// A process has the session id in its arguments.
+    Running,
+    /// No process has.
+    NoMatch,
+    /// The session id is not a canonical uuid: no pattern is built from it.
+    NotProbed,
+    /// `pgrep` failed, hung or is missing.
+    NoAnswer,
+}
+
+/// Whether `session` is a canonical 8-4-4-4-12 hex uuid: only such an id
+/// becomes a `pgrep` pattern or a file name to look for.
+pub fn is_uuid(session: &str) -> bool {
+    let groups: Vec<&str> = session.split('-').collect();
+    groups.len() == 5
+        && groups
+            .iter()
+            .zip([8, 4, 4, 4, 12])
+            .all(|(group, len)| group.len() == len && group.chars().all(|c| c.is_ascii_hexdigit()))
 }
 
 #[cfg(test)]
