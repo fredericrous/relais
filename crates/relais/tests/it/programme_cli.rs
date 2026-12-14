@@ -1302,14 +1302,29 @@ const EMPTY_BOUND: std::time::Duration = std::time::Duration::from_secs(30);
 
 const RERUN: &str = "cargo test -p relais --test it a_ctrl_c_during_the_fetch -- --nocapture";
 
+/// The stop must come well before the 10 s `FETCH_BACKSTOP`: relais dies of
+/// SIGINT by itself, so this only tells that from waiting the backstop out.
+const STOP_BOUND: std::time::Duration = std::time::Duration::from_secs(9);
+
 /// Sends SIGKILL to a process group when dropped, so a failed assertion leaves
-/// nothing running.
-struct KillGroup(libc::pid_t);
+/// nothing running. `disarm` it once the group is seen empty: its pgid is then
+/// free for another process.
+struct KillGroup(Option<libc::pid_t>);
+
+impl KillGroup {
+    fn disarm(&mut self) {
+        self.0 = None;
+    }
+}
 
 impl Drop for KillGroup {
     fn drop(&mut self) {
-        // SAFETY: killpg only sends a signal to the group the test started.
-        unsafe { libc::killpg(self.0, libc::SIGKILL) };
+        if let Some(pgid) = self.0 {
+            // SAFETY: killpg only sends a signal to the group the test started.
+            // The result is ignored on purpose: a teardown has nothing to
+            // recover, and ESRCH (the group is already empty) is the usual answer.
+            let _ = unsafe { libc::killpg(pgid, libc::SIGKILL) };
+        }
     }
 }
 
@@ -1340,12 +1355,14 @@ fn a_ctrl_c_during_the_fetch_leaves_no_fetch_and_no_lock() {
     let pgid = child.id();
     let pgid_t = libc::pid_t::try_from(pgid).expect("pid fits");
     // A failed assertion must not leave the 60 s `sleep` and its locks behind.
-    let _kill_group = KillGroup(pgid_t);
+    let mut kill_group = KillGroup(Some(pgid_t));
+    let started = std::time::Instant::now();
     let deadline = std::time::Instant::now() + LOAD_BOUND;
     while in_group(pgid, "sleep 60").is_empty() || in_group(pgid, "fetch").is_empty() {
         assert!(
             std::time::Instant::now() < deadline,
-            "the fetch never started within {LOAD_BOUND:?}; rerun: {RERUN}"
+            "the fetch never started after {:?} (bound {LOAD_BOUND:?}); rerun: {RERUN}",
+            started.elapsed()
         );
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
@@ -1357,23 +1374,24 @@ fn a_ctrl_c_during_the_fetch_leaves_no_fetch_and_no_lock() {
         use std::os::unix::process::ExitStatusExt;
         assert_eq!(status.signal(), Some(libc::SIGINT), "{status:?}");
     }
-    // Not a load bound: relais stops by itself within its 2 s grace, and this
-    // only tells that from waiting out the 10 s `FETCH_BACKSTOP`.
     let stopped_in = signalled.elapsed();
     eprintln!("ctrl-c stop took {stopped_in:?}");
     assert!(
-        stopped_in < std::time::Duration::from_secs(9),
-        "relais stopped after {stopped_in:?}, not well before the 10 s backstop (bound 9 s); rerun: {RERUN}"
+        stopped_in < STOP_BOUND,
+        "relais took {stopped_in:?} to stop on ctrl-c; it must not wait out the 10 s backstop (bound {STOP_BOUND:?}); rerun: {RERUN}"
     );
-    let deadline = std::time::Instant::now() + EMPTY_BOUND;
+    let emptying = std::time::Instant::now();
+    let deadline = emptying + EMPTY_BOUND;
     while !in_group(pgid, ".").is_empty() {
         assert!(
             std::time::Instant::now() < deadline,
-            "left behind after {EMPTY_BOUND:?}: {}; rerun: {RERUN}",
+            "group not empty after {:?} (bound {EMPTY_BOUND:?}); rerun: {RERUN}; left behind: {}",
+            emptying.elapsed(),
             in_group(pgid, ".")
         );
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
+    kill_group.disarm();
     assert_eq!(locks_under(&alpha.join(".git")), Vec::<PathBuf>::new());
 }
 
