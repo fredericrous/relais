@@ -1146,7 +1146,7 @@ mod tests {
             format!(
                 "#!/bin/sh\nif [ -e {d} ]; then exit 1; fi\ncase \"$1 $2\" in\n\
                  'workspace list') echo '{{\"result\":{{\"workspaces\":[{{\"label\":\"relais\",\"workspace_id\":\"w\"}}]}}}}';;\n\
-                 'tab list') echo '{{\"result\":{{\"tabs\":[{{\"label\":\"relais/prog\",\"tab_id\":\"t\"}}]}}}}';;\n\
+                 'tab list') echo '{{\"result\":{{\"tabs\":[{{\"label\":\"prog\",\"tab_id\":\"t\"}}]}}}}';;\n\
                  'pane list') echo '{{\"result\":{{\"panes\":[{{\"pane_id\":\"p1\",\"tab_id\":\"t\",\"label\":\"\"}}]}}}}';;\n\
                  'pane split') echo '{{\"result\":{{\"pane\":{{\"pane_id\":\"p2\"}}}}}}';;\n\
                  'pane rename') echo \"$4\" >> {c}; echo '{{\"result\":{{}}}}';;\n\
@@ -1358,7 +1358,7 @@ mod tests {
             "#!/bin/sh\nif [ \"$1 $2 $4\" = 'pane rename t02' ]; then exit 1; fi\n\
              case \"$1 $2\" in\n\
              'workspace list') echo '{\"result\":{\"workspaces\":[{\"label\":\"relais\",\"workspace_id\":\"w\"}]}}';;\n\
-             'tab list') echo '{\"result\":{\"tabs\":[{\"label\":\"relais/prog\",\"tab_id\":\"t\"}]}}';;\n\
+             'tab list') echo '{\"result\":{\"tabs\":[{\"label\":\"prog\",\"tab_id\":\"t\"}]}}';;\n\
              'pane list') echo '{\"result\":{\"panes\":[{\"pane_id\":\"p1\",\"tab_id\":\"t\",\"label\":\"\"}]}}';;\n\
              'pane split') echo '{\"result\":{\"pane\":{\"pane_id\":\"p2\"}}}';;\n\
              *) echo '{\"result\":{}}';;\n\
