@@ -10,12 +10,19 @@ pub(super) fn record_placement(
     load5: Option<f64>,
     ncpu: Option<usize>,
 ) {
+    // holds-until: 2027-03-01 — `away` is always false until t02 lands and
+    // the previous side is persisted; no run leaves the laptop before then.
     let decided = load5
         .zip(ncpu)
         .and_then(|(load5, ncpu)| greenlift_ledger::Placement::decide(load5, ncpu, false));
     let Some(placement) = decided else {
         if cfg!(unix) {
-            eprintln!("relais: placement not recorded: load average unreadable; run continues");
+            let missing = if load5.is_none() {
+                "load average"
+            } else {
+                "cpu count"
+            };
+            eprintln!("relais: placement not recorded: {missing} unreadable; run continues");
         }
         return;
     };

@@ -44,7 +44,7 @@ impl Place {
 
 /// The reason codes of t08.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "kebab-case")]
 pub enum ReasonCode {
     BelowThreshold,
     LoadOverThreshold,
@@ -179,7 +179,11 @@ impl Placement {
 impl Ledger {
     /// Record where a run took place; a later decision for the run replaces
     /// the row, so a stale `waiting` line does not persist.
-    pub fn record_placement(&self, run: &greenlift_core::ids::RunId, p: &Placement) -> Result<()> {
+    pub fn record_placement(
+        &self,
+        run: &greenlift_core::ids::RunId,
+        placement: &Placement,
+    ) -> Result<()> {
         self.conn.execute(
             "INSERT INTO run_placements (run_id, place, name, reason, detail, recorded_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)
@@ -188,10 +192,10 @@ impl Ledger {
                 detail = excluded.detail, recorded_at = excluded.recorded_at",
             params![
                 run.as_str(),
-                p.place.as_str(),
-                p.name,
-                p.reason.as_str(),
-                p.detail,
+                placement.place.as_str(),
+                placement.name,
+                placement.reason.as_str(),
+                placement.detail,
                 self.now()
             ],
         )?;
@@ -298,6 +302,11 @@ mod tests {
     fn reason_codes_round_trip() {
         for code in ReasonCode::ALL {
             assert_eq!(ReasonCode::parse(code.as_str()), Some(code));
+            assert_eq!(
+                serde_json::to_string(&code).expect("json"),
+                format!("\"{}\"", code.as_str()),
+                "the wire spelling is the stored spelling"
+            );
         }
     }
 
@@ -326,7 +335,8 @@ mod tests {
         ledger
             .conn
             .execute(
-                "INSERT INTO run_placements VALUES ('run-u','laptop',NULL,'future-code','d','now')",
+                "INSERT INTO run_placements (run_id, place, name, reason, detail, recorded_at)
+                 VALUES ('run-u','laptop',NULL,'future-code','d','now')",
                 [],
             )
             .expect("insert");
