@@ -146,7 +146,7 @@ From this programme's research tickets:
 2026-12-14, t05 closed (learned activation, ADR-0019). PR #1020 merged
 (`862db63c3`). Its Resolution is `decided-by: agent (ADR-0080)` on a
 `mode = "hitl"` ticket; whether ADR-0080 covers that is filed as
-[f174](../follow-ups/f174-hitl-grilling-decided-by-agent.md). Not yet
+[f175](../follow-ups/f175-hitl-grilling-decided-by-agent.md). Not yet
 specified: the learner's evaluation placement is answered and removed.
 Next: [t16](t16-learned-adjustment-serving.md), the serving build, now
 unblocked; then [t17](t17-bash-files-live-count.md), due 2026-12-28.
