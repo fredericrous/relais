@@ -1,0 +1,27 @@
+---
+status: approved
+branch: prog/follow-ups/f156-place-zero-on-admission-lock-miss
+repos: [relais]
+ticket: relais:follow-ups/f156-place-zero-on-admission-lock-miss
+---
+# A lock-missed poll no longer tells the pane "place 0"
+
+## Picture
+
+```
+before: poll misses flock -> Queue::default (waiting 0) -> pane: "place 0"
+after:  poll misses flock -> waiting 0 and a real place known -> pane: that place again
+```
+
+## Phases
+
+### Phase 1: hold the last real place
+
+- In `crates/greenlift-verify/src/verify/heavy.rs`, `take`: a `Pause::Waiting` queue with `waiting == 0` (a real queue counts this waiter, so it is the lock-miss placeholder) re-announces the last real `(position, behind)`. Before any real place was read, behaviour is unchanged.
+- Verified under f54's harness (6 `yes` burners, `xargs -P 4`, 16 runs): all of `verify::heavy` green except `cargo_pins_the_host_slot_for_tests` (red by design, f48).
+
+## Goal
+The pane is never told a placeholder place after it has read a real one.
+
+## Code review
+architect
