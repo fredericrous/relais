@@ -245,6 +245,12 @@ ticket here until it is resolved or moved into a programme of its own.
   claim file is read once 5 minutes old; one that cannot be read is kept. Accepted
   gap: an append that opened the file before the rename and writes after the
   read. Two takes reading one stale leftover is filed as f175.
+- [f146](f146-text-commands-quiet-stdout.md) (2026-12-14, closed, #1039): all
+  nine text commands (`recipe`, `install`, `plan`, `replay`, `orchestrator`,
+  `coordinator`, `learn`, `run`, `doctor`) print through `out_line!`/`out_text!`;
+  none stays on `println!`. `run --protocol` needed no exception: its channel is
+  `Wire::process()`. The `println!` sites in `decide`, `evidence`, `feedback`,
+  `report`, `trust` and `programme launch` are filed as f178.
 
 ## Handoff
 
