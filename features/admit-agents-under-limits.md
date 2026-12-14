@@ -5,6 +5,7 @@ code:
   - crates/relais/src/coordinator/
   - crates/relais/src/hook/decide.rs
   - crates/relais/src/hook/event.rs
+  - crates/relais/src/hook/gather.rs
   - crates/relais/src/hook/mod.rs
   - crates/relais/src/hook/pairing.rs
   - crates/relais/src/hook/respond.rs

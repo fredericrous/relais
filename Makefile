@@ -5,7 +5,7 @@
 # shim, which reads the pin.
 CARGO := $(shell command -v rustup >/dev/null 2>&1 && test -x "$(HOME)/.cargo/bin/cargo" && echo "$(HOME)/.cargo/bin/cargo" || echo cargo)
 
-.PHONY: all check lint test build fmt toolchain msrv audit plugin
+.PHONY: all check lint lint-tools test build fmt toolchain msrv audit plugin
 
 all: check
 
@@ -24,22 +24,30 @@ check: toolchain lint test msrv audit plugin
 toolchain:
 	@echo "using: $$($(CARGO) --version)  (pinned: $$(sed -n 's/^channel = \"\(.*\)\"/\1/p' rust-toolchain.toml))"
 
-## The two binaries `greenspotter check` needs, at the versions CI pins
-## (.github/workflows/ci.yaml, "install greenspotter and ast-grep").
+## The two binaries `greenspotter check` needs. CI installs the same
+## versions (.github/workflows/ci.yaml, "install greenspotter and
+## ast-grep") and then runs `make lint-tools`, so the two pins cannot drift.
 GREENSPOTTER_VERSION := greenspotter 0.22.1
 AST_GREP_VERSION := ast-grep 0.51.0
+GREENSPOTTER_INSTALL := gh release download v0.22.1 --repo greenharness/greenspotter --pattern 'greenspotter-0.22.1-<target>.tar.gz'
+AST_GREP_INSTALL := cargo install ast-grep --version 0.51.0 --locked
 
-lint:
+## Fails in about a second, naming each tool that is missing or at another
+## version, before the minutes of cargo below.
+lint-tools:
 	@rc=0; \
-	for want in "$(GREENSPOTTER_VERSION)" "$(AST_GREP_VERSION)"; do \
-		tool=$${want%% *}; \
-		if ! command -v "$$tool" >/dev/null 2>&1; then \
-			echo "lint: $$tool not found, $$want required (install: the release pinned in .github/workflows/ci.yaml)" >&2; rc=1; \
-		elif [ "$$("$$tool" --version 2>/dev/null)" != "$$want" ]; then \
-			echo "lint: $$("$$tool" --version 2>/dev/null) found, $$want required (install: the release pinned in .github/workflows/ci.yaml)" >&2; rc=1; \
+	check() { \
+		if ! command -v "$$1" >/dev/null 2>&1; then \
+			echo "lint: $$1 not found, $$2 required (install: $$3)" >&2; rc=1; \
+		elif [ "$$("$$1" --version 2>/dev/null)" != "$$2" ]; then \
+			echo "lint: $$("$$1" --version 2>/dev/null) found, $$2 required (install: $$3)" >&2; rc=1; \
 		fi; \
-	done; \
+	}; \
+	check greenspotter "$(GREENSPOTTER_VERSION)" "$(GREENSPOTTER_INSTALL)"; \
+	check ast-grep "$(AST_GREP_VERSION)" "$(AST_GREP_INSTALL)"; \
 	exit $$rc
+
+lint: lint-tools
 	$(CARGO) fmt --all --check
 	$(CARGO) clippy --all-targets -- -D warnings
 	@echo "lint: relais with the conformance feature alone (about 1.5 min locally); on failure see [features] in crates/relais/Cargo.toml"

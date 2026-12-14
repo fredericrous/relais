@@ -3,11 +3,8 @@
 
 import type { Fx } from './fx.ts'
 import { type Dispatch, ENDED, type Listed, observe, openDispatch, STOP_CONFIRM_MS, stoppedPayload, usagePayload, withTurn } from './dispatches.ts'
-// greenspotter: allow components.acyclic-dependencies -- the hooks share store.ts as a hub, a cycle older than the contract; untangling it is a relais follow-up
 import { sendBound, sendStopped, sendUsage } from './callbacks.ts'
-// greenspotter: allow components.acyclic-dependencies -- the hooks share store.ts as a hub, a cycle older than the contract; untangling it is a relais follow-up
 import { withinBound } from './events.ts'
-// greenspotter: allow components.acyclic-dependencies -- the hooks share store.ts as a hub, a cycle older than the contract; untangling it is a relais follow-up
 import { detach, every, type Child, type Store } from './store.ts'
 import { applyEvent, isLive } from './timeline.ts'
 

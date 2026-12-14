@@ -29,8 +29,8 @@ impl SkipReason {
 
 /// Why a gatherer answered with no context: the reason, and for
 /// [`SkipReason::Error`] (or a deadline that met unreadable repositories),
-/// the text of what failed, which the journal keeps as `gather_error`. The text travels beside the reason so that the reason
-/// stays `Copy`.
+/// the text of what failed, which the journal keeps as `gather_error`.
+/// The text travels beside the reason so that the reason stays `Copy`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Skip {
     pub(crate) why: SkipReason,

@@ -2,9 +2,7 @@
 // `relais programme session --json` answers. The map logic (standings,
 // dependents, the ready order) is relais's; this file only lays it out.
 
-// greenspotter: allow components.acyclic-dependencies -- the hooks share store.ts as a hub, a cycle older than the contract; untangling it is a relais follow-up
 import type { Row } from './pane.ts'
-// greenspotter: allow components.acyclic-dependencies -- the hooks share store.ts as a hub, a cycle older than the contract; untangling it is a relais follow-up
 import { cellsOf, widthOf } from './transcript.ts'
 import { cutLineTo } from './timeline.ts'
 

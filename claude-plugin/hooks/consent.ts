@@ -8,7 +8,6 @@
 // SPEC §5.
 
 import type { Fx } from './fx.ts'
-// greenspotter: allow components.acyclic-dependencies -- the hooks share store.ts as a hub, a cycle older than the contract; untangling it is a relais follow-up
 import type { Store } from './store.ts'
 
 const RELAIS_TIMEOUT_MS = 60_000

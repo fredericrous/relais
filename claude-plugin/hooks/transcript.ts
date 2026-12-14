@@ -3,12 +3,9 @@
 // that fetches them and refreshes them outside the flush.
 
 import type { Fx } from './fx.ts'
-// greenspotter: allow components.acyclic-dependencies -- the hooks share store.ts as a hub, a cycle older than the contract; untangling it is a relais follow-up
 import { activityText, note } from './agents.ts'
 import { cleanLine, cutLine, shortId } from './timeline.ts'
-// greenspotter: allow components.acyclic-dependencies -- the hooks share store.ts as a hub, a cycle older than the contract; untangling it is a relais follow-up
 import { detach, type Store } from './store.ts'
-// greenspotter: allow components.acyclic-dependencies -- the hooks share store.ts as a hub, a cycle older than the contract; untangling it is a relais follow-up
 import { flush, markDirty } from './ui.ts'
 import { MAX_TRANSCRIPT_ROWS } from './limits.ts'
 

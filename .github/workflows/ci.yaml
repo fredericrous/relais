@@ -75,6 +75,8 @@ jobs:
       # download URL: that CDN path returned 504 for this asset for hours on
       # 2026-11-08 while the API served it. Only the `ast-grep` member of the
       # zip is unpacked: its `sg` is `newgrp` on Linux.
+      # The asset names below are part of the pin: a renamed asset fails the
+      # download, before the checksum.
       - name: install greenspotter and ast-grep
         env:
           GREENSPOTTER: "0.22.1"
@@ -99,11 +101,14 @@ jobs:
           echo "$ag" >> "$GITHUB_PATH"
           "$gs/greenspotter" --version
           "$ag/ast-grep" --version
+      # The Makefile's own pins: a version bumped in one file and not the
+      # other fails here, not on a contributor's machine.
+      - run: make lint-tools
       # general.no-disabled-safety: the clippy settings that refuse a
       # reasonless `#[allow]` are still in Cargo.toml (ADR-0044).
       - run: greenspotter sync --check
-      # The [architecture] contract of greenspotter.toml (ADR-0056): the
-      # `only_in` crates and no cycle among sibling modules, Rust and TypeScript.
+      # The exact code rules over the whole tree, and the [architecture]
+      # contract of greenspotter.toml (ADR-0056) once it lands.
       - run: greenspotter check .
       # The third command of `make lint`: the module graph is acyclic and
       # `policy` is pure. Python 3 is on the runner image and on the

@@ -4,7 +4,6 @@
 // run's child is gone.
 
 import type { Fx } from './fx.ts'
-// greenspotter: allow components.acyclic-dependencies -- the hooks share store.ts as a hub, a cycle older than the contract; untangling it is a relais follow-up
 import { after, detach, type Child, type Store } from './store.ts'
 import { homeCwd } from './home-cwd.ts'
 

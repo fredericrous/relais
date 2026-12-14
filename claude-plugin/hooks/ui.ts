@@ -3,14 +3,10 @@
 // writes them to the pane's state once per tick; the `ui.render` hook only reads.
 
 import type { Fx } from './fx.ts'
-// greenspotter: allow components.acyclic-dependencies -- the hooks share store.ts as a hub, a cycle older than the contract; untangling it is a relais follow-up
 import { after, type Store } from './store.ts'
-// greenspotter: allow components.acyclic-dependencies -- the hooks share store.ts as a hub, a cycle older than the contract; untangling it is a relais follow-up
 import { paneTree } from './pane.ts'
-// greenspotter: allow components.acyclic-dependencies -- the hooks share store.ts as a hub, a cycle older than the contract; untangling it is a relais follow-up
 import { recordEvent } from './events.ts'
 import { drawnQuiet, hasLiveQuiet, quietStatus } from './quiet.ts'
-// greenspotter: allow components.acyclic-dependencies -- the hooks share store.ts as a hub, a cycle older than the contract; untangling it is a relais follow-up
 import { programmeState, programmeStatus } from './map.ts'
 import {
   isLive,

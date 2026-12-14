@@ -2,15 +2,12 @@
 // the run's child, so nothing here outlives the child it describes.
 
 import type { Fx } from './fx.ts'
-// greenspotter: allow components.acyclic-dependencies -- the hooks share store.ts as a hub, a cycle older than the contract; untangling it is a relais follow-up
 import type { ReconcileFailure } from './runs.ts'
 import type { Dispatch } from './dispatches.ts'
 import type { RunModel } from './timeline.ts'
 import { createRouterMemory, type RouterMemory } from './router.ts'
-// greenspotter: allow components.acyclic-dependencies -- the hooks share store.ts as a hub, a cycle older than the contract; untangling it is a relais follow-up
 import type { TranscriptState } from './transcript.ts'
 import { createQuietMemory, type QuietMemory } from './quiet.ts'
-// greenspotter: allow components.acyclic-dependencies -- the hooks share store.ts as a hub, a cycle older than the contract; untangling it is a relais follow-up
 import type { LaunchesShown, ProgrammeView } from './map.ts'
 
 // What the pane shows: the runs, one agent's transcript, or the pre-clear tail.
