@@ -1,0 +1,16 @@
+greengate-provenance-v1
+commit b917002c64acc09b435e1de1a41584dc2d08be41
+tree edd1f3ea301cd2136d44fe2b2d74e5f757d85abc
+canon 0ad6f0239373866fca96a6b734874f09d84ea36a
+patch c778f1e22d45a7edc828cc5c2f41e9cd6fbaaf1d
+plan docs/plans/2026-12-14-windows-stop-ack-flake.md 6e6d23b774cc73d39b9bbf83e3ab981f49d25187cad1b7986f1fae839b8801d4
+review reviewed 2528dc32aeafe05ef51b223e03b32b2ad558f39375cade881471e4ea9b977171
+preview not-required
+producer greenbelay 6.31.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAuLOyqcmVtJ5agRKtRBOBrZxw7ZGxb+TeTH9+t2uN3K
+nzq7zCXSKZXNbPag7a7fuNapeRi+wL6e6Ej3U/V11wDA==
+-----END SSH SIGNATURE-----
