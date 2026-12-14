@@ -7,6 +7,7 @@
 //! Every part has an explicit status, so a failed or interrupted review
 //! keeps what earlier parts produced and says which parts never ran.
 
+use crate::error::SqlResultExt;
 use rusqlite::params;
 
 use greenlift_core::ids::RunId;
@@ -118,9 +119,10 @@ impl Ledger {
                     part.patch_sha256,
                     self.now(),
                 ],
-            )?;
+            )
+            .db()?;
         }
-        tx.commit()?;
+        tx.commit().db()?;
         Ok(())
     }
 
@@ -153,12 +155,14 @@ impl Ledger {
     /// part still `dispatched` was cut off by the end of the earlier attempt,
     /// so it becomes `unavailable (interrupted)`, keeping its dispatch id.
     pub fn interrupt_review_parts(&self, run_id: &RunId, candidate_sha: &str) -> Result<()> {
-        self.conn.execute(
-            "UPDATE review_parts
+        self.conn
+            .execute(
+                "UPDATE review_parts
                 SET status = 'unavailable', detail = 'interrupted', updated_at = ?3
               WHERE run_id = ?1 AND candidate_sha = ?2 AND status = 'dispatched'",
-            params![run_id.as_str(), candidate_sha, self.now()],
-        )?;
+                params![run_id.as_str(), candidate_sha, self.now()],
+            )
+            .db()?;
         Ok(())
     }
 
@@ -194,26 +198,29 @@ impl Ledger {
             .map(|status| format!("'{status}'"))
             .collect::<Vec<_>>()
             .join(", ");
-        let changed = self.conn.execute(
-            &format!(
-                "UPDATE review_parts
+        let changed = self
+            .conn
+            .execute(
+                &format!(
+                    "UPDATE review_parts
                     SET status = ?4, dispatch_id = COALESCE(?5, dispatch_id), result_path = ?6,
                         result_sha256 = ?7, detail = ?8, updated_at = ?9
                   WHERE run_id = ?1 AND candidate_sha = ?2 AND part_index = ?3
                     AND status IN ({allowed})"
-            ),
-            params![
-                run_id.as_str(),
-                candidate_sha,
-                i64::from(index),
-                result.status.as_str(),
-                result.dispatch_id,
-                result.result_path,
-                result.result_sha256,
-                result.detail,
-                self.now(),
-            ],
-        )?;
+                ),
+                params![
+                    run_id.as_str(),
+                    candidate_sha,
+                    i64::from(index),
+                    result.status.as_str(),
+                    result.dispatch_id,
+                    result.result_path,
+                    result.result_sha256,
+                    result.detail,
+                    self.now(),
+                ],
+            )
+            .db()?;
         if changed == 1 {
             return Ok(());
         }
@@ -243,12 +250,15 @@ impl Ledger {
     /// The manifest of a run's review in parts, ordered by candidate and
     /// part index; empty for a run that reviewed in one piece.
     pub fn review_parts(&self, run_id: &RunId) -> Result<Vec<ReviewPartRow>> {
-        let mut statement = self.conn.prepare(
-            "SELECT candidate_sha, part_index, part_count, patch_path, patch_sha256,
+        let mut statement = self
+            .conn
+            .prepare(
+                "SELECT candidate_sha, part_index, part_count, patch_path, patch_sha256,
                     dispatch_id, result_path, result_sha256, status, detail
                FROM review_parts WHERE run_id = ?1
               ORDER BY candidate_sha, part_index",
-        )?;
+            )
+            .db()?;
         let rows = statement
             .query_map([run_id.as_str()], |row| {
                 Ok((
@@ -263,8 +273,10 @@ impl Ledger {
                     row.get::<_, String>(8)?,
                     row.get::<_, Option<String>>(9)?,
                 ))
-            })?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
+            })
+            .db()?
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .db()?;
         rows.into_iter()
             .map(
                 |(

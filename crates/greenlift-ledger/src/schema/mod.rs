@@ -1,6 +1,7 @@
 //! The ledger's schema: the migration machinery that brings a ledger up to
 //! this binary's version. The steps themselves are in `migrations`.
 
+use crate::error::SqlResultExt;
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 
 use super::{Actor, Clock, LedgerError, Result};
@@ -20,9 +21,11 @@ pub(super) const TRUST_STEP: &str = "v30";
 
 /// How many migration steps this ledger has applied.
 pub(super) fn applied_count(conn: &Connection) -> Result<u64> {
-    let count: i64 = conn.query_row("SELECT COUNT(*) FROM schema_migrations", [], |row| {
-        row.get(0)
-    })?;
+    let count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM schema_migrations", [], |row| {
+            row.get(0)
+        })
+        .db()?;
     Ok(count as u64)
 }
 
@@ -43,7 +46,8 @@ pub(super) fn migrate(conn: &Connection, clock: &dyn Clock) -> Result<()> {
             applied_at TEXT NOT NULL
         )",
         [],
-    )?;
+    )
+    .db()?;
     // Migrations are additive and never edited, so more applied steps
     // than this binary ships means a NEWER relais owns this ledger.
     // Refuse before touching it: its extra tables and columns are not
@@ -79,7 +83,8 @@ pub(super) fn prepare_actor_step(conn: &Connection) -> Result<()> {
             [ACTOR_STEP],
             |row| row.get(0),
         )
-        .optional()?;
+        .optional()
+        .db()?;
     if pending.is_some() {
         return Ok(());
     }
@@ -90,19 +95,24 @@ pub(super) fn prepare_actor_step(conn: &Connection) -> Result<()> {
                 [name],
                 |_| Ok(()),
             )
-            .optional()?
+            .optional()
+            .db()?
             .is_some())
     };
     for table in ["decisions", "human_signoffs"] {
         if !has_table(table)? {
             continue;
         }
-        let mut stmt = conn.prepare(&format!(
-            "SELECT DISTINCT actor FROM {table} WHERE actor IS NOT NULL"
-        ))?;
+        let mut stmt = conn
+            .prepare(&format!(
+                "SELECT DISTINCT actor FROM {table} WHERE actor IS NOT NULL"
+            ))
+            .db()?;
         let spellings = stmt
-            .query_map([], |row| row.get::<_, String>(0))?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
+            .query_map([], |row| row.get::<_, String>(0))
+            .db()?
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .db()?;
         if let Some(unmapped) = spellings
             .iter()
             .find(|text| Actor::from_stored(text).is_none())
@@ -122,9 +132,11 @@ pub(super) fn prepare_actor_step(conn: &Connection) -> Result<()> {
     let mut rows = 0_i64;
     for table in ["decisions", "human_signoffs"] {
         if has_table(table)? {
-            rows += conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
-                row.get::<_, i64>(0)
-            })?;
+            rows += conn
+                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                    row.get::<_, i64>(0)
+                })
+                .db()?;
         }
     }
     if rows == 0 {
@@ -140,7 +152,7 @@ pub(super) fn prepare_actor_step(conn: &Connection) -> Result<()> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(e.into()),
     }
-    conn.execute("VACUUM INTO ?1", [&partial])?;
+    conn.execute("VACUUM INTO ?1", [&partial]).db()?;
     std::fs::rename(&partial, &backup)?;
     Ok(())
 }
@@ -164,13 +176,16 @@ pub(super) fn prepare_trust_step(conn: &Connection) -> Result<()> {
                 [version],
                 |_| Ok(()),
             )
-            .optional()?
+            .optional()
+            .db()?
             .is_some())
     };
     if applied(TRUST_STEP)? || applied_count(conn)? == 0 {
         return Ok(());
     }
-    let runs: i64 = conn.query_row("SELECT COUNT(*) FROM runs", [], |row| row.get(0))?;
+    let runs: i64 = conn
+        .query_row("SELECT COUNT(*) FROM runs", [], |row| row.get(0))
+        .db()?;
     if runs == 0 {
         return Ok(());
     }
@@ -186,29 +201,31 @@ pub(super) fn prepare_trust_step(conn: &Connection) -> Result<()> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(e.into()),
     }
-    conn.execute("VACUUM INTO ?1", [&partial])?;
+    conn.execute("VACUUM INTO ?1", [&partial]).db()?;
     std::fs::rename(&partial, &backup)?;
     Ok(())
 }
 
 /// One migration step, all or nothing.
 pub(super) fn apply_step(conn: &Connection, version: &str, sql: &str, now: &str) -> Result<()> {
-    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate).db()?;
     let already: Option<String> = tx
         .query_row(
             "SELECT version FROM schema_migrations WHERE version = ?1",
             [version],
             |row| row.get(0),
         )
-        .optional()?;
+        .optional()
+        .db()?;
     if already.is_none() {
-        tx.execute_batch(sql)?;
+        tx.execute_batch(sql).db()?;
         tx.execute(
             "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
             params![version, now],
-        )?;
+        )
+        .db()?;
     }
-    tx.commit()?;
+    tx.commit().db()?;
     Ok(())
 }
 

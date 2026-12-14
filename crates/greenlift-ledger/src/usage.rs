@@ -1,6 +1,7 @@
 //! Usage and cost accounting: usage events and their bookings, dispatch
 //! intents, and the run, task and day cost queries over them.
 
+use crate::error::SqlResultExt;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
@@ -17,36 +18,38 @@ fn insert_usage_event(conn: &Connection, event: &UsageEvent) -> Result<bool> {
     // A blank model is no model: store NULL, never "".
     let not_blank =
         |model: &Option<String>| model.as_ref().filter(|m| !m.trim().is_empty()).cloned();
-    let inserted = conn.execute(
-        "INSERT OR IGNORE INTO usage_events
+    let inserted = conn
+        .execute(
+            "INSERT OR IGNORE INTO usage_events
             (event_id, run_id, attempt_id, parent_event_id, model,
              input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
              cost_micros, cost_kind, completeness, inclusive, at,
              phase, duration_ms, requested_model, requested_effort, harness)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
                  ?15, ?16, ?17, ?18, ?19)",
-        params![
-            event.event_id,
-            event.run_id.as_str(),
-            event.attempt_id,
-            event.parent_event_id,
-            not_blank(&event.model),
-            event.input_tokens,
-            event.output_tokens,
-            event.cache_read_tokens,
-            event.cache_write_tokens,
-            event.cost.map(MicroUsd::to_micros),
-            serde_json::to_string(&event.cost_kind).expect("cost kind serializes"),
-            serde_json::to_string(&event.completeness).expect("completeness serializes"),
-            event.inclusive,
-            event.at,
-            event.phase.map(UsagePhase::as_str),
-            event.duration_ms,
-            not_blank(&event.requested_model),
-            event.requested_effort,
-            event.harness,
-        ],
-    )?;
+            params![
+                event.event_id,
+                event.run_id.as_str(),
+                event.attempt_id,
+                event.parent_event_id,
+                not_blank(&event.model),
+                event.input_tokens,
+                event.output_tokens,
+                event.cache_read_tokens,
+                event.cache_write_tokens,
+                event.cost.map(MicroUsd::to_micros),
+                serde_json::to_string(&event.cost_kind).expect("cost kind serializes"),
+                serde_json::to_string(&event.completeness).expect("completeness serializes"),
+                event.inclusive,
+                event.at,
+                event.phase.map(UsagePhase::as_str),
+                event.duration_ms,
+                not_blank(&event.requested_model),
+                event.requested_effort,
+                event.harness,
+            ],
+        )
+        .db()?;
     Ok(inserted == 1)
 }
 
@@ -320,35 +323,45 @@ impl Ledger {
     /// `run_dispatch_report_counts` use; a change to the suffix scheme changes
     /// all of them.
     pub fn dispatch_usage(&self, dispatch_id: &str, phase: UsagePhase) -> Result<UnitUsage> {
-        let mut stmt = self.conn.prepare(&format!(
-            "{COVERED_BY_AN_INCLUSIVE_PARENT}
+        let mut stmt = self
+            .conn
+            .prepare(&format!(
+                "{COVERED_BY_AN_INCLUSIVE_PARENT}
              SELECT {UNIT_USAGE_COLUMNS} FROM usage_events
               WHERE phase = ?2
                 AND (event_id = ?1
                      OR (event_id >= ?1 || '#' AND event_id < ?1 || '$'))
                 AND event_id NOT IN (SELECT event_id FROM covered)"
-        ))?;
-        let rows = stmt.query_map(params![dispatch_id, phase.as_str()], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-        })?;
+            ))
+            .db()?;
+        let rows = stmt
+            .query_map(params![dispatch_id, phase.as_str()], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })
+            .db()?;
         Ok(fold_unit_usage(
-            rows.collect::<std::result::Result<Vec<_>, _>>()?,
+            rows.collect::<std::result::Result<Vec<_>, _>>().db()?,
         ))
     }
 
     /// What one attempt spent, from the usage rows that name it.
     pub fn attempt_usage(&self, attempt_id: i64) -> Result<UnitUsage> {
-        let mut stmt = self.conn.prepare(&format!(
-            "{COVERED_BY_AN_INCLUSIVE_PARENT}
+        let mut stmt = self
+            .conn
+            .prepare(&format!(
+                "{COVERED_BY_AN_INCLUSIVE_PARENT}
              SELECT {UNIT_USAGE_COLUMNS} FROM usage_events
               WHERE attempt_id = ?1
                 AND event_id NOT IN (SELECT event_id FROM covered)"
-        ))?;
-        let rows = stmt.query_map([attempt_id], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-        })?;
+            ))
+            .db()?;
+        let rows = stmt
+            .query_map([attempt_id], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })
+            .db()?;
         Ok(fold_unit_usage(
-            rows.collect::<std::result::Result<Vec<_>, _>>()?,
+            rows.collect::<std::result::Result<Vec<_>, _>>().db()?,
         ))
     }
 
@@ -374,12 +387,14 @@ impl Ledger {
                 (message_id, dispatch_id, run_id, recorded_at)
              VALUES (?1, ?2, ?3, ?4)",
             params![message_id, dispatch_id, event.run_id.as_str(), event.at],
-        )?;
+        )
+        .db()?;
         tx.execute(
             "DELETE FROM orchestration_usage WHERE message_id = ?1",
             params![message_id],
-        )?;
-        tx.commit()?;
+        )
+        .db()?;
+        tx.commit().db()?;
         Ok(inserted)
     }
 
@@ -396,13 +411,15 @@ impl Ledger {
                     (message_id, dispatch_id, run_id, recorded_at)
                  VALUES (?1, ?2, ?3, ?4)",
                 params![message_id, event.event_id, event.run_id.as_str(), event.at],
-            )?;
+            )
+            .db()?;
             tx.execute(
                 "DELETE FROM orchestration_usage WHERE message_id = ?1",
                 params![message_id],
-            )?;
+            )
+            .db()?;
         }
-        tx.commit()?;
+        tx.commit().db()?;
         Ok(inserted)
     }
 
@@ -423,8 +440,9 @@ impl Ledger {
         // The dispatch's rows: the bare id, and every `<id>#…` — a range
         // on the `event_id` key ('#' is 0x23, '$' the next byte), so the
         // lookup stays on the index however large the table grows.
-        let booked = tx.query_row(
-            "SELECT COUNT(*), COALESCE(SUM(event_id = ?1), 0) > 0,
+        let booked = tx
+            .query_row(
+                "SELECT COUNT(*), COALESCE(SUM(event_id = ?1), 0) > 0,
                     COALESCE(SUM(input_tokens), 0),
                     COALESCE(SUM(output_tokens), 0),
                     COALESCE(SUM(cache_read_tokens), 0),
@@ -432,19 +450,20 @@ impl Ledger {
                     COALESCE(SUM(cost_micros), 0)
              FROM usage_events
              WHERE event_id = ?1 OR (event_id >= ?1 || '#' AND event_id < ?1 || '$')",
-            params![event.event_id],
-            |row| {
-                Ok(BookedFigures {
-                    rows: row.get(0)?,
-                    has_final: row.get(1)?,
-                    input: row.get(2)?,
-                    output: row.get(3)?,
-                    cache_read: row.get(4)?,
-                    cache_write: row.get(5)?,
-                    cost: row.get(6)?,
-                })
-            },
-        )?;
+                params![event.event_id],
+                |row| {
+                    Ok(BookedFigures {
+                        rows: row.get(0)?,
+                        has_final: row.get(1)?,
+                        input: row.get(2)?,
+                        output: row.get(3)?,
+                        cache_read: row.get(4)?,
+                        cache_write: row.get(5)?,
+                        cost: row.get(6)?,
+                    })
+                },
+            )
+            .db()?;
         let numbered = format!("{}#{}", event.event_id, booked.rows);
         let delta = match booking {
             // The final row is written once, even at zero: it is the
@@ -473,7 +492,8 @@ impl Ledger {
                 "UPDATE usage_events SET phase = ?2
                  WHERE event_id >= ?1 || '#' AND event_id < ?1 || '$'",
                 params![event.event_id, event.phase.map(UsagePhase::as_str)],
-            )?;
+            )
+            .db()?;
             // The advisor calls this dispatch booked are its rows too. The
             // keys come from the owner table, so `usage_events` is reached
             // through its `event_id` index rather than scanned.
@@ -490,7 +510,8 @@ impl Ledger {
                     event.phase.map(UsagePhase::as_str),
                     ADVISOR_EVENT_PREFIX
                 ],
-            )?;
+            )
+            .db()?;
         }
         for message_id in message_ids {
             tx.execute(
@@ -498,13 +519,15 @@ impl Ledger {
                     (message_id, dispatch_id, run_id, recorded_at)
                  VALUES (?1, ?2, ?3, ?4)",
                 params![message_id, event.event_id, event.run_id.as_str(), event.at],
-            )?;
+            )
+            .db()?;
             tx.execute(
                 "DELETE FROM orchestration_usage WHERE message_id = ?1",
                 params![message_id],
-            )?;
+            )
+            .db()?;
         }
-        tx.commit()?;
+        tx.commit().db()?;
         Ok(delta)
     }
 
@@ -524,7 +547,8 @@ impl Ledger {
                     ))
                 },
             )
-            .optional()?;
+            .optional()
+            .db()?;
         let Some((run_id, attempt_id, intent)) = row else {
             return Ok(None);
         };
@@ -570,25 +594,28 @@ impl Ledger {
         routed_by: RoutedBy,
     ) -> Result<bool> {
         let now = self.now();
-        let inserted = self.conn.execute(
-            "INSERT OR IGNORE INTO dispatches
+        let inserted = self
+            .conn
+            .execute(
+                "INSERT OR IGNORE INTO dispatches
                 (dispatch_id, run_id, attempt_id, intent_json, state,
                  reserved_micros, created_at, updated_at,
                  source, agent_id, parent_dispatch, depth, routed_by)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?8, NULL, NULL, ?9, ?10)",
-            params![
-                dispatch_id.as_str(),
-                run_id.as_str(),
-                attempt_id,
-                serde_json::to_string(intent).expect("intent serializes"),
-                "intent",
-                reserved_micros,
-                now,
-                "managed_run",
-                0i64,
-                routed_by.as_str(),
-            ],
-        )?;
+                params![
+                    dispatch_id.as_str(),
+                    run_id.as_str(),
+                    attempt_id,
+                    serde_json::to_string(intent).expect("intent serializes"),
+                    "intent",
+                    reserved_micros,
+                    now,
+                    "managed_run",
+                    0i64,
+                    routed_by.as_str(),
+                ],
+            )
+            .db()?;
         Ok(inserted == 1)
     }
 
@@ -611,25 +638,30 @@ impl Ledger {
             parent_dispatch: Option<String>,
             depth: Option<i64>,
         }
-        let mut stmt = self.conn.prepare(
-            "SELECT dispatch_id, run_id, pid, session_id, reserved_micros,
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT dispatch_id, run_id, pid, session_id, reserved_micros,
                     source, agent_id, parent_dispatch, depth
              FROM dispatches WHERE state = 'launched'",
-        )?;
-        let rows = stmt.query_map([], |row| {
-            Ok(Row {
-                dispatch: row.get(0)?,
-                run: row.get(1)?,
-                pid: row.get(2)?,
-                session_id: row.get(3)?,
-                reserve_micros: row.get(4)?,
-                source: row.get(5)?,
-                agent_id: row.get(6)?,
-                parent_dispatch: row.get(7)?,
-                depth: row.get(8)?,
+            )
+            .db()?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(Row {
+                    dispatch: row.get(0)?,
+                    run: row.get(1)?,
+                    pid: row.get(2)?,
+                    session_id: row.get(3)?,
+                    reserve_micros: row.get(4)?,
+                    source: row.get(5)?,
+                    agent_id: row.get(6)?,
+                    parent_dispatch: row.get(7)?,
+                    depth: row.get(8)?,
+                })
             })
-        })?;
-        let rows: Vec<Row> = rows.collect::<std::result::Result<Vec<_>, _>>()?;
+            .db()?;
+        let rows: Vec<Row> = rows.collect::<std::result::Result<Vec<_>, _>>().db()?;
         rows.into_iter()
             .map(|row| {
                 let pid = match row.pid {
@@ -673,16 +705,19 @@ impl Ledger {
     }
 
     fn run_own_cost(&self, run_id: &RunId) -> Result<MicroUsd> {
-        let micros: i64 = self.conn.query_row(
-            &format!(
-                "{COVERED_BY_AN_INCLUSIVE_PARENT}
+        let micros: i64 = self
+            .conn
+            .query_row(
+                &format!(
+                    "{COVERED_BY_AN_INCLUSIVE_PARENT}
                  SELECT COALESCE(SUM(cost_micros), 0) FROM usage_events
                   WHERE run_id = ?1
                     AND event_id NOT IN (SELECT event_id FROM covered)"
-            ),
-            [run_id.as_str()],
-            |row| row.get(0),
-        )?;
+                ),
+                [run_id.as_str()],
+                |row| row.get(0),
+            )
+            .db()?;
         Ok(MicroUsd::from_micros(micros))
     }
 
@@ -703,9 +738,12 @@ impl Ledger {
         let mut values: Vec<String> = {
             let mut stmt = self
                 .conn
-                .prepare("SELECT DISTINCT completeness FROM usage_events WHERE run_id = ?1")?;
-            let rows = stmt.query_map([run_id.as_str()], |row| row.get::<_, String>(0))?;
-            rows.collect::<std::result::Result<Vec<_>, _>>()?
+                .prepare("SELECT DISTINCT completeness FROM usage_events WHERE run_id = ?1")
+                .db()?;
+            let rows = stmt
+                .query_map([run_id.as_str()], |row| row.get::<_, String>(0))
+                .db()?;
+            rows.collect::<std::result::Result<Vec<_>, _>>().db()?
         };
         for child in self.child_runs(run_id)? {
             values.push(
@@ -750,17 +788,23 @@ impl Ledger {
     /// usage event keyed by their `dispatch_id` and the two that never
     /// finished have none.
     fn run_dispatch_report_counts(&self, run_id: &RunId) -> Result<(i64, i64)> {
-        let dispatched: i64 = self.conn.query_row(
-            "SELECT COUNT(*) FROM dispatches WHERE run_id = ?1",
-            [run_id.as_str()],
-            |row| row.get(0),
-        )?;
-        let reported: i64 = self.conn.query_row(
-            "SELECT COUNT(*) FROM dispatches d WHERE d.run_id = ?1
+        let dispatched: i64 = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM dispatches WHERE run_id = ?1",
+                [run_id.as_str()],
+                |row| row.get(0),
+            )
+            .db()?;
+        let reported: i64 = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM dispatches d WHERE d.run_id = ?1
                AND EXISTS (SELECT 1 FROM usage_events u WHERE u.event_id = d.dispatch_id)",
-            [run_id.as_str()],
-            |row| row.get(0),
-        )?;
+                [run_id.as_str()],
+                |row| row.get(0),
+            )
+            .db()?;
         Ok((dispatched, reported))
     }
 
@@ -775,16 +819,21 @@ impl Ledger {
     /// parent's by phase.
     pub fn run_cost_by_phase(&self, run_id: &RunId) -> Result<Vec<PhaseCost>> {
         type Row = (Option<String>, Option<i64>, String);
-        let mut stmt = self.conn.prepare(&format!(
-            "{COVERED_BY_AN_INCLUSIVE_PARENT}
+        let mut stmt = self
+            .conn
+            .prepare(&format!(
+                "{COVERED_BY_AN_INCLUSIVE_PARENT}
              SELECT phase, cost_micros, completeness FROM usage_events
               WHERE run_id = ?1
                 AND event_id NOT IN (SELECT event_id FROM covered)"
-        ))?;
-        let rows = stmt.query_map([run_id.as_str()], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-        })?;
-        let rows: Vec<Row> = rows.collect::<std::result::Result<Vec<_>, _>>()?;
+            ))
+            .db()?;
+        let rows = stmt
+            .query_map([run_id.as_str()], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })
+            .db()?;
+        let rows: Vec<Row> = rows.collect::<std::result::Result<Vec<_>, _>>().db()?;
 
         let mut totals: Vec<(Option<UsagePhase>, MicroUsd, Vec<CostCompleteness>)> = Vec::new();
         for (phase_raw, cost_micros, completeness_raw) in rows {
@@ -831,16 +880,19 @@ impl Ledger {
     /// excluded on the same rule as `run_own_cost`, so a provider total
     /// that already contains its subagents is counted once.
     pub fn spend_since(&self, since: &str) -> Result<MicroUsd> {
-        let micros: i64 = self.conn.query_row(
-            &format!(
-                "{COVERED_BY_AN_INCLUSIVE_PARENT}
+        let micros: i64 = self
+            .conn
+            .query_row(
+                &format!(
+                    "{COVERED_BY_AN_INCLUSIVE_PARENT}
                  SELECT COALESCE(SUM(cost_micros), 0) FROM usage_events
                   WHERE at >= ?1
                     AND event_id NOT IN (SELECT event_id FROM covered)"
-            ),
-            [since],
-            |row| row.get(0),
-        )?;
+                ),
+                [since],
+                |row| row.get(0),
+            )
+            .db()?;
         Ok(MicroUsd::from_micros(micros))
     }
 
@@ -848,16 +900,19 @@ impl Ledger {
     /// (an-t35, `relais counter`). The bounds are compared as the stored
     /// text, as `spend_since` does.
     pub fn spend_between(&self, from: &str, to: &str) -> Result<MicroUsd> {
-        let micros: i64 = self.conn.query_row(
-            &format!(
-                "{COVERED_BY_AN_INCLUSIVE_PARENT}
+        let micros: i64 = self
+            .conn
+            .query_row(
+                &format!(
+                    "{COVERED_BY_AN_INCLUSIVE_PARENT}
                  SELECT COALESCE(SUM(cost_micros), 0) FROM usage_events
                   WHERE at >= ?1 AND at < ?2
                     AND event_id NOT IN (SELECT event_id FROM covered)"
-            ),
-            [from, to],
-            |row| row.get(0),
-        )?;
+                ),
+                [from, to],
+                |row| row.get(0),
+            )
+            .db()?;
         Ok(MicroUsd::from_micros(micros))
     }
 
@@ -926,12 +981,16 @@ impl Ledger {
     ) -> Result<(MicroUsd, CostCompleteness, usize)> {
         let mut stmt = self
             .conn
-            .prepare("SELECT id FROM runs WHERE purpose = ?1 AND created_at >= ?2 ORDER BY id")?;
-        let rows = stmt.query_map(params![purpose.as_str(), since], |row| {
-            row.get::<_, String>(0)
-        })?;
+            .prepare("SELECT id FROM runs WHERE purpose = ?1 AND created_at >= ?2 ORDER BY id")
+            .db()?;
+        let rows = stmt
+            .query_map(params![purpose.as_str(), since], |row| {
+                row.get::<_, String>(0)
+            })
+            .db()?;
         let runs: Vec<RunId> = rows
-            .collect::<std::result::Result<Vec<_>, _>>()?
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .db()?
             .into_iter()
             .map(RunId::from_stored)
             .collect();
@@ -947,22 +1006,28 @@ impl Ledger {
     /// Every dispatch ever recorded for a run: the aggregate agent count
     /// no work package resets (SPEC §19).
     pub fn dispatch_count(&self, run_id: &RunId) -> Result<u32> {
-        let count: i64 = self.conn.query_row(
-            "SELECT COUNT(*) FROM dispatches WHERE run_id = ?1",
-            [run_id.as_str()],
-            |row| row.get(0),
-        )?;
+        let count: i64 = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM dispatches WHERE run_id = ?1",
+                [run_id.as_str()],
+                |row| row.get(0),
+            )
+            .db()?;
         Ok(count as u32)
     }
 
     /// Close every dispatch of a run that never recorded a terminal state,
     /// as `state`, so none is judged live again. Returns how many.
     pub fn close_open_dispatches(&self, id: &RunId, state: &str) -> Result<usize> {
-        Ok(self.conn.execute(
-            "UPDATE dispatches SET state = ?2, updated_at = ?3
+        Ok(self
+            .conn
+            .execute(
+                "UPDATE dispatches SET state = ?2, updated_at = ?3
              WHERE run_id = ?1 AND state IN ('intent', 'launched')",
-            params![id.as_str(), state, self.now()],
-        )?)
+                params![id.as_str(), state, self.now()],
+            )
+            .db()?)
     }
 
     /// Every distinct model an orchestration usage record names at or
@@ -971,12 +1036,17 @@ impl Ledger {
     /// cost its provider reported, so a worker model with no price entry
     /// is not a gap.
     pub fn models_seen_since(&self, since: &str) -> Result<Vec<String>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT DISTINCT model FROM orchestration_usage WHERE at >= ?1
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT DISTINCT model FROM orchestration_usage WHERE at >= ?1
              ORDER BY 1",
-        )?;
-        let rows = stmt.query_map([since], |row| row.get::<_, String>(0))?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+            )
+            .db()?;
+        let rows = stmt
+            .query_map([since], |row| row.get::<_, String>(0))
+            .db()?;
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>().db()?)
     }
 
     /// Whether a reviewer was DISPATCHED for this run: a review dispatch
@@ -985,12 +1055,15 @@ impl Ledger {
     /// the fact a receipt's review record rests on; `review_attempted`
     /// counts billed review usage, for the review-correction rate.
     pub fn review_dispatched(&self, run_id: &RunId) -> Result<bool> {
-        let count: i64 = self.conn.query_row(
-            "SELECT COUNT(*) FROM dispatches
+        let count: i64 = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM dispatches
              WHERE run_id = ?1 AND json_extract(intent_json, '$.kind') = 'review'",
-            [run_id.as_str()],
-            |row| row.get(0),
-        )?;
+                [run_id.as_str()],
+                |row| row.get(0),
+            )
+            .db()?;
         Ok(count > 0)
     }
 
@@ -999,21 +1072,27 @@ impl Ledger {
     /// counts only tasks a reviewer looked at (SPEC §11): a rate over
     /// never-reviewed tasks says nothing about review quality.
     pub fn review_attempted(&self, run_id: &RunId) -> Result<bool> {
-        let count: i64 = self.conn.query_row(
-            "SELECT COUNT(*) FROM usage_events WHERE run_id = ?1 AND phase = 'review'",
-            [run_id.as_str()],
-            |row| row.get(0),
-        )?;
+        let count: i64 = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM usage_events WHERE run_id = ?1 AND phase = 'review'",
+                [run_id.as_str()],
+                |row| row.get(0),
+            )
+            .db()?;
         Ok(count > 0)
     }
 
     /// Was this transcript message booked to a native run's attempt?
     pub fn is_native_booked(&self, message_id: &str) -> Result<bool> {
-        Ok(self.conn.query_row(
-            "SELECT EXISTS (SELECT 1 FROM native_usage_messages WHERE message_id = ?1)",
-            params![message_id],
-            |row| row.get(0),
-        )?)
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM native_usage_messages WHERE message_id = ?1)",
+                params![message_id],
+                |row| row.get(0),
+            )
+            .db()?)
     }
 
     /// Is this agent the one a relais dispatch recorded
@@ -1021,11 +1100,14 @@ impl Ledger {
     /// `usage import` leaves it alone even when no message id of it was
     /// booked.
     pub fn is_relais_agent(&self, agent_id: &str) -> Result<bool> {
-        Ok(self.conn.query_row(
-            "SELECT EXISTS (SELECT 1 FROM dispatches WHERE agent_id = ?1)",
-            params![agent_id],
-            |row| row.get(0),
-        )?)
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM dispatches WHERE agent_id = ?1)",
+                params![agent_id],
+                |row| row.get(0),
+            )
+            .db()?)
     }
 
     pub fn attach_dispatch_process(
@@ -1034,17 +1116,19 @@ impl Ledger {
         pid: Option<Pid>,
         session_id: Option<&str>,
     ) -> Result<()> {
-        self.conn.execute(
-            "UPDATE dispatches SET pid = ?2, session_id = ?3, state = ?4, updated_at = ?5
+        self.conn
+            .execute(
+                "UPDATE dispatches SET pid = ?2, session_id = ?3, state = ?4, updated_at = ?5
              WHERE dispatch_id = ?1",
-            params![
-                dispatch_id.as_str(),
-                pid.map(|pid| i64::from(pid.get())),
-                session_id,
-                "launched",
-                self.now()
-            ],
-        )?;
+                params![
+                    dispatch_id.as_str(),
+                    pid.map(|pid| i64::from(pid.get())),
+                    session_id,
+                    "launched",
+                    self.now()
+                ],
+            )
+            .db()?;
         Ok(())
     }
 
@@ -1057,25 +1141,29 @@ impl Ledger {
         dispatch_id: &DispatchId,
         agent_id: Option<&str>,
     ) -> Result<()> {
-        self.conn.execute(
-            "UPDATE dispatches SET source = ?2, agent_id = COALESCE(?3, agent_id),
+        self.conn
+            .execute(
+                "UPDATE dispatches SET source = ?2, agent_id = COALESCE(?3, agent_id),
                  updated_at = ?4
              WHERE dispatch_id = ?1",
-            params![
-                dispatch_id.as_str(),
-                greenlift_admission::admission::DispatchSource::NativeRun.as_str(),
-                agent_id,
-                self.now()
-            ],
-        )?;
+                params![
+                    dispatch_id.as_str(),
+                    greenlift_admission::admission::DispatchSource::NativeRun.as_str(),
+                    agent_id,
+                    self.now()
+                ],
+            )
+            .db()?;
         Ok(())
     }
 
     pub fn finish_dispatch(&self, dispatch_id: &DispatchId, state: &str) -> Result<()> {
-        self.conn.execute(
-            "UPDATE dispatches SET state = ?2, updated_at = ?3 WHERE dispatch_id = ?1",
-            params![dispatch_id.as_str(), state, self.now()],
-        )?;
+        self.conn
+            .execute(
+                "UPDATE dispatches SET state = ?2, updated_at = ?3 WHERE dispatch_id = ?1",
+                params![dispatch_id.as_str(), state, self.now()],
+            )
+            .db()?;
         Ok(())
     }
 }

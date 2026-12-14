@@ -1,6 +1,7 @@
 //! Runs and tasks: the run, attempt, task and contract-revision records
 //! and the reads over them.
 
+use crate::error::SqlResultExt;
 use std::path::PathBuf;
 
 use rusqlite::{params, OptionalExtension, Transaction};
@@ -145,9 +146,10 @@ impl Ledger {
                 child.package_id.as_str(),
                 task.as_str()
             ],
-        )?;
+        )
+        .db()?;
         stamp_driver(&tx, id, &now)?;
-        tx.commit()?;
+        tx.commit().db()?;
         Ok(())
     }
 
@@ -171,7 +173,8 @@ impl Ledger {
                 TaskOrigin::Created.as_str(),
                 now
             ],
-        )?;
+        )
+        .db()?;
         Ok(())
     }
 
@@ -181,12 +184,14 @@ impl Ledger {
     pub fn child_runs(&self, parent_run: &RunId) -> Result<Vec<ChildRun>> {
         let mut stmt = self.conn.prepare(&format!(
             "SELECT id, package_id, {PROJECTED_STATUS} FROM runs WHERE parent_run = ?1 ORDER BY created_at, id"
-        ))?;
+        )).db()?;
         type Row = (String, String, String);
-        let rows = stmt.query_map([parent_run.as_str()], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-        })?;
-        let rows: Vec<Row> = rows.collect::<std::result::Result<Vec<_>, _>>()?;
+        let rows = stmt
+            .query_map([parent_run.as_str()], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })
+            .db()?;
+        let rows: Vec<Row> = rows.collect::<std::result::Result<Vec<_>, _>>().db()?;
         rows.into_iter()
             .map(|(run, package, status)| {
                 Ok(ChildRun {
@@ -206,22 +211,24 @@ impl Ledger {
         run: &RunId,
         candidate: &greenlift_core::contract::ResolvedCandidate,
     ) -> Result<()> {
-        self.conn.execute(
-            "INSERT OR IGNORE INTO candidate_inputs
+        self.conn
+            .execute(
+                "INSERT OR IGNORE INTO candidate_inputs
                 (run_id, source_run, candidate_index, candidate_commit, patch_sha256,
                  source_base_sha, target_base_sha, resolved_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            params![
-                run.as_str(),
-                candidate.source_run,
-                candidate.index,
-                candidate.candidate_commit,
-                candidate.patch_sha256,
-                candidate.source_base_sha,
-                candidate.target_base_sha,
-                self.now()
-            ],
-        )?;
+                params![
+                    run.as_str(),
+                    candidate.source_run,
+                    candidate.index,
+                    candidate.candidate_commit,
+                    candidate.patch_sha256,
+                    candidate.source_base_sha,
+                    candidate.target_base_sha,
+                    self.now()
+                ],
+            )
+            .db()?;
         Ok(())
     }
 
@@ -248,7 +255,8 @@ impl Ledger {
                     })
                 },
             )
-            .optional()?)
+            .optional()
+            .db()?)
     }
 
     /// Where a run's worktree came from: the repository it ran in and
@@ -274,7 +282,7 @@ impl Ledger {
                 },
             )
             .optional()
-            .map_err(LedgerError::from)
+            .map_err(crate::error::backend)
     }
 
     /// Record a contract revision for a run and return its id.
@@ -304,14 +312,16 @@ impl Ledger {
                 base_sha,
                 self.now()
             ],
-        )?;
+        )
+        .db()?;
         let id = tx.last_insert_rowid();
         tx.execute(
             "UPDATE contract_revisions SET superseded_by = ?2
              WHERE run_id = ?1 AND id != ?2 AND superseded_by IS NULL",
             params![run_id.as_str(), id],
-        )?;
-        tx.commit()?;
+        )
+        .db()?;
+        tx.commit().db()?;
         Ok(id)
     }
 
@@ -325,20 +335,22 @@ impl Ledger {
     ) -> Result<i64> {
         // A new attempt makes a saved verification snapshot stale.
         self.delete_verification_snapshot(run_id)?;
-        self.conn.execute(
-            "INSERT INTO attempts
+        self.conn
+            .execute(
+                "INSERT INTO attempts
                 (run_id, revision_id, attempt_index, tier, phase, state, started_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![
-                run_id.as_str(),
-                revision_id,
-                attempt_index,
-                tier,
-                phase.as_str(),
-                State::Running.as_str(),
-                self.now()
-            ],
-        )?;
+                params![
+                    run_id.as_str(),
+                    revision_id,
+                    attempt_index,
+                    tier,
+                    phase.as_str(),
+                    State::Running.as_str(),
+                    self.now()
+                ],
+            )
+            .db()?;
         Ok(self.conn.last_insert_rowid())
     }
 
@@ -349,23 +361,28 @@ impl Ledger {
     /// and neither says what an alias resolved to. A negative count is
     /// [`LedgerError::Corrupt`].
     pub fn model_observations(&self) -> Result<Vec<ModelObservation>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT requested_model, model, MIN(at), MAX(at), COUNT(*) FROM usage_events
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT requested_model, model, MIN(at), MAX(at), COUNT(*) FROM usage_events
              WHERE requested_model IS NOT NULL AND model IS NOT NULL
                AND TRIM(requested_model) <> '' AND TRIM(model) <> ''
              GROUP BY requested_model, model
              ORDER BY requested_model, MIN(at), model",
-        )?;
-        let rows = stmt.query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
-                row.get::<_, i64>(4)?,
-            ))
-        })?;
-        let rows = rows.collect::<std::result::Result<Vec<_>, _>>()?;
+            )
+            .db()?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, i64>(4)?,
+                ))
+            })
+            .db()?;
+        let rows = rows.collect::<std::result::Result<Vec<_>, _>>().db()?;
         rows.into_iter()
             .map(|(requested, effective, first_seen, last_seen, count)| {
                 let count = u64::try_from(count).map_err(|_| LedgerError::Corrupt {
@@ -408,7 +425,8 @@ impl Ledger {
                 [attempt_id],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
-            .optional()?;
+            .optional()
+            .db()?;
         let (intent, run_id) = row.unzip();
         // A corrupt intent is reported, not read as an absent one: falling
         // through would file the attempt under another step's effort.
@@ -448,7 +466,8 @@ impl Ledger {
                 [attempt_id],
                 |row| row.get(0),
             )
-            .optional()?;
+            .optional()
+            .db()?;
         Ok(from_usage.unwrap_or_else(|| EFFORT_UNKNOWN.to_string()))
     }
 
@@ -475,7 +494,8 @@ impl Ledger {
                 [run_id.as_str()],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
-            .optional()?;
+            .optional()
+            .db()?;
         row.map(|(contract_json, tier)| {
             let contract =
                 TaskContract::from_json_str(&contract_json).map_err(|e| LedgerError::Corrupt {
@@ -494,19 +514,21 @@ impl Ledger {
         worktree: Option<&str>,
         candidate_sha: Option<&str>,
     ) -> Result<()> {
-        self.conn.execute(
-            "UPDATE attempts
+        self.conn
+            .execute(
+                "UPDATE attempts
              SET state = ?2, ended_at = ?3, worktree = COALESCE(?4, worktree),
                  candidate_sha = COALESCE(?5, candidate_sha)
              WHERE id = ?1",
-            params![
-                attempt_id,
-                state.as_str(),
-                self.now(),
-                worktree,
-                candidate_sha
-            ],
-        )?;
+                params![
+                    attempt_id,
+                    state.as_str(),
+                    self.now(),
+                    worktree,
+                    candidate_sha
+                ],
+            )
+            .db()?;
         Ok(())
     }
 
@@ -530,7 +552,7 @@ impl Ledger {
             published.patch_path,
             Some(published.patch_sha256),
         )?;
-        tx.commit()?;
+        tx.commit().db()?;
         Ok(())
     }
 
@@ -546,7 +568,8 @@ impl Ledger {
                 [run_id.as_str()],
                 |row| row.get(0),
             )
-            .optional()?;
+            .optional()
+            .db()?;
         Ok(task.flatten().map(TaskId::from_stored))
     }
 
@@ -555,10 +578,14 @@ impl Ledger {
     pub fn runs_of_task(&self, task_id: &TaskId) -> Result<Vec<RunId>> {
         let mut stmt = self
             .conn
-            .prepare("SELECT id FROM runs WHERE task_id = ?1 ORDER BY created_at, id")?;
-        let rows = stmt.query_map([task_id.as_str()], |row| row.get::<_, String>(0))?;
+            .prepare("SELECT id FROM runs WHERE task_id = ?1 ORDER BY created_at, id")
+            .db()?;
+        let rows = stmt
+            .query_map([task_id.as_str()], |row| row.get::<_, String>(0))
+            .db()?;
         Ok(rows
-            .collect::<std::result::Result<Vec<_>, _>>()?
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .db()?
             .into_iter()
             .map(RunId::from_stored)
             .collect())
@@ -569,21 +596,26 @@ impl Ledger {
     /// `origin` no version of this binary wrote is a `Corrupt` result,
     /// never a silently accepted string.
     pub fn tasks_since(&self, since: &str) -> Result<Vec<TaskRow>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT task_id, repo_key, first_run, origin, created_at FROM tasks
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT task_id, repo_key, first_run, origin, created_at FROM tasks
              WHERE created_at >= ?1 ORDER BY created_at DESC",
-        )?;
+            )
+            .db()?;
         type Row = (String, String, String, String, String);
-        let rows = stmt.query_map([since], |row| {
-            Ok((
-                row.get(0)?,
-                row.get(1)?,
-                row.get(2)?,
-                row.get(3)?,
-                row.get(4)?,
-            ))
-        })?;
-        let rows: Vec<Row> = rows.collect::<std::result::Result<Vec<_>, _>>()?;
+        let rows = stmt
+            .query_map([since], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            })
+            .db()?;
+        let rows: Vec<Row> = rows.collect::<std::result::Result<Vec<_>, _>>().db()?;
         rows.into_iter()
             .map(|(task_id, repo_key, first_run, origin, created_at)| {
                 Ok(TaskRow {
@@ -727,7 +759,8 @@ impl Ledger {
                     task_types::TaskTypeSource::Declared.as_str(),
                     greenlift_core::contract::TASK_TYPE_TAXONOMY_VERSION
                 ],
-            )?;
+            )
+            .db()?;
         }
         tx.execute(
             "INSERT INTO runs (id, repo_path, status, root_session, created_at, updated_at, task_id)
@@ -740,9 +773,9 @@ impl Ledger {
                 now,
                 task.as_str()
             ],
-        )?;
+        ).db()?;
         stamp_driver(&tx, id, &now)?;
-        tx.commit()?;
+        tx.commit().db()?;
         Ok(())
     }
 
@@ -761,7 +794,8 @@ impl Ledger {
                 [id.as_str()],
                 |row| row.get(0),
             )
-            .optional()?;
+            .optional()
+            .db()?;
         status.map(|s| parse_state(&s)).transpose()
     }
 
@@ -771,12 +805,15 @@ impl Ledger {
     pub fn non_terminal_runs(&self) -> Result<Vec<(RunId, State)>> {
         let mut statement = self
             .conn
-            .prepare(&format!("SELECT id, {PROJECTED_STATUS} FROM runs"))?;
+            .prepare(&format!("SELECT id, {PROJECTED_STATUS} FROM runs"))
+            .db()?;
         let rows = statement
             .query_map([], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
+            })
+            .db()?
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .db()?;
         let mut open = Vec::new();
         for (id, status) in rows {
             match parse_state(&status) {
@@ -798,7 +835,7 @@ impl Ledger {
                 |row| row.get(0),
             )
             .optional()
-            .map_err(LedgerError::from)
+            .map_err(crate::error::backend)
     }
 
     /// The repository a run was started in (`runs.repo_path`); `None` when
@@ -811,7 +848,8 @@ impl Ledger {
                 [id.as_str()],
                 |row| row.get(0),
             )
-            .optional()?;
+            .optional()
+            .db()?;
         Ok(path.map(PathBuf::from))
     }
 
@@ -827,22 +865,28 @@ impl Ledger {
                 [id.as_str()],
                 |row| row.get(0),
             )
-            .optional()?)
+            .optional()
+            .db()?)
     }
 
     /// The attempts of a run that produced a candidate commit, by attempt
     /// index: the commit object each one recorded (SPEC §8).
     pub fn candidate_attempts(&self, id: &RunId) -> Result<Vec<(u32, String)>> {
-        let mut statement = self.conn.prepare(
-            "SELECT attempt_index, candidate_sha FROM attempts
+        let mut statement = self
+            .conn
+            .prepare(
+                "SELECT attempt_index, candidate_sha FROM attempts
               WHERE run_id = ?1 AND candidate_sha IS NOT NULL
               ORDER BY attempt_index",
-        )?;
+            )
+            .db()?;
         let rows = statement
             .query_map([id.as_str()], |row| {
                 Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
-            })?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
+            })
+            .db()?
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .db()?;
         Ok(rows
             .into_iter()
             .map(|(index, sha)| (index as u32, sha))
@@ -853,10 +897,13 @@ impl Ledger {
     /// candidate it kept, by attempt index: what a test of an ending reads.
     #[cfg(any(test, feature = "testing"))]
     pub fn attempt_endings(&self, id: &RunId) -> Result<Vec<(u32, String, Option<String>)>> {
-        let mut statement = self.conn.prepare(
-            "SELECT attempt_index, state, candidate_sha FROM attempts
+        let mut statement = self
+            .conn
+            .prepare(
+                "SELECT attempt_index, state, candidate_sha FROM attempts
               WHERE run_id = ?1 ORDER BY attempt_index, id",
-        )?;
+            )
+            .db()?;
         let rows = statement
             .query_map([id.as_str()], |row| {
                 Ok((
@@ -864,8 +911,10 @@ impl Ledger {
                     row.get::<_, String>(1)?,
                     row.get::<_, Option<String>>(2)?,
                 ))
-            })?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
+            })
+            .db()?
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .db()?;
         Ok(rows)
     }
 
@@ -880,7 +929,8 @@ impl Ledger {
                 [id.as_str()],
                 |row| row.get(0),
             )
-            .optional()?;
+            .optional()
+            .db()?;
         Ok(sha.flatten())
     }
 
@@ -896,11 +946,14 @@ impl Ledger {
     // an open decision does not pin one yet; its run is terminal and the
     // candidate is kept by the intent a revise writes.
     pub fn pinned_candidates(&self) -> Result<std::collections::BTreeSet<(String, u32)>> {
-        let mut statement = self.conn.prepare(&format!(
-            "SELECT candidate_inputs.source_run, candidate_inputs.candidate_index,
+        let mut statement = self
+            .conn
+            .prepare(&format!(
+                "SELECT candidate_inputs.source_run, candidate_inputs.candidate_index,
                     (SELECT {PROJECTED_STATUS} FROM runs WHERE runs.id = candidate_inputs.run_id)
                FROM candidate_inputs"
-        ))?;
+            ))
+            .db()?;
         let rows = statement
             .query_map([], |row| {
                 Ok((
@@ -908,8 +961,10 @@ impl Ledger {
                     row.get::<_, i64>(1)?,
                     row.get::<_, Option<String>>(2)?,
                 ))
-            })?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
+            })
+            .db()?
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .db()?;
         let mut pinned: std::collections::BTreeSet<(String, u32)> = rows
             .into_iter()
             .filter(|(_, _, status)| {
@@ -935,7 +990,8 @@ impl Ledger {
                 [id.as_str()],
                 |row| row.get(0),
             )
-            .optional()?;
+            .optional()
+            .db()?;
         purpose.flatten().map(|p| parse_run_purpose(&p)).transpose()
     }
 
@@ -947,10 +1003,13 @@ impl Ledger {
     /// `changed != 1` is a run id nothing on record recognizes, reported
     /// rather than silently accepted as a no-op.
     pub fn set_run_purpose(&self, id: &RunId, purpose: RunPurpose) -> Result<()> {
-        let changed = self.conn.execute(
-            "UPDATE runs SET purpose = ?2 WHERE id = ?1",
-            params![id.as_str(), purpose.as_str()],
-        )?;
+        let changed = self
+            .conn
+            .execute(
+                "UPDATE runs SET purpose = ?2 WHERE id = ?1",
+                params![id.as_str(), purpose.as_str()],
+            )
+            .db()?;
         if changed != 1 {
             return Err(LedgerError::Corrupt {
                 what: "runs.purpose".into(),
@@ -970,7 +1029,8 @@ impl Ledger {
                 [revision_id],
                 |row| row.get(0),
             )
-            .optional()?;
+            .optional()
+            .db()?;
         Ok(found.flatten())
     }
 
@@ -980,19 +1040,24 @@ impl Ledger {
     pub fn run_models(&self, run_id: &RunId) -> Result<Vec<ModelPair>> {
         let mut pairs = std::collections::BTreeSet::new();
         for run in self.run_tree(run_id)? {
-            let mut stmt = self.conn.prepare(
-                "SELECT DISTINCT requested_model, model FROM usage_events
+            let mut stmt = self
+                .conn
+                .prepare(
+                    "SELECT DISTINCT requested_model, model FROM usage_events
                  WHERE run_id = ?1 AND requested_model IS NOT NULL AND model IS NOT NULL
                    AND TRIM(requested_model) <> '' AND TRIM(model) <> ''",
-            )?;
-            let rows = stmt.query_map([run.as_str()], |row| {
-                Ok(ModelPair {
-                    requested: row.get(0)?,
-                    effective: row.get(1)?,
+                )
+                .db()?;
+            let rows = stmt
+                .query_map([run.as_str()], |row| {
+                    Ok(ModelPair {
+                        requested: row.get(0)?,
+                        effective: row.get(1)?,
+                    })
                 })
-            })?;
+                .db()?;
             for pair in rows {
-                pairs.insert(pair?);
+                pairs.insert(pair.db()?);
             }
         }
         Ok(pairs.into_iter().collect())
@@ -1013,13 +1078,18 @@ impl Ledger {
 
     /// Distinct models that actually ran for a run, from usage events.
     pub fn models_used(&self, run_id: &RunId) -> Result<Vec<String>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT DISTINCT model FROM usage_events
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT DISTINCT model FROM usage_events
              WHERE run_id = ?1 AND model IS NOT NULL AND event_id NOT LIKE 'advisor:%'
              ORDER BY model",
-        )?;
-        let rows = stmt.query_map([run_id.as_str()], |row| row.get::<_, String>(0))?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+            )
+            .db()?;
+        let rows = stmt
+            .query_map([run_id.as_str()], |row| row.get::<_, String>(0))
+            .db()?;
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>().db()?)
     }
 
     /// The model that ran a worker attempt, from its own non-review usage
@@ -1034,15 +1104,18 @@ impl Ledger {
                 [attempt_id],
                 |row| row.get::<_, String>(0),
             )
-            .optional()?)
+            .optional()
+            .db()?)
     }
 
     /// A run's patch-review dispatches, first dispatched first, each with
     /// the model its usage rows name (`None` when none does). The reviewer
     /// has no attempt row, so the dispatch is the review.
     pub fn review_dispatches(&self, run_id: &RunId) -> Result<Vec<ReviewDispatch>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT dispatch_id,
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT dispatch_id,
                     (SELECT model FROM usage_events
                       WHERE model IS NOT NULL
                         AND (event_id = dispatches.dispatch_id
@@ -1052,31 +1125,40 @@ impl Ledger {
                FROM dispatches
               WHERE run_id = ?1 AND json_extract(intent_json, '$.kind') = 'review'
               ORDER BY created_at, dispatch_id",
-        )?;
-        let rows = stmt.query_map([run_id.as_str()], |row| {
-            Ok(ReviewDispatch {
-                dispatch_id: row.get(0)?,
-                model: row.get(1)?,
+            )
+            .db()?;
+        let rows = stmt
+            .query_map([run_id.as_str()], |row| {
+                Ok(ReviewDispatch {
+                    dispatch_id: row.get(0)?,
+                    model: row.get(1)?,
+                })
             })
-        })?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+            .db()?;
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>().db()?)
     }
 
     /// A run's worker attempts, first dispatched first. The reviewer and the
     /// planner are dispatches with no attempt row, so they are not here.
     pub fn worker_attempts(&self, run_id: &RunId) -> Result<Vec<WorkerAttempt>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT id, phase, attempt_index FROM attempts WHERE run_id = ?1
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT id, phase, attempt_index FROM attempts WHERE run_id = ?1
              ORDER BY attempt_index, id",
-        )?;
-        let rows = stmt.query_map([run_id.as_str()], |row| {
-            Ok((
-                row.get::<_, i64>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, i64>(2)?,
-            ))
-        })?;
-        let rows: Vec<(i64, String, i64)> = rows.collect::<std::result::Result<Vec<_>, _>>()?;
+            )
+            .db()?;
+        let rows = stmt
+            .query_map([run_id.as_str()], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            })
+            .db()?;
+        let rows: Vec<(i64, String, i64)> =
+            rows.collect::<std::result::Result<Vec<_>, _>>().db()?;
         rows.into_iter()
             .map(|(id, phase, index)| {
                 let phase = UsagePhase::parse(&phase).map_err(|unknown| LedgerError::Corrupt {
@@ -1124,7 +1206,8 @@ impl Ledger {
                 [run_id.as_str()],
                 |row| row.get(0),
             )
-            .optional()?;
+            .optional()
+            .db()?;
         Ok(sha)
     }
 
@@ -1149,7 +1232,8 @@ impl Ledger {
                 [run_id.as_str()],
                 |row| row.get(0),
             )
-            .optional()?;
+            .optional()
+            .db()?;
         Ok(json.and_then(|json| TaskContract::from_json_str(&json).ok()))
     }
 
@@ -1170,20 +1254,26 @@ impl Ledger {
     /// reviewer and the planner run on their own models without any
     /// escalation having happened.
     pub fn escalation_attempted(&self, run_id: &RunId) -> Result<bool> {
-        let count: i64 = self.conn.query_row(
-            "SELECT COUNT(*) FROM attempts WHERE run_id = ?1 AND phase = 'escalation'",
-            [run_id.as_str()],
-            |row| row.get(0),
-        )?;
+        let count: i64 = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM attempts WHERE run_id = ?1 AND phase = 'escalation'",
+                [run_id.as_str()],
+                |row| row.get(0),
+            )
+            .db()?;
         Ok(count > 0)
     }
 
     pub fn attempt_count(&self, run_id: &RunId) -> Result<usize> {
-        let count: i64 = self.conn.query_row(
-            "SELECT COUNT(*) FROM attempts WHERE run_id = ?1",
-            [run_id.as_str()],
-            |row| row.get(0),
-        )?;
+        let count: i64 = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM attempts WHERE run_id = ?1",
+                [run_id.as_str()],
+                |row| row.get(0),
+            )
+            .db()?;
         Ok(count as usize)
     }
 
@@ -1194,13 +1284,16 @@ impl Ledger {
     /// the span of the attempts that happen to have finished and call a
     /// run that is still working "done in eight minutes".
     pub fn run_duration_seconds(&self, run_id: &RunId) -> Result<Option<f64>> {
-        let span: (Option<String>, Option<String>, i64) = self.conn.query_row(
-            "SELECT MIN(started_at), MAX(ended_at),
+        let span: (Option<String>, Option<String>, i64) = self
+            .conn
+            .query_row(
+                "SELECT MIN(started_at), MAX(ended_at),
                     SUM(CASE WHEN ended_at IS NULL THEN 1 ELSE 0 END)
                FROM attempts WHERE run_id = ?1",
-            [run_id.as_str()],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2).unwrap_or(0))),
-        )?;
+                [run_id.as_str()],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2).unwrap_or(0))),
+            )
+            .db()?;
         if span.2 > 0 {
             return Ok(None);
         }
@@ -1237,7 +1330,8 @@ impl Ledger {
                 [task_id.as_str()],
                 |row| row.get::<_, String>(0),
             )
-            .optional()?)
+            .optional()
+            .db()?)
     }
 
     /// The policy hash on the most recent receipt among a task's runs —
@@ -1255,7 +1349,8 @@ impl Ledger {
                 [task_id.as_str()],
                 |row| row.get(0),
             )
-            .optional()?;
+            .optional()
+            .db()?;
         receipt_json
             .map(|json| {
                 serde_json::from_str::<ReceiptPolicyHash>(&json)
@@ -1280,7 +1375,8 @@ impl Ledger {
                 [run_id.as_str()],
                 |row| row.get(0),
             )
-            .optional()?;
+            .optional()
+            .db()?;
         // An intent column that is not JSON is a corrupt row, not an
         // absent intent: read as `None` the dataset would exclude the
         // run for "no dispatch intent" and never name the real fault.
@@ -1313,7 +1409,8 @@ impl Ledger {
                 [run_id.as_str()],
                 |row| row.get(0),
             )
-            .optional()?;
+            .optional()
+            .db()?;
         stored
             .flatten()
             .map(|stored| parse_routed_by(&stored))
@@ -1336,7 +1433,8 @@ impl Ledger {
                 [run_id.as_str()],
                 |row| row.get(0),
             )
-            .optional()?;
+            .optional()
+            .db()?;
         Ok(stored.flatten().map(TrialId::from_stored))
     }
 
@@ -1350,7 +1448,8 @@ impl Ledger {
                 [run.as_str()],
                 |row| row.get::<_, Option<String>>(0),
             )
-            .optional()?
+            .optional()
+            .db()?
             .flatten())
     }
 }

@@ -44,7 +44,7 @@ CRATES = Path(__file__).resolve().parent.parent / "crates"
 # Every member's `src`: a module that moved into `greenlift-admission`,
 # `greenlift-policy` or `greenlift-core` keeps its purity claim, and a gate that read only
 # `relais/src` would drop it silently.
-MEMBERS = ["relais", "greenlift-report", "greenlift-verify", "greenlift-routing", "greenlift-ledger", "greenlift-admission", "greenlift-policy", "greenlift-core"]
+MEMBERS = ["relais", "greenlift-report", "greenlift-verify", "greenlift-routing", "greenlift-ledger", "greenlift-admission", "greenlift-policy", "greenlift-ports", "greenlift-core"]
 SRCS = [CRATES / member / "src" for member in MEMBERS]
 # A member whose modules sit flat under its `src` and share names with other
 # members' modules (`greenlift-ledger` has an `admission` and a `router`):

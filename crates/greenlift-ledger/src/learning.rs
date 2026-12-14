@@ -1,5 +1,6 @@
 //! Learning cycles and the run counts they read.
 
+use crate::error::SqlResultExt;
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 
@@ -175,7 +176,7 @@ impl Ledger {
         self.conn.execute(
             "INSERT INTO learning_cycles (started_at, action, source) VALUES (?1, 'none', 'cycle')",
             [self.now()],
-        )?;
+        ).db()?;
         Ok(self.conn.last_insert_rowid())
     }
 
@@ -183,39 +184,44 @@ impl Ledger {
     /// `keep` (the cycle now running). Only the holder of the Training
     /// lease calls it, so an unfinished row is never a live cycle's.
     pub fn close_unfinished_learning_cycles(&self, keep: i64) -> Result<usize> {
-        Ok(self.conn.execute(
-            "UPDATE learning_cycles SET ended_at = ?1, action = 'interrupted'
+        Ok(self
+            .conn
+            .execute(
+                "UPDATE learning_cycles SET ended_at = ?1, action = 'interrupted'
              WHERE ended_at IS NULL AND id != ?2",
-            params![self.now(), keep],
-        )?)
+                params![self.now(), keep],
+            )
+            .db()?)
     }
 
     /// Finish a cycle row. A row already closed is left alone.
     pub fn finish_learning_cycle(&self, id: i64, finish: &LearningCycleFinish) -> Result<()> {
-        self.conn.execute(
-            "UPDATE learning_cycles SET ended_at = ?2, label_policy_version = ?3,
+        self.conn
+            .execute(
+                "UPDATE learning_cycles SET ended_at = ?2, label_policy_version = ?3,
                     dataset_fingerprint = ?4, examples_by_class_json = ?5,
                     examples_by_source_json = ?6, cohorts_json = ?7, artifact_id = ?8,
                     evaluate_json = ?9, action = ?10, error = ?11, note = ?12
              WHERE id = ?1 AND ended_at IS NULL",
-            params![
-                id,
-                self.now(),
-                finish.label_policy_version.map(i64::from),
-                finish.dataset_fingerprint,
-                serde_json::to_string(&finish.examples_by_class).expect("counts serialize"),
-                serde_json::to_string(&finish.examples_by_source).expect("counts serialize"),
-                serde_json::to_string(&finish.cohorts).expect("cohorts serialize"),
-                finish.artifact_id,
-                finish
-                    .evaluate
-                    .as_ref()
-                    .map(|v| serde_json::to_string(v).expect("verdict serializes")),
-                finish.action.unwrap_or(LearningAction::None).as_str(),
-                finish.error,
-                finish.note,
-            ],
-        )?;
+                params![
+                    id,
+                    self.now(),
+                    finish.label_policy_version.map(i64::from),
+                    finish.dataset_fingerprint,
+                    serde_json::to_string(&finish.examples_by_class).expect("counts serialize"),
+                    serde_json::to_string(&finish.examples_by_source).expect("counts serialize"),
+                    serde_json::to_string(&finish.cohorts).expect("cohorts serialize"),
+                    finish.artifact_id,
+                    finish
+                        .evaluate
+                        .as_ref()
+                        .map(|v| serde_json::to_string(v).expect("verdict serializes")),
+                    finish.action.unwrap_or(LearningAction::None).as_str(),
+                    finish.error,
+                    finish.note,
+                ],
+            )
+            .db()?;
         Ok(())
     }
 
@@ -227,38 +233,43 @@ impl Ledger {
         finish: &LearningCycleFinish,
     ) -> Result<i64> {
         let now = self.now();
-        self.conn.execute(
-            "INSERT INTO learning_cycles
+        self.conn
+            .execute(
+                "INSERT INTO learning_cycles
                 (started_at, ended_at, label_policy_version, dataset_fingerprint,
                  examples_by_class_json, examples_by_source_json, cohorts_json,
                  artifact_id, evaluate_json, action, source, error, note)
              VALUES (?1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'rolled_back', ?9, ?10, ?11)",
-            params![
-                now,
-                finish.label_policy_version.map(i64::from),
-                finish.dataset_fingerprint,
-                serde_json::to_string(&finish.examples_by_class).expect("counts serialize"),
-                serde_json::to_string(&finish.examples_by_source).expect("counts serialize"),
-                serde_json::to_string(&finish.cohorts).expect("cohorts serialize"),
-                finish.artifact_id,
-                finish
-                    .evaluate
-                    .as_ref()
-                    .map(|v| serde_json::to_string(v).expect("verdict serializes")),
-                source.as_str(),
-                finish.error,
-                finish.note,
-            ],
-        )?;
+                params![
+                    now,
+                    finish.label_policy_version.map(i64::from),
+                    finish.dataset_fingerprint,
+                    serde_json::to_string(&finish.examples_by_class).expect("counts serialize"),
+                    serde_json::to_string(&finish.examples_by_source).expect("counts serialize"),
+                    serde_json::to_string(&finish.cohorts).expect("cohorts serialize"),
+                    finish.artifact_id,
+                    finish
+                        .evaluate
+                        .as_ref()
+                        .map(|v| serde_json::to_string(v).expect("verdict serializes")),
+                    source.as_str(),
+                    finish.error,
+                    finish.note,
+                ],
+            )
+            .db()?;
         Ok(self.conn.last_insert_rowid())
     }
 
     fn learning_rows(&self, filter: &str) -> Result<Vec<LearningCycleRow>> {
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT {LEARNING_COLUMNS} FROM learning_cycles {filter}"
-        ))?;
-        let rows = stmt.query_map([], learning_row)?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+        let mut stmt = self
+            .conn
+            .prepare(&format!(
+                "SELECT {LEARNING_COLUMNS} FROM learning_cycles {filter}"
+            ))
+            .db()?;
+        let rows = stmt.query_map([], learning_row).db()?;
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>().db()?)
     }
 
     /// The most recent `learning_cycles` row of any kind.
@@ -318,18 +329,23 @@ impl Ledger {
     /// evidence a new cycle has something to learn from, and the count the
     /// anti-flap rule waits on.
     pub fn terminal_root_runs_since(&self, since: &str) -> Result<usize> {
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT {PROJECTED_STATUS},
+        let mut stmt = self
+            .conn
+            .prepare(&format!(
+                "SELECT {PROJECTED_STATUS},
                     COALESCE((SELECT MAX(t.at) FROM transitions t WHERE t.run_id = runs.id),
                              runs.updated_at) AS last_at
                FROM runs WHERE parent_run IS NULL"
-        ))?;
-        let rows = stmt.query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?;
+            ))
+            .db()?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .db()?;
         let mut count = 0;
         for row in rows {
-            let (status, last_at) = row?;
+            let (status, last_at) = row.db()?;
             let state = State::parse(&status).map_err(|e| LedgerError::Corrupt {
                 what: "run state".into(),
                 detail: e.to_string(),
@@ -344,15 +360,21 @@ impl Ledger {
     /// Runs whose routing prediction came from artifact `artifact_id` and
     /// whose first dispatch was `routed_by = learned_artifact`.
     pub fn runs_routed_by_artifact(&self, artifact_id: &str) -> Result<Vec<RunId>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT DISTINCT p.run_id FROM predictions p
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT DISTINCT p.run_id FROM predictions p
                JOIN dispatches d ON d.run_id = p.run_id
               WHERE p.artifact_id = ?1 AND d.routed_by = 'learned_artifact'
               ORDER BY p.run_id",
-        )?;
-        let rows = stmt.query_map([artifact_id], |row| row.get::<_, String>(0))?;
+            )
+            .db()?;
+        let rows = stmt
+            .query_map([artifact_id], |row| row.get::<_, String>(0))
+            .db()?;
         Ok(rows
-            .collect::<std::result::Result<Vec<_>, _>>()?
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .db()?
             .into_iter()
             .map(RunId::from_stored)
             .collect())
@@ -365,23 +387,28 @@ impl Ledger {
     // reads every live run since `since` and filters in Rust. A selective
     // index on the intent's recipe id ends it.
     pub fn live_runs_with_first_intent(&self, since: &str) -> Result<Vec<LiveRun>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT r.id, r.created_at,
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT r.id, r.created_at,
                     (SELECT d.intent_json FROM dispatches d WHERE d.run_id = r.id
                       ORDER BY d.created_at, d.dispatch_id LIMIT 1)
                FROM runs r
               WHERE r.parent_run IS NULL AND COALESCE(r.purpose, '') <> ?2
                 AND r.created_at >= ?1
               ORDER BY r.created_at, r.id",
-        )?;
-        let rows = stmt.query_map(params![since, RunPurpose::Replay.as_str()], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, Option<String>>(2)?,
-            ))
-        })?;
-        let rows: Vec<_> = rows.collect::<std::result::Result<Vec<_>, _>>()?;
+            )
+            .db()?;
+        let rows = stmt
+            .query_map(params![since, RunPurpose::Replay.as_str()], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                ))
+            })
+            .db()?;
+        let rows: Vec<_> = rows.collect::<std::result::Result<Vec<_>, _>>().db()?;
         let mut out = Vec::new();
         for (id, created_at, text) in rows {
             let Some(text) = text else { continue };
@@ -401,13 +428,16 @@ impl Ledger {
     /// `(runs with a recorded route, of which routed by a learned
     /// artifact)` among runs dispatched at or after `since`.
     pub fn learned_routing_share_since(&self, since: &str) -> Result<(u64, u64)> {
-        let (total, learned): (i64, i64) = self.conn.query_row(
-            "SELECT COUNT(DISTINCT run_id),
+        let (total, learned): (i64, i64) = self
+            .conn
+            .query_row(
+                "SELECT COUNT(DISTINCT run_id),
                     COUNT(DISTINCT CASE WHEN routed_by = 'learned_artifact' THEN run_id END)
                FROM dispatches WHERE routed_by IS NOT NULL AND created_at >= ?1",
-            [since],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )?;
+                [since],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .db()?;
         Ok((total as u64, learned as u64))
     }
 }

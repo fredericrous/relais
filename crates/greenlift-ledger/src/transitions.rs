@@ -1,49 +1,19 @@
 //! Transitions and decisions: the transition chain, the decision spine and
 //! the answers recorded on it. Together because they share transactions.
 
+use crate::error::SqlResultExt;
 use std::path::PathBuf;
 
 use rusqlite::{params, OptionalExtension, Transaction};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use greenlift_core::ids::{RunId, TaskId};
 use greenlift_core::lifecycle::{Reason, State};
 
+use greenlift_ports::{Actor, DecisionAnswer, RecordedVia, Transition};
+
 use super::error::parse_state;
 use super::{Ledger, LedgerError, Result};
-
-/// Who decided (orchestrator-decides plan, Phase 1). Exactly three
-/// values; there is no free-text name because the machine has one person.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
-pub enum Actor {
-    /// The root Claude Code session decided on its own authority.
-    #[serde(rename = "orchestrator")]
-    Orchestrator,
-    /// The person decided, typing the command in their own terminal.
-    #[serde(rename = "person")]
-    Person,
-    /// The person said it, the orchestrator typed it; a quote of the
-    /// person's words is recorded with the answer.
-    #[serde(rename = "person-via-orchestrator")]
-    PersonViaOrchestrator,
-    /// relais answered on its own, by a policy rule that settles the
-    /// decision without anyone asking (`[execution] widen_scope_for_tests`).
-    #[serde(rename = "relais")]
-    Relais,
-}
-
-/// How an answer reached relais (ADR-0004): through the plugin's decide
-/// tool, proved by the session's nonce, or from any other command line.
-/// Rows written before the column existed read `legacy`, which nothing
-/// writes now.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RecordedVia {
-    /// The call carried the plugin session's nonce
-    /// ([`Ledger::verify_decide_nonce`]).
-    Plugin,
-    /// Anything else: a terminal, a script, or a model shelling out.
-    Cli,
-}
 
 /// Who answered a salvage, and how the answer reached relais: the three
 /// facts [`Ledger::record_salvage_contained`] stores beside the answer.
@@ -75,17 +45,6 @@ const DECIDE_NONCE_TTL_DAYS: i64 = 7;
 
 /// A run's recorded driver: pid, process start time, since when.
 pub type RunDriver = (Option<i64>, Option<String>, Option<String>);
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Transition {
-    pub run_id: RunId,
-    pub attempt_id: Option<i64>,
-    pub from_state: Option<State>,
-    pub to_state: State,
-    pub reason: String,
-    pub detail: Option<serde_json::Value>,
-    pub at: String,
-}
 
 /// Append one transition row and bring `runs.status` with it, inside a
 /// transaction the caller owns.
@@ -124,7 +83,8 @@ fn append_transition(tx: &rusqlite::Transaction<'_>, transition: &Transition) ->
             detail,
             transition.at,
         ],
-    )?;
+    )
+    .db()?;
     tx.execute(
         "UPDATE runs SET status = ?2, updated_at = ?3 WHERE id = ?1",
         params![
@@ -132,7 +92,8 @@ fn append_transition(tx: &rusqlite::Transaction<'_>, transition: &Transition) ->
             transition.to_state.as_str(),
             transition.at
         ],
-    )?;
+    )
+    .db()?;
     Ok(())
 }
 
@@ -150,7 +111,8 @@ pub(super) fn stamp_driver(tx: &rusqlite::Transaction<'_>, run: &RunId, now: &st
             greenlift_core::procs::start_time(pid),
             now
         ],
-    )?;
+    )
+    .db()?;
     Ok(())
 }
 
@@ -163,26 +125,6 @@ pub(super) fn stamp_driver(tx: &rusqlite::Transaction<'_>, run: &RunId, now: &st
 pub(super) const PROJECTED_STATUS: &str = "COALESCE(\
     (SELECT t.to_state FROM transitions t WHERE t.run_id = runs.id ORDER BY t.id DESC LIMIT 1), \
     runs.status) AS status";
-
-/// A person's answer to an open decision: what they decided, who they
-/// are, any note and successor run they named, and the two states their
-/// answer moves the run between. One argument rather than six, because
-/// they are one answer and every caller has all of them at once.
-pub struct DecisionAnswer<'a> {
-    pub resolution: Reason,
-    pub actor: Actor,
-    /// The person's words, when `actor` is [`Actor::PersonViaOrchestrator`].
-    pub person_quote: Option<&'a str>,
-    /// How the answer reached relais.
-    pub recorded_via: RecordedVia,
-    pub note: Option<&'a str>,
-    pub successor_run: Option<&'a RunId>,
-    /// The state the run was waiting in.
-    pub from_state: State,
-    /// The terminal state this answer assigns. Never
-    /// [`State::awaits_a_person`]: an answer ends a wait, never starts one.
-    pub to_state: State,
-}
 
 /// One run's decision row (SPEC's decision spine): when a person was
 /// first owed a look, what state and reason raised it, and — once
@@ -294,23 +236,27 @@ impl Ledger {
                 [transition.run_id.as_str()],
                 |row| row.get(0),
             )
-            .optional()?;
+            .optional()
+            .db()?;
         if current.as_deref() != Some(expected_from.as_str()) {
             return Ok(false);
         }
         self.write_transition(&tx, transition)?;
-        tx.commit()?;
+        tx.commit().db()?;
         Ok(true)
     }
 
     /// The driver a run records: its pid, the process start time and when
     /// it took the run. Each is `None` for a run no driver has stamped.
     pub fn run_driver(&self, run: &RunId) -> Result<RunDriver> {
-        Ok(self.conn.query_row(
-            "SELECT driver_pid, driver_started, driver_since FROM runs WHERE id = ?1",
-            [run.as_str()],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )?)
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT driver_pid, driver_started, driver_since FROM runs WHERE id = ?1",
+                [run.as_str()],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .db()?)
     }
 
     fn record_transition_inner(&self, transition: &Transition, as_driver: bool) -> Result<()> {
@@ -319,7 +265,7 @@ impl Ledger {
         if as_driver {
             stamp_driver(&tx, &transition.run_id, &transition.at)?;
         }
-        tx.commit()?;
+        tx.commit().db()?;
         Ok(())
     }
 
@@ -332,7 +278,8 @@ impl Ledger {
                     [transition.run_id.as_str()],
                     |row| row.get(0),
                 )
-                .optional()?
+                .optional()
+                .db()?
                 .flatten();
             let task_id =
                 task_id.unwrap_or_else(|| format!("task-legacy-{}", transition.run_id.as_str()));
@@ -352,7 +299,7 @@ impl Ledger {
                     transition.to_state.as_str(),
                     transition.reason,
                 ],
-            )?;
+            ).db()?;
         }
         Ok(())
     }
@@ -368,8 +315,8 @@ impl Ledger {
                OR (actor = 'person-via-orchestrator' AND recorded_via = 'plugin'))";
         let count = |sql: String, since: Option<&str>| -> Result<usize> {
             let n: i64 = match since {
-                Some(since) => self.conn.query_row(&sql, [since], |row| row.get(0))?,
-                None => self.conn.query_row(&sql, [], |row| row.get(0))?,
+                Some(since) => self.conn.query_row(&sql, [since], |row| row.get(0)).db()?,
+                None => self.conn.query_row(&sql, [], |row| row.get(0)).db()?,
             };
             Ok(n.max(0) as usize)
         };
@@ -408,9 +355,10 @@ impl Ledger {
         let now = self.now();
         let mut stmt = self.conn.prepare(&format!(
             "SELECT {DECISION_COLUMNS} FROM decisions WHERE resolved_at IS NULL ORDER BY raised_at, run"
-        ))?;
-        let rows = stmt.query_map([], decision_row_from)?;
-        rows.collect::<std::result::Result<Vec<DecisionRow>, _>>()?
+        )).db()?;
+        let rows = stmt.query_map([], decision_row_from).db()?;
+        rows.collect::<std::result::Result<Vec<DecisionRow>, _>>()
+            .db()?
             .into_iter()
             .map(|row| parse_decision_row(row, &now))
             .collect()
@@ -420,12 +368,16 @@ impl Ledger {
     /// decision label rule (`learn::decision_label`) reads.
     pub fn answered_decisions(&self) -> Result<Vec<DecisionRecord>> {
         let now = self.now();
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT {DECISION_COLUMNS} FROM decisions WHERE resolved_at IS NOT NULL
+        let mut stmt = self
+            .conn
+            .prepare(&format!(
+                "SELECT {DECISION_COLUMNS} FROM decisions WHERE resolved_at IS NOT NULL
              ORDER BY raised_at, run"
-        ))?;
-        let rows = stmt.query_map([], decision_row_from)?;
-        rows.collect::<std::result::Result<Vec<DecisionRow>, _>>()?
+            ))
+            .db()?;
+        let rows = stmt.query_map([], decision_row_from).db()?;
+        rows.collect::<std::result::Result<Vec<DecisionRow>, _>>()
+            .db()?
             .into_iter()
             .map(|row| parse_decision_row(row, &now))
             .collect()
@@ -442,7 +394,8 @@ impl Ledger {
                 [run_id.as_str()],
                 decision_row_from,
             )
-            .optional()?;
+            .optional()
+            .db()?;
         row.map(|row| parse_decision_row(row, &now)).transpose()
     }
 
@@ -462,7 +415,7 @@ impl Ledger {
     pub fn resolve_decision(&self, run_id: &RunId, answer: &DecisionAnswer<'_>) -> Result<bool> {
         let tx = self.write_tx()?;
         let changed = self.resolve_decision_in(&tx, run_id, answer)?;
-        tx.commit()?;
+        tx.commit().db()?;
         Ok(changed)
     }
 
@@ -490,7 +443,7 @@ impl Ledger {
                 answer.person_quote,
                 answer.recorded_via.as_str(),
             ],
-        )?;
+        ).db()?;
         if changed > 0 {
             append_transition(
                 tx,
@@ -565,11 +518,13 @@ impl Ledger {
     /// Record where a run's accepted change landed. The first landing found
     /// is kept; a later one for the same run is ignored.
     pub fn record_landing(&self, run_id: &RunId, sha: &str, landed_at: &str) -> Result<()> {
-        self.conn.execute(
-            "INSERT OR IGNORE INTO landings (run_id, landing_sha, landed_at, found_at)
+        self.conn
+            .execute(
+                "INSERT OR IGNORE INTO landings (run_id, landing_sha, landed_at, found_at)
              VALUES (?1, ?2, ?3, ?4)",
-            params![run_id.as_str(), sha, landed_at, self.now()],
-        )?;
+                params![run_id.as_str(), sha, landed_at, self.now()],
+            )
+            .db()?;
         Ok(())
     }
 
@@ -582,20 +537,23 @@ impl Ledger {
                 [run_id.as_str()],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
-            .optional()?)
+            .optional()
+            .db()?)
     }
 
     /// Keep where a run's landing search got to: the last commit checked
     /// that did not reverse-apply. A later search replaces it.
     pub fn record_landing_search(&self, run_id: &RunId, searched_to: &str) -> Result<()> {
-        self.conn.execute(
-            "INSERT INTO landing_searches (run_id, searched_to, searched_at)
+        self.conn
+            .execute(
+                "INSERT INTO landing_searches (run_id, searched_to, searched_at)
              VALUES (?1, ?2, ?3)
              ON CONFLICT(run_id) DO UPDATE SET
                  searched_to = excluded.searched_to,
                  searched_at = excluded.searched_at",
-            params![run_id.as_str(), searched_to, self.now()],
-        )?;
+                params![run_id.as_str(), searched_to, self.now()],
+            )
+            .db()?;
         Ok(())
     }
 
@@ -608,15 +566,18 @@ impl Ledger {
                 [run_id.as_str()],
                 |row| row.get(0),
             )
-            .optional()?)
+            .optional()
+            .db()?)
     }
 
     /// Drop a run's kept search cursor.
     pub fn clear_landing_search(&self, run_id: &RunId) -> Result<()> {
-        self.conn.execute(
-            "DELETE FROM landing_searches WHERE run_id = ?1",
-            [run_id.as_str()],
-        )?;
+        self.conn
+            .execute(
+                "DELETE FROM landing_searches WHERE run_id = ?1",
+                [run_id.as_str()],
+            )
+            .db()?;
         Ok(())
     }
 
@@ -645,7 +606,8 @@ impl Ledger {
                 [run_id.as_str()],
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
-            .optional()?;
+            .optional()
+            .db()?;
         let (from_state, original_reason) = match existing {
             // Already answered — a person's own approve/reject, or an
             // earlier salvage — refuses a second answer.
@@ -675,7 +637,7 @@ impl Ledger {
                         person_quote,
                         recorded_via.as_str(),
                     ],
-                )?;
+                ).db()?;
                 debug_assert_eq!(changed, 1, "read as open under the same transaction above");
                 (parse_state(&raised_state)?, original_reason)
             }
@@ -691,7 +653,8 @@ impl Ledger {
                         [run_id.as_str()],
                         |row| Ok((row.get(0)?, row.get(1)?)),
                     )
-                    .optional()?;
+                    .optional()
+                    .db()?;
                 let Some((last_state, last_reason)) = last else {
                     return Ok(None);
                 };
@@ -706,7 +669,8 @@ impl Ledger {
                         [run_id.as_str()],
                         |row| row.get(0),
                     )
-                    .optional()?
+                    .optional()
+                    .db()?
                     .flatten();
                 let task_id = task_id.unwrap_or_else(|| format!("task-legacy-{}", run_id.as_str()));
                 tx.execute(
@@ -728,7 +692,7 @@ impl Ledger {
                         person_quote,
                         recorded_via.as_str(),
                     ],
-                )?;
+                ).db()?;
                 (parse_state(&last_state)?, original_reason)
             }
         };
@@ -745,7 +709,7 @@ impl Ledger {
             },
         )?;
         stamp_driver(&tx, run_id, &now)?;
-        tx.commit()?;
+        tx.commit().db()?;
         Ok(Some(original_reason))
     }
 
@@ -763,19 +727,21 @@ impl Ledger {
         recorded_via: RecordedVia,
         note: Option<&str>,
     ) -> Result<()> {
-        self.conn.execute(
-            "INSERT OR REPLACE INTO human_signoffs
+        self.conn
+            .execute(
+                "INSERT OR REPLACE INTO human_signoffs
                 (run_id, criterion_id, actor, actor_raw, note, recorded_at, recorded_via)
              VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6)",
-            params![
-                run_id.as_str(),
-                criterion_id,
-                actor.as_str(),
-                note,
-                self.now(),
-                recorded_via.as_str()
-            ],
-        )?;
+                params![
+                    run_id.as_str(),
+                    criterion_id,
+                    actor.as_str(),
+                    note,
+                    self.now(),
+                    recorded_via.as_str()
+                ],
+            )
+            .db()?;
         Ok(())
     }
 
@@ -796,7 +762,8 @@ impl Ledger {
             .map(|t| (t - chrono::Duration::days(DECIDE_NONCE_TTL_DAYS)).to_rfc3339())
             .unwrap_or_else(|_| now.clone());
         let tx = self.write_tx()?;
-        tx.execute("DELETE FROM decide_nonces WHERE created_at < ?1", [&cutoff])?;
+        tx.execute("DELETE FROM decide_nonces WHERE created_at < ?1", [&cutoff])
+            .db()?;
         tx.execute(
             "INSERT OR REPLACE INTO decide_nonces (session, nonce_hash, created_at)
              VALUES (?1, ?2, ?3)",
@@ -805,8 +772,9 @@ impl Ledger {
                 greenlift_core::ids::sha256_hex(nonce.as_bytes()),
                 now
             ],
-        )?;
-        tx.commit()?;
+        )
+        .db()?;
+        tx.commit().db()?;
         Ok(nonce)
     }
 
@@ -815,7 +783,8 @@ impl Ledger {
     pub fn end_decide_nonce(&self, session: &str) -> Result<bool> {
         let changed = self
             .conn
-            .execute("DELETE FROM decide_nonces WHERE session = ?1", [session])?;
+            .execute("DELETE FROM decide_nonces WHERE session = ?1", [session])
+            .db()?;
         Ok(changed > 0)
     }
 
@@ -830,7 +799,8 @@ impl Ledger {
                 [session],
                 |row| row.get(0),
             )
-            .optional()?;
+            .optional()
+            .db()?;
         Ok(match stored {
             Some(hash) if hash == greenlift_core::ids::sha256_hex(nonce.as_bytes()) => {
                 RecordedVia::Plugin
@@ -843,76 +813,6 @@ impl Ledger {
 /// `advice_p_approve, advice_model, advice_revision, advice_null_reason`.
 type StoredAdvice = (Option<f64>, Option<String>, Option<String>, Option<String>);
 
-impl Actor {
-    pub const ALL: [Actor; 4] = [
-        Actor::Orchestrator,
-        Actor::Person,
-        Actor::PersonViaOrchestrator,
-        Actor::Relais,
-    ];
-
-    /// The values the command line may name: `relais` is written only by
-    /// relais itself.
-    pub const CLI: [Actor; 3] = [
-        Actor::Orchestrator,
-        Actor::Person,
-        Actor::PersonViaOrchestrator,
-    ];
-
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Actor::Orchestrator => "orchestrator",
-            Actor::Person => "person",
-            Actor::PersonViaOrchestrator => "person-via-orchestrator",
-            Actor::Relais => "relais",
-        }
-    }
-
-    /// Parse what the command line names. An old spelling is refused with
-    /// the actor that replaces it; any other string with the three values.
-    pub fn parse(text: &str) -> std::result::Result<Actor, String> {
-        if let Some(actor) = Actor::CLI.into_iter().find(|a| a.as_str() == text) {
-            return Ok(actor);
-        }
-        if let Some((_, actor)) = LEGACY_ACTORS.iter().find(|(old, _)| *old == text) {
-            return Err(format!("`{text}` is now `{}`", actor.as_str()));
-        }
-        Err(format!(
-            "unknown actor `{text}` — one of: {}",
-            Actor::CLI.map(Actor::as_str).join(", ")
-        ))
-    }
-
-    /// Read a stored actor leniently: a canonical value, or a legacy
-    /// spelling mapped to its replacement.
-    pub fn from_stored(text: &str) -> Option<Actor> {
-        Actor::ALL
-            .into_iter()
-            .find(|a| a.as_str() == text)
-            .or_else(|| {
-                LEGACY_ACTORS
-                    .iter()
-                    .find(|(old, _)| *old == text)
-                    .map(|(_, actor)| *actor)
-            })
-    }
-}
-
-impl std::fmt::Display for Actor {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-impl RecordedVia {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            RecordedVia::Plugin => "plugin",
-            RecordedVia::Cli => "cli",
-        }
-    }
-}
-
 /// The `event_id` prefix of the usage row of a Claude Code advisor call:
 /// `advisor:<message id>#advisor<n>`. Such a row carries the advisor's own
 /// model, never a requested one, and is no model a run or task used.
@@ -922,34 +822,42 @@ impl Ledger {
     /// Salvaged runs whose `candidate_contained` was never computed, with
     /// the repository each ran in: what `dataset build` backfills once.
     pub fn salvages_without_containment(&self) -> Result<Vec<(RunId, PathBuf)>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT decisions.run, runs.repo_path
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT decisions.run, runs.repo_path
                FROM decisions JOIN runs ON runs.id = decisions.run
               WHERE decisions.resolution = ?1 AND decisions.candidate_contained IS NULL
               ORDER BY decisions.run",
-        )?;
-        let rows = stmt.query_map([Reason::DecisionSalvaged.as_str()], |row| {
-            Ok((
-                RunId::from_stored(row.get::<_, String>(0)?),
-                PathBuf::from(row.get::<_, String>(1)?),
-            ))
-        })?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+            )
+            .db()?;
+        let rows = stmt
+            .query_map([Reason::DecisionSalvaged.as_str()], |row| {
+                Ok((
+                    RunId::from_stored(row.get::<_, String>(0)?),
+                    PathBuf::from(row.get::<_, String>(1)?),
+                ))
+            })
+            .db()?;
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>().db()?)
     }
 
     /// Record the containment of a salvage whose answer is still NULL.
     /// Never overwrites a recorded answer: `Ok(false)` when there was
     /// nothing to fill.
     pub fn set_candidate_contained(&self, run_id: &RunId, contained: bool) -> Result<bool> {
-        let changed = self.conn.execute(
-            "UPDATE decisions SET candidate_contained = ?2
+        let changed = self
+            .conn
+            .execute(
+                "UPDATE decisions SET candidate_contained = ?2
               WHERE run = ?1 AND resolution = ?3 AND candidate_contained IS NULL",
-            params![
-                run_id.as_str(),
-                contained,
-                Reason::DecisionSalvaged.as_str()
-            ],
-        )?;
+                params![
+                    run_id.as_str(),
+                    contained,
+                    Reason::DecisionSalvaged.as_str()
+                ],
+            )
+            .db()?;
         Ok(changed > 0)
     }
 
@@ -969,7 +877,8 @@ impl Ledger {
                 params![run_id.as_str(), State::AcceptedByPerson.as_str()],
                 |row| row.get(0),
             )
-            .optional()?;
+            .optional()
+            .db()?;
         let Some(detail) = detail else {
             return Ok(None);
         };
@@ -996,7 +905,8 @@ impl Ledger {
                 [run_id.as_str()],
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
-            .optional()?;
+            .optional()
+            .db()?;
         Ok(match row {
             Some((p_approve, model, revision, null_reason))
                 if p_approve.is_some() || null_reason.is_some() =>
@@ -1019,11 +929,13 @@ impl Ledger {
     pub fn human_signoffs(&self, run_id: &RunId) -> Result<Vec<(String, String)>> {
         let mut stmt = self.conn.prepare(
             "SELECT criterion_id, actor FROM human_signoffs WHERE run_id = ?1 ORDER BY criterion_id",
-        )?;
-        let rows = stmt.query_map([run_id.as_str()], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+        ).db()?;
+        let rows = stmt
+            .query_map([run_id.as_str()], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .db()?;
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>().db()?)
     }
 }
 
@@ -1070,22 +982,6 @@ pub(super) fn parse_decision_row(row: DecisionRow, now: &str) -> Result<Decision
         waited_seconds,
     })
 }
-
-/// Every actor spelling a ledger written before the typed [`Actor`] may
-/// hold, and the actor it becomes. The v27 SQL `CASE` repeats this table;
-/// a test runs each row through the migration so the two cannot drift.
-pub const LEGACY_ACTORS: &[(&str, Actor)] = &[
-    ("claude", Actor::Orchestrator),
-    ("claude-orchestrator", Actor::Orchestrator),
-    ("claude-session", Actor::Orchestrator),
-    ("claude (for the person)", Actor::PersonViaOrchestrator),
-    (
-        "Frédéric Rousseau (via Claude Code)",
-        Actor::PersonViaOrchestrator,
-    ),
-    ("fredericrous", Actor::Person),
-    ("person", Actor::Person),
-];
 
 #[cfg(test)]
 mod tests {

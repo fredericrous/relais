@@ -1,6 +1,7 @@
 //! Resource admission records: group bindings, run epochs and the
 //! measured disk growth of checks.
 
+use crate::error::SqlResultExt;
 use rusqlite::OptionalExtension;
 
 use super::{Ledger, LedgerError, Result};
@@ -91,55 +92,64 @@ impl Ledger {
     /// Record that a lease is tied to a process group (replacing an
     /// earlier row of the same lease).
     pub fn put_group_binding(&self, row: &GroupBindingRow) -> Result<()> {
-        self.conn.execute(
-            "INSERT OR REPLACE INTO group_bindings
+        self.conn
+            .execute(
+                "INSERT OR REPLACE INTO group_bindings
                  (dispatch_id, run_id, session_id, runner, runner_started,
                   pgid, leader_started, tokens, bound_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            rusqlite::params![
-                row.dispatch_id,
-                row.run_id,
-                row.session_id,
-                i64::from(row.runner),
-                row.runner_started,
-                i64::from(row.pgid),
-                row.leader_started,
-                i64::from(row.tokens),
-                self.clock.now_rfc3339(),
-            ],
-        )?;
+                rusqlite::params![
+                    row.dispatch_id,
+                    row.run_id,
+                    row.session_id,
+                    i64::from(row.runner),
+                    row.runner_started,
+                    i64::from(row.pgid),
+                    row.leader_started,
+                    i64::from(row.tokens),
+                    self.clock.now_rfc3339(),
+                ],
+            )
+            .db()?;
         Ok(())
     }
 
     /// Forget a lease's group binding: it was given back. Idempotent.
     pub fn remove_group_binding(&self, dispatch_id: &str) -> Result<()> {
-        self.conn.execute(
-            "DELETE FROM group_bindings WHERE dispatch_id = ?1",
-            [dispatch_id],
-        )?;
+        self.conn
+            .execute(
+                "DELETE FROM group_bindings WHERE dispatch_id = ?1",
+                [dispatch_id],
+            )
+            .db()?;
         Ok(())
     }
 
     /// Every group binding on record: the holds a restarted coordinator
     /// takes back.
     pub fn group_bindings(&self) -> Result<Vec<GroupBindingRow>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT dispatch_id, run_id, session_id, runner, runner_started,
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT dispatch_id, run_id, session_id, runner, runner_started,
                     pgid, leader_started, tokens
              FROM group_bindings ORDER BY bound_at, dispatch_id",
-        )?;
-        let rows = stmt.query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, i64>(3)?,
-                row.get::<_, Option<String>>(4)?,
-                row.get::<_, i64>(5)?,
-                row.get::<_, Option<String>>(6)?,
-                row.get::<_, i64>(7)?,
-            ))
-        })?;
+            )
+            .db()?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, i64>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                    row.get::<_, i64>(5)?,
+                    row.get::<_, Option<String>>(6)?,
+                    row.get::<_, i64>(7)?,
+                ))
+            })
+            .db()?;
         let mut out = Vec::new();
         for raw in rows {
             let (
@@ -151,7 +161,7 @@ impl Ledger {
                 pgid,
                 leader_started,
                 tokens,
-            ) = raw?;
+            ) = raw.db()?;
             let corrupt = |what: &str, value: i64| LedgerError::Corrupt {
                 what: format!("the {what} of group binding {dispatch_id}"),
                 detail: format!("`{value}` is out of range"),
@@ -180,7 +190,8 @@ impl Ledger {
                 [label],
                 |row| row.get(0),
             )
-            .optional()?;
+            .optional()
+            .db()?;
         Ok(bytes.map(|bytes| u64::try_from(bytes).unwrap_or(0)))
     }
 
@@ -196,8 +207,9 @@ impl Ledger {
                 i64::try_from(bytes).unwrap_or(i64::MAX),
                 self.clock.now_rfc3339()
             ],
-        )?;
-        tx.commit()?;
+        )
+        .db()?;
+        tx.commit().db()?;
         Ok(())
     }
 
@@ -213,13 +225,15 @@ impl Ledger {
                 [run_id],
                 |row| row.get(0),
             )
-            .optional()?;
+            .optional()
+            .db()?;
         let epoch = previous.map_or(0, |epoch| epoch.saturating_add(1));
         tx.execute(
             "INSERT OR REPLACE INTO run_epochs (run_id, epoch) VALUES (?1, ?2)",
             rusqlite::params![run_id, epoch],
-        )?;
-        tx.commit()?;
+        )
+        .db()?;
+        tx.commit().db()?;
         Ok(u32::try_from(epoch).unwrap_or(u32::MAX))
     }
 }

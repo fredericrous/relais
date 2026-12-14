@@ -1,6 +1,7 @@
 //! Orchestrating sessions: predictions, features, per-session run lists and
 //! orchestration usage.
 
+use crate::error::SqlResultExt;
 use rusqlite::params;
 
 use greenlift_core::ids::{DispatchId, RunId};
@@ -54,17 +55,19 @@ impl Ledger {
         input_hash: &str,
         result: &serde_json::Value,
     ) -> Result<()> {
-        self.conn.execute(
-            "INSERT INTO predictions (run_id, artifact_id, input_hash, result_json, at)
+        self.conn
+            .execute(
+                "INSERT INTO predictions (run_id, artifact_id, input_hash, result_json, at)
              VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![
-                run_id.as_str(),
-                artifact_id,
-                input_hash,
-                serde_json::to_string(result).expect("prediction serializes"),
-                self.now()
-            ],
-        )?;
+                params![
+                    run_id.as_str(),
+                    artifact_id,
+                    input_hash,
+                    serde_json::to_string(result).expect("prediction serializes"),
+                    self.now()
+                ],
+            )
+            .db()?;
         Ok(())
     }
 
@@ -80,7 +83,7 @@ impl Ledger {
                 serde_json::to_string(features).expect("features serialize"),
                 self.now()
             ],
-        )?;
+        ).db()?;
         Ok(())
     }
 
@@ -88,19 +91,24 @@ impl Ledger {
     /// Package runs are folded into their root's cost and are not listed
     /// twice.
     pub fn runs_since(&self, since: &str) -> Result<Vec<(RunId, String, String, String)>> {
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT id, repo_path, {PROJECTED_STATUS}, created_at FROM runs
+        let mut stmt = self
+            .conn
+            .prepare(&format!(
+                "SELECT id, repo_path, {PROJECTED_STATUS}, created_at FROM runs
                  WHERE created_at >= ?1 AND parent_run IS NULL ORDER BY created_at DESC"
-        ))?;
-        let rows = stmt.query_map([since], |row| {
-            Ok((
-                RunId::from_stored(row.get::<_, String>(0)?),
-                row.get(1)?,
-                row.get(2)?,
-                row.get(3)?,
             ))
-        })?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+            .db()?;
+        let rows = stmt
+            .query_map([since], |row| {
+                Ok((
+                    RunId::from_stored(row.get::<_, String>(0)?),
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                ))
+            })
+            .db()?;
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>().db()?)
     }
 
     /// Every root run created at or after `since` (RFC3339), oldest first,
@@ -121,24 +129,26 @@ impl Ledger {
              FROM runs
              WHERE created_at >= ?1 AND parent_run IS NULL
              ORDER BY created_at, rowid"
-        ))?;
-        let rows = stmt.query_map([since], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, Option<String>>(3)?,
-                row.get::<_, String>(4)?,
-                row.get::<_, String>(5)?,
-                row.get::<_, Option<String>>(6)?,
-                row.get::<_, Option<String>>(7)?,
-                row.get::<_, i64>(8)?,
-            ))
-        })?;
+        )).db()?;
+        let rows = stmt
+            .query_map([since], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, String>(5)?,
+                    row.get::<_, Option<String>>(6)?,
+                    row.get::<_, Option<String>>(7)?,
+                    row.get::<_, i64>(8)?,
+                ))
+            })
+            .db()?;
         let mut windows = Vec::new();
         for row in rows {
             let (id, repo, status, root_session, created, updated, first_start, last_end, open) =
-                row?;
+                row.db()?;
             let status = State::parse(&status).map_err(|unknown| LedgerError::Corrupt {
                 what: format!("the state of run {id}"),
                 detail: unknown.to_string(),
@@ -165,13 +175,18 @@ impl Ledger {
     /// The runs started from one Claude Code session (`runs.root_session`),
     /// newest first, at most `limit`.
     pub fn runs_of_session(&self, session: &str, limit: usize) -> Result<Vec<RunId>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT id FROM runs WHERE root_session = ?1
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT id FROM runs WHERE root_session = ?1
                  ORDER BY created_at DESC, rowid DESC LIMIT ?2",
-        )?;
+            )
+            .db()?;
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
-        let rows = stmt.query_map(params![session, limit], |row| row.get::<_, String>(0))?;
-        let ids = rows.collect::<std::result::Result<Vec<_>, _>>()?;
+        let rows = stmt
+            .query_map(params![session, limit], |row| row.get::<_, String>(0))
+            .db()?;
+        let ids = rows.collect::<std::result::Result<Vec<_>, _>>().db()?;
         Ok(ids
             .iter()
             .map(String::as_str)
@@ -189,9 +204,10 @@ impl Ledger {
     pub fn distinct_root_sessions(&self) -> Result<Vec<String>> {
         let mut stmt = self
             .conn
-            .prepare("SELECT DISTINCT root_session FROM runs WHERE root_session IS NOT NULL")?;
-        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+            .prepare("SELECT DISTINCT root_session FROM runs WHERE root_session IS NOT NULL")
+            .db()?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0)).db()?;
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>().db()?)
     }
 
     /// [`Self::distinct_root_sessions`], narrowed to sessions that are the
@@ -203,12 +219,17 @@ impl Ledger {
     /// showing up in that count forever, on every window, rather than
     /// only the ones a person is actually looking at right now.
     pub fn distinct_root_sessions_since(&self, since: &str) -> Result<Vec<String>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT DISTINCT root_session FROM runs
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT DISTINCT root_session FROM runs
                  WHERE root_session IS NOT NULL AND created_at >= ?1",
-        )?;
-        let rows = stmt.query_map([since], |row| row.get::<_, String>(0))?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+            )
+            .db()?;
+        let rows = stmt
+            .query_map([since], |row| row.get::<_, String>(0))
+            .db()?;
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>().db()?)
     }
 
     /// One orchestration API message, priced (or not) and attributed to
@@ -224,8 +245,10 @@ impl Ledger {
     /// slip the row in after that delete. One statement is atomic, so the
     /// message is counted once in either order.
     pub fn record_orchestration_usage(&self, row: &OrchestrationUsageRow) -> Result<bool> {
-        let inserted = self.conn.execute(
-            "INSERT INTO orchestration_usage
+        let inserted = self
+            .conn
+            .execute(
+                "INSERT INTO orchestration_usage
                 (message_id, session_id, transcript, model, speed,
                  input_tokens, output_tokens, cache_read_tokens,
                  cache_write_5m_tokens, cache_write_1h_tokens,
@@ -239,23 +262,24 @@ impl Ledger {
                  pricing_version = excluded.pricing_version,
                  completeness = excluded.completeness
              WHERE excluded.output_tokens > orchestration_usage.output_tokens",
-            params![
-                row.message_id,
-                row.session_id,
-                row.transcript.label(),
-                row.model,
-                row.speed.as_str(),
-                row.input_tokens as i64,
-                row.output_tokens as i64,
-                row.cache_read_tokens as i64,
-                row.cache_write_5m_tokens as i64,
-                row.cache_write_1h_tokens as i64,
-                row.cost.map(MicroUsd::to_micros),
-                row.pricing_version,
-                serde_json::to_string(&row.completeness).expect("completeness serializes"),
-                row.at,
-            ],
-        )?;
+                params![
+                    row.message_id,
+                    row.session_id,
+                    row.transcript.label(),
+                    row.model,
+                    row.speed.as_str(),
+                    row.input_tokens as i64,
+                    row.output_tokens as i64,
+                    row.cache_read_tokens as i64,
+                    row.cache_write_5m_tokens as i64,
+                    row.cache_write_1h_tokens as i64,
+                    row.cost.map(MicroUsd::to_micros),
+                    row.pricing_version,
+                    serde_json::to_string(&row.completeness).expect("completeness serializes"),
+                    row.at,
+                ],
+            )
+            .db()?;
         Ok(inserted == 1)
     }
 }
@@ -272,18 +296,20 @@ impl Ledger {
         let wanted: std::collections::HashSet<&str> = sessions.iter().map(String::as_str).collect();
         let mut stmt = self.conn.prepare(
             "SELECT session_id, cost_micros, completeness FROM orchestration_usage WHERE at >= ?1",
-        )?;
-        let rows = stmt.query_map([since], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, Option<i64>>(1)?,
-                row.get::<_, String>(2)?,
-            ))
-        })?;
+        ).db()?;
+        let rows = stmt
+            .query_map([since], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<i64>>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })
+            .db()?;
         let mut total = MicroUsd::ZERO;
         let mut parts = Vec::new();
         for row in rows {
-            let (session, cost_micros, completeness) = row?;
+            let (session, cost_micros, completeness) = row.db()?;
             if !wanted.contains(session.as_str()) {
                 continue;
             }
@@ -336,19 +362,21 @@ impl Ledger {
         };
         let mut stmt = self.conn.prepare(
             "SELECT session_id, cost_micros, completeness, at FROM orchestration_usage WHERE at >= ?1",
-        )?;
-        let rows = stmt.query_map([earliest], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, Option<i64>>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
-            ))
-        })?;
+        ).db()?;
+        let rows = stmt
+            .query_map([earliest], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<i64>>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
+            })
+            .db()?;
         let mut by_session: std::collections::BTreeMap<String, (MicroUsd, CostCompleteness)> =
             std::collections::BTreeMap::new();
         for row in rows {
-            let (session, cost_micros, completeness, at) = row?;
+            let (session, cost_micros, completeness, at) = row.db()?;
             let Some(bound) = wanted.get(session.as_str()) else {
                 continue;
             };
@@ -374,16 +402,18 @@ impl Ledger {
     pub fn predictions(&self, run_id: &RunId) -> Result<Vec<(String, String, serde_json::Value)>> {
         let mut stmt = self.conn.prepare(
             "SELECT artifact_id, input_hash, result_json FROM predictions WHERE run_id = ?1 ORDER BY id",
-        )?;
-        let rows = stmt.query_map([run_id.as_str()], |row| {
-            let text: String = row.get(2)?;
-            Ok((
-                row.get(0)?,
-                row.get(1)?,
-                serde_json::from_str(&text).unwrap_or(serde_json::Value::Null),
-            ))
-        })?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+        ).db()?;
+        let rows = stmt
+            .query_map([run_id.as_str()], |row| {
+                let text: String = row.get(2)?;
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    serde_json::from_str(&text).unwrap_or(serde_json::Value::Null),
+                ))
+            })
+            .db()?;
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>().db()?)
     }
 
     /// Orchestration spend attributed to the window by each message's OWN
@@ -392,14 +422,17 @@ impl Ledger {
     pub fn orchestration_spend_since(&self, since: &str) -> Result<(MicroUsd, CostCompleteness)> {
         let mut stmt = self
             .conn
-            .prepare("SELECT cost_micros, completeness FROM orchestration_usage WHERE at >= ?1")?;
-        let rows = stmt.query_map([since], |row| {
-            Ok((row.get::<_, Option<i64>>(0)?, row.get::<_, String>(1)?))
-        })?;
+            .prepare("SELECT cost_micros, completeness FROM orchestration_usage WHERE at >= ?1")
+            .db()?;
+        let rows = stmt
+            .query_map([since], |row| {
+                Ok((row.get::<_, Option<i64>>(0)?, row.get::<_, String>(1)?))
+            })
+            .db()?;
         let mut total = MicroUsd::ZERO;
         let mut parts = Vec::new();
         for row in rows {
-            let (cost_micros, completeness) = row?;
+            let (cost_micros, completeness) = row.db()?;
             let completeness: CostCompleteness =
                 serde_json::from_str(&completeness).map_err(|e| LedgerError::Corrupt {
                     what: "an orchestration usage row's completeness".into(),

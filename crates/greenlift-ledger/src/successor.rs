@@ -13,6 +13,7 @@
 //! refuses hands the claim back (`release_claim`) with the refusal on the
 //! intent.
 
+use crate::error::SqlResultExt;
 use std::collections::BTreeSet;
 
 use rusqlite::{params, OptionalExtension};
@@ -311,9 +312,10 @@ impl Ledger {
                 self.now(),
                 intent.review.map(IntentReview::as_str),
             ],
-        )?;
+        )
+        .db()?;
         let stored = read_intent(&tx, &intent_id)?;
-        tx.commit()?;
+        tx.commit().db()?;
         #[cfg(any(test, feature = "testing"))]
         super::failpoint::hit(super::failpoint::AFTER_DECIDE_COMMIT);
         Ok(stored)
@@ -327,18 +329,20 @@ impl Ledger {
                 [decision_id.as_str()],
                 row_of,
             )
-            .optional()?
+            .optional()
+            .db()?
             .map(intent_of_row)
             .transpose()
     }
 
     /// How many successor intents the outbox holds.
     pub fn count_successor_intents(&self) -> Result<u64> {
-        let count: i64 =
-            self.conn
-                .query_row("SELECT COUNT(*) FROM successor_intents", [], |row| {
-                    row.get(0)
-                })?;
+        let count: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM successor_intents", [], |row| {
+                row.get(0)
+            })
+            .db()?;
         Ok(count as u64)
     }
 
@@ -354,7 +358,8 @@ impl Ledger {
                 [run.as_str()],
                 row_of,
             )
-            .optional()?
+            .optional()
+            .db()?
             .map(intent_of_row)
             .transpose()
     }
@@ -376,21 +381,24 @@ impl Ledger {
         };
         let now = self.now();
         let took = match (&current.state, &current.run_id) {
-            (IntentState::Pending, _) => tx.execute(
-                "UPDATE successor_intents SET state = 'claimed', run_id = ?2, claimed_at = ?3
+            (IntentState::Pending, _) => tx
+                .execute(
+                    "UPDATE successor_intents SET state = 'claimed', run_id = ?2, claimed_at = ?3
                   WHERE intent_id = ?1 AND state = 'pending'",
-                params![intent_id, new_run.as_str(), now],
-            )?,
+                    params![intent_id, new_run.as_str(), now],
+                )
+                .db()?,
             (IntentState::Claimed, Some(old)) if self.abandoned(&tx, intent_id, old, alive)? => tx
                 .execute(
                     "UPDATE successor_intents SET run_id = ?2, claimed_at = ?3
                       WHERE intent_id = ?1 AND state = 'claimed' AND run_id = ?4",
                     params![intent_id, new_run.as_str(), now, old.as_str()],
-                )?,
+                )
+                .db()?,
             (IntentState::Claimed, _) => 0,
         };
         let after = read_intent(&tx, intent_id)?;
-        tx.commit()?;
+        tx.commit().db()?;
         #[cfg(any(test, feature = "testing"))]
         if took == 1 {
             super::failpoint::hit(super::failpoint::AFTER_CLAIM);
@@ -428,7 +436,8 @@ impl Ledger {
                 [run.as_str()],
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
-            .optional()?;
+            .optional()
+            .db()?;
         let past_grace = || -> Result<bool> {
             let claimed_at: Option<String> = conn
                 .query_row(
@@ -436,7 +445,8 @@ impl Ledger {
                     [intent_id],
                     |row| row.get(0),
                 )
-                .optional()?
+                .optional()
+                .db()?
                 .flatten();
             Ok(claimed_at
                 .and_then(|at| seconds_since(&at, &self.now()))
@@ -467,13 +477,16 @@ impl Ledger {
     /// run existed: compare-and-set on the claiming run, back to pending,
     /// with the refusal on the intent. `false` when the claim has moved.
     pub fn release_claim(&self, intent_id: &str, run: &RunId, refusal: &str) -> Result<bool> {
-        let released = self.conn.execute(
-            "UPDATE successor_intents
+        let released = self
+            .conn
+            .execute(
+                "UPDATE successor_intents
                 SET state = 'pending', run_id = NULL, claimed_at = NULL,
                     refusal = ?3, refused_at = ?4, refusal_count = refusal_count + 1
               WHERE intent_id = ?1 AND state = 'claimed' AND run_id = ?2",
-            params![intent_id, run.as_str(), refusal, self.now()],
-        )?;
+                params![intent_id, run.as_str(), refusal, self.now()],
+            )
+            .db()?;
         Ok(released == 1)
     }
 
@@ -485,7 +498,8 @@ impl Ledger {
             .query_row("SELECT 1 FROM runs WHERE id = ?1", [run.as_str()], |_| {
                 Ok(())
             })
-            .optional()?
+            .optional()
+            .db()?
             .is_some())
     }
 
@@ -498,7 +512,8 @@ impl Ledger {
                 [intent_id],
                 |row| row.get(0),
             )
-            .optional()?
+            .optional()
+            .db()?
             .flatten())
     }
 
@@ -523,12 +538,17 @@ impl Ledger {
         &self,
         alive: &dyn Fn(u32) -> SuccessorProcess,
     ) -> Result<Vec<SuccessorIntent>> {
-        let mut statement = self.conn.prepare(&format!(
-            "SELECT {COLUMNS} FROM successor_intents ORDER BY created_at, intent_id"
-        ))?;
+        let mut statement = self
+            .conn
+            .prepare(&format!(
+                "SELECT {COLUMNS} FROM successor_intents ORDER BY created_at, intent_id"
+            ))
+            .db()?;
         let rows = statement
-            .query_map([], row_of)?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
+            .query_map([], row_of)
+            .db()?
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .db()?;
         let mut launchable = Vec::new();
         for row in rows {
             let intent = intent_of_row(row)?;
@@ -550,12 +570,15 @@ impl Ledger {
     /// still needs: pending intents, and claimed ones whose run has not
     /// ended.
     pub(super) fn pinned_by_intents(&self) -> Result<BTreeSet<(String, u32)>> {
-        let mut statement = self.conn.prepare(&format!(
-            "SELECT pin_run, pin_index, state,
+        let mut statement = self
+            .conn
+            .prepare(&format!(
+                "SELECT pin_run, pin_index, state,
                     (SELECT {} FROM runs WHERE runs.id = successor_intents.run_id)
                FROM successor_intents WHERE pin_run IS NOT NULL AND pin_index IS NOT NULL",
-            super::transitions::PROJECTED_STATUS
-        ))?;
+                super::transitions::PROJECTED_STATUS
+            ))
+            .db()?;
         let rows = statement
             .query_map([], |row| {
                 Ok((
@@ -564,8 +587,10 @@ impl Ledger {
                     row.get::<_, String>(2)?,
                     row.get::<_, Option<String>>(3)?,
                 ))
-            })?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
+            })
+            .db()?
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .db()?;
         Ok(rows
             .into_iter()
             .filter(|(_, _, state, status)| {
@@ -585,7 +610,8 @@ fn read_intent(conn: &rusqlite::Connection, intent_id: &str) -> Result<Option<Su
         [intent_id],
         row_of,
     )
-    .optional()?
+    .optional()
+    .db()?
     .map(intent_of_row)
     .transpose()
 }

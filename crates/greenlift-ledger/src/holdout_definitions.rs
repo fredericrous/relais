@@ -4,6 +4,7 @@
 //! rows, so the evidence that judges a piece of work does not change with
 //! machine.toml or the store's ref. The rows live in the ledger only.
 
+use crate::error::SqlResultExt;
 use rusqlite::params;
 
 use greenlift_admission::holdout::{HoldoutSource, ResolvedHoldout};
@@ -26,20 +27,22 @@ impl Ledger {
                 what: "holdout definition".into(),
                 detail: e.to_string(),
             })?;
-            transaction.execute(
-                "INSERT OR REPLACE INTO holdout_definitions
+            transaction
+                .execute(
+                    "INSERT OR REPLACE INTO holdout_definitions
                     (run_id, name, definition_json, digest, source)
                  VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![
-                    run_id.as_str(),
-                    holdout.name,
-                    definition,
-                    holdout.digest,
-                    source.as_str()
-                ],
-            )?;
+                    params![
+                        run_id.as_str(),
+                        holdout.name,
+                        definition,
+                        holdout.digest,
+                        source.as_str()
+                    ],
+                )
+                .db()?;
         }
-        transaction.commit()?;
+        transaction.commit().db()?;
         Ok(())
     }
 
@@ -47,10 +50,12 @@ impl Ledger {
     /// skipped holdout leaves no definition, so it neither judges the run nor
     /// passes to a successor.
     pub fn forget_attached_holdout_definition(&self, run_id: &RunId, name: &str) -> Result<()> {
-        self.conn.execute(
-            "DELETE FROM holdout_definitions WHERE run_id = ?1 AND name = ?2 AND source = ?3",
-            params![run_id.as_str(), name, HoldoutSource::Attached.as_str()],
-        )?;
+        self.conn
+            .execute(
+                "DELETE FROM holdout_definitions WHERE run_id = ?1 AND name = ?2 AND source = ?3",
+                params![run_id.as_str(), name, HoldoutSource::Attached.as_str()],
+            )
+            .db()?;
         Ok(())
     }
 
@@ -91,16 +96,21 @@ impl Ledger {
         run_id: &RunId,
         source: Option<HoldoutSource>,
     ) -> Result<Vec<ResolvedHoldout>> {
-        let mut statement = self.conn.prepare(
-            "SELECT definition_json FROM holdout_definitions
+        let mut statement = self
+            .conn
+            .prepare(
+                "SELECT definition_json FROM holdout_definitions
               WHERE run_id = ?1 AND (?2 IS NULL OR source = ?2) ORDER BY name",
-        )?;
+            )
+            .db()?;
         let stored = statement
             .query_map(
                 params![run_id.as_str(), source.map(HoldoutSource::as_str)],
                 |row| row.get::<_, String>(0),
-            )?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
+            )
+            .db()?
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .db()?;
         stored
             .iter()
             .map(|json| {

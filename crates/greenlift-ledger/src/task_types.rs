@@ -5,6 +5,7 @@
 //! Mechanism only: relais links no model, so the classification itself is
 //! the orchestrator's, and a label arrives here already chosen.
 
+use crate::error::SqlResultExt;
 use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::{params, OptionalExtension};
@@ -120,7 +121,7 @@ impl Ledger {
                 [task.as_str()],
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
-            .optional()?;
+            .optional().db()?;
         row.map(stored_type).transpose().map(Option::flatten)
     }
 
@@ -142,20 +143,25 @@ impl Ledger {
 
     /// How many tasks carry a type at all.
     pub fn typed_task_count(&self) -> Result<u64> {
-        let count: i64 = self.conn.query_row(
-            "SELECT COUNT(*) FROM tasks WHERE task_type IS NOT NULL",
-            [],
-            |row| row.get(0),
-        )?;
+        let count: i64 = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM tasks WHERE task_type IS NOT NULL",
+                [],
+                |row| row.get(0),
+            )
+            .db()?;
         Ok(count as u64)
     }
 
     /// Every task id on record.
     pub fn task_id_set(&self) -> Result<BTreeSet<String>> {
-        let mut stmt = self.conn.prepare("SELECT task_id FROM tasks")?;
+        let mut stmt = self.conn.prepare("SELECT task_id FROM tasks").db()?;
         let ids = stmt
-            .query_map([], |row| row.get::<_, String>(0))?
-            .collect::<std::result::Result<BTreeSet<_>, _>>()?;
+            .query_map([], |row| row.get::<_, String>(0))
+            .db()?
+            .collect::<std::result::Result<BTreeSet<_>, _>>()
+            .db()?;
         Ok(ids)
     }
 
@@ -163,15 +169,18 @@ impl Ledger {
     /// run ran in, and the objective, scope and acceptance of the task's
     /// newest contract revision. No file contents.
     pub fn export_tasks(&self) -> Result<ExportedTasks> {
-        let mut stmt = self.conn.prepare(
-            "SELECT t.task_id,
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT t.task_id,
                     COALESCE((SELECT r.repo_path FROM runs r WHERE r.id = t.first_run), t.repo_key),
                     (SELECT c.contract_json FROM contract_revisions c
                        JOIN runs r ON r.id = c.run_id
                       WHERE r.task_id = t.task_id
                       ORDER BY c.id DESC LIMIT 1)
                FROM tasks t ORDER BY t.created_at, t.task_id",
-        )?;
+            )
+            .db()?;
         let rows = stmt
             .query_map([], |row| {
                 Ok((
@@ -179,8 +188,10 @@ impl Ledger {
                     row.get::<_, String>(1)?,
                     row.get::<_, Option<String>>(2)?,
                 ))
-            })?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
+            })
+            .db()?
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .db()?;
         let mut unreadable_contracts = 0;
         let rows = rows
             .into_iter()
@@ -235,7 +246,7 @@ impl Ledger {
                     [task_id],
                     |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
                 )
-                .optional()?;
+                .optional().db()?;
             let Some(row) = row else {
                 return Err(corrupt(format!("task `{task_id}` is not on record")));
             };
@@ -259,22 +270,25 @@ impl Ledger {
                             TaskTypeSource::Classified.as_str(),
                             TASK_TYPE_TAXONOMY_VERSION
                         ],
-                    )?;
+                    ).db()?;
                     *imported.applied.entry(*task_type).or_default() += 1;
                 }
             }
         }
-        tx.commit()?;
+        tx.commit().db()?;
         Ok(imported)
     }
 
     /// Whether the trial arm that ran as `run` was handed a design.
     pub fn run_had_design(&self, run: &RunId) -> Result<bool> {
-        let count: i64 = self.conn.query_row(
-            "SELECT COUNT(*) FROM trials WHERE arm_run_id = ?1 AND design_sha256 IS NOT NULL",
-            [run.as_str()],
-            |row| row.get(0),
-        )?;
+        let count: i64 = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM trials WHERE arm_run_id = ?1 AND design_sha256 IS NOT NULL",
+                [run.as_str()],
+                |row| row.get(0),
+            )
+            .db()?;
         Ok(count > 0)
     }
 }

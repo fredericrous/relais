@@ -5,6 +5,7 @@
 //! tool call named a holdout location. A row stores the marker's name,
 //! never the text that matched.
 
+use crate::error::SqlResultExt;
 use rusqlite::params;
 
 use greenlift_core::ids::RunId;
@@ -37,20 +38,22 @@ impl Ledger {
         run_id: &RunId,
         row: &HoldoutOutcomeRow<'_>,
     ) -> Result<()> {
-        self.conn.execute(
-            "INSERT OR REPLACE INTO holdout_outcomes
+        self.conn
+            .execute(
+                "INSERT OR REPLACE INTO holdout_outcomes
                 (run_id, label_kind, attempt_index, name, outcome, profile_green, source)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![
-                run_id.as_str(),
-                row.label_kind,
-                i64::from(row.attempt_index),
-                row.name,
-                row.outcome,
-                i64::from(row.profile_green),
-                row.source
-            ],
-        )?;
+                params![
+                    run_id.as_str(),
+                    row.label_kind,
+                    i64::from(row.attempt_index),
+                    row.name,
+                    row.outcome,
+                    i64::from(row.profile_green),
+                    row.source
+                ],
+            )
+            .db()?;
         Ok(())
     }
 
@@ -63,11 +66,13 @@ impl Ledger {
         tool: &str,
         marker: &str,
     ) -> Result<()> {
-        self.conn.execute(
-            "INSERT OR IGNORE INTO holdout_exposures (run_id, dispatch_id, tool, marker)
+        self.conn
+            .execute(
+                "INSERT OR IGNORE INTO holdout_exposures (run_id, dispatch_id, tool, marker)
              VALUES (?1, ?2, ?3, ?4)",
-            params![run_id.as_str(), dispatch_id, tool, marker],
-        )?;
+                params![run_id.as_str(), dispatch_id, tool, marker],
+            )
+            .db()?;
         Ok(())
     }
 
@@ -78,37 +83,50 @@ impl Ledger {
     // decompose again), so `parent_run = ?1` reaches every worker; becomes a
     // recursive CTE if packages ever decompose.
     pub fn agent_dispatches_of_tree(&self, run_id: &RunId) -> Result<Vec<(String, String)>> {
-        let mut statement = self.conn.prepare(
-            "SELECT dispatch_id, agent_id FROM dispatches
+        let mut statement = self
+            .conn
+            .prepare(
+                "SELECT dispatch_id, agent_id FROM dispatches
               WHERE (run_id = ?1 OR run_id IN (SELECT id FROM runs WHERE parent_run = ?1))
                 AND agent_id IS NOT NULL
               ORDER BY created_at, dispatch_id",
-        )?;
+            )
+            .db()?;
         let rows = statement
-            .query_map([run_id.as_str()], |row| Ok((row.get(0)?, row.get(1)?)))?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
+            .query_map([run_id.as_str()], |row| Ok((row.get(0)?, row.get(1)?)))
+            .db()?
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .db()?;
         Ok(rows)
     }
 
     /// The (holdout name, source) of every outcome row of the run, ordered.
     pub fn holdout_outcome_sources(&self, run_id: &RunId) -> Result<Vec<(String, String)>> {
-        let mut statement = self.conn.prepare(
-            "SELECT name, source FROM holdout_outcomes WHERE run_id = ?1
+        let mut statement = self
+            .conn
+            .prepare(
+                "SELECT name, source FROM holdout_outcomes WHERE run_id = ?1
               ORDER BY label_kind, attempt_index, name",
-        )?;
+            )
+            .db()?;
         let rows = statement
-            .query_map([run_id.as_str()], |row| Ok((row.get(0)?, row.get(1)?)))?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
+            .query_map([run_id.as_str()], |row| Ok((row.get(0)?, row.get(1)?)))
+            .db()?
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .db()?;
         Ok(rows)
     }
 
     /// The names of the run's attached holdouts recorded as skipped: they
     /// leave no definition and no longer judge the run.
     pub fn skipped_attached_holdouts(&self, run_id: &RunId) -> Result<Vec<String>> {
-        let mut statement = self.conn.prepare(
-            "SELECT DISTINCT name FROM holdout_outcomes
+        let mut statement = self
+            .conn
+            .prepare(
+                "SELECT DISTINCT name FROM holdout_outcomes
               WHERE run_id = ?1 AND outcome = ?2 AND source = ?3 ORDER BY name",
-        )?;
+            )
+            .db()?;
         let names = statement
             .query_map(
                 params![
@@ -117,18 +135,23 @@ impl Ledger {
                     greenlift_admission::holdout::HoldoutSource::Attached.as_str()
                 ],
                 |row| row.get(0),
-            )?
-            .collect::<std::result::Result<Vec<String>, _>>()?;
+            )
+            .db()?
+            .collect::<std::result::Result<Vec<String>, _>>()
+            .db()?;
         Ok(names)
     }
 
     /// The names of the run's attached store holdouts left out because the
     /// person had not confirmed them.
     pub fn unconfirmed_attached_holdouts(&self, run_id: &RunId) -> Result<Vec<String>> {
-        let mut statement = self.conn.prepare(
-            "SELECT DISTINCT name FROM holdout_outcomes
+        let mut statement = self
+            .conn
+            .prepare(
+                "SELECT DISTINCT name FROM holdout_outcomes
               WHERE run_id = ?1 AND outcome = ?2 AND source = ?3 ORDER BY name",
-        )?;
+            )
+            .db()?;
         let names = statement
             .query_map(
                 params![
@@ -137,8 +160,10 @@ impl Ledger {
                     greenlift_admission::holdout::HoldoutSource::Attached.as_str()
                 ],
                 |row| row.get(0),
-            )?
-            .collect::<std::result::Result<Vec<String>, _>>()?;
+            )
+            .db()?
+            .collect::<std::result::Result<Vec<String>, _>>()
+            .db()?;
         Ok(names)
     }
 
@@ -153,34 +178,40 @@ impl Ledger {
                 greenlift_admission::holdout::UNCONFIRMED_OUTCOME
             ],
             |row| row.get(0),
-        )?;
+        ).db()?;
         Ok(count > 0)
     }
 
     /// Whether the run ran (did not skip) a holdout of this `source`.
     pub fn run_ran_holdout_of_source(&self, run_id: &RunId, source: &str) -> Result<bool> {
-        let count: i64 = self.conn.query_row(
-            "SELECT COUNT(*) FROM holdout_outcomes
+        let count: i64 = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM holdout_outcomes
               WHERE run_id = ?1 AND source = ?2 AND outcome <> ?3 AND outcome <> ?4",
-            params![
-                run_id.as_str(),
-                source,
-                greenlift_admission::holdout::SKIPPED_OUTCOME,
-                greenlift_admission::holdout::UNCONFIRMED_OUTCOME
-            ],
-            |row| row.get(0),
-        )?;
+                params![
+                    run_id.as_str(),
+                    source,
+                    greenlift_admission::holdout::SKIPPED_OUTCOME,
+                    greenlift_admission::holdout::UNCONFIRMED_OUTCOME
+                ],
+                |row| row.get(0),
+            )
+            .db()?;
         Ok(count > 0)
     }
 
     /// Whether a holdout of this `source` failed on green profile checks.
     pub fn run_holdout_of_source_caught(&self, run_id: &RunId, source: &str) -> Result<bool> {
-        let count: i64 = self.conn.query_row(
-            "SELECT COUNT(*) FROM holdout_outcomes
+        let count: i64 = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM holdout_outcomes
               WHERE run_id = ?1 AND source = ?2 AND profile_green = 1 AND outcome = 'failed'",
-            params![run_id.as_str(), source],
-            |row| row.get(0),
-        )?;
+                params![run_id.as_str(), source],
+                |row| row.get(0),
+            )
+            .db()?;
         Ok(count > 0)
     }
 
@@ -188,23 +219,31 @@ impl Ledger {
     /// not build is no catch) while the profile's checks were green on that candidate: the
     /// acceptance on evidence the worker controlled that a holdout stopped.
     pub fn run_holdout_caught(&self, run_id: &RunId) -> Result<bool> {
-        let count: i64 = self.conn.query_row(
-            "SELECT COUNT(*) FROM holdout_outcomes
+        let count: i64 = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM holdout_outcomes
               WHERE run_id = ?1 AND profile_green = 1 AND outcome = 'failed'",
-            [run_id.as_str()],
-            |row| row.get(0),
-        )?;
+                [run_id.as_str()],
+                |row| row.get(0),
+            )
+            .db()?;
         Ok(count > 0)
     }
 
     /// The distinct markers a run's workers named, ordered.
     pub fn run_exposure_markers(&self, run_id: &RunId) -> Result<Vec<String>> {
-        let mut statement = self.conn.prepare(
-            "SELECT DISTINCT marker FROM holdout_exposures WHERE run_id = ?1 ORDER BY marker",
-        )?;
+        let mut statement = self
+            .conn
+            .prepare(
+                "SELECT DISTINCT marker FROM holdout_exposures WHERE run_id = ?1 ORDER BY marker",
+            )
+            .db()?;
         let markers = statement
-            .query_map([run_id.as_str()], |row| row.get(0))?
-            .collect::<std::result::Result<Vec<String>, _>>()?;
+            .query_map([run_id.as_str()], |row| row.get(0))
+            .db()?
+            .collect::<std::result::Result<Vec<String>, _>>()
+            .db()?;
         Ok(markers)
     }
 }

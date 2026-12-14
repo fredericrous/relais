@@ -12,13 +12,13 @@
 //! held across a model call — the API makes that structural by only
 //! offering one-shot writes.
 
+use crate::error::SqlResultExt;
 use std::path::Path;
 
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 mod admission;
 mod check_timings;
-mod clock;
 mod error;
 mod evidence;
 #[cfg(any(test, feature = "testing"))]
@@ -31,7 +31,6 @@ mod outcomes;
 mod placement;
 mod review;
 mod review_parts;
-mod routed_by;
 mod router;
 mod runs;
 mod schema;
@@ -46,10 +45,13 @@ mod usage;
 
 pub use admission::{GroupBindingRow, LedgerGrowth};
 pub use check_timings::{CheckTimingRow, CheckTimingStats};
-pub use clock::{now_rfc3339, Clock, FixedClock, SystemClock};
 pub use error::LedgerError;
 use error::{parse_state, Result};
-pub use evidence::{EvidenceKind, EvidenceOrigin, EvidenceRow};
+pub use evidence::{EvidenceOrigin, EvidenceRow};
+pub use greenlift_ports::EvidenceKind;
+pub use greenlift_ports::RoutedBy;
+pub use greenlift_ports::{now_rfc3339, Clock, FixedClock, SystemClock};
+pub use greenlift_ports::{Actor, DecisionAnswer, RecordedVia, Transition, LEGACY_ACTORS};
 pub use holdout_confirmations::ConfirmationRecord;
 pub use holdout_counts::HoldoutOutcomeRow;
 pub use learning::{
@@ -57,7 +59,6 @@ pub use learning::{
 };
 pub use outcomes::{RevertCandidate, RevertedReport, StoredOutcome};
 pub use placement::{Place, Placement, ReasonCode};
-pub use routed_by::RoutedBy;
 pub use runs::{
     CandidatePublication, ChildOf, ChildRun, ModelObservation, ModelPair, ReviewDispatch,
     RunWorkspace, TaskOrigin, TaskRow, WorkerAttempt, EFFORT_NOT_REQUESTED, EFFORT_NO_CONTROL,
@@ -72,8 +73,7 @@ pub use successor::{
     CLAIM_GRACE_SECONDS,
 };
 pub use transitions::{
-    Actor, Answerer, DecisionAnswer, DecisionRecord, PersonAnswerCounts, RecordedVia, RunDriver,
-    Transition, ADVISOR_EVENT_PREFIX, LEGACY_ACTORS,
+    Answerer, DecisionRecord, PersonAnswerCounts, RunDriver, ADVISOR_EVENT_PREFIX,
 };
 pub use trials::{
     GroundTruth, GroundTruthVerdict, JudgeRefusal, Judged, NewRecipePromotion, NewReplayTrial,
@@ -173,7 +173,8 @@ fn use_wal(conn: &Connection) -> Result<()> {
         conn.query_row("PRAGMA journal_mode = WAL", [], |row| {
             row.get::<_, String>(0)
         })
-    })?;
+    })
+    .db()?;
     if mode.eq_ignore_ascii_case("wal") {
         Ok(())
     } else {
@@ -194,7 +195,7 @@ impl Ledger {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let conn = Connection::open(path)?;
+        let conn = Connection::open(path).db()?;
         // FIRST, before any other statement. Several processes and
         // threads share one ledger in short transactions (SPEC §23), and
         // a writer in progress is a wait, not an error — including for
@@ -202,9 +203,9 @@ impl Ledger {
         // of its own. Set after it, as it used to be, two processes
         // opening the same ledger at the same moment raced and one died
         // with "database is locked" before it had opened anything.
-        conn.busy_timeout(LEDGER_BUSY_TIMEOUT)?;
+        conn.busy_timeout(LEDGER_BUSY_TIMEOUT).db()?;
         use_wal(&conn)?;
-        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        conn.pragma_update(None, "synchronous", "NORMAL").db()?;
         migrate(&conn, clock.as_ref())?;
         Ok(Ledger {
             conn,
@@ -219,15 +220,18 @@ impl Ledger {
     /// (a reader holding the log, a failed close) is returned, never
     /// swallowed: the caller must not treat the file as self-contained.
     pub fn close(self) -> Result<()> {
-        let still_busy: i64 =
-            self.conn
-                .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
+        let still_busy: i64 = self
+            .conn
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))
+            .db()?;
         if still_busy != 0 {
             return Err(LedgerError::Busy {
                 what: "a checkpoint of the write-ahead log could not complete".into(),
             });
         }
-        self.conn.close().map_err(|(_, error)| error.into())
+        self.conn
+            .close()
+            .map_err(|(_, error)| crate::error::backend(error))
     }
 
     /// Whether SQLite opened this connection read-only. [`Self::open`] on a
@@ -235,7 +239,7 @@ impl Ledger {
     /// falls back to a read-only connection without an error; this is the
     /// one answer that covers every such cause.
     pub fn is_read_only(&self) -> Result<bool> {
-        Ok(self.conn.is_readonly(rusqlite::MAIN_DB)?)
+        Ok(self.conn.is_readonly(rusqlite::MAIN_DB).db()?)
     }
 
     /// The ledger for reading only, when there is one this binary can read.
@@ -251,8 +255,9 @@ impl Ledger {
         let conn = Connection::open_with_flags(
             path,
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )?;
-        conn.busy_timeout(READ_ONLY_BUSY_TIMEOUT)?;
+        )
+        .db()?;
+        conn.busy_timeout(READ_ONLY_BUSY_TIMEOUT).db()?;
         let applied = applied_count(&conn)?;
         if applied != LEDGER_SCHEMA_VERSION {
             return Err(LedgerError::SchemaMismatch {
@@ -279,10 +284,7 @@ impl Ledger {
         // The failpoint a test arms to meet a full disk at a ledger write
         // (SPEC §10); nothing in a release build.
         greenlift_core::storage_full::at(greenlift_core::storage_full::Site::Ledger)?;
-        Ok(Transaction::new_unchecked(
-            &self.conn,
-            TransactionBehavior::Immediate,
-        )?)
+        Ok(Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate).db()?)
     }
 
     /// The ledger's idea of now — the one clock every record it writes
@@ -369,7 +371,7 @@ mod tests {
         };
         let waited = started.elapsed();
         assert!(
-            matches!(&error, LedgerError::Sqlite(e) if is_busy(e)),
+            matches!(&error, LedgerError::Backend(b) if b.busy),
             "{error}"
         );
         assert!(waited >= READ_ONLY_BUSY_TIMEOUT, "gave up after {waited:?}");

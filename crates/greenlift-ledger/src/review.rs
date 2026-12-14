@@ -5,6 +5,7 @@
 //! how a review earns its label is `relais::review_outcome`'s; a row
 //! arrives here already labelled.
 
+use crate::error::SqlResultExt;
 use std::collections::BTreeMap;
 
 use rusqlite::{params, OptionalExtension};
@@ -105,9 +106,10 @@ impl Ledger {
                     row.recorded_at,
                     now,
                 ],
-            )?;
+            )
+            .db()?;
         }
-        tx.commit()?;
+        tx.commit().db()?;
         Ok(())
     }
 
@@ -122,7 +124,8 @@ impl Ledger {
                 params![agent_id],
                 |row| row.get(0),
             )
-            .optional()?)
+            .optional()
+            .db()?)
     }
 
     /// A fallback subagent's merge outcome, over its router task: written
@@ -141,27 +144,33 @@ impl Ledger {
         outcome: &str,
         rank: u8,
     ) -> Result<bool> {
-        let changed = self.conn.execute(
-            "UPDATE router_tasks
+        let changed = self
+            .conn
+            .execute(
+                "UPDATE router_tasks
                 SET outcome = ?1, outcome_rank = ?2, outcome_source = 'merge',
                     updated_at = ?3
               WHERE task_id = ?4 AND agent_id = ?5
                 AND outcome IN ('unknown', 'answered') AND outcome_rank < ?2",
-            params![outcome, i64::from(rank), self.now(), task_id, agent_id,],
-        )?;
+                params![outcome, i64::from(rank), self.now(), task_id, agent_id,],
+            )
+            .db()?;
         Ok(changed > 0)
     }
 
     /// How many router tasks a fallback subagent's merge row settled, and
     /// how many of those were verified.
     pub fn merge_outcome_totals(&self) -> Result<MergeTotals> {
-        let (by_subagent, verified) = self.conn.query_row(
-            "SELECT COUNT(*),
+        let (by_subagent, verified) = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*),
                     COALESCE(SUM(CASE WHEN outcome = 'completed_verified' THEN 1 ELSE 0 END), 0)
                FROM router_tasks WHERE outcome_source = 'merge'",
-            [],
-            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
-        )?;
+                [],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+            )
+            .db()?;
         Ok(MergeTotals {
             by_subagent: by_subagent.max(0) as u64,
             verified: verified.max(0) as u64,
@@ -173,16 +182,19 @@ impl Ledger {
         let mut by_class: BTreeMap<String, ReviewClassTotals> = BTreeMap::new();
         let mut counts = self
             .conn
-            .prepare("SELECT class, label, COUNT(*) FROM review_outcomes GROUP BY class, label")?;
-        let rows = counts.query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, i64>(2)?.max(0) as u64,
-            ))
-        })?;
+            .prepare("SELECT class, label, COUNT(*) FROM review_outcomes GROUP BY class, label")
+            .db()?;
+        let rows = counts
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)?.max(0) as u64,
+                ))
+            })
+            .db()?;
         for row in rows {
-            let (class, label, n) = row?;
+            let (class, label, n) = row.db()?;
             let totals = by_class
                 .entry(class.clone())
                 .or_insert_with(|| ReviewClassTotals {
@@ -195,19 +207,24 @@ impl Ledger {
                 _ => totals.unknown += n,
             }
         }
-        let mut tokens = self.conn.prepare(
-            "SELECT class, COALESCE(model, 'unknown'), COALESCE(SUM(tokens), 0)
+        let mut tokens = self
+            .conn
+            .prepare(
+                "SELECT class, COALESCE(model, 'unknown'), COALESCE(SUM(tokens), 0)
                FROM review_outcomes GROUP BY class, COALESCE(model, 'unknown')",
-        )?;
-        let rows = tokens.query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, i64>(2)?.max(0) as u64,
-            ))
-        })?;
+            )
+            .db()?;
+        let rows = tokens
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)?.max(0) as u64,
+                ))
+            })
+            .db()?;
         for row in rows {
-            let (class, model, total) = row?;
+            let (class, model, total) = row.db()?;
             if let Some(totals) = by_class.get_mut(&class) {
                 totals.tokens_by_model.insert(model, total);
             }
@@ -257,12 +274,14 @@ impl Ledger {
         rules_sha256: &str,
     ) -> Result<()> {
         let cleared = serde_json::json!({ "tree": tree, "rules_sha256": rules_sha256 });
-        self.conn.execute(
-            "UPDATE dispatches
+        self.conn
+            .execute(
+                "UPDATE dispatches
                 SET intent_json = json_set(intent_json, '$.cleared', json(?2)), updated_at = ?3
               WHERE dispatch_id = ?1 AND json_extract(intent_json, '$.kind') = 'review'",
-            params![dispatch_id, cleared.to_string(), self.now()],
-        )?;
+                params![dispatch_id, cleared.to_string(), self.now()],
+            )
+            .db()?;
         Ok(())
     }
 
@@ -286,7 +305,8 @@ impl Ledger {
                 params![run_id.as_str(), tree, rules_sha256],
                 |row| row.get(0),
             )
-            .optional()?)
+            .optional()
+            .db()?)
     }
 
     /// Note on a review dispatch what its patch was measured from.
@@ -298,12 +318,14 @@ impl Ledger {
             }
         };
         let basis = serde_json::json!({ "kind": kind, "cleared_by": cleared_by });
-        self.conn.execute(
-            "UPDATE dispatches
+        self.conn
+            .execute(
+                "UPDATE dispatches
                 SET intent_json = json_set(intent_json, '$.basis', json(?2)), updated_at = ?3
               WHERE dispatch_id = ?1 AND json_extract(intent_json, '$.kind') = 'review'",
-            params![dispatch_id, basis.to_string(), self.now()],
-        )?;
+                params![dispatch_id, basis.to_string(), self.now()],
+            )
+            .db()?;
         Ok(())
     }
 
@@ -324,7 +346,8 @@ impl Ledger {
                 params![run_id.as_str()],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
-            .optional()?;
+            .optional()
+            .db()?;
         stored.map(ReviewBasis::try_from).transpose()
     }
 }
