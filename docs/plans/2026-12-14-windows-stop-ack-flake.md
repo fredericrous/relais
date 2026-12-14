@@ -34,3 +34,7 @@ thread), so on a loaded runner it only adds a flake.
 ## Non-goals
 
 - Tests that set a short `spawn` on purpose (600 ms) keep it.
+
+## Decision log
+
+- 2026-12-14 — the test also sets `max_wall_seconds = 5`, because the stop's grace is the spawn wait capped by the attempt's wall time; without it the lengthened wait made the test last 30 s longer. Observed: the test passes in about 20 s with a build, and no longer waits out the grace.
