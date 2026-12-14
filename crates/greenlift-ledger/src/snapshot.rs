@@ -91,15 +91,14 @@ impl Ledger {
     /// the run's transitions.
     #[cfg(any(test, feature = "testing"))]
     pub fn verification_snapshot_saved_at(&self, run_id: &RunId) -> Result<Option<String>> {
-        Ok(self
-            .conn
+        self.conn
             .query_row(
                 "SELECT saved_at FROM verification_snapshots WHERE run_id = ?1",
                 [run_id.as_str()],
                 |row| row.get(0),
             )
             .optional()
-            .db()?)
+            .db()
     }
 
     /// The run's saved snapshot, if it saved one.

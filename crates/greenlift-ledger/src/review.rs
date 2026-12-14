@@ -116,8 +116,7 @@ impl Ledger {
     /// The router task of a subagent, by the agent id both sides carry;
     /// the latest when several sessions reused it.
     pub fn router_task_for_agent(&self, agent_id: &str) -> Result<Option<String>> {
-        Ok(self
-            .conn
+        self.conn
             .query_row(
                 "SELECT task_id FROM router_tasks WHERE agent_id = ?1
                   ORDER BY started_at DESC LIMIT 1",
@@ -125,7 +124,7 @@ impl Ledger {
                 |row| row.get(0),
             )
             .optional()
-            .db()?)
+            .db()
     }
 
     /// A fallback subagent's merge outcome, over its router task: written
@@ -293,8 +292,7 @@ impl Ledger {
         tree: &str,
         rules_sha256: &str,
     ) -> Result<Option<String>> {
-        Ok(self
-            .conn
+        self.conn
             .query_row(
                 "SELECT dispatch_id FROM dispatches
                   WHERE run_id = ?1
@@ -306,7 +304,7 @@ impl Ledger {
                 |row| row.get(0),
             )
             .optional()
-            .db()?)
+            .db()
     }
 
     /// Note on a review dispatch what its patch was measured from.

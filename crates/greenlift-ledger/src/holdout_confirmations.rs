@@ -57,8 +57,7 @@ impl Ledger {
         repo: &str,
         name: &str,
     ) -> Result<Option<HoldoutConfirmation>> {
-        Ok(self
-            .conn
+        self.conn
             .query_row(
                 "SELECT fingerprint, store_sha, snapshot_json, confirmed_at
                    FROM holdout_confirmations
@@ -74,7 +73,7 @@ impl Ledger {
                 },
             )
             .optional()
-            .db()?)
+            .db()
     }
 }
 

@@ -1020,14 +1020,13 @@ impl Ledger {
     /// Close every dispatch of a run that never recorded a terminal state,
     /// as `state`, so none is judged live again. Returns how many.
     pub fn close_open_dispatches(&self, id: &RunId, state: &str) -> Result<usize> {
-        Ok(self
-            .conn
+        self.conn
             .execute(
                 "UPDATE dispatches SET state = ?2, updated_at = ?3
              WHERE run_id = ?1 AND state IN ('intent', 'launched')",
                 params![id.as_str(), state, self.now()],
             )
-            .db()?)
+            .db()
     }
 
     /// Every distinct model an orchestration usage record names at or
@@ -1046,7 +1045,7 @@ impl Ledger {
         let rows = stmt
             .query_map([since], |row| row.get::<_, String>(0))
             .db()?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>().db()?)
+        rows.collect::<std::result::Result<Vec<_>, _>>().db()
     }
 
     /// Whether a reviewer was DISPATCHED for this run: a review dispatch
@@ -1085,14 +1084,13 @@ impl Ledger {
 
     /// Was this transcript message booked to a native run's attempt?
     pub fn is_native_booked(&self, message_id: &str) -> Result<bool> {
-        Ok(self
-            .conn
+        self.conn
             .query_row(
                 "SELECT EXISTS (SELECT 1 FROM native_usage_messages WHERE message_id = ?1)",
                 params![message_id],
                 |row| row.get(0),
             )
-            .db()?)
+            .db()
     }
 
     /// Is this agent the one a relais dispatch recorded
@@ -1100,14 +1098,13 @@ impl Ledger {
     /// `usage import` leaves it alone even when no message id of it was
     /// booked.
     pub fn is_relais_agent(&self, agent_id: &str) -> Result<bool> {
-        Ok(self
-            .conn
+        self.conn
             .query_row(
                 "SELECT EXISTS (SELECT 1 FROM dispatches WHERE agent_id = ?1)",
                 params![agent_id],
                 |row| row.get(0),
             )
-            .db()?)
+            .db()
     }
 
     pub fn attach_dispatch_process(

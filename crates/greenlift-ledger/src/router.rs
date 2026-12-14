@@ -933,8 +933,7 @@ impl Ledger {
         task_id: &str,
         agent_id: Option<&str>,
     ) -> Result<Option<RouterTaskRow>> {
-        Ok(self
-            .conn
+        self.conn
             .query_row(
                 &format!(
                     "SELECT {TASK_COLUMNS} FROM router_tasks
@@ -944,7 +943,7 @@ impl Ledger {
                 read_task,
             )
             .optional()
-            .db()?)
+            .db()
     }
 
     /// How many rows each router table holds, in table order: decisions,
@@ -1016,7 +1015,7 @@ impl Ledger {
                 ))
             })
             .db()?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>().db()?)
+        rows.collect::<rusqlite::Result<Vec<_>>>().db()
     }
 
     /// `(kind, difficulty, total tokens)` of every task whose outcome is
@@ -1106,7 +1105,7 @@ impl Ledger {
                 })
             })
             .db()?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>().db()?)
+        rows.collect::<rusqlite::Result<Vec<_>>>().db()
     }
 
     /// Record that the stop rule fired, unless the latest stop row already
@@ -1160,7 +1159,7 @@ impl Ledger {
                 })
             })
             .db()?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>().db()?)
+        rows.collect::<rusqlite::Result<Vec<_>>>().db()
     }
 
     /// Record an envelope write or removal.
@@ -1224,7 +1223,7 @@ impl Ledger {
                 }
             })
             .db()?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>().db()?)
+        rows.collect::<rusqlite::Result<Vec<_>>>().db()
     }
 
     /// The sessions with a task started at or after `since`, with all of

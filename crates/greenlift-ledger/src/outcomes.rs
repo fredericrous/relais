@@ -228,7 +228,7 @@ impl Ledger {
                 },
             )
             .db()?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>().db()?)
+        rows.collect::<std::result::Result<Vec<_>, _>>().db()
     }
 
     /// Record a revert relais found in git (`learn::revert`), unless the
@@ -346,7 +346,7 @@ impl Ledger {
                 })
             })
             .db()?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>().db()?)
+        rows.collect::<std::result::Result<Vec<_>, _>>().db()
     }
 }
 

@@ -237,8 +237,7 @@ impl Ledger {
         &self,
         run: &RunId,
     ) -> Result<Option<greenlift_core::contract::ResolvedCandidate>> {
-        Ok(self
-            .conn
+        self.conn
             .query_row(
                 "SELECT source_run, candidate_index, candidate_commit, patch_sha256,
                         source_base_sha, target_base_sha
@@ -256,7 +255,7 @@ impl Ledger {
                 },
             )
             .optional()
-            .db()?)
+            .db()
     }
 
     /// Where a run's worktree came from: the repository it ran in and
@@ -857,8 +856,7 @@ impl Ledger {
     /// ([`greenlift_policy::policy::repo_key`], kept on its task); `None` when the
     /// run or its task is not on record.
     pub fn run_repo_key(&self, id: &RunId) -> Result<Option<String>> {
-        Ok(self
-            .conn
+        self.conn
             .query_row(
                 "SELECT tasks.repo_key FROM runs JOIN tasks ON tasks.task_id = runs.task_id
                   WHERE runs.id = ?1",
@@ -866,7 +864,7 @@ impl Ledger {
                 |row| row.get(0),
             )
             .optional()
-            .db()?)
+            .db()
     }
 
     /// The attempts of a run that produced a candidate commit, by attempt
@@ -1089,14 +1087,13 @@ impl Ledger {
         let rows = stmt
             .query_map([run_id.as_str()], |row| row.get::<_, String>(0))
             .db()?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>().db()?)
+        rows.collect::<std::result::Result<Vec<_>, _>>().db()
     }
 
     /// The model that ran a worker attempt, from its own non-review usage
     /// rows; `None` when no row named one.
     pub fn attempt_model(&self, attempt_id: i64) -> Result<Option<String>> {
-        Ok(self
-            .conn
+        self.conn
             .query_row(
                 "SELECT model FROM usage_events
                   WHERE attempt_id = ?1 AND model IS NOT NULL AND phase IS NOT 'review'
@@ -1105,7 +1102,7 @@ impl Ledger {
                 |row| row.get::<_, String>(0),
             )
             .optional()
-            .db()?)
+            .db()
     }
 
     /// A run's patch-review dispatches, first dispatched first, each with
@@ -1135,7 +1132,7 @@ impl Ledger {
                 })
             })
             .db()?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>().db()?)
+        rows.collect::<std::result::Result<Vec<_>, _>>().db()
     }
 
     /// A run's worker attempts, first dispatched first. The reviewer and the
@@ -1318,8 +1315,7 @@ impl Ledger {
     /// needs one deterministic bucket, and the model it started under is
     /// the one an author actually chose.
     pub fn task_first_model(&self, task_id: &TaskId) -> Result<Option<String>> {
-        Ok(self
-            .conn
+        self.conn
             .query_row(
                 "SELECT usage_events.model FROM usage_events
                  JOIN runs ON runs.id = usage_events.run_id
@@ -1331,7 +1327,7 @@ impl Ledger {
                 |row| row.get::<_, String>(0),
             )
             .optional()
-            .db()?)
+            .db()
     }
 
     /// The policy hash on the most recent receipt among a task's runs —

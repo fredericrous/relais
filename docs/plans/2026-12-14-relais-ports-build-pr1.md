@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/arch-dep-checks/t14-pr1-ports-crate
 repos: [relais]
 adrs: [ADR-0056, ADR-0054]
@@ -69,8 +69,8 @@ Input → expected → actual, observed before the push:
 
 ## Implementation review
 
-- implementation-review round 1: rework (dependency claim wrong through core, a `_ =>` arm, undocumented manifest dependencies); all fixed, `deliberate` none; Delta follows.
-- code-review profiles round 1: backend, lang:rust, architect approve-with-changes; unix, tui approve. Kept as `deliberate: no source() chain, the same as before the move`; fixed: extended-code rows, doc wording, exhaustive match.
+- implementation-review round 1: rework (dependency claim wrong through core, a `_ =>` arm, undocumented manifest dependencies); all fixed. Delta: approve-with-changes, its one low finding (this line) fixed. Clippy's `needless_question_mark` then rewrote 20 `Ok(x.db()?)` sites to `x.db()` (mechanical, no behaviour change).
+- code-review profiles round 1: backend, lang:rust, architect approve-with-changes; unix, tui approve. Kept as `deliberate: no source() chain, the same as before the move`, with `BackendError` three flags and `non_exhaustive` carried to the first consumer PR. Delta: backend, rust, architect approve. Fixed: extended-code rows, doc wording, exhaustive match.
 
 ## Decision log
 

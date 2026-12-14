@@ -184,14 +184,13 @@ impl Ledger {
     /// `keep` (the cycle now running). Only the holder of the Training
     /// lease calls it, so an unfinished row is never a live cycle's.
     pub fn close_unfinished_learning_cycles(&self, keep: i64) -> Result<usize> {
-        Ok(self
-            .conn
+        self.conn
             .execute(
                 "UPDATE learning_cycles SET ended_at = ?1, action = 'interrupted'
              WHERE ended_at IS NULL AND id != ?2",
                 params![self.now(), keep],
             )
-            .db()?)
+            .db()
     }
 
     /// Finish a cycle row. A row already closed is left alone.
@@ -269,7 +268,7 @@ impl Ledger {
             ))
             .db()?;
         let rows = stmt.query_map([], learning_row).db()?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>().db()?)
+        rows.collect::<std::result::Result<Vec<_>, _>>().db()
     }
 
     /// The most recent `learning_cycles` row of any kind.

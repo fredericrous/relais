@@ -243,7 +243,7 @@ impl Ledger {
     /// falls back to a read-only connection without an error; this is the
     /// one answer that covers every such cause.
     pub fn is_read_only(&self) -> Result<bool> {
-        Ok(self.conn.is_readonly(rusqlite::MAIN_DB).db()?)
+        self.conn.is_readonly(rusqlite::MAIN_DB).db()
     }
 
     /// The ledger for reading only, when there is one this binary can read.
@@ -288,7 +288,7 @@ impl Ledger {
         // The failpoint a test arms to meet a full disk at a ledger write
         // (SPEC §10); nothing in a release build.
         greenlift_core::storage_full::at(greenlift_core::storage_full::Site::Ledger)?;
-        Ok(Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate).db()?)
+        Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate).db()
     }
 
     /// The ledger's idea of now — the one clock every record it writes

@@ -249,14 +249,13 @@ impl Ledger {
     /// The driver a run records: its pid, the process start time and when
     /// it took the run. Each is `None` for a run no driver has stamped.
     pub fn run_driver(&self, run: &RunId) -> Result<RunDriver> {
-        Ok(self
-            .conn
+        self.conn
             .query_row(
                 "SELECT driver_pid, driver_started, driver_since FROM runs WHERE id = ?1",
                 [run.as_str()],
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
-            .db()?)
+            .db()
     }
 
     fn record_transition_inner(&self, transition: &Transition, as_driver: bool) -> Result<()> {
@@ -530,15 +529,14 @@ impl Ledger {
 
     /// The recorded landing of a run: its commit and when it landed.
     pub fn landing_of(&self, run_id: &RunId) -> Result<Option<(String, String)>> {
-        Ok(self
-            .conn
+        self.conn
             .query_row(
                 "SELECT landing_sha, landed_at FROM landings WHERE run_id = ?1",
                 [run_id.as_str()],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()
-            .db()?)
+            .db()
     }
 
     /// Keep where a run's landing search got to: the last commit checked
@@ -559,15 +557,14 @@ impl Ledger {
 
     /// The commit a run's landing search got to, if one is kept.
     pub fn landing_search_of(&self, run_id: &RunId) -> Result<Option<String>> {
-        Ok(self
-            .conn
+        self.conn
             .query_row(
                 "SELECT searched_to FROM landing_searches WHERE run_id = ?1",
                 [run_id.as_str()],
                 |row| row.get(0),
             )
             .optional()
-            .db()?)
+            .db()
     }
 
     /// Drop a run's kept search cursor.
@@ -839,7 +836,7 @@ impl Ledger {
                 ))
             })
             .db()?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>().db()?)
+        rows.collect::<std::result::Result<Vec<_>, _>>().db()
     }
 
     /// Record the containment of a salvage whose answer is still NULL.
@@ -935,7 +932,7 @@ impl Ledger {
                 Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
             })
             .db()?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>().db()?)
+        rows.collect::<std::result::Result<Vec<_>, _>>().db()
     }
 }
 

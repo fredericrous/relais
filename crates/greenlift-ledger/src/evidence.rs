@@ -132,7 +132,7 @@ impl Ledger {
         let rows = stmt
             .query_map([prefix.as_str()], |row| Ok((row.get(0)?, row.get(1)?)))
             .db()?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>().db()?)
+        rows.collect::<std::result::Result<Vec<_>, _>>().db()
     }
 
     pub fn evidence(&self, run_id: &RunId) -> Result<Vec<EvidenceRow>> {

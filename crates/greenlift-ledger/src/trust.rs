@@ -57,22 +57,20 @@ impl Ledger {
     /// recorded — `None` when this repository was never granted from a
     /// command (a hand-pasted grant leaves no row).
     pub fn latest_trust_grant_steps(&self, repo_key: &str) -> Result<Option<String>> {
-        Ok(self
-            .conn
+        self.conn
             .query_row(
                 "SELECT steps_json FROM trust_grants WHERE repo_key = ?1 ORDER BY id DESC LIMIT 1",
                 [repo_key],
                 |row| row.get::<_, String>(0),
             )
             .optional()
-            .db()?)
+            .db()
     }
 
     /// The command declaration `repo_key` last ran under (ADR-0007):
     /// `None` when none was ever recorded.
     pub fn repo_declaration(&self, repo_key: &str) -> Result<Option<StoredDeclaration>> {
-        Ok(self
-            .conn
+        self.conn
             .query_row(
                 "SELECT declaration_hash, declaration_json, seen_at
                  FROM repo_declarations WHERE repo_key = ?1",
@@ -86,7 +84,7 @@ impl Ledger {
                 },
             )
             .optional()
-            .db()?)
+            .db()
     }
 
     /// Record the declaration `repo_key` runs under now, replacing the

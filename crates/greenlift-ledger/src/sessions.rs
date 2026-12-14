@@ -108,7 +108,7 @@ impl Ledger {
                 ))
             })
             .db()?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>().db()?)
+        rows.collect::<std::result::Result<Vec<_>, _>>().db()
     }
 
     /// Every root run created at or after `since` (RFC3339), oldest first,
@@ -207,7 +207,7 @@ impl Ledger {
             .prepare("SELECT DISTINCT root_session FROM runs WHERE root_session IS NOT NULL")
             .db()?;
         let rows = stmt.query_map([], |row| row.get::<_, String>(0)).db()?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>().db()?)
+        rows.collect::<std::result::Result<Vec<_>, _>>().db()
     }
 
     /// [`Self::distinct_root_sessions`], narrowed to sessions that are the
@@ -229,7 +229,7 @@ impl Ledger {
         let rows = stmt
             .query_map([since], |row| row.get::<_, String>(0))
             .db()?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>().db()?)
+        rows.collect::<std::result::Result<Vec<_>, _>>().db()
     }
 
     /// One orchestration API message, priced (or not) and attributed to
@@ -413,7 +413,7 @@ impl Ledger {
                 ))
             })
             .db()?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>().db()?)
+        rows.collect::<std::result::Result<Vec<_>, _>>().db()
     }
 
     /// Orchestration spend attributed to the window by each message's OWN
