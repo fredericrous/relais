@@ -1,3 +1,4 @@
+// holds-until: 2027-01-14 — growth over the greenspotter-size limit comes from the drive-only and spend-ceiling work; f146 only swapped its print macros
 //! `relais orchestrator stop | start`: the person's kill switch for every
 //! tick-driven session start and resume, and the spend measure the daily
 //! ceiling reads (ticket t23). The records and decisions live in

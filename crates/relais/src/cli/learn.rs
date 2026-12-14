@@ -1,3 +1,4 @@
+// holds-until: 2027-01-14 — growth over the greenspotter-size limit of 200 lines in 30 days; f146 only swapped its print macros and added the size waivers
 //! The learning commands: the registry, datasets, training, promotion,
 //! rollback, export and import, and the learning envelope.
 
@@ -134,6 +135,7 @@ pub(crate) fn latest_dataset() -> Result<greenlift_routing::learn::dataset::Data
     })
 }
 
+// holds-until: 2027-01-14 — function length over the greenspotter-size limit of 100 lines; f146 only swapped its print macros, splitting it is its own refactor
 pub(crate) fn dataset_build_command() -> Result<CliOutcome, CliError> {
     let (_, repo) = load_repo_policy()?;
     let ledger = open_ledger()?;
@@ -616,6 +618,7 @@ impl Drop for TrainingGuard {
     }
 }
 
+// holds-until: 2027-01-14 — function length over the greenspotter-size limit of 100 lines; f146 only swapped its print macros, splitting it is its own refactor
 /// `relais learn cycle [--if-due] [--json] [--log <path>] [-q]` (SPEC §17).
 ///
 /// Order matters: the Training lease comes first, before the due check and

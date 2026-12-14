@@ -42,6 +42,7 @@ pub(crate) enum CoordinatorStatusDocument {
     },
 }
 
+// holds-until: 2027-01-14 — function length over the greenspotter-size limit of 100 lines; f146 only swapped its print macros, splitting it is its own refactor
 pub(crate) fn coordinator_status_command(
     socket: &Path,
     json: bool,
@@ -213,6 +214,7 @@ pub(crate) fn quiet_command(cmd: QuietCommand) -> Result<CliOutcome, CliError> {
     Ok(CliOutcome::Accepted)
 }
 
+// holds-until: 2027-01-14 — function length over the greenspotter-size limit of 100 lines; f146 only swapped its print macros, splitting it is its own refactor
 pub(crate) fn coordinator_command(cmd: CoordinatorCommand) -> Result<CliOutcome, CliError> {
     use relais::coordinator::{self, Request, Response};
     let socket = coordinator::socket_path().map_err(CliError::Home)?;

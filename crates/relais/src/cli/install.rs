@@ -536,6 +536,7 @@ pub(crate) fn uninstall_targets(args: &InstallArgs) -> Result<CliOutcome, CliErr
     Ok(outcome)
 }
 
+// holds-until: 2027-01-14 — function length over the greenspotter-size limit of 100 lines; f146 only swapped its print macros, splitting it is its own refactor
 /// `relais install --watcher` (drive-only t22): the launchd job that runs
 /// `relais programme tick` every minute: the watch, then the drive. Preview
 /// first; `--write` writes the plist and reloads the job. A plist that is

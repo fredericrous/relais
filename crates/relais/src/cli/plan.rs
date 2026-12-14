@@ -174,6 +174,7 @@ pub(crate) fn plan_json(
     Ok(outcome)
 }
 
+// holds-until: 2027-01-14 — function length over the greenspotter-size limit of 100 lines; f146 only swapped its print macros, splitting it is its own refactor
 pub(crate) fn plan_command(
     task: &Path,
     revise: Option<&str>,
