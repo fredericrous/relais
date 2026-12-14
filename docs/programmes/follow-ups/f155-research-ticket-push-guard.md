@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -31,3 +31,28 @@ accepts a no-plan Resolution push, or the protocol text names a plan for
 those tickets too), filed here with its own answer. If it goes through, the
 protocol text is confirmed and this ticket closes with that as its
 Resolution.
+
+## Resolution
+
+gist: no guard refuses a research or grilling ticket's Resolution push with no plan, so the protocol text holds and nothing needs fixing.
+
+Read in greenbelay (the push guards live there, not in relais):
+
+- `push-preview` (`preview.rs`, `push_preview.rs`): `needs_preview` asks
+  `carries_ui` first; a push that changes only `docs/programmes/...` files has
+  no interface path, so `standing` is `NoUi` and the rule stays silent ("no
+  interface change"). The `ticket:`-from-plan lookup (`programme_of`,
+  `missing_ticket_plan`) is reached only on the path of an interface change,
+  so a missing plan blocks a UI push only.
+- `implementation-review`: fires on "a push of a branch that carries a plan"
+  (`docs/rules.md`). A research branch carries no plan, so it requires no
+  review record.
+
+Evidence from relais history: ticket-file-only PRs from `prog/follow-ups/*`
+branches with no `docs/plans/` file merged through the same guards, for
+example #1030 (f144), #1024 (f143), #999 (f126), #991 (f123) and #989 (f110).
+
+So the protocol text stands: a research or grilling ticket lands its
+Resolution with no plan. A UI change is the one case where a missing plan
+refuses, and the launch brief and the drive already tell that session to add
+the plan (f80). No fix ticket is filed.
