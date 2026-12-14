@@ -1,0 +1,1 @@
+`relais decide --answer approve` on a run stopped on `scope_exceeded` is now refused (exit 2), naming `revise`, `reject` and `abandon`. SPEC §8 already said a scope violation is never accepted; until now the CLI recorded the approval.
