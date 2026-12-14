@@ -2,6 +2,8 @@
 
 import { expect, test } from 'claude-code/testing'
 import {
+  BASH_FILES_MAX,
+  bashWrittenPaths,
   cacheGate,
   classifierPrompt,
   decideMain,
@@ -26,6 +28,7 @@ import {
   scopedFileHash,
   taskRecord,
   type Class,
+  withBashFiles,
 } from '../hooks/router.ts'
 import { ROUTER_STATE } from './routing-support.ts'
 
@@ -643,4 +646,61 @@ test('outcome_uncorrected: the outcome without the correction, on an ended corre
   expect(taskRecord(corrected, 5, []).outcome_uncorrected).toBe('completed_verified')
   expect(taskRecord(corrected, null, []).outcome_uncorrected).toBe(null)
   expect(taskRecord({ ...corrected, flagged: true }, 5, []).outcome_uncorrected).toBe(null)
+})
+
+const written = (command: string, cwd: string | null = '/w') => bashWrittenPaths(command, cwd ?? undefined).sort()
+
+test('bash writes: redirections, tee, touch, sed -i, cp and mv name the files they write', () => {
+  expect(written('(cd /w/wt && sed -i s/a/b/ x.ts > out.txt)')).toEqual(['/w/wt/out.txt', '/w/wt/x.ts'])
+  expect(written('echo hi > a.txt >> b.txt')).toEqual(['/w/a.txt', '/w/b.txt'])
+  expect(written('echo hi >| c.txt')).toEqual(['/w/c.txt'])
+  expect(written('cmd &> d.log')).toEqual(['/w/d.log'])
+  expect(written('cmd &>> d.log')).toEqual(['/w/d.log'])
+  expect(written('cmd 2> e.log')).toEqual(['/w/e.log'])
+  expect(written('cmd 2>&1 >&2 < in.txt > /dev/null')).toEqual([])
+  expect(written('echo x | tee -a f1 f2')).toEqual(['/w/f1', '/w/f2'])
+  expect(written('touch -r ref -d tomorrow n1 n2')).toEqual(['/w/n1', '/w/n2'])
+  expect(written('sed -i -e s/a/b/ x')).toEqual(['/w/x'])
+  expect(written('sed -i.bak s/a/b/ x y')).toEqual(['/w/x', '/w/y'])
+  expect(written('sed -n s/a/b/p x')).toEqual([])
+  expect(written('cp a b')).toEqual(['/w/b'])
+  expect(written('mv a /abs/b')).toEqual(['/abs/b'])
+  expect(written('cp a dir/')).toEqual([])
+  expect(written('cp -t dir a b')).toEqual([])
+})
+
+test('bash writes: heredocs are cut, quotes are respected', () => {
+  expect(written("cat > f <<'EOF'\nbody > not.txt; rm x\nEOF")).toEqual(['/w/f'])
+  expect(written('cat <<EOF > f\n$x > no\nEOF\necho > g')).toEqual(['/w/f', '/w/g'])
+  expect(written('cat <<-EOF > f\n\tbody\n\tEOF')).toEqual(['/w/f'])
+  expect(written('cat > f <<EOF\nnever closed')).toEqual([])
+  expect(written('cat <<< x > f')).toEqual([])
+  expect(written("echo '<<EOF' > f")).toEqual(['/w/f'])
+  expect(written("grep '<<' a > f")).toEqual(['/w/f'])
+})
+
+test('bash writes: unknown words, directories and devices are skipped; cd and subshells give the directory', () => {
+  expect(written('echo > "$F"')).toEqual([])
+  expect(written('echo > ~/x')).toEqual([])
+  expect(written('echo > *.txt')).toEqual([])
+  expect(written('cd "$D" && echo > rel')).toEqual([])
+  expect(written('cd "$D" && echo > /abs/y')).toEqual(['/abs/y'])
+  expect(written('cd /a && echo 1 > x ; (cd /b && echo 2 > y) ; echo 3 > z')).toEqual(['/a/x', '/a/z', '/b/y'])
+  expect(written('echo x > rel', null)).toEqual([])
+  expect(written("python3 -c 'open(\"f\",\"w\")'")).toEqual([])
+  expect(written('echo hi | cd /elsewhere && echo > f')).toEqual(['/w/f'])
+  // the same walk as a revert: `cd /a && git checkout -- f` and `cd /a && > f` meet at /a/f
+  expect(revertedPaths('cd /a && git checkout -- f', '/w', [])?.paths).toEqual(written('cd /a && > f'))
+  expect(mayWrite("python3 -c 'open(\"f\",\"w\")' > g")).toBe(true)
+})
+
+test('bash writes: withBashFiles dedupes, spares edits, and stops at the cap', () => {
+  const task = { ...newTask('t', null, 'x', asClass(), 'research', 0), files: ['/w/a.ts'] }
+  const paths = Array.from({ length: BASH_FILES_MAX + 6 }, (_, i) => `/w/n${i}`)
+  const grown = withBashFiles(task, ['/w/a.ts', ...paths])
+  expect(grown.files.filter(file => file !== '/w/a.ts').length).toBe(BASH_FILES_MAX)
+  expect(grown.files[0]).toBe('/w/a.ts')
+  expect(grown.files.filter(file => file === '/w/a.ts').length).toBe(1)
+  expect(grown.hasEdit).toBe(task.hasEdit)
+  expect(task.files).toEqual(['/w/a.ts'])
 })

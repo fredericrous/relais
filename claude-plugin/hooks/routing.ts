@@ -39,6 +39,8 @@ import {
   reassessRecord,
   rerun,
   revertedPaths,
+  bashWrittenPaths,
+  withBashFiles,
   type RevertLookup,
   type Root,
   type RootAnswer,
@@ -626,7 +628,17 @@ export function onToolResult(fx: Fx, store: Store, e: any, result: any, now: num
     else r.task = counted
     resolveRepository(fx, store).catch(() => {}) // best effort: no unmatched entry is sent until the git root is known
   }
+  const bashFiles = String(e.tool) === 'Bash' && typeof e.command === 'string' && !result?.isError && result?.deny === undefined ? bashWrittenPaths(e.command, r.cwd) : []
   const evidence = evidenceOf(String(e.tool), e, result, state.checks, state.check_kinds)
+  if (bashFiles.length > 0) {
+    // A file a Bash command plainly wrote counts as the task's file, as an Edit's does (t15).
+    const current = (agentId ? r.subtasks[agentId] : r.task) ?? counted
+    const grown = withBashFiles(current, bashFiles)
+    if (agentId) r.subtasks[agentId] = grown
+    else r.task = grown
+    const directory = directoryOf(bashFiles[0], r.cwd)
+    if (directory) warmRoot(fx, store, directory)
+  }
   if (!evidence) return
   if (evidence.kind === 'edit' && evidence.file) {
     const directory = directoryOf(evidence.file, r.cwd)

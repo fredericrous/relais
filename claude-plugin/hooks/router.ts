@@ -109,6 +109,8 @@ export type TaskState = {
   // relais run or replay). With it a task with no recorded edit is `unknown`,
   // never `answered`.
   maybeWrote: boolean
+  // How many of `files` a Bash command wrote (capped, BASH_FILES_MAX).
+  bashFiles?: number
   // The task that spawned this one: set for a router-created subagent, absent
   // for a main task or a spawn with no active parent.
   parentTaskId?: string
@@ -1026,28 +1028,32 @@ export const scopedFileHash = (commonDir: string, repoRelativePath: string) => s
 
 // --- the paths a Bash command reverts (resolved the way task rows are hashed) ---
 
-type ShellItem = { kind: 'op'; op: '&&' | '||' | ';' | '|' | '(' | ')' } | { kind: 'words'; words: string[] }
+type ShellItem = { kind: 'op'; op: '&&' | '||' | ';' | '|' | '(' | ')' } | { kind: 'words'; words: string[]; writes?: string[] }
 
 // A shell command as words and operators, split outside quotes only. Redirections
-// are dropped. Undefined when the command holds a heredoc or a lone `&`, whose
+// leave the words; an output target (`>`, `>>`, `&>`) is kept on the segment's `writes`. Undefined when the command holds a heredoc or a lone `&`, whose
 // effect on the call's success this cannot read.
 function shellItems(command: string): ShellItem[] | undefined {
   const items: ShellItem[] = []
   let current: string[] = []
+  let writes: string[] = []
   let word = ''
   let inWord = false
-  let dropNextWord = false
+  let dropNextWord: false | 'in' | 'out' = false
   const endWord = () => {
     if (!inWord) return
-    if (dropNextWord) dropNextWord = false
-    else current.push(word)
+    if (dropNextWord) {
+      if (dropNextWord === 'out') writes.push(word)
+      dropNextWord = false
+    } else current.push(word)
     word = ''
     inWord = false
   }
   const endSegment = () => {
     endWord()
-    if (current.length > 0) items.push({ kind: 'words', words: current })
+    if (current.length > 0 || writes.length > 0) items.push(writes.length > 0 ? { kind: 'words', words: current, writes } : { kind: 'words', words: current })
     current = []
+    writes = []
   }
   const operator = (op: Extract<ShellItem, { kind: 'op' }>['op']) => {
     endSegment()
@@ -1103,10 +1109,14 @@ function shellItems(command: string): ShellItem[] | undefined {
         inWord = false
       }
       endWord()
+      const output = char !== '<'
       while (command[at] === '&' || command[at] === '<' || command[at] === '>') at++
       if (command[at - 1] === '&' && command[at] !== undefined) {
         while (/[0-9-]/.test(command[at] ?? '')) at++
-      } else dropNextWord = true
+      } else {
+        if (output && command[at] === '|') at++ // `>|` forces the overwrite
+        dropNextWord = output ? 'out' : 'in'
+      }
     } else if (char === '&') {
       if (next !== '&') return undefined
       operator('&&')
@@ -1311,6 +1321,131 @@ export function revertedPaths(command: string, cwd: string | undefined, taskFile
     if (!isUnresolved) entry.paths.push(...resolvePathspecs(pathspecs, segmentDirectory, taskPaths))
   })
   return found
+}
+
+// The command with its heredoc bodies and `<<TAG` words taken out, so the
+// shell reader sees the command line only. Undefined for a `<<<` here-string
+// or a body with no closing line.
+function withoutHeredocs(command: string): string | undefined {
+  const out: string[] = []
+  const pending: { tag: string; strip: boolean }[] = []
+  for (const line of command.split('\n')) {
+    if (pending.length > 0) {
+      const head = pending[0]
+      if ((head.strip ? line.replace(/^\t+/, '') : line) === head.tag) pending.shift()
+      continue
+    }
+    // Scan outside quotes only: `echo '<<EOF'` holds no heredoc.
+    let text = ''
+    let at = 0
+    while (at < line.length) {
+      const char = line[at]
+      if (char === "'" || char === '"') {
+        let end = at + 1
+        while (end < line.length && line[end] !== char) end += char === '"' && line[end] === '\\' ? 2 : 1
+        text += line.slice(at, end + 1)
+        at = end + 1
+      } else if (char === '\\') {
+        text += line.slice(at, at + 2)
+        at += 2
+      } else if (line.startsWith('<<<', at)) return undefined
+      else if (line.startsWith('<<', at)) {
+        const header = /^<<(-?)\s*(?:'([^']*)'|"([^"]*)"|\\?([A-Za-z0-9_]+))/.exec(line.slice(at))
+        if (!header) return undefined
+        pending.push({ tag: header[2] ?? header[3] ?? header[4] ?? '', strip: header[1] === '-' })
+        at += header[0].length
+      } else {
+        text += char
+        at++
+      }
+    }
+    out.push(text)
+  }
+  return pending.length > 0 ? undefined : out.join('\n')
+}
+
+// The paths a succeeded Bash command plainly writes, absolute, in the form an
+// Edit's `file_path` takes: an output redirection target, `tee`, `sed -i`,
+// `touch`, and the destination (last operand) of `cp` and `mv`. A path with a
+// `$`, a backtick, `~` or a glob, or under `/dev`, is skipped; everything else
+// `mayWrite` flags stays unknown. Directories follow `cd` and `( … )` as
+// `revertedPaths` does.
+export function bashWrittenPaths(command: string, cwd: string | undefined): string[] {
+  const body = withoutHeredocs(command)
+  const items = body === undefined ? undefined : shellItems(body)
+  if (!items) return []
+  const found = new Set<string>()
+  let directory = cwd === undefined ? undefined : normalizePath(cwd)
+  const saved: (string | undefined)[] = []
+  const add = (raw: string | undefined) => {
+    if (raw === undefined || raw === '' || UNKNOWN_PATH.test(raw) || raw.startsWith('~') || /[*?[\]{}]/.test(raw)) return
+    const absolute = raw.startsWith('/') ? normalizePath(raw) : directory === undefined ? undefined : normalizePath(`${directory}/${raw}`)
+    if (absolute !== undefined && absolute !== '/' && !/^\/dev(\/|$)/.test(absolute) && !raw.endsWith('/')) found.add(absolute)
+  }
+  items.forEach((item, index) => {
+    if (item.kind === 'op') {
+      if (item.op === '(') saved.push(directory)
+      else if (item.op === ')' && saved.length > 0) directory = saved.pop()
+      return
+    }
+    for (const target of item.writes ?? []) add(target)
+    const argv = [...item.words]
+    while (argv.length > 0 && /^[A-Za-z_][A-Za-z0-9_]*=/.test(argv[0])) argv.shift()
+    stripLauncher(argv)
+    const program = (argv[0] ?? '').replace(/^.*\//, '')
+    const operands = argv.slice(1)
+    const before = items[index - 1]
+    const after = items[index + 1]
+    const inPipeline = (before?.kind === 'op' && before.op === '|') || (after?.kind === 'op' && after.op === '|')
+    if (program === 'cd') {
+      if (inPipeline) return
+      const target = operands.find(word => !word.startsWith('-') || word === '-')
+      directory = target === undefined || target === '-' ? undefined : resolveDirectory(directory, target)
+      return
+    }
+    const plain = operands.filter(word => !word.startsWith('-'))
+    if (program === 'tee') for (const word of plain) add(word)
+    else if (program === 'touch') {
+      // `-r`, `-t` and `-d` take a value, which is no file.
+      for (let i = 0; i < operands.length; i++) {
+        if (['-r', '-t', '-d', '--reference', '--date'].includes(operands[i])) i++
+        else if (!operands[i].startsWith('-')) add(operands[i])
+      }
+    }
+    else if (program === 'sed' && operands.some(w => /^-[a-zA-Z]*i/.test(w) || w === '--in-place' || w.startsWith('--in-place='))) {
+      // With no `-e`/`-f`/`--expression`/`--file`, the first operand is the script.
+      const hasScript = operands.some(w => w === '-e' || w === '-f' || w === '--expression' || w === '--file' || /^--(expression|file)=/.test(w) || /^-[a-zA-Z]*[ef]$/.test(w))
+      const files = hasScript ? plain.filter(w => !operands.some((o, i) => /^-[a-zA-Z]*[ef]$|^--(expression|file)$/.test(o) && operands[i + 1] === w)) : plain.slice(1)
+      for (const word of files) add(word)
+    } else if ((program === 'cp' || program === 'mv') && !operands.some(w => w === '-t' || w.startsWith('--target-directory'))) {
+      if (plain.length >= 2) add(plain[plain.length - 1])
+    }
+  })
+  return [...found]
+}
+
+// The most files Bash writes add to one task: a loop of `touch` stays bounded.
+export const BASH_FILES_MAX = 64
+
+// The task with the Bash-written paths added to its files and to its open
+// correction windows, as an Edit's file is. No `hasEdit`, no scope growth: it
+// only names files. Past the cap the rest are dropped (the task is already
+// `maybeWrote`, so it reads `unknown`).
+export function withBashFiles(task: TaskState, paths: string[]): TaskState {
+  const t = clone(task)
+  const known = new Set(t.files)
+  let added = t.bashFiles ?? 0
+  for (const path of paths) {
+    if (added >= BASH_FILES_MAX) break
+    if (!known.has(path)) {
+      t.files.push(path)
+      known.add(path)
+      added++
+    }
+    for (const entry of t.corrections ?? []) if (!entry.files.includes(path)) entry.files.push(path)
+  }
+  t.bashFiles = added
+  return t
 }
 
 // A revert's reassessment: no escalation, the tier kept, the files hashed.

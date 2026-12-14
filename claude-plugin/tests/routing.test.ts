@@ -587,6 +587,21 @@ test('a revert is recorded with the hashed files, and the task carries its files
   expect(task.completed_at_end).toBe(task.outcome)
 })
 
+test('a file a Bash command wrote is the task\'s file, and a later revert of it overlaps', async ($: any, on: any) => {
+  const engine = await routedSession($, on)
+  await personTurn($, engine, 'rename foo to bar, tests exist')
+  await toolCall($, engine, bash("cd /repo && sed -i 's/a/b/' src/lib.rs"), { result: { stdout: '', stderr: '' }, text: '' })
+  await toolCall($, engine, bash('python3 -c "open(1)"'), { result: { stdout: '', stderr: '' }, text: '' })
+  await toolCall($, engine, bash('echo x > /repo/failed.txt'), { isError: true, result: 'Exit code 1', text: 'Exit code 1' })
+  await toolCall($, engine, bash('cd /repo && git checkout -- src/lib.rs'), { result: { stdout: '', stderr: '' }, text: '' })
+  await endSession($, engine)
+  const [revert] = observed(engine, 'reassess').filter((r: any) => r.event === 'revert')
+  const [task] = observed(engine, 'task')
+  expect(task.files).toEqual([LIB_HASH])
+  expect(revert.files).toEqual(task.files)
+  expect(task.outcome).toBe('unknown')
+})
+
 const UNSET = ['env', '-u', 'GIT_DIR', '-u', 'GIT_WORK_TREE', '-u', 'GIT_COMMON_DIR']
 
 // `git revert` through a fake git: `--git-common-dir` answers `common`, `show` answers `files`
