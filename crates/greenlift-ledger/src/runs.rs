@@ -16,6 +16,7 @@ use super::error::{parse_routed_by, parse_run_purpose, parse_state, parse_tier};
 use super::task_types;
 use super::transitions::{stamp_driver, PROJECTED_STATUS};
 use super::{Ledger, LedgerError, Result};
+use greenlift_ports::{CandidatePublication, ChildOf, ChildRun};
 
 /// The one field of a stored receipt the ledger reads: the policy hash. The
 /// receipt itself belongs to `verify`, a crate above this one, so the read
@@ -61,42 +62,12 @@ pub struct ModelObservation {
     pub count: u64,
 }
 
-/// A work package's run as the ledger holds it (SPEC §19). Rows leave
-/// the adapter typed: the status is a `State`, not a string a caller
-/// re-parses or compares to a literal.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ChildRun {
-    pub run: RunId,
-    pub package: PackageId,
-    pub status: State,
-}
-
 /// The repository a run ran in and the base it resolved, as the ledger
 /// recorded them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunWorkspace {
     pub repo_path: PathBuf,
     pub base_sha: Option<String>,
-}
-
-/// A work package run's place in its parent's tree: the run it belongs
-/// under and the package it is. Grouped so `insert_child_run` carries one
-/// argument for both instead of two more positional ones.
-pub struct ChildOf<'a> {
-    pub parent_run: &'a RunId,
-    pub package_id: &'a PackageId,
-}
-
-/// What [`Ledger::publish_candidate`] makes selectable.
-pub struct CandidatePublication<'a> {
-    pub run_id: &'a RunId,
-    pub attempt_id: i64,
-    /// The attempt's end state.
-    pub state: State,
-    pub worktree: Option<&'a str>,
-    pub candidate_sha: &'a str,
-    pub patch_path: &'a std::path::Path,
-    pub patch_sha256: &'a str,
 }
 
 impl Ledger {

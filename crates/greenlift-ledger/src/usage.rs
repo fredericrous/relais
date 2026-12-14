@@ -3,15 +3,16 @@
 
 use crate::error::SqlResultExt;
 use rusqlite::{params, Connection, OptionalExtension};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::RoutedBy;
 use greenlift_core::ids::{DispatchId, Pid, RunId, TaskId};
 use greenlift_core::lifecycle::{RunPurpose, UsagePhase};
-use greenlift_core::money::{CostCompleteness, CostKind, MicroUsd};
+use greenlift_core::money::{CostCompleteness, MicroUsd};
 
 use super::transitions::ADVISOR_EVENT_PREFIX;
 use super::{Ledger, LedgerError, Result};
+use greenlift_ports::{Booking, LiveDispatch, UsageEvent};
 
 /// The one `usage_events` insert: a duplicate event id is ignored.
 fn insert_usage_event(conn: &Connection, event: &UsageEvent) -> Result<bool> {
@@ -51,20 +52,6 @@ fn insert_usage_event(conn: &Connection, event: &UsageEvent) -> Result<bool> {
         )
         .db()?;
     Ok(inserted == 1)
-}
-
-/// Which booking of a dispatch's usage a row is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Booking {
-    /// A turn while the dispatch runs (`native usage`): keyed
-    /// `<dispatch>#<n>`, never by the bare id.
-    Turn,
-    /// The booking at the dispatch's end (`native stopped`, the runner):
-    /// the one row keyed by the bare dispatch id, written even at a zero
-    /// delta. Its presence is what says the dispatch reported
-    /// (`run_dispatch_report_counts`), so a dispatch killed mid-flight
-    /// with per-turn rows still reads as not reported.
-    Final,
 }
 
 /// What a dispatch's usage rows already hold, summed.
@@ -142,52 +129,6 @@ const COVERED_BY_AN_INCLUSIVE_PARENT: &str = "WITH RECURSIVE covered(event_id) A
           FROM usage_events child
           JOIN covered ON covered.event_id = child.parent_event_id
      )";
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct UsageEvent {
-    pub event_id: String,
-    pub run_id: RunId,
-    pub attempt_id: Option<i64>,
-    pub parent_event_id: Option<String>,
-    pub model: Option<String>,
-    pub input_tokens: Option<i64>,
-    pub output_tokens: Option<i64>,
-    pub cache_read_tokens: Option<i64>,
-    pub cache_write_tokens: Option<i64>,
-    /// `None` = the harness reported no cost. Unknown, never zero (SPEC
-    /// §11): it is stored as NULL, left out of every sum, and makes the
-    /// run's completeness `unknown`.
-    pub cost: Option<MicroUsd>,
-    pub cost_kind: CostKind,
-    pub completeness: CostCompleteness,
-    /// True when this event's total already includes its descendants:
-    /// an inclusive parent is never added to its children (SPEC §11).
-    /// Set by the adapter when the harness reports subagents in the
-    /// session; no producer records the descendants as rows of their
-    /// own today (native subagents are observed, not dispatched), so
-    /// `parent_event_id` stays `None` until managed nested dispatch
-    /// exists. The dedup in `run_cost` walks the whole ancestor chain,
-    /// so it is ready for one at any depth.
-    pub inclusive: bool,
-    pub at: String,
-    /// Which phase of the run spent this money — a worker attempt at one
-    /// of its three kinds, the reviewer, the planner, or a package's
-    /// integration. `None` for a row written before this column existed,
-    /// never a guess (SPEC §11: absent is absent).
-    pub phase: Option<UsagePhase>,
-    /// The dispatch's own elapsed wall time, measured with a monotonic
-    /// clock around the launch that produced this event — not derived
-    /// from any stored timestamp, and not the run's own elapsed time.
-    pub duration_ms: Option<i64>,
-    /// The model the route asked for, beside `model` (what the harness
-    /// reported running): a substitution is visible in the row, not only
-    /// at the moment it happened.
-    pub requested_model: Option<String>,
-    /// The effort the route asked for.
-    pub requested_effort: Option<String>,
-    /// The harness identity the run probed.
-    pub harness: Option<String>,
-}
 
 /// One phase's contribution to a run's cost (SPEC §11): what
 /// [`Ledger::run_cost_by_phase`] returns, one entry per distinct phase
@@ -275,42 +216,6 @@ const UNIT_USAGE_COLUMNS: &str = "cost_micros,
     COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)
         + COALESCE(cache_read_tokens, 0) + COALESCE(cache_write_tokens, 0),
     completeness";
-
-/// A dispatch that claimed to launch and never recorded a terminal
-/// state: what reconciliation looks at after a crash or restart.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LiveDispatch {
-    pub dispatch: DispatchId,
-    pub run: RunId,
-    /// The bound process, when one was recorded. `None` is "no pid on
-    /// record" and nothing else — a value no process could have is a
-    /// corrupt row and reported as one.
-    pub pid: Option<Pid>,
-    /// The session this dispatch was launched for, set the moment the
-    /// process was bound (`attach_dispatch_process`) — the same fact a
-    /// fresh admission already carries.
-    pub session_id: Option<String>,
-    /// What was reserved from the run's budget before launch (SPEC §12).
-    pub reserve_micros: i64,
-    /// `Some("managed_run")` on every row this crate ever wrote; `None`
-    /// only for a row from before the migration that added this column —
-    /// the signal `attribution` in `coordinator` reads to tell a fully
-    /// recorded row from one it cannot.
-    pub source: Option<String>,
-    /// The agent bound to this dispatch, when the binding reached the
-    /// ledger before this row stopped being live. Genuinely optional on
-    /// every row, migration or not: nothing currently writes it while a
-    /// dispatch is still `launched`.
-    pub agent_id: Option<String>,
-    /// The dispatch this one descends from. `None` on a post-migration
-    /// row is a fact — this crate only ever writes root dispatches — not
-    /// an unrecorded parent; a pre-migration row (`source` is `None`)
-    /// carries no such fact either way.
-    pub parent_dispatch: Option<String>,
-    /// `Some(0)` on every post-migration row (this crate only ever
-    /// writes root dispatches); `None` only on a pre-migration one.
-    pub depth: Option<i64>,
-}
 
 impl Ledger {
     /// What one dispatch spent in `phase`: the usage rows keyed by its id

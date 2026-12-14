@@ -4,17 +4,27 @@ branch: prog/arch-dep-checks/t14-pr2a-run-ledger
 repos: [relais]
 adrs: [ADR-0056, ADR-0054]
 ticket: decisions:arch-dep-checks/t14-relais-ports-build
+plan-id: p-01M9T7K0NSTE5CBP9PR46TQNHW
 ---
 # Relais ports build, PR 2a run-ledger port
+
+## Review panel
+
+👉 **Decide:** none — approve if the ports and their value types may land first, with the `RunConfig` switch the next PR.
+📄 Full reviews: below.
+📍 relais · 1 phase · next: implement, review, land. Panel: architect, backend, rust, po, tui, unix (sonnet-5-5); codex: not installed.
+**Changed by review:** `LedgerClock` instead of a `Clock` supertrait; `Ledger::method(self, ..)` forwarding with a dyn round-trip test; coverage and flip checks.
+**Verdicts:** round 1: 1 rework (rust, fixed), 4 approve-with-changes, 1 approve; round 2: 2 approve-with-changes carried; 6 carried; words 639 → 852 (×1.33, fixes exempt); remove 0, merge 0.
 
 ## Picture
 
 ```
  before                          after (this PR)
- RunConfig.ledger: &Ledger       RunConfig.ledger: &Ledger  (unchanged)
+ RunConfig.ledger: &Ledger       RunConfig.ledger: &Ledger (unchanged)
                                  greenlift-ports: RunRecords, UsageBooks,
-                                   TransitionLog, EvidenceLog  -> RunLedger
-                                 impl RunLedger for Ledger  (no consumer yet)
+                                   TransitionLog, EvidenceLog, LedgerClock
+                                   -> RunLedger
+                                 impl RunLedger for Ledger (no consumer)
 ```
 
 The picture shows the port traits and their value types arriving in `greenlift-ports` with the ledger implementing them, and no consumer switched.
@@ -25,7 +35,7 @@ PR 2a of the decided ports rewrite (decisions `docs/plans/2026-12-13-relais-port
 
 ## Why the split
 
-The census, taken from the compiler (`RunConfig.ledger: &dyn RunLedger` with an empty trait, `cargo check -p relais --all-targets`): 57 distinct ledger methods fail, 154 errors, in runner files of 2a (`attempt`, `scheduler`, `engine`, `launch`, `baseline`), of 2b (`preflight`, `evidence`, `verification`, `home_drift`, `workspace_ops`) and of PR 3 (`holdouts`, `review/*`, `intent_of_run`). By ledger source: runs 15, usage 9, transitions 2, evidence 3, snapshot 1, check_timings 1, clock 2 (`clock`, `now`), and satellites: holdout definitions/counts/confirmations 10, review/review_parts 8, successor 1, task_types 1, sessions 2, admission 1, trust 1. Flipping the field forces the satellite methods onto a port in the same PR, which widens 2a into 2b and 3. So this PR builds the run-owned half (the 33 methods of runs, usage, transitions, evidence, snapshot, check_timings) and the consumer switch is the next PR, with the satellite traits.
+The census, taken from the compiler (`RunConfig.ledger: &dyn RunLedger` with an empty trait, `cargo check -p relais --all-targets`): 57 distinct ledger methods fail, 154 errors, in runner files of 2a (`attempt`, `scheduler`, `engine`, `launch`, `baseline`), of 2b (`preflight`, `evidence`, `verification`, `home_drift`, `workspace_ops`) and of PR 3 (`holdouts`, `review/*`, `intent_of_run`). By ledger source: runs 15, usage 9, transitions 2, evidence 3, snapshot 1, check_timings 1, clock 2 (`clock`, `now`), and satellites: holdout definitions/counts/confirmations 10, review/review_parts 8, successor 1, task_types 1, sessions 2, admission 1, trust 1. Flipping the field forces the satellite methods onto a port in the same PR, which widens 2a into 2b and 3. So this PR builds the run-owned half (the 31 methods of runs, usage, transitions, evidence, snapshot, check_timings, plus the 2 clock methods in `LedgerClock`, 33 in all) and the consumer switch is the next PR, with the satellite traits.
 
 ## Non-goals
 
@@ -35,7 +45,7 @@ The census, taken from the compiler (`RunConfig.ledger: &dyn RunLedger` with an 
 
 ## Outcome and rollback
 
-No operator-visible change. Roll back if any test changes result or the workspace stops compiling.
+No operator-visible change. Roll back if any test changes result, the workspace stops compiling, or any error message changes. The follow-up that closes this one is the switch PR (`RunConfig` flip with the satellite traits), in the same programme; unswitched ports are reverted as dead code.
 
 ## Code review
 
@@ -43,10 +53,10 @@ No operator-visible change. Roll back if any test changes result or the workspac
 
 ## Behaviour
 
-- Traits, by ledger source file: `RunRecords` (runs: 15 methods), `UsageBooks` (usage: 9), `TransitionLog` (transitions: 2), `EvidenceLog` (evidence 3, snapshot 1, check timing 1). `RunLedger: RunRecords + UsageBooks + TransitionLog + EvidenceLog + Clock` with a blanket impl; `now`/`clock` come from `Clock`. Signatures are the ledger's own, so `Ledger`'s impl forwards by a macro-free delegation that calls the inherent method (inherent methods win over trait methods in resolution, so there is no recursion).
+- Traits, by ledger source file: `RunRecords` (runs: 15 methods), `UsageBooks` (usage: 9), `TransitionLog` (transitions: 2), `EvidenceLog` (evidence 3, snapshot 1, check timing 1). `RunLedger: RunRecords + UsageBooks + TransitionLog + EvidenceLog + LedgerClock` with a blanket impl. `LedgerClock { fn now(&self) -> String; fn clock(&self) -> Arc<dyn Clock>; }` is a new trait: `Clock` is `Send + Sync` and `Ledger` is `!Sync`, so `Clock` cannot be a supertrait. Signatures are the ledger's own, so `Ledger`'s impl forwards by a macro-free delegation written `Ledger::method(self, ..)`, so a renamed or privatised inherent method fails to compile instead of recursing into the trait method. Every method is non-generic, so object safety holds by construction.
 - Value types moved verbatim into `greenlift-ports` (move-only): `ChildRun`, `ChildOf`, `CandidatePublication`, `LiveDispatch`, `UsageEvent` with `CostKind`, `Booking`, `EvidenceOrigin`, `VerificationSnapshot`, `CheckTimingRow`. Each depends only on `greenlift-core`; the ledger re-exports each, so no consumer path changes.
 - `thread::scope` and `!Sync`: `&dyn RunLedger` without `+ Sync` has the profile of `&Ledger` (a rusqlite `Connection` is `Send`, not `Sync`), so nothing new crosses a thread; the switch PR's compile is the proof.
-- Object safety: a test in `greenlift-ports` coerces a stub to `&dyn RunLedger`, and one in the ledger coerces `&Ledger`.
+- Object safety: a test in `greenlift-ports` coerces a stub to `&dyn RunLedger`, and one in the ledger coerces `&Ledger`, then runs a write and a read of every trait method through `&dyn RunLedger` on a real `Ledger`, comparing with the inherent call (a recursive forwarding body would overflow the stack). Types move with their `Display`, `Debug` and serde derives unchanged, to `crates/greenlift-ports/src/run_ledger.rs`. A test pins the `Display` of `BackendError` and `LedgerError::Busy` and the constructor.
 
 ## Verification
 
@@ -54,8 +64,25 @@ No operator-visible change. Roll back if any test changes result or the workspac
 - `cargo test -p greenlift-ledger -p greenlift-ports` and, at the push gate, `cargo test --workspace`: no result changes.
 - `scripts/check-move-only.py` on the move commits; `scripts/check-module-cycles.py` no cycles.
 - `rg 'impl RunLedger for Ledger'` finds one impl; the object-safety tests pass.
+- Coverage: each of the 31 `pub fn` of `Ledger` in runs, usage, transitions, evidence, snapshot and check_timings that the census names appears in exactly one of the four traits, and `clock` and `now` only in `LedgerClock`; the diff of each list is empty.
+- A throwaway flip of `RunConfig.ledger` to `&dyn RunLedger` leaves no error naming a run-owned method; the remaining errors are satellite ones (count recorded in the PR body). `cargo test --workspace` pass count equals base.
+
+## Phases
+
+- [ ] Phase 1 — traits, moved value types, impl, object-safety tests, carried PR 1 items: `crates/greenlift-ports/src/lib.rs`, `crates/greenlift-ports/src/run_ledger.rs`, `crates/greenlift-ports/src/error.rs`, `crates/greenlift-ledger/src/lib.rs`, `crates/greenlift-ledger/src/error.rs` (its `BackendError { .. }` literal moves to the constructor), `crates/greenlift-ledger/src/runs.rs`, `crates/greenlift-ledger/src/usage.rs`, `crates/greenlift-ledger/src/transitions.rs`, `crates/greenlift-ledger/src/evidence.rs`, `crates/greenlift-ledger/src/snapshot.rs`, `crates/greenlift-ledger/src/check_timings.rs`
 
 ## Decision log
 
 - 2026-12-14 — split at the `RunConfig` change, on the compiler census above (57 methods, three PR groups).
 - 2026-12-14 — no `+ Sync` on the port: `Ledger` is `!Sync` today.
+
+## Full reviews (reference)
+
+- architect (approve-with-changes): `BackendError` literal in the ledger error file, `Clock` tie, delegation form, destination file per type. Applied.
+- backend (approve-with-changes, then approve): coverage list, `Clock` location, delegation; round 2: 31 + 2 = 33 count, picture. Applied. Carried: Goal wording ("compile-only", `LedgerClock` in the Goal list).
+- lang:rust (rework, then approve-with-changes): `Clock` is `Send + Sync` so it cannot be a supertrait; recursion guard; dyn round trip. Applied. Carried: `LedgerClock` impl and signatures in the coverage line, a pinned `!Sync` note (doc comment on `RunLedger` records it), the exact flip command.
+- po (approve-with-changes): flip check, follow-up named. Applied. Carried: diff-size estimate, timing baseline.
+- tui (approve-with-changes): `Display` pins. Applied.
+- unix (approve): none.
+
+<!-- panel: repos=relais adds=contract reviewers=architect,backend,lang:rust,po,tui,unix body-sha=2278e80416c0 -->

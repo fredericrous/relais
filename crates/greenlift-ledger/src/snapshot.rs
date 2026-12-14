@@ -12,20 +12,7 @@ use rusqlite::{params, OptionalExtension};
 use greenlift_core::ids::RunId;
 
 use super::{DecisionAnswer, EvidenceKind, Ledger, LedgerError, Result};
-
-/// One saved snapshot, as the ledger stores it.
-#[derive(Debug, Clone, PartialEq)]
-pub struct VerificationSnapshot {
-    pub candidate_sha: String,
-    pub base_sha: String,
-    pub contract_hash: String,
-    pub policy_hash: String,
-    /// The `Reason` the run stopped for (`review_over_budget`,
-    /// `review_unavailable`).
-    pub stop_reason: String,
-    /// The receipt the run would have sealed, outcome `needs_decision`.
-    pub receipt: serde_json::Value,
-}
+use greenlift_ports::VerificationSnapshot;
 
 /// How an approval's publication ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
