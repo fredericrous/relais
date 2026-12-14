@@ -101,6 +101,8 @@ cumulatively" (§5). Two consequences, both for t03's ADR:
 - **Arms.** A task an adjustment routed has no exploration propensity. It
   never enters the drawn or undrawn arm, and it feeds only the activation's
   early trigger.
+  (Superseded by ADR-0018 §4: explore-up draws also carry the id, and
+  only the adjusted arm, read by `exploration.explored`, feeds the trigger.)
 
 **3. Accessors** (`ledger/router.rs`, modelled on `ledger/learning.rs`):
 

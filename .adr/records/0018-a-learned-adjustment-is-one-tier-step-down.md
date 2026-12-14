@@ -3,7 +3,7 @@ id: ADR-0018
 status: accepted
 decisions:
   - key: routing.learned-adjustment
-    choice: "`router-state` serves an activated stratum as `{relation, kind, band, scope, step: -1, activation_id}` in `adjustments`: the plugin lowers the table's tier for that stratum by one step, never below research, and never serves a model name or a probability. In an activated stratum the exploration draw runs against the adjusted arm: with probability ε the task is served the table's own tier (explore up, propensity ε), never two steps down. An adjustment yields only to the person's constraints (a pin, a model the person named, an excluded model, a mode other than `on`, the hold-out) and applies to a subagent spawn over the parent agent's `model` preference; every decision made under it carries its `activation_id`, and only adjusted-arm tasks feed the early trigger"
+    choice: "`router-state` serves an activated stratum as `{relation, kind, band, scope, step: -1, activation_id}` in `adjustments`: the plugin lowers the table's tier for that stratum by one step, never below research, and never serves a model name or a probability. In an activated stratum the exploration draw runs against the adjusted arm: with probability ε the task is served the table's own tier (explore up, propensity ε), never two steps down. An adjustment yields only to the person's constraints (a pin, a model the person named, an excluded model, a mode other than `on`, the hold-out) and applies to a subagent spawn over the parent agent's `model` preference; every decision made under it carries its `activation_id`, only adjusted-arm tasks feed the early trigger, and `router-state` serves it only to a plugin that echoes the id"
     first: true
     reason: "t03 of programme phase8-learner (decided-by: agent, ADR-0080): the evidence for an activation is a drawn arm one tier below the table, so only that step is proven; a tier survives a repository's model change where a model name does not; and a control arm that keeps accruing (while ε is served) is what lets the savings gate be re-read after activation"
 ---
@@ -26,5 +26,5 @@ Phase 8 of the learning loop activates a stratum (relation × kind × difficulty
 
 - The decision is `decided-by: agent`; `reopen: set status = "open" in docs/programmes/phase8-learner/t03-adjustment-shape.md`.
 - Builds follow as plans: the serving in `router/state.rs`, the plugin's application and echo in `claude-plugin/hooks/router.ts`, and `docs/router-protocol.md`'s `adjustments` entry.
-- Evidence code separates arms by `activation_id` (pre-activation drawn tasks have none), so activation never rewrites the evidence that justified it.
+- Evidence code separates arms by `activation_id` and `exploration.explored` (pre-activation drawn tasks have none), so activation never rewrites the evidence that justified it.
 - Rollback: revert the serving; an empty `adjustments` is today's wire.

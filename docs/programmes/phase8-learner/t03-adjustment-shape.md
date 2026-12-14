@@ -51,7 +51,11 @@ Recorded as ADR-0018 (`routing.learned-adjustment`). Branches:
    `model` is a preference (plan §6, `decideSpawn` already overrides it);
    a pin, a named model, an excluded model, non-`on` mode and the hold-out
    win over the adjustment.
-4. **Echo.** Decisions under an adjustment and the explore-up draws carry
+4. **Floors and serving gate.** Adjustment applies before the existing
+   floors: below 0.6 confidence nothing applies, and a main task is never
+   taken below `/model`'s tier except to research. `router-state` serves
+   entries only to a plugin that echoes the id.
+5. **Echo.** Decisions under an adjustment and the explore-up draws carry
    `activation_id` through `router-observe`, so evidence separates the arms.
 
 For the builds: serving in `router/state.rs`, the plugin's application and
