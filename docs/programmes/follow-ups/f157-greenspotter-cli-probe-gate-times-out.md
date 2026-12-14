@@ -25,23 +25,29 @@ A Resolution that names the cause of the timeout (the build, or load on the host
 
 gist: the probe times out on its own cold `cargo build`, against greenspotter's fixed 10-minute build limit; no change, the gate stays advisory.
 
-**Cause: the build, made worse by load.** `greenspotter cli-probe` runs the
-`[[cli.programs]]` `build` (`cargo build -q --bin relais`) with a fixed 10-minute
-limit (its own `--help`: "an argv array, from the root, no shell, 10 minute
-limit"). A fresh worktree has an empty `target/`, so the build is a cold debug
-build of the workspace. Measured here on a warm-ish checkout (main's `target/`,
-a few commits stale) on a loaded host: 4 min 14 s, all five checks PASS. A cold
-tree under load runs past 10 minutes. The probe itself takes seconds.
+**Cause (probable): the build, made worse by load.** The #926 push output
+is no longer at hand, so the kill message that would name the limit is not
+quoted. Two limits could have fired: greenspotter's fixed 10-minute build limit
+(`greenspotter cli-probe --help`: "an argv array, from the root, no shell, 10
+minute limit"), or greengate's silence clock (`cargo build -q` prints nothing,
+and a wait on a cargo lock is idle). Either way the build is what takes the
+time: a fresh worktree has an empty `target/`, so it is a cold debug build of
+the workspace. Measured on a warm-ish checkout (main's `target/`, a few commits
+stale) on a loaded host: 4 min 14 s, all five checks PASS. A cold tree under
+load running past 10 minutes is an estimate, not a measurement. The probe
+itself takes seconds.
 
 **Why no change.**
 
-- The limit is greenspotter's, not configurable from `greenspotter.toml`, and
-  the build argv has no shell, so it cannot point at another target dir.
+- The build limit is greenspotter's and is not configurable from
+  `greenspotter.toml`. A shared `--target-dir` in `build` would work, but puts a
+  machine-specific path in a committed file, and `run` would have to follow it.
 - The gate line sits inside the vendored `greengate:pack` block for greenspotter
   (`greengate.conf`), regenerated from the pack: a local edit (a longer
   timeout, moving it out of pre-push) is overwritten at the next pack bump.
-- It is `warn`, `heavy`, so a timeout never blocks a push, and the check is
-  about `-h`, `--help`, `--version` and exit 2, which change rarely.
+- It is `warn`, `heavy`, so a timeout never blocks a push, and the five checks
+  are `-h`, `--help`, `--bogus --help`, `--version` and exit 2 on an unknown
+  flag, which change rarely.
 
 **Correction to the ticket's premise:** the push was not "deferred to CI".
 `.github/workflows/ci.yaml` runs `greenspotter sync --check` and
