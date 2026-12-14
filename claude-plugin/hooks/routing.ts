@@ -628,23 +628,23 @@ export function onToolResult(fx: Fx, store: Store, e: any, result: any, now: num
     else r.task = counted
     resolveRepository(fx, store).catch(() => {}) // best effort: no unmatched entry is sent until the git root is known
   }
-  const bashFiles = String(e.tool) === 'Bash' && typeof e.command === 'string' && !result?.isError && result?.deny === undefined ? bashWrittenPaths(e.command, r.cwd) : []
-  const evidence = evidenceOf(String(e.tool), e, result, state.checks, state.check_kinds)
+  // A file a Bash command plainly wrote counts as the task's file, as an Edit's does (t15).
+  const bashFiles = bashCallSucceeded(e, result) ? bashWrittenPaths(String(e.command), r.cwd) : []
+  let base = counted
   if (bashFiles.length > 0) {
-    // A file a Bash command plainly wrote counts as the task's file, as an Edit's does (t15).
-    const current = (agentId ? r.subtasks[agentId] : r.task) ?? counted
-    const grown = withBashFiles(current, bashFiles)
-    if (agentId) r.subtasks[agentId] = grown
-    else r.task = grown
+    base = withBashFiles(counted, bashFiles)
+    if (agentId) r.subtasks[agentId] = base
+    else r.task = base
     const directory = directoryOf(bashFiles[0], r.cwd)
     if (directory) warmRoot(fx, store, directory)
   }
+  const evidence = evidenceOf(String(e.tool), e, result, state.checks, state.check_kinds)
   if (!evidence) return
   if (evidence.kind === 'edit' && evidence.file) {
     const directory = directoryOf(evidence.file, r.cwd)
     if (directory) warmRoot(fx, store, directory)
   }
-  const out = onEvidence(state, counted, evidence, r.cwd)
+  const out = onEvidence(state, base, evidence, r.cwd)
   if (agentId) r.subtasks[agentId] = out.task
   else r.task = out.task
   if (out.reassess) {
@@ -658,9 +658,13 @@ export function onToolResult(fx: Fx, store: Store, e: any, result: any, now: num
 // with the files hashed as the task's own are, so R2 can match it to the task
 // that edited them. The row is queued when the hashing and the lookups end,
 // with the task, state and session of this call, and the task's end waits for it.
+// A Bash call that finished and succeeded: a command to read for what it did.
+function bashCallSucceeded(e: any, result: any): boolean {
+  return String(e.tool) === 'Bash' && typeof e.command === 'string' && e.run_in_background !== true && !!result && result.deny === undefined && !result.isError
+}
+
 function noteRevert(fx: Fx, store: Store, state: RouterState, task: TaskState, e: any, result: any, now: number) {
-  if (String(e.tool) !== 'Bash' || e.run_in_background === true) return
-  if (!result || result.deny !== undefined || result.isError) return
+  if (String(e.tool) !== 'Bash' || !bashCallSucceeded(e, result)) return
   const r = store.router
   const reverted = revertedPaths(typeof e.command === 'string' ? e.command : '', r.cwd, task.files)
   if (reverted === undefined) return

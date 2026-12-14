@@ -1115,7 +1115,8 @@ function shellItems(command: string): ShellItem[] | undefined {
         while (/[0-9-]/.test(command[at] ?? '')) at++
       } else {
         if (output && command[at] === '|') at++ // `>|` forces the overwrite
-        dropNextWord = output ? 'out' : 'in'
+        // `>(…)` and `<(…)` are process substitutions: no file, and the command inside stays a command.
+        if (command[at] !== '(') dropNextWord = output ? 'out' : 'in'
       }
     } else if (char === '&') {
       if (next !== '&') return undefined
@@ -1133,6 +1134,7 @@ function shellItems(command: string): ShellItem[] | undefined {
       operator(';')
       at++
     } else if (char === '(' && !inWord) {
+      dropNextWord = false // `> >(cmd)`: a process substitution, not a target
       operator('(')
       at++
     } else if (char === ')') {
@@ -1403,7 +1405,8 @@ export function bashWrittenPaths(command: string, cwd: string | undefined): stri
       directory = target === undefined || target === '-' ? undefined : resolveDirectory(directory, target)
       return
     }
-    const plain = operands.filter(word => !word.startsWith('-'))
+    const dashes = operands.indexOf('--')
+    const plain = operands.filter((word, i) => dashes < 0 ? !word.startsWith('-') : i > dashes || (i < dashes && !word.startsWith('-')))
     if (program === 'tee') for (const word of plain) add(word)
     else if (program === 'touch') {
       // `-r`, `-t` and `-d` take a value, which is no file.
@@ -1425,6 +1428,7 @@ export function bashWrittenPaths(command: string, cwd: string | undefined): stri
 }
 
 // The most files Bash writes add to one task: a loop of `touch` stays bounded.
+// It counts Bash-added paths only: an Edit's file is never counted or evicted.
 export const BASH_FILES_MAX = 64
 
 // The task with the Bash-written paths added to its files and to its open
@@ -1436,7 +1440,7 @@ export function withBashFiles(task: TaskState, paths: string[]): TaskState {
   const known = new Set(t.files)
   let added = t.bashFiles ?? 0
   for (const path of paths) {
-    if (added >= BASH_FILES_MAX) break
+    if (added >= BASH_FILES_MAX && !known.has(path)) continue
     if (!known.has(path)) {
       t.files.push(path)
       known.add(path)

@@ -658,6 +658,8 @@ test('bash writes: redirections, tee, touch, sed -i, cp and mv name the files th
   expect(written('cmd &>> d.log')).toEqual(['/w/d.log'])
   expect(written('cmd 2> e.log')).toEqual(['/w/e.log'])
   expect(written('cmd 2>&1 >&2 < in.txt > /dev/null')).toEqual([])
+  expect(written('echo x > >(cat)')).toEqual([])
+  expect(written('tee -- -f x')).toEqual(['/w/-f', '/w/x'])
   expect(written('echo x | tee -a f1 f2')).toEqual(['/w/f1', '/w/f2'])
   expect(written('touch -r ref -d tomorrow n1 n2')).toEqual(['/w/n1', '/w/n2'])
   expect(written('sed -i -e s/a/b/ x')).toEqual(['/w/x'])

@@ -602,6 +602,30 @@ test('a file a Bash command wrote is the task\'s file, and a later revert of it 
   expect(task.outcome).toBe('unknown')
 })
 
+test('a Bash write that is also a check keeps its files; a background, denied or failed call records none', async ($: any, on: any) => {
+  const engine = await routedSession($, on)
+  await personTurn($, engine, 'rename foo to bar, tests exist')
+  await toolCall($, engine, bash('cargo test > /repo/src/lib.rs'), passingCheck)
+  await toolCall($, engine, { ...bash('touch /repo/bg.txt'), run_in_background: true }, { result: {}, text: '' })
+  await toolCall($, engine, bash('touch /repo/denied.txt'), { deny: 'no' })
+  await toolCall($, engine, bash('touch /repo/failed.txt'), { isError: true, result: 'Exit code 1', text: 'Exit code 1' })
+  await toolCall($, engine, edit('/repo/src/lib.rs'), { result: 'ok', text: 'ok' })
+  await endSession($, engine)
+  const [task] = observed(engine, 'task')
+  expect(task.files).toEqual([LIB_HASH])
+})
+
+test('a write and a revert of one file in one command do not match each other', async ($: any, on: any) => {
+  const engine = await routedSession($, on)
+  await personTurn($, engine, 'rename foo to bar, tests exist')
+  await toolCall($, engine, bash('echo x > /repo/src/lib.rs && git -C /repo checkout -- src/lib.rs'), { result: { stdout: '', stderr: '' }, text: '' })
+  await endSession($, engine)
+  const [revert] = observed(engine, 'reassess').filter((r: any) => r.event === 'revert')
+  expect(revert.files).toEqual([LIB_HASH])
+  const [task] = observed(engine, 'task')
+  expect(task.files).toEqual([LIB_HASH])
+})
+
 const UNSET = ['env', '-u', 'GIT_DIR', '-u', 'GIT_WORK_TREE', '-u', 'GIT_COMMON_DIR']
 
 // `git revert` through a fake git: `--git-common-dir` answers `common`, `show` answers `files`
