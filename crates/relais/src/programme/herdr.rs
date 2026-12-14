@@ -452,10 +452,7 @@ pub fn note_cause(watch_dir: &Path, cause: &str, now: i64, within: i64) {
             }
         }
     }
-    let when = chrono::DateTime::from_timestamp(now, 0).map_or_else(
-        || now.to_string(),
-        |time| time.format("%Y-%m-%dT%H:%M:%SZ").to_string(),
-    );
+    let when = super::watch::resume::utc_stamp(now);
     let line = format!("{when} - herdr: {cause}; the launch went ahead tickets=-\n");
     if super::watch::resume::append_log(&super::watch::resume::log_path(watch_dir), &[line]).is_ok()
     {
@@ -507,12 +504,13 @@ pub fn queue_pending(watch_dir: &Path, entry: &Pending) -> Result<(), String> {
     use std::io::Write;
     let _ = std::fs::create_dir_all(watch_dir);
     let line = serde_json::to_string(entry).map_err(|error| error.to_string())?;
+    let path = pending_path(watch_dir);
     std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(pending_path(watch_dir))
+        .open(&path)
         .and_then(|mut file| writeln!(file, "{line}"))
-        .map_err(|error| error.to_string())
+        .map_err(|error| format!("{}: {error}", path.display()))
 }
 
 /// Takes the waiting launches, oldest first: the file is renamed away before
@@ -590,10 +588,7 @@ fn take_pending_with(watch_dir: &Path, now: i64, after_claim: impl FnOnce()) -> 
 
 /// One line in the watch log for a launch the stamp skipped.
 pub fn note_skipped(watch_dir: &Path, ticket: &str, now: i64) {
-    let when = chrono::DateTime::from_timestamp(now, 0).map_or_else(
-        || now.to_string(),
-        |time| time.format("%Y-%m-%dT%H:%M:%SZ").to_string(),
-    );
+    let when = super::watch::resume::utc_stamp(now);
     let line =
         format!("{when} - herdr: skipped; {ticket} gets its pane when herdr answers tickets=-\n");
     let _ = super::watch::resume::append_log(&super::watch::resume::log_path(watch_dir), &[line]);
@@ -602,10 +597,7 @@ pub fn note_skipped(watch_dir: &Path, ticket: &str, now: i64) {
 /// One watch-log line for a launch whose queue entry could not be written:
 /// it gets no pane later, and the line names it and the error.
 pub fn note_unqueued(watch_dir: &Path, ticket: &str, error: &str, now: i64) {
-    let when = chrono::DateTime::from_timestamp(now, 0).map_or_else(
-        || now.to_string(),
-        |time| time.format("%Y-%m-%dT%H:%M:%SZ").to_string(),
-    );
+    let when = super::watch::resume::utc_stamp(now);
     let error = error.replace(['\r', '\n'], " ");
     let line =
         format!("{when} - herdr: could not queue; {ticket} gets no pane ({error}) tickets=-\n");

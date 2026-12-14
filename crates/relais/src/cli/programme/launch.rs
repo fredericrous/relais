@@ -765,24 +765,13 @@ fn open_pane_for(
     }
     let now = now_unix();
     // Queues this launch for its pane; whether an entry was written. A
-    // write that fails leaves a watch-log line naming the ticket.
+    // write that fails, or an executable that cannot be named, leaves a
+    // watch-log line naming the ticket.
     let queued = || {
-        let Ok(exe) = std::env::current_exe() else {
-            return false;
-        };
         if skip == SkipStamp::Ignore {
             return false;
         }
-        queue_or_note(
-            watch_dir,
-            &herdr::Pending {
-                tab: tab.to_string(),
-                pane: pane.to_string(),
-                command: command(&exe.to_string_lossy()),
-                at: now,
-            },
-            now,
-        )
+        queue_launch(watch_dir, std::env::current_exe(), tab, pane, command, now)
     };
     // A herdr that failed earlier in this tick is not asked again by a
     // launch: it waits for its pane until herdr answers, and says so. A
@@ -830,6 +819,40 @@ fn open_pane_for(
     if let Some(cause) = cause {
         herdr::stamp_skip(watch_dir, now);
         herdr::note_cause(watch_dir, &cause, now, herdr::SKIP_WINDOW);
+    }
+}
+
+/// Queues the launch of `pane` for its pane to come: its command is built
+/// from `exe`. An `exe` that cannot be named is logged like a write that
+/// fails, naming the ticket; the answer is whether an entry was written.
+fn queue_launch(
+    watch_dir: &Path,
+    exe: std::io::Result<std::path::PathBuf>,
+    tab: &str,
+    pane: &str,
+    command: &dyn Fn(&str) -> String,
+    now: i64,
+) -> bool {
+    match exe {
+        Ok(exe) => queue_or_note(
+            watch_dir,
+            &relais::programme::herdr::Pending {
+                tab: tab.to_string(),
+                pane: pane.to_string(),
+                command: command(&exe.to_string_lossy()),
+                at: now,
+            },
+            now,
+        ),
+        Err(error) => {
+            relais::programme::herdr::note_unqueued(
+                watch_dir,
+                pane,
+                &format!("current executable: {error}"),
+                now,
+            );
+            false
+        }
     }
 }
 
@@ -1187,6 +1210,137 @@ mod tests {
         let log = std::fs::read_to_string(watch.join("actions.log")).expect("log");
         assert!(log.contains("could not queue; t07 gets no pane ("), "{log}");
         assert!(!log.contains("t07 gets its pane"), "{log}");
+    }
+
+    #[test]
+    fn an_unnamed_executable_is_logged_with_its_ticket() {
+        let state = greenlift_core::test_support::temp_dir("viewer-no-exe");
+        let watch = state.join("watch");
+        std::fs::create_dir_all(&watch).unwrap();
+        let queued = queue_launch(
+            &watch,
+            Err(std::io::Error::other("gone")),
+            "relais/prog",
+            "t08",
+            &|exe| exe.to_string(),
+            now_unix(),
+        );
+        assert!(!queued);
+        let log = std::fs::read_to_string(watch.join("actions.log")).expect("log");
+        assert!(
+            log.contains("could not queue; t08 gets no pane (current executable: gone)"),
+            "{log}"
+        );
+        assert!(!watch.join("herdr-pending").exists());
+    }
+
+    #[test]
+    fn the_unqueued_error_names_the_queue_file() {
+        let state = greenlift_core::test_support::temp_dir("viewer-unqueued-path");
+        let watch = state.join("watch");
+        std::fs::create_dir_all(watch.join("herdr-pending")).unwrap();
+        let error = relais::programme::herdr::queue_pending(
+            &watch,
+            &relais::programme::herdr::Pending {
+                tab: "relais/prog".into(),
+                pane: "t09".into(),
+                command: "t09".into(),
+                at: now_unix(),
+            },
+        )
+        .expect_err("a directory cannot be appended to");
+        assert!(
+            error.contains(&watch.join("herdr-pending").display().to_string()),
+            "{error}"
+        );
+    }
+
+    /// A herdr that fails every call, and by failing puts a directory where
+    /// the queue file goes, so the queue write after it fails too.
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_herdr_call_whose_queue_write_fails_is_logged_with_its_ticket() {
+        use std::os::unix::fs::PermissionsExt;
+        let state = greenlift_core::test_support::temp_dir("viewer-failed-unqueued");
+        let launches = state.join("launches");
+        let watch = state.join("watch");
+        std::fs::create_dir_all(&watch).unwrap();
+        let fake = state.join("herdr");
+        std::fs::write(
+            &fake,
+            format!(
+                "#!/bin/sh\nmkdir -p {}\nexit 1\n",
+                watch.join("herdr-pending").display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        open_viewer_with(
+            Some(relais::programme::herdr::Cli::with_program(fake)),
+            &Viewed {
+                repo: "relais",
+                slug: "prog",
+                ticket: "t10",
+                session: "t10",
+                cwd: Path::new("/"),
+            },
+            &launches,
+        );
+        let log = std::fs::read_to_string(watch.join("actions.log")).expect("log");
+        assert!(log.contains("could not queue; t10 gets no pane ("), "{log}");
+        assert!(log.contains("the launch went ahead"), "{log}");
+    }
+
+    /// The herdr call that refuses t11 puts a directory where the queue file
+    /// goes: t11, taken from the queue, cannot be put back.
+    #[cfg(unix)]
+    #[test]
+    fn a_queued_pane_that_cannot_be_requeued_is_logged_with_its_ticket() {
+        use std::os::unix::fs::PermissionsExt;
+        let state = greenlift_core::test_support::temp_dir("viewer-requeue-unqueued");
+        let launches = state.join("launches");
+        let watch = state.join("watch");
+        let fake = state.join("herdr");
+        std::fs::write(
+            &fake,
+            format!(
+                "#!/bin/sh\nif [ \"$1 $2 $4\" = 'pane rename t11' ]; then mkdir -p {}; exit 1; fi\n\
+                 case \"$1 $2\" in\n\
+                 'workspace list') echo '{{\"result\":{{\"workspaces\":[{{\"label\":\"relais\",\"workspace_id\":\"w\"}}]}}}}';;\n\
+                 'tab list') echo '{{\"result\":{{\"tabs\":[{{\"label\":\"relais/prog\",\"tab_id\":\"t\"}}]}}}}';;\n\
+                 'pane list') echo '{{\"result\":{{\"panes\":[{{\"pane_id\":\"p1\",\"tab_id\":\"t\",\"label\":\"\"}}]}}}}';;\n\
+                 'pane split') echo '{{\"result\":{{\"pane\":{{\"pane_id\":\"p2\"}}}}}}';;\n\
+                 *) echo '{{\"result\":{{}}}}';;\n\
+                 esac\n",
+                watch.join("herdr-pending").display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        relais::programme::herdr::queue_pending(
+            &watch,
+            &relais::programme::herdr::Pending {
+                tab: "relais/prog".into(),
+                pane: "t11".into(),
+                command: "t11".into(),
+                at: now_unix(),
+            },
+        )
+        .expect("queue");
+        open_viewer_with(
+            Some(relais::programme::herdr::Cli::with_program(fake)),
+            &Viewed {
+                repo: "relais",
+                slug: "prog",
+                ticket: "t12",
+                session: "t12",
+                cwd: Path::new("/"),
+            },
+            &launches,
+        );
+        let log = std::fs::read_to_string(watch.join("actions.log")).expect("log");
+        assert!(log.contains("could not queue; t11 gets no pane ("), "{log}");
+        assert!(!log.contains("t12 gets no pane"), "{log}");
     }
 
     #[cfg(unix)]
