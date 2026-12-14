@@ -292,6 +292,14 @@ ticket here until it is resolved or moved into a programme of its own.
   `greenspotter-size-tree` has) is filed there as greenspotter f09
   (greenharness/greenspotter#98, merged 2026-12-16). A longer timeout would
   only hide the debug build.
+- [f133](f133-ctrl-c-fetch-test-fails-under-load.md) (closed 2026-12-14, #1011):
+  a timing bound, not a leak. The test's failure bounds (5 s for the fetch to
+  start, 3 s for the group to empty) were outrun by a loaded host; they are now
+  60 s and 30 s, the fetch check joins the first poll, and a drop guard SIGKILLs
+  the process group on a failed assertion. 20 of 20 passed with 48 `yes`
+  processes on 12 cores. Not filed: the plan's cancel-path mutation could not
+  run, because relais has no SIGINT handler, so the 9 s stop check has not been
+  seen to fail on a real slow stop; the ticket Resolution records that.
 
 ## Handoff
 
