@@ -143,6 +143,28 @@ From this programme's research tickets:
 
 ## Handoff
 
+2026-12-14, programme drained: nothing runs and nothing is ready. Closed
+(15 of 17): t01–t07, t09–t16. Open and held:
+- [t08](t08-price-foreign-models.md) (hitl), held on the person's step:
+  price `gpt-6.1-sol` and `qwen3.6:35b-a3b` in `machine.toml`. The savings
+  gate stays inconclusive for any arm that holds an unpriced session.
+- [t17](t17-bash-files-live-count.md) (afk, due 2026-12-28), held until the
+  person reinstalls the plugin that carries t15. Without the reinstall, its
+  count cannot be measured; re-date it then.
+
+The person's steps, in order:
+1. Add the two `[[pricing.models]]` entries (shape in
+   `docs/INTEGRATIONS.md:286`; the local qwen may be 0), then run
+   `relais report` and check the excluded-session line is gone (t08).
+2. Reinstall the plugin: `relais install --claude --user --write`, then
+   `relais coordinator stop`. Check that `relais doctor`'s `plugin` finding
+   names the release carrying t15, then ask for t17 (t17).
+3. Decide whether ADR-0080 covers a `mode = "hitl"` ticket decided by the
+   agent: [f174](../follow-ups/f174-hitl-grilling-decided-by-agent.md).
+
+Status stays `approved`: t08 and t17 are open, so the programme is not done.
+Earlier entry:
+
 2026-12-14, t05 closed (learned activation, ADR-0019). PR #1020 merged
 (`862db63c3`). Its Resolution is `decided-by: agent (ADR-0080)` on a
 `mode = "hitl"` ticket; whether ADR-0080 covers that is filed as
