@@ -628,11 +628,11 @@ mod tests {
             at,
         };
         let now = 1_000_000;
-        let _ = queue_pending(&dir, &entry("stale", now - PENDING_AGE - 1));
+        queue_pending(&dir, &entry("stale", now - PENDING_AGE - 1)).expect("queue");
         for n in 0..14 {
-            let _ = queue_pending(&dir, &entry(&format!("p{n:02}"), now - 100 + n));
+            queue_pending(&dir, &entry(&format!("p{n:02}"), now - 100 + n)).expect("queue");
         }
-        let _ = queue_pending(&dir, &entry("p13", now));
+        queue_pending(&dir, &entry("p13", now)).expect("queue");
         let taken = take_pending(&dir, now);
         let panes: Vec<&str> = taken.iter().map(|e| e.pane.as_str()).collect();
         assert_eq!(taken.len(), PENDING_CAP, "{panes:?}");

@@ -781,6 +781,7 @@ fn open_pane_for(
                 command: command(&exe.to_string_lossy()),
                 at: now,
             },
+            now,
         )
     };
     // A herdr that failed earlier in this tick is not asked again by a
@@ -824,7 +825,7 @@ fn open_pane_for(
                 continue;
             }
         }
-        queue_or_note(watch_dir, &entry);
+        queue_or_note(watch_dir, &entry, now);
     }
     if let Some(cause) = cause {
         herdr::stamp_skip(watch_dir, now);
@@ -834,12 +835,12 @@ fn open_pane_for(
 
 /// Queues `entry` for its pane; a write that fails is logged, naming its
 /// ticket, and says `false`.
-fn queue_or_note(watch_dir: &Path, entry: &relais::programme::herdr::Pending) -> bool {
+fn queue_or_note(watch_dir: &Path, entry: &relais::programme::herdr::Pending, now: i64) -> bool {
     use relais::programme::herdr;
     match herdr::queue_pending(watch_dir, entry) {
         Ok(()) => true,
         Err(error) => {
-            herdr::note_unqueued(watch_dir, &entry.pane, &error, now_unix());
+            herdr::note_unqueued(watch_dir, &entry.pane, &error, now);
             false
         }
     }
@@ -1210,7 +1211,7 @@ mod tests {
         )
         .unwrap();
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let _ = relais::programme::herdr::queue_pending(
+        relais::programme::herdr::queue_pending(
             &watch,
             &relais::programme::herdr::Pending {
                 tab: "relais/prog".into(),
@@ -1218,7 +1219,8 @@ mod tests {
                 command: "t02".into(),
                 at: now_unix(),
             },
-        );
+        )
+        .expect("queue");
         open_viewer_with(
             Some(relais::programme::herdr::Cli::with_program(fake.clone())),
             &Viewed {
