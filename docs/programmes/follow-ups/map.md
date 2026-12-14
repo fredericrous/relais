@@ -238,6 +238,13 @@ ticket here until it is resolved or moved into a programme of its own.
   read a real wrapper as `dead`. A local launcher session that dies with no
   tombstone stays `unknown` until its claim expires (8 h); letting `watch` read
   the `.exit` file is filed as f165.
+- [f142](f142-herdr-take-pending-loses-concurrent-entry.md) (2026-12-14, closed,
+  #1027): `take_pending` renames the queue to `herdr-pending.taking.<time>.<pid>`
+  before it reads it, so an entry appended meanwhile lands in a fresh queue. A
+  rename, not a `LockFile`, so a viewer never blocks a launch. Another take's
+  claim file is read once 5 minutes old; one that cannot be read is kept. Accepted
+  gap: an append that opened the file before the rename and writes after the
+  read. Two takes reading one stale leftover is filed as f175.
 
 ## Handoff
 
