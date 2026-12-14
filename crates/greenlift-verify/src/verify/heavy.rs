@@ -1767,8 +1767,9 @@ mod slots {
             |step| {
                 let (position, behind) = match (step, joined_at) {
                     (Pause::Waiting(queued), _) => {
-                        joined_at = Some(queued.position);
-                        placed(queued, &mut last_real)
+                        let told = placed(queued, &mut last_real);
+                        joined_at = Some(told.0);
+                        told
                     }
                     (Pause::Retrying { .. }, Some(position)) => (position, None),
                     // Not joined yet: the slots cannot be used, said once.

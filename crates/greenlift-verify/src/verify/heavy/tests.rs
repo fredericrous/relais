@@ -2024,11 +2024,20 @@ mod host_slots {
         let mut last = None;
         // Before any real place the placeholder is all there is.
         assert_eq!(slots::placed(&miss, &mut last), (0, None));
-        let told: Vec<usize> = [real(2, 3), miss.clone(), real(1, 2), miss]
+        let told: Vec<(usize, Option<String>)> = [real(2, 3), miss.clone(), real(1, 2), miss]
             .iter()
-            .map(|q| slots::placed(q, &mut last).0)
+            .map(|q| slots::placed(q, &mut last))
             .collect();
-        assert_eq!(told, [2, 2, 1, 1]);
+        let one = Some("1 unrecorded".to_string());
+        assert_eq!(
+            told,
+            [
+                (2, one.clone()),
+                (2, one.clone()),
+                (1, one.clone()),
+                (1, one)
+            ]
+        );
     }
 
     /// ADR-0015, amended 2026-11-28 (t33): with the default window of an
