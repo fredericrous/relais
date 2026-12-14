@@ -1226,9 +1226,9 @@ fn an_active_row_is_served_only_when_the_plugin_says_it_echoes() {
     let plain = world.relais(&args);
     let plain_state = world.state_json(&plain);
     assert_eq!(plain_state["adjustments"], serde_json::json!([]));
-    for value in ["", "foo"] {
-        let other = world.state_json(&world.relais_env(&args, "RELAIS_ROUTER_ECHOES", value));
-        assert_eq!(other, plain_state, "value {value:?}");
+    for echoes_env in ["", "foo"] {
+        let other = world.state_json(&world.relais_env(&args, "RELAIS_ROUTER_ECHOES", echoes_env));
+        assert_eq!(other, plain_state, "value {echoes_env:?}");
     }
     let served =
         world.state_json(&world.relais_env(&args, "RELAIS_ROUTER_ECHOES", "activation_id"));
@@ -1290,11 +1290,11 @@ fn router_state_with_no_ledger_serves_no_adjustments() {
 fn router_observe_stores_a_decisions_activation_id_and_refuses_a_bad_one() {
     let world = World::new("observe-id");
     let with = |id: serde_json::Value| {
-        let mut value: serde_json::Value =
+        let mut batch_json: serde_json::Value =
             serde_json::from_str(&batch("s", "t1", "completed_verified", "claude-haiku-5-5"))
                 .unwrap();
-        value["records"][0]["activation_id"] = id;
-        value.to_string()
+        batch_json["records"][0]["activation_id"] = id;
+        batch_json.to_string()
     };
     let good = world.relais_stdin(&["native", "router-observe"], &with(serde_json::json!(3)));
     assert_eq!(code(&good), 0, "{}", stderr(&good));

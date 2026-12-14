@@ -747,13 +747,13 @@ test('the most specific matching entry wins, ties to the lowest id; mode and hol
   const narrow = { ...ENTRY, activation_id: 9 }
   const half = { ...ENTRY, scope: '*', activation_id: 5 }
   const twin = { ...ENTRY, activation_id: 8 }
-  const c = asClass()
-  expect(adjustmentFor(adjusted([wide, half, narrow, twin]), 'new_task', c)!.activation_id).toBe(8)
-  expect(adjustmentFor(adjusted([wide, half]), 'new_task', c)!.activation_id).toBe(5)
+  const taskClass = asClass()
+  expect(adjustmentFor(adjusted([wide, half, narrow, twin]), 'new_task', taskClass)!.activation_id).toBe(8)
+  expect(adjustmentFor(adjusted([wide, half]), 'new_task', taskClass)!.activation_id).toBe(5)
   expect(adjustmentFor(adjusted([wide]), 'new_task', asClass({ difficulty: 4 }))).toBe(undefined)
-  expect(adjustmentFor(adjusted([wide]), 'subagent', c)).toBe(undefined)
-  expect(adjustmentFor(adjusted([wide], { holdout: true }), 'new_task', c)).toBe(undefined)
-  expect(adjustmentFor(adjusted([wide], { mode: 'shadow' }), 'new_task', c)).toBe(undefined)
+  expect(adjustmentFor(adjusted([wide]), 'subagent', taskClass)).toBe(undefined)
+  expect(adjustmentFor(adjusted([wide], { holdout: true }), 'new_task', taskClass)).toBe(undefined)
+  expect(adjustmentFor(adjusted([wide], { mode: 'shadow' }), 'new_task', taskClass)).toBe(undefined)
 })
 
 test('above epsilon an adjusted main task starts one tier below the table and records its activation', () => {

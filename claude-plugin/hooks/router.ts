@@ -421,11 +421,11 @@ export const bandOf = (difficulty: number): Adjustment['band'] => (difficulty <=
 // The adjustment that applies to a task start of this relation and class: the
 // most specific entry (fewest `*`), ties to the lowest id. None unless the
 // mode is `on` and the session is not held out (ADR-0018 §3).
-export function adjustmentFor(state: RouterState, relation: Adjustment['relation'], c: Class): Adjustment | undefined {
+export function adjustmentFor(state: RouterState, relation: Adjustment['relation'], taskClass: Class): Adjustment | undefined {
   if (state.mode !== 'on' || state.holdout) return undefined
   const stars = (a: Adjustment) => (a.kind === '*' ? 1 : 0) + (a.scope === '*' ? 1 : 0)
   return state.adjustments
-    .filter(a => a.relation === relation && a.band === bandOf(c.difficulty) && (a.kind === '*' || a.kind === c.kind) && (a.scope === '*' || a.scope === c.scope))
+    .filter(a => a.relation === relation && a.band === bandOf(taskClass.difficulty) && (a.kind === '*' || a.kind === taskClass.kind) && (a.scope === '*' || a.scope === taskClass.scope))
     .sort((a, b) => stars(a) - stars(b) || a.activation_id - b.activation_id)[0]
 }
 

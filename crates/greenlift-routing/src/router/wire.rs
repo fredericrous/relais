@@ -201,8 +201,9 @@ fn file_hashes(files: Vec<String>) -> Result<Vec<String>, String> {
 /// What this relais accepts on the wire beyond the v0.35 form: the
 /// `answered` outcome, a task's `parent_task_id` and `parent_link_recorded`,
 /// its `unmatched_checks`, its `outcome_uncorrected`, and a decision's
-/// `activation_id`. `router-state` serves the list as `accepts`, so the plugin sends the new form only to a relais that lists it, whatever
-/// its version number.
+/// `activation_id`. `router-state` serves the list as `accepts`, so the
+/// plugin sends the new form only to a relais that lists it, whatever its
+/// version number.
 pub const WIRE_ACCEPTS: [&str; 5] = [
     "answered",
     "parent_task_id",
