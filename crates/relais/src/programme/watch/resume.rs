@@ -329,16 +329,22 @@ impl Action {
     }
 }
 
+/// `at` as a UTC second, `2026-12-14T09:30:00Z`: the time every watch-log
+/// line and prompt prints; the Unix seconds when `at` is out of range.
+pub fn utc_stamp(at: i64) -> String {
+    chrono::DateTime::from_timestamp(at, 0).map_or_else(
+        || at.to_string(),
+        |time| time.format("%Y-%m-%dT%H:%M:%SZ").to_string(),
+    )
+}
+
 /// One `actions.log` line: `<ISO 8601 UTC> <slug> <text> tickets=<a,b>`,
 /// a CR or LF inside the text written as `\r` or `\n`, so a line is one
 /// line. The format is a published contract: follow-up f66 counts the
 /// `freed` lines and the claims re-taken after them from this log, so a
 /// change to it is a change to f66's reader (pinned by a golden test).
 pub fn log_line(at: i64, slug: &str, action: &Action, tickets: &[String]) -> String {
-    let when = chrono::DateTime::from_timestamp(at, 0).map_or_else(
-        || at.to_string(),
-        |time| time.format("%Y-%m-%dT%H:%M:%SZ").to_string(),
-    );
+    let when = utc_stamp(at);
     let escape = |text: &str| text.replace('\r', "\\r").replace('\n', "\\n");
     let tickets = if tickets.is_empty() {
         "-".to_string()
@@ -526,10 +532,7 @@ fn take(path: &Path, session: &str, text: &str) -> Option<Ended> {
 
 /// The prompt a resumed driver receives.
 pub fn prompt(slugs: &[String], at: i64) -> String {
-    let when = chrono::DateTime::from_timestamp(at, 0).map_or_else(
-        || at.to_string(),
-        |time| time.format("%Y-%m-%dT%H:%M:%SZ").to_string(),
-    );
+    let when = utc_stamp(at);
     let slugs = slugs.join(", ");
     format!(
         "relais watcher: this session drove {slugs} and its process was found dead at {when}; \
@@ -543,6 +546,12 @@ pub fn prompt(slugs: &[String], at: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn utc_stamp_is_the_watch_log_time() {
+        assert_eq!(utc_stamp(0), "1970-01-01T00:00:00Z");
+        assert_eq!(utc_stamp(i64::MAX), i64::MAX.to_string());
+    }
 
     const NOW: i64 = 1_800_000_000;
 

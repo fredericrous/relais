@@ -258,10 +258,7 @@ pub fn shell_quote(text: &str) -> String {
 }
 
 fn when(at: i64) -> String {
-    chrono::DateTime::from_timestamp(at, 0).map_or_else(
-        || at.to_string(),
-        |time| time.format("%Y-%m-%dT%H:%M:%SZ").to_string(),
-    )
+    super::resume::utc_stamp(at)
 }
 
 /// The prompt a resumed root session receives.
