@@ -495,6 +495,8 @@ const PENDING_AGE: i64 = 24 * 3600;
 const CLAIM_STALE: i64 = 300;
 /// A queue claimed by a take: this prefix, the claim time and the taker's pid.
 const TAKING: &str = "herdr-pending.taking.";
+/// Suffix of the marker a take creates beside a stale leftover to claim it.
+const CLAIM_MARK: &str = ".claim";
 
 fn pending_path(watch_dir: &Path) -> std::path::PathBuf {
     watch_dir.join("herdr-pending")
@@ -547,7 +549,7 @@ fn take_pending_with(watch_dir: &Path, now: i64, after_claim: impl FnOnce()) -> 
         .filter(|path| {
             path.file_name()
                 .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with(TAKING))
+                .is_some_and(|name| name.starts_with(TAKING) && !name.ends_with(CLAIM_MARK))
         })
         .filter(|path| {
             // The claim time is in the name: a rename keeps the queue's own
@@ -563,23 +565,35 @@ fn take_pending_with(watch_dir: &Path, now: i64, after_claim: impl FnOnce()) -> 
         })
         .collect();
     for path in candidates {
-        // A stale leftover is claimed by a rename only one take wins, before
-        // it is read: two takes meeting the same file never both read it.
-        let path = if path == mine {
-            path
-        } else {
-            // The counter is process-wide: two takes of one process never
-            // name an adopted file alike.
-            static ADOPTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-            let n = ADOPTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let adopted = watch_dir.join(format!("{TAKING}{now}.{}.{n}", std::process::id()));
-            // A missing file means another take won the rename. Any other
-            // error leaves the file for the next take, as an unreadable one.
-            if std::fs::rename(&path, &adopted).is_err() {
+        // A stale leftover is claimed by creating a marker beside it, which
+        // only one take can do on any platform (a rename of an open path can
+        // succeed twice on Windows): two takes meeting the same file never
+        // both read it. The take's own claim needs none.
+        let marker = (path != mine).then(|| {
+            let mut name = path.clone().into_os_string();
+            name.push(CLAIM_MARK);
+            std::path::PathBuf::from(name)
+        });
+        if let Some(marker) = &marker {
+            if std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(marker)
+                .is_err()
+            {
+                // Another take holds it. A marker left by a crashed take
+                // goes once `CLAIM_STALE` old, and the file is taken next time.
+                let old = std::fs::metadata(marker)
+                    .and_then(|meta| meta.modified())
+                    .ok()
+                    .and_then(|time| time.elapsed().ok())
+                    .is_some_and(|age| age.as_secs() as i64 >= CLAIM_STALE);
+                if old {
+                    let _ = std::fs::remove_file(marker);
+                }
                 continue;
             }
-            adopted
-        };
+        }
         // A file that cannot be read stays for the next take.
         if let Ok(read) = std::fs::read_to_string(&path) {
             text.push_str(&read);
@@ -587,6 +601,9 @@ fn take_pending_with(watch_dir: &Path, now: i64, after_claim: impl FnOnce()) -> 
                 text.push('\n');
             }
             let _ = std::fs::remove_file(&path);
+        }
+        if let Some(marker) = &marker {
+            let _ = std::fs::remove_file(marker);
         }
     }
     let mut all: Vec<Pending> = text
@@ -756,10 +773,6 @@ mod tests {
         assert_eq!(panes, ["old", "new"]);
     }
 
-    // Unix only: on Windows CI two threads read the leftover twice in a round
-    // (PR 1046), a rename-while-open behaviour not yet understood; the
-    // sequential test below runs everywhere.
-    #[cfg(unix)]
     #[test]
     fn two_takes_over_one_stale_leftover_read_it_once() {
         for round in 0..50 {
