@@ -224,6 +224,13 @@ ticket here until it is resolved or moved into a programme of its own.
   `drift_contradicts` and holds the drive until a `pause` lands. The release
   command is filed as f163. The fold renumbered the duplicate f151 herdr ticket
   to f164 and dropped a second copy of f154 (retire-hidden-session-previous).
+- [f126](f126-launch-actor-flag-set-by-local-launcher.md) (2026-12-14, closed,
+  #999): no change. `actor` means "the launcher is not a `claude` this host can
+  see", and `RELAIS_LAUNCHER` declares that; `launch` cannot tell a local
+  program from a cluster wrapper, and setting `actor` only from `--actor` would
+  read a real wrapper as `dead`. A local launcher session that dies with no
+  tombstone stays `unknown` until its claim expires (8 h); letting `watch` read
+  the `.exit` file is filed as f165.
 
 ## Handoff
 
