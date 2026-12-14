@@ -137,16 +137,16 @@ From this programme's research tickets:
   the person records, so routing `on` never implies activation; a rollback is
   the early trigger or `router rollback`. Recorded as ADR-0019: it narrows
   ADR-0001 for activation and extends ADR-0003; SPEC §30 gains an Activation
-  paragraph, §16 is unamended. The learner is evaluated by `relais router
-  evaluate` on demand or from a cycle, and by `relais report`, never in
-  `router-state`.
+  paragraph, §16 is unamended. The learner is activated only by `relais
+  router evaluate`, on demand or from a cycle; `relais report` evaluates and
+  prints; it is never run in `router-state`.
 
 ## Handoff
 
 2026-12-14, t05 closed (learned activation, ADR-0019). PR #1020 merged
 (`862db63c3`). Its Resolution is `decided-by: agent (ADR-0080)` on a
 `mode = "hitl"` ticket; whether ADR-0080 covers that is filed as
-[f173](../follow-ups/f173-hitl-grilling-decided-by-agent.md). Not yet
+[f174](../follow-ups/f174-hitl-grilling-decided-by-agent.md). Not yet
 specified: the learner's evaluation placement is answered and removed.
 Next: [t16](t16-learned-adjustment-serving.md), the serving build, now
 unblocked; then [t17](t17-bash-files-live-count.md), due 2026-12-28.
