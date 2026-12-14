@@ -818,14 +818,16 @@ fn moved_text_commands_into_a_closed_pipe_keep_their_exit() {
         &["orchestrator", "start"][..],
         &["coordinator", "status"][..],
     ] {
-        // The control: exit 0 and some stdout, so the closed pipe below
-        // gets a write and the run exercises the quiet path.
+        // The control: some stdout, so the closed pipe below gets a write and
+        // the run exercises the quiet path. Its exit is the command's own
+        // (`doctor` exits 3 on a host without `claude` or the integrations),
+        // never a panic.
         let control = scratch
             .command_in(BIN, &repo_root())
             .args(args)
             .output()
             .expect("relais runs");
-        assert_eq!(control.status.code(), Some(0), "{args:?}: {control:?}");
+        assert_ne!(control.status.code(), Some(101), "{args:?}: {control:?}");
         assert!(!control.stdout.is_empty(), "{args:?}: {control:?}");
         let (reader, writer) = std::io::pipe().expect("a pipe");
         drop(reader);
@@ -837,7 +839,11 @@ fn moved_text_commands_into_a_closed_pipe_keep_their_exit() {
             .output()
             .expect("relais runs");
         let stderr = String::from_utf8_lossy(&out.stderr);
-        assert_eq!(out.status.code(), Some(0), "{args:?}: {stderr}");
+        assert_eq!(
+            out.status.code(),
+            control.status.code(),
+            "{args:?}: {stderr}"
+        );
         assert!(!stderr.contains("panicked"), "{args:?}: {stderr}");
         assert!(!stderr.contains("writing stdout"), "{args:?}: {stderr}");
     }
