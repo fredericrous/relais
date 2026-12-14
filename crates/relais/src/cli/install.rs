@@ -2,6 +2,7 @@
 
 use super::ctx::hook_admission_settings_from;
 use super::ctx::open_ledger;
+use super::ctx::out_line;
 use super::ctx::project_dir;
 use super::outcome::operational;
 use super::outcome::CliError;
@@ -56,7 +57,7 @@ pub(crate) fn render_install(
     report: &InstallReport,
     plugin: &relais::install::plugin::PluginReport,
 ) -> CliOutcome {
-    println!(
+    out_line!(
         "relais {verb} --claude ({})\n{}{}",
         request.scope_label(),
         report.plan.render(),
@@ -72,14 +73,14 @@ pub(crate) fn render_install(
     let files_outcome = match report.mode {
         Mode::Preview => {
             if report.plan.applicable_count() == 0 && plugin.steps.is_empty() {
-                println!("nothing to do");
+                out_line!("nothing to do");
             } else {
-                println!("preview only: re-run with --write to apply");
+                out_line!("preview only: re-run with --write to apply");
             }
             CliOutcome::Accepted
         }
         Mode::Apply => {
-            println!("applied {} change(s)", report.applied.len());
+            out_line!("applied {} change(s)", report.applied.len());
             for action in &report.not_applied {
                 eprintln!(
                     "relais {verb}: could not apply {} — it changed between the preview and \
@@ -353,9 +354,9 @@ pub(crate) fn worse_outcome(a: CliOutcome, b: CliOutcome) -> CliOutcome {
 pub(crate) fn render_hooks_preview(plan: relais::install::HooksPlan) -> CliOutcome {
     match plan {
         relais::install::HooksPlan::Ready { events } => {
-            println!("relais install --claude --hooks (settings.json)");
+            out_line!("relais install --claude --hooks (settings.json)");
             for event in &events {
-                println!(
+                out_line!(
                     "  {:<8} {}",
                     match event.action {
                         relais::install::HookEventAction::Current => "keep",
@@ -370,9 +371,9 @@ pub(crate) fn render_hooks_preview(plan: relais::install::HooksPlan) -> CliOutco
                 );
             }
             if events.iter().any(|e| e.action.changes_anything()) {
-                println!("preview only: re-run with --write to apply");
+                out_line!("preview only: re-run with --write to apply");
             } else {
-                println!("nothing to do");
+                out_line!("nothing to do");
             }
             CliOutcome::Accepted
         }
@@ -386,11 +387,11 @@ pub(crate) fn render_hooks_preview(plan: relais::install::HooksPlan) -> CliOutco
 pub(crate) fn render_hooks_applied(applied: relais::install::HooksApplied) -> CliOutcome {
     match applied {
         relais::install::HooksApplied::AlreadyCurrent => {
-            println!("relais install --claude --hooks: settings.json is already current");
+            out_line!("relais install --claude --hooks: settings.json is already current");
             CliOutcome::Accepted
         }
         relais::install::HooksApplied::Applied(events) => {
-            println!(
+            out_line!(
                 "relais install --claude --hooks: wired {} event(s): {}",
                 events.len(),
                 events.join(", ")
@@ -409,9 +410,9 @@ pub(crate) fn render_hooks_removal_preview(
 ) -> CliOutcome {
     match plan {
         relais::install::settings::HooksRemovalPlan::Ready { events } => {
-            println!("relais uninstall --claude --hooks (settings.json)");
+            out_line!("relais uninstall --claude --hooks (settings.json)");
             for event in &events {
-                println!(
+                out_line!(
                     "  {:<8} {}",
                     match event.action {
                         relais::install::settings::HookRemovalAction::WouldRemove => "remove",
@@ -424,9 +425,9 @@ pub(crate) fn render_hooks_removal_preview(
                 .iter()
                 .any(|e| e.action == relais::install::settings::HookRemovalAction::WouldRemove)
             {
-                println!("preview only: re-run with --write to apply");
+                out_line!("preview only: re-run with --write to apply");
             } else {
-                println!("nothing to do");
+                out_line!("nothing to do");
             }
             CliOutcome::Accepted
         }
@@ -440,11 +441,13 @@ pub(crate) fn render_hooks_removal_preview(
 pub(crate) fn render_hooks_removed(removed: relais::install::HooksRemoved) -> CliOutcome {
     match removed {
         relais::install::HooksRemoved::AlreadyAbsent => {
-            println!("relais uninstall --claude --hooks: nothing of relais's was on settings.json");
+            out_line!(
+                "relais uninstall --claude --hooks: nothing of relais's was on settings.json"
+            );
             CliOutcome::Accepted
         }
         relais::install::HooksRemoved::Removed(events) => {
-            println!(
+            out_line!(
                 "relais uninstall --claude --hooks: removed {} event(s): {}",
                 events.len(),
                 events.join(", ")
@@ -467,7 +470,7 @@ pub(crate) fn print_unrenderable(verb: &str, reason: &str, paste_block: &str) ->
     eprintln!("relais {verb} --hooks: refused — {reason}");
     // Nothing to paste when the reason already says what to change by hand.
     if !paste_block.is_empty() {
-        println!("paste this into settings.json's \"hooks\" key by hand:\n{paste_block}");
+        out_line!("paste this into settings.json's \"hooks\" key by hand:\n{paste_block}");
     }
     CliOutcome::NotFullyApplied
 }
@@ -601,7 +604,7 @@ pub(crate) fn install_watcher_command(mode: Mode) -> Result<CliOutcome, CliError
     let launchctl = watcher::launchctl();
     let shown = |args: &[String]| format!("{} {}", launchctl.display(), args.join(" "));
     if mode == Mode::Preview {
-        println!(
+        out_line!(
             "relais install --watcher (launchd)\nwould write {}:\n{text}then run:\n  {}\n  {}\nto apply, run: relais install --watcher --write",
             plist.display(),
             shown(&bootout),
@@ -675,7 +678,7 @@ pub(crate) fn uninstall_watcher_command(mode: Mode) -> Result<CliOutcome, CliErr
     let bootout = watcher::bootout_args(&watcher::domain());
     let shown = format!("{} {}", watcher::launchctl().display(), bootout.join(" "));
     if mode == Mode::Preview {
-        println!(
+        out_line!(
             "relais uninstall --watcher (launchd)\nwould run:\n  {shown}\nand remove {}\nto apply, run: relais uninstall --watcher --write",
             plist.display()
         );

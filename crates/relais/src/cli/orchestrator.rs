@@ -16,6 +16,7 @@ use relais::programme::orchestrator::{self as orch, Lift, Source, Spend, Stop};
 
 mod resumed;
 
+use super::ctx::out_line;
 use super::ctx::{load_price_table, open_ledger};
 use super::outcome::{operational, CliError, CliOutcome};
 use super::report::import_session;
@@ -51,7 +52,7 @@ pub(crate) fn orchestrator_command(cmd: &OrchestratorCommand) -> Result<CliOutco
 fn stop(state_dir: &Path, reason: Option<&str>) -> Result<CliOutcome, CliError> {
     let _lock = operational(orch::lock(state_dir), "orchestrator stop: the lock")?;
     if let Some(existing) = orch::stopped(state_dir) {
-        println!("already stopped ({})", existing.source.word());
+        out_line!("already stopped ({})", existing.source.word());
         return Ok(CliOutcome::Accepted);
     }
     let reason = orch::sanitize_reason(reason.unwrap_or("stopped by the person"));
@@ -73,7 +74,7 @@ fn stop(state_dir: &Path, reason: Option<&str>) -> Result<CliOutcome, CliError> 
         orch::write_stop(state_dir, &stop),
         "orchestrator stop: the stop file",
     )?;
-    println!("orchestrator stopped (person): {reason}. Lift with: relais orchestrator start");
+    out_line!("orchestrator stopped (person): {reason}. Lift with: relais orchestrator start");
     Ok(CliOutcome::Accepted)
 }
 
@@ -119,11 +120,11 @@ fn start(state_dir: &Path, ceiling_micros: Option<i64>) -> Result<CliOutcome, Cl
             // a measured spend over it trips at the next tick.
             let recorded = spend.as_ref().map_or(0, |spend| spend.spend_micros);
             write_lift(state_dir, &today, recorded, Some(limit))?;
-            println!("not stopped");
-            println!("ceiling for today: USD {:.2}", orch::usd(limit));
+            out_line!("not stopped");
+            out_line!("ceiling for today: USD {:.2}", orch::usd(limit));
             reset_or_say(state_dir, &today, spend.as_ref(), limit, now)?;
         } else {
-            println!("not stopped");
+            out_line!("not stopped");
         }
         print_budget(state_dir, &today, spend.as_ref(), now);
         return Ok(CliOutcome::Accepted);
@@ -138,20 +139,20 @@ fn start(state_dir: &Path, ceiling_micros: Option<i64>) -> Result<CliOutcome, Cl
         "orchestrator start: the stop file",
     )?;
     match stop.source {
-        Source::Ceiling => println!(
+        Source::Ceiling => out_line!(
             "orchestrator started (lifted ceiling stop from {}: spend USD {:.2}, limit USD {:.2})",
             stop.at,
             orch::usd(stop.spend_micros.unwrap_or(0)),
             orch::usd(stop.ceiling_micros.unwrap_or(0)),
         ),
-        other => println!(
+        other => out_line!(
             "orchestrator started (lifted {} stop from {})",
             other.word(),
             stop.at
         ),
     }
     if let Some(limit) = ceiling_micros {
-        println!("ceiling for today: USD {:.2}", orch::usd(limit));
+        out_line!("ceiling for today: USD {:.2}", orch::usd(limit));
         reset_or_say(state_dir, &today, spend.as_ref(), limit, now)?;
     }
     print_budget(state_dir, &today, spend.as_ref(), now);
@@ -160,7 +161,7 @@ fn start(state_dir: &Path, ceiling_micros: Option<i64>) -> Result<CliOutcome, Cl
             .map(|at| (chrono::Utc::now() - at.with_timezone(&chrono::Utc)).num_seconds())
             .map(|seconds| seconds.max(0).to_string() + "s")
             .unwrap_or_else(|_| "unknown".to_string());
-        println!(
+        out_line!(
             "last spend USD {:.2} (complete: {}, age {age})",
             orch::usd(last.spend_micros),
             last.complete,
@@ -344,9 +345,9 @@ fn print_budget(
     }
     if let Some(windows) = deployment.windows {
         for line in notional_lines(state_dir, day, spend, now, windows) {
-            println!("{line}");
+            out_line!("{line}");
         }
-        println!(
+        out_line!(
             "  {} spend: {}",
             deployment.billing.word(),
             how_billing_was_read(&deployment)
@@ -357,12 +358,12 @@ fn print_budget(
     let limit = orch::read_lift(state_dir, day)
         .and_then(|lift| lift.ceiling_micros)
         .unwrap_or(deployment.budget_micros);
-    println!(
+    out_line!(
         "budget: {} (USD {:.2} today)",
         step.describe(),
         orch::usd(limit)
     );
-    println!(
+    out_line!(
         "  {} spend: {}",
         deployment.billing.word(),
         how_billing_was_read(&deployment)

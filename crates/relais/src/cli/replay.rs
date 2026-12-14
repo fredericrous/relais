@@ -4,6 +4,7 @@ use super::ctx::id_source;
 use super::ctx::load_repo_policy;
 use super::ctx::machine_of;
 use super::ctx::open_ledger;
+use super::ctx::out_line;
 use super::ctx::price_table_of;
 use super::ctx::pricing_preflight;
 use super::ctx::shared_state;
@@ -266,28 +267,28 @@ pub(crate) fn replay_command(
         replay_facts,
     );
 
-    println!(
+    out_line!(
         "this replay is one arm's result; it does not compare, score, rank or promote anything"
     );
     let arm = arm_recipe
         .as_deref()
         .and_then(|id| ReplayArm::of(candidate.policy(), id));
     if dry_run {
-        println!("dry run: nothing was dispatched, no trial was recorded, no usage was spent");
-        println!("would replay source run: {source_run} (task {task_id})");
-        println!("{settled_by}");
-        println!(
+        out_line!("dry run: nothing was dispatched, no trial was recorded, no usage was spent");
+        out_line!("would replay source run: {source_run} (task {task_id})");
+        out_line!("{settled_by}");
+        out_line!(
             "task type: {}",
             task_type.map_or("none", greenlift_core::contract::TaskType::as_str)
         );
-        println!(
+        out_line!(
             "candidate recipe: {}",
             arm_recipe
                 .as_deref()
                 .unwrap_or("(no recipe covers this task under the candidate)")
         );
         if let Some(arm) = &arm {
-            println!(
+            out_line!(
                 "arm: {} revision {}, tier {}, model {}",
                 arm.spec.name,
                 arm.spec.revision,
@@ -295,8 +296,8 @@ pub(crate) fn replay_command(
                 arm.model.unwrap_or("(none configured)")
             );
         }
-        println!("design: {}", design_sha256.as_deref().unwrap_or("none"));
-        println!("verification profile hash checked: {replay_profile_hash}");
+        out_line!("design: {}", design_sha256.as_deref().unwrap_or("none"));
+        out_line!("verification profile hash checked: {replay_profile_hash}");
         return Ok(CliOutcome::Accepted);
     }
     let (Some(arm_recipe), Some(arm)) = (arm_recipe, arm) else {
@@ -597,10 +598,10 @@ pub(crate) fn replay_command(
         }
     };
 
-    println!("replay run: {}", outcome.run_id());
-    println!("replay record: {replay_id}");
-    println!("outcome:       {trial_outcome}");
-    println!(
+    out_line!("replay run: {}", outcome.run_id());
+    out_line!("replay record: {replay_id}");
+    out_line!("outcome:       {trial_outcome}");
+    out_line!(
         "this replay is one arm's result; it does not compare, score, rank or promote anything"
     );
     Ok(CliOutcome::Accepted)
