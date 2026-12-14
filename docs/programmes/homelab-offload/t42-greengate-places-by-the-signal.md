@@ -29,5 +29,5 @@ gist: greengate PR #743 prints t40's place line under a queued record in `rehear
 - `x86_64-linux`: greengate cannot call relais's `Placement::linux_gate_waiting` (no dependency either way; `harness.tool-boundaries`), so it prints the same text itself and pins it in its tests: `  <gate>: place cluster  reason cluster-unavailable: lane quota full, waiting`, or `place deferred  reason deferred-to-ci: x86_64-linux gate, lane quota full, CI runs it` when `onBusy` is `defer`. `linux_gate_waiting` therefore keeps no production caller in relais; the two copies change together.
 - Limits, from the review: the line is inferred from the queued phase (no quota signal is read); the policy is read at status time, not queue time; `GREENGATE_ON_BUSY=now` reads as `wait`; both lines pass 80 columns (pinned to t40's text); no end-to-end `rehearse --status` run, the unit tests carry the claim.
 - Release: PR greenharness/greengate#743, in the next greengate minor release (not yet cut when this closed).
-- Follow-up: [f174](../follow-ups/f174-pin-linux-gate-waiting-to-greengate.md).
+- Follow-up: [f176](../follow-ups/f176-pin-linux-gate-waiting-to-greengate.md).
 - Plan: greengate `docs/plans/2026-12-14-linux-gate-waiting-says-its-place.md`.
