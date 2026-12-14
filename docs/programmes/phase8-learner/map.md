@@ -119,8 +119,23 @@ From this programme's research tickets:
   a correction row reads as one `ChargeRead`: `Charged`, `Legacy` (files
   that parse but are empty) or `Unparsed`. Candidates skipped for damage
   are counted in `CorrectionCharges::skipped_candidates`.
+- [t07 question stratum recheck](t07-question-stratum-recheck.md): `main
+  question d1-2 unknown` reads drawn 14 (14%) against undrawn 159 (5%) on
+  2026-12-13, a 9-point gap inside the 15-point margin; no stop row. The
+  stratum is projected to reach 20 drawn on 2027-01-07.
 
 ## Handoff
+
+2026-12-14, t07 closed (question stratum recheck). PR #995 merged
+(`376afc37`). On 2026-12-13, `main question d1-2 unknown` reads drawn 14
+(14%, about 2 corrected) against undrawn 159 (5%, about 8 corrected). That
+is a 9-point gap, inside the 15-point margin. `router_exploration_stops`
+holds 0 rows, so the pooled stop rule has not fired. Exploration does not
+look harmful at this size: the 40% of 11-21 came from 5 tasks under label
+policy 1. No ε ticket: the gap did not hold over 15 points. Dated check:
+the stratum is projected to reach 20 drawn on 2027-01-07. Recheck then, and file an ε
+ticket only if the gap is still over 15 points. This stays under D36's
+watch item. Next: t05, the decision record (hitl). Earlier entry:
 
 2026-12-14, t13 closed (the live revert-overlap count). Plugin 0.107.0,
 reinstalled 2026-12-10, includes t10–t12. Of 14 new `revert` rows, 3 overlap
