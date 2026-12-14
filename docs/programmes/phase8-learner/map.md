@@ -111,12 +111,24 @@ From this programme's research tickets:
   charge is decided at read time: an earlier completed main task within
   24 h sharing a file is charged, and a B whose every correction is
   charged (and never flagged) counts with its `outcome_uncorrected`.
+- [t13](t13-revert-overlap-live-count.md): of 14 new `revert` rows, 3 overlap
+  their task's files, 4 have no files and 7 name files the task never
+  recorded editing. Memory-file false misses are 0. The misses are most
+  likely Bash-written files (inferred from the commands).
 - [The correction charge read rule's fallbacks are tested and visible](t14-charge-read-fallbacks.md):
   a correction row reads as one `ChargeRead`: `Charged`, `Legacy` (files
   that parse but are empty) or `Unparsed`. Candidates skipped for damage
   are counted in `CorrectionCharges::skipped_candidates`.
 
 ## Handoff
+
+2026-12-14, t13 closed (the live revert-overlap count). Plugin 0.107.0,
+reinstalled 2026-12-10, includes t10–t12. Of 14 new `revert` rows, 3 overlap
+their task's files, 4 have no files and 7 name files the task never recorded
+editing; memory-file false misses are 0. Its Resolution has the groups and
+the commands. The one follow-up is filed as [t15](t15-bash-written-files.md),
+which gate 4's miss bound depends on. Next: t03.
+Earlier entry:
 
 2026-11-23, t14 closed (the charge read rule's fallbacks are tested and
 visible). The read-path change is in the PR that closes this ticket, with
