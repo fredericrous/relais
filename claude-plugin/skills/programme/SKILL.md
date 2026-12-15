@@ -135,24 +135,35 @@ id.
 |---|---|---|
 | research | afk | a relais `inspect` run or an Explore agent; several may run at once |
 | prototype | hitl | a cheap artifact to react to: a mockup, a stub, a rough take. Outside a drive, the person reacts to it. In a drive, the agent runs the experiment and takes its recommendation, `decided-by: agent` (ADR-0080) |
-| grilling | hitl | Outside a drive, the person answers: AskUserQuestion, two to four options, recommendation first, in rounds (below). In a drive, the agent takes the recommendation and records `decided-by: agent` (ADR-0080) |
+| grilling | hitl | Outside a drive, the person answers proposal rounds (below; `work.person-decisions`, ADR-0112). In a drive, the agent takes the recommendation and records `decided-by: agent` (ADR-0080) |
 | task | afk or hitl | a relais run, or an exact checklist for the person; it only unblocks a decision |
 
 **Grilling rounds.** A grilling ticket is a design tree, not one question.
 Its frontier is every open question whose prerequisites are settled: the
 questions that can be asked now without guessing at answers not yet heard.
-Outside a drive, ask the whole frontier in one round, numbered, each with its
-recommended option first and worded so that "yes" accepts it (AskUserQuestion
-takes four per call; a larger round takes several calls, sent together). Then
-recompute the frontier from the answers and ask the next round. In a drive no
+Outside a drive, ask the whole frontier as one proposal round, in text, not
+AskUserQuestion. A frontier question that is reversible, has a justified
+recommendation and needs no taste goes under `Decided (say a number to
+reopen)`, one line each. The rest are proposals, numbered by how much the map
+changes if one is rejected, biggest first. Each has a `Why not
+<alternative>?` line and alternatives `a`, `b`, `c`, and at most one is marked
+`← read this one`. The first round shows the reply guide: `ok` accepts all,
+`3b` accepts the rest and takes 3b, `ok up to 3` leaves 3 onward open, and
+free text always works. Answer each reply first with one line,
+`Read as: 1, 2 accepted; 3 → b; 2 open.` Then recompute the frontier from
+the answers and the still-open proposals, and ask the next round. In a
+drive no
 question is asked: the agent walks the same frontier and takes each
 recommendation. A question that depends
 on one still open in this round waits for a later round. Facts come from an
 agent, never from the person: a question a filesystem or tool check settles
 is sent to an Explore agent, and the rest of the frontier is asked while it
 runs. The grilling is done when the frontier is empty; its Resolution names
-each branch and its answer. Outside a drive, do not act on the decisions
-until the person has confirmed the shared understanding. In a drive, the
+each branch and its answer. Outside a drive, each answer's line ends with
+`accepted` (the proposal kept), `chosen` (the person changed it) or
+`agent` (from the Decided list, never reopened). A drive's Resolution keeps
+its `decided-by: agent` line instead. Outside a drive, do not act on the
+decisions until the person has confirmed the shared understanding. In a drive, the
 agent takes each recommendation and records it, as the per-type list under
 "The ticket protocol" says.
 
@@ -163,10 +174,11 @@ Resolution.
 
 ## Chart a new programme
 
-1. **Name the destination.** Grill the person until the Destination is one
-   or two lines they agree with: it is agreed with the person, never written
-   for them. Charting writes `status = "proposed"` in the map's front
-   matter. Done when it is written in `map.md`.
+1. **Name the destination.** Draft the Destination in one or two lines and
+   show it to the person, who edits it or says `ok`. It is agreed with the
+   person, never written for them alone: a reply that changes it is read
+   back before it is written. Charting writes `status = "proposed"` in the
+   map's front matter. Done when it is written in `map.md`.
 2. **Map the frontier, breadth first.** List the open decisions across the
    whole space before going deep on any one. If no fog shows up AND the
    work fits one session, stop and say "medium tier: use plan mode".
