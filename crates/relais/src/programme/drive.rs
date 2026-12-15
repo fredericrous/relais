@@ -686,6 +686,18 @@ pub fn roots_dir(state_dir: &Path) -> PathBuf {
     dir(state_dir).join("_roots")
 }
 
+/// The variable a drive pass sets on the `claim` and `launch` commands it runs.
+/// `claim` and `launch` refuse a session without it on a map the tick drives
+/// (follow-ups f162). The drive lock cannot say who is calling: a child sees
+/// it busy whoever holds it, and a hand `claim` during a tick pass sees the
+/// same.
+pub const PASS_ENV: &str = "RELAIS_DRIVE_PASS";
+
+/// Whether this process runs inside a drive pass.
+pub fn in_pass() -> bool {
+    std::env::var_os(PASS_ENV).is_some_and(|value| value == "1")
+}
+
 /// The pass lock of a programme, beside its state directory.
 pub fn lock_path(state_dir: &Path, repo_key: &str, slug: &str) -> PathBuf {
     dir(state_dir).join(format!("{}.lock", stem(repo_key, slug)))

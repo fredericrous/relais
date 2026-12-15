@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -57,3 +57,14 @@ still claims and launches as before; a paused map behaves as today. Tests
 cover the refused hand claim, the pass's own claim, a hand `drive` pass, and
 a paused map. ADR-0092's "holds by practice" line is amended in decisions
 (or a follow-up filed there) to say it is enforced.
+
+## Resolution
+
+gist: on an approved or standing map, `claim` and `launch` refuse (exit 8, nothing written or started) unless the drive pass sets `RELAIS_DRIVE_PASS=1`.
+
+- Proof: an environment variable, not the drive lock. A child sees the lock busy whoever calls, so a hand `claim` during a tick pass cannot be told from the pass's own; the pass sets the variable on the children it runs (`SelfExec`), and `with_environment` strips it from the ticket session it launches. A person can forge it: this enforces the practice, it is not a security boundary.
+- A ticket session refreshing its own live claim on its own ticket still passes (as on a pause). A legacy map, a paused map and a proposed map behave as before; a hand `drive` runs the same pass and stays allowed.
+- Refusal text: `relais: refused: <repo> <slug> <id>: <slug> is driven by the tick`, `nothing claimed, nothing started`, and the `pause` key to set in map.md.
+- Tickets a hand driver launched earlier keep running; `launches` and `watch` call neither command.
+- Follow-up for decisions: ADR-0092's "holds by practice" line should say it is enforced for tick-driven maps (this repository cannot amend the record from a ticket).
+- Plan: docs/plans/2026-12-15-hand-driver-backs-off-tick-maps.md.

@@ -82,6 +82,8 @@ impl ClaudeCode {
                 command.env_remove(&name);
             }
         }
+        // The pass's proof of itself stops here: a ticket session is not a pass.
+        command.env_remove(crate::programme::drive::PASS_ENV);
         match &launch.budget_cap {
             Some(cap) => command.env(crate::programme::budget::CAP_ENV, cap),
             None => command.env_remove(crate::programme::budget::CAP_ENV),
@@ -409,5 +411,28 @@ mod tests {
             .position(|arg| arg == "--model")
             .expect("--model");
         assert_eq!(moved[at + 1], "sonnet");
+    }
+
+    #[test]
+    fn a_launched_session_never_inherits_the_passs_proof() {
+        let launch = Launch {
+            session: "s-1".into(),
+            driver: "d-1".into(),
+            name: "p/t1".into(),
+            cwd: PathBuf::from("/tmp"),
+            brief: String::new(),
+            model: None,
+            budget_cap: None,
+            permission_mode: "auto".into(),
+            result_file: PathBuf::from("/tmp/s-1.json"),
+        };
+        let command = ClaudeCode::with_environment(&launch, Command::new("claude"));
+        let removed = command
+            .get_envs()
+            .any(|(name, value)| name == crate::programme::drive::PASS_ENV && value.is_none());
+        assert!(
+            removed,
+            "RELAIS_DRIVE_PASS must be removed from the session"
+        );
     }
 }

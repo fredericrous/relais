@@ -144,6 +144,23 @@ impl World {
             session,
         ])
     }
+
+    /// A claim as a drive pass makes it: the pass sets `RELAIS_DRIVE_PASS`.
+    fn pass_claim(&self, repo: &str, slug: &str, id: &str, session: &str) -> Output {
+        let dir = self.root.join(repo);
+        self.command(&[
+            "claim",
+            slug,
+            id,
+            "--dir",
+            dir.to_str().expect("utf8"),
+            "--session",
+            session,
+        ])
+        .env("RELAIS_DRIVE_PASS", "1")
+        .output()
+        .expect("relais runs")
+    }
 }
 
 impl World {
@@ -1096,10 +1113,52 @@ fn a_claim_succeeds_on_done_legacy_approved_and_standing_maps() {
         let world = World::new(&format!("map-claimable-{index}"));
         world.programme("alpha", "p", &[("t1", "afk", None)]);
         world.set_front_matter("alpha", "p", block);
-        let out = world.claim("alpha", "p", "t1", "aaaaaaaa-session");
+        let out = world.pass_claim("alpha", "p", "t1", "aaaaaaaa-session");
         assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
         assert_eq!(text(&out.stdout), "");
     }
+}
+
+#[test]
+fn a_hand_claim_on_a_map_the_tick_drives_is_refused_and_writes_nothing() {
+    for (index, block) in [APPROVED, "+++\nstatus = \"standing\"\n+++\n"]
+        .into_iter()
+        .enumerate()
+    {
+        let world = World::new(&format!("tick-driven-{index}"));
+        world.programme("alpha", "p", &[("t1", "afk", None)]);
+        world.set_front_matter("alpha", "p", block);
+        let out = world.claim("alpha", "p", "t1", "aaaaaaaa-session");
+        assert_eq!(out.status.code(), Some(8), "{}", text(&out.stderr));
+        assert_eq!(text(&out.stdout), "");
+        let err = text(&out.stderr);
+        assert!(err.contains("p is driven by the tick"), "{err}");
+        assert!(err.contains("nothing claimed"), "{err}");
+        assert!(err.contains("pause"), "{err}");
+        assert!(
+            !world.state.join("claims").exists() || claim_files(&world).is_empty(),
+            "a refused claim writes no claim file"
+        );
+    }
+    // A legacy map has no tick: a hand drive stays as it was.
+    let world = World::new("tick-driven-legacy");
+    world.programme("alpha", "p", &[("t1", "afk", None)]);
+    world.set_front_matter("alpha", "p", "");
+    let out = world.claim("alpha", "p", "t1", "aaaaaaaa-session");
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+}
+
+#[test]
+fn a_ticket_session_refreshes_its_own_claim_on_a_map_the_tick_drives() {
+    let world = World::new("tick-driven-refresh");
+    world.programme("alpha", "p", &[("t1", "afk", None)]);
+    world.set_front_matter("alpha", "p", APPROVED);
+    let out = world.pass_claim("alpha", "p", "t1", "aaaaaaaa-session");
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let out = world.claim("alpha", "p", "t1", "aaaaaaaa-session");
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let out = world.claim("alpha", "p", "t1", "bbbbbbbb-session");
+    assert_eq!(out.status.code(), Some(8), "{}", text(&out.stderr));
 }
 
 #[test]
@@ -1263,7 +1322,7 @@ fn a_held_pause_is_listed_by_no_reader_and_a_lifted_one_changes_nothing() {
         "{}",
         text(&out.stdout)
     );
-    let out = world.claim("alpha", "p", "t1", "aaaaaaaa-session");
+    let out = world.pass_claim("alpha", "p", "t1", "aaaaaaaa-session");
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
 }
 
@@ -1338,7 +1397,7 @@ fn a_pause_until_a_ticket_holds_while_it_is_open_and_when_its_repository_is_unre
     git(&beta, &["commit", "-q", "-m", "close g1"]);
     git(&beta, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
     world.set_front_matter("alpha", "p", &held("beta:gate/g1"));
-    let out = world.claim("alpha", "p", "t1", "aaaaaaaa-session");
+    let out = world.pass_claim("alpha", "p", "t1", "aaaaaaaa-session");
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
 }
 

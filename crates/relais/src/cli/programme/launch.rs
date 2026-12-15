@@ -218,6 +218,7 @@ pub(crate) fn launch_command(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliErr
         state,
         dir: programme_dir,
         paused,
+        map,
         ..
     } = claim_target(gate, slug, dir, &store, now)?;
     if !state.open.contains_key(id) {
@@ -234,6 +235,9 @@ pub(crate) fn launch_command(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliErr
     // left to a session that never ran.
     if let Some(held) = paused {
         return Ok(refuse_paused(&store, &state, slug, id, &driver, &held, now));
+    }
+    if super::tick_driven(&map) && !relais::programme::drive::in_pass() {
+        return Ok(super::refuse_tick_driven(slug, &state.repo, id));
     }
     let programme = resolve_dir(gate, &programme_dir, Fetch::LastFetch)?
         .load(gate)

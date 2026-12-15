@@ -129,7 +129,10 @@ impl Relais for SelfExec {
     fn run(&self, args: &[String]) -> std::io::Result<Ran> {
         let exe = std::env::current_exe()?;
         let mut command = Command::new(exe);
-        command.args(args).stdin(std::process::Stdio::null());
+        command
+            .args(args)
+            .env(relais::programme::drive::PASS_ENV, "1")
+            .stdin(std::process::Stdio::null());
         // Its own group: a Ctrl-C stops the pass between steps, never a
         // claim or a launch half way through.
         greenlift_core::procs::own_process_group(&mut command);

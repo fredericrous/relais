@@ -1205,6 +1205,31 @@ fn claim_refusal_line(slug: &str, refusal: ClaimRefusal, dir: &Path, source: &So
     }
 }
 
+/// Whether the tick drives the map: `approved` or `standing` (ADR-0097). A
+/// legacy map has no tick, and a hand drive stays as it was.
+fn tick_driven(map: &MapDoc) -> bool {
+    use relais::programme::model::MapStatus;
+    matches!(
+        map.metadata,
+        MapMetadata::Set {
+            status: MapStatus::Approved | MapStatus::Standing,
+            ..
+        }
+    )
+}
+
+/// The refusal of a hand `claim` or `launch` on a map the tick drives: the
+/// tick is the one driver, nothing was claimed or started, and the way to
+/// drive by hand.
+fn refuse_tick_driven(slug: &str, repo: &str, id: &str) -> CliOutcome {
+    eprintln!("relais: refused: {repo} {slug} {id}: {slug} is driven by the tick");
+    eprintln!("nothing claimed, nothing started");
+    eprintln!(
+        "next: to drive it by hand, set `pause = {{ reason = \"..\", until = \"YYYY-MM-DD\" }}` in map.md"
+    );
+    CliOutcome::NeedsDecision
+}
+
 /// Why a paused programme starts nothing: its reason and `until`.
 fn paused_line(slug: &str, held: &relais::programme::pause::Held) -> String {
     format!("{slug} is paused: {}", held.line())
@@ -1445,6 +1470,14 @@ pub(crate) fn claim_command(
             eprintln!("{}", paused_line(slug, &held));
             return Ok(CliOutcome::NeedsDecision);
         }
+    }
+    // The tick is the one driver of its maps (f162). A ticket session that
+    // refreshes its own live claim goes on.
+    if tick_driven(&map)
+        && !relais::programme::drive::in_pass()
+        && !holds_live_work_claim(&store, &state, id, &session, now)?
+    {
+        return Ok(refuse_tick_driven(slug, &state.repo, id));
     }
     let repo = &state.repo;
     if !state.open.contains_key(id) {
