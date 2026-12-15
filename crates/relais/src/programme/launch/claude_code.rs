@@ -171,14 +171,19 @@ impl ClaudeCode {
     fn resume_detached(&self, resume: &Resume) -> io::Result<u32> {
         let args = resume_argv(&self.program, resume);
         let files = resume.files();
-        self.spawn_detached([&files[0], &files[1], &files[2]], args, |mut command| {
-            strip_inherited(&mut command);
-            command
-                .env("RELAIS_SESSION_ID", &resume.session)
-                .current_dir(&resume.cwd)
-                .stdin(Stdio::null());
-            command
+        self.spawn_detached([&files[0], &files[1], &files[2]], args, |command| {
+            Self::with_resume_environment(resume, command)
         })
+    }
+
+    /// `command` with the resumed session's environment and directory.
+    fn with_resume_environment(resume: &Resume, mut command: Command) -> Command {
+        strip_inherited(&mut command);
+        command
+            .env("RELAIS_SESSION_ID", &resume.session)
+            .current_dir(&resume.cwd)
+            .stdin(Stdio::null());
+        command
     }
 
     /// A resume is a detached session; elsewhere it is not supported yet.
@@ -428,10 +433,9 @@ mod tests {
             permission_mode: "auto".into(),
             result_file: PathBuf::from("/tmp/s-1.json"),
         };
-        let mut resumed = Command::new("claude");
-        strip_inherited(&mut resumed);
-        let command = ClaudeCode::with_environment(&launch, Command::new("claude"));
-        for command in [&command, &resumed] {
+        let launched = ClaudeCode::with_environment(&launch, Command::new("claude"));
+        let resumed = ClaudeCode::with_resume_environment(&resume_on(None), Command::new("claude"));
+        for command in [&launched, &resumed] {
             let removed = command
                 .get_envs()
                 .any(|(name, value)| name == crate::programme::drive::PASS_ENV && value.is_none());
@@ -440,12 +444,5 @@ mod tests {
                 "RELAIS_DRIVE_PASS must be removed from the session"
             );
         }
-        let removed = command
-            .get_envs()
-            .any(|(name, value)| name == crate::programme::drive::PASS_ENV && value.is_none());
-        assert!(
-            removed,
-            "RELAIS_DRIVE_PASS must be removed from the session"
-        );
     }
 }
