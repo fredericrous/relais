@@ -1431,7 +1431,7 @@ mod tests {
             },
         ];
         for limit in limits {
-            // Adding a variant fails to compile here until it is listed above.
+            // A new variant fails to compile in this match: list it above too.
             match &limit {
                 Limit::Attempts { .. }
                 | Limit::WallClock { .. }

@@ -4,7 +4,8 @@
 //! A recipe that routes a type below the implementation tier is kept only
 //! while its live runs earn it. Over its live runs of one type, counting
 //! only runs that ended with a verdict (an infrastructure stop is unknown
-//! and counted neither way), it is due for rollback when
+//! and counted neither way; a budget stop the arm caused is a verdict, not
+//! accepted, and its spend counts), it is due for rollback when
 //!
 //! - the Wilson 95% lower bound of acceptance without escalation is below
 //!   [`MIN_LOWER_BOUND`], or

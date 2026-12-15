@@ -257,6 +257,8 @@ pub enum BudgetCause {
 impl BudgetCause {
     /// Whether the arm spent the budget itself: the attempt ceiling, or the
     /// work budget with a host suspend under [`SUSPEND_THRESHOLD_MS`].
+    /// The one place a cause is classified: the trial's settlement and the
+    /// typed rollback both read it, so a new cause is decided here.
     pub fn is_arms(self) -> bool {
         match self {
             Self::Attempts => true,

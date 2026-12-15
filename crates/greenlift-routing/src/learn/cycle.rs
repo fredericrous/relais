@@ -17,6 +17,7 @@ use serde::Serialize;
 
 use crate::router::stats::clopper_pearson_upper;
 use greenlift_core::ids::RunId;
+use greenlift_core::lifecycle::State;
 use greenlift_ledger::{
     LearningAction, LearningCycleFinish, LearningSource, LearningVerdict, Ledger, LedgerError,
 };
@@ -655,10 +656,11 @@ pub fn rollback_ended(
         RoutedOutcome::Accepted => Ok(Some(true)),
         RoutedOutcome::NotAccepted | RoutedOutcome::Regressed => Ok(Some(false)),
         RoutedOutcome::Unlabelled => {
-            if rule != BudgetRule::ByCause
-                || ledger.run_status(run)?
-                    != Some(greenlift_core::lifecycle::State::BudgetExhausted)
-            {
+            match rule {
+                BudgetRule::Grandfathered => return Ok(None),
+                BudgetRule::ByCause => {}
+            }
+            if ledger.run_status(run)? != Some(State::BudgetExhausted) {
                 return Ok(None);
             }
             let cause = ledger
@@ -667,7 +669,7 @@ pub fn rollback_ended(
                 .rev()
                 .find(|transition| {
                     transition.reason == "limit_reached"
-                        && transition.to_state == greenlift_core::lifecycle::State::BudgetExhausted
+                        && transition.to_state == State::BudgetExhausted
                 })
                 .and_then(|transition| transition.detail.as_ref())
                 .and_then(budget_cause_of);
@@ -2616,7 +2618,16 @@ tier = "research"
             assert!(typed_due(&world, &repo).is_empty(), "{name}");
         }
         let world = build("rollback-cost-work-59999", work_stop(59_999));
-        assert_eq!(typed_due(&world, &repo).len(), 1);
+        let due = typed_due(&world, &repo);
+        assert_eq!(due.len(), 1);
+        assert!(
+            matches!(
+                due[0].reason,
+                super::super::typed_rollback::Reason::CostNotBelowSonnet { .. }
+            ),
+            "{:?}",
+            due[0].reason
+        );
         // Counted, 2000 over the 17 accepted of the first twenty is not.
         let world = build("rollback-cost-attempts", stop("attempts"));
         let due = typed_due(&world, &repo);
