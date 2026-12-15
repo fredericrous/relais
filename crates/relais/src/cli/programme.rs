@@ -1224,9 +1224,7 @@ fn tick_driven(map: &MapDoc) -> bool {
 fn refuse_tick_driven(slug: &str, repo: &str, id: &str) -> CliOutcome {
     eprintln!("relais: refused: {repo} {slug} {id}: {slug} is driven by the tick");
     eprintln!("nothing claimed, nothing started");
-    eprintln!(
-        "next: to drive it by hand, set `pause = {{ reason = \"..\", until = \"YYYY-MM-DD\" }}` in map.md"
-    );
+    eprintln!("next: set `pause` in map.md to drive by hand");
     CliOutcome::NeedsDecision
 }
 

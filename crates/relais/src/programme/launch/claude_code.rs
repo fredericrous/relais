@@ -183,6 +183,7 @@ impl ClaudeCode {
                     command.env_remove(&name);
                 }
             }
+            command.env_remove(crate::programme::drive::PASS_ENV);
             command
                 .env("RELAIS_SESSION_ID", &resume.session)
                 .current_dir(&resume.cwd)

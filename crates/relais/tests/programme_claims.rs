@@ -1135,6 +1135,8 @@ fn a_hand_claim_on_a_map_the_tick_drives_is_refused_and_writes_nothing() {
         assert!(err.contains("p is driven by the tick"), "{err}");
         assert!(err.contains("nothing claimed"), "{err}");
         assert!(err.contains("pause"), "{err}");
+        assert!(err.lines().skip(1).all(|line| line.len() < 80), "{err}");
+        assert_eq!(err.lines().count(), 3, "{err}");
         assert!(
             !world.state.join("claims").exists() || claim_files(&world).is_empty(),
             "a refused claim writes no claim file"

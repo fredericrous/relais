@@ -27,8 +27,8 @@ legacy / paused map                     -----------------> as today
 
 - Files: `crates/relais/src/programme/launch/claude_code.rs`, `crates/relais/src/programme/drive.rs`, `crates/relais/src/cli/programme/drive.rs`, `crates/relais/src/cli/programme.rs`, `crates/relais/src/cli/programme/launch.rs`.
 - `relais::programme::drive::PASS_ENV` (`RELAIS_DRIVE_PASS=1`) is set by `SelfExec::run`, the one place a pass runs its own `claim` and `launch`. Chosen over the drive lock because a child sees that lock busy whoever calls (a hand `claim` during a tick pass reads the same), so it cannot prove who is calling; an environment variable the pass sets can. It can be forged by a person; this enforces the practice, it is not a security boundary.
-- `claim` refuses (exit 8, no claim) on an `approved` or `standing` map when the variable is unset, unless the calling session's own id holds a live work claim on that same ticket (a ticket session's refresh, as the pause path allows; it never prompts). The value must be exactly `1`. `launch` refuses the same way before the claim moves. The refusal is stderr only, three lines under 80 columns: `relais: refused: <repo> <slug> <id>: <slug> is driven by the tick`, `nothing claimed, nothing started`, and the `pause` key to set in map.md to drive by hand (no pause command exists). Legacy maps, paused maps (their own refusal first) and `proposed` maps (their own refusal) are unchanged.
-- `with_environment` removes `RELAIS_DRIVE_PASS` from the launched session, so a ticket session never inherits the pass's proof (unit test).
+- `claim` refuses (exit 8, no claim) on an `approved` or `standing` map when the variable is unset, unless the calling session's own id holds a live work claim on that same ticket (a ticket session's refresh, as the pause path allows; it never prompts). The value must be exactly `1`. `launch` refuses the same way before the claim moves. The refusal is stderr only, three lines (the ticket line names the ticket; the others stay under 80 columns): `relais: refused: <repo> <slug> <id>: <slug> is driven by the tick`, `nothing claimed, nothing started`, and `next: set `pause` in map.md to drive by hand` (no pause command exists). Legacy maps, paused maps (their own refusal first) and `proposed` maps (their own refusal) are unchanged.
+- `with_environment` and the resume path remove `RELAIS_DRIVE_PASS` from the launched session, so a ticket session never inherits the pass's proof (unit test).
 - A hand `drive` runs the unchanged pass through `SelfExec`, so it proceeds.
 - Tickets a hand driver already launched keep running: their sessions refresh their own live claims, and `launches` and `watch` do not call `claim` or `launch`.
 
@@ -39,7 +39,7 @@ legacy / paused map                     -----------------> as today
 - ADR-0092's "holds by practice" line is amended in decisions through a follow-up ticket (this repository holds the decision records read-only from here).
 
 ## Verification
-- Hand `claim` on an approved map, `RELAIS_DRIVE_PASS` unset: exit 8, no claim file, stderr 3 lines under 80 columns.
+- Hand `claim` on an approved map, `RELAIS_DRIVE_PASS` unset: exit 8, no claim file, stderr 3 lines, the last two under 80 columns.
 - With `RELAIS_DRIVE_PASS=1`: exit 0, claim written.
 - Hand `launch`: nothing started, the driver's claim unchanged.
 - Launched session environment: `RELAIS_DRIVE_PASS` absent (unit test).
