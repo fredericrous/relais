@@ -138,34 +138,33 @@ id.
 | grilling | hitl | Outside a drive, the person answers proposal rounds (below; `work.person-decisions`, ADR-0112). In a drive, the agent takes the recommendation and records `decided-by: agent` (ADR-0080) |
 | task | afk or hitl | a relais run, or an exact checklist for the person; it only unblocks a decision |
 
-**Grilling rounds.** A grilling ticket is a design tree, not one question.
-Its frontier is every open question whose prerequisites are settled: the
-questions that can be asked now without guessing at answers not yet heard.
-Outside a drive, ask the whole frontier as one proposal round, in text, not
-AskUserQuestion. A frontier question that is reversible, has a justified
-recommendation and needs no taste goes under `Decided (say a number to
-reopen)`, one line each. The rest are proposals, numbered by how much the map
-changes if one is rejected, biggest first. Each has a `Why not
-<alternative>?` line and alternatives `a`, `b`, `c`, and at most one is marked
-`← read this one`. The first round shows the reply guide: `ok` accepts all,
-`3b` accepts the rest and takes 3b, `ok up to 3` leaves 3 onward open, and
-free text always works. Answer each reply first with one line,
-`Read as: 1, 2 accepted; 3 → b; 2 open.` Then recompute the frontier from
-the answers and the still-open proposals, and ask the next round. In a
-drive no
-question is asked: the agent walks the same frontier and takes each
-recommendation. A question that depends
+**Grilling rounds.** A grilling ticket is a design tree, not one question. Its
+frontier is every open question whose prerequisites are settled: the questions
+that can be asked now without guessing at answers not yet heard. Outside a
+drive, ask the whole frontier as one proposal round (`work.person-decisions`,
+ADR-0112), in text, not AskUserQuestion. A frontier question that is
+reversible, has a justified recommendation and needs no taste goes under
+`Decided (say a number to reopen)`, one line each. The rest, and any where you
+are near 50/50, are proposals, numbered by how much the map changes if one is
+rejected, biggest first. Each has a `Why not <alternative>?` line and
+alternatives `a`, `b`, `c`; at most one, the one you are least sure of, is
+marked `← read this one`. The first round only shows the reply guide as a
+four-row table: `ok` accepts all, `3b` accepts the rest and takes 3b, `ok up
+to 3` accepts 1 and 2 and leaves the rest open, and free text always works.
+Answer each reply first with one line, `Read as: 1, 2 accepted; 3 → b; 2
+open.` Then recompute the frontier from the answers and the still-open
+proposals, and ask the next round. In a drive no question is asked: the agent
+walks the same frontier and takes each recommendation. A question that depends
 on one still open in this round waits for a later round. Facts come from an
-agent, never from the person: a question a filesystem or tool check settles
-is sent to an Explore agent, and the rest of the frontier is asked while it
-runs. The grilling is done when the frontier is empty; its Resolution names
-each branch and its answer. Outside a drive, each answer's line ends with
-`accepted` (the proposal kept), `chosen` (the person changed it) or
-`agent` (from the Decided list, never reopened). A drive's Resolution keeps
-its `decided-by: agent` line instead. Outside a drive, do not act on the
-decisions until the person has confirmed the shared understanding. In a drive, the
-agent takes each recommendation and records it, as the per-type list under
-"The ticket protocol" says.
+agent, never from the person: a question a filesystem or tool check settles is
+sent to an Explore agent, and the rest of the frontier is asked while it runs.
+The grilling is done when the frontier is empty; its Resolution names each
+branch and its answer. Each answer the person gave ends with `accepted` (the
+proposal kept) or `chosen` (the person changed it); the Decided items, and
+every answer in a drive, keep `decided-by: agent`. Outside a drive, do not act
+on the decisions until the person has confirmed the shared understanding. In a
+drive, the agent takes each recommendation and records it, as the per-type
+list under "The ticket protocol" says.
 
 A ticket resolves a decision, not a deliverable. The build happens
 afterwards, as ordinary plans. When the answer is a lasting decision for
