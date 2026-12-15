@@ -25,6 +25,8 @@ A run's only clock was `Instant::now() + max_wall_seconds`, taken after the base
    | `total_seconds` | end to end from the start of the run | `limits.total_seconds`; default the baseline's command timeouts plus work plus both waits | `budget_exhausted (total)` |
 
 2. **Waits never consume work.** A wait consumes its own budget and the total.
+
+   *Amended 2026-12-15 (see ADR-0015): `work` and the wait budgets are charged on the awake clock, so a host suspend consumes `total` only; `total` stays on wall time.*
 3. **Every command is clipped.** A command starts with the smaller of its own `timeout_seconds` and what is left of each budget that applies: baseline commands and base-tree setup draw on the total; task-tree setup, candidate commands and review draw on work and total. A baseline that times out stays `BaselineUnrunnable`: blocked, not red.
 4. **One clock.** The budgets read the ledger's injectable clock, so a test that scripts the ledger scripts them.
 5. **Exhaustion is evidence.** A disk or memory shortage is reported with a decision, never repaired blindly and never read as a red base. Waiting out a disk shortage is bounded by `disk_wait_seconds` alone, not also by the admission wait.
