@@ -266,9 +266,9 @@ ticket here until it is resolved or moved into a programme of its own.
   change, filed as f181. The fold renumbered that ticket from f180, which
   f164's test gap already used.
 - [f157](f157-greenspotter-cli-probe-gate-times-out.md) (2026-12-15, closed, #1060):
-  the `greenspotter-cli-probe` gate's timeout is a cold debug build against
-  greenspotter's fixed 600 s limit, probably made worse by host load; no change,
-  the gate stays advisory. CI does not run the probe; that step is filed as
+  the `greenspotter-cli-probe` gate's timeout is probably a cold debug build
+  hitting greenspotter's fixed 600 s limit (or greengate's silence clock), made
+  worse by host load; no change, the gate stays advisory. CI does not run the probe; that step is filed as
   f182, and a configurable limit is greenspotter's, filed there as f10.
 
 ## Handoff
