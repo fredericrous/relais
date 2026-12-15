@@ -76,12 +76,8 @@ impl ClaudeCode {
     }
 
     /// `command` with the session's environment and directory.
-    fn with_environment(launch: &Launch, mut command: Command) -> Command {
-        for (name, _) in std::env::vars_os() {
-            if is_identity_variable(&name) {
-                command.env_remove(&name);
-            }
-        }
+    fn with_environment(launch: &Launch, command: Command) -> Command {
+        let mut command = strip_inherited(command);
         match &launch.budget_cap {
             Some(cap) => command.env(crate::programme::budget::CAP_ENV, cap),
             None => command.env_remove(crate::programme::budget::CAP_ENV),
@@ -175,18 +171,20 @@ impl ClaudeCode {
     fn resume_detached(&self, resume: &Resume) -> io::Result<u32> {
         let args = resume_argv(&self.program, resume);
         let files = resume.files();
-        self.spawn_detached([&files[0], &files[1], &files[2]], args, |mut command| {
-            for (name, _) in std::env::vars_os() {
-                if is_identity_variable(&name) {
-                    command.env_remove(&name);
-                }
-            }
-            command
-                .env("RELAIS_SESSION_ID", &resume.session)
-                .current_dir(&resume.cwd)
-                .stdin(Stdio::null());
-            command
+        self.spawn_detached([&files[0], &files[1], &files[2]], args, |command| {
+            Self::with_resume_environment(resume, command)
         })
+    }
+
+    /// `command` with the resumed session's environment and directory.
+    #[cfg(unix)]
+    fn with_resume_environment(resume: &Resume, command: Command) -> Command {
+        let mut command = strip_inherited(command);
+        command
+            .env("RELAIS_SESSION_ID", &resume.session)
+            .current_dir(&resume.cwd)
+            .stdin(Stdio::null());
+        command
     }
 
     /// A resume is a detached session; elsewhere it is not supported yet.
@@ -383,6 +381,19 @@ fn create_result_file(path: &Path) -> io::Result<std::fs::File> {
     options.open(path)
 }
 
+/// What a spawned or resumed session never inherits from the caller: its
+/// identity variables, and the drive pass's proof of itself (a ticket session
+/// is not a pass).
+fn strip_inherited(mut command: Command) -> Command {
+    for (name, _) in std::env::vars_os() {
+        if is_identity_variable(&name) {
+            command.env_remove(&name);
+        }
+    }
+    command.env_remove(crate::programme::drive::PASS_ENV);
+    command
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -409,5 +420,36 @@ mod tests {
             .position(|arg| arg == "--model")
             .expect("--model");
         assert_eq!(moved[at + 1], "sonnet");
+    }
+
+    #[test]
+    fn a_launched_session_never_inherits_the_pass_proof() {
+        let launch = Launch {
+            session: "s-1".into(),
+            driver: "d-1".into(),
+            name: "p/t1".into(),
+            cwd: PathBuf::from("/tmp"),
+            brief: String::new(),
+            model: None,
+            budget_cap: None,
+            permission_mode: "auto".into(),
+            result_file: PathBuf::from("/tmp/s-1.json"),
+        };
+        let launched = ClaudeCode::with_environment(&launch, Command::new("claude"));
+        #[cfg(unix)]
+        let resumed = ClaudeCode::with_resume_environment(&resume_on(None), Command::new("claude"));
+        #[cfg(unix)]
+        let commands = [&launched, &resumed];
+        #[cfg(not(unix))]
+        let commands = [&launched];
+        for command in commands {
+            let removed = command
+                .get_envs()
+                .any(|(name, value)| name == crate::programme::drive::PASS_ENV && value.is_none());
+            assert!(
+                removed,
+                "RELAIS_DRIVE_PASS must be removed from the session"
+            );
+        }
     }
 }

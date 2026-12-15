@@ -151,6 +151,9 @@ impl World {
         }
         // Never the person's herdr: a test launch opened viewer panes in it.
         command.env("RELAIS_HERDR", "off");
+        // These commands stand in for a drive pass's own; the refusal of a
+        // hand session on a tick-driven map removes it (f162).
+        command.env("RELAIS_DRIVE_PASS", "1");
         command
             .env("RELAIS_STATE_DIR", &self.state)
             .env("RELAIS_LAUNCHER", &self.fake)
@@ -636,6 +639,28 @@ fn assert_paused_refusal(out: &Output) -> Vec<String> {
         "{stderr}"
     );
     lines
+}
+
+#[test]
+fn a_hand_launch_on_a_map_the_tick_drives_starts_nothing() {
+    let world = World::new("tick-driven");
+    world.front_matter(APPROVED);
+    world.claim("t2", DRIVER);
+    let args = world.launch_args();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mut command = world.command(&args);
+    command.env_remove("RELAIS_DRIVE_PASS");
+    let out = command.output().expect("relais runs");
+    assert_eq!(out.status.code(), Some(8), "{}", text(&out.stderr));
+    assert!(out.stdout.is_empty(), "{}", text(&out.stdout));
+    let err = text(&out.stderr);
+    assert!(err.contains("p is driven by the tick"), "{err}");
+    assert!(err.contains("nothing started"), "{err}");
+    assert!(!world.fake_ran());
+    assert_eq!(world.launch_files(), 0);
+    // The driver's claim is untouched: the pass's own launch still starts it.
+    let out = world.launch(&[], &[]);
+    assert!(world.fake_ran(), "{}", text(&out.stderr));
 }
 
 #[test]

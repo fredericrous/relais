@@ -124,16 +124,25 @@ pub(crate) trait Relais {
     fn run(&self, args: &[String]) -> std::io::Result<Ran>;
 }
 
+/// One of the pass's own relais commands. It carries the pass's proof of
+/// itself, which `claim` and `launch` require on a map the tick drives.
+fn pass_command(exe: &std::path::Path, args: &[String]) -> Command {
+    let mut command = Command::new(exe);
+    command
+        .args(args)
+        .env(relais::programme::drive::PASS_ENV, "1")
+        .stdin(std::process::Stdio::null());
+    // Its own group: a Ctrl-C stops the pass between steps, never a
+    // claim or a launch half way through.
+    greenlift_core::procs::own_process_group(&mut command);
+    command
+}
+
 struct SelfExec;
 
 impl Relais for SelfExec {
     fn run(&self, args: &[String]) -> std::io::Result<Ran> {
-        let exe = std::env::current_exe()?;
-        let mut command = Command::new(exe);
-        command.args(args).stdin(std::process::Stdio::null());
-        // Its own group: a Ctrl-C stops the pass between steps, never a
-        // claim or a launch half way through.
-        greenlift_core::procs::own_process_group(&mut command);
+        let mut command = pass_command(&std::env::current_exe()?, args);
         let output = command.output()?;
         Ok(Ran {
             code: output.status.code().unwrap_or(-1),
@@ -2441,6 +2450,16 @@ fn spawn_failure_cause(error: &std::io::Error) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_pass_command_carries_the_passs_proof() {
+        let command = pass_command(std::path::Path::new("relais"), &["programme".to_string()]);
+        let proof = command
+            .get_envs()
+            .find(|(name, _)| *name == relais::programme::drive::PASS_ENV)
+            .and_then(|(_, value)| value);
+        assert_eq!(proof, Some(std::ffi::OsStr::new("1")));
+    }
+
     use super::*;
     use std::cell::{Cell, RefCell};
 
