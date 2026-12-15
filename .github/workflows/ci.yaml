@@ -250,8 +250,6 @@ jobs:
           name: sign-result-${{ matrix.os }}
           path: ${{ runner.temp }}/sign-results/${{ matrix.os }}.json
 
-  # `make msrv`: the floor `rust-version` claims, actually compiled
-  # against. Without this, `rust-version` is a string nothing tests.
   # Ticket ids of the programme maps. Folds run in parallel, each picks the
   # next free id from its own base, and git merges them without a conflict
   # because they add different files. A pull request is checked on its merge
@@ -272,6 +270,8 @@ jobs:
       - run: cargo build -p relais
       - run: scripts/check-programmes.sh
 
+  # `make msrv`: the floor `rust-version` claims, actually compiled
+  # against. Without this, `rust-version` is a string nothing tests.
   msrv:
     # Literal, not `${{ env.MSRV }}`: the env context is unavailable in a
     # job's name and renders empty rather than erroring. The version

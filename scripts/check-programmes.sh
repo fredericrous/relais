@@ -13,7 +13,15 @@ for dir in docs/programmes/*/; do
   [ -f "$dir/map.md" ] || continue
   # Only the duplicate-id problems fail here: the other checks (a `repos`
   # name that must be a checkout beside this one) depend on the machine.
-  out=$("$bin" programme check --no-fetch "$dir" 2>&1 || true)
+  code=0
+  out=$("$bin" programme check --no-fetch "$dir" 2>&1) || code=$?
+  # 0 clean, 2 problems found; anything else means nothing was checked.
+  if [ "$code" -ne 0 ] && [ "$code" -ne 2 ]; then
+    printf '%s\n' "$out" >&2
+    echo "check-programmes: $dir: relais exited $code" >&2
+    rc=1
+    continue
+  fi
   dups=$(printf '%s\n' "$out" | grep 'is also used by' || true)
   if [ -n "$dups" ]; then
     printf '%s\n' "$dups" >&2
