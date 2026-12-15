@@ -54,4 +54,4 @@ gist: `herdr::open` splits `<repo>/<slug>` into the repo's workspace and the slu
 
 - Pending entries keep the `<repo>/<slug>` label, so those queued before the upgrade resolve unchanged. The `sessions` tab stays in `relais`.
 - A session still shown in a legacy `<repo>/<slug>` tab of the `relais` workspace keeps that pane (no second pane).
-- Tests in `herdr.rs` cover a new space, an existing space and tab, the legacy label, the legacy pane and the label collision. Not yet checked live against herdr: after the next tick launch, `herdr workspace list` should show the repository space.
+- Tests in `herdr.rs` cover a new space, an existing space and tab, the legacy label, the legacy pane and the label collision. Checked live on 0.112.0 (2026-12-15, see f138): tick launches opened panes in per-repo spaces (homelab, schema-studio, decisions, duro-app, greenbelay, greenrack, blue-factory), relais tickets in a `follow-ups` tab of the reused `relais` space, pending entries from 0.111.0 drained, and no session got a second pane.
