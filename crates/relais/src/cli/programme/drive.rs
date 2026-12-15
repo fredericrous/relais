@@ -529,9 +529,6 @@ fn read_drift_while_paused(
     }
 }
 
-/// One programme, one pass: the gate, then the steps in order. `report`
-/// holds what the pass did even when it ends in an error.
-// holds-until: 2027-03-01 — the pass setup splits from its steps once the fleet-orchestrator tickets settle
 /// The branch heads of the open tickets with no `held:` Handoff (f106): the
 /// ones that may be stranded (t46).
 fn parked_heads(
@@ -573,6 +570,9 @@ fn read_parked(
     }
 }
 
+/// One programme, one pass: the gate, then the steps in order. `report`
+/// holds what the pass did even when it ends in an error.
+// holds-until: 2027-03-01 — the pass setup splits from its steps once the fleet-orchestrator tickets settle
 fn pass(
     gate: &relais::programme::gitgate::Gate,
     slug: &str,
