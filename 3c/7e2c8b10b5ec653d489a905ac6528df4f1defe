@@ -1,0 +1,19 @@
+greengate-provenance-v1
+commit 3c7e2c8b10b5ec653d489a905ac6528df4f1defe
+tree 2df403e0e1880b3faab111323e9eac6470fdd498
+canon 262c85f91878c38b647d49537cf1e5fab363641e
+patch c3941196b52bb5698eb7b53c3ffd917e3a0defbf
+plan docs/plans/2026-12-15-stranded-in-flight-event.md 01d19b36aa46d428068a4e691f6500aaefb15e0e2744e5382922e9787da831d8
+review reviewed f6717ced05e7d6722e6dbac02cec51d42f9d62c65777c7985ac064ee72a1e7c6
+code-review backend reviewed f6717ced05e7d6722e6dbac02cec51d42f9d62c65777c7985ac064ee72a1e7c6
+code-review lang:rust reviewed f6717ced05e7d6722e6dbac02cec51d42f9d62c65777c7985ac064ee72a1e7c6
+code-review unix reviewed f6717ced05e7d6722e6dbac02cec51d42f9d62c65777c7985ac064ee72a1e7c6
+preview not-required
+producer greenbelay 6.31.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAvhl4IYqeNzeedwSng7X7tPEkSl/rPGgHbWFPGo+hT6
+qHpLjRM6JxX8+D7MvBO7OUEGKop+F+cQBgJRztBtLbAQ==
+-----END SSH SIGNATURE-----
