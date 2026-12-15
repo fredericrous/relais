@@ -265,6 +265,15 @@ ticket here until it is resolved or moved into a programme of its own.
   Requiring it (and whether `test` and `msrv` join) is the person's settings
   change, filed as f181. The fold renumbered that ticket from f180, which
   f164's test gap already used.
+- [f162](f162-hand-driver-backs-off-tick-maps.md) (2026-12-15, closed, #1069):
+  on an `approved` or `standing` map, `claim` and `launch` refuse (exit 8,
+  nothing written or started) unless the drive pass sets `RELAIS_DRIVE_PASS=1`;
+  an environment variable, since the drive lock reads busy to any child. A legacy,
+  paused or proposed map behaves as before and a hand `drive` stays allowed.
+  Accepted: the pass's other children and a shell that exports it pass. The
+  herdr spawn strip is filed as f184, the release-note line as f186, the
+  `--help` text as f187; ADR-0092's "holds by practice" is filed in decisions
+  as f409.
 
 ## Handoff
 
