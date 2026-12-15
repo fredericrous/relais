@@ -24,4 +24,4 @@ PR B CI runs on merge(B, main) -> programme check: "id f200 is also used by" -> 
 
 ## Code review
 
-- unix
+- relais: none — a CI shell script and a workflow job, no command-line surface
