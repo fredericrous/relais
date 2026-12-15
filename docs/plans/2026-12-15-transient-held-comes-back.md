@@ -24,7 +24,7 @@ event run answers `HELD person: sudo`/bare -> final, ticket_held pages (as today
 
 ### Phase 2: tests
 
-- unit tests for `hold_class`, the backoff, `decide`, `next_attempt` with `Rerun`, and a pass-level test: a wait hold is re-run after its backoff, a person hold is not, a wait hold past 5 re-runs pages once and stops.
+- unit tests for `hold_class`, the backoff, `decide`, `next_attempt` with `Rerun`, and unit-level tests of the same three behaviours (a wait hold is due after its backoff, a person hold never, a wait hold past 5 re-runs is not pending so `settle` pages); `decide` and `settle` are thin wrappers over those, and no pass-level harness exists for a stored model answer.
 - Resolution: the classification rule, backoff, limit, and the counts of the store's held verdicts per class.
 
 ## Goal

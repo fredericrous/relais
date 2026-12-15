@@ -901,6 +901,7 @@ impl Pass<'_> {
         match entry {
             Some(entry)
                 if decision == Decision::Skip
+                    && run_seen(entry, &runs_dir) == RunSeen::Fine
                     && drive::wait_due(entry, hold_class_of(entry, &runs_dir), self.now) =>
             {
                 Decision::Rerun

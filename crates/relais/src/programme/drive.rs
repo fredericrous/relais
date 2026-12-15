@@ -494,11 +494,10 @@ pub fn wait_backoff_secs(rerun: u32) -> i64 {
     }
 }
 
-/// Whether a finished run's `HELD wait` answer is due another run at `now`.
+/// Whether a finished run's `HELD wait` answer is due another run at `now`:
+/// the backoff counts from the start of the last run.
 pub fn wait_due(entry: &Entry, class: Option<HoldClass>, now: i64) -> bool {
-    class == Some(HoldClass::Wait)
-        && entry.waits < WAIT_RERUNS_MAX
-        && now - entry.started_at >= wait_backoff_secs(entry.waits)
+    wait_pending(entry, class) && now - entry.started_at >= wait_backoff_secs(entry.waits)
 }
 
 /// Whether a `HELD wait` answer still has re-runs left, so it does not page.
