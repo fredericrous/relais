@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "hitl"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -30,6 +30,13 @@ the person runs `greengate trust` on it, and a commit that adds a cycle among th
 children is refused at pre-commit. AGENTS.md is regenerated with `greengate agents-md` in the
 same change if it changes.
 
-## Handoff
+## Resolution
 
-held: the answer is a `greengate.conf` edit, and pre-commit refuses it until the person runs `greengate trust` (`greengate.conf changed since it was trusted`), which an agent cannot do. No branch or PR exists. To finish, the person adds the line from "Answer looks like" next to the other `child-cycles-*` lines, runs `greengate trust`, then `greengate agents-md` (staging AGENTS.md if it changes), commits, and closes the ticket.
+gist: `child-cycles-admission` is gated at pre-commit, as the ledger, runner, cli and coordinator checks are; the person ran `greengate trust` and the line merged in #993.
+
+decided-by: person (trust, 2026-12-13), change merged in #993 (`chore(greengate): gate admission, verify, policy, doctor`); reopen: set status = "open" in docs/programmes/relais-modularise/t28-admission-child-cycles-gate.md
+
+- The line is `pre-commit  child-cycles-admission  crates/greenlift-admission/src/admission/**/*.rs  block  python3 scripts/check-child-cycles.py crates/greenlift-admission/src/admission` in `greengate.conf`, after `child-cycles-coordinator`.
+- A commit that adds a cycle among the admission children is refused at pre-commit. The policy and doctor lines went in with it under t32.
+- AGENTS.md did not change, so none was staged.
+
