@@ -220,6 +220,77 @@ pub fn budget_rule(first_trial_at: &str) -> BudgetRule {
     }
 }
 
+/// The budget rule of the revision an arm recipe id names: from its oldest
+/// trial, or the new rule when it was never trialled.
+pub fn budget_rule_of_recipe(
+    ledger: &greenlift_ledger::Ledger,
+    recipe_id: &str,
+) -> Result<BudgetRule, greenlift_ledger::LedgerError> {
+    Ok(ledger
+        .first_trial_at_for_recipe(recipe_id)?
+        .map_or(BudgetRule::ByCause, |first| budget_rule(&first)))
+}
+
+/// A host sleep of at least this long inside the work window makes a work
+/// stop the host's, not the arm's. Measured skews were 0 s or 58 s and
+/// more; short scheduler stalls stay under it.
+pub const SUSPEND_THRESHOLD_MS: u64 = 60_000;
+
+/// Why a run's budget ran out, as a trial's settlement reads it: who spent
+/// the budget, not which sentence the stop printed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BudgetCause {
+    /// The attempt ceiling was reached with failures.
+    Attempts,
+    /// The work budget ran out; `suspended_ms` is the host's sleep inside
+    /// the work window (waits already excluded).
+    Work {
+        suspended_ms: u64,
+    },
+    Spend,
+    Admission,
+    /// The end-to-end limit, wherever it bound.
+    Total,
+    RepairFloor,
+}
+
+impl BudgetCause {
+    /// Whether the arm spent the budget itself: the attempt ceiling, or the
+    /// work budget with a host suspend under [`SUSPEND_THRESHOLD_MS`].
+    pub fn is_arms(self) -> bool {
+        match self {
+            Self::Attempts => true,
+            Self::Work { suspended_ms } => suspended_ms < SUSPEND_THRESHOLD_MS,
+            Self::Spend | Self::Admission | Self::Total | Self::RepairFloor => false,
+        }
+    }
+}
+
+/// The cause a `limit_reached` transition's detail records, the exact
+/// reader of the evidence the runner's state machine writes. A work stop
+/// whose `suspended_ms` is absent or not a non-negative integer, and any
+/// other shape, has no cause.
+pub fn budget_cause_of(detail: &serde_json::Value) -> Option<BudgetCause> {
+    match detail.get("limit")?.as_str()? {
+        "attempts" => Some(BudgetCause::Attempts),
+        "wall_clock" => Some(BudgetCause::Work {
+            suspended_ms: detail.get("suspended_ms")?.as_u64()?,
+        }),
+        "spend" => Some(BudgetCause::Spend),
+        "admission" => Some(BudgetCause::Admission),
+        "total" => Some(
+            if detail.get("cause").and_then(|cause| cause.as_str())
+                == Some("repair_floor_exceeds_total")
+            {
+                BudgetCause::RepairFloor
+            } else {
+                BudgetCause::Total
+            },
+        ),
+        _ => None,
+    }
+}
+
 /// The validity floor's reading of one arm.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ValidityFloor {
