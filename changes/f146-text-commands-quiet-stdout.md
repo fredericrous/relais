@@ -1,1 +1,0 @@
-`relais recipe`, `install`, `plan`, `replay`, `orchestrator`, `coordinator`, `learn`, `run` and `doctor` no longer panic (exit 101) when their stdout pipe closes: the remaining lines are skipped and the exit code is the command's own. A stdout write that fails for another reason (a full disk) is said once on stderr and turns exit 0 into 1, as `status` and `resume` already did.

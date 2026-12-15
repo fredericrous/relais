@@ -1,1 +1,0 @@
-A stamp check's exit 4 is counted a warn pass from greengate's `greengate-states` line (a gate's state `passed-under-warn`) when the log has one; the prose `not stamped: passed under warn` is read only from a greengate that predates it (f185).
