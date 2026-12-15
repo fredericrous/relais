@@ -20,9 +20,13 @@ cold build?
 ## Look at
 
 - `.github/workflows/ci.yaml`: the existing greenspotter steps, and the steps
-  that build the debug binary (the probe's own build is `cargo build --bin
-  relais`, with a 600 s `BUILD_DEADLINE` in `src/cli_probe.rs` of
-  `~/Developer/Perso/greenspotter`).
+  that build the debug binary. greenspotter is installed only in the `lint`
+  job, while the debug build comes from `cargo test` in the separate `test`
+  job, which skips `cargo test` when the commit carries a valid signature; on
+  such a run no `target/debug/relais` is built at all.
+- The probe's own build is `cargo build -q --bin relais` (`build` in
+  `greenspotter.toml`), with a 600 s `BUILD_DEADLINE` in `src/cli_probe.rs` of
+  `~/Developer/Perso/greenspotter`.
 - f157's Resolution in `f157-greenspotter-cli-probe-gate-times-out.md`: the
   five checks, and the 4 min 14 s measurement on a warm-ish checkout.
 - f160's Resolution: the pack pattern that makes the gate run on docs-only

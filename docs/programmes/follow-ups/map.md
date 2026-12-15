@@ -265,6 +265,11 @@ ticket here until it is resolved or moved into a programme of its own.
   Requiring it (and whether `test` and `msrv` join) is the person's settings
   change, filed as f181. The fold renumbered that ticket from f180, which
   f164's test gap already used.
+- [f157](f157-greenspotter-cli-probe-gate-times-out.md) (2026-12-15, closed, #1060):
+  the `greenspotter-cli-probe` gate's timeout is a cold debug build against
+  greenspotter's fixed 600 s limit, probably made worse by host load; no change,
+  the gate stays advisory. CI does not run the probe; that step is filed as
+  f182, and a configurable limit is greenspotter's, filed there as f10.
 
 ## Handoff
 
@@ -361,4 +366,4 @@ None.
   existing binary by the probe (f157). Both are greenspotter changes, past this
   map's Destination: `greenspotter cli-probe`'s 600 s `BUILD_DEADLINE` is set in
   greenspotter, not in `greenspotter.toml`, and the gate line is vendored from
-  its pack. Filed in greenspotter's follow-ups map, not here.
+  its pack. Filed there as greenspotter follow-up f10, not here.
