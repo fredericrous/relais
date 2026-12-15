@@ -201,7 +201,7 @@ ticket here until it is resolved or moved into a programme of its own.
 - [f109](f109-herdr-pane-run-empty-answer.md) (2026-12-13, closed, #957):
   an empty herdr stdout with exit 0 reads as `Ok(Null)` in `Cli::call`, for
   every subcommand; a failing exit and non-JSON output stay errors. The live
-  tick check is f138.
+  tick check is f138 (closed 2026-12-15: held live on 0.112.0).
 - [f85](f85-catch-answers-live.md) (closed 2026-12-13, #942): on a live
   Claude Code 2.1.291 session, a thrown hook on `onboard`, `trust`,
   `trust_holdouts`, `decide` and `feedback` answers its caller with its
