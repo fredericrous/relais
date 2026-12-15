@@ -1471,6 +1471,9 @@ pub(crate) fn claim_command(
     }
     // The tick is the one driver of its maps (f162). A ticket session that
     // refreshes its own live claim goes on.
+    // holds-until: 2027-03-01 — this read of the claims shares the lock-free
+    // window the pause check above accepts, until that check and the write
+    // share one lock.
     if tick_driven(&map)
         && !relais::programme::drive::in_pass()
         && !holds_live_work_claim(&store, &state, id, &session, now)?

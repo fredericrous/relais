@@ -1161,6 +1161,11 @@ fn a_ticket_session_refreshes_its_own_claim_on_a_map_the_tick_drives() {
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     let out = world.claim("alpha", "p", "t1", "bbbbbbbb-session");
     assert_eq!(out.status.code(), Some(8), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stderr).contains("is driven by the tick"),
+        "{}",
+        text(&out.stderr)
+    );
 }
 
 #[test]

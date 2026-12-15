@@ -76,8 +76,8 @@ impl ClaudeCode {
     }
 
     /// `command` with the session's environment and directory.
-    fn with_environment(launch: &Launch, mut command: Command) -> Command {
-        strip_inherited(&mut command);
+    fn with_environment(launch: &Launch, command: Command) -> Command {
+        let mut command = strip_inherited(command);
         match &launch.budget_cap {
             Some(cap) => command.env(crate::programme::budget::CAP_ENV, cap),
             None => command.env_remove(crate::programme::budget::CAP_ENV),
@@ -177,8 +177,9 @@ impl ClaudeCode {
     }
 
     /// `command` with the resumed session's environment and directory.
-    fn with_resume_environment(resume: &Resume, mut command: Command) -> Command {
-        strip_inherited(&mut command);
+    #[cfg(unix)]
+    fn with_resume_environment(resume: &Resume, command: Command) -> Command {
+        let mut command = strip_inherited(command);
         command
             .env("RELAIS_SESSION_ID", &resume.session)
             .current_dir(&resume.cwd)
@@ -383,13 +384,14 @@ fn create_result_file(path: &Path) -> io::Result<std::fs::File> {
 /// What a spawned or resumed session never inherits from the caller: its
 /// identity variables, and the drive pass's proof of itself (a ticket session
 /// is not a pass).
-fn strip_inherited(command: &mut Command) {
+fn strip_inherited(mut command: Command) -> Command {
     for (name, _) in std::env::vars_os() {
         if is_identity_variable(&name) {
             command.env_remove(&name);
         }
     }
     command.env_remove(crate::programme::drive::PASS_ENV);
+    command
 }
 
 #[cfg(test)]
@@ -421,7 +423,7 @@ mod tests {
     }
 
     #[test]
-    fn a_launched_session_never_inherits_the_passs_proof() {
+    fn a_launched_session_never_inherits_the_pass_proof() {
         let launch = Launch {
             session: "s-1".into(),
             driver: "d-1".into(),
@@ -434,8 +436,13 @@ mod tests {
             result_file: PathBuf::from("/tmp/s-1.json"),
         };
         let launched = ClaudeCode::with_environment(&launch, Command::new("claude"));
+        #[cfg(unix)]
         let resumed = ClaudeCode::with_resume_environment(&resume_on(None), Command::new("claude"));
-        for command in [&launched, &resumed] {
+        #[cfg(unix)]
+        let commands = [&launched, &resumed];
+        #[cfg(not(unix))]
+        let commands = [&launched];
+        for command in commands {
             let removed = command
                 .get_envs()
                 .any(|(name, value)| name == crate::programme::drive::PASS_ENV && value.is_none());

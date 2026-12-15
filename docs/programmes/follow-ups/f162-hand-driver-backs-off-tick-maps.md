@@ -67,4 +67,5 @@ gist: on an approved or standing map, `claim` and `launch` refuse (exit 8, nothi
 - Refusal text: `relais: refused: <repo> <slug> <id>: <slug> is driven by the tick`, `nothing claimed, nothing started`, and the `pause` key to set in map.md.
 - Tickets a hand driver launched earlier keep running; `launches` and `watch` call neither command.
 - Follow-up for decisions: ADR-0092's "holds by practice" line should say it is enforced for tick-driven maps (this repository cannot amend the record from a ticket).
+- Accepted: the pass's other children (herdr viewer panes, `reap`) inherit the variable, as does anyone who exports it; a hand `claim` from such a shell passes. Follow-ups to file: strip the variable in the herdr spawn; a release-note line that a hand `claim`/`launch` on an approved or standing map now exits 8; `--help` text naming the variable.
 - Plan: docs/plans/2026-12-15-hand-driver-backs-off-tick-maps.md.
