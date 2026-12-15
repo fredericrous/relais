@@ -383,6 +383,9 @@ pub struct Entry {
     /// starts no ticket until a pass sees the map paused, which clears it.
     #[serde(default)]
     pub drift_hold: bool,
+    /// How many times a `HELD wait` answer of this event was re-run (t45).
+    #[serde(default)]
+    pub waits: u32,
 }
 
 /// A failed run of an event, kept when another run replaced it.
@@ -423,6 +426,7 @@ impl Entry {
             preview_relaunch: false,
             drift_said: false,
             drift_hold: false,
+            waits: 0,
         }
     }
 }
@@ -447,6 +451,9 @@ pub enum Decision {
     Run,
     /// Start another run: the last one failed and attempts are left.
     Retry,
+    /// Start another run: the last one answered `HELD wait` and its backoff
+    /// has passed (t45).
+    Rerun,
 }
 
 /// What is known of an entry's run.
@@ -479,6 +486,68 @@ pub fn decide(entry: Option<&Entry>, seen: &dyn Fn(&Entry) -> RunSeen) -> Decisi
         (RunState::Pending | RunState::Started, RunSeen::Failed | RunSeen::Fine)
         | (RunState::Started, RunSeen::NeverRan) => Decision::Skip,
     }
+}
+
+/// What a `HELD` answer waits on (t45).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HoldClass {
+    /// A cause that passes by itself: CI pending, a gate not posted, host
+    /// load, a release not out. The tick runs the event again.
+    Wait,
+    /// A secret, `sudo`, a physical step or a decision. A bare `HELD` reads
+    /// as this, so older answers keep their meaning.
+    Person,
+}
+
+/// The class of an answer's last line: `HELD wait: <reason>` waits, any
+/// other `HELD` line is the person's, an answer with no `HELD` line is none.
+pub fn hold_class(answer: &str) -> Option<HoldClass> {
+    let last = answer
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|line| !line.is_empty())?;
+    let last = last.trim_matches(|c| c == '`' || c == '*');
+    let rest = last.strip_prefix("HELD")?;
+    if !(rest.is_empty() || rest.starts_with(char::is_whitespace) || rest.starts_with(':')) {
+        return None;
+    }
+    let rest = rest.trim_start_matches([':', ' ', '\t']);
+    let word = rest
+        .split(|c: char| !c.is_alphanumeric())
+        .next()
+        .unwrap_or("");
+    Some(if word == "wait" {
+        HoldClass::Wait
+    } else {
+        HoldClass::Person
+    })
+}
+
+/// How many times a `HELD wait` event is run again before it pages.
+pub const WAIT_RERUNS_MAX: u32 = 5;
+
+/// Seconds a `HELD wait` answer waits before its `rerun`th re-run (0 for the
+/// first): 1 h, 2 h, 4 h, 8 h, then a day.
+pub fn wait_backoff_secs(rerun: u32) -> i64 {
+    match rerun {
+        0 => 3600,
+        1 => 2 * 3600,
+        2 => 4 * 3600,
+        3 => 8 * 3600,
+        _ => DAY_SECS,
+    }
+}
+
+/// Whether a finished run's `HELD wait` answer is due another run at `now`:
+/// the backoff counts from the start of the last run.
+pub fn wait_due(entry: &Entry, class: Option<HoldClass>, now: i64) -> bool {
+    wait_pending(entry, class) && now - entry.started_at >= wait_backoff_secs(entry.waits)
+}
+
+/// Whether a `HELD wait` answer still has re-runs left, so it does not page.
+pub fn wait_pending(entry: &Entry, class: Option<HoldClass>) -> bool {
+    class == Some(HoldClass::Wait) && entry.waits < WAIT_RERUNS_MAX
 }
 
 /// Whether a run that ended failed: an exit other than 0, or a result that
@@ -856,8 +925,9 @@ pub fn brief(
     let task = match (event.kind, preview_without_plan) {
         (EventKind::Done, _) => format!(
             "The session of ticket {id} reported `{}`. Fold its closure into the programme. Check on a \
-fresh fetch that its PR is merged and the ticket file on origin/main reads closed; if not, report HELD \
-with why. Then, from its final answer below and its Resolution: file each follow-up not already filed as \
+fresh fetch that its PR is merged and the ticket file on origin/main reads closed; if not, report \
+`HELD wait: <why>` when the PR is only pending (the tick runs you again later, and you then finish the \
+fold), else `HELD person: <why>`. Then, from its final answer below and its Resolution: file each follow-up not already filed as \
 a ticket (in this map when it is within the Destination, else in the follow-ups map of the repository \
 concerned), remove from `## Not yet specified` what the answer made precise, and mark out of scope what \
 is now past the Destination. Make those edits in one PR and merge it on green; `relais programme check` \
@@ -901,7 +971,10 @@ when it can continue, relaunch it: `relais programme claim {slug} {id} --session
 session continues there); when it is finished, close its ticket; \
 when it needs a secret, sudo or a physical step, or cannot succeed as written, hold it: leave the ticket \
 open and record `held: <reason>` in its `## Handoff` through a PR you merge on green, and do not retry what \
-you could not do. The pass reads a ticket still held after your run and records it.",
+you could not do. When the cause passes by itself (CI still pending, a push gate not posted, host load, a \
+duplicate ticket id on origin/main, a release not out yet), end with `HELD wait: <reason>` and change \
+nothing: the tick runs you again after a growing backoff. End with `HELD person: <reason>` for a secret, \
+sudo, a physical step or a decision. The pass reads a ticket still held after your run and records it.",
             what = if event.kind == EventKind::Held {
                 "reported HELD"
             } else {
@@ -942,6 +1015,70 @@ Event: {kind}.\n{task}{answer}\n\nEnd your final answer with one line: `DONE <PR
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_hold_line_is_wait_only_when_it_says_so() {
+        assert_eq!(
+            hold_class("x\nHELD wait: CI pending"),
+            Some(HoldClass::Wait)
+        );
+        assert_eq!(hold_class("HELD wait"), Some(HoldClass::Wait));
+        assert_eq!(hold_class("`HELD wait: load`"), Some(HoldClass::Wait));
+        assert_eq!(hold_class("HELD person: sudo"), Some(HoldClass::Person));
+        assert_eq!(hold_class("HELD"), Some(HoldClass::Person));
+        assert_eq!(hold_class("HELD needs sudo"), Some(HoldClass::Person));
+        assert_eq!(
+            hold_class("HELD waiting on a person"),
+            Some(HoldClass::Person)
+        );
+        assert_eq!(hold_class("HELDX wait: y"), None);
+        assert_eq!(hold_class("DONE none"), None);
+        assert_eq!(hold_class("HELD wait: a\nDONE 4"), None);
+        assert_eq!(hold_class(""), None);
+    }
+
+    #[test]
+    fn a_wait_hold_comes_back_after_its_growing_backoff_and_stops_at_the_limit() {
+        let secs: Vec<i64> = (0..6).map(wait_backoff_secs).collect();
+        assert_eq!(secs, [3600, 7200, 14400, 28800, 86400, 86400]);
+        let mut entry = Entry::pending("s".into(), EventKind::Held, None, 100);
+        let wait = Some(HoldClass::Wait);
+        assert!(!wait_due(&entry, wait, 100 + 3599));
+        assert!(wait_due(&entry, wait, 100 + 3600));
+        assert!(!wait_due(
+            &entry,
+            Some(HoldClass::Person),
+            100 + 10 * DAY_SECS
+        ));
+        assert!(!wait_due(&entry, None, 100 + 10 * DAY_SECS));
+        entry.waits = 4;
+        assert!(!wait_due(&entry, wait, 100 + DAY_SECS - 1));
+        assert!(wait_due(&entry, wait, 100 + DAY_SECS));
+        assert!(wait_pending(&entry, wait));
+        entry.waits = WAIT_RERUNS_MAX;
+        assert!(!wait_due(&entry, wait, 100 + 10 * DAY_SECS));
+        assert!(!wait_pending(&entry, wait));
+    }
+
+    #[test]
+    fn the_brief_tells_a_held_run_to_classify_and_a_fold_to_wait() {
+        let event = |kind| Event {
+            key: "k".into(),
+            kind,
+            ticket: Some("t1".into()),
+            detail: "HELD x".into(),
+        };
+        let said = Said {
+            answer: None,
+            preview_without_plan: None,
+            anchored: false,
+        };
+        let repo = Path::new("/r");
+        let held = brief(&event(EventKind::Held), repo, "p", "f.md", "s", &said);
+        assert!(held.contains("HELD wait: <reason>") && held.contains("HELD person: <reason>"));
+        let done = brief(&event(EventKind::Done), repo, "p", "f.md", "s", &said);
+        assert!(done.contains("HELD wait: <why>"));
+    }
+
     fn entry(state: RunState, at: i64) -> Entry {
         Entry {
             session: "s".into(),
@@ -960,6 +1097,7 @@ mod tests {
             preview_relaunch: false,
             drift_said: false,
             drift_hold: false,
+            waits: 0,
         }
     }
 
