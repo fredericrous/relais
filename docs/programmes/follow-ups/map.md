@@ -265,6 +265,13 @@ ticket here until it is resolved or moved into a programme of its own.
   Requiring it (and whether `test` and `msrv` join) is the person's settings
   change, filed as f181. The fold renumbered that ticket from f180, which
   f164's test gap already used.
+- [f182](f182-enable-trials-for-budget-recount.md) (2026-12-15, open, hitl):
+  whether this machine enables `[trials]`, which spends budget. The
+  `~/.config/relais` file has no such section, so t25's trial-based measures
+  have no data. The person's call.
+- [f183](f183-recount-budget-stops-after-first-trial.md) (2026-12-15, open,
+  blocked by f182): re-run blue-factory t25's four counts after the first trial
+  that stops on its budget.
 
 ## Handoff
 
