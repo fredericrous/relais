@@ -19,3 +19,8 @@ recording one for a root run, or lets a failed placement write fail the run.
 ## Verification
 
 - `cargo test -p relais --lib runner::tests::placement`: 3 passed.
+- Mutation checks, each reverted: a panic on a failed write in
+  `record_placement` fails `a_failed_placement_write_does_not_fail_the_run`;
+  a `record_placement` call in preflight's child arm fails
+  `a_package_run_records_no_place_of_its_own`.
+- All three tests skip on non-unix, where no load average is read.

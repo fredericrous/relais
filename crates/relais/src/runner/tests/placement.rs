@@ -91,6 +91,9 @@ fn a_package_run_records_no_place_of_its_own() {
 
 #[test]
 fn a_failed_placement_write_does_not_fail_the_run() {
+    if !cfg!(unix) {
+        return; // no load average, so no write is attempted to fail
+    }
     let fixture = Fixture::new();
     let repo = fixture.repo_policy(vec![passing_check()], 3);
     rusqlite::Connection::open(fixture.dir.join("ledger.sqlite"))
