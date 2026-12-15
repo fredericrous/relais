@@ -8,6 +8,20 @@ missing here.
 
 ## Unreleased
 
+## v0.113.0
+
+The `work` budget and both wait budgets (`admission_wait_seconds`, `disk_wait_seconds`) are now charged on the awake clock: a host sleep consumes `total` only, and `total` stays on wall time as the end-to-end cap. A run whose laptop slept in the middle of verification no longer ends `budget_exhausted (wall_clock)` or `blocked (admission_wait_exhausted)` / `blocked (disk_low)` because of the sleep; one that sleeps past `total`'s headroom ends `budget_exhausted (total)`, exit 5 as every budget stop, and the remedy is a larger `limits.total_seconds`. `wall_clock` keeps its name and now counts awake work seconds. A `work` stop that still carries a minute or more of `suspended_ms` is a genuine exhaustion with a sleep beside it, and keeps the v0.76.0 reading (errored, "host suspended N min"). The `waiting_for_slot` event's `waited_s` stays wall time. ADR-0015 (carrying `execution.resource-budgets`) and ADR-0010 are amended.
+
+The typed rollback now counts a promoted research recipe's own budget stops
+as not accepted, and their spend counts. Two causes are counted: the attempt
+ceiling, and the work budget with a host suspend under a minute. Every other
+budget stop (spend, admission, total, repair floor, work lost to a host
+suspend of a minute or more) stays unknown, as does a stop with no stored
+cause and every stop of a revision first trialled before the cause rule.
+ADR-0006 section 3 is amended.
+
+The `programme` skill asks a grilling ticket's frontier as one proposal round in text instead of AskUserQuestion dialogs (decisions ADR-0112, `work.person-decisions`): reversible, taste-free questions are decided and listed under Decided; the rest are numbered by impact with a `Why not` line; replies are `ok`, `3b`, `ok up to 3` or free text, read back in one line; answers are tagged `accepted`/`chosen`, and Decided items keep `decided-by: agent`. Charting drafts the Destination for the person to edit.
+
 ## v0.112.0
 
 A `prog/<slug>/<id>` branch merged into the default branch by a merge commit no longer holds its open ticket: `relais programme frontier` lists the ticket as ready again once the branch has no claim. relais tells it from a fresh claim by where its tip sits: a merged branch's tip is on the default branch but off its first-parent history, a fresh claim's tip is on it. A branch merged by fast-forward still reads as a fresh claim, since git alone cannot tell the two apart; once its work has landed, release it with `git push origin --delete prog/<slug>/<id>` and `git branch -d prog/<slug>/<id>`.
