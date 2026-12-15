@@ -548,6 +548,31 @@ fn parked_heads(
         .collect()
 }
 
+/// The heads that may be stranded (t46), and the stranded keys on record that
+/// a failed branch listing must not let `settle` prune: the next good pass
+/// would make a second event for the same head. A listing that fails parks
+/// nothing and says so on stderr; the pass goes on.
+fn read_parked(
+    gate: &relais::programme::gitgate::Gate,
+    slug: &str,
+    loaded: &relais::programme::load::Programme,
+    events: &Store,
+) -> (Vec<RefHead>, BTreeSet<String>) {
+    match loaded.branch_heads(gate) {
+        Ok(heads) => (parked_heads(heads, &loaded.tickets), BTreeSet::new()),
+        Err(error) => {
+            eprintln!("relais: {slug}: could not read the branches: {error}; stranded tickets skipped this pass");
+            let kept = events
+                .events
+                .keys()
+                .filter(|key| key.starts_with(drive::STRANDED_PREFIX))
+                .cloned()
+                .collect();
+            (Vec::new(), kept)
+        }
+    }
+}
+
 fn pass(
     gate: &relais::programme::gitgate::Gate,
     slug: &str,
@@ -620,27 +645,7 @@ fn pass(
     let (probe, floor) = disk;
     let disk_low =
         relais::programme::disk_floor::check(probe, &[state_dir.clone(), repo_dir.clone()], floor);
-    // Open tickets whose branch outlived its session (t46). A branch that
-    // cannot be read parks nothing: the pass goes on without the event.
-    let (parked, branches_unread) = match loaded.branch_heads(gate) {
-        Ok(heads) => (parked_heads(heads, &loaded.tickets), false),
-        Err(error) => {
-            eprintln!("relais: {slug}: could not read the branches: {error}");
-            (Vec::new(), true)
-        }
-    };
-    // A branch list that failed must not prune the stranded entries on record:
-    // the next good pass would make a second event for the same head.
-    let kept_stranded: BTreeSet<String> = if branches_unread {
-        events
-            .events
-            .keys()
-            .filter(|key| key.starts_with(drive::STRANDED_PREFIX))
-            .cloned()
-            .collect()
-    } else {
-        BTreeSet::new()
-    };
+    let (parked, kept_stranded) = read_parked(gate, slug, &loaded, &events);
     let mut pass = Pass {
         gate,
         repo: state.repo.clone(),
