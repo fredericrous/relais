@@ -15,3 +15,9 @@ change to what `wait` prints.
    `SessionResult` into `ended_session`.
 2. Verify with `cargo check` and the `launches` tests.
 3. Close the ticket with a Resolution.
+
+## Verification
+
+- `cargo check -p relais`: clean.
+- `cargo test -p relais --bin relais programme`: 79 passed, 0 failed.
+- `wait_command` is 99 lines (limit 100).
