@@ -431,6 +431,12 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
             rules::log_path(&watch_dir).display()
         );
     }
+    // Best effort and never the tick's exit code: herdr only shows work.
+    relais::programme::herdr::sweep(
+        &watch_dir,
+        &relais::programme::launch::record::launches_dir(&state_dir),
+        now_unix(),
+    );
     Ok(if failed {
         CliOutcome::OperationalFailure
     } else {

@@ -895,6 +895,52 @@ fn launches_reads_a_detached_sessions_last_tool_call_from_its_transcript() {
     }
 }
 
+#[test]
+fn launches_prints_the_end_line_and_resume_command_after_the_follower_ended() {
+    let world = World::new("follower-end");
+    world.claim("t2", DRIVER);
+    world.result("DONE https://example.com/pull/11", false);
+    let out = world.launch(&[], &[]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let session = session_of(&world.argv());
+    let followed = world
+        .command(&["follow", &session, "--cwd", "/work/tree"])
+        .env_remove("HERDR_PANE_ID")
+        .output()
+        .expect("relais runs");
+    assert_eq!(
+        followed.status.code(),
+        Some(0),
+        "{}",
+        text(&followed.stderr)
+    );
+    let shown = text(&followed.stdout);
+    assert!(
+        shown.contains("DONE https://example.com/pull/11"),
+        "{shown}"
+    );
+    let resume = format!("cd /work/tree && claude --resume {session}");
+    assert!(shown.contains(&resume), "{shown}");
+    let repo = world.repo();
+    let listed = world
+        .command(&[
+            "launches",
+            "p",
+            "--dir",
+            repo.to_str().expect("utf8"),
+            "--no-fetch",
+            "--driver",
+            DRIVER,
+        ])
+        .output()
+        .expect("relais runs");
+    assert_eq!(listed.status.code(), Some(0), "{}", text(&listed.stderr));
+    let row = text(&listed.stdout);
+    assert!(row.contains("DONE https://example.com/pull/11"), "{row}");
+    assert!(row.contains(&resume), "{row}");
+    assert_eq!(row.trim_end().split('\t').count(), 4, "{row}");
+}
+
 fn repo_real(world: &World) -> String {
     std::fs::canonicalize(world.repo())
         .expect("repo")

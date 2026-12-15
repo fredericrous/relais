@@ -115,6 +115,23 @@ pub fn exit_path(launches: &Path, session: &str) -> PathBuf {
     launches.join(format!("{session}.exit"))
 }
 
+/// `<launches>/<session>.end`: the end line and the resume command the
+/// follower wrote when the session ended, one per line, for `launches` to
+/// print once the pane that showed them is closed.
+pub fn end_path(launches: &Path, session: &str) -> PathBuf {
+    launches.join(format!("{session}.end"))
+}
+
+/// The end line and the resume command of an ended session, when its
+/// follower wrote them.
+pub fn read_end(launches: &Path, session: &str) -> Option<(String, String)> {
+    let text = std::fs::read_to_string(end_path(launches, session)).ok()?;
+    let mut lines = text.lines();
+    let end = lines.next()?.to_string();
+    let resume = lines.next()?.to_string();
+    Some((end, resume))
+}
+
 /// The exit status in an exit file, once written.
 pub fn read_exit(path: &Path) -> Option<i32> {
     std::fs::read_to_string(path).ok()?.trim().parse().ok()
@@ -278,6 +295,7 @@ pub fn remove(launches: &Path, session: &str) -> io::Result<()> {
         result_path(launches, session),
         err_path(launches, session),
         exit_path(launches, session),
+        end_path(launches, session),
         record_path(launches, session),
     ] {
         match std::fs::remove_file(&path) {

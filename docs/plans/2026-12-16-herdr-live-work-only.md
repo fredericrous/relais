@@ -41,7 +41,7 @@ session leaves nothing.
 
 ## Phases
 
-- [ ] Phase 1 — close and sweep helpers: `crates/relais/src/programme/herdr.rs`.
+- [x] Phase 1 — close and sweep helpers: `crates/relais/src/programme/herdr.rs`.
   `close_up` lists first, then closes pane, tab and space outermost-last
   with a "not found" close counting as success. `reap` closes `[ended]`
   panes and any ticket pane whose launch record says its session is dead
@@ -53,7 +53,7 @@ session leaves nothing.
   `Perso` space stays). At most 8 closes per pass, so the shared `Cli`
   time budget holds and the backlog drains over ticks. Drop the
   `ENDED_CAP` logic in `split_pane`; `open` does not call `reap`.
-- [ ] Phase 2 — follower closes itself: `crates/relais/src/cli/programme/follow.rs`,
+- [x] Phase 2 — follower closes itself: `crates/relais/src/cli/programme/follow.rs`,
   `crates/relais/src/cli/programme/launch.rs`. The end line and the
   `cd … && claude --resume` line are first written to the launch record,
   and `relais programme launches <slug>` prints both (a test asserts it):
@@ -64,7 +64,7 @@ session leaves nothing.
   and logs any `note_cause`. Done and held close alike. Best effort: a
   failed spawn falls back to the `[ended]` rename; the follower's exit
   code is unchanged.
-- [ ] Phase 3 — tick sweep and docs: `crates/relais/src/programme/mod.rs`,
+- [x] Phase 3 — tick sweep and docs: `crates/relais/src/programme/mod.rs`,
   `CHANGELOG.md`. The tick calls `reap` once per tick behind the skip
   stamp; idempotent closes only, an unreachable herdr never changes the
   tick's exit code, and one watch-log line gives closed and failed counts.

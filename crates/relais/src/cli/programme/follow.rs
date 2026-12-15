@@ -134,7 +134,7 @@ pub(crate) fn follow_command(session_id: &str, cwd: Option<&Path>) -> Result<Cli
             greenlift_core::procs::stdout_is_regular_file(),
         ));
     }
-    mark_ended(&ticket);
+    close_when_ended(&ticket);
     Ok(CliOutcome::Accepted)
 }
 
@@ -191,15 +191,75 @@ fn pump(
         }
         std::thread::sleep(POLL);
     }
-    say(out, &end_line(launches, session_id))?;
+    let end = end_line(launches, session_id);
+    let resume = resume_line(cwd, session_id);
+    // The pane closes after this: the launch's files keep what it showed.
+    // A failure is dropped, the pane still shows both lines.
+    let _ = std::fs::write(
+        record::end_path(launches, session_id),
+        format!("{}\n{}\n", end.replace(['\n', '\r'], " "), resume),
+    );
+    say(out, &end)?;
+    say(out, &resume)
+}
+
+/// The command that continues the session where it ran.
+fn resume_line(cwd: Option<&Path>, session_id: &str) -> String {
     let dir = cwd.map_or_else(|| ".".to_string(), |dir| dir.to_string_lossy().into_owned());
-    say(
-        out,
-        &format!(
-            "cd {} && claude --resume {session_id}",
-            super::shell_quote(&dir)
-        ),
+    format!(
+        "cd {} && claude --resume {session_id}",
+        super::shell_quote(&dir)
     )
+}
+
+/// The pane this follower runs in is closed once its session ended. Closing
+/// it sends this process SIGHUP, so a detached helper does it: a new session
+/// of its own, stdio null. When the helper cannot be started the pane is
+/// renamed `<ticket> [ended]` instead, and the tick's sweep closes it.
+fn close_when_ended(ticket: &str) {
+    let Ok(pane) = std::env::var("HERDR_PANE_ID") else {
+        return;
+    };
+    if herdr::disabled() {
+        return;
+    }
+    if spawn_closer(&pane).is_err() {
+        mark_ended(ticket);
+    }
+}
+
+fn spawn_closer(pane: &str) -> std::io::Result<()> {
+    let exe = std::env::current_exe()?;
+    let mut command = std::process::Command::new(exe);
+    command
+        .args(["programme", "close-pane", pane])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    // setsid(2) in pre_exec: the helper outlives the pane's hangup.
+    greenlift_core::procs::own_session(command)
+        .spawn()
+        .map(drop)
+}
+
+/// `relais programme close-pane <pane>` (hidden): what the detached helper
+/// runs. A failure is one line in the watch log, never an exit status
+/// anyone reads.
+pub(crate) fn close_pane_command(pane: &str) -> Result<CliOutcome, CliError> {
+    let Some(cli) = herdr::Cli::from_environment() else {
+        return Ok(CliOutcome::Accepted);
+    };
+    if let Err(cause) = herdr::close_up(&cli, pane) {
+        let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
+        let now = super::now_unix();
+        herdr::note_cause(
+            &relais::programme::watch::resume::watch_dir(&state_dir),
+            &cause,
+            now,
+            herdr::SKIP_WINDOW,
+        );
+    }
+    Ok(CliOutcome::Accepted)
 }
 
 /// Renames the pane this follower runs in, so the next launch can count and

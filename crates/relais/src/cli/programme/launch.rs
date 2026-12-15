@@ -792,9 +792,7 @@ fn open_pane_for(
         herdr::note_cause(watch_dir, "herdr is not installed", now, herdr::SKIP_WINDOW);
         return;
     };
-    let open = |tab: &str, pane: &str, command: &str| {
-        herdr::open(&cli, tab, pane, command, herdr::ENDED_CAP)
-    };
+    let open = |tab: &str, pane: &str, command: &str| herdr::open(&cli, tab, pane, command);
     let waiting = herdr::take_pending(watch_dir, now);
     let mut cause = match &exe {
         Ok(exe) => open(tab, pane, &command(&exe.to_string_lossy())).err(),
