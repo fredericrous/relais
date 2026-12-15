@@ -17,12 +17,7 @@ pub(super) fn record_placement(
         .and_then(|(load5, ncpu)| greenlift_ledger::Placement::decide(load5, ncpu, false));
     let Some(placement) = decided else {
         if cfg!(unix) {
-            let missing = if load5.is_none() {
-                "load average"
-            } else {
-                "cpu count"
-            };
-            eprintln!("relais: placement not recorded: {missing} unreadable; run continues");
+            eprintln!("{}", unreadable_notice(load5));
         }
         return;
     };
@@ -31,9 +26,27 @@ pub(super) fn record_placement(
     }
 }
 
+/// The input `Placement::decide` cannot use: the load average when it is
+/// missing, not finite or negative, else the cpu count. Asked only once
+/// `decide` has answered `None`; with both bad, the load average is named.
+fn rejected_input(load5: Option<f64>) -> &'static str {
+    let load_usable = load5.is_some_and(|load| load.is_finite() && load >= 0.0);
+    if load_usable {
+        "cpu count"
+    } else {
+        "load average"
+    }
+}
+
+/// The one stderr line for a placement that could not be decided.
+fn unreadable_notice(load5: Option<f64>) -> String {
+    let missing = rejected_input(load5);
+    format!("relais: placement not recorded: {missing} unreadable; run continues")
+}
+
 #[cfg(test)]
 mod tests {
-    use super::record_placement;
+    use super::{record_placement, rejected_input, unreadable_notice};
     use greenlift_core::ids::{RunId, TaskId};
 
     fn ledger() -> (greenlift_ledger::Ledger, RunId) {
@@ -65,5 +78,52 @@ mod tests {
         record_placement(&ledger, &run, Some(1.0), None);
         record_placement(&ledger, &run, Some(1.0), Some(0));
         assert_eq!(ledger.run_placement(&run).expect("read"), None);
+    }
+
+    #[test]
+    fn the_message_names_the_rejected_input() {
+        for load in [None, Some(f64::NAN), Some(f64::INFINITY), Some(-1.0)] {
+            assert_eq!(rejected_input(load), "load average");
+        }
+        assert_eq!(rejected_input(Some(1.0)), "cpu count");
+        assert_eq!(
+            unreadable_notice(Some(1.0)),
+            "relais: placement not recorded: cpu count unreadable; run continues"
+        );
+        assert_eq!(
+            unreadable_notice(Some(f64::NAN)),
+            "relais: placement not recorded: load average unreadable; run continues"
+        );
+    }
+
+    #[test]
+    fn the_name_agrees_with_what_decide_rejects() {
+        let loads = [
+            None,
+            Some(f64::NAN),
+            Some(f64::INFINITY),
+            Some(f64::NEG_INFINITY),
+            Some(-1.0),
+            Some(0.0),
+            Some(1.0),
+        ];
+        for load in loads {
+            for ncpu in [None, Some(0), Some(12)] {
+                let decided = load.zip(ncpu).and_then(|(load, cpus)| {
+                    greenlift_ledger::Placement::decide(load, cpus, false)
+                });
+                if decided.is_none() {
+                    let load_bad = load
+                        .map(|load| greenlift_ledger::Placement::decide(load, 12, false).is_none())
+                        .unwrap_or(true);
+                    let want = if load_bad {
+                        "load average"
+                    } else {
+                        "cpu count"
+                    };
+                    assert_eq!(rejected_input(load), want, "{load:?} {ncpu:?}");
+                }
+            }
+        }
     }
 }
