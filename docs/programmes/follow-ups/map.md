@@ -357,3 +357,8 @@ None.
 - A report-only-new-groups change to the `greenspotter-size-tree` gate
   (ADR-0089's signal, `code.size-signals`). f88 did not take it; greenspotter
   follow-up f06 records it as the person's call.
+- A configurable build limit for `greenspotter cli-probe`, or reuse of an
+  existing binary by the probe (f157). Both are greenspotter changes, past this
+  map's Destination: `greenspotter cli-probe`'s 600 s `BUILD_DEADLINE` is set in
+  greenspotter, not in `greenspotter.toml`, and the gate line is vendored from
+  its pack. Filed in greenspotter's follow-ups map, not here.
