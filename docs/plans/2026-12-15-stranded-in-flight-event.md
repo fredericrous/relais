@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/t46-stranded-in-flight-becomes-event
 repos: [relais]
 adrs: []
@@ -96,6 +96,12 @@ text), and the first live scan's count is recorded in the Resolution; above
 
 ## Phases
 
-- [ ] Phase 1 — `crates/relais/src/programme/load.rs`, `crates/relais/src/programme/drive.rs`, `crates/relais/src/cli/programme/drive.rs`: the head listing, the rule and brief, the pass step, tests.
+- [x] Phase 1 — `crates/relais/src/programme/load.rs`, `crates/relais/src/programme/drive.rs`, `crates/relais/src/cli/programme/drive.rs`: the head listing, the rule and brief, the pass step, tests.
+
+## Outcome
+
+Verified: `cargo test -p relais` 1585 + 197 passed (after fixing one test's expectation), clippy clean; a dry run of the built binary on the relais follow-ups map printed `stranded: 1 ticket(s) -> events`.
+
+## Implementation review
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=30d7a432e2ce -->
