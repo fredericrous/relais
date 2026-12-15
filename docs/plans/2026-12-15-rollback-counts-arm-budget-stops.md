@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/blue-factory/t33-rollback-counts-arm-budget-stops
 repos: [relais]
 adrs: [ADR-0006]
@@ -103,7 +103,7 @@ with no accepted drawn run, drop the cost comparison (Codex, round 3).
 
 ## Phases
 
-- [ ] Phase 1: one cause rule, read from the ledger, in the rollback (one
+- [x] Phase 1: one cause rule, read from the ledger, in the rollback (one
   PR). Files: `crates/greenlift-routing/src/route/candidate.rs`, `crates/greenlift-routing/src/route/mod.rs`, `crates/relais/src/runner/machine.rs`, `crates/relais/src/runner/live_trial.rs`, `crates/greenlift-routing/src/learn/cycle.rs`, `crates/greenlift-routing/src/learn/typed_rollback.rs`, `.adr/records/0006-a-change-runs-below-implementation-only-on-evidence.md`, `changes/rollback-counts-arm-budget-stops.md`. Steps:
 
 1. **Move the rule down.** In `crates/greenlift-routing/src/route/candidate.rs`
@@ -165,6 +165,31 @@ with no accepted drawn run, drop the cost comparison (Codex, round 3).
 | Whole gate | `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --check` | green |
 | Rollback note readable | render the learn note for an attempts-driven rollback at 80 columns, no colour | names the reason, the count of arm budget stops in the sample, and the next command; if it does not, add that clause to the note text |
 | Live ledger reading | `rollback_ended` read-only over the live ledger's `budget_exhausted` runs (a throwaway test binary or `sqlite3 -readonly 'file:<path>?immutable=1'` (or a copy made with `.backup`, never a bare `cp` of a WAL database), counting by `limit`; the ledger's checksum is the same before and after) | every `attempts` row and every `wall_clock` row with `suspended_ms` under a minute maps to the arm's; `wall_clock` rows without `suspended_ms` and `total` rows map to unknown; the report gives the count of each |
+
+## Observed
+
+Run before the push, 2026-12-15, on the tree reviewed below.
+
+| Check | Actual |
+| --- | --- |
+| Attempts stop moves both prongs | `cargo test -p greenlift-routing --lib rollback`: 21 passed; the attempts fixture rolls back on LowAcceptance, and the cost fixture on CostNotBelowSonnet (median 110) |
+| Admission stop moves neither | same run: no rollback for `admission` in both fixtures |
+| Work stop at the threshold | same run: `suspended_ms = 60000` no rollback; `59999` counts, and its cost reason is asserted |
+| No stored cause stays unknown | same run: `None` for a `test`-only transition and for `wall_clock` without `suspended_ms`; `Some(false)` with a later `worktree_retired` row |
+| Grandfathered revision | same run: `None` |
+| Sonnet baseline keeps budget stops unknown | same run: four accepted drawn runs plus one drawn `attempts` stop leave the median on history |
+| Evidence round trip | `cargo test -p relais --lib runner::`: 588 passed, 1 ignored, including `a_limit_reads_back_from_its_detail_as_its_own_cause` |
+| The trial rule is unchanged | same run: the `live_trial` budget table test passes; its body is unchanged (an import moved) |
+| Whole gate | clippy (both crates) and fmt pass at each commit's gate; the full `cargo test --workspace` is left to CI (the pre-commit test gate is skipped in this repository's mode) |
+| Rollback note readable | the note still reads `N of M live runs were accepted without escalation`; it does not name the arm's budget stops. Not changed here (panel decision, round 2); filed as a follow-up in the relais inbox (2026-12-15, session 55fb7a24) for the driver to make a ticket |
+| Live ledger reading | `.backup` copy of `~/.local/state/relais/ledger.sqlite`, checksum `895b92596e46838c` before and after: `attempts` 3 arm's; `wall_clock` with `suspended_ms` under a minute 5 arm's; `wall_clock` without `suspended_ms` 72 unknown (all before 2026-11-21); `total` 7 unknown; no `wall_clock` row at a minute or more |
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes, then a delta on each fix; fixed: exhaustive rule match, module doc, round-trip comment, `counters`/`decision` names; deliberate: note count (panel decision, follow-up filed).
+- code-review backend (sonnet): approve after the delta; fixed: cost reason asserted for `59999`; rejected: the cost comment is right (3 stops plus 17 accepted in the window, 2000 over 17).
+- code-review lang:rust (sonnet): approve after the delta; fixed: `State` import, `is_arms` doc; deliberate: re-exports keep the old paths (plan step 1), `work_stop_raw` writes a negative value.
+- Relais: implementation by run-662a492b4af2c-1cbc (timed out, candidate kept), verified by run-662a5737f3fd9-d433 (needs_review: missing round-trip test), revised and accepted by run-662a5d1a8079d-163b2.
 
 ## Decision log
 
