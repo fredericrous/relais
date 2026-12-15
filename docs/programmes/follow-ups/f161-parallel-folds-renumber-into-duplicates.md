@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -39,3 +39,17 @@ folds of one map, or ids that cannot collide (a per-session suffix).
 A Resolution naming the mechanism that stops two folds claiming one id, built
 and tested, with `relais programme check docs/programmes/follow-ups` exiting 0
 on main after a run of parallel folds.
+
+## Resolution
+
+gist: CI fails a pull request whose merge result with main holds two tickets of one id.
+
+A `programmes` job in CI builds relais and runs `scripts/check-programmes.sh`,
+which runs `relais programme check` on each map and fails on `id fNNN is also
+used by` problems. A pull request's checkout is its merge with main, so the
+second of two parallel folds sees the first's file and goes red instead of
+merging a duplicate; a push to main runs it as well. Seen: the script exits 0 on main; with a copy
+`f161-copy.md` added it printed `f161-...md:1: id f161 is also used by
+.../f161-copy.md; renumber to f182` and exited 1. Not built: serialising folds, or per-session
+suffixes. The gate catches a collision at the time CI runs, not a base that
+moves after the last run; a fold should rerun CI after a sibling merges.
