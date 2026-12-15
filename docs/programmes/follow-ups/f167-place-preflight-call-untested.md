@@ -30,5 +30,5 @@ Yes, a test covers it, in `runner/tests/placement.rs`, through real runs:
 `a_root_run_records_its_place_at_preflight`,
 `a_package_run_records_no_place_of_its_own` (a decomposed run's two child runs
 leave no row) and `a_failed_placement_write_does_not_fail_the_run` (an
-aborting trigger on `run_placements`; the run is still accepted). The first
-two skip on non-unix, where no load average exists. No production code changed.
+aborting trigger on `run_placements`; the run is still accepted). All three
+skip on non-unix, where no load average exists. No production code changed.
