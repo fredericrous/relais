@@ -163,8 +163,8 @@ test. The `total` message carrying suspended seconds was carried, not built.
 
 ## Implementation review
 
-- implementation-review: approve-with-changes; doc comment, plan record, tests firmed and helper shared; exit-status test deliberate.
-- code-review backend: approve-with-changes; lock-then-mark, sleep-only test, terminal asserted; follow-up ticket for ADR-0006 §1 named in the report.
-- code-review lang:rust: approve-with-changes; `suspended_ms` shares `asleep`, `SeqCst` kept as spelled, test given a real advance.
+- implementation-review: round 1 approve-with-changes (7 findings, all fixed or deliberate); delta approve.
+- code-review backend: round 1 approve-with-changes (lock-then-mark, tests firmed; ADR-0006 gap kept, deliberate); delta approve.
+- code-review lang:rust: round 1 approve-with-changes (shared `asleep`, test firmed; `SeqCst` spelling deliberate); delta approve.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=116ffb659a2f -->
