@@ -274,6 +274,14 @@ ticket here until it is resolved or moved into a programme of its own.
   herdr spawn strip is filed as f184, the release-note line as f186, the
   `--help` text as f187; ADR-0092's "holds by practice" is filed in decisions
   as f409.
+- [f165](f165-watch-reads-exit-file-for-actor.md) (2026-12-15, closed, #1075):
+  no change. The `.exit` file records when the launcher program exits, not
+  when the session does: a wrapper that starts a cluster actor and returns
+  writes status 0 at once, and a local fake that ran to the end writes the
+  same file. Freeing on status 0 would relaunch a live actor (an-t49); freeing
+  on a non-zero status risks two sessions on one ticket. An actor stays
+  `unknown` until its claim expires (8 h). A cluster-side exit signal needs a
+  wrapper contract and is filed as f190.
 
 ## Handoff
 
