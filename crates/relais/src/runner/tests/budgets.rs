@@ -319,7 +319,8 @@ fn work_stop_after(elapsed: i64, slept: i64) -> RunOutcome {
 
 #[test]
 fn a_work_stop_after_a_host_suspend_names_the_suspend() {
-    let outcome = work_stop_after(120, 120);
+    // 120 s awake, over the 100 s budget, and 120 s of sleep besides.
+    let outcome = work_stop_after(240, 120);
     let Terminal::BudgetExhausted { detail, cause } = &outcome.terminal else {
         panic!("{outcome:?}");
     };
@@ -328,6 +329,17 @@ fn a_work_stop_after_a_host_suspend_names_the_suspend() {
     };
     assert!(*suspended_ms >= 60_000, "{suspended_ms}");
     assert!(detail.contains("host suspended 2 min"), "{detail}");
+}
+
+#[test]
+fn a_host_suspend_alone_is_not_a_work_stop() {
+    // 120 s of wall time, all of it asleep: the work budget is untouched, so
+    // the run ends on its red check, not on `wall_clock`.
+    let outcome = work_stop_after(120, 120);
+    assert!(
+        matches!(&outcome.terminal, Terminal::Failed { .. }),
+        "{outcome:?}"
+    );
 }
 
 #[test]

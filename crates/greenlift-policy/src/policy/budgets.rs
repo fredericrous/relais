@@ -50,7 +50,9 @@ impl BudgetClock for WallClock {
 /// Which budget ran out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Exhausted {
-    /// `work_seconds`: ends `budget_exhausted (wall_clock)`.
+    /// `work_seconds`, charged on the awake clock (a host sleep is not
+    /// work): ends `budget_exhausted (wall_clock)`; the identifier keeps
+    /// its name.
     Work,
     /// `admission_wait_seconds`: ends `blocked (admission_wait_exhausted)`.
     AdmissionWait,
@@ -272,6 +274,12 @@ impl Budgets {
     fn charge_wait(&self, kind: WaitKind, from: Mark, bound: Bound) -> Mark {
         let now = self.mark();
         let waited = (now.at - from.at).max(0);
+        // The wait's own budget is charged on the awake clock: the host
+        // sleep inside the wait consumes `total` only. The whole wait still
+        // leaves `work` (`waited_in_work`), and its sleep is recorded in
+        // `gap_in_waits`, so work does not subtract the sleep twice.
+        let slept = (now.gap - from.gap).max(0);
+        let charged = (waited - slept).max(0);
         let mut spent = self.lock();
         match kind {
             WaitKind::Admission
@@ -283,16 +291,16 @@ impl Budgets {
                 let limit =
                     i64::try_from(self.limits.admission_wait.as_millis()).unwrap_or(i64::MAX);
                 let room = (limit - 1 - spent.admission_waited).max(0);
-                let within = waited.min(room);
+                let within = charged.min(room);
                 spent.admission_waited += within;
-                spent.admission_overrun += waited - within;
+                spent.admission_overrun += charged - within;
             }
-            WaitKind::Admission => spent.admission_waited += waited,
-            WaitKind::Disk => spent.disk_waited += waited,
+            WaitKind::Admission => spent.admission_waited += charged,
+            WaitKind::Disk => spent.disk_waited += charged,
         }
         if spent.work_started.is_some() {
             spent.waited_in_work += waited;
-            spent.gap_in_waits += (now.gap - from.gap).max(0);
+            spent.gap_in_waits += slept;
         }
         now
     }
@@ -334,14 +342,29 @@ impl Budgets {
             .saturating_sub(from_millis(now - spent.run_started))
     }
 
-    /// What remains of the work budget; all of it before work begins.
+    /// Awake time worked since `started`: the clock's elapsed time, less
+    /// the waits and base runs charged since, less the host sleep outside
+    /// them. One mark carries both readings, so a sleep landing between two
+    /// reads cannot split them; `suspended_ms` reads the same sleep.
+    fn awake_worked(spent: &Spent, started: Mark, now: Mark) -> i64 {
+        (now.at - started.at - spent.waited_in_work - Self::asleep(spent, started, now)).max(0)
+    }
+
+    /// Host sleep since `started`, outside the waits and base runs charged
+    /// since: the one reading `awake_worked` and `suspended_ms` share.
+    fn asleep(spent: &Spent, started: Mark, now: Mark) -> i64 {
+        (now.gap - started.gap - spent.gap_in_waits).max(0)
+    }
+
+    /// What remains of the work budget, charged on the awake clock; all of
+    /// it before work begins.
     pub fn work_remaining(&self) -> Duration {
-        let now = self.now();
         let spent = self.lock();
+        let now = self.mark();
         match spent.work_started {
             None => self.limits.work,
             Some(started) => {
-                let worked = (now - started.at - spent.waited_in_work).max(0);
+                let worked = Self::awake_worked(&spent, started, now);
                 let allowed = self
                     .limits
                     .work
@@ -466,13 +489,12 @@ impl Budgets {
     /// inside charged waits (already outside work), floored at 0. Zero
     /// before work begins.
     pub fn suspended_ms(&self) -> u64 {
-        let gap = self.gap();
         let spent = self.lock();
+        let now = self.mark();
         let Some(started) = spent.work_started else {
             return 0;
         };
-        let asleep = gap - started.gap - spent.gap_in_waits;
-        u64::try_from(asleep).unwrap_or(0)
+        u64::try_from(Self::asleep(&spent, started, now)).unwrap_or(0)
     }
 
     /// The budget that binds a command now: the total when it is the
@@ -487,12 +509,13 @@ impl Budgets {
         }
     }
 
-    /// Time spent working (waits excluded); zero before work begins.
+    /// Time spent working, awake (waits and host sleep excluded); zero
+    /// before work begins.
     pub fn worked(&self) -> Duration {
-        let now = self.now();
         let spent = self.lock();
+        let now = self.mark();
         spent.work_started.map_or(Duration::ZERO, |started| {
-            from_millis(now - started.at - spent.waited_in_work)
+            from_millis(Self::awake_worked(&spent, started, now))
         })
     }
 }
@@ -825,6 +848,12 @@ mod tests {
             self.continuous.fetch_add(seconds * 1000, SeqCst);
         }
 
+        /// The awake scale runs ahead of the continuous one (a clock fault).
+        fn awake_ahead(&self, seconds: i64) {
+            self.awake
+                .fetch_add(seconds * 1000, std::sync::atomic::Ordering::SeqCst);
+        }
+
         /// The wall clock is stepped (NTP): nothing else moves.
         fn step_wall(&self, seconds: i64) {
             self.wall
@@ -917,6 +946,154 @@ mod tests {
             clock.sleep(90);
         }
         assert_eq!(budgets.suspended_ms(), 0);
+    }
+
+    #[test]
+    fn a_host_sleep_does_not_spend_the_work_budget() {
+        let clock = SleepingClock::new();
+        let budgets = Budgets::start(clock.clone(), limits(100, 500, 500, 1000));
+        budgets.begin_work();
+        clock.advance(60);
+        clock.sleep(300);
+        clock.advance(30);
+        assert_eq!(budgets.work_remaining(), Duration::from_secs(10));
+        assert_eq!(budgets.worked(), Duration::from_secs(90));
+        assert_eq!(budgets.exhausted(), None);
+        clock.advance(10);
+        assert_eq!(budgets.exhausted(), Some(Exhausted::Work));
+    }
+
+    #[test]
+    fn a_host_sleep_past_the_total_ends_the_run_on_the_total() {
+        let clock = SleepingClock::new();
+        let budgets = Budgets::start(clock.clone(), limits(100, 500, 500, 200));
+        budgets.begin_work();
+        clock.advance(60);
+        clock.sleep(300);
+        assert_eq!(budgets.exhausted(), Some(Exhausted::Total));
+    }
+
+    #[test]
+    fn a_sleep_before_a_wait_in_work_is_taken_out_of_work_once() {
+        let clock = SleepingClock::new();
+        let budgets = Budgets::start(clock.clone(), limits(100, 500, 500, 5000));
+        budgets.begin_work();
+        clock.advance(10);
+        clock.sleep(200);
+        {
+            let mut wait = budgets.wait(WaitKind::Admission);
+            clock.advance(20);
+            clock.sleep(300);
+            wait.tick();
+        }
+        assert_eq!(budgets.waited(WaitKind::Admission), Duration::from_secs(20));
+        assert_eq!(budgets.worked(), Duration::from_secs(10));
+        assert_eq!(budgets.suspended_ms(), 200_000);
+    }
+
+    #[test]
+    fn a_sleep_in_a_wait_before_work_leaves_work_whole() {
+        let clock = SleepingClock::new();
+        let budgets = Budgets::start(clock.clone(), limits(100, 500, 500, 5000));
+        {
+            let mut wait = budgets.wait(WaitKind::Disk);
+            clock.advance(5);
+            clock.sleep(900);
+            wait.tick();
+        }
+        assert_eq!(budgets.waited(WaitKind::Disk), Duration::from_secs(5));
+        budgets.begin_work();
+        assert_eq!(budgets.work_remaining(), Duration::from_secs(100));
+    }
+
+    #[test]
+    fn a_sleep_in_a_base_run_is_not_taken_out_of_work_twice() {
+        let clock = SleepingClock::new();
+        let budgets = Budgets::start(clock.clone(), limits(100, 500, 500, 5000));
+        budgets.begin_work();
+        {
+            let _base = budgets.base_run();
+            clock.advance(10);
+            clock.sleep(90);
+        }
+        clock.advance(20);
+        assert_eq!(budgets.worked(), Duration::from_secs(20));
+        assert_eq!(budgets.work_remaining(), Duration::from_secs(80));
+    }
+
+    #[test]
+    fn a_sleep_in_an_admission_wait_does_not_spend_the_admission_budget() {
+        let clock = SleepingClock::new();
+        let budgets = Budgets::start(clock.clone(), limits(1000, 100, 500, 5000));
+        let mut wait = budgets.wait(WaitKind::Admission);
+        clock.sleep(300);
+        assert_eq!(wait.tick(), None, "a sleep alone never blocks");
+        assert_eq!(budgets.waited(WaitKind::Admission), Duration::ZERO);
+        clock.advance(60);
+        assert_eq!(wait.tick(), None);
+        assert_eq!(budgets.waited(WaitKind::Admission), Duration::from_secs(60));
+        clock.advance(40);
+        assert_eq!(wait.tick(), Some(Exhausted::AdmissionWait));
+    }
+
+    #[test]
+    fn a_sleep_in_a_wait_past_the_total_ends_the_run_on_the_total() {
+        let clock = SleepingClock::new();
+        let budgets = Budgets::start(clock.clone(), limits(1000, 100, 500, 200));
+        let mut wait = budgets.wait(WaitKind::Admission);
+        clock.advance(10);
+        clock.sleep(300);
+        assert_eq!(wait.tick(), Some(Exhausted::Total));
+        assert_eq!(budgets.waited(WaitKind::Admission), Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_sleep_in_a_disk_wait_does_not_spend_the_disk_budget() {
+        let clock = SleepingClock::new();
+        let budgets = Budgets::start(clock.clone(), limits(1000, 500, 100, 5000));
+        let mut wait = budgets.wait(WaitKind::Disk);
+        clock.advance(30);
+        clock.sleep(900);
+        assert_eq!(wait.tick(), None);
+        assert_eq!(budgets.waited(WaitKind::Disk), Duration::from_secs(30));
+    }
+
+    #[test]
+    fn a_sleep_in_a_moving_wait_is_not_an_overrun() {
+        let clock = SleepingClock::new();
+        let budgets = Budgets::start(clock.clone(), limits(1000, 100, 500, 5000));
+        let mut wait = budgets.moving_wait();
+        clock.advance(50);
+        clock.sleep(900);
+        wait.tick();
+        assert_eq!(budgets.overrun(), Duration::ZERO);
+        assert_eq!(budgets.waited(WaitKind::Admission), Duration::from_secs(50));
+    }
+
+    #[test]
+    fn a_wait_whose_gap_went_backwards_is_charged_whole() {
+        let clock = SleepingClock::new();
+        let budgets = Budgets::start(clock.clone(), limits(1000, 500, 500, 5000));
+        let mut wait = budgets.wait(WaitKind::Disk);
+        clock.advance(20);
+        clock.awake_ahead(5);
+        wait.tick();
+        assert_eq!(budgets.waited(WaitKind::Disk), Duration::from_secs(20));
+    }
+
+    #[test]
+    fn a_clock_with_no_awake_reading_charges_as_before() {
+        let clock = ManualClock::new();
+        let budgets = Budgets::start(clock.clone(), limits(100, 50, 50, 300));
+        budgets.begin_work();
+        clock.advance(100);
+        assert_eq!(budgets.exhausted(), Some(Exhausted::Work));
+        let waits_clock = ManualClock::new();
+        let waits = Budgets::start(waits_clock.clone(), limits(100, 50, 50, 300));
+        let mut wait = waits.wait(WaitKind::Admission);
+        waits_clock.advance(30);
+        wait.tick();
+        assert_eq!(waits.waited(WaitKind::Admission), Duration::from_secs(30));
     }
 
     #[test]
