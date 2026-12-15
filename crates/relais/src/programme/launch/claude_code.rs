@@ -77,13 +77,7 @@ impl ClaudeCode {
 
     /// `command` with the session's environment and directory.
     fn with_environment(launch: &Launch, mut command: Command) -> Command {
-        for (name, _) in std::env::vars_os() {
-            if is_identity_variable(&name) {
-                command.env_remove(&name);
-            }
-        }
-        // The pass's proof of itself stops here: a ticket session is not a pass.
-        command.env_remove(crate::programme::drive::PASS_ENV);
+        strip_inherited(&mut command);
         match &launch.budget_cap {
             Some(cap) => command.env(crate::programme::budget::CAP_ENV, cap),
             None => command.env_remove(crate::programme::budget::CAP_ENV),
@@ -178,12 +172,7 @@ impl ClaudeCode {
         let args = resume_argv(&self.program, resume);
         let files = resume.files();
         self.spawn_detached([&files[0], &files[1], &files[2]], args, |mut command| {
-            for (name, _) in std::env::vars_os() {
-                if is_identity_variable(&name) {
-                    command.env_remove(&name);
-                }
-            }
-            command.env_remove(crate::programme::drive::PASS_ENV);
+            strip_inherited(&mut command);
             command
                 .env("RELAIS_SESSION_ID", &resume.session)
                 .current_dir(&resume.cwd)
@@ -386,6 +375,18 @@ fn create_result_file(path: &Path) -> io::Result<std::fs::File> {
     options.open(path)
 }
 
+/// What a spawned or resumed session never inherits from the caller: its
+/// identity variables, and the drive pass's proof of itself (a ticket session
+/// is not a pass).
+fn strip_inherited(command: &mut Command) {
+    for (name, _) in std::env::vars_os() {
+        if is_identity_variable(&name) {
+            command.env_remove(&name);
+        }
+    }
+    command.env_remove(crate::programme::drive::PASS_ENV);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -427,7 +428,18 @@ mod tests {
             permission_mode: "auto".into(),
             result_file: PathBuf::from("/tmp/s-1.json"),
         };
+        let mut resumed = Command::new("claude");
+        strip_inherited(&mut resumed);
         let command = ClaudeCode::with_environment(&launch, Command::new("claude"));
+        for command in [&command, &resumed] {
+            let removed = command
+                .get_envs()
+                .any(|(name, value)| name == crate::programme::drive::PASS_ENV && value.is_none());
+            assert!(
+                removed,
+                "RELAIS_DRIVE_PASS must be removed from the session"
+            );
+        }
         let removed = command
             .get_envs()
             .any(|(name, value)| name == crate::programme::drive::PASS_ENV && value.is_none());
