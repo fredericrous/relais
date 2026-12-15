@@ -1,0 +1,16 @@
+greengate-provenance-v1
+commit bc55d1142c02f56ea597ed92aa373e4825d9c15e
+tree 15dba202cec2b44c51027fa89aaa4761aa5ea290
+canon b3da5a4bbb9e91af36dbb6b8a1cb28e01e823e3e
+patch 1d057f5c60f2d27f4e191ab952a415eb40c01969
+plan docs/plans/2026-12-15-transient-held-comes-back.md 5f2593fd7b8aa6bbff07ef5cdc0b077f49a9000c80041143a2138e592f09e2b0
+review reviewed a68d8dbd3bd2b7d845f74eca789cdd3aca2eb3fdc1a1fc012610c8eaf12d6492
+preview not-required
+producer greenbelay 6.31.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABALUxVfrbDXTJbabyVkWhSCUZA4u+l4R2KtYQZW/8qob
+0IWaPRAgX1yk6VhBtnQxrPL8/7XW0gh3RWU36YIQkoAA==
+-----END SSH SIGNATURE-----
