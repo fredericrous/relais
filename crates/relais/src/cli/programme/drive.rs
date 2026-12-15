@@ -19,7 +19,8 @@ use std::process::Command;
 use relais::programme::budget;
 use relais::programme::claim;
 use relais::programme::drive::{
-    self, Decision, Entry, Event, EventKind, LaunchRow, PastRun, RunSeen, RunState, Store,
+    self, Decision, Entry, Event, EventKind, HoldClass, LaunchRow, PastRun, RunSeen, RunState,
+    Store,
 };
 use relais::programme::launch::record;
 use relais::programme::launch::{self as session, ClaudeCode, Launch, Launcher};
@@ -243,6 +244,16 @@ fn run_seen(entry: &Entry, runs_dir: &Path) -> RunSeen {
     }
 }
 
+/// The class of the `HELD` line a finished event run answered, if it did (t45).
+fn hold_class_of(entry: &Entry, runs_dir: &Path) -> Option<HoldClass> {
+    if alive(entry) {
+        return None;
+    }
+    let bytes = std::fs::read(record::result_path(runs_dir, &entry.session)).ok()?;
+    let answer = session::read_result(&bytes, &entry.session).result?;
+    drive::hold_class(&answer)
+}
+
 /// Whether `settle` keeps an event's entry: a drained key (dropping it would
 /// write the same closing Handoff again), a drift hold (it lifts only on a
 /// pause, f116), a key whose launch is still on record (its event would fire
@@ -368,6 +379,15 @@ fn next_attempt(
             } else {
                 (entry.attempts + 1, earlier, entry.network_retries)
             }
+        }
+        (Some(entry), Decision::Rerun) => {
+            let mut earlier = entry.earlier.clone();
+            earlier.push(PastRun {
+                session: entry.session.clone(),
+                started_at: entry.started_at,
+                network: false,
+            });
+            (1, earlier, 0)
         }
         (Some(entry), Decision::Run | Decision::Skip) => {
             (entry.attempts, entry.earlier.clone(), entry.network_retries)
@@ -876,9 +896,17 @@ impl Pass<'_> {
     /// What to do with the event of `key`, given the store and the runs.
     fn decide(&self, key: &str) -> Decision {
         let runs_dir = self.own_dir.join("runs");
-        drive::decide(self.events.events.get(key), &|entry| {
-            run_seen(entry, &runs_dir)
-        })
+        let entry = self.events.events.get(key);
+        let decision = drive::decide(entry, &|entry| run_seen(entry, &runs_dir));
+        match entry {
+            Some(entry)
+                if decision == Decision::Skip
+                    && drive::wait_due(entry, hold_class_of(entry, &runs_dir), self.now) =>
+            {
+                Decision::Rerun
+            }
+            _ => decision,
+        }
     }
 
     /// The ready tickets: not due later, not running, not left to an
@@ -1240,6 +1268,13 @@ impl Pass<'_> {
                     event.key
                 ));
             }
+            if decision == Decision::Rerun {
+                self.report.say(format!(
+                    "event {} {}: HELD wait, running it again",
+                    event.kind.word(),
+                    event.key
+                ));
+            }
             if self.start_run(&launcher, &event, decision, &model, repo_dir)? {
                 if event.kind.small() {
                     started_done += 1;
@@ -1458,12 +1493,16 @@ impl Pass<'_> {
             RetryCost::Counted
         };
         let (attempts, earlier, network_retries) = next_attempt(previous.as_ref(), decision, cost);
+        let waits = previous.as_ref().map_or(0, |entry| {
+            entry.waits + u32::from(decision == Decision::Rerun)
+        });
         self.events.events.insert(
             event.key.clone(),
             Entry {
                 attempts,
                 earlier,
                 network_retries,
+                waits,
                 preview_relaunch: preview_key.is_some(),
                 ..Entry::pending(
                     run_session.clone(),
@@ -1559,6 +1598,7 @@ impl Pass<'_> {
         let ready: BTreeSet<&String> = self.ready.iter().collect();
         let mut changed = false;
         let mut warnings = Vec::new();
+        let runs_dir = self.own_dir.join("runs");
         for (key, entry) in &mut self.events.events {
             if alive(entry) {
                 if now - entry.started_at > drive::STALE_SECS && !entry.stale_said {
@@ -1576,8 +1616,12 @@ impl Pass<'_> {
             let Some(ticket) = entry.ticket.clone() else {
                 continue;
             };
+            // A `HELD wait` with re-runs left is not paged: the tick runs it
+            // again (t45).
+            let waiting = drive::wait_pending(entry, hold_class_of(entry, &runs_dir));
             let held = entry.state == RunState::Started
                 && !entry.emitted
+                && !waiting
                 && self.open.contains(&ticket)
                 && !self.running.contains(&ticket)
                 && !ready.contains(&ticket);
@@ -2329,6 +2373,7 @@ mod tests {
             preview_relaunch: false,
             drift_said: false,
             drift_hold: false,
+            waits: 0,
         }
     }
 
@@ -2370,6 +2415,54 @@ mod tests {
             next_attempt(Some(&last), Decision::Run, RetryCost::Counted),
             (2, Vec::new(), 1)
         );
+    }
+
+    #[test]
+    fn a_rerun_keeps_the_old_run_in_earlier_and_counts_toward_the_day() {
+        let mut last = entry(3, 5);
+        last.started_at = 50;
+        let (attempts, earlier, network) =
+            next_attempt(Some(&last), Decision::Rerun, RetryCost::Counted);
+        assert_eq!(
+            (attempts, network, earlier.len(), earlier[0].network),
+            (1, 0, 1, false)
+        );
+        let mut map = BTreeMap::new();
+        let mut next = entry(attempts, network);
+        next.earlier = earlier;
+        next.started_at = 90;
+        map.insert("k".to_string(), next);
+        assert_eq!(drive::runs_in_day(&map, 100, EventKind::Done), 2);
+    }
+
+    #[test]
+    fn a_wait_answer_reads_from_the_result_file_and_a_person_answer_does_not() {
+        let dir = std::env::temp_dir().join(format!("relais-t45-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |session: &str, answer: &str| {
+            let body = json!({"is_error": false, "session_id": session, "result": answer});
+            std::fs::write(record::result_path(&dir, session), body.to_string()).unwrap();
+        };
+        let mut waiting = entry(1, 0);
+        waiting.session = "w".into();
+        waiting.started_at = 0;
+        write("w", "checked\nHELD wait: CI pending");
+        let mut person = entry(1, 0);
+        person.session = "p".into();
+        person.started_at = 0;
+        write("p", "HELD person: sudo");
+        let day = 24 * 3600;
+        let due = |entry: &Entry, at: i64| drive::wait_due(entry, hold_class_of(entry, &dir), at);
+        assert!(!due(&waiting, 3599));
+        assert!(due(&waiting, 3600));
+        assert!(!due(&person, 100 * day));
+        waiting.waits = drive::WAIT_RERUNS_MAX;
+        assert!(!due(&waiting, 100 * day));
+        assert!(!drive::wait_pending(
+            &waiting,
+            hold_class_of(&waiting, &dir)
+        ));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

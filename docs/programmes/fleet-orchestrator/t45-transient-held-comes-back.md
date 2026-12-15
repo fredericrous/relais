@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -74,3 +74,13 @@ A merged change with tests:
 
 The Resolution gives the classification rule, the backoff, the limit, and the
 count of the store's held verdicts that each class would get.
+
+## Resolution
+
+gist: an event run ending `HELD wait: <reason>` is run again after 1 h, 2 h, 4 h, 8 h, then daily, and pages as `ticket_held` after 5 re-runs; any other `HELD` stays final.
+
+- Classification rule: the last non-blank line of the event run's answer. `HELD wait: ...` is `wait`; `HELD person: ...`, a bare `HELD` and any other `HELD` text are `person`, so older answers keep their meaning; no `HELD` line is neither.
+- Backoff: measured from the start of the last run, 1 h, 2 h, 4 h, 8 h, then 24 h. Limit: `WAIT_RERUNS_MAX = 5` re-runs; a `wait` hold still held after them pages once and stops. While re-runs are left, `ticket_held` is not appended.
+- A re-run pushes the old run into `earlier`, so it counts toward the per-day caps and the spend ceiling; it resets `attempts`. The `DONE` fold brief now asks for `HELD wait:` when the PR is only pending, and the re-run finishes the fold once it has merged. The held brief no longer says "do not retry" for a passing cause.
+- Counts over the 138 `HELD` answers in `~/.local/state/relais/drive/*/` on 2026-12-15: 0 `wait`, 138 `person`. None of them says `wait`, as the format is new; they keep their meaning. Only new answers are re-run.
+- Code: `programme/drive.rs` (`hold_class`, `wait_backoff_secs`, `wait_due`, `Decision::Rerun`, `Entry.waits`, `brief`), `cli/programme/drive.rs` (`decide`, `next_attempt`, `settle`); tests beside them.
