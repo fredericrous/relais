@@ -274,6 +274,13 @@ ticket here until it is resolved or moved into a programme of its own.
   herdr spawn strip is filed as f184, the release-note line as f186, the
   `--help` text as f187; ADR-0092's "holds by practice" is filed in decisions
   as f409.
+- [f163](f163-drift-hold-release-command.md) (2026-12-15, closed, #1074): no
+  release command. No drift hold has happened: the ledger has 0
+  `drift_contradicts` and 91 `drift_missing` (all from 2026-12-15, a thin
+  sample), and no `drive/*/events.json` has `drift_hold: true`. The hold clears
+  on the first pass that sees any `pause`, and the `HELD … no pause seen` page
+  prints the steps. Reopen (`status = "open"`) if a `drift_contradicts` with no
+  `until` ever needs a hand edit to release.
 
 ## Handoff
 
