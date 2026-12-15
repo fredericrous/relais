@@ -220,7 +220,8 @@ pub enum Limit {
         max: u32,
         last_failures: Vec<String>,
     },
-    /// The work budget; `suspended_ms` is the host's sleep within it.
+    /// The work budget, which counts awake work seconds (a host sleep is
+    /// charged to `total` only); `suspended_ms` is the host's sleep beside it.
     WallClock {
         suspended_ms: u64,
     },
