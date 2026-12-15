@@ -1408,7 +1408,7 @@ mod tests {
     /// cause its limit settles under, for every variant.
     #[test]
     fn a_limit_reads_back_from_its_detail_as_its_own_cause() {
-        let b = budget(1, None);
+        let counters = budget(1, None);
         let limits = [
             Limit::Attempts {
                 max: 3,
@@ -1440,9 +1440,9 @@ mod tests {
                 | Limit::Total
                 | Limit::RepairFloor { .. } => {}
             }
-            let d = decide(&b, Observation::LimitReached(limit.clone()));
+            let decision = decide(&counters, Observation::LimitReached(limit.clone()));
             assert_eq!(
-                greenlift_routing::route::budget_cause_of(&d.detail),
+                greenlift_routing::route::budget_cause_of(&decision.detail),
                 Some(limit.cause()),
                 "{limit:?}"
             );
