@@ -1034,6 +1034,7 @@ mod tests {
             preview_relaunch: false,
             drift_said: false,
             drift_hold: false,
+            waits: 0,
         }
     }
 
