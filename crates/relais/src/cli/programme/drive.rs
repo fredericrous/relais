@@ -23,7 +23,7 @@ use relais::programme::drive::{
 };
 use relais::programme::launch::record;
 use relais::programme::launch::{self as session, ClaudeCode, Launch, Launcher};
-use relais::programme::load::{self, Source};
+use relais::programme::load::{self, RefHead, Source};
 use relais::programme::model::{MapDoc, MapStatus};
 use relais::programme::sweep_spawn::Cadence;
 use relais::programme::Effects;
@@ -294,6 +294,8 @@ struct Pass<'a> {
     evented: BTreeSet<String>,
     /// Every launch session `launches` listed: their events stay on record.
     listed: BTreeSet<String>,
+    /// The branch heads of open, not `held:` tickets (t46).
+    parked: Vec<RefHead>,
     pending: Vec<Event>,
     ready: Vec<String>,
     /// Claims this pass holds that no session has taken over.
@@ -602,6 +604,23 @@ fn pass(
     let (probe, floor) = disk;
     let disk_low =
         relais::programme::disk_floor::check(probe, &[state_dir.clone(), repo_dir.clone()], floor);
+    // Open tickets whose branch outlived its session (t46). A branch that
+    // cannot be read parks nothing: the pass goes on without the event.
+    let parked = match loaded.branch_heads(gate) {
+        Ok(heads) => heads
+            .into_iter()
+            .filter(|head| {
+                loaded.tickets.get(&head.ticket).is_some_and(|ticket| {
+                    ticket.status == relais::programme::model::Status::Open
+                        && ticket.handoff_held.is_none()
+                })
+            })
+            .collect(),
+        Err(error) => {
+            eprintln!("relais: {slug}: could not read the branches: {error}");
+            Vec::new()
+        }
+    };
     let mut pass = Pass {
         gate,
         repo: state.repo.clone(),
@@ -624,6 +643,7 @@ fn pass(
         running: BTreeSet::new(),
         evented: BTreeSet::new(),
         listed: BTreeSet::new(),
+        parked,
         pending: Vec::new(),
         ready: Vec::new(),
         unlaunched: BTreeSet::new(),
@@ -644,6 +664,7 @@ impl Pass<'_> {
         self.promote_executed()?;
         self.read_drift()?;
         self.read_launches()?;
+        self.read_stranded();
         self.reap_closed(repo_dir);
         if let Some(low) = self.disk_low.clone() {
             // Under the floor the pass starts nothing and runs no event
@@ -871,6 +892,48 @@ impl Pass<'_> {
             }
         }
         Ok(())
+    }
+
+    /// An open ticket parked in flight with nobody on it becomes one `ended`
+    /// event per branch head (t46). Left out: a ticket with a session at
+    /// work or a live claim (`running`), a launch whose event was made or is
+    /// pending (`evented`), and a budget hold that starts again today. The
+    /// head's key stays listed while the branch stands there, so its entry
+    /// outlives the week and the same head never makes a second event.
+    fn read_stranded(&mut self) {
+        let parked = std::mem::take(&mut self.parked);
+        let before = self.pending.len();
+        for head in &parked {
+            let key = drive::stranded_key(&head.ticket, &head.tip);
+            self.listed.insert(key.clone());
+            if self.running.contains(&head.ticket)
+                || self.evented.contains(&head.ticket)
+                || self.budget.relaunch.contains(&head.ticket)
+            {
+                continue;
+            }
+            let launched = self
+                .over
+                .iter()
+                .filter(|(_, ticket, _)| *ticket == head.ticket)
+                .map(|(_, _, at)| *at)
+                .max();
+            let Some(event) = drive::stranded_event(head, launched, self.now) else {
+                continue;
+            };
+            // Whatever the answer, the ticket is the event's, not the frontier's.
+            self.evented.insert(head.ticket.clone());
+            if self.decide(&event.key) == Decision::Skip {
+                self.say_given_up(&event.key);
+            } else {
+                self.pending.push(event);
+            }
+        }
+        let made = self.pending.len() - before;
+        if made > 0 {
+            self.report
+                .say(format!("stranded: {made} ticket(s) -> events"));
+        }
     }
 
     /// What to do with the event of `key`, given the store and the runs.
@@ -2452,6 +2515,7 @@ mod tests {
             running: BTreeSet::new(),
             evented: BTreeSet::new(),
             listed: BTreeSet::new(),
+            parked: Vec::new(),
             pending: Vec::new(),
             ready: vec!["t1".to_string(), "t2".to_string()],
             unlaunched: BTreeSet::new(),
@@ -2511,6 +2575,7 @@ mod tests {
             running: BTreeSet::new(),
             evented: BTreeSet::new(),
             listed: BTreeSet::new(),
+            parked: Vec::new(),
             pending: Vec::new(),
             ready: vec!["t1".to_string(), "t2".to_string()],
             unlaunched: BTreeSet::new(),
@@ -2661,6 +2726,7 @@ mod tests {
             running: BTreeSet::new(),
             evented: BTreeSet::new(),
             listed: BTreeSet::new(),
+            parked: Vec::new(),
             pending: Vec::new(),
             ready: ready.iter().map(|id| id.to_string()).collect(),
             unlaunched: BTreeSet::new(),
@@ -2689,6 +2755,107 @@ mod tests {
             .chain((pending > 0).then(|| json!({"kind": "pending_event"})))
             .collect();
         (relais.calls.into_inner(), events, store)
+    }
+
+    fn parked(ticket: &str, tip: &str, merged: bool, at: i64) -> RefHead {
+        RefHead {
+            ticket: ticket.into(),
+            tip: tip.into(),
+            committed_unix: at,
+            merged,
+        }
+    }
+
+    /// One `read_stranded` over `heads`, with t2 running and t3 evented, at
+    /// day 10; returns the pending event keys, the evented tickets and the
+    /// store the pass held.
+    fn stranded_pass(
+        heads: Vec<RefHead>,
+        store: Store,
+        lines: &mut Vec<String>,
+    ) -> (Vec<String>, BTreeSet<String>, BTreeSet<String>) {
+        let temp = greenlift_core::test_support::short_temp_dir("stranded");
+        let state = temp.to_path_buf();
+        let relais = Recording {
+            launches: "[]".to_string(),
+            calls: RefCell::new(Vec::new()),
+        };
+        let interrupted = || false;
+        let mut report = Report::default();
+        let gate = relais::programme::gitgate::Gate::new(1);
+        let mut pass = Pass {
+            gate: &gate,
+            repo: "alpha".to_string(),
+            slug: "p",
+            dry_run: false,
+            relais: &relais,
+            interrupted: &interrupted,
+            state_dir: state.clone(),
+            own_dir: state.join("own"),
+            store_path: state.join("events.json"),
+            events: store,
+            pass_session: "pass".to_string(),
+            dir_arg: "d".to_string(),
+            now: 10 * 86_400,
+            open: ["t1", "t2", "t3", "t4"].map(str::to_string).into(),
+            closed: BTreeSet::new(),
+            titles: BTreeMap::new(),
+            status: Some(MapStatus::Approved),
+            anchored: false,
+            running: ["t2".to_string()].into(),
+            evented: ["t3".to_string()].into(),
+            listed: BTreeSet::new(),
+            parked: heads,
+            pending: Vec::new(),
+            ready: Vec::new(),
+            unlaunched: BTreeSet::new(),
+            over: Vec::new(),
+            done: BTreeSet::new(),
+            launched: 0,
+            disk_low: None,
+            budget: PassBudget::default(),
+            report: &mut report,
+        };
+        pass.read_stranded();
+        let keys = pass.pending.iter().map(|event| event.key.clone()).collect();
+        let (evented, listed) = (pass.evented.clone(), pass.listed.clone());
+        *lines = pass.report.lines.clone();
+        (keys, evented, listed)
+    }
+
+    #[test]
+    fn a_stranded_branch_makes_one_event_and_its_ticket_leaves_the_frontier() {
+        let old = 5 * 86_400;
+        let heads = vec![
+            parked("t1", "aaa", false, old),
+            parked("t2", "bbb", false, old), // a session runs it
+            parked("t3", "ccc", false, old), // an event already holds it
+            parked("t4", "ddd", true, old),  // merged, ticket still open
+            parked("t1", "eee", false, 10 * 86_400 - 60), // recent: none
+        ];
+        let mut lines = Vec::new();
+        let (keys, evented, listed) = stranded_pass(heads, Store::default(), &mut lines);
+        assert_eq!(lines, ["stranded: 2 ticket(s) -> events"]);
+        assert_eq!(keys, ["stranded:t1:aaa", "stranded:t4:ddd"]);
+        assert!(evented.contains("t1") && evented.contains("t4"));
+        // Every head stays listed, so its entry outlives the week.
+        assert!(listed.contains("stranded:t3:ccc") && listed.contains("stranded:t1:eee"));
+    }
+
+    #[test]
+    fn the_same_head_makes_no_second_event_once_its_run_is_on_record() {
+        let mut store = Store::default();
+        let mut entry = entry(drive::MAX_ATTEMPTS, 0);
+        entry.kind = EventKind::Ended;
+        entry.ticket = Some("t1".into());
+        store.events.insert("stranded:t1:aaa".into(), entry);
+        let mut lines = Vec::new();
+        let (keys, evented, _) =
+            stranded_pass(vec![parked("t1", "aaa", false, 86_400)], store, &mut lines);
+        // The given-up line is the only one: no new `stranded:` summary.
+        assert!(lines.iter().all(|line| !line.starts_with("stranded:")));
+        assert!(keys.is_empty());
+        assert!(evented.contains("t1"), "the ticket still is the event's");
     }
 
     /// The calls one `steps` run makes with the disk `low` or not, and why
@@ -2728,6 +2895,7 @@ mod tests {
             running: BTreeSet::new(),
             evented: BTreeSet::new(),
             listed: BTreeSet::new(),
+            parked: Vec::new(),
             pending: Vec::new(),
             ready: Vec::new(),
             unlaunched: BTreeSet::new(),
@@ -2830,6 +2998,7 @@ mod tests {
             running: BTreeSet::new(),
             evented: BTreeSet::new(),
             listed: BTreeSet::new(),
+            parked: Vec::new(),
             pending: Vec::new(),
             ready: Vec::new(),
             unlaunched: BTreeSet::new(),
@@ -3019,6 +3188,7 @@ mod tests {
             running: BTreeSet::new(),
             evented: BTreeSet::new(),
             listed: BTreeSet::new(),
+            parked: Vec::new(),
             pending: Vec::new(),
             ready: Vec::new(),
             unlaunched: BTreeSet::new(),

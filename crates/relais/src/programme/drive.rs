@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use greenlift_core::fsutil::write_atomic_with_mode;
 use serde::{Deserialize, Serialize};
 
-use super::load::BranchPlan;
+use super::load::{BranchPlan, RefHead};
 
 /// The environment variable that names the model for a clean `DONE`.
 pub const SMALL_MODEL_ENV: &str = "RELAIS_DRIVE_SMALL_MODEL";
@@ -188,6 +188,51 @@ impl LaunchRow {
             detail,
         })
     }
+}
+
+/// An open ticket whose branch nobody works for this long, with no live
+/// claim, becomes an `ended` event (t46).
+pub const STRANDED_SECS: i64 = DAY_SECS;
+/// The key prefix of a stranded ticket's event; the branch head follows, so a
+/// head makes one event for good.
+pub const STRANDED_PREFIX: &str = "stranded:";
+/// The detail of a stranded event whose branch is already merged.
+pub const STRANDED_MERGED: &str = "merged";
+
+impl Event {
+    /// Whether the event is a stranded ticket's, not a launch's end.
+    pub fn stranded(&self) -> bool {
+        self.key.starts_with(STRANDED_PREFIX)
+    }
+}
+
+/// The event of an open ticket parked in flight with nobody on it (t46), if
+/// it makes one: `head` is its branch's newest head, `launched_at` its newest
+/// launch's start. The caller has ruled out a live claim, a running session,
+/// a launch whose own event exists and a `held:` Handoff. The newest of the branch
+/// commit and the launch must be over a day old; merged work is briefed as
+/// "close the ticket or say why not".
+pub fn stranded_event(head: &RefHead, launched_at: Option<i64>, now: i64) -> Option<Event> {
+    let newest = launched_at.map_or(head.committed_unix, |at| at.max(head.committed_unix));
+    let idle = now.saturating_sub(newest);
+    if idle <= STRANDED_SECS {
+        return None;
+    }
+    Some(Event {
+        key: stranded_key(&head.ticket, &head.tip),
+        kind: EventKind::Ended,
+        ticket: Some(head.ticket.clone()),
+        detail: if head.merged {
+            STRANDED_MERGED.to_string()
+        } else {
+            format!("idle {}h", idle / 3600)
+        },
+    })
+}
+
+/// The key of the stranded event of `ticket` at branch head `tip`.
+pub fn stranded_key(ticket: &str, tip: &str) -> String {
+    format!("{STRANDED_PREFIX}{ticket}:{tip}")
 }
 
 /// Whether a `HELD` reason names a preview (ADR-0098): it contains
@@ -831,6 +876,24 @@ not hold for a preview). Hold it only when its report or its branch shows anothe
 secret, sudo or a physical step.",
             detail = event.detail,
         ),
+        (EventKind::Ended, _) if event.stranded() && event.detail == STRANDED_MERGED => format!(
+            "Ticket {id} is open, but its branch prog/{slug}/{id} is already merged into origin's default \
+branch and no session works it. Read the branch and its PR: when the work is done, close the ticket \
+(Resolution with a `gist:` line, `status = \"closed\"`) through a PR you merge on green; when the ticket \
+still has work, relaunch it: `relais programme claim {slug} {id} --session {session}` then \
+`relais programme launch {slug} {id} --driver {session} --detach`; or say why it stays open: record \
+`held: <reason>` in its `## Handoff` through a PR you merge on green.",
+        ),
+        (EventKind::Ended, _) if event.stranded() => format!(
+            "Ticket {id} is open and its branch prog/{slug}/{id} was parked ({detail} with no commit or \
+launch) with no live claim and no session on it. Read the branch and its PR, then decide: when it can \
+continue, relaunch it: `relais programme claim {slug} {id} --session {session}` then \
+`relais programme launch {slug} {id} --driver {session} --detach` (its branch holds the work); when it is \
+finished, close its ticket; when it needs a secret, sudo or a physical step, or cannot succeed as \
+written, hold it: leave the ticket open and record `held: <reason>` in its `## Handoff` through a PR \
+you merge on green. The pass reads a ticket still held after your run and records it.",
+            detail = event.detail,
+        ),
         (EventKind::Held | EventKind::Ended, _) => format!(
             "The session of ticket {id} {what}: {detail}. Read its branch prog/{slug}/{id} and its PR, then decide: \
 when it can continue, relaunch it: `relais programme claim {slug} {id} --session {session}` then \
@@ -959,6 +1022,59 @@ mod tests {
         assert_eq!(ended.event(true).unwrap().detail, "no report");
         assert!(held.event(false).is_none());
         assert!(ended.event(false).is_none());
+    }
+
+    fn head(merged: bool, committed_unix: i64) -> RefHead {
+        RefHead {
+            ticket: "t1".into(),
+            tip: "abc123".into(),
+            committed_unix,
+            merged,
+        }
+    }
+
+    #[test]
+    fn a_branch_idle_over_a_day_makes_one_ended_event_keyed_by_its_head() {
+        let now = 10 * DAY_SECS;
+        let event = stranded_event(&head(false, now - DAY_SECS - 1), None, now).unwrap();
+        assert_eq!(event.kind, EventKind::Ended);
+        assert_eq!(event.key, "stranded:t1:abc123");
+        assert_eq!(event.ticket.as_deref(), Some("t1"));
+        assert!(event.stranded());
+        assert_eq!(event.detail, "idle 24h");
+        // The same head makes the same key; a new head makes another.
+        let moved = RefHead {
+            tip: "def456".into(),
+            ..head(false, now - 2 * DAY_SECS)
+        };
+        assert_ne!(stranded_event(&moved, None, now).unwrap().key, event.key);
+    }
+
+    #[test]
+    fn a_fresh_branch_or_a_recent_launch_makes_no_event() {
+        let now = 10 * DAY_SECS;
+        assert!(stranded_event(&head(false, now - DAY_SECS), None, now).is_none());
+        let old = head(false, now - 5 * DAY_SECS);
+        assert!(stranded_event(&old, Some(now - 3600), now).is_none());
+        assert!(stranded_event(&old, Some(now - 3 * DAY_SECS), now).is_some());
+    }
+
+    #[test]
+    fn a_merged_branch_is_briefed_as_close_the_ticket_or_say_why_not() {
+        let now = 10 * DAY_SECS;
+        let said = Said {
+            answer: None,
+            preview_without_plan: None,
+            anchored: false,
+        };
+        let merged = stranded_event(&head(true, now - 2 * DAY_SECS), None, now).unwrap();
+        let text = brief(&merged, Path::new("/r"), "prog", "t1.md", "s", &said);
+        assert!(text.contains("already merged"), "{text}");
+        assert!(text.contains("close the ticket"), "{text}");
+        let idle = stranded_event(&head(false, now - 2 * DAY_SECS), None, now).unwrap();
+        let text = brief(&idle, Path::new("/r"), "prog", "t1.md", "s", &said);
+        assert!(text.contains("was parked"), "{text}");
+        assert!(!text.contains("already merged"), "{text}");
     }
 
     #[test]
