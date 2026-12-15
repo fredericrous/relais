@@ -337,7 +337,7 @@ fn a_host_suspend_alone_is_not_a_work_stop() {
     // the run ends on its red check, not on `wall_clock`.
     let outcome = work_stop_after(120, 120);
     assert!(
-        !matches!(&outcome.terminal, Terminal::BudgetExhausted { .. }),
+        matches!(&outcome.terminal, Terminal::Failed { .. }),
         "{outcome:?}"
     );
 }

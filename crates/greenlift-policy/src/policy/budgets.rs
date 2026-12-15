@@ -347,15 +347,20 @@ impl Budgets {
     /// them. One mark carries both readings, so a sleep landing between two
     /// reads cannot split them; `suspended_ms` reads the same sleep.
     fn awake_worked(spent: &Spent, started: Mark, now: Mark) -> i64 {
-        let asleep = (now.gap - started.gap - spent.gap_in_waits).max(0);
-        (now.at - started.at - spent.waited_in_work - asleep).max(0)
+        (now.at - started.at - spent.waited_in_work - Self::asleep(spent, started, now)).max(0)
+    }
+
+    /// Host sleep since `started`, outside the waits and base runs charged
+    /// since: the one reading `awake_worked` and `suspended_ms` share.
+    fn asleep(spent: &Spent, started: Mark, now: Mark) -> i64 {
+        (now.gap - started.gap - spent.gap_in_waits).max(0)
     }
 
     /// What remains of the work budget, charged on the awake clock; all of
     /// it before work begins.
     pub fn work_remaining(&self) -> Duration {
-        let now = self.mark();
         let spent = self.lock();
+        let now = self.mark();
         match spent.work_started {
             None => self.limits.work,
             Some(started) => {
@@ -484,13 +489,12 @@ impl Budgets {
     /// inside charged waits (already outside work), floored at 0. Zero
     /// before work begins.
     pub fn suspended_ms(&self) -> u64 {
-        let gap = self.gap();
         let spent = self.lock();
+        let now = self.mark();
         let Some(started) = spent.work_started else {
             return 0;
         };
-        let asleep = gap - started.gap - spent.gap_in_waits;
-        u64::try_from(asleep).unwrap_or(0)
+        u64::try_from(Self::asleep(&spent, started, now)).unwrap_or(0)
     }
 
     /// The budget that binds a command now: the total when it is the
@@ -508,8 +512,8 @@ impl Budgets {
     /// Time spent working, awake (waits and host sleep excluded); zero
     /// before work begins.
     pub fn worked(&self) -> Duration {
-        let now = self.mark();
         let spent = self.lock();
+        let now = self.mark();
         spent.work_started.map_or(Duration::ZERO, |started| {
             from_millis(Self::awake_worked(&spent, started, now))
         })
@@ -1022,9 +1026,11 @@ mod tests {
         let clock = SleepingClock::new();
         let budgets = Budgets::start(clock.clone(), limits(1000, 100, 500, 5000));
         let mut wait = budgets.wait(WaitKind::Admission);
-        clock.advance(60);
         clock.sleep(300);
         assert_eq!(wait.tick(), None, "a sleep alone never blocks");
+        assert_eq!(budgets.waited(WaitKind::Admission), Duration::ZERO);
+        clock.advance(60);
+        assert_eq!(wait.tick(), None);
         assert_eq!(budgets.waited(WaitKind::Admission), Duration::from_secs(60));
         clock.advance(40);
         assert_eq!(wait.tick(), Some(Exhausted::AdmissionWait));
@@ -1082,10 +1088,12 @@ mod tests {
         budgets.begin_work();
         clock.advance(100);
         assert_eq!(budgets.exhausted(), Some(Exhausted::Work));
-        let waits = Budgets::start(ManualClock::new(), limits(100, 50, 50, 300));
+        let waits_clock = ManualClock::new();
+        let waits = Budgets::start(waits_clock.clone(), limits(100, 50, 50, 300));
         let mut wait = waits.wait(WaitKind::Admission);
+        waits_clock.advance(30);
         wait.tick();
-        assert_eq!(waits.waited(WaitKind::Admission), Duration::ZERO);
+        assert_eq!(waits.waited(WaitKind::Admission), Duration::from_secs(30));
     }
 
     #[test]
