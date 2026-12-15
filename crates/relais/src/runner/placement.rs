@@ -109,12 +109,12 @@ mod tests {
         ];
         for load in loads {
             for ncpu in [None, Some(0), Some(12)] {
-                let decided = load
-                    .zip(ncpu)
-                    .and_then(|(l, n)| greenlift_ledger::Placement::decide(l, n, false));
+                let decided = load.zip(ncpu).and_then(|(load, cpus)| {
+                    greenlift_ledger::Placement::decide(load, cpus, false)
+                });
                 if decided.is_none() {
                     let load_bad = load
-                        .map(|l| greenlift_ledger::Placement::decide(l, 12, false).is_none())
+                        .map(|load| greenlift_ledger::Placement::decide(load, 12, false).is_none())
                         .unwrap_or(true);
                     let want = if load_bad {
                         "load average"
