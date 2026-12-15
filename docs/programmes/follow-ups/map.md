@@ -274,6 +274,10 @@ ticket here until it is resolved or moved into a programme of its own.
   herdr spawn strip is filed as f184, the release-note line as f186, the
   `--help` text as f187; ADR-0092's "holds by practice" is filed in decisions
   as f409.
+- [f166](f166-wait-command-over-size-limit.md) (closed 2026-12-15, #1078):
+  `wait_command` is split at the ended-session read: the post-loop match moved
+  into `ended_session`. It is 99 lines, under the size gate's 100, and `wait`
+  prints the same. No waiver.
 
 ## Handoff
 
