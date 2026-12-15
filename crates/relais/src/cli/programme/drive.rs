@@ -24,7 +24,7 @@ use relais::programme::drive::{
 use relais::programme::launch::record;
 use relais::programme::launch::{self as session, ClaudeCode, Launch, Launcher};
 use relais::programme::load::{self, RefHead, Source};
-use relais::programme::model::{MapDoc, MapStatus};
+use relais::programme::model::{MapDoc, MapStatus, Status};
 use relais::programme::sweep_spawn::Cadence;
 use relais::programme::Effects;
 use serde::Deserialize;
@@ -532,6 +532,22 @@ fn read_drift_while_paused(
 /// One programme, one pass: the gate, then the steps in order. `report`
 /// holds what the pass did even when it ends in an error.
 // holds-until: 2027-03-01 — the pass setup splits from its steps once the fleet-orchestrator tickets settle
+/// The branch heads of the open tickets with no `held:` Handoff (f106): the
+/// ones that may be stranded (t46).
+fn parked_heads(
+    heads: Vec<RefHead>,
+    tickets: &BTreeMap<String, relais::programme::model::Ticket>,
+) -> Vec<RefHead> {
+    heads
+        .into_iter()
+        .filter(|head| {
+            tickets.get(&head.ticket).is_some_and(|ticket| {
+                ticket.status == Status::Open && ticket.handoff_held.is_none()
+            })
+        })
+        .collect()
+}
+
 fn pass(
     gate: &relais::programme::gitgate::Gate,
     slug: &str,
@@ -606,20 +622,24 @@ fn pass(
         relais::programme::disk_floor::check(probe, &[state_dir.clone(), repo_dir.clone()], floor);
     // Open tickets whose branch outlived its session (t46). A branch that
     // cannot be read parks nothing: the pass goes on without the event.
-    let parked = match loaded.branch_heads(gate) {
-        Ok(heads) => heads
-            .into_iter()
-            .filter(|head| {
-                loaded.tickets.get(&head.ticket).is_some_and(|ticket| {
-                    ticket.status == relais::programme::model::Status::Open
-                        && ticket.handoff_held.is_none()
-                })
-            })
-            .collect(),
+    let (parked, branches_unread) = match loaded.branch_heads(gate) {
+        Ok(heads) => (parked_heads(heads, &loaded.tickets), false),
         Err(error) => {
             eprintln!("relais: {slug}: could not read the branches: {error}");
-            Vec::new()
+            (Vec::new(), true)
         }
+    };
+    // A branch list that failed must not prune the stranded entries on record:
+    // the next good pass would make a second event for the same head.
+    let kept_stranded: BTreeSet<String> = if branches_unread {
+        events
+            .events
+            .keys()
+            .filter(|key| key.starts_with(drive::STRANDED_PREFIX))
+            .cloned()
+            .collect()
+    } else {
+        BTreeSet::new()
     };
     let mut pass = Pass {
         gate,
@@ -642,7 +662,7 @@ fn pass(
         anchored: loaded.map.goal_anchor.is_some(),
         running: BTreeSet::new(),
         evented: BTreeSet::new(),
-        listed: BTreeSet::new(),
+        listed: kept_stranded,
         parked,
         pending: Vec::new(),
         ready: Vec::new(),
@@ -2766,14 +2786,22 @@ mod tests {
         }
     }
 
-    /// One `read_stranded` over `heads`, with t2 running and t3 evented, at
-    /// day 10; returns the pending event keys, the evented tickets and the
-    /// store the pass held.
-    fn stranded_pass(
+    /// What one `read_stranded` left in the pass.
+    struct Stranded {
+        keys: Vec<String>,
+        evented: BTreeSet<String>,
+        listed: BTreeSet<String>,
+        lines: Vec<String>,
+    }
+
+    /// One `read_stranded` over `heads` at day 10, with t2 running, t3
+    /// evented, `over` launches ended and `relaunch` budget relaunches.
+    fn stranded_pass_with(
         heads: Vec<RefHead>,
         store: Store,
-        lines: &mut Vec<String>,
-    ) -> (Vec<String>, BTreeSet<String>, BTreeSet<String>) {
+        over: Vec<(String, String, i64)>,
+        relaunch: Vec<String>,
+    ) -> Stranded {
         let temp = greenlift_core::test_support::short_temp_dir("stranded");
         let state = temp.to_path_buf();
         let relais = Recording {
@@ -2797,7 +2825,9 @@ mod tests {
             pass_session: "pass".to_string(),
             dir_arg: "d".to_string(),
             now: 10 * 86_400,
-            open: ["t1", "t2", "t3", "t4"].map(str::to_string).into(),
+            open: ["t1", "t2", "t3", "t4", "t5", "t6"]
+                .map(str::to_string)
+                .into(),
             closed: BTreeSet::new(),
             titles: BTreeMap::new(),
             status: Some(MapStatus::Approved),
@@ -2809,18 +2839,27 @@ mod tests {
             pending: Vec::new(),
             ready: Vec::new(),
             unlaunched: BTreeSet::new(),
-            over: Vec::new(),
+            over,
             done: BTreeSet::new(),
             launched: 0,
             disk_low: None,
-            budget: PassBudget::default(),
+            budget: PassBudget {
+                relaunch,
+                ..PassBudget::default()
+            },
             report: &mut report,
         };
         pass.read_stranded();
-        let keys = pass.pending.iter().map(|event| event.key.clone()).collect();
-        let (evented, listed) = (pass.evented.clone(), pass.listed.clone());
-        *lines = pass.report.lines.clone();
-        (keys, evented, listed)
+        Stranded {
+            keys: pass.pending.iter().map(|event| event.key.clone()).collect(),
+            evented: pass.evented.clone(),
+            listed: pass.listed.clone(),
+            lines: pass.report.lines.clone(),
+        }
+    }
+
+    fn stranded_pass(heads: Vec<RefHead>, store: Store) -> Stranded {
+        stranded_pass_with(heads, store, Vec::new(), Vec::new())
     }
 
     #[test]
@@ -2831,31 +2870,86 @@ mod tests {
             parked("t2", "bbb", false, old), // a session runs it
             parked("t3", "ccc", false, old), // an event already holds it
             parked("t4", "ddd", true, old),  // merged, ticket still open
-            parked("t1", "eee", false, 10 * 86_400 - 60), // recent: none
+            parked("t5", "eee", false, 10 * 86_400 - 60), // recent: none
         ];
-        let mut lines = Vec::new();
-        let (keys, evented, listed) = stranded_pass(heads, Store::default(), &mut lines);
-        assert_eq!(lines, ["stranded: 2 ticket(s) -> events"]);
-        assert_eq!(keys, ["stranded:t1:aaa", "stranded:t4:ddd"]);
-        assert!(evented.contains("t1") && evented.contains("t4"));
+        let seen = stranded_pass(heads, Store::default());
+        assert_eq!(seen.lines, ["stranded: 2 ticket(s) -> events"]);
+        assert_eq!(seen.keys, ["stranded:t1:aaa", "stranded:t4:ddd"]);
+        assert!(seen.evented.contains("t1") && seen.evented.contains("t4"));
+        assert!(!seen.evented.contains("t5"));
         // Every head stays listed, so its entry outlives the week.
-        assert!(listed.contains("stranded:t3:ccc") && listed.contains("stranded:t1:eee"));
+        assert!(seen.listed.contains("stranded:t3:ccc") && seen.listed.contains("stranded:t5:eee"));
+    }
+
+    #[test]
+    fn a_recent_launch_or_a_budget_relaunch_makes_no_event() {
+        let old = 5 * 86_400;
+        let heads = vec![
+            parked("t1", "aaa", false, old),
+            parked("t4", "ddd", false, old),
+            parked("t5", "eee", false, old),
+        ];
+        let over = vec![
+            ("s1".to_string(), "t1".to_string(), 10 * 86_400 - 3_600),
+            ("s2".to_string(), "t5".to_string(), 2 * 86_400),
+        ];
+        let seen = stranded_pass_with(heads, Store::default(), over, vec!["t4".to_string()]);
+        // t1: launched an hour ago; t4: starts again today; t5: launched long ago.
+        assert_eq!(seen.keys, ["stranded:t5:eee"]);
+        assert!(!seen.evented.contains("t1") && !seen.evented.contains("t4"));
     }
 
     #[test]
     fn the_same_head_makes_no_second_event_once_its_run_is_on_record() {
         let mut store = Store::default();
-        let mut entry = entry(drive::MAX_ATTEMPTS, 0);
-        entry.kind = EventKind::Ended;
-        entry.ticket = Some("t1".into());
-        store.events.insert("stranded:t1:aaa".into(), entry);
-        let mut lines = Vec::new();
-        let (keys, evented, _) =
-            stranded_pass(vec![parked("t1", "aaa", false, 86_400)], store, &mut lines);
+        let mut ended = entry(drive::MAX_ATTEMPTS, 0);
+        ended.kind = EventKind::Ended;
+        ended.ticket = Some("t1".into());
+        store.events.insert("stranded:t1:aaa".into(), ended);
+        let seen = stranded_pass(vec![parked("t1", "aaa", false, 86_400)], store);
         // The given-up line is the only one: no new `stranded:` summary.
-        assert!(lines.iter().all(|line| !line.starts_with("stranded:")));
-        assert!(keys.is_empty());
-        assert!(evented.contains("t1"), "the ticket still is the event's");
+        assert!(seen.lines.iter().all(|line| !line.starts_with("stranded:")));
+        assert!(seen.keys.is_empty());
+        assert!(
+            seen.evented.contains("t1"),
+            "the ticket still is the event's"
+        );
+    }
+
+    #[test]
+    fn a_listed_stranded_key_is_kept_past_the_week_and_an_unlisted_one_is_not() {
+        let mut ended = entry(drive::MAX_ATTEMPTS, 0);
+        ended.kind = EventKind::Ended;
+        ended.started_at = 0;
+        let now = 10 * 86_400;
+        let listed: BTreeSet<String> = ["stranded:t1:aaa".to_string()].into();
+        assert!(retained("stranded:t1:aaa", &ended, &listed, now));
+        assert!(!retained("stranded:t1:bbb", &ended, &listed, now));
+    }
+
+    #[test]
+    fn only_the_heads_of_open_tickets_without_a_held_handoff_are_parked() {
+        let ticket = |id: &str, status: &str, handoff: &str| {
+            let text = format!(
+                "+++\ntype = \"task\"\nmode = \"afk\"\nstatus = \"{status}\"\nblocked_by = []\n+++\n# T\n\n## Question\nq\n{handoff}"
+            );
+            let (parsed, _) = relais::programme::parse::parse_ticket(id, &text);
+            (id.to_string(), parsed.expect("a ticket"))
+        };
+        let tickets: BTreeMap<_, _> = [
+            ticket("t1", "open", ""),
+            ticket("t2", "closed", ""),
+            ticket("t3", "open", "\n## Handoff\nheld: needs sudo\n"),
+        ]
+        .into();
+        let heads = ["t1", "t2", "t3", "t9"]
+            .map(|id| parked(id, "aaa", false, 0))
+            .to_vec();
+        let kept: Vec<String> = parked_heads(heads, &tickets)
+            .into_iter()
+            .map(|head| head.ticket)
+            .collect();
+        assert_eq!(kept, ["t1"]);
     }
 
     /// The calls one `steps` run makes with the disk `low` or not, and why

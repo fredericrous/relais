@@ -333,16 +333,7 @@ impl Programme {
     /// unmerged ref, else the latest merged one (`merged` set). Reads git
     /// only, writes no ref.
     pub fn branch_heads(&self, gate: &Gate) -> Result<Vec<RefHead>, ProgrammeError> {
-        let mut best: BTreeMap<String, RefHead> = BTreeMap::new();
-        for head in ref_heads(gate, &self.repo_dir, &self.slug)? {
-            let beats = |old: &RefHead| {
-                (!head.merged, head.committed_unix) > (!old.merged, old.committed_unix)
-            };
-            if best.get(&head.ticket).is_none_or(beats) {
-                best.insert(head.ticket.clone(), head);
-            }
-        }
-        Ok(best.into_values().collect())
+        Ok(newest_heads(ref_heads(gate, &self.repo_dir, &self.slug)?))
     }
 
     /// The key that names this programme's claims.
@@ -619,6 +610,8 @@ fn names_ticket(line: &str, key: &str) -> bool {
 ///
 /// Each ref and the default branch are read as commit ids once, so a branch
 /// that moves during the listing is judged on one tip.
+// holds-until: one pass reads the refs once for both listings; until then a
+// pass that reads both runs `branch_is_merged` twice per ref (t46).
 fn branch_tips(
     gate: &Gate,
     repo: &Path,
@@ -632,6 +625,20 @@ fn branch_tips(
             *latest = (*latest).max(head.committed_unix);
             tips
         }))
+}
+
+/// The newest head per ticket: an unmerged ref beats a merged one, then the
+/// later commit wins.
+pub fn newest_heads(heads: Vec<RefHead>) -> Vec<RefHead> {
+    let mut best: BTreeMap<String, RefHead> = BTreeMap::new();
+    for head in heads {
+        let beats =
+            |old: &RefHead| (!head.merged, head.committed_unix) > (!old.merged, old.committed_unix);
+        if best.get(&head.ticket).is_none_or(beats) {
+            best.insert(head.ticket.clone(), head);
+        }
+    }
+    best.into_values().collect()
 }
 
 /// One `prog/<slug>/<id>` ref, local or `origin`'s.
@@ -2035,6 +2042,31 @@ pub fn has_handoff(map_text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn ref_head(ticket: &str, tip: &str, committed_unix: i64, merged: bool) -> RefHead {
+        RefHead {
+            ticket: ticket.into(),
+            tip: tip.into(),
+            committed_unix,
+            merged,
+        }
+    }
+
+    #[test]
+    fn the_newest_head_prefers_unmerged_then_the_later_commit() {
+        let heads = newest_heads(vec![
+            ref_head("t1", "merged-new", 300, true),
+            ref_head("t1", "open-old", 100, false),
+            ref_head("t1", "open-newer", 200, false),
+            ref_head("t2", "merged-a", 100, true),
+            ref_head("t2", "merged-b", 200, true),
+        ]);
+        let tips: Vec<(&str, &str)> = heads
+            .iter()
+            .map(|head| (head.ticket.as_str(), head.tip.as_str()))
+            .collect();
+        assert_eq!(tips, [("t1", "open-newer"), ("t2", "merged-b")]);
+    }
 
     #[test]
     fn a_handoff_heading_inside_a_fence_is_not_one() {
