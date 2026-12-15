@@ -265,6 +265,13 @@ ticket here until it is resolved or moved into a programme of its own.
   Requiring it (and whether `test` and `msrv` join) is the person's settings
   change, filed as f181. The fold renumbered that ticket from f180, which
   f164's test gap already used.
+- [f156](f156-place-zero-on-admission-lock-miss.md) (2026-12-15, closed, #1059):
+  `take` in `heavy.rs` repeats the last real place when a poll misses the
+  host-slot admission lock (an empty queue, `waiting == 0`), so the pane is no
+  longer told "place 0" once a real place was read. The wait tests stayed green
+  under f54's harness (16 of 16 runs). Filed from its final answer: the push-gate
+  status that never posted on the head as f182; the review with no brief or
+  active rules as f183; the `greenspotter-size` warning on `heavy.rs` as f184.
 
 ## Handoff
 
