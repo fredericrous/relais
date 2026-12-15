@@ -329,6 +329,13 @@ impl Programme {
         ))
     }
 
+    /// The newest head of each ticket's `prog/<slug>/<id>` branch: the latest
+    /// unmerged ref, else the latest merged one (`merged` set). Reads git
+    /// only, writes no ref.
+    pub fn branch_heads(&self, gate: &Gate) -> Result<Vec<RefHead>, ProgrammeError> {
+        Ok(newest_heads(ref_heads(gate, &self.repo_dir, &self.slug)?))
+    }
+
     /// The key that names this programme's claims.
     pub fn claim_key(&self, gate: &Gate) -> Result<claim::ClaimKey, ProgrammeError> {
         let common = git_common_dir(gate, &self.repo_dir)?;
@@ -603,11 +610,52 @@ fn names_ticket(line: &str, key: &str) -> bool {
 ///
 /// Each ref and the default branch are read as commit ids once, so a branch
 /// that moves during the listing is judged on one tip.
+// holds-until: one pass reads the refs once for both listings; until then a
+// pass that reads both runs `branch_is_merged` twice per ref (t46).
 fn branch_tips(
     gate: &Gate,
     repo: &Path,
     slug: &str,
 ) -> Result<BTreeMap<String, i64>, ProgrammeError> {
+    Ok(ref_heads(gate, repo, slug)?
+        .into_iter()
+        .filter(|head| !head.merged) // its work is on the default branch: it holds nothing
+        .fold(BTreeMap::new(), |mut tips, head| {
+            let latest = tips.entry(head.ticket).or_insert(head.committed_unix);
+            *latest = (*latest).max(head.committed_unix);
+            tips
+        }))
+}
+
+/// The newest head per ticket: an unmerged ref beats a merged one, then the
+/// later commit wins.
+pub fn newest_heads(heads: Vec<RefHead>) -> Vec<RefHead> {
+    let mut best: BTreeMap<String, RefHead> = BTreeMap::new();
+    for head in heads {
+        let beats =
+            |old: &RefHead| (!head.merged, head.committed_unix) > (!old.merged, old.committed_unix);
+        if best.get(&head.ticket).is_none_or(beats) {
+            best.insert(head.ticket.clone(), head);
+        }
+    }
+    best.into_values().collect()
+}
+
+/// One `prog/<slug>/<id>` ref, local or `origin`'s.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefHead {
+    pub ticket: String,
+    /// The tip's commit id.
+    pub tip: String,
+    /// When the tip was committed, Unix seconds.
+    pub committed_unix: i64,
+    /// Its work is on the default branch (see `branch_is_merged`).
+    pub merged: bool,
+}
+
+/// Every `prog/<slug>/<id>` ref, with whether its work is on the default
+/// branch. A default branch that does not resolve marks none merged.
+fn ref_heads(gate: &Gate, repo: &Path, slug: &str) -> Result<Vec<RefHead>, ProgrammeError> {
     let local = format!("refs/heads/prog/{slug}/");
     let remote = format!("refs/remotes/origin/prog/{slug}/");
     let printed = git_stdout(
@@ -631,7 +679,7 @@ fn branch_tips(
         .filter(|id| !id.is_empty()),
         None => None,
     };
-    let mut tips: BTreeMap<String, i64> = BTreeMap::new();
+    let mut heads = Vec::new();
     for line in printed.lines() {
         let mut fields = line.splitn(3, '\t');
         let (Some(name), Some(tip), Some(date)) = (fields.next(), fields.next(), fields.next())
@@ -644,11 +692,10 @@ fn branch_tips(
         else {
             continue;
         };
-        if let Some(base) = &base {
-            if branch_is_merged(gate, repo, base, tip)? {
-                continue; // its work is on the default branch: it holds nothing
-            }
-        }
+        let merged = match &base {
+            Some(base) => branch_is_merged(gate, repo, base, tip)?,
+            None => false,
+        };
         let committed = date
             .trim()
             .parse::<i64>()
@@ -656,10 +703,14 @@ fn branch_tips(
                 repo: repo.to_path_buf(),
                 detail: format!("committer date of {name}: {e}"),
             })?;
-        let latest = tips.entry(id.to_string()).or_insert(committed);
-        *latest = (*latest).max(committed);
+        heads.push(RefHead {
+            ticket: id.to_string(),
+            tip: tip.to_string(),
+            committed_unix: committed,
+            merged,
+        });
     }
-    Ok(tips)
+    Ok(heads)
 }
 
 /// Whether the branch whose tip is the commit `tip` is merged into the
@@ -1991,6 +2042,31 @@ pub fn has_handoff(map_text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn ref_head(ticket: &str, tip: &str, committed_unix: i64, merged: bool) -> RefHead {
+        RefHead {
+            ticket: ticket.into(),
+            tip: tip.into(),
+            committed_unix,
+            merged,
+        }
+    }
+
+    #[test]
+    fn the_newest_head_prefers_unmerged_then_the_later_commit() {
+        let heads = newest_heads(vec![
+            ref_head("t1", "merged-new", 300, true),
+            ref_head("t1", "open-old", 100, false),
+            ref_head("t1", "open-newer", 200, false),
+            ref_head("t2", "merged-a", 100, true),
+            ref_head("t2", "merged-b", 200, true),
+        ]);
+        let tips: Vec<(&str, &str)> = heads
+            .iter()
+            .map(|head| (head.ticket.as_str(), head.tip.as_str()))
+            .collect();
+        assert_eq!(tips, [("t1", "open-newer"), ("t2", "merged-b")]);
+    }
 
     #[test]
     fn a_handoff_heading_inside_a_fence_is_not_one() {

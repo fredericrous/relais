@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -62,3 +62,29 @@ A merged change with tests:
 - the same branch head never makes a second event.
 
 The Resolution gives the rule and the count the scan above now reports.
+
+## Resolution
+
+gist: an open ticket whose `prog/` branch nobody has worked for 24 h, with no live claim, makes one `ended` event per branch head
+
+The rule (`Pass::read_stranded`, after `read_launches`): each open ticket
+with a `prog/<slug>/<id>` branch (local or origin) and no `held:` Handoff
+makes one `ended` event when none of these holds: a running or unrecorded
+launch (a live claim shows as one), a launch whose own event exists or is
+pending (`evented`, also covering a given-up event), a budget relaunch, or a
+newest branch commit or launch start under 24 h old. The key is
+`stranded:<id>:<branch head sha>`, kept listed while the head stands, so
+one head never makes a second event, also past the 7-day prune. A head
+merged into `origin/<base>` (the existing `branch_is_merged`) is briefed "close
+the ticket or say why not"; any other is briefed as parked. The ticket joins
+`evented`, so the frontier does not relaunch it (a merged-but-open ticket read
+as frontier and was relaunched before). A complete entry on an unchanged tip
+pages once through `settle`'s `ticket_held`. The pass logs
+`stranded: N ticket(s) -> events`. A `HELD` answer follows t45.
+
+Count: a dry run of the new binary on the relais follow-ups map reports
+1 stranded ticket there; the 31 found on 2026-12-14 were across every map,
+and the first live scan per programme is the pass log's `stranded:` line. No
+per-pass cap was added (the existing 3 runs a pass and 60 a day apply).
+
+PR: see the pull request of branch prog/fleet-orchestrator/t46-stranded-in-flight-becomes-event.
