@@ -379,6 +379,20 @@ fn exit_status(
     read.status()
 }
 
+/// What an ended session left: its result, or the reason it ended without one.
+fn ended_session(observed: &Observed, session_id: &str) -> session::SessionResult {
+    match (&observed.state, observed.result.as_deref()) {
+        (LaunchState::Ended(why), bytes) if !bytes.is_some_and(session::has_result) => {
+            session::SessionResult {
+                result: None,
+                report: None,
+                problem: Some(why.clone()),
+            }
+        }
+        (_, bytes) => session::read_result(bytes.unwrap_or_default(), session_id),
+    }
+}
+
 pub(crate) fn wait_command(
     slug: &str,
     id: &str,
@@ -459,16 +473,7 @@ pub(crate) fn wait_command(
         }
         std::thread::sleep(POLL);
     };
-    let ending = match (&observed.state, observed.result.as_deref()) {
-        (LaunchState::Ended(why), bytes) if !bytes.is_some_and(session::has_result) => {
-            session::SessionResult {
-                result: None,
-                report: None,
-                problem: Some(why.clone()),
-            }
-        }
-        (_, bytes) => session::read_result(bytes.unwrap_or_default(), &session_id),
-    };
+    let ending = ended_session(&observed, &session_id);
     let exit = exit_status(&launches, &record, ending.report.as_ref());
     let ending = settle(ending, exit);
     if release_claim(&store, &state.key, id, &session_id, now_unix()) {

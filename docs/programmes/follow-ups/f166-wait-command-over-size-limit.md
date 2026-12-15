@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -24,3 +24,9 @@ Should the function be split, and where does the cut fall?
 `wait_command` is at most 100 lines, split along a seam its tests already
 exercise, with no change to what `wait` prints; or a waiver with a reason, if
 no split reads better.
+
+## Resolution
+
+gist: split `wait_command` at the ended-session read; it is now 99 lines.
+
+The post-loop match moved into `ended_session`; `wait` prints the same.
