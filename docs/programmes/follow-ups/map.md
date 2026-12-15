@@ -284,9 +284,10 @@ ticket here until it is resolved or moved into a programme of its own.
 - [f160](f160-cli-probe-gate-timeout-on-docs-push.md) (closed 2026-12-14, #1058):
   no change in relais. The `greenspotter-cli-probe` pre-push gate ran on a
   docs-only push because its pack line `+greenspotter.toml` has no file glob. The
-  gate is greenspotter's; its fix (the `greenspotter-size-tree` globs) is filed
-  there as greenspotter f09 (PR #98, awaiting merge). A longer timeout would only
-  hide the debug build.
+  gate is greenspotter's; its fix (a file glob on that pack line, as
+  `greenspotter-size-tree` has) is filed there as greenspotter f09
+  (greenharness/greenspotter#98, open at 2026-12-15). A longer timeout would
+  only hide the debug build.
 
 ## Handoff
 
