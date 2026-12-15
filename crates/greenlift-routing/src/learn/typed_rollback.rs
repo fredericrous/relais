@@ -4,7 +4,8 @@
 //! A recipe that routes a type below the implementation tier is kept only
 //! while its live runs earn it. Over its live runs of one type, counting
 //! only runs that ended with a verdict (an infrastructure stop is unknown
-//! and counted neither way), it is due for rollback when
+//! and counted neither way; a budget stop the arm caused is a verdict, not
+//! accepted, and its spend counts), it is due for rollback when
 //!
 //! - the Wilson 95% lower bound of acceptance without escalation is below
 //!   [`MIN_LOWER_BOUND`], or
@@ -27,7 +28,7 @@
 
 use chrono::{DateTime, Utc};
 
-use crate::route::is_typed_research_change;
+use crate::route::{budget_rule_of_recipe, is_typed_research_change, BudgetRule};
 use crate::router::stats::{median, wilson, Z95};
 use greenlift_core::contract::TaskType;
 use greenlift_core::ids::RunId;
@@ -238,7 +239,8 @@ fn promoted(repo: &RepoPolicy) -> Vec<&RecipeSpec> {
 
 /// How a run ended: `Some(accepted without escalation)`, or `None` when
 /// the ledger has no verdict for it (an infrastructure stop, in flight).
-pub type Verdict<'a> = &'a dyn Fn(&RunId) -> Result<Option<bool>, LedgerError>;
+/// The second argument is the budget rule the run is read under.
+pub type Verdict<'a> = &'a dyn Fn(&RunId, BudgetRule) -> Result<Option<bool>, LedgerError>;
 
 /// Every promoted typed research recipe in `repo` that the rule says is
 /// due for rollback, from the live runs in `ledger`. `ended` says how a
@@ -259,8 +261,8 @@ pub fn due_rollbacks(
         .get(&Tier::Implementation)
         .map(|profile| profile.id.as_str());
     let live = ledger.live_runs_with_first_intent("")?;
-    let observe = |run: &RunId| -> Result<Option<Observed>, LedgerError> {
-        let Some(accepted) = ended(run)? else {
+    let observe = |run: &RunId, rule: BudgetRule| -> Result<Option<Observed>, LedgerError> {
+        let Some(accepted) = ended(run, rule)? else {
             return Ok(None);
         };
         Ok(Some(Observed {
@@ -271,6 +273,7 @@ pub fn due_rollbacks(
     let mut due = Vec::new();
     for spec in specs {
         let recipe_id = spec.recipe_id();
+        let rule = budget_rule_of_recipe(ledger, &recipe_id)?;
         let since = match ledger.recipe_promotions(&recipe_id)?.last() {
             Some(promotion) => Some(instant(
                 "a recipe promotion's promoted_at",
@@ -302,10 +305,11 @@ pub fn due_rollbacks(
                         None => true,
                     };
                     if after_promotion {
-                        research.extend(observe(run)?);
+                        research.extend(observe(run, rule)?);
                     }
                 } else if tier == Some("implementation") {
-                    let observed = observe(run)?;
+                    // The comparison arm is not the recipe: its budget stops stay unknown.
+                    let observed = observe(run, BudgetRule::Grandfathered)?;
                     let model = intent.get("model").and_then(|model| model.as_str());
                     if sonnet.is_some() && model == sonnet {
                         historical.extend(observed);
@@ -460,7 +464,7 @@ tier = "research"
     }
 
     /// How a fixture run ended, by the prefix of its id.
-    fn ended(run: &RunId) -> Result<Option<bool>, LedgerError> {
+    fn ended(run: &RunId, _rule: BudgetRule) -> Result<Option<bool>, LedgerError> {
         let id = run.as_str();
         Ok(if id.starts_with("ok") {
             Some(true)

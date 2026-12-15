@@ -195,24 +195,6 @@ impl Budget {
     }
 }
 
-/// Why a run's budget ran out, as a trial's settlement reads it: who spent
-/// the budget, not which sentence the stop printed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BudgetCause {
-    /// The attempt ceiling was reached with failures.
-    Attempts,
-    /// The work budget ran out; `suspended_ms` is the host's sleep inside
-    /// the work window (waits already excluded).
-    Work {
-        suspended_ms: u64,
-    },
-    Spend,
-    Admission,
-    /// The end-to-end limit, wherever it bound.
-    Total,
-    RepairFloor,
-}
-
 /// Which ceiling a run hit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Limit {
@@ -1006,10 +988,7 @@ fn work_budget_detail(suspended_ms: u64) -> String {
     }
 }
 
-/// A host sleep of at least this long inside the work window makes a work
-/// stop the host's, not the arm's. Measured skews were 0 s or 58 s and
-/// more; short scheduler stalls stay under it.
-pub const SUSPEND_THRESHOLD_MS: u64 = 60_000;
+pub use greenlift_routing::route::{BudgetCause, SUSPEND_THRESHOLD_MS};
 
 #[cfg(test)]
 mod tests {
@@ -1422,6 +1401,51 @@ mod tests {
             if let Some(sentence) = sentence {
                 assert_eq!(detail, sentence);
             }
+        }
+    }
+
+    /// The cause the ledger reads back from a stopped run's detail is the
+    /// cause its limit settles under, for every variant.
+    #[test]
+    fn a_limit_reads_back_from_its_detail_as_its_own_cause() {
+        let counters = budget(1, None);
+        let limits = [
+            Limit::Attempts {
+                max: 3,
+                last_failures: vec![],
+            },
+            Limit::WallClock { suspended_ms: 7 },
+            Limit::Spend {
+                spent: "$1".into(),
+                ceiling: "$1".into(),
+            },
+            Limit::Admission {
+                code: "run_agent_cap".into(),
+                detail: String::new(),
+            },
+            Limit::Total,
+            Limit::RepairFloor {
+                kind: FloorKind::Repair,
+                floor_s: 600,
+                total_left_s: 212,
+            },
+        ];
+        for limit in limits {
+            // A new variant fails to compile in this match: list it above too.
+            match &limit {
+                Limit::Attempts { .. }
+                | Limit::WallClock { .. }
+                | Limit::Spend { .. }
+                | Limit::Admission { .. }
+                | Limit::Total
+                | Limit::RepairFloor { .. } => {}
+            }
+            let decision = decide(&counters, Observation::LimitReached(limit.clone()));
+            assert_eq!(
+                greenlift_routing::route::budget_cause_of(&decision.detail),
+                Some(limit.cause()),
+                "{limit:?}"
+            );
         }
     }
 

@@ -25,12 +25,13 @@ use greenlift_ledger::{
 use greenlift_policy::policy::{
     grant_key, MachineSettings, RepoIdentity, RepoPolicy, TrialEnvelope,
 };
+pub use greenlift_routing::route::budget_rule_of_recipe;
 use greenlift_routing::route::trial::{
     assign_trial, CandidateArm, DailyUsage, TrialAssignment, TrialInputs,
 };
-use greenlift_routing::route::{self, budget_rule, BudgetRule, CandidateRecipe};
+use greenlift_routing::route::{self, BudgetRule, CandidateRecipe};
 
-use super::machine::{BudgetCause, Terminal, SUSPEND_THRESHOLD_MS};
+use super::machine::{BudgetCause, Terminal};
 use super::{utc_day_start, RunOutcome};
 
 /// A candidate the envelope named and admission refused, and why.
@@ -430,7 +431,7 @@ pub fn decide(env: &Environment<'_>) -> Result<Decision, LedgerError> {
 ///
 /// A budget stop settles by its cause under [`BudgetRule::ByCause`]: the
 /// arm's own (the attempt ceiling, work with no host suspend of
-/// [`SUSPEND_THRESHOLD_MS`] or more) is `Rejected`, a queue, host or
+/// [`super::machine::SUSPEND_THRESHOLD_MS`] or more) is `Rejected`, a queue, host or
 /// configuration stop is `Errored`. Under [`BudgetRule::Grandfathered`]
 /// every budget stop is `Errored`.
 pub fn trial_outcome_of(
@@ -454,29 +455,9 @@ pub fn trial_outcome_of(
 fn budget_outcome(cause: BudgetCause, rule: BudgetRule) -> TrialOutcome {
     match (rule, cause) {
         (BudgetRule::Grandfathered, _) => TrialOutcome::Errored,
-        (BudgetRule::ByCause, BudgetCause::Attempts) => TrialOutcome::Rejected,
-        (BudgetRule::ByCause, BudgetCause::Work { suspended_ms })
-            if suspended_ms < SUSPEND_THRESHOLD_MS =>
-        {
-            TrialOutcome::Rejected
-        }
-        (
-            BudgetRule::ByCause,
-            BudgetCause::Work { .. }
-            | BudgetCause::Spend
-            | BudgetCause::Admission
-            | BudgetCause::Total
-            | BudgetCause::RepairFloor,
-        ) => TrialOutcome::Errored,
+        (BudgetRule::ByCause, cause) if cause.is_arms() => TrialOutcome::Rejected,
+        (BudgetRule::ByCause, _) => TrialOutcome::Errored,
     }
-}
-
-/// The budget rule of the revision an arm recipe id names: from its oldest
-/// trial, or the new rule when it was never trialled.
-pub fn budget_rule_of_recipe(ledger: &Ledger, recipe_id: &str) -> Result<BudgetRule, LedgerError> {
-    Ok(ledger
-        .first_trial_at_for_recipe(recipe_id)?
-        .map_or(BudgetRule::ByCause, |first| budget_rule(&first)))
 }
 
 /// What a replay checks about itself before its result counts as its
@@ -657,6 +638,7 @@ pub fn status(
 
 #[cfg(test)]
 mod tests {
+    use super::super::machine::SUSPEND_THRESHOLD_MS;
     use super::*;
     use greenlift_core::test_support::{short_temp_dir, TempDir};
 

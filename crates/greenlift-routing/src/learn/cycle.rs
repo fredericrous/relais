@@ -17,6 +17,7 @@ use serde::Serialize;
 
 use crate::router::stats::clopper_pearson_upper;
 use greenlift_core::ids::RunId;
+use greenlift_core::lifecycle::State;
 use greenlift_ledger::{
     LearningAction, LearningCycleFinish, LearningSource, LearningVerdict, Ledger, LedgerError,
 };
@@ -28,6 +29,7 @@ use super::evaluate::{self, EvalReport, EvalSettings, TrainError};
 use super::registry::{Artifact, ArtifactError, EvaluatedArtifact, Registry};
 use super::revert;
 use super::salvage::{self, BackfillReport};
+use crate::route::{budget_cause_of, BudgetRule};
 
 /// A cycle that started less than this long ago makes the next one "not due".
 pub const DUE_AFTER_HOURS: i64 = 20;
@@ -639,6 +641,43 @@ pub fn routed_outcome(ledger: &Ledger, run: &RunId) -> Result<RoutedOutcome, Led
     })
 }
 
+/// How a live run of a promoted typed research recipe ended, for its
+/// rollback: `Some(accepted without escalation)`, or `None` when the ledger
+/// has no verdict for it. A budget stop the arm caused (the attempt
+/// ceiling, or the work budget with no host suspend of a minute or more)
+/// is `Some(false)` under [`BudgetRule::ByCause`]; every other budget stop,
+/// and one with no stored cause, stays unknown.
+pub fn rollback_ended(
+    ledger: &Ledger,
+    run: &RunId,
+    rule: BudgetRule,
+) -> Result<Option<bool>, LedgerError> {
+    match routed_outcome(ledger, run)? {
+        RoutedOutcome::Accepted => Ok(Some(true)),
+        RoutedOutcome::NotAccepted | RoutedOutcome::Regressed => Ok(Some(false)),
+        RoutedOutcome::Unlabelled => {
+            match rule {
+                BudgetRule::Grandfathered => return Ok(None),
+                BudgetRule::ByCause => {}
+            }
+            if ledger.run_status(run)? != Some(State::BudgetExhausted) {
+                return Ok(None);
+            }
+            let cause = ledger
+                .transitions(run)?
+                .iter()
+                .rev()
+                .find(|transition| {
+                    transition.reason == "limit_reached"
+                        && transition.to_state == State::BudgetExhausted
+                })
+                .and_then(|transition| transition.detail.as_ref())
+                .and_then(budget_cause_of);
+            Ok(cause.filter(|cause| cause.is_arms()).map(|_| false))
+        }
+    }
+}
+
 /// Why an artifact's own quality floor could not be read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum FloorFallback {
@@ -939,13 +978,7 @@ fn cycle_body(
     // is due for rollback. The cycle never writes relais.toml: its note
     // says so once per recipe revision, with the reason and the command
     // the person or the orchestrator runs.
-    let ended = |run: &RunId| -> Result<Option<bool>, LedgerError> {
-        Ok(match routed_outcome(ledger, run)? {
-            RoutedOutcome::Accepted => Some(true),
-            RoutedOutcome::NotAccepted | RoutedOutcome::Regressed => Some(false),
-            RoutedOutcome::Unlabelled => None,
-        })
-    };
+    let ended = |run: &RunId, rule: BudgetRule| rollback_ended(ledger, run, rule);
     let due = super::typed_rollback::due_rollbacks(ledger, inputs.repo, &ended)?;
     for rollback in super::typed_rollback::unsaid(ledger, due)? {
         add_note(report, rollback.note());
@@ -2337,14 +2370,442 @@ tier = "research"
         assert_eq!(said(&second), 0, "{:?}", second.note);
         // The cycle applied nothing: the rollback stays due until the
         // command is run.
-        let ended = |run: &RunId| -> Result<Option<bool>, LedgerError> {
-            Ok(match routed_outcome(&world.ledger, run)? {
-                RoutedOutcome::Accepted => Some(true),
-                _ => Some(false),
-            })
-        };
+        let ended = |run: &RunId, rule: BudgetRule| rollback_ended(&world.ledger, run, rule);
         let due = super::super::typed_rollback::due_rollbacks(&world.ledger, &repo, &ended)
             .expect("reads");
         assert_eq!(due.len(), 1);
+    }
+
+    /// How a live run of the `ui` fixture ends.
+    enum Ends<'a> {
+        Accepted,
+        /// `budget_exhausted` with a `limit_reached` row carrying this detail.
+        Stopped(serde_json::Value),
+        /// `budget_exhausted` with a transition that is not `limit_reached`.
+        StoppedWithoutCause(&'a str),
+    }
+
+    fn stop(limit: &str) -> serde_json::Value {
+        serde_json::json!({ "limit": limit })
+    }
+
+    fn work_stop(suspended_ms: u64) -> serde_json::Value {
+        serde_json::json!({ "limit": "wall_clock", "suspended_ms": suspended_ms })
+    }
+
+    /// A live `ui` run with `intent` as its first dispatch, costing `cost`,
+    /// ended as `ends`.
+    fn live_run(
+        world: &World,
+        name: &str,
+        intent: serde_json::Value,
+        cost: i64,
+        ends: Ends<'_>,
+    ) -> RunId {
+        use greenlift_core::money::{CostCompleteness, CostKind, MicroUsd};
+        let run = RunId::from_stored(name);
+        world
+            .ledger
+            .insert_typed_run(
+                &run,
+                "/r",
+                None,
+                &TaskId::from_stored(format!("task-{name}")),
+                "rk",
+                Some(greenlift_core::contract::TaskType::Ui),
+            )
+            .expect("run");
+        world
+            .ledger
+            .record_dispatch_intent(
+                &DispatchId::from_stored(format!("d-{name}")),
+                &run,
+                None,
+                &intent,
+                0,
+                RoutedBy::DeterministicRecipe,
+            )
+            .expect("dispatch");
+        world
+            .ledger
+            .record_usage(&greenlift_ledger::UsageEvent {
+                event_id: format!("u-{name}"),
+                run_id: run.clone(),
+                attempt_id: None,
+                parent_event_id: None,
+                model: Some("m".into()),
+                input_tokens: None,
+                output_tokens: None,
+                cache_read_tokens: None,
+                cache_write_tokens: None,
+                cost: Some(MicroUsd::from_micros(cost)),
+                cost_kind: CostKind::ApiSpend,
+                completeness: CostCompleteness::Actual,
+                inclusive: false,
+                at: greenlift_ledger::now_rfc3339(),
+                phase: None,
+                duration_ms: None,
+                requested_model: None,
+                requested_effort: None,
+                harness: None,
+            })
+            .expect("usage");
+        match ends {
+            Ends::Accepted => world.ended(name, State::Accepted),
+            Ends::Stopped(detail) => world.stopped(name, "limit_reached", Some(detail)),
+            Ends::StoppedWithoutCause(reason) => world.stopped(name, reason, None),
+        }
+        run
+    }
+
+    impl World {
+        fn stopped(&self, name: &str, reason: &str, detail: Option<serde_json::Value>) {
+            self.ledger
+                .record_transition(&greenlift_ledger::Transition {
+                    run_id: RunId::from_stored(name),
+                    attempt_id: None,
+                    from_state: Some(State::Verifying),
+                    to_state: State::BudgetExhausted,
+                    reason: reason.into(),
+                    detail,
+                    at: greenlift_ledger::now_rfc3339(),
+                })
+                .expect("transition");
+        }
+    }
+
+    fn research_intent(repo: &RepoPolicy) -> serde_json::Value {
+        serde_json::json!({
+            "tier": "research",
+            "recipe_id": repo.recipes[1].recipe_id(),
+            "model": "haiku",
+        })
+    }
+
+    fn sonnet_history_intent() -> serde_json::Value {
+        serde_json::json!({
+            "tier": "implementation",
+            "model": "sonnet",
+        })
+    }
+
+    fn sonnet_drawn_intent() -> serde_json::Value {
+        serde_json::json!({
+            "tier": "implementation",
+            "model": "sonnet",
+            "task_type_draw": { "drawn": true },
+        })
+    }
+
+    fn typed_due(world: &World, repo: &RepoPolicy) -> Vec<super::super::typed_rollback::Rollback> {
+        let ended = |run: &RunId, rule: BudgetRule| rollback_ended(&world.ledger, run, rule);
+        super::super::typed_rollback::due_rollbacks(&world.ledger, repo, &ended).expect("reads")
+    }
+
+    /// Twenty accepted research runs, then ten that stopped on `stop`.
+    fn acceptance_fixture(world: &World, repo: &RepoPolicy, stop: &serde_json::Value) {
+        for index in 0..20 {
+            live_run(
+                world,
+                &format!("a-{index:02}"),
+                research_intent(repo),
+                1,
+                Ends::Accepted,
+            );
+        }
+        for index in 0..10 {
+            live_run(
+                world,
+                &format!("b-{index:02}"),
+                research_intent(repo),
+                1,
+                Ends::Stopped(stop.clone()),
+            );
+        }
+    }
+
+    #[test]
+    fn an_attempts_stop_counts_against_the_wilson_bound() {
+        let repo = RepoPolicy::from_toml_str(TYPED_POLICY).expect("policy");
+        let world = World::new("rollback-attempts");
+        // Without the ten stops the twenty accepted runs pass.
+        for index in 0..20 {
+            live_run(
+                &world,
+                &format!("a-{index:02}"),
+                research_intent(&repo),
+                1,
+                Ends::Accepted,
+            );
+        }
+        assert!(typed_due(&world, &repo).is_empty());
+        for index in 0..10 {
+            live_run(
+                &world,
+                &format!("b-{index:02}"),
+                research_intent(&repo),
+                1,
+                Ends::Stopped(stop("attempts")),
+            );
+        }
+        let due = typed_due(&world, &repo);
+        assert_eq!(due.len(), 1);
+        assert!(
+            matches!(
+                due[0].reason,
+                super::super::typed_rollback::Reason::LowAcceptance {
+                    accepted: 20,
+                    runs: 30,
+                    ..
+                }
+            ),
+            "{:?}",
+            due[0].reason
+        );
+    }
+
+    #[test]
+    fn stops_that_are_not_the_arms_move_neither_prong() {
+        let repo = RepoPolicy::from_toml_str(TYPED_POLICY).expect("policy");
+        for (name, detail, counts) in [
+            ("admission", stop("admission"), false),
+            ("work-60000", work_stop(60_000), false),
+            ("work-59999", work_stop(59_999), true),
+        ] {
+            let world = World::new(&format!("rollback-{name}"));
+            acceptance_fixture(&world, &repo, &detail);
+            assert_eq!(
+                typed_due(&world, &repo).len(),
+                usize::from(counts),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_attempts_stop_counts_its_spend_against_the_cost_per_accepted() {
+        let repo = RepoPolicy::from_toml_str(TYPED_POLICY).expect("policy");
+        let build = |name: &str, stop: serde_json::Value| {
+            let world = World::new(name);
+            // The Sonnet history: one accepted run at 110.
+            live_run(&world, "s-0", sonnet_history_intent(), 110, Ends::Accepted);
+            for index in 0..3 {
+                live_run(
+                    &world,
+                    &format!("a-{index}"),
+                    research_intent(&repo),
+                    100,
+                    Ends::Stopped(stop.clone()),
+                );
+            }
+            for index in 0..20 {
+                live_run(
+                    &world,
+                    &format!("b-{index:02}"),
+                    research_intent(&repo),
+                    100,
+                    Ends::Accepted,
+                );
+            }
+            world
+        };
+        // Excluded, 100 per accepted is under the median of 110.
+        for (name, detail) in [
+            ("admission", stop("admission")),
+            ("work-60000", work_stop(60_000)),
+        ] {
+            let world = build(&format!("rollback-cost-{name}"), detail);
+            assert!(typed_due(&world, &repo).is_empty(), "{name}");
+        }
+        let world = build("rollback-cost-work-59999", work_stop(59_999));
+        let due = typed_due(&world, &repo);
+        assert_eq!(due.len(), 1);
+        assert!(
+            matches!(
+                due[0].reason,
+                super::super::typed_rollback::Reason::CostNotBelowSonnet { .. }
+            ),
+            "{:?}",
+            due[0].reason
+        );
+        // Counted, 2000 over the 17 accepted of the first twenty is not.
+        let world = build("rollback-cost-attempts", stop("attempts"));
+        let due = typed_due(&world, &repo);
+        assert_eq!(due.len(), 1);
+        assert!(
+            matches!(
+                due[0].reason,
+                super::super::typed_rollback::Reason::CostNotBelowSonnet {
+                    sonnet_median_micros: 110,
+                    ..
+                }
+            ),
+            "{:?}",
+            due[0].reason
+        );
+    }
+
+    #[test]
+    fn a_budget_stop_with_no_stored_cause_is_unknown() {
+        let world = World::new("rollback-no-cause");
+        let repo = RepoPolicy::from_toml_str(TYPED_POLICY).expect("policy");
+        let ended = |name: &str, ends: Ends<'_>| {
+            let run = live_run(&world, name, research_intent(&repo), 1, ends);
+            rollback_ended(&world.ledger, &run, BudgetRule::ByCause).expect("reads")
+        };
+        assert_eq!(ended("r-test", Ends::StoppedWithoutCause("test")), None);
+        assert_eq!(ended("r-wall", Ends::Stopped(stop("wall_clock"))), None);
+        assert_eq!(ended("r-total", Ends::Stopped(stop("total"))), None);
+        assert_eq!(
+            ended(
+                "r-floor",
+                Ends::Stopped(serde_json::json!({
+                    "limit": "total",
+                    "cause": "repair_floor_exceeds_total",
+                }))
+            ),
+            None
+        );
+        assert_eq!(ended("r-negative", Ends::Stopped(work_stop_raw(-1))), None);
+        assert_eq!(ended("r-ok", Ends::Accepted), Some(true));
+    }
+
+    fn work_stop_raw(suspended_ms: i64) -> serde_json::Value {
+        serde_json::json!({ "limit": "wall_clock", "suspended_ms": suspended_ms })
+    }
+
+    #[test]
+    fn a_later_retire_transition_does_not_hide_the_limit() {
+        let world = World::new("rollback-retired");
+        let repo = RepoPolicy::from_toml_str(TYPED_POLICY).expect("policy");
+        let run = live_run(
+            &world,
+            "r-retired",
+            research_intent(&repo),
+            1,
+            Ends::Stopped(stop("attempts")),
+        );
+        world
+            .ledger
+            .record_transition(&greenlift_ledger::Transition {
+                run_id: run.clone(),
+                attempt_id: None,
+                from_state: Some(State::BudgetExhausted),
+                to_state: State::BudgetExhausted,
+                reason: "worktree_retired".into(),
+                detail: Some(serde_json::json!({ "retired": true })),
+                at: greenlift_ledger::now_rfc3339(),
+            })
+            .expect("retire");
+        let chain = world.ledger.transitions(&run).expect("chain");
+        assert_eq!(chain.len(), 2);
+        assert_eq!(chain[1].reason, "worktree_retired");
+        assert_eq!(
+            rollback_ended(&world.ledger, &run, BudgetRule::ByCause).expect("reads"),
+            Some(false)
+        );
+        assert_eq!(
+            rollback_ended(&world.ledger, &run, BudgetRule::Grandfathered).expect("reads"),
+            None
+        );
+    }
+
+    #[test]
+    fn a_grandfathered_recipe_keeps_its_attempts_stops_unknown() {
+        let repo = RepoPolicy::from_toml_str(TYPED_POLICY).expect("policy");
+        let world = World::new("rollback-grandfathered");
+        acceptance_fixture(&world, &repo, &stop("attempts"));
+        assert_eq!(typed_due(&world, &repo).len(), 1, "counts by cause");
+        // A trial of the recipe from before the budget cutoff.
+        let source = RunId::from_stored("trial-source");
+        let task = TaskId::from_stored("task-trial-source");
+        world
+            .ledger
+            .insert_run(&source, "/r", None, &task, "rk")
+            .expect("run");
+        let early = Ledger::open_with_clock(
+            &world._dir.join("ledger.sqlite"),
+            Box::new(greenlift_ledger::FixedClock::new([
+                "2026-11-01T00:00:00+00:00",
+            ])),
+        )
+        .expect("second connection");
+        let trial = greenlift_core::ids::TrialId::from_stored("trial-1");
+        early
+            .insert_trial(&greenlift_ledger::NewTrial {
+                trial_id: &trial,
+                task_id: &task,
+                source_run_id: &source,
+                incumbent_recipe_id: "incumbent",
+                arm_recipe_id: &repo.recipes[1].recipe_id(),
+                arm_index: 1,
+                assignment_probability: 0.5,
+                seed: 1,
+                base_sha: "base",
+                contract_hash: "contract",
+                verification_profile_hash: "profile",
+                workspace_isolation: "worktree",
+                arms_json: None,
+                arm_run_id: &source,
+                design_sha256: None,
+            })
+            .expect("trial");
+        assert_eq!(typed_due(&world, &repo), Vec::new());
+    }
+
+    #[test]
+    fn a_drawn_sonnet_budget_stop_leaves_the_median_on_history() {
+        let repo = RepoPolicy::from_toml_str(TYPED_POLICY).expect("policy");
+        let world = World::new("rollback-sonnet");
+        // History: six accepted at 100 and four drawn accepted at 1000
+        // (median 100); a fifth drawn run that stopped on attempts must not
+        // switch the baseline to the drawn arm (median 1000).
+        for index in 0..6 {
+            live_run(
+                &world,
+                &format!("h-{index}"),
+                sonnet_history_intent(),
+                100,
+                Ends::Accepted,
+            );
+        }
+        for index in 0..4 {
+            live_run(
+                &world,
+                &format!("d-{index}"),
+                sonnet_drawn_intent(),
+                1000,
+                Ends::Accepted,
+            );
+        }
+        live_run(
+            &world,
+            "d-stop",
+            sonnet_drawn_intent(),
+            0,
+            Ends::Stopped(stop("attempts")),
+        );
+        for index in 0..20 {
+            live_run(
+                &world,
+                &format!("r-{index:02}"),
+                research_intent(&repo),
+                100,
+                Ends::Accepted,
+            );
+        }
+        let due = typed_due(&world, &repo);
+        assert_eq!(due.len(), 1);
+        assert!(
+            matches!(
+                due[0].reason,
+                super::super::typed_rollback::Reason::CostNotBelowSonnet {
+                    sonnet_median_micros: 100,
+                    ..
+                }
+            ),
+            "{:?}",
+            due[0].reason
+        );
     }
 }

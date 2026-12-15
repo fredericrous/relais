@@ -29,9 +29,10 @@ mod rung;
 pub mod trial;
 pub use arm::{learner_arms, Arm};
 pub use candidate::{
-    budget_rule, default_tuning_bounds, is_typed_research_change, validate_candidate,
-    validity_floor_rule, BudgetRule, CandidateAdmission, CandidateRecipe, CandidateRejection,
-    FloorRule, TuningBounds, TypedGateCount, TypedGateEvidence, ValidityFloor, TYPED_GATE_ACCEPTED,
+    budget_cause_of, budget_rule, budget_rule_of_recipe, default_tuning_bounds,
+    is_typed_research_change, validate_candidate, validity_floor_rule, BudgetCause, BudgetRule,
+    CandidateAdmission, CandidateRecipe, CandidateRejection, FloorRule, TuningBounds,
+    TypedGateCount, TypedGateEvidence, ValidityFloor, SUSPEND_THRESHOLD_MS, TYPED_GATE_ACCEPTED,
     TYPED_GATE_BUDGET_CAUSE_FROM, TYPED_GATE_FLOOR_FROM, TYPED_GATE_FLOOR_PERCENT,
     TYPED_GATE_TRIALS,
 };
