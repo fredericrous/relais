@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f168-place-stderr-names-wrong-input
 repos: [relais]
 ticket: relais:follow-ups/f168-place-stderr-names-wrong-input
@@ -56,6 +56,16 @@ A closed stderr making `eprintln!` panic is pre-existing and out of scope. No ch
 
 relais: none — one stderr message in one function.
 
+
+## Observed verification
+
+- `unreadable_notice(Some(NaN))` → "relais: placement not recorded: load average unreadable; run continues" → asserted equal: pass.
+- `unreadable_notice(Some(1.0))` (ncpu missing or 0) → "... cpu count unreadable; run continues" → asserted equal: pass.
+- The agreement test over 7 loads x 3 cpu counts: pass. `cargo test -p relais --lib placement`: 5 passed; clippy `-D warnings` and `cargo fmt --check` clean.
+
+## Implementation review
+
+- implementation-review: approve-with-changes; the Verification wording is fixed above, the status set to done; `deliberate`: no feature owns preflight placement (advisory drift). 61k tokens, 30 s.
 
 ## Full reviews (reference)
 
