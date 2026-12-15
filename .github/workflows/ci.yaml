@@ -252,6 +252,26 @@ jobs:
 
   # `make msrv`: the floor `rust-version` claims, actually compiled
   # against. Without this, `rust-version` is a string nothing tests.
+  # Ticket ids of the programme maps. Folds run in parallel, each picks the
+  # next free id from its own base, and git merges them without a conflict
+  # because they add different files. A pull request is checked on its merge
+  # result with main, so a second fold of one id fails here, not on main.
+  programmes:
+    name: programmes (ticket ids are unique)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-programmes-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - run: cargo build -p relais
+      - run: scripts/check-programmes.sh
+
   msrv:
     # Literal, not `${{ env.MSRV }}`: the env context is unavailable in a
     # job's name and renders empty rather than erroring. The version
