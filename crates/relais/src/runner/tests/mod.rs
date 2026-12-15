@@ -10346,6 +10346,7 @@ mod exhaustion;
 mod holdouts;
 mod home_drift;
 mod native;
+mod placement;
 mod queue_recovery;
 mod review_parts;
 mod review_repair;
