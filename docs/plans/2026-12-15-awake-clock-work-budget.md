@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/blue-factory/t30-build-awake-work-budget
 repos: [relais]
 adrs: [ADR-0010, ADR-0006]
@@ -88,8 +88,11 @@ On a clock that reads both `awake_millis` and `continuous_millis`
 
 ## Phases
 
-- [ ] Phase 1: awake accounting and its tests in
-  `crates/greenlift-policy/src/policy/budgets.rs`; the ADR amendment in
+- [x] Phase 1: awake accounting and its tests in
+  `crates/greenlift-policy/src/policy/budgets.rs`, the run-level tests in
+  `crates/relais/src/runner/tests/budgets.rs`, the `wall_clock` doc comment in
+  `crates/relais/src/runner/machine.rs`; the ADR amendment in
+  `.adr/records/0015-a-moving-host-slot-line-outlives-the-admission-budget.md` (the record carrying the key) and
   `.adr/records/0010-runs-consume-machine-resources-through-explicit-budgets.md`;
   the release note fragment `changes/awake-clock-work-budget.md`, which says a run a sleep ends now stops on `total`, not `wall_clock`, and that `wall_clock` counts awake work seconds. One commit
   for code and tests, one for the ADR and fragment.
@@ -144,5 +147,24 @@ The awake path is guarded by the existing real-clock test in
   stop is a genuine work exhaustion. The ticket keeps the rule as written,
   so the mislabel stays until the recount decides; the closing report files
   the follow-up.
+
+## Observed
+
+`cargo test -p greenlift-policy` and `cargo test -p relais budgets` pass on the
+final tree. Items 1-9 are the unit tests in `budgets.rs`
+(`a_host_sleep_does_not_spend_the_work_budget`, `..._ends_the_run_on_the_total`,
+the admission, disk, moving-wait, pre-work, base-run, backwards-gap and
+no-awake-reading cases). Item 10: `a_work_stop_after_a_host_suspend_names_the_suspend`
+(240 s wall with 120 s asleep still stops on `work` and keeps the ADR-0006 text)
+and `a_host_suspend_alone_is_not_a_work_stop` (120 s all asleep ends on the red
+check, not `wall_clock`). The exit status of a budget stop is `5` for every
+`BudgetExhausted` (`cli/outcome.rs`) and is unchanged: deliberate, no new
+test. The `total` message carrying suspended seconds was carried, not built.
+
+## Implementation review
+
+- implementation-review: approve-with-changes; doc comment, plan record, tests firmed and helper shared; exit-status test deliberate.
+- code-review backend: approve-with-changes; lock-then-mark, sleep-only test, terminal asserted; follow-up ticket for ADR-0006 §1 named in the report.
+- code-review lang:rust: approve-with-changes; `suspended_ms` shares `asleep`, `SeqCst` kept as spelled, test given a real advance.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=116ffb659a2f -->
