@@ -9,7 +9,7 @@ repos = ["relais"]
 
 ## Question
 
-f153 found `main` unprotected. Add a branch protection rule (or ruleset) that requires `lint (fmt, clippy -D warnings)`, and decide whether `test` and `msrv` join it. The setting is the person's to apply: it changes who can merge.
+f153 found `main` unprotected. Add a branch protection rule (or ruleset) that requires `lint (fmt, clippy -D warnings)`, and decide whether `test`, `msrv` and the `programmes` job (f161: duplicate ticket ids, `scripts/check-programmes.sh`) join it; without that a red `programmes` run does not block a merge. The setting is the person's to apply: it changes who can merge.
 
 ## Look at
 
