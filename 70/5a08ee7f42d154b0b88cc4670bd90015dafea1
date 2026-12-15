@@ -1,0 +1,16 @@
+greengate-provenance-v1
+commit fc7748b9a9dc793ec1d4c3c5e436fd8de9c0690e
+tree 705a08ee7f42d154b0b88cc4670bd90015dafea1
+canon 7c8723ce7f324f6a250394b92c7f6b686ce3a199
+patch 9d7705310091c9494dc649442615a1e5cf74d42c
+plan docs/plans/2026-12-15-ask-proposals-not-a-quiz.md c93363924fa600b78394dce8a13608a86ec29f3c6888f8418a9dd934f82ecfcf
+review reviewed 38a017f0a2a2b0528a7a317a9bdd29cdc1b4f4022d25aae56fc73385a3c3dda7
+preview not-required
+producer greenbelay 6.31.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAfCsfIEhGfncQSm4rom2UCUuXJC/KjLDkyGH9tjYpmE
+9SSW8230a7Dh4yzllOhA6jiXiYtTEw2N64E87bnFxbDw==
+-----END SSH SIGNATURE-----
