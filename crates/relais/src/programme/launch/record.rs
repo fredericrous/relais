@@ -505,21 +505,13 @@ pub fn session_in_argv(_session: &str) -> bool {
 }
 
 /// Whether a running process has `session` among its arguments (Unix: asks
-/// `pgrep -f`).
+/// `pgrep -f`, through [`procs::pgrep_argv`], the one probe). A failure to
+/// ask is read as running: a running session's claim must never be released
+/// on a guess.
 #[cfg(unix)]
 pub fn session_in_argv(session: &str) -> bool {
-    if !is_session_id(session) {
-        return false;
-    }
-    match std::process::Command::new("pgrep")
-        .args(["-f", "--", session])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-    {
-        Ok(status) => status.code() != Some(1),
-        Err(_) => true,
-    }
+    use greenlift_core::procs::{pgrep_argv, Argv};
+    is_session_id(session) && pgrep_argv(session) != Argv::NoMatch
 }
 
 /// Judges a launch from its record, what was read of its processes, and

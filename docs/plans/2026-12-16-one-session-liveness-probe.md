@@ -1,5 +1,5 @@
 ---
-status: approved
+status: done
 branch: prog/follow-ups/f65-one-session-liveness-probe
 repos: [relais]
 ticket: relais:follow-ups/f65-one-session-liveness-probe

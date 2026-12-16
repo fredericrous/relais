@@ -16,6 +16,12 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+mod session;
+pub use session::{
+    is_uuid, pgrep_argv, probe_argv, read_registry, registry_dir, Argv, HostEntry, Registry,
+    RegistryAnswer, PGREP_BUDGET,
+};
+
 /// The host's 5-minute load average (`getloadavg(3)` index 1), or `None`
 /// when it cannot be read: fewer than two samples, or a value that is not
 /// finite or is negative. Unix only; elsewhere there is no such figure.
