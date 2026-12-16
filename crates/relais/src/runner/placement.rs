@@ -10,7 +10,7 @@ pub(super) fn record_placement(
     load5: Option<f64>,
     ncpu: Option<usize>,
 ) {
-    // holds-until: 2027-03-01 — `away` is always `PreviousPlace::Stayed` until t02 lands and
+    // holds-until: 2027-03-01 — the previous place is always `PreviousPlace::Stayed` until t02 lands and
     // the previous side is persisted; no run leaves the laptop before then.
     let decided = load5.zip(ncpu).and_then(|(load5, ncpu)| {
         greenlift_ledger::Placement::decide(load5, ncpu, greenlift_ledger::PreviousPlace::Stayed)
