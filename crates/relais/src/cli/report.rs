@@ -2,6 +2,8 @@
 
 use super::ctx::load_price_table;
 use super::ctx::open_ledger;
+use super::ctx::out_line;
+use super::ctx::out_text;
 use super::ctx::print_document;
 use super::outcome::operational;
 use super::outcome::CliError;
@@ -108,7 +110,7 @@ pub(crate) fn report_command(
     if json {
         print_document(&report)?;
     } else {
-        print!("{}", report.render());
+        out_text!("{}", report.render());
     }
     Ok(CliOutcome::Accepted)
 }
@@ -312,12 +314,12 @@ pub(crate) fn usage_import_command(
         None => operational(ledger.distinct_root_sessions(), "usage import")?,
     };
     if sessions.is_empty() {
-        println!("relais usage import: no session is the root of any run on record");
+        out_line!("relais usage import: no session is the root of any run on record");
     }
     for session_id in sessions {
         match import_session(&ledger, &projects_dir, &price_table, &session_id)? {
             SessionImportOutcome::Imported(summary) => {
-                println!(
+                out_line!(
                     "{session_id}: {} message(s), {} input + {} output tokens: {}{}",
                     summary.messages,
                     summary.input_tokens,
@@ -327,13 +329,13 @@ pub(crate) fn usage_import_command(
                 );
             }
             SessionImportOutcome::Unattributable => {
-                println!(
+                out_line!(
                     "{session_id}: unattributable (root_session is a bare shell PID from \
                      before the session-identity fix; it never had a transcript)"
                 );
             }
             SessionImportOutcome::TranscriptMissing => {
-                println!("{session_id}: transcript missing");
+                out_line!("{session_id}: transcript missing");
             }
         }
     }

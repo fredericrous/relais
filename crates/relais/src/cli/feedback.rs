@@ -1,6 +1,7 @@
 //! `relais feedback`.
 
 use super::ctx::open_ledger;
+use super::ctx::out_line;
 use super::ctx::refusal;
 use super::ctx::Refusal;
 use super::decision_proof::read_decide_proof;
@@ -83,7 +84,7 @@ pub(crate) fn feedback_command(request: FeedbackRequest) -> Result<CliOutcome, C
                     eprintln!("relais feedback: could not write the result to stdout: {e}");
                 }
             } else {
-                println!("recorded {} for {}", done.outcome, done.run);
+                out_line!("recorded {} for {}", done.outcome, done.run);
             }
             Ok(CliOutcome::Accepted)
         }

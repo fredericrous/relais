@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -21,3 +21,9 @@ Filed from [f146](f146-text-commands-quiet-stdout.md)'s final answer (PR #1039).
 ## Answer looks like
 
 A merged change in which each moved command, writing into a closed pipe, keeps its exit code and does not panic, with a test for each. Or a Resolution that names each command left on `println!` and says why.
+
+## Resolution
+
+gist: all six files move onto `out_line!`/`out_text!`; none stays on `println!`.
+
+`decide.rs`, `evidence.rs`, `feedback.rs`, `report.rs` (with `usage import`), `trust.rs` and `cli/programme/launch.rs` now print through the quiet writer: 14 sites. None calls `process::exit` (the only sites are in `cli/mod.rs` and `programme/graph.rs`), so none exits before `settle_stdout`. `remaining_text_commands_into_a_closed_pipe_keep_their_exit` in `crates/relais/tests/shared_state_cli.rs` runs `report`, `usage import`, `trust show`, `trust holdouts`, `evidence attach`, `feedback` and `decide` into a closed pipe on a fresh ledger each, and asserts the control exits 0 and the closed-pipe run exits the same, with no panic and no `writing stdout` on stderr. `trust grant` (one site) is moved but untested. `programme launch --detach` has no test: it needs a live `claude` session, so only the macro swap and the build cover it. The full-disk exit stays pinned by the shared `a_full_stdout_exits_one_with_one_stderr_line`.
