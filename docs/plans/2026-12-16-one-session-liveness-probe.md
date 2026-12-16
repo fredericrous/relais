@@ -26,7 +26,7 @@ its own question; the two share the registry's file format, not code.
 ## Change
 
 - New `crates/greenlift-core/src/procs/session.rs`, re-exported from `procs`:
-  `Registry`, `read_registry`, `registry_dir`, `RegistryAnswer`, `Argv`,
+  `Registry`, `HostEntry` (now `pub`), `read_registry`, `registry_dir`, `RegistryAnswer`, `Argv`,
   `probe_argv` (uuid gate), `pgrep_argv` (the one budgeted `pgrep -f`),
   `is_uuid`, `PGREP_BUDGET`, and the registry's own unit tests.
 - `programme/host.rs` re-exports them, so `watch`'s callers are unchanged.
@@ -42,3 +42,11 @@ assertions); `cargo clippy`; the project's `amont` gates on push.
 ## Non-goals
 
 No change to `watch` verdicts, no greenbelay change, no new ADR.
+
+## Outcome
+
+`cargo test -p greenlift-core --lib procs`: 28 passed. `cargo test -p relais
+--lib programme`: 421 passed before the added test; the diff changes no line
+of `watch.rs` or `crates/relais/tests`. `cargo clippy --all-targets`: clean.
+The new `session_in_argv` test skips where a sandbox hides processes from
+`pgrep` (as this one does).

@@ -225,14 +225,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_canonical_uuid_is_probed() {
-        assert!(is_uuid(S));
-        assert!(!is_uuid("s1"));
-        assert!(!is_uuid("8bb6764f-151b-4253-babc-3bdc164677a"));
-        assert!(!is_uuid("8bb6764f-151b-4253-babc-3bdc164677a0/.."));
-        assert!(!is_uuid(".*"));
-        assert_eq!(probe_argv("s1"), Argv::NotProbed);
-        assert_eq!(probe_argv(".*"), Argv::NotProbed);
+    fn transcript_at_probes_only_a_uuid() {
         assert_eq!(transcript_at(Path::new("/"), "s1"), None);
     }
 
