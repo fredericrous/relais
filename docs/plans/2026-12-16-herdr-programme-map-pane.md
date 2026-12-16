@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f190-herdr-programme-map-pane
 repos: [relais]
 ticket: relais:follow-ups/f190-herdr-programme-map-pane
@@ -270,5 +270,13 @@ Observed on 2026-12-16, before the push:
 - Live terminal (herdr pane, built binary): frame drawn; → scrolls and shows `free · f to follow`; `?` overlay; `f` follows; a split resize redraws; `q` exits 0 and Ctrl-C exits 130 (live: `EXIT=130`), termios unchanged; a programme that never loaded, then `q`: the cause and `see: relais programme show …` on stderr, exit 1 (live); closing the workspace kills the viewer; `●◆◐✓…◂▸×·` one cell each, so no ASCII switch. `--once` on `follow-ups` spills into columns.
 - Live herdr placement (throwaway space, real `herdr::open` three times): map 184×28 on top, `t01` below it, `t02` right of `t01`, `t03` below `t02` (after the fix in the Decision log); the second and third opens did not re-run the map; `close-pane` of the three tickets closed the map, the tab and the space.
 - Self-close: a map alone in a throwaway space with no worked ticket closed itself and its space within 150 s; no graph process left.
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes after round 1 + 2 deltas; 11 rule findings fixed (flag enums, output params, global, catch-all arms, names, stale Outcome); deliberate: no unit test for exit 1 or the 10 s retry (checked live); 120k+87k+56k, 125+163+87 s.
+- backend (sonnet): approve-with-changes; reap race (ticket pane before map), reload off the loop, stamps before load fixed; deliberate: load failure shown before the close notice; 70k+41k+21k.
+- lang:rust (sonnet): approve; standings index, panic hook once, one `Loaded` fixed; deliberate: String herdr errors and `&str` kinds predate the branch, filed in the inbox; 68k+41k.
+- tui (sonnet): approve; first-load failure kept on stderr, headers lead with the next step, help lists keys; 53k+40k+21k.
+- unix (sonnet): approve; Ctrl-C exits 130, `q` with nothing loaded exits 1, `--width`/`--height` scope in the help (Decision log); 55k+40k+20k. Drift: `procs.rs` and `cli/mod.rs` are shared, not mapped to this feature.
 
 <!-- panel: repos=relais adds=screen reviewers=backend,lang:rust,tui,unix,ux-research,game-ux body-sha=af068287cdc1 -->
