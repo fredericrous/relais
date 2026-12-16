@@ -141,7 +141,9 @@ gist: a measured per-repository worktree budget clamps each pass, a HELD report 
   - the id `f200` is also used by `prog/follow-ups/f171-held-f200`
     (`f200-rnd-ci-never-posts-push-gate`), so renumber it;
   - a settle test for `ticket_held.pushed` and the `held, unpushed` line
-    (only `pushed()` itself is tested).
+    (only `pushed()` itself is tested);
+  - a corrupt `footprints.json` is moved aside only by a reap's `record`:
+    until one runs, each drive pass warns and measures nothing.
 
   The worktree-cleanup session's f206 and f208 build on decisions 2 and 3.
 
