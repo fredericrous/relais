@@ -7,10 +7,10 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use relais::programme::claim;
-use relais::programme::launch::record::{self, Heartbeat, LaunchRecord, LaunchState};
-use relais::programme::launch::{self as session, HEARTBEAT, POLL};
-use relais::programme::watch::{transcript_last_tool, Transcripts};
+use greenlift_programme::programme::claim;
+use greenlift_programme::programme::launch::record::{self, Heartbeat, LaunchRecord, LaunchState};
+use greenlift_programme::programme::launch::{self as session, HEARTBEAT, POLL};
+use greenlift_programme::programme::watch::{transcript_last_tool, Transcripts};
 use serde_json::{json, Value};
 
 use super::launch::{
@@ -243,7 +243,7 @@ fn row_text(row: &Row<'_>, now: i64) -> String {
 }
 
 pub(crate) fn launches_command(args: &LaunchesArgs<'_>) -> Result<CliOutcome, CliError> {
-    let gate = &relais::programme::gitgate::Gate::for_open_files();
+    let gate = &greenlift_programme::programme::gitgate::Gate::for_open_files();
     let store = claim_store()?;
     let now = now_unix();
     let Loaded { state, .. } =
@@ -417,7 +417,7 @@ pub(crate) fn wait_command(
     dir: Option<&Path>,
     format: Format,
 ) -> Result<CliOutcome, CliError> {
-    let gate = &relais::programme::gitgate::Gate::for_open_files();
+    let gate = &greenlift_programme::programme::gitgate::Gate::for_open_files();
     let store = claim_store()?;
     let started_at = now_unix();
     let Loaded { state, .. } = claim_target(gate, slug, dir, &store, started_at)?;

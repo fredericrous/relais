@@ -10,7 +10,7 @@ use std::sync::{Arc, Barrier};
 
 use greenlift_core::git::git_command;
 use greenlift_core::test_support::{short_temp_dir, TempDir};
-use relais::programme::claim::{self, ClaimKey, Store};
+use greenlift_programme::programme::claim::{self, ClaimKey, Store};
 
 const BIN: &str = env!("CARGO_BIN_EXE_relais");
 
@@ -166,8 +166,8 @@ impl World {
 impl World {
     fn claim_key(&self, repo: &str, slug: &str) -> ClaimKey {
         let dir = self.root.join(repo);
-        let common = relais::programme::load::git_common_dir(
-            &relais::programme::gitgate::Gate::new(1),
+        let common = greenlift_programme::programme::load::git_common_dir(
+            &greenlift_programme::programme::gitgate::Gate::new(1),
             &dir,
         )
         .expect("common dir");
@@ -1565,7 +1565,10 @@ fn a_holder_whose_claim_is_older_than_the_hold_is_refused_on_a_paused_map() {
     let world = World::new("pause-stale");
     world.programme("alpha", "p", &[("t1", "afk", None)]);
     assert_eq!(world.claim("alpha", "p", "t1", "s1").status.code(), Some(0));
-    backdate_claims(&world, relais::programme::claim::WORK_HOLD_SECS + 60);
+    backdate_claims(
+        &world,
+        greenlift_programme::programme::claim::WORK_HOLD_SECS + 60,
+    );
     world.set_front_matter("alpha", "p", PAUSED_ALPHA_UNTIL_2999);
     let out = world.claim("alpha", "p", "t1", "s1");
     assert_eq!(out.status.code(), Some(8), "{}", text(&out.stderr));

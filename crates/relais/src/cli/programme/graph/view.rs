@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use relais::programme::graph::{Cell, GlyphSet, GraphInput, NodeState, Style, Window};
+use greenlift_programme::programme::graph::{Cell, GlyphSet, GraphInput, NodeState, Style, Window};
 
 /// Without a key for this long a free view follows the worked tickets again.
 pub(super) const IDLE_FOLLOW: Duration = Duration::from_secs(30);

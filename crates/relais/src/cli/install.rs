@@ -542,7 +542,7 @@ pub(crate) fn uninstall_targets(args: &InstallArgs) -> Result<CliOutcome, CliErr
 /// first; `--write` writes the plist and reloads the job. A plist that is
 /// not relais's is left alone (exit 3); a failed load exits 1.
 pub(crate) fn install_watcher_command(mode: Mode) -> Result<CliOutcome, CliError> {
-    let gate = &relais::programme::gitgate::Gate::for_open_files();
+    let gate = &greenlift_programme::programme::gitgate::Gate::for_open_files();
     use relais::install::watcher;
     if !cfg!(target_os = "macos") {
         eprintln!(
@@ -613,7 +613,7 @@ pub(crate) fn install_watcher_command(mode: Mode) -> Result<CliOutcome, CliError
         );
         return Ok(CliOutcome::Accepted);
     }
-    let watch_dir = relais::programme::watch::resume::watch_dir(&state);
+    let watch_dir = greenlift_programme::programme::watch::resume::watch_dir(&state);
     operational(std::fs::create_dir_all(&watch_dir), "install --watcher")?;
     operational(watcher::write(&plist, &text), "install --watcher")?;
     eprintln!("wrote {}", plist.display());
@@ -645,7 +645,7 @@ pub(crate) fn install_watcher_command(mode: Mode) -> Result<CliOutcome, CliError
     );
     eprintln!(
         "actions: tail -f {}",
-        relais::programme::watch::resume::log_path(&watch_dir).display()
+        greenlift_programme::programme::watch::resume::log_path(&watch_dir).display()
     );
     eprintln!("errors: {}", job.stderr.display());
     eprintln!(

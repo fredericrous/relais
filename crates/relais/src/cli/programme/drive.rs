@@ -9,25 +9,25 @@
 //! that already has a command (`launches`, `frontier`, `capacity`, `claim`,
 //! `launch --detach`, `release`) runs as that command, through [`Relais`],
 //! so the pass reads typed exit codes and JSON, not a model's prose. The
-//! decisions live in [`relais::programme::drive`].
+//! decisions live in [`greenlift_programme::programme::drive`].
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use relais::programme::budget;
-use relais::programme::claim;
-use relais::programme::drive::{
+use greenlift_programme::programme::budget;
+use greenlift_programme::programme::claim;
+use greenlift_programme::programme::drive::{
     self, Decision, Entry, Event, EventKind, HoldClass, LaunchRow, PastRun, RunSeen, RunState,
     Store,
 };
-use relais::programme::launch::record;
-use relais::programme::launch::{self as session, ClaudeCode, Launch, Launcher};
-use relais::programme::load::{self, RefHead, Source};
-use relais::programme::model::{MapDoc, MapStatus, Status};
-use relais::programme::sweep_spawn::Cadence;
-use relais::programme::Effects;
+use greenlift_programme::programme::launch::record;
+use greenlift_programme::programme::launch::{self as session, ClaudeCode, Launch, Launcher};
+use greenlift_programme::programme::load::{self, RefHead, Source};
+use greenlift_programme::programme::model::{MapDoc, MapStatus, Status};
+use greenlift_programme::programme::sweep_spawn::Cadence;
+use greenlift_programme::programme::Effects;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -130,7 +130,7 @@ fn pass_command(exe: &std::path::Path, args: &[String]) -> Command {
     let mut command = Command::new(exe);
     command
         .args(args)
-        .env(relais::programme::drive::PASS_ENV, "1")
+        .env(greenlift_programme::programme::drive::PASS_ENV, "1")
         .stdin(std::process::Stdio::null());
     // Its own group: a Ctrl-C stops the pass between steps, never a
     // claim or a launch half way through.
@@ -285,7 +285,7 @@ fn run_ended(runs_dir: &Path, session: &str) -> bool {
 
 /// What one pass knows while it runs.
 struct Pass<'a> {
-    gate: &'a relais::programme::gitgate::Gate,
+    gate: &'a greenlift_programme::programme::gitgate::Gate,
     /// The repository's name, as `claim` keys a plan's `ticket:` by.
     repo: String,
     slug: &'a str,
@@ -326,7 +326,7 @@ struct Pass<'a> {
     done: BTreeSet<String>,
     launched: usize,
     /// Set when the disk is under its floor: the pass starts nothing.
-    disk_low: Option<relais::programme::disk_floor::Low>,
+    disk_low: Option<greenlift_programme::programme::disk_floor::Low>,
     /// The day's budget step and each open ticket's overrides (t28).
     budget: PassBudget,
     report: &'a mut Report,
@@ -421,7 +421,7 @@ fn first_line(ran: &std::io::Result<Ran>) -> String {
 /// approved or standing, paused, or local work in the checkout.
 fn skip_reason(
     map: &MapDoc,
-    paused: Option<&relais::programme::pause::Held>,
+    paused: Option<&greenlift_programme::programme::pause::Held>,
     source: &Source,
     slug: &str,
 ) -> Option<String> {
@@ -491,13 +491,13 @@ fn note_tripwire(
         return Ok(());
     }
     let line = json!({
-        "at": relais::programme::orchestrator::now_rfc3339(),
+        "at": greenlift_programme::programme::orchestrator::now_rfc3339(),
         "kind": "scope_tripwire",
         "programme": slug,
         "tickets": tickets,
         "charter_tickets": charter,
     });
-    relais::programme::orchestrator::append_json(state_dir, &line)?;
+    greenlift_programme::programme::orchestrator::append_json(state_dir, &line)?;
     std::fs::create_dir_all(own_dir)?;
     let temp = own_dir.join("scope_tripwire.tmp");
     std::fs::write(&temp, format!("{key}\n"))?;
@@ -511,7 +511,7 @@ fn read_drift_while_paused(
     repo_key: &str,
     slug: &str,
     doc: &MapDoc,
-    held: &relais::programme::pause::Held,
+    held: &greenlift_programme::programme::pause::Held,
 ) {
     let map = drift::MapState {
         slug,
@@ -562,7 +562,7 @@ fn read_drift_while_paused(
 /// ones that may be stranded (t46).
 fn parked_heads(
     heads: Vec<RefHead>,
-    tickets: &BTreeMap<String, relais::programme::model::Ticket>,
+    tickets: &BTreeMap<String, greenlift_programme::programme::model::Ticket>,
 ) -> Vec<RefHead> {
     heads
         .into_iter()
@@ -579,9 +579,9 @@ fn parked_heads(
 /// would make a second event for the same head. A listing that fails parks
 /// nothing and says so on stderr; the pass goes on.
 fn read_parked(
-    gate: &relais::programme::gitgate::Gate,
+    gate: &greenlift_programme::programme::gitgate::Gate,
     slug: &str,
-    loaded: &relais::programme::load::Programme,
+    loaded: &greenlift_programme::programme::load::Programme,
     events: &Store,
 ) -> (Vec<RefHead>, BTreeSet<String>) {
     match loaded.branch_heads(gate) {
@@ -603,7 +603,7 @@ fn read_parked(
 /// holds what the pass did even when it ends in an error.
 // holds-until: 2027-03-01 — the pass setup splits from its steps once the fleet-orchestrator tickets settle
 fn pass(
-    gate: &relais::programme::gitgate::Gate,
+    gate: &greenlift_programme::programme::gitgate::Gate,
     slug: &str,
     dir: &Path,
     args: &DriveArgs<'_>,
@@ -612,7 +612,7 @@ fn pass(
     report: &mut Report,
 ) -> Result<(), CliError> {
     let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
-    if let Some(stop) = relais::programme::orchestrator::stopped(&state_dir) {
+    if let Some(stop) = greenlift_programme::programme::orchestrator::stopped(&state_dir) {
         report.skipped = Some(format!(
             "stopped ({}): run 'relais orchestrator start' to lift",
             stop.source.word()
@@ -662,7 +662,7 @@ fn pass(
             eprintln!("relais: {slug}: could not record scope_tripwire: {error}");
         }
     }
-    let day = relais::programme::orchestrator::today();
+    let day = greenlift_programme::programme::orchestrator::today();
     let pass_budget = PassBudget {
         step: budget::current_step(&state_dir, &day, chrono::Utc::now()),
         day,
@@ -672,8 +672,11 @@ fn pass(
     };
     let interrupted = || interrupt::pending().is_some();
     let (probe, floor) = disk;
-    let disk_low =
-        relais::programme::disk_floor::check(probe, &[state_dir.clone(), repo_dir.clone()], floor);
+    let disk_low = greenlift_programme::programme::disk_floor::check(
+        probe,
+        &[state_dir.clone(), repo_dir.clone()],
+        floor,
+    );
     let (parked, kept_stranded) = read_parked(gate, slug, &loaded, &events);
     let mut pass = Pass {
         gate,
@@ -1445,7 +1448,7 @@ impl Pass<'_> {
             .first_today(&day, cause.kind(), self.slug)
         {
             let mut line = json!({
-                "at": relais::programme::orchestrator::now_rfc3339(),
+                "at": greenlift_programme::programme::orchestrator::now_rfc3339(),
                 "kind": cause.kind(),
                 "source": "drive",
                 "programme": self.slug,
@@ -1485,7 +1488,7 @@ impl Pass<'_> {
         // The pager's line first, then `failed_said`: a failed append is
         // tried again next pass (an outbox, as `ticket_held`).
         let line = json!({
-            "at": relais::programme::orchestrator::now_rfc3339(),
+            "at": greenlift_programme::programme::orchestrator::now_rfc3339(),
             "kind": "session_given_up",
             "source": "drive",
             "programme": self.slug,
@@ -1494,7 +1497,9 @@ impl Pass<'_> {
             "session": session,
             "reason": format!("{attempts} event runs failed"),
         });
-        if let Err(error) = relais::programme::orchestrator::append_json(&self.state_dir, &line) {
+        if let Err(error) =
+            greenlift_programme::programme::orchestrator::append_json(&self.state_dir, &line)
+        {
             self.warn(format!("could not append session_given_up: {error}"));
             return;
         }
@@ -1530,7 +1535,8 @@ impl Pass<'_> {
     /// branch that cannot be read is warned about once and judged as reported.
     fn preview_without_plan(&mut self, event: &Event, repo_dir: &Path) -> Option<String> {
         let id = event.ticket.as_deref()?;
-        let key = relais::programme::plan_holder::ticket_key(&self.repo, self.slug, id);
+        let key =
+            greenlift_programme::programme::plan_holder::ticket_key(&self.repo, self.slug, id);
         let (gate, slug) = (self.gate, self.slug);
         let read = || load::branch_plan(gate, repo_dir, slug, id, &key);
         match drive::preview_without_plan(event, &key, read, &self.events.events) {
@@ -1725,14 +1731,17 @@ impl Pass<'_> {
                 && !ready.contains(&ticket);
             if held {
                 let line = json!({
-                    "at": relais::programme::orchestrator::now_rfc3339(),
+                    "at": greenlift_programme::programme::orchestrator::now_rfc3339(),
                     "kind": "ticket_held",
                     "programme": self.slug,
                     "ticket": ticket,
                     "title": self.titles.get(&ticket),
                     "event": key,
                 });
-                match relais::programme::orchestrator::append_json(&self.state_dir, &line) {
+                match greenlift_programme::programme::orchestrator::append_json(
+                    &self.state_dir,
+                    &line,
+                ) {
                     Ok(()) => {
                         entry.emitted = true;
                         changed = true;
@@ -1786,7 +1795,7 @@ impl Pass<'_> {
                 self.evented.insert(row.ticket.clone());
                 if first {
                     self.append_budget(json!({
-                        "at": relais::programme::orchestrator::now_rfc3339(),
+                        "at": greenlift_programme::programme::orchestrator::now_rfc3339(),
                         "kind": "budget_held",
                         "slug": self.slug,
                         "ticket": row.ticket,
@@ -1829,7 +1838,7 @@ impl Pass<'_> {
         // The line first, then the memo: a crash between them repeats the
         // line and never loses it.
         self.append_budget(json!({
-            "at": relais::programme::orchestrator::now_rfc3339(),
+            "at": greenlift_programme::programme::orchestrator::now_rfc3339(),
             "kind": "budget_downshift_skipped",
             "slug": self.slug,
             "ticket": subject,
@@ -1848,7 +1857,9 @@ impl Pass<'_> {
         if self.dry_run {
             return;
         }
-        if let Err(error) = relais::programme::orchestrator::append_json(&self.state_dir, &line) {
+        if let Err(error) =
+            greenlift_programme::programme::orchestrator::append_json(&self.state_dir, &line)
+        {
             self.warn(format!("could not append a budget event: {error}"));
         }
     }
@@ -1946,7 +1957,7 @@ fn pass_log(own_dir: &Path, text: &str) -> std::io::Result<()> {
     writeln!(
         file,
         "{} {text}",
-        relais::programme::orchestrator::now_rfc3339()
+        greenlift_programme::programme::orchestrator::now_rfc3339()
     )
 }
 
@@ -1963,7 +1974,7 @@ struct Target {
 /// repository or map that cannot be read is named in the returned
 /// problems, never dropped without a word.
 fn eligible(
-    gate: &relais::programme::gitgate::Gate,
+    gate: &greenlift_programme::programme::gitgate::Gate,
     root: &Path,
     state_dir: &Path,
 ) -> Result<Eligible, CliError> {
@@ -2011,7 +2022,7 @@ fn eligible(
             Ok(standings) => programme.tickets.values().any(|ticket| {
                 standings
                     .get(&ticket.id)
-                    .is_some_and(relais::programme::frontier::is_ready)
+                    .is_some_and(greenlift_programme::programme::frontier::is_ready)
                     && ticket.due.is_some_and(|due| due <= today)
             }),
             Err(error) => {
@@ -2065,8 +2076,9 @@ struct Eligible {
 }
 
 pub(crate) fn drive_command(args: &DriveArgs<'_>) -> Result<CliOutcome, CliError> {
-    let floor = relais::programme::disk_floor::floor_bytes(&|name| std::env::var(name).ok())
-        .map_err(|error| CliError::Usage {
+    let floor =
+        greenlift_programme::programme::disk_floor::floor_bytes(&|name| std::env::var(name).ok())
+            .map_err(|error| CliError::Usage {
             detail: error.to_string(),
         })?;
     drive_with(
@@ -2079,7 +2091,7 @@ pub(crate) fn drive_command(args: &DriveArgs<'_>) -> Result<CliOutcome, CliError
 /// The maps a `drive` call runs: the one named, else every eligible one,
 /// with the problems met while finding them.
 fn targets(
-    gate: &relais::programme::gitgate::Gate,
+    gate: &greenlift_programme::programme::gitgate::Gate,
     args: &DriveArgs<'_>,
 ) -> Result<Eligible, CliError> {
     let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
@@ -2141,7 +2153,7 @@ pub(crate) fn drive_with(
     for kind in [EventKind::Done, EventKind::Held] {
         drive::model_for(kind, &env).map_err(model_error)?;
     }
-    let gate = &relais::programme::gitgate::Gate::for_open_files();
+    let gate = &greenlift_programme::programme::gitgate::Gate::for_open_files();
     let Eligible {
         targets,
         problems,
@@ -2157,9 +2169,9 @@ pub(crate) fn drive_with(
     if !skipped.is_empty() {
         eprint!(
             "{}",
-            relais::programme::gitgate::skipped_summary(
+            greenlift_programme::programme::gitgate::skipped_summary(
                 &skipped,
-                relais::programme::gitgate::soft_limit()
+                greenlift_programme::programme::gitgate::soft_limit()
             )
         );
         failed.push(format!("{} skipped for too many open files", skipped.len()));
@@ -2264,7 +2276,7 @@ pub(crate) fn tick_command(args: &TickArgs<'_>) -> Result<CliOutcome, CliError> 
     // lets the step under way finish.
     interrupt::defer().map_err(io_error)?;
     let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
-    let floor = relais::programme::disk_floor::floor_or_default();
+    let floor = greenlift_programme::programme::disk_floor::floor_or_default();
     let effects = Effects::from_dry_run(args.dry_run);
     let mut watched_paths = vec![state_dir.clone()];
     watched_paths.extend(
@@ -2275,7 +2287,7 @@ pub(crate) fn tick_command(args: &TickArgs<'_>) -> Result<CliOutcome, CliError> 
     );
     // The page is once per episode (the episode file); the line is the
     // pass's own, so a dry run prints it from the drive below.
-    let low = relais::programme::disk_floor::tick(
+    let low = greenlift_programme::programme::disk_floor::tick(
         &state_dir,
         &greenlift_core::disk::StatvfsProbe,
         &watched_paths,
@@ -2345,7 +2357,7 @@ pub(crate) fn tick_command(args: &TickArgs<'_>) -> Result<CliOutcome, CliError> 
 /// detached for what that misses. A missing script is one stderr line,
 /// never a tick failure.
 fn sweep_hourly(state_dir: &Path, root: Option<&Path>, cadence: Cadence) {
-    use relais::programme::sweep_spawn::{self, Started};
+    use greenlift_programme::programme::sweep_spawn::{self, Started};
     if !sweep_spawn::claim_due(state_dir, now_unix(), cadence) {
         return;
     }
@@ -2455,7 +2467,7 @@ mod tests {
         let command = pass_command(std::path::Path::new("relais"), &["programme".to_string()]);
         let proof = command
             .get_envs()
-            .find(|(name, _)| *name == relais::programme::drive::PASS_ENV)
+            .find(|(name, _)| *name == greenlift_programme::programme::drive::PASS_ENV)
             .and_then(|(_, value)| value);
         assert_eq!(proof, Some(std::ffi::OsStr::new("1")));
     }
@@ -2575,14 +2587,14 @@ mod tests {
 
     #[test]
     fn skip_reason_names_a_working_tree_map_and_passes_an_approved_one_from_a_ref() {
-        let (map, _) = relais::programme::parse::parse_map(
+        let (map, _) = greenlift_programme::programme::parse::parse_map(
             "+++\nstatus = \"approved\"\napproved = \"2026-12-01\"\n+++\n## Destination\nx\n",
         );
         assert_eq!(
             skip_reason(&map, None, &Source::WorkingTree, "p").as_deref(),
             Some("local programme work in the checkout of p: land or push it")
         );
-        let proposed = relais::programme::parse::parse_map(
+        let proposed = greenlift_programme::programme::parse::parse_map(
             "+++\nstatus = \"proposed\"\n+++\n## Destination\nx\n",
         )
         .0;
@@ -2630,7 +2642,7 @@ mod tests {
         };
         let interrupted = || relais.raised.get();
         let mut report = Report::default();
-        let gate = relais::programme::gitgate::Gate::new(1);
+        let gate = greenlift_programme::programme::gitgate::Gate::new(1);
         let mut pass = Pass {
             gate: &gate,
             repo: "alpha".to_string(),
@@ -2689,7 +2701,7 @@ mod tests {
     fn pass_log_with(relais: &dyn Relais, mode: PassMode) -> (Result<(), CliError>, String) {
         let interrupted = || false;
         let mut report = Report::default();
-        let gate = relais::programme::gitgate::Gate::new(1);
+        let gate = greenlift_programme::programme::gitgate::Gate::new(1);
         let own_dir = greenlift_core::test_support::short_temp_dir("f109-pass-log");
         let mut pass = Pass {
             gate: &gate,
@@ -2841,7 +2853,7 @@ mod tests {
         };
         let interrupted = || false;
         let mut report = Report::default();
-        let gate = relais::programme::gitgate::Gate::new(1);
+        let gate = greenlift_programme::programme::gitgate::Gate::new(1);
         let mut pass = Pass {
             gate: &gate,
             repo: "alpha".to_string(),
@@ -2886,12 +2898,14 @@ mod tests {
         pass.start_ready().expect("the pass runs");
         let pending = pass.pending.len();
         let store = pass.events.clone();
-        let events = std::fs::read_to_string(relais::programme::orchestrator::events_path(&state))
-            .unwrap_or_default()
-            .lines()
-            .map(|line| serde_json::from_str(line).expect("json"))
-            .chain((pending > 0).then(|| json!({"kind": "pending_event"})))
-            .collect();
+        let events = std::fs::read_to_string(
+            greenlift_programme::programme::orchestrator::events_path(&state),
+        )
+        .unwrap_or_default()
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("json"))
+        .chain((pending > 0).then(|| json!({"kind": "pending_event"})))
+        .collect();
         (relais.calls.into_inner(), events, store)
     }
 
@@ -2928,7 +2942,7 @@ mod tests {
         };
         let interrupted = || false;
         let mut report = Report::default();
-        let gate = relais::programme::gitgate::Gate::new(1);
+        let gate = greenlift_programme::programme::gitgate::Gate::new(1);
         let mut pass = Pass {
             gate: &gate,
             repo: "alpha".to_string(),
@@ -3051,7 +3065,7 @@ mod tests {
             let text = format!(
                 "+++\ntype = \"task\"\nmode = \"afk\"\nstatus = \"{status}\"\nblocked_by = []\n+++\n# T\n\n## Question\nq\n{handoff}"
             );
-            let (parsed, _) = relais::programme::parse::parse_ticket(id, &text);
+            let (parsed, _) = greenlift_programme::programme::parse::parse_ticket(id, &text);
             (id.to_string(), parsed.expect("a ticket"))
         };
         let tickets: BTreeMap<_, _> = [
@@ -3074,7 +3088,7 @@ mod tests {
     /// the report says it skipped.
     fn steps_calls(
         name: &str,
-        low: Option<relais::programme::disk_floor::Low>,
+        low: Option<greenlift_programme::programme::disk_floor::Low>,
     ) -> (Vec<String>, Option<String>) {
         let temp = greenlift_core::test_support::short_temp_dir(name);
         let state = temp.to_path_buf();
@@ -3084,7 +3098,7 @@ mod tests {
         };
         let interrupted = || false;
         let mut report = Report::default();
-        let gate = relais::programme::gitgate::Gate::new(1);
+        let gate = greenlift_programme::programme::gitgate::Gate::new(1);
         let mut pass = Pass {
             gate: &gate,
             repo: "alpha".to_string(),
@@ -3131,7 +3145,7 @@ mod tests {
 
     #[test]
     fn under_the_floor_a_pass_reads_launches_but_reads_no_frontier_and_starts_nothing() {
-        let low = relais::programme::disk_floor::Low {
+        let low = greenlift_programme::programme::disk_floor::Low {
             mount: "/".into(),
             free: 5 << 30,
             floor: 20 << 30,
@@ -3185,7 +3199,7 @@ mod tests {
         let relais = ReadyOne(RefCell::new(Vec::new()));
         let interrupted = || false;
         let mut report = Report::default();
-        let gate = relais::programme::gitgate::Gate::new(1);
+        let gate = greenlift_programme::programme::gitgate::Gate::new(1);
         let mut events = Store::default();
         events.events.insert("done:t9".into(), fold);
         let mut pass = Pass {
@@ -3228,11 +3242,13 @@ mod tests {
     }
 
     fn drift_events(state: &Path) -> Vec<Value> {
-        std::fs::read_to_string(relais::programme::orchestrator::events_path(state))
-            .unwrap_or_default()
-            .lines()
-            .map(|line| serde_json::from_str(line).unwrap())
-            .collect()
+        std::fs::read_to_string(greenlift_programme::programme::orchestrator::events_path(
+            state,
+        ))
+        .unwrap_or_default()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
     }
 
     const HELD: &str = "drift: held: t9 contradicted the goal anchor, no pause seen";
@@ -3283,8 +3299,8 @@ mod tests {
         let fold = fold_run(&own.join("runs"), "drift: contradicts - x\nDONE 7");
         store.events.insert("done:t9".into(), fold);
         store.write(&own.join("events.json")).unwrap();
-        let (doc, _) = relais::programme::parse::parse_map("## Destination\nx\n");
-        let held = relais::programme::pause::Held {
+        let (doc, _) = greenlift_programme::programme::parse::parse_map("## Destination\nx\n");
+        let held = greenlift_programme::programme::pause::Held {
             reason: "drift: x".into(),
             until: "relais:p/d1".into(),
             unreadable: None,
@@ -3377,7 +3393,7 @@ mod tests {
         };
         let interrupted = || false;
         let mut report = Report::default();
-        let gate = relais::programme::gitgate::Gate::new(1);
+        let gate = greenlift_programme::programme::gitgate::Gate::new(1);
         let mut pass = Pass {
             gate: &gate,
             repo: "alpha".to_string(),

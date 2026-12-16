@@ -4,7 +4,7 @@
 //!
 //! The webhook URL is read from one owner-only file and never reaches an
 //! argv, a log line or an error: curl takes it on stdin (`-K -`). The
-//! decisions live in [`relais::programme::notify`].
+//! decisions live in [`greenlift_programme::programme::notify`].
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -13,8 +13,8 @@ use std::process::{Command, Stdio};
 use chrono::{DateTime, Local, NaiveDate, Timelike, Utc};
 use greenlift_core::procs::interrupt::{self, Interrupt};
 use greenlift_core::procs::LockFile;
-use relais::programme::notify::{self as rules, DaySpend, DigestInput, State};
-use relais::programme::{orchestrator, session_state};
+use greenlift_programme::programme::notify::{self as rules, DaySpend, DigestInput, State};
+use greenlift_programme::programme::{orchestrator, session_state};
 use serde_json::Value;
 
 use super::{CliError, CliOutcome};
@@ -810,8 +810,8 @@ fn gather_digest(state_dir: &Path, events: &[u8], day: NaiveDate, state: &State)
     let (started, closed) = drive_lines(state_dir, &day_text);
     input.started = started;
     input.closed = closed;
-    let actions = relais::programme::watch::resume::log_path(
-        &relais::programme::watch::resume::watch_dir(state_dir),
+    let actions = greenlift_programme::programme::watch::resume::log_path(
+        &greenlift_programme::programme::watch::resume::watch_dir(state_dir),
     );
     if let Ok(text) = std::fs::read_to_string(actions) {
         input.resumed = text

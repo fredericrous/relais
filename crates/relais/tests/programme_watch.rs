@@ -1676,12 +1676,12 @@ fn a_wait_run_that_ends_held_appends_one_wait_held_line() {
 
     // A wait 25 h old still pages: freshness reads the harvest's `at`.
     let today = chrono::Utc::now();
-    let page = relais::programme::notify::page_of(&line, today).expect("a page");
+    let page = greenlift_programme::programme::notify::page_of(&line, today).expect("a page");
     assert_eq!(page.identity, format!("wait_held {event}"));
     assert!(page
         .text
         .starts_with(&format!("HELD WAIT {} - needs a secret\n", world.s())));
-    let mut digest = relais::programme::notify::DigestInput {
+    let mut digest = greenlift_programme::programme::notify::DigestInput {
         day: today.format("%Y-%m-%d").to_string(),
         ..Default::default()
     };

@@ -748,12 +748,12 @@ mod home_drift_warning_tests {
                 CliOutcome::InvalidInput,
             ),
             (
-                NodeError::Claim(relais::programme::claim::ClaimError::LockTimeout {
+                NodeError::Claim(greenlift_programme::programme::claim::ClaimError::LockTimeout {
                     path: "/p/.lock".into(),
                 }),
                 format!(
                     "claiming: {}",
-                    relais::programme::claim::ClaimError::LockTimeout {
+                    greenlift_programme::programme::claim::ClaimError::LockTimeout {
                         path: "/p/.lock".into()
                     }
                 ),

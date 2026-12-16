@@ -5,11 +5,11 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use relais::programme::disk_floor;
-use relais::programme::load;
-use relais::programme::model::Status;
-use relais::programme::reap::{self, Reaped};
-use relais::programme::Effects;
+use greenlift_programme::programme::disk_floor;
+use greenlift_programme::programme::load;
+use greenlift_programme::programme::model::Status;
+use greenlift_programme::programme::reap::{self, Reaped};
+use greenlift_programme::programme::Effects;
 
 use super::{
     default_root, print_stdout, programme_error, resolve_dir, CliError, CliOutcome, Fetch, Format,
@@ -49,8 +49,8 @@ pub(super) fn reap_step(
             effects,
             interrupted,
             sweep_dir: &sweep_dir,
-            lock_dir: &relais::programme::orchestrator::dir(state_dir),
-            sweep_running: relais::programme::sweep_spawn::alive(state_dir),
+            lock_dir: &greenlift_programme::programme::orchestrator::dir(state_dir),
+            sweep_running: greenlift_programme::programme::sweep_spawn::alive(state_dir),
             max_removals: reap::MAX_REMOVALS,
         },
         &reap::Real,
@@ -82,7 +82,7 @@ fn running(slug: &str, dir: &Path) -> Result<BTreeSet<String>, CliError> {
             ended.stderr.trim()
         )));
     }
-    let rows: Vec<relais::programme::drive::LaunchRow> =
+    let rows: Vec<greenlift_programme::programme::drive::LaunchRow> =
         serde_json::from_str(&ended.stdout).map_err(io_error)?;
     Ok(rows
         .into_iter()
@@ -102,7 +102,7 @@ pub(crate) fn reap_command(args: &ReapArgs<'_>) -> Result<CliOutcome, CliError> 
 /// The reap itself, for the subcommand and the tick (which tolerates a bad
 /// floor: it must keep guarding the disk).
 pub(super) fn reap_with(args: &ReapArgs<'_>) -> Result<CliOutcome, CliError> {
-    let gate = &relais::programme::gitgate::Gate::for_open_files();
+    let gate = &greenlift_programme::programme::gitgate::Gate::for_open_files();
     let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
     let mut maps: Vec<(String, PathBuf)> = Vec::new();
     match args.slug {

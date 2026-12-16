@@ -1085,14 +1085,14 @@ mod tests {
 
     #[test]
     fn a_claim_file_refusal_after_a_shared_grant_gives_the_ticket_back() {
-        use crate::programme::claim::{ClaimKey, Contest, Store, Taken, LOCK_WAIT};
+        use greenlift_programme::programme::claim::{ClaimKey, Contest, Store, Taken, LOCK_WAIT};
         let dir = greenlift_core::test_support::temp_dir("fake-node-ticket");
         let store = Store::in_state_dir(&dir);
         let key = ClaimKey {
             repo_key: "rk".into(),
             slug: "programme".into(),
         };
-        let now = crate::programme::claim::now_unix();
+        let now = greenlift_programme::programme::claim::now_unix();
         // Another session on this node holds the claim file; the shared
         // half has never heard of it.
         store
@@ -1334,7 +1334,7 @@ mod tests {
             slug: "programme".into(),
             id: id.into(),
             holder: who.clone(),
-            contest: crate::programme::claim::Contest::Refuse,
+            contest: greenlift_programme::programme::claim::Contest::Refuse,
         }
     }
 
@@ -1363,14 +1363,14 @@ mod tests {
 
     #[test]
     fn a_session_end_gives_back_the_shared_work() {
-        use crate::programme::claim::{ClaimKey, Contest, Store};
+        use greenlift_programme::programme::claim::{ClaimKey, Contest, Store};
         let dir = greenlift_core::test_support::temp_dir("fake-node-session");
         let store = Store::in_state_dir(&dir);
         let key = ClaimKey {
             repo_key: "rk".into(),
             slug: "programme".into(),
         };
-        let now = crate::programme::claim::now_unix();
+        let now = greenlift_programme::programme::claim::now_unix();
         let me = Principal::operator("session-me");
         let state: Arc<dyn SharedState> = Arc::new(FakeState::new());
         let closed = BTreeSet::new();

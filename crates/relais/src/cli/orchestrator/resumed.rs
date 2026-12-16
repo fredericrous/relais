@@ -10,7 +10,7 @@ use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use relais::programme::watch::resume::{self as rules, Stamp};
+use greenlift_programme::programme::watch::resume::{self as rules, Stamp};
 
 /// A stamp counts when it was written in the last two days, the cutoff of
 /// the launch records: a session resumed before midnight still runs today.

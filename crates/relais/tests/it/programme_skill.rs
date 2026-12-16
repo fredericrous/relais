@@ -2,8 +2,8 @@
 //! its map template parses, and its wording names the statuses, the Approve
 //! options and claim exit 8 the CLI uses.
 
-use relais::programme::model::MapStatus;
-use relais::programme::parse::parse_map;
+use greenlift_programme::programme::model::MapStatus;
+use greenlift_programme::programme::parse::parse_map;
 
 const SKILL: &str = include_str!("../../../../claude-plugin/skills/programme/SKILL.md");
 

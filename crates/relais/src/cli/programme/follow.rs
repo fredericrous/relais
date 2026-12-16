@@ -7,9 +7,9 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use relais::programme::herdr;
-use relais::programme::launch::record::{self, LaunchRecord};
-use relais::programme::launch::{self as session, Report};
+use greenlift_programme::programme::herdr;
+use greenlift_programme::programme::launch::record::{self, LaunchRecord};
+use greenlift_programme::programme::launch::{self as session, Report};
 
 use super::{CliError, CliOutcome};
 
@@ -307,7 +307,7 @@ pub(crate) fn close_pane_command(pane: &str) -> Result<CliOutcome, CliError> {
         let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
         let now = super::now_unix();
         herdr::note_cause(
-            &relais::programme::watch::resume::watch_dir(&state_dir),
+            &greenlift_programme::programme::watch::resume::watch_dir(&state_dir),
             &cause,
             now,
             herdr::SKIP_WINDOW,
@@ -320,7 +320,7 @@ pub(crate) fn close_pane_command(pane: &str) -> Result<CliOutcome, CliError> {
 /// Renames the pane this follower runs in, so the next launch can count and
 /// close the ended ones. A failure is dropped: the pane still shows the end.
 fn mark_ended(ticket: &str) {
-    use relais::programme::herdr::Api;
+    use greenlift_programme::programme::herdr::Api;
     let Ok(pane) = std::env::var("HERDR_PANE_ID") else {
         return;
     };

@@ -124,7 +124,7 @@ fn the_hook_still_answers_under_an_absent_external_layer() {
 
 #[test]
 fn a_session_end_under_an_absent_external_layer_updates_the_local_claims_and_says_so() {
-    use relais::programme::claim::{ClaimKey, Contest, Store, LOCK_WAIT};
+    use greenlift_programme::programme::claim::{ClaimKey, Contest, Store, LOCK_WAIT};
     let payload = r#"{"hook_event_name":"SessionEnd","session_id":"session-end-1"}"#;
     let mut stdouts = Vec::new();
     for (tag, text) in [
@@ -140,7 +140,7 @@ fn a_session_end_under_an_absent_external_layer_updates_the_local_claims_and_say
             repo_key: "rk".into(),
             slug: "programme".into(),
         };
-        let now = relais::programme::claim::now_unix();
+        let now = greenlift_programme::programme::claim::now_unix();
         store
             .lock(&key, LOCK_WAIT, now)
             .expect("lock")

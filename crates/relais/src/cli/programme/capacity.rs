@@ -1,20 +1,20 @@
 //! `relais programme capacity`: how many ready tickets the driver may
 //! start now (drive-only t24). It reads the programme's live claims and
 //! the host slots relais's heavy commands queue on, and the judgement
-//! lives in [`relais::programme::capacity`]. It claims, writes to no
+//! lives in [`greenlift_programme::programme::capacity`]. It claims, writes to no
 //! programme and fetches nothing; the slots crate may create its own empty
 //! private slot directory, as every reader of it does. Its one write is
 //! `--ready <n>`: a ticket map's want record, which a standing map's answer
-//! reads ([`relais::programme::wants`]).
+//! reads ([`greenlift_programme::programme::wants`]).
 
 use std::path::Path;
 
 use greenlift_policy::policy::MachineSettings;
+use greenlift_programme::programme::capacity::{self, Capacity, Demand, Priority, Slots};
+use greenlift_programme::programme::claim::ClaimKey;
+use greenlift_programme::programme::model::{MapStatus, Status};
+use greenlift_programme::programme::wants::Wants;
 use greenlift_verify::verify::{host_plan, host_queue_for, HostQueue};
-use relais::programme::capacity::{self, Capacity, Demand, Priority, Slots};
-use relais::programme::claim::ClaimKey;
-use relais::programme::model::{MapStatus, Status};
-use relais::programme::wants::Wants;
 
 use super::{
     claim_io, claim_store, now_unix, print_stdout, programme_error, resolve_dir, CliError,
@@ -257,7 +257,7 @@ pub(crate) fn capacity_command(
     ready: Option<u32>,
     format: Format,
 ) -> Result<CliOutcome, CliError> {
-    let gate = &relais::programme::gitgate::Gate::for_open_files();
+    let gate = &greenlift_programme::programme::gitgate::Gate::for_open_files();
     let dir = match dir {
         Some(dir) => dir.to_path_buf(),
         None => std::env::current_dir().map_err(CliError::Cwd)?,

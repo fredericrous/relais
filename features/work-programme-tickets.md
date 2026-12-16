@@ -1,7 +1,7 @@
 ---
 id: work-programme-tickets
 code:
-  - crates/relais/src/programme/
+  - crates/greenlift-programme/src/programme/
   - crates/relais/src/cli/programme.rs
   - crates/relais/src/cli/programme/
   - crates/relais/src/cli/orchestrator.rs

@@ -2,18 +2,18 @@
 //! programme, or of every programme (`--all`), are alive, silent, dead or
 //! ended; with `--end-dead` the dead ones' claims freed, and with `--resume`
 //! a dead driver resumed. The judgement lives in
-//! [`relais::programme::watch`], the resume rules in its `resume` module;
+//! [`greenlift_programme::programme::watch`], the resume rules in its `resume` module;
 //! this file gathers the evidence, prints the rows and acts.
 
 use std::path::{Path, PathBuf};
 
 use greenlift_core::procs::LockFile;
-use relais::programme::claim;
-use relais::programme::launch::printable;
-use relais::programme::launch::record as launch_record;
-use relais::programme::launch::{ClaudeCode, Resume, Resumer};
-use relais::programme::watch::resume::{self as rules, Action, Decision};
-use relais::programme::watch::{self, Evidence, RegistryAnswer, Role, State, Watched};
+use greenlift_programme::programme::claim;
+use greenlift_programme::programme::launch::printable;
+use greenlift_programme::programme::launch::record as launch_record;
+use greenlift_programme::programme::launch::{ClaudeCode, Resume, Resumer};
+use greenlift_programme::programme::watch::resume::{self as rules, Action, Decision};
+use greenlift_programme::programme::watch::{self, Evidence, RegistryAnswer, Role, State, Watched};
 use serde_json::{json, Value};
 
 use super::super::ctx::shared_state;
@@ -21,8 +21,8 @@ use super::{
     claim_io, claim_store, claim_target, now_unix, print_stdout, CliError, CliOutcome, Format,
     Loaded,
 };
-use relais::programme::load;
-use relais::programme::session_state;
+use greenlift_programme::programme::load;
+use greenlift_programme::programme::session_state;
 
 mod roots;
 
@@ -271,7 +271,7 @@ enum Scope {
 
 // holds-until: 2027-03-01 — the programme command surface is split into a module per command once the fleet-orchestrator tickets settle
 pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError> {
-    let gate = &relais::programme::gitgate::Gate::for_open_files();
+    let gate = &greenlift_programme::programme::gitgate::Gate::for_open_files();
     let store = claim_store()?;
     let now = now_unix();
     let (scope, programmes) = match args.slug {
@@ -341,14 +341,14 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
     // The kill switch (t23): the day's spend is measured and the ceiling
     // tripped before any resume, so a trip this tick holds this tick's resumes.
     crate::cli::orchestrator::tick_budget(&state_dir, crate::cli::ctx::load_price_table);
-    let stop = relais::programme::orchestrator::stopped(&state_dir);
+    let stop = greenlift_programme::programme::orchestrator::stopped(&state_dir);
     if args.resume {
         skip_summary(&state_dir, &dead_sessions(&listed), stop.as_ref());
     }
     let resumer = ClaudeCode::from_environment();
-    let budget_step = relais::programme::budget::current_step(
+    let budget_step = greenlift_programme::programme::budget::current_step(
         &state_dir,
-        &relais::programme::orchestrator::today(),
+        &greenlift_programme::programme::orchestrator::today(),
         chrono::Utc::now(),
     );
     let actor = Actor {
@@ -434,9 +434,9 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
     // Best effort and never the tick's exit code: herdr only shows work. Only
     // the all-programmes resuming tick sweeps, not a person's single watch.
     if scope == Scope::All && args.resume {
-        relais::programme::herdr::sweep(
+        greenlift_programme::programme::herdr::sweep(
             &watch_dir,
-            &relais::programme::launch::record::launches_dir(&state_dir),
+            &greenlift_programme::programme::launch::record::launches_dir(&state_dir),
             now_unix(),
         );
     }
@@ -470,9 +470,9 @@ fn exited_resumes(host: &Host, watch_dir: &Path) -> Vec<Action> {
 fn skip_summary(
     state_dir: &Path,
     dead: &[Dead],
-    stop: Option<&relais::programme::orchestrator::Stop>,
+    stop: Option<&greenlift_programme::programme::orchestrator::Stop>,
 ) {
-    let file = relais::programme::orchestrator::dir(state_dir).join("skipped.txt");
+    let file = greenlift_programme::programme::orchestrator::dir(state_dir).join("skipped.txt");
     let mut held: Vec<&str> = match stop {
         Some(_) => dead
             .iter()
@@ -495,7 +495,7 @@ fn skip_summary(
         );
     }
     // A marker that cannot be written only repeats the line next tick: say so.
-    let written = relais::programme::orchestrator::ensure_dir(state_dir)
+    let written = greenlift_programme::programme::orchestrator::ensure_dir(state_dir)
         .and_then(|_| std::fs::write(&file, text));
     if let Err(error) = written {
         eprintln!("relais: could not write {}: {error}", file.display());
@@ -570,7 +570,7 @@ fn touch(path: &Path) {
 /// What a tick acts with.
 struct Actor<'a> {
     /// The bound on the git processes this tick runs.
-    gate: &'a relais::programme::gitgate::Gate,
+    gate: &'a greenlift_programme::programme::gitgate::Gate,
     store: &'a claim::Store,
     host: &'a Host,
     resumer: &'a dyn Resumer,
@@ -582,7 +582,7 @@ struct Actor<'a> {
     /// The kill switch is in place (t23): a dead driver is freed, not resumed.
     stopped: bool,
     /// The day's budget step (t28): from 95% a driver resumes on sonnet.
-    budget_step: relais::programme::budget::Step,
+    budget_step: greenlift_programme::programme::budget::Step,
     /// The paused programmes among those a dead session holds claims in,
     /// resolved once per tick, the first time a resume needs them.
     paused: std::cell::OnceCell<std::collections::BTreeSet<(String, String)>>,
@@ -593,11 +593,11 @@ struct Actor<'a> {
 /// programme that cannot be read is held, as an unreadable `until` is, and
 /// the cause goes to stderr; a claim that names no repository is not.
 fn paused_among(
-    gate: &relais::programme::gitgate::Gate,
+    gate: &greenlift_programme::programme::gitgate::Gate,
     store: &claim::Store,
     wanted: &[&claim::ClaimKey],
 ) -> std::collections::BTreeSet<(String, String)> {
-    use relais::programme::claim::ClaimRecord;
+    use greenlift_programme::programme::claim::ClaimRecord;
     let today = chrono::Local::now().date_naive();
     let mut paused = std::collections::BTreeSet::new();
     for key in wanted {
@@ -640,8 +640,8 @@ fn paused_among(
 /// else the cheaper one. A driver holds claims across programmes, so no
 /// one map's override applies to it; the overrides hold its tickets and
 /// their event runs back.
-pub(super) fn driver_model(step: relais::programme::budget::Step) -> Option<String> {
-    use relais::programme::budget;
+pub(super) fn driver_model(step: greenlift_programme::programme::budget::Step) -> Option<String> {
+    use greenlift_programme::programme::budget;
     step.moves_all()
         .then(|| budget::moved_model(step, budget::DEFAULT_MODEL, &budget::Resolved::default()).0)
 }
@@ -834,7 +834,7 @@ impl Actor<'_> {
             .map(|(programme, _)| self.programmes[*programme].slug.as_str())
             .collect();
         let line = serde_json::json!({
-            "at": relais::programme::orchestrator::now_rfc3339(),
+            "at": greenlift_programme::programme::orchestrator::now_rfc3339(),
             "kind": "session_given_up",
             "source": "watch",
             "session": dead.session,
@@ -848,7 +848,7 @@ impl Actor<'_> {
                 self.watch.display()
             )));
         };
-        relais::programme::orchestrator::append_json(state_dir, &line)
+        greenlift_programme::programme::orchestrator::append_json(state_dir, &line)
     }
 
     /// Starts the resume of a dead driver whose stamp allowed it.
@@ -931,12 +931,12 @@ mod tests {
 
     #[test]
     fn a_driver_resumes_on_sonnet_only_from_95_percent() {
-        use relais::programme::budget::Step;
+        use greenlift_programme::programme::budget::Step;
         assert_eq!(driver_model(Step::Downshift), None);
         assert_eq!(driver_model(Step::DownshiftAll).as_deref(), Some("sonnet"));
         assert_eq!(driver_model(Step::Over).as_deref(), Some("sonnet"));
     }
-    use relais::programme::watch::Role;
+    use greenlift_programme::programme::watch::Role;
 
     fn row_in(state: State) -> Row {
         Row {

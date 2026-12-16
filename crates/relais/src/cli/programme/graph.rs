@@ -7,10 +7,10 @@ use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use std::sync::Arc;
 
-use relais::programme::analysis::{age_secs, Standing};
-use relais::programme::graph::{self, GlyphSet, GraphInput, GraphTicket, NodeState};
-use relais::programme::herdr::{sessions_from_records, Session};
-use relais::programme::launch::record;
+use greenlift_programme::programme::analysis::{age_secs, Standing};
+use greenlift_programme::programme::graph::{self, GlyphSet, GraphInput, GraphTicket, NodeState};
+use greenlift_programme::programme::herdr::{sessions_from_records, Session};
+use greenlift_programme::programme::launch::record;
 
 use super::{
     now_unix, print_stdout, programme_error, resolve_dir, view_store, CliError, CliOutcome, Fetch,
@@ -140,7 +140,7 @@ struct Loaded {
 }
 
 fn load_graph(dir: &Path, fetch: Fetch) -> Result<Loaded, CliError> {
-    let gate = &relais::programme::gitgate::Gate::for_open_files();
+    let gate = &greenlift_programme::programme::gitgate::Gate::for_open_files();
     let found = resolve_dir(gate, dir, fetch).map_err(|e| load_failure(dir, &e))?;
     let programme = found
         .load(gate)
@@ -190,7 +190,9 @@ fn load_graph(dir: &Path, fetch: Fetch) -> Result<Loaded, CliError> {
     #[cfg(unix)]
     let mut watched = Vec::new();
     #[cfg(unix)]
-    if let Ok(common) = relais::programme::load::git_common_dir(gate, &programme.repo_dir) {
+    if let Ok(common) =
+        greenlift_programme::programme::load::git_common_dir(gate, &programme.repo_dir)
+    {
         watched.push(common.join("FETCH_HEAD"));
     }
     #[cfg(unix)]
@@ -339,7 +341,7 @@ mod tests {
     #[test]
     fn a_ticket_in_flight_with_no_live_session_is_held_not_worked() {
         let held = Standing::InFlight {
-            holder: relais::programme::analysis::Holder::Branch {
+            holder: greenlift_programme::programme::analysis::Holder::Branch {
                 branch: "prog/p/t1".to_string(),
                 last_commit_unix: 0,
             },
