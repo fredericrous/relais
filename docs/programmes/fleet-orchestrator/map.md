@@ -73,8 +73,9 @@ Held, with reasons:
   on the person's Discord `sessions` webhook and on the install step below
   (hitl).
 - [t44](t44-first-real-reap-run-frees.md): afk; the first real
-  `relais programme reap --all` cannot run until the install step below is
-  done, because the installed relais has no `programme reap`.
+  `relais programme reap --all` is held until the install step below is
+  done (the installed relais 0.112.0 does have `programme reap`; the
+  installed job is the one still on the old tick).
 - [t47](t47-stranded-backlog-drains.md): afk; the installed relais is
   0.112.0, which has neither t45 nor t46. Tags v0.113.0 and v0.114.0 hold
   both; once one is installed, t47 drains the 2026-12-14 backlog.
@@ -82,8 +83,8 @@ Held, with reasons:
 Steps only the person can run:
 - `relais orchestrator stop`, `relais install --watcher --write`, then
   `relais orchestrator start`, so the installed job runs `programme tick`
-  (t27). The installed relais predates t19 and t21 to t43; install a release
-  that holds them first. This also unblocks t19's live proof, t44 and t47.
+  (t27). Install v0.113.0 or later (it holds t45 and t46; the installed
+  relais is 0.112.0). This also unblocks t19's live proof, t44 and t47.
 - Create the Discord `sessions` channel and its webhook, set the phone's
   notifications for it to All Messages, write the URL to
   `~/.config/relais/discord-sessions-webhook` (t19 step 1, mode 600), then

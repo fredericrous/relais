@@ -23,4 +23,4 @@ A Resolution that states the GiB freed by the first real `reap --all`, the remov
 
 ## Handoff
 
-held: the first real `relais programme reap --all` cannot run until the person's install step in the map's Handoff is done (stop the orchestrator, `relais install --watcher --write`, start it, on a release that holds t42): the installed relais has no `programme reap`. Once it is installed, relaunch the ticket.
+held: the first real `relais programme reap --all` cannot run until the person's install step in the map's Handoff is done (stop the orchestrator, `relais install --watcher --write`, start it, on a release that holds t42): the installed relais 0.112.0 does have `programme reap`; the installed job is the one still on the old tick. Once it is installed, relaunch the ticket.
