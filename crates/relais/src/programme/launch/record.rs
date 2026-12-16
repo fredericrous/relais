@@ -505,21 +505,13 @@ pub fn session_in_argv(_session: &str) -> bool {
 }
 
 /// Whether a running process has `session` among its arguments (Unix: asks
-/// `pgrep -f`).
+/// `pgrep -f`, through [`procs::pgrep_argv`], the one probe). A failure to
+/// ask is read as running: a running session's claim must never be released
+/// on a guess.
 #[cfg(unix)]
 pub fn session_in_argv(session: &str) -> bool {
-    if !is_session_id(session) {
-        return false;
-    }
-    match std::process::Command::new("pgrep")
-        .args(["-f", "--", session])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-    {
-        Ok(status) => status.code() != Some(1),
-        Err(_) => true,
-    }
+    use greenlift_core::procs::{pgrep_argv, Argv};
+    is_session_id(session) && pgrep_argv(session) != Argv::NoMatch
 }
 
 /// Judges a launch from its record, what was read of its processes, and
@@ -584,6 +576,24 @@ mod tests {
     use crate::programme::launch::ReportKind;
 
     const SESSION: &str = "0a1b2c3d-0000-4000-8000-00000000abcd";
+
+    #[cfg(unix)]
+    #[test]
+    fn a_session_id_in_a_running_argv_reads_as_running_then_gone() {
+        // `sh -c <script> <id>`: the id is the shell's `$0`, so it is in argv; the
+        // trailing `:` keeps the shell from exec-ing `sleep` in its place.
+        let id = "5e55107a-0000-4000-8000-00000000f065";
+        let mut child = std::process::Command::new("sh")
+            .args(["-c", "sleep 30; :", id])
+            .spawn()
+            .expect("spawn sh");
+        let seen = session_in_argv(id);
+        let _ = child.kill(); // the test's own child
+        let _ = child.wait(); // reaping only
+        assert!(seen, "a running argv holding the id reads as running");
+        assert!(!session_in_argv(id), "after it is reaped nothing holds it");
+        assert!(!session_in_argv("not a session id!"));
+    }
 
     fn record(pid: Option<u32>) -> LaunchRecord {
         LaunchRecord {

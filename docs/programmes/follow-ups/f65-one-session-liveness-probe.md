@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 due = "2026-12-16"
@@ -21,3 +21,21 @@ drive-only t20 made relais read Claude Code's session registry (`~/.claude/sessi
 ## Answer looks like
 
 The owner named, the two relais probes moved into it, and `watch`'s verdicts unchanged on its tests.
+
+## Resolution
+
+gist: `greenlift_core::procs` owns the one session-liveness probe; the registry reader and the `pgrep` probe moved into it and `watch`'s verdicts are unchanged.
+
+The owner is `greenlift_core::procs` (`procs/session.rs`), not a greenbelay
+query: relais never requires greenbelay (ADR-0013, ADR-0039), and
+greenbelay's `host_session.rs` answers a different question (which session
+owns a worktree, via a caller-process walk; ADR-0088) in a separate
+repository. It keeps its own reader and shares the file format, not code.
+
+Moved into it: `Registry`, `read_registry`, `registry_dir`, `RegistryAnswer`,
+`Argv`, `probe_argv`, `is_uuid`, `PGREP_BUDGET`, and a new `pgrep_argv`, the
+one budgeted `pgrep -f`. t11's `record::session_in_argv` now calls
+`pgrep_argv` (a failure to ask still reads as running, and it gains the 2 s
+kill budget). `programme/host.rs` re-exports the names, so `watch` and its
+421 programme tests pass unchanged. Plan:
+`docs/plans/2026-12-16-one-session-liveness-probe.md`.
