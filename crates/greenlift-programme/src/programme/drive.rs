@@ -908,7 +908,10 @@ pub enum Left {
 /// [`parse_drift`]. A malformed line reads as no line.
 pub fn parse_left(answer: &str) -> Option<Left> {
     let line = last_line_with(answer, "left:")?;
-    let text = one_line(&line["left:".len()..]);
+    let text = squash(&line["left:".len()..]);
+    if text.chars().count() > LEFT_LINE_MAX {
+        return None;
+    }
     let lower = text.to_ascii_lowercase();
     if lower == "none" {
         return Some(Left::Clear);
@@ -939,7 +942,8 @@ fn left_ids(text: &str) -> Option<Vec<String>> {
     if text == "-" {
         return Some(Vec::new());
     }
-    text.split(',')
+    let mut ids = text
+        .split(',')
         .map(|id| {
             let id = id.trim();
             let valid = !id.is_empty()
@@ -948,7 +952,10 @@ fn left_ids(text: &str) -> Option<Vec<String>> {
                     .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
             valid.then(|| id.to_string())
         })
-        .collect()
+        .collect::<Option<Vec<_>>>()?;
+    let mut seen = std::collections::HashSet::new();
+    ids.retain(|id| seen.insert(id.clone()));
+    Some(ids)
 }
 
 /// The last line of `answer` that starts with `prefix`, whatever its case,
@@ -958,7 +965,10 @@ fn last_line_with<'a>(answer: &'a str, prefix: &str) -> Option<&'a str> {
         .lines()
         .rev()
         .map(|line| line.trim().trim_matches('`').trim())
-        .find(|line| line.to_ascii_lowercase().starts_with(prefix))
+        .find(|line| {
+            line.get(..prefix.len())
+                .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+        })
 }
 
 /// The fold's drift instruction, on a map with a `## Goal anchor` (f73
@@ -1017,15 +1027,22 @@ const DRIFT_LINE_MAX: usize = 200;
 /// `text` as one clean line: control characters dropped, whitespace runs
 /// collapsed to one space, at most [`DRIFT_LINE_MAX`] characters.
 fn one_line(text: &str) -> String {
+    squash(text).chars().take(DRIFT_LINE_MAX).collect()
+}
+
+/// `text` with control characters dropped and whitespace runs collapsed to
+/// one space, whatever its length.
+fn squash(text: &str) -> String {
     text.split_whitespace()
         .map(|word| word.chars().filter(|c| !c.is_control()).collect::<String>())
         .filter(|word| !word.is_empty())
         .collect::<Vec<_>>()
         .join(" ")
-        .chars()
-        .take(DRIFT_LINE_MAX)
-        .collect()
 }
+
+/// The longest `left:` line [`parse_left`] reads; a longer one is malformed,
+/// never cut inside a ticket id.
+const LEFT_LINE_MAX: usize = 2000;
 
 /// The brief of an event's model run: the ticket file and the event are its
 /// whole context.
@@ -1752,6 +1769,12 @@ mod tests {
         assert_eq!(parse_left("left: filed T80; hitl -"), ids(&["T80"], &[]));
         assert_eq!(parse_left("left: filedt1;hitl t2"), None);
         assert_eq!(parse_left("left: filed t1;hitlt2"), None);
+        assert_eq!(
+            parse_left("left: filed t1 ; hitl t5, t5"),
+            ids(&["t1"], &["t5"])
+        );
+        let long = format!("left: filed - ; hitl {}", "t1234567, ".repeat(300));
+        assert_eq!(parse_left(&long), None, "a cut line is malformed");
         assert_eq!(parse_left("left: some things"), None);
         assert_eq!(parse_left("left: filed t1"), None);
         assert_eq!(parse_left("left: filed t1, ; hitl -"), None);
