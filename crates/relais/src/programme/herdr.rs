@@ -356,24 +356,65 @@ pub fn open(
             }
         },
     };
-    let panes = api.call(&["pane", "list", "--workspace", &workspace])?;
-    let mut in_tab: Vec<(String, String)> = panes
-        .get("panes")
-        .and_then(Value::as_array)
-        .map(|all| {
-            all.iter()
-                .filter(|pane| text(pane, "tab_id") == Some(tab.as_str()))
-                .filter_map(|pane| {
-                    Some((
-                        text(pane, "pane_id")?.to_string(),
-                        text(pane, "label").unwrap_or_default().to_string(),
-                    ))
-                })
-                .collect()
+    let in_tab = panes_in_tab(api, &workspace, &tab)?;
+    let fresh_root = fresh.as_ref().map(|(_, root)| root.as_str());
+    let Placed {
+        map: map_pane,
+        followers,
+        root_is_map,
+    } = place_map(api, map, fresh_root, in_tab);
+    let reused = followers
+        .iter()
+        .find(|(_, label)| is_ticket_pane(label, ticket))
+        .map(|(id, _)| id.clone());
+    let pane = match (reused, fresh) {
+        (Some(id), _) => id,
+        (None, Some((_, root))) if !root_is_map => root,
+        (None, _) => split_pane(api, &followers, map_pane.as_deref(), tab_label)?,
+    };
+    api.call(&["pane", "rename", &pane, ticket])?;
+    api.call(&["pane", "run", &pane, command])?;
+    Ok(pane)
+}
+
+/// The panes of `tab`, `(id, label)`, oldest first.
+fn panes_in_tab(
+    api: &dyn Api,
+    workspace: &str,
+    tab: &str,
+) -> Result<Vec<(String, String)>, String> {
+    let panes = api.call(&["pane", "list", "--workspace", workspace])?;
+    let mut in_tab: Vec<(String, String)> = array(&panes, "panes")
+        .filter(|pane| text(pane, "tab_id") == Some(tab))
+        .filter_map(|pane| {
+            Some((
+                text(pane, "pane_id")?.to_string(),
+                text(pane, "label").unwrap_or_default().to_string(),
+            ))
         })
-        .unwrap_or_default();
+        .collect();
     in_tab.sort_by_key(|(id, _)| pane_number(id));
-    let mut map_pane = in_tab
+    Ok(in_tab)
+}
+
+/// A tab's map, if any, and its follower panes once the map step ran.
+struct Placed {
+    map: Option<String>,
+    followers: Vec<(String, String)>,
+    /// The fresh tab's root pane became the map, so the ticket splits off it.
+    root_is_map: bool,
+}
+
+/// Gives a `<repo>/<slug>` tab its map when it has none: a fresh tab's root
+/// pane becomes the map, an older tab gets one split `down` off its oldest
+/// pane. Best-effort: a failed step is logged, never returned.
+fn place_map(
+    api: &dyn Api,
+    command: Option<&str>,
+    fresh_root: Option<&str>,
+    in_tab: Vec<(String, String)>,
+) -> Placed {
+    let mut map = in_tab
         .iter()
         .find(|(_, label)| label == MAP_PANE)
         .map(|(id, _)| id.clone());
@@ -381,40 +422,36 @@ pub fn open(
         .into_iter()
         .filter(|(_, label)| label != MAP_PANE)
         .collect();
-    let mut root = None;
-    if let (Some(map_command), None) = (map, &map_pane) {
-        match (&fresh, followers.first()) {
-            (Some((_, root_pane)), _) => {
-                map_pane = Some(root_pane.clone());
-                root = Some(root_pane.clone());
-                // herdr lists the root before it is named: it is the map now.
-                followers.retain(|(id, _)| id != root_pane);
-                start_map(api, root_pane, map_command);
-            }
-            (None, Some((oldest, _))) => match split_down(api, oldest) {
-                Ok(made) => {
-                    start_map(api, &made, map_command);
-                    map_pane = Some(made);
-                }
-                Err(cause) => note_map_failure("split", &cause),
-            },
-            (None, None) => {}
-        }
-    }
-    let reused = followers
-        .iter()
-        .find(|(_, label)| is_ticket_pane(label, ticket))
-        .map(|(id, _)| id.clone());
-    let pane = match (reused, fresh, root) {
-        (Some(id), _, _) => id,
-        (None, _, Some(_)) | (None, None, None) => {
-            split_pane(api, &followers, map_pane.as_deref(), tab_label)?
-        }
-        (None, Some((_, root)), None) => root,
+    let mut root_is_map = false;
+    let Some(command) = command.filter(|_| map.is_none()) else {
+        return Placed {
+            map,
+            followers,
+            root_is_map,
+        };
     };
-    api.call(&["pane", "rename", &pane, ticket])?;
-    api.call(&["pane", "run", &pane, command])?;
-    Ok(pane)
+    match (fresh_root, followers.first()) {
+        (Some(root), _) => {
+            // herdr lists the root before it is named: it is the map now.
+            followers.retain(|(id, _)| id != root);
+            start_map(api, root, command);
+            map = Some(root.to_string());
+            root_is_map = true;
+        }
+        (None, Some((oldest, _))) => match split_down(api, oldest) {
+            Ok(made) => {
+                start_map(api, &made, command);
+                map = Some(made);
+            }
+            Err(cause) => note_map_failure("split", &cause),
+        },
+        (None, None) => {}
+    }
+    Placed {
+        map,
+        followers,
+        root_is_map,
+    }
 }
 
 /// Names `pane` the map and runs `command` in it; a failure is logged and
@@ -658,6 +695,55 @@ fn tab_owner<'a>(space: &'a str, tab: &'a str) -> (&'a str, &'a str) {
     }
 }
 
+/// What `reap` reads of one tab's panes.
+struct TabPanes<'a> {
+    /// Ticket panes whose session ended or is dead.
+    reapable: Vec<&'a str>,
+    /// `map` panes: they neither keep nor block the tab.
+    maps: Vec<&'a str>,
+    /// A live session's pane, or a pane `reap` does not know.
+    keeps: bool,
+    /// The newest launch among the tab's sessions.
+    newest: Option<i64>,
+}
+
+fn judge_tab<'a>(
+    panes: &'a Value,
+    tab_id: &str,
+    session_of: impl Fn(&str) -> Option<Session>,
+) -> TabPanes<'a> {
+    let mut judged = TabPanes {
+        reapable: Vec::new(),
+        maps: Vec::new(),
+        keeps: false,
+        newest: None,
+    };
+    for pane in array(panes, "panes").filter(|pane| text(pane, "tab_id") == Some(tab_id)) {
+        let (Some(pane_id), Some(label)) = (text(pane, "pane_id"), text(pane, "label")) else {
+            judged.keeps = true;
+            continue;
+        };
+        if label == MAP_PANE {
+            judged.maps.push(pane_id);
+            continue;
+        }
+        let (ticket, ended) = match label.strip_suffix(ENDED_MARK) {
+            Some(ticket) => (ticket, true),
+            None => (label, false),
+        };
+        let session = session_of(ticket);
+        if let Some(session) = &session {
+            judged.newest = judged.newest.max(Some(session.launched_at));
+        }
+        if ended || session.is_some_and(|session| session.dead) {
+            judged.reapable.push(pane_id);
+        } else {
+            judged.keeps = true;
+        }
+    }
+    judged
+}
+
 /// Closes the panes of ended sessions and of sessions their launch record
 /// says are dead, the tabs they leave and the spaces those leave. A tab is
 /// reaped only when every pane is a ticket pane of a finished session; a
@@ -704,34 +790,12 @@ pub fn reap(api: &dyn Api, sessions: Sessions<'_>, now: i64) -> Reaped {
                 continue;
             };
             let (repo, slug) = tab_owner(space_label, tab_label);
-            let mut reapable: Vec<&str> = Vec::new();
-            let mut maps: Vec<&str> = Vec::new();
-            let mut keeps = false;
-            let mut newest: Option<i64> = None;
-            for pane in array(&panes, "panes").filter(|pane| text(pane, "tab_id") == Some(tab_id)) {
-                let (Some(pane_id), Some(label)) = (text(pane, "pane_id"), text(pane, "label"))
-                else {
-                    keeps = true;
-                    continue;
-                };
-                if label == MAP_PANE {
-                    maps.push(pane_id);
-                    continue;
-                }
-                let (ticket, ended) = match label.strip_suffix(ENDED_MARK) {
-                    Some(ticket) => (ticket, true),
-                    None => (label, false),
-                };
-                let session = sessions(repo, slug, ticket);
-                if let Some(session) = session {
-                    newest = newest.max(Some(session.launched_at));
-                }
-                if ended || session.is_some_and(|session| session.dead) {
-                    reapable.push(pane_id);
-                } else {
-                    keeps = true;
-                }
-            }
+            let TabPanes {
+                reapable,
+                mut maps,
+                keeps,
+                newest,
+            } = judge_tab(&panes, tab_id, |ticket| sessions(repo, slug, ticket));
             let young = newest.is_some_and(|at| now - at < YOUNG_TAB);
             if young {
                 continue;
