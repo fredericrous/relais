@@ -31,6 +31,11 @@ code:
 **Trigger.** A person reads the destination, counts and blocked tickets of a programme.
 **Outcome.** The destination, counts and blocked tickets are shown.
 
+### cli:relais programme graph
+
+**Trigger.** A person opens a programme's ticket graph.
+**Outcome.** Every ticket is drawn by dependency depth, with the worked ones in view.
+
 ### cli:relais programme check
 
 **Trigger.** A person asks for every problem in a map and its tickets.
@@ -223,3 +228,5 @@ After, per Scenario (the source of `depends_on`):
 - `plugin:classic.SessionStart`: -
 - `plugin:tool.call Bash|edit tools`: -
 - `plugin:ui.render Pane`: -
+- The graph keeps the leftmost ticket with a live session in view, and every other one that fits beside it.
+- A herdr programme tab shows the programme's graph while it has a live session, and closes it with the tab.

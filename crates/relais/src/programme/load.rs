@@ -15,7 +15,7 @@ use super::gitgate::Gate;
 
 use super::analysis;
 use super::claim;
-use super::model::{MapDoc, Problem, Ticket, MAP_FILE};
+use super::model::{MapDoc, Problem, Status, Ticket, MAP_FILE};
 use super::parse::{parse_map, parse_ticket};
 
 /// Why a programme could not be read at all.
@@ -314,7 +314,16 @@ impl Programme {
         claims: Option<&claim::Store>,
         now: i64,
     ) -> Result<BTreeMap<String, analysis::Standing>, ProgrammeError> {
-        let working = branch_tips(gate, &self.repo_dir, &self.slug)?;
+        // Only an open ticket's standing reads its branch (`analysis::standings`),
+        // so the refs of closed and out-of-scope tickets are not judged at all:
+        // with hundreds of merged `prog/` refs that judging is most of a load.
+        let open: BTreeSet<String> = self
+            .tickets
+            .values()
+            .filter(|ticket| ticket.status == Status::Open)
+            .map(|ticket| ticket.id.clone())
+            .collect();
+        let working = branch_tips(gate, &self.repo_dir, &self.slug, &open)?;
         let holds = claims
             .and_then(|store| {
                 let key = self.claim_key(gate).ok()?; // not a repository git can name: nothing was claimed under it
@@ -333,7 +342,12 @@ impl Programme {
     /// unmerged ref, else the latest merged one (`merged` set). Reads git
     /// only, writes no ref.
     pub fn branch_heads(&self, gate: &Gate) -> Result<Vec<RefHead>, ProgrammeError> {
-        Ok(newest_heads(ref_heads(gate, &self.repo_dir, &self.slug)?))
+        Ok(newest_heads(ref_heads(
+            gate,
+            &self.repo_dir,
+            &self.slug,
+            None,
+        )?))
     }
 
     /// The key that names this programme's claims.
@@ -616,8 +630,9 @@ fn branch_tips(
     gate: &Gate,
     repo: &Path,
     slug: &str,
+    open: &BTreeSet<String>,
 ) -> Result<BTreeMap<String, i64>, ProgrammeError> {
-    Ok(ref_heads(gate, repo, slug)?
+    Ok(ref_heads(gate, repo, slug, Some(open))?
         .into_iter()
         .filter(|head| !head.merged) // its work is on the default branch: it holds nothing
         .fold(BTreeMap::new(), |mut tips, head| {
@@ -654,8 +669,14 @@ pub struct RefHead {
 }
 
 /// Every `prog/<slug>/<id>` ref, with whether its work is on the default
-/// branch. A default branch that does not resolve marks none merged.
-fn ref_heads(gate: &Gate, repo: &Path, slug: &str) -> Result<Vec<RefHead>, ProgrammeError> {
+/// branch, or only those of the tickets in `only` when it is given. A
+/// default branch that does not resolve marks none merged.
+fn ref_heads(
+    gate: &Gate,
+    repo: &Path,
+    slug: &str,
+    only: Option<&BTreeSet<String>>,
+) -> Result<Vec<RefHead>, ProgrammeError> {
     let local = format!("refs/heads/prog/{slug}/");
     let remote = format!("refs/remotes/origin/prog/{slug}/");
     let printed = git_stdout(
@@ -692,6 +713,9 @@ fn ref_heads(gate: &Gate, repo: &Path, slug: &str) -> Result<Vec<RefHead>, Progr
         else {
             continue;
         };
+        if only.is_some_and(|only| !only.contains(id)) {
+            continue;
+        }
         let merged = match &base {
             Some(base) => branch_is_merged(gate, repo, base, tip)?,
             None => false,

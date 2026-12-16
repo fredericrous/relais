@@ -69,6 +69,8 @@ struct Target<'a> {
     /// The driver's claim's last refresh, read from the claim
     /// `drivers_claim` found (f109).
     claimed_at: Option<i64>,
+    /// The repository's main checkout, never the session's worktree.
+    root: std::path::PathBuf,
 }
 
 impl Target<'_> {
@@ -282,6 +284,7 @@ pub(crate) fn launch_command(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliErr
             || std::env::var_os(relais::programme::launch::LAUNCHER_ENV)
                 .is_some_and(|value| !value.is_empty()),
         claimed_at: None,
+        root: programme.repo_dir.clone(),
     };
     match drivers_claim(&target, now)? {
         Ok(since) => target.claimed_at = Some(since),
@@ -621,6 +624,8 @@ struct Viewed<'a> {
     ticket: &'a str,
     session: &'a str,
     cwd: &'a Path,
+    /// The repository root the map reads the programme from.
+    root: &'a Path,
 }
 
 impl<'a> Viewed<'a> {
@@ -631,6 +636,7 @@ impl<'a> Viewed<'a> {
             ticket: target.id,
             session: &launch.session,
             cwd: &launch.cwd,
+            root: &target.root,
         }
     }
 }
@@ -659,6 +665,18 @@ fn open_viewer_with(
             super::shell_quote(&viewed.cwd.to_string_lossy())
         )
     };
+    let map = |exe: &str| {
+        let dir = viewed
+            .root
+            .join("docs")
+            .join("programmes")
+            .join(viewed.slug);
+        format!(
+            "{} programme graph {}",
+            super::shell_quote(exe),
+            super::shell_quote(&dir.to_string_lossy())
+        )
+    };
     let Some(state) = launches.parent() else {
         return;
     };
@@ -667,6 +685,7 @@ fn open_viewer_with(
         &format!("{}/{}", viewed.repo, viewed.slug),
         viewed.ticket,
         &command,
+        Some(&map),
         &relais::programme::watch::resume::watch_dir(state),
         SkipStamp::Honour,
     );
@@ -739,6 +758,7 @@ pub(super) fn open_resumed_viewer_with(
         RESUMED_TAB,
         &label,
         &command,
+        None,
         watch_dir,
         SkipStamp::Ignore,
     );
@@ -760,6 +780,7 @@ fn open_pane_for(
     tab: &str,
     pane: &str,
     command: &dyn Fn(&str) -> String,
+    map: Option<&dyn Fn(&str) -> String>,
     watch_dir: &Path,
     skip: SkipStamp,
 ) {
@@ -776,7 +797,7 @@ fn open_pane_for(
         if skip == SkipStamp::Ignore {
             return false;
         }
-        queue_launch(watch_dir, exe.clone(), tab, pane, command, now)
+        queue_launch(watch_dir, exe.clone(), tab, pane, command, map, now)
     };
     // A herdr that failed earlier in this tick is not asked again by a
     // launch: it waits for its pane until herdr answers, and says so. A
@@ -792,10 +813,21 @@ fn open_pane_for(
         herdr::note_cause(watch_dir, "herdr is not installed", now, herdr::SKIP_WINDOW);
         return;
     };
-    let open = |tab: &str, pane: &str, command: &str| herdr::open(&cli, tab, pane, command);
+    let open = |tab: &str, pane: &str, command: &str, map: Option<&str>| {
+        herdr::open(&cli, tab, pane, command, map)
+    };
     let waiting = herdr::take_pending(watch_dir, now);
     let mut cause = match &exe {
-        Ok(exe) => open(tab, pane, &command(&exe.to_string_lossy())).err(),
+        Ok(exe) => {
+            let exe = exe.to_string_lossy();
+            open(
+                tab,
+                pane,
+                &command(&exe),
+                map.map(|map| map(&exe)).as_deref(),
+            )
+            .err()
+        }
         Err(error) => Some(error.clone()),
     };
     if cause.is_some() {
@@ -810,7 +842,12 @@ fn open_pane_for(
             continue;
         }
         if !refused {
-            if let Err(error) = open(&entry.tab, &entry.pane, &entry.command) {
+            if let Err(error) = open(
+                &entry.tab,
+                &entry.pane,
+                &entry.command,
+                entry.map.as_deref(),
+            ) {
                 cause = Some(error);
                 refused = true;
             } else {
@@ -834,6 +871,7 @@ fn queue_launch(
     tab: &str,
     pane: &str,
     command: &dyn Fn(&str) -> String,
+    map: Option<&dyn Fn(&str) -> String>,
     now: i64,
 ) -> bool {
     match exe {
@@ -843,6 +881,7 @@ fn queue_launch(
                 tab: tab.to_string(),
                 pane: pane.to_string(),
                 command: command(&exe.to_string_lossy()),
+                map: map.map(|map| map(&exe.to_string_lossy())),
                 at: now,
             },
             now,
@@ -1091,6 +1130,7 @@ mod tests {
                 ticket: "t01",
                 session: "s",
                 cwd: Path::new("/"),
+                root: Path::new("/"),
             },
             &launches,
         );
@@ -1123,6 +1163,7 @@ mod tests {
                     ticket: "t01",
                     session: "s",
                     cwd: Path::new("/"),
+                    root: Path::new("/"),
                 },
                 &launches,
             );
@@ -1170,6 +1211,7 @@ mod tests {
                     ticket,
                     session: ticket,
                     cwd: Path::new("/"),
+                    root: Path::new("/"),
                 },
                 &launches,
             );
@@ -1207,6 +1249,7 @@ mod tests {
                 ticket: "t07",
                 session: "t07",
                 cwd: Path::new("/"),
+                root: Path::new("/"),
             },
             &launches,
         );
@@ -1226,6 +1269,7 @@ mod tests {
             "relais/prog",
             "t08",
             &|exe| exe.to_string(),
+            None,
             now_unix(),
         );
         assert!(!queued);
@@ -1248,6 +1292,7 @@ mod tests {
                 tab: "relais/prog".into(),
                 pane: "t09".into(),
                 command: "t09".into(),
+                map: None,
                 at: now_unix(),
             },
         )
@@ -1286,6 +1331,7 @@ mod tests {
                 ticket: "t10",
                 session: "t10",
                 cwd: Path::new("/"),
+                root: Path::new("/"),
             },
             &launches,
         );
@@ -1326,6 +1372,7 @@ mod tests {
                 tab: "relais/prog".into(),
                 pane: "t11".into(),
                 command: "t11".into(),
+                map: None,
                 at: now_unix(),
             },
         )
@@ -1338,6 +1385,7 @@ mod tests {
                 ticket: "t12",
                 session: "t12",
                 cwd: Path::new("/"),
+                root: Path::new("/"),
             },
             &launches,
         );
@@ -1374,6 +1422,7 @@ mod tests {
                 tab: "relais/prog".into(),
                 pane: "t02".into(),
                 command: "t02".into(),
+                map: None,
                 at: now_unix(),
             },
         )
@@ -1386,6 +1435,7 @@ mod tests {
                 ticket: "t03",
                 session: "t03",
                 cwd: Path::new("/"),
+                root: Path::new("/"),
             },
             &launches,
         );
@@ -1410,6 +1460,7 @@ mod tests {
                 ticket: "t01",
                 session: "s",
                 cwd: Path::new("/"),
+                root: Path::new("/"),
             },
             &state.join("launches"),
         );

@@ -282,7 +282,7 @@ fn close_or_mark(
     }
 }
 
-fn spawn_closer(pane: &str) -> std::io::Result<()> {
+pub(crate) fn spawn_closer(pane: &str) -> std::io::Result<()> {
     let exe = std::env::current_exe()?;
     let mut command = std::process::Command::new(exe);
     command

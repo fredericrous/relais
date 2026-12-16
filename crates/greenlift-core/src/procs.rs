@@ -2649,3 +2649,182 @@ pub mod interrupt {
         assert_eq!(sample_5m(&[1.0, -0.5, 0.0], 3), None);
     }
 }
+
+#[cfg(unix)]
+pub mod terminal {
+    //! The controlling terminal of a full-screen view (`relais programme
+    //! graph`): its saved settings and raw mode, its size, waiting on its
+    //! input, writes to it and the signals that stop the view. Standard
+    //! input and output are the terminal. Every system call is one small
+    //! wrapper here, so the view itself names no platform API.
+
+    use std::io;
+
+    const STDIN: libc::c_int = 0;
+    const STDOUT: libc::c_int = 1;
+
+    /// `SIGINT`, `SIGTERM` and `SIGHUP`: the signals that stop a view.
+    pub const SIGINT: i32 = libc::SIGINT;
+    pub const SIGTERM: i32 = libc::SIGTERM;
+    pub const SIGHUP: i32 = libc::SIGHUP;
+
+    /// The terminal's settings as they were before the view changed them.
+    #[derive(Clone, Copy)]
+    pub struct Settings(libc::termios);
+
+    /// The terminal's current settings.
+    pub fn settings() -> io::Result<Settings> {
+        // SAFETY: a zeroed termios is a valid out-parameter; `tcgetattr` fills
+        // it and it is read only when the call succeeded.
+        unsafe {
+            let mut state: libc::termios = std::mem::zeroed();
+            if libc::tcgetattr(STDIN, &mut state) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(Settings(state))
+        }
+    }
+
+    fn set(state: &libc::termios, when: libc::c_int) -> io::Result<()> {
+        // SAFETY: `state` is a valid termios borrowed for the call.
+        if unsafe { libc::tcsetattr(STDIN, when, state) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    /// Raw mode from `saved`: one byte per read, no echo, no signal keys
+    /// (Ctrl-C arrives as the byte `0x03`). Pending input is dropped.
+    pub fn enter_raw(saved: &Settings) -> io::Result<()> {
+        let mut raw = saved.0;
+        // SAFETY: `raw` is a valid termios; `cfmakeraw` only edits it.
+        unsafe { libc::cfmakeraw(&mut raw) };
+        raw.c_cc[libc::VMIN] = 1;
+        raw.c_cc[libc::VTIME] = 0;
+        set(&raw, libc::TCSAFLUSH)
+    }
+
+    /// Puts `saved` back at once. Not `TCSAFLUSH` or `TCSADRAIN`: both first
+    /// wait for the output to be read, which never happens on a terminal
+    /// nobody reads, and the caller would never exit. Unread input is
+    /// dropped as `TCSAFLUSH` would. A BSD kernel marks the switch back to
+    /// canonical mode `PENDIN`, which its next read clears. A closed terminal
+    /// refuses both calls, and then there is nothing to restore.
+    pub fn restore(saved: &Settings) {
+        // SAFETY: a flush of the input queue of a descriptor this process holds.
+        let _ = unsafe { libc::tcflush(STDIN, libc::TCIFLUSH) }; // a closed terminal refuses it; nothing is left to flush
+        let _ = set(&saved.0, libc::TCSANOW); // a closed terminal refuses it; nothing is left to restore
+    }
+
+    /// One `write(2)` of `bytes`, never retried: on a terminal nobody reads
+    /// it blocks until a signal interrupts it, and the caller goes on. What
+    /// was written, if anything, is not reported.
+    pub fn write_once(bytes: &[u8]) {
+        let (start, len) = (bytes.as_ptr().cast(), bytes.len());
+        // SAFETY: `start` and `len` are those of the live slice `bytes`.
+        let _ = unsafe { libc::write(STDOUT, start, len) }; // best effort: the caller goes on
+    }
+
+    /// Writes all of `bytes`. An interrupted write is retried unless
+    /// `stopping` says a stop was asked for, so a signal ends a write that
+    /// blocks on a terminal nobody reads.
+    pub fn write_all(bytes: &[u8], stopping: &dyn Fn() -> bool) -> io::Result<()> {
+        let mut rest = bytes;
+        while !rest.is_empty() {
+            // SAFETY: `rest` is a live slice and the length passed is its own.
+            let written = unsafe { libc::write(STDOUT, rest.as_ptr().cast(), rest.len()) };
+            let Ok(written) = usize::try_from(written) else {
+                let error = io::Error::last_os_error();
+                if error.kind() == io::ErrorKind::Interrupted && !stopping() {
+                    continue;
+                }
+                return Err(error);
+            };
+            rest = &rest[written.min(rest.len())..];
+        }
+        Ok(())
+    }
+
+    /// What waiting on the terminal's input found.
+    #[derive(Debug, PartialEq, Eq)]
+    pub enum Input {
+        /// Nothing before the timeout.
+        Idle,
+        Bytes(Vec<u8>),
+        /// End of input, a hangup or an error on the terminal.
+        Ended,
+        /// A signal arrived while waiting.
+        Interrupted,
+    }
+
+    fn failed_read() -> Input {
+        if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
+            Input::Interrupted
+        } else {
+            Input::Ended
+        }
+    }
+
+    /// Waits up to `timeout_ms` for input and reads what is there. A timeout
+    /// is idle, never the end of input.
+    pub fn wait_input(timeout_ms: i32) -> Input {
+        let mut watch = libc::pollfd {
+            fd: STDIN,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: one valid pollfd and a count of one.
+        let ready = unsafe { libc::poll(&mut watch, 1, timeout_ms) };
+        if ready < 0 {
+            return failed_read();
+        }
+        if ready == 0 {
+            return Input::Idle;
+        }
+        if watch.revents & libc::POLLIN == 0 {
+            return Input::Ended; // POLLHUP, POLLERR or POLLNVAL with nothing to read
+        }
+        let mut buffer = [0u8; 256];
+        // SAFETY: the buffer is live for the call and its length is passed.
+        let count = unsafe { libc::read(STDIN, buffer.as_mut_ptr().cast(), buffer.len()) };
+        match usize::try_from(count) {
+            Ok(0) => Input::Ended,
+            Ok(read) => Input::Bytes(buffer[..read].to_vec()),
+            Err(_) => failed_read(),
+        }
+    }
+
+    /// The terminal's size as columns and rows, when it has one.
+    pub fn size() -> Option<(usize, usize)> {
+        // SAFETY: a zeroed winsize is a valid out-parameter for TIOCGWINSZ,
+        // read only when the call succeeded.
+        unsafe {
+            let mut size: libc::winsize = std::mem::zeroed();
+            (libc::ioctl(STDOUT, libc::TIOCGWINSZ, &mut size) == 0
+                && size.ws_col > 0
+                && size.ws_row > 0)
+                .then_some((usize::from(size.ws_col), usize::from(size.ws_row)))
+        }
+    }
+
+    /// Calls `handler` with the signal's number on `SIGINT`, `SIGTERM` and
+    /// `SIGHUP`. The handler must only store an atomic. No `SA_RESTART`: a
+    /// signal interrupts the caller's wait and writes, so it sees the stop.
+    pub fn on_stop_signals(handler: extern "C" fn(i32)) -> io::Result<()> {
+        for number in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+            // SAFETY: a zeroed sigaction is a valid starting value; the
+            // handler is the caller's async-signal-safe function.
+            let failed = unsafe {
+                let mut action: libc::sigaction = std::mem::zeroed();
+                action.sa_sigaction = handler as libc::sighandler_t;
+                action.sa_flags = 0;
+                libc::sigemptyset(&mut action.sa_mask) != 0
+                    || libc::sigaction(number, &action, std::ptr::null_mut()) != 0
+            };
+            if failed {
+                return Err(io::Error::last_os_error());
+            }
+        }
+        Ok(())
+    }
+}

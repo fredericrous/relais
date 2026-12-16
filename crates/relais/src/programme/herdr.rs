@@ -44,6 +44,9 @@ pub const SKIP_WINDOW: i64 = 55;
 /// The marker a follower puts on its pane's name once its session ended.
 pub const ENDED_MARK: &str = " [ended]";
 
+/// The label of a programme tab's map pane; a ticket id never equals it.
+pub const MAP_PANE: &str = "map";
+
 /// Where `herdr` is looked for when `PATH` does not have it (a launchd job's
 /// `PATH` is `/usr/bin:/bin:/usr/sbin:/sbin`).
 const FALLBACKS: &[&str] = &["/usr/local/bin/herdr", "/opt/homebrew/bin/herdr"];
@@ -285,7 +288,13 @@ fn ticket_pane_in(
 /// session whose pane the old catch-all `relais` workspace still holds, in
 /// its `<repo>/<slug>` tab, keeps that pane. Returns the pane id, or the
 /// cause herdr could not be used.
-pub fn open(api: &dyn Api, tab_label: &str, ticket: &str, command: &str) -> Result<String, String> {
+pub fn open(
+    api: &dyn Api,
+    tab_label: &str,
+    ticket: &str,
+    command: &str,
+    map: Option<&str>,
+) -> Result<String, String> {
     let (space, tab_label_in_space) = place(tab_label);
     let workspaces = api.call(&["workspace", "list"])?;
     if tab_label_in_space != tab_label {
@@ -300,6 +309,8 @@ pub fn open(api: &dyn Api, tab_label: &str, ticket: &str, command: &str) -> Resu
             }
         }
     }
+    // Only a `<repo>/<slug>` tab gets a map.
+    let map = map.filter(|_| tab_label_in_space != tab_label);
     let tab_label = tab_label_in_space;
     let existing = workspace_named(&workspaces, space);
     // A pane and tab that exist only because the workspace or the tab was
@@ -345,63 +356,197 @@ pub fn open(api: &dyn Api, tab_label: &str, ticket: &str, command: &str) -> Resu
             }
         },
     };
-    let panes = api.call(&["pane", "list", "--workspace", &workspace])?;
-    let mut in_tab: Vec<(String, String)> = panes
-        .get("panes")
-        .and_then(Value::as_array)
-        .map(|all| {
-            all.iter()
-                .filter(|pane| text(pane, "tab_id") == Some(tab.as_str()))
-                .filter_map(|pane| {
-                    Some((
-                        text(pane, "pane_id")?.to_string(),
-                        text(pane, "label").unwrap_or_default().to_string(),
-                    ))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    in_tab.sort_by_key(|(id, _)| pane_number(id));
-    let reused = in_tab
+    let in_tab = panes_in_tab(api, &workspace, &tab)?;
+    let fresh_root = fresh.as_ref().map(|(_, root)| root.as_str());
+    let (plan, followers) = plan_map(map, fresh_root, in_tab);
+    let slot = match &plan {
+        MapPlan::Have(pane) | MapPlan::RootBecomes(pane, _) => MapSlot::Pane(pane),
+        MapPlan::SplitOff(..) => MapSlot::Coming,
+        MapPlan::Skip => MapSlot::None,
+    };
+    let reused = followers
         .iter()
         .find(|(_, label)| is_ticket_pane(label, ticket))
         .map(|(id, _)| id.clone());
     let pane = match (reused, fresh) {
         (Some(id), _) => id,
-        (None, Some((_, root))) => root,
-        (None, None) => split_pane(api, &in_tab, tab_label)?,
+        (None, Some((_, root))) if !matches!(plan, MapPlan::RootBecomes(..)) => root,
+        (None, _) => split_pane(api, &followers, slot, tab_label)?,
     };
+    // The ticket's pane is whole before the map step, so a `reap` between
+    // the two never sees a tab holding only the map.
     api.call(&["pane", "rename", &pane, ticket])?;
     api.call(&["pane", "run", &pane, command])?;
+    start_planned_map(api, &plan);
     Ok(pane)
 }
 
-/// Splits a pane off the tab's newest live pane, or its newest pane when
-/// every one has ended. Closing finished panes is `reap`'s and `close_up`'s
-/// work, never a launch's.
+/// The panes of `tab`, `(id, label)`, oldest first.
+fn panes_in_tab(
+    api: &dyn Api,
+    workspace: &str,
+    tab: &str,
+) -> Result<Vec<(String, String)>, String> {
+    let panes = api.call(&["pane", "list", "--workspace", workspace])?;
+    let mut in_tab: Vec<(String, String)> = array(&panes, "panes")
+        .filter(|pane| text(pane, "tab_id") == Some(tab))
+        .filter_map(|pane| {
+            Some((
+                text(pane, "pane_id")?.to_string(),
+                text(pane, "label").unwrap_or_default().to_string(),
+            ))
+        })
+        .collect();
+    in_tab.sort_by_key(|(id, _)| pane_number(id));
+    Ok(in_tab)
+}
+
+/// What the map step does once the ticket's pane is in place.
+enum MapPlan {
+    /// The tab has this map already: nothing to do.
+    Have(String),
+    /// A fresh tab's root pane becomes the map, with this command.
+    RootBecomes(String, String),
+    /// An older tab gets a map split `down` off this pane, with this command.
+    SplitOff(String, String),
+    /// No map is wanted for this tab, or none can be placed.
+    Skip,
+}
+
+/// Where the tab's map is while the ticket's pane is split.
+#[derive(Clone, Copy)]
+enum MapSlot<'a> {
+    /// A pane that is, or is about to be named, the map.
+    Pane(&'a str),
+    /// A map split off a follower once the ticket's pane exists.
+    Coming,
+    None,
+}
+
+impl MapSlot<'_> {
+    fn has_map(self) -> bool {
+        match self {
+            Self::Pane(_) | Self::Coming => true,
+            Self::None => false,
+        }
+    }
+}
+
+/// Decides how a `<repo>/<slug>` tab gets its map when it has none, and
+/// returns the tab's follower panes. A fresh tab's root pane becomes the map
+/// (it leaves the followers); an older tab gets one split `down` off its
+/// oldest pane.
+fn plan_map(
+    command: Option<&str>,
+    fresh_root: Option<&str>,
+    in_tab: Vec<(String, String)>,
+) -> (MapPlan, Vec<(String, String)>) {
+    let map = in_tab
+        .iter()
+        .find(|(_, label)| label == MAP_PANE)
+        .map(|(id, _)| id.clone());
+    let mut followers: Vec<(String, String)> = in_tab
+        .into_iter()
+        .filter(|(_, label)| label != MAP_PANE)
+        .collect();
+    if let Some(map) = map {
+        return (MapPlan::Have(map), followers);
+    }
+    let Some(command) = command else {
+        return (MapPlan::Skip, followers);
+    };
+    match (fresh_root, followers.first()) {
+        (Some(root), _) => {
+            // herdr lists the root before it is named: it is the map now.
+            followers.retain(|(id, _)| id != root);
+            (
+                MapPlan::RootBecomes(root.to_string(), command.to_string()),
+                followers,
+            )
+        }
+        (None, Some((oldest, _))) => (
+            MapPlan::SplitOff(oldest.clone(), command.to_string()),
+            followers,
+        ),
+        (None, None) => (MapPlan::Skip, followers),
+    }
+}
+
+/// Runs the map step of `plan`. Best-effort: a failed step is logged, never
+/// returned.
+fn start_planned_map(api: &dyn Api, plan: &MapPlan) {
+    match plan {
+        MapPlan::RootBecomes(root, command) => start_map(api, root, command),
+        MapPlan::SplitOff(oldest, command) => match split_down(api, oldest) {
+            Ok(made) => start_map(api, &made, command),
+            Err(cause) => note_map_failure("split", &cause),
+        },
+        MapPlan::Have(_) | MapPlan::Skip => {}
+    }
+}
+
+/// Names `pane` the map and runs `command` in it; a failure is logged and
+/// never fails the ticket's open.
+fn start_map(api: &dyn Api, pane: &str, command: &str) {
+    if let Err(cause) = api.call(&["pane", "rename", pane, MAP_PANE]) {
+        note_map_failure("rename", &cause);
+    }
+    if let Err(cause) = api.call(&["pane", "run", pane, command]) {
+        note_map_failure("run", &cause);
+    }
+}
+
+fn note_map_failure(step: &str, cause: &str) {
+    // Not `eprintln!`: it panics when stderr is closed.
+    let _ = writeln!(
+        std::io::stderr(),
+        "relais: herdr: map pane {step} failed: {cause}"
+    ); // stderr closed too: nobody is left to tell
+}
+
+fn split_down(api: &dyn Api, from: &str) -> Result<String, String> {
+    let made = api.call(&["pane", "split", from, "--direction", "down", "--no-focus"])?;
+    id_of(&made, &["pane"], "pane_id")
+}
+
+/// Splits a pane off the tab's newest live follower, or its newest follower
+/// when every one has ended; with no follower, off the map, `down`. The
+/// direction alternates with the follower count: in a tab with a map the
+/// first follower sits below it, so an odd count splits `right`; without a
+/// map an even one does. Closing finished panes is `reap`'s and
+/// `close_up`'s work, never a launch's.
 fn split_pane(
     api: &dyn Api,
-    in_tab: &[(String, String)],
+    followers: &[(String, String)],
+    map: MapSlot<'_>,
     tab_label: &str,
 ) -> Result<String, String> {
-    let open: Vec<&(String, String)> = in_tab.iter().collect();
-    let Some((last, _)) = open
+    let newest = followers
         .iter()
         .rev()
         .find(|(_, label)| !label.ends_with(ENDED_MARK))
-        .or_else(|| open.last())
-    else {
-        return Err(format!("tab {tab_label} has no pane to split"));
-    };
-    let direction = if open.len().is_multiple_of(2) {
-        "right"
-    } else {
-        "down"
+        .or_else(|| followers.last());
+    let (from, direction) = match (newest, map) {
+        (Some((last, _)), map) => {
+            let odd = followers.len() % 2 == 1;
+            (
+                last.as_str(),
+                if odd == map.has_map() {
+                    "right"
+                } else {
+                    "down"
+                },
+            )
+        }
+        (None, MapSlot::Pane(map)) => (map, "down"),
+        (None, MapSlot::Coming | MapSlot::None) => {
+            return Err(format!("tab {tab_label} has no pane to split"))
+        }
     };
     let made = api.call(&[
         "pane",
         "split",
-        last,
+        from,
         "--direction",
         direction,
         "--no-focus",
@@ -496,8 +641,18 @@ pub fn close_up(api: &dyn Api, pane: &str) -> Result<(), String> {
         return Ok(());
     };
     let left = api.call(&["pane", "list"])?;
-    if array(&left, "panes").any(|found| text(found, "tab_id") == Some(tab.as_str())) {
+    let remaining: Vec<&Value> = array(&left, "panes")
+        .filter(|found| text(found, "tab_id") == Some(tab.as_str()))
+        .collect();
+    if remaining
+        .iter()
+        .any(|found| text(found, "label") != Some(MAP_PANE))
+    {
         return Ok(());
+    }
+    // Only the map is left: it closes with the tab.
+    for map in remaining.iter().filter_map(|found| text(found, "pane_id")) {
+        close_one(api, "pane", map)?;
     }
     close_one(api, "tab", &tab)?;
     let workspace = workspace_of(&tab);
@@ -573,6 +728,55 @@ fn tab_owner<'a>(space: &'a str, tab: &'a str) -> (&'a str, &'a str) {
     }
 }
 
+/// What `reap` reads of one tab's panes.
+struct TabPanes<'a> {
+    /// Ticket panes whose session ended or is dead.
+    reapable: Vec<&'a str>,
+    /// `map` panes: they neither keep nor block the tab.
+    maps: Vec<&'a str>,
+    /// A live session's pane, or a pane `reap` does not know.
+    keeps: bool,
+    /// The newest launch among the tab's sessions.
+    newest: Option<i64>,
+}
+
+fn judge_tab<'a>(
+    panes: &'a Value,
+    tab_id: &str,
+    session_of: impl Fn(&str) -> Option<Session>,
+) -> TabPanes<'a> {
+    let mut judged = TabPanes {
+        reapable: Vec::new(),
+        maps: Vec::new(),
+        keeps: false,
+        newest: None,
+    };
+    for pane in array(panes, "panes").filter(|pane| text(pane, "tab_id") == Some(tab_id)) {
+        let (Some(pane_id), Some(label)) = (text(pane, "pane_id"), text(pane, "label")) else {
+            judged.keeps = true;
+            continue;
+        };
+        if label == MAP_PANE {
+            judged.maps.push(pane_id);
+            continue;
+        }
+        let (ticket, ended) = match label.strip_suffix(ENDED_MARK) {
+            Some(ticket) => (ticket, true),
+            None => (label, false),
+        };
+        let session = session_of(ticket);
+        if let Some(session) = &session {
+            judged.newest = judged.newest.max(Some(session.launched_at));
+        }
+        if ended || session.is_some_and(|session| session.dead) {
+            judged.reapable.push(pane_id);
+        } else {
+            judged.keeps = true;
+        }
+    }
+    judged
+}
+
 /// Closes the panes of ended sessions and of sessions their launch record
 /// says are dead, the tabs they leave and the spaces those leave. A tab is
 /// reaped only when every pane is a ticket pane of a finished session; a
@@ -619,37 +823,21 @@ pub fn reap(api: &dyn Api, sessions: Sessions<'_>, now: i64) -> Reaped {
                 continue;
             };
             let (repo, slug) = tab_owner(space_label, tab_label);
-            let mut reapable: Vec<&str> = Vec::new();
-            let mut keeps = false;
-            let mut newest: Option<i64> = None;
-            let mut any = false;
-            for pane in array(&panes, "panes").filter(|pane| text(pane, "tab_id") == Some(tab_id)) {
-                any = true;
-                let (Some(pane_id), Some(label)) = (text(pane, "pane_id"), text(pane, "label"))
-                else {
-                    keeps = true;
-                    continue;
-                };
-                let (ticket, ended) = match label.strip_suffix(ENDED_MARK) {
-                    Some(ticket) => (ticket, true),
-                    None => (label, false),
-                };
-                let session = sessions(repo, slug, ticket);
-                if let Some(session) = session {
-                    newest = newest.max(Some(session.launched_at));
-                }
-                if ended || session.is_some_and(|session| session.dead) {
-                    reapable.push(pane_id);
-                } else {
-                    keeps = true;
-                }
-            }
+            let TabPanes {
+                reapable,
+                mut maps,
+                keeps,
+                newest,
+            } = judge_tab(&panes, tab_id, |ticket| sessions(repo, slug, ticket));
             let young = newest.is_some_and(|at| now - at < YOUNG_TAB);
-            if young || (any && reapable.is_empty()) {
+            if young {
                 continue;
             }
             if keeps {
-                for pane in reapable {
+                // Two opens racing on one tab can make two maps: the newer closes.
+                maps.sort_by_key(|id| pane_number(id));
+                let newer_maps = maps.iter().skip(1).copied();
+                for pane in reapable.iter().copied().chain(newer_maps) {
                     if matches!(run.close("pane", pane), Closed::OutOfBudget) {
                         break 'spaces;
                     }
@@ -664,7 +852,7 @@ pub fn reap(api: &dyn Api, sessions: Sessions<'_>, now: i64) -> Reaped {
             };
             if now_in_tab
                 .iter()
-                .any(|pane| !reapable.contains(&pane.as_str()))
+                .any(|pane| !reapable.contains(&pane.as_str()) && !maps.contains(&pane.as_str()))
             {
                 continue;
             }
@@ -924,6 +1112,9 @@ pub struct Pending {
     pub tab: String,
     pub pane: String,
     pub command: String,
+    /// The command of the tab's map pane; absent in entries queued before maps.
+    #[serde(default)]
+    pub map: Option<String>,
     pub at: i64,
 }
 
@@ -1152,6 +1343,7 @@ mod tests {
             tab: "t".into(),
             pane: pane.into(),
             command: "c".into(),
+            map: None,
             at,
         };
         let now = 1_000_000;
@@ -1177,6 +1369,7 @@ mod tests {
             tab: "t".into(),
             pane: pane.into(),
             command: "c".into(),
+            map: None,
             at: 1_000_000,
         }
     }
@@ -1282,7 +1475,14 @@ mod tests {
     #[test]
     fn a_missing_workspace_and_tab_are_made_and_the_first_pane_reused() {
         let api = Fake::empty();
-        let pane = open(&api, "homelab/prog", "t01-a", "relais programme follow s").unwrap();
+        let pane = open(
+            &api,
+            "homelab/prog",
+            "t01-a",
+            "relais programme follow s",
+            None,
+        )
+        .unwrap();
         assert_eq!(pane, "w2:p1");
         assert_eq!(
             api.calls(),
@@ -1302,7 +1502,7 @@ mod tests {
     fn a_repository_gets_its_own_workspace_named_after_it() {
         let mut api = Fake::empty();
         api.workspaces = vec![json!({"label": "relais", "workspace_id": "w1"})];
-        let pane = open(&api, "homelab/agents", "t01-a", "go").unwrap();
+        let pane = open(&api, "homelab/agents", "t01-a", "go", None).unwrap();
         assert_eq!(pane, "w2:p1");
         assert!(api
             .calls()
@@ -1318,7 +1518,7 @@ mod tests {
         ];
         api.tabs = vec![json!({"label": "agents", "tab_id": "w3:t2"})];
         api.panes = vec![pane("w3:p5", "w3:t2", "t00-z")];
-        let pane = open(&api, "homelab/agents", "t01-a", "go").unwrap();
+        let pane = open(&api, "homelab/agents", "t01-a", "go", None).unwrap();
         assert_eq!(pane, "w1:p30");
         let calls = api.calls();
         assert!(calls.contains(&"pane split w3:p5 --direction down --no-focus".to_string()));
@@ -1341,7 +1541,7 @@ mod tests {
         api.workspaces = vec![json!({"label": "relais", "workspace_id": "w1"})];
         api.tabs = vec![json!({"label": "homelab/agents", "tab_id": "w1:t2"})];
         api.panes = vec![pane("w1:p6", "w1:t2", "t01-a")];
-        let pane = open(&api, "homelab/agents", "t01-a", "go").unwrap();
+        let pane = open(&api, "homelab/agents", "t01-a", "go", None).unwrap();
         assert_eq!(pane, "w1:p6");
         let calls = api.calls();
         assert!(!calls
@@ -1358,7 +1558,7 @@ mod tests {
         api.panes = vec![pane("w1:p6", "w1:t2", "t01-a [ended]")];
         // The legacy tab's pane is reused, not duplicated into a new tab.
         assert_eq!(
-            open(&api, "relais/follow-ups", "t01-a", "go").unwrap(),
+            open(&api, "relais/follow-ups", "t01-a", "go", None).unwrap(),
             "w1:p6"
         );
         // A new session lands in the same workspace, in the slug-named tab.
@@ -1366,7 +1566,7 @@ mod tests {
         api.workspaces = vec![json!({"label": "relais", "workspace_id": "w1"})];
         api.tabs = vec![json!({"label": "relais/follow-ups", "tab_id": "w1:t2"})];
         api.panes = vec![pane("w1:p6", "w1:t2", "t00-z")];
-        open(&api, "relais/follow-ups", "t09-n", "go").unwrap();
+        open(&api, "relais/follow-ups", "t09-n", "go", None).unwrap();
         let calls = api.calls();
         assert!(!calls
             .iter()
@@ -1382,7 +1582,7 @@ mod tests {
         api.workspaces = vec![json!({"label": "relais", "workspace_id": "w1"})];
         api.tabs = vec![json!({"label": "prog", "tab_id": "w1:t2"})];
         api.panes = vec![pane("w1:p5", "w1:t2", "t00-z")];
-        let pane = open(&api, "relais/prog", "t01-a", "go").unwrap();
+        let pane = open(&api, "relais/prog", "t01-a", "go", None).unwrap();
         assert_eq!(pane, "w1:p30");
         assert!(api
             .calls()
@@ -1398,7 +1598,7 @@ mod tests {
             pane("w1:p5", "w1:t2", "t00-z"),
             pane("w1:p6", "w1:t2", "t01-a [ended]"),
         ];
-        let pane = open(&api, "relais/prog", "t01-a", "go").unwrap();
+        let pane = open(&api, "relais/prog", "t01-a", "go", None).unwrap();
         assert_eq!(pane, "w1:p6");
         assert!(!api
             .calls()
@@ -1420,7 +1620,7 @@ mod tests {
             pane("w1:p5", "w1:t2", "root ffff0000"),
             pane("w1:p6", "w1:t2", "driver abcd1234 [ended]"),
         ];
-        let pane = open(&api, "sessions", "driver abcd1234", "go").unwrap();
+        let pane = open(&api, "sessions", "driver abcd1234", "go", None).unwrap();
         assert_eq!(pane, "w1:p6");
         assert!(!api
             .calls()
@@ -1436,7 +1636,7 @@ mod tests {
         api.panes = (1..=9)
             .map(|n| pane(&format!("w1:p{n}"), "w1:t2", &format!("t{n} [ended]")))
             .collect();
-        open(&api, "relais/prog", "t11", "go").unwrap();
+        open(&api, "relais/prog", "t11", "go", None).unwrap();
         assert!(!api.calls().iter().any(|call| call.contains("close")));
     }
 
@@ -1945,7 +2145,7 @@ mod tests {
     fn a_server_that_is_down_is_a_cause_and_nothing_else() {
         let mut api = Fake::empty();
         api.down = true;
-        let cause = open(&api, "relais/prog", "t01", "go").unwrap_err();
+        let cause = open(&api, "relais/prog", "t01", "go", None).unwrap_err();
         assert_eq!(cause, "no herdr server is running");
         assert_eq!(api.calls().len(), 1);
     }
@@ -2075,5 +2275,295 @@ mod tests {
         note_cause(&dir, "another", 1100, 55);
         let log = std::fs::read_to_string(super::super::watch::resume::log_path(&dir)).unwrap();
         assert_eq!(log.lines().count(), 3, "{log}");
+    }
+
+    const MAP_COMMAND: &str = "relais programme graph /repo/docs/programmes/prog";
+
+    fn map_tab(panes: Vec<Value>) -> Fake {
+        let mut api = Fake::empty();
+        api.workspaces = vec![json!({"label": "relais", "workspace_id": "w1"})];
+        api.tabs = vec![json!({"label": "prog", "tab_id": "w1:t2"})];
+        api.panes = panes;
+        api
+    }
+
+    fn splits(api: &Fake) -> Vec<String> {
+        api.calls()
+            .into_iter()
+            .filter(|call| call.starts_with("pane split"))
+            .collect()
+    }
+
+    #[test]
+    fn a_fresh_tab_gets_the_map_as_its_root_and_the_ticket_below() {
+        let mut api = Fake::empty();
+        api.workspaces = vec![json!({"label": "relais", "workspace_id": "w1"})];
+        // herdr lists the new tab's root pane, still unlabelled: it is the
+        // map to be, never a follower to split right of.
+        api.panes = vec![pane("w1:p20", "w1:t9", "")];
+        let pane = open(&api, "relais/prog", "t01-a", "go", Some(MAP_COMMAND)).unwrap();
+        assert_eq!(pane, "w1:p30");
+        assert_eq!(
+            api.calls(),
+            [
+                "workspace list",
+                "tab list --workspace w1",
+                "tab list --workspace w1",
+                "tab create --workspace w1 --label prog --no-focus",
+                "pane list --workspace w1",
+                "pane split w1:p20 --direction down --no-focus",
+                "pane rename w1:p30 t01-a",
+                "pane run w1:p30 go",
+                "pane rename w1:p20 map",
+                &format!("pane run w1:p20 {MAP_COMMAND}"),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_existing_map_is_not_re_run_and_costs_no_call() {
+        let api = map_tab(vec![
+            pane("w1:p1", "w1:t2", MAP_PANE),
+            pane("w1:p2", "w1:t2", "t00-z"),
+        ]);
+        open(&api, "relais/prog", "t01-a", "go", Some(MAP_COMMAND)).unwrap();
+        let calls = api.calls();
+        assert!(!calls.iter().any(|call| call.contains(MAP_COMMAND)));
+        assert!(!calls.iter().any(|call| call.ends_with(" map")));
+        assert_eq!(
+            splits(&api),
+            ["pane split w1:p2 --direction right --no-focus"]
+        );
+    }
+
+    #[test]
+    fn an_older_tab_gets_the_map_split_down_off_its_oldest_pane() {
+        let api = map_tab(vec![
+            pane("w1:p7", "w1:t2", "t01-a"),
+            pane("w1:p5", "w1:t2", "t00-z"),
+        ]);
+        open(&api, "relais/prog", "t02-b", "go", Some(MAP_COMMAND)).unwrap();
+        let calls = api.calls();
+        assert_eq!(splits(&api).len(), 2);
+        assert!(calls.contains(&"pane split w1:p5 --direction down --no-focus".to_string()));
+        assert!(calls.contains(&"pane rename w1:p30 map".to_string()));
+        assert!(calls.contains(&format!("pane run w1:p30 {MAP_COMMAND}")));
+    }
+
+    #[test]
+    fn a_replayed_pending_entry_gets_the_map() {
+        let dir = greenlift_core::test_support::temp_dir("pending-map");
+        let entry = Pending {
+            tab: "relais/prog".into(),
+            pane: "t01-a".into(),
+            command: "go".into(),
+            map: Some(MAP_COMMAND.into()),
+            at: 1_000_000,
+        };
+        queue_pending(&dir, &entry).expect("queue");
+        let taken = take_pending(&dir, 1_000_000);
+        assert_eq!(taken, [entry]);
+        let mut api = Fake::empty();
+        api.workspaces = vec![json!({"label": "relais", "workspace_id": "w1"})];
+        let entry = &taken[0];
+        open(
+            &api,
+            &entry.tab,
+            &entry.pane,
+            &entry.command,
+            entry.map.as_deref(),
+        )
+        .unwrap();
+        assert!(api
+            .calls()
+            .contains(&format!("pane run w1:p20 {MAP_COMMAND}")));
+    }
+
+    #[test]
+    fn a_pending_entry_queued_before_maps_still_parses() {
+        let old = r#"{"tab":"a/b","pane":"t1","command":"go","at":5}"#;
+        let entry: Pending = serde_json::from_str(old).unwrap();
+        assert_eq!(entry.map, None);
+    }
+
+    #[test]
+    fn the_sessions_tab_gets_no_map() {
+        let mut api = Fake::empty();
+        api.workspaces = vec![json!({"label": "relais", "workspace_id": "w1"})];
+        api.tabs = vec![json!({"label": "sessions", "tab_id": "w1:t2"})];
+        api.panes = vec![pane("w1:p5", "w1:t2", "driver aa")];
+        open(&api, "sessions", "root bb", "go", Some(MAP_COMMAND)).unwrap();
+        assert!(!api.calls().iter().any(|call| call.contains(MAP_COMMAND)));
+        assert_eq!(
+            splits(&api),
+            ["pane split w1:p5 --direction down --no-focus"]
+        );
+    }
+
+    #[test]
+    fn three_tickets_in_a_map_tab_split_right_then_down() {
+        let api = map_tab(vec![
+            pane("w1:p1", "w1:t2", MAP_PANE),
+            pane("w1:p2", "w1:t2", "t01-a"),
+        ]);
+        open(&api, "relais/prog", "t02-b", "go", Some(MAP_COMMAND)).unwrap();
+        assert_eq!(
+            splits(&api),
+            ["pane split w1:p2 --direction right --no-focus"]
+        );
+        let api = map_tab(vec![
+            pane("w1:p1", "w1:t2", MAP_PANE),
+            pane("w1:p2", "w1:t2", "t01-a"),
+            pane("w1:p3", "w1:t2", "t02-b"),
+        ]);
+        open(&api, "relais/prog", "t03-c", "go", Some(MAP_COMMAND)).unwrap();
+        assert_eq!(
+            splits(&api),
+            ["pane split w1:p3 --direction down --no-focus"]
+        );
+    }
+
+    #[test]
+    fn a_tab_whose_tickets_ended_splits_off_a_ticket_pane_never_the_map() {
+        let api = map_tab(vec![
+            pane("w1:p1", "w1:t2", MAP_PANE),
+            pane("w1:p2", "w1:t2", "t01-a [ended]"),
+        ]);
+        open(&api, "relais/prog", "t02-b", "go", Some(MAP_COMMAND)).unwrap();
+        assert_eq!(
+            splits(&api),
+            ["pane split w1:p2 --direction right --no-focus"]
+        );
+    }
+
+    #[test]
+    fn a_map_only_tab_splits_the_ticket_below_the_map() {
+        let api = map_tab(vec![pane("w1:p1", "w1:t2", MAP_PANE)]);
+        open(&api, "relais/prog", "t01-a", "go", Some(MAP_COMMAND)).unwrap();
+        assert_eq!(
+            splits(&api),
+            ["pane split w1:p1 --direction down --no-focus"]
+        );
+    }
+
+    /// A herdr that refuses the calls containing `refuse`.
+    struct Refusing {
+        inner: Fake,
+        refuse: &'static str,
+    }
+
+    impl Api for Refusing {
+        fn call(&self, args: &[&str]) -> Result<Value, String> {
+            if args.join(" ").contains(self.refuse) {
+                self.inner.calls.borrow_mut().push(args.join(" "));
+                return Err("refused".into());
+            }
+            self.inner.call(args)
+        }
+    }
+
+    #[test]
+    fn a_failed_map_rename_or_run_still_opens_the_ticket() {
+        for refuse in ["rename w1:p20 map", "pane run w1:p20"] {
+            let mut inner = Fake::empty();
+            inner.workspaces = vec![json!({"label": "relais", "workspace_id": "w1"})];
+            let api = Refusing { inner, refuse };
+            let result = open(&api, "relais/prog", "t01-a", "go", Some(MAP_COMMAND));
+            assert_eq!(result.unwrap(), "w1:p30", "{refuse}");
+            assert!(api
+                .inner
+                .calls()
+                .contains(&"pane run w1:p30 go".to_string()));
+        }
+    }
+
+    #[test]
+    fn a_failed_map_split_in_an_older_tab_still_returns_the_ticket_pane() {
+        struct FirstSplitFails(Fake);
+        impl Api for FirstSplitFails {
+            fn call(&self, args: &[&str]) -> Result<Value, String> {
+                let first = args[..2] == ["pane", "split"] && splits(&self.0).len() == 1; // the ticket's split went first
+                if first {
+                    self.0.calls.borrow_mut().push(args.join(" "));
+                    return Err("no room".into());
+                }
+                self.0.call(args)
+            }
+        }
+        let api = FirstSplitFails(map_tab(vec![pane("w1:p5", "w1:t2", "t00-z")]));
+        let pane = open(&api, "relais/prog", "t01-a", "go", Some(MAP_COMMAND)).unwrap();
+        assert_eq!(pane, "w1:p30");
+        assert!(!api.0.calls().iter().any(|call| call.contains(MAP_COMMAND)));
+    }
+
+    #[test]
+    fn reap_closes_a_tab_of_a_map_and_ended_panes() {
+        let api = Live::new(
+            &[("w1:t1", "w1", "prog")],
+            &[
+                ("w1:p1", "w1:t1", MAP_PANE),
+                ("w1:p2", "w1:t1", "t1 [ended]"),
+            ],
+        );
+        reap(&api, &|_, _, _| None, NOW);
+        assert_eq!(api.closes(), ["tab close w1:t1", "workspace close w1"]);
+    }
+
+    #[test]
+    fn reap_closes_a_tab_holding_only_the_map() {
+        let api = Live::new(&[("w1:t1", "w1", "prog")], &[("w1:p1", "w1:t1", MAP_PANE)]);
+        reap(&api, &|_, _, _| None, NOW);
+        assert_eq!(api.closes(), ["tab close w1:t1", "workspace close w1"]);
+    }
+
+    #[test]
+    fn a_live_ticket_keeps_the_map_and_the_tab() {
+        let api = Live::new(
+            &[("w1:t1", "w1", "prog")],
+            &[("w1:p1", "w1:t1", MAP_PANE), ("w1:p2", "w1:t1", "t1")],
+        );
+        reap(&api, &|_, _, _| None, NOW);
+        assert!(api.closes().is_empty());
+    }
+
+    #[test]
+    fn two_maps_make_reap_close_the_newer() {
+        let api = Live::new(
+            &[("w1:t1", "w1", "prog")],
+            &[
+                ("w1:p9", "w1:t1", MAP_PANE),
+                ("w1:p3", "w1:t1", MAP_PANE),
+                ("w1:p4", "w1:t1", "t1"),
+            ],
+        );
+        reap(&api, &|_, _, _| None, NOW);
+        assert_eq!(api.closes(), ["pane close w1:p9"]);
+    }
+
+    #[test]
+    fn close_up_of_the_last_ticket_closes_the_map_and_the_tab() {
+        let api = Live::new(
+            &[("w1:t1", "w1", "prog"), ("w1:t2", "w1", "other")],
+            &[("w1:p1", "w1:t1", MAP_PANE), ("w1:p2", "w1:t1", "t1")],
+        );
+        close_up(&api, "w1:p2").unwrap();
+        assert_eq!(
+            api.closes(),
+            ["pane close w1:p2", "pane close w1:p1", "tab close w1:t1"]
+        );
+    }
+
+    #[test]
+    fn close_up_with_a_ticket_left_keeps_the_map() {
+        let api = Live::new(
+            &[("w1:t1", "w1", "prog")],
+            &[
+                ("w1:p1", "w1:t1", MAP_PANE),
+                ("w1:p2", "w1:t1", "t1"),
+                ("w1:p3", "w1:t1", "t2"),
+            ],
+        );
+        close_up(&api, "w1:p2").unwrap();
+        assert_eq!(api.closes(), ["pane close w1:p2"]);
     }
 }
