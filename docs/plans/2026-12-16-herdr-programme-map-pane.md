@@ -201,7 +201,7 @@ Columns are dependency depth, left to right.
   `crates/relais/tests/`: `graph --once --width 100 --height 12` on a
   fixture programme against a golden frame. Checkpoint: `--once` on
   `fleet-orchestrator` and `follow-ups` reads right.
-- [ ] Phase 2 — interactive loop in `crates/relais/src/cli/programme/graph.rs`: terminal guard (unix), input, refresh by
+- [x] Phase 2 — interactive loop in `crates/relais/src/cli/programme/graph.rs`: terminal guard (unix), input, refresh by
   stat, frame diffing; `crates/relais/Cargo.toml`: `libc` to `[target.'cfg(unix)'.dependencies]` with
   the justification comment `Cargo.toml` asks for; all terminal code sits in a `#[cfg(unix)]` module with `// SAFETY:` comments, and the gates include a Windows `cargo check`. Unix PTY integration tests (greenlift-core `testing` helpers): `q` restores termios; closing the master exits the process. Checkpoint: the live
   terminal checks below.
@@ -224,6 +224,9 @@ Unix PTY tests also cover SIGTERM (termios restored) and SIGHUP (exit,
 
 - 2026-12-16, Phase 1 measure: one `standings` load of `follow-ups` took 45.8 s (`frontier --all`: 38.4 s), almost all of it `branch_is_merged` on 320 `prog/` refs. Closed and out-of-scope tickets never read their branch (`analysis::standings`), so `Programme::standings` now judges only the refs of open tickets (`load.rs`, outside the named files): 5.1 s and 2.1 s, same in-flight count (4). Still over 100 ms, so the stat-triggered reload stays.
 - 2026-12-16, Phase 1 checkpoint: column order was by text (`f105, f11, f111`); fixed to numeric (`id_order`, unit test).
+- 2026-12-16, Phase 2 live check in herdr: the restore used `tcsetattr(TCSAFLUSH)`, which waits for the output to be read, so a viewer whose terminal nobody read never exited, through SIGTERM too (a leaked test process showed it). Now `tcflush(TCIFLUSH)` then `TCSANOW`, the leave sequence in one unretried `write(2)`, and a stop signal ends a blocked frame write; regression test added. macOS then leaves `PENDIN` set until the next read, so the PTY tests compare settings without it.
+- 2026-12-16, Phase 2 live check: rows were written then cleared with `ESC[K`, which erased the last cell of a full-width row (`? key`, a missing `▸`); rows are now cleared with `ESC[2K` before they are written.
+- 2026-12-16, Phase 2 commit: the repository's architecture rule allows `libc` only in `procs.rs` (`scripts/check-module-cycles.py`), so the plan's move of `libc` into relais's dependencies is replaced by safe wrappers in `greenlift-core::procs::terminal` (raw mode, restore, poll-and-read, size, stop signals); relais's `Cargo.toml` is unchanged. A Windows `cargo check` cannot run from this Mac (sqlite's C build needs MSVC); the terminal code is `#[cfg(unix)]` and the release workflow builds Windows.
 
 ## Non-goals
 

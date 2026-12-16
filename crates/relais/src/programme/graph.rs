@@ -55,7 +55,7 @@ pub struct GraphInput {
 }
 
 impl GraphInput {
-    fn state_of(&self, ticket: &GraphTicket) -> NodeState {
+    pub fn state_of(&self, ticket: &GraphTicket) -> NodeState {
         match (ticket.state, self.paused) {
             (NodeState::Ready, true) => NodeState::Blocked,
             (state, _) => state,
@@ -554,7 +554,7 @@ fn too_small(width: usize, height: usize) -> Frame {
     }
 }
 
-fn header(input: &GraphInput, width: usize, glyphs: GlyphSet) -> Vec<Cell> {
+fn header(input: &GraphInput, width: usize, glyphs: GlyphSet, free: bool) -> Vec<Cell> {
     let mut working = 0;
     let mut ready = 0;
     let mut held = 0;
@@ -584,6 +584,12 @@ fn header(input: &GraphInput, width: usize, glyphs: GlyphSet) -> Vec<Cell> {
         " {}{closed} closed",
         glyphs.status(NodeState::Closed)
     ));
+    if free {
+        text.push_str(match glyphs {
+            GlyphSet::Unicode => " free · f to follow",
+            GlyphSet::Ascii => " free - f to follow",
+        });
+    }
     let room = width.saturating_sub(KEYS_HINT.len());
     let mut row = cells(&cut(&text, room, glyphs), Style::Bold);
     row.extend(cells(KEYS_HINT, Style::Dim));
@@ -619,22 +625,53 @@ fn hidden_line(
     cells(&cut_hard(&line, width), Style::Dim)
 }
 
-/// The frame for a pane of `width` x `height`.
+/// Where a frame's window sits: its left column, the columns of the whole
+/// graph and how many fit the pane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Window {
+    pub left: usize,
+    pub columns: usize,
+    pub visible: usize,
+}
+
+impl Window {
+    /// The leftmost column a window may start at.
+    pub fn last_left(&self) -> usize {
+        self.columns.saturating_sub(self.visible)
+    }
+}
+
+/// The frame for a pane of `width` x `height`, following the worked tickets.
 pub fn frame(
     input: &GraphInput,
     width: usize,
     height: usize,
     glyphs: GlyphSet,
 ) -> Result<Frame, LayoutError> {
+    frame_scrolled(input, width, height, glyphs, None).map(|(frame, _)| frame)
+}
+
+/// The frame with its window at `scroll` (a free view, the header says so),
+/// or following the worked tickets when `scroll` is `None`. The window it
+/// drew is returned beside it; a too-small pane has none.
+pub fn frame_scrolled(
+    input: &GraphInput,
+    width: usize,
+    height: usize,
+    glyphs: GlyphSet,
+    scroll: Option<usize>,
+) -> Result<(Frame, Option<Window>), LayoutError> {
     if width < MIN_WIDTH || height < MIN_HEIGHT {
-        return Ok(too_small(width, height));
+        return Ok((too_small(width, height), None));
     }
     let footer = height >= FOOTER_MIN_HEIGHT;
     let body_rows = height - 2 - usize::from(footer);
     let laid = layout(input, body_rows)?;
     let visible = visible_columns(width);
     let focus = laid.focus(input, visible);
-    let first = focus.left;
+    let first = scroll
+        .map(|left| left.min(laid.columns.saturating_sub(visible)))
+        .unwrap_or(focus.left);
     let end = (first + visible).min(laid.columns);
 
     let mut grid: Vec<Vec<Option<usize>>> = vec![vec![None; body_rows]; laid.columns];
@@ -645,7 +682,7 @@ pub fn frame(
         .map(|c| gutter_masks(&laid.lanes[c], &laid.placed, body_rows))
         .collect();
 
-    let mut rows = vec![header(input, width, glyphs)];
+    let mut rows = vec![header(input, width, glyphs, scroll.is_some())];
     for row in 0..body_rows {
         let mut line = Vec::new();
         for column in first..end {
@@ -697,7 +734,12 @@ pub fn frame(
     if footer {
         rows.push(cells(&cut_hard(glyphs.scroll_keys(), width), Style::Dim));
     }
-    Ok(Frame { rows })
+    let window = Window {
+        left: first,
+        columns: laid.columns,
+        visible,
+    };
+    Ok((Frame { rows }, Some(window)))
 }
 
 #[cfg(test)]

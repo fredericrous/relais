@@ -14,6 +14,11 @@ use super::{
     now_unix, print_stdout, programme_error, resolve_dir, view_store, CliError, CliOutcome, Fetch,
 };
 
+#[cfg(unix)]
+mod tty;
+#[cfg(unix)]
+mod view;
+
 const DEFAULT_WIDTH: usize = 80;
 const DEFAULT_HEIGHT: usize = 24;
 
@@ -100,41 +105,38 @@ fn node_state(standing: &Standing, session: Option<Session>, now: i64) -> NodeSt
     }
 }
 
-pub(crate) fn graph_command(args: GraphArgs) -> Result<CliOutcome, CliError> {
-    let GraphArgs {
-        dir,
-        once,
-        ascii,
-        width,
-        height,
-        fetch,
-    } = args;
-    let on_terminal = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
-    if on_terminal && !once && (width.is_some() || height.is_some()) {
-        return Err(CliError::Usage {
-            detail: "--width and --height need --once".to_string(),
-        });
-    }
-    // holds-until: Phase 2 of f190 adds the full-screen loop; until then a
-    // terminal gets the same single frame as `--once`.
-    let env = |name: &str| std::env::var(name).ok();
-    let size = (
-        dimension(width, env("COLUMNS").as_deref(), DEFAULT_WIDTH),
-        dimension(height, env("LINES").as_deref(), DEFAULT_HEIGHT),
-    );
+/// Whether the full-screen viewer runs: both ends are terminals and `TERM`
+/// names one that can draw. Always false off unix, where `graph` is `--once`.
+fn interactive_terminal(stdin_tty: bool, stdout_tty: bool, term: Option<&str>) -> bool {
+    cfg!(unix)
+        && stdin_tty
+        && stdout_tty
+        && term.is_some_and(|term| !term.is_empty() && term != "dumb")
+}
 
+/// A graph read from the programme, and the paths whose change makes it stale.
+struct Loaded {
+    input: GraphInput,
+    /// What the unix viewer stats to know when to reload.
+    #[cfg(unix)]
+    watched: Vec<PathBuf>,
+}
+
+fn load_graph(dir: &Path, fetch: Fetch) -> Result<Loaded, CliError> {
     let gate = &relais::programme::gitgate::Gate::for_open_files();
-    let found = resolve_dir(gate, &dir, fetch).map_err(|e| load_failure(&dir, &e))?;
+    let found = resolve_dir(gate, dir, fetch).map_err(|e| load_failure(dir, &e))?;
     let programme = found
         .load(gate)
-        .map_err(|e| load_failure(&dir, &programme_error(e)))?;
+        .map_err(|e| load_failure(dir, &programme_error(e)))?;
     let now = now_unix();
     let standings = programme
         .standings(gate, view_store().as_ref(), now)
-        .map_err(|e| load_failure(&dir, &programme_error(e)))?;
-    let sessions = greenlift_core::paths::state_dir()
-        .map(|state| sessions_from_records(&record::launches_dir(&state), now))
-        .unwrap_or_default(); // no home directory: no launch can have been recorded
+        .map_err(|e| load_failure(dir, &programme_error(e)))?;
+    let state = greenlift_core::paths::state_dir().ok(); // no home directory: no launch or claim can have been recorded
+    let sessions = state
+        .as_deref()
+        .map(|state| sessions_from_records(&record::launches_dir(state), now))
+        .unwrap_or_default();
     let repo = programme
         .repo_dir
         .file_name()
@@ -163,10 +165,100 @@ pub(crate) fn graph_command(args: GraphArgs) -> Result<CliOutcome, CliError> {
             .is_some(),
         tickets,
     };
-    let frame = graph::frame(&input, size.0, size.1, glyph_set(ascii, &env))
-        .map_err(|e| load_failure(&dir, &e))?;
+    #[cfg(unix)]
+    let mut watched = Vec::new();
+    #[cfg(unix)]
+    if let Ok(common) = relais::programme::load::git_common_dir(gate, &programme.repo_dir) {
+        watched.push(common.join("FETCH_HEAD"));
+    }
+    #[cfg(unix)]
+    if let Some(state) = &state {
+        watched.push(state.join("claims"));
+        watched.push(record::launches_dir(state));
+    }
+    Ok(Loaded {
+        input,
+        #[cfg(unix)]
+        watched,
+    })
+}
+
+pub(crate) fn graph_command(args: GraphArgs) -> Result<CliOutcome, CliError> {
+    let GraphArgs {
+        dir,
+        once,
+        ascii,
+        width,
+        height,
+        fetch,
+    } = args;
+    let env = |name: &str| std::env::var(name).ok();
+    let interactive = !once
+        && interactive_terminal(
+            std::io::stdin().is_terminal(),
+            std::io::stdout().is_terminal(),
+            env("TERM").as_deref(),
+        );
+    if interactive && (width.is_some() || height.is_some()) {
+        return Err(CliError::Usage {
+            detail: "--width and --height need --once".to_string(),
+        });
+    }
+    let size = (
+        dimension(width, env("COLUMNS").as_deref(), DEFAULT_WIDTH),
+        dimension(height, env("LINES").as_deref(), DEFAULT_HEIGHT),
+    );
+    let glyphs = glyph_set(ascii, &env);
+
+    #[cfg(unix)]
+    if interactive {
+        return run_interactive(&dir, fetch, glyphs, size, &env);
+    }
+
+    let loaded = load_graph(&dir, fetch)?;
+    let frame =
+        graph::frame(&loaded.input, size.0, size.1, glyphs).map_err(|e| load_failure(&dir, &e))?;
     print_stdout(&format!("{}\n", frame.to_text()))?;
     Ok(CliOutcome::Accepted)
+}
+
+/// The full-screen viewer. Refreshes read origin as the tick last fetched
+/// it; only the first load honours `--no-fetch`'s absence.
+#[cfg(unix)]
+fn run_interactive(
+    dir: &Path,
+    fetch: Fetch,
+    glyphs: GlyphSet,
+    size: (usize, usize),
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Result<CliOutcome, CliError> {
+    let own = |loaded: Result<Loaded, CliError>| {
+        loaded
+            .map(|loaded| tty::Loaded {
+                input: loaded.input,
+                watched: loaded.watched,
+            })
+            .map_err(|error| error.to_string())
+    };
+    let settings = tty::Settings {
+        glyphs,
+        color: env("NO_COLOR").is_none_or(|value| value.is_empty()),
+        flag_size: size,
+    };
+    let first = own(load_graph(dir, fetch));
+    let exit = tty::run(&settings, first, &mut || {
+        own(load_graph(dir, Fetch::LastFetch))
+    })
+    .map_err(|cause| CliError::Operational {
+        operation: "programme graph: terminal",
+        cause: Box::new(cause),
+    })?;
+    match exit {
+        tty::Exit::Done => Ok(CliOutcome::Accepted),
+        // The terminal is restored; a signal ends the process as the shell
+        // reads it, 128 plus the signal number.
+        tty::Exit::Signal(_) => std::process::exit(exit.code()),
+    }
 }
 
 #[cfg(test)]
@@ -248,5 +340,16 @@ mod tests {
             node_state(&Standing::Blocked(vec![]), None, 1000),
             NodeState::Blocked
         );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn the_viewer_needs_two_terminals_and_a_term_that_can_draw() {
+        assert!(interactive_terminal(true, true, Some("xterm-256color")));
+        assert!(!interactive_terminal(false, true, Some("xterm")));
+        assert!(!interactive_terminal(true, false, Some("xterm")));
+        assert!(!interactive_terminal(true, true, None));
+        assert!(!interactive_terminal(true, true, Some("")));
+        assert!(!interactive_terminal(true, true, Some("dumb")));
     }
 }
