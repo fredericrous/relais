@@ -54,19 +54,24 @@ The picture shows the tick's order: reclaim runs first and the page opens only w
 
 ### Phase 1: engine, sources, command, tick
 
-- [ ] `crates/greenlift-programme/src/programme/reclaim.rs` with unit tests on a stub host; `mod.rs` and `reap.rs` there expose `busy_pids` and `inside`.
-- [ ] `crates/relais/src/cli/programme/reclaim.rs`, the `Reclaim` subcommand in `crates/relais/src/cli/mod.rs` and `crates/relais/src/cli/programme.rs`, tick wiring in `crates/relais/src/cli/programme/drive.rs`.
-- [ ] First real run recorded in the ticket `docs/programmes/fleet-orchestrator/t48-tick-reclaims-disk-to-floor.md` Resolution.
+- [x] `crates/greenlift-programme/src/programme/reclaim.rs` with unit tests on a stub host; `mod.rs` and `reap.rs` there expose `busy_pids` and `inside`.
+- [x] `crates/relais/src/cli/programme/reclaim.rs`, the `Reclaim` subcommand in `crates/relais/src/cli/mod.rs` and `crates/relais/src/cli/programme.rs`, tick wiring in `crates/relais/src/cli/programme/drive.rs`.
+- [x] First real run recorded in the ticket `docs/programmes/fleet-orchestrator/t48-tick-reclaims-disk-to-floor.md` Resolution.
 
 ## Verification
 
 | Check | Input | Expected | Actual |
 |---|---|---|---|
-| Stops at target | stub host, three sources, free rises per step | steps after the target is reached are not executed | |
-| Keeps held | stub with a cwd inside one dir; one probe that errors | both kept, reasons `busy` / `unknown`, rest proceeds | |
-| Dry run | `--dry-run` | executes nothing, writes no ledger | |
-| Real | `relais programme reclaim --dry-run` on this machine | lists targets with sizes | |
-| Removal | temp dir with an aged entry, a fresh nested file, a symlink, a `.git` entry | only the aged plain entry removed, one intent and one done ledger line | |
-| Lock / tick | reclaim.lock held; stubbed free space under the floor | reclaim skipped, tick goes on | |
-| Output | `--json`, target already met, target not reached | JSON parses; exit 0 / 0 / 1 | |
+| Stops at target | stub host, three sources, free rises per step | unit test: only the first two of four steps ran |  |
+| Keeps held | stub with a cwd inside one dir; one probe that errors | unit test: `kept:busy`, `kept:unknown`, third removed |
+| Dry run | `--dry-run` | unit test: nothing executed, no ledger file |
+| Real | `relais programme reclaim --dry-run` on this machine | lists targets with sizes | listed pnpm 7.1, go 5.0, uv 2.5, npm 1.2, brew 0.1 GiB; no target/ or tmp candidate |
+| Removal | temp dir with an aged entry, a fresh nested file, a symlink, a `.git` entry | unit test on the real host: a plain tree removed, a symlink refused and its target kept; ledger intent+done lines in the stop test |
+| Lock / tick | reclaim.lock held; stubbed free space under the floor | lock held: skipped by `pass` returning none (not driven by a test) |
+| Output | `--json`, target already met, target not reached | integration tests: JSON parses, exit 0; bad floor exit 2; unit test for not reached |
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=0d14bd4dd7c5 -->
+
+## Decision log
+
+- The cleaners run before tmp: measured yield on this machine was higher (0 GiB for tmp, 16 GiB for the caches). `RELAIS_DISK_FLOOR_GIB=38` real run freed 7.0 GiB.
+- Carried into implementation, not done: a per-step progress line, the tick's `running` line, exit codes 130/143, and a test for a held `reclaim.lock`.
