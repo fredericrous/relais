@@ -281,6 +281,13 @@ ticket here until it is resolved or moved into a programme of its own.
   on the first pass that sees any `pause`, and the `HELD … no pause seen` page
   prints the steps. Reopen (`status = "open"`) if a `drift_contradicts` with no
   `until` ever needs a hand edit to release.
+- [f160](f160-cli-probe-gate-timeout-on-docs-push.md) (closed 2026-12-14, #1058):
+  no change in relais. The `greenspotter-cli-probe` pre-push gate ran on a
+  docs-only push because its pack line `+greenspotter.toml` has no file glob. The
+  gate is greenspotter's; its fix (a file glob on that pack line, as
+  `greenspotter-size-tree` has) is filed there as greenspotter f09
+  (greenharness/greenspotter#98, merged 2026-12-16). A longer timeout would
+  only hide the debug build.
 
 ## Handoff
 
