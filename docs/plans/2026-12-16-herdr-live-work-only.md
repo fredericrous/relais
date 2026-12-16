@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 plan-id: p-01M9XZ7GWEGVAJ97KVG4EVED59
 branch: feat/herdr-live-only
 repos: [relais]
@@ -98,5 +98,13 @@ Changing how panes are opened or placed (space per repo, tab per programme).
   the 64 panes in 19 tabs by the tick, a real DONE and HELD ticket closing its pane, and a
   `kill -9` follower reaped by one tick. `deliberate:` the sweep was not run against the person's
   live `relais` space from this branch: it would close their panes with an unreleased build.
+
+## Implementation review
+
+- implementation-review (opus): round 1 approve-with-changes (2 blocking: end-file write error, sweep log error; 3 medium); Delta approve-with-changes, 2 blocking (flag bools, ignored results) fixed after it.
+- backend (sonnet): round 1 approve-with-changes (1 high: stale-list close, fixed); Delta all 7 resolved; carried: test for the sweep gate, retry bound note.
+- lang:rust (sonnet): round 1 approve-with-changes; Delta resolved 4 of 7; `deliberate:` Kind enum, tuple key, `Closed` names not done (low, naming).
+- unix (sonnet): round 1 approve-with-changes (3 low) all resolved; Delta: carried the `Cli::call` empty-stderr-with-failed-status case (medium) and tidy of `*.end.tmp`.
+- Found live, not by review: herdr prints error JSON on stderr; fixed in `Cli::call` with a test.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=83b52d92199b -->
