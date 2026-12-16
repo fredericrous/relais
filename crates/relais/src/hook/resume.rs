@@ -14,11 +14,11 @@ use std::time::{Duration, Instant};
 use chrono::NaiveDate;
 
 use super::gather::{Coverage, Gathered, Skip, SkipReason, GATHER_THREAD_NAME};
-use crate::programme::claim::{self, Store};
-use crate::programme::frontier::{self, due_mark, format_age, Ready, ReadyRow};
-use crate::programme::gitgate::Gate;
-use crate::programme::load::{self, main_checkout, Found, Source};
-use crate::programme::model::MAP_FILE;
+use greenlift_programme::programme::claim::{self, Store};
+use greenlift_programme::programme::frontier::{self, due_mark, format_age, Ready, ReadyRow};
+use greenlift_programme::programme::gitgate::Gate;
+use greenlift_programme::programme::load::{self, main_checkout, Found, Source};
+use greenlift_programme::programme::model::MAP_FILE;
 
 /// Ticket lines shown before the rest are counted.
 pub const TICKET_LINE_CAP: usize = 8;
@@ -177,7 +177,11 @@ fn read_repository(
     let times: Vec<Option<i64>> = std::thread::scope(|scope| {
         let handles: Vec<_> = handed_off
             .iter()
-            .map(|found| crate::programme::spawn_worker(scope, move || load::map_time(gate, found)))
+            .map(|found| {
+                greenlift_programme::programme::spawn_worker(scope, move || {
+                    load::map_time(gate, found)
+                })
+            })
             .collect();
         handles
             .into_iter()
@@ -714,7 +718,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
-    use crate::programme::frontier::HeldBy;
+    use greenlift_programme::programme::frontier::HeldBy;
 
     /// A programme directory as `Found::dir` builds it: one component at a
     /// time, so on Windows every separator after the checkout is a backslash.

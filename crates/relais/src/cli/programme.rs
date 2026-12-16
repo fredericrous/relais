@@ -11,12 +11,16 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use chrono::NaiveDate;
-use relais::programme::analysis::{self, age_secs, Counts, Holder, Standing};
-use relais::programme::claim;
-use relais::programme::frontier::{due_mark, format_age, is_overdue, is_ready, order_frontier};
-use relais::programme::load::{self, main_checkout, Found, Programme, ProgrammeError, Source};
-use relais::programme::model::{ClaimRefusal, MapDoc, MapMetadata, Status, Ticket};
-use relais::programme::plan_holder;
+use greenlift_programme::programme::analysis::{self, age_secs, Counts, Holder, Standing};
+use greenlift_programme::programme::claim;
+use greenlift_programme::programme::frontier::{
+    due_mark, format_age, is_overdue, is_ready, order_frontier,
+};
+use greenlift_programme::programme::load::{
+    self, main_checkout, Found, Programme, ProgrammeError, Source,
+};
+use greenlift_programme::programme::model::{ClaimRefusal, MapDoc, MapMetadata, Status, Ticket};
+use greenlift_programme::programme::plan_holder;
 use relais::shared_state::node::NodeError;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -330,7 +334,7 @@ pub(crate) fn frontier_command(
     format: Format,
     fetch: Fetch,
 ) -> Result<CliOutcome, CliError> {
-    let gate = &relais::programme::gitgate::Gate::for_open_files();
+    let gate = &greenlift_programme::programme::gitgate::Gate::for_open_files();
     let found = resolve_dir(gate, dir, fetch)?;
     if let (Source::Ref(rev), true) = (&found.source, stderr_is_terminal()) {
         eprintln!("relais: reading {} from {rev}", dir.display());
@@ -424,7 +428,7 @@ pub(crate) fn show_command(
     format: Format,
     fetch: Fetch,
 ) -> Result<CliOutcome, CliError> {
-    let gate = &relais::programme::gitgate::Gate::for_open_files();
+    let gate = &greenlift_programme::programme::gitgate::Gate::for_open_files();
     let found = resolve_dir(gate, dir, fetch)?;
     let programme = found.load(gate).map_err(programme_error)?;
     let now = now_unix();
@@ -645,7 +649,7 @@ pub(crate) fn check_command(
     fetch: Fetch,
     with_ref: Option<&str>,
 ) -> Result<CliOutcome, CliError> {
-    let gate = &relais::programme::gitgate::Gate::for_open_files();
+    let gate = &greenlift_programme::programme::gitgate::Gate::for_open_files();
     if let Some(rev) = with_ref {
         if rev.is_empty() || rev.starts_with('-') {
             return Err(CliError::Usage {
@@ -689,7 +693,7 @@ pub(crate) fn check_command(
         Some(_) => "",
         None => tag.as_str(),
     };
-    let print = |found: &[relais::programme::model::Problem], tag: &str| {
+    let print = |found: &[greenlift_programme::programme::model::Problem], tag: &str| {
         for problem in found {
             eprintln!(
                 "{}:{}: {tag}{}",
@@ -715,7 +719,7 @@ pub(crate) fn check_command(
         );
     }
     if format == Format::Json {
-        let rows = |found: &[relais::programme::model::Problem]| -> Vec<Value> {
+        let rows = |found: &[greenlift_programme::programme::model::Problem]| -> Vec<Value> {
             found
                 .iter()
                 .map(|p| {
@@ -745,7 +749,9 @@ pub(crate) fn check_command(
 
 /// The directory `list` searches when `--root` is not given: the parent of
 /// the current repository's main checkout, else the working directory itself.
-pub(crate) fn default_root(gate: &relais::programme::gitgate::Gate) -> Result<PathBuf, CliError> {
+pub(crate) fn default_root(
+    gate: &greenlift_programme::programme::gitgate::Gate,
+) -> Result<PathBuf, CliError> {
     let cwd = std::env::current_dir().map_err(CliError::Cwd)?;
     Ok(main_checkout(gate, &cwd)
         .ok()
@@ -803,9 +809,9 @@ impl OutOfFiles {
         if self.any() {
             eprint!(
                 "{}",
-                relais::programme::gitgate::skipped_summary(
+                greenlift_programme::programme::gitgate::skipped_summary(
                     &self.0,
-                    relais::programme::gitgate::soft_limit()
+                    greenlift_programme::programme::gitgate::soft_limit()
                 )
             );
         }
@@ -853,7 +859,7 @@ fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> 
 /// [`FETCH_PARALLEL`] at once, and names each failure on stderr, in
 /// repository order, before anything else is printed (SPEC §31). A
 /// failure leaves the last fetch to be read and never changes the exit code.
-fn fetch_all(gate: &relais::programme::gitgate::Gate, repos: &[PathBuf]) {
+fn fetch_all(gate: &greenlift_programme::programme::gitgate::Gate, repos: &[PathBuf]) {
     let with_origin: Vec<&PathBuf> = repos.iter().filter(|r| load::has_origin(gate, r)).collect();
     if with_origin.is_empty() {
         return;
@@ -903,7 +909,7 @@ fn fetch_all(gate: &relais::programme::gitgate::Gate, repos: &[PathBuf]) {
 /// where to read it from (SPEC §31) and names on stderr what the
 /// resolution set aside or skipped.
 fn resolve_dir(
-    gate: &relais::programme::gitgate::Gate,
+    gate: &greenlift_programme::programme::gitgate::Gate,
     dir: &Path,
     fetch: Fetch,
 ) -> Result<Found, CliError> {
@@ -936,7 +942,7 @@ type ListRow = (
     Counts,
     String,
     &'static str,
-    Option<relais::programme::pause::Held>,
+    Option<greenlift_programme::programme::pause::Held>,
 );
 
 // holds-until: 2027-03-01 — `list` is split into its read, its rows and its print once the fleet-orchestrator tickets settle
@@ -945,7 +951,7 @@ pub(crate) fn list_command(
     format: Format,
     fetch: Fetch,
 ) -> Result<CliOutcome, CliError> {
-    let gate = &relais::programme::gitgate::Gate::for_open_files();
+    let gate = &greenlift_programme::programme::gitgate::Gate::for_open_files();
     let root = match root {
         Some(root) => root.to_path_buf(),
         None => default_root(gate)?,
@@ -1014,7 +1020,7 @@ pub(crate) fn list_command(
                     .unwrap_or_default()
                     .to_string();
                 rows.push((
-                    dir.join(relais::programme::model::MAP_FILE),
+                    dir.join(greenlift_programme::programme::model::MAP_FILE),
                     destination,
                     analysis::counts(&standings),
                     found.source.label().to_string(),
@@ -1182,7 +1188,7 @@ struct Loaded {
     ticket_repos: TicketRepos,
     dir: PathBuf,
     map: MapDoc,
-    paused: Option<relais::programme::pause::Held>,
+    paused: Option<greenlift_programme::programme::pause::Held>,
     source: Source,
 }
 
@@ -1210,7 +1216,7 @@ fn claim_refusal_line(slug: &str, refusal: ClaimRefusal, dir: &Path, source: &So
 /// Whether the tick drives the map: `approved` or `standing` (ADR-0097). A
 /// legacy map has no tick, and a hand drive stays as it was.
 fn tick_driven(map: &MapDoc) -> bool {
-    use relais::programme::model::MapStatus;
+    use greenlift_programme::programme::model::MapStatus;
     matches!(
         map.metadata,
         MapMetadata::Set {
@@ -1231,7 +1237,7 @@ fn refuse_tick_driven(slug: &str, repo: &str, id: &str) -> CliOutcome {
 }
 
 /// Why a paused programme starts nothing: its reason and `until`.
-fn paused_line(slug: &str, held: &relais::programme::pause::Held) -> String {
+fn paused_line(slug: &str, held: &greenlift_programme::programme::pause::Held) -> String {
     format!("{slug} is paused: {}", held.line())
 }
 
@@ -1262,7 +1268,7 @@ enum SkipKind {
 fn skipped(
     slug: &str,
     map: &MapDoc,
-    paused: Option<&relais::programme::pause::Held>,
+    paused: Option<&greenlift_programme::programme::pause::Held>,
     dir: &Path,
     source: &Source,
 ) -> Option<Skipped> {
@@ -1306,7 +1312,7 @@ fn skipped(
 type TicketRepos = BTreeMap<String, Vec<String>>;
 
 fn programme_state(
-    gate: &relais::programme::gitgate::Gate,
+    gate: &greenlift_programme::programme::gitgate::Gate,
     found: &Found,
     store: &claim::Store,
     now: i64,
@@ -1315,11 +1321,11 @@ fn programme_state(
         claim::ProgrammeState,
         TicketRepos,
         MapDoc,
-        Option<relais::programme::pause::Held>,
+        Option<greenlift_programme::programme::pause::Held>,
     ),
     CliError,
 > {
-    use relais::programme::model::Status;
+    use greenlift_programme::programme::model::Status;
     let programme = found.load(gate).map_err(programme_error)?;
     let paused = programme.paused(gate, chrono::Local::now().date_naive());
     let standings = programme
@@ -1327,7 +1333,7 @@ fn programme_state(
         .map_err(programme_error)?;
     let key = programme.claim_key(gate).map_err(programme_error)?;
     let mut ready: Vec<&Ticket> =
-        relais::programme::frontier::ready_tickets(&programme, &standings).collect();
+        greenlift_programme::programme::frontier::ready_tickets(&programme, &standings).collect();
     order_frontier(&mut ready, |ticket| ticket.due);
     // A map that is not runnable, or is paused, offers nothing to `next`.
     let runnable = programme.map.runnable() && paused.is_none();
@@ -1389,7 +1395,7 @@ fn programme_state(
 /// The programme `slug` of the repository `dir` is inside (default: the
 /// current directory), as the claim commands read it.
 fn claim_target(
-    gate: &relais::programme::gitgate::Gate,
+    gate: &greenlift_programme::programme::gitgate::Gate,
     slug: &str,
     dir: Option<&Path>,
     store: &claim::Store,
@@ -1400,7 +1406,7 @@ fn claim_target(
 
 /// [`claim_target`], fetching origin first when `fetch` says so.
 fn claim_target_read(
-    gate: &relais::programme::gitgate::Gate,
+    gate: &greenlift_programme::programme::gitgate::Gate,
     slug: &str,
     dir: Option<&Path>,
     store: &claim::Store,
@@ -1438,7 +1444,7 @@ pub(crate) fn claim_command(
     session: Option<&str>,
     contest: claim::Contest,
 ) -> Result<CliOutcome, CliError> {
-    let gate = &relais::programme::gitgate::Gate::for_open_files();
+    let gate = &greenlift_programme::programme::gitgate::Gate::for_open_files();
     let session = writing_session(session)?;
     let store = claim_store()?;
     let now = now_unix();
@@ -1477,7 +1483,7 @@ pub(crate) fn claim_command(
     // window the pause check above accepts, until that check and the write
     // share one lock.
     if tick_driven(&map)
-        && !relais::programme::drive::in_pass()
+        && !greenlift_programme::programme::drive::in_pass()
         && !holds_live_work_claim(&store, &state, id, &session, now)?
     {
         return Ok(refuse_tick_driven(slug, &state.repo, id));
@@ -1623,7 +1629,7 @@ fn take_ticket(
 /// finds its session from the parent processes, never from an argument. The
 /// programme lock is released by now. Never changes the exit status.
 fn record_owner_best_effort(repo: &str, slug: &str, id: &str, session: &str) {
-    use relais::programme::owner_record;
+    use greenlift_programme::programme::owner_record;
     let host = std::env::var("CLAUDE_CODE_SESSION_ID").unwrap_or_default();
     if host.is_empty() || host != session {
         return;
@@ -1932,7 +1938,7 @@ impl From<ProgrammeError> for MapFailure {
 /// repo key); else under the repository path the claim recorded, when it
 /// holds the programme; else under that path's main checkout.
 fn session_map_dir(
-    gate: &relais::programme::gitgate::Gate,
+    gate: &greenlift_programme::programme::gitgate::Gate,
     held: &claim::SessionClaim,
     dir: Option<&Path>,
 ) -> Result<PathBuf, MapFailure> {
@@ -1965,7 +1971,7 @@ fn session_map_dir(
 }
 
 fn session_map_view(
-    gate: &relais::programme::gitgate::Gate,
+    gate: &greenlift_programme::programme::gitgate::Gate,
     held: &claim::SessionClaim,
     programme_dir: &Path,
     store: &claim::Store,
@@ -1981,7 +1987,7 @@ fn session_map_view(
         });
     }
     let mut ready: Vec<&Ticket> =
-        relais::programme::frontier::ready_tickets(&programme, &standings).collect();
+        greenlift_programme::programme::frontier::ready_tickets(&programme, &standings).collect();
     order_frontier(&mut ready, |ticket| ticket.due);
     let relations = analysis::relations(&programme.tickets, &standings);
     let tickets = programme
@@ -2033,7 +2039,7 @@ pub(crate) fn session_command(
     format: Format,
     fetch: Fetch,
 ) -> Result<CliOutcome, CliError> {
-    let gate = &relais::programme::gitgate::Gate::for_open_files();
+    let gate = &greenlift_programme::programme::gitgate::Gate::for_open_files();
     let session = match writing_session(session) {
         Ok(session) => session,
         Err(CliError::Usage { .. }) => {
@@ -2137,7 +2143,7 @@ pub(crate) fn release_command(
     dir: Option<&Path>,
     session: Option<&str>,
 ) -> Result<CliOutcome, CliError> {
-    let gate = &relais::programme::gitgate::Gate::for_open_files();
+    let gate = &greenlift_programme::programme::gitgate::Gate::for_open_files();
     let session = writing_session(session)?;
     let store = claim_store()?;
     let now = now_unix();
@@ -2188,7 +2194,7 @@ pub(crate) fn next_command(
     session: Option<&str>,
     format: Format,
 ) -> Result<CliOutcome, CliError> {
-    let gate = &relais::programme::gitgate::Gate::for_open_files();
+    let gate = &greenlift_programme::programme::gitgate::Gate::for_open_files();
     let from = from
         .map(|spec| {
             spec.split_once(':')

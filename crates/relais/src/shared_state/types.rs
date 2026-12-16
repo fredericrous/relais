@@ -3,12 +3,12 @@
 //! the shared half's answers, and the spend and publish records an
 //! external primary keeps. None of them is a handle or borrows one.
 
-use crate::programme::claim::Contest;
 use greenlift_core::ids::RunId;
 use greenlift_core::money::MicroUsd;
 use greenlift_policy::policy::{
     AutoPromote, AutoPromoteOff, RoutingEnvelope, RoutingOff, TrustGrant,
 };
+use greenlift_programme::programme::claim::Contest;
 
 /// What kind of caller a [`Principal`] is (an-t12): the person's own
 /// machine, a long-lived node with its own certificate, or one task's pod.
@@ -20,7 +20,7 @@ pub enum PrincipalKind {
 }
 
 /// Who holds a lease or a claim (an-t11's `holder`, an-t12's principal).
-/// Distinct from [`crate::programme::claim::Holder`], which is how a claim
+/// Distinct from [`greenlift_programme::programme::claim::Holder`], which is how a claim
 /// file reads back.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Principal {

@@ -2,7 +2,7 @@
 //! `relais orchestrator stop | start`: the person's kill switch for every
 //! tick-driven session start and resume, and the spend measure the daily
 //! ceiling reads (ticket t23). The records and decisions live in
-//! [`relais::programme::orchestrator`]; this module does the ledger and
+//! [`greenlift_programme::programme::orchestrator`]; this module does the ledger and
 //! transcript work, which the library does not.
 
 use std::path::{Path, PathBuf};
@@ -11,9 +11,9 @@ use std::time::{Duration, SystemTime};
 use clap::Subcommand;
 use greenlift_core::money::{CostCompleteness, MicroUsd};
 use greenlift_core::paths;
-use relais::programme::budget;
-use relais::programme::launch::record::{self, LaunchRecord};
-use relais::programme::orchestrator::{self as orch, Lift, Source, Spend, Stop};
+use greenlift_programme::programme::budget;
+use greenlift_programme::programme::launch::record::{self, LaunchRecord};
+use greenlift_programme::programme::orchestrator::{self as orch, Lift, Source, Spend, Stop};
 
 mod resumed;
 
@@ -561,7 +561,7 @@ pub(crate) fn measure(
     // The tick's own model runs cost money too.
     let two_days_ago = now.timestamp() - 2 * 24 * 3600;
     let (runs, runs_complete) =
-        relais::programme::drive::run_sessions_since(state_dir, two_days_ago);
+        greenlift_programme::programme::drive::run_sessions_since(state_dir, two_days_ago);
     complete &= runs_complete;
     let resumed = resumed::resumed_sessions(state_dir, &floor, SystemTime::from(now));
     for (path, error) in &resumed.unread {

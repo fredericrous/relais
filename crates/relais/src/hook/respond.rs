@@ -16,7 +16,6 @@ use std::time::{Duration, Instant};
 use super::decide::{decide_or_silent, decide_session_start, CoordinatorAnswer, HookAnswer};
 use super::event::{self, HookEvent, ToolCallPhase};
 use super::gather::{Coverage, Gathered, Skip, SkipReason, GATHER_THREAD_NAME};
-use crate::programme::claim;
 use crate::runner::ADMISSION_POLL;
 use crate::shared_state::node::{self, SessionPass};
 use crate::shared_state::SharedState;
@@ -26,6 +25,7 @@ use greenlift_admission::admission::{
 };
 use greenlift_core::ids;
 use greenlift_policy::policy::{HookAdmissionSettings, QueueBehaviour};
+use greenlift_programme::programme::claim;
 
 /// What one hook firing did, end to end: the event a payload classified
 /// as, whatever the coordinator answered (only ever `Some` for a
@@ -85,7 +85,7 @@ pub enum Gather {
 
 /// Keep a panic on a gather thread off stderr: on the gather thread itself,
 /// on resume's per-repository readers (which share its name), and on the
-/// scoped programme workers they start ([`crate::programme::WORKER_THREAD_NAME`]).
+/// scoped programme workers they start ([`greenlift_programme::programme::WORKER_THREAD_NAME`]).
 /// Each is caught, a worker's at its join and the gather thread's at its
 /// `catch_unwind`, and journalled as `skipped(failed)`; a hook says nothing
 /// it was not asked to. Every other thread's panic still reaches the
@@ -103,7 +103,7 @@ pub fn silence_gather_panics() {
 fn is_quiet_thread(name: Option<&str>) -> bool {
     matches!(
         name,
-        Some(GATHER_THREAD_NAME | crate::programme::WORKER_THREAD_NAME)
+        Some(GATHER_THREAD_NAME | greenlift_programme::programme::WORKER_THREAD_NAME)
     )
 }
 
@@ -783,7 +783,9 @@ mod tests {
     fn panicking_load(named: bool) -> Result<Gathered, Skip> {
         std::thread::scope(|scope| {
             let worker = if named {
-                crate::programme::spawn_worker(scope, || -> Gathered { panic!("a load broke") })
+                greenlift_programme::programme::spawn_worker(scope, || -> Gathered {
+                    panic!("a load broke")
+                })
             } else {
                 scope.spawn(|| -> Gathered { panic!("a load broke") })
             };
@@ -2730,7 +2732,9 @@ mod tests {
 
     mod claims {
         use super::*;
-        use crate::programme::claim::{ClaimKey, ClaimRecord, Contest, Store, LOCK_WAIT};
+        use greenlift_programme::programme::claim::{
+            ClaimKey, ClaimRecord, Contest, Store, LOCK_WAIT,
+        };
 
         const SESSION: &str = "session-aaaa";
 

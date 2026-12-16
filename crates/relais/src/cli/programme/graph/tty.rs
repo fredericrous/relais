@@ -11,7 +11,7 @@ use std::sync::{Arc, Once};
 use std::time::{Duration, Instant, SystemTime};
 
 use greenlift_core::procs::terminal::{self, Input};
-use relais::programme::graph::{self, GlyphSet, Window};
+use greenlift_programme::programme::graph::{self, GlyphSet, Window};
 
 use super::view::{self, Palette, Step, View};
 use super::Loaded;

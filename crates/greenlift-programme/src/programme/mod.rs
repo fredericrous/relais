@@ -39,7 +39,7 @@ pub const WORKER_THREAD_NAME: &str = "relais-programme-worker";
 
 /// Spawn `work` on a scoped thread named [`WORKER_THREAD_NAME`]. Like
 /// `Scope::spawn`, it panics when the thread cannot start.
-pub(crate) fn spawn_worker<'scope, 'env, T, F>(
+pub fn spawn_worker<'scope, 'env, T, F>(
     scope: &'scope std::thread::Scope<'scope, 'env>,
     work: F,
 ) -> std::thread::ScopedJoinHandle<'scope, T>

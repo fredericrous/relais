@@ -86,6 +86,8 @@ greenlift-routing = { path = "../greenlift-routing" }
 greenlift-verify = { path = "../greenlift-verify" }
 # Reports (report), cut out of this crate by relais-modularise t17.
 greenlift-report = { path = "../greenlift-report" }
+# Programme maps (programme), cut out of this crate by relais-modularise t33.
+greenlift-programme = { path = "../greenlift-programme" }
 
 
 [target.'cfg(unix)'.dev-dependencies]

@@ -109,15 +109,15 @@ impl World {
     /// one.
     fn handoff(&self, id: &str, session: &str) {
         let repo = self.repo();
-        let common = relais::programme::load::git_common_dir(
-            &relais::programme::gitgate::Gate::new(1),
+        let common = greenlift_programme::programme::load::git_common_dir(
+            &greenlift_programme::programme::gitgate::Gate::new(1),
             &repo,
         )
         .expect("common dir");
-        let key = relais::programme::claim::repo_key(&common);
+        let key = greenlift_programme::programme::claim::repo_key(&common);
         let dir = self.state.join("claims").join(key).join("p");
         std::fs::create_dir_all(&dir).expect("claims dir");
-        let now = relais::programme::claim::now_unix();
+        let now = greenlift_programme::programme::claim::now_unix();
         let text = format!(
             "session = \"{session}\"\nkind = \"handoff\"\nclaimed_at = {now}\nrefreshed_at = {now}\nrepo = \"{}\"\n",
             repo.display()

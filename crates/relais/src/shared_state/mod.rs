@@ -175,7 +175,7 @@ pub trait SharedState: Send + Sync {
     fn release_seat(&self, lease: &LeaseToken) -> Result<(), SharedStateError>;
 
     /// The shared half of taking a programme ticket as `work`; the claim
-    /// file's rules ([`crate::programme::claim::SlugLock::claim_work`]) run
+    /// file's rules ([`greenlift_programme::programme::claim::SlugLock::claim_work`]) run
     /// on the node in [`node::claim_ticket`].
     fn claim_ticket(&self, request: &TicketRequest) -> Result<TicketAnswer, SharedStateError>;
 

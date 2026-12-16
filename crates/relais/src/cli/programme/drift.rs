@@ -6,8 +6,8 @@
 
 use std::path::Path;
 
-use relais::programme::drive::{self, Drift, Entry, EventKind, RunState, Store};
-use relais::programme::launch::{self as session, record};
+use greenlift_programme::programme::drive::{self, Drift, Entry, EventKind, RunState, Store};
+use greenlift_programme::programme::launch::{self as session, record};
 use serde_json::{json, Value};
 
 /// What one read of the store did.
@@ -31,7 +31,7 @@ pub(super) struct Events<'a>(pub &'a Path);
 
 impl Sink for Events<'_> {
     fn append(&self, line: &Value) -> std::io::Result<()> {
-        relais::programme::orchestrator::append_json(self.0, line)
+        greenlift_programme::programme::orchestrator::append_json(self.0, line)
     }
 }
 
@@ -119,7 +119,7 @@ impl Finding {
     /// Its `events.jsonl` line.
     fn event(&self, map: MapState<'_>, ticket: &str, run: &str) -> Value {
         let mut line = json!({
-            "at": relais::programme::orchestrator::now_rfc3339(),
+            "at": greenlift_programme::programme::orchestrator::now_rfc3339(),
             "kind": self.kind(),
             "programme": map.slug,
             "ticket": ticket,

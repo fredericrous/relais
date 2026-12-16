@@ -9,7 +9,7 @@
 
 use std::path::Path;
 
-use relais::programme::drive::{self, RearmFilter, Store};
+use greenlift_programme::programme::drive::{self, RearmFilter, Store};
 use serde_json::{json, Value};
 
 use super::{print_stdout, CliError, CliOutcome, Format};

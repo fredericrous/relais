@@ -1,5 +1,5 @@
 //! The tick's root sessions (fleet-orchestrator t21): gathers the evidence
-//! [`relais::programme::watch::roots`] judges, acts on it and writes
+//! [`greenlift_programme::programme::watch::roots`] judges, acts on it and writes
 //! `watch/roots.json`. Run by an acting `watch --all --resume` (the tick)
 //! after the claim holders.
 
@@ -8,13 +8,17 @@ use std::path::{Path, PathBuf};
 
 use greenlift_core::fsutil::write_atomic;
 use greenlift_core::procs::LockFile;
-use relais::programme::budget;
-use relais::programme::drive::{self, Entry, EventKind, RunState, Store};
-use relais::programme::launch::{self as session, record, Launch, Launcher, Resume, Resumer};
-use relais::programme::session_state::{self, Marker, Record};
-use relais::programme::watch::resume::{self as rules, Action, Decision};
-use relais::programme::watch::roots::{self, Attachment, Liveness, Plan, Probes, StuckRelay};
-use relais::programme::watch::{self, Argv, RegistryAnswer};
+use greenlift_programme::programme::budget;
+use greenlift_programme::programme::drive::{self, Entry, EventKind, RunState, Store};
+use greenlift_programme::programme::launch::{
+    self as session, record, Launch, Launcher, Resume, Resumer,
+};
+use greenlift_programme::programme::session_state::{self, Marker, Record};
+use greenlift_programme::programme::watch::resume::{self as rules, Action, Decision};
+use greenlift_programme::programme::watch::roots::{
+    self, Attachment, Liveness, Plan, Probes, StuckRelay,
+};
+use greenlift_programme::programme::watch::{self, Argv, RegistryAnswer};
 use serde_json::{json, Value};
 
 use super::Host;
@@ -169,7 +173,7 @@ fn page_held_waits(pass: &RootTick<'_>) -> Vec<Action> {
         let reason = held_reason(&report.text);
         let cwd = session_state::last_record(pass.state_dir, session).and_then(|record| record.cwd);
         let line = json!({
-            "at": relais::programme::orchestrator::now_rfc3339(),
+            "at": greenlift_programme::programme::orchestrator::now_rfc3339(),
             "kind": "wait_held",
             "source": "root",
             "session": session,
@@ -179,7 +183,7 @@ fn page_held_waits(pass: &RootTick<'_>) -> Vec<Action> {
             "cwd": cwd,
             "reason": reason,
         });
-        match relais::programme::orchestrator::append_json(pass.state_dir, &line) {
+        match greenlift_programme::programme::orchestrator::append_json(pass.state_dir, &line) {
             Ok(()) => {
                 entry.emitted = true;
                 changed = true;
@@ -465,12 +469,14 @@ fn resume(pass: &RootTick<'_>, one: &Judged) -> Vec<Action> {
                 cwd: cwd.clone(),
             }];
             let reason = format!("resumed {} times", rules::ROOT_LADDER.len());
-            if let Err(error) = relais::programme::orchestrator::append_session_given_up(
-                pass.state_dir,
-                relais::programme::orchestrator::GiveUpSource::Root,
-                &session,
-                &reason,
-            ) {
+            if let Err(error) =
+                greenlift_programme::programme::orchestrator::append_session_given_up(
+                    pass.state_dir,
+                    greenlift_programme::programme::orchestrator::GiveUpSource::Root,
+                    &session,
+                    &reason,
+                )
+            {
                 let restored = rules::write_stamp(&stamp_file, &before);
                 actions.extend(failed(match restored {
                     Ok(()) => format!("not paged, retried next tick: {error}"),

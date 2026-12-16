@@ -25,14 +25,14 @@ use super::types::{
     DecisionGrant, IntentAnswer, LeaseToken, Pointer, Principal, Swap, TicketAnswer, TicketRequest,
 };
 use super::{SharedState, SharedStateError};
-use crate::programme::claim::{
-    ClaimError, ClaimKey, Contest, Holder, Kind, Pass, Store, Taken, LOCK_WAIT,
-};
 use greenlift_core::ids::RunId;
 use greenlift_core::money::MicroUsd;
 use greenlift_core::procs::LockFile;
 use greenlift_ledger::{
     Claim, DecisionAnswer, IntentState, Ledger, NewIntent, SuccessorIntent, SuccessorProcess,
+};
+use greenlift_programme::programme::claim::{
+    ClaimError, ClaimKey, Contest, Holder, Kind, Pass, Store, Taken, LOCK_WAIT,
 };
 use greenlift_routing::learn::cycle::{PointerRefusal, PointerWrites};
 use greenlift_routing::learn::registry::{ArtifactError, EvaluatedArtifact, Registry};
@@ -59,7 +59,7 @@ pub enum NodeError {
     /// The node's own ledger.
     Ledger(greenlift_ledger::LedgerError),
     /// The programme claim store.
-    Claim(crate::programme::claim::ClaimError),
+    Claim(greenlift_programme::programme::claim::ClaimError),
     /// The learned-artifact registry.
     Registry(greenlift_routing::learn::registry::ArtifactError),
     /// The local step failed after a shared grant, and giving the shared
@@ -114,8 +114,8 @@ impl From<greenlift_ledger::LedgerError> for NodeError {
     }
 }
 
-impl From<crate::programme::claim::ClaimError> for NodeError {
-    fn from(e: crate::programme::claim::ClaimError) -> Self {
+impl From<greenlift_programme::programme::claim::ClaimError> for NodeError {
+    fn from(e: greenlift_programme::programme::claim::ClaimError) -> Self {
         NodeError::Claim(e)
     }
 }
@@ -243,7 +243,7 @@ fn claim_in_store(store: &Store, claim: &TicketClaim<'_>) -> Result<Taken, NodeE
 }
 
 /// Take a programme ticket as `work` (the rules of
-/// [`crate::programme::claim::SlugLock::claim_work`]).
+/// [`greenlift_programme::programme::claim::SlugLock::claim_work`]).
 pub fn claim_ticket(
     state: &dyn SharedState,
     store: &Store,

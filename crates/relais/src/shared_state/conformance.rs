@@ -21,7 +21,6 @@ use super::types::{
     DECISION_GRANT_TTL_SECS,
 };
 use super::{SharedState, SharedStateError, TicketClaim};
-use crate::programme::claim::{ClaimKey, Contest, Store, Taken};
 use greenlift_core::ids::{RunId, TaskId};
 use greenlift_core::lifecycle::{Reason, State};
 use greenlift_core::money::MicroUsd;
@@ -29,6 +28,7 @@ use greenlift_core::test_support::TempDir;
 use greenlift_ledger::{
     Actor, Claim, DecisionAnswer, Ledger, NewIntent, RecordedVia, SuccessorProcess, Transition,
 };
+use greenlift_programme::programme::claim::{ClaimKey, Contest, Store, Taken};
 use greenlift_routing::learn::fixtures::{artifact, evaluation};
 use greenlift_routing::learn::registry::Registry;
 
@@ -267,7 +267,7 @@ pub fn a_ticket_has_one_holder(state: &dyn SharedState, fixture: &Fixture) {
             now,
         }
     }
-    let now = crate::programme::claim::now_unix();
+    let now = greenlift_programme::programme::claim::now_unix();
     let first = node::claim_ticket(state, &fixture.store, &claim(&key, &closed, &me, now))
         .expect("first claim");
     assert!(matches!(first.taken, Taken::Claimed { .. }));

@@ -429,6 +429,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "greenlift-programme"
+version = "0.114.0"
+dependencies = [
+ "chrono",
+ "clap",
+ "greenlift-core",
+ "serde",
+ "serde_json",
+ "sha2",
+ "toml",
+]
+
+[[package]]
 name = "greenlift-report"
 version = "0.114.0"
 dependencies = [
@@ -768,6 +781,7 @@ dependencies = [
  "greenlift-core",
  "greenlift-ledger",
  "greenlift-policy",
+ "greenlift-programme",
  "greenlift-report",
  "greenlift-routing",
  "greenlift-verify",

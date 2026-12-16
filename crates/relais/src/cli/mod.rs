@@ -1396,7 +1396,7 @@ pub(crate) enum NativeCommand {
         #[arg(long)]
         session: String,
         #[arg(long, value_enum)]
-        state: relais::programme::session_state::State,
+        state: greenlift_programme::programme::session_state::State,
         /// What a `waiting` session waits for; only valid with `--state waiting`
         #[arg(long)]
         kind: Option<String>,
@@ -2251,7 +2251,7 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 &id,
                 dir.as_deref(),
                 session.as_deref(),
-                relais::programme::claim::Contest::from_steal_flag(steal),
+                greenlift_programme::programme::claim::Contest::from_steal_flag(steal),
             ),
             ProgrammeCommand::Launch {
                 slug,
@@ -2374,7 +2374,7 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 slug: slug.as_deref(),
                 dir: dir.as_deref(),
                 root: root.as_deref(),
-                effects: relais::programme::Effects::from_dry_run(dry_run),
+                effects: greenlift_programme::programme::Effects::from_dry_run(dry_run),
                 format: Format::from_json_flag(json),
             }),
             ProgrammeCommand::Tick {

@@ -1,18 +1,20 @@
 //! `relais programme launch`: hand a driver's claim on a ticket to a fresh
 //! session id and run the ticket there as an independent session
 //! (drive-only t05). The session's start, its brief and how its result is
-//! read live in [`relais::programme::launch`]; this file holds the claim
+//! read live in [`greenlift_programme::programme::launch`]; this file holds the claim
 //! steps and what the command prints.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use relais::programme::claim;
-use relais::programme::launch::record::{self, Heartbeat, LaunchRecord, RECORD_VERSION};
-use relais::programme::launch::{
+use greenlift_programme::programme::claim;
+use greenlift_programme::programme::launch::record::{
+    self, Heartbeat, LaunchRecord, RECORD_VERSION,
+};
+use greenlift_programme::programme::launch::{
     self as session, BriefFacts, ClaudeCode, Launch, Launcher, HEARTBEAT, POLL,
 };
-use relais::programme::watch::transcript_last_tool;
+use greenlift_programme::programme::watch::transcript_last_tool;
 use relais::shared_state::SharedState;
 use serde_json::json;
 
@@ -156,7 +158,7 @@ impl Target<'_> {
 
 /// The resume command an actor's launcher declared, for `session`.
 fn actor_resume(session: &str) -> Option<String> {
-    std::env::var(relais::programme::launch::LAUNCHER_RESUME_ENV)
+    std::env::var(greenlift_programme::programme::launch::LAUNCHER_RESUME_ENV)
         .ok()
         .filter(|template| !template.is_empty())
         .map(|template| template.replace("{session}", session))
@@ -206,7 +208,7 @@ fn forget_record(launches: &Path, session: &str) {
 
 // holds-until: 2027-03-01 — `launch` is split into its claim check, its record and its start once the fleet-orchestrator tickets settle
 pub(crate) fn launch_command(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliError> {
-    let gate = &relais::programme::gitgate::Gate::for_open_files();
+    let gate = &greenlift_programme::programme::gitgate::Gate::for_open_files();
     let driver = writing_session(args.driver).map_err(|error| match error {
         CliError::Usage { .. } => CliError::Usage {
             detail: "no driver session id: pass --driver <id>, or set RELAIS_SESSION_ID or CLAUDE_CODE_SESSION_ID".to_string(),
@@ -238,7 +240,7 @@ pub(crate) fn launch_command(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliErr
     if let Some(held) = paused {
         return Ok(refuse_paused(&store, &state, slug, id, &driver, &held, now));
     }
-    if super::tick_driven(&map) && !relais::programme::drive::in_pass() {
+    if super::tick_driven(&map) && !greenlift_programme::programme::drive::in_pass() {
         return Ok(super::refuse_tick_driven(slug, &state.repo, id));
     }
     let programme = resolve_dir(gate, &programme_dir, Fetch::LastFetch)?
@@ -253,7 +255,7 @@ pub(crate) fn launch_command(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliErr
     let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
     // The kill switch (t23): refused before the claim moves, so the driver
     // still holds the ticket and reports the refusal, and nothing starts.
-    if let Some(stop) = relais::programme::orchestrator::stopped(&state_dir) {
+    if let Some(stop) = greenlift_programme::programme::orchestrator::stopped(&state_dir) {
         eprintln!(
             "orchestrator stopped ({}): {}",
             stop.source.word(),
@@ -281,7 +283,7 @@ pub(crate) fn launch_command(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliErr
         // A launcher other than `claude` runs the session elsewhere (a
         // cluster actor): this host's registry and `pgrep` cannot see it.
         actor: args.actor
-            || std::env::var_os(relais::programme::launch::LAUNCHER_ENV)
+            || std::env::var_os(greenlift_programme::programme::launch::LAUNCHER_ENV)
                 .is_some_and(|value| !value.is_empty()),
         claimed_at: None,
         root: programme.repo_dir.clone(),
@@ -364,7 +366,7 @@ fn refuse_paused(
     slug: &str,
     id: &str,
     driver: &str,
-    held: &relais::programme::pause::Held,
+    held: &greenlift_programme::programme::pause::Held,
     now: i64,
 ) -> CliOutcome {
     eprintln!("{}", paused_line(slug, held));
@@ -384,15 +386,15 @@ fn refuse_paused(
 /// ticket. A branch that cannot be read is said on stderr and is not told to
 /// add a plan: the launch goes on.
 fn ticket_plan_missing(
-    gate: &relais::programme::gitgate::Gate,
+    gate: &greenlift_programme::programme::gitgate::Gate,
     repo_dir: &Path,
     repo: &str,
     slug: &str,
     id: &str,
 ) -> bool {
-    let key = relais::programme::plan_holder::ticket_key(repo, slug, id);
-    match relais::programme::load::branch_plan(gate, repo_dir, slug, id, &key) {
-        Ok(plan) => plan == relais::programme::load::BranchPlan::Missing,
+    let key = greenlift_programme::programme::plan_holder::ticket_key(repo, slug, id);
+    match greenlift_programme::programme::load::branch_plan(gate, repo_dir, slug, id, &key) {
+        Ok(plan) => plan == greenlift_programme::programme::load::BranchPlan::Missing,
         Err(error) => {
             let text = error.to_string();
             let line = text.lines().next().unwrap_or_default();
@@ -410,7 +412,7 @@ fn ticket_plan_missing(
 /// greenbelay finds its session from the parent processes. Never changes
 /// the launch.
 fn release_drivers_record(target: &Target<'_>) {
-    use relais::programme::owner_record;
+    use greenlift_programme::programme::owner_record;
     let host = std::env::var("CLAUDE_CODE_SESSION_ID").unwrap_or_default();
     if host.is_empty() || host != target.driver {
         return;
@@ -646,14 +648,14 @@ impl<'a> Viewed<'a> {
 /// once per tick, and the launch goes on.
 fn open_viewer(viewed: &Viewed<'_>, launches: &Path) {
     open_viewer_with(
-        relais::programme::herdr::Cli::from_environment(),
+        greenlift_programme::programme::herdr::Cli::from_environment(),
         viewed,
         launches,
     );
 }
 
 fn open_viewer_with(
-    cli: Option<relais::programme::herdr::Cli>,
+    cli: Option<greenlift_programme::programme::herdr::Cli>,
     viewed: &Viewed<'_>,
     launches: &Path,
 ) {
@@ -686,7 +688,7 @@ fn open_viewer_with(
         viewed.ticket,
         &command,
         Some(&map),
-        &relais::programme::watch::resume::watch_dir(state),
+        &greenlift_programme::programme::watch::resume::watch_dir(state),
         SkipStamp::Honour,
     );
 }
@@ -724,7 +726,7 @@ pub(super) struct ResumedView<'a> {
 /// for a launch, herdr is never on the path: a failure is one watch-log line.
 pub(super) fn open_resumed_viewer(view: &ResumedView<'_>, watch_dir: &Path) {
     open_resumed_viewer_with(
-        relais::programme::herdr::Cli::from_environment(),
+        greenlift_programme::programme::herdr::Cli::from_environment(),
         view,
         watch_dir,
     );
@@ -737,7 +739,7 @@ fn resumed_label(role: ResumedRole, session: &str) -> String {
 }
 
 pub(super) fn open_resumed_viewer_with(
-    cli: Option<relais::programme::herdr::Cli>,
+    cli: Option<greenlift_programme::programme::herdr::Cli>,
     view: &ResumedView<'_>,
     watch_dir: &Path,
 ) {
@@ -776,7 +778,7 @@ enum SkipStamp {
 /// The one place a viewer pane is opened: `command` is built from the
 /// running executable; a failure goes to the watch log, once a tick.
 fn open_pane_for(
-    cli: Option<relais::programme::herdr::Cli>,
+    cli: Option<greenlift_programme::programme::herdr::Cli>,
     tab: &str,
     pane: &str,
     command: &dyn Fn(&str) -> String,
@@ -784,7 +786,7 @@ fn open_pane_for(
     watch_dir: &Path,
     skip: SkipStamp,
 ) {
-    use relais::programme::herdr;
+    use greenlift_programme::programme::herdr;
     if herdr::disabled() {
         return;
     }
@@ -877,7 +879,7 @@ fn queue_launch(
     match exe {
         Ok(exe) => queue_or_note(
             watch_dir,
-            &relais::programme::herdr::Pending {
+            &greenlift_programme::programme::herdr::Pending {
                 tab: tab.to_string(),
                 pane: pane.to_string(),
                 command: command(&exe.to_string_lossy()),
@@ -887,7 +889,7 @@ fn queue_launch(
             now,
         ),
         Err(error) => {
-            relais::programme::herdr::note_unqueued(
+            greenlift_programme::programme::herdr::note_unqueued(
                 watch_dir,
                 pane,
                 &format!("current executable: {error}"),
@@ -900,8 +902,12 @@ fn queue_launch(
 
 /// Queues `entry` for its pane; a write that fails is logged, naming its
 /// ticket, and says `false`.
-fn queue_or_note(watch_dir: &Path, entry: &relais::programme::herdr::Pending, now: i64) -> bool {
-    use relais::programme::herdr;
+fn queue_or_note(
+    watch_dir: &Path,
+    entry: &greenlift_programme::programme::herdr::Pending,
+    now: i64,
+) -> bool {
+    use greenlift_programme::programme::herdr;
     match herdr::queue_pending(watch_dir, entry) {
         Ok(()) => true,
         Err(error) => {
@@ -1121,7 +1127,7 @@ mod tests {
         let state = greenlift_core::test_support::temp_dir("viewer");
         let launches = state.join("launches");
         open_viewer_with(
-            Some(relais::programme::herdr::Cli::with_program(
+            Some(greenlift_programme::programme::herdr::Cli::with_program(
                 state.join("no-herdr"),
             )),
             &Viewed {
@@ -1156,7 +1162,9 @@ mod tests {
         let started = std::time::Instant::now();
         for _ in 0..3 {
             open_viewer_with(
-                Some(relais::programme::herdr::Cli::with_program(fake.clone())),
+                Some(greenlift_programme::programme::herdr::Cli::with_program(
+                    fake.clone(),
+                )),
                 &Viewed {
                     repo: "relais",
                     slug: "prog",
@@ -1204,7 +1212,9 @@ mod tests {
         std::fs::write(state.join("down"), "").unwrap();
         let launch = |ticket: &str| {
             open_viewer_with(
-                Some(relais::programme::herdr::Cli::with_program(fake.clone())),
+                Some(greenlift_programme::programme::herdr::Cli::with_program(
+                    fake.clone(),
+                )),
                 &Viewed {
                     repo: "relais",
                     slug: "prog",
@@ -1240,7 +1250,7 @@ mod tests {
         std::fs::create_dir_all(&watch).unwrap();
         // A directory in the queue's place cannot be appended to.
         std::fs::create_dir(watch.join("herdr-pending")).unwrap();
-        relais::programme::herdr::stamp_skip(&watch, now_unix());
+        greenlift_programme::programme::herdr::stamp_skip(&watch, now_unix());
         open_viewer_with(
             None,
             &Viewed {
@@ -1286,9 +1296,9 @@ mod tests {
         let state = greenlift_core::test_support::temp_dir("viewer-unqueued-path");
         let watch = state.join("watch");
         std::fs::create_dir_all(watch.join("herdr-pending")).unwrap();
-        let error = relais::programme::herdr::queue_pending(
+        let error = greenlift_programme::programme::herdr::queue_pending(
             &watch,
-            &relais::programme::herdr::Pending {
+            &greenlift_programme::programme::herdr::Pending {
                 tab: "relais/prog".into(),
                 pane: "t09".into(),
                 command: "t09".into(),
@@ -1324,7 +1334,9 @@ mod tests {
         .unwrap();
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
         open_viewer_with(
-            Some(relais::programme::herdr::Cli::with_program(fake)),
+            Some(greenlift_programme::programme::herdr::Cli::with_program(
+                fake,
+            )),
             &Viewed {
                 repo: "relais",
                 slug: "prog",
@@ -1366,9 +1378,9 @@ mod tests {
         )
         .unwrap();
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-        relais::programme::herdr::queue_pending(
+        greenlift_programme::programme::herdr::queue_pending(
             &watch,
-            &relais::programme::herdr::Pending {
+            &greenlift_programme::programme::herdr::Pending {
                 tab: "relais/prog".into(),
                 pane: "t11".into(),
                 command: "t11".into(),
@@ -1378,7 +1390,9 @@ mod tests {
         )
         .expect("queue");
         open_viewer_with(
-            Some(relais::programme::herdr::Cli::with_program(fake)),
+            Some(greenlift_programme::programme::herdr::Cli::with_program(
+                fake,
+            )),
             &Viewed {
                 repo: "relais",
                 slug: "prog",
@@ -1416,9 +1430,9 @@ mod tests {
         )
         .unwrap();
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-        relais::programme::herdr::queue_pending(
+        greenlift_programme::programme::herdr::queue_pending(
             &watch,
-            &relais::programme::herdr::Pending {
+            &greenlift_programme::programme::herdr::Pending {
                 tab: "relais/prog".into(),
                 pane: "t02".into(),
                 command: "t02".into(),
@@ -1428,7 +1442,9 @@ mod tests {
         )
         .expect("queue");
         open_viewer_with(
-            Some(relais::programme::herdr::Cli::with_program(fake.clone())),
+            Some(greenlift_programme::programme::herdr::Cli::with_program(
+                fake.clone(),
+            )),
             &Viewed {
                 repo: "relais",
                 slug: "prog",
@@ -1471,7 +1487,7 @@ mod tests {
     fn a_missing_herdr_is_logged_when_a_resume_opens_its_pane() {
         let state = greenlift_core::test_support::temp_dir("resumed-viewer");
         open_resumed_viewer_with(
-            Some(relais::programme::herdr::Cli::with_program(
+            Some(greenlift_programme::programme::herdr::Cli::with_program(
                 state.join("no-herdr"),
             )),
             &ResumedView {
@@ -1490,9 +1506,9 @@ mod tests {
     #[test]
     fn a_resume_asks_herdr_even_after_a_launch_stamped_a_failure() {
         let state = greenlift_core::test_support::temp_dir("resumed-stamped");
-        relais::programme::herdr::stamp_skip(&state, now_unix());
+        greenlift_programme::programme::herdr::stamp_skip(&state, now_unix());
         open_resumed_viewer_with(
-            Some(relais::programme::herdr::Cli::with_program(
+            Some(greenlift_programme::programme::herdr::Cli::with_program(
                 state.join("no-herdr"),
             )),
             &ResumedView {
@@ -1535,7 +1551,7 @@ mod tests {
                 .expect("git runs");
             assert!(out.status.success(), "git {args:?}");
         };
-        let gate = relais::programme::gitgate::Gate::new(1);
+        let gate = greenlift_programme::programme::gitgate::Gate::new(1);
         let missing = |dir: &Path| ticket_plan_missing(&gate, dir, "alpha", "p", "t2");
         // Not a repository: unread, said on stderr, not told to add a plan.
         assert!(!missing(&temp.join("absent")));
