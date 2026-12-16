@@ -32,14 +32,35 @@ impl Place {
         }
     }
 
-    pub fn parse(stored: &str) -> Option<Self> {
-        Some(match stored {
-            "laptop" => Self::Laptop,
-            "cluster" => Self::Cluster,
-            "node" => Self::Node,
-            "deferred" => Self::Deferred,
-            _ => return None,
-        })
+    pub const ALL: [Self; 4] = [Self::Laptop, Self::Cluster, Self::Node, Self::Deferred];
+}
+
+/// The text named no place or reason code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnknownPlacement(pub String);
+
+impl std::fmt::Display for UnknownPlacement {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "unknown placement text `{}`", self.0)
+    }
+}
+
+impl std::error::Error for UnknownPlacement {}
+
+impl std::fmt::Display for Place {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl std::str::FromStr for Place {
+    type Err = UnknownPlacement;
+
+    fn from_str(stored: &str) -> std::result::Result<Self, Self::Err> {
+        Self::ALL
+            .into_iter()
+            .find(|place| place.as_str() == stored)
+            .ok_or_else(|| UnknownPlacement(stored.to_string()))
     }
 }
 
@@ -84,9 +105,22 @@ impl ReasonCode {
             Self::DeferredToCi => "deferred-to-ci",
         }
     }
+}
 
-    pub fn parse(stored: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|code| code.as_str() == stored)
+impl std::fmt::Display for ReasonCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl std::str::FromStr for ReasonCode {
+    type Err = UnknownPlacement;
+
+    fn from_str(stored: &str) -> std::result::Result<Self, Self::Err> {
+        Self::ALL
+            .into_iter()
+            .find(|code| code.as_str() == stored)
+            .ok_or_else(|| UnknownPlacement(stored.to_string()))
     }
 }
 
@@ -227,9 +261,9 @@ impl Ledger {
             .db()?;
         Ok(row.and_then(|(place, name, reason, detail)| {
             Some(Placement {
-                place: Place::parse(&place)?,
+                place: place.parse().ok()?,
                 name,
-                reason: ReasonCode::parse(&reason)?,
+                reason: reason.parse().ok()?,
                 detail,
             })
         }))
@@ -303,9 +337,18 @@ mod tests {
     }
 
     #[test]
+    fn places_round_trip_and_unknown_text_errors() {
+        for place in Place::ALL {
+            assert_eq!(place.to_string().parse::<Place>(), Ok(place));
+        }
+        assert!("elsewhere".parse::<Place>().is_err());
+        assert!("nope".parse::<ReasonCode>().is_err());
+    }
+
+    #[test]
     fn reason_codes_round_trip() {
         for code in ReasonCode::ALL {
-            assert_eq!(ReasonCode::parse(code.as_str()), Some(code));
+            assert_eq!(code.to_string().parse::<ReasonCode>(), Ok(code));
             assert_eq!(
                 serde_json::to_string(&code).expect("json"),
                 format!("\"{}\"", code.as_str()),
