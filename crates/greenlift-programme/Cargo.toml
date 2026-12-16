@@ -19,6 +19,7 @@ toml = "0.8"
 # Timestamps; same version and features as relais, nothing new pulled.
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 # `session_state` derives `ValueEnum` for a CLI value.
+# holds-until: relais-modularise t38 moves the ValueEnum derive to the CLI.
 clap = { version = "4", features = ["derive"] }
 # Content digests of plans and launch records.
 sha2 = "0.10"
