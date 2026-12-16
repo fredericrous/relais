@@ -110,17 +110,26 @@ impl Api for Cli {
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
             .map_err(|error| format!("could not run {}: {error}", self.program.display()))?;
         let mut stdout = child.stdout.take();
+        let mut stderr = child.stderr.take();
         let (sender, bytes) = std::sync::mpsc::channel();
+        let (err_sender, err_bytes) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let mut bytes = Vec::new();
             if let Some(out) = stdout.as_mut() {
                 let _ = out.read_to_end(&mut bytes);
             }
             let _ = sender.send(bytes);
+        });
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(err) = stderr.as_mut() {
+                let _ = err.read_to_end(&mut bytes);
+            }
+            let _ = err_sender.send(bytes);
         });
         let started = Instant::now();
         let status = loop {
@@ -152,6 +161,15 @@ impl Api for Cli {
                     .max(Duration::from_millis(200)),
             )
             .map_err(|_| format!("herdr {} left its output open", args.join(" ")))?;
+        // herdr prints a failure's JSON (`{"error":{…}}`) on stderr, so a
+        // failed call with nothing on stdout is read from there.
+        let bytes = if !status.success() && bytes.iter().all(u8::is_ascii_whitespace) {
+            err_bytes
+                .recv_timeout(Duration::from_millis(200))
+                .unwrap_or_default()
+        } else {
+            bytes
+        };
         // `pane run` and its kind print nothing on success: an empty answer
         // with a successful exit is the same as JSON with no `result`.
         if bytes.iter().all(u8::is_ascii_whitespace) {
@@ -417,11 +435,14 @@ pub struct Reaped {
     pub failed: usize,
     /// Why herdr could not be read, or the first close that failed.
     pub cause: Option<String>,
+    /// A list call failed: herdr is not answering, so the next ticks skip it.
+    /// A single failed close does not set this.
+    pub listing_failed: bool,
 }
 
 fn is_not_found(cause: &str) -> bool {
     let cause = cause.to_ascii_lowercase();
-    cause.contains("not found") || cause.contains("not_found") || cause.contains("no such")
+    cause.contains("not found") || cause.contains("not_found")
 }
 
 /// `herdr <kind> close <id>`; an id herdr no longer has is a close that
@@ -448,7 +469,13 @@ fn workspace_of(id: &str) -> &str {
 }
 
 fn tab_ids_in(api: &dyn Api, workspace: &str) -> Result<Vec<String>, String> {
-    let tabs = api.call(&["tab", "list", "--workspace", workspace])?;
+    // herdr closes a workspace with its last tab: one it no longer has lists
+    // no tabs.
+    let tabs = match api.call(&["tab", "list", "--workspace", workspace]) {
+        Ok(tabs) => tabs,
+        Err(cause) if is_not_found(&cause) => return Ok(Vec::new()),
+        Err(cause) => return Err(cause),
+    };
     Ok(array(&tabs, "tabs")
         .filter_map(|tab| text(tab, "tab_id").map(str::to_string))
         .collect())
@@ -509,6 +536,31 @@ impl Closing<'_> {
             }
         }
     }
+
+    fn spent(&self) -> bool {
+        self.reaped.closed + self.reaped.failed >= REAP_CLOSES
+    }
+
+    fn listing_failed(&mut self, cause: String) {
+        self.reaped.listing_failed = true;
+        self.reaped.cause.get_or_insert(cause);
+    }
+
+    /// The pane ids in `tab` now, listed again.
+    fn panes_now(&mut self, tab: &str) -> Option<Vec<String>> {
+        match self.api.call(&["pane", "list"]) {
+            Ok(listed) => Some(
+                array(&listed, "panes")
+                    .filter(|pane| text(pane, "tab_id") == Some(tab))
+                    .filter_map(|pane| text(pane, "pane_id").map(str::to_string))
+                    .collect(),
+            ),
+            Err(cause) => {
+                self.listing_failed(cause);
+                None
+            }
+        }
+    }
 }
 
 /// The repository and programme slug a tab's panes belong to: `<repo>/<slug>`
@@ -524,8 +576,11 @@ fn tab_owner<'a>(space: &'a str, tab: &'a str) -> (&'a str, &'a str) {
 /// Closes the panes of ended sessions and of sessions their launch record
 /// says are dead, the tabs they leave and the spaces those leave. A tab is
 /// reaped only when every pane is a ticket pane of a finished session; a
-/// blank or foreign pane, a live session's pane, a tab with no pane and a
-/// tab younger than [`YOUNG_TAB`] are left alone. A pane whose record is
+/// blank or foreign pane, a live session's pane and a tab younger than
+/// [`YOUNG_TAB`] are left alone. A tab born with a root pane that has none
+/// left is reapable. The panes are listed again right before each tab close
+/// and the tabs right before each workspace close, so something another
+/// session opened meanwhile keeps its tab or workspace. A pane whose record is
 /// missing or unreadable counts as live, unless its name says it ended.
 pub fn reap(api: &dyn Api, sessions: Sessions<'_>, now: i64) -> Reaped {
     let listed = (|| {
@@ -540,6 +595,7 @@ pub fn reap(api: &dyn Api, sessions: Sessions<'_>, now: i64) -> Reaped {
         Err(cause) => {
             return Reaped {
                 cause: Some(cause),
+                listing_failed: true,
                 ..Reaped::default()
             }
         }
@@ -589,7 +645,7 @@ pub fn reap(api: &dyn Api, sessions: Sessions<'_>, now: i64) -> Reaped {
                 }
             }
             let young = newest.is_some_and(|at| now - at < YOUNG_TAB);
-            if !any || young || reapable.is_empty() {
+            if young || (any && reapable.is_empty()) {
                 continue;
             }
             if keeps {
@@ -600,16 +656,39 @@ pub fn reap(api: &dyn Api, sessions: Sessions<'_>, now: i64) -> Reaped {
                 }
                 continue;
             }
+            if run.spent() {
+                break 'spaces;
+            }
+            let Some(now_in_tab) = run.panes_now(tab_id) else {
+                break 'spaces;
+            };
+            if now_in_tab
+                .iter()
+                .any(|pane| !reapable.contains(&pane.as_str()))
+            {
+                continue;
+            }
             match run.close("tab", tab_id) {
                 Closed::Yes => closed_tabs += 1,
                 Closed::No => {}
                 Closed::OutOfBudget => break 'spaces,
             }
         }
-        if closed_tabs > 0
-            && closed_tabs == in_space.len()
-            && matches!(run.close("workspace", space_id), Closed::OutOfBudget)
-        {
+        if closed_tabs == 0 || closed_tabs != in_space.len() {
+            continue;
+        }
+        if run.spent() {
+            break;
+        }
+        match tab_ids_in(api, space_id) {
+            Ok(left) if left.is_empty() => {}
+            Ok(_) => continue,
+            Err(cause) => {
+                run.listing_failed(cause);
+                break;
+            }
+        }
+        if matches!(run.close("workspace", space_id), Closed::OutOfBudget) {
             break;
         }
     }
@@ -622,7 +701,7 @@ pub fn sessions_from_records(
     now: i64,
 ) -> std::collections::HashMap<(String, String, String), Session> {
     use super::launch::record::{self, LaunchRecord};
-    let mut found: std::collections::HashMap<(String, String, String), Session> =
+    let mut found: std::collections::HashMap<(String, String, String), (Session, String)> =
         std::collections::HashMap::new();
     for entry in std::fs::read_dir(launches).into_iter().flatten().flatten() {
         let path = entry.path();
@@ -650,14 +729,19 @@ pub fn sessions_from_records(
             launched_at: launch.launched_at,
         };
         let key = (launch.repo, launch.slug, launch.ticket);
-        match found.get(&key) {
-            Some(older) if older.launched_at > session.launched_at => {}
-            _ => {
-                found.insert(key, session);
-            }
+        // Ties on the launch time go to the greater session id, so the
+        // answer does not depend on the directory's listing order.
+        let newer = found.get(&key).is_none_or(|(older, older_id)| {
+            (session.launched_at, &launch.session) > (older.launched_at, older_id)
+        });
+        if newer {
+            found.insert(key, (session, launch.session));
         }
     }
     found
+        .into_iter()
+        .map(|(key, (session, _))| (key, session))
+        .collect()
 }
 
 /// The tick's sweep: reaps once, unless herdr is off, not installed or
@@ -670,9 +754,13 @@ pub fn sweep(watch_dir: &Path, launches: &Path, now: i64) {
     let Some(cli) = Cli::from_environment() else {
         return;
     };
+    sweep_with(&cli, watch_dir, launches, now);
+}
+
+fn sweep_with(api: &dyn Api, watch_dir: &Path, launches: &Path, now: i64) {
     let known = sessions_from_records(launches, now);
     let reaped = reap(
-        &cli,
+        api,
         &|repo, slug, ticket| {
             known
                 .get(&(repo.to_string(), slug.to_string(), ticket.to_string()))
@@ -687,11 +775,15 @@ pub fn sweep(watch_dir: &Path, launches: &Path, now: i64) {
             reaped.closed,
             reaped.failed
         );
-        let _ =
-            super::watch::resume::append_log(&super::watch::resume::log_path(watch_dir), &[line]);
+        let path = super::watch::resume::log_path(watch_dir);
+        if let Err(error) = super::watch::resume::append_log(&path, &[line]) {
+            eprintln!("relais: could not write {}: {error}", path.display());
+        }
     }
     if let Some(cause) = reaped.cause {
-        stamp_skip(watch_dir, now);
+        if reaped.listing_failed {
+            stamp_skip(watch_dir, now);
+        }
         note_cause(watch_dir, &cause, now, SKIP_WINDOW);
     }
 }
@@ -1510,7 +1602,7 @@ mod tests {
     }
 
     #[test]
-    fn reap_leaves_blank_foreign_empty_and_young_tabs_alone() {
+    fn reap_leaves_blank_foreign_and_young_tabs_alone() {
         let api = Live::new(
             &[
                 ("w1:t1", "w1", "blank"),
@@ -1532,7 +1624,7 @@ mod tests {
             })
         };
         reap(&api, &sessions, NOW);
-        assert_eq!(api.closes(), ["pane close w1:p1"]);
+        assert_eq!(api.closes(), ["pane close w1:p1", "tab close w1:t2"]);
         let older = |_: &str, _: &str, ticket: &str| {
             (ticket == "y").then_some(Session {
                 dead: true,
@@ -1540,7 +1632,10 @@ mod tests {
             })
         };
         reap(&api, &older, NOW);
-        assert_eq!(api.closes(), ["pane close w1:p1", "tab close w1:t3"]);
+        assert_eq!(
+            api.closes(),
+            ["pane close w1:p1", "tab close w1:t2", "tab close w1:t3"]
+        );
     }
 
     #[test]
@@ -1578,6 +1673,25 @@ mod tests {
     }
 
     #[test]
+    fn an_error_herdr_prints_on_stderr_is_read_and_a_close_of_a_gone_id_is_done() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = greenlift_core::test_support::temp_dir("herdr-stderr");
+        let program = dir.join("herdr");
+        std::fs::write(
+            &program,
+            "#!/bin/sh\necho '{\"error\":{\"code\":\"tab_not_found\",\"message\":\"tab w1:t1 not found\"}}' >&2\nexit 1\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let cli = Cli::with_program(program);
+        let cause = cli.call(&["tab", "close", "w1:t1"]).unwrap_err();
+        assert_eq!(cause, "tab w1:t1 not found");
+        assert!(close_one(&cli, "tab", "w1:t1").is_ok());
+        // a workspace herdr closed with its last tab lists no tabs
+        assert_eq!(tab_ids_in(&cli, "w1"), Ok(Vec::new()));
+    }
+
+    #[test]
     fn a_failed_close_is_counted_and_named() {
         struct Refusing;
         impl Api for Refusing {
@@ -1597,6 +1711,226 @@ mod tests {
         let reaped = reap(&Refusing, &|_, _, _| None, NOW);
         assert_eq!((reaped.closed, reaped.failed), (0, 1));
         assert_eq!(reaped.cause.as_deref(), Some("herdr is busy"));
+    }
+
+    fn record_for(
+        session: &str,
+        ticket: &str,
+        launched_at: i64,
+    ) -> super::super::launch::record::LaunchRecord {
+        super::super::launch::record::LaunchRecord {
+            version: 1,
+            repo: "r".into(),
+            repo_key: "r".into(),
+            slug: "s".into(),
+            ticket: ticket.into(),
+            session: session.into(),
+            driver: "d".into(),
+            pid: None,
+            started: None,
+            launcher_pid: None,
+            launched_at,
+            actor: false,
+            resume: None,
+            heartbeat: None,
+            claimed_at: None,
+        }
+    }
+
+    fn write_record(dir: &Path, record: &super::super::launch::record::LaunchRecord) {
+        super::super::launch::record::write(dir, record).unwrap();
+    }
+
+    fn key(ticket: &str) -> (String, String, String) {
+        ("r".into(), "s".into(), ticket.into())
+    }
+
+    #[test]
+    fn sessions_from_records_reads_dead_live_result_and_actor_records() {
+        let dir = greenlift_core::test_support::temp_dir("herdr-records");
+        let mut gone = record_for("a-dead", "dead", 100);
+        gone.pid = Some(2_000_000_000);
+        write_record(&dir, &gone);
+        let mut alive = record_for("b-live", "live", 200);
+        alive.pid = Some(std::process::id());
+        write_record(&dir, &alive);
+        let mut finished = record_for("c-result", "result", 300);
+        finished.pid = Some(std::process::id());
+        write_record(&dir, &finished);
+        std::fs::write(
+            dir.join("c-result.json"),
+            r#"{"type":"result","result":"DONE x"}"#,
+        )
+        .unwrap();
+        let mut actor = record_for("d-actor", "actor", 400);
+        actor.pid = Some(2_000_000_000);
+        actor.actor = true;
+        write_record(&dir, &actor);
+        std::fs::write(dir.join("junk.launch.json"), "not json").unwrap();
+        let found = sessions_from_records(&dir, 1_000);
+        assert_eq!(found.len(), 4);
+        assert_eq!(
+            found[&key("dead")],
+            Session {
+                dead: true,
+                launched_at: 100
+            }
+        );
+        assert_eq!(
+            found[&key("live")],
+            Session {
+                dead: false,
+                launched_at: 200
+            }
+        );
+        assert_eq!(
+            found[&key("result")],
+            Session {
+                dead: true,
+                launched_at: 300
+            }
+        );
+        assert_eq!(
+            found[&key("actor")],
+            Session {
+                dead: false,
+                launched_at: 400
+            }
+        );
+    }
+
+    #[test]
+    fn a_launch_time_tie_goes_to_the_greater_session_id() {
+        let dir = greenlift_core::test_support::temp_dir("herdr-ties");
+        let mut low = record_for("a-low", "t", 500);
+        low.pid = Some(2_000_000_000);
+        write_record(&dir, &low);
+        let mut high = record_for("z-high", "t", 500);
+        high.pid = Some(std::process::id());
+        write_record(&dir, &high);
+        let found = sessions_from_records(&dir, 1_000);
+        assert!(!found[&key("t")].dead);
+    }
+
+    #[test]
+    fn sweep_logs_the_counts_and_stamps_only_a_failed_listing() {
+        let watch = greenlift_core::test_support::temp_dir("herdr-sweep-watch");
+        let launches = greenlift_core::test_support::temp_dir("herdr-sweep-launches");
+        let api = Live::new(
+            &[("w1:t1", "w1", "prog")],
+            &[("w1:p1", "w1:t1", "a [ended]")],
+        );
+        sweep_with(&api, &watch, &launches, NOW);
+        let log = std::fs::read_to_string(watch.join("actions.log")).unwrap();
+        assert!(log.contains("herdr: reaped closed=2 failed=0"), "{log}");
+        assert!(!skip_stamped(&watch, NOW, SKIP_WINDOW));
+
+        let mut down = Fake::empty();
+        down.down = true;
+        sweep_with(&down, &watch, &launches, NOW + 1);
+        assert!(skip_stamped(&watch, NOW + 1, SKIP_WINDOW));
+        let log = std::fs::read_to_string(watch.join("actions.log")).unwrap();
+        assert!(log.contains("herdr: no herdr server is running"), "{log}");
+    }
+
+    /// Wraps [`Live`] and adds a live pane to a tab at the second pane list,
+    /// as another session would between the first list and the tab close.
+    struct Racing {
+        inner: Live,
+        lists: RefCell<usize>,
+    }
+
+    impl Api for Racing {
+        fn call(&self, args: &[&str]) -> Result<Value, String> {
+            if (args[0], args[1]) == ("pane", "list") {
+                *self.lists.borrow_mut() += 1;
+                if *self.lists.borrow() == 2 {
+                    self.inner
+                        .panes
+                        .borrow_mut()
+                        .push(pane("w1:p9", "w1:t1", "newcomer"));
+                }
+            }
+            self.inner.call(args)
+        }
+    }
+
+    #[test]
+    fn a_pane_gaining_a_sibling_between_list_and_tab_close_keeps_the_tab() {
+        let api = Racing {
+            inner: Live::new(
+                &[("w1:t1", "w1", "prog")],
+                &[("w1:p1", "w1:t1", "a [ended]")],
+            ),
+            lists: RefCell::new(0),
+        };
+        let reaped = reap(&api, &|_, _, _| None, NOW);
+        assert!(api.inner.closes().is_empty(), "{:?}", api.inner.closes());
+        assert_eq!(reaped, Reaped::default());
+    }
+
+    #[test]
+    fn a_tab_appearing_before_the_workspace_close_keeps_the_workspace() {
+        struct Late(Live);
+        impl Api for Late {
+            fn call(&self, args: &[&str]) -> Result<Value, String> {
+                let out = self.0.call(args);
+                if args[..2] == ["tab", "close"] {
+                    self.0
+                        .tabs
+                        .borrow_mut()
+                        .push(json!({"tab_id": "w1:t7", "workspace_id": "w1", "label": "new"}));
+                }
+                out
+            }
+        }
+        let api = Late(Live::new(
+            &[("w1:t1", "w1", "prog")],
+            &[("w1:p1", "w1:t1", "a [ended]")],
+        ));
+        reap(&api, &|_, _, _| None, NOW);
+        assert_eq!(api.0.closes(), ["tab close w1:t1"]);
+    }
+
+    #[test]
+    fn a_tab_with_no_pane_is_reaped() {
+        let api = Live::new(&[("w1:t1", "w1", "prog")], &[]);
+        reap(&api, &|_, _, _| None, NOW);
+        assert_eq!(api.closes(), ["tab close w1:t1", "workspace close w1"]);
+    }
+
+    #[test]
+    fn a_failed_close_does_not_stamp_but_a_failed_listing_does() {
+        struct Refusing;
+        impl Api for Refusing {
+            fn call(&self, args: &[&str]) -> Result<Value, String> {
+                match (args[0], args[1]) {
+                    ("workspace", "list") => {
+                        Ok(json!({"workspaces": [{"workspace_id": "w1", "label": "r"}]}))
+                    }
+                    ("tab", "list") => Ok(json!({"tabs": [
+                        {"tab_id": "w1:t1", "workspace_id": "w1", "label": "p"}]})),
+                    ("pane", "list") => Ok(json!({"panes": [
+                        {"pane_id": "w1:p1", "tab_id": "w1:t1", "label": "a [ended]"}]})),
+                    _ => Err("herdr is busy".into()),
+                }
+            }
+        }
+        let watch = greenlift_core::test_support::temp_dir("herdr-nostamp");
+        let launches = greenlift_core::test_support::temp_dir("herdr-nostamp-l");
+        sweep_with(&Refusing, &watch, &launches, NOW);
+        assert!(!skip_stamped(&watch, NOW, SKIP_WINDOW));
+        assert!(std::fs::read_to_string(watch.join("actions.log"))
+            .unwrap()
+            .contains("herdr: reaped closed=0 failed=1"));
+    }
+
+    #[test]
+    fn only_herdrs_not_found_wording_is_not_found() {
+        assert!(is_not_found("pane w1:p1 not found"));
+        assert!(is_not_found("error: NOT_FOUND"));
+        assert!(!is_not_found("no such option: --workspace"));
+        assert!(!is_not_found("no such file or directory"));
     }
 
     #[test]

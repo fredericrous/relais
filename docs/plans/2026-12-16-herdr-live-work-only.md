@@ -55,17 +55,17 @@ session leaves nothing.
   `ENDED_CAP` logic in `split_pane`; `open` does not call `reap`.
 - [x] Phase 2 — follower closes itself: `crates/relais/src/cli/programme/follow.rs`,
   `crates/relais/src/cli/programme/launch.rs`. The end line and the
-  `cd … && claude --resume` line are first written to the launch record,
+  `cd … && claude --resume` line are first written to a `<session>.end` file beside the launch record,
   and `relais programme launches <slug>` prints both (a test asserts it):
   the pane no longer holds them. Closing the follower's own pane sends it
   SIGHUP, so `close_when_ended` spawns a detached helper (the current
-  binary re-executed with `process_group(0)`, since macOS has no
+  binary re-executed with `setsid(2)` called in `pre_exec`, since macOS has no
   `setsid(1)`; stdio null; a hidden `relais programme close-pane <id>`) that runs `close_up`
   and logs any `note_cause`. Done and held close alike. Best effort: a
   failed spawn falls back to the `[ended]` rename; the follower's exit
   code is unchanged.
-- [x] Phase 3 — tick sweep and docs: `crates/relais/src/programme/mod.rs`,
-  `CHANGELOG.md`. The tick calls `reap` once per tick behind the skip
+- [x] Phase 3 — tick sweep and docs: `crates/relais/src/cli/programme/watch.rs`,
+  `CHANGELOG.md`. The tick (the all-programmes resuming watch) calls `reap` once per tick behind the skip
   stamp; idempotent closes only, an unreachable herdr never changes the
   tick's exit code, and one watch-log line gives closed and failed counts.
   Tests with the fake `Api` in `herdr.rs` (order of closes, last pane
@@ -84,11 +84,18 @@ Changing how panes are opened or placed (space per repo, tab per programme).
 
 ## Verification
 
-- Unit tests above; `cargo test -p relais` and the greengate checks before push.
-- Live: the `relais` space shows 64 panes in 19 tabs now; after a few ticks
-  the counts equal the running sessions. A short detached ticket's pane
-  appears, then vanishes at DONE and at HELD, with no process left (`ps`);
-  `relais programme launches` shows the end line and resume command. A
-  `kill -9` follower's pane is gone after one tick.
+- Unit tests: `cargo test -p relais --lib herdr` → expected all pass, actual 45 passed;
+  `--test programme_launch` 27 passed (includes `launches` printing the end line and resume command).
+- Live, real herdr, built binary: input `relais programme close-pane <pane>` on a throwaway
+  one-pane workspace → expected pane, tab and workspace gone, exit 0; actual first run exit 1
+  and the workspace gone. Cause found live (the fake `Api` could not show it): herdr prints its
+  error JSON on stderr and `Cli` discarded it, so "not found" was never recognised; `tab list` of
+  a workspace herdr had already closed also failed. Fixed (stderr read as a fallback; a gone
+  workspace lists no tabs), tests added; rerun: workspace gone, exit 0, and a second close of the
+  gone pane exits 0.
+- Not run, outstanding for after the release (the tick runs the installed binary): the drain of
+  the 64 panes in 19 tabs by the tick, a real DONE and HELD ticket closing its pane, and a
+  `kill -9` follower reaped by one tick. `deliberate:` the sweep was not run against the person's
+  live `relais` space from this branch: it would close their panes with an unreleased build.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=83b52d92199b -->
