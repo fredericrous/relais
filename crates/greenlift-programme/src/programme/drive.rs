@@ -1773,8 +1773,14 @@ mod tests {
             parse_left("left: filed t1 ; hitl t5, t5"),
             ids(&["t1"], &["t5"])
         );
-        let long = format!("left: filed - ; hitl {}", "t1234567, ".repeat(300));
-        assert_eq!(parse_left(&long), None, "a cut line is malformed");
+        let line = |count: usize| {
+            format!(
+                "left: filed - ; hitl {}",
+                vec!["t1234567"; count].join(", ")
+            )
+        };
+        assert!(parse_left(&line(150)).is_some(), "under the limit");
+        assert_eq!(parse_left(&line(300)), None, "over the limit is malformed");
         assert_eq!(parse_left("left: some things"), None);
         assert_eq!(parse_left("left: filed t1"), None);
         assert_eq!(parse_left("left: filed t1, ; hitl -"), None);
