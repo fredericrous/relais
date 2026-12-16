@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/t48-tick-reclaims-disk-to-floor
 repos: [relais]
 adrs: []
@@ -42,7 +42,7 @@ Under the free-space floor the tick frees regenerable space itself, until free s
 tick -> free < floor? -no-> (nothing)
          |yes
          v
-   reclaim: target/ of gone worktrees -> aged tmp -> tool caches
+   reclaim: target/ of gone worktrees -> tool caches -> aged tmp
          |  (stop at floor + margin; keep busy/unknown; ledger each step)
          v
    disk_floor::tick re-reads free -> still low? -yes-> page disk_low
@@ -78,3 +78,9 @@ The picture shows the tick's order: reclaim runs first and the page opens only w
 - The cleaners run before tmp: measured yield on this machine was higher (0 GiB for tmp, 16 GiB for the caches). `RELAIS_DISK_FLOOR_GIB=38` real run freed 7.0 GiB.
 - Carried into implementation, not done: a per-step progress line, the tick's `running` line, exit codes 130/143, and a test for a held `reclaim.lock`.
 - Review fixes applied: a `Source` enum, probe errors kept as `kept:unknown`, `freed` unknown rather than the whole free space when a reading fails, a stop closure checked inside the listings, board shape errors, `pgrep` guard on tool cleaners, exit via `Report::ok`, `notes` and `reason` in JSON. Carried: a per-step progress line, exit 130/143, a confirmation prompt (never prompts, by design), a held-lock test, re-reading process cwds before each removal.
+
+## Implementation review
+
+- implementation-review: approve-with-changes, delta and confirming delta resolved (`&mut` output parameter, names, deep-age test, `.git` probe); about 95k + 67k + 45k tokens.
+- backend, lang:rust, unix, tui: approve-with-changes in round 1, approve at the confirming delta; carried: progress lines, exit 130/143, held-lock and tick-wiring tests, 80-column wrap.
+- Drift: model-right (no feature delta for the tick's reclaim) and unmapped (`cli/mod.rs`): advisory, no `features/` map in this change.
