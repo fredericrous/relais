@@ -119,8 +119,10 @@ pub(crate) fn reclaim_for_tick(root: Option<&Path>, floor: u64) {
                 report
                     .free_after
                     .map_or("unknown".into(), disk_floor::human),
-                if report.reached {
+                if report.ok() {
                     "target reached"
+                } else if report.reached {
+                    "target reached, with kept or failed steps"
                 } else {
                     "still below target"
                 },

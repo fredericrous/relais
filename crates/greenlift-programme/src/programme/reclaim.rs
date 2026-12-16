@@ -310,7 +310,12 @@ impl Report {
                     human(self.target),
                     self.entries
                         .iter()
-                        .filter(|entry| entry.outcome.freed_bytes() == 0 && entry.outcome != Outcome::WouldFree)
+                        .filter(|entry| {
+                            matches!(
+                                entry.outcome,
+                                Outcome::Busy(_) | Outcome::Unknown(_) | Outcome::Failed(_)
+                            )
+                        })
                         .count()
                 )
             }
@@ -429,6 +434,10 @@ pub fn reclaim(
             }
         };
         report.entries.extend(plan.kept);
+        if stop() {
+            report.notes.push("interrupted or out of time".into());
+            break 'sources;
+        }
         for step in plan.steps {
             if stop() {
                 report.notes.push("interrupted or out of time".into());
@@ -577,7 +586,8 @@ impl<'a> RealHost<'a> {
 
     /// The `target/` of a gone worktree of `repo`, as steps; a candidate a
     /// probe cannot clear goes to `plan.kept`.
-    fn targets_of(&self, repo: &Path, plan: &mut Plan) -> Result<(), String> {
+    fn targets_of(&self, repo: &Path) -> Result<Plan, String> {
+        let mut plan = Plan::default();
         // The board is slow: ask it only for a repository that has a linked
         // worktree holding a build directory.
         let has_build = self
@@ -586,7 +596,7 @@ impl<'a> RealHost<'a> {
             .skip(1)
             .any(|wt| wt.path.join("target").is_dir() && wt.path.join("Cargo.toml").is_file());
         if !has_build {
-            return Ok(());
+            return Ok(plan);
         }
         let out = self
             .runner
@@ -612,7 +622,7 @@ impl<'a> RealHost<'a> {
                 Err(why) => plan.unknown(Source::WorktreeTarget, target.display().to_string(), why),
             }
         }
-        Ok(())
+        Ok(plan)
     }
 
     fn worktree_targets(&self, stop: &dyn Fn() -> bool) -> Plan {
@@ -622,21 +632,32 @@ impl<'a> RealHost<'a> {
                 break;
             }
             // One repository's failure keeps its candidates, not the others'.
-            if let Err(why) = self.targets_of(repo, &mut plan) {
-                plan.unknown(Source::WorktreeTarget, repo.display().to_string(), why);
+            match self.targets_of(repo) {
+                Ok(found) => {
+                    plan.steps.extend(found.steps);
+                    plan.kept.extend(found.kept);
+                }
+                Err(why) => {
+                    plan.unknown(Source::WorktreeTarget, repo.display().to_string(), why);
+                }
             }
         }
         plan.steps.sort_by(|a, b| b.estimate.cmp(&a.estimate));
         plan
     }
 
-    /// Whether `path` holds a `.git` within four levels; a failed probe
-    /// reads as yes.
-    fn holds_git(&self, path: &Path) -> bool {
+    /// Whether `path` holds a `.git` within four levels; `Err` when the
+    /// probe could not answer.
+    fn holds_git(&self, path: &Path) -> Result<bool, String> {
         let text = path.to_string_lossy();
         let args = [&*text, "-maxdepth", "4", "-name", ".git", "-print", "-quit"];
-        self.run("find", &args, PROBE_WALL)
-            .map_or(true, |out| out.code != 0 || !out.stdout.trim().is_empty())
+        let out = self
+            .run("find", &args, PROBE_WALL)
+            .map_err(|cause| format!("find: {cause}"))?;
+        if out.code != 0 {
+            return Err(format!("find exit {}", out.code));
+        }
+        Ok(!out.stdout.trim().is_empty())
     }
 
     /// The aged candidates of the temp roots that pass the cheap checks,
@@ -696,8 +717,13 @@ impl<'a> RealHost<'a> {
                 break;
             }
             let label = path.display().to_string();
-            if self.holds_git(&path) {
-                continue;
+            match self.holds_git(&path) {
+                Ok(false) => {}
+                Ok(true) => continue,
+                Err(why) => {
+                    plan.unknown(Source::Tmp, label, why);
+                    continue;
+                }
             }
             match self.recent(&path, &["-mtime", &format!("-{TMP_MIN_AGE_DAYS}")]) {
                 Ok(false) => {}

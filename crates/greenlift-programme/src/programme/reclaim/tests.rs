@@ -153,6 +153,7 @@ fn a_target_that_cannot_be_reached_says_so_and_is_not_ok() {
     assert!(!report.reached && !report.ok());
     let last = report.lines(Effects::Write).pop().expect("last line");
     assert!(last.contains("still below target"), "{last}");
+    assert!(last.contains("lower RELAIS_DISK_FLOOR_GIB"), "{last}");
     assert_eq!(report.json()["reached_target"], false);
 }
 
@@ -256,8 +257,12 @@ fn the_tmp_source_lists_only_aged_plain_entries_without_git() {
         age(&old.join("blob"), 10);
         age(old, 10);
     }
-    // A fresh file deep inside keeps the whole entry.
-    big_file(&fresh_inside.join("sub-blob"));
+    // A fresh file deep inside keeps the whole entry, though the entry's
+    // own mtime is old again: only the deep age check can see it.
+    std::fs::create_dir_all(fresh_inside.join("sub")).expect("sub");
+    big_file(&fresh_inside.join("sub/sub-blob"));
+    age(&fresh_inside.join("sub"), 10);
+    age(&fresh_inside, 10);
     let mut host = RealHost::new(
         &greenlift_core::disk::StatvfsProbe,
         vec![dir.clone()],

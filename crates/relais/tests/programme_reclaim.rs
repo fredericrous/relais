@@ -33,10 +33,10 @@ fn json_carries_the_stable_fields() {
     let home = short_temp_dir("reclaim-json");
     let out = reclaim(&home, "1", &["--dry-run", "--json"]);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
-    let value: Value = serde_json::from_slice(&out.stdout).expect("one JSON document");
-    assert_eq!(value["reached_target"], true);
-    assert_eq!(value["removed"], 0);
-    assert!(value["steps"].as_array().expect("steps").is_empty());
+    let report: Value = serde_json::from_slice(&out.stdout).expect("one JSON document");
+    assert_eq!(report["reached_target"], true);
+    assert_eq!(report["removed"], 0);
+    assert!(report["steps"].as_array().expect("steps").is_empty());
 }
 
 #[test]

@@ -972,8 +972,8 @@ pub(crate) enum ProgrammeCommand {
         json: bool,
     },
     /// Free regenerable disk space until free space reaches the floor plus
-    /// its margin: `target/` of worktrees whose owner is gone, aged entries
-    /// of the temp directories, then each tool's own cache cleaner. A path
+    /// its margin: `target/` of worktrees whose owner is gone, then each
+    /// tool's own cache cleaner, then aged entries of the temp directories. A path
     /// a process holds, or a probe that cannot answer, is kept. Every
     /// removal is written to `reclaimed.jsonl`. It never prompts: run
     /// `--dry-run` first to see what it would remove. Exit 0 when the target
