@@ -505,8 +505,9 @@ pub enum HoldClass {
     /// A cause that passes by itself: CI pending, a gate not posted, host
     /// load, a release not out. The tick runs the event again.
     Wait,
-    /// A secret, `sudo`, a physical step or a decision. A bare `HELD` reads
-    /// as this, so older answers keep their meaning.
+    /// A secret, `sudo` or a physical step (older answers may also hold a
+    /// decision). A bare `HELD` reads as this, so older answers keep their
+    /// meaning.
     Person,
 }
 
@@ -880,8 +881,8 @@ ticket or map section: it lists its \"file\" and \"hold\" items in its report un
 heading, and the fold files them. Decide it: a choice. Take the recommended option and record \
 `decided-by: agent (ADR-0080)`; when it is too big for this run, file a `grilling` ticket, which the drive \
 also decides (the Goal-anchor `contradicts` path stays the person's). Hold it for the person: only a \
-secret the agent cannot read, sudo, a physical step, or rework that survives; file it as a `mode = \"hitl\"` \
-ticket with the exact commands, and name it. Never address a list to the person (\"yours\", \"you need \
+secret the agent cannot read, sudo or a physical step; file it as a `mode = \"hitl\"` ticket with the \
+exact commands, and name it. Rework that survives its delta is held as today, with no ticket. Never address a list to the person (\"yours\", \"you need \
 to\", \"for the person\").";
 
 /// The closing `left:` line a fold ends with, read back by [`parse_left`].
@@ -893,7 +894,7 @@ read the whole answer";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Left {
     /// Nothing is left.
-    None,
+    Clear,
     /// Tickets the fold filed: afk ones, and hitl ones only the person can run.
     Filed {
         filed: Vec<String>,
@@ -907,16 +908,25 @@ pub enum Left {
 /// [`parse_drift`]. A malformed line reads as no line.
 pub fn parse_left(answer: &str) -> Option<Left> {
     let line = last_line_with(answer, "left:")?;
-    let rest = one_line(&line["left:".len()..]).to_ascii_lowercase();
-    if rest == "none" {
-        return Some(Left::None);
+    let text = one_line(&line["left:".len()..]);
+    let lower = text.to_ascii_lowercase();
+    if lower == "none" {
+        return Some(Left::Clear);
     }
-    if rest == "unread" {
+    if lower == "unread" {
         return Some(Left::Unread);
     }
-    let rest = rest.strip_prefix("filed")?;
-    let (filed, hitl) = rest.split_once(';')?;
-    let hitl = hitl.trim().strip_prefix("hitl")?;
+    // ASCII lowercasing keeps byte offsets, so the ids are sliced from `text`.
+    let after = lower
+        .strip_prefix("filed")
+        .filter(|rest| rest.starts_with(char::is_whitespace))?;
+    let (filed, hitl) = text[text.len() - after.len()..].split_once(';')?;
+    let hitl = hitl.trim();
+    let hitl = hitl
+        .get(..4)
+        .filter(|word| word.eq_ignore_ascii_case("hitl"))
+        .and(hitl.get(4..))
+        .filter(|rest| rest.starts_with(char::is_whitespace))?;
     Some(Left::Filed {
         filed: left_ids(filed)?,
         hitl: left_ids(hitl)?,
@@ -1671,6 +1681,12 @@ mod tests {
             &said,
         );
         assert!(text.contains("`HELD person: <reason>` for a secret, sudo or a physical step"));
+        for detail in ["parked", STRANDED_MERGED] {
+            let mut event = every_kind_event(EventKind::Ended, detail);
+            event.key = format!("{STRANDED_PREFIX}{detail}");
+            let text = brief(&event, Path::new("/r"), "p", "t3.md", "s", &said);
+            assert!(!text.contains("or a decision"), "{text}");
+        }
     }
 
     #[test]
@@ -1720,8 +1736,8 @@ mod tests {
                 hitl: hitl.iter().map(ToString::to_string).collect(),
             })
         };
-        assert_eq!(parse_left("x\nleft: none\nDONE 1"), Some(Left::None));
-        assert_eq!(parse_left("`Left: None`"), Some(Left::None));
+        assert_eq!(parse_left("x\nleft: none\nDONE 1"), Some(Left::Clear));
+        assert_eq!(parse_left("`Left: None`"), Some(Left::Clear));
         assert_eq!(parse_left("left: filed t80; hitl -"), ids(&["t80"], &[]));
         assert_eq!(
             parse_left("left: filed t80, t81 ; hitl t82"),
@@ -1733,6 +1749,9 @@ mod tests {
             parse_left("left: none\nleft: filed t1;hitl t2"),
             ids(&["t1"], &["t2"])
         );
+        assert_eq!(parse_left("left: filed T80; hitl -"), ids(&["T80"], &[]));
+        assert_eq!(parse_left("left: filedt1;hitl t2"), None);
+        assert_eq!(parse_left("left: filed t1;hitlt2"), None);
         assert_eq!(parse_left("left: some things"), None);
         assert_eq!(parse_left("left: filed t1"), None);
         assert_eq!(parse_left("left: filed t1, ; hitl -"), None);

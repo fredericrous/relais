@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 plan-id: p-01M9ZDFYTTTEGBR76G5JM88SAZ
 branch: fix/drive-leaves-nothing-for-person
 repos: [relais]
@@ -203,5 +203,12 @@ Add a `changes/` fragment.
 
 ## Code review
 - relais: backend, lang:rust (unix, tui left out: only brief text and one digest line change, no command or flag; homelab is touched only by filed backfill tickets; architect left out: no new module or cross-repo contract, one event kind beside `drift_missing`)
+
+## Implementation review
+
+Round 1 on tree 5cb2e1c9fa68 (HEAD 3032070c5): implementation-review (opus), code-review-backend and code-review-language lang:rust (sonnet), all approve-with-changes.
+- Fixed: the hitl ids of a `left:` line now reach the digest (`left_hitl` event, listed under held); `left_missing` is appended before `drift_contradicts`, so a failed second append repeats only a line the page identity absorbs; `parse_left` keeps the case of ids, requires a separator after `filed` and `hitl`, and `Left::None` is `Left::Clear`; a `HELD wait` fold owes no `left:` line; rework that survives is no longer a hitl ticket in `LEFTOVERS_RULE`; the `HoldClass::Person` doc; the stranded `Ended` arms join the no-decision test; the feature rule in `features/work-programme-tickets.md`.
+- Carried (low): `Said.truncated` could be derived from `answer`; the two `match event.kind` blocks in `brief` could merge; no test drives `left_checked` through the launch path.
+- Verification: `cargo fmt`, `cargo clippy -D warnings` clean; the lib and bin tests of the touched modules pass; `cargo test -p relais` passes 398 of 399, the one failure (`release_scenarios::bounded_change_end_to_end_…`) fails the same way on the unchanged base tree. The baseline count, the t65 replay and the homelab backfill run after the release.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,architect,po,tui,unix,codex body-sha=9e9ae2829524 -->
