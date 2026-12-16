@@ -60,10 +60,10 @@ ADR-0092's "starting a programme is the person's call".
 
 ## Handoff
 
-2026-12-12, drained: nothing runs; nothing is ready except t44, which only its
-Handoff holds (f106). Two tickets are open, both held; the rest are closed.
+2026-12-16, drained: nothing runs and nothing is ready. Three tickets are
+open, all held on the person's install step below; the rest are closed.
 
-Closed: t01 to t10, t13, t16, t21, t23, t26 to t43. Dropped
+Closed: t01 to t10, t13, t16, t21, t23, t26 to t43, t45, t46. Dropped
 (not reused): t11, t12, t14, t15, t17, t18, t20, t22, t24, t25. Once
 installed, the tick drives every approved or standing, unpaused programme;
 a model runs only per event (t27).
@@ -73,23 +73,26 @@ Held, with reasons:
   on the person's Discord `sessions` webhook and on the install step below
   (hitl).
 - [t44](t44-first-real-reap-run-frees.md): afk; the first real
-  `relais programme reap --all` cannot run until the install step below is
-  done, because the installed relais has no `programme reap`. Its hold is
-  this Handoff only; the frontier may not read it (follow-up
-  [f106](../follow-ups/f106-frontier-ignores-handoff-held.md)).
+  `relais programme reap --all` is held until the install step below is
+  done (the installed relais 0.112.0 does have `programme reap`; the
+  installed job is the one still on the old tick).
+- [t47](t47-stranded-backlog-drains.md): afk; the installed relais is
+  0.112.0, which has neither t45 nor t46. Tags v0.113.0 and v0.114.0 hold
+  both; once one is installed, t47 drains the 2026-12-14 backlog.
 
 Steps only the person can run:
 - `relais orchestrator stop`, `relais install --watcher --write`, then
   `relais orchestrator start`, so the installed job runs `programme tick`
-  (t27). The installed relais predates t19 and t21 to t43; install a release
-  that holds them first. This also unblocks t19's live proof and t44.
+  (t27). Install v0.113.0 or later (it holds t45 and t46; the installed
+  relais is 0.112.0). This also unblocks t19's live proof, t44 and t47.
 - Create the Discord `sessions` channel and its webhook, set the phone's
   notifications for it to All Messages, write the URL to
   `~/.config/relais/discord-sessions-webhook` (t19 step 1, mode 600), then
   relaunch t19.
-- After the install, relaunch t44; it records the first real reap run.
+- After the install, relaunch t44 (it records the first real reap run) and
+  t47 (it drains the stranded backlog).
 
-The programme stays `approved`, not `done`, until t19 and t44 close.
+The programme stays `approved`, not `done`, until t19, t44 and t47 close.
 
 Spend: the daily ceiling was lifted by the person on 2026-12-08 and
 2026-12-09; t28 and t34 replace it with a graded budget once installed.
