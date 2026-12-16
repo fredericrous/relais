@@ -69,9 +69,9 @@ Root causes, all in brief text:
 
 ## Phases
 
-### Phase 1: one shared rule text (`crates/relais/src/programme/drive.rs`)
+### Phase 1: one shared rule text (`crates/greenlift-programme/src/programme/drive.rs`)
 
-Add `pub const LEFTOVERS_RULE: &str` in `crates/relais/src/programme/drive.rs` (beside
+Add `pub const LEFTOVERS_RULE: &str` in `crates/greenlift-programme/src/programme/drive.rs` (beside
 `DRIFT_BRIEF`). It sorts every item an answer would leave undone, under any heading
 ("still open", "yours", "next steps", "not done", "by hand", carried review findings, a
 choice, an inbox note):
@@ -97,7 +97,7 @@ choice, an inbox note):
   with one plain ASCII line, `left: none` or `left: filed <ids|-> ; hitl <ids|->`.
 - Bound it: before filing, look for an open ticket with the same subject in the map and reuse its id. A ticket filed by a fold or a `grilling` ticket files no further `grilling` ticket (depth 1), and a retried fold files nothing twice.
 
-### Phase 2 (same PR and release as Phase 1): the rule in each brief (`crates/relais/src/programme/launch.rs`, `crates/relais/src/programme/drive.rs`, `crates/relais/src/programme/watch/roots.rs`)
+### Phase 2 (same PR and release as Phase 1): the rule in each brief (`crates/greenlift-programme/src/programme/launch.rs`, `crates/greenlift-programme/src/programme/drive.rs`, `crates/greenlift-programme/src/programme/watch/roots.rs`)
 
 - `programme/launch.rs::brief`: append `LEFTOVERS_RULE` (do / file / decide / hold). A
   ticket session keeps its rule of touching no other ticket and no map section: its
@@ -123,7 +123,7 @@ choice, an inbox note):
   - `wait_brief`: its hold bullet drops "a decision". A decision the transcript can
     answer is answered with the recommended option.
 
-### Phase 3: a recorded `left:` line, like `drift:` (`crates/relais/src/programme/drive.rs`, `crates/relais/src/cli/programme/drift.rs`, `crates/relais/src/programme/notify.rs`)
+### Phase 3: a recorded `left:` line, like `drift:` (`crates/greenlift-programme/src/programme/drive.rs`, `crates/relais/src/cli/programme/drift.rs`, `crates/greenlift-programme/src/programme/notify.rs`)
 
 - `drive.rs`: add `pub fn parse_left(answer) -> Option<Left>`, modelled on `parse_drift`
   (last `left:` line; grammar `left: none` or `left: filed <ids|-> ; hitl <ids|->`, the
@@ -159,12 +159,12 @@ Add a `changes/` fragment.
 
 ## Files
 
-- `crates/relais/src/programme/drive.rs`: `LEFTOVERS_RULE`, the `brief` arms,
+- `crates/greenlift-programme/src/programme/drive.rs`: `LEFTOVERS_RULE`, the `brief` arms,
   `parse_left`, tests
-- `crates/relais/src/programme/launch.rs`: `brief`, its test
-- `crates/relais/src/programme/watch/roots.rs`: `resume_prompt`, `wait_brief`, tests
+- `crates/greenlift-programme/src/programme/launch.rs`: `brief`, its test
+- `crates/greenlift-programme/src/programme/watch/roots.rs`: `resume_prompt`, `wait_brief`, tests
 - `crates/relais/src/cli/programme/drift.rs`: `read`, `Finding::LeftMissing`, tests
-- `crates/relais/src/programme/notify.rs`: the unchecked list
+- `crates/greenlift-programme/src/programme/notify.rs`: the unchecked list
 - `claude-plugin/skills/programme/SKILL.md`
 - `changes/<fragment>.md`
 
@@ -209,6 +209,6 @@ Add a `changes/` fragment.
 Round 1 on tree 5cb2e1c9fa68 (HEAD 3032070c5): implementation-review (opus), code-review-backend and code-review-language lang:rust (sonnet), all approve-with-changes.
 - Fixed: the hitl ids of a `left:` line now reach the digest (`left_hitl` event, listed under held); `left_missing` is appended before `drift_contradicts`, so a failed second append repeats only a line the page identity absorbs; `parse_left` keeps the case of ids, requires a separator after `filed` and `hitl`, and `Left::None` is `Left::Clear`; a `HELD wait` fold owes no `left:` line; rework that survives is no longer a hitl ticket in `LEFTOVERS_RULE`; the `HoldClass::Person` doc; the stranded `Ended` arms join the no-decision test; the feature rule in `features/work-programme-tickets.md`.
 - Carried (low): `Said.truncated` could be derived from `answer`; the two `match event.kind` blocks in `brief` could merge; no test drives `left_checked` through the launch path.
-- Verification: `cargo fmt`, `cargo clippy -D warnings` clean; the lib and bin tests of the touched modules pass; `cargo test -p relais` passes 398 of 399, the one failure (`release_scenarios::bounded_change_end_to_end_…`) fails the same way on the unchanged base tree. The baseline count, the t65 replay and the homelab backfill run after the release.
+- Verification: `cargo fmt`, `cargo clippy -D warnings` clean; the lib and bin tests of the touched modules pass; `cargo test -p relais` passed 398 of 399 before the rebase onto the `greenlift-programme` crate split; after it, on tree 4189acfb72fc, `cargo clippy --workspace --all-targets -D warnings` is clean and `cargo test -p greenlift-programme -p relais --lib --bins -- programme` passes, the one failure (`release_scenarios::bounded_change_end_to_end_…`) fails the same way on the unchanged base tree. The baseline count, the t65 replay and the homelab backfill run after the release.
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,architect,po,tui,unix,codex body-sha=9e9ae2829524 -->
