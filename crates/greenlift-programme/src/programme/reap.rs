@@ -22,6 +22,8 @@ use serde_json::json;
 
 use super::Effects;
 
+pub mod give_back;
+
 /// What a probe printed, or why it could not run.
 pub struct Out {
     pub code: i32,
@@ -158,6 +160,10 @@ pub struct Reaped {
     pub entries: Vec<Entry>,
     /// A line for the whole pass (busy, sweep running) instead of entries.
     pub note: Option<String>,
+    /// The full size of each removed worktree, for the repository's
+    /// footprint (f200). A worktree whose dependencies were given back and
+    /// not reinstalled is left out: its size is not a ticket's.
+    pub measures: Vec<super::worktree_budget::NewMeasure>,
 }
 
 impl Reaped {
@@ -515,11 +521,15 @@ pub fn reap(request: &Request<'_>, runner: &dyn Runner) -> Reaped {
     };
     let mut removals = 0;
     for (branch, wt) in mine {
+        let full = !give_back::shrunk(&wt.path);
         let verdict = if (request.interrupted)() {
             Verdict::Deferred
         } else {
             decide(request, runner, &wt, &base, &table, removals)
         };
+        if full {
+            reaped.measures.extend(footprint(&branch, &verdict));
+        }
         if matches!(
             verdict,
             Verdict::Removed(_) | Verdict::Would(_) | Verdict::Failed(_)
@@ -533,6 +543,22 @@ pub fn reap(request: &Request<'_>, runner: &dyn Runner) -> Reaped {
         });
     }
     reaped
+}
+
+/// The footprint measure of a removed worktree (f200); the caller passes
+/// only a worktree that was full, never one given back.
+fn footprint(branch: &str, verdict: &Verdict) -> Option<super::worktree_budget::NewMeasure> {
+    match verdict {
+        Verdict::Removed(bytes) => Some(super::worktree_budget::NewMeasure {
+            source: super::worktree_budget::MeasureSource::Reap(branch.to_string()),
+            bytes: *bytes,
+        }),
+        Verdict::Would(_)
+        | Verdict::Kept(_)
+        | Verdict::Unknown(_)
+        | Verdict::Failed(_)
+        | Verdict::Deferred => None,
+    }
 }
 
 fn decide(
@@ -650,7 +676,7 @@ fn remove(request: &Request<'_>, runner: &dyn Runner, wt: &Worktree, bytes: u64)
 mod tests {
     use super::*;
 
-    fn sh(dir: &Path, args: &[&str]) -> String {
+    pub(super) fn sh(dir: &Path, args: &[&str]) -> String {
         let out = std::process::Command::new("git")
             .args([
                 "-c",
@@ -675,14 +701,14 @@ mod tests {
     }
 
     /// An origin, a clone on `main` holding one commit, and a sweep dir.
-    struct World {
-        root: PathBuf,
-        clone: PathBuf,
+    pub(super) struct World {
+        pub(super) root: PathBuf,
+        pub(super) clone: PathBuf,
         sweep: PathBuf,
-        lock: PathBuf,
+        pub(super) lock: PathBuf,
     }
 
-    fn world(name: &str) -> World {
+    pub(super) fn world(name: &str) -> World {
         let root =
             real(&std::env::temp_dir().join(format!("relais-reap-{name}-{}", std::process::id())));
         let _ = std::fs::remove_dir_all(&root); // a fresh scratch: absence is fine
@@ -707,7 +733,7 @@ mod tests {
 
     impl World {
         /// A worktree on `prog/p/<id>` at origin/main.
-        fn worktree(&self, id: &str) -> PathBuf {
+        pub(super) fn worktree(&self, id: &str) -> PathBuf {
             let path = self.root.join(format!("wt-{id}"));
             sh(
                 &self.clone,
@@ -743,13 +769,13 @@ mod tests {
         }
     }
 
-    fn ids(list: &[&str]) -> BTreeSet<String> {
+    pub(super) fn ids(list: &[&str]) -> BTreeSet<String> {
         list.iter().map(|id| (*id).to_string()).collect()
     }
 
     /// The real git, with the other probes stubbed.
     #[derive(Default)]
-    struct Stub {
+    pub(super) struct Stub {
         lsof: Option<Result<(i32, String, String), String>>,
         fail_remove: bool,
     }
@@ -806,6 +832,28 @@ mod tests {
     fn only(reaped: &Reaped) -> &Verdict {
         assert_eq!(reaped.entries.len(), 1, "{:?}", reaped.entries);
         &reaped.entries[0].verdict
+    }
+
+    #[test]
+    fn a_removed_worktree_is_measured_unless_it_was_given_back() {
+        let fixture = world("measured");
+        let whole = fixture.worktree("t1");
+        std::fs::write(whole.join("big.bin"), vec![0u8; 8192]).expect("write");
+        sh(&whole, &["add", "big.bin"]);
+        sh(&whole, &["commit", "-m", "big"]);
+        sh(&whole, &["push", "origin", "HEAD:main"]);
+        let given = fixture.worktree("t2");
+        let text = std::fs::read_to_string(given.join(".git")).expect(".git file");
+        let git_dir = PathBuf::from(text.trim().trim_start_matches("gitdir:").trim());
+        std::fs::write(git_dir.join("relais-gave-back"), "x\n").expect("marker");
+        let reaped = reap(
+            &fixture.request(&ids(&["t1", "t2"]), Effects::Write),
+            &Stub::default(),
+        );
+        assert_eq!(reaped.removed(), 2, "{:?}", reaped.entries);
+        assert_eq!(reaped.measures.len(), 1, "{:?}", reaped.measures);
+        assert_eq!(reaped.measures[0].source.key(), "reap:prog/p/t1");
+        assert!(reaped.measures[0].bytes >= 8192);
     }
 
     #[test]

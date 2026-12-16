@@ -30,6 +30,7 @@ pub mod session_state;
 pub mod sweep_spawn;
 pub mod wants;
 pub mod watch;
+pub mod worktree_budget;
 
 /// The name every scoped worker of a programme read carries. The
 /// session-start hook reads programmes on its gather thread, and its panic

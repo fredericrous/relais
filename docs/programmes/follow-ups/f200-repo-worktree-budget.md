@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -77,3 +77,71 @@ disk?
   delay.
 
 ## Resolution
+
+gist: a measured per-repository worktree budget clamps each pass, a HELD report pushes its branch first, and a held worktree gives back its ignored dependency directories a day after its session ends.
+
+1. **Cap.** The cap is measured, not declared, and it applies per repository
+   across every map, keyed by the claim `repo_key`. The footprint is the
+   largest of the last 5 full ticket-worktree sizes (`tree_bytes`) in
+   `<state>/orchestrator/footprints.json`. A size is taken at three points:
+   - when a session ends, once per session, which closes the cold start of
+     2026-12-13;
+   - at a closed ticket's reap;
+   - before a give-back.
+
+   A pass starts at most `(free - floor) / footprint - in_flight` of the
+   repository's ready tickets. `in_flight` counts the running launches of
+   every map of the repository, and each one reserves a whole footprint.
+   - It is a clamp after `relais programme capacity`, not a second capacity
+     source.
+   - Only the admissible demand is published, so standing maps do not
+     yield to a blocked map (ADR-0017).
+   - With no footprint, the budget is off.
+   - A capped pass prints `worktree budget: <repo> allows N more (...)`.
+     Its `pass.log` capacity line gains `budget=N|off`. It appends one
+     `worktree_budget` event per episode.
+
+   A declared cap was rejected: no single file is true for every map of a
+   repository. An APFS clone (`cp -c`) was rejected too:
+   - it is macOS-only;
+   - it is right only when the lockfile matches the live checkout's;
+   - its blocks become real as soon as `yarn install` writes them.
+2. **Push before HELD: yes.** The launch brief and the skill's "Held, not
+   failed" section tell the session to commit and
+   `git push origin prog/<slug>/<id>` before `HELD`. `ticket_held` gains
+   `pushed` (a lower bound: the ref as last fetched), and an unpushed hold
+   prints the `git -C <worktree> push` to run.
+3. **Give-back: the dependency directories only, after 24 h.** The
+   worktree stays, so t42's "a HELD ticket keeps its worktree" stands. The
+   pass gives back `node_modules`, `target` and `.venv` within 3 levels.
+   - It takes real directories only, never symlinks, and only those that
+     `git check-ignore` exits 0 on.
+   - It needs a clean tree, no process inside, and HEAD equal to
+     `origin/prog/<slug>/<id>`.
+   - Each directory is renamed into the private git dir and then deleted,
+     so an interrupt leaves no half tree.
+   - A marker keeps the shrunk size out of the footprint until the next
+     install.
+   - The give-back runs under the floor too.
+- Plan: `docs/plans/2026-12-16-repo-worktree-budget.md`. Code:
+  `programme/worktree_budget.rs`, `programme/reap/give_back.rs`, and
+  `cli/programme/drive.rs`.
+- Tests:
+  - the 2026-12-13 replay (7 ready, 7 GB, 27 GB over 20 GiB: 0 started, one
+    event);
+  - 45 GB with 1 session in flight admits 2;
+  - the cold start from an ended session;
+  - give-back gates on real repositories.
+- Follow-ups for the fold:
+  - `relais programme launch` does not check the budget, so a held event's
+    relaunch bypasses the clamp;
+  - the standalone `relais programme reap` does not give back;
+  - the weekly measure of `worktree_budget` episodes, `disk_low` events and
+    `pushed: false` holds;
+  - the id `f200` is also used by `prog/follow-ups/f171-held-f200`
+    (`f200-rnd-ci-never-posts-push-gate`), so renumber it;
+  - a settle test for `ticket_held.pushed` and the `held, unpushed` line
+    (only `pushed()` itself is tested).
+
+  The worktree-cleanup session's f206 and f208 build on decisions 2 and 3.
+

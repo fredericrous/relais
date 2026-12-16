@@ -163,6 +163,8 @@ A run that ends in any state but accepted or accepted_by_person makes your last 
 {rule}\n\n\
 When the ticket's acceptance cannot hold until a step you can do is done, do that step before `DONE`. \
 A ticket that needs a secret, sudo or a physical step reports `HELD person: <reason>` instead.\n\n\
+Before you end with `HELD`, commit what the ticket holds and push its branch: `git push origin prog/{slug}/{id}` (through `amont land` when the push gate asks for it), \
+so the worktree is never the only copy of the work; a held ticket's dependency directories are given back after a day.\n\n\
 End your final answer with exactly one last line: `DONE <PR>` or `HELD <reason>`.",
         rule = LEFTOVERS_RULE
     )
@@ -652,6 +654,8 @@ the push guards recognise the ticket only by it.",
             LEFTOVERS_RULE,
             "under a plain `leftovers:`",
             "files nothing and touches no other ticket or map section",
+            "Before you end with `HELD`, commit what the ticket holds and push its branch: \
+`git push origin prog/p/t2`",
         ] {
             assert!(text.contains(needle), "{needle} not in {text}");
         }

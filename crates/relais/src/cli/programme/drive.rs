@@ -26,7 +26,9 @@ use greenlift_programme::programme::launch::record;
 use greenlift_programme::programme::launch::{self as session, ClaudeCode, Launch, Launcher};
 use greenlift_programme::programme::load::{self, RefHead, Source};
 use greenlift_programme::programme::model::{MapDoc, MapStatus, Status};
+use greenlift_programme::programme::reap::{self, give_back};
 use greenlift_programme::programme::sweep_spawn::Cadence;
+use greenlift_programme::programme::worktree_budget;
 use greenlift_programme::programme::Effects;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -283,6 +285,15 @@ fn run_ended(runs_dir: &Path, session: &str) -> bool {
             .is_ok_and(|meta| meta.len() > 0)
 }
 
+/// When `session`'s launch ended: its exit file's last write, which the
+/// detaching shell makes once the session is over (f200's give-back delay).
+fn ended_at(state_dir: &Path, session: &str) -> Option<i64> {
+    let path = record::exit_path(&record::launches_dir(state_dir), session);
+    let modified = std::fs::metadata(path).ok()?.modified().ok()?;
+    let since = modified.duration_since(std::time::UNIX_EPOCH).ok()?;
+    i64::try_from(since.as_secs()).ok()
+}
+
 /// What one pass knows while it runs.
 struct Pass<'a> {
     gate: &'a greenlift_programme::programme::gitgate::Gate,
@@ -327,9 +338,52 @@ struct Pass<'a> {
     launched: usize,
     /// Set when the disk is under its floor: the pass starts nothing.
     disk_low: Option<greenlift_programme::programme::disk_floor::Low>,
+    /// What the worktree budget (f200) reads of the disk and repository.
+    disk: PassDisk,
+    /// The open tickets with no session at work whose newest launch is over.
+    ended: Vec<EndedSession>,
     /// The day's budget step and each open ticket's overrides (t28).
     budget: PassBudget,
     report: &'a mut Report,
+}
+
+/// An open ticket whose newest launch is over, with no session at work.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct EndedSession {
+    ticket: String,
+    session: String,
+    /// When it ended, unix seconds.
+    at: i64,
+}
+
+/// The tickets whose dependencies a pass gives back (f200): their session
+/// ended [`give_back::AFTER_SECS`] ago or more, and none runs again.
+fn give_back_candidates(
+    ended: &[EndedSession],
+    running: &BTreeSet<String>,
+    now: i64,
+) -> BTreeSet<String> {
+    ended
+        .iter()
+        .filter(|one| {
+            now.saturating_sub(one.at) >= give_back::AFTER_SECS && !running.contains(&one.ticket)
+        })
+        .map(|one| one.ticket.clone())
+        .collect()
+}
+
+/// What the worktree budget (f200) knows of one pass's disk.
+#[derive(Debug, Clone, Default)]
+struct PassDisk {
+    /// The repository's claim key, shared by every map of it; `None` in a
+    /// pass built without one (the budget is then off).
+    repo_key: Option<String>,
+    /// The main checkout of the map's repository.
+    repo_dir: PathBuf,
+    /// The tightest free space over the state dir and the repository;
+    /// `None` when it could not be read (the budget is then off).
+    free: Option<u64>,
+    floor: u64,
 }
 
 /// What the budget brownout (t28) tells a pass.
@@ -677,6 +731,17 @@ fn pass(
         &[state_dir.clone(), repo_dir.clone()],
         floor,
     );
+    let free = greenlift_programme::programme::disk_floor::tightest(
+        probe,
+        &[state_dir.clone(), repo_dir.clone()],
+    )
+    .map(|(_, free)| free);
+    let pass_disk = PassDisk {
+        repo_key: Some(state.key.repo_key.clone()),
+        repo_dir: repo_dir.clone(),
+        free,
+        floor,
+    };
     let (parked, kept_stranded) = read_parked(gate, slug, &loaded, &events);
     let mut pass = Pass {
         gate,
@@ -708,6 +773,8 @@ fn pass(
         done: BTreeSet::new(),
         launched: 0,
         disk_low,
+        disk: pass_disk,
+        ended: Vec::new(),
         budget: pass_budget,
         report,
     };
@@ -723,6 +790,7 @@ impl Pass<'_> {
         self.read_launches()?;
         self.read_stranded();
         self.reap_closed(repo_dir);
+        self.measure_and_give_back(repo_dir);
         if let Some(low) = self.disk_low.clone() {
             // Under the floor the pass starts nothing and runs no event
             // model run; its events stay for when space is back.
@@ -840,10 +908,117 @@ impl Pass<'_> {
         if reaped.troubled() {
             self.report.failures += 1;
         }
+        self.record_footprints(&reaped.measures);
     }
 
     fn run(&self, parts: &[&str], tail: &[&str]) -> Result<Ran, CliError> {
         self.relais.run(&command(parts, tail)).map_err(io_error)
+    }
+
+    /// Records measured worktree sizes as the repository's footprint (f200);
+    /// a dry run records nothing.
+    fn record_footprints(&mut self, measures: &[worktree_budget::NewMeasure]) {
+        if self.dry_run || measures.is_empty() {
+            return;
+        }
+        let Some(repo_key) = self.disk.repo_key.as_deref() else {
+            return;
+        };
+        if let Err(error) = worktree_budget::record(&self.state_dir, repo_key, measures, self.now) {
+            self.warn(format!("could not record the worktree footprint: {error}"));
+        }
+    }
+
+    /// f200: measures the worktree of each ticket whose session ended, once
+    /// per session (so the first held tickets of a repository set its
+    /// footprint), then gives back the dependency directories of the tickets
+    /// whose session ended [`give_back::AFTER_SECS`] ago. Runs under the disk
+    /// floor too: it is what frees the disk.
+    fn measure_and_give_back(&mut self, repo_dir: &Path) {
+        let Some(repo_key) = self.disk.repo_key.clone() else {
+            return;
+        };
+        if self.ended.is_empty() {
+            return;
+        }
+        // A store that cannot be read would read every session as unseen and
+        // walk each worktree on every pass: measure nothing until it can.
+        let store = match worktree_budget::Footprints::read_checked(&self.state_dir) {
+            Ok(store) => Some(store),
+            Err(error) => {
+                self.warn(format!(
+                    "worktree budget: {}: {error}; measuring nothing",
+                    worktree_budget::path(&self.state_dir).display()
+                ));
+                None
+            }
+        };
+        let unseen: BTreeMap<String, String> = self
+            .ended
+            .iter()
+            .filter(|one| {
+                let source = worktree_budget::MeasureSource::Session(one.session.clone());
+                store
+                    .as_ref()
+                    .is_some_and(|store| !store.seen(&repo_key, &source.key()))
+            })
+            .map(|one| (one.ticket.clone(), one.session.clone()))
+            .collect();
+        if !unseen.is_empty() && !self.dry_run {
+            let ids: BTreeSet<String> = unseen.keys().cloned().collect();
+            match give_back::measure(&reap::Real, repo_dir, self.slug, &ids) {
+                Ok(sizes) => {
+                    let measures: Vec<worktree_budget::NewMeasure> = sizes
+                        .into_iter()
+                        .filter_map(|(id, bytes)| {
+                            let session = unseen.get(&id)?.clone();
+                            Some(worktree_budget::NewMeasure {
+                                source: worktree_budget::MeasureSource::Session(session),
+                                bytes,
+                            })
+                        })
+                        .collect();
+                    self.record_footprints(&measures);
+                }
+                Err(error) => self.warn(format!(
+                    "could not measure the ended tickets' worktrees: {error}"
+                )),
+            }
+        }
+        let candidates = give_back_candidates(&self.ended, &self.running, self.now);
+        if candidates.is_empty() {
+            return;
+        }
+        let effects = Effects::from_dry_run(self.dry_run);
+        let lock_dir = greenlift_programme::programme::orchestrator::dir(&self.state_dir);
+        let done = give_back::give_back(
+            &give_back::Request {
+                repo_dir,
+                slug: self.slug,
+                candidates: &candidates,
+                effects,
+                interrupted: self.interrupted,
+                lock_dir: &lock_dir,
+                sweep_running: greenlift_programme::programme::sweep_spawn::alive(&self.state_dir),
+            },
+            &reap::Real,
+        );
+        if let Some(note) = &done.note {
+            if note.starts_with("UNKNOWN") {
+                self.warn(format!("give back: {note}"));
+            } else {
+                self.report.say(note.clone());
+            }
+        }
+        for entry in &done.entries {
+            if let Some(line) = entry.line(effects) {
+                self.report.say(line);
+            }
+        }
+        if done.troubled() {
+            self.report.failures += 1;
+        }
+        self.record_footprints(&done.measures);
     }
 
     /// A step that failed without ending the pass: said on stdout with the
@@ -931,6 +1106,15 @@ impl Pass<'_> {
                 row.ticket.clone(),
                 row.launched_at.unwrap_or(self.now),
             ));
+            if self.open.contains(&row.ticket) {
+                let ended_at = ended_at(&self.state_dir, &row.session)
+                    .unwrap_or_else(|| row.launched_at.unwrap_or(self.now));
+                self.ended.push(EndedSession {
+                    ticket: row.ticket.clone(),
+                    session: row.session.clone(),
+                    at: ended_at,
+                });
+            }
             if self.held_on_budget(row) {
                 continue;
             }
@@ -1063,15 +1247,23 @@ impl Pass<'_> {
         if self.ready.is_empty() || (self.interrupted)() {
             return Ok(());
         }
-        let count = self.ready.len().to_string();
+        let budget = self.worktree_budget();
+        // A map the budget holds back publishes only the demand it can run,
+        // so standing maps do not yield slots to it (ADR-0017).
+        let admissible = budget.as_ref().map_or(self.ready.len(), |budget| {
+            budget.allowed.min(self.ready.len())
+        });
+        let count = admissible.to_string();
         let mut tail = vec!["--dir", &self.dir_arg, "--json"];
         if !self.dry_run {
             tail.extend(["--ready", &count]);
         }
         let answer: CapacityAnswer = self.ask(&["programme", "capacity"], &tail)?;
+        let take = answer.free.min(admissible);
+        self.note_budget(budget.as_ref(), take, answer.free);
         let launched_before = self.launched;
         let mut failure = None;
-        for id in self.ready.clone().iter().take(answer.free) {
+        for id in self.ready.clone().iter().take(take) {
             if (self.interrupted)() {
                 break;
             }
@@ -1084,14 +1276,14 @@ impl Pass<'_> {
             }
         }
         if !self.dry_run {
-            self.log_capacity(&answer, launched_before);
+            self.log_capacity(&answer, launched_before, budget.as_ref().map(|b| b.allowed));
         }
         if let Some(error) = failure {
             return Err(error);
         }
         if self.launched > 0 {
             // What is still unclaimed stops counting the launched as demand.
-            let left = self.ready.len().saturating_sub(self.launched).to_string();
+            let left = admissible.saturating_sub(self.launched).to_string();
             let ran = self.relais.run(&command(
                 &["programme", "capacity"],
                 &["--dir", &self.dir_arg, "--ready", &left, "--json"],
@@ -1107,14 +1299,74 @@ impl Pass<'_> {
     /// ready tickets can be counted later: `capacity ready=R free=F demand=D
     /// cushion=C launched=L`, and ` yielded=<slugs>` when a standing map
     /// left slots to ticket maps.
-    fn log_capacity(&mut self, answer: &CapacityAnswer, launched_before: usize) {
+    fn log_capacity(
+        &mut self,
+        answer: &CapacityAnswer,
+        launched_before: usize,
+        budget: Option<usize>,
+    ) {
         let line = capacity_line(
             self.ready.len(),
             answer,
             self.launched.saturating_sub(launched_before),
+            budget,
         );
         if let Err(error) = pass_log(&self.own_dir, &line) {
             self.warn(format!("could not write pass.log: {error}"));
+        }
+    }
+
+    /// The repository's worktree budget for this pass (f200), `None` when it
+    /// is off: no footprint recorded, free space unread, or the running
+    /// launches unreadable (said once).
+    fn worktree_budget(&mut self) -> Option<worktree_budget::Budget> {
+        let repo_key = self.disk.repo_key.clone()?;
+        let free = self.disk.free?;
+        let footprint = worktree_budget::Footprints::read(&self.state_dir).footprint(&repo_key)?;
+        let launches = record::launches_dir(&self.state_dir);
+        let in_flight = match worktree_budget::in_flight(&launches, &repo_key, self.now) {
+            Ok(count) => count,
+            Err(error) => {
+                self.warn(format!(
+                    "worktree budget off: {}: {error}",
+                    launches.display()
+                ));
+                return None;
+            }
+        };
+        worktree_budget::Budget::of(
+            &self.repo,
+            &repo_key,
+            free,
+            self.disk.floor,
+            Some(footprint),
+            in_flight,
+        )
+    }
+
+    /// Says a pass the budget caps, and pages it once per episode: capped is
+    /// the budget starting fewer than the ready tickets the host would take.
+    fn note_budget(&mut self, budget: Option<&worktree_budget::Budget>, take: usize, host: usize) {
+        let ready = self.ready.len();
+        let capped = budget.filter(|budget| budget.allowed < ready.min(host));
+        if let Some(budget) = capped {
+            let line = budget.line(take, ready);
+            if !self.dry_run {
+                eprintln!("relais: {}: {line}", self.slug);
+                if let Err(error) = pass_log(&self.own_dir, &line) {
+                    self.warn(format!("could not write pass.log: {error}"));
+                }
+            }
+            self.report.say(line);
+        }
+        if self.dry_run {
+            return;
+        }
+        let event = capped.map(|budget| budget.event(self.slug, ready));
+        if let Err(error) =
+            worktree_budget::note_episode(&self.state_dir, &self.own_dir, event.as_ref())
+        {
+            self.warn(format!("could not record worktree_budget: {error}"));
         }
     }
 
@@ -1706,6 +1958,7 @@ impl Pass<'_> {
         let ready: BTreeSet<&String> = self.ready.iter().collect();
         let mut changed = false;
         let mut warnings = Vec::new();
+        let mut unpushed = Vec::new();
         let runs_dir = self.own_dir.join("runs");
         for (key, entry) in &mut self.events.events {
             if alive(entry) {
@@ -1734,6 +1987,10 @@ impl Pass<'_> {
                 && !self.running.contains(&ticket)
                 && !ready.contains(&ticket);
             if held {
+                // f200: whether the held work is on origin, or only in its
+                // worktree (a lower bound: the ref is as last fetched).
+                let pushed =
+                    give_back::pushed(&reap::Real, &self.disk.repo_dir, self.slug, &ticket);
                 let line = json!({
                     "at": greenlift_programme::programme::orchestrator::now_rfc3339(),
                     "kind": "ticket_held",
@@ -1741,7 +1998,15 @@ impl Pass<'_> {
                     "ticket": ticket,
                     "title": self.titles.get(&ticket),
                     "event": key,
+                    "pushed": pushed.as_ref().map(|(on_origin, _)| *on_origin),
                 });
+                if let Some((false, worktree)) = &pushed {
+                    unpushed.push(format!(
+                        "held, unpushed: {ticket}; run 'git -C {} push origin prog/{}/{ticket}'",
+                        worktree.display(),
+                        self.slug
+                    ));
+                }
                 match greenlift_programme::programme::orchestrator::append_json(
                     &self.state_dir,
                     &line,
@@ -1759,6 +2024,10 @@ impl Pass<'_> {
         }
         for warning in warnings {
             self.warn(warning);
+        }
+        for line in unpushed {
+            eprintln!("relais: {}: {line}", self.slug);
+            self.report.say(line);
         }
         let before = self.events.events.len();
         let listed = &self.listed;
@@ -1940,13 +2209,22 @@ fn io_error(cause: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> CliEr
 
 /// The `capacity` line of `pass.log`: what the pass was answered for its
 /// ready tickets and how many it launched.
-fn capacity_line(ready: usize, answer: &CapacityAnswer, launched: usize) -> String {
+fn capacity_line(
+    ready: usize,
+    answer: &CapacityAnswer,
+    launched: usize,
+    budget: Option<usize>,
+) -> String {
     let mut line = format!(
         "capacity ready={ready} free={} demand={} cushion={} launched={launched}",
         answer.free, answer.demand, answer.cushion
     );
     if !answer.yielded_to.is_empty() {
         line.push_str(&format!(" yielded={}", answer.yielded_to.join(",")));
+    }
+    match budget {
+        Some(allowed) => line.push_str(&format!(" budget={allowed}")),
+        None => line.push_str(" budget=off"),
     }
     line
 }
@@ -2678,6 +2956,8 @@ mod tests {
             done: BTreeSet::new(),
             launched: 0,
             disk_low: None,
+            disk: PassDisk::default(),
+            ended: Vec::new(),
             budget: PassBudget::default(),
             report: &mut report,
         };
@@ -2738,6 +3018,8 @@ mod tests {
             done: BTreeSet::new(),
             launched: 0,
             disk_low: None,
+            disk: PassDisk::default(),
+            ended: Vec::new(),
             budget: PassBudget::default(),
             report: &mut report,
         };
@@ -2764,13 +3046,337 @@ mod tests {
         }
     }
 
+    /// f200: capacity answers free 7, `claim` refuses (so nothing starts),
+    /// every call recorded whole.
+    struct Budgeted(RefCell<Vec<Vec<String>>>);
+
+    impl Relais for Budgeted {
+        fn run(&self, args: &[String]) -> std::io::Result<Ran> {
+            self.0.borrow_mut().push(args.to_vec());
+            let (code, stdout) = match args.get(1).map(String::as_str) {
+                Some("capacity") => (0, r#"{"free":7}"#.to_string()),
+                Some("claim") => (1, String::new()),
+                _ => (0, String::new()),
+            };
+            Ok(Ran {
+                code,
+                stdout,
+                stderr: "taken\n".to_string(),
+            })
+        }
+    }
+
+    const GB: u64 = 1_000_000_000;
+    const GIB: u64 = 1024 * 1024 * 1024;
+
+    /// One live `start_ready` over 7 ready tickets of repository `k` with
+    /// `free` bytes free over a 20 GiB floor, in `state`: the calls made and
+    /// the report lines.
+    fn footprint_pass(state: &Path, free: u64) -> (Vec<Vec<String>>, Vec<String>) {
+        let relais = Budgeted(RefCell::new(Vec::new()));
+        let interrupted = || false;
+        let mut report = Report::default();
+        let gate = greenlift_programme::programme::gitgate::Gate::new(1);
+        let mut pass = Pass {
+            gate: &gate,
+            repo: "happier".to_string(),
+            slug: "p",
+            dry_run: false,
+            relais: &relais,
+            interrupted: &interrupted,
+            state_dir: state.to_path_buf(),
+            own_dir: state.join("own"),
+            store_path: PathBuf::new(),
+            events: Store::default(),
+            pass_session: "pass".to_string(),
+            dir_arg: "d".to_string(),
+            now: chrono::Utc::now().timestamp(),
+            open: BTreeSet::new(),
+            titles: BTreeMap::new(),
+            closed: BTreeSet::new(),
+            status: Some(MapStatus::Approved),
+            anchored: false,
+            running: BTreeSet::new(),
+            evented: BTreeSet::new(),
+            listed: BTreeSet::new(),
+            parked: Vec::new(),
+            pending: Vec::new(),
+            ready: (1..=7).map(|n| format!("f0{n}")).collect(),
+            unlaunched: BTreeSet::new(),
+            over: Vec::new(),
+            done: BTreeSet::new(),
+            launched: 0,
+            disk_low: None,
+            disk: PassDisk {
+                repo_key: Some("k".into()),
+                repo_dir: PathBuf::new(),
+                free: Some(free),
+                floor: 20 * GIB,
+            },
+            ended: Vec::new(),
+            budget: PassBudget::default(),
+            report: &mut report,
+        };
+        pass.start_ready().expect("the pass runs");
+        let calls = relais.0.into_inner();
+        (calls, report.lines.clone())
+    }
+
+    /// A 7 GB measure of a closed ticket's worktree, to seed a footprint.
+    fn seed(branch: &str) -> worktree_budget::NewMeasure {
+        worktree_budget::NewMeasure {
+            source: worktree_budget::MeasureSource::Reap(branch.into()),
+            bytes: 7 * GB,
+        }
+    }
+
+    #[test]
+    fn dependencies_are_given_back_a_day_after_the_session_and_never_while_one_runs() {
+        let now = 1_000_000;
+        let ended = |ticket: &str, ago: i64| EndedSession {
+            ticket: ticket.into(),
+            session: format!("s-{ticket}"),
+            at: now - ago,
+        };
+        let hour = 3600;
+        let all = [
+            ended("t23", 23 * hour),
+            ended("t25", 25 * hour),
+            ended("again", 25 * hour),
+        ];
+        let running: BTreeSet<String> = ["again".to_string()].into();
+        let picked = give_back_candidates(&all, &running, now);
+        assert_eq!(picked, ["t25".to_string()].into());
+    }
+
+    fn capacity_ready(calls: &[Vec<String>]) -> Option<String> {
+        let capacity = calls.iter().find(|call| call[1] == "capacity")?;
+        let at = capacity.iter().position(|arg| arg == "--ready")?;
+        capacity.get(at + 1).cloned()
+    }
+
+    fn claims(calls: &[Vec<String>]) -> usize {
+        calls.iter().filter(|call| call[1] == "claim").count()
+    }
+
+    fn budget_events(state: &Path) -> usize {
+        std::fs::read_to_string(
+            greenlift_programme::programme::orchestrator::dir(state).join("events.jsonl"),
+        )
+        .unwrap_or_default()
+        .lines()
+        .filter(|line| line.contains("\"worktree_budget\""))
+        .count()
+    }
+
+    #[test]
+    fn the_replay_of_2026_12_13_starts_nothing_and_says_why_once() {
+        // 7 ready happier tickets, a 7 GB footprint, 27 GB free over a 20 GiB
+        // floor (21.47 GB): no worktree fits.
+        let state = greenlift_core::test_support::short_temp_dir("f200-replay");
+        worktree_budget::record(&state, "k", &[seed("prog/p/old")], 1).expect("seed");
+        let (calls, lines) = footprint_pass(&state, 27 * GB);
+        assert_eq!(claims(&calls), 0, "{calls:?}");
+        assert_eq!(
+            capacity_ready(&calls).as_deref(),
+            Some("0"),
+            "no demand published"
+        );
+        assert!(
+            lines.iter().any(|line| line.starts_with(
+                "worktree budget: happier allows 0 more (free 25.1 GiB, floor 20.0 GiB, footprint 6.5 GiB, in flight 0); starting 0 of 7 ready"
+            )),
+            "{lines:?}"
+        );
+        assert_eq!(budget_events(&state), 1);
+        let log = std::fs::read_to_string(state.join("own/pass.log")).expect("pass.log");
+        assert!(log.contains("launched=0 budget=0"), "{log}");
+        // The second pass of the same episode pages nothing more.
+        footprint_pass(&state, 27 * GB);
+        assert_eq!(budget_events(&state), 1);
+        // Room again: the marker clears, and the next cap is a new episode.
+        let (calls, _) = footprint_pass(&state, 100 * GB);
+        assert_eq!(claims(&calls), 7);
+        assert!(!state.join("own/worktree_budget").exists());
+    }
+
+    #[test]
+    fn a_session_in_flight_in_another_map_reserves_its_footprint() {
+        let state = greenlift_core::test_support::short_temp_dir("f200-inflight");
+        worktree_budget::record(&state, "k", &[seed("prog/q/old")], 1).expect("seed");
+        let running = record::LaunchRecord {
+            version: record::RECORD_VERSION,
+            repo: "happier".into(),
+            repo_key: "k".into(),
+            slug: "other-map".into(),
+            ticket: "t1".into(),
+            session: "0a000000-0000-4000-8000-0000000000f2".into(),
+            driver: "d".into(),
+            pid: Some(std::process::id()),
+            started: None,
+            launcher_pid: None,
+            launched_at: chrono::Utc::now().timestamp(),
+            actor: false,
+            resume: None,
+            heartbeat: None,
+            claimed_at: None,
+        };
+        record::write(&record::launches_dir(&state), &running).expect("record");
+        // 45 GB - 21.47 GB = 23.5 GB holds 3; one is in flight.
+        let (calls, _) = footprint_pass(&state, 45 * GB);
+        assert_eq!(claims(&calls), 2, "{calls:?}");
+        assert_eq!(capacity_ready(&calls).as_deref(), Some("2"));
+    }
+
+    #[test]
+    fn with_no_footprint_the_budget_is_off() {
+        let state = greenlift_core::test_support::short_temp_dir("f200-off");
+        let (calls, lines) = footprint_pass(&state, 27 * GB);
+        assert_eq!(claims(&calls), 7);
+        assert_eq!(capacity_ready(&calls).as_deref(), Some("7"));
+        assert!(!lines.iter().any(|line| line.starts_with("worktree budget")));
+        let log = std::fs::read_to_string(state.join("own/pass.log")).expect("pass.log");
+        assert!(log.contains("budget=off"), "{log}");
+        assert_eq!(budget_events(&state), 0);
+    }
+
+    fn git_in(dir: &Path, args: &[&str]) {
+        let out = Command::new("git")
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(["-c", "core.hooksPath=/dev/null"])
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .expect("git runs");
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    #[test]
+    fn an_ended_session_sets_the_footprint_once_so_the_next_pass_is_capped() {
+        // The cold start of 2026-12-13: nothing closed, nothing measured yet,
+        // a held ticket's worktree on disk.
+        let root = greenlift_core::test_support::short_temp_dir("f200-cold");
+        let repo = root.join("repo");
+        std::fs::create_dir_all(&repo).expect("repo");
+        git_in(&repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("a.txt"), "a\n").expect("write");
+        git_in(&repo, &["add", "a.txt"]);
+        git_in(&repo, &["commit", "-q", "-m", "a"]);
+        let worktree = root.join("wt");
+        git_in(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "prog/p/f05",
+                worktree.to_str().expect("utf8"),
+            ],
+        );
+        std::fs::create_dir_all(worktree.join("node_modules/x")).expect("modules");
+        std::fs::write(
+            worktree.join("node_modules/x/big.js"),
+            vec![b'x'; 64 * 1024],
+        )
+        .expect("big");
+        let state = root.join("state");
+        let interrupted = || false;
+        let relais = Budgeted(RefCell::new(Vec::new()));
+        let mut report = Report::default();
+        let gate = greenlift_programme::programme::gitgate::Gate::new(1);
+        let now = chrono::Utc::now().timestamp();
+        let mut pass = Pass {
+            gate: &gate,
+            repo: "happier".to_string(),
+            slug: "p",
+            dry_run: false,
+            relais: &relais,
+            interrupted: &interrupted,
+            state_dir: state.clone(),
+            own_dir: state.join("own"),
+            store_path: PathBuf::new(),
+            events: Store::default(),
+            pass_session: "pass".to_string(),
+            dir_arg: "d".to_string(),
+            now,
+            open: BTreeSet::new(),
+            titles: BTreeMap::new(),
+            closed: BTreeSet::new(),
+            status: Some(MapStatus::Approved),
+            anchored: false,
+            running: BTreeSet::new(),
+            evented: BTreeSet::new(),
+            listed: BTreeSet::new(),
+            parked: Vec::new(),
+            pending: Vec::new(),
+            ready: Vec::new(),
+            unlaunched: BTreeSet::new(),
+            over: Vec::new(),
+            done: BTreeSet::new(),
+            launched: 0,
+            disk_low: None,
+            disk: PassDisk {
+                repo_key: Some("k".into()),
+                repo_dir: repo.clone(),
+                free: Some(GB),
+                floor: 0,
+            },
+            ended: vec![EndedSession {
+                ticket: "f05".into(),
+                session: "s1".into(),
+                at: now - 60,
+            }],
+            budget: PassBudget::default(),
+            report: &mut report,
+        };
+        pass.measure_and_give_back(&repo);
+        let store = worktree_budget::Footprints::read(&state);
+        let footprint = store.footprint("k").expect("measured");
+        assert!(footprint >= 64 * 1024, "{footprint}");
+        assert!(store.seen("k", "session:s1"));
+        // Seen: a second pass walks nothing more and records nothing new.
+        pass.measure_and_give_back(&repo);
+        let again = worktree_budget::Footprints::read(&state);
+        assert_eq!(again.repos["k"].measures.len(), 1);
+        // Ended 60 s ago: under the give-back delay, its modules stay.
+        assert!(worktree.join("node_modules/x/big.js").exists());
+        // The next start is capped by that footprint: room for one more.
+        pass.disk.free = Some(footprint + footprint / 2);
+        pass.ready = (1..=3).map(|n| format!("f1{n}")).collect();
+        pass.start_ready().expect("the pass runs");
+        drop(pass);
+        let calls = relais.0.into_inner();
+        assert_eq!(claims(&calls), 1, "{calls:?}");
+        assert_eq!(capacity_ready(&calls).as_deref(), Some("1"));
+        assert!(
+            report
+                .lines
+                .iter()
+                .any(|line| line.starts_with("worktree budget: happier allows 1 more")),
+            "{:?}",
+            report.lines
+        );
+    }
+
     #[test]
     fn a_failing_claim_still_logs_the_capacity_answer() {
         let (result, log) = pass_log_with(&ClaimFails, PassMode::Live);
         assert!(result.is_err());
         assert!(
-            log.lines()
-                .any(|line| line.ends_with("capacity ready=2 free=2 demand=0 cushion=0 launched=0")),
+            log.lines().any(|line| line
+                .ends_with("capacity ready=2 free=2 demand=0 cushion=0 launched=0 budget=off")),
             "{log}"
         );
     }
@@ -2779,8 +3385,8 @@ mod tests {
     fn a_live_pass_logs_its_capacity_answer_and_a_dry_run_does_not() {
         let log = pass_log_after_start_ready(PassMode::Live);
         assert!(
-            log.lines()
-                .any(|line| line.ends_with("capacity ready=2 free=5 demand=0 cushion=0 launched=2")),
+            log.lines().any(|line| line
+                .ends_with("capacity ready=2 free=5 demand=0 cushion=0 launched=2 budget=off")),
             "{log}"
         );
         assert_eq!(pass_log_after_start_ready(PassMode::DryRun), "");
@@ -2793,13 +3399,13 @@ mod tests {
         )
         .expect("parses");
         assert_eq!(
-            capacity_line(3, &answer, 0),
-            "capacity ready=3 free=0 demand=1 cushion=1 launched=0 yielded=a,b"
+            capacity_line(3, &answer, 0, None),
+            "capacity ready=3 free=0 demand=1 cushion=1 launched=0 yielded=a,b budget=off"
         );
         let bare: CapacityAnswer = serde_json::from_str(r#"{"free":2}"#).expect("parses");
         assert_eq!(
-            capacity_line(2, &bare, 2),
-            "capacity ready=2 free=2 demand=0 cushion=0 launched=2"
+            capacity_line(2, &bare, 2, Some(4)),
+            "capacity ready=2 free=2 demand=0 cushion=0 launched=2 budget=4"
         );
     }
 
@@ -2889,6 +3495,8 @@ mod tests {
             done: BTreeSet::new(),
             launched: 0,
             disk_low: None,
+            disk: PassDisk::default(),
+            ended: Vec::new(),
             budget: PassBudget {
                 day: "2026-12-08".into(),
                 step,
@@ -2980,6 +3588,8 @@ mod tests {
             done: BTreeSet::new(),
             launched: 0,
             disk_low: None,
+            disk: PassDisk::default(),
+            ended: Vec::new(),
             budget: PassBudget {
                 relaunch,
                 ..PassBudget::default()
@@ -3134,6 +3744,8 @@ mod tests {
             done: BTreeSet::new(),
             launched: 0,
             disk_low: low,
+            disk: PassDisk::default(),
+            ended: Vec::new(),
             budget: PassBudget::default(),
             report: &mut report,
         };
@@ -3237,6 +3849,8 @@ mod tests {
             done: BTreeSet::new(),
             launched: 0,
             disk_low: None,
+            disk: PassDisk::default(),
+            ended: Vec::new(),
             budget: PassBudget::default(),
             report: &mut report,
         };
@@ -3429,6 +4043,8 @@ mod tests {
             done: BTreeSet::new(),
             launched: 0,
             disk_low: None,
+            disk: PassDisk::default(),
+            ended: Vec::new(),
             budget: PassBudget {
                 day: "2026-12-11".into(),
                 step: budget::Step::default(),

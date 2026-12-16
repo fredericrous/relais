@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f200-repo-worktree-budget
 repos: [relais]
 ticket: relais:follow-ups/f200-repo-worktree-budget
@@ -237,6 +237,23 @@ The follow-ups map has no `## Goal anchor`, so there are no goals to copy.
   t42's limit, left to the hourly sweep.
 - The id clash with the `f171-held-f200` branch's own f200, reported as a
   follow-up.
+
+## Outcome
+
+- Replay of 2026-12-13 (`the_replay_of_2026_12_13_starts_nothing_and_says_why_once`): 7 ready, 7 GB footprint, 27 GB free over 20 GiB → 0 claims, `--ready 0`, the budget line, 1 event, and none on the second pass; 100 GB free → 7 claims, marker cleared. Passed.
+- Cold start (`an_ended_session_sets_the_footprint_once_so_the_next_pass_is_capped`): one ended session's worktree is measured once, and the next `start_ready` claims 1 with `--ready 1` and the budget line. Passed.
+- In flight in another map → 2 of 3 admitted; no footprint → budget off, `budget=off` in pass.log. Passed.
+- Give-back on real temporary repositories: pushed and clean after 25 h loses its ignored `node_modules`; unpushed, tracked, dirty, symlinked, 23 h and running keep it; a dry run removes nothing; the candidate filter is tested on its own. Passed.
+- The store: the last 5, the outlier floor over 30 days, corrupt moved aside, a newer format never overwritten. Passed.
+- `cargo test -p relais --lib programme::` 428 passed, `--bin relais programme::` 99 passed, and clippy `-D warnings` clean. The full `cargo test -p relais` did not finish on this host (disk full at 205 MB free, then the time limit), so CI is its record.
+- Pilot: `relais programme drive follow-ups --dry-run` with the branch binary → `pass: 1 launched, 5 events, 0 held`, budget off with no footprint yet (a dry run records none). The `reap --all --dry-run` pilot hit the time limit and printed nothing.
+- The plan says the dependency directory is renamed to a sibling `.relais-give-back-<pid>`. The code renames it into the worktree's private git dir as `relais-give-back-<pid>-<n>`: that path is outside the tree, on the same filesystem, and `clear_leftovers` removes it.
+
+## Implementation review
+
+- Panel: implementation-review, backend, lang:rust, unix and architect. Round 1: all approve-with-changes. Two deltas fixed the findings (measure errors, marker first, check-ignore, typed sources, outlier floor with a 30-day window, Option repo key, exhaustive match). Final verdicts: backend, rust, unix and architect approve; implementation-review approve-with-changes.
+- Carried: no settle test asserts `ticket_held.pushed` or the `held, unpushed` line, so only `pushed()` itself is tested (true and none). Follow-up.
+- Deliberate: give-back keeps its own `DEP_DIRS` (a different purpose, plus `.venv`); `drive.rs` grows until the drive split; the runner is built in `Pass`; `Outcome` texts are report lines, which no caller matches.
 
 ## Code review
 
