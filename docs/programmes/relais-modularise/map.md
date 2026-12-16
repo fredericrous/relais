@@ -32,15 +32,14 @@ met: the build time after a one-line edit, and the size of the largest file.
   edit, and the largest file's line count.
 - **Name:** the family name is greenlift (ADR-0076, `harness.bundle-names`).
   A memory note that says greenguide is wrong: decisions#174 rejected it.
-- **Whether the tool rename and the vocabulary migration of
-  `epic-vocabulary` ship in one window is open.** t04 asks it. `blocked_by`
-  cannot name another programme, so t04 reads that programme's t01 answer by
-  hand.
+- **The tool rename ships alone.** `epic-vocabulary`'s t01 closed on
+  2026-12-16 with no vocabulary rename, so t04's one window holds the tool
+  rename only.
 - **Governing decisions:** resolve before deciding a ticket:
   `harness.bundle-names` (ADR-0076), `harness.tool-boundaries` (head: decisions ADR-0075),
   `work.programme-map` (ADR-0084).
 - **Neighbouring programmes:** relais `docs/programmes/epic-vocabulary`
-  (the word programme becomes epic), `homelab-offload` and `phase8-learner`
+  (the activity-vision projection; no word renames), `homelab-offload` and `phase8-learner`
   touch the same crate.
 - **Cost:** t01 and t03 are read-only research, through relais `inspect` or
   an Explore agent.
@@ -49,8 +48,10 @@ met: the build time after a one-line edit, and the size of the largest file.
 
 - Git is the source of truth and activity-vision projects it (decided in
   `epic-vocabulary`).
-- "Epic" and "story" are the new words for programme and ticket (decided in
-  `epic-vocabulary`).
+- "Programme" and "ticket" stay: `epic-vocabulary`'s t01 withdrew "epic" and
+  "story" (the person, 2026-12-16). The `programme` crate is
+  `greenlift-programme` ([t33](t33-crate-programme.md)), and the tool rename
+  window is charted alone ([t34](t34-chart-tool-rename-window.md)).
 - Baseline and coupling map: a one-line edit rebuilds in 23–29 s, the largest
   production file is `verify/mod.rs`, and `ids`, `lifecycle`, `policy` and
   `money` are the lowest layer ([t01](t01-coupling-map.md)).
@@ -116,27 +117,23 @@ met: the build time after a one-line edit, and the size of the largest file.
 
 ## Handoff
 
-2026-12-15, drained: nothing runs and nothing is ready; epic-vocabulary's
-t01 waits on the person.
+2026-12-16, a decision by the person: epic-vocabulary's t01 closed with no
+rename, which frees the `programme` crate and the tool rename.
 
-- Done since the last handoff: t21 admission split, t22 verify split, t23
-  coordinator split, t24 report split, t29 verify child-cycles wiring, t30
-  admission children own their state (#905), t31 seats split, t28 and t32
-  closed (`child-cycles-*` gates, #993), t25 closed
-  (`debug = 0`, #804; measured 10.6 s and 11.8 s, target moved to 12 s by the
-  person). Earlier: t26 doctor split (#845), t27 policy split (#844).
-- Held, with reasons:
-  - none. t28 and t32 closed: the four `child-cycles-*` lines merged in
-    #993 after the person ran `greengate trust`.
-- The person's steps:
-  1. Decide epic-vocabulary's t01
-     (`docs/programmes/epic-vocabulary/t01-vocabulary.md`, `proposed`): the
-     `programme` crate, the tool rename and the `programme` / `cli/programme`
-     file splits all wait for it.
+- Done since the last handoff: epic-vocabulary t01 closed ("programme" and
+  "ticket" stay). Filed t33 (cut `greenlift-programme`) and t34 (chart the
+  tool rename window). Before that, to 2026-12-15: t21 to t32 closed (the
+  admission, verify, coordinator, report and seats splits, the
+  `child-cycles-*` gates in #993, `debug = 0` in #804 with the rebuild
+  target moved to 12 s by the person).
+- Held, with reasons: none.
+- The person's steps: none.
 - Live state: none in flight.
-- Next, once the above land: chart the next file splits from a fresh count of
-  production files over 700 non-blank lines (45 on 2026-12-11, before t31;
-  `cli/mod.rs` at 1438 is the largest free to split).
+- Next, in order: [t33](t33-crate-programme.md), then
+  [t34](t34-chart-tool-rename-window.md); then chart the next file splits
+  from a fresh count of production files over 700 non-blank lines (45 on
+  2026-12-11, before t31; `cli/mod.rs` at 1438 is the largest free to
+  split).
 - Decided by the person, 2026-12-10: test time is not a target of this
   programme.
 - Lessons: a slot-quiet host is not a quiet host; read the load, not only the
@@ -145,17 +142,14 @@ t01 waits on the person.
 
 ## Not yet specified
 
-- The `programme` crate (t02 row 8): after epic-vocabulary's rename lands,
-  named for the new word (t04), one story then.
-- The tool rename window (t04): the binary, plugin, `relais.toml` key and
-  `mcp__relais__*` ids move once, with epic-vocabulary's migration, after
-  its t01. The baseline re-measure and the pre-cut cleanup
-  (rustdoc links, `git_command`) are done.
+- The tool rename itself: the binary, plugin, `relais.toml` key and
+  `mcp__relais__*` ids move once, in the window t34 charts. Its tickets are
+  written from t34's Resolution.
 - File splits past t26 and t27: 45 files were over 700 production lines
   (2026-12-11). t31 (the seats split, `coordinator/seats.rs`, 909, filed from
   t23) has since split it, so it is no longer one of them. Chart
   the rest a few at a time, from a fresh count. Leave the `programme` and
-  `cli/programme` files until the `programme` crate is cut.
+  `cli/programme` files until the `programme` crate is cut (t33).
 
 ## Out of scope
 

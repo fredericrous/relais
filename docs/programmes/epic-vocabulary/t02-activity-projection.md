@@ -5,12 +5,13 @@ status = "open"
 blocked_by = ["t01-vocabulary"]
 repos = ["activity-vision"]
 +++
-# How epics and stories map onto activity-vision
+# How programmes and tickets map onto activity-vision
 
 ## Question
 
-How do epics and stories map onto activity-vision? The proposed mapping:
-epic to milestone, story to task. An open story with no claim is `next`; one
+How do programmes and tickets map onto activity-vision? The proposed mapping:
+programme to milestone, ticket to task; the label shown on screen is
+activity-vision's to choose (t01). An open ticket with no claim is `next`; one
 claimed or on a branch is `in_progress`; one with an open `blocked_by` is
 `blocked`; a closed one is `done`; `due` is the task's date. What does that
 need: a new provenance ("planned in git"), since "evidence never creates a
@@ -31,7 +32,7 @@ on whether the board (step B of its plan) must exist first?
 
 ## Answer looks like
 
-A mapping table (epic and story fields to milestone and task fields, status
+A mapping table (programme and ticket fields to milestone and task fields, status
 by status), the API and auth the sync needs, the changes to the invariants it
 forces, and an order: what must exist in activity-vision first. One line says
 whether the board is a prerequisite.

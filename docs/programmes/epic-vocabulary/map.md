@@ -1,13 +1,13 @@
 +++
 status = "proposed"
 +++
-# The harness says epic and story, and activity-vision shows them
+# activity-vision shows programmes and tickets; the harness keeps its words
 
 ## Destination
 
-"Epic" and "story" replace "programme" and "ticket" across the harness with
-a compatibility window, and activity-vision shows epics and stories as
-milestones and tasks. Git stays the source of truth.
+activity-vision shows programmes and tickets as milestones and tasks. The
+harness keeps the words "programme" and "ticket" (t01). Git stays the source
+of truth.
 
 ## Notes
 
@@ -29,24 +29,24 @@ milestones and tasks. Git stays the source of truth.
   `harness.skills-source` (ADR-0051, names the `programme` skill),
   `work.programme-driver` (ADR-0080), `harness.cross-tool-reads`.
 - **Neighbouring programme:** relais `docs/programmes/relais-modularise`. Its
-  t04 asks whether the tool rename ships in one window with this migration.
+  tool rename no longer waits for this programme (t01).
 
 ## Decisions so far
 
-- Git is the source of truth. activity-vision projects epics one-way, and
+- Git is the source of truth. activity-vision projects programmes one-way, and
   claims, `prog/` branches, handoffs and the ADR-0080 driver stay as they are
   (the person, 2026-11-26).
-- Programme becomes epic and ticket becomes story. `type = task` stays a
-  story kind (the person, 2026-11-26).
+- Nothing renames: "programme" and "ticket" stay on every surface, and no
+  ADR is written. This reverses the 2026-11-26 choice of "epic" and "story"
+  (the person, 2026-12-16, [t01](t01-vocabulary.md)).
 
 ## Not yet specified
 
-- The rename implementation: the CLI alias, the dual directory read, the hook
-  text, and the migration of 34 maps.
 - The activity-vision sync build, and the activity-vision board in its own
-  epic in that repository.
+  programme in that repository.
 
 ## Out of scope
 
+- Renaming "programme" or "ticket" on any surface the harness reads (t01).
 - Two-way sync between git and activity-vision.
 - Moving any state out of git.
