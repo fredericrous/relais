@@ -58,14 +58,15 @@ use self::programme::{
     launch_command as programme_launch_command, launches_command as programme_launches_command,
     list_command as programme_list_command, next_command as programme_next_command,
     notify_command as programme_notify_command, reap_command as programme_reap_command,
-    rearm_command as programme_rearm_command, release_command as programme_release_command,
-    session_command as programme_session_command, show_command as programme_show_command,
-    tick_command as programme_tick_command, wait_command as programme_wait_command,
-    watch_command as programme_watch_command, Caller as ProgrammeNotifyCaller,
-    DriveArgs as ProgrammeDriveArgs, Fetch, Format, GraphArgs as ProgrammeGraphArgs,
-    LaunchArgs as ProgrammeLaunchArgs, LaunchesArgs as ProgrammeLaunchesArgs, Listing,
-    NotifyArgs as ProgrammeNotifyArgs, ReapArgs as ProgrammeReapArgs,
-    RearmArgs as ProgrammeRearmArgs, TickArgs as ProgrammeTickArgs,
+    rearm_command as programme_rearm_command, reclaim_command as programme_reclaim_command,
+    release_command as programme_release_command, session_command as programme_session_command,
+    show_command as programme_show_command, tick_command as programme_tick_command,
+    wait_command as programme_wait_command, watch_command as programme_watch_command,
+    Caller as ProgrammeNotifyCaller, DriveArgs as ProgrammeDriveArgs, Fetch, Format,
+    GraphArgs as ProgrammeGraphArgs, LaunchArgs as ProgrammeLaunchArgs,
+    LaunchesArgs as ProgrammeLaunchesArgs, Listing, NotifyArgs as ProgrammeNotifyArgs,
+    ReapArgs as ProgrammeReapArgs, RearmArgs as ProgrammeRearmArgs,
+    ReclaimArgs as ProgrammeReclaimArgs, TickArgs as ProgrammeTickArgs,
     WatchArgs as ProgrammeWatchArgs,
 };
 use self::protocol::{announce_unstarted, open_protocol};
@@ -964,6 +965,23 @@ pub(crate) enum ProgrammeCommand {
         #[arg(long)]
         root: Option<PathBuf>,
         /// Print what would be removed; write nothing
+        #[arg(long)]
+        dry_run: bool,
+        /// Machine-readable output
+        #[arg(long)]
+        json: bool,
+    },
+    /// Free regenerable disk space until free space reaches the floor plus
+    /// its margin: `target/` of worktrees whose owner is gone, aged entries
+    /// of the temp directories, then each tool's own cache cleaner. A path
+    /// a process holds, or a probe that cannot answer, is kept. Every
+    /// removal is written to `reclaimed.jsonl`. Exit 0 when the target is
+    /// reached or nothing was needed, 1 when it is not reached, 2 on usage.
+    Reclaim {
+        /// The directory whose repositories hold the maps
+        #[arg(long)]
+        root: Option<PathBuf>,
+        /// List what would be freed; remove nothing
         #[arg(long)]
         dry_run: bool,
         /// Machine-readable output
@@ -2373,6 +2391,15 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
             } => programme_reap_command(&ProgrammeReapArgs {
                 slug: slug.as_deref(),
                 dir: dir.as_deref(),
+                root: root.as_deref(),
+                effects: greenlift_programme::programme::Effects::from_dry_run(dry_run),
+                format: Format::from_json_flag(json),
+            }),
+            ProgrammeCommand::Reclaim {
+                root,
+                dry_run,
+                json,
+            } => programme_reclaim_command(&ProgrammeReclaimArgs {
                 root: root.as_deref(),
                 effects: greenlift_programme::programme::Effects::from_dry_run(dry_run),
                 format: Format::from_json_flag(json),

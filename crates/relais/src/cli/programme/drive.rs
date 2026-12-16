@@ -2289,6 +2289,18 @@ pub(crate) fn tick_command(args: &TickArgs<'_>) -> Result<CliOutcome, CliError> 
             .or_else(|| std::env::var_os("RELAIS_PROGRAMME_ROOT").map(PathBuf::from))
             .or_else(|| std::env::var_os("HOME").map(PathBuf::from)),
     );
+    // Under the floor, free regenerable space first: the page below opens
+    // only if free space is still short afterwards.
+    if !args.dry_run
+        && greenlift_programme::programme::disk_floor::check(
+            &greenlift_core::disk::StatvfsProbe,
+            &watched_paths,
+            floor,
+        )
+        .is_some()
+    {
+        super::reclaim::reclaim_for_tick(args.root, floor);
+    }
     // The page is once per episode (the episode file); the line is the
     // pass's own, so a dry run prints it from the drive below.
     let low = greenlift_programme::programme::disk_floor::tick(
