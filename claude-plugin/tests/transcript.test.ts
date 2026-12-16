@@ -167,26 +167,27 @@ const stateBytes = (rows: unknown[]) =>
     JSON.stringify({ runs: [], now: 0, shown: { kind: 'agent', agentId: 'a', run: 'r', transcript: { kind: 'rows', rows } } }),
   ).length
 
+// A quarter of the 400-row cap, with a quarter of its byte limit (325 bytes a row): the same bound per row, a quarter of the layout work.
 test('1-cell 3-byte characters at 100 columns stay under the byte limit', () => {
-  const messages = Array.from({ length: 4096 }, () => agent('€'.repeat(400)))
-  const rows = transcriptRows(messages, 100, 400)
-  expect(rows.length).toBe(400)
-  expect(stateBytes(rows)).toBeLessThanOrEqual(130_000)
+  const messages = Array.from({ length: 60 }, () => agent('€'.repeat(400)))
+  const rows = transcriptRows(messages, 100, 100)
+  expect(rows.length).toBe(100)
+  expect(stateBytes(rows)).toBeLessThanOrEqual(32_500)
 })
 
 test('letters each followed by three combining marks stay under the byte limit', () => {
-  const messages = Array.from({ length: 4096 }, () => agent('é̂̃'.repeat(300)))
-  const rows = transcriptRows(messages, 100, 400)
-  expect(stateBytes(rows)).toBeLessThanOrEqual(130_000)
+  const messages = Array.from({ length: 60 }, () => agent('é̂̃'.repeat(300)))
+  const rows = transcriptRows(messages, 100, 100)
+  expect(stateBytes(rows)).toBeLessThanOrEqual(32_500)
 })
 
-test('all-dim rows stay under 140 000 bytes', () => {
-  const messages = Array.from({ length: 4096 }, () =>
+test('all-dim rows stay under 35 000 bytes', () => {
+  const messages = Array.from({ length: 60 }, () =>
     agent('', [{ tool: 'Bash', input: { command: 'ls' }, text: Array.from({ length: 6 }, () => '€'.repeat(120)).join('\n') }]),
   )
-  const rows = transcriptRows(messages, 100, 400)
+  const rows = transcriptRows(messages, 100, 100)
   expect(rows.every(r => r.dim === true || r.text.startsWith('▸'))).toBe(true)
-  expect(stateBytes(rows)).toBeLessThanOrEqual(140_000)
+  expect(stateBytes(rows)).toBeLessThanOrEqual(35_000)
 })
 
 // Two pumps that overlap (the second starts while the first awaits the

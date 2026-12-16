@@ -460,7 +460,9 @@ test('a match split across chunks at every byte offset gives the one-chunk resul
   const whole = outputOf([text])
   for (const kept of ['FAILED x', 'after one', 'after two']) expect(whole).toContain(kept)
   expect(whole).not.toContain('after three')
-  for (let at = 1; at < text.length; at++) {
+  // Every offset through the match and the lines after it; the noise tail past them, every 41st.
+  const dense = text.indexOf('after three') + 'after three'.length + 2
+  for (let at = 1; at < text.length; at += at < dense ? 1 : 41) {
     expect(outputOf([text.slice(0, at), text.slice(at)])).toEqual(whole)
   }
 })

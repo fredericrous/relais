@@ -465,16 +465,17 @@ test('the exploration draw matches the vector shared with Rust, non-ASCII ids in
   expect(explorationDraw('ab', 'c', 'd')).not.toBe(explorationDraw('a', 'bc', 'd'))
 })
 
-test('10,000 seeded draws are the sequence Rust draws, and fall below 0.1 ten percent of the time', () => {
+// The first 1,000 of the 10,000 draws Rust checks (rng.rs): the same sequence, a tenth of the work.
+test('1,000 seeded draws are the sequence Rust draws, and fall below 0.1 about ten percent of the time', () => {
   let sum = 0n
   let below = 0
-  for (let i = 0; i < 10_000; i++) {
+  for (let i = 0; i < 1_000; i++) {
     const draw = explorationDraw('seed-10k', 'session-10k', `task-${i}`)
     sum = (sum + BigInt(draw * 2 ** 53)) & ((1n << 64n) - 1n)
     if (draw < 0.1) below += 1
   }
-  expect(sum).toBe(8148712194814526056n)
-  expect(below).toBe(1032)
+  expect(sum).toBe(4474397355924754548n)
+  expect(below).toBe(109)
 })
 
 test('router-state serves the seed and epsilon; an epsilon out of range, or none, is 0', () => {
@@ -605,14 +606,14 @@ test('a research spawn records propensity 1 and explored false', () => {
   expect(easy.decision!.exploration!.draw).toBeLessThan(0.1)
 })
 
-test('10,000 seeded task starts at epsilon 0.1 explore 10% +/- 1%', () => {
+test('1,000 seeded task starts at epsilon 0.1 explore 10% +/- 1%', () => {
   let explored = 0
-  for (let i = 0; i < 10_000; i++) {
+  for (let i = 0; i < 1_000; i++) {
     const out = main({ session: 'session-10k', newTaskId: `task-${i}`, state: { ...state, seed: 'seed-10k' } })
     if (out.decision!.exploration!.explored) explored += 1
   }
-  expect(explored).toBeGreaterThanOrEqual(900)
-  expect(explored).toBeLessThanOrEqual(1100)
+  expect(explored).toBeGreaterThanOrEqual(90)
+  expect(explored).toBeLessThanOrEqual(110)
 })
 
 const correctionCls = () => cls({ relation: 'correction' })

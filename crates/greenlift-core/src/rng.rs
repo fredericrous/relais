@@ -75,12 +75,12 @@ mod tests {
         ("a", "bc", "d"),
     ];
 
-    /// Wrapping sum of the first 10,000 draws' 53-bit integers, and the
+    /// Wrapping sum of the first `count` draws' 53-bit integers, and the
     /// draws below 0.1, for seed `seed-10k` and session `session-10k`.
-    fn sequence_fingerprint() -> (u64, usize) {
+    fn sequence_fingerprint(count: usize) -> (u64, usize) {
         let mut sum = 0u64;
         let mut below = 0usize;
-        for i in 0..10_000 {
+        for i in 0..count {
             let draw = exploration_draw("seed-10k", "session-10k", &format!("task-{i}"));
             sum = sum.wrapping_add((draw * (1u64 << 53) as f64) as u64);
             if draw < 0.1 {
@@ -109,7 +109,12 @@ mod tests {
 
     #[test]
     fn ten_thousand_draws_match_the_shared_fingerprint_and_explore_ten_percent() {
-        let (sum, below) = sequence_fingerprint();
+        // The plugin's test draws the first 1,000 of these and checks this prefix.
+        assert_eq!(
+            sequence_fingerprint(1_000),
+            (4_474_397_355_924_754_548, 109)
+        );
+        let (sum, below) = sequence_fingerprint(10_000);
         assert_eq!(sum, 8_148_712_194_814_526_056);
         assert_eq!(below, 1032, "10% +/- 1% of 10,000");
         assert!((900..=1100).contains(&below));
