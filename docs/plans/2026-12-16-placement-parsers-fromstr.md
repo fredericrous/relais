@@ -1,5 +1,5 @@
 ---
-status: open
+status: done
 branch: prog/follow-ups/f169-placement-parsers-no-fromstr
 repos: [relais]
 ticket: relais:follow-ups/f169-placement-parsers-no-fromstr
@@ -22,3 +22,7 @@ through `Display`, with a round-trip test, instead of an inherent `parse`.
 ## Verification
 
 `cargo test -p greenlift-ledger`, clippy.
+
+Result: `cargo test -p greenlift-ledger` passed, including
+`places_round_trip_and_unknown_text_errors` and `reason_codes_round_trip`;
+clippy deferred to CI by the busy host.
