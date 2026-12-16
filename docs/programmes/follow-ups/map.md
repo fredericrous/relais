@@ -286,7 +286,7 @@ ticket here until it is resolved or moved into a programme of its own.
   docs-only push because its pack line `+greenspotter.toml` has no file glob. The
   gate is greenspotter's; its fix (a file glob on that pack line, as
   `greenspotter-size-tree` has) is filed there as greenspotter f09
-  (greenharness/greenspotter#98, open at 2026-12-15). A longer timeout would
+  (greenharness/greenspotter#98, merged 2026-12-16). A longer timeout would
   only hide the debug build.
 
 ## Handoff
