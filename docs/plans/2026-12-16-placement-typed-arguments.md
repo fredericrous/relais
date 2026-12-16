@@ -61,5 +61,6 @@ Declared code review for relais: none — a signature-typing refactor; the `line
 ## Implementation review
 
 - implementation-review: approve-with-changes; 1 low (a comment still named `away`) fixed; 0 deliberate.
+- Round 2 (current tree): approve-with-changes; the two enum tests became exhaustive `match`es and both enums' variants are documented; the `t40` doc line is dated history, left as is; the `rg` hit in `machine.rs` is an unrelated `decide`.
 
 <!-- panel: repos=relais reviewers=architect,backend,lang:rust,po,tui,unix body-sha=00ad2a6c7d58 -->

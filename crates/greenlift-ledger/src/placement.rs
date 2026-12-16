@@ -128,14 +128,18 @@ impl std::str::FromStr for ReasonCode {
 /// run away until the load falls below [`RETURN_BELOW`] (hysteresis).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PreviousPlace {
+    /// The previous decision stayed on the laptop.
     Stayed,
+    /// The previous decision left the laptop.
     Left,
 }
 
 /// A gate's `onBusy` policy when the lane quota is full.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OnBusy {
+    /// Any `onBusy` policy other than `defer`: the gate waits on the cluster.
     Wait,
+    /// The gate defers to CI when the lane quota is full.
     Defer,
 }
 
@@ -183,7 +187,11 @@ impl Placement {
             return None;
         }
         let ratio = load5 / ncpu as f64;
-        let over = ratio >= LEAVE_AT || (previous == PreviousPlace::Left && ratio >= RETURN_BELOW);
+        let held_away = match previous {
+            PreviousPlace::Left => ratio >= RETURN_BELOW,
+            PreviousPlace::Stayed => false,
+        };
+        let over = ratio >= LEAVE_AT || held_away;
         let limit = LEAVE_AT * ncpu as f64;
         Some(if over {
             Self {
