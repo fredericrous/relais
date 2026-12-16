@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -20,3 +20,9 @@ Filed from [f134](f134-held-preview-rule-in-feature.md)'s final answer (PR #1010
 ## Answer looks like
 
 A Rule saying that launch tells a session whose branch has no plan naming the ticket to add the plan and land, and that a push-preview refusal is no hold reason; or a Resolution saying why no Rule is needed.
+
+## Resolution
+
+gist: `features/work-programme-tickets.md` now has a Rule that a launch brief for a branch with no plan naming the ticket tells the session to add the plan as the next commit and land, and that a push-preview refusal is never a hold reason; the code and its test already existed.
+
+Plan: [docs/plans/2026-12-16-launch-brief-no-plan-rule.md](../../plans/2026-12-16-launch-brief-no-plan-rule.md).
