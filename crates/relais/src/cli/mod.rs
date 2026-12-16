@@ -975,8 +975,13 @@ pub(crate) enum ProgrammeCommand {
     /// its margin: `target/` of worktrees whose owner is gone, aged entries
     /// of the temp directories, then each tool's own cache cleaner. A path
     /// a process holds, or a probe that cannot answer, is kept. Every
-    /// removal is written to `reclaimed.jsonl`. Exit 0 when the target is
-    /// reached or nothing was needed, 1 when it is not reached, 2 on usage.
+    /// removal is written to `reclaimed.jsonl`. It never prompts: run
+    /// `--dry-run` first to see what it would remove. Exit 0 when the target
+    /// is reached with no failed step or unanswered probe (or nothing was
+    /// needed), 1 when it is not reached, a step failed or a probe could not
+    /// answer, or another run holds the lock, 2 on usage (a bad
+    /// `RELAIS_DISK_FLOOR_GIB`). `--json` is the stable output; a dry run
+    /// reports sizes as `estimate_bytes` and frees nothing.
     Reclaim {
         /// The directory whose repositories hold the maps
         #[arg(long)]

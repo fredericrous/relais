@@ -3,12 +3,14 @@ use std::collections::BTreeMap;
 
 use super::*;
 
+use std::time::Duration;
+
 const GIB: u64 = 1024 * 1024 * 1024;
 
 /// A stub machine: free space rises by each executed step's yield.
 struct Stub {
     free: RefCell<u64>,
-    steps: BTreeMap<&'static str, Vec<Step>>,
+    steps: Vec<Step>,
     holders: BTreeMap<PathBuf, Result<Option<u32>, String>>,
     executed: RefCell<Vec<String>>,
 }
@@ -17,20 +19,20 @@ impl Stub {
     fn new(free_gib: u64) -> Self {
         Self {
             free: RefCell::new(free_gib * GIB),
-            steps: BTreeMap::new(),
+            steps: Vec::new(),
             holders: BTreeMap::new(),
             executed: RefCell::new(Vec::new()),
         }
     }
 
-    fn step(mut self, source: &'static str, path: &str, gib: u64) -> Self {
+    fn step(mut self, source: Source, path: &str, gib: u64) -> Self {
         let step = Step {
             source,
             action: Action::Remove(PathBuf::from(path)),
             guard: Some(PathBuf::from(path)),
             estimate: gib * GIB,
         };
-        self.steps.entry(source).or_default().push(step);
+        self.steps.push(step);
         self
     }
 }
@@ -39,8 +41,16 @@ impl Host for Stub {
     fn free(&self) -> Option<u64> {
         Some(*self.free.borrow())
     }
-    fn plan(&self, source: &str) -> Result<Vec<Step>, String> {
-        Ok(self.steps.get(source).cloned().unwrap_or_default())
+    fn plan(&self, source: Source, _stop: &dyn Fn() -> bool) -> Result<Plan, String> {
+        Ok(Plan {
+            steps: self
+                .steps
+                .iter()
+                .filter(|step| step.source == source)
+                .cloned()
+                .collect(),
+            kept: Vec::new(),
+        })
     }
     fn holder(&self, path: &Path) -> Result<Option<u32>, String> {
         self.holders.get(path).cloned().unwrap_or(Ok(None))
@@ -49,8 +59,7 @@ impl Host for Stub {
         let label = action.label();
         let gained = self
             .steps
-            .values()
-            .flatten()
+            .iter()
             .find(|step| step.action.label() == label)
             .map_or(0, |step| step.estimate);
         *self.free.borrow_mut() += gained;
@@ -74,10 +83,10 @@ fn never() -> bool {
 fn the_run_stops_once_free_space_reaches_the_target() {
     let ledger = scratch("stops").join("reclaimed.jsonl");
     let host = Stub::new(10)
-        .step("worktree-target", "/a", 4)
-        .step("worktree-target", "/b", 4)
-        .step("tmp", "/c", 4)
-        .step("tool-cache", "/d", 4);
+        .step(Source::WorktreeTarget, "/a", 4)
+        .step(Source::WorktreeTarget, "/b", 4)
+        .step(Source::Tmp, "/c", 4)
+        .step(Source::ToolCache, "/d", 4);
     let report = reclaim(&host, 16 * GIB, Effects::Write, &ledger, &never);
     assert_eq!(*host.executed.borrow(), ["/a", "/b"]);
     assert!(report.reached);
@@ -97,9 +106,9 @@ fn the_run_stops_once_free_space_reaches_the_target() {
 fn a_held_path_and_an_unanswered_probe_keep_their_targets() {
     let ledger = scratch("held").join("reclaimed.jsonl");
     let mut host = Stub::new(1)
-        .step("worktree-target", "/held", 5)
-        .step("worktree-target", "/blind", 5)
-        .step("tmp", "/free", 5);
+        .step(Source::WorktreeTarget, "/held", 5)
+        .step(Source::WorktreeTarget, "/blind", 5)
+        .step(Source::Tmp, "/free", 5);
     host.holders.insert("/held".into(), Ok(Some(42)));
     host.holders
         .insert("/blind".into(), Err("lsof exit 2".into()));
@@ -115,9 +124,9 @@ fn a_held_path_and_an_unanswered_probe_keep_their_targets() {
 fn a_dry_run_executes_nothing_and_writes_no_ledger() {
     let ledger = scratch("dry").join("reclaimed.jsonl");
     let host = Stub::new(10)
-        .step("worktree-target", "/a", 4)
-        .step("tmp", "/b", 4)
-        .step("tmp", "/c", 4);
+        .step(Source::WorktreeTarget, "/a", 4)
+        .step(Source::Tmp, "/b", 4)
+        .step(Source::Tmp, "/c", 4);
     let report = reclaim(&host, 16 * GIB, Effects::DryRun, &ledger, &never);
     assert!(host.executed.borrow().is_empty());
     assert!(!ledger.exists());
@@ -128,7 +137,7 @@ fn a_dry_run_executes_nothing_and_writes_no_ledger() {
 
 #[test]
 fn free_space_already_at_the_target_does_nothing() {
-    let host = Stub::new(30).step("tmp", "/a", 4);
+    let host = Stub::new(30).step(Source::Tmp, "/a", 4);
     let ledger = scratch("met").join("l.jsonl");
     let report = reclaim(&host, 16 * GIB, Effects::Write, &ledger, &never);
     assert!(host.executed.borrow().is_empty());
@@ -138,7 +147,7 @@ fn free_space_already_at_the_target_does_nothing() {
 
 #[test]
 fn a_target_that_cannot_be_reached_says_so_and_is_not_ok() {
-    let host = Stub::new(1).step("tmp", "/a", 2);
+    let host = Stub::new(1).step(Source::Tmp, "/a", 2);
     let ledger = scratch("short").join("l.jsonl");
     let report = reclaim(&host, 16 * GIB, Effects::Write, &ledger, &never);
     assert!(!report.reached && !report.ok());
@@ -149,17 +158,19 @@ fn a_target_that_cannot_be_reached_says_so_and_is_not_ok() {
 
 #[test]
 fn an_interrupt_ends_the_pass_between_steps() {
-    let host = Stub::new(1).step("tmp", "/a", 2).step("tmp", "/b", 2);
+    let host = Stub::new(1)
+        .step(Source::Tmp, "/a", 2)
+        .step(Source::Tmp, "/b", 2);
     let ledger = scratch("stop").join("l.jsonl");
     let report = reclaim(&host, 16 * GIB, Effects::Write, &ledger, &|| true);
     assert!(host.executed.borrow().is_empty());
-    assert!(report.notes.contains(&"interrupted".to_string()));
+    assert!(report.notes.iter().any(|note| note.contains("interrupted")));
 }
 
 #[test]
 fn only_a_gone_owner_makes_a_worktree_a_candidate() {
     let repo = scratch("board");
-    let board = serde_json::json!([{
+    let board_json = serde_json::json!([{
         "path": repo,
         "worktrees": [
             {"path": repo, "branch": "main", "owner": null},
@@ -170,10 +181,14 @@ fn only_a_gone_owner_makes_a_worktree_a_candidate() {
     }])
     .to_string();
     assert_eq!(
-        gone_worktrees(&board, &repo).expect("parse"),
+        gone_worktrees(&board_json, &repo).expect("parse"),
         [PathBuf::from("/x/gone")]
     );
     assert!(gone_worktrees("not json", &repo).is_err());
+    assert!(
+        gone_worktrees("[{\"path\": \"/elsewhere\"}]", &repo).is_err(),
+        "a document of another shape is not 'nothing to free'"
+    );
 }
 
 #[test]
@@ -207,4 +222,54 @@ fn the_real_host_removes_a_plain_entry_and_refuses_a_swapped_symlink() {
     assert!(!plain.exists());
     assert!(host.execute(&Action::Remove(link)).is_err());
     assert!(outside.join("keep").exists(), "a link is never followed");
+}
+
+fn age(path: &Path, days: u64) {
+    let old = std::time::SystemTime::now() - Duration::from_secs(days * 86_400);
+    let file = std::fs::File::open(path).expect("open");
+    file.set_modified(old).expect("set mtime");
+}
+
+fn big_file(path: &Path) {
+    let file = std::fs::File::create(path).expect("create");
+    file.set_len(TMP_MIN_BYTES).expect("len");
+    // Real blocks, so `du` sees them.
+    std::fs::write(path, vec![1u8; (TMP_MIN_BYTES + 4096) as usize]).expect("fill");
+}
+
+#[test]
+fn the_tmp_source_lists_only_aged_plain_entries_without_git() {
+    let dir = scratch("tmp-source");
+    let make = |name: &str| {
+        let entry = dir.join(name);
+        std::fs::create_dir_all(&entry).expect("entry");
+        big_file(&entry.join("blob"));
+        entry
+    };
+    let aged = make("aged");
+    let fresh_inside = make("fresh-inside");
+    let with_git = make("with-git");
+    let session = make("claude-1");
+    std::fs::create_dir_all(with_git.join(".git")).expect(".git");
+    std::os::unix::fs::symlink(&aged, dir.join("link")).expect("symlink");
+    for old in [&aged, &with_git, &session, &fresh_inside] {
+        age(&old.join("blob"), 10);
+        age(old, 10);
+    }
+    // A fresh file deep inside keeps the whole entry.
+    big_file(&fresh_inside.join("sub-blob"));
+    let mut host = RealHost::new(
+        &greenlift_core::disk::StatvfsProbe,
+        vec![dir.clone()],
+        Vec::new(),
+        dir.clone(),
+        &super::super::reap::Real,
+    );
+    host.tmp_roots = vec![dir.clone()];
+    let plan = host.plan(Source::Tmp, &never).expect("plan");
+    let listed: Vec<_> = plan.steps.iter().map(|step| step.action.label()).collect();
+    assert_eq!(
+        listed,
+        [super::super::reap::canonical(&aged).display().to_string()]
+    );
 }

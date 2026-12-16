@@ -14,7 +14,8 @@ use greenlift_programme::programme::Effects;
 use super::super::ctx::out_line;
 use super::{default_root, programme_error, CliError, CliOutcome, Format};
 
-/// The whole pass gives up after this long; the tick goes on.
+/// The pass stops listing and starting steps after this long; a step
+/// already running (a cleaner, a `du`) still ends within its own wall.
 const BUDGET: Duration = Duration::from_secs(300);
 
 pub(crate) struct ReclaimArgs<'a> {
@@ -26,9 +27,9 @@ pub(crate) struct ReclaimArgs<'a> {
 /// One pass under `reclaim.lock`; `Ok(None)` when another run holds it.
 fn pass(root: Option<&Path>, effects: Effects, floor: u64) -> Result<Option<Report>, CliError> {
     let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
-    let home = PathBuf::from(std::env::var_os("HOME").ok_or_else(|| CliError::Usage {
-        detail: "HOME is not set".into(),
-    })?);
+    let home = PathBuf::from(
+        std::env::var_os("HOME").ok_or_else(|| io_error("HOME is not set; set HOME"))?,
+    );
     let gate = &greenlift_programme::programme::gitgate::Gate::for_open_files();
     let root = match root {
         Some(root) => root.to_path_buf(),
@@ -96,12 +97,7 @@ pub(crate) fn reclaim_command(args: &ReclaimArgs<'_>) -> Result<CliOutcome, CliE
             }
         }
     }
-    for entry in &report.entries {
-        if let reclaim::Outcome::Failed(why) | reclaim::Outcome::Unknown(why) = &entry.outcome {
-            eprintln!("{}: {why}", entry.label);
-        }
-    }
-    Ok(if report.reached {
+    Ok(if report.ok() {
         CliOutcome::Accepted
     } else {
         CliOutcome::OperationalFailure
@@ -113,18 +109,26 @@ pub(crate) fn reclaim_command(args: &ReclaimArgs<'_>) -> Result<CliOutcome, CliE
 pub(crate) fn reclaim_for_tick(root: Option<&Path>, floor: u64) {
     eprintln!("relais: disk under the floor; reclaiming regenerable space");
     match pass(root, Effects::Write, floor) {
-        Ok(Some(report)) => eprintln!(
-            "relais: reclaim freed {}, free now {} ({}; ledger orchestrator/reclaimed.jsonl)",
-            disk_floor::human(report.freed()),
-            report
-                .free_after
-                .map_or("unknown".into(), disk_floor::human),
-            if report.reached {
-                "target reached"
-            } else {
-                "still below target"
-            },
-        ),
+        Ok(Some(report)) => {
+            let ledger = greenlift_core::paths::state_dir()
+                .map(|state| reclaim::ledger_path(&state).display().to_string())
+                .unwrap_or_else(|_| "reclaimed.jsonl".into());
+            eprintln!(
+                "relais: reclaim freed {}, free now {} ({}; ledger {ledger})",
+                disk_floor::human(report.freed()),
+                report
+                    .free_after
+                    .map_or("unknown".into(), disk_floor::human),
+                if report.reached {
+                    "target reached"
+                } else {
+                    "still below target"
+                },
+            );
+            for note in &report.notes {
+                eprintln!("relais: reclaim: {note}");
+            }
+        }
         Ok(None) => eprintln!("relais: reclaim skipped: reclaim.lock held"),
         Err(error) => eprintln!("relais: reclaim failed: {error}"),
     }

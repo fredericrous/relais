@@ -21,8 +21,29 @@ use super::reap::{Out, Runner};
 use super::Effects;
 use greenlift_core::disk::{volumes, DiskProbe};
 
-/// The sources, in the order of their expected yield on this machine.
-pub const SOURCES: [&str; 3] = ["worktree-target", "tool-cache", "tmp"];
+/// Where regenerable space comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    /// `target/` of linked worktrees whose owner is gone.
+    WorktreeTarget,
+    /// Each tool's own cache cleaner.
+    ToolCache,
+    /// Aged entries of the temp directories.
+    Tmp,
+}
+
+impl Source {
+    /// In the order of their measured yield on this machine.
+    pub const ALL: [Source; 3] = [Source::WorktreeTarget, Source::ToolCache, Source::Tmp];
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Source::WorktreeTarget => "worktree-target",
+            Source::ToolCache => "tool-cache",
+            Source::Tmp => "tmp",
+        }
+    }
+}
 
 /// A tmp entry smaller than this frees nothing worth a walk and a removal.
 pub const TMP_MIN_BYTES: u64 = 64 * 1024 * 1024;
@@ -60,7 +81,7 @@ impl Action {
 /// One thing a source offers to free.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Step {
-    pub source: &'static str,
+    pub source: Source,
     pub action: Action,
     /// The path whose holders (a cwd, an open file) keep the step.
     pub guard: Option<PathBuf>,
@@ -68,12 +89,33 @@ pub struct Step {
     pub estimate: u64,
 }
 
+/// What one source offers: steps to run, and candidates kept unlisted.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Plan {
+    pub steps: Vec<Step>,
+    /// A candidate a probe could not clear: reported `kept:unknown`.
+    pub kept: Vec<Entry>,
+}
+
+impl Plan {
+    fn unknown(&mut self, source: Source, label: String, why: String) {
+        self.kept.push(Entry {
+            source,
+            label,
+            estimate: 0,
+            outcome: Outcome::Unknown(why),
+        });
+    }
+}
+
 /// What the engine needs from the machine.
 pub trait Host {
     /// Free bytes on the tightest watched volume.
     fn free(&self) -> Option<u64>;
-    /// The steps of one source; `Err` when the source cannot be listed.
-    fn plan(&self, source: &str) -> Result<Vec<Step>, String>;
+    /// The steps of one source, and the candidates it kept for a reason;
+    /// `Err` when the source cannot be listed at all. `stop` turns true
+    /// when the pass is over (interrupt or budget): listing ends early.
+    fn plan(&self, source: Source, stop: &dyn Fn() -> bool) -> Result<Plan, String>;
     /// A pid holding `path` (a cwd or an open file), none, or why not known.
     fn holder(&self, path: &Path) -> Result<Option<u32>, String>;
     /// Does the step.
@@ -91,6 +133,23 @@ pub enum Outcome {
 }
 
 impl Outcome {
+    /// Bytes this outcome freed.
+    pub fn freed_bytes(&self) -> u64 {
+        match self {
+            Outcome::Removed(bytes) => *bytes,
+            Outcome::WouldFree | Outcome::Busy(_) | Outcome::Unknown(_) | Outcome::Failed(_) => 0,
+        }
+    }
+
+    /// Why a step was kept or failed, for a person or a program.
+    pub fn reason(&self) -> Option<String> {
+        match self {
+            Outcome::Busy(pid) => Some(format!("pid {pid} holds it")),
+            Outcome::Unknown(why) | Outcome::Failed(why) => Some(why.clone()),
+            Outcome::Removed(_) | Outcome::WouldFree => None,
+        }
+    }
+
     pub fn word(&self) -> &'static str {
         match self {
             Outcome::Removed(_) => "removed",
@@ -105,7 +164,7 @@ impl Outcome {
 /// One line of the report.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
-    pub source: &'static str,
+    pub source: Source,
     pub label: String,
     pub estimate: u64,
     pub outcome: Outcome,
@@ -115,16 +174,18 @@ impl Entry {
     pub fn line(&self) -> String {
         let bytes = match &self.outcome {
             Outcome::Removed(freed) => *freed,
-            _ => self.estimate,
+            Outcome::WouldFree | Outcome::Busy(_) | Outcome::Unknown(_) | Outcome::Failed(_) => {
+                self.estimate
+            }
         };
         let why = match &self.outcome {
             Outcome::Busy(pid) => format!(" (pid {pid})"),
             Outcome::Unknown(why) | Outcome::Failed(why) => format!(" ({why})"),
-            _ => String::new(),
+            Outcome::Removed(_) | Outcome::WouldFree => String::new(),
         };
         format!(
             "{} {} {} {}{why}",
-            self.source,
+            self.source.word(),
             self.label,
             super::disk_floor::human(bytes),
             self.outcome.word()
@@ -148,10 +209,7 @@ impl Report {
     pub fn freed(&self) -> u64 {
         self.entries
             .iter()
-            .map(|entry| match entry.outcome {
-                Outcome::Removed(bytes) => bytes,
-                _ => 0,
-            })
+            .map(|entry| entry.outcome.freed_bytes())
             .sum()
     }
 
@@ -182,11 +240,12 @@ impl Report {
             .iter()
             .map(|entry| {
                 json!({
-                    "source": entry.source,
+                    "source": entry.source.word(),
                     "target": entry.label,
                     "estimate_bytes": entry.estimate,
                     "outcome": entry.outcome.word(),
-                    "freed_bytes": match entry.outcome { Outcome::Removed(b) => b, _ => 0 },
+                    "reason": entry.outcome.reason(),
+                    "freed_bytes": entry.outcome.freed_bytes(),
                 })
             })
             .collect();
@@ -197,6 +256,7 @@ impl Report {
             "free_bytes": self.free_after,
             "target_bytes": self.target,
             "reached_target": self.reached,
+            "notes": self.notes,
         })
     }
 
@@ -246,8 +306,12 @@ impl Report {
                 String::new()
             } else {
                 format!(
-                    "; still below target: free {now}, need {}; try 'relais programme reclaim --dry-run'",
-                    human(self.target)
+                    "; still below target: free {now}, need {}; {} kept, free space by hand or lower RELAIS_DISK_FLOOR_GIB",
+                    human(self.target),
+                    self.entries
+                        .iter()
+                        .filter(|entry| entry.outcome.freed_bytes() == 0 && entry.outcome != Outcome::WouldFree)
+                        .count()
                 )
             }
         ));
@@ -272,46 +336,72 @@ fn append(file: &Path, record: &serde_json::Value) -> std::io::Result<()> {
     handle.write_all(format!("{record}\n").as_bytes())
 }
 
+/// How one executed step ended, and a ledger trouble to report.
+struct Executed {
+    outcome: Outcome,
+    ledger_note: Option<String>,
+}
+
 /// Runs one step: intent line, the action, done line.
-fn execute(host: &dyn Host, step: &Step, ledger: &Path, notes: &mut Vec<String>) -> Outcome {
+fn execute(host: &dyn Host, step: &Step, ledger: &Path) -> Executed {
     let label = step.action.label();
-    let before = host.free().unwrap_or(0);
+    let before = host.free();
     let intent = json!({
         "at": super::orchestrator::now_rfc3339(),
         "phase": "intent",
-        "source": step.source,
+        "source": step.source.word(),
         "target": label,
         "estimate_bytes": step.estimate,
     });
     if let Err(error) = append(ledger, &intent) {
-        return Outcome::Failed(format!("ledger: {error}"));
+        return Executed {
+            outcome: Outcome::Failed(format!("ledger: {error}")),
+            ledger_note: None,
+        };
     }
+    let outcome_line = |phase: &str, freed: Option<u64>, why: Option<&str>| {
+        json!({
+            "at": super::orchestrator::now_rfc3339(),
+            "phase": phase,
+            "source": step.source.word(),
+            "target": label,
+            "freed_bytes": freed,
+            "estimate_bytes": step.estimate,
+            "error": why,
+        })
+    };
     if let Err(why) = host.execute(&step.action) {
-        return Outcome::Failed(why);
+        let ledger_note = append(ledger, &outcome_line("failed", None, Some(&why)))
+            .err()
+            .map(|error| format!("ledger: {error}"));
+        return Executed {
+            outcome: Outcome::Failed(why),
+            ledger_note,
+        };
     }
-    let freed = host.free().unwrap_or(before).saturating_sub(before);
-    let done = json!({
-        "at": super::orchestrator::now_rfc3339(),
-        "phase": "done",
-        "source": step.source,
-        "target": label,
-        "freed_bytes": freed,
-        "estimate_bytes": step.estimate,
-    });
-    if let Err(error) = append(ledger, &done) {
-        notes.push(format!("ledger: {error}"));
+    // A reading that failed before or after leaves the freed figure unknown:
+    // never the whole free space.
+    let freed = match (before, host.free()) {
+        (Some(before), Some(after)) => after.saturating_sub(before),
+        (None, _) | (_, None) => 0,
+    };
+    let ledger_note = append(ledger, &outcome_line("done", Some(freed), None))
+        .err()
+        .map(|error| format!("ledger: {error}"));
+    Executed {
+        outcome: Outcome::Removed(freed),
+        ledger_note,
     }
-    Outcome::Removed(freed)
 }
 
 /// One pass. `ledger` is where the real steps are written (ignored in a dry
-/// run); `interrupted` ends the pass between two steps.
+/// run); `stop` ends the pass between two steps and inside a listing.
 pub fn reclaim(
     host: &dyn Host,
     target: u64,
     effects: Effects,
     ledger: &Path,
-    interrupted: &dyn Fn() -> bool,
+    stop: &dyn Fn() -> bool,
 ) -> Report {
     let mut report = Report {
         target,
@@ -322,39 +412,40 @@ pub fn reclaim(
         report.notes.push("free space could not be read".into());
         return report;
     };
-    // In a dry run nothing is freed: the estimates stand in for the reading.
-    let mut simulated = 0u64;
-    let now = |simulated: u64| host.free().unwrap_or(start).saturating_add(simulated);
     report.free_after = Some(start);
     if start >= target {
         report.reached = true;
         return report;
     }
-    'sources: for source in SOURCES {
-        let steps = match host.plan(source) {
-            Ok(steps) => steps,
+    // In a dry run nothing is freed: the estimates stand in for the reading.
+    let mut simulated = 0u64;
+    let mut last_good = start;
+    'sources: for source in Source::ALL {
+        let plan = match host.plan(source, stop) {
+            Ok(plan) => plan,
             Err(why) => {
-                report.notes.push(format!("{source}: {why}"));
+                report.notes.push(format!("{}: {why}", source.word()));
                 continue;
             }
         };
-        for step in steps {
-            if interrupted() {
-                report.notes.push("interrupted".into());
+        report.entries.extend(plan.kept);
+        for step in plan.steps {
+            if stop() {
+                report.notes.push("interrupted or out of time".into());
                 break 'sources;
             }
             let current = if effects == Effects::DryRun {
                 start.saturating_add(simulated)
             } else {
-                now(0)
+                last_good = host.free().unwrap_or(last_good);
+                last_good
             };
             if current >= target {
                 break 'sources;
             }
-            let label = step.action.label();
             let mut entry = Entry {
                 source: step.source,
-                label: label.clone(),
+                label: step.action.label(),
                 estimate: step.estimate,
                 outcome: Outcome::WouldFree,
             };
@@ -362,21 +453,24 @@ pub fn reclaim(
                 Some(guard) => host.holder(guard),
                 None => Ok(None),
             };
-            match held {
-                Ok(Some(pid)) => entry.outcome = Outcome::Busy(pid),
-                Err(why) => entry.outcome = Outcome::Unknown(why),
-                Ok(None) if effects == Effects::DryRun => {
+            match (held, effects) {
+                (Ok(Some(pid)), _) => entry.outcome = Outcome::Busy(pid),
+                (Err(why), _) => entry.outcome = Outcome::Unknown(why),
+                (Ok(None), Effects::DryRun) => {
                     simulated = simulated.saturating_add(step.estimate);
                 }
-                Ok(None) => entry.outcome = execute(host, &step, ledger, &mut report.notes),
+                (Ok(None), Effects::Write) => {
+                    let done = execute(host, &step, ledger);
+                    entry.outcome = done.outcome;
+                    report.notes.extend(done.ledger_note);
+                }
             }
             report.entries.push(entry);
         }
     }
-    let end = if effects == Effects::DryRun {
-        start.saturating_add(simulated)
-    } else {
-        host.free().unwrap_or(start)
+    let end = match effects {
+        Effects::DryRun => start.saturating_add(simulated),
+        Effects::Write => host.free().unwrap_or(last_good),
     };
     report.free_after = Some(end);
     report.reached = end >= target;
@@ -427,18 +521,15 @@ impl<'a> RealHost<'a> {
         self.runner.run(program, args, &self.home, wall)
     }
 
-    /// `du -sk`, in bytes; 0 when it cannot say.
-    fn size(&self, path: &Path) -> u64 {
+    /// `du -sk`, in bytes; `None` when it cannot say.
+    fn size(&self, path: &Path) -> Option<u64> {
         let text = path.to_string_lossy();
-        match self.run("du", &["-sk", &text], DU_WALL) {
-            Ok(out) if out.code == 0 => out
-                .stdout
-                .split_whitespace()
-                .next()
-                .and_then(|kib| kib.parse::<u64>().ok())
-                .map_or(0, |kib| kib * 1024),
-            _ => 0,
+        let out = self.run("du", &["-sk", &text], DU_WALL).ok()?;
+        if out.code != 0 {
+            return None;
         }
+        let kib = out.stdout.split_whitespace().next()?.parse::<u64>().ok()?;
+        Some(kib.saturating_mul(1024))
     }
 
     /// Whether anything under `path` changed within `find_args` (a `-mtime`
@@ -457,23 +548,28 @@ impl<'a> RealHost<'a> {
         Ok(!out.stdout.trim().is_empty())
     }
 
+    /// The worktrees `git worktree list` knows in `repo`, main first.
+    fn worktrees_of(&self, repo: &Path) -> Result<Vec<super::reap::Worktree>, String> {
+        let out = self
+            .runner
+            .run(
+                "git",
+                &["worktree", "list", "--porcelain"],
+                repo,
+                PROBE_WALL,
+            )
+            .map_err(|cause| format!("git worktree list: {cause}"))?;
+        if out.code != 0 {
+            return Err(format!("git worktree list exit {}", out.code));
+        }
+        Ok(super::reap::parse_worktrees(&out.stdout))
+    }
+
     fn registered_worktrees(&self) -> Result<Vec<PathBuf>, String> {
         let mut found = Vec::new();
         for repo in &self.repos {
-            let out = self
-                .runner
-                .run(
-                    "git",
-                    &["worktree", "list", "--porcelain"],
-                    repo,
-                    PROBE_WALL,
-                )
-                .map_err(|cause| format!("git worktree list: {cause}"))?;
-            if out.code != 0 {
-                return Err(format!("git worktree list exit {}", out.code));
-            }
             found.extend(
-                super::reap::parse_worktrees(&out.stdout)
+                self.worktrees_of(repo)?
                     .into_iter()
                     .map(|wt| super::reap::canonical(&wt.path)),
             );
@@ -481,70 +577,77 @@ impl<'a> RealHost<'a> {
         Ok(found)
     }
 
-    fn worktree_targets(&self) -> Result<Vec<Step>, String> {
-        let mut steps = Vec::new();
-        for repo in &self.repos {
-            // The board is slow: ask it only for a repository that has a
-            // linked worktree holding a build directory.
-            let listed = self
-                .runner
-                .run(
-                    "git",
-                    &["worktree", "list", "--porcelain"],
-                    repo,
-                    PROBE_WALL,
-                )
-                .map_err(|cause| format!("git worktree list: {cause}"))?;
-            if listed.code != 0 {
-                return Err(format!("git worktree list exit {}", listed.code));
-            }
-            let has_build = super::reap::parse_worktrees(&listed.stdout)
-                .iter()
-                .skip(1)
-                .any(|wt| wt.path.join("target").is_dir() && wt.path.join("Cargo.toml").is_file());
-            if !has_build {
+    /// The `target/` of a gone worktree of `repo`, as steps; a candidate a
+    /// probe cannot clear goes to `plan.kept`.
+    fn targets_of(&self, repo: &Path, plan: &mut Plan) -> Result<(), String> {
+        // The board is slow: ask it only for a repository that has a linked
+        // worktree holding a build directory.
+        let has_build = self
+            .worktrees_of(repo)?
+            .iter()
+            .skip(1)
+            .any(|wt| wt.path.join("target").is_dir() && wt.path.join("Cargo.toml").is_file());
+        if !has_build {
+            return Ok(());
+        }
+        let out = self
+            .runner
+            .run("greenbelay", &["board", "--json"], repo, BOARD_WALL)
+            .map_err(|cause| format!("greenbelay board: {cause}"))?;
+        if out.code != 0 {
+            return Err(format!("greenbelay board exit {}", out.code));
+        }
+        for worktree in gone_worktrees(&out.stdout, repo)? {
+            let target = worktree.join("target");
+            let plain = std::fs::symlink_metadata(&target).is_ok_and(|meta| meta.is_dir());
+            if !plain || !worktree.join("Cargo.toml").is_file() {
                 continue;
             }
-            let out = self
-                .runner
-                .run("greenbelay", &["board", "--json"], repo, BOARD_WALL)
-                .map_err(|cause| format!("greenbelay board: {cause}"))?;
-            if out.code != 0 {
-                return Err(format!("greenbelay board exit {}", out.code));
-            }
-            for worktree in gone_worktrees(&out.stdout, repo)? {
-                let target = worktree.join("target");
-                let plain = std::fs::symlink_metadata(&target)
-                    .map(|meta| meta.is_dir())
-                    .unwrap_or(false);
-                if !plain || !worktree.join("Cargo.toml").is_file() {
-                    continue;
-                }
-                match self.recent(&target, &["-mmin", &format!("-{TARGET_IDLE_MINUTES}")]) {
-                    Ok(false) => {}
-                    Ok(true) | Err(_) => continue,
-                }
-                steps.push(Step {
-                    source: "worktree-target",
-                    estimate: self.size(&target),
+            match self.recent(&target, &["-mmin", &format!("-{TARGET_IDLE_MINUTES}")]) {
+                Ok(false) => plan.steps.push(Step {
+                    source: Source::WorktreeTarget,
+                    estimate: self.size(&target).unwrap_or(0),
                     action: Action::Remove(target),
                     guard: Some(worktree),
-                });
+                }),
+                Ok(true) => {}
+                Err(why) => plan.unknown(Source::WorktreeTarget, target.display().to_string(), why),
             }
         }
-        steps.sort_by(|a, b| b.estimate.cmp(&a.estimate));
-        Ok(steps)
+        Ok(())
     }
 
-    fn tmp_entries(&self) -> Result<Vec<Step>, String> {
+    fn worktree_targets(&self, stop: &dyn Fn() -> bool) -> Plan {
+        let mut plan = Plan::default();
+        for repo in &self.repos {
+            if stop() {
+                break;
+            }
+            // One repository's failure keeps its candidates, not the others'.
+            if let Err(why) = self.targets_of(repo, &mut plan) {
+                plan.unknown(Source::WorktreeTarget, repo.display().to_string(), why);
+            }
+        }
+        plan.steps.sort_by(|a, b| b.estimate.cmp(&a.estimate));
+        plan
+    }
+
+    /// Whether `path` holds a `.git` within four levels; a failed probe
+    /// reads as yes.
+    fn holds_git(&self, path: &Path) -> bool {
+        let text = path.to_string_lossy();
+        let args = [&*text, "-maxdepth", "4", "-name", ".git", "-print", "-quit"];
+        self.run("find", &args, PROBE_WALL)
+            .map_or(true, |out| out.code != 0 || !out.stdout.trim().is_empty())
+    }
+
+    /// The aged candidates of the temp roots that pass the cheap checks,
+    /// oldest first.
+    fn tmp_candidates(&self, mine: u32, worktrees: &[PathBuf]) -> Vec<PathBuf> {
         use std::os::unix::fs::MetadataExt;
-        let mine = std::fs::metadata(&self.home)
-            .map_err(|cause| format!("{}: {cause}", self.home.display()))?
-            .uid();
-        let worktrees = self.registered_worktrees()?;
         let mut seen = std::collections::BTreeSet::new();
-        let mut steps = Vec::new();
         let mut cheap: Vec<(Option<std::time::SystemTime>, PathBuf)> = Vec::new();
+        let min_age = Duration::from_secs(u64::from(TMP_MIN_AGE_DAYS) * 86_400);
         for root in &self.tmp_roots {
             let root = super::reap::canonical(root);
             if !seen.insert(root.clone()) {
@@ -558,103 +661,135 @@ impl<'a> RealHost<'a> {
                 let Ok(meta) = std::fs::symlink_metadata(&path) else {
                     continue;
                 };
-                let aged = meta.modified().is_ok_and(|at| {
-                    at.elapsed().is_ok_and(|age| {
-                        age > Duration::from_secs(u64::from(TMP_MIN_AGE_DAYS) * 86_400)
-                    })
-                });
-                if !tmp_name_ok(&entry.file_name().to_string_lossy())
-                    || !(meta.is_dir() || meta.is_file())
-                    || meta.uid() != mine
-                    || !aged
-                    || worktrees
-                        .iter()
-                        .any(|wt| wt.starts_with(&path) || path.starts_with(wt))
+                let aged = meta
+                    .modified()
+                    .is_ok_and(|at| at.elapsed().is_ok_and(|age| age > min_age));
+                let overlaps_worktree = worktrees
+                    .iter()
+                    .any(|wt| wt.starts_with(&path) || path.starts_with(wt));
+                if tmp_name_ok(&entry.file_name().to_string_lossy())
+                    && (meta.is_dir() || meta.is_file())
+                    && meta.uid() == mine
+                    && aged
+                    && !overlaps_worktree
                 {
-                    continue;
+                    cheap.push((meta.modified().ok(), path));
                 }
-                cheap.push((meta.modified().ok(), path));
             }
         }
         // Oldest first, a bounded number: each needs a walk.
         cheap.sort();
-        for (_, path) in cheap.into_iter().take(TMP_EXAMINED) {
-            let has_git = self
-                .run(
-                    "find",
-                    &[
-                        &path.to_string_lossy(),
-                        "-maxdepth",
-                        "4",
-                        "-name",
-                        ".git",
-                        "-print",
-                        "-quit",
-                    ],
-                    PROBE_WALL,
-                )
-                .map(|out| out.code != 0 || !out.stdout.trim().is_empty())
-                .unwrap_or(true);
-            if has_git {
+        cheap
+            .into_iter()
+            .take(TMP_EXAMINED)
+            .map(|(_, path)| path)
+            .collect()
+    }
+
+    fn tmp_entries(&self, stop: &dyn Fn() -> bool) -> Result<Plan, String> {
+        use std::os::unix::fs::MetadataExt;
+        let mine = std::fs::metadata(&self.home)
+            .map_err(|cause| format!("{}: {cause}", self.home.display()))?
+            .uid();
+        let worktrees = self.registered_worktrees()?;
+        let mut plan = Plan::default();
+        for path in self.tmp_candidates(mine, &worktrees) {
+            if stop() {
+                break;
+            }
+            let label = path.display().to_string();
+            if self.holds_git(&path) {
                 continue;
             }
             match self.recent(&path, &["-mtime", &format!("-{TMP_MIN_AGE_DAYS}")]) {
                 Ok(false) => {}
-                Ok(true) | Err(_) => continue,
+                Ok(true) => continue,
+                Err(why) => {
+                    plan.unknown(Source::Tmp, label, why);
+                    continue;
+                }
             }
-            let estimate = self.size(&path);
-            if estimate < TMP_MIN_BYTES {
-                continue;
+            match self.size(&path) {
+                Some(estimate) if estimate >= TMP_MIN_BYTES => plan.steps.push(Step {
+                    source: Source::Tmp,
+                    estimate,
+                    guard: Some(path.clone()),
+                    action: Action::Remove(path),
+                }),
+                Some(_) => {}
+                None => plan.unknown(Source::Tmp, label, "du could not size it".into()),
             }
-            steps.push(Step {
-                source: "tmp",
-                estimate,
-                guard: Some(path.clone()),
-                action: Action::Remove(path),
-            });
         }
-        steps.sort_by(|a, b| b.estimate.cmp(&a.estimate));
-        Ok(steps)
+        plan.steps.sort_by(|a, b| b.estimate.cmp(&a.estimate));
+        Ok(plan)
     }
 
-    fn tool_caches(&self) -> Vec<Step> {
-        let h = |rel: &str| self.home.join(rel);
+    /// Whether a process named `tool` runs: a cleaner never meets its own
+    /// tool mid-run. `None` when `pgrep` could not answer.
+    fn tool_running(&self, tool: &str) -> Option<bool> {
+        let out = self.run("pgrep", &["-x", tool], PROBE_WALL).ok()?;
+        match out.code {
+            0 => Some(true),
+            1 => Some(false),
+            _ => None,
+        }
+    }
+
+    fn tool_caches(&self) -> Plan {
+        let in_home = |rel: &str| self.home.join(rel);
         let tools: [(&str, &[&str], PathBuf); 6] = [
             (
                 "cargo-cache",
                 &["cargo", "cache", "--autoclean"],
-                h(".cargo/registry"),
+                in_home(".cargo/registry"),
             ),
-            ("npm", &["npm", "cache", "clean", "--force"], h(".npm")),
+            (
+                "npm",
+                &["npm", "cache", "clean", "--force"],
+                in_home(".npm"),
+            ),
             (
                 "go",
                 &["go", "clean", "-cache"],
-                h("Library/Caches/go-build"),
+                in_home("Library/Caches/go-build"),
             ),
-            ("uv", &["uv", "cache", "prune"], h(".cache/uv")),
+            ("uv", &["uv", "cache", "prune"], in_home(".cache/uv")),
             (
                 "brew",
                 &["brew", "cleanup", "-s"],
-                h("Library/Caches/Homebrew"),
+                in_home("Library/Caches/Homebrew"),
             ),
             (
                 "pnpm",
                 &["pnpm", "store", "prune"],
-                h(".local/share/pnpm/store"),
+                in_home(".local/share/pnpm/store"),
             ),
         ];
-        let mut steps: Vec<Step> = tools
-            .into_iter()
-            .filter(|(binary, _, _)| on_path(binary))
-            .map(|(_, argv, dir)| Step {
-                source: "tool-cache",
-                estimate: self.size(&dir),
-                action: Action::Command(argv.iter().map(ToString::to_string).collect()),
-                guard: None,
-            })
-            .collect();
-        steps.sort_by(|a, b| b.estimate.cmp(&a.estimate));
-        steps
+        let mut plan = Plan::default();
+        for (binary, argv, dir) in tools {
+            if !on_path(binary) {
+                continue;
+            }
+            let tool = argv[0];
+            let action = Action::Command(argv.iter().map(ToString::to_string).collect());
+            match self.tool_running(tool) {
+                Some(false) => plan.steps.push(Step {
+                    source: Source::ToolCache,
+                    estimate: self.size(&dir).unwrap_or(0),
+                    action,
+                    guard: None,
+                }),
+                Some(true) => plan.kept.push(Entry {
+                    source: Source::ToolCache,
+                    label: action.label(),
+                    estimate: 0,
+                    outcome: Outcome::Unknown(format!("{tool} is running")),
+                }),
+                None => plan.unknown(Source::ToolCache, action.label(), "pgrep failed".into()),
+            }
+        }
+        plan.steps.sort_by(|a, b| b.estimate.cmp(&a.estimate));
+        plan
     }
 }
 
@@ -666,12 +801,11 @@ impl Host for RealHost<'_> {
             .min()
     }
 
-    fn plan(&self, source: &str) -> Result<Vec<Step>, String> {
+    fn plan(&self, source: Source, stop: &dyn Fn() -> bool) -> Result<Plan, String> {
         match source {
-            "worktree-target" => self.worktree_targets(),
-            "tmp" => self.tmp_entries(),
-            "tool-cache" => Ok(self.tool_caches()),
-            other => Err(format!("unknown source {other}")),
+            Source::WorktreeTarget => Ok(self.worktree_targets(stop)),
+            Source::Tmp => self.tmp_entries(stop),
+            Source::ToolCache => Ok(self.tool_caches()),
         }
     }
 
@@ -691,12 +825,15 @@ impl Host for RealHost<'_> {
         let out = self
             .run("lsof", &args, PROBE_WALL)
             .map_err(|cause| format!("lsof: {cause}"))?;
-        match (out.code, out.stdout.lines().next()) {
-            (_, Some(pid)) if pid.trim().parse::<u32>().is_ok() => {
-                Ok(pid.trim().parse::<u32>().ok())
-            }
-            (1, None) if out.stderr.trim().is_empty() => Ok(None),
-            (code, _) => Err(format!("lsof exit {code}")),
+        let first = out
+            .stdout
+            .lines()
+            .next()
+            .and_then(|line| line.trim().parse::<u32>().ok());
+        match (first, out.code) {
+            (Some(pid), _) => Ok(Some(pid)),
+            (None, 1) if out.stderr.trim().is_empty() => Ok(None),
+            (None, code) => Err(format!("lsof exit {code}")),
         }
     }
 
@@ -718,8 +855,11 @@ impl Host for RealHost<'_> {
                 removed.map_err(|cause| format!("{}: {cause}", path.display()))
             }
             Action::Command(argv) => {
-                let args: Vec<&str> = argv.iter().skip(1).map(String::as_str).collect();
-                let out = self.run(&argv[0], &args, CLEANER_WALL)?;
+                let Some((program, rest)) = argv.split_first() else {
+                    return Err("empty command".into());
+                };
+                let args: Vec<&str> = rest.iter().map(String::as_str).collect();
+                let out = self.run(program, &args, CLEANER_WALL)?;
                 if out.code == 0 {
                     Ok(())
                 } else {
@@ -741,41 +881,41 @@ fn on_path(binary: &str) -> bool {
 }
 
 /// The linked worktrees of `repo` whose owner reads `gone` in the output of
-/// `greenbelay board --json`.
+/// `greenbelay board --json`. A document of another shape is an error: a
+/// renamed key must not read as "nothing to free".
 pub fn gone_worktrees(board: &str, repo: &Path) -> Result<Vec<PathBuf>, String> {
-    let value: serde_json::Value =
+    let document: serde_json::Value =
         serde_json::from_str(board).map_err(|cause| format!("board json: {cause}"))?;
     let here = super::reap::canonical(repo);
-    let boards = match &value {
-        serde_json::Value::Array(rows) => rows.clone(),
-        other => vec![other.clone()],
+    let boards = match &document {
+        serde_json::Value::Array(rows) => rows.as_slice(),
+        other => std::slice::from_ref(other),
+    };
+    let ours = boards.iter().find(|entry| {
+        entry
+            .get("path")
+            .and_then(|path| path.as_str())
+            .is_some_and(|path| super::reap::canonical(Path::new(path)) == here)
+    });
+    let Some(worktrees) = ours
+        .and_then(|entry| entry.get("worktrees"))
+        .and_then(|list| list.as_array())
+    else {
+        return Err("board json: no worktrees for this repository".into());
     };
     let mut found = Vec::new();
-    for entry in boards {
-        let Some(path) = entry.get("path").and_then(|p| p.as_str()) else {
+    for worktree in worktrees {
+        let Some(path) = worktree.get("path").and_then(|path| path.as_str()) else {
             continue;
         };
-        if super::reap::canonical(Path::new(path)) != here {
-            continue;
-        }
-        for worktree in entry
-            .get("worktrees")
-            .and_then(|w| w.as_array())
-            .into_iter()
-            .flatten()
-        {
-            let Some(wt_path) = worktree.get("path").and_then(|p| p.as_str()) else {
-                continue;
-            };
-            let gone = worktree
-                .get("owner")
-                .and_then(|owner| owner.get("state"))
-                .and_then(|state| state.as_str())
-                == Some("gone");
-            let wt_path = PathBuf::from(wt_path);
-            if gone && super::reap::canonical(&wt_path) != here {
-                found.push(wt_path);
-            }
+        let gone = worktree
+            .get("owner")
+            .and_then(|owner| owner.get("state"))
+            .and_then(|state| state.as_str())
+            == Some("gone");
+        let path = PathBuf::from(path);
+        if gone && super::reap::canonical(&path) != here {
+            found.push(path);
         }
     }
     Ok(found)
