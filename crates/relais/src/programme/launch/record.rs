@@ -580,21 +580,17 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_session_id_in_a_running_argv_reads_as_running_then_gone() {
-        // `sh -c <script> <id>`: the id is the shell's `$0`, so it is in argv.
+        // `sh -c <script> <id>`: the id is the shell's `$0`, so it is in argv; the
+        // trailing `:` keeps the shell from exec-ing `sleep` in its place.
         let id = "5e55107a-0000-4000-8000-00000000f065";
         let mut child = std::process::Command::new("sh")
-            .args(["-c", "sleep 30", id])
+            .args(["-c", "sleep 30; :", id])
             .spawn()
             .expect("spawn sh");
         let seen = session_in_argv(id);
         let _ = child.kill(); // the test's own child
         let _ = child.wait(); // reaping only
-        if !seen {
-            // A sandbox that hides other processes from `pgrep` answers
-            // "no match" for a live child: nothing to assert there.
-            eprintln!("pgrep cannot see a running child here: skipped");
-            return;
-        }
+        assert!(seen, "a running argv holding the id reads as running");
         assert!(!session_in_argv(id), "after it is reaped nothing holds it");
         assert!(!session_in_argv("not a session id!"));
     }

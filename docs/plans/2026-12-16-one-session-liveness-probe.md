@@ -46,7 +46,7 @@ No change to `watch` verdicts, no greenbelay change, no new ADR.
 ## Outcome
 
 `cargo test -p greenlift-core --lib procs`: 28 passed. `cargo test -p relais
---lib programme`: 421 passed before the added test; the diff changes no line
-of `watch.rs` or `crates/relais/tests`. `cargo clippy --all-targets`: clean.
-The new `session_in_argv` test skips where a sandbox hides processes from
-`pgrep` (as this one does).
+--lib programme` on the final tree: 422 passed, the added `session_in_argv`
+test asserting (a `sh -c "sleep 30; :" <id>` child is found, then gone once
+reaped); the diff changes no line of `watch.rs` or `crates/relais/tests`.
+`cargo clippy --all-targets`: clean.
