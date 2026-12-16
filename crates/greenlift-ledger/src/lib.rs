@@ -65,7 +65,7 @@ pub use learning::{
     LearningAction, LearningCycleFinish, LearningCycleRow, LearningSource, LearningVerdict, LiveRun,
 };
 pub use outcomes::{RevertCandidate, RevertedReport, StoredOutcome};
-pub use placement::{Place, Placement, ReasonCode};
+pub use placement::{OnBusy, Place, Placement, PreviousPlace, ReasonCode};
 pub use runs::{
     ModelObservation, ModelPair, ReviewDispatch, RunWorkspace, TaskOrigin, TaskRow, WorkerAttempt,
     EFFORT_NOT_REQUESTED, EFFORT_NO_CONTROL, EFFORT_UNKNOWN,
