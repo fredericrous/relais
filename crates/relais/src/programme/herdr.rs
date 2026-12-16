@@ -11,7 +11,7 @@
 //! timeout, and a failure is a cause string the caller logs, never an error
 //! the launch returns.
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -127,9 +127,9 @@ impl Api for Cli {
         std::thread::spawn(move || {
             let mut bytes = Vec::new();
             if let Some(err) = stderr.as_mut() {
-                let _ = err.read_to_end(&mut bytes);
+                let _ = err.read_to_end(&mut bytes); // a failed read leaves the bytes empty: the call still reports the failed status
             }
-            let _ = err_sender.send(bytes);
+            let _ = err_sender.send(bytes); // fails only once the caller stopped waiting
         });
         let started = Instant::now();
         let status = loop {
@@ -777,7 +777,13 @@ fn sweep_with(api: &dyn Api, watch_dir: &Path, launches: &Path, now: i64) {
         );
         let path = super::watch::resume::log_path(watch_dir);
         if let Err(error) = super::watch::resume::append_log(&path, &[line]) {
-            eprintln!("relais: could not write {}: {error}", path.display());
+            // Not `eprintln!`: it panics when stderr is closed, and a tick's
+            // exit code never depends on herdr.
+            let _ = writeln!(
+                std::io::stderr(),
+                "relais: could not write {}: {error}",
+                path.display()
+            ); // stderr closed too: nobody is left to tell
         }
     }
     if let Some(cause) = reaped.cause {

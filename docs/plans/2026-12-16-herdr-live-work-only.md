@@ -48,8 +48,9 @@ session leaves nothing.
   (liveness from the record, not the label; a missing or unreadable
   record counts as live), then tabs left empty and
   spaces left with no tab. Ownership: a tab is reaped only when every pane
-  is a ticket pane or `[ended]`; a blank or foreign pane, a tab with no
-  pane, and a tab younger than 60 s are never touched (the person's own
+  is a ticket pane or `[ended]`; a blank or foreign pane, a tab younger than 60 s
+  is never touched, and a tab left with no pane once older than that is
+  reaped (a half-finished close) (the person's own
   `Perso` space stays). At most 8 closes per pass, so the shared `Cli`
   time budget holds and the backlog drains over ticks. Drop the
   `ENDED_CAP` logic in `split_pane`; `open` does not call `reap`.

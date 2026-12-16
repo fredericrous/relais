@@ -128,8 +128,8 @@ pub(crate) fn follow_command(session_id: &str, cwd: Option<&Path>) -> Result<Cli
     let mut out = std::io::stdout().lock();
     // A closed stdout ends the follower quietly: there is no pane to tell.
     let mut tail = Tail::new();
-    let end_kept = match pump(&mut out, &mut tail, &launches, session_id, cwd, record) {
-        Ok(kept) => kept,
+    let end_file = match pump(&mut out, &mut tail, &launches, session_id, cwd, record) {
+        Ok(end_file) => end_file,
         Err(error) => {
             return Ok(stopped(
                 &error,
@@ -137,7 +137,7 @@ pub(crate) fn follow_command(session_id: &str, cwd: Option<&Path>) -> Result<Cli
             ));
         }
     };
-    close_when_ended(&ticket, end_kept);
+    close_when_ended(&ticket, end_file);
     Ok(CliOutcome::Accepted)
 }
 
@@ -162,7 +162,7 @@ fn stopped(error: &std::io::Error, stdout_is_file: bool) -> CliOutcome {
 
 /// Prints the transcript until the session ends, then its end line. Returns
 /// the first write error, so a follower whose stdout is gone stops polling,
-/// and whether the `.end` file was kept (false: the pane must keep the lines).
+/// and whether the `.end` file was kept (`Lost`: the pane must keep the lines).
 fn pump(
     out: &mut impl Write,
     tail: &mut Tail,
@@ -170,7 +170,7 @@ fn pump(
     session_id: &str,
     cwd: Option<&Path>,
     mut record: LaunchRecord,
-) -> std::io::Result<bool> {
+) -> std::io::Result<EndFile> {
     say(
         out,
         &format!(
@@ -199,19 +199,26 @@ fn pump(
     let resume = resume_line(cwd, session_id);
     // The pane closes after this: the launch's files keep what it showed.
     let kept = match write_end_file(launches, session_id, &end, &resume) {
-        Ok(()) => true,
+        Ok(()) => EndFile::Kept,
         Err(error) => {
             // Not `eprintln!`: it panics when stderr is closed too.
             let _ = writeln!(
                 std::io::stderr(),
                 "relais: could not write the end file, the pane stays open: {error}"
             ); // stderr closed too: nobody is left to tell
-            false
+            EndFile::Lost
         }
     };
     say(out, &end)?;
     say(out, &resume)?;
     Ok(kept)
+}
+
+/// Whether the end line and resume command outlive the pane that showed them.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum EndFile {
+    Kept,
+    Lost,
 }
 
 /// Writes the end line and the resume command to a temp name, then renames
@@ -248,25 +255,30 @@ fn resume_line(cwd: Option<&Path>, session_id: &str) -> String {
 /// renamed `<ticket> [ended]` instead, and the tick's sweep closes it. The
 /// same happens when the end file was not kept: the pane then holds the end
 /// line and the resume command, so it must not close at once.
-fn close_when_ended(ticket: &str, end_kept: bool) {
+fn close_when_ended(ticket: &str, end_file: EndFile) {
     let Ok(pane) = std::env::var("HERDR_PANE_ID") else {
         return;
     };
     if herdr::disabled() {
         return;
     }
-    close_or_mark(ticket, &pane, end_kept, &spawn_closer, &mark_ended);
+    close_or_mark(ticket, &pane, end_file, &spawn_closer, &mark_ended);
 }
 
 fn close_or_mark(
     ticket: &str,
     pane: &str,
-    end_kept: bool,
+    end_file: EndFile,
     spawn: &dyn Fn(&str) -> std::io::Result<()>,
     mark: &dyn Fn(&str),
 ) {
-    if !end_kept || spawn(pane).is_err() {
-        mark(ticket);
+    match end_file {
+        EndFile::Lost => mark(ticket),
+        EndFile::Kept => {
+            if spawn(pane).is_err() {
+                mark(ticket);
+            }
+        }
     }
 }
 
@@ -501,10 +513,10 @@ mod tests {
             Ok(())
         };
         let mark = |ticket: &str| marked.borrow_mut().push(ticket.to_string());
-        close_or_mark("t1", "p1", false, &spawn, &mark);
+        close_or_mark("t1", "p1", EndFile::Lost, &spawn, &mark);
         assert_eq!(*spawned.borrow(), 0);
         assert_eq!(*marked.borrow(), vec!["t1".to_string()]);
-        close_or_mark("t2", "p1", true, &spawn, &mark);
+        close_or_mark("t2", "p1", EndFile::Kept, &spawn, &mark);
         assert_eq!(*spawned.borrow(), 1);
         assert_eq!(marked.borrow().len(), 1);
     }
