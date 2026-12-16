@@ -128,13 +128,16 @@ pub(crate) fn follow_command(session_id: &str, cwd: Option<&Path>) -> Result<Cli
     let mut out = std::io::stdout().lock();
     // A closed stdout ends the follower quietly: there is no pane to tell.
     let mut tail = Tail::new();
-    if let Err(error) = pump(&mut out, &mut tail, &launches, session_id, cwd, record) {
-        return Ok(stopped(
-            &error,
-            greenlift_core::procs::stdout_is_regular_file(),
-        ));
-    }
-    mark_ended(&ticket);
+    let end_file = match pump(&mut out, &mut tail, &launches, session_id, cwd, record) {
+        Ok(end_file) => end_file,
+        Err(error) => {
+            return Ok(stopped(
+                &error,
+                greenlift_core::procs::stdout_is_regular_file(),
+            ));
+        }
+    };
+    close_when_ended(&ticket, end_file);
     Ok(CliOutcome::Accepted)
 }
 
@@ -158,7 +161,8 @@ fn stopped(error: &std::io::Error, stdout_is_file: bool) -> CliOutcome {
 }
 
 /// Prints the transcript until the session ends, then its end line. Returns
-/// the first write error, so a follower whose stdout is gone stops polling.
+/// the first write error, so a follower whose stdout is gone stops polling,
+/// and whether the `.end` file was kept (`Lost`: the pane must keep the lines).
 fn pump(
     out: &mut impl Write,
     tail: &mut Tail,
@@ -166,7 +170,7 @@ fn pump(
     session_id: &str,
     cwd: Option<&Path>,
     mut record: LaunchRecord,
-) -> std::io::Result<()> {
+) -> std::io::Result<EndFile> {
     say(
         out,
         &format!(
@@ -191,15 +195,126 @@ fn pump(
         }
         std::thread::sleep(POLL);
     }
-    say(out, &end_line(launches, session_id))?;
+    let end = end_line(launches, session_id);
+    let resume = resume_line(cwd, session_id);
+    // The pane closes after this: the launch's files keep what it showed.
+    let kept = match write_end_file(launches, session_id, &end, &resume) {
+        Ok(()) => EndFile::Kept,
+        Err(error) => {
+            // Not `eprintln!`: it panics when stderr is closed too.
+            let _ = writeln!(
+                std::io::stderr(),
+                "relais: could not write the end file, the pane stays open: {error}"
+            ); // stderr closed too: nobody is left to tell
+            EndFile::Lost
+        }
+    };
+    say(out, &end)?;
+    say(out, &resume)?;
+    Ok(kept)
+}
+
+/// Whether the end line and resume command outlive the pane that showed them.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum EndFile {
+    Kept,
+    Lost,
+}
+
+/// Writes the end line and the resume command to a temp name, then renames
+/// it, so a reader never sees half a file.
+fn write_end_file(
+    launches: &Path,
+    session_id: &str,
+    end: &str,
+    resume: &str,
+) -> std::io::Result<()> {
+    let path = record::end_path(launches, session_id);
+    let mut temp = path.clone().into_os_string();
+    temp.push(".tmp");
+    let temp = PathBuf::from(temp);
+    let body = format!("{}\n{}\n", end.replace(['\n', '\r', '\t'], " "), resume);
+    std::fs::write(&temp, body)?;
+    std::fs::rename(&temp, &path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&temp); // best effort: the rename error is the one reported
+    })
+}
+
+/// The command that continues the session where it ran.
+fn resume_line(cwd: Option<&Path>, session_id: &str) -> String {
     let dir = cwd.map_or_else(|| ".".to_string(), |dir| dir.to_string_lossy().into_owned());
-    say(
-        out,
-        &format!(
-            "cd {} && claude --resume {session_id}",
-            super::shell_quote(&dir)
-        ),
+    format!(
+        "cd {} && claude --resume {session_id}",
+        super::shell_quote(&dir)
     )
+}
+
+/// The pane this follower runs in is closed once its session ended. Closing
+/// it sends this process SIGHUP, so a detached helper does it: a new session
+/// of its own, stdio null. When the helper cannot be started the pane is
+/// renamed `<ticket> [ended]` instead, and the tick's sweep closes it. The
+/// same happens when the end file was not kept: the pane then holds the end
+/// line and the resume command, so it must not close at once.
+fn close_when_ended(ticket: &str, end_file: EndFile) {
+    let Ok(pane) = std::env::var("HERDR_PANE_ID") else {
+        return;
+    };
+    if herdr::disabled() {
+        return;
+    }
+    close_or_mark(ticket, &pane, end_file, &spawn_closer, &mark_ended);
+}
+
+fn close_or_mark(
+    ticket: &str,
+    pane: &str,
+    end_file: EndFile,
+    spawn: &dyn Fn(&str) -> std::io::Result<()>,
+    mark: &dyn Fn(&str),
+) {
+    match end_file {
+        EndFile::Lost => mark(ticket),
+        EndFile::Kept => {
+            if spawn(pane).is_err() {
+                mark(ticket);
+            }
+        }
+    }
+}
+
+fn spawn_closer(pane: &str) -> std::io::Result<()> {
+    let exe = std::env::current_exe()?;
+    let mut command = std::process::Command::new(exe);
+    command
+        .args(["programme", "close-pane", pane])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    // setsid(2) in pre_exec: the helper outlives the pane's hangup.
+    greenlift_core::procs::own_session(command)
+        .spawn()
+        .map(drop)
+}
+
+/// `relais programme close-pane <pane>` (hidden): what the detached helper
+/// runs. A failure is one line in the watch log, never an exit status
+/// anyone reads.
+pub(crate) fn close_pane_command(pane: &str) -> Result<CliOutcome, CliError> {
+    let Some(cli) = herdr::Cli::from_environment() else {
+        return Ok(CliOutcome::OperationalFailure);
+    };
+    if let Err(cause) = herdr::close_up(&cli, pane) {
+        let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
+        let now = super::now_unix();
+        herdr::note_cause(
+            &relais::programme::watch::resume::watch_dir(&state_dir),
+            &cause,
+            now,
+            herdr::SKIP_WINDOW,
+        );
+        return Ok(CliOutcome::OperationalFailure);
+    }
+    Ok(CliOutcome::Accepted)
 }
 
 /// Renames the pane this follower runs in, so the next launch can count and
@@ -387,6 +502,34 @@ mod tests {
             heartbeat: None,
             claimed_at: None,
         }
+    }
+
+    #[test]
+    fn a_failed_end_write_marks_the_pane_instead_of_closing_it() {
+        let marked = std::cell::RefCell::new(Vec::new());
+        let spawned = std::cell::RefCell::new(0);
+        let spawn = |_: &str| {
+            *spawned.borrow_mut() += 1;
+            Ok(())
+        };
+        let mark = |ticket: &str| marked.borrow_mut().push(ticket.to_string());
+        close_or_mark("t1", "p1", EndFile::Lost, &spawn, &mark);
+        assert_eq!(*spawned.borrow(), 0);
+        assert_eq!(*marked.borrow(), vec!["t1".to_string()]);
+        close_or_mark("t2", "p1", EndFile::Kept, &spawn, &mark);
+        assert_eq!(*spawned.borrow(), 1);
+        assert_eq!(marked.borrow().len(), 1);
+    }
+
+    #[test]
+    fn the_end_file_is_renamed_into_place_and_tabs_are_stripped() {
+        let dir = greenlift_core::test_support::temp_dir("follow-endfile");
+        write_end_file(&dir, "sess", "DONE a\tb\nc", "cd . && claude --resume sess").unwrap();
+        let body = std::fs::read_to_string(record::end_path(&dir, "sess")).unwrap();
+        assert_eq!(body, "DONE a b c\ncd . && claude --resume sess\n");
+        assert!(!dir.join("sess.end.tmp").exists());
+        // An unwritable target directory fails instead of panicking.
+        assert!(write_end_file(&dir.join("missing"), "sess", "x", "y").is_err());
     }
 
     /// t39: a follower whose stdout is closed returns at its first failed

@@ -51,8 +51,8 @@ use self::outcome::{exit_code, CliError, CliOutcome};
 use self::plan::{plan_command, PlanFormat};
 use self::programme::{
     capacity_command as programme_capacity_command, check_command as programme_check_command,
-    claim_command as programme_claim_command, drive_command as programme_drive_command,
-    follow_command as programme_follow_command,
+    claim_command as programme_claim_command, close_pane_command as programme_close_pane_command,
+    drive_command as programme_drive_command, follow_command as programme_follow_command,
     follow_resumed_command as programme_follow_resumed_command,
     frontier_command as programme_frontier_command, launch_command as programme_launch_command,
     launches_command as programme_launches_command, list_command as programme_list_command,
@@ -737,6 +737,15 @@ pub(crate) enum ProgrammeCommand {
         /// The pane's name, renamed `<label> [ended]` at the end
         #[arg(long, requires_all = ["exit_file", "pid"])]
         label: Option<String>,
+    },
+    /// Close a herdr pane, then its tab and space when that empties them
+    ///
+    /// What a follower starts, detached, when its session ended: closing
+    /// its own pane would hang it up first. Not for people.
+    #[command(hide = true)]
+    ClosePane {
+        /// The herdr pane id (`w1:p12`)
+        pane: String,
     },
     /// Wait for the session `launch` started on a ticket to end, then print
     /// its `DONE <PR>` or `HELD <reason>` line as `launch` does
@@ -2250,6 +2259,7 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 ),
                 _ => programme_follow_command(&session, cwd.as_deref()),
             },
+            ProgrammeCommand::ClosePane { pane } => programme_close_pane_command(&pane),
             ProgrammeCommand::Wait {
                 slug,
                 id,

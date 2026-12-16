@@ -39,6 +39,8 @@ struct Seen {
     /// For a running launch: its last tool call, read live from the
     /// transcript, else the one its record carries.
     heartbeat: Option<Heartbeat>,
+    /// The end line and resume command the session's follower wrote.
+    end: Option<(String, String)>,
 }
 
 /// One listed row: a launch, or a live claim no record explains.
@@ -164,6 +166,8 @@ fn row_json(row: &Row<'_>) -> Value {
                 "launched_at": seen.record.launched_at,
                 "claim_held": seen.claim_held,
                 "heartbeat": seen.heartbeat,
+                "end": seen.end.as_ref().map(|(end, _)| end),
+                "resume": seen.end.as_ref().map(|(_, resume)| resume),
             })
         }
         Row::Unrecorded { ticket, session } => json!({
@@ -177,6 +181,8 @@ fn row_json(row: &Row<'_>) -> Value {
             "launched_at": Value::Null,
             "claim_held": true,
             "heartbeat": Value::Null,
+            "end": Value::Null,
+            "resume": Value::Null,
         }),
     }
 }
@@ -200,6 +206,16 @@ fn row_text(row: &Row<'_>, now: i64) -> String {
                 }
                 LaunchState::Reported(report) => report.text.clone(),
                 LaunchState::Ended(why) => why.clone(),
+            };
+            let detail = match (&seen.state, &seen.end) {
+                (LaunchState::Running, _) | (_, None) => detail,
+                (_, Some((end, resume))) => {
+                    if end.ends_with(&detail) {
+                        format!("{end} · {resume}")
+                    } else {
+                        format!("{detail} · {end} · {resume}")
+                    }
+                }
             };
             (
                 seen.record.ticket.as_str(),
@@ -254,11 +270,13 @@ pub(crate) fn launches_command(args: &LaunchesArgs<'_>) -> Result<CliOutcome, Cl
         .into_iter()
         .map(|record| {
             let observed = observe(&record, &launches, &store, &holds, now).map_err(read_error)?;
+            let record_session = record.session.clone();
             Ok(Seen {
                 record,
                 state: observed.state,
                 claim_held: observed.claim_held,
                 heartbeat: None,
+                end: record::read_end(&launches, &record_session),
             })
         })
         .collect::<Result<Vec<Seen>, CliError>>()?;

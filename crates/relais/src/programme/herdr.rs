@@ -11,7 +11,7 @@
 //! timeout, and a failure is a cause string the caller logs, never an error
 //! the launch returns.
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -40,10 +40,6 @@ pub const TOTAL: Duration = Duration::from_secs(6);
 
 /// How long a stamped herdr failure stands in for "this tick", in seconds.
 pub const SKIP_WINDOW: i64 = 55;
-
-/// Panes of ended sessions a tab keeps; the next launch closes the oldest
-/// beyond it.
-pub const ENDED_CAP: usize = 6;
 
 /// The marker a follower puts on its pane's name once its session ended.
 pub const ENDED_MARK: &str = " [ended]";
@@ -114,17 +110,26 @@ impl Api for Cli {
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
             .map_err(|error| format!("could not run {}: {error}", self.program.display()))?;
         let mut stdout = child.stdout.take();
+        let mut stderr = child.stderr.take();
         let (sender, bytes) = std::sync::mpsc::channel();
+        let (err_sender, err_bytes) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let mut bytes = Vec::new();
             if let Some(out) = stdout.as_mut() {
                 let _ = out.read_to_end(&mut bytes);
             }
             let _ = sender.send(bytes);
+        });
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(err) = stderr.as_mut() {
+                let _ = err.read_to_end(&mut bytes); // a failed read leaves the bytes empty: the call still reports the failed status
+            }
+            let _ = err_sender.send(bytes); // fails only once the caller stopped waiting
         });
         let started = Instant::now();
         let status = loop {
@@ -156,6 +161,15 @@ impl Api for Cli {
                     .max(Duration::from_millis(200)),
             )
             .map_err(|_| format!("herdr {} left its output open", args.join(" ")))?;
+        // herdr prints a failure's JSON (`{"error":{…}}`) on stderr, so a
+        // failed call with nothing on stdout is read from there.
+        let bytes = if !status.success() && bytes.iter().all(u8::is_ascii_whitespace) {
+            err_bytes
+                .recv_timeout(Duration::from_millis(200))
+                .unwrap_or_default()
+        } else {
+            bytes
+        };
         // `pane run` and its kind print nothing on success: an empty answer
         // with a successful exit is the same as JSON with no `result`.
         if bytes.iter().all(u8::is_ascii_whitespace) {
@@ -271,13 +285,7 @@ fn ticket_pane_in(
 /// session whose pane the old catch-all `relais` workspace still holds, in
 /// its `<repo>/<slug>` tab, keeps that pane. Returns the pane id, or the
 /// cause herdr could not be used.
-pub fn open(
-    api: &dyn Api,
-    tab_label: &str,
-    ticket: &str,
-    command: &str,
-    cap: usize,
-) -> Result<String, String> {
+pub fn open(api: &dyn Api, tab_label: &str, ticket: &str, command: &str) -> Result<String, String> {
     let (space, tab_label_in_space) = place(tab_label);
     let workspaces = api.call(&["workspace", "list"])?;
     if tab_label_in_space != tab_label {
@@ -361,37 +369,22 @@ pub fn open(
     let pane = match (reused, fresh) {
         (Some(id), _) => id,
         (None, Some((_, root))) => root,
-        (None, None) => split_pane(api, &in_tab, tab_label, cap)?,
+        (None, None) => split_pane(api, &in_tab, tab_label)?,
     };
     api.call(&["pane", "rename", &pane, ticket])?;
     api.call(&["pane", "run", &pane, command])?;
     Ok(pane)
 }
 
-/// Makes room in a tab with no pane for the ticket, then splits one off:
-/// the oldest ended panes beyond `cap` are closed first, and a launch never
-/// closes the pane it is about to reuse.
+/// Splits a pane off the tab's newest live pane, or its newest pane when
+/// every one has ended. Closing finished panes is `reap`'s and `close_up`'s
+/// work, never a launch's.
 fn split_pane(
     api: &dyn Api,
     in_tab: &[(String, String)],
     tab_label: &str,
-    cap: usize,
 ) -> Result<String, String> {
-    let ended: Vec<&String> = in_tab
-        .iter()
-        .filter(|(_, label)| label.ends_with(ENDED_MARK))
-        .map(|(id, _)| id)
-        .collect();
-    let mut closed: Vec<&String> = Vec::new();
-    for id in ended.iter().take(ended.len().saturating_sub(cap)) {
-        if api.call(&["pane", "close", id]).is_ok() {
-            closed.push(id);
-        }
-    }
-    let open: Vec<&(String, String)> = in_tab
-        .iter()
-        .filter(|(id, _)| !closed.contains(&id))
-        .collect();
+    let open: Vec<&(String, String)> = in_tab.iter().collect();
     let Some((last, _)) = open
         .iter()
         .rev()
@@ -414,6 +407,391 @@ fn split_pane(
         "--no-focus",
     ])?;
     id_of(&made, &["pane"], "pane_id")
+}
+
+/// The most closes one [`reap`] pass makes, failed attempts included, so the
+/// shared [`Cli`] time budget holds and a backlog drains over ticks.
+pub const REAP_CLOSES: usize = 8;
+
+/// A tab younger than this, in seconds, is never reaped: its session may
+/// still be opening its pane.
+pub const YOUNG_TAB: i64 = 60;
+
+/// What a launch record says of one ticket's newest session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Session {
+    pub dead: bool,
+    pub launched_at: i64,
+}
+
+/// Looks a ticket pane up by repository, programme slug and ticket; `None`
+/// when no record is found or it cannot be read, which counts as live.
+pub type Sessions<'a> = &'a dyn Fn(&str, &str, &str) -> Option<Session>;
+
+/// What one [`reap`] pass did.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Reaped {
+    pub closed: usize,
+    pub failed: usize,
+    /// Why herdr could not be read, or the first close that failed.
+    pub cause: Option<String>,
+    /// A list call failed: herdr is not answering, so the next ticks skip it.
+    /// A single failed close does not set this.
+    pub listing_failed: bool,
+}
+
+fn is_not_found(cause: &str) -> bool {
+    let cause = cause.to_ascii_lowercase();
+    cause.contains("not found") || cause.contains("not_found")
+}
+
+/// `herdr <kind> close <id>`; an id herdr no longer has is a close that
+/// already happened.
+fn close_one(api: &dyn Api, kind: &str, id: &str) -> Result<(), String> {
+    match api.call(&[kind, "close", id]) {
+        Ok(_) => Ok(()),
+        Err(cause) if is_not_found(&cause) => Ok(()),
+        Err(cause) => Err(cause),
+    }
+}
+
+fn array<'a>(value: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
+    value
+        .get(key)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+}
+
+/// The workspace an id like `w6:t4` or `w6:p12` belongs to.
+fn workspace_of(id: &str) -> &str {
+    id.split_once(':').map_or(id, |(workspace, _)| workspace)
+}
+
+fn tab_ids_in(api: &dyn Api, workspace: &str) -> Result<Vec<String>, String> {
+    // herdr closes a workspace with its last tab: one it no longer has lists
+    // no tabs.
+    let tabs = match api.call(&["tab", "list", "--workspace", workspace]) {
+        Ok(tabs) => tabs,
+        Err(cause) if is_not_found(&cause) => return Ok(Vec::new()),
+        Err(cause) => return Err(cause),
+    };
+    Ok(array(&tabs, "tabs")
+        .filter_map(|tab| text(tab, "tab_id").map(str::to_string))
+        .collect())
+}
+
+/// Closes `pane`, then its tab when that left no pane, then the workspace
+/// when that left no tab. The panes and tabs are listed again before each of
+/// the last two closes, so a pane another session opened meanwhile keeps its
+/// tab. A close of something already gone counts as success.
+pub fn close_up(api: &dyn Api, pane: &str) -> Result<(), String> {
+    let listed = api.call(&["pane", "list"])?;
+    let tab = array(&listed, "panes")
+        .find(|found| text(found, "pane_id") == Some(pane))
+        .and_then(|found| text(found, "tab_id"))
+        .map(str::to_string);
+    close_one(api, "pane", pane)?;
+    let Some(tab) = tab else {
+        return Ok(());
+    };
+    let left = api.call(&["pane", "list"])?;
+    if array(&left, "panes").any(|found| text(found, "tab_id") == Some(tab.as_str())) {
+        return Ok(());
+    }
+    close_one(api, "tab", &tab)?;
+    let workspace = workspace_of(&tab);
+    if tab_ids_in(api, workspace)?.is_empty() {
+        close_one(api, "workspace", workspace)?;
+    }
+    Ok(())
+}
+
+/// How far one pass has got through its closes.
+struct Closing<'a> {
+    api: &'a dyn Api,
+    reaped: Reaped,
+}
+
+enum Closed {
+    Yes,
+    No,
+    OutOfBudget,
+}
+
+impl Closing<'_> {
+    fn close(&mut self, kind: &str, id: &str) -> Closed {
+        if self.reaped.closed + self.reaped.failed >= REAP_CLOSES {
+            return Closed::OutOfBudget;
+        }
+        match close_one(self.api, kind, id) {
+            Ok(()) => {
+                self.reaped.closed += 1;
+                Closed::Yes
+            }
+            Err(cause) => {
+                self.reaped.failed += 1;
+                self.reaped.cause.get_or_insert(cause);
+                Closed::No
+            }
+        }
+    }
+
+    fn spent(&self) -> bool {
+        self.reaped.closed + self.reaped.failed >= REAP_CLOSES
+    }
+
+    fn listing_failed(&mut self, cause: String) {
+        self.reaped.listing_failed = true;
+        self.reaped.cause.get_or_insert(cause);
+    }
+
+    /// The pane ids in `tab` now, listed again.
+    fn panes_now(&mut self, tab: &str) -> Option<Vec<String>> {
+        match self.api.call(&["pane", "list"]) {
+            Ok(listed) => Some(
+                array(&listed, "panes")
+                    .filter(|pane| text(pane, "tab_id") == Some(tab))
+                    .filter_map(|pane| text(pane, "pane_id").map(str::to_string))
+                    .collect(),
+            ),
+            Err(cause) => {
+                self.listing_failed(cause);
+                None
+            }
+        }
+    }
+}
+
+/// The repository and programme slug a tab's panes belong to: `<repo>/<slug>`
+/// in the catch-all workspace, the workspace's label and the tab's label in a
+/// repository's own.
+fn tab_owner<'a>(space: &'a str, tab: &'a str) -> (&'a str, &'a str) {
+    match tab.split_once('/') {
+        Some((repo, slug)) if !repo.is_empty() && !slug.is_empty() => (repo, slug),
+        _ => (space, tab),
+    }
+}
+
+/// Closes the panes of ended sessions and of sessions their launch record
+/// says are dead, the tabs they leave and the spaces those leave. A tab is
+/// reaped only when every pane is a ticket pane of a finished session; a
+/// blank or foreign pane, a live session's pane and a tab younger than
+/// [`YOUNG_TAB`] are left alone. A tab born with a root pane that has none
+/// left is reapable. The panes are listed again right before each tab close
+/// and the tabs right before each workspace close, so something another
+/// session opened meanwhile keeps its tab or workspace. A pane whose record is
+/// missing or unreadable counts as live, unless its name says it ended.
+pub fn reap(api: &dyn Api, sessions: Sessions<'_>, now: i64) -> Reaped {
+    let listed = (|| {
+        Ok::<_, String>((
+            api.call(&["workspace", "list"])?,
+            api.call(&["tab", "list"])?,
+            api.call(&["pane", "list"])?,
+        ))
+    })();
+    let (workspaces, tabs, panes) = match listed {
+        Ok(all) => all,
+        Err(cause) => {
+            return Reaped {
+                cause: Some(cause),
+                listing_failed: true,
+                ..Reaped::default()
+            }
+        }
+    };
+    let mut run = Closing {
+        api,
+        reaped: Reaped::default(),
+    };
+    'spaces: for space in array(&workspaces, "workspaces") {
+        let (Some(space_id), Some(space_label)) =
+            (text(space, "workspace_id"), text(space, "label"))
+        else {
+            continue;
+        };
+        let in_space: Vec<&Value> = array(&tabs, "tabs")
+            .filter(|tab| text(tab, "workspace_id") == Some(space_id))
+            .collect();
+        let mut closed_tabs = 0;
+        for tab in &in_space {
+            let (Some(tab_id), Some(tab_label)) = (text(tab, "tab_id"), text(tab, "label")) else {
+                continue;
+            };
+            let (repo, slug) = tab_owner(space_label, tab_label);
+            let mut reapable: Vec<&str> = Vec::new();
+            let mut keeps = false;
+            let mut newest: Option<i64> = None;
+            let mut any = false;
+            for pane in array(&panes, "panes").filter(|pane| text(pane, "tab_id") == Some(tab_id)) {
+                any = true;
+                let (Some(pane_id), Some(label)) = (text(pane, "pane_id"), text(pane, "label"))
+                else {
+                    keeps = true;
+                    continue;
+                };
+                let (ticket, ended) = match label.strip_suffix(ENDED_MARK) {
+                    Some(ticket) => (ticket, true),
+                    None => (label, false),
+                };
+                let session = sessions(repo, slug, ticket);
+                if let Some(session) = session {
+                    newest = newest.max(Some(session.launched_at));
+                }
+                if ended || session.is_some_and(|session| session.dead) {
+                    reapable.push(pane_id);
+                } else {
+                    keeps = true;
+                }
+            }
+            let young = newest.is_some_and(|at| now - at < YOUNG_TAB);
+            if young || (any && reapable.is_empty()) {
+                continue;
+            }
+            if keeps {
+                for pane in reapable {
+                    if matches!(run.close("pane", pane), Closed::OutOfBudget) {
+                        break 'spaces;
+                    }
+                }
+                continue;
+            }
+            if run.spent() {
+                break 'spaces;
+            }
+            let Some(now_in_tab) = run.panes_now(tab_id) else {
+                break 'spaces;
+            };
+            if now_in_tab
+                .iter()
+                .any(|pane| !reapable.contains(&pane.as_str()))
+            {
+                continue;
+            }
+            match run.close("tab", tab_id) {
+                Closed::Yes => closed_tabs += 1,
+                Closed::No => {}
+                Closed::OutOfBudget => break 'spaces,
+            }
+        }
+        if closed_tabs == 0 || closed_tabs != in_space.len() {
+            continue;
+        }
+        if run.spent() {
+            break;
+        }
+        match tab_ids_in(api, space_id) {
+            Ok(left) if left.is_empty() => {}
+            Ok(_) => continue,
+            Err(cause) => {
+                run.listing_failed(cause);
+                break;
+            }
+        }
+        if matches!(run.close("workspace", space_id), Closed::OutOfBudget) {
+            break;
+        }
+    }
+    run.reaped
+}
+
+/// The newest launch record of each ticket, as [`Sessions`] reads them.
+pub fn sessions_from_records(
+    launches: &Path,
+    now: i64,
+) -> std::collections::HashMap<(String, String, String), Session> {
+    use super::launch::record::{self, LaunchRecord};
+    let mut found: std::collections::HashMap<(String, String, String), (Session, String)> =
+        std::collections::HashMap::new();
+    for entry in std::fs::read_dir(launches).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if !path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.ends_with(".launch.json"))
+        {
+            continue;
+        }
+        let Some(launch) = std::fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<LaunchRecord>(&bytes).ok())
+        else {
+            continue;
+        };
+        let ended_with_result = matches!(
+            record::read_result_file(launches, &launch.session),
+            Ok(Some(bytes)) if super::launch::has_result(&bytes)
+        );
+        let dead = !launch.actor
+            && (ended_with_result || !record::liveness(&launch, now, false, None).session_alive);
+        let session = Session {
+            dead,
+            launched_at: launch.launched_at,
+        };
+        let key = (launch.repo, launch.slug, launch.ticket);
+        // Ties on the launch time go to the greater session id, so the
+        // answer does not depend on the directory's listing order.
+        let newer = found.get(&key).is_none_or(|(older, older_id)| {
+            (session.launched_at, &launch.session) > (older.launched_at, older_id)
+        });
+        if newer {
+            found.insert(key, (session, launch.session));
+        }
+    }
+    found
+        .into_iter()
+        .map(|(key, (session, _))| (key, session))
+        .collect()
+}
+
+/// The tick's sweep: reaps once, unless herdr is off, not installed or
+/// failed earlier this tick. Never an error: a failure is one watch-log
+/// line, and a closed or failed count line when anything was tried.
+pub fn sweep(watch_dir: &Path, launches: &Path, now: i64) {
+    if disabled() || skip_stamped(watch_dir, now, SKIP_WINDOW) {
+        return;
+    }
+    let Some(cli) = Cli::from_environment() else {
+        return;
+    };
+    sweep_with(&cli, watch_dir, launches, now);
+}
+
+fn sweep_with(api: &dyn Api, watch_dir: &Path, launches: &Path, now: i64) {
+    let known = sessions_from_records(launches, now);
+    let reaped = reap(
+        api,
+        &|repo, slug, ticket| {
+            known
+                .get(&(repo.to_string(), slug.to_string(), ticket.to_string()))
+                .copied()
+        },
+        now,
+    );
+    if reaped.closed + reaped.failed > 0 {
+        let line = format!(
+            "{} - herdr: reaped closed={} failed={} tickets=-\n",
+            super::watch::resume::utc_stamp(now),
+            reaped.closed,
+            reaped.failed
+        );
+        let path = super::watch::resume::log_path(watch_dir);
+        if let Err(error) = super::watch::resume::append_log(&path, &[line]) {
+            // Not `eprintln!`: it panics when stderr is closed, and a tick's
+            // exit code never depends on herdr.
+            let _ = writeln!(
+                std::io::stderr(),
+                "relais: could not write {}: {error}",
+                path.display()
+            ); // stderr closed too: nobody is left to tell
+        }
+    }
+    if let Some(cause) = reaped.cause {
+        if reaped.listing_failed {
+            stamp_skip(watch_dir, now);
+        }
+        note_cause(watch_dir, &cause, now, SKIP_WINDOW);
+    }
 }
 
 /// One transcript line as readable lines: assistant text, each tool call's
@@ -904,14 +1282,7 @@ mod tests {
     #[test]
     fn a_missing_workspace_and_tab_are_made_and_the_first_pane_reused() {
         let api = Fake::empty();
-        let pane = open(
-            &api,
-            "homelab/prog",
-            "t01-a",
-            "relais programme follow s",
-            6,
-        )
-        .unwrap();
+        let pane = open(&api, "homelab/prog", "t01-a", "relais programme follow s").unwrap();
         assert_eq!(pane, "w2:p1");
         assert_eq!(
             api.calls(),
@@ -931,7 +1302,7 @@ mod tests {
     fn a_repository_gets_its_own_workspace_named_after_it() {
         let mut api = Fake::empty();
         api.workspaces = vec![json!({"label": "relais", "workspace_id": "w1"})];
-        let pane = open(&api, "homelab/agents", "t01-a", "go", 6).unwrap();
+        let pane = open(&api, "homelab/agents", "t01-a", "go").unwrap();
         assert_eq!(pane, "w2:p1");
         assert!(api
             .calls()
@@ -947,7 +1318,7 @@ mod tests {
         ];
         api.tabs = vec![json!({"label": "agents", "tab_id": "w3:t2"})];
         api.panes = vec![pane("w3:p5", "w3:t2", "t00-z")];
-        let pane = open(&api, "homelab/agents", "t01-a", "go", 6).unwrap();
+        let pane = open(&api, "homelab/agents", "t01-a", "go").unwrap();
         assert_eq!(pane, "w1:p30");
         let calls = api.calls();
         assert!(calls.contains(&"pane split w3:p5 --direction down --no-focus".to_string()));
@@ -970,7 +1341,7 @@ mod tests {
         api.workspaces = vec![json!({"label": "relais", "workspace_id": "w1"})];
         api.tabs = vec![json!({"label": "homelab/agents", "tab_id": "w1:t2"})];
         api.panes = vec![pane("w1:p6", "w1:t2", "t01-a")];
-        let pane = open(&api, "homelab/agents", "t01-a", "go", 6).unwrap();
+        let pane = open(&api, "homelab/agents", "t01-a", "go").unwrap();
         assert_eq!(pane, "w1:p6");
         let calls = api.calls();
         assert!(!calls
@@ -987,7 +1358,7 @@ mod tests {
         api.panes = vec![pane("w1:p6", "w1:t2", "t01-a [ended]")];
         // The legacy tab's pane is reused, not duplicated into a new tab.
         assert_eq!(
-            open(&api, "relais/follow-ups", "t01-a", "go", 6).unwrap(),
+            open(&api, "relais/follow-ups", "t01-a", "go").unwrap(),
             "w1:p6"
         );
         // A new session lands in the same workspace, in the slug-named tab.
@@ -995,7 +1366,7 @@ mod tests {
         api.workspaces = vec![json!({"label": "relais", "workspace_id": "w1"})];
         api.tabs = vec![json!({"label": "relais/follow-ups", "tab_id": "w1:t2"})];
         api.panes = vec![pane("w1:p6", "w1:t2", "t00-z")];
-        open(&api, "relais/follow-ups", "t09-n", "go", 6).unwrap();
+        open(&api, "relais/follow-ups", "t09-n", "go").unwrap();
         let calls = api.calls();
         assert!(!calls
             .iter()
@@ -1011,7 +1382,7 @@ mod tests {
         api.workspaces = vec![json!({"label": "relais", "workspace_id": "w1"})];
         api.tabs = vec![json!({"label": "prog", "tab_id": "w1:t2"})];
         api.panes = vec![pane("w1:p5", "w1:t2", "t00-z")];
-        let pane = open(&api, "relais/prog", "t01-a", "go", 6).unwrap();
+        let pane = open(&api, "relais/prog", "t01-a", "go").unwrap();
         assert_eq!(pane, "w1:p30");
         assert!(api
             .calls()
@@ -1027,7 +1398,7 @@ mod tests {
             pane("w1:p5", "w1:t2", "t00-z"),
             pane("w1:p6", "w1:t2", "t01-a [ended]"),
         ];
-        let pane = open(&api, "relais/prog", "t01-a", "go", 6).unwrap();
+        let pane = open(&api, "relais/prog", "t01-a", "go").unwrap();
         assert_eq!(pane, "w1:p6");
         assert!(!api
             .calls()
@@ -1049,7 +1420,7 @@ mod tests {
             pane("w1:p5", "w1:t2", "root ffff0000"),
             pane("w1:p6", "w1:t2", "driver abcd1234 [ended]"),
         ];
-        let pane = open(&api, "sessions", "driver abcd1234", "go", 6).unwrap();
+        let pane = open(&api, "sessions", "driver abcd1234", "go").unwrap();
         assert_eq!(pane, "w1:p6");
         assert!(!api
             .calls()
@@ -1058,32 +1429,523 @@ mod tests {
     }
 
     #[test]
-    fn ended_panes_beyond_the_cap_are_closed_oldest_first() {
+    fn a_launch_closes_nothing() {
         let mut api = Fake::empty();
         api.workspaces = vec![json!({"label": "relais", "workspace_id": "w1"})];
         api.tabs = vec![json!({"label": "prog", "tab_id": "w1:t2"})];
-        api.panes = vec![
-            pane("w1:p10", "w1:t2", "t10 [ended]"),
-            pane("w1:p2", "w1:t2", "t02 [ended]"),
-            pane("w1:p3", "w1:t2", "t03 [ended]"),
-            pane("w1:p4", "w1:t2", "t04"),
-            // Another tab's pane is never touched.
-            pane("w1:p1", "w1:t1", "t01 [ended]"),
-        ];
-        open(&api, "relais/prog", "t11", "go", 2).unwrap();
-        let closes: Vec<String> = api
-            .calls()
-            .into_iter()
-            .filter(|call| call.starts_with("pane close"))
+        api.panes = (1..=9)
+            .map(|n| pane(&format!("w1:p{n}"), "w1:t2", &format!("t{n} [ended]")))
             .collect();
-        assert_eq!(closes, ["pane close w1:p2"]);
+        open(&api, "relais/prog", "t11", "go").unwrap();
+        assert!(!api.calls().iter().any(|call| call.contains("close")));
+    }
+
+    /// A herdr that remembers: closes remove what they name.
+    struct Live {
+        workspaces: RefCell<Vec<Value>>,
+        tabs: RefCell<Vec<Value>>,
+        panes: RefCell<Vec<Value>>,
+        calls: RefCell<Vec<String>>,
+        gone: Vec<String>,
+    }
+
+    impl Live {
+        fn new(tabs: &[(&str, &str, &str)], panes: &[(&str, &str, &str)]) -> Self {
+            let mut workspaces: Vec<Value> = Vec::new();
+            for (workspace, label) in [("w1", "relais"), ("w2", "Perso")] {
+                workspaces.push(json!({"workspace_id": workspace, "label": label}));
+            }
+            Self {
+                workspaces: RefCell::new(workspaces),
+                tabs: RefCell::new(
+                    tabs.iter()
+                        .map(|(id, workspace, label)| {
+                            json!({"tab_id": id, "workspace_id": workspace, "label": label})
+                        })
+                        .collect(),
+                ),
+                panes: RefCell::new(
+                    panes.iter().map(|(id, tab, label)| pane(id, tab, label)).collect(),
+                ),
+                calls: RefCell::new(Vec::new()),
+                gone: Vec::new(),
+            }
+        }
+        fn closes(&self) -> Vec<String> {
+            self.calls
+                .borrow()
+                .iter()
+                .filter(|call| call.contains(" close "))
+                .cloned()
+                .collect()
+        }
+    }
+
+    impl Api for Live {
+        fn call(&self, args: &[&str]) -> Result<Value, String> {
+            self.calls.borrow_mut().push(args.join(" "));
+            match (args[0], args[1]) {
+                ("workspace", "list") => Ok(json!({"workspaces": *self.workspaces.borrow()})),
+                ("tab", "list") => {
+                    let all: Vec<Value> = self
+                        .tabs
+                        .borrow()
+                        .iter()
+                        .filter(|tab| {
+                            args.get(3)
+                                .is_none_or(|ws| text(tab, "workspace_id") == Some(ws))
+                        })
+                        .cloned()
+                        .collect();
+                    Ok(json!({"tabs": all}))
+                }
+                ("pane", "list") => Ok(json!({"panes": *self.panes.borrow()})),
+                (kind, "close") => {
+                    if self.gone.iter().any(|id| id == args[2]) {
+                        return Err(format!("{kind} {} not found", args[2]));
+                    }
+                    let (list, key) = match kind {
+                        "pane" => (&self.panes, "pane_id"),
+                        "tab" => (&self.tabs, "tab_id"),
+                        _ => (&self.workspaces, "workspace_id"),
+                    };
+                    list.borrow_mut()
+                        .retain(|item| text(item, key) != Some(args[2]));
+                    Ok(Value::Null)
+                }
+                _ => Ok(json!({})),
+            }
+        }
+    }
+
+    #[test]
+    fn close_up_closes_the_pane_then_the_empty_tab_then_the_empty_space() {
+        let api = Live::new(&[("w1:t1", "w1", "prog")], &[("w1:p1", "w1:t1", "t1")]);
+        close_up(&api, "w1:p1").unwrap();
+        assert_eq!(
+            api.closes(),
+            ["pane close w1:p1", "tab close w1:t1", "workspace close w1"]
+        );
+        let calls = api.calls.borrow().clone();
+        let at = |call: &str| calls.iter().position(|c| c == call).unwrap();
+        assert!(at("pane list") < at("pane close w1:p1"));
+        assert!(
+            calls[at("pane close w1:p1")..at("tab close w1:t1")].contains(&"pane list".to_string())
+        );
+        assert!(calls[at("tab close w1:t1")..at("workspace close w1")]
+            .contains(&"tab list --workspace w1".to_string()));
+    }
+
+    #[test]
+    fn close_up_leaves_a_tab_and_a_space_that_still_have_content() {
+        let api = Live::new(
+            &[("w1:t1", "w1", "prog"), ("w1:t2", "w1", "other")],
+            &[("w1:p1", "w1:t1", "t1"), ("w1:p2", "w1:t1", "t2")],
+        );
+        close_up(&api, "w1:p1").unwrap();
+        assert_eq!(api.closes(), ["pane close w1:p1"]);
+        api.panes.borrow_mut().clear();
+        close_up(&api, "w1:p2").unwrap();
+        let api = Live::new(
+            &[("w1:t1", "w1", "prog"), ("w1:t2", "w1", "other")],
+            &[("w1:p1", "w1:t1", "t1")],
+        );
+        close_up(&api, "w1:p1").unwrap();
+        assert_eq!(api.closes(), ["pane close w1:p1", "tab close w1:t1"]);
+    }
+
+    #[test]
+    fn a_close_of_something_already_gone_is_success() {
+        let mut api = Live::new(&[("w1:t1", "w1", "prog")], &[("w1:p1", "w1:t1", "t1")]);
+        api.gone = vec!["w1:p1".into(), "w1:t1".into()];
+        assert_eq!(close_up(&api, "w1:p1"), Ok(()));
+        assert_eq!(close_up(&api, "w1:p9"), Ok(()));
+    }
+
+    fn dead(launched_at: i64) -> Option<Session> {
+        Some(Session {
+            dead: true,
+            launched_at,
+        })
+    }
+
+    fn running(launched_at: i64) -> Option<Session> {
+        Some(Session {
+            dead: false,
+            launched_at,
+        })
+    }
+
+    const NOW: i64 = 10_000;
+
+    #[test]
+    fn reap_closes_ended_panes_and_panes_of_dead_sessions() {
+        let api = Live::new(
+            &[("w1:t1", "w1", "prog"), ("w1:t2", "w1", "mixed")],
+            &[
+                ("w1:p1", "w1:t1", "a [ended]"),
+                ("w1:p2", "w1:t1", "b"),
+                ("w1:p3", "w1:t2", "c [ended]"),
+                ("w1:p4", "w1:t2", "d"),
+            ],
+        );
+        let sessions = |_: &str, _: &str, ticket: &str| match ticket {
+            "b" => dead(0),
+            "d" => running(0),
+            _ => None,
+        };
+        let reaped = reap(&api, &sessions, NOW);
+        assert_eq!(api.closes(), ["tab close w1:t1", "pane close w1:p3"]);
+        assert_eq!((reaped.closed, reaped.failed), (2, 0));
+    }
+
+    #[test]
+    fn a_missing_record_counts_as_live() {
+        let api = Live::new(&[("w1:t1", "w1", "prog")], &[("w1:p1", "w1:t1", "b")]);
+        let reaped = reap(&api, &|_, _, _| None, NOW);
+        assert!(api.closes().is_empty());
+        assert_eq!(reaped, Reaped::default());
+    }
+
+    #[test]
+    fn reap_leaves_blank_foreign_and_young_tabs_alone() {
+        let api = Live::new(
+            &[
+                ("w1:t1", "w1", "blank"),
+                ("w1:t2", "w1", "empty"),
+                ("w1:t3", "w1", "young"),
+                ("w2:t1", "w2", "mine"),
+            ],
+            &[
+                ("w1:p1", "w1:t1", "a [ended]"),
+                ("w1:p2", "w1:t1", ""),
+                ("w1:p3", "w1:t3", "y"),
+                ("w2:p1", "w2:t1", "zsh"),
+            ],
+        );
+        let sessions = |_: &str, _: &str, ticket: &str| {
+            (ticket == "y").then_some(Session {
+                dead: true,
+                launched_at: NOW - 59,
+            })
+        };
+        reap(&api, &sessions, NOW);
+        assert_eq!(api.closes(), ["pane close w1:p1", "tab close w1:t2"]);
+        let older = |_: &str, _: &str, ticket: &str| {
+            (ticket == "y").then_some(Session {
+                dead: true,
+                launched_at: NOW - 60,
+            })
+        };
+        reap(&api, &older, NOW);
+        assert_eq!(
+            api.closes(),
+            ["pane close w1:p1", "tab close w1:t2", "tab close w1:t3"]
+        );
+    }
+
+    #[test]
+    fn reap_closes_the_space_left_with_no_tab() {
+        let api = Live::new(
+            &[("w1:t1", "w1", "prog")],
+            &[("w1:p1", "w1:t1", "a [ended]")],
+        );
+        reap(&api, &|_, _, _| None, NOW);
+        assert_eq!(api.closes(), ["tab close w1:t1", "workspace close w1"]);
+    }
+
+    #[test]
+    fn reap_makes_at_most_eight_closes() {
+        let tabs: Vec<(String, String)> = (1..=12)
+            .map(|n| (format!("w1:t{n}"), format!("tab{n}")))
+            .collect();
+        let tab_refs: Vec<(&str, &str, &str)> = tabs
+            .iter()
+            .map(|(id, label)| (id.as_str(), "w1", label.as_str()))
+            .collect();
+        let panes: Vec<(String, String)> = (1..=12)
+            .map(|n| (format!("w1:p{n}"), format!("w1:t{n}")))
+            .collect();
+        let pane_refs: Vec<(&str, &str, &str)> = panes
+            .iter()
+            .map(|(id, tab)| (id.as_str(), tab.as_str(), "x [ended]"))
+            .collect();
+        let api = Live::new(&tab_refs, &pane_refs);
+        let reaped = reap(&api, &|_, _, _| None, NOW);
+        assert_eq!(api.closes().len(), REAP_CLOSES);
+        assert_eq!(reaped.closed, REAP_CLOSES);
+        reap(&api, &|_, _, _| None, NOW);
+        assert_eq!(api.closes().len(), 12 + 1);
+    }
+
+    // A shell script stands in for herdr, which has no Windows build.
+    #[cfg(unix)]
+    #[test]
+    fn an_error_herdr_prints_on_stderr_is_read_and_a_close_of_a_gone_id_is_done() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = greenlift_core::test_support::temp_dir("herdr-stderr");
+        let program = dir.join("herdr");
+        std::fs::write(
+            &program,
+            "#!/bin/sh\necho '{\"error\":{\"code\":\"tab_not_found\",\"message\":\"tab w1:t1 not found\"}}' >&2\nexit 1\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let cli = Cli::with_program(program);
+        let cause = cli.call(&["tab", "close", "w1:t1"]).unwrap_err();
+        assert_eq!(cause, "tab w1:t1 not found");
+        assert!(close_one(&cli, "tab", "w1:t1").is_ok());
+        // a workspace herdr closed with its last tab lists no tabs
+        assert_eq!(tab_ids_in(&cli, "w1"), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn a_failed_close_is_counted_and_named() {
+        struct Refusing;
+        impl Api for Refusing {
+            fn call(&self, args: &[&str]) -> Result<Value, String> {
+                match (args[0], args[1]) {
+                    ("workspace", "list") => {
+                        Ok(json!({"workspaces": [{"workspace_id": "w1", "label": "r"}]}))
+                    }
+                    ("tab", "list") => Ok(json!({"tabs": [
+                        {"tab_id": "w1:t1", "workspace_id": "w1", "label": "p"}]})),
+                    ("pane", "list") => Ok(json!({"panes": [
+                        {"pane_id": "w1:p1", "tab_id": "w1:t1", "label": "a [ended]"}]})),
+                    _ => Err("herdr is busy".into()),
+                }
+            }
+        }
+        let reaped = reap(&Refusing, &|_, _, _| None, NOW);
+        assert_eq!((reaped.closed, reaped.failed), (0, 1));
+        assert_eq!(reaped.cause.as_deref(), Some("herdr is busy"));
+    }
+
+    fn record_for(
+        session: &str,
+        ticket: &str,
+        launched_at: i64,
+    ) -> super::super::launch::record::LaunchRecord {
+        super::super::launch::record::LaunchRecord {
+            version: 1,
+            repo: "r".into(),
+            repo_key: "r".into(),
+            slug: "s".into(),
+            ticket: ticket.into(),
+            session: session.into(),
+            driver: "d".into(),
+            pid: None,
+            started: None,
+            launcher_pid: None,
+            launched_at,
+            actor: false,
+            resume: None,
+            heartbeat: None,
+            claimed_at: None,
+        }
+    }
+
+    fn write_record(dir: &Path, record: &super::super::launch::record::LaunchRecord) {
+        super::super::launch::record::write(dir, record).unwrap();
+    }
+
+    fn key(ticket: &str) -> (String, String, String) {
+        ("r".into(), "s".into(), ticket.into())
+    }
+
+    #[test]
+    fn sessions_from_records_reads_dead_live_result_and_actor_records() {
+        let dir = greenlift_core::test_support::temp_dir("herdr-records");
+        let mut gone = record_for("a-dead", "dead", 100);
+        gone.pid = Some(2_000_000_000);
+        write_record(&dir, &gone);
+        let mut alive = record_for("b-live", "live", 200);
+        alive.pid = Some(std::process::id());
+        write_record(&dir, &alive);
+        let mut finished = record_for("c-result", "result", 300);
+        finished.pid = Some(std::process::id());
+        write_record(&dir, &finished);
+        std::fs::write(
+            dir.join("c-result.json"),
+            r#"{"type":"result","result":"DONE x"}"#,
+        )
+        .unwrap();
+        let mut actor = record_for("d-actor", "actor", 400);
+        actor.pid = Some(2_000_000_000);
+        actor.actor = true;
+        write_record(&dir, &actor);
+        std::fs::write(dir.join("junk.launch.json"), "not json").unwrap();
+        let found = sessions_from_records(&dir, 1_000);
+        assert_eq!(found.len(), 4);
+        assert_eq!(
+            found[&key("dead")],
+            Session {
+                dead: true,
+                launched_at: 100
+            }
+        );
+        assert_eq!(
+            found[&key("live")],
+            Session {
+                dead: false,
+                launched_at: 200
+            }
+        );
+        assert_eq!(
+            found[&key("result")],
+            Session {
+                dead: true,
+                launched_at: 300
+            }
+        );
+        assert_eq!(
+            found[&key("actor")],
+            Session {
+                dead: false,
+                launched_at: 400
+            }
+        );
+    }
+
+    #[test]
+    fn a_launch_time_tie_goes_to_the_greater_session_id() {
+        let dir = greenlift_core::test_support::temp_dir("herdr-ties");
+        let mut low = record_for("a-low", "t", 500);
+        low.pid = Some(2_000_000_000);
+        write_record(&dir, &low);
+        let mut high = record_for("z-high", "t", 500);
+        high.pid = Some(std::process::id());
+        write_record(&dir, &high);
+        let found = sessions_from_records(&dir, 1_000);
+        assert!(!found[&key("t")].dead);
+    }
+
+    #[test]
+    fn sweep_logs_the_counts_and_stamps_only_a_failed_listing() {
+        let watch = greenlift_core::test_support::temp_dir("herdr-sweep-watch");
+        let launches = greenlift_core::test_support::temp_dir("herdr-sweep-launches");
+        let api = Live::new(
+            &[("w1:t1", "w1", "prog")],
+            &[("w1:p1", "w1:t1", "a [ended]")],
+        );
+        sweep_with(&api, &watch, &launches, NOW);
+        let log = std::fs::read_to_string(watch.join("actions.log")).unwrap();
+        assert!(log.contains("herdr: reaped closed=2 failed=0"), "{log}");
+        assert!(!skip_stamped(&watch, NOW, SKIP_WINDOW));
+
+        let mut down = Fake::empty();
+        down.down = true;
+        sweep_with(&down, &watch, &launches, NOW + 1);
+        assert!(skip_stamped(&watch, NOW + 1, SKIP_WINDOW));
+        let log = std::fs::read_to_string(watch.join("actions.log")).unwrap();
+        assert!(log.contains("herdr: no herdr server is running"), "{log}");
+    }
+
+    /// Wraps [`Live`] and adds a live pane to a tab at the second pane list,
+    /// as another session would between the first list and the tab close.
+    struct Racing {
+        inner: Live,
+        lists: RefCell<usize>,
+    }
+
+    impl Api for Racing {
+        fn call(&self, args: &[&str]) -> Result<Value, String> {
+            if (args[0], args[1]) == ("pane", "list") {
+                *self.lists.borrow_mut() += 1;
+                if *self.lists.borrow() == 2 {
+                    self.inner
+                        .panes
+                        .borrow_mut()
+                        .push(pane("w1:p9", "w1:t1", "newcomer"));
+                }
+            }
+            self.inner.call(args)
+        }
+    }
+
+    #[test]
+    fn a_pane_gaining_a_sibling_between_list_and_tab_close_keeps_the_tab() {
+        let api = Racing {
+            inner: Live::new(
+                &[("w1:t1", "w1", "prog")],
+                &[("w1:p1", "w1:t1", "a [ended]")],
+            ),
+            lists: RefCell::new(0),
+        };
+        let reaped = reap(&api, &|_, _, _| None, NOW);
+        assert!(api.inner.closes().is_empty(), "{:?}", api.inner.closes());
+        assert_eq!(reaped, Reaped::default());
+    }
+
+    #[test]
+    fn a_tab_appearing_before_the_workspace_close_keeps_the_workspace() {
+        struct Late(Live);
+        impl Api for Late {
+            fn call(&self, args: &[&str]) -> Result<Value, String> {
+                let out = self.0.call(args);
+                if args[..2] == ["tab", "close"] {
+                    self.0
+                        .tabs
+                        .borrow_mut()
+                        .push(json!({"tab_id": "w1:t7", "workspace_id": "w1", "label": "new"}));
+                }
+                out
+            }
+        }
+        let api = Late(Live::new(
+            &[("w1:t1", "w1", "prog")],
+            &[("w1:p1", "w1:t1", "a [ended]")],
+        ));
+        reap(&api, &|_, _, _| None, NOW);
+        assert_eq!(api.0.closes(), ["tab close w1:t1"]);
+    }
+
+    #[test]
+    fn a_tab_with_no_pane_is_reaped() {
+        let api = Live::new(&[("w1:t1", "w1", "prog")], &[]);
+        reap(&api, &|_, _, _| None, NOW);
+        assert_eq!(api.closes(), ["tab close w1:t1", "workspace close w1"]);
+    }
+
+    #[test]
+    fn a_failed_close_does_not_stamp_but_a_failed_listing_does() {
+        struct Refusing;
+        impl Api for Refusing {
+            fn call(&self, args: &[&str]) -> Result<Value, String> {
+                match (args[0], args[1]) {
+                    ("workspace", "list") => {
+                        Ok(json!({"workspaces": [{"workspace_id": "w1", "label": "r"}]}))
+                    }
+                    ("tab", "list") => Ok(json!({"tabs": [
+                        {"tab_id": "w1:t1", "workspace_id": "w1", "label": "p"}]})),
+                    ("pane", "list") => Ok(json!({"panes": [
+                        {"pane_id": "w1:p1", "tab_id": "w1:t1", "label": "a [ended]"}]})),
+                    _ => Err("herdr is busy".into()),
+                }
+            }
+        }
+        let watch = greenlift_core::test_support::temp_dir("herdr-nostamp");
+        let launches = greenlift_core::test_support::temp_dir("herdr-nostamp-l");
+        sweep_with(&Refusing, &watch, &launches, NOW);
+        assert!(!skip_stamped(&watch, NOW, SKIP_WINDOW));
+        assert!(std::fs::read_to_string(watch.join("actions.log"))
+            .unwrap()
+            .contains("herdr: reaped closed=0 failed=1"));
+    }
+
+    #[test]
+    fn only_herdrs_not_found_wording_is_not_found() {
+        assert!(is_not_found("pane w1:p1 not found"));
+        assert!(is_not_found("error: NOT_FOUND"));
+        assert!(!is_not_found("no such option: --workspace"));
+        assert!(!is_not_found("no such file or directory"));
     }
 
     #[test]
     fn a_server_that_is_down_is_a_cause_and_nothing_else() {
         let mut api = Fake::empty();
         api.down = true;
-        let cause = open(&api, "relais/prog", "t01", "go", 6).unwrap_err();
+        let cause = open(&api, "relais/prog", "t01", "go").unwrap_err();
         assert_eq!(cause, "no herdr server is running");
         assert_eq!(api.calls().len(), 1);
     }

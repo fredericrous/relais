@@ -34,7 +34,7 @@ mod reap;
 mod rearm;
 pub(crate) use capacity::capacity_command;
 pub(crate) use drive::{drive_command, tick_command, DriveArgs, TickArgs};
-pub(crate) use follow::{follow_command, follow_resumed_command};
+pub(crate) use follow::{close_pane_command, follow_command, follow_resumed_command};
 pub(crate) use launch::{launch_command, LaunchArgs};
 pub(crate) use notify::{notify_command, Caller, NotifyArgs};
 pub(crate) use reap::{reap_command, ReapArgs};
