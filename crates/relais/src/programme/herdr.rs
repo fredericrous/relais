@@ -1678,6 +1678,8 @@ mod tests {
         assert_eq!(api.closes().len(), 12 + 1);
     }
 
+    // A shell script stands in for herdr, which has no Windows build.
+    #[cfg(unix)]
     #[test]
     fn an_error_herdr_prints_on_stderr_is_read_and_a_close_of_a_gone_id_is_done() {
         use std::os::unix::fs::PermissionsExt;
