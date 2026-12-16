@@ -54,14 +54,15 @@ use self::programme::{
     claim_command as programme_claim_command, close_pane_command as programme_close_pane_command,
     drive_command as programme_drive_command, follow_command as programme_follow_command,
     follow_resumed_command as programme_follow_resumed_command,
-    frontier_command as programme_frontier_command, launch_command as programme_launch_command,
-    launches_command as programme_launches_command, list_command as programme_list_command,
-    next_command as programme_next_command, notify_command as programme_notify_command,
-    reap_command as programme_reap_command, rearm_command as programme_rearm_command,
-    release_command as programme_release_command, session_command as programme_session_command,
-    show_command as programme_show_command, tick_command as programme_tick_command,
-    wait_command as programme_wait_command, watch_command as programme_watch_command,
-    Caller as ProgrammeNotifyCaller, DriveArgs as ProgrammeDriveArgs, Fetch, Format,
+    frontier_command as programme_frontier_command, graph_command as programme_graph_command,
+    launch_command as programme_launch_command, launches_command as programme_launches_command,
+    list_command as programme_list_command, next_command as programme_next_command,
+    notify_command as programme_notify_command, reap_command as programme_reap_command,
+    rearm_command as programme_rearm_command, release_command as programme_release_command,
+    session_command as programme_session_command, show_command as programme_show_command,
+    tick_command as programme_tick_command, wait_command as programme_wait_command,
+    watch_command as programme_watch_command, Caller as ProgrammeNotifyCaller,
+    DriveArgs as ProgrammeDriveArgs, Fetch, Format, GraphArgs as ProgrammeGraphArgs,
     LaunchArgs as ProgrammeLaunchArgs, LaunchesArgs as ProgrammeLaunchesArgs, Listing,
     NotifyArgs as ProgrammeNotifyArgs, ReapArgs as ProgrammeReapArgs,
     RearmArgs as ProgrammeRearmArgs, TickArgs as ProgrammeTickArgs,
@@ -560,6 +561,33 @@ pub(crate) enum ProgrammeCommand {
         /// Machine-readable output
         #[arg(long)]
         json: bool,
+        /// Read origin as of the last fetch instead of fetching it first
+        #[arg(long)]
+        no_fetch: bool,
+    },
+    /// The programme's tickets as a dependency graph, columns by depth,
+    /// the tickets with a live session in view
+    ///
+    /// Prints one plain-text frame and exits. `--width` and `--height` set
+    /// the pane size, else `COLUMNS` and `LINES`, else 80x24. Below 40x6 the
+    /// frame is one line saying so. `--ascii` (or `RELAIS_GRAPH_ASCII=1`)
+    /// draws ASCII glyphs; so does a locale that is not UTF-8 or
+    /// `TERM=dumb`.
+    Graph {
+        /// The programme directory, docs/programmes/<slug>
+        dir: PathBuf,
+        /// Print one frame and exit (also what a non-terminal gets)
+        #[arg(long)]
+        once: bool,
+        /// Draw with ASCII glyphs
+        #[arg(long)]
+        ascii: bool,
+        /// Pane width in columns
+        #[arg(long, value_parser = clap::value_parser!(u16).range(1..))]
+        width: Option<u16>,
+        /// Pane height in lines
+        #[arg(long, value_parser = clap::value_parser!(u16).range(1..))]
+        height: Option<u16>,
         /// Read origin as of the last fetch instead of fetching it first
         #[arg(long)]
         no_fetch: bool,
@@ -2172,6 +2200,21 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 Format::from_json_flag(json),
                 Fetch::from_no_fetch_flag(no_fetch),
             ),
+            ProgrammeCommand::Graph {
+                dir,
+                once,
+                ascii,
+                width,
+                height,
+                no_fetch,
+            } => programme_graph_command(ProgrammeGraphArgs {
+                dir,
+                once,
+                ascii,
+                width,
+                height,
+                fetch: Fetch::from_no_fetch_flag(no_fetch),
+            }),
             ProgrammeCommand::Show {
                 dir,
                 json,

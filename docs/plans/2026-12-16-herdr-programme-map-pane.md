@@ -189,7 +189,7 @@ Columns are dependency depth, left to right.
 
 ## Phases
 
-- [ ] Phase 1 — pure layout and `--once`:
+- [x] Phase 1 — pure layout and `--once`:
   `crates/relais/src/programme/graph.rs` (new; layout: depth, spill,
   lanes; focus window; frame as styled cells and as plain text),
   `crates/relais/src/cli/programme/graph.rs` (new, `--once` path),
@@ -219,6 +219,11 @@ Unix PTY tests also cover SIGTERM (termios restored) and SIGHUP (exit,
   tickets all ended splits its next ticket off a ticket pane, never the
   map; two maps → `reap` closes the newer; the map's 2-minute self-close. Then `features/work-programme-tickets.md`, `CHANGELOG.md`,
   ticket f190.
+
+## Decision log
+
+- 2026-12-16, Phase 1 measure: one `standings` load of `follow-ups` took 45.8 s (`frontier --all`: 38.4 s), almost all of it `branch_is_merged` on 320 `prog/` refs. Closed and out-of-scope tickets never read their branch (`analysis::standings`), so `Programme::standings` now judges only the refs of open tickets (`load.rs`, outside the named files): 5.1 s and 2.1 s, same in-flight count (4). Still over 100 ms, so the stat-triggered reload stays.
+- 2026-12-16, Phase 1 checkpoint: column order was by text (`f105, f11, f111`); fixed to numeric (`id_order`, unit test).
 
 ## Non-goals
 
