@@ -266,8 +266,8 @@ panes or the space/tab placement.
 
 Observed on 2026-12-16, before the push:
 
-- Tests: `cargo test -p relais --lib -- herdr graph` → pass → 88 passed (62 herdr after the `open`/`reap` split); `--test programme_graph` (goldens) 6 passed; `--test programme_graph_tty` 5 passed; launch/follow lib tests 75, `programme_session` 44, `programme_claims` 17, greenlift-core `procs` 25 passed; clippy `-D warnings`, fmt and `check-module-cycles.py` clean.
-- Live terminal (herdr pane, built binary): frame drawn; → scrolls and shows `free · f to follow`; `?` overlay; `f` follows; a split resize redraws; `q` and Ctrl-C exit 0 with termios unchanged; closing the workspace kills the viewer; `●◆◐✓…◂▸×·` one cell each, so no ASCII switch. `--once` on `follow-ups` spills into columns.
+- Tests: `cargo test -p relais --lib -- herdr graph` → pass → 88 passed (62 herdr after the `open`/`reap` split); `--test programme_graph` (goldens) 6 passed; `--test programme_graph_tty` 6 passed (after the review fixes); launch/follow lib tests 75, `programme_session` 44, `programme_claims` 17, greenlift-core `procs` 25 passed; clippy `-D warnings`, fmt and `check-module-cycles.py` clean.
+- Live terminal (herdr pane, built binary): frame drawn; → scrolls and shows `free · f to follow`; `?` overlay; `f` follows; a split resize redraws; `q` exits 0 and Ctrl-C exits 130 (live: `EXIT=130`), termios unchanged; a programme that never loaded, then `q`: the cause and `see: relais programme show …` on stderr, exit 1 (live); closing the workspace kills the viewer; `●◆◐✓…◂▸×·` one cell each, so no ASCII switch. `--once` on `follow-ups` spills into columns.
 - Live herdr placement (throwaway space, real `herdr::open` three times): map 184×28 on top, `t01` below it, `t02` right of `t01`, `t03` below `t02` (after the fix in the Decision log); the second and third opens did not re-run the map; `close-pane` of the three tickets closed the map, the tab and the space.
 - Self-close: a map alone in a throwaway space with no worked ticket closed itself and its space within 150 s; no graph process left.
 
