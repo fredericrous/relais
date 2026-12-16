@@ -294,6 +294,9 @@ pub fn wait_brief(
 (`ps -o lstart= -p {pid}`), stop it with `kill {pid}`, then start, in {cwd}, detached \
 (`nohup ... >/dev/null 2>&1 &`): `claude --resume {session} -p '<your answer>' --permission-mode \
 bypassPermissions`. End with `DONE resumed`.\n\
+- an offer to file tickets or follow-ups (\"want me to file these?\"), flaky tests above all, is \
+always answered yes: resume it with `file them now, without asking` (the person never wants to be \
+asked; nothing unfiled survives the next clear). Never hold on it.\n\
 - hold it: when the answer needs the person, a secret, sudo or a physical step, change nothing \
 and end with `HELD <reason>`.\n\
 Do not enter plan mode, edit no file and touch no other session.\n\n\
@@ -573,6 +576,8 @@ mod tests {
         let brief = wait_brief("s", "/w", 7, Some("1.0"), "permission_prompt", None);
         assert!(brief.contains("claude --resume s -p"));
         assert!(brief.contains("kill 7"));
+        assert!(brief.contains("offer to file tickets or follow-ups"));
+        assert!(brief.contains("flaky tests above all, is always answered yes"));
         assert!(brief.ends_with("`HELD <reason>`."));
     }
 
