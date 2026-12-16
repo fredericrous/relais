@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -21,6 +21,21 @@ Filed from [t42](t42-tick-cleans-worktrees-and-guards-disk.md)'s Resolution, whi
 
 A Resolution that states the GiB freed by the first real `reap --all`, the removals the dry run predicted and the real run made, and any worktree the dry run listed that the real run kept, with its gate.
 
-## Handoff
+## Resolution
 
-held: the first real `relais programme reap --all` cannot run until the person's install step in the map's Handoff is done (stop the orchestrator, `relais install --watcher --write`, start it, on a release that holds t42): the installed relais 0.112.0 does have `programme reap`; the installed job is the one still on the old tick. Once it is installed, relaunch the ticket.
+gist: the tick's first real `reap --all` (2026-12-15) and every pass since freed 0 GiB and removed nothing; on 2026-12-16 the dry run listed 3 removals (0.5 GiB) that the next real pass kept, and the gate that kept them is not recorded, because the tick sends reap's report to /dev/null.
+
+- Install: the launchd job `relais.programme-watch` has run `relais programme tick` since 2026-12-15 09:31, on relais 0.112.0, with `RELAIS_PROGRAMME_ROOT=~/Developer/Perso`. Each hourly due time runs `reap --all` (Effects::Write) and then starts `sweep.py --apply`. launchd.err shows 19 sweeps started; the first is at line 1996, and its reap printed no error.
+- Freed by relais: 0 GiB. A removal by reap writes `"by": "relais"` and a `"ticket"` key to `~/.claude/worktree-sweep/removed.jsonl` (`remove()` in v0.112.0). None of the file's 1277 lines has a `"ticket"` key, so no real pass has ever removed a worktree. The hand sweep that follows each pass did the freeing, for example 1.1 GB in the 18:16 sweep on 2026-12-16.
+- Dry run, 2026-12-16 19:00, `relais programme reap --all --dry-run` from the relais checkout (root `~/Developer/Perso`, the tick's root): `3 removed (0.5 GiB freed), 2 kept`.
+  - would remove `prog/follow-ups/f410-native-rail-drawer-title-runtime-test` (greenrack, /private/tmp/wt-f410, 0.5 GiB), `prog/follow-ups/t72-flux-masktoken-upstream-issue` (homelab, /private/tmp/wt-t72), and `prog/schema-studio/t73-check-text-rename-layout-claims` (/Users/fredericrous/Developer/Perso/ss-t73);
+  - kept `prog/follow-ups/f09-cli-probe-gate-runs-on-docs-push` (greenspotter-f09: HEAD 701f004da not on origin/main) and `prog/triage-inbox/t07-kb-vision-review-screen` (kb-vision-wt-t07: in use by pid 38708).
+  - A dry run from /tmp or ~/Developer finds no maps: with no `--root`, the default root is the parent of the current repository, else the working directory.
+- The three closed on origin/main at 18:06 (t72), 18:23 (t73) and 18:43 (f410). The pass before that claimed its due time at 18:02:56, before any of them closed. That pass keeping them is expected, not a discrepancy.
+- Real pass after the dry run: the `tick --quiet` pid 51038 claimed the due time at 19:28:30 and started the sweep at 19:39:28, so its reap ran for about 11 minutes. It removed none of the three: removed.jsonl still has no relais line, and all three worktrees were still present at 19:39. Its gate is not recorded. That tick's stderr is not in launchd.err, and the launchd job's `StandardOutPath` is /dev/null, where every reap report goes. No sweep was alive at 19:28; the 18:16 sweep had ended. So the reason was not `sweep running`.
+- Likely gate, not proven: `reap --all` skips a whole map when its `relais programme launches <slug>` probe fails. In earlier passes launchd.err shows `launches agents-many-nodes timed out` and `launches follow-ups timed out` (lines 2126 to 3085), and those passes ended `reap --all ended with exit 1`. Because the whole map is skipped, the dry run and the real run see different lists under load. For the same reason, the closed `agents-many-nodes/an-t258-cilium-ca-rotate-secret-names` (homelab-an-t258) never shows up in either list: on 2026-12-16 `relais programme reap agents-many-nodes --dry-run` printed `launches agents-many-nodes timed out` and `0 kept`.
+- The tick at 18:09, launchd's pid 88427, had been inside `relais programme frontier .../agents-many-nodes --json --no-fetch` for over 75 minutes by 19:25. A tick stuck there reaches no reap.
+- Follow-ups:
+  - The tick should write reap's report to a log (for example `<state>/orchestrator/reap.log`) instead of stdout. Then a kept worktree's gate can be read after the fact.
+  - A map skipped by a timed-out `launches` probe should be reported in the report as kept, with that gate, not only as one stderr line.
+  - `frontier --no-fetch` for agents-many-nodes takes more than 75 minutes in the tick.
