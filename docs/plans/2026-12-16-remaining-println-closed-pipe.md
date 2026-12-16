@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f178-remaining-println-closed-pipe
 repos: [relais]
 adrs: []
@@ -37,17 +37,23 @@ plan-id: p-01MA00QBFYV6VHHX5ZNPE12F8M
 
 ### Phase 1: move the six files, test
 
-- [ ] `crates/relais/src/cli/decide.rs`, `evidence.rs`, `feedback.rs`, `report.rs`, `trust.rs` and `crates/relais/src/cli/programme/launch.rs` (not `src/programme/launch.rs`, which has no prints).
-- [ ] A test in `crates/relais/tests/shared_state_cli.rs` beside `moved_text_commands_into_a_closed_pipe_keep_their_exit`: `report`, `usage import`, `trust show`, `trust holdouts`, `evidence attach`, `feedback` and `decide`, each on a fresh ledger scratch (`decide` against a NeedsDecision run), run on a normal stdout (control, stdout not empty) and with the reader dropped: the same exit as the control, no `panicked`, no `writing stdout failed`. The full-disk path is the shared `settle_stdout`, already pinned by `a_full_stdout_exits_one_with_one_stderr_line`; it is not re-tested per command.
-- [ ] `crates/relais/src/cli/programme/launch.rs` has no test of its own (`--detach` needs a live `claude` session): it moves with the macro, and the build covers it.
+- [x] `crates/relais/src/cli/decide.rs`, `evidence.rs`, `feedback.rs`, `report.rs`, `trust.rs` and `crates/relais/src/cli/programme/launch.rs` (not `src/programme/launch.rs`, which has no prints).
+- [x] A test in `crates/relais/tests/shared_state_cli.rs` beside `moved_text_commands_into_a_closed_pipe_keep_their_exit`: `report`, `usage import`, `trust show`, `trust holdouts`, `evidence attach`, `feedback` and `decide`, each on a fresh ledger scratch (`decide` against a NeedsDecision run), run on a normal stdout (control, stdout not empty) and with the reader dropped: the same exit as the control, no `panicked`, no `writing stdout failed`. The full-disk path is the shared `settle_stdout`, already pinned by `a_full_stdout_exits_one_with_one_stderr_line`; it is not re-tested per command.
+- [x] `crates/relais/src/cli/programme/launch.rs` has no test of its own (`--detach` needs a live `claude` session): it moves with the macro, and the build covers it.
 
 ## Verification
 
 | Check | Input | Expected | Actual |
 |---|---|---|---|
-| Closed pipe | the new test | passes | |
-| No leftover | `rg '\bprintln!|\bprint!\('` on the six files outside `#[cfg(test)]` modules (`eprintln!` excluded) | no hit | |
-| No early exit | `rg 'process::exit'` on the six files; the only settle point is `settle_stdout` in `cli/mod.rs` | no hit | |
-| Wording unchanged | `git diff` of the six files | only the macro name and imports change | |
+| Closed pipe | `cargo test --test shared_state_cli remaining_text` | passes; with `decide.rs` back on `println!` it fails (exit differs, `Broken pipe` panic) | passed; mutation check failed as expected |
+| No leftover | `rg '\bprintln!|\bprint!\('` on the six files outside `#[cfg(test)]` modules (`eprintln!` excluded) | no hit | none (14 sites moved) |
+| No early exit | `rg 'process::exit'` on the six files; the only settle point is `settle_stdout` in `cli/mod.rs` | no hit | none |
+| Wording unchanged | `git diff` of the six files | only the macro name and imports change | confirmed in `git diff` |
+
+## Implementation review
+
+- implementation-review: approve-with-changes, delta resolved; `decide` case added, boxes ticked here; about 45k + 20k tokens.
+- backend: approve-with-changes, delta approve; `trust grant` untested, named in the ticket Resolution.
+- lang:rust: approve, no findings. unix: approve-with-changes, delta approve (decide, control exit 0 fixed).
 
 <!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=539a16013a87 -->
