@@ -37,3 +37,7 @@ open, unattended in-flight tickets that t46's scan now reports. That count
 must be zero, or every ticket left must be a paged person hold. It also
 states whether the notifier's backlog went out once the webhook existed
 (t19), and how many pages that was in one burst.
+
+## Handoff
+
+held: installed relais is 0.112.0, which has neither t45 nor t46. Tags v0.113.0 and v0.114.0 hold both (cb0dd2a06, bb062039a); the person installs one, then t47 can drain the backlog.
