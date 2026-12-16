@@ -305,8 +305,9 @@ ticket here until it is resolved or moved into a programme of its own.
 
 2026-12-16, f172 closed by PR #1101: `features/work-programme-tickets.md`
 has the Rule that a launch brief for a branch with no plan naming the ticket
-tells the session to add the plan as the next commit and land, and that a
-push-preview refusal is never a hold reason. Filed f200: the launch-brief
+tells the session, when the ticket changes code or config, to add the plan as
+the next commit and land, and that a push-preview refusal is never a hold
+reason. Filed f200: the launch-brief
 plan's Verification section names a check and records no result.
 
 2026-12-11, drive stopped (nothing running; left: f83 ready, then f82, f85
