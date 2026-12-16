@@ -8,8 +8,6 @@ missing here.
 
 ## Unreleased
 
-herdr now shows only live work. When a ticket session ends (DONE or HELD) its follower starts a detached `relais programme close-pane` (hidden), which closes the pane and then its tab and space when each empties; if the helper cannot start, the pane is renamed `<ticket> [ended]` as before. Each tick sweeps once (at most 8 closes) for `[ended]` panes, panes whose launch record says the session is dead, and the tabs and spaces they leave; blank or foreign panes, panes of live sessions and tabs younger than 60 s are never touched. A launch no longer closes ended panes (the per-tab cap of 6 is gone). The end line and the `cd ... && claude --resume` command now live in the launch's files: `relais programme launches` prints them on the row, and `--json` gains `end` and `resume`.
-
 ## v0.113.0
 
 The `work` budget and both wait budgets (`admission_wait_seconds`, `disk_wait_seconds`) are now charged on the awake clock: a host sleep consumes `total` only, and `total` stays on wall time as the end-to-end cap. A run whose laptop slept in the middle of verification no longer ends `budget_exhausted (wall_clock)` or `blocked (admission_wait_exhausted)` / `blocked (disk_low)` because of the sleep; one that sleeps past `total`'s headroom ends `budget_exhausted (total)`, exit 5 as every budget stop, and the remedy is a larger `limits.total_seconds`. `wall_clock` keeps its name and now counts awake work seconds. A `work` stop that still carries a minute or more of `suspended_ms` is a genuine exhaustion with a sleep beside it, and keeps the v0.76.0 reading (errored, "host suspended N min"). The `waiting_for_slot` event's `waited_s` stays wall time. ADR-0015 (carrying `execution.resource-budgets`) and ADR-0010 are amended.
