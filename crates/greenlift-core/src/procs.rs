@@ -2720,9 +2720,9 @@ pub mod terminal {
     /// it blocks until a signal interrupts it, and the caller goes on. What
     /// was written, if anything, is not reported.
     pub fn write_once(bytes: &[u8]) {
-        // SAFETY: `bytes` is a live slice and the length passed is its own.
-        let _ = unsafe { libc::write(STDOUT, bytes.as_ptr().cast(), bytes.len()) };
-        // best effort: the caller goes on whether or not it was written
+        let (start, len) = (bytes.as_ptr().cast(), bytes.len());
+        // SAFETY: `start` and `len` are those of the live slice `bytes`.
+        let _ = unsafe { libc::write(STDOUT, start, len) }; // best effort: the caller goes on
     }
 
     /// Writes all of `bytes`. An interrupted write is retried unless
