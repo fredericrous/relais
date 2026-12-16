@@ -868,6 +868,14 @@ fn remaining_text_commands_into_a_closed_pipe_keep_their_exit() {
         vec!["trust", "holdouts"],
         vec!["evidence", "attach", "run-ok", "--path", &evidence_path],
         vec![
+            "decide",
+            "run-nd",
+            "--answer",
+            "abandon",
+            "--actor",
+            "orchestrator",
+        ],
+        vec![
             "feedback",
             "run-ok",
             "--outcome",
@@ -908,6 +916,8 @@ fn remaining_text_commands_into_a_closed_pipe_keep_their_exit() {
             .output()
             .expect("relais runs");
         assert_ne!(control.status.code(), Some(101), "{args:?}: {control:?}");
+        // A refusal would also write nothing worth a pipe: the control ends 0.
+        assert_eq!(control.status.code(), Some(0), "{args:?}: {control:?}");
         assert!(!control.stdout.is_empty(), "{args:?}: {control:?}");
         let (reader, writer) = std::io::pipe().expect("a pipe");
         drop(reader);
