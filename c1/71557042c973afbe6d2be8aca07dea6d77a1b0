@@ -1,0 +1,20 @@
+greengate-provenance-v1
+commit 0794debecee9e8e32c57ce3f9697c1e54085fc51
+tree c171557042c973afbe6d2be8aca07dea6d77a1b0
+canon 7e2ca290cd645b35b3630fadd3b3726a84358bb5
+patch f2c7e4598da013bbc50a25f022ed8caceaa0fea4
+plan docs/plans/2026-12-16-tick-reclaims-disk-to-floor.md 0d6002921b4d9fb9f4b04e23b26f8595726c958c85b42bbd5d0ec5b6babd9664
+review reviewed 7e63740b7fed12e4bc40941ca897749ce8c5a81980e2c7a8bb077285f30ed719
+code-review backend reviewed 7e63740b7fed12e4bc40941ca897749ce8c5a81980e2c7a8bb077285f30ed719
+code-review lang:rust reviewed 7e63740b7fed12e4bc40941ca897749ce8c5a81980e2c7a8bb077285f30ed719
+code-review unix reviewed 7e63740b7fed12e4bc40941ca897749ce8c5a81980e2c7a8bb077285f30ed719
+code-review tui reviewed 7e63740b7fed12e4bc40941ca897749ce8c5a81980e2c7a8bb077285f30ed719
+preview not-required
+producer greenbelay 6.31.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAZf6OFPP6KCzgDB7gqpDgrxoyqQtza/+N2NnwwRjZSE
+po8E1HrRQ9tIfGxe/rdw15rz5aDhMSCH/CZtkPfVsmCQ==
+-----END SSH SIGNATURE-----
