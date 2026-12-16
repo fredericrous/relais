@@ -3,10 +3,12 @@
 //! to `orchestrator/events.jsonl` as `drift_contradicts`, so the notifier
 //! pages; when the map has no `pause` yet (the fold's PR did not land it),
 //! the run's entry holds the drive until a pass sees a pause.
+//! A fold briefed with the leftovers rule also owes a `left:` line; without
+//! one, `left_missing` is appended.
 
 use std::path::Path;
 
-use greenlift_programme::programme::drive::{self, Drift, Entry, EventKind, RunState, Store};
+use greenlift_programme::programme::drive::{self, Drift, Entry, EventKind, Left, RunState, Store};
 use greenlift_programme::programme::launch::{self as session, record};
 use serde_json::{json, Value};
 
@@ -71,22 +73,40 @@ pub(super) fn read(
             continue;
         };
         let ticket = ticket_of(entry).to_string();
-        let finding = match drive::parse_drift(&answer) {
-            Some((Drift::Contradicts, why)) => Some(Finding::Contradicts(why)),
-            Some(_) => None,
-            None if map.anchored => Some(Finding::Missing),
-            None => None,
-        };
-        if let Some(finding) = &finding {
+        // The line a retry must not repeat (the contradicts hold) goes last: a
+        // failed append earlier in the list repeats only recorded lines, which
+        // the digest can then show twice.
+        let mut findings = Vec::new();
+        if entry.left_checked && !waits(&answer) {
+            match drive::parse_left(&answer) {
+                None | Some(Left::Unread) => findings.push(Finding::LeftMissing),
+                Some(Left::Filed { hitl, .. }) => {
+                    findings.extend(hitl.into_iter().map(Finding::LeftHitl));
+                }
+                Some(Left::Clear) => {}
+            }
+        }
+        match drive::parse_drift(&answer) {
+            Some((Drift::Contradicts, why)) => findings.push(Finding::Contradicts(why)),
+            Some(_) => {}
+            None if map.anchored => findings.push(Finding::Missing),
+            None => {}
+        }
+        let mut appended = true;
+        for finding in &findings {
             if let Err(error) = sink.append(&finding.event(map, &ticket, &entry.session)) {
                 read.warnings
                     .push(format!("could not append {}: {error}", finding.kind()));
-                continue;
+                appended = false;
+                break;
             }
             if let Finding::Contradicts(why) = finding {
                 read.lines.push(contradicts_line(map, &ticket, why));
                 entry.drift_hold = map.until.is_none();
             }
+        }
+        if !appended {
+            continue;
         }
         entry.drift_said = true;
         read.changed = true;
@@ -106,6 +126,10 @@ enum Finding {
     Contradicts(String),
     /// An anchored map's fold wrote no drift line.
     Missing,
+    /// A fold briefed with the leftovers rule wrote no readable `left:` line.
+    LeftMissing,
+    /// A hitl ticket the fold filed, with its id: a step only the person can run.
+    LeftHitl(String),
 }
 
 impl Finding {
@@ -113,6 +137,8 @@ impl Finding {
         match self {
             Self::Contradicts(_) => "drift_contradicts",
             Self::Missing => "drift_missing",
+            Self::LeftMissing => "left_missing",
+            Self::LeftHitl(_) => "left_hitl",
         }
     }
 
@@ -125,12 +151,22 @@ impl Finding {
             "ticket": ticket,
             "event": run,
         });
-        if let Self::Contradicts(why) = self {
-            line["line"] = json!(why);
-            line["until"] = json!(map.until);
+        match self {
+            Self::Contradicts(why) => {
+                line["line"] = json!(why);
+                line["until"] = json!(map.until);
+            }
+            Self::LeftHitl(id) => line["hitl"] = json!(id),
+            Self::Missing | Self::LeftMissing => {}
         }
         line
     }
+}
+
+/// Whether the fold answered `HELD wait`: it changed nothing, so it owes no
+/// `left:` line.
+fn waits(answer: &str) -> bool {
+    drive::hold_class(answer) == Some(drive::HoldClass::Wait)
 }
 
 fn ticket_of(entry: &Entry) -> &str {
@@ -315,6 +351,111 @@ mod tests {
         read(&mut plain, &runs, unanchored, &|_| false, &sink);
         assert!(sink.0.borrow().is_empty());
         assert!(plain.events["k"].drift_said);
+    }
+
+    fn checked(mut store: Store) -> Store {
+        store.events.get_mut("k").unwrap().left_checked = true;
+        store
+    }
+
+    fn kinds(sink: &Recorder) -> Vec<String> {
+        sink.0
+            .borrow()
+            .iter()
+            .map(|line| line["kind"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn a_checked_fold_without_a_left_line_records_left_missing_once_on_any_map() {
+        let temp = greenlift_core::test_support::short_temp_dir("left-missing");
+        let runs = temp.join("runs");
+        let unanchored = MapState {
+            anchored: false,
+            ..UNPAUSED
+        };
+        let mut store = checked(ended(&runs, "r1", "folded\nDONE 1", false));
+        let sink = recorder();
+        assert!(read(&mut store, &runs, unanchored, &|_| false, &sink).changed);
+        assert_eq!(kinds(&sink), ["left_missing"]);
+        assert_eq!(sink.0.borrow()[0]["ticket"], "t1");
+        assert!(!read(&mut store, &runs, unanchored, &|_| false, &sink).changed);
+        assert_eq!(kinds(&sink).len(), 1, "a second pass appends none");
+        let mut anchored = checked(ended(&runs, "r2", "drift: serves - ok\nDONE 1", false));
+        let sink = recorder();
+        read(&mut anchored, &runs, UNPAUSED, &|_| false, &sink);
+        assert_eq!(kinds(&sink), ["left_missing"]);
+        let mut unread = checked(ended(&runs, "r3", "left: unread\nDONE 1", false));
+        let sink = recorder();
+        read(&mut unread, &runs, unanchored, &|_| false, &sink);
+        assert_eq!(kinds(&sink), ["left_missing"]);
+    }
+
+    #[test]
+    fn a_left_line_or_a_legacy_entry_records_no_left_missing() {
+        let temp = greenlift_core::test_support::short_temp_dir("left-ok");
+        let runs = temp.join("runs");
+        for answer in ["left: none\nDONE 1", "left: filed t2 ; hitl -\nDONE 1"] {
+            let mut store = checked(ended(&runs, "r1", answer, false));
+            let sink = recorder();
+            read(&mut store, &runs, UNPAUSED, &|_| false, &sink);
+            let seen = kinds(&sink);
+            assert_eq!(seen, ["drift_missing"], "{answer}");
+        }
+        let mut legacy = ended(&runs, "r2", "DONE 1", false);
+        let sink = recorder();
+        let unanchored = MapState {
+            anchored: false,
+            ..UNPAUSED
+        };
+        assert!(read(&mut legacy, &runs, unanchored, &|_| false, &sink).changed);
+        assert!(sink.0.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_contradicts_fold_without_a_left_line_appends_both_events_once() {
+        let temp = greenlift_core::test_support::short_temp_dir("left-both");
+        let runs = temp.join("runs");
+        let mut store = checked(ended(
+            &runs,
+            "r1",
+            "drift: contradicts - bad\nDONE 1",
+            false,
+        ));
+        let sink = recorder();
+        let first = read(&mut store, &runs, UNPAUSED, &|_| false, &sink);
+        assert_eq!(kinds(&sink), ["left_missing", "drift_contradicts"]);
+        assert_eq!(first.lines.len(), 1);
+        assert_eq!(holding(&store), ["t1"]);
+        read(&mut store, &runs, UNPAUSED, &|_| false, &sink);
+        assert_eq!(kinds(&sink).len(), 2, "zero on a second pass");
+    }
+
+    #[test]
+    fn a_filed_hitl_ticket_is_recorded_once_per_id_and_a_wait_answer_owes_no_left_line() {
+        let temp = greenlift_core::test_support::short_temp_dir("left-hitl");
+        let runs = temp.join("runs");
+        let mut store = checked(ended(
+            &runs,
+            "r1",
+            "left: filed t80 ; hitl T81, t82\nDONE 1",
+            false,
+        ));
+        let sink = recorder();
+        let anchorless = MapState {
+            anchored: false,
+            ..UNPAUSED
+        };
+        read(&mut store, &runs, anchorless, &|_| false, &sink);
+        assert_eq!(kinds(&sink), ["left_hitl", "left_hitl"]);
+        assert_eq!(sink.0.borrow()[0]["hitl"], "T81");
+        assert_eq!(sink.0.borrow()[1]["hitl"], "t82");
+        read(&mut store, &runs, anchorless, &|_| false, &sink);
+        assert_eq!(kinds(&sink).len(), 2, "zero on a second pass");
+        let mut waiting = checked(ended(&runs, "r2", "HELD wait: CI pending", false));
+        let sink = recorder();
+        read(&mut waiting, &runs, anchorless, &|_| false, &sink);
+        assert!(kinds(&sink).is_empty());
     }
 
     #[test]

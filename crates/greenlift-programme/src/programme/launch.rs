@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use super::drive::LEFTOVERS_RULE;
 use super::plan_holder;
 
 mod claude_code;
@@ -159,7 +160,11 @@ You run as `claude -p`: when your turn ends the session exits and takes every re
 While a relais run you started is open, never end your turn and never wait for its outcome in the background: wait in successive foreground calls \
 (a foreground Bash call that loops `sleep 60; relais status <run>`, which prints once and returns, until the state is one of accepted, accepted_by_person, needs_review, needs_decision, blocked, failed, budget_exhausted, cancelled or interrupted (any other state, such as prepared, running, verifying, repairing or escalating, means keep polling); end each call before 9 minutes, with the Bash timeout set to 540000 ms since the default is shorter, and start the next). \
 A run that ends in any state but accepted or accepted_by_person makes your last line `HELD <reason>` naming the run id and its state.\n\n\
-End your final answer with exactly one last line: `DONE <PR>` or `HELD <reason>`."
+{rule}\n\n\
+When the ticket's acceptance cannot hold until a step you can do is done, do that step before `DONE`. \
+A ticket that needs a secret, sudo or a physical step reports `HELD person: <reason>` instead.\n\n\
+End your final answer with exactly one last line: `DONE <PR>` or `HELD <reason>`.",
+        rule = LEFTOVERS_RULE
     )
 }
 
@@ -644,6 +649,9 @@ is never a hold reason in a drive (ADR-0098).";
 `docs/plans/<date>-<slug>.md` with `ticket: alpha:p/t2` in its front matter: \
 the push guards recognise the ticket only by it.",
             "`DONE <PR>` or `HELD <reason>`",
+            LEFTOVERS_RULE,
+            "under a plain `leftovers:`",
+            "files nothing and touches no other ticket or map section",
         ] {
             assert!(text.contains(needle), "{needle} not in {text}");
         }

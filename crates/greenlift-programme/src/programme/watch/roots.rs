@@ -8,6 +8,7 @@
 
 use std::path::{Path, PathBuf};
 
+use super::super::drive::LEFTOVERS_RULE;
 use super::super::session_state::{Marker, Record};
 use super::{Argv, RegistryAnswer};
 
@@ -266,9 +267,11 @@ pub fn resume_prompt(at: i64) -> String {
     format!(
         "relais tick: this session's process was found dead at {} while it was working; it is \
          resumed headless (claude -p) with bypass permissions, and nobody can answer a question. \
-         Continue the work it was doing. When it needs the person, stop and end your answer with \
-         one line: `HELD <reason>`.",
-        when(at)
+         Continue the work it was doing. Before you stop, sort what is left as this rule says: \
+         {} Only when what remains needs a secret, sudo or a physical step, stop and end your \
+         answer with one line: `HELD <reason>`.",
+        when(at),
+        LEFTOVERS_RULE
     )
 }
 
@@ -297,10 +300,14 @@ bypassPermissions`. End with `DONE resumed`.\n\
 - an offer to file tickets or follow-ups (\"want me to file these?\"), flaky tests above all, is \
 always answered yes: resume it with `file them now, without asking` (the person never wants to be \
 asked; nothing unfiled survives the next clear). Never hold on it.\n\
-- hold it: when the answer needs the person, a secret, sudo or a physical step, change nothing \
-and end with `HELD <reason>`.\n\
+- a decision the transcript can answer is answered with the recommended option (ADR-0080), as the \
+first bullet.\n\
+- hold it: only when it needs a secret, sudo or a physical step, change nothing and end with \
+`HELD <reason>`.\n\
+{rule}\n\
 Do not enter plan mode, edit no file and touch no other session.\n\n\
-End your final answer with one line: `DONE <what you did>` or `HELD <reason>`."
+End your final answer with one line: `DONE <what you did>` or `HELD <reason>`.",
+        rule = LEFTOVERS_RULE
     )
 }
 
@@ -573,11 +580,15 @@ mod tests {
         assert!(prompt.contains("2027-01-15T08:00:00Z"));
         assert!(prompt.contains("HELD <reason>"));
         assert!(!prompt.contains('\n'));
+        assert!(prompt.contains(LEFTOVERS_RULE));
+        assert!(prompt.find(LEFTOVERS_RULE) < prompt.find("`HELD <reason>`"));
         let brief = wait_brief("s", "/w", 7, Some("1.0"), "permission_prompt", None);
         assert!(brief.contains("claude --resume s -p"));
         assert!(brief.contains("kill 7"));
         assert!(brief.contains("offer to file tickets or follow-ups"));
         assert!(brief.contains("flaky tests above all, is always answered yes"));
+        assert!(brief.contains(LEFTOVERS_RULE));
+        assert!(!brief.contains("or a decision"));
         assert!(brief.ends_with("`HELD <reason>`."));
     }
 
