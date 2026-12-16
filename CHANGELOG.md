@@ -8,6 +8,14 @@ missing here.
 
 ## Unreleased
 
+## v0.114.0
+
+herdr now shows only live work. When a ticket session ends (DONE or HELD) its follower starts a detached `relais programme close-pane` (hidden) that closes the pane, then its tab and space when each empties; the end line and the `cd ... && claude --resume` command move to a file beside the launch record, and `relais programme launches` prints them (`--json` gains `end` and `resume`). Each tick sweeps at most 8 panes: `[ended]` ones, ones whose launch record says the session is dead, and the tabs and spaces they leave. The per-tab cap of 6 ended panes is gone.
+
+New `relais programme graph <dir>`: a programme's tickets drawn left to right by dependency depth, full-screen in a terminal (arrow keys scroll, `f` follows the worked tickets, `q` quits) or as one plain frame with `--once`. Each herdr programme tab the tick opens now carries it in a `map` pane above the ticket panes; the map closes with its tab, or by itself after 2 minutes with no live session. Programme loads (`frontier`, `show`, the graph) judge only the branches of open tickets, so `follow-ups` loads in about 5 s instead of 45 s.
+
+The tick's wait run now answers an offer to file tickets or follow-ups with yes (flaky tests above all) instead of holding the session for the person: it resumes the session with `file them now, without asking`.
+
 ## v0.113.0
 
 The `work` budget and both wait budgets (`admission_wait_seconds`, `disk_wait_seconds`) are now charged on the awake clock: a host sleep consumes `total` only, and `total` stays on wall time as the end-to-end cap. A run whose laptop slept in the middle of verification no longer ends `budget_exhausted (wall_clock)` or `blocked (admission_wait_exhausted)` / `blocked (disk_low)` because of the sleep; one that sleeps past `total`'s headroom ends `budget_exhausted (total)`, exit 5 as every budget stop, and the remedy is a larger `limits.total_seconds`. `wall_clock` keeps its name and now counts awake work seconds. A `work` stop that still carries a minute or more of `suspended_ms` is a genuine exhaustion with a sleep beside it, and keeps the v0.76.0 reading (errored, "host suspended N min"). The `waiting_for_slot` event's `waited_s` stays wall time. ADR-0015 (carrying `execution.resource-budgets`) and ADR-0010 are amended.
