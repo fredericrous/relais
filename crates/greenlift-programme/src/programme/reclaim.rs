@@ -477,8 +477,6 @@ pub fn reclaim(
     report
 }
 
-// ---- the real host ------------------------------------------------------
-
 /// The machine: `lsof`, `find`, `du`, `greenbelay board` and the tools.
 pub struct RealHost<'a> {
     pub probe: &'a dyn DiskProbe,
