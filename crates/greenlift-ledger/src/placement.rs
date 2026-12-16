@@ -216,20 +216,19 @@ impl Placement {
     /// laptop cannot run it, so it never prints `laptop`. It waits on the
     /// cluster, and defers to CI only when the gate's `onBusy` is `defer`.
     pub fn linux_gate_waiting(on_busy: OnBusy) -> Self {
-        if on_busy == OnBusy::Defer {
-            Self {
+        match on_busy {
+            OnBusy::Defer => Self {
                 place: Place::Deferred,
                 name: None,
                 reason: ReasonCode::DeferredToCi,
                 detail: "x86_64-linux gate, lane quota full, CI runs it".into(),
-            }
-        } else {
-            Self {
+            },
+            OnBusy::Wait => Self {
                 place: Place::Cluster,
                 name: None,
                 reason: ReasonCode::ClusterUnavailable,
                 detail: "lane quota full, waiting".into(),
-            }
+            },
         }
     }
 }

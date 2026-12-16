@@ -55,6 +55,7 @@ Declared code review for relais: none — a signature-typing refactor; the `line
 ## Outcome
 
 - `cargo test -p greenlift-ledger -p greenlift-report --lib`: pass; `cargo test -p relais --lib runner::placement`: pass.
+- `cargo test --workspace --no-run` and the full `cargo test -p relais --lib` are left to the push gates and CI (the relais change is one call site, covered by the filtered run above).
 - `cargo clippy --workspace --all-targets -- -D warnings`: clean.
 - `rg` for a bool literal at `Placement::decide(` / `linux_gate_waiting(` call sites: none; the `line()` expected strings are unchanged.
 
