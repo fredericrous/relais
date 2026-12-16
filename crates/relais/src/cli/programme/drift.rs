@@ -73,9 +73,9 @@ pub(super) fn read(
             continue;
         };
         let ticket = ticket_of(entry).to_string();
-        // The line a retry would repeat (the contradicts hold) goes last: a
-        // failed append earlier in the list then repeats only lines the page
-        // identity absorbs.
+        // The line a retry must not repeat (the contradicts hold) goes last: a
+        // failed append earlier in the list repeats only recorded lines, which
+        // the digest can then show twice.
         let mut findings = Vec::new();
         if entry.left_checked && !waits(&answer) {
             match drive::parse_left(&answer) {
@@ -157,7 +157,7 @@ impl Finding {
                 line["until"] = json!(map.until);
             }
             Self::LeftHitl(id) => line["hitl"] = json!(id),
-            _ => {}
+            Self::Missing | Self::LeftMissing => {}
         }
         line
     }

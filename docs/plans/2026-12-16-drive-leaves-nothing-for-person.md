@@ -101,7 +101,7 @@ choice, an inbox note):
 
 - `programme/launch.rs::brief`: append `LEFTOVERS_RULE` (do / file / decide / hold). A
   ticket session keeps its rule of touching no other ticket and no map section: its
-  "file it" and "hold it" items go in its report under one plain `left:` heading, and the
+  "file it" and "hold it" items go in its report under one plain `leftovers:` heading, and the
   fold files them (as "Who writes the map" already has it). A test checks the combined
   launch brief keeps that restriction. A
   ticket whose acceptance cannot hold until a step it can do is done does that step
