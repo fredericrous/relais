@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f170-placement-bool-arguments
 repos: [relais]
 ticket: relais:follow-ups/f170-placement-bool-arguments
@@ -51,5 +51,15 @@ No wiring of `PreviousPlace::Left` (f171), no change to f176's pin, no new ADR.
 ## Code review
 
 Declared code review for relais: none — a signature-typing refactor; the `line()` assertions pin the output, so no behaviour review applies.
+
+## Outcome
+
+- `cargo test -p greenlift-ledger -p greenlift-report --lib`: pass; `cargo test -p relais --lib runner::placement`: pass.
+- `cargo clippy --workspace --all-targets -- -D warnings`: clean.
+- `rg` for a bool literal at `Placement::decide(` / `linux_gate_waiting(` call sites: none; the `line()` expected strings are unchanged.
+
+## Implementation review
+
+- implementation-review: approve-with-changes; 1 low (a comment still named `away`) fixed; 0 deliberate.
 
 <!-- panel: repos=relais reviewers=architect,backend,lang:rust,po,tui,unix body-sha=00ad2a6c7d58 -->
