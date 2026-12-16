@@ -51,7 +51,7 @@ approval of a programme covers its tickets ... A grilling or prototype ticket
 is decided by the agent with its recommendation ..., recorded `decided-by:
 agent` in the Resolution and reopenable".
 
-The two rules apply at different times and do not conflict. "A ticket whose
+The two rules apply at different times and do not conflict. "a ticket due later than today or whose
 mode needs the person is never chosen" is in the handoff clause: a session
 choosing its next work outside a drive skips a `hitl` ticket because the person
 is not there to answer. The drive clause covers the case where the person has
