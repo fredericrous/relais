@@ -268,7 +268,7 @@ One pass, under the programme's drive lock (a busy lock skips the pass):
   run on every ticket; their recorded verdicts are the audit record;
 - a model runs only for an event, as one fresh `claude -p` with the ticket
   file and the event as its whole context: a `DONE` goes to the small model
-  (fold the closure, file the follow-ups), a `HELD`, a session that ended with
+  (fold the closure, sort every leftover: file, decide or hold), a `HELD`, a session that ended with
   no report and a drained map go to the larger one (read the branch and the PR,
   then relaunch, close or hold with a reason; write the closing `## Handoff`
   PR and, when every ticket is closed, `status = "done"`). Both are named by
@@ -291,7 +291,10 @@ One pass, under the programme's drive lock (a busy lock skips the pass):
   `pause` until it closes, in the fold's PR. The next pass appends
   `drift_contradicts` to `events.jsonl` and the notifier pages `PAUSED`, or
   `HELD` when no pause is seen; a fold with no drift line is recorded as
-  `drift_missing`. When no pause
+  `drift_missing`. Every fold ends with a `left:` line (`left: none` or
+  `left: filed <ids|-> ; hitl <ids|->`); a `Done` fold run with no readable one,
+  or that ends `left: unread`, is recorded as `left_missing`, which the digest
+  lists and never pages. When no pause
   landed, the drive starts nothing: any `pause` on the map releases that
   hold, so a person who judges the verdict wrong adds a pause, then removes
   it;
@@ -347,7 +350,10 @@ launch` builds its brief from this section:
      merged first and the rebase changes the tree, it runs step 4 again on
      the new tree before the push;
   6. reports once: `DONE <PR>` or `HELD <reason>`, the fog its answer made
-     precise, its follow-ups, and anything now outside the Destination.
+     precise and anything now outside the Destination. It does each step its
+     plan names that a tool on the host can do, and lists what is left under a
+     plain `leftovers:` heading (to file, or only the person can run), never as
+     a list addressed to the person; the fold files it.
 
   A **size handoff** (worktree-task's size boundary, a ticket's own
   `## Handoff`) is always pushed: after committing it, the session runs
@@ -368,7 +374,9 @@ launch` builds its brief from this section:
 - A grilling or prototype Resolution reads
   `decided-by: agent (ADR-0080); reopen: set status = "open" in docs/programmes/<slug>/<id>.md`.
 - **Held, not failed**: a ticket is held when it needs a secret, `sudo` or
-  a physical step, or when a rework survives its delta. Its dependents wait;
+  a physical step, or when a rework survives its delta. A decision is never
+  a hold reason: the drive takes the recommended option, or files a `grilling`
+  ticket. Its dependents wait;
   the rest of the map runs. A `relais run` that prints `held: budget cap`
   (its capped attempt and its one escalation failed under a budget
   downshift) holds the ticket too: report `HELD budget: <what failed>`, and
@@ -388,7 +396,9 @@ older `check` still asks for a `(<id>.md)` line under Decisions so far, and
 the agent adds it. A map's hand-written lines stay valid and are listed
 under Map notes. The event's model run writes
 every other section. It **reconciles** each report in its own worktree:
-new tickets for the follow-ups, clarified fog removed from Not yet
+every leftover sorted by the leftovers rule (file it as an `afk` ticket,
+decide it with `decided-by: agent (ADR-0080)`, or hold it as a `hitl` ticket
+only for a secret, sudo or a physical step), clarified fog removed from Not yet
 specified, tickets past the Destination ruled out with their dependents
 updated. A new ticket within the Destination runs in this drive, at most 5
 per drive; the rest are filed and listed in the summary. Then

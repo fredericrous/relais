@@ -1576,6 +1576,7 @@ impl Pass<'_> {
         repo_dir: &Path,
     ) -> Result<bool, CliError> {
         let answer = self.answer_of(event);
+        let answer_file = record::result_path(&record::launches_dir(&self.state_dir), &event.key);
         let slug = self.slug;
         let preview_key = self.preview_without_plan(event, repo_dir);
         let run_session = session::new_session_id().map_err(io_error)?;
@@ -1608,6 +1609,7 @@ impl Pass<'_> {
                 network_retries,
                 waits,
                 preview_relaunch: preview_key.is_some(),
+                left_checked: event.kind == EventKind::Done,
                 ..Entry::pending(
                     run_session.clone(),
                     event.kind,
@@ -1634,6 +1636,8 @@ impl Pass<'_> {
                 &run_session,
                 &drive::Said {
                     answer: answer.as_deref(),
+                    answer_path: answer.as_ref().map(|_| answer_file.as_path()),
+                    truncated: answer.as_deref().is_some_and(drive::answer_truncated),
                     preview_without_plan: preview_key.as_deref(),
                     anchored: self.anchored,
                 },
@@ -2493,6 +2497,7 @@ mod tests {
             preview_relaunch: false,
             drift_said: false,
             drift_hold: false,
+            left_checked: false,
             waits: 0,
         }
     }

@@ -336,7 +336,8 @@ pub struct DigestInput {
     pub given_up: Vec<String>,
     /// From `drift_contradicts` lines: maps paused, or held, by a drift.
     pub drift: Vec<String>,
-    /// From `drift_missing` lines: anchored folds with no drift line.
+    /// From `drift_missing` lines (anchored folds with no drift line) and
+    /// `left_missing` lines (folds with no readable `left:` line).
     pub unchecked: Vec<String>,
     /// From `kill_switch_tripped` lines.
     pub stops: Vec<String>,
@@ -442,6 +443,9 @@ impl DigestInput {
                     "{} no drift line; check the fold's answer",
                     named()
                 )),
+                Some("left_missing") => self
+                    .unchecked
+                    .push(format!("{} no left line; check the fold's answer", named())),
                 Some("kill_switch_tripped") => self.stops.push(format!(
                     "{} at {}",
                     field("source").unwrap_or_else(|| "?".into()),
@@ -603,6 +607,7 @@ add a pause to docs/programmes/p/map.md, then remove it\nclaude --resume r1"
         let stale = drift("drift_contradicts", "2026-11-01T10:00:00+00:00", None, "x");
         assert_eq!(page_of(&stale, now()), None);
         assert_eq!(page_of(&drift("drift_missing", at, None, ""), now()), None);
+        assert_eq!(page_of(&drift("left_missing", at, None, ""), now()), None);
         let mut digest = DigestInput {
             day: "2026-12-08".into(),
             ..DigestInput::default()
@@ -610,6 +615,7 @@ add a pause to docs/programmes/p/map.md, then remove it\nclaude --resume r1"
         digest.add_events(&[
             drift("drift_contradicts", at, None, "builds a hold"),
             drift("drift_missing", at, None, ""),
+            drift("left_missing", at, None, ""),
         ]);
         digest.add_events(&[drift("drift_contradicts", at, Some("relais:p/d1"), "y")]);
         assert_eq!(
@@ -621,12 +627,15 @@ add a pause to docs/programmes/p/map.md, then remove it\nclaude --resume r1"
         );
         assert_eq!(
             digest.unchecked,
-            ["p/t1 no drift line; check the fold's answer"]
+            [
+                "p/t1 no drift line; check the fold's answer",
+                "p/t1 no left line; check the fold's answer"
+            ]
         );
         assert!(digest.held.is_empty() && digest.other.is_empty());
         let text = digest_text(&digest);
         assert!(text.contains("drift (2): p/t1 HELD, no pause"), "{text}");
-        assert!(text.contains("unchecked (1): p/t1 no drift line"), "{text}");
+        assert!(text.contains("unchecked (2): p/t1 no drift line"), "{text}");
     }
 
     #[test]
