@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -21,3 +21,12 @@ Should both implement `FromStr` (with `Display` round-trip), or does the inheren
 ## Answer looks like
 
 Either `FromStr` on both with a round-trip test, or a Resolution that says the inherent `parse` stays and why.
+
+## Resolution
+
+gist: `Place` and `ReasonCode` implement `Display` and `FromStr` (error `UnknownPlacement`); the inherent `parse` is gone.
+
+Both types now print through `Display` and parse through `FromStr`, built on
+`as_str`, with a round-trip test over every place and every reason code and a
+test that unknown text errors. The only callers were the ledger read in
+`placement.rs`, which uses `.parse().ok()?`. Added `Place::ALL`.
