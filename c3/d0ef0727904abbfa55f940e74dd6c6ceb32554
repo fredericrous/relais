@@ -1,0 +1,18 @@
+greengate-provenance-v1
+commit a253aca4dab229fad67f0c37a9d1c30a978b02af
+tree c3d0ef0727904abbfa55f940e74dd6c6ceb32554
+canon 9cecb9d2330b72ee7625378ccd3e04b3f8ec8db8
+patch 9c6c396f729d2221e4f982b10989c25ebf0996c8
+plan docs/plans/2026-12-16-cut-greenlift-programme-crate.md 3b26599c936ddbe29569c7582d5887cd49e5f91e880c0ff82340e9558723e3dc
+review by-patch 3183265a7fa4b1d122bc164030af1df067b969fb41373ab6986260036259d904
+code-review backend by-patch 3183265a7fa4b1d122bc164030af1df067b969fb41373ab6986260036259d904
+code-review lang:rust by-patch 3183265a7fa4b1d122bc164030af1df067b969fb41373ab6986260036259d904
+preview not-required
+producer greenbelay 6.31.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAB66J01ALKdql89h+VKeoeXwNBlRkmUiDkin3r2EkM2
+oeYm441PbWZsRwb/deW3nykZgitbyOoWQhL/3twki7BA==
+-----END SSH SIGNATURE-----
