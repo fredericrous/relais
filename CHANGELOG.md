@@ -8,8 +8,6 @@ missing here.
 
 ## Unreleased
 
-The tick's wait run now answers an offer to file tickets or follow-ups with yes (flaky tests above all) instead of holding the session for the person: it resumes the session with `file them now, without asking`.
-
 ## v0.113.0
 
 The `work` budget and both wait budgets (`admission_wait_seconds`, `disk_wait_seconds`) are now charged on the awake clock: a host sleep consumes `total` only, and `total` stays on wall time as the end-to-end cap. A run whose laptop slept in the middle of verification no longer ends `budget_exhausted (wall_clock)` or `blocked (admission_wait_exhausted)` / `blocked (disk_low)` because of the sleep; one that sleeps past `total`'s headroom ends `budget_exhausted (total)`, exit 5 as every budget stop, and the remedy is a larger `limits.total_seconds`. `wall_clock` keeps its name and now counts awake work seconds. A `work` stop that still carries a minute or more of `suspended_ms` is a genuine exhaustion with a sleep beside it, and keeps the v0.76.0 reading (errored, "host suspended N min"). The `waiting_for_slot` event's `waited_s` stays wall time. ADR-0015 (carrying `execution.resource-budgets`) and ADR-0010 are amended.
