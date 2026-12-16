@@ -4,6 +4,8 @@
 use super::ctx::load_repo_policy;
 use super::ctx::machine_of;
 use super::ctx::open_ledger;
+use super::ctx::out_line;
+use super::ctx::out_text;
 use super::ctx::print_document;
 use super::decision_record::print_refusal;
 use super::decision_record::print_refusal_with;
@@ -111,7 +113,7 @@ pub(crate) fn trust_command(cmd: TrustCommand) -> Result<CliOutcome, CliError> {
             if json {
                 print_document(&shown)?;
             } else {
-                print!("{}", trust_show_text(&shown));
+                out_text!("{}", trust_show_text(&shown));
             }
             Ok(CliOutcome::Accepted)
         }
@@ -240,7 +242,7 @@ pub(crate) fn trust_command(cmd: TrustCommand) -> Result<CliOutcome, CliError> {
                     "recorded_on": place,
                 }))?;
             } else {
-                println!(
+                out_line!(
                     "{}",
                     grant_line(place, scope.as_str(), &recorded_key, &machine_path, granted)
                 );
@@ -400,14 +402,14 @@ fn trust_holdouts(
         return Ok(CliOutcome::Accepted);
     }
     if reviews.is_empty() {
-        println!("trust holdouts: the store declares no holdout for {repo}");
+        out_line!("trust holdouts: the store declares no holdout for {repo}");
     }
     for review in &reviews {
         for line in operational(
             greenlift_routing::trust::holdout_review_lines(review),
             "rendering the review",
         )? {
-            println!("{line}");
+            out_line!("{line}");
         }
     }
     Ok(CliOutcome::Accepted)

@@ -1,6 +1,7 @@
 //! `relais evidence attach`.
 
 use super::ctx::open_ledger;
+use super::ctx::out_line;
 use super::outcome::operational;
 use super::outcome::CliError;
 use super::outcome::CliOutcome;
@@ -100,7 +101,7 @@ pub(crate) fn evidence_attach_command(
         ),
         "evidence attach",
     )?;
-    println!("attached evidence for {run_id}: {}", path.display());
+    out_line!("attached evidence for {run_id}: {}", path.display());
     Ok(CliOutcome::Accepted)
 }
 

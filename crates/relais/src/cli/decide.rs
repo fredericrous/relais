@@ -1,6 +1,7 @@
 //! `relais decide`.
 
 use super::ctx::load_contract;
+use super::ctx::out_line;
 use super::ctx::refusal;
 use super::ctx::Refusal;
 use super::decision_proof::read_decide_proof;
@@ -63,7 +64,7 @@ pub(crate) fn decide_command(request: DecideRequest<'_>) -> Result<CliOutcome, C
                     eprintln!("relais decide: could not write the result to stdout: {e}");
                 }
             } else {
-                println!("{}", done.sentence);
+                out_line!("{}", done.sentence);
             }
             // A warning reaches stderr under `--json` too (`print_refusal`'s
             // rule); the object carries it as `receipt_skipped` as well.

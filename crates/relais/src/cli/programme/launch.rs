@@ -18,6 +18,7 @@ use greenlift_programme::programme::watch::transcript_last_tool;
 use relais::shared_state::SharedState;
 use serde_json::json;
 
+use super::super::ctx::out_line;
 use super::super::ctx::shared_state;
 
 use super::{
@@ -557,14 +558,14 @@ fn run(
             launch.result_file.display()
         );
         match format {
-            Format::Json => println!(
+            Format::Json => out_line!(
                 "{}",
                 serde_json::json!({
                     "started": session_id,
                     "log": launch.result_file.display().to_string(),
                 })
             ),
-            Format::Text => println!("{line}"),
+            Format::Text => out_line!("{line}"),
         }
         return Ok(CliOutcome::Accepted);
     }

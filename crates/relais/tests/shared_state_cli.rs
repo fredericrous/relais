@@ -849,6 +849,133 @@ fn moved_text_commands_into_a_closed_pipe_keep_their_exit() {
     }
 }
 
+/// f178: the six files f146 left on `println!` (`decide`, `evidence`,
+/// `feedback`, `report`, `trust`, `programme launch`) write through the quiet
+/// writer: into a closed pipe each keeps the exit it has on a normal stdout
+/// and prints no panic. Each case gets a fresh scratch with one accepted run,
+/// since `evidence attach` and `feedback` write to the ledger.
+#[test]
+fn remaining_text_commands_into_a_closed_pipe_keep_their_exit() {
+    use relais::runner::{Reason, State};
+    let evidence_dir = temp_dir("shared-state-f178-evidence");
+    let evidence_file = evidence_dir.join("evidence.txt");
+    std::fs::write(&evidence_file, "proof\n").expect("evidence file");
+    let evidence_path = evidence_file.to_string_lossy().into_owned();
+    let cases: Vec<Vec<&str>> = vec![
+        vec!["report", "--no-import"],
+        vec!["usage", "import"],
+        vec!["trust", "show"],
+        vec!["trust", "holdouts"],
+        vec!["evidence", "attach", "run-ok", "--path", &evidence_path],
+        vec![
+            "feedback",
+            "run-ok",
+            "--outcome",
+            "accepted",
+            "--actor",
+            "person",
+        ],
+    ];
+    for args in cases {
+        let fresh = || {
+            let scratch =
+                Scratch::with_machine_toml("shared-state-f178-pipe", "schema_version = 1\n");
+            ledger_run(
+                &scratch,
+                "run-ok",
+                &[
+                    (State::Prepared, State::Running, Reason::WorkerDispatched),
+                    (
+                        State::Verifying,
+                        State::Accepted,
+                        Reason::ChecksAndReviewPassed,
+                    ),
+                ],
+            );
+            ledger_run(
+                &scratch,
+                "run-nd",
+                &[
+                    (State::Prepared, State::Running, Reason::WorkerDispatched),
+                    (State::Running, State::NeedsDecision, Reason::ScopeExceeded),
+                ],
+            );
+            scratch
+        };
+        let control = fresh()
+            .command_in(BIN, &repo_root())
+            .args(&args)
+            .output()
+            .expect("relais runs");
+        assert_ne!(control.status.code(), Some(101), "{args:?}: {control:?}");
+        assert!(!control.stdout.is_empty(), "{args:?}: {control:?}");
+        let (reader, writer) = std::io::pipe().expect("a pipe");
+        drop(reader);
+        let out = fresh()
+            .command_in(BIN, &repo_root())
+            .args(&args)
+            .stdout(Stdio::from(writer))
+            .stderr(Stdio::piped())
+            .output()
+            .expect("relais runs");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            out.status.code(),
+            control.status.code(),
+            "{args:?}: {stderr}"
+        );
+        assert!(!stderr.contains("panicked"), "{args:?}: {stderr}");
+        assert!(!stderr.contains("writing stdout"), "{args:?}: {stderr}");
+    }
+}
+
+/// One run in the scratch ledger, moved along `steps`.
+fn ledger_run(
+    scratch: &Scratch,
+    id: &str,
+    steps: &[(
+        relais::runner::State,
+        relais::runner::State,
+        relais::runner::Reason,
+    )],
+) {
+    use greenlift_core::contract::TaskContract;
+    use greenlift_core::ids::{RunId, TaskId};
+    use greenlift_core::lifecycle::UsagePhase;
+    use greenlift_ledger::{Ledger, Transition};
+    let ledger = Ledger::open(&scratch.dir.join("state/ledger.sqlite")).expect("ledger");
+    let run = RunId::from_stored(id);
+    ledger
+        .insert_run(&run, "/repo", None, &TaskId::from_stored("task"), "rk")
+        .expect("run");
+    let contract = TaskContract::from_json_str(
+        r#"{"schema_version":1,"kind":"change","objective":"Fix the escaping",
+            "base_ref":"HEAD","write_scope":["crates/**"],"acceptance":["parses"],
+            "verification_profile":"p"}"#,
+    )
+    .expect("contract");
+    let json = serde_json::to_string(&contract.canonical_value()).expect("json");
+    let revision = ledger
+        .insert_contract_revision(&run, &contract.hash(), &json, "HEAD", None)
+        .expect("revision");
+    ledger
+        .insert_attempt(&run, revision, 1, "implementation", UsagePhase::Initial)
+        .expect("attempt");
+    for &(from, to, why) in steps {
+        ledger
+            .record_transition(&Transition {
+                run_id: run.clone(),
+                attempt_id: None,
+                from_state: Some(from),
+                to_state: to,
+                reason: why.as_str().into(),
+                detail: None,
+                at: ledger.now(),
+            })
+            .expect("transition");
+    }
+}
+
 /// f125: a stdout that fails for a reason other than a closed pipe (ENOSPC on
 /// `/dev/full`) says so once on stderr and turns an otherwise-0 exit into 1.
 #[cfg(target_os = "linux")]
