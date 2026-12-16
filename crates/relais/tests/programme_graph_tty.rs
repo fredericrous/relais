@@ -179,16 +179,18 @@ fn spawn(world: &World, tty: &Pty) -> Child {
     command.spawn().expect("relais starts")
 }
 
-fn wait_for_output(master: &OwnedFd, needle: &str, seen: &mut Vec<u8>) {
+/// Reads the terminal until `needle` shows; returns every byte read.
+fn wait_for_output(master: &OwnedFd, needle: &str) -> Vec<u8> {
     let deadline = Instant::now() + Duration::from_secs(20);
+    let mut seen = Vec::new();
     while Instant::now() < deadline {
         seen.extend(drain(master));
-        if String::from_utf8_lossy(seen).contains(needle) {
-            return;
+        if String::from_utf8_lossy(&seen).contains(needle) {
+            return seen;
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    panic!("no {needle:?} in {:?}", String::from_utf8_lossy(seen));
+    panic!("no {needle:?} in {:?}", String::from_utf8_lossy(&seen));
 }
 
 fn wait_exit(child: &mut Child, master: &OwnedFd, within: Duration) -> std::process::ExitStatus {
@@ -216,8 +218,7 @@ fn idle_for_five_seconds_it_lives_and_q_quits_with_the_terminal_restored() {
     let tty = open_pty();
     let before = termios_of(&tty.slave);
     let mut child = spawn(&world, &tty);
-    let mut seen = Vec::new();
-    wait_for_output(&tty.master, "ready", &mut seen);
+    wait_for_output(&tty.master, "ready");
     assert!(
         !same_settings(&before, &termios_of(&tty.slave)),
         "raw mode while it runs"
@@ -225,7 +226,7 @@ fn idle_for_five_seconds_it_lives_and_q_quits_with_the_terminal_restored() {
 
     let idle_until = Instant::now() + Duration::from_secs(5);
     while Instant::now() < idle_until {
-        seen.extend(drain(&tty.master));
+        drain(&tty.master);
         assert!(
             child.try_wait().expect("try_wait").is_none(),
             "alive while idle"
@@ -240,6 +241,25 @@ fn idle_for_five_seconds_it_lives_and_q_quits_with_the_terminal_restored() {
 }
 
 #[test]
+fn ctrl_c_restores_the_terminal_and_exits_130_where_q_exits_0() {
+    for (key, code) in [(0x03u8, 130), (b'q', 0)] {
+        let world = World::new();
+        let tty = open_pty();
+        let before = termios_of(&tty.slave);
+        let mut child = spawn(&world, &tty);
+        wait_for_output(&tty.master, "ready");
+        assert!(!same_settings(&before, &termios_of(&tty.slave)), "raw mode");
+        write_master(&tty.master, &[key]);
+        let status = wait_exit(&mut child, &tty.master, Duration::from_secs(5));
+        assert_eq!(status.code(), Some(code), "key {key:#x}");
+        assert!(
+            same_settings(&before, &termios_of(&tty.slave)),
+            "key {key:#x}"
+        );
+    }
+}
+
+#[test]
 fn it_exits_even_when_nobody_reads_its_terminal_any_more() {
     // Regression: the settings were restored with TCSAFLUSH, which waits for
     // the output to be read first; with no reader the viewer never exited,
@@ -247,8 +267,7 @@ fn it_exits_even_when_nobody_reads_its_terminal_any_more() {
     let world = World::new();
     let tty = open_pty();
     let mut child = spawn(&world, &tty);
-    let mut seen = Vec::new();
-    wait_for_output(&tty.master, "ready", &mut seen);
+    wait_for_output(&tty.master, "ready");
     write_master(&tty.master, b"q");
     let deadline = Instant::now() + Duration::from_secs(3);
     let mut status = None;
@@ -270,8 +289,7 @@ fn sigterm_restores_the_terminal_and_exits_128_plus_15() {
     let tty = open_pty();
     let before = termios_of(&tty.slave);
     let mut child = spawn(&world, &tty);
-    let mut seen = Vec::new();
-    wait_for_output(&tty.master, "ready", &mut seen);
+    wait_for_output(&tty.master, "ready");
     let pid = i32::try_from(child.id()).expect("pid");
     // SAFETY: signals the child this test spawned and still owns.
     assert_eq!(unsafe { libc::kill(pid, libc::SIGTERM) }, 0);
@@ -285,8 +303,7 @@ fn closing_the_terminal_ends_the_viewer_within_a_second() {
     let world = World::new();
     let tty = open_pty();
     let mut child = spawn(&world, &tty);
-    let mut seen = Vec::new();
-    wait_for_output(&tty.master, "ready", &mut seen);
+    wait_for_output(&tty.master, "ready");
     let Pty { master, slave } = tty;
     drop(slave);
     let pid = i32::try_from(child.id()).expect("pid");

@@ -2712,8 +2712,8 @@ pub mod terminal {
     /// refuses both calls, and then there is nothing to restore.
     pub fn restore(saved: &Settings) {
         // SAFETY: a flush of the input queue of a descriptor this process holds.
-        let _ = unsafe { libc::tcflush(STDIN, libc::TCIFLUSH) };
-        let _ = set(&saved.0, libc::TCSANOW);
+        let _ = unsafe { libc::tcflush(STDIN, libc::TCIFLUSH) }; // a closed terminal refuses it; nothing is left to flush
+        let _ = set(&saved.0, libc::TCSANOW); // a closed terminal refuses it; nothing is left to restore
     }
 
     /// One `write(2)` of `bytes`, never retried: on a terminal nobody reads
@@ -2722,6 +2722,7 @@ pub mod terminal {
     pub fn write_once(bytes: &[u8]) {
         // SAFETY: `bytes` is a live slice and the length passed is its own.
         let _ = unsafe { libc::write(STDOUT, bytes.as_ptr().cast(), bytes.len()) };
+        // best effort: the caller goes on whether or not it was written
     }
 
     /// Writes all of `bytes`. An interrupted write is retried unless

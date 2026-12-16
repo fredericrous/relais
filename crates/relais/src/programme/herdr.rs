@@ -358,22 +358,26 @@ pub fn open(
     };
     let in_tab = panes_in_tab(api, &workspace, &tab)?;
     let fresh_root = fresh.as_ref().map(|(_, root)| root.as_str());
-    let Placed {
-        map: map_pane,
-        followers,
-        root_is_map,
-    } = place_map(api, map, fresh_root, in_tab);
+    let (plan, followers) = plan_map(map, fresh_root, in_tab);
+    let slot = match &plan {
+        MapPlan::Have(pane) | MapPlan::RootBecomes(pane, _) => MapSlot::Pane(pane),
+        MapPlan::SplitOff(..) => MapSlot::Coming,
+        MapPlan::Skip => MapSlot::None,
+    };
     let reused = followers
         .iter()
         .find(|(_, label)| is_ticket_pane(label, ticket))
         .map(|(id, _)| id.clone());
     let pane = match (reused, fresh) {
         (Some(id), _) => id,
-        (None, Some((_, root))) if !root_is_map => root,
-        (None, _) => split_pane(api, &followers, map_pane.as_deref(), tab_label)?,
+        (None, Some((_, root))) if !matches!(plan, MapPlan::RootBecomes(..)) => root,
+        (None, _) => split_pane(api, &followers, slot, tab_label)?,
     };
+    // The ticket's pane is whole before the map step, so a `reap` between
+    // the two never sees a tab holding only the map.
     api.call(&["pane", "rename", &pane, ticket])?;
     api.call(&["pane", "run", &pane, command])?;
+    start_planned_map(api, &plan);
     Ok(pane)
 }
 
@@ -397,24 +401,47 @@ fn panes_in_tab(
     Ok(in_tab)
 }
 
-/// A tab's map, if any, and its follower panes once the map step ran.
-struct Placed {
-    map: Option<String>,
-    followers: Vec<(String, String)>,
-    /// The fresh tab's root pane became the map, so the ticket splits off it.
-    root_is_map: bool,
+/// What the map step does once the ticket's pane is in place.
+enum MapPlan {
+    /// The tab has this map already: nothing to do.
+    Have(String),
+    /// A fresh tab's root pane becomes the map, with this command.
+    RootBecomes(String, String),
+    /// An older tab gets a map split `down` off this pane, with this command.
+    SplitOff(String, String),
+    /// No map is wanted for this tab, or none can be placed.
+    Skip,
 }
 
-/// Gives a `<repo>/<slug>` tab its map when it has none: a fresh tab's root
-/// pane becomes the map, an older tab gets one split `down` off its oldest
-/// pane. Best-effort: a failed step is logged, never returned.
-fn place_map(
-    api: &dyn Api,
+/// Where the tab's map is while the ticket's pane is split.
+#[derive(Clone, Copy)]
+enum MapSlot<'a> {
+    /// A pane that is, or is about to be named, the map.
+    Pane(&'a str),
+    /// A map split off a follower once the ticket's pane exists.
+    Coming,
+    None,
+}
+
+impl MapSlot<'_> {
+    fn has_map(self) -> bool {
+        match self {
+            Self::Pane(_) | Self::Coming => true,
+            Self::None => false,
+        }
+    }
+}
+
+/// Decides how a `<repo>/<slug>` tab gets its map when it has none, and
+/// returns the tab's follower panes. A fresh tab's root pane becomes the map
+/// (it leaves the followers); an older tab gets one split `down` off its
+/// oldest pane.
+fn plan_map(
     command: Option<&str>,
     fresh_root: Option<&str>,
     in_tab: Vec<(String, String)>,
-) -> Placed {
-    let mut map = in_tab
+) -> (MapPlan, Vec<(String, String)>) {
+    let map = in_tab
         .iter()
         .find(|(_, label)| label == MAP_PANE)
         .map(|(id, _)| id.clone());
@@ -422,35 +449,39 @@ fn place_map(
         .into_iter()
         .filter(|(_, label)| label != MAP_PANE)
         .collect();
-    let mut root_is_map = false;
-    let Some(command) = command.filter(|_| map.is_none()) else {
-        return Placed {
-            map,
-            followers,
-            root_is_map,
-        };
+    if let Some(map) = map {
+        return (MapPlan::Have(map), followers);
+    }
+    let Some(command) = command else {
+        return (MapPlan::Skip, followers);
     };
     match (fresh_root, followers.first()) {
         (Some(root), _) => {
             // herdr lists the root before it is named: it is the map now.
             followers.retain(|(id, _)| id != root);
-            start_map(api, root, command);
-            map = Some(root.to_string());
-            root_is_map = true;
+            (
+                MapPlan::RootBecomes(root.to_string(), command.to_string()),
+                followers,
+            )
         }
-        (None, Some((oldest, _))) => match split_down(api, oldest) {
-            Ok(made) => {
-                start_map(api, &made, command);
-                map = Some(made);
-            }
+        (None, Some((oldest, _))) => (
+            MapPlan::SplitOff(oldest.clone(), command.to_string()),
+            followers,
+        ),
+        (None, None) => (MapPlan::Skip, followers),
+    }
+}
+
+/// Runs the map step of `plan`. Best-effort: a failed step is logged, never
+/// returned.
+fn start_planned_map(api: &dyn Api, plan: &MapPlan) {
+    match plan {
+        MapPlan::RootBecomes(root, command) => start_map(api, root, command),
+        MapPlan::SplitOff(oldest, command) => match split_down(api, oldest) {
+            Ok(made) => start_map(api, &made, command),
             Err(cause) => note_map_failure("split", &cause),
         },
-        (None, None) => {}
-    }
-    Placed {
-        map,
-        followers,
-        root_is_map,
+        MapPlan::Have(_) | MapPlan::Skip => {}
     }
 }
 
@@ -487,7 +518,7 @@ fn split_down(api: &dyn Api, from: &str) -> Result<String, String> {
 fn split_pane(
     api: &dyn Api,
     followers: &[(String, String)],
-    map: Option<&str>,
+    map: MapSlot<'_>,
     tab_label: &str,
 ) -> Result<String, String> {
     let newest = followers
@@ -500,15 +531,17 @@ fn split_pane(
             let odd = followers.len() % 2 == 1;
             (
                 last.as_str(),
-                if odd == map.is_some() {
+                if odd == map.has_map() {
                     "right"
                 } else {
                     "down"
                 },
             )
         }
-        (None, Some(map)) => (map, "down"),
-        (None, None) => return Err(format!("tab {tab_label} has no pane to split")),
+        (None, MapSlot::Pane(map)) => (map, "down"),
+        (None, MapSlot::Coming | MapSlot::None) => {
+            return Err(format!("tab {tab_label} has no pane to split"))
+        }
     };
     let made = api.call(&[
         "pane",
@@ -2278,11 +2311,11 @@ mod tests {
                 "tab list --workspace w1",
                 "tab create --workspace w1 --label prog --no-focus",
                 "pane list --workspace w1",
-                "pane rename w1:p20 map",
-                &format!("pane run w1:p20 {MAP_COMMAND}"),
                 "pane split w1:p20 --direction down --no-focus",
                 "pane rename w1:p30 t01-a",
                 "pane run w1:p30 go",
+                "pane rename w1:p20 map",
+                &format!("pane run w1:p20 {MAP_COMMAND}"),
             ]
         );
     }
@@ -2449,7 +2482,7 @@ mod tests {
         struct FirstSplitFails(Fake);
         impl Api for FirstSplitFails {
             fn call(&self, args: &[&str]) -> Result<Value, String> {
-                let first = args[..2] == ["pane", "split"] && splits(&self.0).is_empty();
+                let first = args[..2] == ["pane", "split"] && splits(&self.0).len() == 1; // the ticket's split went first
                 if first {
                     self.0.calls.borrow_mut().push(args.join(" "));
                     return Err("no room".into());

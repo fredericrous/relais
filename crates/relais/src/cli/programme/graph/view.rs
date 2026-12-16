@@ -23,6 +23,8 @@ pub(super) enum Key {
     Follow,
     Help,
     Quit,
+    /// Ctrl-C (byte 0x03): raw mode delivers it as a byte, not as SIGINT.
+    Interrupt,
 }
 
 /// The keys in a chunk of input bytes. Unknown bytes and a lone escape are
@@ -34,7 +36,8 @@ pub(super) fn parse_keys(bytes: &[u8]) -> Vec<Key> {
         let byte = bytes[at];
         at += 1;
         match byte {
-            b'q' | 0x03 => keys.push(Key::Quit),
+            b'q' => keys.push(Key::Quit),
+            0x03 => keys.push(Key::Interrupt),
             b'h' => keys.push(Key::Left),
             b'l' => keys.push(Key::Right),
             b'f' => keys.push(Key::Follow),
@@ -74,6 +77,8 @@ pub(super) fn parse_keys(bytes: &[u8]) -> Vec<Key> {
 pub(super) enum Step {
     Redraw,
     Quit,
+    /// Ctrl-C: the viewer ends as a SIGINT would end it.
+    Interrupt,
 }
 
 /// Whether the window follows the worked tickets or the person moved it.
@@ -96,8 +101,10 @@ impl View {
 
     /// One key at `now`, over the window last drawn.
     pub(super) fn press(&mut self, key: Key, now: Duration, window: Option<Window>) -> Step {
-        if key == Key::Quit {
-            return Step::Quit;
+        match key {
+            Key::Quit => return Step::Quit,
+            Key::Interrupt => return Step::Interrupt,
+            Key::Help | Key::Follow | Key::Left | Key::Right | Key::Home | Key::End => {}
         }
         self.last_key = Some(now);
         match key {
@@ -110,12 +117,14 @@ impl View {
                         Key::Left => base.saturating_sub(1),
                         Key::Right => base + 1,
                         Key::Home => 0,
-                        _ => window.last_left(),
+                        Key::End | Key::Help | Key::Follow | Key::Quit | Key::Interrupt => {
+                            window.last_left()
+                        }
                     };
                     self.free = Some(target.min(window.last_left()));
                 }
             }
-            Key::Quit => {}
+            Key::Quit | Key::Interrupt => {}
         }
         Step::Redraw
     }
@@ -225,7 +234,11 @@ pub(super) fn overlay(width: usize, height: usize, glyphs: GlyphSet) -> Vec<Vec<
             Style::Plain,
         ),
         ("?             close this list".to_string(), Style::Plain),
-        ("q  Ctrl-C     quit".to_string(), Style::Plain),
+        ("q             quit".to_string(), Style::Plain),
+        (
+            "Ctrl-C        quit, exit status 130".to_string(),
+            Style::Plain,
+        ),
     ];
     lines
         .iter()
@@ -236,32 +249,46 @@ pub(super) fn overlay(width: usize, height: usize, glyphs: GlyphSet) -> Vec<Vec<
 
 /// The screen when no load has ever worked: the cause, line by line.
 pub(super) fn failure_screen(cause: &str, width: usize, height: usize) -> Vec<Vec<Cell>> {
-    cause
-        .lines()
-        .take(height)
+    let body = height.saturating_sub(2);
+    let mut lines: Vec<&str> = cause.lines().take(body).collect();
+    if height >= 2 {
+        lines.push("");
+    }
+    if height >= 1 {
+        lines.push("q quits");
+    }
+    lines
+        .into_iter()
         .map(|line| plain_row(line, width, Style::Plain))
         .collect()
 }
 
-/// A header carrying the cause of a failed refresh over the last good frame.
-pub(super) fn failure_header(cause: &str, width: usize) -> Vec<Cell> {
-    let first = cause.lines().next().unwrap_or_default();
-    plain_row(&format!("refresh failed: {first}"), width, Style::Yellow)
+/// A one-line header over the last good frame: the first line of `message`.
+pub(super) fn failure_header(message: &str, width: usize) -> Vec<Cell> {
+    let first = message.lines().next().unwrap_or_default();
+    plain_row(first, width, Style::Yellow)
 }
 
-fn sgr(style: Style, color: bool) -> &'static str {
+/// Whether the viewer may colour what it draws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Palette {
+    Colour,
+    Mono,
+}
+
+fn sgr(style: Style, palette: Palette) -> &'static str {
     match style {
         Style::Plain => "",
         Style::Bold => "\x1b[1m",
         Style::Dim => "\x1b[2m",
-        Style::Cyan if color => "\x1b[36m",
-        Style::Yellow if color => "\x1b[33m",
+        Style::Cyan if palette == Palette::Colour => "\x1b[36m",
+        Style::Yellow if palette == Palette::Colour => "\x1b[33m",
         Style::Cyan | Style::Yellow => "",
     }
 }
 
 /// One row as text with SGR escapes, trailing plain blanks dropped.
-pub(super) fn render_row(row: &[Cell], color: bool) -> String {
+pub(super) fn render_row(row: &[Cell], palette: Palette) -> String {
     let end = row
         .iter()
         .rposition(|cell| cell.ch != ' ')
@@ -270,7 +297,7 @@ pub(super) fn render_row(row: &[Cell], color: bool) -> String {
     let mut open = false;
     let mut current = Style::Plain;
     for cell in &row[..end] {
-        let wanted = if sgr(cell.style, color).is_empty() {
+        let wanted = if sgr(cell.style, palette).is_empty() {
             Style::Plain
         } else {
             cell.style
@@ -280,7 +307,7 @@ pub(super) fn render_row(row: &[Cell], color: bool) -> String {
                 out.push_str("\x1b[0m");
                 open = false;
             }
-            let code = sgr(wanted, color);
+            let code = sgr(wanted, palette);
             if !code.is_empty() {
                 out.push_str(code);
                 open = true;
@@ -421,11 +448,15 @@ mod tests {
     }
 
     #[test]
-    fn q_and_ctrl_c_quit() {
+    fn q_quits_and_ctrl_c_interrupts() {
         let mut view = View::default();
         assert_eq!(parse_keys(b"q"), [Key::Quit]);
-        assert_eq!(parse_keys(&[0x03]), [Key::Quit]);
+        assert_eq!(parse_keys(&[0x03]), [Key::Interrupt]);
         assert_eq!(view.press(Key::Quit, secs(1), window()), Step::Quit);
+        assert_eq!(
+            view.press(Key::Interrupt, secs(1), window()),
+            Step::Interrupt
+        );
     }
 
     #[test]
@@ -458,8 +489,11 @@ mod tests {
                 style: Style::Plain,
             },
         ];
-        assert_eq!(render_row(&row, true), "\x1b[1ma\x1b[0m\x1b[36mb\x1b[0m");
-        assert_eq!(render_row(&row, false), "\x1b[1ma\x1b[0mb");
+        assert_eq!(
+            render_row(&row, Palette::Colour),
+            "\x1b[1ma\x1b[0m\x1b[36mb\x1b[0m"
+        );
+        assert_eq!(render_row(&row, Palette::Mono), "\x1b[1ma\x1b[0mb");
         let one = vec!["x".to_string(), "y".to_string()];
         let two = vec!["x".to_string(), "z".to_string(), "w".to_string()];
         assert_eq!(diff(&one, &one), "");

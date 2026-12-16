@@ -568,11 +568,16 @@ pub(crate) enum ProgrammeCommand {
     /// The programme's tickets as a dependency graph, columns by depth,
     /// the tickets with a live session in view
     ///
-    /// Prints one plain-text frame and exits. `--width` and `--height` set
-    /// the pane size, else `COLUMNS` and `LINES`, else 80x24. Below 40x6 the
-    /// frame is one line saying so. `--ascii` (or `RELAIS_GRAPH_ASCII=1`)
-    /// draws ASCII glyphs; so does a locale that is not UTF-8 or
-    /// `TERM=dumb`.
+    /// On a terminal it runs a full-screen viewer: the arrow keys (or h and
+    /// l) scroll, f follows the worked tickets, ? lists the keys, q quits and
+    /// Ctrl-C exits 130. With `--once`, or off a terminal, it prints one
+    /// plain-text frame and exits. `--width` and `--height` apply to that
+    /// output only (the viewer refuses them), else `COLUMNS` and `LINES`,
+    /// else the terminal's size, else 80x24. Below 40x6 the frame is one line
+    /// saying so. `--ascii` (or `RELAIS_GRAPH_ASCII=1`) draws ASCII glyphs;
+    /// so does a locale that is not UTF-8 or `TERM=dumb`. `--no-fetch`
+    /// governs only the first load: refreshes read origin as the tick last
+    /// fetched it.
     Graph {
         /// The programme directory, docs/programmes/<slug>
         dir: PathBuf,

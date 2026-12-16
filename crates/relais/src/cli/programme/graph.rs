@@ -4,6 +4,8 @@
 
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::sync::Arc;
 
 use relais::programme::analysis::{age_secs, Standing};
 use relais::programme::graph::{self, GlyphSet, GraphInput, GraphTicket, NodeState};
@@ -55,12 +57,24 @@ fn load_failure(dir: &Path, cause: &dyn std::fmt::Display) -> CliError {
     }
 }
 
-/// One dimension of the pane: the flag, then the environment, then the default.
+/// One dimension of the pane: the flag, then the environment, then the
+/// terminal's own size, else the default (`fallback`).
 fn dimension(flag: Option<u16>, env: Option<&str>, default: usize) -> usize {
     flag.map(usize::from)
         .or_else(|| env.and_then(|text| text.trim().parse::<usize>().ok()))
         .filter(|size| *size > 0)
         .unwrap_or(default)
+}
+
+/// The terminal's size when stdout is one; never known off unix.
+fn measured_terminal_size() -> Option<(usize, usize)> {
+    #[cfg(unix)]
+    {
+        if std::io::stdout().is_terminal() {
+            return greenlift_core::procs::terminal::size();
+        }
+    }
+    None
 }
 
 fn utf8_locale(lookup: &dyn Fn(&str) -> Option<String>) -> bool {
@@ -73,10 +87,13 @@ fn utf8_locale(lookup: &dyn Fn(&str) -> Option<String>) -> bool {
         })
 }
 
-/// ASCII glyphs when asked for by flag or `RELAIS_GRAPH_ASCII=1`, and when
+/// The glyphs `--ascii` forces (`Some`), else ASCII when asked for or `RELAIS_GRAPH_ASCII=1`, and when
 /// the locale is not UTF-8 or `TERM=dumb`.
-fn glyph_set(ascii_flag: bool, lookup: &dyn Fn(&str) -> Option<String>) -> GlyphSet {
-    let asked = ascii_flag || lookup("RELAIS_GRAPH_ASCII").as_deref() == Some("1");
+fn glyph_set(forced: Option<GlyphSet>, lookup: &dyn Fn(&str) -> Option<String>) -> GlyphSet {
+    if let Some(glyphs) = forced {
+        return glyphs;
+    }
+    let asked = lookup("RELAIS_GRAPH_ASCII").as_deref() == Some("1");
     let dumb = lookup("TERM").as_deref() == Some("dumb");
     if asked || dumb || !utf8_locale(lookup) {
         GlyphSet::Ascii
@@ -142,22 +159,27 @@ fn load_graph(dir: &Path, fetch: Fetch) -> Result<Loaded, CliError> {
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let tickets = programme
-        .tickets
-        .values()
-        .map(|ticket| GraphTicket {
+    let mut tickets = Vec::new();
+    for ticket in programme.tickets.values() {
+        let Some(standing) = standings.get(&ticket.id) else {
+            return Err(load_failure(
+                dir,
+                &format!("no standing for ticket {}", ticket.id),
+            ));
+        };
+        tickets.push(GraphTicket {
             id: ticket.id.clone(),
             name: ticket.name.clone(),
             state: node_state(
-                &standings[&ticket.id],
+                standing,
                 sessions
                     .get(&(repo.clone(), programme.slug.clone(), ticket.id.clone()))
                     .copied(),
                 now,
             ),
             blocked_by: ticket.blocked_by.clone(),
-        })
-        .collect();
+        });
+    }
     let input = GraphInput {
         slug: programme.slug.clone(),
         paused: programme
@@ -204,11 +226,20 @@ pub(crate) fn graph_command(args: GraphArgs) -> Result<CliOutcome, CliError> {
             detail: "--width and --height need --once".to_string(),
         });
     }
+    let measured = measured_terminal_size();
     let size = (
-        dimension(width, env("COLUMNS").as_deref(), DEFAULT_WIDTH),
-        dimension(height, env("LINES").as_deref(), DEFAULT_HEIGHT),
+        dimension(
+            width,
+            env("COLUMNS").as_deref(),
+            measured.map_or(DEFAULT_WIDTH, |(columns, _)| columns),
+        ),
+        dimension(
+            height,
+            env("LINES").as_deref(),
+            measured.map_or(DEFAULT_HEIGHT, |(_, rows)| rows),
+        ),
     );
-    let glyphs = glyph_set(ascii, &env);
+    let glyphs = glyph_set(ascii.then_some(GlyphSet::Ascii), &env);
 
     #[cfg(unix)]
     if interactive {
@@ -232,25 +263,21 @@ fn run_interactive(
     size: (usize, usize),
     env: &dyn Fn(&str) -> Option<String>,
 ) -> Result<CliOutcome, CliError> {
-    let own = |loaded: Result<Loaded, CliError>| {
-        loaded
-            .map(|loaded| tty::Loaded {
-                input: loaded.input,
-                watched: loaded.watched,
-            })
-            .map_err(|error| error.to_string())
-    };
     let settings = tty::Settings {
         glyphs,
-        color: env("NO_COLOR").is_none_or(|value| value.is_empty()),
+        palette: if env("NO_COLOR").is_none_or(|value| value.is_empty()) {
+            view::Palette::Colour
+        } else {
+            view::Palette::Mono
+        },
         flag_size: size,
         close_pane: env("HERDR_PANE_ID").filter(|pane| !pane.is_empty()),
     };
-    let first = own(load_graph(dir, fetch));
-    let exit = tty::run(&settings, first, &mut || {
-        own(load_graph(dir, Fetch::LastFetch))
-    })
-    .map_err(|cause| CliError::Operational {
+    let first = load_graph(dir, fetch).map_err(|error| error.to_string());
+    let later = dir.to_path_buf();
+    let reload: tty::Reload =
+        Arc::new(move || load_graph(&later, Fetch::LastFetch).map_err(|error| error.to_string()));
+    let exit = tty::run(&settings, first, &reload).map_err(|cause| CliError::Operational {
         operation: "programme graph: terminal",
         cause: Box::new(cause),
     })?;
@@ -287,24 +314,24 @@ mod tests {
     #[test]
     fn glyphs_are_unicode_only_on_a_utf8_locale_that_is_not_dumb() {
         let utf8 = env_of(&[("LANG", "en_US.UTF-8")]);
-        assert_eq!(glyph_set(false, &utf8), GlyphSet::Unicode);
-        assert_eq!(glyph_set(true, &utf8), GlyphSet::Ascii);
+        assert_eq!(glyph_set(None, &utf8), GlyphSet::Unicode);
+        assert_eq!(glyph_set(Some(GlyphSet::Ascii), &utf8), GlyphSet::Ascii);
         assert_eq!(
             glyph_set(
-                false,
+                None,
                 &env_of(&[("LANG", "en_US.utf8"), ("RELAIS_GRAPH_ASCII", "1")])
             ),
             GlyphSet::Ascii
         );
         assert_eq!(
-            glyph_set(false, &env_of(&[("LANG", "en_US.UTF-8"), ("TERM", "dumb")])),
+            glyph_set(None, &env_of(&[("LANG", "en_US.UTF-8"), ("TERM", "dumb")])),
             GlyphSet::Ascii
         );
         assert_eq!(
-            glyph_set(false, &env_of(&[("LC_ALL", "C"), ("LANG", "en_US.UTF-8")])),
+            glyph_set(None, &env_of(&[("LC_ALL", "C"), ("LANG", "en_US.UTF-8")])),
             GlyphSet::Ascii
         );
-        assert_eq!(glyph_set(false, &env_of(&[])), GlyphSet::Ascii);
+        assert_eq!(glyph_set(None, &env_of(&[])), GlyphSet::Ascii);
     }
 
     #[test]

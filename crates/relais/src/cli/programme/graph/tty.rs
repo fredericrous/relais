@@ -3,20 +3,25 @@
 //! calls are greenlift-core's (`procs::terminal`), the one module that names
 //! a platform API.
 
+use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::mpsc::{self, TryRecvError};
+use std::sync::{Arc, Once};
 use std::time::{Duration, Instant, SystemTime};
 
 use greenlift_core::procs::terminal::{self, Input};
-use relais::programme::graph::{self, GlyphSet, GraphInput, Window};
+use relais::programme::graph::{self, GlyphSet, Window};
 
-use super::view::{self, Step, View};
+use super::view::{self, Palette, Step, View};
+use super::Loaded;
 
 /// Waiting for input, which is also how often the size is read.
 const INPUT_WAIT_MS: i32 = 250;
 const STAT_EVERY: Duration = Duration::from_secs(1);
 const RELOAD_EVERY: Duration = Duration::from_secs(60);
+/// After a failed load, the next attempt waits at least this long.
+const RETRY_AFTER_FAILURE: Duration = Duration::from_secs(10);
 
 const ENTER: &[u8] = b"\x1b[?1049h\x1b[?25l\x1b[2J";
 const LEAVE: &[u8] = b"\x1b[0m\x1b[?25h\x1b[?1049l";
@@ -27,18 +32,15 @@ static SIGNAL: AtomicI32 = AtomicI32::new(0);
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 /// Whether the terminal is gone: nothing is written to it any more.
 static GONE: AtomicBool = AtomicBool::new(false);
-static SAVED: OnceLock<Mutex<Option<terminal::Settings>>> = OnceLock::new();
+static PANIC_HOOK: Once = Once::new();
 
-/// A graph that was loaded, and the paths whose change says it is stale.
-pub(super) struct Loaded {
-    pub input: GraphInput,
-    pub watched: Vec<PathBuf>,
-}
+/// Loads the graph again; called from a worker thread, one at a time.
+pub(super) type Reload = Arc<dyn Fn() -> Result<Loaded, String> + Send + Sync + 'static>;
 
 /// How the viewer was asked to draw.
 pub(super) struct Settings {
     pub glyphs: GlyphSet,
-    pub color: bool,
+    pub palette: Palette,
     pub flag_size: (usize, usize),
     /// The herdr pane the viewer runs in, closed once the programme is idle.
     pub close_pane: Option<String>,
@@ -47,9 +49,10 @@ pub(super) struct Settings {
 /// How the viewer ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Exit {
-    /// `q`, Ctrl-C, or the terminal's input ended: exit 0.
+    /// `q`, or the terminal's input ended: exit 0.
     Done,
-    /// A signal: exit 128 plus its number.
+    /// A signal, or Ctrl-C as the byte `0x03` (SIGINT): exit 128 plus its
+    /// number, 130 for Ctrl-C.
     Signal(i32),
 }
 
@@ -88,7 +91,7 @@ fn write_out(bytes: &[u8]) -> std::io::Result<()> {
 /// Puts the terminal back: one write of the leave sequence while the
 /// terminal is there to be written to, then the saved settings. Idempotent,
 /// and callable from a panic hook.
-fn restore_terminal() {
+fn restore_terminal(saved: &terminal::Settings) {
     if !ACTIVE.swap(false, Ordering::SeqCst) {
         return;
     }
@@ -97,42 +100,38 @@ fn restore_terminal() {
         // terminal; the settings below are restored regardless.
         terminal::write_once(LEAVE);
     }
-    let saved = SAVED
-        .get()
-        .and_then(|cell| cell.lock().ok().and_then(|slot| *slot));
-    if let Some(state) = saved {
-        terminal::restore(&state);
-    }
+    terminal::restore(saved);
 }
 
-/// The terminal in the viewer's state until it is dropped.
-struct Guard;
+/// The terminal in the viewer's state until it is dropped; it holds the
+/// settings to put back.
+struct Guard {
+    saved: terminal::Settings,
+}
 
 impl Guard {
     fn enter() -> std::io::Result<Self> {
         let saved = terminal::settings()?;
-        let cell = SAVED.get_or_init(|| Mutex::new(None));
-        if let Ok(mut slot) = cell.lock() {
-            *slot = Some(saved);
-        }
         terminal::enter_raw(&saved)?;
         ACTIVE.store(true, Ordering::SeqCst);
-        let previous = std::panic::take_hook();
-        std::panic::set_hook(Box::new(move |info| {
-            restore_terminal();
-            previous(info);
-        }));
+        PANIC_HOOK.call_once(|| {
+            let previous = std::panic::take_hook();
+            std::panic::set_hook(Box::new(move |info| {
+                restore_terminal(&saved);
+                previous(info);
+            }));
+        });
         if let Err(error) = write_out(ENTER) {
-            restore_terminal();
+            restore_terminal(&saved);
             return Err(error);
         }
-        Ok(Self)
+        Ok(Self { saved })
     }
 }
 
 impl Drop for Guard {
     fn drop(&mut self) {
-        restore_terminal();
+        restore_terminal(&self.saved);
     }
 }
 
@@ -147,17 +146,40 @@ fn stamp(paths: &[PathBuf]) -> Vec<Option<SystemTime>> {
         .collect()
 }
 
+/// What went wrong that the viewer shows and goes on from.
+enum Problem {
+    /// A load failed; the next attempt is made after a pause.
+    Load(String),
+    /// herdr's pane could not be asked to close.
+    Close(String),
+}
+
+impl Problem {
+    fn header(&self) -> String {
+        match self {
+            Self::Load(cause) => format!(
+                "refresh failed: {} (retrying)",
+                cause.lines().next().unwrap_or_default()
+            ),
+            Self::Close(cause) => format!("cannot close this pane: {cause}"),
+        }
+    }
+}
+
 /// What the screen shows, as rows of cells, and the window it drew.
 fn compose(
     loaded: Option<&Loaded>,
-    error: Option<&str>,
+    problem: Option<&Problem>,
     view: &View,
     size: (usize, usize),
     glyphs: GlyphSet,
 ) -> (Vec<Vec<graph::Cell>>, Option<Window>) {
     let (width, height) = size;
     let Some(loaded) = loaded else {
-        let cause = error.unwrap_or("nothing loaded");
+        let cause = match problem {
+            Some(Problem::Load(cause)) => cause.as_str(),
+            Some(Problem::Close(_)) | None => "nothing loaded",
+        };
         return (view::failure_screen(cause, width, height), None);
     };
     match graph::frame_scrolled(
@@ -178,9 +200,9 @@ fn compose(
             } else {
                 frame.rows
             };
-            if let (Some(cause), false) = (error, view.help()) {
+            if let (Some(problem), false) = (problem, view.help()) {
                 if let Some(first) = rows.first_mut() {
-                    *first = view::failure_header(cause, width);
+                    *first = view::failure_header(&problem.header(), width);
                 }
             }
             rows.truncate(height);
@@ -195,7 +217,7 @@ struct Viewer<'a> {
     started: Instant,
     view: View,
     loaded: Option<Loaded>,
-    error: Option<String>,
+    problem: Option<Problem>,
     worked: std::collections::BTreeSet<String>,
     watched: Option<Vec<Option<SystemTime>>>,
     window: Option<Window>,
@@ -203,6 +225,10 @@ struct Viewer<'a> {
     size: (usize, usize),
     last_stat: Instant,
     last_load: Instant,
+    /// When the last load failed, while the failure is current.
+    failed_at: Option<Instant>,
+    /// The load running on a worker thread, if any.
+    pending: Option<mpsc::Receiver<Result<Loaded, String>>>,
     dirty: bool,
     idle: view::IdleClock,
     closing: bool,
@@ -210,9 +236,9 @@ struct Viewer<'a> {
 
 impl<'a> Viewer<'a> {
     fn new(settings: &'a Settings, first: Result<Loaded, String>) -> Self {
-        let (loaded, error) = match first {
+        let (loaded, problem) = match first {
             Ok(loaded) => (Some(loaded), None),
-            Err(cause) => (None, Some(cause)),
+            Err(cause) => (None, Some(Problem::Load(cause))),
         };
         let now = Instant::now();
         let mut idle = view::IdleClock::default();
@@ -234,7 +260,9 @@ impl<'a> Viewer<'a> {
                 .unwrap_or_default(),
             watched: loaded.as_ref().map(|l| stamp(&l.watched)),
             loaded,
-            error,
+            failed_at: problem.is_some().then_some(now),
+            problem,
+            pending: None,
             window: None,
             drawn: Vec::new(),
             size: (0, 0),
@@ -255,6 +283,7 @@ impl<'a> Viewer<'a> {
                 for key in view::parse_keys(&bytes) {
                     match self.view.press(key, self.started.elapsed(), self.window) {
                         Step::Quit => return Some(Exit::Done),
+                        Step::Interrupt => return Some(Exit::Signal(terminal::SIGINT)),
                         Step::Redraw => self.dirty = true,
                     }
                 }
@@ -266,14 +295,37 @@ impl<'a> Viewer<'a> {
         None
     }
 
-    /// Reloads the graph when a watched file changed, when nothing loaded
-    /// yet, or once `RELOAD_EVERY` passed; stats at most once a second.
-    fn refresh(&mut self, reload: &mut dyn FnMut() -> Result<Loaded, String>) {
+    /// Takes the result of a load that finished, and starts one when a
+    /// watched file changed, when nothing loaded yet, or once `RELOAD_EVERY`
+    /// passed; stats at most once a second. The load runs on a worker thread,
+    /// at most one at a time, and never holds the input loop. After a failed
+    /// load the next attempt waits `RETRY_AFTER_FAILURE`.
+    fn refresh(&mut self, reload: &Reload) {
+        if let Some(receiver) = &self.pending {
+            match receiver.try_recv() {
+                Ok(result) => {
+                    self.pending = None;
+                    self.apply(result);
+                }
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => {
+                    self.pending = None;
+                    self.apply(Err("the load ended without a result".to_string()));
+                }
+            }
+            return;
+        }
         let now = Instant::now();
         if now.duration_since(self.last_stat) < STAT_EVERY {
             return;
         }
         self.last_stat = now;
+        if self
+            .failed_at
+            .is_some_and(|at| now.duration_since(at) < RETRY_AFTER_FAILURE)
+        {
+            return;
+        }
         let changed = self
             .loaded
             .as_ref()
@@ -283,7 +335,21 @@ impl<'a> Viewer<'a> {
             return;
         }
         self.last_load = now;
-        match reload() {
+        let (sender, receiver) = mpsc::channel();
+        let work = Arc::clone(reload);
+        let spawned = std::thread::Builder::new()
+            .name("graph-reload".to_string())
+            .spawn(move || {
+                let _ = sender.send(work()); // the viewer ended and dropped the receiver
+            });
+        match spawned {
+            Ok(_) => self.pending = Some(receiver),
+            Err(error) => self.apply(Err(format!("cannot start a reload: {error}"))),
+        }
+    }
+
+    fn apply(&mut self, result: Result<Loaded, String>) {
+        match result {
             Ok(fresh) => {
                 let ids = view::worked_ids(&fresh.input);
                 if ids != self.worked {
@@ -296,12 +362,14 @@ impl<'a> Viewer<'a> {
                 self.worked = ids;
                 self.watched = Some(stamp(&fresh.watched));
                 self.loaded = Some(fresh);
-                self.error = None;
+                self.problem = None;
+                self.failed_at = None;
             }
             Err(cause) => {
                 self.idle
                     .observe(self.started.elapsed(), view::Seen::LoadFailed);
-                self.error = Some(cause);
+                self.problem = Some(Problem::Load(cause));
+                self.failed_at = Some(Instant::now());
             }
         }
         self.dirty = true;
@@ -309,7 +377,9 @@ impl<'a> Viewer<'a> {
 
     /// Asks herdr to close this pane, once, when the programme has had no
     /// live session for `IDLE_CLOSE`. The detached helper outlives the pane's
-    /// hangup; a spawn that fails leaves the pane open.
+    /// hangup. A spawn that fails leaves the pane open and shows its cause in
+    /// the header; it is not retried. A ticket opened while the map is
+    /// closing gets no map until its tab is reopened.
     fn close_when_idle(&mut self) {
         let Some(pane) = &self.settings.close_pane else {
             return;
@@ -317,7 +387,11 @@ impl<'a> Viewer<'a> {
         if self.closing || !self.idle.due(self.started.elapsed()) {
             return;
         }
-        self.closing = super::super::follow::spawn_closer(pane).is_ok();
+        self.closing = true;
+        if let Err(error) = super::super::follow::spawn_closer(pane) {
+            self.problem = Some(Problem::Close(error.to_string()));
+            self.dirty = true;
+        }
     }
 
     /// Redraws what changed; `Some` when the terminal went away.
@@ -337,7 +411,7 @@ impl<'a> Viewer<'a> {
         self.dirty = false;
         let (rows, drew) = compose(
             self.loaded.as_ref(),
-            self.error.as_deref(),
+            self.problem.as_ref(),
             &self.view,
             self.size,
             self.settings.glyphs,
@@ -345,7 +419,7 @@ impl<'a> Viewer<'a> {
         self.window = drew.or(self.window);
         let next: Vec<String> = rows
             .iter()
-            .map(|row| view::render_row(row, self.settings.color))
+            .map(|row| view::render_row(row, self.settings.palette))
             .collect();
         let bytes = view::diff(&self.drawn, &next);
         self.drawn = next;
@@ -356,33 +430,46 @@ impl<'a> Viewer<'a> {
     }
 }
 
-/// Runs the viewer until it is told to stop. `first` is the first load, a
-/// failure shown on screen; `reload` is the later ones.
-pub(super) fn run(
-    settings: &Settings,
-    first: Result<Loaded, String>,
-    reload: &mut dyn FnMut() -> Result<Loaded, String>,
-) -> std::io::Result<Exit> {
-    terminal::on_stop_signals(record_signal)?;
-    let _guard = Guard::enter()?;
-    let mut viewer = Viewer::new(settings, first);
+fn event_loop(viewer: &mut Viewer<'_>, reload: &Reload) -> Exit {
     loop {
         let signal = SIGNAL.load(Ordering::SeqCst);
         if signal != 0 {
             if signal == terminal::SIGHUP {
                 GONE.store(true, Ordering::SeqCst);
             }
-            return Ok(Exit::Signal(signal));
+            return Exit::Signal(signal);
         }
         if let Some(exit) = viewer.read_keys() {
-            return Ok(exit);
+            return exit;
         }
         viewer.refresh(reload);
         viewer.close_when_idle();
         if let Some(exit) = viewer.draw() {
-            return Ok(exit);
+            return exit;
         }
     }
+}
+
+/// Runs the viewer until it is told to stop. `first` is the first load, a
+/// failure shown on screen; `reload` is the later ones. A load failure that
+/// is current at the end is written to stderr after the terminal is back,
+/// unless the terminal is gone.
+pub(super) fn run(
+    settings: &Settings,
+    first: Result<Loaded, String>,
+    reload: &Reload,
+) -> std::io::Result<Exit> {
+    terminal::on_stop_signals(record_signal)?;
+    let guard = Guard::enter()?;
+    let mut viewer = Viewer::new(settings, first);
+    let exit = event_loop(&mut viewer, reload);
+    drop(guard);
+    if let Some(Problem::Load(cause)) = &viewer.problem {
+        if !GONE.load(Ordering::SeqCst) {
+            let _ = writeln!(std::io::stderr(), "{cause}"); // stderr closed: nobody to tell
+        }
+    }
+    Ok(exit)
 }
 
 #[cfg(test)]

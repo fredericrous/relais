@@ -231,6 +231,7 @@ Unix PTY tests also cover SIGTERM (termios restored) and SIGHUP (exit,
 - 2026-12-16, Phase 3 live check in herdr: herdr lists a fresh tab's root pane before it is named `map`, so it counted as a follower and the first ticket split right of the map; it is now dropped from the followers, and the fake test lists the root pane as herdr does. Then: map 184x28 on top, `t01` below, `t02` right of it, `t03` below `t02`.
 - 2026-12-16, Phase 3 live check: `relais programme close-pane` of the three ticket panes closed the map, the tab and the space; a map started alone in a throwaway space (no worked ticket) closed itself and its space within 150 s, leaving no graph process.
 - 2026-12-16, Phase 3: the `idle` header shows only on the live screen (a `Surface` argument to `frame_scrolled`), so the `--once` frames are unchanged.
+- 2026-12-16, implementation review: `--width`/`--height` are refused only when the full-screen viewer would run, and honoured whenever the output is one frame (a pipe included), as the unix plan reviewer asked in round 2; the help now says they apply to `--once` output. Ctrl-C exits 130 like a real SIGINT; `q` exits 0. The open places the ticket's pane before the map, so a concurrent `reap` never sees a map-only tab mid-open (re-checked live: same layout).
 
 ## Non-goals
 

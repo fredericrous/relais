@@ -128,29 +128,46 @@ fn id_order(id: &str) -> (&str, u64, &str) {
     (prefix, digits.parse().unwrap_or(u64::MAX), tail)
 }
 
-fn visit(
-    at: usize,
-    ids: &[&str],
-    blockers: &[Vec<usize>],
-    memo: &mut [Option<usize>],
-    path: &mut Vec<usize>,
-) -> Result<usize, LayoutError> {
-    if let Some(depth) = memo[at] {
-        return Ok(depth);
+/// A depth-first walk over the blockers: the depth of each ticket found so
+/// far, and the tickets on the path being walked.
+struct DepthWalk<'a> {
+    ids: &'a [&'a str],
+    blockers: &'a [Vec<usize>],
+    memo: Vec<Option<usize>>,
+    path: Vec<usize>,
+}
+
+impl<'a> DepthWalk<'a> {
+    fn new(ids: &'a [&'a str], blockers: &'a [Vec<usize>]) -> Self {
+        Self {
+            ids,
+            blockers,
+            memo: vec![None; ids.len()],
+            path: Vec::new(),
+        }
     }
-    if let Some(start) = path.iter().position(|&seen| seen == at) {
-        let mut cycle: Vec<String> = path[start..].iter().map(|&i| ids[i].to_string()).collect();
-        cycle.sort();
-        return Err(LayoutError::Cycle(cycle));
+
+    fn visit(&mut self, at: usize) -> Result<usize, LayoutError> {
+        if let Some(depth) = self.memo[at] {
+            return Ok(depth);
+        }
+        if let Some(start) = self.path.iter().position(|&seen| seen == at) {
+            let mut cycle: Vec<String> = self.path[start..]
+                .iter()
+                .map(|&i| self.ids[i].to_string())
+                .collect();
+            cycle.sort();
+            return Err(LayoutError::Cycle(cycle));
+        }
+        self.path.push(at);
+        let mut depth = 0;
+        for &blocker in &self.blockers[at] {
+            depth = depth.max(self.visit(blocker)? + 1);
+        }
+        self.path.pop();
+        self.memo[at] = Some(depth);
+        Ok(depth)
     }
-    path.push(at);
-    let mut depth = 0;
-    for &blocker in &blockers[at] {
-        depth = depth.max(visit(blocker, ids, blockers, memo, path)? + 1);
-    }
-    path.pop();
-    memo[at] = Some(depth);
-    Ok(depth)
 }
 
 /// Lays the tickets out for a body of `body_rows` lines.
@@ -174,11 +191,10 @@ pub fn layout(input: &GraphInput, body_rows: usize) -> Result<Layout, LayoutErro
             found
         })
         .collect();
-    let mut memo = vec![None; count];
-    let mut path = Vec::new();
+    let mut walk = DepthWalk::new(&ids, &blockers);
     let mut depths = Vec::with_capacity(count);
     for at in 0..count {
-        depths.push(visit(at, &ids, &blockers, &mut memo, &mut path)?);
+        depths.push(walk.visit(at)?);
     }
 
     let mut by_depth: Vec<Vec<usize>> = vec![Vec::new(); depths.iter().max().map_or(0, |d| d + 1)];
@@ -504,14 +520,23 @@ fn cut_hard(text: &str, max: usize) -> String {
     text.chars().take(max).collect()
 }
 
-fn hline(row: &mut [u8; GUTTER_WIDTH], from: usize, to: usize) {
-    for (at, bits) in row.iter_mut().enumerate().take(to + 1).skip(from) {
+/// The edge bits of a horizontal run from `from` to `to`, to merge into a row.
+fn hline(from: usize, to: usize) -> [u8; GUTTER_WIDTH] {
+    let mut run = [0u8; GUTTER_WIDTH];
+    for (at, bits) in run.iter_mut().enumerate().take(to + 1).skip(from) {
         if at > from {
             *bits |= LEFT;
         }
         if at < to {
             *bits |= RIGHT;
         }
+    }
+    run
+}
+
+fn merge(row: &mut [u8; GUTTER_WIDTH], run: [u8; GUTTER_WIDTH]) {
+    for (bits, add) in row.iter_mut().zip(run) {
+        *bits |= add;
     }
 }
 
@@ -525,12 +550,12 @@ fn gutter_masks(lanes: &[Lane], placed: &[Placed], rows: usize) -> Vec<[u8; GUTT
         let mut high = target_row;
         for &source in &lane.sources {
             let row = placed[source].row;
-            hline(&mut grid[row], 0, x);
+            merge(&mut grid[row], hline(0, x));
             grid[row][x] |= LEFT;
             low = low.min(row);
             high = high.max(row);
         }
-        hline(&mut grid[target_row], x, GUTTER_WIDTH - 2);
+        merge(&mut grid[target_row], hline(x, GUTTER_WIDTH - 2));
         for (row, bits) in grid.iter_mut().enumerate().take(high + 1).skip(low) {
             if row > low {
                 bits[x] |= UP;
@@ -562,11 +587,18 @@ pub enum Surface {
     Live,
 }
 
+/// Whether the window follows the worked tickets or was moved by hand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Follow {
+    Following,
+    Free,
+}
+
 fn header(
     input: &GraphInput,
     width: usize,
     glyphs: GlyphSet,
-    free: bool,
+    follow: Follow,
     surface: Surface,
 ) -> Vec<Cell> {
     let mut working = 0;
@@ -601,7 +633,7 @@ fn header(
         " {}{closed} closed",
         glyphs.status(NodeState::Closed)
     ));
-    if free {
+    if follow == Follow::Free {
         text.push_str(match glyphs {
             GlyphSet::Unicode => " free · f to follow",
             GlyphSet::Ascii => " free - f to follow",
@@ -700,7 +732,17 @@ pub fn frame_scrolled(
         .map(|c| gutter_masks(&laid.lanes[c], &laid.placed, body_rows))
         .collect();
 
-    let mut rows = vec![header(input, width, glyphs, scroll.is_some(), surface)];
+    let mut rows = vec![header(
+        input,
+        width,
+        glyphs,
+        if scroll.is_some() {
+            Follow::Free
+        } else {
+            Follow::Following
+        },
+        surface,
+    )];
     for row in 0..body_rows {
         let mut line = Vec::new();
         for column in first..end {
