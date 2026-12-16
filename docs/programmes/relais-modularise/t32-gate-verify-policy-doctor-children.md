@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "hitl"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -35,8 +35,11 @@ The person runs `greengate trust` (pre-commit refuses the edit until then, as wi
 
 ## Resolution
 
-Open. The `greengate.conf` edit is the person's `greengate trust` step (see t28 and t29).
+gist: `child-cycles-verify`, `child-cycles-policy` and `child-cycles-doctor` are gated at pre-commit, in the same form as the other child-cycles lines; the person ran `greengate trust` and the lines merged in #993.
 
-## Handoff
+decided-by: person (trust, 2026-12-13), change merged in #993; reopen: set status = "open" in docs/programmes/relais-modularise/t32-gate-verify-policy-doctor-children.md
 
-held: the answer is a `greengate.conf` edit, and pre-commit refuses it until the person runs `greengate trust` (`greengate.conf changed since it was trusted`), which an agent cannot do. No branch or PR exists. To finish, the person adds the three lines from "Answer looks like" next to the other `child-cycles-*` lines, runs `greengate trust`, then `greengate agents-md` (staging AGENTS.md if it changes), commits, and closes the ticket.
+- The three lines are the ones named under "Answer looks like", placed after `child-cycles-admission` (t28).
+- Each check still runs in `make lint` and CI, as before.
+- AGENTS.md did not change, so none was staged.
+

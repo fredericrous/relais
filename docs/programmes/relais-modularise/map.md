@@ -116,26 +116,20 @@ met: the build time after a one-line edit, and the size of the largest file.
 
 ## Handoff
 
-2026-12-13, drained: nothing runs and nothing is ready; the two open
-tickets wait on the person.
+2026-12-15, drained: nothing runs and nothing is ready; epic-vocabulary's
+t01 waits on the person.
 
 - Done since the last handoff: t21 admission split, t22 verify split, t23
   coordinator split, t24 report split, t29 verify child-cycles wiring, t30
-  admission children own their state (#905), t31 seats split, t25 closed
+  admission children own their state (#905), t31 seats split, t28 and t32
+  closed (`child-cycles-*` gates, #993), t25 closed
   (`debug = 0`, #804; measured 10.6 s and 11.8 s, target moved to 12 s by the
   person). Earlier: t26 doctor split (#845), t27 policy split (#844).
 - Held, with reasons:
-  - [t28](t28-admission-child-cycles-gate.md) and
-    [t32](t32-gate-verify-policy-doctor-children.md): each is a
-    `greengate.conf` edit, and pre-commit refuses it until `greengate trust`
-    is run, which an agent cannot do.
+  - none. t28 and t32 closed: the four `child-cycles-*` lines merged in
+    #993 after the person ran `greengate trust`.
 - The person's steps:
-  1. Add the `child-cycles-*` lines named under "Answer looks like" in t28
-     (admission) and t32 (verify, policy, doctor) to `greengate.conf`, next
-     to the other `child-cycles-*` lines.
-  2. Run `greengate trust`, then `greengate agents-md` (stage AGENTS.md if it
-     changes), commit, and close t28 and t32.
-  3. Decide epic-vocabulary's t01
+  1. Decide epic-vocabulary's t01
      (`docs/programmes/epic-vocabulary/t01-vocabulary.md`, `proposed`): the
      `programme` crate, the tool rename and the `programme` / `cli/programme`
      file splits all wait for it.
