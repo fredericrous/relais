@@ -12,7 +12,7 @@ use greenlift_core::disk::{volumes, DiskProbe};
 const GIB: u64 = 1024 * 1024 * 1024;
 
 /// Free space below which nothing starts, when the environment sets none.
-pub const DEFAULT_FLOOR_GIB: u64 = 20;
+pub const DEFAULT_FLOOR_GIB: u64 = 15;
 /// The environment name of the floor, a positive integer of GiB.
 pub const FLOOR_ENV: &str = "RELAIS_DISK_FLOOR_GIB";
 /// An episode ends only once free space is this far above the floor, so a
@@ -35,7 +35,7 @@ impl std::fmt::Display for BadFloor {
 
 impl std::error::Error for BadFloor {}
 
-/// The floor in bytes: the environment's, else 20 GiB.
+/// The floor in bytes: the environment's, else 15 GiB.
 pub fn floor_bytes(env: &dyn Fn(&str) -> Option<String>) -> Result<u64, BadFloor> {
     match env(FLOOR_ENV) {
         None => Ok(DEFAULT_FLOOR_GIB * GIB),
@@ -215,7 +215,7 @@ mod tests {
 
     #[test]
     fn the_floor_defaults_and_refuses_a_bad_value() {
-        assert_eq!(floor_bytes(&|_| None), Ok(20 * GIB));
+        assert_eq!(floor_bytes(&|_| None), Ok(15 * GIB));
         assert_eq!(floor_bytes(&|_| Some("5".into())), Ok(5 * GIB));
         for bad in ["0", "-1", "ten", "", "1.5"] {
             let error = floor_bytes(&|_| Some(bad.into())).expect_err(bad);

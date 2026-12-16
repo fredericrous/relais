@@ -299,7 +299,7 @@ One pass, under the programme's drive lock (a busy lock skips the pass):
   (`prog/<slug>/<id>`) once its work is on `origin/<base>`: a clean tree, no
   process inside, never `--force`; a probe that cannot answer keeps it
   (`relais programme reap` runs this step alone). Under a free-space floor
-  (`RELAIS_DISK_FLOOR_GIB`, default 20) a pass starts nothing and the tick
+  (`RELAIS_DISK_FLOOR_GIB`, default 15) a pass starts nothing and the tick
   pages `disk_low` once; about hourly the tick starts the worktree sweep.
 
 The person's controls are `relais orchestrator stop` and `start`, the spend

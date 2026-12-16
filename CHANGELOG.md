@@ -8,6 +8,8 @@ missing here.
 
 ## Unreleased
 
+The tick's free-space floor now defaults to 15 GiB, down from 20 GiB: on a 466 GB disk the 20 GiB floor kept every programme idle at 19–20 GiB free. `RELAIS_DISK_FLOOR_GIB` still overrides it.
+
 ## v0.114.0
 
 herdr now shows only live work. When a ticket session ends (DONE or HELD) its follower starts a detached `relais programme close-pane` (hidden) that closes the pane, then its tab and space when each empties; the end line and the `cd ... && claude --resume` command move to a file beside the launch record, and `relais programme launches` prints them (`--json` gains `end` and `resume`). Each tick sweeps at most 8 panes: `[ended]` ones, ones whose launch record says the session is dead, and the tabs and spaces they leave. The per-tab cap of 6 ended panes is gone.
