@@ -40,6 +40,8 @@ pub(super) struct Settings {
     pub glyphs: GlyphSet,
     pub color: bool,
     pub flag_size: (usize, usize),
+    /// The herdr pane the viewer runs in, closed once the programme is idle.
+    pub close_pane: Option<String>,
 }
 
 /// How the viewer ended.
@@ -158,7 +160,14 @@ fn compose(
         let cause = error.unwrap_or("nothing loaded");
         return (view::failure_screen(cause, width, height), None);
     };
-    match graph::frame_scrolled(&loaded.input, width, height, glyphs, view.free_left()) {
+    match graph::frame_scrolled(
+        &loaded.input,
+        width,
+        height,
+        glyphs,
+        view.free_left(),
+        graph::Surface::Live,
+    ) {
         Err(layout) => (
             view::failure_screen(&layout.to_string(), width, height),
             None,
@@ -195,6 +204,8 @@ struct Viewer<'a> {
     last_stat: Instant,
     last_load: Instant,
     dirty: bool,
+    idle: view::IdleClock,
+    closing: bool,
 }
 
 impl<'a> Viewer<'a> {
@@ -204,6 +215,15 @@ impl<'a> Viewer<'a> {
             Err(cause) => (None, Some(cause)),
         };
         let now = Instant::now();
+        let mut idle = view::IdleClock::default();
+        if let Some(loaded) = &loaded {
+            idle.observe(
+                Duration::ZERO,
+                view::Seen::Loaded {
+                    worked: !view::worked_ids(&loaded.input).is_empty(),
+                },
+            );
+        }
         Self {
             settings,
             started: now,
@@ -221,6 +241,8 @@ impl<'a> Viewer<'a> {
             last_stat: now,
             last_load: now,
             dirty: true,
+            idle,
+            closing: false,
         }
     }
 
@@ -267,14 +289,35 @@ impl<'a> Viewer<'a> {
                 if ids != self.worked {
                     self.view.worked_changed(self.started.elapsed());
                 }
+                let seen = view::Seen::Loaded {
+                    worked: !ids.is_empty(),
+                };
+                self.idle.observe(self.started.elapsed(), seen);
                 self.worked = ids;
                 self.watched = Some(stamp(&fresh.watched));
                 self.loaded = Some(fresh);
                 self.error = None;
             }
-            Err(cause) => self.error = Some(cause),
+            Err(cause) => {
+                self.idle
+                    .observe(self.started.elapsed(), view::Seen::LoadFailed);
+                self.error = Some(cause);
+            }
         }
         self.dirty = true;
+    }
+
+    /// Asks herdr to close this pane, once, when the programme has had no
+    /// live session for `IDLE_CLOSE`. The detached helper outlives the pane's
+    /// hangup; a spawn that fails leaves the pane open.
+    fn close_when_idle(&mut self) {
+        let Some(pane) = &self.settings.close_pane else {
+            return;
+        };
+        if self.closing || !self.idle.due(self.started.elapsed()) {
+            return;
+        }
+        self.closing = super::super::follow::spawn_closer(pane).is_ok();
     }
 
     /// Redraws what changed; `Some` when the terminal went away.
@@ -335,6 +378,7 @@ pub(super) fn run(
             return Ok(exit);
         }
         viewer.refresh(reload);
+        viewer.close_when_idle();
         if let Some(exit) = viewer.draw() {
             return Ok(exit);
         }

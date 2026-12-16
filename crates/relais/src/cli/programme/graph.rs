@@ -244,6 +244,7 @@ fn run_interactive(
         glyphs,
         color: env("NO_COLOR").is_none_or(|value| value.is_empty()),
         flag_size: size,
+        close_pane: env("HERDR_PANE_ID").filter(|pane| !pane.is_empty()),
     };
     let first = own(load_graph(dir, fetch));
     let exit = tty::run(&settings, first, &mut || {

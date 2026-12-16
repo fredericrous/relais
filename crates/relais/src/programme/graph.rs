@@ -554,7 +554,21 @@ fn too_small(width: usize, height: usize) -> Frame {
     }
 }
 
-fn header(input: &GraphInput, width: usize, glyphs: GlyphSet, free: bool) -> Vec<Cell> {
+/// Where a frame is shown: printed once, or kept on a live screen. Only the
+/// live header says `idle`, since a printed frame is a snapshot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Surface {
+    Printed,
+    Live,
+}
+
+fn header(
+    input: &GraphInput,
+    width: usize,
+    glyphs: GlyphSet,
+    free: bool,
+    surface: Surface,
+) -> Vec<Cell> {
     let mut working = 0;
     let mut ready = 0;
     let mut held = 0;
@@ -571,6 +585,9 @@ fn header(input: &GraphInput, width: usize, glyphs: GlyphSet, free: bool) -> Vec
     let mut text = input.slug.clone();
     if input.paused {
         text.push_str(" paused");
+    }
+    if working == 0 && surface == Surface::Live {
+        text.push_str(" idle");
     }
     text.push_str(&format!(
         " {}{working} working {}{ready} ready",
@@ -648,7 +665,7 @@ pub fn frame(
     height: usize,
     glyphs: GlyphSet,
 ) -> Result<Frame, LayoutError> {
-    frame_scrolled(input, width, height, glyphs, None).map(|(frame, _)| frame)
+    frame_scrolled(input, width, height, glyphs, None, Surface::Printed).map(|(frame, _)| frame)
 }
 
 /// The frame with its window at `scroll` (a free view, the header says so),
@@ -660,6 +677,7 @@ pub fn frame_scrolled(
     height: usize,
     glyphs: GlyphSet,
     scroll: Option<usize>,
+    surface: Surface,
 ) -> Result<(Frame, Option<Window>), LayoutError> {
     if width < MIN_WIDTH || height < MIN_HEIGHT {
         return Ok((too_small(width, height), None));
@@ -682,7 +700,7 @@ pub fn frame_scrolled(
         .map(|c| gutter_masks(&laid.lanes[c], &laid.placed, body_rows))
         .collect();
 
-    let mut rows = vec![header(input, width, glyphs, scroll.is_some())];
+    let mut rows = vec![header(input, width, glyphs, scroll.is_some(), surface)];
     for row in 0..body_rows {
         let mut line = Vec::new();
         for column in first..end {

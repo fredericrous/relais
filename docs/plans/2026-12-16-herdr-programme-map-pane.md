@@ -207,7 +207,7 @@ Columns are dependency depth, left to right.
   terminal checks below.
 Unix PTY tests also cover SIGTERM (termios restored) and SIGHUP (exit,
   no write). Windows `cargo check` in the gates.
-- [ ] Phase 3 — herdr wiring: `herdr.rs` (`MAP_PANE`, the map step in
+- [x] Phase 3 — herdr wiring: `herdr.rs` (`MAP_PANE`, the map step in
   `open`, `Pending` carries the map command, `reap` and `close_up` rules),
   `cli/programme/launch.rs` (`open_pane_for` passes the map command; the
   repository root through `Viewed`). Fake-`Api` tests: fresh tab gets the
@@ -227,6 +227,10 @@ Unix PTY tests also cover SIGTERM (termios restored) and SIGHUP (exit,
 - 2026-12-16, Phase 2 live check in herdr: the restore used `tcsetattr(TCSAFLUSH)`, which waits for the output to be read, so a viewer whose terminal nobody read never exited, through SIGTERM too (a leaked test process showed it). Now `tcflush(TCIFLUSH)` then `TCSANOW`, the leave sequence in one unretried `write(2)`, and a stop signal ends a blocked frame write; regression test added. macOS then leaves `PENDIN` set until the next read, so the PTY tests compare settings without it.
 - 2026-12-16, Phase 2 live check: rows were written then cleared with `ESC[K`, which erased the last cell of a full-width row (`? key`, a missing `▸`); rows are now cleared with `ESC[2K` before they are written.
 - 2026-12-16, Phase 2 commit: the repository's architecture rule allows `libc` only in `procs.rs` (`scripts/check-module-cycles.py`), so the plan's move of `libc` into relais's dependencies is replaced by safe wrappers in `greenlift-core::procs::terminal` (raw mode, restore, poll-and-read, size, stop signals); relais's `Cargo.toml` is unchanged. A Windows `cargo check` cannot run from this Mac (sqlite's C build needs MSVC); the terminal code is `#[cfg(unix)]` and the release workflow builds Windows.
+
+- 2026-12-16, Phase 3 live check in herdr: herdr lists a fresh tab's root pane before it is named `map`, so it counted as a follower and the first ticket split right of the map; it is now dropped from the followers, and the fake test lists the root pane as herdr does. Then: map 184x28 on top, `t01` below, `t02` right of it, `t03` below `t02`.
+- 2026-12-16, Phase 3 live check: `relais programme close-pane` of the three ticket panes closed the map, the tab and the space; a map started alone in a throwaway space (no worked ticket) closed itself and its space within 150 s, leaving no graph process.
+- 2026-12-16, Phase 3: the `idle` header shows only on the live screen (a `Surface` argument to `frame_scrolled`), so the `--once` frames are unchanged.
 
 ## Non-goals
 

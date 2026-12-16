@@ -157,6 +157,49 @@ pub(super) fn worked_ids(input: &GraphInput) -> BTreeSet<String> {
         .collect()
 }
 
+/// How long a map shows no worked ticket before it closes its own pane.
+pub(super) const IDLE_CLOSE: Duration = Duration::from_secs(120);
+
+/// What a load told the idle clock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Seen {
+    /// A load that failed says nothing of the sessions.
+    LoadFailed,
+    /// A load that succeeded, and whether any ticket is worked.
+    Loaded { worked: bool },
+}
+
+/// The time the programme has had no live session, as `IDLE_CLOSE` counts
+/// it: it starts at the first successful load that finds none, and any
+/// worked ticket or failed load puts it back.
+#[derive(Debug, Default)]
+pub(super) struct IdleClock {
+    since: Option<Duration>,
+}
+
+impl IdleClock {
+    /// Records what a load saw at `now`, a time on the viewer's own clock;
+    /// true once the programme has been idle for `IDLE_CLOSE`.
+    pub(super) fn observe(&mut self, now: Duration, seen: Seen) -> bool {
+        match seen {
+            Seen::Loaded { worked: false } => {
+                let since = *self.since.get_or_insert(now);
+                now.saturating_sub(since) >= IDLE_CLOSE
+            }
+            Seen::LoadFailed | Seen::Loaded { worked: true } => {
+                self.since = None;
+                false
+            }
+        }
+    }
+
+    /// Whether the clock has run `IDLE_CLOSE` by `now`, without a new load.
+    pub(super) fn due(&self, now: Duration) -> bool {
+        self.since
+            .is_some_and(|since| now.saturating_sub(since) >= IDLE_CLOSE)
+    }
+}
+
 fn plain_row(text: &str, width: usize, style: Style) -> Vec<Cell> {
     text.chars()
         .take(width)
@@ -279,6 +322,26 @@ mod tests {
     use super::*;
 
     const SECOND: Duration = Duration::from_secs(1);
+
+    #[test]
+    fn the_idle_clock_starts_at_the_first_load_that_finds_no_session() {
+        let mut clock = IdleClock::default();
+        assert!(!clock.due(Duration::from_secs(500)), "no load yet");
+        assert!(!clock.observe(Duration::from_secs(10), Seen::Loaded { worked: false }));
+        assert!(!clock.due(Duration::from_secs(129)));
+        assert!(clock.due(Duration::from_secs(130)));
+        assert!(clock.observe(Duration::from_secs(131), Seen::Loaded { worked: false }));
+    }
+
+    #[test]
+    fn a_failed_load_or_a_worked_ticket_puts_the_idle_clock_back() {
+        let mut clock = IdleClock::default();
+        clock.observe(Duration::from_secs(0), Seen::Loaded { worked: false });
+        assert!(!clock.observe(Duration::from_secs(100), Seen::LoadFailed));
+        assert!(!clock.observe(Duration::from_secs(200), Seen::Loaded { worked: false }));
+        assert!(!clock.observe(Duration::from_secs(300), Seen::Loaded { worked: true }));
+        assert!(!clock.due(Duration::from_secs(1000)));
+    }
 
     fn secs(n: u64) -> Duration {
         SECOND * u32::try_from(n).expect("small")
