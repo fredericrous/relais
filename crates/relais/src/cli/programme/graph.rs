@@ -58,7 +58,7 @@ fn load_failure(dir: &Path, cause: &dyn std::fmt::Display) -> CliError {
 }
 
 /// One dimension of the pane: the flag, then the environment, then the
-/// terminal's own size, else the default (`fallback`).
+/// terminal's own size, else `default`.
 fn dimension(flag: Option<u16>, env: Option<&str>, default: usize) -> usize {
     flag.map(usize::from)
         .or_else(|| env.and_then(|text| text.trim().parse::<usize>().ok()))
@@ -283,6 +283,8 @@ fn run_interactive(
     })?;
     match exit {
         tty::Exit::Done => Ok(CliOutcome::Accepted),
+        // The cause is already on stderr.
+        tty::Exit::NothingLoaded => Ok(CliOutcome::OperationalFailure),
         // The terminal is restored; a signal ends the process as the shell
         // reads it, 128 plus the signal number.
         tty::Exit::Signal(_) => std::process::exit(exit.code()),

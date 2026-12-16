@@ -492,7 +492,11 @@ fn node_cells(
     }
     let age = match state {
         NodeState::Worked { age_secs } => Some(format_age(age_secs)),
-        _ => None,
+        NodeState::Ready
+        | NodeState::Held
+        | NodeState::Blocked
+        | NodeState::Closed
+        | NodeState::OutOfScope => None,
     };
     let reserved = age.as_ref().map_or(0, |a| a.chars().count() + 1);
     let room = NODE_CONTENT
@@ -534,10 +538,9 @@ fn hline(from: usize, to: usize) -> [u8; GUTTER_WIDTH] {
     run
 }
 
-fn merge(row: &mut [u8; GUTTER_WIDTH], run: [u8; GUTTER_WIDTH]) {
-    for (bits, add) in row.iter_mut().zip(run) {
-        *bits |= add;
-    }
+/// `row` with the bits of `run` added.
+fn merged(row: [u8; GUTTER_WIDTH], run: [u8; GUTTER_WIDTH]) -> [u8; GUTTER_WIDTH] {
+    std::array::from_fn(|at| row[at] | run[at])
 }
 
 /// The edge bits of one gutter, a row per body line.
@@ -550,12 +553,12 @@ fn gutter_masks(lanes: &[Lane], placed: &[Placed], rows: usize) -> Vec<[u8; GUTT
         let mut high = target_row;
         for &source in &lane.sources {
             let row = placed[source].row;
-            merge(&mut grid[row], hline(0, x));
+            grid[row] = merged(grid[row], hline(0, x));
             grid[row][x] |= LEFT;
             low = low.min(row);
             high = high.max(row);
         }
-        merge(&mut grid[target_row], hline(x, GUTTER_WIDTH - 2));
+        grid[target_row] = merged(grid[target_row], hline(x, GUTTER_WIDTH - 2));
         for (row, bits) in grid.iter_mut().enumerate().take(high + 1).skip(low) {
             if row > low {
                 bits[x] |= UP;

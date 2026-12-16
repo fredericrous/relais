@@ -51,6 +51,8 @@ pub(super) struct Settings {
 pub(super) enum Exit {
     /// `q`, or the terminal's input ended: exit 0.
     Done,
+    /// `q` while no load ever succeeded: exit 1, the load's failure.
+    NothingLoaded,
     /// A signal, or Ctrl-C as the byte `0x03` (SIGINT): exit 128 plus its
     /// number, 130 for Ctrl-C.
     Signal(i32),
@@ -60,6 +62,7 @@ impl Exit {
     pub(super) fn code(self) -> i32 {
         match self {
             Self::Done => 0,
+            Self::NothingLoaded => 1,
             Self::Signal(number) => 128 + number,
         }
     }
@@ -135,7 +138,17 @@ impl Drop for Guard {
     }
 }
 
-fn stamp(paths: &[PathBuf]) -> Vec<Option<SystemTime>> {
+/// The modification time of each watched file, `None` for a missing one.
+type Stamps = Vec<Option<SystemTime>>;
+
+/// A load running on a worker thread.
+struct Pending {
+    result: mpsc::Receiver<Result<Loaded, String>>,
+    /// The watched files' stamps when it started, once their paths are known.
+    stamped: Option<Stamps>,
+}
+
+fn stamp(paths: &[PathBuf]) -> Stamps {
     paths
         .iter()
         .map(|path| {
@@ -158,10 +171,10 @@ impl Problem {
     fn header(&self) -> String {
         match self {
             Self::Load(cause) => format!(
-                "refresh failed: {} (retrying)",
+                "refresh failed (retrying): {}",
                 cause.lines().next().unwrap_or_default()
             ),
-            Self::Close(cause) => format!("cannot close this pane: {cause}"),
+            Self::Close(cause) => format!("cannot close this pane, close it by hand: {cause}"),
         }
     }
 }
@@ -217,9 +230,12 @@ struct Viewer<'a> {
     started: Instant,
     view: View,
     loaded: Option<Loaded>,
+    /// The current load failure, cleared by the next load that succeeds.
     problem: Option<Problem>,
+    /// Why herdr could not be asked to close the pane; it stays shown.
+    close_failure: Option<Problem>,
     worked: std::collections::BTreeSet<String>,
-    watched: Option<Vec<Option<SystemTime>>>,
+    watched: Option<Stamps>,
     window: Option<Window>,
     drawn: Vec<String>,
     size: (usize, usize),
@@ -227,8 +243,9 @@ struct Viewer<'a> {
     last_load: Instant,
     /// When the last load failed, while the failure is current.
     failed_at: Option<Instant>,
-    /// The load running on a worker thread, if any.
-    pending: Option<mpsc::Receiver<Result<Loaded, String>>>,
+    /// The load running on a worker thread, if any, with the watched files'
+    /// stamps taken when it started.
+    pending: Option<Pending>,
     dirty: bool,
     idle: view::IdleClock,
     closing: bool,
@@ -262,6 +279,7 @@ impl<'a> Viewer<'a> {
             loaded,
             failed_at: problem.is_some().then_some(now),
             problem,
+            close_failure: None,
             pending: None,
             window: None,
             drawn: Vec::new(),
@@ -301,18 +319,16 @@ impl<'a> Viewer<'a> {
     /// at most one at a time, and never holds the input loop. After a failed
     /// load the next attempt waits `RETRY_AFTER_FAILURE`.
     fn refresh(&mut self, reload: &Reload) {
-        if let Some(receiver) = &self.pending {
-            match receiver.try_recv() {
-                Ok(result) => {
-                    self.pending = None;
-                    self.apply(result);
-                }
+        if let Some(pending) = &self.pending {
+            let received = match pending.result.try_recv() {
+                Ok(load) => load,
                 Err(TryRecvError::Empty) => return,
                 Err(TryRecvError::Disconnected) => {
-                    self.pending = None;
-                    self.apply(Err("the load ended without a result".to_string()));
+                    Err("the load ended without a result".to_string())
                 }
-            }
+            };
+            let stamped = self.pending.take().and_then(|pending| pending.stamped);
+            self.take_load(received, stamped);
             return;
         }
         let now = Instant::now();
@@ -335,6 +351,9 @@ impl<'a> Viewer<'a> {
             return;
         }
         self.last_load = now;
+        // Stamped before the load reads them: a change while it runs is seen
+        // by the next stat, not taken as already loaded.
+        let stamped = self.loaded.as_ref().map(|l| stamp(&l.watched));
         let (sender, receiver) = mpsc::channel();
         let work = Arc::clone(reload);
         let spawned = std::thread::Builder::new()
@@ -343,13 +362,20 @@ impl<'a> Viewer<'a> {
                 let _ = sender.send(work()); // the viewer ended and dropped the receiver
             });
         match spawned {
-            Ok(_) => self.pending = Some(receiver),
-            Err(error) => self.apply(Err(format!("cannot start a reload: {error}"))),
+            Ok(_) => {
+                self.pending = Some(Pending {
+                    result: receiver,
+                    stamped,
+                })
+            }
+            Err(error) => self.take_load(Err(format!("cannot start a reload: {error}")), None),
         }
     }
 
-    fn apply(&mut self, result: Result<Loaded, String>) {
-        match result {
+    /// Takes the result of a load; `stamped` holds the watched files' stamps
+    /// from when it started, when the watched paths were known then.
+    fn take_load(&mut self, load: Result<Loaded, String>, stamped: Option<Stamps>) {
+        match load {
             Ok(fresh) => {
                 let ids = view::worked_ids(&fresh.input);
                 if ids != self.worked {
@@ -360,7 +386,7 @@ impl<'a> Viewer<'a> {
                 };
                 self.idle.observe(self.started.elapsed(), seen);
                 self.worked = ids;
-                self.watched = Some(stamp(&fresh.watched));
+                self.watched = Some(stamped.unwrap_or_else(|| stamp(&fresh.watched)));
                 self.loaded = Some(fresh);
                 self.problem = None;
                 self.failed_at = None;
@@ -389,7 +415,7 @@ impl<'a> Viewer<'a> {
         }
         self.closing = true;
         if let Err(error) = super::super::follow::spawn_closer(pane) {
-            self.problem = Some(Problem::Close(error.to_string()));
+            self.close_failure = Some(Problem::Close(error.to_string()));
             self.dirty = true;
         }
     }
@@ -411,7 +437,7 @@ impl<'a> Viewer<'a> {
         self.dirty = false;
         let (rows, drew) = compose(
             self.loaded.as_ref(),
-            self.problem.as_ref(),
+            self.problem.as_ref().or(self.close_failure.as_ref()),
             &self.view,
             self.size,
             self.settings.glyphs,
@@ -430,22 +456,33 @@ impl<'a> Viewer<'a> {
     }
 }
 
-fn event_loop(viewer: &mut Viewer<'_>, reload: &Reload) -> Exit {
-    loop {
-        let signal = SIGNAL.load(Ordering::SeqCst);
-        if signal != 0 {
-            if signal == terminal::SIGHUP {
-                GONE.store(true, Ordering::SeqCst);
+impl Viewer<'_> {
+    /// Turns the loop until a key, a signal or a gone terminal ends it.
+    fn run_until_exit(&mut self, reload: &Reload) -> Exit {
+        loop {
+            let signal = SIGNAL.load(Ordering::SeqCst);
+            if signal != 0 {
+                if signal == terminal::SIGHUP {
+                    GONE.store(true, Ordering::SeqCst);
+                }
+                return Exit::Signal(signal);
             }
-            return Exit::Signal(signal);
+            if let Some(exit) = self.read_keys() {
+                return self.settled(exit);
+            }
+            self.refresh(reload);
+            self.close_when_idle();
+            if let Some(exit) = self.draw() {
+                return exit;
+            }
         }
-        if let Some(exit) = viewer.read_keys() {
-            return exit;
-        }
-        viewer.refresh(reload);
-        viewer.close_when_idle();
-        if let Some(exit) = viewer.draw() {
-            return exit;
+    }
+
+    /// A plain quit while nothing ever loaded reports the load's failure.
+    fn settled(&self, exit: Exit) -> Exit {
+        match (exit, &self.loaded) {
+            (Exit::Done, None) => Exit::NothingLoaded,
+            (exit, _) => exit,
         }
     }
 }
@@ -462,7 +499,7 @@ pub(super) fn run(
     terminal::on_stop_signals(record_signal)?;
     let guard = Guard::enter()?;
     let mut viewer = Viewer::new(settings, first);
-    let exit = event_loop(&mut viewer, reload);
+    let exit = viewer.run_until_exit(reload);
     drop(guard);
     if let Some(Problem::Load(cause)) = &viewer.problem {
         if !GONE.load(Ordering::SeqCst) {
