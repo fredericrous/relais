@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/t54-ended-session-findable-by-name
 repos: [relais]
 ticket: relais:fleet-orchestrator/t54-ended-session-findable-by-name
@@ -77,6 +77,13 @@ and 4 stay open until it lands.
   empty stdout. Passed.
 - `cargo test -p greenlift-programme session_state`: passed.
 
+## Implementation review
+
+- implementation-review (opus): round 1 rework (tests missing, bool flag, no ceiling); all fixed; Delta and confirming Delta approve.
+- backend: round 1 approve-with-changes (long name unfindable, tests); fixed; confirming Delta approve; `unwrap_or(name)` fallback deliberate: unreachable, kept as a total match.
+- lang:rust, unix, architect: round 1 approve-with-changes, findings fixed (is_ended, one read, doc summary, changelog column); Delta approve.
+- Piloted: a real `/rename` then session end is not run here; the integration test fakes the registry with the test's own pid.
+
 ## Non-goals
 
 The greenbelay `PreToolUse` hook on `SendMessage` and `work-overlap` reading
@@ -86,4 +93,4 @@ The greenbelay `PreToolUse` hook on `SendMessage` and `work-overlap` reading
 
 - relais: backend, lang:rust, unix, architect (the `name`/`nameSince` state-line keys are a schema the greenbelay follow-up reads; tui left out: one non-interactive subcommand)
 
-<!-- panel: repos=relais reviewers=backend,rust,unix,tui,architect,po body-sha=db909c24d2ee -->
+<!-- panel: repos=relais reviewers=backend,rust,unix,tui,architect,po body-sha=d527f7edf1ab -->
