@@ -396,7 +396,7 @@ pub(crate) fn native_command(cmd: NativeCommand) -> Result<CliOutcome, CliError>
             state,
             kind,
             cwd,
-        } => session_state_command(&session, state, kind.as_deref(), cwd.as_deref()),
+        } => session_state_command(&session, state.into(), kind.as_deref(), cwd.as_deref()),
         NativeCommand::Hello { session } => {
             let socket = relais::coordinator::socket_path().map_err(CliError::Home)?;
             // The first call of a session may find no daemon: start one, as

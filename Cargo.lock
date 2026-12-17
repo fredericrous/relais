@@ -433,7 +433,6 @@ name = "greenlift-programme"
 version = "0.114.0"
 dependencies = [
  "chrono",
- "clap",
  "greenlift-core",
  "serde",
  "serde_json",
