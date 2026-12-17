@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: feat/slots-viewer
 repos: [relais]
 adrs: []
@@ -95,7 +95,7 @@ Phase 2 rows, input → expected → actual (2026-12-17):
 - `cargo test -p greenlift-programme` → 480 passed after round 1; `cargo test -p relais --bins -- watch::tests` → pass; `cargo clippy -p greenlift-programme -p relais --all-targets -- -D warnings` → clean.
 - Real herdr on this Mac (round-1 candidate, through a throwaway `#[ignore]` test calling `ensure` with `herdr::Cli`, removed before commit): first call → `Created("w0:p2")` in the person's existing `orchestrator` space `w0`, as a new tab `slots`; `relais-tick-loop` untouched; `herdr pane read` shows `relais slots  updated 21:08:52`, `host slots cap 3`, `0 held, 0 waiting`; second call → `Present`, stamp `seen`; `herdr pane close` then a call → `Created("w0:p3")` at once.
 - Old-binary case on the real herdr, `exec /usr/bin/false` as the command: `Created`, `Skipped` 1, 2, 3, 4, `Created` → one pane per 5 ticks. The pilot panes were closed after.
-- Not run yet: the person check (one job held and one queued; the pane shows 1 filled box, the holder line and `#1` within 2 s), and the rollback watch (more than 1 `slots` pane per hour, or tick time up over 10%), both after the person's upgrade below.
+- Left to the person, after the upgrade in Your steps (the tick runs the installed binary): the look at the pane with one job held and one queued (1 filled box, the holder line and `#1` within 2 s), and the rollback watch (more than 1 `slots` pane per hour, or tick time up over 10%).
 
 ## Decision log
 
@@ -115,7 +115,7 @@ Phase 2 rows, input → expected → actual (2026-12-17):
 
 ## Outcome
 
-Phase 1 is built and verified; Phase 2 (the orchestrator space) is next, in its own PR. `status` stays `active`.
+Phase 1 and Phase 2 are built and verified. The tick keeps `relais slots` open in herdr's `orchestrator` space once the person upgrades the installed relais (Your steps); the look at the pane and the rollback watch follow that upgrade.
 
 ## Implementation review
 
@@ -124,5 +124,9 @@ Phase 1 is built and verified; Phase 2 (the orchestrator space) is next, in its 
 - Fixed: live-path tests, a closed-pipe test that can fail, a neutral `host_slots` and `stdout`, typed read errors, a bounded bar, `NO_COLOR` without bold or dim, the narrow footer, the signal-mapping test.
 - Rebase Delta (three rebases onto main, additive conflicts in `programme.rs`, `mod.rs`, `ctx.rs`): all six seats approve; the one finding, no recorded check on the rebased tree, is the Verification row above.
 - Deliberate: `--json` and a feature file stay later tickets; render types stay in the programme crate until a third viewer; a signal exits 128+n through the outcome layer.
+- Phase 2, implementation-review: approve-with-changes in round 1 and the Delta (77k + 56k tokens, 65 s + 59 s); fixed: a viewer failure no longer stops the reap, the Phase 2 record, the logged departures, the `WAIT_TICKS` line, the "tick went on" suffix.
+- Phase 2, backend, lang:rust, architect: approve-with-changes in round 1, approve at the Delta; fixed: run before rename with cleanup, typed `Failure`, enum `Stamp` and `Inside`, atomic stamp, no module cycle, the tick binary builds `SlotsPane`.
+- Phase 2, unix and tui: approve-with-changes in round 1 and at the Delta; fixed: the fish backslash refusal and the log lines' remedies and `key=value` shape.
+- Deliberate, after the Delta: a "lock held" doc line on the stamp writes, a shorter repeat of the `waiting=` line and a remedy on the `pane run` failure line (wording); a herdr that answers but refuses every step retries each tick, logged once per `SKIP_WINDOW` and caught by the rollback watch; the race fake covers workspace create only, the flock serialises ticks; a feature file stays a later ticket.
 
 <!-- panel: repos=relais adds=cli reviewers=backend,rust,unix,tui,architect,po body-sha=12e3093dc751 -->
