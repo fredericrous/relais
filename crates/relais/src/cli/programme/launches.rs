@@ -381,7 +381,7 @@ fn exit_status(
             );
         },
     );
-    if read.is_unchecked() && report.is_some() {
+    if read.is_unchecked() && report.is_some() && interrupt::pending().is_none() {
         let why = match read {
             record::ExitRead::Gone => "it ended without one".to_string(),
             record::ExitRead::TimedOut => {
@@ -479,7 +479,7 @@ fn finish_wait(
 
 /// A signal ended the waiting: the session and its claim are left alone.
 fn stopped(
-    signal: interrupt::Interrupt,
+    (signal, ended): (interrupt::Interrupt, bool),
     who: (&str, &str),
     session_id: &str,
     rerun: &str,
@@ -490,9 +490,15 @@ fn stopped(
         interrupt::Interrupt::Int => ("SIGINT", CliOutcome::Sigint),
         interrupt::Interrupt::Term => ("SIGTERM", CliOutcome::Sigterm),
     };
-    eprintln!(
-        "relais: stopped waiting on {name}; session {session_id} keeps running and holds its claim"
-    );
+    if ended {
+        eprintln!(
+            "relais: stopped waiting on {name}; session {session_id} has ended: run the rerun line to read its result"
+        );
+    } else {
+        eprintln!(
+            "relais: stopped waiting on {name}; session {session_id} keeps running and holds its claim"
+        );
+    }
     let detail = json!({"session": session_id, "signal": name});
     let stop = WaitStop {
         state: "stopped",
@@ -605,7 +611,7 @@ impl Waiter<'_> {
         if let Some(signal) = interrupt::pending() {
             let stats = self.stats();
             return Step::Done(stopped(
-                signal,
+                (signal, false),
                 self.who,
                 &session_id,
                 self.rerun,
@@ -786,8 +792,12 @@ pub(crate) fn wait_command(
         EXIT_SETTLE.min(cap.saturating_sub(clock.elapsed())),
     );
     if let Some(signal) = interrupt::pending() {
+        // The session ended: free what it left, as the end path does.
+        if release_claim(&store, &state.key, id, &session_id, now_unix()) {
+            eprintln!("relais: released leftover claim {session_id}");
+        }
         return stopped(
-            signal,
+            (signal, true),
             (slug, id),
             &session_id,
             &rerun,

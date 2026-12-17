@@ -722,4 +722,33 @@ fn a_signal_during_the_exit_status_settle_stops_the_wait() {
     let out = waiter.wait_with_output().expect("wait ends");
     assert_eq!(out.status.code(), Some(143), "{}", text(&out.stderr));
     assert!(last_line(&out.stderr).starts_with("rerun: relais programme wait p t1"));
+    assert!(
+        !text(&out.stderr).contains("report is unchecked"),
+        "{}",
+        text(&out.stderr)
+    );
+}
+
+#[test]
+fn the_exit_status_settle_is_cut_to_the_cap() {
+    let world = World::new("settle-cap");
+    std::fs::write(world.out.join("p_t1.linger"), "").expect("linger");
+    running_session(&world, "t1");
+    world.open_gate("t1");
+    let repo = world.repo();
+    let started = Instant::now();
+    let out = world.run(&["wait", "p", "t1", "--dir", &repo, "--wait", "1"]);
+    // The session lingers 3 s after its result; the 30 s settle would
+    // outlast the cap, so the report is read without a status.
+    assert!(
+        started.elapsed() < Duration::from_secs(4),
+        "{}",
+        text(&out.stderr)
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stderr).contains("report is unchecked"),
+        "{}",
+        text(&out.stderr)
+    );
 }
