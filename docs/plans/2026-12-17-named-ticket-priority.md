@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f205-named-ticket-priority
 repos: [relais]
 ticket: relais:follow-ups/f205-named-ticket-priority
@@ -47,7 +47,7 @@ The tick, not a hand launch past the cap, orders the work.
    the blockers (it starts once ready); a map that is not approved/standing is
    queued with a warning (only an eligible map acts on a bump). Output: `bumped <key>
    (position N, by X)`. `bumps` prints a table (position, key, by, why truncated to 80
-   columns, age, state: ready / blocked / closed / map-not-eligible), `no bumps
+   columns, age, state: ready / blocked / held / closed / gone / unknown / map-not-eligible (a known ticket whose standing cannot be read is queued with a warning and shows `unknown`)), `no bumps
    queued` when empty, and `--json` full records; text shows `agent:<8 chars>`, JSON
    the full id. No colour. Each bump and unbump appends `ticket_bumped` /
    `ticket_unbumped` (`by`, `why`) to `orchestrator/events.jsonl` with
@@ -71,11 +71,11 @@ The tick, not a hand launch past the cap, orders the work.
    entry's file name. The queue is global and each map's pass, under its own drive
    lock, reads only its own entries, so a bump in another repository's map needs no
    cross-lock write; that map's pass removes the entry.
-5. `crates/relais/src/cli/programme/capacity.rs` and
-   `crates/greenlift-programme/src/programme/capacity.rs`: `capacity --bumped`; the
+5. `crates/relais/src/cli/programme/capacity.rs`: `capacity --bumped` (the
+   `AskedFor` enum; the judgement in `greenlift-programme` is unchanged); the
    `frontier` text marks `[bumped]` and `--json` rows gain `bumped: true`.
 6. Tests: queue (order, idempotent repeat 1 ms apart, unbump, partial file skipped, two racing bumps of one key leave one live entry);
-   CLI exit codes and messages; a `greenlift-programme` capacity test that a standing
+   CLI exit codes and messages; a `relais/tests/programme_capacity.rs` test that a standing
    map with `--bumped` gets its free slots and writes no want; drive tests with a
    full host (free 0 → nothing launched, entry kept), free 1 with an earlier-ready
    ticket (the bumped one launches first, in a standing map too, entry removed,
@@ -84,14 +84,33 @@ The tick, not a hand launch past the cap, orders the work.
 
 ## Verification
 
-- Free 0, bump T: `drive` starts 0 tickets and `bumps` still lists T. Free 1 with an
-  earlier-ready U: `drive` starts T, not U; `bumps` no longer lists T and
-  `events.jsonl` holds `ticket_bumped` and `ticket_bump_launched` with `by` and `why`.
-  Two bumps of T: one entry.
-- `cargo test -p greenlift-programme bumps` and `cargo test -p relais` bump/drive
-  tests cover the same cases.
-- A piloted run: `relais programme bump` on a fixture map, then `programme drive
-  --dry-run` lists the bumped ticket first; `bumps` lists it.
+Observed on the final tree:
+
+- Free 0, bump T → `drive` starts 0 tickets, `bumps` still lists T: drive test
+  `a_bumped_ticket_goes_first_and_waits_on_a_full_host` (0 launches, 1 entry kept, no
+  `ticket_bump_launched`). Free 1 with an earlier-ready t1 → the first `launch` call
+  names t2 (bumped), the entry is gone, `events.jsonl` holds `ticket_bump_launched`
+  with `alpha:p/t2`, `by` person, `why` and `free`/`take`. Standing map → the
+  `--bumped` capacity ask is made and 1 launches. `--bumped` free 1 with two bumped →
+  1 launches. Failed launch → 1 `launch` try of t2, entry kept, `ticket_bump_failed`.
+  Disk floor → no `capacity` call, 0 launches, entry kept. Closed ticket → entry
+  dropped, `ticket_unbumped` reason `closed`. All pass (`cargo test -p relais --bins`:
+  237+ passed).
+- Piloted CLI run on a scratch repository (approved map, t1–t3 open), real binary:
+  `bump alpha:p/t3 --why …` → `bumped alpha:p/t3 (position 1, by agent:831245e6)`, exit
+  0; repeat → `already queued at position 1`; second bump by `--by agent:abcdef12` →
+  position 2; `bumps` → two rows `1 alpha:p/t3 agent:831245e6 0m ready unblocks five held
+  tickets`; `frontier` → `[bumped] t1`, `t2`, `[bumped] t3`; `events.jsonl` → two
+  `ticket_bumped` lines with `by` and `why`; `capacity --bumped --json` → `free: 2`;
+  `unbump` → `unbumped alpha:p/t3`, exit 0, then exit 1 `not queued: alpha:p/t3; see
+  relais programme bumps`.
+- `programme_bump.rs` (5 tests): exit codes 2 (no/blank `--why`, malformed key) and 1
+  (unknown, closed, no map); a blocked ticket queued with `blocked by t1`; session id →
+  `agent:` journal; `bumps` table within 80 columns; `--json`.
+- `programme_capacity.rs`: a standing map with `--bumped --ready 2` → `free 4`, priority
+  `ticket`, no want record written.
+- Not run live: `programme drive --dry-run` against a real remote (the map must be read
+  from `origin`): the drive behaviour is covered by the drive tests above.
 
 ## After release
 
@@ -108,5 +127,23 @@ The tick, not a hand launch past the cap, orders the work.
 
 - relais: backend, lang:rust (unix, tui left out: one new subcommand family, no output redesign; architect left out: no consumed contract changes)
 
+
+## Decision log
+
+- 2026-12-17: a bump does not override a due date (a dated task is a timed measure);
+  `map_order` counts only bumped tickets whose due date is reached.
+- 2026-12-17: ADR-0105 (tick order) and ADR-0017 (standing yield) are not amended by
+  this change; the person's 2026-12-16 decision stands behind it. A decision record is
+  filed as a follow-up.
+
+## Implementation review
+
+- implementation-review: round 1 approve-with-changes (4 blocking, all fixed); Delta
+  approve-with-changes (plan observations, `Gone` state: fixed); confirming Delta approve-with-changes (plan state list fixed; no `state_of` Unknown/Gone unit test, `deliberate: the Unknown path needs a standings read failure, and a third pass is not allowed`).
+- backend: round 1 approve-with-changes (retry of a tried bump, corrupt entries: fixed);
+  Delta approve. `ticket_bump_failed` per tick carried as an operator signal.
+- lang:rust: round 1 approve-with-changes (state enum, typed error, swallowed errors:
+  fixed; `Entry.ticket` re-parse and env read in the CLI layer: deliberate); Delta
+  approve-with-changes (`Unknown` state, `remove` flatten: fixed); confirming Delta approve-with-changes (`parse_file` cause and `unreadable()` read_dir error: `deliberate: low, carried`).
 
 <!-- panel: repos=relais reviewers=architect,backend,lang:rust,po,tui,unix body-sha=7f50a48e96fe -->

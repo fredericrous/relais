@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -59,3 +59,38 @@ How is it built? Open points:
   ticket's launch.
 
 ## Resolution
+
+gist: `relais programme bump|unbump|bumps` keep a local arrival-ordered queue; the tick's drive starts a bumped ready ticket first at the next free slot, ahead of approved maps, never over the cap, the worktree budget or the disk floor.
+
+1. **Shape.** `relais programme bump <repo>:<slug>/<id> --why <text> [--by <who>]`,
+   `unbump <key>` and `bumps [--json]`. The queue is a directory of one JSON file per
+   entry under `<state>/programme-bumps/`, named by arrival, written whole and
+   hard-linked into place. A repeat bump keeps its place; racing bumps dedupe on read.
+2. **Held, blocked, closed, unknown.** A closed, out-of-scope or unknown ticket is
+   refused (exit 1); a blocked one is queued with a warning naming its blockers and
+   starts once ready; a map that is not approved or standing queues with a warning.
+   A bump never overrides a due date. A pass drops entries whose ticket is no longer
+   open and journals `ticket_unbumped`.
+3. **Cross-repository.** The queue is global; each map's pass, under its own drive
+   lock, reads only its own entries and removes them on launch, so no lock is shared.
+   `eligible` orders a map with a ready bumped ticket before every other map, oldest
+   bump first.
+4. **Capacity.** `capacity --bumped` answers as a ticket map (a standing map yields no
+   slot to demand and records none); the bump phase takes `min(free, bumped ready,
+   worktree budget)`, after the disk-floor return. `frontier` marks `[bumped]`.
+5. **Journal.** `events.jsonl` gets `ticket_bumped`, `ticket_unbumped`,
+   `ticket_bump_launched` (by, why, free, take) and `ticket_bump_failed`; the notifier
+   counts them without paging.
+6. Plan: `docs/plans/2026-12-17-named-ticket-priority.md`.
+
+Follow-ups, not done here:
+
+- a decision record for the bump queue: ADR-0105 (tick order) and ADR-0017 (standing
+  yield) are not amended;
+- `programme drive --dry-run` against a real remote was not run (covered by drive
+  tests); the weekly measure of bump-to-launch latency and stale entries;
+- `ticket_bump_failed` is journalled once per tick for a persistent failure;
+  `parse_file` and `unreadable()` hide the cause of a skipped file; `state_of` has no
+  Unknown/Gone unit test;
+- a hand `programme drive <slug>` can still take a slot before a bumped ticket of
+  another map (only the tick's order is bumped-first).
