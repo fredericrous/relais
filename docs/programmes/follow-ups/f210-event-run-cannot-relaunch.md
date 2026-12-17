@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -40,3 +40,11 @@ A test drives a parked ticket on a `standing` map through its event run. The
 relaunch the brief prescribes then starts the ticket session. Before the fix,
 the same test fails on the claim with exit 8. A ticket session still cannot
 claim another ticket.
+
+## Resolution
+
+gist: an event run the tick starts carries `RELAIS_DRIVE_GRANT=<slug>/<id>` for its own ticket, and `claim` and `launch` accept it on a tick-driven map.
+
+The run-scoped proof (the first option). `drive::permitted` yields to the pass or the grant; `strip_inherited` removes the grant from every ticket session, so a ticket session cannot claim another ticket. Pause, kill switch and live-claim refusals are unchanged. Tests in `programme_relaunch.rs` drive a ticket on a `standing` map through the granted relaunch (starts), and refuse a wrong or missing grant (exit 8), a pause, and a live claim held by another session.
+
+Not built: held entries already emitted (a `HELD person` event is never re-judged) are not re-armed by this change; a verb that clears a held event entry so the next pass reruns it is a follow-up. A relaunch that fails at launch rather than at claim should end the event run `HELD wait`, not `HELD person`.
