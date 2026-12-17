@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f188-rollback-note-names-arm-budget-stops
 repos: [relais]
 adrs: [ADR-0006]
@@ -67,7 +67,7 @@ note's last clause, the `relais recipe rollback` command, stays last.
 
 ## Phases
 
-- [ ] Phase 1: the count, carried by the verdict into the note (one PR).
+- [x] Phase 1: the count, carried by the verdict into the note (one PR).
   Files: `crates/greenlift-routing/src/learn/cycle.rs`,
   `crates/greenlift-routing/src/learn/typed_rollback.rs`,
   `changes/rollback-note-names-arm-budget-stops.md`.
@@ -116,6 +116,35 @@ note's last clause, the `relais recipe rollback` command, stays last.
 | Wording and shape | repo-wide grep for the old strings; the 20-run note | no stale match; the note is one line and ends with the command |
 | Verdict unchanged | existing rollback tests in `typed_rollback.rs` and `cycle.rs` | green, same rollbacks and reasons apart from the new field |
 | Gate | `cargo test -p greenlift-routing`, `cargo clippy -p greenlift-routing --all-targets -- -D warnings`, `cargo fmt --check` | green |
+
+## Observed
+
+Run on the tree the implementation review last passed, `d49c88cb`
+(commits `0a63bbbcb` and `f92e68146`), 2026-12-17.
+
+| Check | Actual |
+| --- | --- |
+| Count reaches the note | `the_note_counts_the_arm_stops_among_the_counted_runs`: `arm_stops: 6`; the note contains `(6 of the 15 not accepted were budget stops the arm caused)` |
+| Non-arm stops count zero, cost reason | `a_window_without_an_arm_stop_says_zero`: `(0 of the 15 ...)`. `the_cost_reason_counts_its_window_arm_stops`: `arm_stops: 1`, `(1 of them budget stops ...)`. The cost K is its own window's count, not the low-acceptance K: the two reasons judge different windows |
+| End to end, mixed ledger | `the_note_names_the_arm_stops_and_a_later_run_does_not_change_it` (cycle.rs): 10 accepted and 10 attempts stops give `(10 of the 10 ...)`, the note ends `relais.toml`, and 10 further attempts stops leave the reason equal. `rollback_ended_reads_the_arm_stop_by_its_cause`: attempts and 59999 ms give `ArmBudgetStop`; 60000 ms, admission and no cause give `None`; a Grandfathered attempts stop gives `None` |
+| Labelled run not an arm stop | not tested. Deliberate: `arm_budget_stop` runs only on the Unlabelled branch by code reading (cycle.rs `rollback_ended`), and no fixture builds a labelled NotAccepted run in `budget_exhausted` |
+| Wording and shape | repo-wide grep for `live runs it cost` and `accepted without escalation (`: no stale consumer outside the note text. The note's format string has no newline, and the command clause is last, by reading `Rollback::note` |
+| Verdict unchanged | `cargo test -p greenlift-routing`: green, existing rollback tests unchanged in their verdicts |
+| Gate | `cargo test -p greenlift-routing` green; `cargo clippy -p greenlift-routing --all-targets -- -D warnings` green; `cargo fmt --check -p greenlift-routing` green |
+
+Corrections, written here so the reviewed body keeps its sha:
+
+- The picture's arrow reads `Ended::ArmBudgetStop`, not `Ended { accepted, arm_stop }`.
+- Step 1: `arm_budget_stop` is private to `cycle.rs`, and its caller checks `Unlabelled`. Step 2: `Verdict` returns `Option<Ended>`, an enum of `Accepted`, `NotAccepted` and `ArmBudgetStop`, with `Observed` holding the value rather than two flags.
+- The cost row's `k` is `K`.
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes on `0a63bbbcb` (one blocking: two booleans could say accepted and arm stop; one high: the mixed-ledger test; plan text). Fixed by the enum (`f92e68146`). Delta on `d49c88cb`: approve-with-changes, plan text fixed here, the labelled-run gap named deliberate. Tokens 72k, 48 s; delta 43k, 83 s.
+- code-review-backend (sonnet): approve-with-changes (the arm-stop flag had no direct test; two flags). Fixed. Delta approve. Tokens 35k, 22 s; delta 19k, 9 s.
+- code-review-language, lang:rust (sonnet): approve-with-changes (two flags; `pub` fields undocumented; `runs - accepted` could underflow on a hand-built Reason; tests discarded the flag). Fixed: `saturating_sub`, docs, whole-value asserts. Delta approve. Tokens 28k, 13 s; delta 20k, 9 s.
+- Deliberate: the labelled NotAccepted run in `budget_exhausted` is covered by reading, not a test (see Observed).
+- Not from this change: greenspotter-size warns on `cycle_body` (131 lines on origin/main) and on the file's growth. Warn only; the commit passed.
 
 ## Code review
 
