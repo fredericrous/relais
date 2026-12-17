@@ -843,3 +843,28 @@ fn a_cluster_that_cannot_be_listed_has_no_free_seat() {
     );
     assert_eq!(answer["free"], 3);
 }
+
+#[test]
+fn a_failing_lister_names_its_last_stderr_line() {
+    let world = World::new("clusterboom");
+    cluster_settings(&world, 4);
+    let kate = world.root.join("boom");
+    std::fs::write(
+        &kate,
+        "#!/bin/sh\necho 'Warning: x' >&2\necho boom >&2\nexit 1\n",
+    )
+    .expect("stub");
+    std::fs::set_permissions(&kate, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let dir = world.programme_dir();
+    let out = world
+        .command(&["capacity", "--json", "--dir", dir.to_str().expect("utf8")])
+        .env("KATE", &kate)
+        .output()
+        .expect("relais runs");
+    let answer: Value = serde_json::from_slice(&out.stdout).expect("json");
+    let unread = answer["cluster"]["unread"].as_str().expect("unread");
+    assert!(
+        unread.ends_with("boom") && !unread.contains("Warning:"),
+        "{unread}"
+    );
+}

@@ -278,7 +278,10 @@ pub fn count_actors(listing: &str) -> Option<u32> {
         .lines()
         .map(str::trim)
         .filter(|line| !line.is_empty() && !line.starts_with("Warning:"));
-    let header = rows.next()?;
+    // No output at all is an empty atespace (kubectl's "No resources found" goes to stderr).
+    let Some(header) = rows.next() else {
+        return Some(0);
+    };
     let state_at = header
         .split_whitespace()
         .position(|column| column == "STATE")?;
@@ -390,7 +393,7 @@ mod tests {
     #[test]
     fn only_actors_not_suspended_hold_a_seat() {
         assert_eq!(count_actors(LISTING), Some(2));
-        assert_eq!(count_actors(""), None);
+        assert_eq!(count_actors(""), Some(0));
         assert_eq!(count_actors("ATESPACE NAME TEMPLATE STATE\n"), Some(0));
         let odd = ClusterSeats::from_listing(3, "NAME AGE\nx 1m\n", "t".into());
         assert_eq!((odd.free, odd.unread.is_some()), (0, true));
