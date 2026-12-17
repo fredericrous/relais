@@ -2102,26 +2102,28 @@ mod tests {
     /// branch whose work `origin/main` has) and `open` (one commit ahead).
     fn repo_with_prog_branches(name: &str) -> greenlift_core::test_support::TempDir {
         let repo = committed_repo(name);
+        // The message differs from the content, so two commits of one file
+        // never share a sha, whatever the second.
         let add = |file: &str, message: &str| {
-            std::fs::write(repo.join(file), message).expect("file");
+            std::fs::write(repo.join(file), file).expect("file");
             git(&repo, &["add", "-A"]);
             git(&repo, &["commit", "-q", "-m", message]);
         };
         // `done` holds a.txt on its own commit, which `origin/main` also holds
         // under another sha (a squash merge); `work` is a commit ahead.
         git(&repo, &["checkout", "-q", "-b", "prog/p/done"]);
-        add("a.txt", "a");
+        add("a.txt", "done: a");
         git(
             &repo,
             &["checkout", "-q", "-b", "squashed", "prog/p/done~1"],
         );
-        add("a.txt", "a");
+        add("a.txt", "squashed: a");
         git(
             &repo,
             &["update-ref", "refs/remotes/origin/main", "squashed"],
         );
         git(&repo, &["checkout", "-q", "-b", "prog/p/work", "squashed"]);
-        add("b.txt", "b");
+        add("b.txt", "work: b");
         repo
     }
 
@@ -2144,9 +2146,35 @@ mod tests {
         let only = ref_heads(&gate, &repo, "p", Some(&open)).expect("open");
         assert_eq!(tickets_of(&only), [("work", false)]);
         // An open ticket whose branch is merged is still listed, as merged.
-        let both: BTreeSet<String> = ["done".to_string()].into();
-        let merged = ref_heads(&gate, &repo, "p", Some(&both)).expect("merged");
+        let merged_open: BTreeSet<String> = ["done".to_string()].into();
+        let merged = ref_heads(&gate, &repo, "p", Some(&merged_open)).expect("merged");
         assert_eq!(tickets_of(&merged), [("done", true)]);
+    }
+
+    /// The pass's own read (t53): `branch_heads` judges the ids it is given
+    /// and no others. Fails if it passes every ref again.
+    #[test]
+    fn branch_heads_list_only_the_given_tickets() {
+        let repo = repo_with_prog_branches("load-branch-heads-only");
+        let programme = Programme {
+            dir: repo.join("docs/programmes/p"),
+            slug: "p".into(),
+            repo_dir: repo.to_path_buf(),
+            root: repo.to_path_buf(),
+            map: MapDoc::default(),
+            tickets: BTreeMap::new(),
+            unreadable: BTreeSet::new(),
+            handoff: false,
+            file_problems: Vec::new(),
+        };
+        let gate = Gate::new(4);
+        let open: BTreeSet<String> = ["work".to_string()].into();
+        let heads = programme.branch_heads(&gate, &open).expect("heads");
+        assert_eq!(tickets_of(&heads), [("work", false)]);
+        let none = programme
+            .branch_heads(&gate, &BTreeSet::new())
+            .expect("none");
+        assert!(none.is_empty(), "{none:?}");
     }
 
     #[test]
