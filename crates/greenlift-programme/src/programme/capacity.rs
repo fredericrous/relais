@@ -71,8 +71,8 @@ pub struct Slots {
     pub source: String,
 }
 
-/// Which pool an answer is about. Only the laptop's exists; the cluster's
-/// waits on a pod launcher (t12).
+/// Which pool an answer is about. `free` is the laptop's; the cluster's seats
+/// are [`ClusterSeats`], a field apart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PoolKind {
@@ -246,7 +246,9 @@ pub struct ClusterSeats {
 impl ClusterSeats {
     /// The pool for `cap` and the output of `kubectl-ate get actors -a <as>`.
     pub fn from_listing(cap: u32, listing: &str, source: String) -> Self {
-        let running = count_actors(listing);
+        let Some(running) = count_actors(listing) else {
+            return Self::unread(cap, "no STATE column in the listing".into(), source);
+        };
         Self {
             cap,
             running,
@@ -271,23 +273,22 @@ impl ClusterSeats {
 /// Actors of a `get actors` table that hold a seat: every data row whose
 /// STATE is not Suspended, Terminated or Failed. The header and the
 /// `Warning:` lines are not rows.
-pub fn count_actors(listing: &str) -> u32 {
+pub fn count_actors(listing: &str) -> Option<u32> {
     let mut rows = listing
         .lines()
         .map(str::trim)
         .filter(|line| !line.is_empty() && !line.starts_with("Warning:"));
-    let Some(header) = rows.next() else { return 0 };
+    let header = rows.next()?;
     let state_at = header
         .split_whitespace()
-        .position(|column| column == "STATE")
-        .unwrap_or(3);
+        .position(|column| column == "STATE")?;
     let n = rows
         .filter(|row| {
             let state = row.split_whitespace().nth(state_at).unwrap_or("");
             !["suspended", "terminated", "failed"].contains(&state.to_lowercase().as_str())
         })
         .count();
-    u32::try_from(n).unwrap_or(u32::MAX)
+    Some(u32::try_from(n).unwrap_or(u32::MAX))
 }
 
 /// The slots held by others than the tickets in flight: a session of a
@@ -388,9 +389,11 @@ mod tests {
 
     #[test]
     fn only_actors_not_suspended_hold_a_seat() {
-        assert_eq!(count_actors(LISTING), 2);
-        assert_eq!(count_actors(""), 0);
-        assert_eq!(count_actors("ATESPACE NAME TEMPLATE STATE\n"), 0);
+        assert_eq!(count_actors(LISTING), Some(2));
+        assert_eq!(count_actors(""), None);
+        assert_eq!(count_actors("ATESPACE NAME TEMPLATE STATE\n"), Some(0));
+        let odd = ClusterSeats::from_listing(3, "NAME AGE\nx 1m\n", "t".into());
+        assert_eq!((odd.free, odd.unread.is_some()), (0, true));
     }
 
     #[test]

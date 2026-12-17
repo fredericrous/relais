@@ -803,6 +803,26 @@ fn a_full_cluster_pool_leaves_the_laptop_slots_free() {
 }
 
 #[test]
+fn a_full_laptop_leaves_the_cluster_seats_free() {
+    let world = World::new("laptopfull");
+    cluster_settings(&world, 2);
+    let kate = stub_kate(
+        &world,
+        &["tk-a   t   Running   gvisor-1   10.0.0.1   1   2m"],
+    );
+    let _held: Vec<Lease> = (0..3).map(|n| world.lease(&format!("other-{n}"))).collect();
+    let dir = world.programme_dir();
+    let out = world
+        .command(&["capacity", "--json", "--dir", dir.to_str().expect("utf8")])
+        .env("KATE", &kate)
+        .output()
+        .expect("relais runs");
+    let answer: Value = serde_json::from_slice(&out.stdout).expect("json");
+    assert_eq!(answer["free"], 0, "{answer}");
+    assert_eq!(answer["cluster"]["free"], 1, "{answer}");
+}
+
+#[test]
 fn a_cluster_that_cannot_be_listed_has_no_free_seat() {
     let world = World::new("clusterdown");
     cluster_settings(&world, 4);
