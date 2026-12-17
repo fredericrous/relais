@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/t53-pass-reads-are-short
 repos: [relais]
 ticket: relais:fleet-orchestrator/t53-pass-reads-are-short
@@ -90,6 +90,7 @@ Observed before the push (release binaries, 2026-12-17, load 23 to 72):
 ## Implementation review
 
 - implementation-review (opus): round 1 approve-with-changes, 3 findings (test of `branch_heads` added, the unmet bar recorded here and in the PR, a variable renamed).
+- implementation-review (opus) delta: approve-with-changes, 3 resolved; 1 low kept `deliberate: wording` (the ticket Resolution's test list omits `branch_heads_list_only_the_given_tickets`, named here). Rollback and the unmet 75% bar go to the person in the PR body.
 
 
 <!-- panel: repos=relais reviewers=backend,rust,architect,po,tui,unix body-sha=f0ecf8eff1bd -->
