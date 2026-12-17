@@ -1366,6 +1366,9 @@ mod tests {
         panes: Vec<Value>,
         calls: RefCell<Vec<String>>,
         down: bool,
+        /// When set, `tab list` and `pane list` answer only the entries whose
+        /// id belongs to the `--workspace` asked, as herdr does.
+        scoped: bool,
     }
 
     impl Fake {
@@ -1376,7 +1379,19 @@ mod tests {
                 panes: Vec::new(),
                 calls: RefCell::new(Vec::new()),
                 down: false,
+                scoped: false,
             }
+        }
+        /// `all` narrowed to the workspace `args` names, when scoped.
+        fn in_scope(&self, args: &[&str], all: &[Value]) -> Vec<Value> {
+            let asked = args.iter().position(|a| *a == "--workspace");
+            let Some(asked) = asked.filter(|_| self.scoped).and_then(|i| args.get(i + 1)) else {
+                return all.to_vec();
+            };
+            all.iter()
+                .filter(|v| text(v, "tab_id").is_some_and(|id| workspace_of(id) == *asked))
+                .cloned()
+                .collect()
         }
         fn calls(&self) -> Vec<String> {
             self.calls.borrow().clone()
@@ -1396,12 +1411,12 @@ mod tests {
                     "tab": {"tab_id": "w2:t1"},
                     "root_pane": {"pane_id": "w2:p1"}
                 }),
-                ("tab", "list") => json!({"tabs": self.tabs}),
+                ("tab", "list") => json!({"tabs": self.in_scope(args, &self.tabs)}),
                 ("tab", "create") => json!({
                     "tab": {"tab_id": "w1:t9"},
                     "root_pane": {"pane_id": "w1:p20"}
                 }),
-                ("pane", "list") => json!({"panes": self.panes}),
+                ("pane", "list") => json!({"panes": self.in_scope(args, &self.panes)}),
                 ("pane", "split") => json!({"pane": {"pane_id": "w1:p30"}}),
                 _ => json!({}),
             })
@@ -1624,6 +1639,43 @@ mod tests {
             .iter()
             .any(|call| call.starts_with("workspace create")));
         assert!(!calls.iter().any(|call| call.starts_with("pane split")));
+    }
+
+    /// `relais` is `w1`, `homelab` is `w3`; both hold a tab labelled
+    /// `homelab/agents`, and only `holder` holds the ticket's pane in it.
+    fn two_workspaces_with_one_tab_label(holder: &str) -> Fake {
+        let mut api = Fake::empty();
+        api.scoped = true;
+        api.workspaces = vec![
+            json!({"label": "relais", "workspace_id": "w1"}),
+            json!({"label": "homelab", "workspace_id": "w3"}),
+        ];
+        api.tabs = vec![
+            json!({"label": "homelab/agents", "tab_id": "w1:t2"}),
+            json!({"label": "homelab/agents", "tab_id": "w3:t5"}),
+        ];
+        api.panes = vec![pane(
+            if holder == "w1" { "w1:p6" } else { "w3:p7" },
+            if holder == "w1" { "w1:t2" } else { "w3:t5" },
+            "t01-a",
+        )];
+        api
+    }
+
+    #[test]
+    fn the_legacy_lookup_reads_the_old_workspace_not_the_repositorys() {
+        let api = two_workspaces_with_one_tab_label("w1");
+        let pane = open(&api, "homelab/agents", "t01-a", "go", None).unwrap();
+        assert_eq!(pane, "w1:p6");
+        assert!(api.calls().contains(&"tab list --workspace w1".to_string()));
+    }
+
+    #[test]
+    fn a_same_named_tab_in_another_workspace_is_not_the_legacy_pane() {
+        let api = two_workspaces_with_one_tab_label("w3");
+        let pane = open(&api, "homelab/agents", "t01-a", "go", None).unwrap();
+        // w3 holds no tab `agents`, so the pane is new, never w3:p7 by label.
+        assert_ne!(pane, "w3:p7");
     }
 
     #[test]

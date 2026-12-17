@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -31,3 +31,9 @@ alters that.
 A merged test in `herdr.rs` that fails when the tab listing is scoped to a
 workspace other than `relais`, checked by making that mistake once and watching
 the test go red.
+
+## Resolution
+
+gist: the herdr test fake can scope `tab list` and `pane list` to `--workspace`; two tests with one tab label in two workspaces fail when the legacy lookup reads the repository's workspace instead of `relais` (checked by making that mistake once: red).
+
+The extra herdr calls are unchanged: the tests alter no production code, so the legacy lookup still costs the same two calls (`tab list`, `pane list`) per repository open.
