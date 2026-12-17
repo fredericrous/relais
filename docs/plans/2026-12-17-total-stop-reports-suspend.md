@@ -24,4 +24,4 @@ not. Name it there too, with no change to which budget stops.
 
 ## Code review
 
-- none
+- relais: none — a one-field change to a stop message
