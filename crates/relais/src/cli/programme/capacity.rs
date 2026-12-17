@@ -21,8 +21,8 @@ use super::{
     CliOutcome, Fetch, Format,
 };
 
-/// machine.toml's two slot settings: `[resources] host_slots` and
-/// `shared_host_slots`.
+/// machine.toml's `[resources]` settings this command reads: `host_slots`,
+/// `shared_host_slots`, `cluster_seats` and `cluster_atespace`.
 #[derive(Debug, Default)]
 struct SlotSettings {
     host_slots: Option<u32>,
@@ -41,14 +41,14 @@ fn slot_settings() -> (SlotSettings, Option<String>) {
             return (
                 SlotSettings::default(),
                 Some(format!(
-                    "relais: warning: machine.toml: {error}; reading the default host slots"
+                    "relais: warning: machine.toml: {error}; reading the default host slots and no cluster pool"
                 )),
             )
         }
     };
     let unread = |cause: String| {
         let line = format!(
-            "relais: warning: {}: {cause}; reading the default host slots",
+            "relais: warning: {}: {cause}; reading the default host slots and no cluster pool",
             path.display()
         );
         (SlotSettings::default(), Some(line))
@@ -155,10 +155,16 @@ fn list_actors(program: &str, atespace: &str) -> Result<String, String> {
         .args(["get", "actors", "-a", atespace])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .map_err(|error| format!("{program}: {error}"))?;
     let mut out = child.stdout.take().ok_or("no stdout")?;
+    let mut err = child.stderr.take().ok_or("no stderr")?;
+    let err_reader = std::thread::spawn(move || {
+        let mut text = String::new();
+        let _ = err.read_to_string(&mut text);
+        text
+    });
     let reader = std::thread::spawn(move || {
         let mut text = String::new();
         out.read_to_string(&mut text).map(|_| text)
@@ -168,6 +174,7 @@ fn list_actors(program: &str, atespace: &str) -> Result<String, String> {
         match child.try_wait().map_err(|error| error.to_string())? {
             Some(status) => break status,
             None if start.elapsed() > LIST_TIMEOUT => {
+                // Best effort: the child may have exited between the poll and the kill.
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err(format!(
@@ -185,7 +192,15 @@ fn list_actors(program: &str, atespace: &str) -> Result<String, String> {
     if status.success() {
         Ok(text)
     } else {
-        Err(format!("{program} exited {status}"))
+        let err_text = err_reader.join().unwrap_or_default();
+        let last = err_text
+            .lines()
+            .rev()
+            .find(|line| !line.trim().is_empty() && !line.starts_with("Warning:"))
+            .unwrap_or("");
+        Err(format!("{program} exited {status} {last}")
+            .trim_end()
+            .to_string())
     }
 }
 
