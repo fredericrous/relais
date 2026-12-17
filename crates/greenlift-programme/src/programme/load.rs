@@ -338,15 +338,21 @@ impl Programme {
         ))
     }
 
-    /// The newest head of each ticket's `prog/<slug>/<id>` branch: the latest
-    /// unmerged ref, else the latest merged one (`merged` set). Reads git
-    /// only, writes no ref.
-    pub fn branch_heads(&self, gate: &Gate) -> Result<Vec<RefHead>, ProgrammeError> {
+    /// The newest head of each ticket's `prog/<slug>/<id>` branch, for the
+    /// tickets in `only` alone: the latest unmerged ref, else the latest
+    /// merged one (`merged` set). The refs of other tickets are not judged
+    /// (t53: a pass over a map of closed tickets ran `rev-list` on each).
+    /// Reads git only, writes no ref.
+    pub fn branch_heads(
+        &self,
+        gate: &Gate,
+        only: &BTreeSet<String>,
+    ) -> Result<Vec<RefHead>, ProgrammeError> {
         Ok(newest_heads(ref_heads(
             gate,
             &self.repo_dir,
             &self.slug,
-            None,
+            Some(only),
         )?))
     }
 
@@ -2090,6 +2096,57 @@ mod tests {
             .map(|head| (head.ticket.as_str(), head.tip.as_str()))
             .collect();
         assert_eq!(tips, [("t1", "open-newer"), ("t2", "merged-b")]);
+    }
+
+    /// A repository whose `origin/main` holds `base`, with `merged` (a
+    /// branch whose work `origin/main` has) and `open` (one commit ahead).
+    fn repo_with_prog_branches(name: &str) -> greenlift_core::test_support::TempDir {
+        let repo = committed_repo(name);
+        let add = |file: &str, message: &str| {
+            std::fs::write(repo.join(file), message).expect("file");
+            git(&repo, &["add", "-A"]);
+            git(&repo, &["commit", "-q", "-m", message]);
+        };
+        // `done` holds a.txt on its own commit, which `origin/main` also holds
+        // under another sha (a squash merge); `work` is a commit ahead.
+        git(&repo, &["checkout", "-q", "-b", "prog/p/done"]);
+        add("a.txt", "a");
+        git(
+            &repo,
+            &["checkout", "-q", "-b", "squashed", "prog/p/done~1"],
+        );
+        add("a.txt", "a");
+        git(
+            &repo,
+            &["update-ref", "refs/remotes/origin/main", "squashed"],
+        );
+        git(&repo, &["checkout", "-q", "-b", "prog/p/work", "squashed"]);
+        add("b.txt", "b");
+        repo
+    }
+
+    fn tickets_of(heads: &[RefHead]) -> Vec<(&str, bool)> {
+        let mut seen: Vec<_> = heads
+            .iter()
+            .map(|head| (head.ticket.as_str(), head.merged))
+            .collect();
+        seen.sort_unstable();
+        seen
+    }
+
+    #[test]
+    fn ref_heads_judge_only_the_tickets_asked_for() {
+        let repo = repo_with_prog_branches("load-ref-heads-only");
+        let gate = Gate::new(4);
+        let all = ref_heads(&gate, &repo, "p", None).expect("all");
+        assert_eq!(tickets_of(&all), [("done", true), ("work", false)]);
+        let open: BTreeSet<String> = ["work".to_string()].into();
+        let only = ref_heads(&gate, &repo, "p", Some(&open)).expect("open");
+        assert_eq!(tickets_of(&only), [("work", false)]);
+        // An open ticket whose branch is merged is still listed, as merged.
+        let both: BTreeSet<String> = ["done".to_string()].into();
+        let merged = ref_heads(&gate, &repo, "p", Some(&both)).expect("merged");
+        assert_eq!(tickets_of(&merged), [("done", true)]);
     }
 
     #[test]
