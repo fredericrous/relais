@@ -26,7 +26,7 @@ drive? That is the person's call once the count is in.
 
 - `orchestrator/events.jsonl`: the `worktree_budget`, `disk_low` and
   `ticket_held` events.
-- f16 and f75: dated measurement tickets with a `due` date, the pattern used here.
+- f16: a dated measurement ticket with a `due` date, the pattern used here.
 - f108's Question: a reopen trigger with no watcher.
 
 ## Answer looks like

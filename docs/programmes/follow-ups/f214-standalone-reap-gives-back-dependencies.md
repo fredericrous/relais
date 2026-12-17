@@ -2,7 +2,7 @@
 type = "task"
 mode = "afk"
 status = "open"
-blocked_by = []
+blocked_by = ["f206-lossless-worktree-removal-rule"]
 repos = ["relais"]
 +++
 # The standalone `relais programme reap` does not give back dependency directories
@@ -19,8 +19,8 @@ hand leaves those directories in place.
 Should the standalone `reap` run the same give-back, under the same gates
 (real directories only, clean tree, HEAD equal to `origin/prog/<slug>/<id>`,
 no process inside)? f206 may make this moot: if a clean, pushed, idle held
-worktree is removed whole, there are no directories left to give back. Decide
-after f206 answers, or make the give-back the path for a held worktree that
+worktree is removed whole, there are no directories left to give back. This
+ticket waits for f206, then keeps the give-back only for a held worktree that
 stays.
 
 ## Look at
