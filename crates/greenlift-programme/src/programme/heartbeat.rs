@@ -4,7 +4,9 @@
 //! The file's mtime means "a tick pass started or finished". A hang, SIGTERM
 //! or SIGKILL touches nothing, so a dead tick reads stale; a tick that fails
 //! at once every minute still looks alive (this finds a dead tick, not a
-//! failing one).
+//! failing one). A single pass longer than [`STALE_AFTER`] also reads stale
+//! while it runs; `programme watch` touches the file when it acts, and so does
+//! a hand-run one.
 
 use std::path::Path;
 use std::time::{Duration, SystemTime};
@@ -57,12 +59,12 @@ pub fn humanise(age: Duration) -> String {
 /// Best effort: a tick still acts when its marker cannot be written.
 pub fn touch(watch_dir: &Path) {
     let path = last_tick_path(watch_dir);
-    let _ = std::fs::create_dir_all(watch_dir);
+    let _ = std::fs::create_dir_all(watch_dir); // a tick still acts when its marker cannot be written
     let _ = std::fs::File::options()
         .create(true)
         .append(true)
         .open(path)
-        .and_then(|file| file.set_modified(SystemTime::now()));
+        .and_then(|file| file.set_modified(SystemTime::now())); // as above
 }
 
 /// Touches the heartbeat when dropped, unless the thread is unwinding from a
@@ -138,7 +140,10 @@ mod tests {
     #[test]
     fn the_bound_and_a_future_mtime_are_fresh() {
         let dir = Scratch::new("bound");
-        let at = aged(dir.path(), 0);
+        aged(dir.path(), 0);
+        let at = std::fs::metadata(last_tick_path(dir.path()))
+            .and_then(|meta| meta.modified())
+            .unwrap();
         assert_eq!(beat(dir.path(), at + STALE_AFTER), Beat::Fresh);
         assert_eq!(
             beat(dir.path(), at + STALE_AFTER + Duration::from_secs(1)),

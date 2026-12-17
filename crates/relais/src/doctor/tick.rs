@@ -4,6 +4,7 @@ use std::path::Path;
 use std::time::SystemTime;
 
 use greenlift_programme::programme::heartbeat::{self, Beat};
+use greenlift_programme::programme::orchestrator::Stop;
 
 use super::{Finding, Level};
 
@@ -15,47 +16,58 @@ fn finding(level: Level, detail: impl Into<String>) -> Finding {
     }
 }
 
-/// Judge the heartbeat under `watch_dir`. `stopped` is the orchestrator stop
-/// in force; `driving` is asked only once the heartbeat is stale or missing
-/// and no stop holds, since it reads every repository's maps.
+/// Whether a map is being driven, as `programme drive --all` would find it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Driving {
+    Yes,
+    No,
+    /// The maps could not be read, with the reason.
+    Unknown(String),
+}
+
+/// Judge the heartbeat under `watch_dir`. `stop` is the orchestrator stop in
+/// force; `driving` is asked only once the heartbeat is stale or missing and
+/// no stop holds, since it reads every repository's maps.
 pub fn tick_finding(
     watch_dir: Option<&Path>,
     now: SystemTime,
-    stopped: bool,
-    driving: &dyn Fn() -> bool,
+    stop: Option<&Stop>,
+    driving: &dyn Fn() -> Driving,
 ) -> Finding {
     let Some(watch_dir) = watch_dir else {
         return finding(Level::Ok, "state directory unresolved; heartbeat not read");
     };
-    let beat = heartbeat::beat(watch_dir, now);
-    if beat == Beat::Fresh {
-        return finding(Level::Ok, "ran lately");
-    }
-    if stopped {
+    let what = match heartbeat::beat(watch_dir, now) {
+        Beat::Fresh => return finding(Level::Ok, "ran lately"),
+        Beat::Stale { age } => format!(
+            "stale: no tick for {}; the drive is stalled",
+            heartbeat::humanise(age)
+        ),
+        Beat::Missing => "tick never ran; the drive is stalled".to_string(),
+    };
+    if stop.is_some() {
         return finding(
             Level::Ok,
             "stopped by `relais orchestrator stop`; none expected",
         );
     }
-    if !driving() {
-        return finding(Level::Ok, "no map is driving; none expected");
-    }
-    let what = match beat {
-        Beat::Stale { age } => format!(
-            "stale: no tick for {}; the drive is stalled",
-            heartbeat::humanise(age)
+    match driving() {
+        Driving::No => finding(Level::Ok, "no map is driving; none expected"),
+        Driving::Unknown(why) => finding(
+            Level::Warn,
+            format!("could not tell whether a map is driving: {why}"),
         ),
-        _ => "tick never ran; the drive is stalled".to_string(),
-    };
-    finding(
-        Level::Warn,
-        format!("{what}\nrestart: {}", heartbeat::RESTART),
-    )
+        Driving::Yes => finding(
+            Level::Warn,
+            format!("{what}\nrestart: {}", heartbeat::RESTART),
+        ),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use greenlift_programme::programme::orchestrator::Source;
     use std::time::Duration;
 
     fn dir(name: &str, age: Option<u64>) -> std::path::PathBuf {
@@ -74,10 +86,21 @@ mod tests {
         path
     }
 
+    fn stop() -> Stop {
+        Stop {
+            source: Source::Person,
+            reason: "test".into(),
+            at: "2026-12-17T10:00:00Z".into(),
+            day: "2026-12-17".into(),
+            spend_micros: None,
+            ceiling_micros: None,
+        }
+    }
+
     #[test]
     fn a_stale_heartbeat_with_a_driving_map_warns_and_names_the_restart() {
         let path = dir("stale", Some(600));
-        let found = tick_finding(Some(&path), SystemTime::now(), false, &|| true);
+        let found = tick_finding(Some(&path), SystemTime::now(), None, &|| Driving::Yes);
         assert_eq!(found.level, Level::Warn);
         assert!(
             found.detail.starts_with("stale: no tick for 10m"),
@@ -95,16 +118,18 @@ mod tests {
     #[test]
     fn nothing_is_expected_under_a_stop_without_a_map_or_when_fresh() {
         let stale = dir("quiet", Some(600));
-        let stopped = tick_finding(Some(&stale), SystemTime::now(), true, &|| true);
+        let stopped = tick_finding(Some(&stale), SystemTime::now(), Some(&stop()), &|| {
+            Driving::Yes
+        });
         assert_eq!(stopped.level, Level::Ok);
         assert!(stopped.detail.contains("orchestrator stop"));
-        let idle = tick_finding(Some(&stale), SystemTime::now(), false, &|| false);
+        let idle = tick_finding(Some(&stale), SystemTime::now(), None, &|| Driving::No);
         assert_eq!(idle.level, Level::Ok);
         let fresh = dir("fresh", Some(10));
         let asked = std::cell::Cell::new(false);
-        let found = tick_finding(Some(&fresh), SystemTime::now(), false, &|| {
+        let found = tick_finding(Some(&fresh), SystemTime::now(), None, &|| {
             asked.set(true);
-            true
+            Driving::Yes
         });
         assert_eq!(found.level, Level::Ok);
         assert!(!asked.get(), "a fresh heartbeat reads no maps");
@@ -113,10 +138,20 @@ mod tests {
     #[test]
     fn a_missing_heartbeat_warns_only_while_a_map_is_driving() {
         let path = dir("missing", None);
-        let warned = tick_finding(Some(&path), SystemTime::now(), false, &|| true);
+        let warned = tick_finding(Some(&path), SystemTime::now(), None, &|| Driving::Yes);
         assert_eq!(warned.level, Level::Warn);
         assert!(warned.detail.starts_with("tick never ran"));
-        let quiet = tick_finding(Some(&path), SystemTime::now(), false, &|| false);
+        let quiet = tick_finding(Some(&path), SystemTime::now(), None, &|| Driving::No);
         assert_eq!(quiet.level, Level::Ok);
+    }
+
+    #[test]
+    fn an_unreadable_map_set_warns_rather_than_reading_as_idle() {
+        let path = dir("unknown", Some(600));
+        let found = tick_finding(Some(&path), SystemTime::now(), None, &|| {
+            Driving::Unknown("no root".into())
+        });
+        assert_eq!(found.level, Level::Warn);
+        assert!(found.detail.contains("could not tell"), "{}", found.detail);
     }
 }

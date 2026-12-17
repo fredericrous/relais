@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f213-tick-heartbeat-stale-warning
 repos: [relais]
 ticket: relais:follow-ups/f213-tick-heartbeat-stale-warning
@@ -80,4 +80,18 @@ With `last-tick` 10 min old, an eligible map and no stop, `relais doctor` prints
 
 - relais: backend, lang:rust (unix, tui, architect left out: one doctor line, no new command or contract)
 
-<!-- panel: repos=relais reviewers=backend,lang:rust,unix,tui,architect,po body-sha=902ce7aeb6c1 -->
+## Outcome
+
+Verification (observed before the push):
+
+- Unit: `heartbeat` 5 tests (bound, future mtime, panic guard) and `doctor::tick` 4 tests (stale, stop, no map, fresh reads no maps, missing, unreadable maps) pass; clippy clean.
+- Piloted `relais doctor` on a state dir whose `last-tick` is 8h 46m old, `RELAIS_PROGRAMME_ROOT` at `~/Developer/Perso`: `! tick  stale: no tick for 8h 46m; the drive is stalled` then `restart: ~/.local/bin/relais-tick-loop`. After `relais orchestrator stop` on that dir: `✓ tick  stopped by relais orchestrator stop; none expected`.
+- Deviations: `RESTART` is a script path, so the "parses with the CLI parser" test is dropped. `tick_command` has no integration test (the guard is unit-tested; the `--dry-run` skip is one condition). The JSON finding carries the same `detail` string. No `features/set-up-relais.md` delta (advisory drift). A pass longer than 5 min reads stale while it runs (documented in `heartbeat.rs`).
+
+## Implementation review
+
+- implementation-review: approve-with-changes; 9 findings, 5 blocking fixed (exhaustive match, `Option<&Stop>`, same-line reasons, one `programme_root`, verification recorded); tests partly deviated above.
+- code-review backend: approve-with-changes; `Driving::Unknown` added; integration test and feature delta carried.
+- code-review lang:rust: approve-with-changes; exhaustive match and `Unknown` fixed; `touch` stays best effort, `RESTART` stays beside the module.
+
+<!-- panel: repos=relais reviewers=backend,lang:rust,unix,tui,architect,po body-sha=e4c2326f7468 -->

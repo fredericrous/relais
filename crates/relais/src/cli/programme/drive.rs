@@ -2688,19 +2688,31 @@ struct Eligible {
     skipped: Vec<PathBuf>,
 }
 
-/// Whether the tick has a map to drive: any eligible map under the same root
-/// `drive --all` reads. A map that cannot be read counts as none.
-pub(crate) fn driving() -> bool {
-    let Ok(state_dir) = greenlift_core::paths::state_dir() else {
-        return false;
+/// The root `drive --all` reads: `RELAIS_PROGRAMME_ROOT`, else the default.
+fn programme_root(
+    gate: &greenlift_programme::programme::gitgate::Gate,
+) -> Result<PathBuf, CliError> {
+    match std::env::var_os("RELAIS_PROGRAMME_ROOT").filter(|root| !root.is_empty()) {
+        Some(root) => Ok(PathBuf::from(root)),
+        None => default_root(gate),
+    }
+}
+
+/// Whether the tick has a map to drive: any eligible map under the root
+/// `drive --all` reads. A state directory, root or map that cannot be read is
+/// `Unknown`, with the reason.
+pub(crate) fn driving() -> relais::doctor::Driving {
+    use relais::doctor::Driving;
+    let state_dir = match greenlift_core::paths::state_dir() {
+        Ok(state_dir) => state_dir,
+        Err(error) => return Driving::Unknown(error.to_string()),
     };
     let gate = greenlift_programme::programme::gitgate::Gate::for_open_files();
-    let root = match std::env::var_os("RELAIS_PROGRAMME_ROOT").filter(|value| !value.is_empty()) {
-        Some(root) => Ok(PathBuf::from(root)),
-        None => default_root(&gate),
-    };
-    root.and_then(|root| eligible(&gate, &root, &state_dir))
-        .is_ok_and(|found| !found.targets.is_empty())
+    match programme_root(&gate).and_then(|root| eligible(&gate, &root, &state_dir)) {
+        Ok(found) if found.targets.is_empty() => Driving::No,
+        Ok(_) => Driving::Yes,
+        Err(error) => Driving::Unknown(error.to_string()),
+    }
 }
 
 pub(crate) fn drive_command(args: &DriveArgs<'_>) -> Result<CliOutcome, CliError> {
@@ -2742,9 +2754,7 @@ fn targets(
         None => {
             let root = match args.root {
                 Some(root) => root.to_path_buf(),
-                None => std::env::var_os("RELAIS_PROGRAMME_ROOT")
-                    .filter(|value| !value.is_empty())
-                    .map_or_else(|| default_root(gate), |value| Ok(PathBuf::from(value)))?,
+                None => programme_root(gate)?,
             };
             // One fetch per repository for the whole round, before the maps
             // are read and ordered; every pass then reads that fetch (t52).
