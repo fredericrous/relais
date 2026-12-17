@@ -7,14 +7,17 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use greenlift_core::procs::interrupt;
 use greenlift_programme::programme::claim;
 use greenlift_programme::programme::launch::record::{self, Heartbeat, LaunchRecord, LaunchState};
 use greenlift_programme::programme::launch::{self as session, HEARTBEAT, POLL};
 use greenlift_programme::programme::watch::{transcript_last_tool, Transcripts};
 use serde_json::{json, Value};
 
+use super::super::outcome::exit_code;
 use super::launch::{
     print_end, release_claim, settle, still_running, warn_no_live_heartbeat, Ending, Transcript,
+    WaitStats, WAIT_VERB,
 };
 use super::{
     claim_io, claim_store, claim_target, claim_target_read, now_unix, print_stdout,
@@ -115,10 +118,6 @@ fn with_heartbeats(seen: &mut [Seen]) {
         one.heartbeat = live.or_else(|| one.record.heartbeat.clone());
     }
 }
-
-/// How long `wait` waits at most: a work claim's hold, after which the
-/// claim no longer keeps the ticket either.
-const WAIT_BOUND: Duration = Duration::from_secs(claim::WORK_HOLD_SECS.unsigned_abs());
 
 /// How long `wait` waits for a reported session's exit status while the
 /// session still runs: a real `claude` runs its SessionEnd hooks after it
@@ -367,17 +366,18 @@ fn exit_status(
     launches: &Path,
     record: &LaunchRecord,
     report: Option<&session::Report>,
+    settle_bound: Duration,
 ) -> Option<i32> {
     let (id, session) = (&record.ticket, &record.session);
     let read = record::await_exit(
         launches,
         record,
-        record::ExitWait::within(EXIT_SETTLE),
+        record::ExitWait::within(settle_bound),
         now_unix(),
         || {
             eprintln!(
                 "relais: {id} {session} ended; waiting up to {} s for its exit status",
-                EXIT_SETTLE.as_secs()
+                settle_bound.as_secs()
             );
         },
     );
@@ -385,7 +385,7 @@ fn exit_status(
         let why = match read {
             record::ExitRead::Gone => "it ended without one".to_string(),
             record::ExitRead::TimedOut => {
-                format!("it still ran after {} s", EXIT_SETTLE.as_secs())
+                format!("it still ran after {} s", settle_bound.as_secs())
             }
             // `NoShell` is silent (no shell here writes a status).
             record::ExitRead::Status(_) | record::ExitRead::NoShell => return read.status(),
@@ -411,12 +411,87 @@ fn ended_session(observed: &Observed, session_id: &str) -> session::SessionResul
     }
 }
 
+/// The wait contract's default cap, in seconds (ADR-0114 section 1).
+pub(crate) const WAIT_DEFAULT_SECS: u64 = 540;
+// The largest cap, 570 s, is the `--wait` range in `cli/mod.rs`: 570 s plus
+// the caller's 30 s margin is the Bash tool's 600 s maximum.
+
+/// The command that waits again, for the `rerun:` line (ADR-0114 section 3):
+/// the verb, the target, `--dir` when given, `--wait` when not the default.
+pub(crate) fn rerun_command(slug: &str, id: &str, dir: Option<&Path>, cap_secs: u64) -> String {
+    use greenlift_programme::programme::watch::roots::shell_quote;
+    let mut line = format!(
+        "relais programme wait {} {}",
+        shell_quote(slug),
+        shell_quote(id)
+    );
+    if let Some(dir) = dir {
+        line.push_str(&format!(" --dir {}", shell_quote(&dir.to_string_lossy())));
+    }
+    if cap_secs != WAIT_DEFAULT_SECS {
+        line.push_str(&format!(" --wait {cap_secs}"));
+    }
+    line
+}
+
+/// How many failed reads in a row end a wait (ADR-0114 section 5).
+const READ_FAILURES: u32 = 5;
+
+/// How a wait ends when the session still runs or the wait cannot go on:
+/// its contract state, exit and `detail`.
+struct WaitStop<'a> {
+    state: &'static str,
+    outcome: CliOutcome,
+    detail: Value,
+    /// The `rerun:` command, printed last on stderr (pending and stopped).
+    rerun: Option<&'a str>,
+}
+
+/// Prints the contract's `--json` object for a wait that ended with no
+/// report to print, then the `rerun:` line last on stderr.
+fn finish_wait(
+    who: (&str, &str),
+    format: Format,
+    stats: &WaitStats,
+    stop: WaitStop<'_>,
+) -> Result<CliOutcome, CliError> {
+    if matches!(format, Format::Json) {
+        let mut line = json!({
+            "verb": WAIT_VERB,
+            "target": format!("{}/{}", who.0, who.1),
+            "state": stop.state,
+            "exit": exit_code(&stop.outcome),
+            "elapsed_s": stats.elapsed_s,
+            "cap_s": stats.cap_s,
+            "polls": stats.polls,
+            "detail": stop.detail,
+        });
+        if let Some(rerun) = stop.rerun {
+            line["rerun"] = json!(rerun);
+        }
+        print_stdout(&format!("{line}\n"))?;
+    }
+    if let Some(rerun) = stop.rerun {
+        eprintln!("rerun: {rerun}");
+    }
+    Ok(stop.outcome)
+}
+
 pub(crate) fn wait_command(
     slug: &str,
     id: &str,
     dir: Option<&Path>,
+    cap_secs: u64,
     format: Format,
 ) -> Result<CliOutcome, CliError> {
+    let clock = Instant::now();
+    let cap = Duration::from_secs(cap_secs);
+    let stats = |polls: u64| WaitStats {
+        elapsed_s: clock.elapsed().as_secs(),
+        cap_s: cap_secs,
+        polls,
+    };
+    let rerun = rerun_command(slug, id, dir, cap_secs);
     let gate = &greenlift_programme::programme::gitgate::Gate::for_open_files();
     let store = claim_store()?;
     let started_at = now_unix();
@@ -427,6 +502,7 @@ pub(crate) fn wait_command(
         operation: "programme wait: reading the launch",
         cause: Box::new(cause),
     };
+    interrupt::defer().map_err(unreadable)?;
     let found =
         record::read_programme(&launches, &state.key.repo_key, &state.slug).map_err(unreadable)?;
     for skipped in &found.skipped {
@@ -440,45 +516,116 @@ pub(crate) fn wait_command(
         eprintln!(
             "relais: no launch record for {id} in {slug}; run: relais programme launches {slug}"
         );
-        return Ok(CliOutcome::UnknownRun);
+        return finish_wait(
+            (slug, id),
+            format,
+            &stats(0),
+            WaitStop {
+                state: "unknown",
+                outcome: CliOutcome::WaitUnknown,
+                detail: json!({"reason": "no launch record"}),
+                rerun: None,
+            },
+        );
     };
     let session_id = record.session.clone();
     let path = record::record_path(&launches, &session_id);
-    let lost = |cause: std::io::Error| {
-        eprintln!(
-            "relais: lost sight of session {session_id}; it may still run and hold the claim"
-        );
-        eprintln!("next: relais programme wait {slug} {id}");
-        eprintln!("next: claude --resume {session_id}");
-        unreadable(cause)
-    };
-    let clock = Instant::now();
     let mut next_tick = HEARTBEAT;
     let mut transcript = Transcript::new(&session_id);
+    let (mut polls, mut failures, mut read_ok) = (0u64, 0u32, false);
     let observed = loop {
-        // The launcher rewrites the record once the session has a pid; a
-        // record pruned meanwhile leaves the last one read.
-        match std::fs::read_to_string(&path) {
-            Ok(text) => {
-                if let Ok(fresh) = serde_json::from_str::<LaunchRecord>(&text) {
-                    record = fresh;
+        if let Some(signal) = interrupt::pending() {
+            let (name, outcome) = match signal {
+                interrupt::Interrupt::Int => ("SIGINT", CliOutcome::Sigint),
+                interrupt::Interrupt::Term => ("SIGTERM", CliOutcome::Sigterm),
+            };
+            eprintln!(
+                "relais: stopped waiting on {name}; session {session_id} keeps running and holds its claim"
+            );
+            return finish_wait(
+                (slug, id),
+                format,
+                &stats(polls),
+                WaitStop {
+                    state: "stopped",
+                    outcome,
+                    detail: json!({"session": session_id, "signal": name}),
+                    rerun: Some(&rerun),
+                },
+            );
+        }
+        polls += 1;
+        match poll_once(&path, &mut record, &launches, &store, &state.key) {
+            Ok(observed) => {
+                failures = 0;
+                read_ok = true;
+                if observed.state != LaunchState::Running {
+                    break observed;
                 }
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(lost(error)),
-        }
-        let now = now_unix();
-        let holds = store.holds(&state.key, now).map_err(claim_io)?;
-        let observed = observe(&record, &launches, &store, &holds, now).map_err(lost)?;
-        if observed.state != LaunchState::Running {
-            break observed;
+            Err(cause) => {
+                failures += 1;
+                if failures >= READ_FAILURES {
+                    eprintln!(
+                        "relais: lost sight of session {session_id}; it may still run and hold the claim"
+                    );
+                    eprintln!("next: claude --resume {session_id}");
+                    let detail = json!({
+                        "session": session_id,
+                        "cause": cause,
+                        "earlier_read_succeeded": read_ok,
+                    });
+                    return if read_ok {
+                        finish_wait(
+                            (slug, id),
+                            format,
+                            &stats(polls),
+                            WaitStop {
+                                state: "blocked",
+                                outcome: CliOutcome::WaitBlocked,
+                                detail,
+                                rerun: None,
+                            },
+                        )
+                    } else {
+                        eprintln!("relais: programme wait: reading the launch: {cause}");
+                        finish_wait(
+                            (slug, id),
+                            format,
+                            &stats(polls),
+                            WaitStop {
+                                state: "error",
+                                outcome: CliOutcome::OperationalFailure,
+                                detail,
+                                rerun: None,
+                            },
+                        )
+                    };
+                }
+                std::thread::sleep(POLL.min(cap.saturating_sub(clock.elapsed())));
+                continue;
+            }
         }
         let waited = clock.elapsed();
-        if waited >= WAIT_BOUND {
-            return Err(lost(std::io::Error::new(
-                std::io::ErrorKind::TimedOut,
-                format!("still running after {} h", waited.as_secs() / 3600),
-            )));
+        if waited >= cap {
+            eprintln!(
+                "relais: {id} {session_id} still running after {} s; it keeps running and holds its claim",
+                waited.as_secs()
+            );
+            return finish_wait(
+                (slug, id),
+                format,
+                &stats(polls),
+                WaitStop {
+                    state: "pending",
+                    outcome: CliOutcome::WaitPending,
+                    detail: json!({
+                        "session": session_id,
+                        "driver": record.driver,
+                    }),
+                    rerun: Some(&rerun),
+                },
+            );
         }
         if waited >= next_tick {
             let heartbeat = if record.actor {
@@ -489,10 +636,18 @@ pub(crate) fn wait_command(
             still_running(id, &session_id, waited, heartbeat.as_ref());
             next_tick += HEARTBEAT;
         }
-        std::thread::sleep(POLL);
+        // A fixed 200 ms, not the contract's growing, jittered interval: the
+        // verb reads a local file and the process table, so no host is
+        // spared by spacing the reads (stated exception, ADR-0114 section 5).
+        std::thread::sleep(POLL.min(cap - waited));
     };
     let ending = ended_session(&observed, &session_id);
-    let exit = exit_status(&launches, &record, ending.report.as_ref());
+    let exit = exit_status(
+        &launches,
+        &record,
+        ending.report.as_ref(),
+        EXIT_SETTLE.min(cap.saturating_sub(clock.elapsed())),
+    );
     let ending = settle(ending, exit);
     if release_claim(&store, &state.key, id, &session_id, now_unix()) {
         eprintln!("relais: released leftover claim {session_id}");
@@ -508,5 +663,62 @@ pub(crate) fn wait_command(
         format,
         exit,
         ending,
+        Some(&stats(polls)),
     )
+}
+
+/// One read of a launch: its record (the launcher rewrites it once the
+/// session has a pid; a record pruned meanwhile leaves the last one read),
+/// the claims and the session's processes. Any failure is the cause text of
+/// one failed read.
+fn poll_once(
+    path: &Path,
+    record: &mut LaunchRecord,
+    launches: &Path,
+    store: &claim::Store,
+    key: &claim::ClaimKey,
+) -> Result<Observed, String> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => {
+            if let Ok(fresh) = serde_json::from_str::<LaunchRecord>(&text) {
+                *record = fresh;
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.to_string()),
+    }
+    let now = now_unix();
+    let holds = store.holds(key, now).map_err(|error| error.to_string())?;
+    observe(record, launches, store, &holds, now).map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod wait_contract_tests {
+    use super::*;
+
+    #[test]
+    fn the_rerun_line_names_the_dir_and_a_cap_only_when_they_differ() {
+        assert_eq!(
+            rerun_command("p", "t1", None, WAIT_DEFAULT_SECS),
+            "relais programme wait p t1"
+        );
+        assert_eq!(
+            rerun_command("p", "t1", Some(Path::new("/a b/r")), 60),
+            "relais programme wait p t1 --dir '/a b/r' --wait 60"
+        );
+    }
+
+    #[test]
+    fn the_wait_exits_are_the_contracts() {
+        for (outcome, code) in [
+            (CliOutcome::WaitUnknown, 3),
+            (CliOutcome::WaitBad, 10),
+            (CliOutcome::WaitBlocked, 11),
+            (CliOutcome::WaitPending, 75),
+            (CliOutcome::Sigint, 130),
+            (CliOutcome::Sigterm, 143),
+        ] {
+            assert_eq!(exit_code(&outcome), code, "{outcome:?}");
+        }
+    }
 }

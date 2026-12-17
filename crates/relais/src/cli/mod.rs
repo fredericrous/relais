@@ -935,11 +935,18 @@ pub(crate) enum ProgrammeCommand {
     /// For a driver that did not launch it: the session is found by its
     /// launch record and watched by its process and result file. It claims
     /// and starts nothing. A claim the session still holds when it ends is
-    /// released. It gives up after 8 hours, a work claim's hold. Ctrl-C
-    /// stops the waiting only: the session keeps running and its claim.
-    /// Exit 0 with a report, 1 when the launch cannot be read or the wait
-    /// gave up, 2 on a usage error, 4 when the session ended without a
-    /// report, 10 when the ticket has no launch record.
+    /// released. It waits `--wait` seconds (default 540, at most 570: the
+    /// Bash tool kills a foreground call at 600 s) and then ends 75 with
+    /// `rerun: <command>` as the last stderr line. It polls every 200 ms,
+    /// not on the contract's growing interval: it reads a local file.
+    /// Ctrl-C and SIGTERM stop the waiting only (130, 143, with the rerun
+    /// line): the session keeps running and its claim.
+    /// Exit 0 for DONE, 10 for HELD, 11 when the session ended without a
+    /// report or its launch became unreadable after a first read, 75 still
+    /// running at the cap, 3 when the ticket has no launch record, 1 when
+    /// the launch cannot be read at all, 2 on a usage error. `--json`
+    /// prints the wait contract's object (verb, target, state, exit,
+    /// elapsed_s, cap_s, polls, detail, rerun).
     Wait {
         /// The programme's slug (or a path ending docs/programmes/<slug>)
         #[arg(value_parser = programme_slug)]
@@ -949,6 +956,10 @@ pub(crate) enum ProgrammeCommand {
         /// A directory inside the map's repository (default: the current one)
         #[arg(long)]
         dir: Option<PathBuf>,
+        /// Seconds to wait at most (0 reads once; above 570 is refused)
+        #[arg(long, value_name = "SECONDS", default_value_t = 540,
+              value_parser = clap::value_parser!(u64).range(0..=570))]
+        wait: u64,
         /// Machine-readable output
         #[arg(long)]
         json: bool,
@@ -2531,8 +2542,15 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 slug,
                 id,
                 dir,
+                wait,
                 json,
-            } => programme_wait_command(&slug, &id, dir.as_deref(), Format::from_json_flag(json)),
+            } => programme_wait_command(
+                &slug,
+                &id,
+                dir.as_deref(),
+                wait,
+                Format::from_json_flag(json),
+            ),
             ProgrammeCommand::Watch {
                 slug,
                 all: _,

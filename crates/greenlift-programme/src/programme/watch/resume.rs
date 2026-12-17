@@ -538,7 +538,7 @@ pub fn prompt(slugs: &[String], at: i64) -> String {
         "relais watcher: this session drove {slugs} and its process was found dead at {when}; \
          it is resumed headless (claude -p). Resume the drive: for each programme run \
          relais programme launches <slug> --json and relais programme watch <slug> --json, \
-         wait on the running ticket sessions with relais programme wait, then continue the \
+         wait on the running ticket sessions with relais programme wait (exit 75 means it is still running: run its last stderr line, `rerun: ...`, again; call it with a Bash timeout of 600000 ms), then continue the \
          programme skill's Drive loop at step 0."
     )
 }

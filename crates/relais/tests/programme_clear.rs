@@ -258,10 +258,19 @@ fn a_driver_clears_with_three_running_and_the_next_one_adopts_them() {
     let waited = waiter.wait_with_output().expect("wait ends");
     assert_eq!(waited.status.code(), Some(0), "{}", text(&waited.stderr));
     let end: Value = serde_json::from_slice(&waited.stdout).expect("wait json");
-    assert_eq!(end["ticket"], "t1");
-    assert_eq!(end["report"]["kind"], "done");
-    assert_eq!(end["report"]["text"], "DONE https://example.com/pull/p_t1");
-    assert_eq!(end["exit"], 0, "the detaching shell wrote the exit status");
+    assert_eq!(end["verb"], "relais programme wait");
+    assert_eq!(end["state"], "ok");
+    assert_eq!(end["exit"], 0);
+    assert_eq!(end["detail"]["ticket"], "t1");
+    assert_eq!(end["detail"]["report"]["kind"], "done");
+    assert_eq!(
+        end["detail"]["report"]["text"],
+        "DONE https://example.com/pull/p_t1"
+    );
+    assert_eq!(
+        end["detail"]["session_exit"], 0,
+        "the detaching shell wrote the exit status"
+    );
 
     // A slot is free: the fourth ticket is claimed and launched.
     assert_eq!(world.claim("t4", DRIVER_B), Some(0));
@@ -323,9 +332,9 @@ fn wait_reports_the_exit_status_of_a_session_that_lingers_after_its_result() {
     let stderr = text(&waited.stderr);
     assert_eq!(waited.status.code(), Some(0), "{stderr}");
     let end: Value = serde_json::from_slice(&waited.stdout).expect("wait json");
-    assert_eq!(end["report"]["kind"], "done", "{end}");
+    assert_eq!(end["detail"]["report"]["kind"], "done", "{end}");
     assert_eq!(
-        end["exit"], 0,
+        end["detail"]["session_exit"], 0,
         "the status written after the result: {stderr}"
     );
     assert_eq!(
@@ -411,7 +420,12 @@ fn a_session_gone_with_its_claim_is_ended_and_wait_releases_it() {
     );
     let repo = world.repo();
     let out = world.run(&["wait", "p", "t1", "--dir", &repo]);
-    assert_eq!(out.status.code(), Some(4), "{}", text(&out.stderr));
+    assert_eq!(out.status.code(), Some(11), "{}", text(&out.stderr));
+    assert!(
+        !text(&out.stderr).contains("rerun:"),
+        "{}",
+        text(&out.stderr)
+    );
     assert!(
         text(&out.stderr).contains("released leftover claim"),
         "{}",
@@ -421,11 +435,12 @@ fn a_session_gone_with_its_claim_is_ended_and_wait_releases_it() {
 }
 
 #[test]
-fn wait_on_a_ticket_with_no_launch_exits_10_and_says_what_to_run() {
+fn wait_on_a_ticket_with_no_launch_exits_3_and_says_what_to_run() {
     let world = World::new("none");
     let repo = world.repo();
     let out = world.run(&["wait", "p", "t3", "--dir", &repo]);
-    assert_eq!(out.status.code(), Some(10));
+    assert_eq!(out.status.code(), Some(3));
+    assert!(!text(&out.stderr).contains("rerun:"));
     assert!(
         text(&out.stderr)
             .contains("no launch record for t3 in p; run: relais programme launches p"),
@@ -543,4 +558,138 @@ fn a_record_that_cannot_be_written_is_a_warning_and_unreadable_launches_exit_1()
     let repo = world.repo();
     let waited = world.run(&["wait", "p", "t2", "--dir", &repo]);
     assert_eq!(waited.status.code(), Some(1), "{}", text(&waited.stderr));
+}
+
+/// A session that still runs: its launcher is killed as a clear does, so
+/// `wait` follows it by its pid. Returns the session's pid.
+fn running_session(world: &World, id: &str) -> u32 {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    assert_eq!(world.claim(id, DRIVER_A), Some(0));
+    let mut launcher = world.spawn_launch(id, DRIVER_A);
+    world.wait_for("the session to start", deadline, || {
+        world.out.join(format!("p_{id}.started")).exists()
+    });
+    world.wait_for("its pid in the record", deadline, || {
+        row(&world.launches_json(DRIVER_A), id)["pid"].is_u64()
+    });
+    let pid = row(&world.launches_json(DRIVER_A), id)["pid"]
+        .as_u64()
+        .expect("pid") as u32;
+    kill_tree(launcher.id());
+    launcher.wait().expect("reaped");
+    pid
+}
+
+fn last_line(bytes: &[u8]) -> String {
+    text(bytes).lines().last().unwrap_or_default().to_string()
+}
+
+#[test]
+fn wait_at_its_cap_exits_75_with_the_rerun_line_last_and_the_contract_json() {
+    let world = World::new("cap");
+    running_session(&world, "t1");
+    let repo = world.repo();
+    let started = Instant::now();
+    let out = world.run(&["wait", "p", "t1", "--dir", &repo, "--wait", "1", "--json"]);
+    assert!(started.elapsed() < Duration::from_secs(5), "the cap holds");
+    assert_eq!(out.status.code(), Some(75), "{}", text(&out.stderr));
+    let rerun = format!("rerun: relais programme wait p t1 --dir {repo} --wait 1");
+    assert_eq!(last_line(&out.stderr), rerun);
+    let end: Value = serde_json::from_slice(&out.stdout).expect("one json object");
+    assert_eq!(end["state"], "pending");
+    assert_eq!(end["exit"], 75);
+    assert_eq!(end["cap_s"], 1);
+    assert!(end["polls"].as_u64().unwrap_or(0) >= 1, "{end}");
+    assert!(end["elapsed_s"].is_u64(), "{end}");
+    assert_eq!(end["rerun"], rerun.trim_start_matches("rerun: "));
+    assert_eq!(end["target"], "p/t1");
+    // `--wait 0` reads once and ends the same way; the default cap is not
+    // in the rerun line.
+    let once = world.run(&["wait", "p", "t1", "--dir", &repo, "--wait", "0"]);
+    assert_eq!(once.status.code(), Some(75));
+    world.open_gate("t1");
+    let done = world.run(&["wait", "p", "t1", "--dir", &repo]);
+    assert_eq!(done.status.code(), Some(0), "{}", text(&done.stderr));
+    assert!(!text(&done.stderr).contains("rerun:"));
+}
+
+#[test]
+fn wait_refuses_a_cap_above_570_with_exit_2() {
+    let world = World::new("cap-max");
+    let repo = world.repo();
+    let out = world.run(&["wait", "p", "t1", "--dir", &repo, "--wait", "571"]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_signal_stops_the_waiting_only_and_prints_the_rerun_line() {
+    for (signal, code) in [("INT", 130), ("TERM", 143)] {
+        let world = World::new(&format!("signal-{signal}"));
+        let pid = running_session(&world, "t1");
+        let repo = world.repo();
+        let waiter = world
+            .command(&["wait", "p", "t1", "--dir", &repo, "--json"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("wait");
+        std::thread::sleep(Duration::from_millis(1500));
+        let sent = Command::new("kill")
+            .args([&format!("-{signal}"), &waiter.id().to_string()])
+            .status()
+            .expect("kill");
+        assert!(sent.success());
+        let started = Instant::now();
+        let out = waiter.wait_with_output().expect("wait ends");
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert_eq!(out.status.code(), Some(code), "{}", text(&out.stderr));
+        assert_eq!(
+            last_line(&out.stderr),
+            format!("rerun: relais programme wait p t1 --dir {repo}")
+        );
+        let end: Value = serde_json::from_slice(&out.stdout).expect("json");
+        assert_eq!(end["state"], "stopped");
+        assert_eq!(end["exit"], code);
+        // The session was not stopped and still holds its claim.
+        assert!(
+            Command::new("kill")
+                .args(["-0", &pid.to_string()])
+                .status()
+                .expect("kill -0")
+                .success(),
+            "the session is still alive"
+        );
+        assert_eq!(world.claim("t1", DRIVER_B), Some(3));
+        world.open_gate("t1");
+        let done = world.run(&["wait", "p", "t1", "--dir", &repo]);
+        assert_eq!(done.status.code(), Some(0), "{}", text(&done.stderr));
+    }
+}
+
+#[test]
+fn a_held_report_exits_10_and_a_done_report_0() {
+    let world = World::new("held");
+    use_fake(
+        &world,
+        "#!/bin/sh\nsid=\"\"; prev=\"\"\nfor a in \"$@\"; do [ \"$prev\" = \"--session-id\" ] && sid=\"$a\"; prev=\"$a\"; done\nprintf '{\"type\":\"result\",\"is_error\":false,\"session_id\":\"%s\",\"result\":\"HELD no secret\"}\\n' \"$sid\"\nexit 0\n",
+    );
+    assert_eq!(world.claim("t1", DRIVER_A), Some(0));
+    let launched = world
+        .spawn_launch("t1", DRIVER_A)
+        .wait_with_output()
+        .expect("launch");
+    assert_eq!(
+        launched.status.code(),
+        Some(0),
+        "{}",
+        text(&launched.stderr)
+    );
+    let repo = world.repo();
+    let out = world.run(&["wait", "p", "t1", "--dir", &repo, "--json"]);
+    assert_eq!(out.status.code(), Some(10), "{}", text(&out.stderr));
+    let end: Value = serde_json::from_slice(&out.stdout).expect("json");
+    assert_eq!(end["state"], "bad");
+    assert_eq!(end["detail"]["report"]["kind"], "held");
+    assert!(end.get("rerun").is_none(), "{end}");
 }
