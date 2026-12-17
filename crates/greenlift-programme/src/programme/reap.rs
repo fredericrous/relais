@@ -235,6 +235,11 @@ pub fn default_sweep_dir() -> Option<PathBuf> {
     std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".claude/worktree-sweep"))
 }
 
+/// The canonical spelling of `path`, or `path` itself when it is gone.
+pub(crate) fn canonical(path: &Path) -> PathBuf {
+    real(path)
+}
+
 fn real(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
@@ -281,7 +286,7 @@ fn append(file: &Path, record: &serde_json::Value) -> std::io::Result<()> {
 
 /// Process ids with a working directory under `root`, from one `lsof`:
 /// `Ok(vec![])` when none, `Err` when lsof could not tell.
-fn busy_pids(runner: &dyn Runner, cwd: &Path) -> Result<Vec<(u32, PathBuf)>, String> {
+pub(crate) fn busy_pids(runner: &dyn Runner, cwd: &Path) -> Result<Vec<(u32, PathBuf)>, String> {
     let answer = runner
         .run("lsof", &["-a", "-d", "cwd", "-Fpn"], cwd, PROBE_WALL)
         .map_err(|cause| format!("lsof: {cause}"))?;
@@ -305,7 +310,7 @@ fn busy_pids(runner: &dyn Runner, cwd: &Path) -> Result<Vec<(u32, PathBuf)>, Str
 /// The first process whose working directory is under `path`. Both sides
 /// are canonicalized (the cwd through its longest existing ancestor), and
 /// the raw paths are compared too.
-fn inside(table: &[(u32, PathBuf)], path: &Path) -> Option<u32> {
+pub(crate) fn inside(table: &[(u32, PathBuf)], path: &Path) -> Option<u32> {
     let root = real(path);
     table
         .iter()
