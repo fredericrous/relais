@@ -2418,11 +2418,10 @@ fn targets(
 /// The fetch each pass of a drive makes: a drive over every map fetched its
 /// repositories once up front ([`targets`]), so its passes read that fetch; a
 /// drive of one named map fetches in its own pass.
-fn pass_fetch(many: bool, requested: Fetch) -> Fetch {
-    if many {
-        Fetch::LastFetch
-    } else {
-        requested
+fn pass_fetch(named: Option<&str>, requested: Fetch) -> Fetch {
+    match named {
+        None => Fetch::LastFetch,
+        Some(_) => requested,
     }
 }
 
@@ -2488,7 +2487,7 @@ pub(crate) fn drive_with(
         let (slug, label) = (&target.slug, &target.label);
         let mut report = Report::default();
         let pass_args = DriveArgs {
-            fetch: pass_fetch(many, args.fetch),
+            fetch: pass_fetch(args.slug, args.fetch),
             ..*args
         };
         let failure = pass(
@@ -2805,10 +2804,10 @@ mod tests {
 
     #[test]
     fn a_drive_over_every_map_reads_the_fetch_it_made_once() {
-        assert_eq!(pass_fetch(true, Fetch::Origin), Fetch::LastFetch);
-        assert_eq!(pass_fetch(true, Fetch::LastFetch), Fetch::LastFetch);
-        assert_eq!(pass_fetch(false, Fetch::Origin), Fetch::Origin);
-        assert_eq!(pass_fetch(false, Fetch::LastFetch), Fetch::LastFetch);
+        assert_eq!(pass_fetch(None, Fetch::Origin), Fetch::LastFetch);
+        assert_eq!(pass_fetch(None, Fetch::LastFetch), Fetch::LastFetch);
+        assert_eq!(pass_fetch(Some("s"), Fetch::Origin), Fetch::Origin);
+        assert_eq!(pass_fetch(Some("s"), Fetch::LastFetch), Fetch::LastFetch);
     }
 
     fn entry(attempts: u32, network_retries: u32) -> Entry {
