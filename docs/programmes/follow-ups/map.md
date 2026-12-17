@@ -274,6 +274,10 @@ ticket here until it is resolved or moved into a programme of its own.
   herdr spawn strip is filed as f184, the release-note line as f186, the
   `--help` text as f187; ADR-0092's "holds by practice" is filed in decisions
   as f409.
+- [f187](f187-help-names-drive-pass-variable.md) (2026-12-17, closed, #1134):
+  `claim --help` and `launch --help` name the exit 8 refusal on a tick-driven
+  map and `RELAIS_DRIVE_PASS=1`; a test in `programme_claims.rs` pins both.
+  The `launch` exit-code list still omits 8, filed as f211.
 - [f163](f163-drift-hold-release-command.md) (2026-12-15, closed, #1074): no
   release command. No drift hold has happened: the ledger has 0
   `drift_contradicts` and 91 `drift_missing` (all from 2026-12-15, a thin
