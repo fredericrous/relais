@@ -27,3 +27,13 @@ runs out of budget. Add that count to the note.
 
 A rollback note that names the number of arm budget stops among the counted
 runs, with a test; no change to which runs count or to the verdict.
+
+## Handoff
+
+held: PR #1141 (branch `prog/follow-ups/f188-rollback-note-names-arm-budget-stops`,
+head `9e69679`) is rebased on `origin/main` and pushed; its checks are green
+except `test (windows-latest)`, which fails in `greenlift-programme` `reclaim.rs`
+on `origin/main` too. Merge (R&D push-gate on the head) and close remain. The
+tick's event run (2026-12-17) could not relaunch it: `claim` exits 8 "driven by
+the tick" (f210). Pause `follow-ups` in map.md to drive it by hand, or merge
+#1141 yourself.
