@@ -83,7 +83,7 @@ and the number reached.
 Observed before the push (release binaries, 2026-12-17, load 23 to 72):
 
 - Shim count, one `fleet-orchestrator` pass: 244 calls before, 99 after (59% fewer, under the 75% bar). Stdout byte-identical.
-- `drive --all --dry-run --no-fetch`, 62 maps: 772 s before, 358 s after. Above the 5-minute bar and the 2-minute target: the follow-up (t55) is filed in this PR; the Resolution names the fixed per-pass reads as the next cost.
+- `drive --all --dry-run --no-fetch`, 62 maps: 772 s before, 358 s after. Above the 5-minute bar and the 2-minute target: the follow-up (t60) is filed in this PR; the Resolution names the fixed per-pass reads as the next cost.
 - Ticket-ready-to-launched time: not measured, no ticket became ready during the run.
 - Step 3 as built: tests call `branch_heads` on a `Programme` (and `ref_heads` for the merged-open case); the unjudgeable-tip setup was dropped because `answered` swallows git failures, so the saving is shown by the call count.
 

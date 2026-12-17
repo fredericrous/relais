@@ -23,7 +23,7 @@ A merged change with a test, and a Resolution with the round time on this Mac be
 
 ## Resolution
 
-gist: a pass judges only the open, not-held tickets' branches, so a map of closed tickets no longer runs `rev-list` on each; the dry-run round falls from 12 min 52 s to 6 min 0 s and the 2-minute target is not met (t55 files the next cost).
+gist: a pass judges only the open, not-held tickets' branches, so a map of closed tickets no longer runs `rev-list` on each; the dry-run round falls from 12 min 52 s to 6 min 0 s and the 2-minute target is not met (t60 files the next cost).
 
 Change: `Programme::branch_heads(gate, only)` in
 `crates/greenlift-programme/src/programme/load.rs` takes the ids to judge and
@@ -62,4 +62,4 @@ What remains per pass is about 5.8 s of fixed reads: each pass starts several
 `relais` subprocesses (`frontier`, `launches`, `capacity`) and each loads the
 map from git (`ls-tree` and a `log --full-history` over `docs/programmes/`, 4
 times in a pass), plus the 8 `merge-tree` calls for open branches. The next
-cut is [t55](t55-pass-loads-the-map-once.md).
+cut is [t60](t60-pass-loads-the-map-once.md).
