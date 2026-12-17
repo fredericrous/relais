@@ -2394,6 +2394,45 @@ struct Target {
     dir: PathBuf,
 }
 
+/// Whether a map has an overdue ready ticket, and the arrival of its oldest
+/// ready bumped one (f205). Standings that cannot be read order it last.
+fn map_order(
+    gate: &greenlift_programme::programme::gitgate::Gate,
+    programme: &greenlift_programme::programme::load::Programme,
+    store: &claim::Store,
+    (repo_name, slug): (&str, &str),
+    queue: &[greenlift_programme::programme::bumps::Entry],
+    (now, today): (i64, chrono::NaiveDate),
+) -> (bool, Option<u64>) {
+    match programme.standings(gate, Some(store), now) {
+        Ok(standings) => {
+            let ready = |id: &str| {
+                standings
+                    .get(id)
+                    .is_some_and(greenlift_programme::programme::frontier::is_ready)
+            };
+            let overdue = programme
+                .tickets
+                .values()
+                .any(|ticket| ready(&ticket.id) && ticket.due.is_some_and(|due| due <= today));
+            let bumped_at = queue
+                .iter()
+                .filter(|entry| {
+                    entry.key().is_some_and(|key| {
+                        key.repo == repo_name && key.slug == slug && ready(&key.id)
+                    })
+                })
+                .map(|entry| entry.at_ms)
+                .min();
+            (overdue, bumped_at)
+        }
+        Err(error) => {
+            eprintln!("relais: {slug}: standings unread, ordered as not overdue: {error}");
+            (false, None)
+        }
+    }
+}
+
 /// The eligible maps under `root`, in t04's order after f205's: a map with a
 /// ready bumped ticket first (the oldest bump first), then an overdue ready ticket
 /// first, approved before standing, then the programme idle longest. A
@@ -2455,37 +2494,14 @@ fn eligible(
             || one.repo.display().to_string(),
             |name| name.to_string_lossy().into_owned(),
         );
-        let (overdue, bumped_at) = match programme.standings(gate, Some(&store), now) {
-            Ok(standings) => {
-                let ready = |id: &str| {
-                    standings
-                        .get(id)
-                        .is_some_and(greenlift_programme::programme::frontier::is_ready)
-                };
-                let overdue = programme
-                    .tickets
-                    .values()
-                    .any(|ticket| ready(&ticket.id) && ticket.due.is_some_and(|due| due <= today));
-                // f205: the arrival of the map's oldest queued ticket that is ready.
-                let bumped_at = queue
-                    .iter()
-                    .filter(|entry| {
-                        entry.key().is_some_and(|key| {
-                            key.repo == repo_name && key.slug == one.slug && ready(&key.id)
-                        })
-                    })
-                    .map(|entry| entry.at_ms)
-                    .min();
-                (overdue, bumped_at)
-            }
-            Err(error) => {
-                eprintln!(
-                    "relais: {}: standings unread, ordered as not overdue: {error}",
-                    one.dir().display()
-                );
-                (false, None)
-            }
-        };
+        let (overdue, bumped_at) = map_order(
+            gate,
+            &programme,
+            &store,
+            (&repo_name, &one.slug),
+            &queue,
+            (now, today),
+        );
         let log = drive::programme_dir(state_dir, &claim::repo_key(&one.repo), &one.slug)
             .join("pass.log");
         let idle = std::fs::metadata(log)

@@ -334,6 +334,25 @@ fn counts_json(counts: &Counts) -> Value {
     })
 }
 
+/// The `--json` rows of `frontier`, a queued ticket marked `bumped` (f205).
+fn frontier_rows(
+    programme: &Programme,
+    shown: &[(&Ticket, Option<Tip<'_>>)],
+    bumped: &BTreeSet<String>,
+    today: NaiveDate,
+) -> Vec<Value> {
+    shown
+        .iter()
+        .map(|(ticket, tip)| {
+            let mut row = ticket_json(programme, ticket, tip.as_ref(), today);
+            if let (true, Some(row)) = (bumped.contains(&ticket.id), row.as_object_mut()) {
+                row.insert("bumped".to_string(), Value::Bool(true));
+            }
+            row
+        })
+        .collect()
+}
+
 pub(crate) fn frontier_command(
     dir: &Path,
     listing: Listing,
@@ -395,16 +414,7 @@ pub(crate) fn frontier_command(
     let bumped = bump::queued_ids(&found.repo, &programme.slug);
     let out = match format {
         Format::Json => {
-            let rows: Vec<Value> = shown
-                .iter()
-                .map(|(ticket, tip)| {
-                    let mut row = ticket_json(&programme, ticket, tip.as_ref(), today);
-                    if let (true, Some(row)) = (bumped.contains(&ticket.id), row.as_object_mut()) {
-                        row.insert("bumped".to_string(), Value::Bool(true));
-                    }
-                    row
-                })
-                .collect();
+            let rows = frontier_rows(&programme, &shown, &bumped, today);
             format!("{}\n", Value::Array(rows))
         }
         Format::Text => {
