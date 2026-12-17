@@ -200,16 +200,31 @@ pub(super) fn run(
             }
             Ok(CliOutcome::OperationalFailure)
         }
-        Exit::Signal(number) if number == terminal::SIGINT => Ok(CliOutcome::Sigint),
-        Exit::Signal(number) if number == terminal::SIGHUP => Ok(CliOutcome::Sighup),
-        // SIGTERM, the only other signal the shell records.
-        Exit::Signal(_) => Ok(CliOutcome::Sigterm),
+        Exit::Signal(number) => Ok(signal_outcome(number)),
+    }
+}
+
+/// The outcome whose exit code is 128 + the signal: 130, 129, 143.
+fn signal_outcome(number: i32) -> CliOutcome {
+    match number {
+        terminal::SIGINT => CliOutcome::Sigint,
+        terminal::SIGHUP => CliOutcome::Sighup,
+        // The shell records SIGINT, SIGTERM and SIGHUP only, so this is SIGTERM.
+        _ => CliOutcome::Sigterm,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_recorded_signal_exits_with_128_plus_its_number() {
+        use crate::cli::outcome::exit_code;
+        assert_eq!(exit_code(&signal_outcome(terminal::SIGINT)), 130);
+        assert_eq!(exit_code(&signal_outcome(terminal::SIGHUP)), 129);
+        assert_eq!(exit_code(&signal_outcome(terminal::SIGTERM)), 143);
+    }
 
     fn no_pools() -> Result<Vec<PoolView>, SlotsReadError> {
         Ok(Vec::new())

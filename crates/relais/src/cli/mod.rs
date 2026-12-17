@@ -540,7 +540,8 @@ pub(crate) enum Command {
     /// On a terminal it runs a full-screen viewer that refreshes every
     /// second: ? lists the keys, q quits and Ctrl-C exits 130. With `--once`,
     /// or when stdin or stdout is not a terminal, it prints one plain frame
-    /// and exits. It never waits for the admission lock, takes no slot and writes nothing.
+    /// and exits. It never waits for the admission lock (it takes it briefly
+    /// when free), takes no slot and writes no slot state.
     /// `--width` and `--height` apply to that frame only (on a terminal they
     /// need `--once`), else `COLUMNS` and `LINES`, else the terminal's size,
     /// else 80x24. Below 40x8 the frame says the terminal is too small.

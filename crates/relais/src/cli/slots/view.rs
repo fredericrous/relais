@@ -63,6 +63,8 @@ pub(crate) enum Unrecorded {
 }
 
 impl Unrecorded {
+    /// The count for the bar and the totals; an unknown one draws as 0, and the
+    /// row under the bar says the count is unknown, so nothing is hidden.
     fn counted(self) -> usize {
         match self {
             Self::Counted(count) => count,
@@ -312,9 +314,7 @@ pub(crate) fn frame(
     let (width, height) = size;
     if width < MIN_WIDTH || height < MIN_HEIGHT {
         return wrapped(
-            &format!(
-                "terminal too small: {width}x{height}, need {MIN_WIDTH}x{MIN_HEIGHT}; enlarge the pane"
-            ),
+            &format!("terminal too small: {width}x{height}, need {MIN_WIDTH}x{MIN_HEIGHT}"),
             width,
             height,
         );
@@ -570,16 +570,10 @@ mod tests {
     #[test]
     fn below_forty_by_eight_it_says_the_terminal_is_too_small() {
         let lines = shown(&[pool(1, vec![], vec![])], (39, 24));
-        assert_eq!(
-            lines.join(""),
-            "terminal too small: 39x24, need 40x8; enlarge the pane"
-        );
+        assert_eq!(lines, ["terminal too small: 39x24, need 40x8"]);
         assert!(lines.iter().all(|row| row.chars().count() <= 39));
         let lines = shown(&[pool(1, vec![], vec![])], (80, 7));
-        assert_eq!(
-            lines,
-            ["terminal too small: 80x7, need 40x8; enlarge the pane"]
-        );
+        assert_eq!(lines, ["terminal too small: 80x7, need 40x8"]);
     }
 
     #[test]

@@ -170,9 +170,9 @@ pub(crate) fn signal_exit() -> Option<Exit> {
 pub(crate) fn full_screen<T>(body: impl FnOnce() -> T) -> std::io::Result<T> {
     terminal::on_stop_signals(record_signal)?;
     let guard = Guard::enter()?;
-    let result = body();
+    let body_output = body();
     drop(guard);
-    Ok(result)
+    Ok(body_output)
 }
 
 /// What is on the screen: its size and the rows last written.
