@@ -35,13 +35,14 @@ use serde_json::{json, Value};
 
 use super::drift;
 use super::{
-    claim_target_read, default_root, now_unix, print_stdout, programme_error, resolve_dir,
-    CliError, CliOutcome, Fetch, Format, Loaded,
+    claim_target_read, default_root, fetch_all, now_unix, print_stdout, programme_error,
+    resolve_dir, CliError, CliOutcome, Fetch, Format, Loaded,
 };
 use greenlift_core::procs::interrupt::{self, Interrupt};
 use greenlift_core::procs::LockFile;
 
 /// What `drive` was asked for.
+#[derive(Clone, Copy)]
 pub(crate) struct DriveArgs<'a> {
     pub(crate) slug: Option<&'a str>,
     pub(crate) root: Option<&'a Path>,
@@ -2400,9 +2401,28 @@ fn targets(
                     .filter(|value| !value.is_empty())
                     .map_or_else(|| default_root(gate), |value| Ok(PathBuf::from(value)))?,
             };
+            // One fetch per repository for the whole round, before the maps
+            // are read and ordered; every pass then reads that fetch (t52).
+            if args.fetch == Fetch::Origin {
+                let mut repos =
+                    load::repositories_with_programmes(&root).map_err(programme_error)?;
+                repos.sort();
+                repos.dedup();
+                fetch_all(gate, &repos);
+            }
             eligible(gate, &root, &state_dir)?
         }
     })
+}
+
+/// The fetch each pass of a drive makes: a drive over every map fetched its
+/// repositories once up front ([`targets`]), so its passes read that fetch; a
+/// drive of one named map fetches in its own pass.
+fn pass_fetch(named: Option<&str>, requested: Fetch) -> Fetch {
+    match named {
+        None => Fetch::LastFetch,
+        Some(_) => requested,
+    }
 }
 
 /// The `pass.log` line of one map's pass.
@@ -2466,7 +2486,20 @@ pub(crate) fn drive_with(
         }
         let (slug, label) = (&target.slug, &target.label);
         let mut report = Report::default();
-        let failure = pass(gate, slug, &target.dir, args, relais, disk, &mut report).err();
+        let pass_args = DriveArgs {
+            fetch: pass_fetch(args.slug, args.fetch),
+            ..*args
+        };
+        let failure = pass(
+            gate,
+            slug,
+            &target.dir,
+            &pass_args,
+            relais,
+            disk,
+            &mut report,
+        )
+        .err();
         let prefix = if many {
             format!("{label}: ")
         } else {
@@ -2768,6 +2801,14 @@ mod tests {
 
     use super::*;
     use std::cell::{Cell, RefCell};
+
+    #[test]
+    fn pass_fetch_reads_the_last_fetch_unless_a_map_is_named() {
+        assert_eq!(pass_fetch(None, Fetch::Origin), Fetch::LastFetch);
+        assert_eq!(pass_fetch(None, Fetch::LastFetch), Fetch::LastFetch);
+        assert_eq!(pass_fetch(Some("s"), Fetch::Origin), Fetch::Origin);
+        assert_eq!(pass_fetch(Some("s"), Fetch::LastFetch), Fetch::LastFetch);
+    }
 
     fn entry(attempts: u32, network_retries: u32) -> Entry {
         Entry {
