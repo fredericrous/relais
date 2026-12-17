@@ -477,7 +477,8 @@ fn finish_wait(
     Ok(stop.outcome)
 }
 
-/// A signal ended the waiting: the session and its claim are left alone.
+/// A signal ended the waiting. A session still running keeps its claim; one
+/// that ended has had its leftover claim released by the caller.
 fn stopped(
     (signal, ended): (interrupt::Interrupt, bool),
     who: (&str, &str),
@@ -499,7 +500,7 @@ fn stopped(
             "relais: stopped waiting on {name}; session {session_id} keeps running and holds its claim"
         );
     }
-    let detail = json!({"session": session_id, "signal": name});
+    let detail = json!({"session": session_id, "signal": name, "ended": ended});
     let stop = WaitStop {
         state: "stopped",
         outcome,

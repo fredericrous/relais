@@ -727,6 +727,18 @@ fn a_signal_during_the_exit_status_settle_stops_the_wait() {
         "{}",
         text(&out.stderr)
     );
+    assert!(
+        text(&out.stderr).contains("has ended"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert!(
+        text(&out.stderr).contains("released leftover claim"),
+        "{}",
+        text(&out.stderr)
+    );
+    let end: Value = serde_json::from_slice(&out.stdout).expect("json");
+    assert_eq!(end["detail"]["ended"], true, "{end}");
 }
 
 #[test]
