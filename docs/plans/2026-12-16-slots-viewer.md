@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: feat/slots-viewer
 repos: [relais]
 adrs: []
@@ -55,7 +55,7 @@ Files (as built): `crates/relais/src/cli/slots/mod.rs`, `crates/relais/src/cli/s
 
 ### Phase 2: the orchestrator space (second PR)
 
-Files: `crates/relais/src/programme/orchestrator.rs`, `crates/relais/src/programme/herdr.rs`
+Files (as built): `crates/greenlift-programme/src/programme/herdr/orchestrator_space.rs`, `crates/greenlift-programme/src/programme/herdr.rs`, `crates/relais/src/cli/programme/watch.rs`, `docs/cli.md`, `changes/slots-orchestrator-space.md`
 
 The tick's `sweep` calls an idempotent `ensure` (look up by name, then create) for a workspace `orchestrator` with one tab `slots` running `relais slots`; it uses `open` and `close_up`. `reap` skips that workspace by constant. The tick is the only writer of this workspace and runs `ensure` under its existing tick lock (if it has none, `ensure` takes one), and re-looks-up after create, so two overlapping ticks leave one workspace. A pane that exits within 5 s of creation (an installed binary without `relais slots`) is not re-created more than once per 5 ticks, counted in a stamp in the tick's watch directory like `stamp_skip`; a pane the person closes later is re-created at once. The tick logs each create or skip. `disabled()` does nothing.
 
@@ -87,11 +87,15 @@ Phase 1 rows, input → expected → actual (2026-12-17, tree after commit 70d9d
 - `cargo clippy -p relais -p greenlift-programme --all-targets -- -D warnings` → clean.
 - After the last rebase onto main (tree `0e2d517b7661`, with main's `bump`, `relaunch` and `find_session` beside this branch's `host_slots` and `stdout`): `cargo clippy --workspace --all-targets -- -D warnings` clean; `cargo test -p relais --bins --test slots_once --test find_session` → 264, 3 and 1 passed, 0 failed (the source census and the capacity tests run in the bin target); `cargo test -p greenlift-programme` → 453 passed; `cargo check --workspace --tests --target x86_64-pc-windows-gnu` → finished. The `relais programme capacity --bumped` line on a built binary was not run by hand; the capacity tests cover it.
 
-Phase 2 rows (not part of this PR):
+Phase 2 rows, input → expected → actual (2026-12-17):
 
-- Person check: open the `orchestrator` space with one job held and one queued; the pane shows 1 filled box, the holder line and `#1` within 2 s of the change.
-- Fake-`Api` tests for `ensure`: absent creates, present is a no-op, a closed pane is re-created, `disabled()` does nothing, two overlapping ticks make one workspace, `reap` and `close_up` on a programme tab leave `orchestrator` alone.
-- Old-binary case: at most one pane per 5 ticks, skip logged. Rollback if the tick creates more than 1 `slots` pane per hour or tick time rises over 10%.
+- Fake-`Api` tests for `ensure` (`herdr/orchestrator_space.rs`): absent space → workspace, tab rename, `pane run` then `pane rename`; a space holding only the person's `relais-tick-loop` tab → one `tab create`, foreign tab and pane untouched; present viewer → no mutating call; seen then closed → made again at once; never seen → `Skipped` 1 to 4, made on the 5th; two racing ensures → one workspace; a failed `pane run`, `pane rename` or `tab rename` → what that call made is closed and the next tick makes it again; a busy lock → `Busy`, no call; an unwritable stamp → a state failure → 16 of 16 pass.
+- `herdr.rs` tests: `reap` leaves the `orchestrator` space alone with an ended pane in it; `close_up` of a programme pane leaves it alone; the sweep ensures before it reaps and logs `slots pane created=…`; an unreachable herdr stamps the skip and does not reap; a viewer that fails to start, or a command that is unavailable, is logged and the reap still runs → pass. `disabled()` is the existing early return of `sweep`, unchanged.
+- `watch.rs` test: the command is `exec <exe> slots`, quoted when the path has a space; a path with a backslash and an unknown path → `Unavailable` → pass.
+- `cargo test -p greenlift-programme` → 480 passed after round 1; `cargo test -p relais --bins -- watch::tests` → pass; `cargo clippy -p greenlift-programme -p relais --all-targets -- -D warnings` → clean.
+- Real herdr on this Mac (round-1 candidate, through a throwaway `#[ignore]` test calling `ensure` with `herdr::Cli`, removed before commit): first call → `Created("w0:p2")` in the person's existing `orchestrator` space `w0`, as a new tab `slots`; `relais-tick-loop` untouched; `herdr pane read` shows `relais slots  updated 21:08:52`, `host slots cap 3`, `0 held, 0 waiting`; second call → `Present`, stamp `seen`; `herdr pane close` then a call → `Created("w0:p3")` at once.
+- Old-binary case on the real herdr, `exec /usr/bin/false` as the command: `Created`, `Skipped` 1, 2, 3, 4, `Created` → one pane per 5 ticks. The pilot panes were closed after.
+- Left to the person, after the upgrade in Your steps (the tick runs the installed binary): the look at the pane with one job held and one queued (1 filled box, the holder line and `#1` within 2 s), and the rollback watch (more than 1 `slots` pane per hour, or tick time up over 10%).
 
 ## Decision log
 
@@ -102,10 +106,16 @@ Phase 2 rows (not part of this PR):
 - 2026-12-17: the shared `cli/tui/` still takes its cell and glyph types from the programme crate; they move to a neutral crate when a third viewer needs them. Wide glyphs count as one cell, which is documented and tested.
 - 2026-12-17: `--width` and `--height` need `--once` on a terminal (exit 2 otherwise, documented). A signal exits 128+n through the CLI outcome layer, not by re-raising the signal.
 - 2026-12-17: `--json` stays a later ticket; the "terminal too small" notice reads `terminal too small: WxH, need 40x8` so it fits a 39-column pane without wrapping.
+- 2026-12-17 (Phase 2): the module is `herdr/orchestrator_space.rs`, a child of `herdr`, not `programme/orchestrator.rs`: that name is the kill switch, and the programme modules moved into `greenlift-programme` in t33. It does not use `open` or `close_up`, whose tab and map rules are for programme tabs; it uses herdr's helpers directly.
+- 2026-12-17 (Phase 2): the tick has no lock of its own, so `ensure` takes a non-waiting lock in the watch directory (`orchestrator-space.lock`); a busy lock skips the tick's ensure.
+- 2026-12-17 (Phase 2): the person already had a herdr space named `orchestrator` holding `relais-tick-loop`; `ensure` adds the `slots` tab to it and never touches a tab or pane it did not make.
+- 2026-12-17 (Phase 2): the pane runs `exec <relais> slots`, so herdr closes it when the viewer exits (probed on the real herdr). A ~60 s tick cannot see "exits within 5 s", so the stamp's rule is "died before any later tick saw it": then it waits 4 ticks, one create per 5 ticks; a pane a tick saw and that is gone later is made again at once.
+- 2026-12-17 (Phase 2): only an unreachable herdr (the first `workspace list` fails) stamps the skip and stops the sweep; any other ensure failure is one watch-log line and the reap still runs. The tick binary builds the command (`SlotsPane`) and refuses a path with a backslash or line break, which fish would read otherwise.
+- 2026-12-17 (Phase 2): the labels `orchestrator`, `slots` and the stamp's name are one-way: renaming one later leaves the old space or pane in a running herdr. A running viewer is never restarted, so after `brew upgrade` it keeps the old binary until it is closed.
 
 ## Outcome
 
-Phase 1 is built and verified; Phase 2 (the orchestrator space) is next, in its own PR. `status` stays `active`.
+Phase 1 and Phase 2 are built and verified. The tick keeps `relais slots` open in herdr's `orchestrator` space once the person upgrades the installed relais (Your steps); the look at the pane and the rollback watch follow that upgrade.
 
 ## Implementation review
 
@@ -114,5 +124,9 @@ Phase 1 is built and verified; Phase 2 (the orchestrator space) is next, in its 
 - Fixed: live-path tests, a closed-pipe test that can fail, a neutral `host_slots` and `stdout`, typed read errors, a bounded bar, `NO_COLOR` without bold or dim, the narrow footer, the signal-mapping test.
 - Rebase Delta (three rebases onto main, additive conflicts in `programme.rs`, `mod.rs`, `ctx.rs`): all six seats approve; the one finding, no recorded check on the rebased tree, is the Verification row above.
 - Deliberate: `--json` and a feature file stay later tickets; render types stay in the programme crate until a third viewer; a signal exits 128+n through the outcome layer.
+- Phase 2, implementation-review: approve-with-changes in round 1 and the Delta (77k + 56k tokens, 65 s + 59 s); fixed: a viewer failure no longer stops the reap, the Phase 2 record, the logged departures, the `WAIT_TICKS` line, the "tick went on" suffix.
+- Phase 2, backend, lang:rust, architect: approve-with-changes in round 1, approve at the Delta; fixed: run before rename with cleanup, typed `Failure`, enum `Stamp` and `Inside`, atomic stamp, no module cycle, the tick binary builds `SlotsPane`.
+- Phase 2, unix and tui: approve-with-changes in round 1 and at the Delta; fixed: the fish backslash refusal and the log lines' remedies and `key=value` shape.
+- Deliberate, after the Delta: a "lock held" doc line on the stamp writes, a shorter repeat of the `waiting=` line and a remedy on the `pane run` failure line (wording); a herdr that answers but refuses every step retries each tick, logged once per `SKIP_WINDOW` and caught by the rollback watch; the race fake covers workspace create only, the flock serialises ticks; a feature file stays a later ticket.
 
 <!-- panel: repos=relais adds=cli reviewers=backend,rust,unix,tui,architect,po body-sha=12e3093dc751 -->
