@@ -106,4 +106,11 @@ Phase 2 rows (not part of this PR):
 
 Phase 1 is built and verified; Phase 2 (the orchestrator space) is next, in its own PR. `status` stays `active`.
 
+## Implementation review
+
+- implementation-review: approve after one Delta and one confirming Delta; the plan record, lock wording, Files line and one name fixed; 14 candidates fine.
+- backend, lang:rust, tui, architect: approve-with-changes in round 1 and in the Delta; approve in the confirming Delta. unix approved at the Delta.
+- Fixed: live-path tests, a closed-pipe test that can fail, a neutral `host_slots` and `stdout`, typed read errors, a bounded bar, `NO_COLOR` without bold or dim, the narrow footer, the signal-mapping test.
+- Deliberate: `--json` and a feature file stay later tickets; render types stay in the programme crate until a third viewer; a signal exits 128+n through the outcome layer.
+
 <!-- panel: repos=relais adds=cli reviewers=backend,rust,unix,tui,architect,po body-sha=12e3093dc751 -->
