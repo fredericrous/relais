@@ -269,26 +269,34 @@ fn distances_over(input: &GraphInput, blockers: &[Vec<usize>]) -> Vec<Option<usi
     distance
 }
 
-/// Each ticket's hop distance from the nearest open ticket.
-pub fn distances(input: &GraphInput) -> Vec<Option<usize>> {
-    distances_over(input, &blocker_indexes(input))
+/// How far a ticket sits from open work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reach {
+    /// Open, or closed or out of scope within one hop of open work.
+    Near,
+    /// Closed or out of scope, two or more hops from open work or
+    /// unreachable from it.
+    Far,
 }
 
-/// Which tickets are far: closed or out of scope, two or more hops from
-/// open work or unreachable from it. An open ticket is never far.
-pub fn far_tickets(input: &GraphInput) -> Vec<bool> {
-    distances(input)
+/// Each ticket's [`Reach`]: one breadth-first pass over the blockers.
+fn reach_of(input: &GraphInput) -> Vec<Reach> {
+    distances_over(input, &blocker_indexes(input))
         .iter()
         .zip(&input.tickets)
         .map(|(distance, ticket)| {
-            !is_open(input.state_of(ticket)) && distance.is_none_or(|d| d >= FAR_DISTANCE)
+            if !is_open(input.state_of(ticket)) && distance.is_none_or(|d| d >= FAR_DISTANCE) {
+                Reach::Far
+            } else {
+                Reach::Near
+            }
         })
         .collect()
 }
 
 /// Lays every ticket out for a body of `body_rows` lines.
 pub fn layout(input: &GraphInput, body_rows: usize) -> Result<Layout, LayoutError> {
-    layout_folded(input, body_rows, Folding::Off)
+    layout_folded(input, body_rows, Folding::Off, &reach_of(input))
 }
 
 /// Whether far closed tickets share one row per depth.
@@ -300,11 +308,13 @@ pub enum Folding {
 
 /// Lays the tickets out for a body of `body_rows` lines. Depths come from
 /// the whole graph; folding only replaces the far closed tickets of a depth
-/// (two or more) with one slot at the top of its column.
-pub fn layout_folded(
+/// (two or more) with one slot at the top of its column. `reach` is
+/// [`reach_of`] the same input, computed once per frame by the caller.
+fn layout_folded(
     input: &GraphInput,
     body_rows: usize,
     folding: Folding,
+    reach: &[Reach],
 ) -> Result<Layout, LayoutError> {
     let body_rows = body_rows.max(1);
     let count = input.tickets.len();
@@ -315,11 +325,12 @@ pub fn layout_folded(
     for at in 0..count {
         depths.push(walk.visit(at)?);
     }
-    let far = far_tickets(input);
-    let closed: Vec<bool> = input
+    // Only far *closed* tickets fold; a far out-of-scope ticket stays drawn, faint.
+    let foldable: Vec<bool> = input
         .tickets
         .iter()
-        .map(|t| input.state_of(t) == NodeState::Closed)
+        .zip(reach)
+        .map(|(t, r)| *r == Reach::Far && input.state_of(t) == NodeState::Closed)
         .collect();
 
     let mut by_depth: Vec<Vec<usize>> = vec![Vec::new(); depths.iter().max().map_or(0, |d| d + 1)];
@@ -335,7 +346,7 @@ pub fn layout_folded(
     for (depth, members) in by_depth.iter().enumerate() {
         let (folded, kept): (Vec<usize>, Vec<usize>) = members
             .iter()
-            .partition(|&&i| folding == Folding::On && far[i] && closed[i]);
+            .partition(|&&i| folding == Folding::On && foldable[i]);
         let mut slots: Vec<Slot> = Vec::new();
         if folded.len() >= 2 {
             slots.push(Slot::Fold(folds.len()));
@@ -554,12 +565,15 @@ impl GlyphSet {
         }
     }
 
-    fn scroll_keys(self, folding: Folding) -> &'static str {
-        match (self, folding) {
-            (Self::Unicode, Folding::Off) => "←→ scroll  c fold  f follow  q quit",
-            (Self::Unicode, Folding::On) => "←→ scroll  c unfold  f follow  q quit",
-            (Self::Ascii, Folding::Off) => "<> scroll  c fold  f follow  q quit",
-            (Self::Ascii, Folding::On) => "<> scroll  c unfold  f follow  q quit",
+    /// The footer's keys. A printed frame cannot fold, so it names no `c`.
+    fn scroll_keys(self, surface: Surface, folding: Folding) -> &'static str {
+        match (self, surface, folding) {
+            (Self::Unicode, Surface::Printed, _) => "←→ scroll  f follow  q quit",
+            (Self::Unicode, Surface::Live, Folding::Off) => "←→ scroll  c fold  f follow  q quit",
+            (Self::Unicode, Surface::Live, Folding::On) => "←→ scroll  c unfold  f follow  q quit",
+            (Self::Ascii, Surface::Printed, _) => "<> scroll  f follow  q quit",
+            (Self::Ascii, Surface::Live, Folding::Off) => "<> scroll  c fold  f follow  q quit",
+            (Self::Ascii, Surface::Live, Folding::On) => "<> scroll  c unfold  f follow  q quit",
         }
     }
 }
@@ -574,16 +588,11 @@ fn style_of(state: NodeState) -> Style {
     }
 }
 
-/// A far closed or out-of-scope ticket is drawn fainter than a near one.
-fn node_style(state: NodeState, far: bool) -> Style {
-    match state {
-        NodeState::Closed | NodeState::OutOfScope if far => Style::Faint,
-        NodeState::Worked { .. }
-        | NodeState::Ready
-        | NodeState::Held
-        | NodeState::Blocked
-        | NodeState::Closed
-        | NodeState::OutOfScope => style_of(state),
+/// A far ticket (closed or out of scope) is drawn fainter than a near one.
+fn node_style(state: NodeState, reach: Reach) -> Style {
+    match reach {
+        Reach::Far => Style::Faint,
+        Reach::Near => style_of(state),
     }
 }
 
@@ -789,6 +798,18 @@ const SUMMARY_STATES: [NodeState; 5] = [
     NodeState::Closed,
 ];
 
+/// The slot of `state` in [`SUMMARY_STATES`]; out of scope has none.
+fn summary_slot(state: NodeState) -> Option<usize> {
+    match state {
+        NodeState::Worked { .. } => Some(0),
+        NodeState::Ready => Some(1),
+        NodeState::Held => Some(2),
+        NodeState::Blocked => Some(3),
+        NodeState::Closed => Some(4),
+        NodeState::OutOfScope => None,
+    }
+}
+
 /// How urgent a state is: the lower, the more urgent.
 fn urgency(state: NodeState) -> usize {
     match state {
@@ -812,11 +833,7 @@ fn state_counts(
         if !range.contains(&laid.placed[i].column) {
             continue;
         }
-        let state = input.state_of(ticket);
-        if let Some(slot) = SUMMARY_STATES
-            .iter()
-            .position(|s| std::mem::discriminant(s) == std::mem::discriminant(&state))
-        {
+        if let Some(slot) = summary_slot(input.state_of(ticket)) {
             counts[slot] += 1;
         }
     }
@@ -950,7 +967,7 @@ pub struct Draw {
     /// The left column of a free window; `None` follows the worked tickets.
     pub scroll: Option<usize>,
     pub surface: Surface,
-    pub fold: bool,
+    pub fold: Folding,
 }
 
 /// The frame for a pane of `width` x `height`, following the worked tickets
@@ -964,7 +981,7 @@ pub fn frame(
     let draw = Draw {
         scroll: None,
         surface: Surface::Printed,
-        fold: false,
+        fold: Folding::Off,
     };
     frame_scrolled(input, width, height, glyphs, draw).map(|(frame, _)| frame)
 }
@@ -983,23 +1000,29 @@ pub fn frame_scrolled(
     if width < MIN_WIDTH || height < MIN_HEIGHT {
         return Ok((too_small(width, height), None));
     }
-    let folding = if draw.fold && draw.surface == Surface::Live {
-        Folding::On
-    } else {
-        Folding::Off
+    let folding = match draw.surface {
+        Surface::Live => draw.fold,
+        Surface::Printed => Folding::Off,
     };
+    let reach = reach_of(input);
     let footer = height >= FOOTER_MIN_HEIGHT;
     let visible = visible_columns(width);
     let rows_without_minimap = height - 2 - usize::from(footer);
     let (laid, with_minimap) = if height >= MINIMAP_MIN_HEIGHT {
-        let laid = layout_folded(input, rows_without_minimap - 1, folding)?;
+        let laid = layout_folded(input, rows_without_minimap - 1, folding, &reach)?;
         if laid.columns > visible {
             (laid, true)
         } else {
-            (layout_folded(input, rows_without_minimap, folding)?, false)
+            (
+                layout_folded(input, rows_without_minimap, folding, &reach)?,
+                false,
+            )
         }
     } else {
-        (layout_folded(input, rows_without_minimap, folding)?, false)
+        (
+            layout_folded(input, rows_without_minimap, folding, &reach)?,
+            false,
+        )
     };
     let body_rows = rows_without_minimap - usize::from(with_minimap);
     let focus = laid.focus(input, visible);
@@ -1018,7 +1041,6 @@ pub fn frame_scrolled(
     for (k, fold) in laid.folds.iter().enumerate() {
         grid[fold.placed.column][fold.placed.row] = Some(Slot::Fold(k));
     }
-    let far = far_tickets(input);
     let masks: Vec<Vec<[u8; GUTTER_WIDTH]>> = (first..end.saturating_sub(1))
         .map(|c| gutter_masks(&laid.lanes[c], &laid.placed, body_rows))
         .collect();
@@ -1046,7 +1068,7 @@ pub fn frame_scrolled(
                         state,
                         &laid.marks[i],
                         glyphs,
-                        node_style(state, far[i]),
+                        node_style(state, reach[i]),
                     ));
                 }
                 Some(Slot::Fold(k)) => line.extend(fold_cells(&laid.folds[k], glyphs)),
@@ -1082,7 +1104,7 @@ pub fn frame_scrolled(
     }
     if footer {
         rows.push(cells(
-            &cut_hard(glyphs.scroll_keys(folding), width),
+            &cut_hard(glyphs.scroll_keys(draw.surface, folding), width),
             Style::Dim,
         ));
     }
@@ -1524,6 +1546,21 @@ mod tests {
         input(tickets)
     }
 
+    /// Each ticket's hop distance from the nearest open ticket.
+    fn distances(input: &GraphInput) -> Vec<Option<usize>> {
+        distances_over(input, &blocker_indexes(input))
+    }
+
+    /// Each ticket's reach, as `true` for far.
+    fn far_flags(g: &GraphInput) -> Vec<bool> {
+        reach_of(g).iter().map(|r| *r == Reach::Far).collect()
+    }
+
+    /// The layout of `g` in a 9-row body.
+    fn folded(g: &GraphInput, folding: Folding) -> Result<Layout, LayoutError> {
+        layout_folded(g, 9, folding, &reach_of(g))
+    }
+
     #[test]
     fn distance_runs_from_open_work_over_a_chain_and_a_diamond() {
         let g = fold_demo();
@@ -1545,14 +1582,14 @@ mod tests {
     #[test]
     fn only_closed_work_two_hops_out_or_unreachable_is_far() {
         let g = fold_demo();
-        assert_eq!(far_tickets(&g), [true, true, true, true, false, false]);
+        assert_eq!(far_flags(&g), [true, true, true, true, false, false]);
         let mut with_scope = g;
         with_scope
             .tickets
             .push(ticket("x9", NodeState::OutOfScope, &[]));
-        assert!(far_tickets(&with_scope)[6], "unreachable out of scope");
+        assert!(far_flags(&with_scope)[6], "unreachable out of scope");
         let blocked = input(vec![ticket("b", NodeState::Blocked, &[])]);
-        assert_eq!(far_tickets(&blocked), [false]);
+        assert_eq!(far_flags(&blocked), [false]);
     }
 
     #[test]
@@ -1560,16 +1597,16 @@ mod tests {
         // c0 and s1 share depth 0 and are far; c3 and c4 are near.
         let mut g = fold_demo();
         g.tickets.push(ticket("s1", NodeState::Closed, &[]));
-        let laid = layout_folded(&g, 9, Folding::On).expect("lays out");
+        let laid = folded(&g, Folding::On).expect("lays out");
         assert_eq!(laid.folds.len(), 1);
         assert_eq!(laid.folds[0].members, [0, 6]);
         assert_eq!(
             (laid.folds[0].first.as_str(), laid.folds[0].last.as_str()),
             ("c0", "s1")
         );
-        let single = layout_folded(&fold_demo(), 9, Folding::On).expect("lays out");
+        let single = folded(&fold_demo(), Folding::On).expect("lays out");
         assert!(single.folds.is_empty(), "one far closed ticket per depth");
-        let off = layout_folded(&g, 9, Folding::Off).expect("lays out");
+        let off = folded(&g, Folding::Off).expect("lays out");
         assert!(off.folds.is_empty());
     }
 
@@ -1577,8 +1614,8 @@ mod tests {
     fn folding_leaves_every_depth_where_it_was() {
         let mut g = fold_demo();
         g.tickets.push(ticket("s1", NodeState::Closed, &[]));
-        let off = layout_folded(&g, 9, Folding::Off).expect("lays out");
-        let on = layout_folded(&g, 9, Folding::On).expect("lays out");
+        let off = folded(&g, Folding::Off).expect("lays out");
+        let on = folded(&g, Folding::On).expect("lays out");
         let depths = |l: &Layout| l.placed.iter().map(|p| p.depth).collect::<Vec<_>>();
         assert_eq!(depths(&off), depths(&on));
         assert_eq!(off.columns, on.columns);
@@ -1603,7 +1640,7 @@ mod tests {
                 Draw {
                     scroll: None,
                     surface: Surface::Live,
-                    fold: true,
+                    fold: Folding::On,
                 },
             )
             .expect("lays out")
@@ -1617,7 +1654,7 @@ mod tests {
         let ascii = live(GlyphSet::Ascii);
         assert!(ascii.contains("v3 t0..t2"), "{ascii}");
         assert!(ascii.is_ascii(), "{ascii}");
-        let laid = layout_folded(&g, 9, Folding::On).expect("lays out");
+        let laid = folded(&g, Folding::On).expect("lays out");
         // the fold row sits above t3; only t3 has edges out of column 0
         assert_eq!(laid.folds[0].placed.row, 0);
         assert_eq!(laid.lanes[0].len(), 2);
@@ -1634,9 +1671,8 @@ mod tests {
             ticket("y", NodeState::Closed, &["x"]),
             ticket("z", NodeState::Ready, &["y"]),
         ]);
-        let far = far_tickets(&g);
-        assert_eq!(far, [true, true, true, false, false]);
-        let laid = layout_folded(&g, 9, Folding::On).expect("lays out");
+        assert_eq!(far_flags(&g), [true, true, true, false, false]);
+        let laid = folded(&g, Folding::On).expect("lays out");
         assert_eq!(laid.folds.len(), 1);
         assert_eq!(laid.folds[0].members, [0, 1]);
         assert_eq!(laid.folded_into, [Some(0), Some(0), None, None, None]);
@@ -1657,7 +1693,7 @@ mod tests {
             Draw {
                 scroll: None,
                 surface: Surface::Live,
-                fold: true,
+                fold: Folding::On,
             },
         )
         .expect("lays out")
@@ -1672,7 +1708,7 @@ mod tests {
         let draw = Draw {
             scroll: None,
             surface: Surface::Printed,
-            fold: true,
+            fold: Folding::On,
         };
         let printed = frame_scrolled(&g, 200, 14, GlyphSet::Unicode, draw)
             .expect("lays out")
@@ -1697,7 +1733,7 @@ mod tests {
             Draw {
                 scroll: None,
                 surface: Surface::Printed,
-                fold: false,
+                fold: Folding::Off,
             },
         )
         .expect("lays out");
@@ -1716,11 +1752,11 @@ mod tests {
         assert_eq!(find("c4"), Style::Dim);
     }
 
-    /// The tickets of a wide programme: `n` closed far tickets in a chain
-    /// off one ready ticket, so the graph has many columns.
-    fn wide(n: usize) -> GraphInput {
+    /// The tickets of a wide programme: `length` tickets in a chain off one
+    /// worked ticket, every third held, so the graph has many columns.
+    fn wide(length: usize) -> GraphInput {
         let mut tickets = vec![ticket("w0", WORKED, &[])];
-        for i in 1..=n {
+        for i in 1..=length {
             tickets.push(ticket(
                 &format!("w{i}"),
                 if i % 3 == 0 {
@@ -1732,6 +1768,24 @@ mod tests {
             ));
         }
         input(tickets)
+    }
+
+    #[test]
+    fn the_edge_summary_is_never_wider_than_the_pane() {
+        let left = Hidden {
+            columns: 12,
+            counts: [1, 3, 2, 4, 74],
+        };
+        let right = Hidden {
+            columns: 4,
+            counts: [0, 3, 1, 0, 9],
+        };
+        for glyphs in [GlyphSet::Unicode, GlyphSet::Ascii] {
+            for width in 1..=60 {
+                let line = edge_summary(width, &left, &right, glyphs);
+                assert!(line.len() <= width, "{} cells at {width}", line.len());
+            }
+        }
     }
 
     #[test]
@@ -1867,7 +1921,9 @@ mod tests {
     fn the_footer_reads_unfold_while_folded() {
         let g = fold_demo();
         assert!(live_text(&g, 100, 12, GlyphSet::Unicode).contains("c unfold"));
-        assert!(text(&g, 100, 12, GlyphSet::Unicode).contains("c fold  f follow"));
+        let printed = text(&g, 100, 12, GlyphSet::Unicode);
+        assert!(printed.contains("←→ scroll  f follow"), "{printed}");
+        assert!(!printed.contains("c fold"), "a printed frame cannot fold");
     }
 
     #[test]
@@ -1875,7 +1931,7 @@ mod tests {
         let mut g = wide(30);
         g.tickets.push(ticket("s1", NodeState::Closed, &[]));
         g.tickets.push(ticket("s2", NodeState::Closed, &[]));
-        for fold in [false, true] {
+        for fold in [Folding::Off, Folding::On] {
             for width in 40..130 {
                 for height in [6, 7, 8, 9, 10, 12, 24] {
                     for glyphs in [GlyphSet::Unicode, GlyphSet::Ascii] {
@@ -1895,7 +1951,7 @@ mod tests {
                         for line in out.lines() {
                             assert!(
                                 line.chars().count() <= width,
-                                "{width}x{height} fold={fold}: {line}"
+                                "{width}x{height} fold={fold:?}: {line}"
                             );
                         }
                         assert!(out.lines().count() <= height, "{width}x{height}");

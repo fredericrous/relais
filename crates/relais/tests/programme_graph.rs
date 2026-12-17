@@ -194,7 +194,7 @@ fn once_draws_every_far_closed_ticket_and_never_folds() {
 #[test]
 fn a_live_frame_with_fold_on_shows_the_fold_row() {
     use greenlift_programme::programme::graph::{
-        frame_scrolled, Draw, GlyphSet, GraphInput, GraphTicket, NodeState, Surface,
+        frame_scrolled, Draw, Folding, GlyphSet, GraphInput, GraphTicket, NodeState, Surface,
     };
     let tickets = FAR_TICKETS
         .iter()
@@ -225,10 +225,10 @@ fn a_live_frame_with_fold_on_shows_the_fold_row() {
             .0
             .to_text()
     };
-    let folded = live(true);
+    let folded = live(Folding::On);
     assert!(folded.contains("✓3 f1‥f3"), "{folded}");
     assert!(!folded.contains(" f2 "), "{folded}");
-    assert!(live(false).contains(" f2 "));
+    assert!(live(Folding::Off).contains(" f2 "));
 }
 
 #[test]

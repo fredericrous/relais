@@ -40,7 +40,9 @@ pub(crate) fn parse_keys(bytes: &[u8]) -> Vec<Key> {
                 }
                 at += 1;
                 let start = at;
-                while at < bytes.len() && (bytes[at].is_ascii_digit() || bytes[at] == b';') {
+                // Every CSI parameter byte (`0-9 : ; < = > ?`), so a terminal
+                // reply such as `ESC [ ? 1 ; 2 c` is one sequence, never a `c`.
+                while at < bytes.len() && (0x30..=0x3f).contains(&bytes[at]) {
                     at += 1;
                 }
                 let Some(&last) = bytes.get(at) else { break };
@@ -176,6 +178,13 @@ mod tests {
         assert_eq!(parse_keys(b"C"), [] as [Key; 0]);
         assert_eq!(parse_keys(b"\x1b"), [] as [Key; 0]);
         assert_eq!(parse_keys(b"D"), [] as [Key; 0]);
+    }
+
+    #[test]
+    fn a_terminal_reply_with_private_parameters_is_never_fold() {
+        assert_eq!(parse_keys(b"\x1b[?1;2c"), [] as [Key; 0]);
+        assert_eq!(parse_keys(b"\x1b[>0;95;0c"), [] as [Key; 0]);
+        assert_eq!(parse_keys(b"\x1b[?1;2cq"), [Key::Quit]);
     }
 
     #[test]
