@@ -13,9 +13,7 @@ own `claim` and `launch` children keep it.
 - `Cli::call` in `crates/greenlift-programme/src/programme/herdr.rs`: the
   `herdr` child (which may start the server whose panes inherit its
   environment) runs with `drive::PASS_ENV` removed.
-- Test: a stub herdr script prints whether the variable is set, run with the
-  variable set in the parent; it must be unset. Drive's own children are not
-  touched.
+- Test: the herdr command lists `PASS_ENV` as removed (`get_envs`).
 
 ## Code review
 backend

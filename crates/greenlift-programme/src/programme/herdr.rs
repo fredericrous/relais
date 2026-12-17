@@ -104,6 +104,16 @@ fn on_path(name: &str) -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 
+impl Cli {
+    /// The `herdr` command. A pane inherits herdr's environment: a hand
+    /// `claim` typed in one must not pass as the drive pass's own.
+    fn command(&self) -> Command {
+        let mut command = Command::new(&self.program);
+        command.env_remove(crate::programme::drive::PASS_ENV);
+        command
+    }
+}
+
 impl Api for Cli {
     fn call(&self, args: &[&str]) -> Result<Value, String> {
         let left = self.until.saturating_duration_since(Instant::now());
@@ -111,10 +121,8 @@ impl Api for Cli {
         if limit.is_zero() {
             return Err("herdr is slow: the launch's time for it is spent".to_string());
         }
-        // A pane inherits herdr's environment: a hand `claim` typed in one
-        // must not pass as the drive pass's own.
-        let mut child = Command::new(&self.program)
-            .env_remove(crate::programme::drive::PASS_ENV)
+        let mut child = self
+            .command()
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -2087,24 +2095,16 @@ mod tests {
         assert_eq!(tab_ids_in(&cli, "w1"), Ok(Vec::new()));
     }
 
-    #[cfg(unix)]
     #[test]
     fn the_herdr_child_does_not_carry_the_drive_pass_variable() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = greenlift_core::test_support::temp_dir("herdr-pass-env");
-        let program = dir.join("herdr");
-        std::fs::write(
-            &program,
-            "#!/bin/sh\nprintf '{\"result\":{\"pass\":\"%s\"}}' \"${RELAIS_DRIVE_PASS-unset}\"\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let cli = Cli::with_program(program);
-        // The set value must not reach the child; no other test reads it here.
-        unsafe { std::env::set_var(crate::programme::drive::PASS_ENV, "1") };
-        let answer = cli.call(&["workspace", "list"]);
-        unsafe { std::env::remove_var(crate::programme::drive::PASS_ENV) };
-        assert_eq!(answer.unwrap()["pass"], "unset");
+        let cli = Cli::with_program(PathBuf::from("herdr"));
+        let command = cli.command();
+        assert!(
+            command
+                .get_envs()
+                .any(|(name, value)| name == crate::programme::drive::PASS_ENV && value.is_none()),
+            "RELAIS_DRIVE_PASS must be removed from the herdr child"
+        );
     }
 
     #[test]
