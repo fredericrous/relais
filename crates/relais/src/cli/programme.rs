@@ -27,6 +27,7 @@ use serde_json::{json, Value};
 
 use super::outcome::{CliError, CliOutcome};
 
+mod bump;
 mod capacity;
 mod drift;
 mod drive;
@@ -39,7 +40,8 @@ mod reap;
 mod rearm;
 mod reclaim;
 mod relaunch;
-pub(crate) use capacity::capacity_command;
+pub(crate) use bump::{bump_command, bumps_command, unbump_command, BumpArgs};
+pub(crate) use capacity::{capacity_command, AskedFor};
 pub(crate) use drive::{drive_command, tick_command, DriveArgs, TickArgs};
 pub(crate) use follow::{close_pane_command, follow_command, follow_resumed_command};
 pub(crate) use graph::{graph_command, GraphArgs};
@@ -332,6 +334,25 @@ fn counts_json(counts: &Counts) -> Value {
     })
 }
 
+/// The `--json` rows of `frontier`, a queued ticket marked `bumped` (f205).
+fn frontier_rows(
+    programme: &Programme,
+    shown: &[(&Ticket, Option<Tip<'_>>)],
+    bumped: &BTreeSet<String>,
+    today: NaiveDate,
+) -> Vec<Value> {
+    shown
+        .iter()
+        .map(|(ticket, tip)| {
+            let mut row = ticket_json(programme, ticket, tip.as_ref(), today);
+            if let (true, Some(row)) = (bumped.contains(&ticket.id), row.as_object_mut()) {
+                row.insert("bumped".to_string(), Value::Bool(true));
+            }
+            row
+        })
+        .collect()
+}
+
 pub(crate) fn frontier_command(
     dir: &Path,
     listing: Listing,
@@ -390,12 +411,10 @@ pub(crate) fn frontier_command(
         );
         eprintln!("next: relais programme show {}", dir.display());
     }
+    let bumped = bump::queued_ids(&found.repo, &programme.slug);
     let out = match format {
         Format::Json => {
-            let rows: Vec<Value> = shown
-                .iter()
-                .map(|(ticket, tip)| ticket_json(&programme, ticket, tip.as_ref(), today))
-                .collect();
+            let rows = frontier_rows(&programme, &shown, &bumped, today);
             format!("{}\n", Value::Array(rows))
         }
         Format::Text => {
@@ -416,7 +435,10 @@ pub(crate) fn frontier_command(
                     (None, Listing::WithInFlight) => "\t".to_string(),
                     (None, Listing::ReadyOnly) => String::new(),
                 };
-                let mark = due_mark(ticket.due, today);
+                let mut mark = due_mark(ticket.due, today);
+                if bumped.contains(&ticket.id) {
+                    mark = format!("[bumped] {mark}");
+                }
                 text.push_str(&frontier_row(&prefix, &mark, &ticket.name, &label, width));
             }
             text

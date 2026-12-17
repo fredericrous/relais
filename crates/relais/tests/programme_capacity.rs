@@ -527,6 +527,25 @@ fn a_ticket_maps_ready_count_is_demand_for_a_standing_map() {
 }
 
 #[test]
+fn a_bumped_ask_on_a_standing_map_gets_the_host_and_records_nothing() {
+    let mut world = World::new("bumped");
+    world.cap = "4".to_string();
+    let standing = world.add_programme("f", STANDING);
+    // A ticket map's demand: the plain standing answer yields to it.
+    let out = world.capacity(&["--ready", "3", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(world.json_in(&standing)["free"], 1);
+    let before = world.want_files().len();
+    let out = world.capacity_in(&standing, &["--bumped", "--ready", "2", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let answer: Value = serde_json::from_slice(&out.stdout).expect("json");
+    assert_eq!(answer["free"], 4, "a bumped ticket yields to no demand");
+    assert_eq!(answer["priority"], "ticket");
+    assert_eq!(answer["demand"], 0);
+    assert_eq!(world.want_files().len(), before, "no want record written");
+}
+
+#[test]
 fn a_standing_map_with_no_record_has_the_whole_host() {
     let world = World::new("nowant");
     let standing = world.add_programme("f", STANDING);

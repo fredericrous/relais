@@ -252,9 +252,20 @@ fn refuse_want(key: &ClaimKey, status: &str, ready: u32) {
     }
 }
 
+/// Who the answer is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AskedFor {
+    /// The map's own tickets, a standing map yielding to ticket demand.
+    Map,
+    /// A bumped ticket (f205): answered as a ticket map, yielding to no
+    /// demand and recording none.
+    BumpedTicket,
+}
+
 pub(crate) fn capacity_command(
     dir: Option<&Path>,
     ready: Option<u32>,
+    asked_for: AskedFor,
     format: Format,
 ) -> Result<CliOutcome, CliError> {
     let gate = &greenlift_programme::programme::gitgate::Gate::for_open_files();
@@ -276,11 +287,14 @@ pub(crate) fn capacity_command(
     let flight = capacity::in_flight(&holds, &open);
     let (settings, settings_warning) = slot_settings();
     let slots = read_slots(&settings);
-    let priority = if programme.map.status() == Some(MapStatus::Standing) {
-        Priority::Standing
-    } else {
-        Priority::Ticket
-    };
+    // A bumped ticket (f205) goes ahead of every map, a standing one included:
+    // the answer is a ticket map's, which yields to no demand and records none.
+    let priority =
+        if programme.map.status() == Some(MapStatus::Standing) && asked_for == AskedFor::Map {
+            Priority::Standing
+        } else {
+            Priority::Ticket
+        };
     let demand = match priority {
         Priority::Standing => {
             if let Some(ready) = ready {
@@ -293,6 +307,7 @@ pub(crate) fn capacity_command(
         }
         Priority::Ticket => {
             match ready {
+                Some(_) if asked_for == AskedFor::BumpedTicket => {}
                 Some(ready) if programme.map.runnable() => record_want(&key, ready),
                 Some(ready) => refuse_want(
                     &key,

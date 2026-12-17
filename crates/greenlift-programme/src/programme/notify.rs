@@ -711,6 +711,32 @@ add a pause to docs/programmes/p/map.md, then remove it\nclaude --resume r1"
         assert!(page_of(&no_ticket, now()).is_none());
     }
 
+    #[test]
+    fn bump_events_are_counted_in_the_digest_and_never_paged() {
+        let mut digest = DigestInput {
+            day: "2026-12-08".into(),
+            ..DigestInput::default()
+        };
+        let lines: Vec<Value> = [
+            "ticket_bumped",
+            "ticket_unbumped",
+            "ticket_bump_launched",
+            "ticket_bump_failed",
+        ]
+        .iter()
+        .map(|kind| {
+            json!({"at": "2026-12-08T10:00:00+00:00", "kind": kind, "ticket": "r:p/t1",
+                       "by": "person", "why": "w"})
+        })
+        .collect();
+        for line in &lines {
+            assert!(page_of(line, now()).is_none(), "{line}");
+        }
+        digest.add_events(&lines);
+        assert!(digest.held.is_empty() && digest.stops.is_empty());
+        assert_eq!(digest.other.len(), 4, "{:?}", digest.other);
+    }
+
     fn wait_held(at: &str, event: &str) -> Value {
         json!({"at": at, "kind": "wait_held", "source": "root", "session": "s",
                "wait_at": 1_700_000_000, "run": "r", "event": event,
