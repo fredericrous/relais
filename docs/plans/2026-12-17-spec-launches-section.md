@@ -17,7 +17,7 @@ in the section's voice, agreeing with the help text.
 1. Add a `launches` paragraph to section 31: the records it reads, the five
    states, the heartbeat and its source (transcript for a detached session,
    the record for a pod actor), `--json`, `--prune`, exit codes.
-2. Docs checks: the pre-commit gate (`greengate`) runs them at each commit; `cargo test -p relais --lib cli` passes after the help-text exit-code edit.
+2. Docs checks: the pre-commit gate (`greengate`) runs them at each commit; `greenbelay quiet -- cargo test -p relais --lib cli` exited 0 after the help-text edit.
 
 ## Code review
 
