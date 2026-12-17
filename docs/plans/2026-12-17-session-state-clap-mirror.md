@@ -78,8 +78,11 @@ Touches: `crates/greenlift-programme/src/programme/session_state.rs`, `crates/gr
 
 - implementation-review (opus): approve-with-changes; finding 1 (record observed results) fixed above; finding 2 (round-trip loop is only a build guard) `deliberate: the closure is the exhaustiveness guard, and the first loop is the runtime check`; candidate `names.reveal-intent` fine; drift lines unmapped, advisory.
 
+- code-review-backend (sonnet): approve-with-changes; low: second test loop is a build guard (`deliberate: the exhaustive match is its job, the first loop is the runtime check`).
+- code-review-language rust (sonnet): approve-with-changes; same loop finding (`deliberate`, as above); `//` not `///` and no `Debug` on the mirror (`deliberate: plan decision 1, a doc comment risks help text; Debug is not needed`).
+
 ## Full reviews (reference)
 
 See the panel summary above; six seats returned approve-with-changes, all findings accepted by hand-edit; backend delta resolved all.
 
-<!-- panel: repos=relais reviewers=architect,backend,lang:rust,po,tui,unix body-sha=2af2d6f41896 -->
+<!-- panel: repos=relais reviewers=architect,backend,lang:rust,po,tui,unix body-sha=2e03ca1f3576 -->
