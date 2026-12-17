@@ -1676,6 +1676,9 @@ mod tests {
         let pane = open(&api, "homelab/agents", "t01-a", "go", None).unwrap();
         // w3 holds no tab `agents`, so the pane is new, never w3:p7 by label.
         assert_ne!(pane, "w3:p7");
+        let calls = api.calls();
+        assert!(calls.contains(&"tab create --workspace w3 --label agents --no-focus".to_string()));
+        assert!(!calls.iter().any(|call| call.contains("w3:p7")));
     }
 
     #[test]
