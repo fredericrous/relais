@@ -14,6 +14,8 @@ pub(crate) struct SlotSettings {
     host_slots: Option<u32>,
     shared_host_slots: Option<String>,
     session_headroom: Option<u32>,
+    cluster_seats: Option<u32>,
+    cluster_atespace: Option<String>,
 }
 
 /// Beats machine.toml's `[drive] session_headroom`.
@@ -50,14 +52,14 @@ pub(crate) fn slot_settings() -> (SlotSettings, Option<String>) {
             return (
                 SlotSettings::default(),
                 Some(format!(
-                    "relais: warning: machine.toml: {error}; reading the default host slots"
+                    "relais: warning: machine.toml: {error}; reading the default host slots and no cluster pool"
                 )),
             )
         }
     };
     let unread = |cause: String| {
         let line = format!(
-            "relais: warning: {}: {cause}; reading the default host slots",
+            "relais: warning: {}: {cause}; reading the default host slots and no cluster pool",
             path.display()
         );
         (SlotSettings::default(), Some(line))
@@ -75,6 +77,8 @@ pub(crate) fn slot_settings() -> (SlotSettings, Option<String>) {
                 host_slots: settings.resources.host_slots,
                 shared_host_slots: settings.resources.shared_host_slots,
                 session_headroom: settings.drive.session_headroom,
+                cluster_seats: settings.resources.cluster_seats,
+                cluster_atespace: settings.resources.cluster_atespace,
             },
             None,
         ),
