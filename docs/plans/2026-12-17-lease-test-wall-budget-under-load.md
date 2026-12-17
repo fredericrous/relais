@@ -1,5 +1,5 @@
 ---
-status: open
+status: done
 branch: prog/follow-ups/f195-lease-test-wall-budget-under-load
 repos: [relais]
 ticket: relais:follow-ups/f195-lease-test-wall-budget-under-load
