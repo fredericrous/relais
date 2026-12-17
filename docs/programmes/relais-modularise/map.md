@@ -1,6 +1,7 @@
 +++
 status = "approved"
 approved = "2026-11-26"
+pause = { reason = "t34, t35 and t36 ended on a network error and their event runs cannot relaunch them (follow-ups f210); held until f210 lands", until = "relais:follow-ups/f210-event-run-cannot-relaunch" }
 +++
 # relais becomes a workspace of smaller crates, then is renamed once
 
