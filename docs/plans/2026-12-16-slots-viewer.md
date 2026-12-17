@@ -47,7 +47,7 @@ The host's slots (greengate's `greenharness-slots`) gate every heavy job on this
 
 ### Phase 1: the view and the command (with docs, one PR)
 
-Files: `crates/relais/src/programme/slots_view.rs`, `crates/relais/src/cli/slots.rs`, `crates/relais/src/cli/tui/mod.rs`, `crates/relais/src/cli/programme/graph/tty.rs`, `crates/relais/src/cli/programme/capacity.rs`, `crates/relais/src/programme/graph.rs`, `docs/cli.md`, `changes/slots-viewer.md`
+Files (as built): `crates/relais/src/cli/slots/mod.rs`, `crates/relais/src/cli/slots/live.rs`, `crates/relais/src/cli/slots/view.rs`, `crates/relais/src/cli/tui/mod.rs`, `crates/relais/src/cli/host_slots.rs`, `crates/relais/src/cli/stdout.rs`, `crates/relais/src/cli/programme/graph/tty.rs`, `crates/relais/src/cli/programme/capacity.rs`, `crates/greenlift-programme/src/programme/render.rs`, `docs/cli.md`, `changes/slots-viewer.md`
 
 - The terminal shell of `graph/tty.rs` (guard, signal restore on SIGINT, SIGTERM, SIGHUP and panic, resize, key loop) moves into `cli/tui/`, used by `graph` and `slots`. The cell, glyph and palette types move out of `programme/graph.rs` into a shared render module.
 - `read_slots` and `slot_settings` in `capacity.rs` are split into a resolver returning `(dir, sizing, machine)`, one pool per `(dir, sizing)`, and a thin wrapper that keeps `capacity`'s tests green. The view takes a `Vec<PoolView>` and knows nothing of programme demand.
@@ -75,11 +75,35 @@ The tick's `sweep` calls an idempotent `ensure` (look up by name, then create) f
 
 ## Verification
 
+Phase 1 rows, input → expected → actual (2026-12-17, tree after commit 70d9d4d04):
+
+- Unit tests of the view (`cli/slots/view.rs`, `live.rs`): empty, all held, held above cap, queue of 3 with a `Gone` entry, two pools, width 40, ASCII, escapes in a holder command, a bar with `cap = u32::MAX`, footer keeps `q quit` at every width 40 to 90 → pass: 247 tests in the `relais` binary target, 0 failed. The "80x24 with 12 queued" case runs at 80x8, because 12 jobs fit in 80x24.
+- Integration over a temp slot directory (`tests/slots_once.rs`): `--once --ascii` shows the holder and the queued job; a reader that stops after one line leaves exit 0 and no panic; an unusable directory exits 1 with the cause → 3 of 3 pass.
+- A failed read then a good one → a stale frame, then a clean one: unit test with an injected source (`a_failing_then_recovering_source_gives_a_stale_frame_then_a_clean_one`), not a renamed directory on disk.
+- Signals on a real pty (by hand, `python3 -I` with `pty.fork`, not a committed test): `q` exits 0, Ctrl-C 130, Ctrl-C with the help overlay open 130, SIGTERM 143; the alternate screen is entered and left each time. The mapping 130, 129, 143 is also a unit test.
+- `</dev/null` → one plain frame: 24 lines printed, exit 0.
+- `--once` on this Mac against `amont slots` (03:47): both show 2 of 3 slots held and 3 waiting, with the same holders.
+- `programme graph docs/programmes/phase8-learner --once`, with and without `--ascii`, against a build of the base commit `b8d844311` → byte-identical (636 and 544 bytes).
+- `cargo clippy -p relais -p greenlift-programme --all-targets -- -D warnings` → clean.
+
+Phase 2 rows (not part of this PR):
+
 - Person check: open the `orchestrator` space with one job held and one queued; the pane shows 1 filled box, the holder line and `#1` within 2 s of the change.
-- Unit tests of `slots_view`: empty, all held, held above cap, queue of 3 with a `Gone` entry, two pools, `--width 40`, 80x24 with 12 queued ("+N more"), ASCII, no escapes under `NO_COLOR`.
-- Integration over a temp slot directory: `slots --once --ascii` prints holders and queue without raw mode; `--once | head -1` exits 0 without a panic; `</dev/null` prints one frame; SIGTERM exits 143 with the normal screen restored; a renamed slot directory shows stale, then recovers.
-- `--once` on this Mac matches `amont slots`.
 - Fake-`Api` tests for `ensure`: absent creates, present is a no-op, a closed pane is re-created, `disabled()` does nothing, two overlapping ticks make one workspace, `reap` and `close_up` on a programme tab leave `orchestrator` alone.
-- Old-binary case: at most one pane per N ticks, skip logged. Rollback if the tick creates more than 1 `slots` pane per hour or tick time rises over 10%.
+- Old-binary case: at most one pane per 5 ticks, skip logged. Rollback if the tick creates more than 1 `slots` pane per hour or tick time rises over 10%.
+
+## Decision log
+
+- 2026-12-17: the plan said "no admission lock". `status_in_on` takes the lock briefly when it is free and never waits for it; `queue_in` is lock-free. The help and `docs/cli.md` now say so.
+- 2026-12-17: the view is in `cli/slots/{mod,live,view}.rs`, not `programme/slots_view.rs`; the resolver is the neutral `cli/host_slots.rs` and the closed-pipe stdout rule is `cli/stdout.rs` over `ctx::write_text`, so `slots` no longer imports `programme` internals. The programme modules moved into `greenlift-programme` in t33.
+- 2026-12-17: under `NO_COLOR` the live viewer uses `Palette::Unstyled` (no colour, bold or dim); `programme graph` keeps `Palette::Mono`. `NO_COLOR` is the only colour switch, with no `--no-color`, as for `graph`.
+- 2026-12-17: the stdout error label is now "writing stdout", not "programme: writing stdout"; no file in the repository matched the old text.
+- 2026-12-17: the shared `cli/tui/` still takes its cell and glyph types from the programme crate; they move to a neutral crate when a third viewer needs them. Wide glyphs count as one cell, which is documented and tested.
+- 2026-12-17: `--width` and `--height` need `--once` on a terminal (exit 2 otherwise, documented). A signal exits 128+n through the CLI outcome layer, not by re-raising the signal.
+- 2026-12-17: `--json` stays a later ticket; the "terminal too small" notice reads `terminal too small: WxH, need 40x8` so it fits a 39-column pane without wrapping.
+
+## Outcome
+
+Phase 1 is built and verified; Phase 2 (the orchestrator space) is next, in its own PR. `status` stays `active`.
 
 <!-- panel: repos=relais adds=cli reviewers=backend,rust,unix,tui,architect,po body-sha=12e3093dc751 -->
