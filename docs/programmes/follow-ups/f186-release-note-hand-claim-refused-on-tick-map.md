@@ -21,3 +21,12 @@ not built. Since #1069 a hand `claim` or `launch` on an `approved` or `standing`
 ## Answer looks like
 
 An Unreleased changelog bullet names the exit 8 refusal and the `pause` way out.
+
+## Handoff
+
+held: PR #1129 (branch `prog/follow-ups/f186-release-note-hand-claim-refused-on-tick-map`,
+head `c0b6fd0`) is green but behind `origin/main`, and its session spent its
+three rebase rounds. Rebase, land and merge-when-green remain. The tick's event
+run (2026-12-17) could not relaunch it: `claim` exits 8 "driven by the tick"
+(f210). On rebase, check the id of the branch's `f211-refusal-next-line-names-drive`:
+another branch, `prog/follow-ups/f211-launch-help-exit-codes`, uses f211 too.
