@@ -206,6 +206,8 @@ fn make_space(api: &dyn Api, command: &str) -> Result<Option<String>, Failure> {
     })();
     let (mine, tab, root) = ids.map_err(|cause| step("workspace create", cause))?;
     if let Err(cause) = api.call(&["tab", "rename", &tab, TAB]) {
+        // Best effort: the rename's cause is the one reported; a space left
+        // behind has no `slots` tab, so the next tick adds one to it.
         let _ = close_one(api, "workspace", &mine);
         return Err(step("tab rename", cause));
     }
@@ -278,6 +280,8 @@ fn start(
                 .map_err(|cause| format!("pane rename: {cause}"))
         });
     if let Err(cause) = started {
+        // Best effort: the start's cause is the one reported; what stays has
+        // no `slots` label, so the next tick does not take it for a viewer.
         let _ = match made {
             Made::Workspace(id) => close_one(api, "workspace", id),
             Made::Tab(id) => close_one(api, "tab", id),
