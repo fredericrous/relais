@@ -12,6 +12,7 @@ pub(crate) mod doctor;
 pub(crate) mod evidence;
 pub(crate) mod feedback;
 pub(crate) mod find_session;
+pub(crate) mod host_slots;
 pub(crate) mod install;
 pub(crate) mod learn;
 pub(crate) mod native;
@@ -26,8 +27,11 @@ pub(crate) mod report;
 pub(crate) mod resume;
 pub(crate) mod run;
 pub(crate) mod salvage;
+pub(crate) mod slots;
 pub(crate) mod status;
+pub(crate) mod stdout;
 pub(crate) mod trust;
+pub(crate) mod tui;
 
 use std::path::PathBuf;
 
@@ -530,6 +534,34 @@ pub(crate) enum Command {
     Programme {
         #[command(subcommand)]
         cmd: ProgrammeCommand,
+    },
+    /// The host slot holders and the queue behind them, one block per pool
+    ///
+    /// On a terminal it runs a full-screen viewer that refreshes every
+    /// second: ? lists the keys, q quits and Ctrl-C exits 130. With `--once`,
+    /// or when stdin or stdout is not a terminal, it prints one plain frame
+    /// and exits. It never waits for the admission lock (it takes it briefly
+    /// when free), takes no slot and writes no slot state.
+    /// `--width` and `--height` apply to that frame only (on a terminal they
+    /// need `--once`), else `COLUMNS` and `LINES`, else the terminal's size,
+    /// else 80x24. Below 40x8 the frame says the terminal is too small.
+    /// `--ascii` (or `RELAIS_GRAPH_ASCII=1`) draws ASCII glyphs; so does a
+    /// locale that is not UTF-8 or `TERM=dumb`. `NO_COLOR` is the only
+    /// colour switch, as for `programme graph`; here it also turns off bold
+    /// and dim.
+    Slots {
+        /// Print one frame and exit (also what a non-terminal gets)
+        #[arg(long)]
+        once: bool,
+        /// Draw with ASCII glyphs
+        #[arg(long)]
+        ascii: bool,
+        /// Frame width in columns
+        #[arg(long, value_parser = clap::value_parser!(u16).range(1..))]
+        width: Option<u16>,
+        /// Frame height in lines
+        #[arg(long, value_parser = clap::value_parser!(u16).range(1..))]
+        height: Option<u16>,
     },
     /// The orchestrator's kill switch (ticket t23): `stop` halts every
     /// tick-driven session start and resume, `start` lifts it. Running
@@ -2326,6 +2358,17 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
             proof_stdin,
         }),
         Command::Orchestrator { cmd } => orchestrator::orchestrator_command(&cmd),
+        Command::Slots {
+            once,
+            ascii,
+            width,
+            height,
+        } => slots::slots_command(slots::SlotsArgs {
+            once,
+            ascii,
+            width,
+            height,
+        }),
         Command::Programme { cmd } => match cmd {
             ProgrammeCommand::List {
                 root,

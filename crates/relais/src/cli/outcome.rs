@@ -119,6 +119,8 @@ pub(crate) enum CliOutcome {
     Sigint,
     /// The same for `SIGTERM`.
     Sigterm,
+    /// The same for `SIGHUP`: the terminal went away.
+    Sighup,
 }
 
 /// The one exit-code table. Pure, total, and exhaustive over
@@ -152,6 +154,7 @@ pub(crate) const fn exit_code(outcome: &CliOutcome) -> i32 {
         CliOutcome::Parked => 22,
         CliOutcome::Sigint => 130,
         CliOutcome::Sigterm => 143,
+        CliOutcome::Sighup => 129,
     }
 }
 

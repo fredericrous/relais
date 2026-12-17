@@ -1,38 +1,25 @@
-//! The terminal side of the full-screen graph: raw mode, the alternate
-//! screen, signal flags, waiting on stdin and the redraw loop. The system
-//! calls are greenlift-core's (`procs::terminal`), the one module that names
-//! a platform API.
+//! The graph viewer's loop: what it loads, watches and draws. The terminal
+//! itself is the shared shell's ([`crate::cli::tui`]).
 
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::mpsc::{self, TryRecvError};
-use std::sync::{Arc, Once};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
-use greenlift_core::procs::terminal::{self, Input};
-use greenlift_programme::programme::graph::{self, GlyphSet, Window};
+use greenlift_core::procs::terminal;
+use greenlift_programme::programme::graph::{self, Window};
+use greenlift_programme::programme::render::GlyphSet;
 
-use super::view::{self, Palette, Step, View};
+use super::view::{self, Step, View};
 use super::Loaded;
+use crate::cli::tui::shell::{self, Exit, KeyRead, Screen};
+use crate::cli::tui::Palette;
 
-/// Waiting for input, which is also how often the size is read.
-const INPUT_WAIT_MS: i32 = 250;
 const STAT_EVERY: Duration = Duration::from_secs(1);
 const RELOAD_EVERY: Duration = Duration::from_secs(60);
 /// After a failed load, the next attempt waits at least this long.
 const RETRY_AFTER_FAILURE: Duration = Duration::from_secs(10);
-
-const ENTER: &[u8] = b"\x1b[?1049h\x1b[?25l\x1b[2J";
-const LEAVE: &[u8] = b"\x1b[0m\x1b[?25h\x1b[?1049l";
-
-/// The signal a handler saw, 0 for none.
-static SIGNAL: AtomicI32 = AtomicI32::new(0);
-/// Whether the terminal is in the viewer's state and must be put back.
-static ACTIVE: AtomicBool = AtomicBool::new(false);
-/// Whether the terminal is gone: nothing is written to it any more.
-static GONE: AtomicBool = AtomicBool::new(false);
-static PANIC_HOOK: Once = Once::new();
 
 /// Loads the graph again; called from a worker thread, one at a time.
 pub(super) type Reload = Arc<dyn Fn() -> Result<Loaded, String> + Send + Sync + 'static>;
@@ -44,98 +31,6 @@ pub(super) struct Settings {
     pub flag_size: (usize, usize),
     /// The herdr pane the viewer runs in, closed once the programme is idle.
     pub close_pane: Option<String>,
-}
-
-/// How the viewer ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Exit {
-    /// `q`, or the terminal's input ended: exit 0.
-    Done,
-    /// `q` while no load ever succeeded: exit 1, the load's failure.
-    NothingLoaded,
-    /// A signal, or Ctrl-C as the byte `0x03` (SIGINT): exit 128 plus its
-    /// number, 130 for Ctrl-C.
-    Signal(i32),
-}
-
-impl Exit {
-    pub(super) fn code(self) -> i32 {
-        match self {
-            Self::Done => 0,
-            Self::NothingLoaded => 1,
-            Self::Signal(number) => 128 + number,
-        }
-    }
-}
-
-/// How the viewer ends once its terminal is gone (a write failed, or input
-/// ended): as the signal that interrupted it, when one did, else exit 0.
-fn gone_exit() -> Exit {
-    GONE.store(true, Ordering::SeqCst);
-    match SIGNAL.load(Ordering::SeqCst) {
-        0 => Exit::Done,
-        signal => Exit::Signal(signal),
-    }
-}
-
-extern "C" fn record_signal(number: i32) {
-    SIGNAL.store(number, Ordering::SeqCst);
-}
-
-fn stopping() -> bool {
-    SIGNAL.load(Ordering::SeqCst) != 0
-}
-
-/// Writes to the terminal; a stop signal ends a write that blocks.
-fn write_out(bytes: &[u8]) -> std::io::Result<()> {
-    terminal::write_all(bytes, &stopping)
-}
-
-/// Puts the terminal back: one write of the leave sequence while the
-/// terminal is there to be written to, then the saved settings. Idempotent,
-/// and callable from a panic hook.
-fn restore_terminal(saved: &terminal::Settings) {
-    if !ACTIVE.swap(false, Ordering::SeqCst) {
-        return;
-    }
-    if !GONE.load(Ordering::SeqCst) {
-        // Never retried: the exit must go on even when nobody reads the
-        // terminal; the settings below are restored regardless.
-        terminal::write_once(LEAVE);
-    }
-    terminal::restore(saved);
-}
-
-/// The terminal in the viewer's state until it is dropped; it holds the
-/// settings to put back.
-struct Guard {
-    saved: terminal::Settings,
-}
-
-impl Guard {
-    fn enter() -> std::io::Result<Self> {
-        let saved = terminal::settings()?;
-        terminal::enter_raw(&saved)?;
-        ACTIVE.store(true, Ordering::SeqCst);
-        PANIC_HOOK.call_once(|| {
-            let previous = std::panic::take_hook();
-            std::panic::set_hook(Box::new(move |info| {
-                restore_terminal(&saved);
-                previous(info);
-            }));
-        });
-        if let Err(error) = write_out(ENTER) {
-            restore_terminal(&saved);
-            return Err(error);
-        }
-        Ok(Self { saved })
-    }
-}
-
-impl Drop for Guard {
-    fn drop(&mut self) {
-        restore_terminal(&self.saved);
-    }
 }
 
 /// The modification time of each watched file, `None` for a missing one.
@@ -237,8 +132,7 @@ struct Viewer<'a> {
     worked: std::collections::BTreeSet<String>,
     watched: Option<Stamps>,
     window: Option<Window>,
-    drawn: Vec<String>,
-    size: (usize, usize),
+    screen: Screen,
     last_stat: Instant,
     last_load: Instant,
     /// When the last load failed, while the failure is current.
@@ -282,8 +176,7 @@ impl<'a> Viewer<'a> {
             close_failure: None,
             pending: None,
             window: None,
-            drawn: Vec::new(),
-            size: (0, 0),
+            screen: Screen::default(),
             last_stat: now,
             last_load: now,
             dirty: true,
@@ -294,11 +187,11 @@ impl<'a> Viewer<'a> {
 
     /// Reads the keys typed; `Some` when the viewer must end.
     fn read_keys(&mut self) -> Option<Exit> {
-        match terminal::wait_input(INPUT_WAIT_MS) {
-            Input::Idle | Input::Interrupted => {}
-            Input::Ended => return Some(gone_exit()),
-            Input::Bytes(bytes) => {
-                for key in view::parse_keys(&bytes) {
+        match shell::read_keys() {
+            KeyRead::Quiet => {}
+            KeyRead::Ended(exit) => return Some(exit),
+            KeyRead::Keys(typed) => {
+                for key in typed.keys {
                     match self.view.press(key, self.started.elapsed(), self.window) {
                         Step::Quit => return Some(Exit::Done),
                         Step::Interrupt => return Some(Exit::Signal(terminal::SIGINT)),
@@ -422,14 +315,10 @@ impl<'a> Viewer<'a> {
 
     /// Redraws what changed; `Some` when the terminal went away.
     fn draw(&mut self) -> Option<Exit> {
-        let current = terminal::size().unwrap_or(self.settings.flag_size);
-        if current != self.size {
-            self.size = current;
-            self.drawn.clear();
-            if write_out(b"\x1b[2J").is_err() {
-                return Some(gone_exit());
-            }
-            self.dirty = true;
+        match self.screen.resize(self.settings.flag_size) {
+            Ok(true) => self.dirty = true,
+            Ok(false) => {}
+            Err(exit) => return Some(exit),
         }
         if !self.dirty {
             return None;
@@ -439,20 +328,11 @@ impl<'a> Viewer<'a> {
             self.loaded.as_ref(),
             self.problem.as_ref().or(self.close_failure.as_ref()),
             &self.view,
-            self.size,
+            self.screen.size(),
             self.settings.glyphs,
         );
         self.window = drew.or(self.window);
-        let next: Vec<String> = rows
-            .iter()
-            .map(|row| view::render_row(row, self.settings.palette))
-            .collect();
-        let bytes = view::diff(&self.drawn, &next);
-        self.drawn = next;
-        if !bytes.is_empty() && write_out(bytes.as_bytes()).is_err() {
-            return Some(gone_exit());
-        }
-        None
+        self.screen.paint(&rows, self.settings.palette).err()
     }
 }
 
@@ -460,12 +340,8 @@ impl Viewer<'_> {
     /// Turns the loop until a key, a signal or a gone terminal ends it.
     fn run_until_exit(&mut self, reload: &Reload) -> Exit {
         loop {
-            let signal = SIGNAL.load(Ordering::SeqCst);
-            if signal != 0 {
-                if signal == terminal::SIGHUP {
-                    GONE.store(true, Ordering::SeqCst);
-                }
-                return Exit::Signal(signal);
+            if let Some(exit) = shell::signal_exit() {
+                return exit;
             }
             if let Some(exit) = self.read_keys() {
                 return self.settled(exit);
@@ -496,28 +372,15 @@ pub(super) fn run(
     first: Result<Loaded, String>,
     reload: &Reload,
 ) -> std::io::Result<Exit> {
-    terminal::on_stop_signals(record_signal)?;
-    let guard = Guard::enter()?;
-    let mut viewer = Viewer::new(settings, first);
-    let exit = viewer.run_until_exit(reload);
-    drop(guard);
-    if let Some(Problem::Load(cause)) = &viewer.problem {
-        if !GONE.load(Ordering::SeqCst) {
+    let (exit, problem) = shell::full_screen(|| {
+        let mut viewer = Viewer::new(settings, first);
+        let exit = viewer.run_until_exit(reload);
+        (exit, viewer.problem)
+    })?;
+    if let Some(Problem::Load(cause)) = &problem {
+        if !shell::terminal_gone() {
             let _ = writeln!(std::io::stderr(), "{cause}"); // stderr closed: nobody to tell
         }
     }
     Ok(exit)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_signal_exits_with_128_plus_its_number() {
-        assert_eq!(Exit::Done.code(), 0);
-        assert_eq!(Exit::Signal(terminal::SIGTERM).code(), 143);
-        assert_eq!(Exit::Signal(terminal::SIGINT).code(), 130);
-        assert_eq!(Exit::Signal(terminal::SIGHUP).code(), 129);
-    }
 }

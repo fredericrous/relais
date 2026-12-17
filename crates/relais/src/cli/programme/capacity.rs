@@ -9,85 +9,16 @@
 
 use std::path::Path;
 
-use greenlift_policy::policy::MachineSettings;
+use crate::cli::host_slots::{resolve_host_pool, slot_settings, NoSlots, SlotSettings};
 use greenlift_programme::programme::capacity::{self, Capacity, Demand, Priority, Slots};
 use greenlift_programme::programme::claim::ClaimKey;
 use greenlift_programme::programme::model::{MapStatus, Status};
 use greenlift_programme::programme::wants::Wants;
-use greenlift_verify::verify::{host_plan, host_queue_for, HostQueue};
 
 use super::{
     claim_io, claim_store, now_unix, print_stdout, programme_error, resolve_dir, CliError,
     CliOutcome, Fetch, Format,
 };
-
-/// machine.toml's two slot settings: `[resources] host_slots` and
-/// `shared_host_slots`.
-#[derive(Debug, Default)]
-struct SlotSettings {
-    host_slots: Option<u32>,
-    shared_host_slots: Option<String>,
-}
-
-/// The slot settings, or, when machine.toml exists but cannot be read or
-/// parsed, the line that says so beside the defaults. An absent file is
-/// the defaults with nothing to say.
-fn slot_settings() -> (SlotSettings, Option<String>) {
-    let path = match greenlift_core::paths::machine_settings_path() {
-        Ok(path) => path,
-        Err(error) => {
-            return (
-                SlotSettings::default(),
-                Some(format!(
-                    "relais: warning: machine.toml: {error}; reading the default host slots"
-                )),
-            )
-        }
-    };
-    let unread = |cause: String| {
-        let line = format!(
-            "relais: warning: {}: {cause}; reading the default host slots",
-            path.display()
-        );
-        (SlotSettings::default(), Some(line))
-    };
-    let text = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return (SlotSettings::default(), None)
-        }
-        Err(error) => return unread(error.to_string()),
-    };
-    match MachineSettings::from_toml_str(&text) {
-        Ok(settings) => (
-            SlotSettings {
-                host_slots: settings.resources.host_slots,
-                shared_host_slots: settings.resources.shared_host_slots,
-            },
-            None,
-        ),
-        Err(error) => unread(error.to_string()),
-    }
-}
-
-/// Why no laptop pool was read.
-#[derive(Debug)]
-enum NoSlots {
-    /// A setting sized the host slots to 0: a person undoes it by sizing
-    /// the host.
-    SizingOff(String),
-    /// Anything else: `shared_host_slots = "off"`, no flock, an unusable
-    /// or unreadable directory.
-    Unusable(String),
-}
-
-impl NoSlots {
-    fn why(&self) -> &str {
-        match self {
-            Self::SizingOff(why) | Self::Unusable(why) => why,
-        }
-    }
-}
 
 /// A count the crate gives as `usize`, as the JSON's `u32`. A host never
 /// holds 2^32 slots; the clamp only keeps the conversion total.
@@ -97,20 +28,7 @@ fn count(slot_count: usize) -> u32 {
 
 /// The laptop's slots under `settings`, or why none can be read.
 fn read_slots(settings: &SlotSettings) -> Result<Slots, NoSlots> {
-    let plan = host_plan(
-        &greenharness_slots::host::from_host(greenharness_slots::detect_cores()),
-        settings.host_slots,
-    );
-    let (dir, sizing, machine) = match host_queue_for(&plan, settings.shared_host_slots.as_deref())
-    {
-        HostQueue::SizingOff(why) => return Err(NoSlots::SizingOff(why)),
-        HostQueue::Unusable(why) => return Err(NoSlots::Unusable(why)),
-        HostQueue::On {
-            dir,
-            sizing,
-            machine,
-        } => (dir, sizing, machine),
-    };
+    let (dir, sizing, machine) = resolve_host_pool(settings)?;
     // A busy admission lock is not an error: the crate then reads every
     // slot's record without probing, so `held_by_others` can only be high.
     greenharness_slots::status_in_on(&dir, sizing, machine)

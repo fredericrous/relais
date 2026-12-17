@@ -7,7 +7,6 @@
 //! branch names git lists in the map's repository.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use chrono::NaiveDate;
@@ -125,21 +124,7 @@ fn programme_error(error: ProgrammeError) -> CliError {
     }
 }
 
-/// Writes the answer to stdout. A reader that went away early (`| head`)
-/// is the normal end of a pipeline, not a failure.
-fn print_stdout(text: &str) -> Result<(), CliError> {
-    let mut stdout = std::io::stdout().lock();
-    match stdout
-        .write_all(text.as_bytes())
-        .and_then(|()| stdout.flush())
-    {
-        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
-        other => other.map_err(|cause| CliError::Operational {
-            operation: "programme: writing stdout",
-            cause: Box::new(cause),
-        }),
-    }
-}
+pub(crate) use crate::cli::stdout::print_stdout;
 
 /// The columns of the terminal on stdout, when stdout is one and the shell
 /// exported `COLUMNS`; otherwise every name stays whole. (Platform calls

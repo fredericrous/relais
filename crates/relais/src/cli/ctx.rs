@@ -349,7 +349,14 @@ pub(crate) fn print_document<T: serde::Serialize>(document: &T) -> Result<(), Cl
 /// command did. Rust ignores `SIGPIPE`, so `println!` would panic there.
 /// Any other failure is the caller's to report.
 pub(crate) fn write_document(out: &mut impl std::io::Write, text: &str) -> std::io::Result<()> {
-    match writeln!(out, "{text}").and_then(|()| out.flush()) {
+    write_text(out, &format!("{text}\n"))
+}
+
+/// The closed-pipe rule itself, with no newline added: `text` as given,
+/// flushed, and a `BrokenPipe` from the write or the flush is `Ok`.
+/// [`write_document`] and `stdout::print_stdout` both build on it.
+pub(crate) fn write_text(out: &mut impl std::io::Write, text: &str) -> std::io::Result<()> {
+    match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
         Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
         other => other,
     }
@@ -860,6 +867,7 @@ mod home_drift_warning_tests {
             ("evidence.rs", include_str!("evidence.rs")),
             ("feedback.rs", include_str!("feedback.rs")),
             ("find_session.rs", include_str!("find_session.rs")),
+            ("host_slots.rs", include_str!("host_slots.rs")),
             ("install.rs", include_str!("install.rs")),
             ("learn.rs", include_str!("learn.rs")),
             ("mod.rs", include_str!("mod.rs")),
@@ -876,6 +884,7 @@ mod home_drift_warning_tests {
             ("run.rs", include_str!("run.rs")),
             ("salvage.rs", include_str!("salvage.rs")),
             ("status.rs", include_str!("status.rs")),
+            ("stdout.rs", include_str!("stdout.rs")),
             ("trust.rs", include_str!("trust.rs")),
         ];
 
