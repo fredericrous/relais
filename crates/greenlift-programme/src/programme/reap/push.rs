@@ -125,6 +125,23 @@ pub fn push_ended(
         Ok(table) if inside(&table, &wt.path).is_none() => {}
         _ => return Pushed::Nothing,
     }
+    land(runner, &wt.path, slug, id, &head, marker_dir, now, wall)
+}
+
+/// Runs the gate in `path` and settles the marker by what origin holds.
+#[allow(clippy::too_many_arguments)]
+fn land(
+    runner: &dyn Runner,
+    path: &Path,
+    slug: &str,
+    id: &str,
+    head: &str,
+    marker_dir: &Path,
+    now: i64,
+    wall: Duration,
+) -> Pushed {
+    let branch = format!("prog/{slug}/{id}");
+    let head = head.to_string();
     let ran = runner.run(
         "env",
         &[
@@ -134,7 +151,7 @@ pub fn push_ended(
             "--detach",
             "--json",
         ],
-        &wt.path,
+        path,
         wall,
     );
     match ran {
@@ -142,7 +159,7 @@ pub fn push_ended(
             // Exit 0 is not proof: the branch must read at HEAD on origin.
             let on_origin = git(
                 runner,
-                &wt.path,
+                path,
                 &["ls-remote", "origin", &format!("refs/heads/{branch}")],
                 PROBE_WALL,
             )
