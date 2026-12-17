@@ -51,13 +51,15 @@ and 4 stay open until it lands.
    with stdout empty and stderr naming the state dir; more than one session
    adds a stderr note. Inheriting reads the previous line then appends with no lock, so two hooks racing at exit can lose the name (as `sticky_tty` documents); a miss can be false. Sessions that ended before this ships carry no name and
    are not backfilled: a miss does not prove a session never ended.
-5. Tests: a line carries the name; an `ended` line with no registry keeps it,
-   and with no previous line writes none; a long name is cut at a character
-   boundary and the line stays in the tail; `find_by_name` picks a live session
-   over an older ended one of the same name, breaks a same-second tie stably,
-   skips a truncated last line, finds a name with `/`, keeps a name holding a tab and a newline on one escaped line, and over 500 state files
-   reads at most `TAIL_BYTES` per file (no timing assertion); the CLI prints the end time, exits 10 on a miss, and
-   `--json` parses.
+5. Tests, in `session_state.rs` and `crates/relais/tests/find_session.rs`: an
+   `ended` line with no registry keeps the name, and with no previous line
+   writes none; a rename shows in the next line; a long name is cut and still
+   found; `find_by_name` puts a live session before an ended one, breaks a
+   same-second tie by the later `nameSince`, skips a non-session file and a truncated
+   last line; the CLI (hook working, registry file removed, hook ended) prints
+   the end time, `--json` parses, and a miss exits 10 with empty stdout. The
+   tab and newline escape and the per-file tail bound are by construction
+   (`escaped_name`, `last_line`), not tested; no timing assertion.
 
 ## Verification
 
@@ -65,7 +67,7 @@ and 4 stay open until it lands.
   working and ended against a temp state dir; `relais find-session foo` prints
   the session and `ended` with its time, exit 0; `relais find-session nope`
   exits 10.
-- `cargo test -p greenlift-programme session_state` and the `relais` CLI test: the tests listed in step 5 pass, 0 failed.
+- `cargo test -p greenlift-programme session_state` and the `relais` CLI test: the tests listed in step 5 pass, 0 failed (`session_state`: 17 passed).
 
 ## Outcome
 
@@ -84,4 +86,4 @@ The greenbelay `PreToolUse` hook on `SendMessage` and `work-overlap` reading
 
 - relais: backend, lang:rust, unix, architect (the `name`/`nameSince` state-line keys are a schema the greenbelay follow-up reads; tui left out: one non-interactive subcommand)
 
-<!-- panel: repos=relais reviewers=backend,rust,unix,tui,architect,po body-sha=5b53649a3ba5 -->
+<!-- panel: repos=relais reviewers=backend,rust,unix,tui,architect,po body-sha=db909c24d2ee -->
