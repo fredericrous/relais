@@ -8,8 +8,6 @@ missing here.
 
 ## Unreleased
 
-`relais programme relaunch <slug> <id> [--dir <d>] [--session <id>]` claims a held ticket for the calling session and launches it detached, in one command. It never steals: when the ticket is not open, or a live session holds it, nothing starts and the facts print as one JSON line (exit 3). The `HELD` event brief and the programme skill name it instead of the claim-then-launch pair.
-
 The tick's free-space floor now defaults to 15 GiB, down from 20 GiB: on a 466 GB disk the 20 GiB floor kept every programme idle at 19–20 GiB free. `RELAIS_DISK_FLOOR_GIB` still overrides it.
 
 ## v0.114.0
