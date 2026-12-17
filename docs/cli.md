@@ -26,5 +26,11 @@ directory.
   ASCII glyphs; `NO_COLOR` (any non-empty value) is the only colour switch,
   as for `programme graph`; here it also turns off bold and dim.
 
+The tick keeps `relais slots` open in herdr's `orchestrator` space, tab
+`slots`, pane `slots`. A closed pane is made again on the next tick; one that
+exits before the next tick (an installed binary without `relais slots`) is
+made again at most once per 5 ticks. Nothing is done when `RELAIS_HERDR=off`.
+A tab or pane of that space that the tick did not make is never touched.
+
 Exit codes: 0 done, 1 the slots could not be read, 2 usage, 128+n when a
 signal ended it (130 for Ctrl-C).
