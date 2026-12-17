@@ -886,6 +886,7 @@ mod home_drift_warning_tests {
             ("status.rs", include_str!("status.rs")),
             ("stdout.rs", include_str!("stdout.rs")),
             ("trust.rs", include_str!("trust.rs")),
+            ("wait.rs", include_str!("wait.rs")),
         ];
 
         /// `ctx` functions that build a state (`write_settings` only as a free
