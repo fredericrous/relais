@@ -377,9 +377,7 @@ continued on the existing `prog/` branches.
 
 ## Not yet specified
 
-- [f219](f219-ticket-waits-on-outside-the-map.md) (a ticket says what it
-  waits on outside the map, beside `blocked_by`): filed 2026-12-17 from a
-  comparison with tick-md's `waiting_on`.
+None.
 
 ## Out of scope
 
