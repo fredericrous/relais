@@ -54,20 +54,34 @@ pub struct Observed {
     pub accepted: bool,
     /// Everything the run spent, in micro-dollars.
     pub cost_micros: i64,
+    /// A budget stop the arm caused: counted as not accepted, and its
+    /// spend counts. Only ever set on a run that is not accepted.
+    pub arm_stop: bool,
 }
 
-/// Why a recipe is rolled back.
+/// How a live run ended, as the rollback reads it: its accepted flag, and
+/// whether it is an arm budget stop (see [`Observed::arm_stop`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ended {
+    pub accepted: bool,
+    pub arm_stop: bool,
+}
+
+/// Why a recipe is rolled back. `arm_stops` counts the window's runs that
+/// are the arm's own budget stops, which are among the not accepted ones.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Reason {
     LowAcceptance {
         accepted: usize,
         runs: usize,
         lower: f64,
+        arm_stops: usize,
     },
     CostNotBelowSonnet {
         per_accepted_micros: i64,
         sonnet_median_micros: i64,
         runs: usize,
+        arm_stops: usize,
     },
 }
 
@@ -78,19 +92,24 @@ impl std::fmt::Display for Reason {
                 accepted,
                 runs,
                 lower,
+                arm_stops,
             } => write!(
                 f,
-                "{accepted} of {runs} live runs were accepted without escalation; the Wilson 95% \
-                 lower bound {lower:.2} is below {MIN_LOWER_BOUND:.2}"
+                "{accepted} of {runs} live runs were accepted without escalation ({arm_stops} of \
+                 the {} not accepted were budget stops the arm caused); the Wilson 95% lower bound \
+                 {lower:.2} is below {MIN_LOWER_BOUND:.2}",
+                runs - accepted
             ),
             Self::CostNotBelowSonnet {
                 per_accepted_micros,
                 sonnet_median_micros,
                 runs,
+                arm_stops,
             } => write!(
                 f,
-                "over {runs} live runs it cost {per_accepted_micros} micro-USD per accepted task, \
-                 not below the Sonnet median {sonnet_median_micros}"
+                "over {runs} live runs ({arm_stops} of them budget stops the arm caused) it cost \
+                 {per_accepted_micros} micro-USD per accepted task, not below the Sonnet median \
+                 {sonnet_median_micros}"
             ),
         }
     }
@@ -119,12 +138,14 @@ fn judge_window(window: &[Observed], sonnet_median_micros: Option<i64>) -> Optio
         return None;
     }
     let accepted = window.iter().filter(|run| run.accepted).count();
+    let arm_stops = window.iter().filter(|run| run.arm_stop).count();
     let (lower, _) = wilson(accepted as u64, window.len() as u64, Z95);
     if lower < MIN_LOWER_BOUND {
         return Some(Reason::LowAcceptance {
             accepted,
             runs: window.len(),
             lower,
+            arm_stops,
         });
     }
     let median = sonnet_median_micros?;
@@ -136,6 +157,7 @@ fn judge_window(window: &[Observed], sonnet_median_micros: Option<i64>) -> Optio
             per_accepted_micros: spent / accepted as i64,
             sonnet_median_micros: median,
             runs: window.len(),
+            arm_stops,
         },
     )
 }
@@ -237,10 +259,11 @@ fn promoted(repo: &RepoPolicy) -> Vec<&RecipeSpec> {
         .collect()
 }
 
-/// How a run ended: `Some(accepted without escalation)`, or `None` when
-/// the ledger has no verdict for it (an infrastructure stop, in flight).
+/// How a run ended: `Some(Ended)` with its accepted flag and whether it was
+/// an arm budget stop, or `None` when the ledger has no verdict for it (an
+/// infrastructure stop, in flight).
 /// The second argument is the budget rule the run is read under.
-pub type Verdict<'a> = &'a dyn Fn(&RunId, BudgetRule) -> Result<Option<bool>, LedgerError>;
+pub type Verdict<'a> = &'a dyn Fn(&RunId, BudgetRule) -> Result<Option<Ended>, LedgerError>;
 
 /// Every promoted typed research recipe in `repo` that the rule says is
 /// due for rollback, from the live runs in `ledger`. `ended` says how a
@@ -262,12 +285,13 @@ pub fn due_rollbacks(
         .map(|profile| profile.id.as_str());
     let live = ledger.live_runs_with_first_intent("")?;
     let observe = |run: &RunId, rule: BudgetRule| -> Result<Option<Observed>, LedgerError> {
-        let Some(accepted) = ended(run, rule)? else {
+        let Some(Ended { accepted, arm_stop }) = ended(run, rule)? else {
             return Ok(None);
         };
         Ok(Some(Observed {
             accepted,
             cost_micros: ledger.run_cost(run)?.to_micros(),
+            arm_stop,
         }))
     };
     let mut due = Vec::new();
@@ -344,11 +368,73 @@ mod tests {
         let one = |accepted| Observed {
             accepted,
             cost_micros: cost,
+            arm_stop: false,
         };
         (0..accepted)
             .map(|_| one(true))
             .chain((0..failed).map(|_| one(false)))
             .collect()
+    }
+
+    #[test]
+    fn the_note_counts_the_arm_stops_among_the_counted_runs() {
+        let mut runs = runs(5, 15, 100);
+        for run in runs.iter_mut().filter(|run| !run.accepted).take(6) {
+            run.arm_stop = true;
+        }
+        let reason = verdict(&runs, None).expect("low acceptance");
+        assert!(
+            matches!(reason, Reason::LowAcceptance { arm_stops: 6, .. }),
+            "{reason:?}"
+        );
+        assert!(
+            reason
+                .to_string()
+                .contains("(6 of the 15 not accepted were budget stops the arm caused)"),
+            "{reason}"
+        );
+    }
+
+    #[test]
+    fn a_window_without_an_arm_stop_says_zero() {
+        let reason = verdict(&runs(5, 15, 100), None).expect("low acceptance");
+        assert!(
+            matches!(reason, Reason::LowAcceptance { arm_stops: 0, .. }),
+            "{reason:?}"
+        );
+        assert!(
+            reason
+                .to_string()
+                .contains("(0 of the 15 not accepted were budget stops the arm caused)"),
+            "{reason}"
+        );
+    }
+
+    #[test]
+    fn the_cost_reason_counts_its_window_arm_stops() {
+        let mut runs = runs(18, 2, 1000);
+        runs.iter_mut()
+            .find(|run| !run.accepted)
+            .expect("a failure")
+            .arm_stop = true;
+        let reason = verdict(&runs, Some(100)).expect("cost");
+        assert!(
+            matches!(
+                reason,
+                Reason::CostNotBelowSonnet {
+                    arm_stops: 1,
+                    runs: 20,
+                    ..
+                }
+            ),
+            "{reason:?}"
+        );
+        assert!(
+            reason
+                .to_string()
+                .contains("(1 of them budget stops the arm caused)"),
+            "{reason}"
+        );
     }
 
     #[test]
@@ -464,12 +550,16 @@ tier = "research"
     }
 
     /// How a fixture run ended, by the prefix of its id.
-    fn ended(run: &RunId, _rule: BudgetRule) -> Result<Option<bool>, LedgerError> {
+    fn ended(run: &RunId, _rule: BudgetRule) -> Result<Option<Ended>, LedgerError> {
         let id = run.as_str();
+        let plain = |accepted| Ended {
+            accepted,
+            arm_stop: false,
+        };
         Ok(if id.starts_with("ok") {
-            Some(true)
+            Some(plain(true))
         } else if id.starts_with("bad") {
-            Some(false)
+            Some(plain(false))
         } else {
             None
         })
