@@ -1,5 +1,5 @@
 ---
-status: open
+status: done
 branch: prog/follow-ups/f189-drop-budget-cause-reexports
 repos: [relais]
 ticket: relais:follow-ups/f189-drop-budget-cause-reexports

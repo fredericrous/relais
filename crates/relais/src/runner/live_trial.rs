@@ -25,13 +25,14 @@ use greenlift_ledger::{
 use greenlift_policy::policy::{
     grant_key, MachineSettings, RepoIdentity, RepoPolicy, TrialEnvelope,
 };
-pub use greenlift_routing::route::budget_rule_of_recipe;
 use greenlift_routing::route::trial::{
     assign_trial, CandidateArm, DailyUsage, TrialAssignment, TrialInputs,
 };
-use greenlift_routing::route::{self, BudgetRule, CandidateRecipe};
+use greenlift_routing::route::{
+    self, budget_rule_of_recipe, BudgetCause, BudgetRule, CandidateRecipe,
+};
 
-use super::machine::{BudgetCause, Terminal};
+use super::machine::Terminal;
 use super::{utc_day_start, RunOutcome};
 
 /// A candidate the envelope named and admission refused, and why.
@@ -431,7 +432,7 @@ pub fn decide(env: &Environment<'_>) -> Result<Decision, LedgerError> {
 ///
 /// A budget stop settles by its cause under [`BudgetRule::ByCause`]: the
 /// arm's own (the attempt ceiling, work with no host suspend of
-/// [`super::machine::SUSPEND_THRESHOLD_MS`] or more) is `Rejected`, a queue, host or
+/// [`greenlift_routing::route::SUSPEND_THRESHOLD_MS`] or more) is `Rejected`, a queue, host or
 /// configuration stop is `Errored`. Under [`BudgetRule::Grandfathered`]
 /// every budget stop is `Errored`.
 pub fn trial_outcome_of(
@@ -638,9 +639,9 @@ pub fn status(
 
 #[cfg(test)]
 mod tests {
-    use super::super::machine::SUSPEND_THRESHOLD_MS;
     use super::*;
     use greenlift_core::test_support::{short_temp_dir, TempDir};
+    use greenlift_routing::route::SUSPEND_THRESHOLD_MS;
 
     fn budget_stop(cause: BudgetCause) -> Terminal {
         Terminal::BudgetExhausted {
