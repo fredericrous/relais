@@ -155,8 +155,10 @@ fn run_owner(program: &OsStr, verb: &str, key: &str, timeout: Duration) -> Owner
 
 #[cfg(all(test, unix))]
 mod tests {
-    use super::*;
+    use super::{record_ticket_with, release_ticket_with, OwnerRecord, OWNER_CLAIM_TIMEOUT};
     use std::os::unix::fs::PermissionsExt;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
 
     /// A fresh script per name: rewriting one path a sibling test thread
     /// may be executing risks ETXTBSY. The script is also primed: on Linux a

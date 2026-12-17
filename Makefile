@@ -68,6 +68,7 @@ lint: lint-tools
 	@# Until greenspotter.toml's cycle check lands (its holds-until), so the
 	@# report cycle broken in the ports build PR 0b stays broken.
 	python3 scripts/check-child-cycles.py crates/greenlift-report/src/report
+	python3 scripts/check-child-cycles.py crates/greenlift-programme/src/programme
 
 test:
 	$(CARGO) test
