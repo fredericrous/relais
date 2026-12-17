@@ -120,7 +120,14 @@ met: the build time after a one-line edit, and the size of the largest file.
 2026-12-16, a decision by the person: epic-vocabulary's t01 closed with no
 rename, which frees the `programme` crate and the tool rename.
 
-- Done since the last handoff: epic-vocabulary t01 closed ("programme" and
+- Done since the last handoff: t33 closed (#1105): `greenlift-programme` is
+  cut, with no shim. Its follow-ups are filed:
+  [t35](t35-split-programme-crate-files.md) and
+  [t36](t36-split-cli-programme-files.md) (files over 700 lines),
+  [t37](t37-programme-children-cycles.md) (four cycles, then the
+  `child-cycles-programme` gate t33 could not wire), and
+  [t38](t38-programme-session-state-clap.md) (the crate drops `clap`).
+  Before that, epic-vocabulary t01 closed ("programme" and
   "ticket" stay). Filed t33 (cut `greenlift-programme`) and t34 (chart the
   tool rename window). Before that, to 2026-12-15: t21 to t32 closed (the
   admission, verify, coordinator, report and seats splits, the
@@ -129,8 +136,8 @@ rename, which frees the `programme` crate and the tool rename.
 - Held, with reasons: none.
 - The person's steps: none.
 - Live state: none in flight.
-- Next, in order: [t33](t33-crate-programme.md), then
-  [t34](t34-chart-tool-rename-window.md); then chart the next file splits
+- Next, in order: [t34](t34-chart-tool-rename-window.md), with t35 to t38
+  ready beside it; then chart the next file splits
   from a fresh count of production files over 700 non-blank lines (45 on
   2026-12-11, before t31; `cli/mod.rs` at 1438 is the largest free to
   split).
@@ -148,8 +155,10 @@ rename, which frees the `programme` crate and the tool rename.
 - File splits past t26 and t27: 45 files were over 700 production lines
   (2026-12-11). t31 (the seats split, `coordinator/seats.rs`, 909, filed from
   t23) has since split it, so it is no longer one of them. Chart
-  the rest a few at a time, from a fresh count. Leave the `programme` and
-  `cli/programme` files until the `programme` crate is cut (t33).
+  the rest a few at a time, from a fresh count. The `programme` and
+  `cli/programme` files are charted:
+  [t35](t35-split-programme-crate-files.md) and
+  [t36](t36-split-cli-programme-files.md).
 
 ## Out of scope
 
