@@ -2803,7 +2803,7 @@ mod tests {
     use std::cell::{Cell, RefCell};
 
     #[test]
-    fn a_drive_over_every_map_reads_the_fetch_it_made_once() {
+    fn pass_fetch_reads_the_last_fetch_unless_a_map_is_named() {
         assert_eq!(pass_fetch(None, Fetch::Origin), Fetch::LastFetch);
         assert_eq!(pass_fetch(None, Fetch::LastFetch), Fetch::LastFetch);
         assert_eq!(pass_fetch(Some("s"), Fetch::Origin), Fetch::Origin);

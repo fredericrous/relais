@@ -69,7 +69,7 @@ gist: a drive over every map fetches each repository once, up front; the round i
 Change: `targets` in `crates/relais/src/cli/programme/drive.rs` fetches the
 sorted, deduplicated repositories that hold programmes once through
 `fetch_all` (8 at a time, each bounded), before the maps are read and ordered;
-`drive_with` hands every pass `fetch: pass_fetch(many, args.fetch)`, so no pass
+`drive_with` hands every pass `fetch: pass_fetch(args.slug, args.fetch)`, so no pass
 fetches again. A named slug keeps its one fetch (traced: 1 `git fetch`).
 Drive lock, judgement caps, capacity read, spend ceiling and the t42 reap are
 untouched. Test: `pass_fetch` over its four inputs.
@@ -79,8 +79,12 @@ directories, `drive --all --dry-run`:
 
 - Before (ticket measurement, relais 0.114.0): one fetch per map, about 17 s a
   map, a round of about 20 minutes, the first pass line after 5 minutes.
-- After: a trace of the first 90 s shows 16 `git fetch`, one per repository,
-  instead of one per map. `programme list` (discovery plus the fetch of all
+- After (the path the tick runs is `drive --all`; 62 map directories over 16
+  repositories with programmes): a trace of the first 90 s shows 16 `git
+  fetch`, one per repository, instead of one per map. The time to the first
+  pass line was not measured separately: the 13 min figure is the whole round.
+  A pass late in a round reads refs fetched at its start, up to the round's
+  length old. `programme list` (discovery plus the fetch of all
   repositories) is 19.8 s with the fetch and 12.2 s without, so the fetch is
   about 8 s a round now. The whole dry-run round took 13 min 22 s.
 - One pass of the `fleet-orchestrator` map alone is 13.4 s, of which
