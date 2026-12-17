@@ -580,6 +580,68 @@ fn running_session(world: &World, id: &str) -> u32 {
     pid
 }
 
+/// A spawned `wait` whose stderr is collected as it arrives, so a test can
+/// act on what the verb has printed instead of sleeping.
+struct Watched {
+    child: Child,
+    seen: std::sync::Arc<std::sync::Mutex<String>>,
+    reader: std::thread::JoinHandle<()>,
+}
+
+impl Watched {
+    fn spawn(world: &World, args: &[&str]) -> Self {
+        use std::io::Read;
+        let mut child = world
+            .command(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("wait");
+        let mut stderr = child.stderr.take().expect("stderr");
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let sink = std::sync::Arc::clone(&seen);
+        let reader = std::thread::spawn(move || {
+            let mut chunk = [0u8; 256];
+            while let Ok(n) = stderr.read(&mut chunk) {
+                if n == 0 {
+                    break;
+                }
+                sink.lock()
+                    .expect("lock")
+                    .push_str(&String::from_utf8_lossy(&chunk[..n]));
+            }
+        });
+        Watched {
+            child,
+            seen,
+            reader,
+        }
+    }
+
+    fn await_stderr(&self, world: &World, needle: &str) {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        world.wait_for(needle, deadline, || {
+            self.seen.lock().expect("lock").contains(needle)
+        });
+    }
+
+    fn signal(&self, name: &str) {
+        let sent = Command::new("kill")
+            .args([&format!("-{name}"), &self.child.id().to_string()])
+            .status()
+            .expect("kill");
+        assert!(sent.success());
+    }
+
+    /// The exit code, stdout and the whole of stderr.
+    fn finish(self) -> (Option<i32>, Vec<u8>, String) {
+        let out = self.child.wait_with_output().expect("wait ends");
+        self.reader.join().expect("reader");
+        let stderr = self.seen.lock().expect("lock").clone();
+        (out.status.code(), out.stdout, stderr)
+    }
+}
+
 fn last_line(bytes: &[u8]) -> String {
     text(bytes).lines().last().unwrap_or_default().to_string()
 }
@@ -622,6 +684,11 @@ fn wait_refuses_a_cap_above_570_with_exit_2() {
     let repo = world.repo();
     let out = world.run(&["wait", "p", "t1", "--dir", &repo, "--wait", "571"]);
     assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stderr).contains("--wait"),
+        "{}",
+        text(&out.stderr)
+    );
 }
 
 #[cfg(unix)]
@@ -631,27 +698,18 @@ fn a_signal_stops_the_waiting_only_and_prints_the_rerun_line() {
         let world = World::new(&format!("signal-{signal}"));
         let pid = running_session(&world, "t1");
         let repo = world.repo();
-        let waiter = world
-            .command(&["wait", "p", "t1", "--dir", &repo, "--json"])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("wait");
-        std::thread::sleep(Duration::from_millis(1500));
-        let sent = Command::new("kill")
-            .args([&format!("-{signal}"), &waiter.id().to_string()])
-            .status()
-            .expect("kill");
-        assert!(sent.success());
+        let waiter = Watched::spawn(&world, &["wait", "p", "t1", "--dir", &repo, "--json"]);
+        waiter.await_stderr(&world, "relais: waiting for t1");
+        waiter.signal(signal);
         let started = Instant::now();
-        let out = waiter.wait_with_output().expect("wait ends");
+        let (status, stdout, stderr) = waiter.finish();
         assert!(started.elapsed() < Duration::from_secs(10));
-        assert_eq!(out.status.code(), Some(code), "{}", text(&out.stderr));
+        assert_eq!(status, Some(code), "{stderr}");
         assert_eq!(
-            last_line(&out.stderr),
+            last_line(stderr.as_bytes()),
             format!("rerun: relais programme wait p t1 --dir {repo}")
         );
-        let end: Value = serde_json::from_slice(&out.stdout).expect("json");
+        let end: Value = serde_json::from_slice(&stdout).expect("json");
         assert_eq!(end["state"], "stopped");
         assert_eq!(end["exit"], code);
         // The session was not stopped and still holds its claim.
@@ -706,38 +764,18 @@ fn a_signal_during_the_exit_status_settle_stops_the_wait() {
     // written only then, so `wait` sits in its settle meanwhile.
     running_session(&world, "t1");
     let repo = world.repo();
-    let waiter = world
-        .command(&["wait", "p", "t1", "--dir", &repo, "--json"])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("wait");
+    let waiter = Watched::spawn(&world, &["wait", "p", "t1", "--dir", &repo, "--json"]);
+    waiter.await_stderr(&world, "relais: waiting for t1");
     world.open_gate("t1");
-    std::thread::sleep(Duration::from_millis(1500));
-    let sent = Command::new("kill")
-        .args(["-TERM", &waiter.id().to_string()])
-        .status()
-        .expect("kill");
-    assert!(sent.success());
-    let out = waiter.wait_with_output().expect("wait ends");
-    assert_eq!(out.status.code(), Some(143), "{}", text(&out.stderr));
-    assert!(last_line(&out.stderr).starts_with("rerun: relais programme wait p t1"));
-    assert!(
-        !text(&out.stderr).contains("report is unchecked"),
-        "{}",
-        text(&out.stderr)
-    );
-    assert!(
-        text(&out.stderr).contains("has ended"),
-        "{}",
-        text(&out.stderr)
-    );
-    assert!(
-        text(&out.stderr).contains("released leftover claim"),
-        "{}",
-        text(&out.stderr)
-    );
-    let end: Value = serde_json::from_slice(&out.stdout).expect("json");
+    waiter.await_stderr(&world, "waiting up to");
+    waiter.signal("TERM");
+    let (status, stdout, stderr) = waiter.finish();
+    assert_eq!(status, Some(143), "{stderr}");
+    assert!(last_line(stderr.as_bytes()).starts_with("rerun: relais programme wait p t1"));
+    assert!(!stderr.contains("report is unchecked"), "{stderr}");
+    assert!(stderr.contains("has ended"), "{stderr}");
+    assert!(stderr.contains("released leftover claim"), "{stderr}");
+    let end: Value = serde_json::from_slice(&stdout).expect("json");
     assert_eq!(end["detail"]["ended"], true, "{end}");
 }
 

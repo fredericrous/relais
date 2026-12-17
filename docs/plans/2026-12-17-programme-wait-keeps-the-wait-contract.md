@@ -80,7 +80,7 @@ Tests (`tests/programme_clear.rs`, which already drives the verb with a
 fake session): `--wait 0` on a running session exits 75 with `rerun:` last on
 stderr and `--json` carrying the contract keys; `--wait 571` exits 2; a short
 `--wait 1` ends 75; DONE 0; HELD 10; no report 11; no launch record 3;
-unreadable launch 1 (5 failed reads, none ever succeeded); 5 failed reads after a success 11; `exit` is the verb's code and `session_exit` the session's; `--wait 1` ends within 1.2 s; SIGINT and SIGTERM give 130 and 143 with the rerun line
+unreadable launch 1 (5 failed reads, none ever succeeded); 5 failed reads after a success 11; `exit` is the verb's code and `session_exit` the session's; `--wait 1` ends within 2 s (process start included); SIGINT and SIGTERM give 130 and 143 with the rerun line
 and leave the session running; `rerun:` absent on 0/10/11/3. Unit tests for
 the rerun-line quoting and the cap check. `cargo test -p relais`, clippy,
 fmt, and the repo's own checks before push.

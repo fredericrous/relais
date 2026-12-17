@@ -480,7 +480,7 @@ fn finish_wait(
 /// A signal ended the waiting. A session still running keeps its claim; one
 /// that ended has had its leftover claim released by the caller.
 fn stopped(
-    (signal, ended): (interrupt::Interrupt, bool),
+    (signal, session): (interrupt::Interrupt, Session),
     who: (&str, &str),
     session_id: &str,
     rerun: &str,
@@ -491,6 +491,7 @@ fn stopped(
         interrupt::Interrupt::Int => ("SIGINT", CliOutcome::Sigint),
         interrupt::Interrupt::Term => ("SIGTERM", CliOutcome::Sigterm),
     };
+    let ended = session == Session::Ended;
     if ended {
         eprintln!(
             "relais: stopped waiting on {name}; session {session_id} has ended: run the rerun line to read its result"
@@ -510,12 +511,26 @@ fn stopped(
     finish_wait(who, format, stats, stop)
 }
 
+/// Whether a read of the launch had succeeded before the failures.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Earlier {
+    Read,
+    Never,
+}
+
+/// Whether the session was still running when a signal stopped the wait.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Session {
+    Running,
+    Ended,
+}
+
 /// Five reads in a row failed: 11 when an earlier read had succeeded, else 1.
 fn lost_sight(
     who: (&str, &str),
     session_id: &str,
     cause: &str,
-    read_ok: bool,
+    earlier: Earlier,
     format: Format,
     stats: &WaitStats,
 ) -> Result<CliOutcome, CliError> {
@@ -523,9 +538,9 @@ fn lost_sight(
     let detail = json!({
         "session": session_id,
         "cause": cause,
-        "earlier_read_succeeded": read_ok,
+        "earlier_read_succeeded": earlier == Earlier::Read,
     });
-    let (state, outcome) = if read_ok {
+    let (state, outcome) = if earlier == Earlier::Read {
         ("blocked", CliOutcome::WaitBlocked)
     } else {
         eprintln!("relais: programme wait: reading the launch: {cause}");
@@ -612,7 +627,7 @@ impl Waiter<'_> {
         if let Some(signal) = interrupt::pending() {
             let stats = self.stats();
             return Step::Done(stopped(
-                (signal, false),
+                (signal, Session::Running),
                 self.who,
                 &session_id,
                 self.rerun,
@@ -623,16 +638,27 @@ impl Waiter<'_> {
         self.polls += 1;
         match poll_once(
             &self.path,
-            &mut self.record,
+            &self.record,
             self.launches,
             self.store,
             self.key,
         ) {
-            Ok(observed) => {
+            Ok((fresh, observed)) => {
+                self.record = fresh;
                 self.failures = 0;
                 self.read_ok = true;
                 if observed.state != LaunchState::Running {
                     return Step::Ended(observed);
+                }
+                if self.polls == 1 {
+                    // The first sight of the session: one line, so a
+                    // background output file shows the wait began.
+                    eprintln!(
+                        "relais: waiting for {} (session {}, up to {} s)",
+                        self.who.1,
+                        self.record.session,
+                        self.cap.as_secs()
+                    );
                 }
             }
             Err(cause) => {
@@ -653,7 +679,11 @@ impl Waiter<'_> {
                         self.who,
                         &session_id,
                         &cause,
-                        self.read_ok,
+                        if self.read_ok {
+                            Earlier::Read
+                        } else {
+                            Earlier::Never
+                        },
                         self.format,
                         &stats,
                     ));
@@ -798,7 +828,7 @@ pub(crate) fn wait_command(
             eprintln!("relais: released leftover claim {session_id}");
         }
         return stopped(
-            (signal, true),
+            (signal, Session::Ended),
             (slug, id),
             &session_id,
             &rerun,
@@ -826,28 +856,27 @@ pub(crate) fn wait_command(
 }
 
 /// One read of a launch: its record (the launcher rewrites it once the
-/// session has a pid; a record pruned meanwhile leaves the last one read),
-/// the claims and the session's processes. Any failure is the cause text of
-/// one failed read.
+/// session has a pid; a record pruned meanwhile leaves the last one read,
+/// which is returned as it stands), the claims and the session's processes.
+/// Any failure is the cause text of one failed read.
 fn poll_once(
     path: &Path,
-    record: &mut LaunchRecord,
+    record: &LaunchRecord,
     launches: &Path,
     store: &claim::Store,
     key: &claim::ClaimKey,
-) -> Result<Observed, String> {
-    match std::fs::read_to_string(path) {
-        Ok(text) => {
-            if let Ok(fresh) = serde_json::from_str::<LaunchRecord>(&text) {
-                *record = fresh;
-            }
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+) -> Result<(LaunchRecord, Observed), String> {
+    let fresh = match std::fs::read_to_string(path) {
+        Ok(text) => serde_json::from_str::<LaunchRecord>(&text).ok(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => return Err(error.to_string()),
-    }
+    };
+    let record = fresh.unwrap_or_else(|| record.clone());
     let now = now_unix();
     let holds = store.holds(key, now).map_err(|error| error.to_string())?;
-    observe(record, launches, store, &holds, now).map_err(|error| error.to_string())
+    let observed =
+        observe(&record, launches, store, &holds, now).map_err(|error| error.to_string())?;
+    Ok((record, observed))
 }
 
 #[cfg(test)]
@@ -873,9 +902,23 @@ mod wait_contract_tests {
             cap_s: 5,
             polls: 5,
         };
-        let after = lost_sight(("p", "t1"), "s", "boom", true, Format::Text, &stats);
+        let after = lost_sight(
+            ("p", "t1"),
+            "s",
+            "boom",
+            Earlier::Read,
+            Format::Text,
+            &stats,
+        );
         assert!(matches!(after, Ok(CliOutcome::WaitBlocked)));
-        let before = lost_sight(("p", "t1"), "s", "boom", false, Format::Text, &stats);
+        let before = lost_sight(
+            ("p", "t1"),
+            "s",
+            "boom",
+            Earlier::Never,
+            Format::Text,
+            &stats,
+        );
         assert!(matches!(before, Ok(CliOutcome::OperationalFailure)));
     }
 
