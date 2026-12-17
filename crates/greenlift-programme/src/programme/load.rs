@@ -2414,6 +2414,29 @@ mod tests {
     }
 
     #[test]
+    fn a_hyphenated_slug_and_ticket_id_are_read_whole() {
+        let repo = committed_repo("load-hyphen");
+        let (slug, id) = ("follow-ups", "f248-some-slug");
+        let key = "alpha:follow-ups/f248-some-slug";
+        let plan = |id: &str| branch_plan(&Gate::new(4), &repo, slug, id, key).expect("answered");
+        branch_with_plan(
+            &repo,
+            &format!("prog/{slug}/{id}"),
+            &format!("---\nticket: {key}\n---\n"),
+        );
+        assert_eq!(plan(id), BranchPlan::Named);
+        // A shorter id that is a prefix of the hyphenated one has no branch.
+        assert_eq!(plan("f248"), BranchPlan::NoBranch);
+        let heads = ref_heads(&Gate::new(4), &repo, slug, None).expect("heads");
+        let tickets: Vec<&str> = heads.iter().map(|h| h.ticket.as_str()).collect();
+        assert_eq!(tickets, [id]);
+        // A slug that is a prefix of the hyphenated one sees nothing.
+        assert!(ref_heads(&Gate::new(4), &repo, "follow", None)
+            .expect("heads")
+            .is_empty());
+    }
+
+    #[test]
     fn branch_plan_answers_the_same_under_the_users_grep_config() {
         let repo = committed_repo("load-branch-plan-cfg");
         for (key, value) in [
