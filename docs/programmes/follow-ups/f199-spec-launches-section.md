@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -27,3 +27,5 @@ and where the heartbeat comes from (the transcript for a detached session, the r
 section's existing voice. The help text and the section do not disagree. `greengate` docs checks pass.
 
 ## Resolution
+
+gist: SPEC section 31 now describes `launches`: its five states, the heartbeat (the transcript's last tool call for a detached session, the record's for a pod actor), `--json`, `--prune` and exit codes, matching the help text.

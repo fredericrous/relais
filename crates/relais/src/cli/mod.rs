@@ -757,8 +757,8 @@ pub(crate) enum ProgrammeCommand {
     /// "at"}` or null. `--prune` deletes, after the listing, the
     /// launches that are not running and whose ticket is closed, and the
     /// `ended` ones older than 7 days; a report of an open ticket stays.
-    /// Exit 0; 1 when the state directory cannot be read; 2 on a usage
-    /// error.
+    /// Exit 0; 1 when git, the map or the state directory cannot be read,
+    /// or a `--prune` deletion fails; 2 on a usage error.
     Launches {
         /// The programme's slug (or a path ending docs/programmes/<slug>)
         #[arg(value_parser = programme_slug)]
