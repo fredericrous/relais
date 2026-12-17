@@ -7,6 +7,6 @@ p ●0 working ◆2 ready ✓2 closed ? keys
 
 
 
-
-◂ 1                                                                                              1 ▸
-←→ scroll  f follow  q quit
+‹ 1 cols ✓1                                                                              ·1 1 cols ›
+✓[✓◆·]·
+←→ scroll  c fold  f follow  q quit

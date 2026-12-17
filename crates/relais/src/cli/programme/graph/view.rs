@@ -26,12 +26,25 @@ pub(super) enum Step {
 }
 
 /// Whether the window follows the worked tickets or the person moved it.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct View {
     /// The left column of a free view; `None` follows.
     free: Option<usize>,
     last_key: Option<Duration>,
     help: bool,
+    /// Far closed tickets share one row per depth.
+    fold: bool,
+}
+
+impl Default for View {
+    fn default() -> Self {
+        Self {
+            free: None,
+            last_key: None,
+            help: false,
+            fold: true,
+        }
+    }
 }
 
 impl View {
@@ -43,12 +56,22 @@ impl View {
         self.help
     }
 
+    pub(super) fn fold(&self) -> bool {
+        self.fold
+    }
+
     /// One key at `now`, over the window last drawn.
     pub(super) fn press(&mut self, key: Key, now: Duration, window: Option<Window>) -> Step {
         match key {
             Key::Quit => return Step::Quit,
             Key::Interrupt => return Step::Interrupt,
-            Key::Help | Key::Follow | Key::Left | Key::Right | Key::Home | Key::End => {}
+            Key::Help | Key::Follow | Key::Fold | Key::Left | Key::Right | Key::Home | Key::End => {
+            }
+        }
+        if key == Key::Fold {
+            // Folding is a display choice: it neither pauses follow nor counts as a key.
+            self.fold = !self.fold;
+            return Step::Redraw;
         }
         self.last_key = Some(now);
         match key {
@@ -61,14 +84,17 @@ impl View {
                         Key::Left => base.saturating_sub(1),
                         Key::Right => base + 1,
                         Key::Home => 0,
-                        Key::End | Key::Help | Key::Follow | Key::Quit | Key::Interrupt => {
-                            window.last_left()
-                        }
+                        Key::End
+                        | Key::Help
+                        | Key::Follow
+                        | Key::Fold
+                        | Key::Quit
+                        | Key::Interrupt => window.last_left(),
                     };
                     self.free = Some(target.min(window.last_left()));
                 }
             }
-            Key::Quit | Key::Interrupt => {}
+            Key::Fold | Key::Quit | Key::Interrupt => {}
         }
         Step::Redraw
     }
@@ -175,6 +201,11 @@ pub(super) fn overlay(width: usize, height: usize, glyphs: GlyphSet) -> Vec<Vec<
         ),
         (
             "f             follow the worked tickets".to_string(),
+            Style::Plain,
+        ),
+        (
+            "c             fold or unfold closed work far from open tickets; fold ids are first and last, not a range"
+                .to_string(),
             Style::Plain,
         ),
         ("?             close this list".to_string(), Style::Plain),
@@ -315,6 +346,21 @@ mod tests {
             .collect();
         assert!(text.iter().any(|line| line.contains("follow")));
         assert!(text.iter().any(|line| line.contains("quit")));
+        assert!(text.iter().any(|line| line.starts_with("c ")));
+    }
+
+    #[test]
+    fn c_toggles_fold_and_leaves_free_and_last_key_alone() {
+        let mut view = View::default();
+        assert!(view.fold(), "folded by default");
+        view.press(Key::Right, secs(1), window());
+        let before = view.clone();
+        assert_eq!(view.press(Key::Fold, secs(50), window()), Step::Redraw);
+        assert!(!view.fold());
+        assert_eq!(view.free, before.free);
+        assert_eq!(view.last_key, before.last_key);
+        view.press(Key::Fold, secs(60), window());
+        assert_eq!(view, before);
     }
 
     #[test]
