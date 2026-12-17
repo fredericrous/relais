@@ -65,9 +65,11 @@ ADR-0092's "starting a programme is the person's call".
 is drained: nothing runs and nothing is ready. Open: t19, t47, t49, t50, t51, t53.
 
 Later on 2026-12-17, charted at the person's request: the cluster as a second
-target, t55 to t58. t55 (a grilling) is ready; t56 and t57 wait on it, t58 on
-t55 and t56. t57 is hitl: the actor image's relais grant needs the person's
-yes.
+target, t55 to t59. t55 closed the same day, grilled with the person (eligible
+homelab tickets start in the cluster first; the drive ships the actor's fork
+PR). t56 and t57 are ready; t58 waits on t56 and on homelab an-t284; t59
+(any Forgejo repository) waits on t58. t57 is hitl: the actor image's relais
+grant needs the person's yes.
 
 Closed: t01 to t10, t13, t16, t21, t23, t26 to t46, t48, t52. Dropped
 (not reused): t11, t12, t14, t15, t17, t18, t20, t22, t24, t25. Once
@@ -102,7 +104,7 @@ Steps only the person can run:
 - Once the job runs, relaunch t47 (it drains the stranded backlog).
 
 The programme stays `approved`, not `done`, until t19, t47, t49, t50, t51, t53
-and t55 to t58 close.
+and t56 to t59 close.
 
 Spend: the daily ceiling was lifted by the person on 2026-12-08 and
 2026-12-09; t28 and t34 replace it with a graded budget once installed.
@@ -125,7 +127,9 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
   t11), [t57](t57-relais-runs-inside-an-actor.md) (relais runs inside an
   actor, was t12 and an-t33; hitl for the image grant) and
   [t58](t58-drive-launches-into-the-cluster.md) (the tick launches into the
-  cluster, proven on a real ticket).
+  cluster, proven on a real ticket) and
+  [t59](t59-actor-launcher-for-any-forgejo-repo.md) (the actor launcher for
+  any Forgejo repository).
 - A tick in a pod (was t25), and with a tick on two hosts, which one owns a
   programme. Not before t58 closes.
 

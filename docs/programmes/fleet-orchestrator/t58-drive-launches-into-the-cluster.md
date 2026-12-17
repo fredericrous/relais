@@ -16,6 +16,14 @@ its `DONE <PR>` or `HELD <reason>` back, and the event's model run folds it as
 it folds a Mac session. A cluster launch that fails before the actor starts
 falls back to the Mac or waits, as t55 decides; it never loses the claim.
 
+From t55's Resolution: the drive reads the `cluster` launcher from machine
+settings, honours a ticket's `place = "mac"` (and `relais programme check`
+learns the key), and treats an actor's `HELD fork-pr …: <PR>` as a PR to
+ship with `greengate ship`, then folds `DONE <PR>`. Outside this repository
+it waits on homelab agents-many-nodes an-t284 (the actor bot's always-on
+fork-run trust, confirmed on a live PR): start it only once an-t284 reads
+closed.
+
 ## Look at
 
 - t55 and t56's Resolutions.
