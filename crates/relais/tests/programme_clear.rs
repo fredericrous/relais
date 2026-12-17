@@ -591,7 +591,10 @@ fn wait_at_its_cap_exits_75_with_the_rerun_line_last_and_the_contract_json() {
     let repo = world.repo();
     let started = Instant::now();
     let out = world.run(&["wait", "p", "t1", "--dir", &repo, "--wait", "1", "--json"]);
-    assert!(started.elapsed() < Duration::from_secs(5), "the cap holds");
+    assert!(
+        started.elapsed() < Duration::from_millis(2500),
+        "the cap holds"
+    );
     assert_eq!(out.status.code(), Some(75), "{}", text(&out.stderr));
     let rerun = format!("rerun: relais programme wait p t1 --dir {repo} --wait 1");
     assert_eq!(last_line(&out.stderr), rerun);
@@ -692,4 +695,31 @@ fn a_held_report_exits_10_and_a_done_report_0() {
     assert_eq!(end["state"], "bad");
     assert_eq!(end["detail"]["report"]["kind"], "held");
     assert!(end.get("rerun").is_none(), "{end}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_signal_during_the_exit_status_settle_stops_the_wait() {
+    let world = World::new("signal-settle");
+    std::fs::write(world.out.join("p_t1.linger"), "").expect("linger");
+    // The linger holds the session 3 s after its result; the status is
+    // written only then, so `wait` sits in its settle meanwhile.
+    running_session(&world, "t1");
+    let repo = world.repo();
+    let waiter = world
+        .command(&["wait", "p", "t1", "--dir", &repo, "--json"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("wait");
+    world.open_gate("t1");
+    std::thread::sleep(Duration::from_millis(1500));
+    let sent = Command::new("kill")
+        .args(["-TERM", &waiter.id().to_string()])
+        .status()
+        .expect("kill");
+    assert!(sent.success());
+    let out = waiter.wait_with_output().expect("wait ends");
+    assert_eq!(out.status.code(), Some(143), "{}", text(&out.stderr));
+    assert!(last_line(&out.stderr).starts_with("rerun: relais programme wait p t1"));
 }

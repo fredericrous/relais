@@ -1179,6 +1179,25 @@ fn previous_holder(from: Option<&claim::Holder>, driver: &str) -> Previous {
 
 #[cfg(test)]
 mod tests {
+    fn ending(kind: Option<session::ReportKind>) -> session::SessionResult {
+        session::SessionResult {
+            result: None,
+            report: kind.map(|kind| session::Report {
+                kind,
+                text: "x".into(),
+            }),
+            problem: None,
+        }
+    }
+
+    #[test]
+    fn done_is_0_held_is_10_and_no_report_is_11() {
+        use crate::cli::outcome::exit_code;
+        let code = |kind| exit_code(&wait_outcome(&ending(kind)));
+        assert_eq!(code(Some(session::ReportKind::Done)), 0);
+        assert_eq!(code(Some(session::ReportKind::Held)), 10);
+        assert_eq!(code(None), 11);
+    }
 
     #[test]
     fn a_missing_herdr_is_logged_and_the_launch_goes_on() {

@@ -232,6 +232,11 @@ pub fn await_exit(
         if let Some(code) = read_exit(&path) {
             return ExitRead::Status(code);
         }
+        // A command that deferred SIGINT and SIGTERM (`programme wait`) stops
+        // waiting for the status the moment one arrives.
+        if greenlift_core::procs::interrupt::pending().is_some() {
+            return ExitRead::TimedOut;
+        }
         let at = Instant::now();
         let waited = at.duration_since(start);
         if waited >= wait.bound {

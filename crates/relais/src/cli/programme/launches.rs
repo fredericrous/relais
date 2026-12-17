@@ -513,7 +513,6 @@ fn lost_sight(
     stats: &WaitStats,
 ) -> Result<CliOutcome, CliError> {
     eprintln!("relais: lost sight of session {session_id}; it may still run and hold the claim");
-    eprintln!("next: claude --resume {session_id}");
     let detail = json!({
         "session": session_id,
         "cause": cause,
@@ -525,6 +524,7 @@ fn lost_sight(
         eprintln!("relais: programme wait: reading the launch: {cause}");
         ("error", CliOutcome::OperationalFailure)
     };
+    eprintln!("next: claude --resume {session_id}");
     finish_wait(
         who,
         format,
@@ -630,6 +630,16 @@ impl Waiter<'_> {
             }
             Err(cause) => {
                 self.failures += 1;
+                if self.read_ok && self.clock.elapsed() >= self.cap {
+                    let stats = self.stats();
+                    return Step::Done(still_pending(
+                        self.who,
+                        &self.record,
+                        self.rerun,
+                        self.format,
+                        &stats,
+                    ));
+                }
                 if self.failures >= READ_FAILURES {
                     let stats = self.stats();
                     return Step::Done(lost_sight(
@@ -690,6 +700,28 @@ fn no_launch(who: (&str, &str), format: Format, stats: &WaitStats) -> Result<Cli
     finish_wait(who, format, stats, stop)
 }
 
+/// The ticket's newest launch record, with a warning per record skipped.
+fn newest_record(
+    launches: &Path,
+    key: &claim::ClaimKey,
+    slug: &str,
+    id: &str,
+) -> Result<Option<LaunchRecord>, CliError> {
+    let found = record::read_programme(launches, &key.repo_key, slug).map_err(|cause| {
+        CliError::Operational {
+            operation: "programme wait: reading the launch",
+            cause: Box::new(cause),
+        }
+    })?;
+    for skipped in &found.skipped {
+        eprintln!("relais: warning: skipped launch record {skipped}");
+    }
+    Ok(found
+        .records
+        .into_iter()
+        .rfind(|record| record.ticket == id))
+}
+
 pub(crate) fn wait_command(
     slug: &str,
     id: &str,
@@ -698,6 +730,10 @@ pub(crate) fn wait_command(
     format: Format,
 ) -> Result<CliOutcome, CliError> {
     let clock = Instant::now();
+    interrupt::defer().map_err(|cause| CliError::Operational {
+        operation: "programme wait: handling signals",
+        cause: Box::new(cause),
+    })?;
     let cap = Duration::from_secs(cap_secs);
     let stats = |polls: u64| WaitStats {
         elapsed_s: clock.elapsed().as_secs(),
@@ -711,20 +747,7 @@ pub(crate) fn wait_command(
     let Loaded { state, .. } = claim_target(gate, slug, dir, &store, started_at)?;
     let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
     let launches = record::launches_dir(&state_dir);
-    let unreadable = |cause: std::io::Error| CliError::Operational {
-        operation: "programme wait: reading the launch",
-        cause: Box::new(cause),
-    };
-    interrupt::defer().map_err(unreadable)?;
-    let found =
-        record::read_programme(&launches, &state.key.repo_key, &state.slug).map_err(unreadable)?;
-    for skipped in &found.skipped {
-        eprintln!("relais: warning: skipped launch record {skipped}");
-    }
-    let newest = found
-        .records
-        .into_iter()
-        .rfind(|record| record.ticket == id);
+    let newest = newest_record(&launches, &state.key, &state.slug, id)?;
     let Some(record) = newest else {
         return no_launch((slug, id), format, &stats(0));
     };
@@ -762,6 +785,16 @@ pub(crate) fn wait_command(
         ending.report.as_ref(),
         EXIT_SETTLE.min(cap.saturating_sub(clock.elapsed())),
     );
+    if let Some(signal) = interrupt::pending() {
+        return stopped(
+            signal,
+            (slug, id),
+            &session_id,
+            &rerun,
+            format,
+            &stats(polls),
+        );
+    }
     let ending = settle(ending, exit);
     if release_claim(&store, &state.key, id, &session_id, now_unix()) {
         eprintln!("relais: released leftover claim {session_id}");
@@ -820,6 +853,19 @@ mod wait_contract_tests {
             rerun_command("p", "t1", Some(Path::new("/a b/r")), 60),
             "relais programme wait p t1 --dir '/a b/r' --wait 60"
         );
+    }
+
+    #[test]
+    fn five_failed_reads_end_11_after_a_success_and_1_before_one() {
+        let stats = WaitStats {
+            elapsed_s: 1,
+            cap_s: 5,
+            polls: 5,
+        };
+        let after = lost_sight(("p", "t1"), "s", "boom", true, Format::Text, &stats);
+        assert!(matches!(after, Ok(CliOutcome::WaitBlocked)));
+        let before = lost_sight(("p", "t1"), "s", "boom", false, Format::Text, &stats);
+        assert!(matches!(before, Ok(CliOutcome::OperationalFailure)));
     }
 
     #[test]
