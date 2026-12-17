@@ -38,7 +38,7 @@ production.
   owns host slots).
 - Cluster facts: wk-4 down, wk-3 reserved for AI work (relais may use it under quota, t19), Forgejo `ci` pool cut
   to 2, CephFS slow on small files (use node-local ephemeral storage), no
-  gVisor or Kata, Tetragon detect-only, Cilium default-deny egress templates
+  gVisor or Kata for the gate pods (actors run on gVisor, t46), Tetragon detect-only, Cilium default-deny egress templates
   in `apps/kubeopencode/`, mirrors for npm, Go and images, and a crates proxy since t33 (homelab #1604).
 - Since relais#370 (2026-11-01), every check runs as `amont run --stamp <gate>`, and amont owns gates and stamps (ADR-0051). Who runs a gate remotely is t21, and the Destination's "relais places each run" is restated once t21 decides.
 - Branch convention: the programme skill names ticket branches
@@ -100,6 +100,7 @@ production.
 - [Which denial signals a pod produces, and how they map onto the old denial report](t10-pod-denial-signals.md): Hubble DROPPED flows per run-labelled pod under default-deny egress are the one verified (network) signal; Tetragon is suspected context; no seccomp audit or gVisor; no bwrap in the pod.
 - [What capacity relais gets on the cluster without starving the services or Forgejo runners](t05-cluster-capacity.md): almost none outside wk-3 until wk-4 returns; the binding limit is OSD disk I/O; a `relais` namespace with a 4 CPU / 8Gi / 8-pod quota, `relais-batch` priority -500 non-preempting, emptyDir scratch.
 - [How a worktree gets into a pod and a patch comes back](t04-worktree-transport.md): a git bundle of an immutable snapshot commit plus a manifest; the result is rebound by sha and digest; Forgejo push optional, rsync rejected.
+- [What launches a worker in a pod](t02-remote-launcher.md): the first remote worker runs on the cluster as a native subagent of a headless Claude Code session with the relais plugin in an Agent Substrate actor, started by agents-many-nodes' `RELAIS_LAUNCHER` (an-t42); relais builds no pod `Backend`, so every dispatch stays native and t01 needs no amendment; t04 and t18 have no user on this path until a run is dispatched across hosts. Open: [t43](t43-actor-grant-keyed-on-origin.md), [t44](t44-actor-usage-out-of-actor.md), [t45](t45-caps-on-the-atespace.md), [t46](t46-sandbox-floor-on-gvisor.md), [t47](t47-actor-image-hook-and-run-wait.md). *(decided-by agent, ADR-0080, reopenable.)*
 - [How remote capacity becomes a slot kind](t07-slot-model.md): *(superseded by t21, now closed: verification now runs through `amont run --stamp`; t14's result contract feeds t22)* a `ClusterJob` class in a `Cluster` cap group (`CapGroup::Remote` renamed `ModelApi`), counted by one Kubernetes Lease per slot, about 60 s TTL renewed by the coordinator, reaped on expiry; amont-slots stays host-only.
 - [How a heavy check runs in a pod and returns its outcome and logs](t14-remote-heavy-checks.md): *(superseded by t21, now closed: verification now runs through `amont run --stamp`; t14's result contract feeds t22)* a remote executor replaces only spawn and wait; verdicts bound to tree, image digest and toolchain; same executor for base and candidate; holdouts stay on the host in v1.
 - [Can litellm per-key budgets cap Claude spend, and does Claude Code run through it](t06-litellm-budgets.md): not today; dollar per-day caps per key only, per-run needs an in-cluster minter, and the route lacks `/v1/messages`; live test before t03.
@@ -109,10 +110,11 @@ production.
 Open tickets, as of 2026-12-11 (`relais programme frontier` lists
 the ones with no open blocker):
 
-- [t02](t02-remote-launcher.md),
-  [t11](t11-auto-adjust-loop.md), [t16](t16-remote-run-visibility.md),
-  [t17](t17-remote-failure-fallback.md): worker pods and placement. These
-  assume the laptop is the controller. The programme agents-many-nodes (homelab
+- [t11](t11-auto-adjust-loop.md), [t16](t16-remote-run-visibility.md),
+  [t17](t17-remote-failure-fallback.md): worker pods and placement, now to be
+  read against t02's actor path (t11 adapts the actor's floor, t16 shows the
+  launcher's log and the actor's ledger, t17 falls back through
+  `RELAIS_LAUNCHER_RESUME`). They assumed the laptop is the controller. The programme agents-many-nodes (homelab
   repository) decides where sessions and the coordinator live; revisit these
   against it before working them.
 
@@ -149,3 +151,7 @@ preemption).
 - Placement on an agents-many-nodes node (the `node` place of
   [t08](t08-placement-policy.md)): past the Destination, which names the laptop
   and the homelab cluster. The homelab programme agents-many-nodes decides it.
+  t02 (2026-12-17) runs a remote worker as a session in an actor, which t08
+  calls the `node` place. Whether that line still holds for worker runs, or a
+  remote worker run is left to agents-many-nodes, is the person's call: asked,
+  not yet answered.
