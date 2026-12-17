@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use super::orchestrator_space::Ensured;
+mod orchestrator_space;
 
 /// The catch-all workspace: the tick's own panes, the `sessions` tab, the
 /// panes opened before there was a space per repository, and the relais
@@ -201,11 +201,11 @@ impl Api for Cli {
     }
 }
 
-pub(crate) fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value.get(key)?.as_str()
 }
 
-pub(crate) fn id_of(value: &Value, path: &[&str], key: &str) -> Result<String, String> {
+fn id_of(value: &Value, path: &[&str], key: &str) -> Result<String, String> {
     let mut at = value;
     for step in path {
         at = at
@@ -218,7 +218,7 @@ pub(crate) fn id_of(value: &Value, path: &[&str], key: &str) -> Result<String, S
 }
 
 /// A pane's number in its id (`w1:p12` is 12), for oldest-first order.
-pub(crate) fn pane_number(id: &str) -> u64 {
+fn pane_number(id: &str) -> u64 {
     id.rsplit(":p")
         .next()
         .and_then(|number| number.parse().ok())
@@ -384,7 +384,7 @@ pub fn open(
 }
 
 /// The panes of `tab`, `(id, label)`, oldest first.
-pub(crate) fn panes_in_tab(
+fn panes_in_tab(
     api: &dyn Api,
     workspace: &str,
     tab: &str,
@@ -594,7 +594,7 @@ fn is_not_found(cause: &str) -> bool {
 
 /// `herdr <kind> close <id>`; an id herdr no longer has is a close that
 /// already happened.
-pub(crate) fn close_one(api: &dyn Api, kind: &str, id: &str) -> Result<(), String> {
+fn close_one(api: &dyn Api, kind: &str, id: &str) -> Result<(), String> {
     match api.call(&[kind, "close", id]) {
         Ok(_) => Ok(()),
         Err(cause) if is_not_found(&cause) => Ok(()),
@@ -602,7 +602,7 @@ pub(crate) fn close_one(api: &dyn Api, kind: &str, id: &str) -> Result<(), Strin
     }
 }
 
-pub(crate) fn array<'a>(value: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
+fn array<'a>(value: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
     value
         .get(key)
         .and_then(Value::as_array)
@@ -816,7 +816,7 @@ pub fn reap(api: &dyn Api, sessions: Sessions<'_>, now: i64) -> Reaped {
         else {
             continue;
         };
-        if space_label == super::orchestrator_space::SPACE {
+        if space_label == orchestrator_space::SPACE {
             continue;
         }
         let in_space: Vec<&Value> = array(&tabs, "tabs")
@@ -937,62 +937,67 @@ pub fn sessions_from_records(
         .collect()
 }
 
-/// The tick's sweep: reaps once, unless herdr is off, not installed or
-/// failed earlier this tick. Never an error: a failure is one watch-log
-/// line, and a closed or failed count line when anything was tried.
-pub fn sweep(watch_dir: &Path, launches: &Path, now: i64) {
+/// The slot viewer the sweep keeps open in the `orchestrator` space, as the
+/// tick's binary builds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SlotsPane {
+    /// The shell command the pane runs (`exec <relais> slots`).
+    Keep(String),
+    /// The command could not be built; why, for the watch log.
+    Unavailable(String),
+}
+
+/// The tick's sweep: keeps the slot viewer open, then reaps once, unless
+/// herdr is off, not installed or failed earlier this tick. Never an error:
+/// a failure is one watch-log line, and a closed or failed count line when
+/// anything was tried.
+pub fn sweep(watch_dir: &Path, launches: &Path, now: i64, slots: &SlotsPane) {
     if disabled() || skip_stamped(watch_dir, now, SKIP_WINDOW) {
         return;
     }
     let Some(cli) = Cli::from_environment() else {
         return;
     };
-    let command = match std::env::current_exe() {
-        Ok(exe) => Some(format!(
-            "exec {} slots",
-            super::watch::roots::shell_quote(&exe.to_string_lossy())
-        )),
-        Err(error) => {
-            note_cause(
-                watch_dir,
-                &format!("could not find this program for the slots pane: {error}"),
-                now,
-                SKIP_WINDOW,
-            );
-            None
-        }
-    };
-    sweep_with(&cli, watch_dir, launches, now, command.as_deref());
+    sweep_with(&cli, watch_dir, launches, now, slots);
 }
 
-fn sweep_with(
-    api: &dyn Api,
-    watch_dir: &Path,
-    launches: &Path,
-    now: i64,
-    slots_command: Option<&str>,
-) {
-    if let Some(command) = slots_command {
-        match super::orchestrator_space::ensure(api, watch_dir, command, now) {
-            Ensured::Created(pane) => append_watch_line(
-                watch_dir,
-                now,
-                &format!("orchestrator slots pane created {pane}"),
-            ),
+fn sweep_with(api: &dyn Api, watch_dir: &Path, launches: &Path, now: i64, slots: &SlotsPane) {
+    use orchestrator_space::{Ensured, Failure, WAIT_TICKS};
+    let tick_went_on = |cause: &str| {
+        note_line(
+            watch_dir,
+            &format!("slots pane not kept open: {cause}"),
+            "; the tick went on",
+            now,
+            SKIP_WINDOW,
+        )
+    };
+    match slots {
+        SlotsPane::Unavailable(why) => {
+            tick_went_on(&format!("{why}; set RELAIS_HERDR=off to stop trying"))
+        }
+        SlotsPane::Keep(command) => match orchestrator_space::ensure(api, watch_dir, command, now)
+        {
+            Ensured::Created(pane) => {
+                append_watch_line(watch_dir, now, &format!("slots pane created={pane}"))
+            }
             Ensured::Skipped { waited } => append_watch_line(
                 watch_dir,
                 now,
                 &format!(
-                    "orchestrator slots pane skipped, it exited before the next tick ({waited} of 4)"
+                    "slots pane waiting={waited} of {WAIT_TICKS}: it exited before a tick saw it, \
+                     or was closed at once; an installed relais without `relais slots` needs an upgrade"
                 ),
             ),
-            Ensured::Failed(cause) => {
+            Ensured::Failed(Failure::Unreachable(cause)) => {
+                // herdr is down: the reap's listing would fail the same way.
                 stamp_skip(watch_dir, now);
                 note_cause(watch_dir, &cause, now, SKIP_WINDOW);
                 return;
             }
+            Ensured::Failed(Failure::Herdr(cause) | Failure::State(cause)) => tick_went_on(&cause),
             Ensured::Present | Ensured::Busy => {}
-        }
+        },
     }
     let known = sessions_from_records(launches, now);
     let reaped = reap(
@@ -1126,6 +1131,11 @@ fn tool_line(call: &Value) -> String {
 /// last `within` seconds: herdr down is one line per tick, not one per
 /// launch. A failure to write is dropped: nothing is paged for a viewer.
 pub fn note_cause(watch_dir: &Path, cause: &str, now: i64, within: i64) {
+    note_line(watch_dir, cause, "; the launch went ahead", now, within);
+}
+
+/// [`note_cause`] with what went on despite the cause as `went_on`.
+fn note_line(watch_dir: &Path, cause: &str, went_on: &str, now: i64, within: i64) {
     let cause = cause.replace(['\r', '\n'], " ");
     let cause = cause.as_str();
     let stamp = watch_dir.join("herdr-cause");
@@ -1138,7 +1148,7 @@ pub fn note_cause(watch_dir: &Path, cause: &str, now: i64, within: i64) {
         }
     }
     let when = super::watch::resume::utc_stamp(now);
-    let line = format!("{when} - herdr: {cause}; the launch went ahead tickets=-\n");
+    let line = format!("{when} - herdr: {cause}{went_on} tickets=-\n");
     if super::watch::resume::append_log(&super::watch::resume::log_path(watch_dir), &[line]).is_ok()
     {
         let _ = std::fs::write(&stamp, format!("{now} {cause}"));
@@ -1851,7 +1861,7 @@ mod tests {
         let watch = greenlift_core::test_support::temp_dir("herdr-sweep-space-watch");
         let launches = greenlift_core::test_support::temp_dir("herdr-sweep-space-launches");
         let api = Fake::empty();
-        sweep_with(&api, &watch, &launches, NOW, Some("exec relais slots"));
+        sweep_with(&api, &watch, &launches, NOW, &keep_slots());
         let calls = api.calls();
         let at = |call: &str| calls.iter().position(|c| c == call).unwrap();
         assert!(
@@ -1860,20 +1870,73 @@ mod tests {
         );
         let log = std::fs::read_to_string(watch.join("actions.log")).unwrap();
         assert!(
-            log.contains("herdr: orchestrator slots pane created w2:p1 tickets=-"),
+            log.contains("herdr: slots pane created=w2:p1 tickets=-"),
+            "{log}"
+        );
+    }
+
+    fn keep_slots() -> SlotsPane {
+        SlotsPane::Keep("exec relais slots".into())
+    }
+
+    /// For the reap tests: the viewer is not what they exercise.
+    fn no_slots() -> SlotsPane {
+        SlotsPane::Unavailable("not under test".into())
+    }
+
+    #[test]
+    fn an_unreachable_herdr_stamps_the_skip_and_does_not_reap() {
+        let watch = greenlift_core::test_support::temp_dir("herdr-sweep-space-down");
+        let launches = greenlift_core::test_support::temp_dir("herdr-sweep-space-down-l");
+        let mut down = Fake::empty();
+        down.down = true;
+        sweep_with(&down, &watch, &launches, NOW, &keep_slots());
+        assert!(skip_stamped(&watch, NOW, SKIP_WINDOW));
+        assert_eq!(down.calls(), ["workspace list"]);
+    }
+
+    #[test]
+    fn a_viewer_that_fails_to_start_is_logged_and_the_reap_still_runs() {
+        struct RefusesRun(Fake);
+        impl Api for RefusesRun {
+            fn call(&self, args: &[&str]) -> Result<Value, String> {
+                if args.starts_with(&["pane", "run"]) {
+                    self.0.call(args)?;
+                    return Err("refused".into());
+                }
+                self.0.call(args)
+            }
+        }
+        let watch = greenlift_core::test_support::temp_dir("herdr-sweep-space-refused");
+        let launches = greenlift_core::test_support::temp_dir("herdr-sweep-space-refused-l");
+        let api = RefusesRun(Fake::empty());
+        sweep_with(&api, &watch, &launches, NOW, &keep_slots());
+        assert!(!skip_stamped(&watch, NOW, SKIP_WINDOW));
+        assert!(api.0.calls().contains(&"tab list".to_string()));
+        let log = std::fs::read_to_string(watch.join("actions.log")).unwrap();
+        assert!(
+            log.contains("herdr: slots pane not kept open: pane run: refused; the tick went on"),
             "{log}"
         );
     }
 
     #[test]
-    fn a_failed_ensure_stamps_the_skip_and_does_not_reap() {
-        let watch = greenlift_core::test_support::temp_dir("herdr-sweep-space-down");
-        let launches = greenlift_core::test_support::temp_dir("herdr-sweep-space-down-l");
-        let mut down = Fake::empty();
-        down.down = true;
-        sweep_with(&down, &watch, &launches, NOW, Some("exec relais slots"));
-        assert!(skip_stamped(&watch, NOW, SKIP_WINDOW));
-        assert_eq!(down.calls(), ["workspace list"]);
+    fn an_unavailable_viewer_is_logged_and_the_reap_still_runs() {
+        let watch = greenlift_core::test_support::temp_dir("herdr-sweep-space-none");
+        let launches = greenlift_core::test_support::temp_dir("herdr-sweep-space-none-l");
+        let api = Fake::empty();
+        let why = SlotsPane::Unavailable("no path".into());
+        sweep_with(&api, &watch, &launches, NOW, &why);
+        assert_eq!(
+            api.calls().first().map(String::as_str),
+            Some("workspace list")
+        );
+        assert!(!api.calls().iter().any(|call| call.starts_with("pane run")));
+        let log = std::fs::read_to_string(watch.join("actions.log")).unwrap();
+        assert!(
+            log.contains("slots pane not kept open: no path; set RELAIS_HERDR=off"),
+            "{log}"
+        );
     }
 
     #[test]
@@ -2150,14 +2213,14 @@ mod tests {
             &[("w1:t1", "w1", "prog")],
             &[("w1:p1", "w1:t1", "a [ended]")],
         );
-        sweep_with(&api, &watch, &launches, NOW, None);
+        sweep_with(&api, &watch, &launches, NOW, &no_slots());
         let log = std::fs::read_to_string(watch.join("actions.log")).unwrap();
         assert!(log.contains("herdr: reaped closed=2 failed=0"), "{log}");
         assert!(!skip_stamped(&watch, NOW, SKIP_WINDOW));
 
         let mut down = Fake::empty();
         down.down = true;
-        sweep_with(&down, &watch, &launches, NOW + 1, None);
+        sweep_with(&down, &watch, &launches, NOW + 1, &no_slots());
         assert!(skip_stamped(&watch, NOW + 1, SKIP_WINDOW));
         let log = std::fs::read_to_string(watch.join("actions.log")).unwrap();
         assert!(log.contains("herdr: no herdr server is running"), "{log}");
@@ -2248,7 +2311,7 @@ mod tests {
         }
         let watch = greenlift_core::test_support::temp_dir("herdr-nostamp");
         let launches = greenlift_core::test_support::temp_dir("herdr-nostamp-l");
-        sweep_with(&Refusing, &watch, &launches, NOW, None);
+        sweep_with(&Refusing, &watch, &launches, NOW, &no_slots());
         assert!(!skip_stamped(&watch, NOW, SKIP_WINDOW));
         assert!(std::fs::read_to_string(watch.join("actions.log"))
             .unwrap()

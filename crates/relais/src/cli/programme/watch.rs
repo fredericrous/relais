@@ -438,6 +438,7 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
             &watch_dir,
             &greenlift_programme::programme::launch::record::launches_dir(&state_dir),
             now_unix(),
+            &slots_pane(std::env::current_exe()),
         );
     }
     Ok(if failed {
@@ -445,6 +446,28 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
     } else {
         CliOutcome::Accepted
     })
+}
+
+/// The slot viewer the sweep keeps open: `exec <this binary> slots`. The
+/// pane's shell may be fish, which reads a backslash inside single quotes
+/// as an escape, so a path holding one, or a line break, is not typed in.
+fn slots_pane(
+    exe: std::io::Result<std::path::PathBuf>,
+) -> greenlift_programme::programme::herdr::SlotsPane {
+    use greenlift_programme::programme::herdr::SlotsPane;
+    match exe {
+        Ok(exe) => {
+            let exe = exe.to_string_lossy();
+            if exe.contains(['\\', '\n', '\r']) {
+                SlotsPane::Unavailable(format!(
+                    "the path of this program has a backslash or line break: {exe:?}"
+                ))
+            } else {
+                SlotsPane::Keep(format!("exec {} slots", super::shell_quote(&exe)))
+            }
+        }
+        Err(error) => SlotsPane::Unavailable(format!("this program's path is unknown: {error}")),
+    }
 }
 
 /// One `failed` action per resume, a driver's or a root session's, that
@@ -935,6 +958,27 @@ mod tests {
         assert_eq!(driver_model(Step::Downshift), None);
         assert_eq!(driver_model(Step::DownshiftAll).as_deref(), Some("sonnet"));
         assert_eq!(driver_model(Step::Over).as_deref(), Some("sonnet"));
+    }
+
+    #[test]
+    fn the_slots_pane_runs_this_binary_quoted_and_refuses_a_backslash_path() {
+        use greenlift_programme::programme::herdr::SlotsPane;
+        assert_eq!(
+            slots_pane(Ok("/usr/local/bin/relais".into())),
+            SlotsPane::Keep("exec /usr/local/bin/relais slots".into())
+        );
+        assert_eq!(
+            slots_pane(Ok("/Apps/My Tools/relais".into())),
+            SlotsPane::Keep("exec '/Apps/My Tools/relais' slots".into())
+        );
+        assert!(matches!(
+            slots_pane(Ok("/odd\\dir/relais".into())),
+            SlotsPane::Unavailable(_)
+        ));
+        assert!(matches!(
+            slots_pane(Err(std::io::Error::other("gone"))),
+            SlotsPane::Unavailable(_)
+        ));
     }
     use greenlift_programme::programme::watch::Role;
 
