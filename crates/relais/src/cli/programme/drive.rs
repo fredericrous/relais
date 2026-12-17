@@ -622,11 +622,23 @@ fn parked_heads(
 ) -> Vec<RefHead> {
     heads
         .into_iter()
-        .filter(|head| {
-            tickets.get(&head.ticket).is_some_and(|ticket| {
-                ticket.status == Status::Open && ticket.handoff_held.is_none()
-            })
-        })
+        .filter(|head| tickets.get(&head.ticket).is_some_and(parkable))
+        .collect()
+}
+
+/// Whether a ticket may be stranded: open, with no `held:` Handoff.
+fn parkable(ticket: &greenlift_programme::programme::model::Ticket) -> bool {
+    ticket.status == Status::Open && ticket.handoff_held.is_none()
+}
+
+/// The ids whose branches the pass judges (t53): only a parkable ticket's.
+fn parkable_ids(
+    tickets: &BTreeMap<String, greenlift_programme::programme::model::Ticket>,
+) -> BTreeSet<String> {
+    tickets
+        .iter()
+        .filter(|(_, ticket)| parkable(ticket))
+        .map(|(id, _)| id.clone())
         .collect()
 }
 
@@ -640,7 +652,7 @@ fn read_parked(
     loaded: &greenlift_programme::programme::load::Programme,
     events: &Store,
 ) -> (Vec<RefHead>, BTreeSet<String>) {
-    match loaded.branch_heads(gate) {
+    match loaded.branch_heads(gate, &parkable_ids(&loaded.tickets)) {
         Ok(heads) => (parked_heads(heads, &loaded.tickets), BTreeSet::new()),
         Err(error) => {
             eprintln!("relais: {slug}: could not read the branches: {error}; stranded tickets skipped this pass");
@@ -3033,6 +3045,7 @@ mod tests {
     }
 
     use super::*;
+    use greenlift_programme::programme::model::Ticket;
     use std::cell::{Cell, RefCell};
 
     #[test]
@@ -3041,6 +3054,39 @@ mod tests {
         assert_eq!(pass_fetch(None, Fetch::LastFetch), Fetch::LastFetch);
         assert_eq!(pass_fetch(Some("s"), Fetch::Origin), Fetch::Origin);
         assert_eq!(pass_fetch(Some("s"), Fetch::LastFetch), Fetch::LastFetch);
+    }
+
+    fn ticket_with(id: &str, status: &str, handoff: &str) -> (String, Ticket) {
+        let text = format!(
+            "+++\ntype = \"task\"\nmode = \"afk\"\nstatus = \"{status}\"\nblocked_by = []\n+++\n# T\n{handoff}"
+        );
+        let (ticket, _) = greenlift_programme::programme::parse::parse_ticket(id, &text);
+        (id.to_string(), ticket.expect("ticket"))
+    }
+
+    /// t53: only an open ticket with no `held:` Handoff has its branches
+    /// judged, and `parked_heads` keeps the same ones.
+    #[test]
+    fn only_parkable_tickets_have_their_branches_judged() {
+        let tickets: BTreeMap<String, Ticket> = [
+            ticket_with("open", "open", ""),
+            ticket_with("held", "open", "## Handoff\n\nheld: waiting\n"),
+            ticket_with("closed", "closed", "## Resolution\n\ngist: done\n"),
+        ]
+        .into();
+        assert_eq!(
+            parkable_ids(&tickets).into_iter().collect::<Vec<_>>(),
+            ["open"]
+        );
+        let head = |ticket: &str| RefHead {
+            ticket: ticket.into(),
+            tip: "abc".into(),
+            committed_unix: 1,
+            merged: false,
+        };
+        let kept = parked_heads(vec![head("open"), head("held"), head("closed")], &tickets);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].ticket, "open");
     }
 
     fn entry(attempts: u32, network_retries: u32) -> Entry {
