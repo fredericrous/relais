@@ -241,7 +241,7 @@ pub(crate) fn launch_command(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliErr
     if let Some(held) = paused {
         return Ok(refuse_paused(&store, &state, slug, id, &driver, &held, now));
     }
-    if super::tick_driven(&map) && !greenlift_programme::programme::drive::in_pass() {
+    if super::tick_driven(&map) && !greenlift_programme::programme::drive::permitted(slug, id) {
         return Ok(super::refuse_tick_driven(slug, &state.repo, id));
     }
     let programme = resolve_dir(gate, &programme_dir, Fetch::LastFetch)?
@@ -340,6 +340,7 @@ pub(crate) fn launch_command(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliErr
         budget_cap: args.budget_cap.map(str::to_string),
         permission_mode: args.permission_mode.to_string(),
         result_file: record::result_path(&launches, &session_id),
+        grant: None,
     };
     let launcher = ClaudeCode::from_environment();
     run(

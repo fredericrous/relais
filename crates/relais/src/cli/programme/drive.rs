@@ -142,6 +142,11 @@ fn pass_command(exe: &std::path::Path, args: &[String]) -> Command {
     command
 }
 
+/// The grant an event run carries: its own ticket, or none for a map-wide event.
+fn event_grant(slug: &str, ticket: Option<&str>) -> Option<String> {
+    ticket.map(|id| drive::grant_value(slug, id))
+}
+
 struct SelfExec;
 
 impl Relais for SelfExec {
@@ -2078,6 +2083,7 @@ impl Pass<'_> {
             budget_cap: None,
             permission_mode: "bypassPermissions".to_string(),
             result_file: record::result_path(&runs_dir, &run_session),
+            grant: event_grant(slug, event.ticket.as_deref()),
         };
         match launcher.start(&launch) {
             Ok(running_run) => {
@@ -3034,6 +3040,12 @@ fn spawn_failure_cause(error: &std::io::Error) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_ticket_event_grants_that_ticket_and_a_map_event_none() {
+        assert_eq!(event_grant("p", Some("t1")).as_deref(), Some("p/t1"));
+        assert_eq!(event_grant("p", None), None);
+    }
+
     #[test]
     fn a_pass_command_carries_the_passs_proof() {
         let command = pass_command(std::path::Path::new("relais"), &["programme".to_string()]);

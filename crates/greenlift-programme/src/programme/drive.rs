@@ -824,6 +824,29 @@ pub fn in_pass() -> bool {
     std::env::var_os(PASS_ENV).is_some_and(|value| value == "1")
 }
 
+/// The variable the launcher sets on an event run whose event names a ticket
+/// (f210): `<slug>/<id>`, the one ticket that run may claim and launch on a map
+/// the tick drives. A slug is a directory name and an id a file stem, so the
+/// value is unambiguous. Like [`PASS_ENV`] it guards against accidents, not a
+/// hostile shell. A ticket session never inherits it.
+pub const GRANT_ENV: &str = "RELAIS_DRIVE_GRANT";
+
+/// The grant an event run for `slug`/`id` carries.
+pub fn grant_value(slug: &str, id: &str) -> String {
+    format!("{slug}/{id}")
+}
+
+/// Whether this process is the event run granted ticket `slug`/`id`.
+pub fn granted(slug: &str, id: &str) -> bool {
+    std::env::var_os(GRANT_ENV).is_some_and(|value| value == grant_value(slug, id).as_str())
+}
+
+/// Whether `claim` and `launch` may act on `slug`/`id` of a map the tick
+/// drives: inside a pass, or as the event run granted that ticket.
+pub fn permitted(slug: &str, id: &str) -> bool {
+    in_pass() || granted(slug, id)
+}
+
 /// The pass lock of a programme, beside its state directory.
 pub fn lock_path(state_dir: &Path, repo_key: &str, slug: &str) -> PathBuf {
     dir(state_dir).join(format!("{}.lock", stem(repo_key, slug)))

@@ -8,6 +8,8 @@ missing here.
 
 ## Unreleased
 
+An event run the tick starts for a ticket can now relaunch that ticket: `relais programme claim` and `launch` accept the run's `RELAIS_DRIVE_GRANT=<slug>/<id>` on a map the tick drives, for that one ticket. A ticket session never inherits it, and the pause and live-claim refusals still apply.
+
 The tick's free-space floor now defaults to 15 GiB, down from 20 GiB: on a 466 GB disk the 20 GiB floor kept every programme idle at 19–20 GiB free. `RELAIS_DISK_FLOOR_GIB` still overrides it.
 
 ## v0.114.0

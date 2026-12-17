@@ -851,6 +851,7 @@ fn start_one(
         budget_cap: None,
         permission_mode: "bypassPermissions".into(),
         result_file: record::result_path(&runs, &run),
+        grant: None,
     };
     let running = match pass.launcher.start(&launch) {
         Ok(running) => running,

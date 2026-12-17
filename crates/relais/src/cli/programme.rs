@@ -1494,7 +1494,7 @@ pub(crate) fn claim_command(
     // window the pause check above accepts, until that check and the write
     // share one lock.
     if tick_driven(&map)
-        && !greenlift_programme::programme::drive::in_pass()
+        && !greenlift_programme::programme::drive::permitted(slug, id)
         && !holds_live_work_claim(&store, &state, id, &session, now)?
     {
         return Ok(refuse_tick_driven(slug, &state.repo, id));
