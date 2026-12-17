@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -26,3 +26,13 @@ paths as re-exports: `live_trial::budget_rule_of_recipe` and
 
 No re-export of these names outside `greenlift-routing::route`, every
 caller importing from there, and the workspace building and testing green.
+
+## Resolution
+
+gist: the three re-exports are gone; callers import from `greenlift_routing::route`.
+
+`machine::{BudgetCause, SUSPEND_THRESHOLD_MS}` and
+`live_trial::budget_rule_of_recipe` are removed, and `runner` no longer
+re-exports the first two (only its tests import `BudgetCause`, under
+`#[cfg(test)]`). `cli/replay.rs`, `machine.rs` and `live_trial.rs` use the route
+module. The workspace checks with its tests, no warning.

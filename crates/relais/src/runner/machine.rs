@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use greenlift_admission::workspace::OutOfScope;
 use greenlift_core::lifecycle::{Reason, State, UsagePhase};
 use greenlift_policy::policy::{BlockCode, Tier};
-use greenlift_routing::route::RungIndex;
+use greenlift_routing::route::{BudgetCause, RungIndex, SUSPEND_THRESHOLD_MS};
 
 /// What kind of attempt is being dispatched (SPEC §9: initial, one
 /// repair, one stronger attempt).
@@ -1003,8 +1003,6 @@ fn total_budget_detail(suspended_ms: u64) -> String {
         "the total time for the run is exhausted".to_string()
     }
 }
-
-pub use greenlift_routing::route::{BudgetCause, SUSPEND_THRESHOLD_MS};
 
 #[cfg(test)]
 mod tests {

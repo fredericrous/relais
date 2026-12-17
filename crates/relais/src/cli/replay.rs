@@ -670,7 +670,7 @@ pub(crate) fn record_replay_trial(
         "dataset replay",
     )?;
     let budget_rule = operational(
-        live_trial::budget_rule_of_recipe(ledger, trial.arm_recipe_id),
+        greenlift_routing::route::budget_rule_of_recipe(ledger, trial.arm_recipe_id),
         "dataset replay",
     )?;
     let verdict = live_trial::ReplayCheck {

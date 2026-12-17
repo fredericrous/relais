@@ -7,6 +7,7 @@
 
 use super::engine::budget_limits;
 use super::*;
+use greenlift_routing::route::BudgetCause;
 
 /// A gate whose only agent seat another tab holds, so this run queues.
 fn gate_with_the_seat_taken() -> greenlift_admission::admission::LocalGate {
