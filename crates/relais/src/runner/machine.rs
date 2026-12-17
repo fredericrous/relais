@@ -219,7 +219,10 @@ pub enum Limit {
     /// The run's end-to-end `total_seconds` ran out (ADR-0010). The work
     /// budget is [`Limit::WallClock`]; waiting for a lease or the disk
     /// ends the run `blocked`, not here.
-    Total,
+    Total {
+        /// The host's sleep inside the work window, charged to `total` only.
+        suspended_ms: u64,
+    },
     /// A repair or escalation was owed a wall-time floor (`[execution]
     /// min_repair_seconds` / `min_escalation_seconds`) that the run's
     /// total budget no longer covers; the attempt was not launched.
@@ -241,7 +244,7 @@ impl Limit {
             },
             Self::Spend { .. } => BudgetCause::Spend,
             Self::Admission { .. } => BudgetCause::Admission,
-            Self::Total => BudgetCause::Total,
+            Self::Total { .. } => BudgetCause::Total,
             Self::RepairFloor { .. } => BudgetCause::RepairFloor,
         }
     }
@@ -933,9 +936,9 @@ pub fn decide(budget: &Budget, observation: Observation) -> Decision {
                     format!("{code}: {detail}"),
                     serde_json::json!({ "limit": "admission", "code": code }),
                 ),
-                Limit::Total => (
-                    "the total time for the run is exhausted".to_string(),
-                    serde_json::json!({ "limit": "total" }),
+                Limit::Total { suspended_ms } => (
+                    total_budget_detail(*suspended_ms),
+                    serde_json::json!({ "limit": "total", "suspended_ms": suspended_ms }),
                 ),
                 Limit::RepairFloor {
                     kind,
@@ -988,6 +991,19 @@ fn work_budget_detail(suspended_ms: u64) -> String {
     }
 }
 
+/// The total budget's stop line; a long host sleep, which only `total`
+/// is charged for, is named in whole minutes.
+fn total_budget_detail(suspended_ms: u64) -> String {
+    if suspended_ms >= SUSPEND_THRESHOLD_MS {
+        format!(
+            "the total time for the run is exhausted (host suspended {} min)",
+            suspended_ms / 60_000
+        )
+    } else {
+        "the total time for the run is exhausted".to_string()
+    }
+}
+
 pub use greenlift_routing::route::{BudgetCause, SUSPEND_THRESHOLD_MS};
 
 #[cfg(test)]
@@ -998,6 +1014,26 @@ mod tests {
     /// repair moved one rung down the ladder.
     fn rung_after(repairs_used: u32) -> RungIndex {
         (0..repairs_used).fold(RungIndex::INITIAL, |rung, _| rung.next())
+    }
+
+    #[test]
+    fn a_total_stop_names_a_long_suspend_and_only_that() {
+        let detail = |suspended_ms| {
+            let d = decide(
+                &budget(0, None),
+                Observation::LimitReached(Limit::Total { suspended_ms }),
+            );
+            let Next::Stop(Terminal::BudgetExhausted { detail, cause }) = d.next else {
+                panic!("{:?}", d.next);
+            };
+            assert_eq!(cause, BudgetCause::Total);
+            assert_eq!(d.detail["suspended_ms"], suspended_ms);
+            detail
+        };
+        assert!(detail(SUSPEND_THRESHOLD_MS).contains("host suspended 1 min"));
+        assert!(detail(38 * 60_000).contains("host suspended 38 min"));
+        assert!(!detail(0).contains("suspended"));
+        assert!(!detail(SUSPEND_THRESHOLD_MS - 1).contains("suspended"));
     }
 
     fn budget(repairs_used: u32, escalation: Option<Tier>) -> Budget {
@@ -1375,7 +1411,11 @@ mod tests {
                 BudgetCause::Admission,
                 None,
             ),
-            (Limit::Total, BudgetCause::Total, None),
+            (
+                Limit::Total { suspended_ms: 0 },
+                BudgetCause::Total,
+                Some("the total time for the run is exhausted"),
+            ),
             (
                 Limit::RepairFloor {
                     kind: FloorKind::Repair,
@@ -1423,7 +1463,7 @@ mod tests {
                 code: "run_agent_cap".into(),
                 detail: String::new(),
             },
-            Limit::Total,
+            Limit::Total { suspended_ms: 0 },
             Limit::RepairFloor {
                 kind: FloorKind::Repair,
                 floor_s: 600,
@@ -1437,7 +1477,7 @@ mod tests {
                 | Limit::WallClock { .. }
                 | Limit::Spend { .. }
                 | Limit::Admission { .. }
-                | Limit::Total
+                | Limit::Total { .. }
                 | Limit::RepairFloor { .. } => {}
             }
             let decision = decide(&counters, Observation::LimitReached(limit.clone()));
