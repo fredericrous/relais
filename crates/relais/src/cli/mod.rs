@@ -11,9 +11,10 @@ use self::decision_record::error_object_under_json;
 pub(crate) mod doctor;
 pub(crate) mod evidence;
 pub(crate) mod feedback;
+pub(crate) mod find_session;
 pub(crate) mod install;
 pub(crate) mod learn;
-pub(crate) mod native;
+mod native;
 pub(crate) mod orchestrator;
 pub(crate) mod outcome;
 pub(crate) mod plan;
@@ -2115,7 +2116,7 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
             run_command(source, revise.as_deref(), &origin, workspace.as_deref())
         }
         Command::Native { cmd } => native_command(cmd),
-        Command::FindSession { name, json } => native::find_session_command(&name, json),
+        Command::FindSession { name, json } => find_session::find_session_command(&name, json),
         Command::Quiet { cmd } => quiet_command(cmd),
         Command::Trust { cmd } => {
             let json = match &cmd {
