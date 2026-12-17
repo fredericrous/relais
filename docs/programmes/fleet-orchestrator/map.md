@@ -60,10 +60,10 @@ ADR-0092's "starting a programme is the person's call".
 
 ## Handoff
 
-2026-12-17: t48 closed (the tick reclaims disk to the floor). The programme
-is drained: nothing runs and nothing is ready. Open: t19, t47, t49, t50, t51.
+2026-12-17: t52 closed (a drive fetches each repository once; round still ~13 min, t53 filed). The programme
+is drained: nothing runs and nothing is ready. Open: t19, t47, t49, t50, t51, t53.
 
-Closed: t01 to t10, t13, t16, t21, t23, t26 to t46, t48. Dropped
+Closed: t01 to t10, t13, t16, t21, t23, t26 to t46, t48, t52. Dropped
 (not reused): t11, t12, t14, t15, t17, t18, t20, t22, t24, t25. Once
 installed, the tick drives every approved or standing, unpaused programme;
 a model runs only per event (t27).
@@ -95,7 +95,7 @@ Steps only the person can run:
   relaunch t19.
 - Once the job runs, relaunch t47 (it drains the stranded backlog).
 
-The programme stays `approved`, not `done`, until t19, t47, t49, t50 and t51
+The programme stays `approved`, not `done`, until t19, t47, t49, t50, t51 and t53
 close.
 
 Spend: the daily ceiling was lifted by the person on 2026-12-08 and
