@@ -314,6 +314,23 @@ fn decide(
     remove_recorded(&who, runner, wt, bytes)
 }
 
+/// The candidates' worktrees of the programme, with their branch names.
+fn select(request: &Request<'_>, listed: &[Worktree]) -> Vec<(String, Worktree)> {
+    let prefix = format!("refs/heads/prog/{}/", request.slug);
+    listed
+        .iter()
+        .skip(1)
+        .filter_map(|wt| {
+            let id = wt.branch.as_deref()?.strip_prefix(&prefix)?;
+            request
+                .candidates
+                .contains(id)
+                .then(|| branch_of(wt).map(|branch| (branch, wt.clone())))
+                .flatten()
+        })
+        .collect()
+}
+
 /// Removes the candidates' worktrees that pass every gate.
 pub fn lossless(request: &Request<'_>, runner: &dyn Runner) -> Reaped {
     let mut reaped = Reaped::default();
@@ -333,19 +350,7 @@ pub fn lossless(request: &Request<'_>, runner: &dyn Runner) -> Reaped {
             return reaped;
         }
     };
-    let prefix = format!("refs/heads/prog/{}/", request.slug);
-    let mine: Vec<(String, Worktree)> = listed
-        .iter()
-        .skip(1)
-        .filter_map(|wt| {
-            let id = wt.branch.as_deref()?.strip_prefix(&prefix)?;
-            request
-                .candidates
-                .contains(id)
-                .then(|| branch_of(wt).map(|branch| (branch, wt.clone())))
-                .flatten()
-        })
-        .collect();
+    let mine = select(request, &listed);
     if mine.is_empty() {
         return reaped;
     }
