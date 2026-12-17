@@ -96,14 +96,29 @@ Scope: the pass covers `prog/<slug>/<id>` worktrees of the map it drives. The
 gates do not read the branch name, so non-ticket branches and other
 repositories need only a wider candidate list: a follow-up.
 
+Records keep `sweep.py`'s order (`removed.jsonl`, then `removing.jsonl`, then
+git), shared with t42, so a refused removal leaves a `removed` line that the
+pass's `cleared` line on `removing.jsonl` does not retract: a known gap, filed
+below. Before the removal the pass re-reads the claim store and the running
+launches, the process table, the tree, HEAD and its reflog age, and the ignored
+files (a file written after the copy keeps the worktree).
+
 Code: `crates/greenlift-programme/src/programme/reap/lossless.rs`, `reap.rs`,
-`crates/relais/src/cli/programme/drive.rs` (`remove_lossless`). Tests: one per
-gate on real temporary repositories. Plan:
+`crates/relais/src/cli/programme/drive.rs` (`remove_lossless`). Tests, on real
+temporary repositories: removal with the branch kept and `.env` copied but not
+`node_modules`; dry run; non-candidate; unpushed; dirty (generated
+`AGENTS.md`/`CLAUDE.md` are not); process inside and unreadable `lsof`; failed
+fetch; HEAD 29 vs 31 minutes; recent transcript; `.no-sweep`; locked; claimed
+during the pass; ignored file written after the copy; failed copy. Not tested
+here: the drive's own candidate filter (claim store, running set). Plan:
 `docs/plans/2026-12-17-lossless-worktree-removal-rule.md`.
 
 Follow-ups for the fold:
 - widen the candidate list to non-ticket branches and every repository;
 - prune `<state>/removed-files/`;
+- `removed.jsonl` is written before the removal, so a refused removal leaves
+  a false `removed` line (t42's order, now shared): write it after exit 0;
+- a drive-level test of the candidate filter;
 - the same rule for `sweep.py` in greenharness/skills (remote-ref gate with no
   base requirement; copy ignored files first);
 - the standalone `relais programme reap` does not run the lossless pass;

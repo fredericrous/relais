@@ -992,6 +992,8 @@ impl Pass<'_> {
         let keep_dir = self.state_dir.join("removed-files");
         let lock_dir = greenlift_programme::programme::orchestrator::dir(&self.state_dir);
         let projects = greenlift_core::paths::claude_projects_dir().ok();
+        let running = self.running.clone();
+        let state_dir = self.state_dir.clone();
         let done = reap::lossless::lossless(
             &reap::lossless::Request {
                 repo_dir,
@@ -1005,6 +1007,12 @@ impl Pass<'_> {
                 sweep_running: greenlift_programme::programme::sweep_spawn::alive(&self.state_dir),
                 projects_dir: projects.as_deref(),
                 now: self.now as f64,
+                still_candidate: &|id| {
+                    !running.contains(id)
+                        && claim::Store::in_state_dir(&state_dir)
+                            .held_ids(&key, now_unix())
+                            .is_ok_and(|held| !held.contains(id))
+                },
             },
             &reap::Real,
         );

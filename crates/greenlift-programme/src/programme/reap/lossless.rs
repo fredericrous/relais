@@ -23,8 +23,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::{
-    busy_pids, common_gates, git, parse_worktrees, remove_recorded, Entry, Reaped, Removal, Runner,
-    Verdict, Worktree, FETCH_WALL, MAX_REMOVALS, PROBE_WALL,
+    busy_pids, common_gates, git, now_secs, parse_worktrees, remove_recorded, Entry, Reaped,
+    Removal, Runner, Verdict, Worktree, FETCH_WALL, MAX_REMOVALS, PROBE_WALL,
 };
 use crate::programme::Effects;
 
@@ -62,6 +62,9 @@ pub struct Request<'a> {
     pub projects_dir: Option<&'a Path>,
     /// Seconds since the epoch.
     pub now: f64,
+    /// Read again right before a removal: a claim or launch taken since the
+    /// pass began makes it false.
+    pub still_candidate: &'a dyn Fn(&str) -> bool,
 }
 
 fn mtime(path: &Path) -> Option<f64> {
@@ -99,25 +102,50 @@ fn head_idle(wt: &Worktree, now: f64) -> Option<Verdict> {
     }
 }
 
-/// Claude Code keeps a project's transcripts under the path with `/` and `.`
-/// turned into `-`.
+/// Claude Code keeps a project's transcripts under the path with every
+/// non-alphanumeric character turned into `-`.
 fn encoded(path: &Path) -> String {
     path.to_string_lossy()
         .chars()
-        .map(|c| if c == '/' || c == '.' { '-' } else { c })
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect()
 }
 
 fn session_seen(request: &Request<'_>, wt: &Worktree) -> Option<Verdict> {
-    let root = request.projects_dir?;
-    let dir = root.join(encoded(&super::real(&wt.path)));
-    let entries = match std::fs::read_dir(&dir) {
-        Ok(entries) => entries,
-        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => return None,
-        Err(cause) => return Some(Verdict::Unknown(format!("{}: {cause}", dir.display()))),
+    let Some(root) = request.projects_dir else {
+        return Some(Verdict::Unknown("no Claude projects directory".into()));
     };
-    for entry in entries.flatten() {
-        if let Some(at) = mtime(&entry.path()) {
+    let name = encoded(&super::real(&wt.path));
+    let listing = match std::fs::read_dir(root) {
+        Ok(listing) => listing,
+        // No project was ever recorded: no session was seen here.
+        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(cause) => return Some(Verdict::Unknown(format!("{}: {cause}", root.display()))),
+    };
+    for project in listing.flatten() {
+        // A session started in a subdirectory has a longer name.
+        if !project.file_name().to_string_lossy().starts_with(&name) {
+            continue;
+        }
+        let files = match std::fs::read_dir(project.path()) {
+            Ok(files) => files,
+            Err(cause) => {
+                return Some(Verdict::Unknown(format!(
+                    "{}: {cause}",
+                    project.path().display()
+                )))
+            }
+        };
+        for file in files {
+            let Ok(file) = file else {
+                return Some(Verdict::Unknown("unreadable transcript entry".into()));
+            };
+            let Some(at) = mtime(&file.path()) else {
+                return Some(Verdict::Unknown(format!(
+                    "{}: no mtime",
+                    file.path().display()
+                )));
+            };
             if request.now - at < IDLE_SECS {
                 return Some(Verdict::Kept(
                     "a session was seen here within 30 min".into(),
@@ -131,7 +159,7 @@ fn session_seen(request: &Request<'_>, wt: &Worktree) -> Option<Verdict> {
 fn branch_of(wt: &Worktree) -> Option<String> {
     wt.branch
         .as_deref()
-        .map(|b| b.trim_start_matches("refs/heads/").to_string())
+        .map(|b| b.strip_prefix("refs/heads/").unwrap_or(b).to_string())
 }
 
 fn head_of(runner: &dyn Runner, wt: &Worktree) -> Result<String, Verdict> {
@@ -166,9 +194,9 @@ fn skipped(rel: &Path) -> bool {
         .any(|part| SKIP.iter().any(|skip| part.as_os_str() == *skip))
 }
 
-/// Copies the worktree's ignored, non-dependency files to `dest`, through a
-/// `.partial` sibling renamed on success. `Err` keeps the worktree.
-fn copy_ignored(runner: &dyn Runner, wt: &Worktree, dest: &Path) -> Result<usize, String> {
+/// The worktree's ignored files outside dependency and build directories,
+/// with their size and mtime, so a second look shows what changed.
+fn ignored_files(runner: &dyn Runner, wt: &Worktree) -> Result<Vec<(PathBuf, u64, f64)>, String> {
     let listed = git(
         runner,
         &wt.path,
@@ -184,25 +212,62 @@ fn copy_ignored(runner: &dyn Runner, wt: &Worktree, dest: &Path) -> Result<usize
     if listed.code != 0 {
         return Err(format!("git ls-files exit {}", listed.code));
     }
-    let files: Vec<PathBuf> = listed
-        .stdout
-        .split('\0')
-        .filter(|name| !name.is_empty())
-        .map(PathBuf::from)
-        .filter(|rel| !skipped(rel))
-        .collect();
-    if files.is_empty() {
-        return Ok(0);
+    if listed.stdout.contains('\u{fffd}') {
+        return Err("an ignored file name is not valid UTF-8".into());
     }
-    let partial = dest.with_extension("partial");
-    let _ = std::fs::remove_dir_all(&partial); // a leftover of an interrupted copy
-    let mut total = 0u64;
-    let mut copied = 0usize;
-    for rel in &files {
-        let from = wt.path.join(rel);
-        let Ok(meta) = std::fs::symlink_metadata(&from) else {
+    let mut found = Vec::new();
+    for name in listed.stdout.split('\0').filter(|name| !name.is_empty()) {
+        let rel = PathBuf::from(name);
+        if skipped(&rel) {
             continue;
-        };
+        }
+        match std::fs::symlink_metadata(wt.path.join(&rel)) {
+            Ok(meta) => found.push((rel, meta.len(), mtime(&wt.path.join(name)).unwrap_or(0.0))),
+            // Gone since the listing: nothing to keep.
+            Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => {}
+            Err(cause) => return Err(format!("{name}: {cause}")),
+        }
+    }
+    Ok(found)
+}
+
+/// Copies the worktree's ignored, non-dependency files to `dest`, through a
+/// `.partial` sibling renamed on success. `Err` keeps the worktree.
+fn copy_ignored(
+    runner: &dyn Runner,
+    wt: &Worktree,
+    dest: &Path,
+) -> Result<Vec<(PathBuf, u64, f64)>, String> {
+    let files = ignored_files(runner, wt)?;
+    if files.is_empty() {
+        return Ok(files);
+    }
+    let mut name = dest.as_os_str().to_owned();
+    name.push(".partial");
+    let partial = PathBuf::from(name);
+    let _ = std::fs::remove_dir_all(&partial); // a leftover of an interrupted copy
+    let copied = copy_into(&partial, wt, &files);
+    if let Err(cause) = copied {
+        let _ = std::fs::remove_dir_all(&partial); // a half copy is not kept
+        return Err(cause);
+    }
+    // An earlier copy of the same head is set aside, never deleted first.
+    if dest.exists() {
+        let mut aside = dest.as_os_str().to_owned();
+        aside.push(format!(".old-{}", now_secs() as u64));
+        std::fs::rename(dest, PathBuf::from(aside))
+            .map_err(|e| format!("{}: {e}", dest.display()))?;
+    }
+    std::fs::rename(&partial, dest).map_err(|e| format!("{}: {e}", dest.display()))?;
+    Ok(files)
+}
+
+fn copy_into(partial: &Path, wt: &Worktree, files: &[(PathBuf, u64, f64)]) -> Result<(), String> {
+    let mut total = 0u64;
+    for (rel, _, _) in files {
+        let from = wt.path.join(rel);
+        let meta =
+            std::fs::symlink_metadata(&from).map_err(|e| format!("{}: {e}", from.display()))?;
         let to = partial.join(rel);
         if let Some(parent) = to.parent() {
             std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
@@ -212,21 +277,18 @@ fn copy_ignored(runner: &dyn Runner, wt: &Worktree, dest: &Path) -> Result<usize
             {
                 let target = std::fs::read_link(&from).map_err(|e| e.to_string())?;
                 std::os::unix::fs::symlink(target, &to).map_err(|e| e.to_string())?;
-                copied += 1;
             }
+            #[cfg(not(unix))]
+            return Err(format!("{}: a symlink cannot be kept here", from.display()));
         } else if meta.is_file() {
             total += meta.len();
             if total > COPY_CAP {
-                let _ = std::fs::remove_dir_all(&partial);
                 return Err("ignored files over the size cap".into());
             }
             std::fs::copy(&from, &to).map_err(|e| format!("{}: {e}", from.display()))?;
-            copied += 1;
         }
     }
-    let _ = std::fs::remove_dir_all(dest);
-    std::fs::rename(&partial, dest).map_err(|e| format!("{}: {e}", dest.display()))?;
-    Ok(copied)
+    Ok(())
 }
 
 /// Deletes the untracked generated `AGENTS.md` / `CLAUDE.md` at the root:
@@ -247,7 +309,33 @@ fn drop_generated(runner: &dyn Runner, wt: &Worktree) {
     }
 }
 
-fn cheap_recheck(runner: &dyn Runner, wt: &Worktree, head: &str) -> Option<Verdict> {
+/// The keep dir, readable by its owner only: it holds `.env` files.
+fn private_dir(dir: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+            .map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    Ok(())
+}
+
+/// The gates that can change during the copy, looked at again: a claim or
+/// launch taken since the pass began, a process, a dirty tree, HEAD, the
+/// reflog age, and ignored files written after the copy.
+fn cheap_recheck(
+    request: &Request<'_>,
+    runner: &dyn Runner,
+    wt: &Worktree,
+    branch: &str,
+    head: &str,
+    copied: &[(PathBuf, u64, f64)],
+) -> Option<Verdict> {
+    let id = branch.rsplit('/').next().unwrap_or_default();
+    if !(request.still_candidate)(id) {
+        return Some(Verdict::Kept("claimed or launched during the pass".into()));
+    }
     let fresh = match busy_pids(runner, &wt.path) {
         Ok(fresh) => fresh,
         Err(why) => return Some(Verdict::Unknown(why)),
@@ -255,10 +343,20 @@ fn cheap_recheck(runner: &dyn Runner, wt: &Worktree, head: &str) -> Option<Verdi
     if let Some(verdict) = common_gates(runner, wt, &fresh) {
         return Some(verdict);
     }
+    if let Some(verdict) = head_idle(wt, request.now) {
+        return Some(verdict);
+    }
     match head_of(runner, wt) {
-        Ok(now) if now == head => None,
-        Ok(_) => Some(Verdict::Kept("HEAD moved before the removal".into())),
-        Err(verdict) => Some(verdict),
+        Ok(now) if now == head => {}
+        Ok(_) => return Some(Verdict::Kept("HEAD moved before the removal".into())),
+        Err(verdict) => return Some(verdict),
+    }
+    match ignored_files(runner, wt) {
+        Ok(again) if again == copied => None,
+        Ok(_) => Some(Verdict::Kept(
+            "ignored files changed during the copy".into(),
+        )),
+        Err(cause) => Some(Verdict::Unknown(cause)),
     }
 }
 
@@ -298,10 +396,14 @@ fn decide(
         branch.replace('/', "_"),
         head.chars().take(8).collect::<String>()
     );
-    if let Err(cause) = copy_ignored(runner, wt, &request.keep_dir.join(name)) {
+    if let Err(cause) = private_dir(request.keep_dir) {
         return Verdict::Kept(format!("copy failed: {cause}"));
     }
-    if let Some(verdict) = cheap_recheck(runner, wt, &head) {
+    let copied = match copy_ignored(runner, wt, &request.keep_dir.join(name)) {
+        Ok(copied) => copied,
+        Err(cause) => return Verdict::Kept(format!("copy failed: {cause}")),
+    };
+    if let Some(verdict) = cheap_recheck(request, runner, wt, branch, &head, &copied) {
         return verdict;
     }
     drop_generated(runner, wt);
@@ -397,8 +499,15 @@ pub fn lossless(request: &Request<'_>, runner: &dyn Runner) -> Reaped {
             FETCH_WALL,
         ) {
             Ok(out) if out.code == 0 => {}
-            Ok(_) | Err(_) => {
-                reaped.entries = keep_all(Verdict::Unknown, "fetch failed");
+            Ok(out) => {
+                reaped.entries = keep_all(
+                    Verdict::Unknown,
+                    &format!("fetch failed: exit {}", out.code),
+                );
+                return reaped;
+            }
+            Err(cause) => {
+                reaped.entries = keep_all(Verdict::Unknown, &format!("fetch failed: {cause}"));
                 return reaped;
             }
         }

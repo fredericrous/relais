@@ -8,6 +8,9 @@ struct Stub {
     busy: bool,
     lsof_fails: bool,
     fetch_fails: bool,
+    /// On the second `ls-files` call, write this ignored file first.
+    write_on_second_listing: Option<PathBuf>,
+    listings: std::cell::Cell<u32>,
 }
 
 impl Runner for Stub {
@@ -30,6 +33,12 @@ impl Runner for Stub {
         }
         if self.fetch_fails && args.first() == Some(&"fetch") {
             return done(1, String::new());
+        }
+        if args.first() == Some(&"ls-files") {
+            self.listings.set(self.listings.get() + 1);
+            if let (2, Some(path)) = (self.listings.get(), &self.write_on_second_listing) {
+                std::fs::write(path, "late\n").expect("late file");
+            }
         }
         Real.run(program, args, cwd, wall)
     }
@@ -74,6 +83,17 @@ fn now() -> f64 {
 }
 
 fn pass(fx: &Fx, cands: &[&str], effects: Effects, at: f64, stub: &Stub) -> Reaped {
+    pass_with(fx, cands, effects, at, stub, &|_| true)
+}
+
+fn pass_with(
+    fx: &Fx,
+    cands: &[&str],
+    effects: Effects,
+    at: f64,
+    stub: &Stub,
+    still: &dyn Fn(&str) -> bool,
+) -> Reaped {
     let cands = ids(cands);
     lossless(
         &Request {
@@ -88,6 +108,7 @@ fn pass(fx: &Fx, cands: &[&str], effects: Effects, at: f64, stub: &Stub) -> Reap
             sweep_running: false,
             projects_dir: Some(&fx.projects),
             now: at,
+            still_candidate: still,
         },
         stub,
     )
@@ -273,4 +294,75 @@ fn an_opted_out_worktree_is_kept() {
     let done = pass(&f, &["t1"], Effects::Write, idle(), &Stub::default());
     assert_eq!(done.removed(), 0, "{:?}", done.entries);
     assert!(path.exists());
+}
+
+#[test]
+fn a_ticket_claimed_during_the_pass_is_kept() {
+    let f = fx("lossless-late-claim");
+    let path = pushed_tree(&f, "t1");
+    let done = pass_with(
+        &f,
+        &["t1"],
+        Effects::Write,
+        idle(),
+        &Stub::default(),
+        &|_| false,
+    );
+    kept_because(&done, "claimed or launched during the pass");
+    assert!(path.exists());
+}
+
+#[test]
+fn an_ignored_file_written_after_the_copy_keeps_the_worktree() {
+    let f = fx("lossless-late-file");
+    let path = pushed_tree(&f, "t1");
+    std::fs::write(path.join(".gitignore"), ".env\n.late\n").expect("ignore");
+    sh(&path, &["add", ".gitignore"]);
+    sh(&path, &["commit", "-m", "ignore"]);
+    sh(&path, &["push", "origin", "HEAD:refs/heads/prog/p/t1"]);
+    std::fs::write(path.join(".env"), "A=1\n").expect("env");
+    let stub = Stub {
+        write_on_second_listing: Some(path.join(".late")),
+        ..Stub::default()
+    };
+    let done = pass(&f, &["t1"], Effects::Write, idle(), &stub);
+    kept_because(&done, "ignored files changed during the copy");
+    assert!(path.exists());
+}
+
+#[test]
+fn a_locked_worktree_is_kept() {
+    let f = fx("lossless-locked");
+    let path = pushed_tree(&f, "t1");
+    sh(
+        &f.w.clone,
+        &["worktree", "lock", path.to_str().expect("utf8")],
+    );
+    let done = pass(&f, &["t1"], Effects::Write, idle(), &Stub::default());
+    kept_because(&done, "locked");
+    assert!(path.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unreadable_ignored_file_fails_the_copy_and_keeps_the_worktree() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fx("lossless-copy-fails");
+    let path = pushed_tree(&f, "t1");
+    std::fs::write(path.join(".gitignore"), ".env\n").expect("ignore");
+    sh(&path, &["add", ".gitignore"]);
+    sh(&path, &["commit", "-m", "ignore"]);
+    sh(&path, &["push", "origin", "HEAD:refs/heads/prog/p/t1"]);
+    let env = path.join(".env");
+    std::fs::write(&env, "A=1\n").expect("env");
+    std::fs::set_permissions(&env, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+    let done = pass(&f, &["t1"], Effects::Write, idle(), &Stub::default());
+    std::fs::set_permissions(&env, std::fs::Permissions::from_mode(0o600)).expect("chmod back");
+    kept_because(&done, "copy failed");
+    assert!(path.exists());
+}
+
+#[test]
+fn the_transcript_directory_name_replaces_every_non_alphanumeric() {
+    assert_eq!(encoded(Path::new("/a_b/c.d e")), "-a-b-c-d-e");
 }
