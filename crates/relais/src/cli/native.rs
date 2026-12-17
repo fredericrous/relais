@@ -1196,6 +1196,8 @@ fn session_state_command(
         cwd: cwd.or(identity.as_ref().and_then(|found| found.cwd.as_deref())),
         entrypoint,
         tty,
+        name: identity.as_ref().and_then(|found| found.name.as_deref()),
+        name_since: identity.as_ref().and_then(|found| found.name_since),
     };
     match session_state::append(&state_dir, session, &line, now) {
         Ok(()) => Ok(CliOutcome::Accepted),

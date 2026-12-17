@@ -325,6 +325,8 @@ mod tests {
             cwd: Some("/w".into()),
             entrypoint: entrypoint.map(str::to_string),
             tty: None,
+            name: None,
+            name_since: None,
         }
     }
 

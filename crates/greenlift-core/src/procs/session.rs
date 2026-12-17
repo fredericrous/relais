@@ -25,6 +25,10 @@ pub struct HostEntry {
     pub cwd: Option<PathBuf>,
     /// How the session was started (`cli`, `sdk-cli`...), when the file names it.
     pub entrypoint: Option<String>,
+    /// The name the session answers to (`/rename`, `--name`), when it has one.
+    pub name: Option<String>,
+    /// When the name was set, in unix milliseconds, as the file records it.
+    pub name_since: Option<i64>,
 }
 
 /// The registry as read.
@@ -100,6 +104,14 @@ fn parse_entry(text: &str) -> Option<HostEntry> {
             .get("entrypoint")
             .and_then(serde_json::Value::as_str)
             .map(str::to_owned),
+        name: registry_file
+            .get("name")
+            .and_then(serde_json::Value::as_str)
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned),
+        name_since: registry_file
+            .get("nameSince")
+            .and_then(serde_json::Value::as_i64),
     })
 }
 
@@ -234,6 +246,8 @@ mod tests {
             pid,
             cwd: None,
             entrypoint: None,
+            name: None,
+            name_since: None,
         };
         let registry = Registry {
             entries: vec![entry(S, 10), entry(S, 11), entry("other", 12)],
@@ -278,6 +292,8 @@ mod tests {
                     pid: 10,
                     cwd: Some(PathBuf::from("/w")),
                     entrypoint: None,
+                    name: None,
+                    name_since: None,
                 }],
                 complete: true
             }

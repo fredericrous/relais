@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -56,3 +56,12 @@ ended session is refused or warned about, with the end time, before it goes?
   read the board owner, or ask the person.
 - A piloted check: start a session, name it, end it, then show the lookup
   and the hook answering before a send.
+
+## Resolution
+
+gist: each session state line now carries the session's name, and `relais find-session <name>` finds it, ended or not.
+
+- Recording: `name` and `nameSince` are read from the registry while the session lives and written in every state line (the name cut at 500 bytes); an `ended` line, written after the registry file is gone, inherits both from the previous line. A rename is a new line's name.
+- Lookup: `relais find-session <name> [--json]` prints one tab-separated line per match (name, session id, state, RFC 3339 UTC end time for an ended one), a session not ended first, then the newest; exit 10 with empty stdout when no state file carries the name. Sessions that ended before this ships carry no name and are not found: a miss does not prove a session never ended.
+- Plan: `docs/plans/2026-12-17-ended-session-findable-by-name.md`. Piloted in `crates/relais/tests/find_session.rs`.
+- Not done here, and still open: items 3 and 4 of "Answer looks like" (a `SendMessage` refusal naming the end time, and the piloted check of it) belong to greenbelay, which has the `PreToolUse` hook and the `work-overlap` board. Follow-up for the fold: a ticket in greenbelay's programme, or follow-ups, to call `relais find-session --json <to>` before a `SendMessage` and read `ended` in `work-overlap`.
