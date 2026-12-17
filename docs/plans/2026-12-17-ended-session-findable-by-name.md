@@ -47,16 +47,16 @@ and 4 stay open until it lands.
    (distinct from `relais programme session`) prints one tab-separated line per
    match (tab, newline and CR in a name escaped as `\t`, `\n`, `\r`), `name`, full session id, state, and an RFC 3339 UTC time (the repo's existing time helper, no new crate) for an
    `ended` one; `--json` prints one object per line with keys `name`, `id`,
-   `state`, `ended_at`. Exit 0 when found; 1 when no record carries the name,
+   `state`, `ended_at`. Exit 0 when found; 10 (`UnknownRun`, the repo's "not on record") when no record carries the name,
    with stdout empty and stderr naming the state dir; more than one session
-   adds a stderr note. Inheriting reads the previous line then appends with no lock, so two hooks racing at exit can lose the name (as `sticky_tty` documents); exit 1 can be a false miss. Sessions that ended before this ships carry no name and
-   are not backfilled: exit 1 does not prove a session never ended.
+   adds a stderr note. Inheriting reads the previous line then appends with no lock, so two hooks racing at exit can lose the name (as `sticky_tty` documents); a miss can be false. Sessions that ended before this ships carry no name and
+   are not backfilled: a miss does not prove a session never ended.
 5. Tests: a line carries the name; an `ended` line with no registry keeps it,
    and with no previous line writes none; a long name is cut at a character
    boundary and the line stays in the tail; `find_by_name` picks a live session
    over an older ended one of the same name, breaks a same-second tie stably,
    skips a truncated last line, finds a name with `/`, keeps a name holding a tab and a newline on one escaped line, and over 500 state files
-   reads at most `TAIL_BYTES` per file (no timing assertion); the CLI prints the end time, exits 1 on a miss, and
+   reads at most `TAIL_BYTES` per file (no timing assertion); the CLI prints the end time, exits 10 on a miss, and
    `--json` parses.
 
 ## Verification
@@ -64,8 +64,16 @@ and 4 stay open until it lands.
 - Check: a registry file with name `foo`, then `relais native session-state`
   working and ended against a temp state dir; `relais find-session foo` prints
   the session and `ended` with its time, exit 0; `relais find-session nope`
-  exits 1.
+  exits 10.
 - `cargo test -p greenlift-programme session_state` and the `relais` CLI test: the tests listed in step 5 pass, 0 failed.
+
+## Outcome
+
+- `crates/relais/tests/find_session.rs` (registry name `follow-ups/held`, hook
+  `working`, registry file removed, hook `ended`): `find-session` printed the
+  session as `ended` with a `…Z` time, `--json` parsed, `nope` exited 10 with
+  empty stdout. Passed.
+- `cargo test -p greenlift-programme session_state`: passed.
 
 ## Non-goals
 
@@ -76,4 +84,4 @@ The greenbelay `PreToolUse` hook on `SendMessage` and `work-overlap` reading
 
 - relais: backend, lang:rust, unix, architect (the `name`/`nameSince` state-line keys are a schema the greenbelay follow-up reads; tui left out: one non-interactive subcommand)
 
-<!-- panel: repos=relais reviewers=backend,rust,unix,tui,architect,po body-sha=0f5db0ea91cb -->
+<!-- panel: repos=relais reviewers=backend,rust,unix,tui,architect,po body-sha=5b53649a3ba5 -->

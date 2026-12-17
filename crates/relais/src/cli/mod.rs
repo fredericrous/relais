@@ -203,6 +203,22 @@ pub(crate) enum Command {
         #[command(subcommand)]
         cmd: NativeCommand,
     },
+    /// Find sessions by the name they answer to, ended ones included
+    /// (fleet-orchestrator t54): the state files keep each session's name
+    /// after Claude Code's registry file is gone. One tab-separated line per
+    /// match (name, session id, state, and an RFC 3339 UTC time for an ended
+    /// one), a live session before an ended one, then the newest; `--json`
+    /// prints one object per line. Exit 10 when no state file carries the
+    /// name (a session that ended before names were recorded is not found),
+    /// with stdout empty
+    FindSession {
+        /// The session's name, for example `follow-ups/held`; after `--` when
+        /// it starts with a dash
+        name: String,
+        /// One JSON object per match: `name`, `id`, `state`, `ended_at`
+        #[arg(long)]
+        json: bool,
+    },
     /// Show recent runs, or one run's current state
     Status { run_id: Option<String> },
     /// Explain one run: route reasons, transitions, costs, decisions
@@ -2099,6 +2115,7 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
             run_command(source, revise.as_deref(), &origin, workspace.as_deref())
         }
         Command::Native { cmd } => native_command(cmd),
+        Command::FindSession { name, json } => native::find_session_command(&name, json),
         Command::Quiet { cmd } => quiet_command(cmd),
         Command::Trust { cmd } => {
             let json = match &cmd {

@@ -23,6 +23,10 @@ const TAIL_BYTES: u64 = 4096;
 /// line stays well under [`TAIL_BYTES`], so the tail always holds it whole.
 const CWD_BYTES: usize = 1000;
 
+/// The most of a session name a line records: a line stays well under
+/// [`TAIL_BYTES`] with it.
+const NAME_BYTES: usize = 500;
+
 /// The most of a wait kind a line records.
 const KIND_BYTES: usize = 200;
 
@@ -148,6 +152,12 @@ pub struct HookLine<'a> {
     /// attached) or could not be read. Only a live process shows it, so the
     /// line keeps it for the tick to read once the process is gone.
     pub tty: Option<bool>,
+    /// The session's name, and when it was set (unix milliseconds), as the
+    /// registry names them while the session lives. An `ended` line takes
+    /// both from the previous line when no registry entry was read, so the
+    /// name outlives the registry file.
+    pub name: Option<&'a str>,
+    pub name_since: Option<i64>,
 }
 
 /// Whether `session` is a session id, checked before any lookup so a usage
@@ -189,6 +199,17 @@ pub fn append(
         proc_start.as_deref(),
         line.tty,
     );
+    // A live registry entry decides the name (a rename, or none); only
+    // when none was read does the previous line's name carry over, the two
+    // fields together.
+    let previous = last_record(state_dir, session);
+    let (name, name_since) = if line.pid.is_some() {
+        (line.name.map(str::to_owned), line.name_since)
+    } else {
+        previous
+            .as_ref()
+            .map_or((None, None), |last| (last.name.clone(), last.name_since))
+    };
     let record = json!({
         "at": now,
         "state": line.state.as_str(),
@@ -198,6 +219,8 @@ pub fn append(
         "cwd": line.cwd.map(|cwd| truncated(cwd, CWD_BYTES)),
         "entrypoint": line.entrypoint,
         "tty": tty,
+        "name": name.as_deref().map(|name| truncated(name, NAME_BYTES)),
+        "nameSince": name_since,
     });
     let io_error = |source: std::io::Error| AppendError::Io {
         path: path.clone(),
@@ -293,6 +316,10 @@ pub struct Record {
     /// What the line recorded of the process's terminal; `None` for a line
     /// written before t31, or with no answer.
     pub tty: Option<bool>,
+    /// The session's name and when it was set (unix milliseconds); `None`
+    /// for a line written before t54, or for an unnamed session.
+    pub name: Option<String>,
+    pub name_since: Option<i64>,
 }
 
 impl Record {
@@ -328,7 +355,50 @@ pub fn last_record(state_dir: &Path, session: &str) -> Option<Record> {
         cwd: text("cwd"),
         entrypoint: text("entrypoint"),
         tty: line.get("tty").and_then(Value::as_bool),
+        name: text("name"),
+        name_since: line.get("nameSince").and_then(Value::as_i64),
     })
+}
+
+/// A session that carries a name, as its state file's last line says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Named {
+    pub session: String,
+    pub record: Record,
+}
+
+/// Every session whose last line names `name`: a session not ended first,
+/// then the newest `at`, then the later `nameSince`, then the higher session
+/// id, so the order is the same on every run. A file that is not a session's,
+/// cannot be read or has no complete last line is skipped. The scan reads one
+/// short tail per file and the files are not pruned, so its cost grows with
+/// the sessions ever run.
+pub fn find_by_name(state_dir: &Path, name: &str) -> Vec<Named> {
+    let Ok(entries) = std::fs::read_dir(dir(state_dir)) else {
+        return Vec::new();
+    };
+    let mut found: Vec<Named> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let file_name = entry.file_name();
+            let session = file_name
+                .to_str()?
+                .strip_suffix(".state")
+                .filter(|stem| is_uuid(stem))?
+                .to_owned();
+            let record = last_record(state_dir, &session)?;
+            (record.name.as_deref() == Some(name)).then_some(Named { session, record })
+        })
+        .collect();
+    found.sort_by(|a, b| {
+        let ended = |named: &Named| named.record.state == "ended";
+        ended(a)
+            .cmp(&ended(b))
+            .then(b.record.at.cmp(&a.record.at))
+            .then(b.record.name_since.cmp(&a.record.name_since))
+            .then(b.session.cmp(&a.session))
+    });
+    found
 }
 
 /// The sessions with a state file in `state_dir` written at or after
@@ -418,6 +488,8 @@ pub struct RegistryIdentity {
     pub pid: u32,
     pub cwd: Option<String>,
     pub entrypoint: Option<String>,
+    pub name: Option<String>,
+    pub name_since: Option<i64>,
 }
 
 /// The identity of the live process the registry in `registry_dir` names for
@@ -441,6 +513,8 @@ pub fn registry_identity(
             .as_ref()
             .map(|cwd| cwd.to_string_lossy().into_owned()),
         entrypoint: entry.entrypoint.clone(),
+        name: entry.name.clone(),
+        name_since: entry.name_since,
     })
 }
 
@@ -465,6 +539,8 @@ mod tests {
                 cwd: Some("/w"),
                 entrypoint: Some("cli"),
                 tty: None,
+                name: None,
+                name_since: None,
             },
             1,
         )
@@ -482,6 +558,8 @@ mod tests {
                 cwd: Some("/w"),
                 entrypoint: Some("sdk-cli"),
                 tty,
+                name: None,
+                name_since: None,
             },
             1,
         )
@@ -537,6 +615,8 @@ mod tests {
             cwd: None,
             entrypoint: Some("sdk-cli".into()),
             tty,
+            name: None,
+            name_since: None,
         };
         let had = record(7, "1.0", Some(true));
         assert_eq!(
@@ -696,6 +776,8 @@ mod tests {
                 cwd: Some(&long_cwd),
                 entrypoint: Some("cli"),
                 tty: None,
+                name: None,
+                name_since: None,
             },
             1,
         )
@@ -734,6 +816,8 @@ mod tests {
                 pid: 7,
                 cwd: Some("/w".into()),
                 entrypoint: Some("cli".into()),
+                name: None,
+                name_since: None,
             })
         );
         assert_eq!(
@@ -764,6 +848,8 @@ mod tests {
             cwd: None,
             entrypoint: None,
             tty: None,
+            name: None,
+            name_since: None,
         };
         assert!(append(&state_dir, "../x", &line, 1).is_err());
         assert!(!dir(&state_dir).exists());
