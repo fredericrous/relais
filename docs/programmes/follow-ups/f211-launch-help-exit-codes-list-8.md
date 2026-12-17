@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -25,3 +25,9 @@ Check `claim --help` for the same gap.
 
 The exit-code list of `launch --help` (and of `claim --help` if it has one)
 names exit 8, with the test pinning it.
+
+## Resolution
+
+gist: `launch --help` now ends its exit list with `8 when the map is tick-driven and this is not a drive pass`; `claim --help` has no exit list, so it needed no change.
+
+The `launch` test pins the tail (whitespace collapsed, since clap re-wraps). The test was run red on the old help first. Plan: `docs/plans/2026-12-17-launch-help-exit-8.md`.
