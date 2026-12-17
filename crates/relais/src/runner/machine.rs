@@ -1030,6 +1030,7 @@ mod tests {
             assert_eq!(d.detail["suspended_ms"], suspended_ms);
             detail
         };
+        assert!(detail(SUSPEND_THRESHOLD_MS).contains("host suspended 1 min"));
         assert!(detail(38 * 60_000).contains("host suspended 38 min"));
         assert!(!detail(0).contains("suspended"));
         assert!(!detail(SUSPEND_THRESHOLD_MS - 1).contains("suspended"));
@@ -1410,7 +1411,11 @@ mod tests {
                 BudgetCause::Admission,
                 None,
             ),
-            (Limit::Total { suspended_ms: 0 }, BudgetCause::Total, None),
+            (
+                Limit::Total { suspended_ms: 0 },
+                BudgetCause::Total,
+                Some("the total time for the run is exhausted"),
+            ),
             (
                 Limit::RepairFloor {
                     kind: FloorKind::Repair,
