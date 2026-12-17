@@ -433,6 +433,21 @@ fn select(request: &Request<'_>, listed: &[Worktree]) -> Vec<(String, Worktree)>
         .collect()
 }
 
+/// The reap lock a live pass holds; `Err` is the note that ends the pass.
+fn take_lock(request: &Request<'_>) -> Result<Option<greenlift_core::procs::LockFile>, String> {
+    if request.effects == Effects::DryRun {
+        return Ok(None);
+    }
+    std::fs::create_dir_all(request.lock_dir)
+        .map_err(|cause| format!("UNKNOWN: {}: {cause}", request.lock_dir.display()))?;
+    match greenlift_core::procs::LockFile::try_acquire_private(&request.lock_dir.join("reap.lock"))
+    {
+        Ok(Some(lock)) => Ok(Some(lock)),
+        Ok(None) => Err("reap busy".into()),
+        Err(cause) => Err(format!("UNKNOWN: reap.lock: {cause}")),
+    }
+}
+
 /// Removes the candidates' worktrees that pass every gate.
 pub fn lossless(request: &Request<'_>, runner: &dyn Runner) -> Reaped {
     let mut reaped = Reaped::default();
@@ -469,26 +484,11 @@ pub fn lossless(request: &Request<'_>, runner: &dyn Runner) -> Reaped {
         reaped.entries = keep_all(Verdict::Kept, "sweep running");
         return reaped;
     }
-    let _lock = match request.effects {
-        Effects::DryRun => None,
-        Effects::Write => {
-            if let Err(cause) = std::fs::create_dir_all(request.lock_dir) {
-                reaped.note = Some(format!("UNKNOWN: {}: {cause}", request.lock_dir.display()));
-                return reaped;
-            }
-            match greenlift_core::procs::LockFile::try_acquire_private(
-                &request.lock_dir.join("reap.lock"),
-            ) {
-                Ok(Some(lock)) => Some(lock),
-                Ok(None) => {
-                    reaped.note = Some("reap busy".into());
-                    return reaped;
-                }
-                Err(cause) => {
-                    reaped.note = Some(format!("UNKNOWN: reap.lock: {cause}"));
-                    return reaped;
-                }
-            }
+    let _lock = match take_lock(request) {
+        Ok(lock) => lock,
+        Err(note) => {
+            reaped.note = Some(note);
+            return reaped;
         }
     };
     if request.effects == Effects::Write {
