@@ -663,7 +663,6 @@ impl<'a> RealHost<'a> {
     /// The aged candidates of the temp roots that pass the cheap checks,
     /// oldest first.
     fn tmp_candidates(&self, mine: u32, worktrees: &[PathBuf]) -> Vec<PathBuf> {
-        use std::os::unix::fs::MetadataExt;
         let mut seen = std::collections::BTreeSet::new();
         let mut cheap: Vec<(Option<std::time::SystemTime>, PathBuf)> = Vec::new();
         let min_age = Duration::from_secs(u64::from(TMP_MIN_AGE_DAYS) * 86_400);
@@ -688,7 +687,7 @@ impl<'a> RealHost<'a> {
                     .any(|wt| wt.starts_with(&path) || path.starts_with(wt));
                 if tmp_name_ok(&entry.file_name().to_string_lossy())
                     && (meta.is_dir() || meta.is_file())
-                    && meta.uid() == mine
+                    && file_owner(&meta) == Some(mine)
                     && aged
                     && !overlaps_worktree
                 {
@@ -706,10 +705,13 @@ impl<'a> RealHost<'a> {
     }
 
     fn tmp_entries(&self, stop: &dyn Fn() -> bool) -> Result<Plan, String> {
-        use std::os::unix::fs::MetadataExt;
-        let mine = std::fs::metadata(&self.home)
-            .map_err(|cause| format!("{}: {cause}", self.home.display()))?
-            .uid();
+        let home = std::fs::metadata(&self.home)
+            .map_err(|cause| format!("{}: {cause}", self.home.display()))?;
+        // Without a file owner (off unix) nothing in the temp roots is provably
+        // the person's own, so nothing is reclaimed from them.
+        let Some(mine) = file_owner(&home) else {
+            return Ok(Plan::default());
+        };
         let worktrees = self.registered_worktrees()?;
         let mut plan = Plan::default();
         for path in self.tmp_candidates(mine, &worktrees) {
@@ -892,6 +894,19 @@ impl Host for RealHost<'_> {
             }
         }
     }
+}
+
+/// The owner of a file, where the platform has one.
+#[cfg(unix)]
+fn file_owner(meta: &std::fs::Metadata) -> Option<u32> {
+    use std::os::unix::fs::MetadataExt;
+    Some(meta.uid())
+}
+
+/// Off unix a file has no owner to read.
+#[cfg(not(unix))]
+fn file_owner(_meta: &std::fs::Metadata) -> Option<u32> {
+    None
 }
 
 /// A tmp entry name the reclaim may consider.
