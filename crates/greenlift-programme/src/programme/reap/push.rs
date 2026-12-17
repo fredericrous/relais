@@ -129,7 +129,7 @@ pub fn push_ended(
 }
 
 /// Runs the gate in `path` and settles the marker by what origin holds.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "one gate run, every input named")]
 fn land(
     runner: &dyn Runner,
     path: &Path,
