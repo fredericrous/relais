@@ -12,7 +12,7 @@ An event run the tick starts for a ticket can now relaunch that ticket: `relais 
 
 The tick's free-space floor now defaults to 15 GiB, down from 20 GiB: on a 466 GB disk the 20 GiB floor kept every programme idle at 19–20 GiB free. `RELAIS_DISK_FLOOR_GIB` still overrides it.
 
-A hand `relais programme claim` or `launch` on an `approved` or `standing` map now exits 8 and starts nothing, because the tick drives those maps (`relais: refused: ... is driven by the tick`). To drive one by hand, set `pause` in its `map.md`, or run `relais programme drive <slug>`, which takes the same lock as the tick. A ticket session refreshing its own live claim is not refused.
+A hand `relais programme claim` or `launch` on an `approved` or `standing` map now exits 8 and starts nothing, because the tick drives those maps (`relais: refused: ... is driven by the tick`). To drive one by hand, run `relais programme drive <slug>`, which takes the same lock as the tick. Setting `pause` in the map's `map.md` stops the tick, but a paused map also refuses a hand `claim` of a new ticket, so `pause` alone does not open a hand claim. A ticket session refreshing its own live claim is not refused.
 
 ## v0.114.0
 
