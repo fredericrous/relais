@@ -1,0 +1,18 @@
+greengate-provenance-v1
+commit 7c6a36c7dabc42f8e5a6b307d5a0b5a12f26c59d
+tree 385b42b43d331b5fa9a2f8012d8b4828d56ad181
+canon 1b399225c12e42e67a1feb0d8d835341338cf09a
+patch bb182a4bca6386201a24b4886f42369c583dd88d
+plan docs/plans/2026-12-17-named-ticket-priority.md 6b617381dfda83ab19d067d5dc18755a8a40a22ab4f1c083db32e74e4d9dbbae
+review reviewed 744e29d6ae02982afa4d8b79d25c249e5ba444127a566f6c842cb31e9d97a57e
+code-review backend reviewed 744e29d6ae02982afa4d8b79d25c249e5ba444127a566f6c842cb31e9d97a57e
+code-review lang:rust reviewed 744e29d6ae02982afa4d8b79d25c249e5ba444127a566f6c842cb31e9d97a57e
+preview not-required
+producer greenbelay 6.31.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAWIG1Za76uUZExt20uw5ECeIPmJoP4vCJ7LfMAKQiHu
+USVKl8yASkQ9cKOuiaaNrQl3jrEGfrRe5l/zqMlLSSAw==
+-----END SSH SIGNATURE-----
