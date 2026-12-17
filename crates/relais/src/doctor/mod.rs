@@ -19,6 +19,7 @@ mod local_state;
 mod machine;
 mod repository;
 pub mod state_health;
+mod tick;
 mod workspace;
 
 pub use effort::{
@@ -139,6 +140,7 @@ fn machine_invalid_finding(error: &dyn std::fmt::Display) -> Finding {
 pub fn doctor(
     repo_dir: &Path,
     plugin: Result<crate::install::plugin::Installed, crate::install::plugin::PluginError>,
+    driving: &dyn Fn() -> bool,
 ) -> DoctorReport {
     // No home directory is a fact about the machine, not a doctor
     // failure: every finding that needs one reports its own absence, and
@@ -339,6 +341,17 @@ pub fn doctor(
     ));
     findings.push(local_state::strays_finding_on_disk());
     findings.push(local_state::coordinator_finding());
+    findings.push(tick::tick_finding(
+        paths::state_dir()
+            .ok()
+            .map(|state| greenlift_programme::programme::watch::resume::watch_dir(&state))
+            .as_deref(),
+        std::time::SystemTime::now(),
+        paths::state_dir().is_ok_and(|state| {
+            greenlift_programme::programme::orchestrator::stopped(&state).is_some()
+        }),
+        driving,
+    ));
     findings.push(plugin_finding(plugin));
     findings.push(hooks::hook_live_finding(hooks::merged_roots(
         repo_dir,

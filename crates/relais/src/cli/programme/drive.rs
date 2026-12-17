@@ -23,6 +23,7 @@ use greenlift_programme::programme::drive::{
     self, Decision, Entry, Event, EventKind, HoldClass, LaunchRow, PastRun, RunSeen, RunState,
     Store,
 };
+use greenlift_programme::programme::heartbeat;
 use greenlift_programme::programme::launch::record;
 use greenlift_programme::programme::launch::{self as session, ClaudeCode, Launch, Launcher};
 use greenlift_programme::programme::load::{self, RefHead, Source};
@@ -2687,6 +2688,21 @@ struct Eligible {
     skipped: Vec<PathBuf>,
 }
 
+/// Whether the tick has a map to drive: any eligible map under the same root
+/// `drive --all` reads. A map that cannot be read counts as none.
+pub(crate) fn driving() -> bool {
+    let Ok(state_dir) = greenlift_core::paths::state_dir() else {
+        return false;
+    };
+    let gate = greenlift_programme::programme::gitgate::Gate::for_open_files();
+    let root = match std::env::var_os("RELAIS_PROGRAMME_ROOT").filter(|value| !value.is_empty()) {
+        Some(root) => Ok(PathBuf::from(root)),
+        None => default_root(&gate),
+    };
+    root.and_then(|root| eligible(&gate, &root, &state_dir))
+        .is_ok_and(|found| !found.targets.is_empty())
+}
+
 pub(crate) fn drive_command(args: &DriveArgs<'_>) -> Result<CliOutcome, CliError> {
     let floor =
         greenlift_programme::programme::disk_floor::floor_bytes(&|name| std::env::var(name).ok())
@@ -2920,6 +2936,13 @@ pub(crate) fn tick_command(args: &TickArgs<'_>) -> Result<CliOutcome, CliError> 
     // lets the step under way finish.
     interrupt::defer().map_err(io_error)?;
     let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
+    // The heartbeat `relais doctor` reads: touched now and when the pass
+    // returns, whatever its result; a hang, a kill or a panic leaves it stale.
+    let watch_dir = greenlift_programme::programme::watch::resume::watch_dir(&state_dir);
+    let _beat = (!args.dry_run).then(|| {
+        heartbeat::touch(&watch_dir);
+        heartbeat::Guard::new(&watch_dir)
+    });
     let floor = greenlift_programme::programme::disk_floor::floor_or_default();
     let effects = Effects::from_dry_run(args.dry_run);
     let mut watched_paths = vec![state_dir.clone()];
