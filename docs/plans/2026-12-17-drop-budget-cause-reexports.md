@@ -23,7 +23,7 @@ into `greenlift-routing::route` and left re-exports in `runner::machine`,
 
 ## Code review
 
-- backend
+- relais: none — imports move, no behaviour changes
 
 ## Verification
 
