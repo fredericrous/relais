@@ -2078,6 +2078,10 @@ impl Pass<'_> {
             budget_cap: None,
             permission_mode: "bypassPermissions".to_string(),
             result_file: record::result_path(&runs_dir, &run_session),
+            grant: event
+                .ticket
+                .as_deref()
+                .map(|id| drive::grant_value(slug, id)),
         };
         match launcher.start(&launch) {
             Ok(running_run) => {

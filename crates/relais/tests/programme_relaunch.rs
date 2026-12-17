@@ -292,3 +292,97 @@ fn relaunch_stops_with_json_when_the_ticket_is_not_open() {
     assert_eq!(facts["closed"], true, "{facts}");
     assert!(!world.fake_ran());
 }
+
+impl World {
+    /// The map as the tick drives it, committed.
+    fn standing(&self) {
+        let repo = self.repo();
+        let map = repo.join("docs/programmes/p/map.md");
+        std::fs::write(&map, format!("+++\nstatus = \"standing\"\n+++\n{MAP}")).expect("map");
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-q", "-m", "standing"]);
+    }
+
+    /// `relaunch` as an event run: no pass proof, and `grant` when it has one.
+    fn relaunch_granted(&self, id: &str, grant: Option<&str>) -> Output {
+        let repo = self.repo();
+        let mut command = self.command(&[
+            "relaunch",
+            "p",
+            id,
+            "--dir",
+            repo.to_str().expect("utf8"),
+            "--session",
+            DRIVER,
+        ]);
+        command.env_remove("RELAIS_DRIVE_PASS");
+        if let Some(grant) = grant {
+            command.env("RELAIS_DRIVE_GRANT", grant);
+        }
+        command.output().expect("relais runs")
+    }
+}
+
+#[test]
+fn an_event_run_relaunches_its_ticket_on_a_standing_map() {
+    let world = World::new("relaunch-grant");
+    world.standing();
+    world.result("worked\nDONE https://example.com/pull/7", false);
+    let out = world.relaunch_granted("t2", Some("p/t2"));
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    world.wait_fake();
+    // The ticket session it started carries no grant: it cannot claim another.
+    let env = std::fs::read_to_string(world.out.join("env")).expect("env");
+    assert!(!env.contains("RELAIS_DRIVE_GRANT"), "{env}");
+    assert!(!env.contains("RELAIS_DRIVE_PASS"), "{env}");
+}
+
+#[test]
+fn a_grant_for_another_ticket_or_none_is_refused_on_a_standing_map() {
+    let world = World::new("relaunch-no-grant");
+    world.standing();
+    for grant in [None, Some("p/t1"), Some("q/t2")] {
+        let out = world.relaunch_granted("t2", grant);
+        assert_eq!(
+            out.status.code(),
+            Some(8),
+            "{grant:?}: {}",
+            text(&out.stderr)
+        );
+        assert!(
+            text(&out.stderr).contains("is driven by the tick"),
+            "{}",
+            text(&out.stderr)
+        );
+    }
+    assert!(!world.fake_ran(), "nothing may start");
+}
+
+#[test]
+fn a_grant_does_not_lift_a_pause() {
+    let world = World::new("relaunch-grant-paused");
+    let repo = world.repo();
+    let map = repo.join("docs/programmes/p/map.md");
+    std::fs::write(
+        &map,
+        format!(
+            "+++\nstatus = \"standing\"\npause = {{ reason = \"hold\", until = \"2999-01-01\" }}\n+++\n{MAP}"
+        ),
+    )
+    .expect("map");
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "paused"]);
+    let out = world.relaunch_granted("t2", Some("p/t2"));
+    assert_eq!(out.status.code(), Some(8), "{}", text(&out.stderr));
+    assert!(!world.fake_ran(), "nothing may start");
+}
+
+#[test]
+fn a_grant_does_not_steal_a_live_claim() {
+    let world = World::new("relaunch-grant-held");
+    world.claim("t2", "sess-other");
+    world.standing();
+    let out = world.relaunch_granted("t2", Some("p/t2"));
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    assert!(!world.fake_ran(), "nothing may start");
+}

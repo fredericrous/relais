@@ -9,7 +9,7 @@ plan-id: p-01MA22B9ZCP8PW9FR1JE9PA7HB
 
 ## Review panel
 
-pending
+Backend and rust seats ran (small env-var change; other seats skipped): both approve-with-changes, accepted: observable checks, help text, shared helper, extra negative tests.
 
 ## Goal
 
@@ -25,7 +25,7 @@ on an event run whose event names a ticket, and nowhere else. `claim` and
 `launch` accept the tick-driven check when the grant equals the ticket they
 are asked for. A ticket session never carries a grant (stripped, then set
 only for event runs), so it still cannot claim another ticket. The pause,
-kill-switch and live-claim refusals are untouched.
+kill-switch and live-claim refusals are untouched. Like `RELAIS_DRIVE_PASS`, the grant guards against accidents, not a hostile shell. A slug is a directory name and an id a file stem, so `<slug>/<id>` is unambiguous.
 
 ## Steps
 
@@ -37,17 +37,18 @@ kill-switch and live-claim refusals are untouched.
    pass `None`; the drive's event run passes `<slug>/<id>` when the event has
    a ticket.
 3. `claim` (`cli/programme.rs`) and `launch` (`cli/programme/launch.rs`): the
-   tick-driven refusal also yields to `granted(slug, id)`.
+   tick-driven refusal also yields to `granted(slug, id)`, through one shared helper (`drive::permitted`: in a pass or granted) so the two sites cannot diverge.
 4. Tests: an event run's environment carries the grant for its ticket only,
    and a ticket session's carries none (unit, `claude_code.rs`); a parked
    ticket on a `standing` map, relaunched by a process holding the grant,
    starts the ticket session, and the same command with another ticket's
    grant, or none, exits 8 (`programme_relaunch.rs`).
-5. CHANGELOG line.
+5. Help text of `claim`, `launch` and `relaunch` (`crates/relais/src/cli/mod.rs`) mentions the grant; the help assertion in `programme_claims.rs` keeps passing.
+6. CHANGELOG line.
 
 ## Verification
 
-`cargo test -p relais --test programme_relaunch`, `cargo test -p
+Also pinned: a matching grant on a paused map, or with a live claim held by another session, is still refused; the resume path strips the grant; an event with no ticket gets no grant. Run `cargo test -p relais --test programme_relaunch`, `cargo test -p
 greenlift-programme`, then the repository's checks.
 
 ## Code review

@@ -82,6 +82,9 @@ impl ClaudeCode {
             Some(cap) => command.env(crate::programme::budget::CAP_ENV, cap),
             None => command.env_remove(crate::programme::budget::CAP_ENV),
         };
+        if let Some(grant) = &launch.grant {
+            command.env(crate::programme::drive::GRANT_ENV, grant);
+        }
         command
             .env("RELAIS_SESSION_ID", &launch.session)
             .env(DRIVER_ENV, &launch.driver)
@@ -391,6 +394,7 @@ fn strip_inherited(mut command: Command) -> Command {
         }
     }
     command.env_remove(crate::programme::drive::PASS_ENV);
+    command.env_remove(crate::programme::drive::GRANT_ENV);
     command
 }
 
@@ -434,6 +438,7 @@ mod tests {
             budget_cap: None,
             permission_mode: "auto".into(),
             result_file: PathBuf::from("/tmp/s-1.json"),
+            grant: None,
         };
         let launched = ClaudeCode::with_environment(&launch, Command::new("claude"));
         #[cfg(unix)]
@@ -450,6 +455,37 @@ mod tests {
                 removed,
                 "RELAIS_DRIVE_PASS must be removed from the session"
             );
+            let grant_removed = command
+                .get_envs()
+                .any(|(name, value)| name == crate::programme::drive::GRANT_ENV && value.is_none());
+            assert!(grant_removed, "RELAIS_DRIVE_GRANT must be removed");
         }
+    }
+
+    #[test]
+    fn an_event_run_carries_its_grant_and_a_ticket_session_none() {
+        let mut launch = Launch {
+            session: "s-1".into(),
+            driver: "d-1".into(),
+            name: "p/ended".into(),
+            cwd: PathBuf::from("/tmp"),
+            brief: String::new(),
+            model: None,
+            budget_cap: None,
+            permission_mode: "auto".into(),
+            result_file: PathBuf::from("/tmp/s-1.json"),
+            grant: Some("p/t1".into()),
+        };
+        let granted = ClaudeCode::with_environment(&launch, Command::new("claude"));
+        let value = granted
+            .get_envs()
+            .find(|(name, _)| *name == crate::programme::drive::GRANT_ENV)
+            .and_then(|(_, value)| value);
+        assert_eq!(value, Some(std::ffi::OsStr::new("p/t1")));
+        launch.grant = None;
+        let plain = ClaudeCode::with_environment(&launch, Command::new("claude"));
+        assert!(plain
+            .get_envs()
+            .any(|(name, value)| name == crate::programme::drive::GRANT_ENV && value.is_none()));
     }
 }

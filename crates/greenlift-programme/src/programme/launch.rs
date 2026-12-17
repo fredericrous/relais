@@ -187,6 +187,9 @@ pub struct Launch {
     pub permission_mode: String,
     /// Where the session's result is written.
     pub result_file: PathBuf,
+    /// `<slug>/<id>` an event run may claim and launch on a map the tick
+    /// drives (f210); `None` for a ticket session and every other launch.
+    pub grant: Option<String>,
 }
 
 /// How a session ended: its exit code, or 128 plus the signal that killed
