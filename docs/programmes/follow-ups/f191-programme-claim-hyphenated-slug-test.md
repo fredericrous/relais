@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -22,3 +22,7 @@ claims and reads the frontier on a `prog/<hyphen-slug>/<hyphen-id>` branch.
 ## Answer looks like
 
 A test whose slug and id both contain a hyphen, failing if either is split.
+
+## Resolution
+
+gist: `a_hyphenated_slug_and_ticket_id_are_read_whole` pins `follow-ups` and `f248-some-slug` through `branch_plan` and `ref_heads`; a prefix id or slug matches nothing (#1143).
