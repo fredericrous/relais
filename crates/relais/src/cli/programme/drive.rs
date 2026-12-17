@@ -27,7 +27,7 @@ use greenlift_programme::programme::launch::record;
 use greenlift_programme::programme::launch::{self as session, ClaudeCode, Launch, Launcher};
 use greenlift_programme::programme::load::{self, RefHead, Source};
 use greenlift_programme::programme::model::{MapDoc, MapStatus, Status};
-use greenlift_programme::programme::reap::{self, give_back};
+use greenlift_programme::programme::reap::{self, give_back, push};
 use greenlift_programme::programme::sweep_spawn::Cadence;
 use greenlift_programme::programme::worktree_budget;
 use greenlift_programme::programme::Effects;
@@ -807,6 +807,7 @@ impl Pass<'_> {
         self.promote_executed()?;
         self.read_drift()?;
         self.read_launches()?;
+        self.push_ended_branches();
         self.read_stranded();
         self.reap_closed(repo_dir);
         self.measure_and_give_back(repo_dir);
@@ -902,6 +903,12 @@ impl Pass<'_> {
         let reapable: BTreeSet<String> = self.closed.difference(&self.running).cloned().collect();
         if reapable.is_empty() {
             return;
+        }
+        if !self.dry_run {
+            let markers = self.push_markers();
+            for id in &reapable {
+                push::clear_marker(&markers, id);
+            }
         }
         let effects = Effects::from_dry_run(self.dry_run);
         let reaped = super::reap::reap_step(
@@ -1038,6 +1045,77 @@ impl Pass<'_> {
             self.report.failures += 1;
         }
         self.record_footprints(&done.measures);
+    }
+
+    fn push_markers(&self) -> PathBuf {
+        greenlift_programme::programme::orchestrator::dir(&self.state_dir).join("push-failed")
+    }
+
+    /// f208: a session that ended with no report cannot push for itself, so
+    /// the pass pushes the branch of each open ticket whose launch ended and
+    /// that has no session at work, before anything else reads the map. One
+    /// attempt a pass bounds the gate time; a ticket the marker holds back,
+    /// or with nothing to push, does not count against it.
+    fn push_ended_branches(&mut self) {
+        self.push_ended_with(&reap::Real, push::WALL);
+    }
+
+    fn push_ended_with(&mut self, runner: &dyn reap::Runner, wall: std::time::Duration) {
+        if self.dry_run {
+            return;
+        }
+        let tickets: BTreeSet<String> = self
+            .ended
+            .iter()
+            .map(|one| one.ticket.clone())
+            .filter(|ticket| !self.running.contains(ticket))
+            .collect();
+        let markers = self.push_markers();
+        for ticket in tickets {
+            if (self.interrupted)() {
+                return;
+            }
+            let pushed = push::push_ended(
+                runner,
+                &self.disk.repo_dir,
+                self.slug,
+                &ticket,
+                &markers,
+                self.now,
+                wall,
+            );
+            let at = greenlift_programme::programme::orchestrator::now_rfc3339();
+            let (line, say) = match pushed {
+                push::Pushed::Nothing => continue,
+                push::Pushed::Pushed { head } => {
+                    let short: String = head.chars().take(7).collect();
+                    (
+                        json!({"at": at, "kind": "pushed", "programme": self.slug,
+                            "ticket": ticket, "head": head}),
+                        format!("pushed {ticket} {short}"),
+                    )
+                }
+                push::Pushed::Failed { head, reason } => {
+                    let said = format!(
+                        "held, push failed: {ticket}: {}",
+                        push::first_line(&reason, 100)
+                    );
+                    eprintln!("relais: {}: {said}", self.slug);
+                    (
+                        json!({"at": at, "kind": "push_failed", "programme": self.slug,
+                            "ticket": ticket, "head": head, "reason": reason}),
+                        said,
+                    )
+                }
+            };
+            if let Err(error) =
+                greenlift_programme::programme::orchestrator::append_json(&self.state_dir, &line)
+            {
+                self.warn(format!("could not append the push event: {error}"));
+            }
+            self.report.say(say);
+            return;
+        }
     }
 
     /// A step that failed without ending the pass: said on stdout with the
@@ -3709,6 +3787,157 @@ mod tests {
                 .lines
                 .iter()
                 .any(|line| line.starts_with("worktree budget: happier allows 1 more")),
+            "{:?}",
+            report.lines
+        );
+    }
+
+    /// Real git and lsof; the push gate is `env GIT_TERMINAL_PROMPT=0 greengate
+    /// land ...`, stood in for by a push of HEAD.
+    struct PushingGate;
+
+    impl reap::Runner for PushingGate {
+        fn run(
+            &self,
+            program: &str,
+            args: &[&str],
+            cwd: &Path,
+            wall: std::time::Duration,
+        ) -> Result<reap::Out, String> {
+            if program == "lsof" {
+                return Ok(reap::Out {
+                    code: 1,
+                    stdout: String::new(),
+                    stderr: String::new(),
+                });
+            }
+            if program == "env" {
+                assert_eq!(
+                    args.get(1..),
+                    Some(&["greengate", "land", "--detach", "--json"][..])
+                );
+                git_in(cwd, &["push", "-q", "origin", "HEAD:refs/heads/prog/p/f05"]);
+                return Ok(reap::Out {
+                    code: 0,
+                    stdout: "{}".into(),
+                    stderr: String::new(),
+                });
+            }
+            reap::Real.run(program, args, cwd, wall)
+        }
+    }
+
+    #[test]
+    fn an_ended_launch_with_no_report_and_one_unpushed_commit_is_pushed_by_the_pass() {
+        let root = greenlift_core::test_support::short_temp_dir("f208-pass");
+        let origin = root.join("origin.git");
+        let repo = root.join("repo");
+        std::fs::create_dir_all(&origin).expect("origin");
+        git_in(&origin, &["init", "-q", "--bare", "-b", "main"]);
+        std::fs::create_dir_all(&repo).expect("repo");
+        git_in(&repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("a.txt"), "a\n").expect("write");
+        git_in(&repo, &["add", "a.txt"]);
+        git_in(&repo, &["commit", "-q", "-m", "a"]);
+        git_in(
+            &repo,
+            &["remote", "add", "origin", origin.to_str().expect("utf8")],
+        );
+        git_in(&repo, &["push", "-q", "origin", "main"]);
+        git_in(&repo, &["fetch", "-q", "origin"]);
+        let worktree = root.join("wt");
+        git_in(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "prog/p/f05",
+                worktree.to_str().expect("utf8"),
+                "origin/main",
+            ],
+        );
+        std::fs::write(worktree.join("b.txt"), "b\n").expect("write");
+        git_in(&worktree, &["add", "b.txt"]);
+        git_in(&worktree, &["commit", "-q", "-m", "b"]);
+        let state = root.join("state");
+        let interrupted = || false;
+        let relais = Budgeted(RefCell::new(Vec::new()));
+        let mut report = Report::default();
+        let gate = greenlift_programme::programme::gitgate::Gate::new(1);
+        let now = chrono::Utc::now().timestamp();
+        let mut pass = Pass {
+            gate: &gate,
+            repo: "relais".to_string(),
+            slug: "p",
+            dry_run: true,
+            relais: &relais,
+            interrupted: &interrupted,
+            state_dir: state.clone(),
+            own_dir: state.join("own"),
+            store_path: PathBuf::new(),
+            events: Store::default(),
+            pass_session: "pass".to_string(),
+            dir_arg: "d".to_string(),
+            now,
+            open: BTreeSet::new(),
+            titles: BTreeMap::new(),
+            closed: BTreeSet::new(),
+            status: Some(MapStatus::Approved),
+            anchored: false,
+            running: BTreeSet::new(),
+            evented: BTreeSet::new(),
+            listed: BTreeSet::new(),
+            parked: Vec::new(),
+            pending: Vec::new(),
+            ready: Vec::new(),
+            unlaunched: BTreeSet::new(),
+            over: Vec::new(),
+            done: BTreeSet::new(),
+            launched: 0,
+            disk_low: None,
+            disk: PassDisk {
+                repo_key: Some("k".into()),
+                repo_dir: repo.clone(),
+                free: Some(GB),
+                floor: 0,
+            },
+            ended: vec![EndedSession {
+                ticket: "f05".into(),
+                session: "s1".into(),
+                at: now - 60,
+            }],
+            budget: PassBudget::default(),
+            report: &mut report,
+        };
+        let wall = std::time::Duration::from_secs(60);
+        let branch = |dir: &Path| {
+            Command::new("git")
+                .args(["rev-parse", "--verify", "-q", "refs/heads/prog/p/f05"])
+                .current_dir(dir)
+                .output()
+                .expect("git runs")
+                .status
+                .success()
+        };
+        // A dry run pushes nothing and writes no marker.
+        pass.push_ended_with(&PushingGate, wall);
+        assert!(!branch(&origin));
+        pass.dry_run = false;
+        pass.push_ended_with(&PushingGate, wall);
+        assert!(branch(&origin), "the branch reads on origin");
+        let events = std::fs::read_to_string(
+            greenlift_programme::programme::orchestrator::dir(&state).join("events.jsonl"),
+        )
+        .expect("events");
+        assert!(events.contains("\"kind\":\"pushed\""), "{events}");
+        drop(pass);
+        assert!(
+            report
+                .lines
+                .iter()
+                .any(|line| line.starts_with("pushed f05 ")),
             "{:?}",
             report.lines
         );

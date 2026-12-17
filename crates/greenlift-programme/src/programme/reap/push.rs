@@ -1,0 +1,404 @@
+//! The drive pushes the branch of an ended ticket session (follow-ups f208).
+//!
+//! A session that dies, is killed, runs out of budget or ends with no report
+//! cannot push for itself, and its commits then sit on one disk: no other
+//! node can relaunch it and the worktree can never be removed. So the drive
+//! runs `greengate land --detach --json` in the worktree, no pull request.
+//!
+//! This is the only remote-mutating step of the reap family; the gates in
+//! `give_back` only read git. A failed push writes a marker holding the head
+//! and the time, so the same head waits [`RETRY_SECS`] before the gate runs
+//! again, and a new commit goes at once.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use super::{base_of, busy_pids, git, inside, Runner, PROBE_WALL};
+use crate::programme::reap::give_back::worktree_of;
+
+/// One push is bounded by this wall; the runner kills the process group.
+pub const WALL: Duration = Duration::from_secs(5 * 60);
+/// A head whose push failed is tried again after this long.
+pub const RETRY_SECS: i64 = 60 * 60;
+
+/// What one ticket's push came to.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Pushed {
+    /// Nothing to push, or not safe to: no worktree, nothing unpushed, a
+    /// process inside, a git that cannot answer, a marker still fresh.
+    Nothing,
+    /// The branch is on origin at this head.
+    Pushed { head: String },
+    /// The gate refused or timed out; the worktree stays.
+    Failed { head: String, reason: String },
+}
+
+/// Where a ticket's failure marker lives.
+pub fn marker_path(marker_dir: &Path, id: &str) -> PathBuf {
+    marker_dir.join(id)
+}
+
+fn read_marker(marker_dir: &Path, id: &str) -> Option<(String, i64)> {
+    let text = std::fs::read_to_string(marker_path(marker_dir, id)).ok()?;
+    let (head, at) = text.trim().split_once(' ')?;
+    Some((head.to_string(), at.parse().ok()?))
+}
+
+/// Written to a temp file and renamed, so a crash leaves no torn marker.
+fn write_marker(marker_dir: &Path, id: &str, head: &str, now: i64) {
+    let write = || -> std::io::Result<()> {
+        std::fs::create_dir_all(marker_dir)?;
+        let tmp = marker_dir.join(format!(".{id}.tmp"));
+        std::fs::write(&tmp, format!("{head} {now}\n"))?;
+        std::fs::rename(&tmp, marker_path(marker_dir, id))
+    };
+    // A marker that cannot be written only means the next pass tries again.
+    let _ = write();
+}
+
+/// Removes a ticket's marker (a push went through, or the ticket was reaped).
+pub fn clear_marker(marker_dir: &Path, id: &str) {
+    let _ = std::fs::remove_file(marker_path(marker_dir, id));
+}
+
+/// The first line of `text`, cut to `max` characters.
+pub fn first_line(text: &str, max: usize) -> String {
+    text.lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("")
+        .chars()
+        .take(max)
+        .collect()
+}
+
+/// Pushes the branch of `prog/<slug>/<id>` when its worktree holds commits
+/// that are on neither the base nor `origin/prog/<slug>/<id>` (as last
+/// fetched: a stale ref costs one idempotent push), and no process is inside
+/// the worktree. A dirty tree still pushes its commits; its files are left.
+pub fn push_ended(
+    runner: &dyn Runner,
+    repo_dir: &Path,
+    slug: &str,
+    id: &str,
+    marker_dir: &Path,
+    now: i64,
+    wall: Duration,
+) -> Pushed {
+    let Some(wt) = worktree_of(runner, repo_dir, slug, id) else {
+        return Pushed::Nothing;
+    };
+    let head = match git(runner, &wt.path, &["rev-parse", "HEAD"], PROBE_WALL) {
+        Ok(out) if out.code == 0 => out.stdout.trim().to_string(),
+        _ => return Pushed::Nothing,
+    };
+    let branch = format!("prog/{slug}/{id}");
+    let remote = format!("refs/remotes/origin/{branch}");
+    if let Ok(out) = git(
+        runner,
+        &wt.path,
+        &["rev-parse", "--verify", "-q", &remote],
+        PROBE_WALL,
+    ) {
+        if out.code == 0 && out.stdout.trim() == head {
+            clear_marker(marker_dir, id);
+            return Pushed::Nothing;
+        }
+    }
+    let base = base_of(runner, repo_dir);
+    let ahead = git(
+        runner,
+        &wt.path,
+        &["rev-list", "--count", &format!("{base}..HEAD")],
+        PROBE_WALL,
+    );
+    match ahead {
+        Ok(out) if out.code == 0 && out.stdout.trim() != "0" => {}
+        _ => return Pushed::Nothing,
+    }
+    if let Some((marked, at)) = read_marker(marker_dir, id) {
+        if marked == head && now - at < RETRY_SECS {
+            return Pushed::Nothing;
+        }
+    }
+    match busy_pids(runner, &wt.path) {
+        Ok(table) if inside(&table, &wt.path).is_none() => {}
+        _ => return Pushed::Nothing,
+    }
+    let ran = runner.run(
+        "env",
+        &[
+            "GIT_TERMINAL_PROMPT=0",
+            "greengate",
+            "land",
+            "--detach",
+            "--json",
+        ],
+        &wt.path,
+        wall,
+    );
+    match ran {
+        Ok(out) if out.code == 0 => {
+            clear_marker(marker_dir, id);
+            Pushed::Pushed { head }
+        }
+        Ok(out) => {
+            let reason = format!(
+                "greengate land exit {}: {}",
+                out.code,
+                if out.stderr.trim().is_empty() {
+                    out.stdout.trim()
+                } else {
+                    out.stderr.trim()
+                }
+            );
+            write_marker(marker_dir, id, &head, now);
+            Pushed::Failed { head, reason }
+        }
+        Err(cause) => {
+            // A wall or an interrupt writes no marker: the next pass tries.
+            Pushed::Failed {
+                head,
+                reason: format!("greengate land: {cause}"),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::programme::reap::{Out, Real};
+    use std::cell::Cell;
+    use std::process::Command;
+
+    fn sh(dir: &Path, args: &[&str]) -> String {
+        let out = Command::new("git")
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(["-c", "core.hooksPath=/dev/null"])
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .expect("git runs");
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    /// Real git; `env … greengate` pushes HEAD (or fails, or is a live pid).
+    struct Gate {
+        exit: i32,
+        busy: bool,
+        calls: Cell<u32>,
+    }
+
+    impl Runner for Gate {
+        fn run(
+            &self,
+            program: &str,
+            args: &[&str],
+            cwd: &Path,
+            wall: Duration,
+        ) -> Result<Out, String> {
+            let ok = |code: i32, stdout: &str, stderr: &str| {
+                Ok(Out {
+                    code,
+                    stdout: stdout.into(),
+                    stderr: stderr.into(),
+                })
+            };
+            match program {
+                "lsof" if self.busy => ok(0, &format!("p1\nn{}\n", cwd.display()), ""),
+                "lsof" => ok(1, "", ""),
+                "env" => {
+                    self.calls.set(self.calls.get() + 1);
+                    if self.exit != 0 {
+                        return ok(self.exit, "", "gate refused\nsecond line\n");
+                    }
+                    let branch = sh(cwd, &["rev-parse", "--abbrev-ref", "HEAD"]);
+                    sh(
+                        cwd,
+                        &["push", "-q", "origin", &format!("HEAD:refs/heads/{branch}")],
+                    );
+                    ok(0, "{}", "")
+                }
+                _ => Real.run(program, args, cwd, wall),
+            }
+        }
+    }
+
+    struct World {
+        _root: Box<dyn std::any::Any>,
+        repo: PathBuf,
+        origin: PathBuf,
+        wt: PathBuf,
+        markers: PathBuf,
+    }
+
+    fn world(name: &str) -> World {
+        let held = greenlift_core::test_support::short_temp_dir(name);
+        let root = held.to_path_buf();
+        let origin = root.join("origin.git");
+        let repo = root.join("repo");
+        std::fs::create_dir_all(&origin).expect("origin");
+        sh(&origin, &["init", "-q", "--bare", "-b", "main"]);
+        std::fs::create_dir_all(&repo).expect("repo");
+        sh(&repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("a.txt"), "a\n").expect("a");
+        sh(&repo, &["add", "a.txt"]);
+        sh(&repo, &["commit", "-q", "-m", "a"]);
+        sh(
+            &repo,
+            &["remote", "add", "origin", origin.to_str().expect("utf8")],
+        );
+        sh(&repo, &["push", "-q", "origin", "main"]);
+        sh(&repo, &["fetch", "-q", "origin"]);
+        let wt = root.join("wt");
+        sh(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "prog/p/f1",
+                wt.to_str().expect("utf8"),
+                "origin/main",
+            ],
+        );
+        let markers = root.join("push-failed");
+        World {
+            _root: Box::new(held),
+            repo,
+            origin,
+            wt,
+            markers,
+        }
+    }
+
+    fn commit(w: &World, file: &str) {
+        std::fs::write(w.wt.join(file), "x\n").expect("write");
+        sh(&w.wt, &["add", file]);
+        sh(&w.wt, &["commit", "-q", "-m", file]);
+    }
+
+    fn run(w: &World, gate: &Gate, now: i64) -> Pushed {
+        push_ended(gate, &w.repo, "p", "f1", &w.markers, now, WALL)
+    }
+
+    fn on_origin(w: &World) -> String {
+        sh(
+            &w.origin,
+            &["rev-parse", "--verify", "-q", "refs/heads/prog/p/f1"],
+        )
+    }
+
+    #[test]
+    fn one_unpushed_commit_reads_on_origin_afterwards() {
+        let w = world("f208-push");
+        commit(&w, "b.txt");
+        let gate = Gate {
+            exit: 0,
+            busy: false,
+            calls: Cell::new(0),
+        };
+        let head = sh(&w.wt, &["rev-parse", "HEAD"]);
+        assert_eq!(run(&w, &gate, 100), Pushed::Pushed { head: head.clone() });
+        assert_eq!(on_origin(&w), head);
+        // Fetched: now on origin, nothing more to push.
+        sh(&w.repo, &["fetch", "-q", "origin"]);
+        assert_eq!(run(&w, &gate, 101), Pushed::Nothing);
+        assert_eq!(gate.calls.get(), 1);
+    }
+
+    #[test]
+    fn a_branch_with_no_commit_and_a_live_pid_push_nothing() {
+        let w = world("f208-none");
+        let gate = Gate {
+            exit: 0,
+            busy: false,
+            calls: Cell::new(0),
+        };
+        assert_eq!(run(&w, &gate, 100), Pushed::Nothing);
+        commit(&w, "b.txt");
+        let busy = Gate {
+            exit: 0,
+            busy: true,
+            calls: Cell::new(0),
+        };
+        assert_eq!(run(&w, &busy, 100), Pushed::Nothing);
+        assert_eq!(busy.calls.get() + gate.calls.get(), 0);
+    }
+
+    #[test]
+    fn a_dirty_tree_still_pushes_its_commit_and_keeps_its_files() {
+        let w = world("f208-dirty");
+        commit(&w, "b.txt");
+        std::fs::write(w.wt.join("c.txt"), "wip\n").expect("wip");
+        let gate = Gate {
+            exit: 0,
+            busy: false,
+            calls: Cell::new(0),
+        };
+        assert!(matches!(run(&w, &gate, 100), Pushed::Pushed { .. }));
+        assert!(w.wt.join("c.txt").exists());
+    }
+
+    #[test]
+    fn a_failed_gate_holds_with_its_reason_and_waits_an_hour_for_the_same_head() {
+        let w = world("f208-fail");
+        commit(&w, "b.txt");
+        let gate = Gate {
+            exit: 3,
+            busy: false,
+            calls: Cell::new(0),
+        };
+        let Pushed::Failed { reason, .. } = run(&w, &gate, 1000) else {
+            panic!("a refused gate fails");
+        };
+        assert!(reason.contains("gate refused"), "{reason}");
+        assert_eq!(first_line("\n gate refused\nmore", 100), "gate refused");
+        // The same head inside the hour: the gate does not run again.
+        assert_eq!(run(&w, &gate, 1000 + RETRY_SECS - 1), Pushed::Nothing);
+        assert_eq!(gate.calls.get(), 1);
+        // After the hour it does.
+        assert!(matches!(
+            run(&w, &gate, 1000 + RETRY_SECS),
+            Pushed::Failed { .. }
+        ));
+        assert_eq!(gate.calls.get(), 2);
+        // A new commit goes at once, and a good push clears the marker.
+        commit(&w, "d.txt");
+        let good = Gate {
+            exit: 0,
+            busy: false,
+            calls: Cell::new(0),
+        };
+        assert!(matches!(run(&w, &good, 1001), Pushed::Pushed { .. }));
+        assert!(!marker_path(&w.markers, "f1").exists());
+    }
+
+    #[test]
+    fn an_unreadable_marker_means_retry() {
+        let w = world("f208-marker");
+        commit(&w, "b.txt");
+        std::fs::create_dir_all(&w.markers).expect("dir");
+        std::fs::write(marker_path(&w.markers, "f1"), "garbage").expect("marker");
+        let gate = Gate {
+            exit: 0,
+            busy: false,
+            calls: Cell::new(0),
+        };
+        assert!(matches!(run(&w, &gate, 5), Pushed::Pushed { .. }));
+    }
+}

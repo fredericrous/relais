@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = ["f200-repo-worktree-budget"]
 repos = ["relais"]
 +++
@@ -40,3 +40,27 @@ with no report, which cannot push for itself.
   its branch pushed by the next pass, and the branch reads on origin.
 
 ## Resolution
+gist: the drive pushes an ended ticket session's branch itself, one a pass, and a refused gate holds the ticket with its reason.
+
+decided-by: agent (ADR-0080)
+
+The drive pushes, in each pass right after it reads the launches and before
+the stranded read, the frontier and any event run. For one open ticket whose
+launch ended, with no session running, no process in its worktree, and commits
+on neither the base nor `origin/prog/<slug>/<id>`, it runs
+`greengate land --detach --json` there (5 minute wall, process group killed,
+one attempt a pass, so a pass is delayed 5 minutes at worst and 36 stranded
+branches drain in 36 passes). A success appends a `pushed` event. A refused or
+timed-out gate appends `push_failed` with the gate's reason and prints
+`held, push failed: <id>: <reason>`; the worktree stays, and the marker
+`<orchestrator>/push-failed/<id>` holds the head for an hour (a new commit goes
+at once; a reap clears it). A branch whose gate keeps failing stays on one disk.
+
+- Plan: `docs/plans/2026-12-17-push-branch-at-session-end.md`. Code:
+  `programme/reap/push.rs` and `cli/programme/drive.rs`.
+- Tests: push.rs (one commit lands on origin, a dirty tree keeps its files, a
+  failed gate waits an hour for the same head, a live pid pushes nothing) and
+  the drive test for an ended launch with one unpushed commit.
+- Follow-ups for the fold: the wall kill is covered by `Real`'s own tests, not
+  by one here; the push does not check the gate's `--json` result beyond the
+  exit code.
