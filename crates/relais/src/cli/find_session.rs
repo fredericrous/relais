@@ -4,6 +4,7 @@
 use super::ctx::out_line;
 use super::outcome::CliError;
 use super::outcome::CliOutcome;
+use super::programme::Format;
 use greenlift_core::paths;
 use greenlift_programme::programme::session_state;
 
@@ -16,7 +17,7 @@ fn escaped_name(name: &str) -> String {
 }
 
 /// `relais find-session`: the sessions whose state file names `name`.
-pub(crate) fn find_session_command(name: &str, json: bool) -> Result<CliOutcome, CliError> {
+pub(crate) fn find_session_command(name: &str, format: Format) -> Result<CliOutcome, CliError> {
     let state_dir = paths::state_dir().map_err(CliError::Home)?;
     let found = session_state::find_by_name(&state_dir, name);
     if found.is_empty() {
@@ -33,11 +34,11 @@ pub(crate) fn find_session_command(name: &str, json: bool) -> Result<CliOutcome,
         );
     }
     for named in &found {
-        let ended_at = (named.record.state == "ended")
-            .then(|| chrono::DateTime::from_timestamp(named.record.at, 0))
-            .flatten()
+        let ended_at = Some(&named.record)
+            .filter(|record| record.is_ended())
+            .and_then(|record| chrono::DateTime::from_timestamp(record.at, 0))
             .map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
-        if json {
+        if format == Format::Json {
             out_line!(
                 "{}",
                 serde_json::json!({

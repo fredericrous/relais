@@ -193,16 +193,11 @@ pub fn append(
     let path = file(state_dir, session)
         .ok_or_else(|| AppendError::Invalid(format!("not a session id: {session}")))?;
     let proc_start = line.pid.and_then(greenlift_core::procs::start_time);
-    let tty = sticky_tty(
-        last_record(state_dir, session).as_ref(),
-        line.pid,
-        proc_start.as_deref(),
-        line.tty,
-    );
+    let previous = last_record(state_dir, session);
+    let tty = sticky_tty(previous.as_ref(), line.pid, proc_start.as_deref(), line.tty);
     // A live registry entry decides the name (a rename, or none); only
     // when none was read does the previous line's name carry over, the two
     // fields together.
-    let previous = last_record(state_dir, session);
     let (name, name_since) = if line.pid.is_some() {
         (line.name.map(str::to_owned), line.name_since)
     } else {
@@ -318,11 +313,19 @@ pub struct Record {
     pub tty: Option<bool>,
     /// The session's name and when it was set (unix milliseconds); `None`
     /// for a line written before t54, or for an unnamed session.
+    /// `name_since` is meaningful only when `name` is set. A reader other
+    /// than this module (greenbelay) reads both through `relais find-session
+    /// --json`, not from the file.
     pub name: Option<String>,
     pub name_since: Option<i64>,
 }
 
 impl Record {
+    /// Whether the line says the session ended.
+    pub fn is_ended(&self) -> bool {
+        self.marker() == Some(Marker::Ended)
+    }
+
     /// The marker the line's state names, whatever its process: `None` for
     /// a state this build does not know.
     pub fn marker(&self) -> Option<Marker> {
@@ -367,6 +370,9 @@ pub struct Named {
     pub record: Record,
 }
 
+// holds-until: 2027-03-01 — the scan opens every state file and the files are not
+// pruned; the tick's ticket (t27) prunes ended sessions' files. Past a few
+// thousand files, a name index is the next step.
 /// Every session whose last line names `name`: a session not ended first,
 /// then the newest `at`, then the later `nameSince`, then the higher session
 /// id, so the order is the same on every run. A file that is not a session's,
@@ -377,6 +383,8 @@ pub fn find_by_name(state_dir: &Path, name: &str) -> Vec<Named> {
     let Ok(entries) = std::fs::read_dir(dir(state_dir)) else {
         return Vec::new();
     };
+    // A name is stored cut at `NAME_BYTES`: the query is cut the same way.
+    let name = truncated(name, NAME_BYTES);
     let mut found: Vec<Named> = entries
         .flatten()
         .filter_map(|entry| {
@@ -391,9 +399,9 @@ pub fn find_by_name(state_dir: &Path, name: &str) -> Vec<Named> {
         })
         .collect();
     found.sort_by(|a, b| {
-        let ended = |named: &Named| named.record.state == "ended";
-        ended(a)
-            .cmp(&ended(b))
+        a.record
+            .is_ended()
+            .cmp(&b.record.is_ended())
             .then(b.record.at.cmp(&a.record.at))
             .then(b.record.name_since.cmp(&a.record.name_since))
             .then(b.session.cmp(&a.session))
@@ -863,5 +871,131 @@ mod tests {
         assert_eq!(wait_kind("idle_prompt"), WaitKind::Idle);
         assert_eq!(wait_kind("elicitation_dialog"), WaitKind::Question);
         assert_eq!(wait_kind("something_new"), WaitKind::Other);
+    }
+
+    const OTHER: &str = "11111111-2222-4333-8444-555555555555";
+
+    fn put_named(
+        state_dir: &Path,
+        session: &str,
+        state: State,
+        pid: Option<u32>,
+        name: Option<&str>,
+        at: i64,
+    ) {
+        append(
+            state_dir,
+            session,
+            &HookLine {
+                state,
+                kind: None,
+                pid,
+                cwd: Some("/w"),
+                entrypoint: Some("cli"),
+                tty: None,
+                name,
+                name_since: name.map(|_| 5),
+            },
+            at,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn an_ended_line_keeps_the_name_the_registry_file_no_longer_gives() {
+        let state_dir = greenlift_core::test_support::temp_dir("session-state");
+        let pid = Some(own_pid());
+        put_named(
+            &state_dir,
+            SESSION,
+            State::Working,
+            pid,
+            Some("follow-ups/held"),
+            1,
+        );
+        put_named(&state_dir, SESSION, State::Ended, None, None, 2);
+        let last = last_record(&state_dir, SESSION).unwrap();
+        assert_eq!(last.state, "ended");
+        assert_eq!(last.name.as_deref(), Some("follow-ups/held"));
+        assert_eq!(last.name_since, Some(5));
+        // A rename shows in the next line; a registry entry with no name stays unnamed.
+        put_named(&state_dir, SESSION, State::Idle, pid, Some("renamed"), 3);
+        let renamed = last_record(&state_dir, SESSION).unwrap();
+        assert_eq!(renamed.name.as_deref(), Some("renamed"));
+        put_named(&state_dir, SESSION, State::Idle, pid, None, 4);
+        assert_eq!(last_record(&state_dir, SESSION).unwrap().name, None);
+        // No previous line: an ended line writes no name.
+        put_named(&state_dir, OTHER, State::Ended, None, None, 5);
+        assert_eq!(last_record(&state_dir, OTHER).unwrap().name, None);
+    }
+
+    #[test]
+    fn a_long_name_is_cut_and_the_line_stays_in_the_tail_and_is_still_found() {
+        let state_dir = greenlift_core::test_support::temp_dir("session-state");
+        let long = "é".repeat(2000);
+        put_named(
+            &state_dir,
+            SESSION,
+            State::Working,
+            Some(own_pid()),
+            Some(&long),
+            1,
+        );
+        let text = std::fs::read_to_string(file(&state_dir, SESSION).unwrap()).unwrap();
+        assert!(text.len() < 2000, "{} bytes", text.len());
+        let stored = last_record(&state_dir, SESSION).unwrap().name.unwrap();
+        assert_eq!(stored.len(), NAME_BYTES);
+        assert_eq!(find_by_name(&state_dir, &long).len(), 1);
+    }
+
+    #[test]
+    fn find_by_name_puts_a_live_session_first_and_breaks_ties_stably() {
+        let state_dir = greenlift_core::test_support::temp_dir("session-state");
+        let pid = Some(own_pid());
+        put_named(&state_dir, SESSION, State::Working, pid, Some("a/b"), 1);
+        put_named(&state_dir, SESSION, State::Ended, None, None, 9);
+        put_named(&state_dir, OTHER, State::Working, pid, Some("a/b"), 2);
+        let found = find_by_name(&state_dir, "a/b");
+        let order: Vec<&str> = found.iter().map(|named| named.session.as_str()).collect();
+        assert_eq!(
+            order,
+            [OTHER, SESSION],
+            "a live session precedes an ended, newer one"
+        );
+        assert_eq!(found[1].record.at, 9);
+        // Two ended sessions in the same second: the higher id first.
+        put_named(&state_dir, OTHER, State::Ended, None, None, 9);
+        let order: Vec<String> = find_by_name(&state_dir, "a/b")
+            .into_iter()
+            .map(|named| named.session)
+            .collect();
+        assert_eq!(order, [SESSION.to_owned(), OTHER.to_owned()]);
+        assert!(find_by_name(&state_dir, "nope").is_empty());
+    }
+
+    #[test]
+    fn find_by_name_skips_a_file_it_cannot_read_and_a_truncated_last_line() {
+        let state_dir = greenlift_core::test_support::temp_dir("session-state");
+        put_named(
+            &state_dir,
+            SESSION,
+            State::Working,
+            Some(own_pid()),
+            Some("x"),
+            1,
+        );
+        std::fs::write(
+            dir(&state_dir).join("not-a-session.state"),
+            "{\"name\":\"x\"}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            file(&state_dir, OTHER).unwrap(),
+            "{\"at\":3,\"state\":\"work",
+        )
+        .unwrap();
+        let found = find_by_name(&state_dir, "x");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].session, SESSION);
     }
 }
