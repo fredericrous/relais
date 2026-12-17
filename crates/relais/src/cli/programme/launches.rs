@@ -477,6 +477,219 @@ fn finish_wait(
     Ok(stop.outcome)
 }
 
+/// A signal ended the waiting: the session and its claim are left alone.
+fn stopped(
+    signal: interrupt::Interrupt,
+    who: (&str, &str),
+    session_id: &str,
+    rerun: &str,
+    format: Format,
+    stats: &WaitStats,
+) -> Result<CliOutcome, CliError> {
+    let (name, outcome) = match signal {
+        interrupt::Interrupt::Int => ("SIGINT", CliOutcome::Sigint),
+        interrupt::Interrupt::Term => ("SIGTERM", CliOutcome::Sigterm),
+    };
+    eprintln!(
+        "relais: stopped waiting on {name}; session {session_id} keeps running and holds its claim"
+    );
+    let detail = json!({"session": session_id, "signal": name});
+    let stop = WaitStop {
+        state: "stopped",
+        outcome,
+        detail,
+        rerun: Some(rerun),
+    };
+    finish_wait(who, format, stats, stop)
+}
+
+/// Five reads in a row failed: 11 when an earlier read had succeeded, else 1.
+fn lost_sight(
+    who: (&str, &str),
+    session_id: &str,
+    cause: &str,
+    read_ok: bool,
+    format: Format,
+    stats: &WaitStats,
+) -> Result<CliOutcome, CliError> {
+    eprintln!("relais: lost sight of session {session_id}; it may still run and hold the claim");
+    eprintln!("next: claude --resume {session_id}");
+    let detail = json!({
+        "session": session_id,
+        "cause": cause,
+        "earlier_read_succeeded": read_ok,
+    });
+    let (state, outcome) = if read_ok {
+        ("blocked", CliOutcome::WaitBlocked)
+    } else {
+        eprintln!("relais: programme wait: reading the launch: {cause}");
+        ("error", CliOutcome::OperationalFailure)
+    };
+    finish_wait(
+        who,
+        format,
+        stats,
+        WaitStop {
+            state,
+            outcome,
+            detail,
+            rerun: None,
+        },
+    )
+}
+
+/// The cap ended the wait with the session still running: 75.
+fn still_pending(
+    who: (&str, &str),
+    record: &LaunchRecord,
+    rerun: &str,
+    format: Format,
+    stats: &WaitStats,
+) -> Result<CliOutcome, CliError> {
+    eprintln!(
+        "relais: {} {} still running after {} s; it keeps running and holds its claim",
+        who.1, record.session, stats.elapsed_s
+    );
+    let detail = json!({"session": record.session, "driver": record.driver});
+    let stop = WaitStop {
+        state: "pending",
+        outcome: CliOutcome::WaitPending,
+        detail,
+        rerun: Some(rerun),
+    };
+    finish_wait(who, format, stats, stop)
+}
+
+/// What one step of the wait loop decided.
+enum Step {
+    /// The session is not running any more.
+    Ended(Observed),
+    /// Still running: poll again.
+    Again,
+    /// The wait ended with this exit.
+    Done(Result<CliOutcome, CliError>),
+}
+
+/// The state of one wait on a launch.
+struct Waiter<'a> {
+    who: (&'a str, &'a str),
+    format: Format,
+    cap: Duration,
+    clock: Instant,
+    rerun: &'a str,
+    path: std::path::PathBuf,
+    launches: &'a Path,
+    store: &'a claim::Store,
+    key: &'a claim::ClaimKey,
+    transcript: Transcript,
+    record: LaunchRecord,
+    next_tick: Duration,
+    polls: u64,
+    failures: u32,
+    read_ok: bool,
+}
+
+impl Waiter<'_> {
+    fn stats(&self) -> WaitStats {
+        WaitStats {
+            elapsed_s: self.clock.elapsed().as_secs(),
+            cap_s: self.cap.as_secs(),
+            polls: self.polls,
+        }
+    }
+
+    /// One poll: a signal ends the wait, a failed read is retried up to
+    /// [`READ_FAILURES`] times in a row, the cap ends it pending.
+    fn step(&mut self) -> Step {
+        let session_id = self.record.session.clone();
+        if let Some(signal) = interrupt::pending() {
+            let stats = self.stats();
+            return Step::Done(stopped(
+                signal,
+                self.who,
+                &session_id,
+                self.rerun,
+                self.format,
+                &stats,
+            ));
+        }
+        self.polls += 1;
+        match poll_once(
+            &self.path,
+            &mut self.record,
+            self.launches,
+            self.store,
+            self.key,
+        ) {
+            Ok(observed) => {
+                self.failures = 0;
+                self.read_ok = true;
+                if observed.state != LaunchState::Running {
+                    return Step::Ended(observed);
+                }
+            }
+            Err(cause) => {
+                self.failures += 1;
+                if self.failures >= READ_FAILURES {
+                    let stats = self.stats();
+                    return Step::Done(lost_sight(
+                        self.who,
+                        &session_id,
+                        &cause,
+                        self.read_ok,
+                        self.format,
+                        &stats,
+                    ));
+                }
+                std::thread::sleep(POLL.min(self.cap.saturating_sub(self.clock.elapsed())));
+                return Step::Again;
+            }
+        }
+        let waited = self.clock.elapsed();
+        if waited >= self.cap {
+            let stats = self.stats();
+            return Step::Done(still_pending(
+                self.who,
+                &self.record,
+                self.rerun,
+                self.format,
+                &stats,
+            ));
+        }
+        if waited >= self.next_tick {
+            let record = &self.record;
+            let heartbeat = if record.actor {
+                record.heartbeat.clone()
+            } else {
+                self.transcript
+                    .last_tool()
+                    .or_else(|| record.heartbeat.clone())
+            };
+            still_running(self.who.1, &session_id, waited, heartbeat.as_ref());
+            self.next_tick += HEARTBEAT;
+        }
+        // A fixed 200 ms, not the contract's growing, jittered interval: the
+        // verb reads a local file and the process table, so no host is
+        // spared by spacing the reads (stated exception, ADR-0114 section 5).
+        std::thread::sleep(POLL.min(self.cap - waited));
+        Step::Again
+    }
+}
+
+/// The ticket has no launch record: exit 3, and what to run.
+fn no_launch(who: (&str, &str), format: Format, stats: &WaitStats) -> Result<CliOutcome, CliError> {
+    let (slug, id) = who;
+    eprintln!("relais: no launch record for {id} in {slug}; run: relais programme launches {slug}");
+    let detail = json!({"reason": "no launch record"});
+    let stop = WaitStop {
+        state: "unknown",
+        outcome: CliOutcome::WaitUnknown,
+        detail,
+        rerun: None,
+    };
+    finish_wait(who, format, stats, stop)
+}
+
 pub(crate) fn wait_command(
     slug: &str,
     id: &str,
@@ -512,135 +725,36 @@ pub(crate) fn wait_command(
         .records
         .into_iter()
         .rfind(|record| record.ticket == id);
-    let Some(mut record) = newest else {
-        eprintln!(
-            "relais: no launch record for {id} in {slug}; run: relais programme launches {slug}"
-        );
-        return finish_wait(
-            (slug, id),
-            format,
-            &stats(0),
-            WaitStop {
-                state: "unknown",
-                outcome: CliOutcome::WaitUnknown,
-                detail: json!({"reason": "no launch record"}),
-                rerun: None,
-            },
-        );
+    let Some(record) = newest else {
+        return no_launch((slug, id), format, &stats(0));
     };
     let session_id = record.session.clone();
-    let path = record::record_path(&launches, &session_id);
-    let mut next_tick = HEARTBEAT;
-    let mut transcript = Transcript::new(&session_id);
-    let (mut polls, mut failures, mut read_ok) = (0u64, 0u32, false);
-    let observed = loop {
-        if let Some(signal) = interrupt::pending() {
-            let (name, outcome) = match signal {
-                interrupt::Interrupt::Int => ("SIGINT", CliOutcome::Sigint),
-                interrupt::Interrupt::Term => ("SIGTERM", CliOutcome::Sigterm),
-            };
-            eprintln!(
-                "relais: stopped waiting on {name}; session {session_id} keeps running and holds its claim"
-            );
-            return finish_wait(
-                (slug, id),
-                format,
-                &stats(polls),
-                WaitStop {
-                    state: "stopped",
-                    outcome,
-                    detail: json!({"session": session_id, "signal": name}),
-                    rerun: Some(&rerun),
-                },
-            );
-        }
-        polls += 1;
-        match poll_once(&path, &mut record, &launches, &store, &state.key) {
-            Ok(observed) => {
-                failures = 0;
-                read_ok = true;
-                if observed.state != LaunchState::Running {
-                    break observed;
-                }
-            }
-            Err(cause) => {
-                failures += 1;
-                if failures >= READ_FAILURES {
-                    eprintln!(
-                        "relais: lost sight of session {session_id}; it may still run and hold the claim"
-                    );
-                    eprintln!("next: claude --resume {session_id}");
-                    let detail = json!({
-                        "session": session_id,
-                        "cause": cause,
-                        "earlier_read_succeeded": read_ok,
-                    });
-                    return if read_ok {
-                        finish_wait(
-                            (slug, id),
-                            format,
-                            &stats(polls),
-                            WaitStop {
-                                state: "blocked",
-                                outcome: CliOutcome::WaitBlocked,
-                                detail,
-                                rerun: None,
-                            },
-                        )
-                    } else {
-                        eprintln!("relais: programme wait: reading the launch: {cause}");
-                        finish_wait(
-                            (slug, id),
-                            format,
-                            &stats(polls),
-                            WaitStop {
-                                state: "error",
-                                outcome: CliOutcome::OperationalFailure,
-                                detail,
-                                rerun: None,
-                            },
-                        )
-                    };
-                }
-                std::thread::sleep(POLL.min(cap.saturating_sub(clock.elapsed())));
-                continue;
-            }
-        }
-        let waited = clock.elapsed();
-        if waited >= cap {
-            eprintln!(
-                "relais: {id} {session_id} still running after {} s; it keeps running and holds its claim",
-                waited.as_secs()
-            );
-            return finish_wait(
-                (slug, id),
-                format,
-                &stats(polls),
-                WaitStop {
-                    state: "pending",
-                    outcome: CliOutcome::WaitPending,
-                    detail: json!({
-                        "session": session_id,
-                        "driver": record.driver,
-                    }),
-                    rerun: Some(&rerun),
-                },
-            );
-        }
-        if waited >= next_tick {
-            let heartbeat = if record.actor {
-                record.heartbeat.clone()
-            } else {
-                transcript.last_tool().or_else(|| record.heartbeat.clone())
-            };
-            still_running(id, &session_id, waited, heartbeat.as_ref());
-            next_tick += HEARTBEAT;
-        }
-        // A fixed 200 ms, not the contract's growing, jittered interval: the
-        // verb reads a local file and the process table, so no host is
-        // spared by spacing the reads (stated exception, ADR-0114 section 5).
-        std::thread::sleep(POLL.min(cap - waited));
+    let mut waiter = Waiter {
+        who: (slug, id),
+        format,
+        cap,
+        clock,
+        rerun: &rerun,
+        path: record::record_path(&launches, &session_id),
+        launches: &launches,
+        store: &store,
+        key: &state.key,
+        transcript: Transcript::new(&session_id),
+        record,
+        next_tick: HEARTBEAT,
+        polls: 0,
+        failures: 0,
+        read_ok: false,
     };
+    let observed = loop {
+        match waiter.step() {
+            Step::Ended(observed) => break observed,
+            Step::Again => {}
+            Step::Done(outcome) => return outcome,
+        }
+    };
+    let polls = waiter.polls;
+    let record = waiter.record;
     let ending = ended_session(&observed, &session_id);
     let exit = exit_status(
         &launches,
