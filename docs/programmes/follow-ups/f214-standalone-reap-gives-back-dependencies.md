@@ -18,13 +18,18 @@ hand leaves those directories in place.
 
 Should the standalone `reap` run the same give-back, under the same gates
 (real directories only, clean tree, HEAD equal to `origin/prog/<slug>/<id>`,
-no process inside), or should it stay a pure removal?
+no process inside)? f206 may make this moot: if a clean, pushed, idle held
+worktree is removed whole, there are no directories left to give back. Decide
+after f206 answers, or make the give-back the path for a held worktree that
+stays.
 
 ## Look at
 
 - `crates/greenlift-programme/src/programme/reap/give_back.rs`: the gates
   and the rename-then-delete order.
-- The `reap` command in `crates/relais/src/cli/programme.rs`.
+- The `reap` command in `crates/relais/src/cli/programme/reap.rs`.
+- f206's Question and rule, which decide whether a held worktree is removed
+  whole.
 - f200's Resolution, item 3.
 
 ## Answer looks like

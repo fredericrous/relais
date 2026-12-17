@@ -12,8 +12,8 @@ repos = ["relais"]
 The worktree budget reads its footprint from
 `<state>/orchestrator/footprints.json`. A corrupt file is moved aside only by
 a reap's `record`. Until a reap runs, each drive pass warns and measures
-nothing, so the budget gives no clamp and no footprint is recorded at a
-session's end, at a reap, or before a give-back.
+nothing, so no footprint is recorded at a session's end or before a
+give-back, and the budget has no measure to clamp with.
 
 Should a drive pass that finds a corrupt file move it aside itself and start
 measuring again, or should it keep the warning and leave the file for a reap?
