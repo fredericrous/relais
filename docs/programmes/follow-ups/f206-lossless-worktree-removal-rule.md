@@ -109,7 +109,8 @@ temporary repositories: removal with the branch kept and `.env` copied but not
 `node_modules`; dry run; non-candidate; unpushed; dirty (generated
 `AGENTS.md`/`CLAUDE.md` are not); process inside and unreadable `lsof`; failed
 fetch; HEAD 29 vs 31 minutes; recent transcript; `.no-sweep`; locked; claimed
-during the pass; ignored file written after the copy; failed copy. Not tested
+during the pass; ignored file written after the copy; failed copy (a failed copy is a `Failed` verdict, so the pass fails); a
+hand-written untracked `AGENTS.md` is copied before it is dropped. Not tested
 here: the drive's own candidate filter (claim store, running set). Plan:
 `docs/plans/2026-12-17-lossless-worktree-removal-rule.md`.
 
@@ -118,7 +119,10 @@ Follow-ups for the fold:
 - prune `<state>/removed-files/`;
 - `removed.jsonl` is written before the removal, so a refused removal leaves
   a false `removed` line (t42's order, now shared): write it after exit 0;
-- a drive-level test of the candidate filter;
+- a drive-level test of the candidate filter, and a re-read of the running set
+  (the recheck re-reads claims only; a launch starts after the pass's reap step);
+- the removed line should name its copy path, and the copy should poll the
+  interrupt flag between files;
 - the same rule for `sweep.py` in greenharness/skills (remote-ref gate with no
   base requirement; copy ignored files first);
 - the standalone `relais programme reap` does not run the lossless pass;

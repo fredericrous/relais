@@ -1,6 +1,7 @@
 use super::*;
 use crate::programme::reap::tests::{ids, sh, world, World};
 use crate::programme::reap::{Out, Real};
+use std::time::Duration;
 
 #[derive(Default)]
 struct Stub {
@@ -308,7 +309,7 @@ fn a_ticket_claimed_during_the_pass_is_kept() {
         &Stub::default(),
         &|_| false,
     );
-    kept_because(&done, "claimed or launched during the pass");
+    kept_because(&done, "claimed during the pass");
     assert!(path.exists());
 }
 
@@ -356,6 +357,9 @@ fn an_unreadable_ignored_file_fails_the_copy_and_keeps_the_worktree() {
     let env = path.join(".env");
     std::fs::write(&env, "A=1\n").expect("env");
     std::fs::set_permissions(&env, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+    if std::fs::File::open(&env).is_ok() {
+        return; // root reads anything: the copy cannot fail here
+    }
     let done = pass(&f, &["t1"], Effects::Write, idle(), &Stub::default());
     std::fs::set_permissions(&env, std::fs::Permissions::from_mode(0o600)).expect("chmod back");
     kept_because(&done, "copy failed");
@@ -365,4 +369,22 @@ fn an_unreadable_ignored_file_fails_the_copy_and_keeps_the_worktree() {
 #[test]
 fn the_transcript_directory_name_replaces_every_non_alphanumeric() {
     assert_eq!(encoded(Path::new("/a_b/c.d e")), "-a-b-c-d-e");
+}
+
+#[test]
+fn a_hand_written_untracked_agents_file_is_copied_before_it_is_dropped() {
+    let f = fx("lossless-agents");
+    let path = pushed_tree(&f, "t1");
+    std::fs::write(path.join("AGENTS.md"), "mine\n").expect("agents");
+    let done = pass(&f, &["t1"], Effects::Write, idle(), &Stub::default());
+    assert_eq!(done.removed(), 1, "{:?}", done.entries);
+    let copy = std::fs::read_dir(&f.keep)
+        .expect("keep dir")
+        .flatten()
+        .next()
+        .expect("a copy");
+    assert_eq!(
+        std::fs::read_to_string(copy.path().join("AGENTS.md")).expect("kept"),
+        "mine\n"
+    );
 }

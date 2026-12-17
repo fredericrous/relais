@@ -20,7 +20,6 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use super::{
     busy_pids, common_gates, git, now_secs, parse_worktrees, remove_recorded, Entry, Reaped,
@@ -62,8 +61,8 @@ pub struct Request<'a> {
     pub projects_dir: Option<&'a Path>,
     /// Seconds since the epoch.
     pub now: f64,
-    /// Read again right before a removal: a claim or launch taken since the
-    /// pass began makes it false.
+    /// Read again right before a removal: a claim taken since the pass began
+    /// makes it false.
     pub still_candidate: &'a dyn Fn(&str) -> bool,
 }
 
@@ -182,7 +181,7 @@ fn pushed(runner: &dyn Runner, wt: &Worktree, branch: &str) -> Option<Verdict> {
         Ok(out) if out.code == 0 => None,
         Ok(out) if out.code == 1 => Some(Verdict::Kept(format!("HEAD not on {remote}"))),
         Ok(out) => Some(Verdict::Unknown(format!(
-            "git merge-base exit {}",
+            "{remote} missing or unreadable (git merge-base exit {})",
             out.code
         ))),
         Err(cause) => Some(Verdict::Unknown(cause)),
@@ -215,14 +214,46 @@ fn ignored_files(runner: &dyn Runner, wt: &Worktree) -> Result<Vec<(PathBuf, u64
     if listed.stdout.contains('\u{fffd}') {
         return Err("an ignored file name is not valid UTF-8".into());
     }
+    // Untracked root `AGENTS.md` / `CLAUDE.md` are dropped before the removal
+    // (the gates ignore them as generated); a hand-written one is copied too.
+    let agent_files = git(
+        runner,
+        &wt.path,
+        &[
+            "ls-files",
+            "-z",
+            "--others",
+            "--exclude-standard",
+            "--",
+            "AGENTS.md",
+            "CLAUDE.md",
+        ],
+        PROBE_WALL,
+    )?;
+    if agent_files.code != 0 {
+        return Err(format!("git ls-files exit {}", agent_files.code));
+    }
     let mut found = Vec::new();
-    for name in listed.stdout.split('\0').filter(|name| !name.is_empty()) {
+    for name in listed
+        .stdout
+        .split('\0')
+        .chain(agent_files.stdout.split('\0'))
+        .filter(|name| !name.is_empty())
+        .collect::<Vec<_>>()
+    {
         let rel = PathBuf::from(name);
         if skipped(&rel) {
             continue;
         }
         match std::fs::symlink_metadata(wt.path.join(&rel)) {
-            Ok(meta) => found.push((rel, meta.len(), mtime(&wt.path.join(name)).unwrap_or(0.0))),
+            Ok(meta) => {
+                let at = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map_or(0.0, |d| d.as_secs_f64());
+                found.push((rel, meta.len(), at));
+            }
             // Gone since the listing: nothing to keep.
             Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => {}
             Err(cause) => return Err(format!("{name}: {cause}")),
@@ -280,7 +311,9 @@ fn copy_into(partial: &Path, wt: &Worktree, files: &[(PathBuf, u64, f64)]) -> Re
             }
             #[cfg(not(unix))]
             return Err(format!("{}: a symlink cannot be kept here", from.display()));
-        } else if meta.is_file() {
+        } else if !meta.is_file() {
+            return Err(format!("{}: not a regular file or symlink", from.display()));
+        } else {
             total += meta.len();
             if total > COPY_CAP {
                 return Err("ignored files over the size cap".into());
@@ -334,7 +367,7 @@ fn cheap_recheck(
 ) -> Option<Verdict> {
     let id = branch.rsplit('/').next().unwrap_or_default();
     if !(request.still_candidate)(id) {
-        return Some(Verdict::Kept("claimed or launched during the pass".into()));
+        return Some(Verdict::Kept("claimed during the pass".into()));
     }
     let fresh = match busy_pids(runner, &wt.path) {
         Ok(fresh) => fresh,
@@ -401,7 +434,7 @@ fn decide(
     }
     let copied = match copy_ignored(runner, wt, &request.keep_dir.join(name)) {
         Ok(copied) => copied,
-        Err(cause) => return Verdict::Kept(format!("copy failed: {cause}")),
+        Err(cause) => return Verdict::Failed(format!("copy failed: {cause}")),
     };
     if let Some(verdict) = cheap_recheck(request, runner, wt, branch, &head, &copied) {
         return verdict;
