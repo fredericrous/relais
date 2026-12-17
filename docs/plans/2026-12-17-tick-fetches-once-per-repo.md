@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/t52-tick-round-is-short
 repos: [relais]
 ticket: relais:fleet-orchestrator/t52-tick-round-is-short
@@ -71,5 +71,14 @@ line only on a terminal, and that contract stays.
 ## Code review
 
 - relais: none — a small change in one crate, no new contract; the freshness of every tick read is checked by the piloted fetch count
+
+## Verification results
+
+- `cargo test -p relais pass_fetch_reads_the_last_fetch_unless_a_map_is_named`: 1 passed.
+- `drive --all --dry-run` traced 90 s: 16 `git fetch`, one per repository (62 map directories); a named slug: 1. Round 13 min 22 s, target not met: per-map pass reads dominate (about 12 s a map, about 240 git calls). Recorded in the ticket Resolution; follow-up filed in the inbox.
+
+## Implementation review
+
+- implementation-review (opus): round 1 approve-with-changes, 5 findings (4 fixed, 1 deliberate: second directory scan is cheap); delta approve.
 
 <!-- panel: repos=relais reviewers=backend,language,unix,tui,architect,po body-sha=3d2f359cc588 -->
