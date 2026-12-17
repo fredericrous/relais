@@ -838,7 +838,7 @@ pub fn grant_value(slug: &str, id: &str) -> String {
 
 /// Whether this process is the event run granted ticket `slug`/`id`.
 pub fn granted(slug: &str, id: &str) -> bool {
-    std::env::var_os(GRANT_ENV).is_some_and(|value| *value == *grant_value(slug, id))
+    std::env::var_os(GRANT_ENV).is_some_and(|value| value == grant_value(slug, id).as_str())
 }
 
 /// Whether `claim` and `launch` may act on `slug`/`id` of a map the tick
