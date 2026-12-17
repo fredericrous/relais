@@ -55,7 +55,7 @@ an-t42 already decides where a ticket session runs.
 
 **The seam moved again.** `Harness` and `Backend` are now in
 `crates/greenlift-policy/src/backend.rs:537` and `:550`; the implementations
-are `NativeBackend` (`crates/relais/src/adapter/native.rs:1542`) and
+are `NativeBackend` (`crates/relais/src/adapter/native.rs:1542` and `:1558`) and
 `MockBackend`. `ClaudeBackend` (`adapter/claude.rs:288`) is a `Harness`
 only: a prober, it launches nothing.
 
@@ -83,7 +83,7 @@ only: a prober, it launches nothing.
 | --- | --- | --- | --- | --- | --- |
 | Headless `Backend` | A new `Backend` on the laptop's coordinator starts one `claude -p` per dispatch in a pod (worker, reviewer, planner alike) | The laptop's `relais run` creates a Job with a git bundle of the snapshot (t04) and waits on it | The laptop session's plugin never sees the agent: it cannot render it, follow its transcript for the loop guard, or end it on `mod_gone`. Decide stays on the laptop, since the coordinator does | The laptop ledger, priced from the pod's returned transcript or stream-json usage | Revives the launching deleted in #173; a relais ADR amending "every dispatch native" (t01); a Job spec, the lease (t07, t18), bundle in and patch back with rebind (t04), transcript return, a pod-side loop guard. The largest |
 | KubeOpenCode | OpenCode on `litellm/qwen3.6:35b-a3b` from the `sre-remediation` AgentTemplate (`kubeopencode-system`) | A KubeOpenCode Task | None: no relais plugin, no relais agent definitions, no native dispatch | litellm's per-key spend; relais sees nothing | A relais adapter for OpenCode, a usage path into the ledger, Claude models through litellm (t06: no `/v1/messages`). Rejected: it serves the SRE lane, not relais |
-| Claude Code plus the plugin in a pod (an Agent Substrate actor) | A headless `claude -p` session with the relais plugin and its own coordinator, in an actor from the an-t48 image | The in-actor session calls `mcp__relais__run`; the worker is its native subagent, exactly as on the laptop. The session itself is started by `RELAIS_LAUNCHER` (an-t42) | Both run inside the actor's session, natively. The session answers `mcp__relais__decide` only where its brief or approved plan already answers it: a decision on the person's behalf needs `person_quote` found in the person's own prompt (`claude-plugin/hooks/decide.ts`, `MIN_QUOTE_CHARS`), which a headless session has none of. Anything for the person comes back as `HELD` through the launcher's readback, and `RELAIS_LAUNCHER_RESUME` reattaches | The actor's own relais ledger, per node, as t03's amendment already accepted; it is lost when the actor is deleted unless pushed out first (an-t05) | Already proven to `accepted` (an-t41). Left: grant with `origin` set before the image is sealed (an-t42), the run-wait in the launch brief, ledger rows out of the actor, a PreToolUse hook so spawns are enforced, not only observed (an-t41) |
+| Claude Code plus the plugin in a pod (an Agent Substrate actor) | A headless `claude -p` session with the relais plugin and its own coordinator, in an actor from the an-t48 image | The in-actor session calls `mcp__relais__run`; the worker is its native subagent, exactly as on the laptop. The session itself is started by `RELAIS_LAUNCHER` (an-t42) | Both run inside the actor's session, natively. The session answers `mcp__relais__decide` only where its brief or approved plan already answers it: a decision on the person's behalf needs `person_quote` from a person prompt sent after the outcome arrived (`claude-plugin/hooks/decide.ts:66-68`), which a `-p` session never has. Anything for the person comes back as `HELD` through the launcher's readback, and `RELAIS_LAUNCHER_RESUME` reattaches | The actor's own relais ledger, per node, as t03's amendment already accepted; it is lost when the actor is deleted unless pushed out first (an-t05) | Already proven to `accepted` (an-t41). Left: grant with `origin` set before the image is sealed (an-t42), the run-wait in the launch brief, ledger rows out of the actor, a PreToolUse hook so spawns are enforced, not only observed (an-t41) |
 | Coder workspace | `codercom/enterprise-base:ubuntu` with the Coder agent, namespace `code-server` | A person opens a workspace | As on the laptop, if Claude Code were installed: it is not | That workspace's ledger | Install Claude Code and the plugin, bake trust and prices, and a launcher. Superseded: an-t05 moved agents-many-nodes from Coder to actors |
 
 **The first remote worker uses the actor:** a relais run started by a
@@ -101,8 +101,9 @@ Consequences:
   "worker runs wait for t02" becomes: a run goes to the cluster by running
   its session there.
 - **The `relais` namespace, quota and `relais-batch` priority (t05) do not
-  exist;** actors run in an atespace. The caps of the Destination apply to
-  the atespace instead.
+  exist yet;** actors run in an atespace. The caps of the Destination, and
+  the person's t19 answer (wk-3 under quota at `relais-batch` priority),
+  stand and are carried onto the atespace; this ticket drops neither.
 
 Follow-ups for the fold (none filed here):
 
@@ -111,12 +112,19 @@ Follow-ups for the fold (none filed here):
 2. Usage from an actor: push its ledger rows to the laptop's view before the
    actor is deleted, or accept per-node ledgers and sum them for the spend
    cap of the Destination.
-3. The Destination's caps (CPU, RAM, slots) on the atespace, in place of
-   t05's `relais` namespace.
+3. The Destination's caps (CPU, RAM, slots) and t19's `relais-batch`
+   priority on the atespace, in place of t05's `relais` namespace.
 4. The t09 floor checked against a gVisor actor; t10's denial signals
-   (Hubble drops) read per actor.
-5. A relais PreToolUse hook in the actor image, so spawns are enforced.
-6. The launch brief waits on the run's end outside the model (an-t41's
+   (Hubble drops) read per actor. The map's Notes line "no gVisor or Kata"
+   is stale: actors run on gVisor.
+5. The Destination's "relais places worker runs" now places a run by
+   placing its session (t08's `node`/`cluster` places): the fold restates
+   it, or asks the person if that widens the approved Destination.
+6. t04 (bundle transport), t07 and t18 (leases) were written for worker
+   pods the laptop dispatches; with the actor path they have no user until
+   a run is dispatched across hosts. The fold marks them so.
+7. A relais PreToolUse hook in the actor image, so spawns are enforced.
+8. The launch brief waits on the run's end outside the model (an-t41's
    finding), not by polling in the prompt.
 
 These make t11 (the loop adapts the actor's floor), t16 (visibility: the
