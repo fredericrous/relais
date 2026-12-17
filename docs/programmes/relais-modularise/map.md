@@ -133,9 +133,19 @@ rename, which frees the `programme` crate and the tool rename.
   admission, verify, coordinator, report and seats splits, the
   `child-cycles-*` gates in #993, `debug = 0` in #804 with the rebuild
   target moved to 12 s by the person).
-- Held, with reasons: none.
-- The person's steps: none.
-- Live state: none in flight.
+- Held, with reasons: [t38](t38-programme-session-state-clap.md), PR #1128
+  (clap mirror in the CLI): `test (windows-latest)` fails on a build error in
+  `reclaim.rs` (`std::os::unix`), which is on main and not this change, and
+  `test (macos-latest)` also failed after 20 min (not read). Merge once main's
+  Windows build is fixed and both checks pass. t34 to t37: each launched
+  session ended on 2026-12-17 with no DONE or HELD line (an error result), so
+  none did any work; the tickets are still open and ready.
+- The person's steps: fix main's Windows build (`reclaim.rs`); then t37 needs
+  `greengate trust` after its wiring lands. Re-arm t34 to t37 with
+  `relais programme rearm` if the drive gave them up.
+- Live state: none in flight; the drained event is the sessions' errors, not a
+  finished programme. Not done: t34 to t38 are open, so `status` stays
+  "approved".
 - Next, in order: [t34](t34-chart-tool-rename-window.md), with t35 to t38
   ready beside it; then chart the next file splits
   from a fresh count of production files over 700 non-blank lines (45 on
