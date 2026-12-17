@@ -27,6 +27,8 @@ use super::{
 struct SlotSettings {
     host_slots: Option<u32>,
     shared_host_slots: Option<String>,
+    cluster_seats: Option<u32>,
+    cluster_atespace: Option<String>,
 }
 
 /// The slot settings, or, when machine.toml exists but cannot be read or
@@ -63,6 +65,8 @@ fn slot_settings() -> (SlotSettings, Option<String>) {
             SlotSettings {
                 host_slots: settings.resources.host_slots,
                 shared_host_slots: settings.resources.shared_host_slots,
+                cluster_seats: settings.resources.cluster_seats,
+                cluster_atespace: settings.resources.cluster_atespace,
             },
             None,
         ),
@@ -124,6 +128,67 @@ fn read_slots(settings: &SlotSettings) -> Result<Slots, NoSlots> {
         .map_err(|error| NoSlots::Unusable(format!("reading {}: {error}", dir.display())))
 }
 
+/// The longest a cluster listing may take before no seat is free.
+const LIST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// The cluster's seats (t56): actors in the Substrate atespace against
+/// `[resources] cluster_seats`, listed with `$KATE` (default `kubectl-ate`,
+/// as homelab's ticket launcher). `None` when no cap is set. A listing that
+/// fails or times out leaves no free seat: nothing starts in a cluster
+/// that cannot be seen.
+fn read_cluster(settings: &SlotSettings) -> Option<capacity::ClusterSeats> {
+    let cap = settings.cluster_seats?;
+    let atespace = settings.cluster_atespace.as_deref().unwrap_or("probe");
+    let program = std::env::var("KATE").unwrap_or_else(|_| "kubectl-ate".to_string());
+    let source = format!("{program} get actors -a {atespace}");
+    let listed = list_actors(&program, atespace);
+    Some(match listed {
+        Ok(text) => capacity::ClusterSeats::from_listing(cap, &text, source),
+        Err(why) => capacity::ClusterSeats::unread(cap, why, source),
+    })
+}
+
+fn list_actors(program: &str, atespace: &str) -> Result<String, String> {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    let mut child = Command::new(program)
+        .args(["get", "actors", "-a", atespace])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|error| format!("{program}: {error}"))?;
+    let mut out = child.stdout.take().ok_or("no stdout")?;
+    let reader = std::thread::spawn(move || {
+        let mut text = String::new();
+        out.read_to_string(&mut text).map(|_| text)
+    });
+    let start = std::time::Instant::now();
+    let status = loop {
+        match child.try_wait().map_err(|error| error.to_string())? {
+            Some(status) => break status,
+            None if start.elapsed() > LIST_TIMEOUT => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!(
+                    "{program} did not answer in {}s",
+                    LIST_TIMEOUT.as_secs()
+                ));
+            }
+            None => std::thread::sleep(std::time::Duration::from_millis(50)),
+        }
+    };
+    let text = reader
+        .join()
+        .map_err(|_| "reader panicked".to_string())?
+        .map_err(|error| error.to_string())?;
+    if status.success() {
+        Ok(text)
+    } else {
+        Err(format!("{program} exited {status}"))
+    }
+}
+
 /// At most this many slugs are named in the yielding line.
 const SLUGS_SHOWN: usize = 3;
 
@@ -183,6 +248,19 @@ fn explain(answer: &Capacity, no_slots: Option<&NoSlots>) -> Vec<String> {
         .collect();
     lines.extend(yielding_lines(answer));
     lines
+}
+
+fn cluster_line(cluster: &capacity::ClusterSeats) -> String {
+    match &cluster.unread {
+        Some(why) => format!(
+            "relais: cluster: cap {}, actors unread ({why}): 0 free",
+            cluster.cap
+        ),
+        None => format!(
+            "relais: cluster: cap {}, {} running: {} free",
+            cluster.cap, cluster.running, cluster.free
+        ),
+    }
 }
 
 /// A standing map's yield to the ticket maps' demand: their fresh want
@@ -319,12 +397,13 @@ pub(crate) fn capacity_command(
             Demand::default()
         }
     };
-    let answer = capacity::judge(
+    let mut answer = capacity::judge(
         &flight,
         slots.as_ref().map_err(NoSlots::why),
         priority,
         demand,
     );
+    answer.cluster = read_cluster(&settings);
     // stderr first, so on a terminal the number is the last line. With
     // `--json` stderr carries only what a caller must not miss: the
     // fallback, and a machine.toml that could not be read.
@@ -334,6 +413,11 @@ pub(crate) fn capacity_command(
     if format == Format::Text || slots.is_err() {
         for line in explain(&answer, slots.as_ref().err()) {
             eprintln!("{line}");
+        }
+    }
+    if let Some(cluster) = &answer.cluster {
+        if format == Format::Text || cluster.unread.is_some() {
+            eprintln!("{}", cluster_line(cluster));
         }
     }
     let out = match format {
