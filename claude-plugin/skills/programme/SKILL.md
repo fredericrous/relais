@@ -303,7 +303,16 @@ One pass, under the programme's drive lock (a busy lock skips the pass):
   process inside, never `--force`; a probe that cannot answer keeps it
   (`relais programme reap` runs this step alone). Under a free-space floor
   (`RELAIS_DISK_FLOOR_GIB`, default 15) a pass starts nothing and the tick
-  pages `disk_low` once; about hourly the tick starts the worktree sweep.
+  pages `disk_low` once; about hourly the tick starts the worktree sweep;
+- a repository's ticket worktrees share one disk budget (f200). A worktree
+  is measured when its session ends, and again at its reap. The footprint
+  is the largest of the last 5 sizes. A pass then starts at most
+  `(free - floor) / footprint - in flight` of that repository's tickets,
+  counted over every map of the repository. A capped pass prints
+  `worktree budget: …` and appends one `worktree_budget` event per
+  episode. A held ticket keeps its worktree. A day after its session ended,
+  if its branch is on origin and its tree is clean, the pass gives back its
+  ignored `node_modules`, `target` and `.venv`. A relaunch reinstalls them.
 
 The person's controls are `relais orchestrator stop` and `start`, the spend
 ceiling, and a map's `pause` key. A session with a terminal attached is the
@@ -385,6 +394,12 @@ launch` builds its brief from this section:
   and screenshots in its pull request (ADR-0098).
   A `HELD` for a push-preview refusal on a branch with no plan naming the ticket is
   relaunched, not held: the launch brief tells the new session to add the plan and land.
+  Before it reports `HELD`, the session commits what the ticket holds and
+  pushes its branch (`git push origin prog/<slug>/<id>`, through `amont land`
+  when the push gate asks), as a size handoff does: a worktree is never the
+  only copy of the work. `ticket_held` records whether the branch was on
+  origin (`pushed`: true, false, or null when git could not answer), and an
+  unpushed hold prints the push to run.
 
 ### Who writes the map
 

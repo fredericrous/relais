@@ -176,6 +176,9 @@ pub(super) fn reap_with(args: &ReapArgs<'_>) -> Result<CliOutcome, CliError> {
             eprintln!("relais: reap {slug}: {note}");
             failed |= one.note_is_unknown();
         }
+        if args.effects == Effects::Write {
+            record_measures(gate, &programme, &state_dir, &slug, &one.measures);
+        }
         all.entries.extend(one.entries);
     }
     print_report(&all, args.format)?;
@@ -184,6 +187,34 @@ pub(super) fn reap_with(args: &ReapArgs<'_>) -> Result<CliOutcome, CliError> {
     } else {
         CliOutcome::Accepted
     })
+}
+
+/// f200: a removed worktree's size is the repository's footprint.
+fn record_measures(
+    gate: &greenlift_programme::programme::gitgate::Gate,
+    programme: &load::Programme,
+    state_dir: &Path,
+    slug: &str,
+    measures: &[greenlift_programme::programme::worktree_budget::NewMeasure],
+) {
+    if measures.is_empty() {
+        return;
+    }
+    let recorded = programme
+        .claim_key(gate)
+        .map_err(|error| error.to_string())
+        .and_then(|key| {
+            greenlift_programme::programme::worktree_budget::record(
+                state_dir,
+                &key.repo_key,
+                measures,
+                chrono::Utc::now().timestamp(),
+            )
+            .map_err(|error| error.to_string())
+        });
+    if let Err(error) = recorded {
+        eprintln!("relais: reap {slug}: could not record the worktree footprint: {error}");
+    }
 }
 
 fn print_report(all: &Reaped, format: Format) -> Result<(), CliError> {

@@ -331,6 +331,22 @@ pub fn read_programme(
     repo_key: &str,
     slug: &str,
 ) -> io::Result<ProgrammeLaunches> {
+    read_matching(launches, &|record| {
+        record.repo_key == repo_key && record.slug == slug
+    })
+}
+
+/// Every record under `launches` of the repository `repo_key`, whatever its
+/// programme (f200: one repository's ticket worktrees share one disk), read
+/// and skipped as [`read_programme`] does.
+pub fn read_repository(launches: &Path, repo_key: &str) -> io::Result<ProgrammeLaunches> {
+    read_matching(launches, &|record| record.repo_key == repo_key)
+}
+
+fn read_matching(
+    launches: &Path,
+    keep: &dyn Fn(&LaunchRecord) -> bool,
+) -> io::Result<ProgrammeLaunches> {
     let entries = match std::fs::read_dir(launches) {
         Ok(entries) => entries,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(ProgrammeLaunches::default()),
@@ -377,7 +393,7 @@ pub fn read_programme(
                 continue;
             }
         };
-        if record.repo_key == repo_key && record.slug == slug {
+        if keep(&record) {
             found.records.push(record);
         }
     }

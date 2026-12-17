@@ -196,8 +196,13 @@ code:
 - A ticket or map with `model_floor = "opus"` or `budget_downshift = "never"` keeps its sessions off the cheaper model a budget step would move them to, and each step held back is logged.
 - A ticket session stopped by the budget cap is held, and relaunched once after the next UTC midnight.
 - A closed ticket's `prog/<slug>/<id>` worktree is removed only when its tree is clean, its HEAD (or its squash-merged content) is on `origin/<base>`, no process has its working directory inside it and the fetch answered; a probe that cannot answer keeps it, and `--force` is never used.
-- Below the free-space floor (`RELAIS_DISK_FLOOR_GIB`, 20 GiB by default) a drive pass claims and launches nothing and runs no event model run, the tick resumes no session, and one `disk_low` page goes out per episode.
+- Below the free-space floor (`RELAIS_DISK_FLOOR_GIB`, 15 GiB by default) a drive pass claims and launches nothing and runs no event model run, the tick resumes no session, and one `disk_low` page goes out per episode.
 - About once an hour (every 10 minutes while the disk is low) the tick reaps every programme's closed tickets and starts the worktree sweep detached, once at a time.
+- A drive pass starts at most `(free - floor) / footprint - in_flight` tickets of one repository. The footprint is the largest of the last 5 measured ticket worktrees of that repository; a measure under a quarter of the largest one of the last 30 days (a session that ended before its install) is not kept. `in_flight` counts its running launches across every map. With no footprint recorded, the budget is off.
+- A pass that the worktree budget caps publishes only the demand it can run to `relais programme capacity`. It says `worktree budget: …` with its numbers. It appends one `worktree_budget` event per episode.
+- A ticket worktree is measured once, when its session ends, and again at its reap. A worktree whose dependencies were given back, and not reinstalled since, is never measured as a footprint.
+- A held ticket gives back its ignored `node_modules`, `target` and `.venv` directories a day after its session ended, and keeps its worktree. This happens only when its tree is clean, no process is inside it, and its HEAD equals `origin/prog/<slug>/<id>`. A symlinked or tracked directory is kept.
+- A ticket session pushes its branch before it reports `HELD`. `ticket_held` records whether the branch was on origin, and an unpushed hold prints the push command.
 
 ## Notes
 
