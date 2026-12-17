@@ -875,6 +875,11 @@ mod tests {
 
     const OTHER: &str = "11111111-2222-4333-8444-555555555555";
 
+    /// A `nameSince` that orders the two sessions opposite to their ids.
+    fn since_of(session: &str) -> i64 {
+        100 - i64::from(session.as_bytes()[0])
+    }
+
     fn put_named(
         state_dir: &Path,
         session: &str,
@@ -894,7 +899,7 @@ mod tests {
                 entrypoint: Some("cli"),
                 tty: None,
                 name,
-                name_since: name.map(|_| 5),
+                name_since: name.map(|_| since_of(session)),
             },
             at,
         )
@@ -917,7 +922,7 @@ mod tests {
         let last = last_record(&state_dir, SESSION).unwrap();
         assert_eq!(last.state, "ended");
         assert_eq!(last.name.as_deref(), Some("follow-ups/held"));
-        assert_eq!(last.name_since, Some(5));
+        assert_eq!(last.name_since, Some(since_of(SESSION)));
         // A rename shows in the next line; a registry entry with no name stays unnamed.
         put_named(&state_dir, SESSION, State::Idle, pid, Some("renamed"), 3);
         let renamed = last_record(&state_dir, SESSION).unwrap();
@@ -963,18 +968,19 @@ mod tests {
             "a live session precedes an ended, newer one"
         );
         assert_eq!(found[1].record.at, 9);
-        // Two ended sessions in the same second: the higher id first.
+        // Two ended sessions in the same second: the later `nameSince` first.
         put_named(&state_dir, OTHER, State::Ended, None, None, 9);
         let order: Vec<String> = find_by_name(&state_dir, "a/b")
             .into_iter()
             .map(|named| named.session)
             .collect();
-        assert_eq!(order, [SESSION.to_owned(), OTHER.to_owned()]);
+        // The ids would put SESSION first: the later `nameSince` of OTHER wins.
+        assert_eq!(order, [OTHER.to_owned(), SESSION.to_owned()]);
         assert!(find_by_name(&state_dir, "nope").is_empty());
     }
 
     #[test]
-    fn find_by_name_skips_a_file_it_cannot_read_and_a_truncated_last_line() {
+    fn find_by_name_skips_a_non_session_file_and_a_truncated_last_line() {
         let state_dir = greenlift_core::test_support::temp_dir("session-state");
         put_named(
             &state_dir,

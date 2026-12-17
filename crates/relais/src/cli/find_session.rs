@@ -42,7 +42,7 @@ pub(crate) fn find_session_command(name: &str, format: Format) -> Result<CliOutc
             out_line!(
                 "{}",
                 serde_json::json!({
-                    "name": name,
+                    "name": named.record.name,
                     "id": named.session,
                     "state": named.record.state,
                     "ended_at": ended_at,
@@ -51,7 +51,7 @@ pub(crate) fn find_session_command(name: &str, format: Format) -> Result<CliOutc
         } else {
             out_line!(
                 "{}\t{}\t{}\t{}",
-                escaped_name(name),
+                escaped_name(named.record.name.as_deref().unwrap_or(name)),
                 named.session,
                 named.record.state,
                 ended_at.unwrap_or_default()
