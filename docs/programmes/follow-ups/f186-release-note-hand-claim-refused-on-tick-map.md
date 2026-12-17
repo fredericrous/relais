@@ -24,4 +24,4 @@ An Unreleased changelog bullet names the exit 8 refusal and the `pause` way out.
 
 ## Resolution
 
-gist: the Unreleased changelog now says a hand `claim`/`launch` on an approved or standing map exits 8, and to use `relais programme drive <slug>` to work by hand: `pause` stops the tick but also refuses a hand claim of a new ticket. The refusal's `next:` line points at `pause`; filed as a follow-up.
+gist: the Unreleased changelog now says a hand `claim`/`launch` on an approved or standing map exits 8, and to use `relais programme drive <slug>` to work by hand: `pause` stops the tick but also refuses a hand claim of a new ticket. The refusal's `next:` line points at `pause`; filed as [f211](f211-refusal-next-line-names-drive.md).
