@@ -695,7 +695,9 @@ pub(crate) enum ProgrammeCommand {
     /// On a map the tick drives (approved or standing, not paused), a session
     /// that is not a drive pass is refused with exit 8, nothing claimed,
     /// unless it refreshes its own live `work` claim. The drive pass sets
-    /// `RELAIS_DRIVE_PASS=1`; set `pause` in map.md to drive by hand.
+    /// `RELAIS_DRIVE_PASS=1`, and an event run for a ticket carries
+    /// `RELAIS_DRIVE_GRANT=<slug>/<id>` for that ticket alone; set `pause` in
+    /// map.md to drive by hand.
     Claim {
         /// The programme's slug (or a path ending docs/programmes/<slug>)
         #[arg(value_parser = programme_slug)]
@@ -722,7 +724,7 @@ pub(crate) enum ProgrammeCommand {
     /// `claimed`, with the holder), exit 3; `claim`'s own refusals (a branch's
     /// board holder) print on stderr as `claim` does. The session is `--session`, else
     /// `RELAIS_SESSION_ID`, else `CLAUDE_CODE_SESSION_ID`. The pause, the
-    /// tick-driven refusal (exit 8; `RELAIS_DRIVE_PASS=1` in a drive pass) and
+    /// tick-driven refusal (exit 8; `RELAIS_DRIVE_PASS=1` in a drive pass, or `RELAIS_DRIVE_GRANT=<slug>/<id>` on an event run) and
     /// the kill switch are those of `claim` and `launch`. Prints `started <id>`.
     Relaunch {
         /// The programme's slug (or a path ending docs/programmes/<slug>)
@@ -760,8 +762,8 @@ pub(crate) enum ProgrammeCommand {
     ///
     /// On a map the tick drives (approved or standing, not paused), `launch`
     /// outside a drive pass is refused with exit 8, nothing started. The
-    /// drive pass sets `RELAIS_DRIVE_PASS=1`; set `pause` in map.md to drive
-    /// by hand.
+    /// drive pass sets `RELAIS_DRIVE_PASS=1`, or an event run's `RELAIS_DRIVE_GRANT=<slug>/<id>`
+    /// for its ticket; set `pause` in map.md to drive by hand.
     Launch {
         /// The programme's slug (or a path ending docs/programmes/<slug>)
         #[arg(value_parser = programme_slug)]
