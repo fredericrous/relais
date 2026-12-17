@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f211-launch-help-exit-codes-list-8
 repos: [relais]
 ticket: relais:follow-ups/f211-launch-help-exit-codes-list-8
@@ -52,6 +52,15 @@ Any change to exit behaviour; `claim --help` wording.
 ## Code review
 
 Declared code review for relais: none — a doc-comment and test change.
+
+## Outcome
+
+Verified: the new assertion failed on the old help (red), then
+`cargo test -p relais --test programme_claims claim_and_launch_help` passed.
+
+## Implementation review
+
+- implementation-review (opus): approve, no findings; one hand check (other exit paths of launch) left unverified.
 
 ## Full reviews (reference)
 
