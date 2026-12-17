@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: feat/map-fog-of-war
 repos: [relais]
 adrs: []
@@ -92,14 +92,14 @@ stays a full ticket-by-ticket record.
   pane gets shorter the minimap goes first (height < 10), then the footer (height < 8, as
   today); tests at heights 9, 8 and 7. `--once` prints it too.
 - **Keys.** `c` is added to the parser (`Key::Fold`), the `?` overlay
-  (`c  fold or unfold closed work far from open tickets; fold ids are first and last, not a range`), the footer
-  (`←→ scroll  c fold  f follow  q quit`, reading `c unfold` while folded) and the `--help` text; `relais slots`
-  ignores it.
+  (`c  fold far closed work; a fold shows first, last id`, within 80 columns), the live footer
+  (`←→ scroll  c fold  f follow  q quit`, reading `c unfold` while folded; a printed frame names no `c`) and the `--help` text; `relais slots`
+  ignores it, and a terminal reply such as `ESC [ ? 1 ; 2 c` is never read as `c`.
 
 ## Phases
 
-- [ ] Phase 1 — layout and frame: distance, far/near, fold slots, `Style::Faint`, edge
-  summary, minimap, a `Draw { scroll, surface, fold }` argument (the public `frame()` pins `fold: false`; `Printed` never folds, asserted) to `frame_scrolled` in
+- [x] Phase 1 — layout and frame: distance, far/near, fold slots, `Style::Faint`, edge
+  summary, minimap, a `Draw { scroll, surface, fold }` argument (the public `frame()` pins `Folding::Off`; `Printed` never folds, asserted) to `frame_scrolled` in
   place of more positional ones: `crates/greenlift-programme/src/programme/graph.rs`,
   `crates/greenlift-programme/src/programme/render.rs`; golden frames
   `crates/relais/tests/fixtures/programme_graph/100x12.txt`,
@@ -111,16 +111,16 @@ stays a full ticket-by-ticket record.
   order at 40 cols; minimap glyph priority, brackets, bucketing with one cell over several columns; ASCII forms
   (`v31 t06..t133`, `<< >>`, minimap `* ~ + . v x [ ]`; `--ascii` output is pure ASCII);
   `no_line_is_wider_than_the_pane` over fold on and off, both glyph sets.
-- [ ] Phase 2 — viewer (lands with Phase 1 in the same PR: `Style::Faint` and the `Draw` signature break the `sgr` match and the `frame_scrolled` callers until it does): `Key::Fold` and `c` in
+- [x] Phase 2 — viewer (lands with Phase 1 in the same PR: `Style::Faint` and the `Draw` signature break the `sgr` match and the `frame_scrolled` callers until it does): `Key::Fold` and `c` in
   `crates/relais/src/cli/tui/rows.rs` (plus `Style::Faint` in `sgr`), the ignored arm in
   `crates/relais/src/cli/slots/live.rs`, `View.fold` (default on) and the overlay line in
   `crates/relais/src/cli/programme/graph/view.rs`, `compose` passing it in
-  `crates/relais/src/cli/programme/graph/tty.rs`, `--once` unfolded in
-  `crates/relais/src/cli/programme/graph.rs`, key text in
+  `crates/relais/src/cli/programme/graph/tty.rs`, `--once` unfolded through `frame()`,
+  which pins fold off (`crates/relais/src/cli/programme/graph.rs` needed no change), key text in
   `crates/relais/src/cli/mod.rs`; release note `changes/map-fog-of-war.md`. Unit tests:
   `c` toggles fold and leaves `free` and `last_key` unchanged (both exhaustive
-  matches in `View::press` gain `Key::Fold`); `\x1b[C` and `\x1b[D`, whole and split
-  across reads, parse as Right and Left, never Fold, and `C` is ignored; overlay lists
+  matches in `View::press` gain `Key::Fold`); `\x1b[C` and `\x1b[D` whole parse as Right and Left;
+  split across reads they are dropped, never Fold, and `C` is ignored; overlay lists
   `c`; `sgr(Faint)` per palette. Integration test in `tests/programme_graph.rs` on a graph
   with three far closed tickets: `--once` draws every id, a live-surface frame with fold
   on shows the fold row.
@@ -138,14 +138,38 @@ stays a full ticket-by-ticket record.
 - Phase 1: `relais programme graph --once --no-fetch --width 200 --height 22` on
   `homelab/docs/programmes/agents-many-nodes` (more columns than the 6 a 200-wide pane
   shows) → expected: every ticket of the visible columns drawn, no fold row; the edge
-  summary's state counts plus the drawn tickets add up to the header's total; a minimap
-  row with `[` `]` around the window → actual: <result>. Same at `--width 40 --height 12`
+  summary's state counts plus the drawn tickets add up to the header's total plus the
+  blocked tickets (the header does not list blocked); a minimap row with `[` `]` around
+  the window → actual: no fold row; 93 drawn + left 161 (`◆2 ◐6 ✓153`) + right 33
+  (`◆1 ◐5 ·2 ✓25`) = 287 = header 284 + 3 blocked; minimap of 23 cells brackets the 6
+  visible columns; the printed footer names no `c`. Same at `--width 40 --height 12`
   and with `--ascii` → expected: no line wider than the pane, no non-ASCII byte under
-  `--ascii`, no `\x1b` byte in `--once | cat -v` → actual: <result>.
+  `--ascii`, no `\x1b` byte (`LC_ALL=C grep -c $'\x1b'` on raw output) → actual: widest
+  line 40 characters; `--ascii` at 40 and 200: 0 non-ASCII bytes; 0 ESC bytes at 200, 40
+  and 40 ASCII; heights 9, 8, 7 at 60 wide drop the minimap, keep the footer, then drop it.
 - Phase 2: live viewer in a terminal (PTY or herdr pane) on `agents-many-nodes` → fold
   rows show by default, the live tickets fit one screen, `c` unfolds and folds back,
-  `?` lists `c`, `NO_COLOR=1` still reads (glyphs, counts) → <result>.
+  `?` lists `c`, `NO_COLOR=1` still reads (glyphs, counts) → actual (private tmux server,
+  140x30): folds by default (`✓193 s01‥t288`, `✓35 t06‥t281`, `✓7 t05‥t178`), 10 visual
+  columns against 23 unfolded; every open ticket of the visible columns in view, 4 open
+  tickets in hidden right columns counted in the summary (`◆1 ◐2 ·1`); footer
+  `c unfold`; `c` draws every ticket with `c fold`; `?` shows the `c` line (fits 80
+  columns); `NO_COLOR=1` emits only bold and dim SGR; `q` quits.
+
+## Implementation review
+
+- implementation-review (opus): round 1 approve-with-changes, 2 blocking (flag argument, `n`) fixed; Delta approve-with-changes, plan text fixed here; 114k/116 s + 59k/62 s.
+- backend (sonnet): approve-with-changes → Delta approve; DA-reply parse, reach once per frame, narrow summary test fixed; 57k/29 s + 30k/13 s.
+- lang:rust (sonnet): approve-with-changes → Delta approve; 5 lows fixed; deliberate: no `debug_assert` on the reach length (private, one caller); 46k/22 s + 28k/9 s.
+- tui (sonnet): approve-with-changes → Delta approve; overlay ≤ 80, no `c` in printed footer; deliberate: Faint fold rows, the plan's Shading; 57k/26 s + 29k/10 s.
+- unix (sonnet): approve, 4 lows, no edit; 59k/18 s. Drift: graph feature updated; `rows.rs`, `slots/live.rs` unmapped, deliberate.
 
 ## Outcome
+
+Shipped both phases in one PR. The live viewer of `agents-many-nodes` folds 235 far
+closed tickets into three rows and shows 10 columns instead of 23; `--once` still prints
+every ticket. relais could not verify the candidate (the host slot line stalled 1800 s,
+then the disk wait ran out at 10 GB free), so the kept candidate was applied in the
+worktree and checked by hand.
 
 <!-- panel: repos=relais adds= reviewers=backend,lang:rust,tui,unix body-sha=9e068d73ced1 -->
