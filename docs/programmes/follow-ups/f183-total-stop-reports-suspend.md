@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -25,3 +25,12 @@ stop's message.
 
 A `total` stop after a `SleepingClock` suspend names the suspended time, with
 a test; no change to which budget stops.
+
+## Resolution
+
+gist: a `total` stop names the host's suspended minutes, as a `work` stop does.
+
+`Limit::Total` carries `suspended_ms` (the engine reads it from the budgets,
+plus a base run's inherited sleep); the stop message adds `(host suspended N
+min)` from 1 min up, and the evidence holds `suspended_ms`. Which budget stops
+is unchanged. Tests: the machine table and a `SleepingClock` decomposed run.

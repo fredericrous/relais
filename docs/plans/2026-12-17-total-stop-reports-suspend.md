@@ -1,5 +1,5 @@
 ---
-status: open
+status: done
 branch: prog/follow-ups/f183-total-stop-reports-suspend
 repos: [relais]
 ticket: relais:follow-ups/f183-total-stop-reports-suspend

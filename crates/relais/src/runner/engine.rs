@@ -1248,6 +1248,20 @@ impl<'a> RunEngine<'a> {
         )
     }
 
+    /// The `total` stop, naming the host sleep (inherited from a base run
+    /// as well) that only `total` was charged for.
+    fn stop_on_total(&mut self, budget: &Budget) -> Result<RunOutcome, RunError> {
+        let inherited = match self.work_bound {
+            WorkBound::RootTotal => 0,
+            WorkBound::Own { suspended_ms } => suspended_ms,
+        };
+        let suspended_ms = inherited.saturating_add(self.budgets.suspended_ms());
+        self.stop(
+            budget,
+            Observation::LimitReached(Limit::Total { suspended_ms }),
+        )
+    }
+
     pub(crate) fn end_on_exhausted(
         &mut self,
         exhausted: Exhausted,
@@ -1257,7 +1271,7 @@ impl<'a> RunEngine<'a> {
         let limits = self.budgets.limits();
         match exhausted {
             Exhausted::Work => match self.work_bound {
-                WorkBound::RootTotal => self.stop(budget, Observation::LimitReached(Limit::Total)),
+                WorkBound::RootTotal => self.stop_on_total(budget),
                 WorkBound::Own {
                     suspended_ms: inherited,
                 } => {
@@ -1268,7 +1282,7 @@ impl<'a> RunEngine<'a> {
                     )
                 }
             },
-            Exhausted::Total => self.stop(budget, Observation::LimitReached(Limit::Total)),
+            Exhausted::Total => self.stop_on_total(budget),
             Exhausted::AdmissionWait => self.block_on_admission_wait(
                 format!(
                     "queued for a lease for {}s, the whole admission wait budget \

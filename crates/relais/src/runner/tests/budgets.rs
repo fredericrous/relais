@@ -435,6 +435,22 @@ fn a_package_stop_under_the_roots_total_is_a_total_stop_not_the_arms_work() {
 }
 
 #[test]
+fn a_total_stop_after_a_host_suspend_names_the_suspend() {
+    // 50 s awake and 150 s asleep: the work budget is untouched, the total is not.
+    let outcome = decomposed_run_on_a_sleeping_clock(
+        |contract| contract.limits.total_seconds = Some(100),
+        200,
+        150,
+        0,
+    );
+    let Terminal::BudgetExhausted { detail, cause } = &outcome.terminal else {
+        panic!("{outcome:?}");
+    };
+    assert_eq!(*cause, BudgetCause::Total, "{outcome:?}");
+    assert!(detail.contains("host suspended 2 min"), "{detail}");
+}
+
+#[test]
 fn a_total_spent_by_one_package_stops_the_next_as_a_total_stop() {
     let outcome = decomposed_run_on_a_sleeping_clock(
         |contract| contract.limits.total_seconds = Some(100),
