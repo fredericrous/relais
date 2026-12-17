@@ -162,6 +162,7 @@ fn list_actors(program: &str, atespace: &str) -> Result<String, String> {
     let mut err = child.stderr.take().ok_or("no stderr")?;
     let err_reader = std::thread::spawn(move || {
         let mut text = String::new();
+        // Only decorates the `unread` line; the exit status alone still yields one.
         let _ = err.read_to_string(&mut text);
         text
     });
