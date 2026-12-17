@@ -20,6 +20,8 @@ pub const MIN_HEIGHT: usize = 6;
 /// The footer is the first line dropped in a short pane.
 const FOOTER_MIN_HEIGHT: usize = 8;
 const KEYS_HINT: &str = " ? keys";
+/// The undrawn blockers named at the head of a node; more are counted.
+const MARKS_SHOWN: usize = 2;
 
 /// What a ticket is doing, as the map draws it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,9 +113,14 @@ pub struct Layout {
     pub marks: Vec<Vec<String>>,
 }
 
-/// The id up to its first `-`.
+/// The first `-` segment of the id that holds a digit (`t71` in
+/// `an-t71-bot-tokens`, `f12` in `f12-name`); with none, the first segment.
+/// A programme whose ids share a prefix (`an-…`) would otherwise show that
+/// prefix on every node.
 pub fn short_id(id: &str) -> &str {
-    id.split('-').next().unwrap_or(id)
+    id.split('-')
+        .find(|segment| segment.contains(|c: char| c.is_ascii_digit()))
+        .unwrap_or_else(|| id.split('-').next().unwrap_or(id))
 }
 
 /// The order of ticket ids within a column: by their letter prefix, then by
@@ -487,7 +494,11 @@ fn node_cells(
     let mut head = format!("{} {} ", glyphs.status(state), short_id(&ticket.id));
     if !marks.is_empty() {
         head.push(glyphs.left());
-        head.push_str(&marks.join(","));
+        // Two ids at most, then a count, so the name keeps room to be read.
+        head.push_str(&marks[..marks.len().min(MARKS_SHOWN)].join(","));
+        if marks.len() > MARKS_SHOWN {
+            head.push_str(&format!("+{}", marks.len() - MARKS_SHOWN));
+        }
         head.push(' ');
     }
     let age = match state {
@@ -814,6 +825,43 @@ mod tests {
         let mut ids = vec!["f105-a", "f12-b", "f11-c", "t2", "f9"];
         ids.sort_by_key(|id| id_order(id));
         assert_eq!(ids, ["f9", "f11-c", "f12-b", "f105-a", "t2"]);
+    }
+
+    #[test]
+    fn the_short_id_is_the_numbered_segment() {
+        assert_eq!(short_id("t02-claims-and-release"), "t02");
+        assert_eq!(short_id("an-t71-bot-tokens-out-of-agent-reach"), "t71");
+        assert_eq!(short_id("f9"), "f9");
+        assert_eq!(short_id("handoff-drained"), "handoff");
+    }
+
+    #[test]
+    fn a_shared_id_prefix_is_not_what_the_node_and_its_marks_show() {
+        let input = input(vec![
+            ticket("an-t01-a", NodeState::Closed, &[]),
+            ticket("an-t02-b", NodeState::Closed, &["an-t01-a"]),
+            ticket("an-t03-c", NodeState::Ready, &["an-t01-a", "an-t02-b"]),
+        ]);
+        let shown = text(&input, 100, 12, GlyphSet::Unicode);
+        assert!(shown.contains("t03 "), "{shown}");
+        assert!(shown.contains("t01"), "{shown}");
+        assert!(!shown.contains(" an "), "{shown}");
+    }
+
+    #[test]
+    fn a_long_mark_list_names_two_and_counts_the_rest() {
+        let marks: Vec<String> = ["t110", "t111", "t112", "t113"]
+            .iter()
+            .map(|m| (*m).to_string())
+            .collect();
+        let node = node_cells(
+            &ticket("t115", NodeState::Closed, &[]),
+            NodeState::Closed,
+            &marks,
+            GlyphSet::Unicode,
+        );
+        let shown: String = node.iter().map(|c| c.ch).collect();
+        assert!(shown.starts_with("✓ t115 ◂t110,t111+2 na"), "{shown}");
     }
 
     const WORKED: NodeState = NodeState::Worked { age_secs: 840 };
