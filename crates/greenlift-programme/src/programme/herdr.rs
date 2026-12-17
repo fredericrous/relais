@@ -111,7 +111,10 @@ impl Api for Cli {
         if limit.is_zero() {
             return Err("herdr is slow: the launch's time for it is spent".to_string());
         }
+        // A pane inherits herdr's environment: a hand `claim` typed in one
+        // must not pass as the drive pass's own.
         let mut child = Command::new(&self.program)
+            .env_remove(crate::programme::drive::PASS_ENV)
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -2082,6 +2085,26 @@ mod tests {
         assert!(close_one(&cli, "tab", "w1:t1").is_ok());
         // a workspace herdr closed with its last tab lists no tabs
         assert_eq!(tab_ids_in(&cli, "w1"), Ok(Vec::new()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_herdr_child_does_not_carry_the_drive_pass_variable() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = greenlift_core::test_support::temp_dir("herdr-pass-env");
+        let program = dir.join("herdr");
+        std::fs::write(
+            &program,
+            "#!/bin/sh\nprintf '{\"result\":{\"pass\":\"%s\"}}' \"${RELAIS_DRIVE_PASS-unset}\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let cli = Cli::with_program(program);
+        // The set value must not reach the child; no other test reads it here.
+        unsafe { std::env::set_var(crate::programme::drive::PASS_ENV, "1") };
+        let answer = cli.call(&["workspace", "list"]);
+        unsafe { std::env::remove_var(crate::programme::drive::PASS_ENV) };
+        assert_eq!(answer.unwrap()["pass"], "unset");
     }
 
     #[test]
