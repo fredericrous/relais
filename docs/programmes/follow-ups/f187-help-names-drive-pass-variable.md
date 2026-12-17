@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -21,3 +21,7 @@ not built. `claim` and `launch` now refuse on a tick-driven map unless the drive
 ## Answer looks like
 
 The `--help` of `claim` and `launch` names the refusal and the variable, with a test pinning the text.
+
+## Resolution
+
+gist: `claim --help` and `launch --help` name the exit 8 refusal on a tick-driven map and `RELAIS_DRIVE_PASS=1`; a test in `programme_claims.rs` pins both.
