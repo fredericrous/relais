@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -61,3 +61,37 @@ first. Pick from a profile of one real round, not from this list.
   minutes at 66 maps, or the reason it cannot be and the number reached.
 - The drive lock, the judgement-run caps (3 a pass, 60 a day per
   programme), the capacity read and the spend ceiling hold as before.
+
+## Resolution
+
+gist: a drive over every map fetches each repository once, up front; the round is still about 13 minutes, so the 2-minute target is not met.
+
+Change: `targets` in `crates/relais/src/cli/programme/drive.rs` fetches the
+sorted, deduplicated repositories that hold programmes once through
+`fetch_all` (8 at a time, each bounded), before the maps are read and ordered;
+`drive_with` hands every pass `fetch: pass_fetch(many, args.fetch)`, so no pass
+fetches again. A named slug keeps its one fetch (traced: 1 `git fetch`).
+Drive lock, judgement caps, capacity read, spend ceiling and the t42 reap are
+untouched. Test: `pass_fetch` over its four inputs.
+
+Profile on this Mac, 2026-12-17, debug binary, load average about 23, 62 map
+directories, `drive --all --dry-run`:
+
+- Before (ticket measurement, relais 0.114.0): one fetch per map, about 17 s a
+  map, a round of about 20 minutes, the first pass line after 5 minutes.
+- After: a trace of the first 90 s shows 16 `git fetch`, one per repository,
+  instead of one per map. `programme list` (discovery plus the fetch of all
+  repositories) is 19.8 s with the fetch and 12.2 s without, so the fetch is
+  about 8 s a round now. The whole dry-run round took 13 min 22 s.
+- One pass of the `fleet-orchestrator` map alone is 13.4 s, of which
+  `frontier` is 1.6 s and `capacity` 0.03 s; its trace holds about 240 git
+  commands (76 `rev-list`, 75 `log`, 36 `rev-parse`, 8 `merge-tree`).
+
+So the fetch was the smaller part: per-map pass reads (about 12 s a map under
+this load) now dominate, and the round stays near 13 minutes, not under 2.
+Not reached; the remaining cost needs a pass that skips the branch and
+worktree reads for a map with nothing ready and no ended launch, or passes in
+parallel under their own locks (with the capacity read made safe for it). Both
+change pass logic and are filed as a follow-up. Time from "ticket ready" to
+"launched" for one real ticket was not measured: no ticket became ready during
+the session.
