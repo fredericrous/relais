@@ -1,0 +1,18 @@
+greengate-provenance-v1
+commit 1672912cc968e93ba7d034742eac81727f76fd71
+tree cab6ef38f9986575e9eaad1f1f1bb6c6d453c187
+canon 56a6f4fb829dbecb11d8927fb1b005ddf7f5e79c
+patch 8558e6c8960a2854610b1b635d356f60c3235f85
+plan docs/plans/2026-12-17-tick-heartbeat-stale-warning.md 9e70529fc5debeebf4ce78d3964b6ef308cefd6f4c507af8af8ecf317cd0331b
+review by-patch 309a5bbcd7fc55c0398e60175c884258ca06dc36182e535217295fde34a301d1
+code-review backend by-patch 309a5bbcd7fc55c0398e60175c884258ca06dc36182e535217295fde34a301d1
+code-review lang:rust by-patch 309a5bbcd7fc55c0398e60175c884258ca06dc36182e535217295fde34a301d1
+preview not-required
+producer greenbelay 6.31.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAJL0Z41dKAvXBewS4NmX5p9gVhm40vcYgI4TqSRINcH
+XUzZF0wiiqomOKwjHgPnYFP3mNvEwArV/9OCps7lIyDw==
+-----END SSH SIGNATURE-----
