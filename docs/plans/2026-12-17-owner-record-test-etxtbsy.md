@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f197-owner-record-test-etxtbsy
 repos: [relais]
 ticket: relais:follow-ups/f197-owner-record-test-etxtbsy
@@ -55,5 +55,13 @@ what they assert on. Phase 2 ends by listing them in the ticket's Resolution as 
 ## Code review
 
 - relais: none — test-helper change only
+
+## Implementation review
+
+- `cargo test -p greenlift-programme owner_record`: pass. The 20-run loop under 4 `yes` load, `--test-threads=64`: no FAIL line (macOS, where ETXTBSY cannot occur).
+- `cargo test -p greenlift-programme -p greenlift-verify`: pass, including `a_release_maps_exits_and_words_its_warnings_on_one_line`, the herdr stderr test and the fake-`amont` tests.
+- Linux evidence: the PR's Linux CI job; the 7-day window after merge (no `Text file busy`) reopens f197 on a recurrence.
+
+- implementation-review: approve-with-changes. Verification detail added above (finding 1); the 7-day window now in this plan (finding 2). Candidate fine. Three guard copies kept `deliberate: one-line guards, a shared helper is a follow-up if a fourth appears`.
 
 <!-- panel: repos=relais reviewers=backend,architect,po,tui,unix,lang:rust body-sha=9b5e9c812544 -->
