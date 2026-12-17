@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -28,3 +28,8 @@ Each of the four files is named by a feature file, or by the one that owns it, i
 no behaviour change. A Resolution line says which feature names which file. `greengate` docs checks pass.
 
 ## Resolution
+
+gist: `features/work-programme-tickets.md` names all four files and carries the heartbeat and pane-read rules; no behaviour changed.
+
+- `claude-plugin/hooks/register.ts`, `claude-plugin/hooks/store.ts`, `claude-plugin/README.md` and `crates/relais/src/cli/mod.rs` joined that feature's `code:` list; no other feature owned them.
+- Two rules describe the launch heartbeat (record field, stderr line, live read) and the pane's `launches` read.

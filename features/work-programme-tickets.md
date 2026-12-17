@@ -9,6 +9,10 @@ code:
   - crates/relais/src/hook/resume.rs
   - claude-plugin/hooks/programme.ts
   - claude-plugin/hooks/map.ts
+  - claude-plugin/hooks/register.ts
+  - claude-plugin/hooks/store.ts
+  - claude-plugin/README.md
+  - crates/relais/src/cli/mod.rs
   - claude-plugin/skills/programme/
   - crates/relais/tests/programme_claims.rs
 ---
@@ -161,6 +165,8 @@ code:
 - A launched ticket session holds the ticket's claim, and keeps it when the launcher stops waiting.
 - The launch brief tells a ticket session that, when the ticket changes code or config, the first commit is the plan `docs/plans/<date>-<slug>.md` with the ticket's filled `ticket: <repo>:<slug>/<id>` key in its front matter, and that the push guards recognise the ticket only by it; the brief test `the_brief_names_the_ticket_both_sessions_and_the_last_line` asserts that sentence and that no key is left unfilled.
 - A waited-on session's report is printed with its exit status once the status is written, for a bounded time; a report left without a status, because the session ended without one or still ran at the bound, is said to be unchecked; a session with no detaching shell to write a status (a remote session, a non-Unix host) is not waited on and nothing is said for it.
+- A waiting `relais programme launch` records the session's last tool call as the launch record's `heartbeat` (`tool`, `at`) each beat and prints `relais: still running: …; last: <tool>, <m> min ago` on stderr; `relais programme launches` reads the heartbeat live from the transcript for a detached session, and from the record for a pod actor.
+- The plugin (`claude-plugin/hooks/register.ts`, its memory in `store.ts`) reads `relais programme launches <slug> --json --no-fetch` after a `launch`, `launches`, `wait` or `drive` command and at session start and clear, and the pane draws at most 4 running rows first, with clock times; rows change only on those events. The plugin README describes the pane; `crates/relais/src/cli/mod.rs` wires the `programme` subcommands, `launch` and `launches` among them.
 - A launch on a paused map starts nothing and releases only the driver's own claim on the ticket.
 - A dead session's claims are freed only on request, as its SessionEnd would.
 - The check lists every problem in a map and its tickets, each with its file.
