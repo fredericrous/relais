@@ -74,13 +74,14 @@ Held, with reasons:
   `~/.config/relais/discord-sessions-webhook` was absent on 2026-12-17.
 - [t47](t47-stranded-backlog-drains.md): afk. Its blockers t45 and t46 are
   closed, and the installed relais is 0.114.0 (checked 2026-12-17), which
-  holds both. The drain still reports it not ready, and its front matter
-  names no open blocker, so the reason is not recorded here.
+  holds both. Its own `## Handoff` still reads "installed relais is 0.112.0",
+  a stale hold; that line needs updating before t47 can be picked up.
 - [t49](t49-tick-writes-reap-report-to-log.md),
   [t50](t50-reap-reports-skipped-launches-timeout.md),
-  [t51](t51-frontier-no-fetch-hangs-agents-many-nodes.md): afk. Each front
-  matter names no blocker, yet the drain reports each not ready. The reason
-  is not recorded here and needs an answer before they run.
+  [t51](t51-frontier-no-fetch-hangs-agents-many-nodes.md): afk. Their front
+  matter names no blocker and they carry no held line, yet the drain reports
+  each not ready. The cause is not recorded and is an open diagnosis: check
+  for a leftover claim, a pause, a budget brownout or a capacity gate.
 
 Steps only the person can run:
 - Confirm the installed orchestrator job runs `programme tick` (t27). Not
@@ -92,8 +93,8 @@ Steps only the person can run:
   notifications for it to All Messages, write the URL to
   `~/.config/relais/discord-sessions-webhook` (t19 step 1, mode 600), then
   relaunch t19.
-- Once the job runs, relaunch t47 (it drains the stranded backlog) and say
-  why t47, t49, t50 and t51 are not ready.
+- Once the job runs, relaunch t47 (it drains the stranded backlog, after its
+  stale hold line is updated).
 
 The programme stays `approved`, not `done`, until t19, t47, t49, t50 and t51
 close.
