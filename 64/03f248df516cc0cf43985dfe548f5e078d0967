@@ -1,0 +1,16 @@
+greengate-provenance-v1
+commit 6403f248df516cc0cf43985dfe548f5e078d0967
+tree 953bc0a42097c3ce80cdc9543b0a86e3cf74d14b
+canon 176b2c0b79b8e44a9e35a80ee7c687d961bcc8a6
+patch a7cbe8e98fe1577bfcaacf88cb2f2b3026c7effc
+plan docs/plans/2026-12-17-lossless-worktree-removal-rule.md 7bd2d3ac5d79f1e89046750a09943d94cd84441635b879b9d2c2bcad37c72555
+review by-patch 68c038b57d2da455f0b4b5e2a31d5df2944a1a0c46b3adee6b8b72e3766ca197
+preview not-required
+producer greenbelay 6.31.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABADmga0VOyzLdJgAnDa+qHUfv6G2xjg95yiVM9suoDof
+B05ixZy75Lj1Qe+JgcW6pv4Qqp/zqG8wixPx9KvLLoDQ==
+-----END SSH SIGNATURE-----
