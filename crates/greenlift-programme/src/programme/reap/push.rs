@@ -18,6 +18,8 @@ use crate::programme::reap::give_back::worktree_of;
 
 /// One push is bounded by this wall; the runner kills the process group.
 pub const WALL: Duration = Duration::from_secs(5 * 60);
+/// A failure's stored reason is cut to this many characters.
+const REASON_MAX: usize = 2000;
 /// A head whose push failed is tried again after this long.
 pub const RETRY_SECS: i64 = 60 * 60;
 
@@ -45,15 +47,28 @@ fn read_marker(marker_dir: &Path, slug: &str, id: &str) -> Option<(String, i64)>
 }
 
 /// Written to a temp file and renamed, so a crash leaves no torn marker.
-fn write_marker(marker_dir: &Path, slug: &str, id: &str, head: &str, now: i64) {
+/// The empty string when it landed, else a note for the failure's reason: a
+/// marker that cannot be written loses the hour's wait, and the event says so.
+fn write_marker(marker_dir: &Path, slug: &str, id: &str, head: &str, now: i64) -> String {
     let write = || -> std::io::Result<()> {
         std::fs::create_dir_all(marker_dir)?;
         let tmp = marker_dir.join(format!(".{slug}.{id}.{}.tmp", std::process::id()));
         std::fs::write(&tmp, format!("{head} {now}\n"))?;
         std::fs::rename(&tmp, marker_path(marker_dir, slug, id))
     };
-    // A marker that cannot be written only means the next pass tries again.
-    let _ = write();
+    match write() {
+        Ok(()) => String::new(),
+        Err(error) => format!(" (marker not written: {error})"),
+    }
+}
+
+/// `text` with control characters (an escape sequence in a gate's output)
+/// replaced by spaces, cut to `max` characters.
+fn plain(text: &str, max: usize) -> String {
+    text.chars()
+        .map(|c| if c.is_control() && c != '\n' { ' ' } else { c })
+        .take(max)
+        .collect()
 }
 
 /// Removes a ticket's marker (a push went through, or the ticket was reaped).
@@ -63,7 +78,8 @@ pub fn clear_marker(marker_dir: &Path, slug: &str, id: &str) {
 
 /// The first line of `text`, cut to `max` characters.
 pub fn first_line(text: &str, max: usize) -> String {
-    text.lines()
+    plain(text, usize::MAX)
+        .lines()
         .map(str::trim)
         .find(|line| !line.is_empty())
         .unwrap_or("")
@@ -170,10 +186,12 @@ fn land(
                 clear_marker(marker_dir, slug, id);
                 Pushed::Pushed { head }
             } else {
-                write_marker(marker_dir, slug, id, &head, now);
+                let noted = write_marker(marker_dir, slug, id, &head, now);
                 Pushed::Failed {
                     head,
-                    reason: "greengate land exited 0 but origin does not hold the head".into(),
+                    reason: format!(
+                        "greengate land exited 0 but origin does not hold the head{noted}"
+                    ),
                 }
             }
         }
@@ -183,17 +201,21 @@ fn land(
             } else {
                 out.stderr.trim()
             };
-            let reason = format!("greengate land exit {}: {detail}", out.code);
-            write_marker(marker_dir, slug, id, &head, now);
+            let reason = format!(
+                "greengate land exit {}: {}{}",
+                out.code,
+                plain(detail, REASON_MAX),
+                write_marker(marker_dir, slug, id, &head, now)
+            );
             Pushed::Failed { head, reason }
         }
         Err(cause) => {
             // A wall writes a marker too: one hung gate must not take every
             // pass's attempt from the tickets behind it.
-            write_marker(marker_dir, slug, id, &head, now);
+            let noted = write_marker(marker_dir, slug, id, &head, now);
             Pushed::Failed {
                 head,
-                reason: format!("greengate land: {cause}"),
+                reason: format!("greengate land: {}{noted}", plain(&cause, REASON_MAX)),
             }
         }
     }

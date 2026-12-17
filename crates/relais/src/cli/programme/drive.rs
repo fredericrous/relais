@@ -3943,6 +3943,164 @@ mod tests {
         );
     }
 
+    /// Real git and a lsof that finds nothing; the push gate refuses.
+    struct RefusingGate(std::cell::Cell<u32>);
+
+    impl reap::Runner for RefusingGate {
+        fn run(
+            &self,
+            program: &str,
+            args: &[&str],
+            cwd: &Path,
+            wall: std::time::Duration,
+        ) -> Result<reap::Out, String> {
+            match program {
+                "lsof" => Ok(reap::Out {
+                    code: 1,
+                    stdout: String::new(),
+                    stderr: String::new(),
+                }),
+                "env" => {
+                    self.0.set(self.0.get() + 1);
+                    Ok(reap::Out {
+                        code: 1,
+                        stdout: String::new(),
+                        stderr: "gate said no\n".into(),
+                    })
+                }
+                _ => reap::Real.run(program, args, cwd, wall),
+            }
+        }
+    }
+
+    #[test]
+    fn a_refused_gate_holds_one_ticket_a_pass_with_its_reason_and_the_second_waits() {
+        let root = greenlift_core::test_support::short_temp_dir("f208-refused");
+        let origin = root.join("origin.git");
+        let repo = root.join("repo");
+        std::fs::create_dir_all(&origin).expect("origin");
+        git_in(&origin, &["init", "-q", "--bare", "-b", "main"]);
+        std::fs::create_dir_all(&repo).expect("repo");
+        git_in(&repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("a.txt"), "a\n").expect("write");
+        git_in(&repo, &["add", "a.txt"]);
+        git_in(&repo, &["commit", "-q", "-m", "a"]);
+        git_in(
+            &repo,
+            &["remote", "add", "origin", origin.to_str().expect("utf8")],
+        );
+        git_in(&repo, &["push", "-q", "origin", "main"]);
+        git_in(&repo, &["fetch", "-q", "origin"]);
+        for id in ["f05", "f06"] {
+            let worktree = root.join(id);
+            git_in(
+                &repo,
+                &[
+                    "worktree",
+                    "add",
+                    "-q",
+                    "-b",
+                    &format!("prog/p/{id}"),
+                    worktree.to_str().expect("utf8"),
+                    "origin/main",
+                ],
+            );
+            std::fs::write(worktree.join("b.txt"), "b\n").expect("write");
+            git_in(&worktree, &["add", "b.txt"]);
+            git_in(&worktree, &["commit", "-q", "-m", "b"]);
+        }
+        let state = root.join("state");
+        let interrupted = || false;
+        let relais = Budgeted(RefCell::new(Vec::new()));
+        let mut report = Report::default();
+        let gate = greenlift_programme::programme::gitgate::Gate::new(1);
+        let now = chrono::Utc::now().timestamp();
+        let mut pass = Pass {
+            gate: &gate,
+            repo: "relais".to_string(),
+            slug: "p",
+            dry_run: true,
+            relais: &relais,
+            interrupted: &interrupted,
+            state_dir: state.clone(),
+            own_dir: state.join("own"),
+            store_path: PathBuf::new(),
+            events: Store::default(),
+            pass_session: "pass".to_string(),
+            dir_arg: "d".to_string(),
+            now,
+            open: BTreeSet::new(),
+            titles: BTreeMap::new(),
+            closed: BTreeSet::new(),
+            status: Some(MapStatus::Approved),
+            anchored: false,
+            running: BTreeSet::new(),
+            evented: BTreeSet::new(),
+            listed: BTreeSet::new(),
+            parked: Vec::new(),
+            pending: Vec::new(),
+            ready: Vec::new(),
+            unlaunched: BTreeSet::new(),
+            over: Vec::new(),
+            done: BTreeSet::new(),
+            launched: 0,
+            disk_low: None,
+            disk: PassDisk {
+                repo_key: Some("k".into()),
+                repo_dir: repo.clone(),
+                free: Some(GB),
+                floor: 0,
+            },
+            ended: vec![
+                EndedSession {
+                    ticket: "f05".into(),
+                    session: "s1".into(),
+                    at: now - 60,
+                },
+                EndedSession {
+                    ticket: "f06".into(),
+                    session: "s2".into(),
+                    at: now - 60,
+                },
+            ],
+            budget: PassBudget::default(),
+            report: &mut report,
+        };
+        let wall = std::time::Duration::from_secs(60);
+        let refusing = RefusingGate(std::cell::Cell::new(0));
+        pass.dry_run = true;
+        pass.push_ended_with(&refusing, wall);
+        assert_eq!(refusing.0.get(), 0, "a dry run runs no gate");
+        assert!(!pass.push_markers().exists(), "a dry run writes no marker");
+        pass.dry_run = false;
+        pass.push_ended_with(&refusing, wall);
+        assert_eq!(refusing.0.get(), 1, "one attempt a pass");
+        // The next pass skips the held head (its marker) and tries the second.
+        pass.push_ended_with(&refusing, wall);
+        assert_eq!(refusing.0.get(), 2);
+        pass.push_ended_with(&refusing, wall);
+        assert_eq!(refusing.0.get(), 2, "both heads are held for the hour");
+        let events = std::fs::read_to_string(
+            greenlift_programme::programme::orchestrator::dir(&state).join("events.jsonl"),
+        )
+        .expect("events");
+        assert_eq!(
+            events.matches("\"kind\":\"push_failed\"").count(),
+            2,
+            "{events}"
+        );
+        assert!(events.contains("gate said no"), "{events}");
+        drop(pass);
+        assert!(
+            report
+                .lines
+                .iter()
+                .any(|line| line.starts_with("held, push failed: f05: ")),
+            "{:?}",
+            report.lines
+        );
+    }
+
     #[test]
     fn a_failing_claim_still_logs_the_capacity_answer() {
         let (result, log) = pass_log_with(&ClaimFails, PassMode::Live);

@@ -58,7 +58,8 @@ at once; a reap clears it). A branch whose gate keeps failing stays on one disk.
 
 - Plan: `docs/plans/2026-12-17-push-branch-at-session-end.md`. Code:
   `programme/reap/push.rs` and `cli/programme/drive.rs`.
-- Tests: push.rs (one commit lands on origin, a dirty tree keeps its files, a
+- Tests: the drive's refused-gate test (one attempt a pass, two tickets,
+  `push_failed` events, no marker on a dry run), push.rs (one commit lands on origin, a dirty tree keeps its files, a
   failed gate waits an hour for the same head, a live pid pushes nothing) and
   the drive test for an ended launch with one unpushed commit.
 - Where the build differs from the plan, after the implementation review: a
@@ -69,7 +70,7 @@ at once; a reap clears it). A branch whose gate keeps failing stays on one disk.
   - an interrupt cannot cancel a push in flight: `reap::Real` passes no cancel
     flag to `run_with_timeout`, so Ctrl-C waits out the 5 minute wall at worst;
   - the wall kill itself rests on `run_with_timeout`'s own tests;
-  - the drive has no test for the `push_failed` event line or the one-a-pass
-    cap with two tickets;
+  - a marker that cannot be written is named in the failure's reason, but a
+    failed `rev-parse` or `lsof` skips the ticket silently;
   - `greengate land --detach --json` was not run here (no pull request is
     taken from its documented detached form).
