@@ -288,6 +288,12 @@ ticket here until it is resolved or moved into a programme of its own.
   `greenspotter-size-tree` has) is filed there as greenspotter f09
   (greenharness/greenspotter#98, merged 2026-12-16). A longer timeout would
   only hide the debug build.
+- [f178](f178-remaining-println-closed-pipe.md) (2026-12-16, closed, #1111): all
+  six files (`decide`, `evidence`, `feedback`, `report`, `trust`, `programme
+  launch`) print through `out_line!`/`out_text!`, 14 sites; none stays on
+  `println!`. The closed-pipe test covers seven commands. Two moved sites have
+  no test: `trust grant` and `programme launch --detach`, filed as f213 and f214.
+  The full-disk exit stays pinned by `a_full_stdout_exits_one_with_one_stderr_line`.
 
 ## Handoff
 
