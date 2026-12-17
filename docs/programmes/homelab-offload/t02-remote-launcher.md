@@ -118,8 +118,11 @@ Follow-ups for the fold (none filed here):
    (Hubble drops) read per actor. The map's Notes line "no gVisor or Kata"
    is stale: actors run on gVisor.
 5. The Destination's "relais places worker runs" now places a run by
-   placing its session (t08's `node`/`cluster` places): the fold restates
-   it, or asks the person if that widens the approved Destination.
+   placing its session. An actor runs on the homelab cluster, but in t08's
+   words it is the `node` place, which the map's Out of scope puts past the
+   Destination ("agents-many-nodes decides it"). So the fold asks the
+   person whether that Out-of-scope line still holds for worker runs, or
+   whether a remote worker run is left to agents-many-nodes.
 6. t04 (bundle transport), t07 and t18 (leases) were written for worker
    pods the laptop dispatches; with the actor path they have no user until
    a run is dispatched across hosts. The fold marks them so.
