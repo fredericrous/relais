@@ -870,6 +870,7 @@ impl Pass<'_> {
         self.read_stranded();
         self.reap_closed(repo_dir);
         self.measure_and_give_back(repo_dir);
+        self.remove_lossless(repo_dir);
         if let Some(low) = self.disk_low.clone() {
             // Under the floor the pass starts nothing and runs no event
             // model run; its events stay for when space is back.
@@ -956,6 +957,75 @@ impl Pass<'_> {
             self.events.write(&self.store_path).map_err(io_error)?;
         }
         Ok(())
+    }
+
+    /// Removes the worktrees of open tickets that no session or claim holds
+    /// once removing them loses nothing (follow-ups f206).
+    fn remove_lossless(&mut self, repo_dir: &Path) {
+        let Some(repo_key) = self.disk.repo_key.clone() else {
+            return;
+        };
+        let key = claim::ClaimKey {
+            repo_key,
+            slug: self.slug.to_string(),
+        };
+        let held = match claim::Store::in_state_dir(&self.state_dir).held_ids(&key, self.now) {
+            Ok(held) => held,
+            Err(error) => {
+                self.warn(format!("lossless reap: claims unreadable: {error}"));
+                return;
+            }
+        };
+        let candidates: BTreeSet<String> = self
+            .open
+            .iter()
+            .filter(|id| !self.running.contains(*id) && !held.contains(*id))
+            .cloned()
+            .collect();
+        if candidates.is_empty() {
+            return;
+        }
+        let Some(sweep_dir) = reap::default_sweep_dir() else {
+            return;
+        };
+        let effects = Effects::from_dry_run(self.dry_run);
+        let keep_dir = self.state_dir.join("removed-files");
+        let lock_dir = greenlift_programme::programme::orchestrator::dir(&self.state_dir);
+        let projects = greenlift_core::paths::claude_projects_dir().ok();
+        let done = reap::lossless::lossless(
+            &reap::lossless::Request {
+                repo_dir,
+                slug: self.slug,
+                candidates: &candidates,
+                effects,
+                interrupted: self.interrupted,
+                sweep_dir: &sweep_dir,
+                keep_dir: &keep_dir,
+                lock_dir: &lock_dir,
+                sweep_running: greenlift_programme::programme::sweep_spawn::alive(&self.state_dir),
+                projects_dir: projects.as_deref(),
+                now: self.now as f64,
+            },
+            &reap::Real,
+        );
+        if let Some(note) = &done.note {
+            if note.starts_with("UNKNOWN") {
+                self.warn(format!("lossless reap: {note}"));
+            } else {
+                self.report.say(note.clone());
+            }
+        }
+        for entry in &done.entries {
+            for line in entry.lines() {
+                self.report.say(line);
+            }
+        }
+        if !done.entries.is_empty() {
+            self.report.say(format!("lossless {}", done.summary()));
+        }
+        if done.troubled() {
+            self.report.failures += 1;
+        }
     }
 
     /// Removes the worktrees of closed tickets with no session at work (t42).

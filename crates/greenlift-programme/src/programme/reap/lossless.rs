@@ -1,0 +1,431 @@
+//! The lossless removal rule (follow-ups f206): a ticket worktree goes once
+//! removing it loses nothing, whether or not its ticket is closed or its PR
+//! merged.
+//!
+//! The gates, in order, each keeping the worktree when it fails and reading
+//! UNKNOWN (also kept) when a probe cannot answer:
+//!
+//! 1. the shared gates of [`super::common_gates`]: not locked, `.no-sweep`
+//!    absent, its own top level, a clean tree (untracked generated
+//!    `AGENTS.md` / `CLAUDE.md` aside), no process inside;
+//! 2. no Claude transcript for the path written within [`IDLE_SECS`];
+//! 3. HEAD has not moved for [`IDLE_SECS`] (the reflog, as `sweep.py`);
+//! 4. HEAD is reachable from `origin/<its own branch>` after one
+//!    `git fetch --prune`.
+//!
+//! The caller leaves out tickets that run or hold a live claim. Before the
+//! removal the ignored files that are not dependency or build directories
+//! are copied to the keep dir, then the cheap gates run again, and
+//! `git worktree remove` runs without `--force`. The local branch stays.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use super::{
+    busy_pids, common_gates, git, parse_worktrees, remove_recorded, Entry, Reaped, Removal, Runner,
+    Verdict, Worktree, FETCH_WALL, MAX_REMOVALS, PROBE_WALL,
+};
+use crate::programme::Effects;
+
+/// How long HEAD and the session transcripts must have been still.
+pub const IDLE_SECS: f64 = 30.0 * 60.0;
+/// The ignored files copied out of one worktree stay under this many bytes.
+pub const COPY_CAP: u64 = 256 * 1024 * 1024;
+/// Ignored paths with one of these components are dependency or build output
+/// and are not copied.
+const SKIP: &[&str] = &[
+    "node_modules",
+    "target",
+    ".venv",
+    "dist",
+    "build",
+    ".next",
+    "__pycache__",
+];
+
+/// What a pass asks of the rule.
+pub struct Request<'a> {
+    pub repo_dir: &'a Path,
+    pub slug: &'a str,
+    /// Tickets with no running launch and no live claim.
+    pub candidates: &'a BTreeSet<String>,
+    pub effects: Effects,
+    pub interrupted: &'a dyn Fn() -> bool,
+    /// `removed.jsonl` and `removing.jsonl`.
+    pub sweep_dir: &'a Path,
+    /// `<state>/removed-files`.
+    pub keep_dir: &'a Path,
+    pub lock_dir: &'a Path,
+    pub sweep_running: bool,
+    /// `~/.claude/projects`, where a session's transcripts live.
+    pub projects_dir: Option<&'a Path>,
+    /// Seconds since the epoch.
+    pub now: f64,
+}
+
+fn mtime(path: &Path) -> Option<f64> {
+    std::fs::metadata(path)
+        .ok()?
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|elapsed| elapsed.as_secs_f64())
+}
+
+/// HEAD's age gate: the private git dir's `logs/HEAD`, else `HEAD`.
+fn head_idle(wt: &Worktree, now: f64) -> Option<Verdict> {
+    let text = std::fs::read_to_string(wt.path.join(".git")).ok()?;
+    let named = text.lines().next()?.strip_prefix("gitdir:")?.trim();
+    let git_dir = if Path::new(named).is_absolute() {
+        PathBuf::from(named)
+    } else {
+        wt.path.join(named)
+    };
+    let moved = ["logs/HEAD", "HEAD"]
+        .iter()
+        .find_map(|name| mtime(&git_dir.join(name)));
+    match moved {
+        None => Some(Verdict::Unknown(
+            "could not read the HEAD reflog age".into(),
+        )),
+        Some(at) if now - at < IDLE_SECS => Some(Verdict::Kept(format!(
+            "HEAD moved {:.0} min ago (< {:.0} min)",
+            (now - at) / 60.0,
+            IDLE_SECS / 60.0
+        ))),
+        Some(_) => None,
+    }
+}
+
+/// Claude Code keeps a project's transcripts under the path with `/` and `.`
+/// turned into `-`.
+fn encoded(path: &Path) -> String {
+    path.to_string_lossy()
+        .chars()
+        .map(|c| if c == '/' || c == '.' { '-' } else { c })
+        .collect()
+}
+
+fn session_seen(request: &Request<'_>, wt: &Worktree) -> Option<Verdict> {
+    let root = request.projects_dir?;
+    let dir = root.join(encoded(&super::real(&wt.path)));
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(cause) => return Some(Verdict::Unknown(format!("{}: {cause}", dir.display()))),
+    };
+    for entry in entries.flatten() {
+        if let Some(at) = mtime(&entry.path()) {
+            if request.now - at < IDLE_SECS {
+                return Some(Verdict::Kept(
+                    "a session was seen here within 30 min".into(),
+                ));
+            }
+        }
+    }
+    None
+}
+
+fn branch_of(wt: &Worktree) -> Option<String> {
+    wt.branch
+        .as_deref()
+        .map(|b| b.trim_start_matches("refs/heads/").to_string())
+}
+
+fn head_of(runner: &dyn Runner, wt: &Worktree) -> Result<String, Verdict> {
+    match git(runner, &wt.path, &["rev-parse", "HEAD"], PROBE_WALL) {
+        Ok(out) if out.code == 0 => Ok(out.stdout.trim().to_string()),
+        Ok(out) => Err(Verdict::Unknown(format!("git rev-parse exit {}", out.code))),
+        Err(cause) => Err(Verdict::Unknown(cause)),
+    }
+}
+
+/// HEAD is reachable from `origin/<branch>` as last fetched.
+fn pushed(runner: &dyn Runner, wt: &Worktree, branch: &str) -> Option<Verdict> {
+    let remote = format!("origin/{branch}");
+    match git(
+        runner,
+        &wt.path,
+        &["merge-base", "--is-ancestor", "HEAD", &remote],
+        PROBE_WALL,
+    ) {
+        Ok(out) if out.code == 0 => None,
+        Ok(out) if out.code == 1 => Some(Verdict::Kept(format!("HEAD not on {remote}"))),
+        Ok(out) => Some(Verdict::Unknown(format!(
+            "git merge-base exit {}",
+            out.code
+        ))),
+        Err(cause) => Some(Verdict::Unknown(cause)),
+    }
+}
+
+fn skipped(rel: &Path) -> bool {
+    rel.components()
+        .any(|part| SKIP.iter().any(|skip| part.as_os_str() == *skip))
+}
+
+/// Copies the worktree's ignored, non-dependency files to `dest`, through a
+/// `.partial` sibling renamed on success. `Err` keeps the worktree.
+fn copy_ignored(runner: &dyn Runner, wt: &Worktree, dest: &Path) -> Result<usize, String> {
+    let listed = git(
+        runner,
+        &wt.path,
+        &[
+            "ls-files",
+            "-z",
+            "--others",
+            "--ignored",
+            "--exclude-standard",
+        ],
+        PROBE_WALL,
+    )?;
+    if listed.code != 0 {
+        return Err(format!("git ls-files exit {}", listed.code));
+    }
+    let files: Vec<PathBuf> = listed
+        .stdout
+        .split('\0')
+        .filter(|name| !name.is_empty())
+        .map(PathBuf::from)
+        .filter(|rel| !skipped(rel))
+        .collect();
+    if files.is_empty() {
+        return Ok(0);
+    }
+    let partial = dest.with_extension("partial");
+    let _ = std::fs::remove_dir_all(&partial); // a leftover of an interrupted copy
+    let mut total = 0u64;
+    let mut copied = 0usize;
+    for rel in &files {
+        let from = wt.path.join(rel);
+        let Ok(meta) = std::fs::symlink_metadata(&from) else {
+            continue;
+        };
+        let to = partial.join(rel);
+        if let Some(parent) = to.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
+        if meta.file_type().is_symlink() {
+            #[cfg(unix)]
+            {
+                let target = std::fs::read_link(&from).map_err(|e| e.to_string())?;
+                std::os::unix::fs::symlink(target, &to).map_err(|e| e.to_string())?;
+                copied += 1;
+            }
+        } else if meta.is_file() {
+            total += meta.len();
+            if total > COPY_CAP {
+                let _ = std::fs::remove_dir_all(&partial);
+                return Err("ignored files over the size cap".into());
+            }
+            std::fs::copy(&from, &to).map_err(|e| format!("{}: {e}", from.display()))?;
+            copied += 1;
+        }
+    }
+    let _ = std::fs::remove_dir_all(dest);
+    std::fs::rename(&partial, dest).map_err(|e| format!("{}: {e}", dest.display()))?;
+    Ok(copied)
+}
+
+/// Deletes the untracked generated `AGENTS.md` / `CLAUDE.md` at the root:
+/// the gates ignore them, and `git worktree remove` refuses them.
+fn drop_generated(runner: &dyn Runner, wt: &Worktree) {
+    let Ok(out) = git(
+        runner,
+        &wt.path,
+        &["status", "--porcelain", "--untracked-files=all"],
+        PROBE_WALL,
+    ) else {
+        return;
+    };
+    for line in out.stdout.lines() {
+        if let Some(name @ ("AGENTS.md" | "CLAUDE.md")) = line.strip_prefix("?? ") {
+            let _ = std::fs::remove_file(wt.path.join(name)); // a refusal surfaces at the removal
+        }
+    }
+}
+
+fn cheap_recheck(runner: &dyn Runner, wt: &Worktree, head: &str) -> Option<Verdict> {
+    let fresh = match busy_pids(runner, &wt.path) {
+        Ok(fresh) => fresh,
+        Err(why) => return Some(Verdict::Unknown(why)),
+    };
+    if let Some(verdict) = common_gates(runner, wt, &fresh) {
+        return Some(verdict);
+    }
+    match head_of(runner, wt) {
+        Ok(now) if now == head => None,
+        Ok(_) => Some(Verdict::Kept("HEAD moved before the removal".into())),
+        Err(verdict) => Some(verdict),
+    }
+}
+
+fn decide(
+    request: &Request<'_>,
+    runner: &dyn Runner,
+    wt: &Worktree,
+    branch: &str,
+    table: &[(u32, PathBuf)],
+    removals: usize,
+) -> Verdict {
+    if let Some(verdict) = common_gates(runner, wt, table) {
+        return verdict;
+    }
+    if let Some(verdict) = session_seen(request, wt) {
+        return verdict;
+    }
+    if let Some(verdict) = head_idle(wt, request.now) {
+        return verdict;
+    }
+    let head = match head_of(runner, wt) {
+        Ok(head) => head,
+        Err(verdict) => return verdict,
+    };
+    if let Some(verdict) = pushed(runner, wt, branch) {
+        return verdict;
+    }
+    if removals >= MAX_REMOVALS {
+        return Verdict::Deferred;
+    }
+    let bytes = greenlift_core::disk::tree_bytes(&wt.path);
+    if request.effects == Effects::DryRun {
+        return Verdict::Would(bytes);
+    }
+    let name = format!(
+        "{}-{}",
+        branch.replace('/', "_"),
+        head.chars().take(8).collect::<String>()
+    );
+    if let Err(cause) = copy_ignored(runner, wt, &request.keep_dir.join(name)) {
+        return Verdict::Kept(format!("copy failed: {cause}"));
+    }
+    if let Some(verdict) = cheap_recheck(runner, wt, &head) {
+        return verdict;
+    }
+    drop_generated(runner, wt);
+    let who = Removal {
+        repo_dir: request.repo_dir,
+        sweep_dir: request.sweep_dir,
+        slug: request.slug,
+        by: "relais-lossless",
+    };
+    remove_recorded(&who, runner, wt, bytes)
+}
+
+/// Removes the candidates' worktrees that pass every gate.
+pub fn lossless(request: &Request<'_>, runner: &dyn Runner) -> Reaped {
+    let mut reaped = Reaped::default();
+    let listed = match git(
+        runner,
+        request.repo_dir,
+        &["worktree", "list", "--porcelain"],
+        PROBE_WALL,
+    ) {
+        Ok(out) if out.code == 0 => parse_worktrees(&out.stdout),
+        Ok(out) => {
+            reaped.note = Some(format!("UNKNOWN: git worktree list exit {}", out.code));
+            return reaped;
+        }
+        Err(cause) => {
+            reaped.note = Some(format!("UNKNOWN: {cause}"));
+            return reaped;
+        }
+    };
+    let prefix = format!("refs/heads/prog/{}/", request.slug);
+    let mine: Vec<(String, Worktree)> = listed
+        .iter()
+        .skip(1)
+        .filter_map(|wt| {
+            let id = wt.branch.as_deref()?.strip_prefix(&prefix)?;
+            request
+                .candidates
+                .contains(id)
+                .then(|| branch_of(wt).map(|branch| (branch, wt.clone())))
+                .flatten()
+        })
+        .collect();
+    if mine.is_empty() {
+        return reaped;
+    }
+    let keep_all = |verdict: fn(String) -> Verdict, why: &str| -> Vec<Entry> {
+        mine.iter()
+            .map(|(branch, wt)| Entry {
+                branch: branch.clone(),
+                path: wt.path.clone(),
+                verdict: verdict(why.to_string()),
+            })
+            .collect()
+    };
+    if request.sweep_running {
+        reaped.entries = keep_all(Verdict::Kept, "sweep running");
+        return reaped;
+    }
+    let _lock = match request.effects {
+        Effects::DryRun => None,
+        Effects::Write => {
+            if let Err(cause) = std::fs::create_dir_all(request.lock_dir) {
+                reaped.note = Some(format!("UNKNOWN: {}: {cause}", request.lock_dir.display()));
+                return reaped;
+            }
+            match greenlift_core::procs::LockFile::try_acquire_private(
+                &request.lock_dir.join("reap.lock"),
+            ) {
+                Ok(Some(lock)) => Some(lock),
+                Ok(None) => {
+                    reaped.note = Some("reap busy".into());
+                    return reaped;
+                }
+                Err(cause) => {
+                    reaped.note = Some(format!("UNKNOWN: reap.lock: {cause}"));
+                    return reaped;
+                }
+            }
+        }
+    };
+    if request.effects == Effects::Write {
+        match git(
+            runner,
+            request.repo_dir,
+            &["fetch", "--prune", "origin"],
+            FETCH_WALL,
+        ) {
+            Ok(out) if out.code == 0 => {}
+            Ok(_) | Err(_) => {
+                reaped.entries = keep_all(Verdict::Unknown, "fetch failed");
+                return reaped;
+            }
+        }
+    }
+    let table = match busy_pids(runner, request.repo_dir) {
+        Ok(table) => table,
+        Err(why) => {
+            reaped.entries = keep_all(Verdict::Unknown, &why);
+            return reaped;
+        }
+    };
+    let mut removals = 0;
+    for (branch, wt) in &mine {
+        let verdict = if (request.interrupted)() {
+            Verdict::Deferred
+        } else {
+            decide(request, runner, wt, branch, &table, removals)
+        };
+        if matches!(
+            verdict,
+            Verdict::Removed(_) | Verdict::Would(_) | Verdict::Failed(_)
+        ) {
+            removals += 1;
+        }
+        reaped.entries.push(Entry {
+            branch: branch.clone(),
+            path: wt.path.clone(),
+            verdict,
+        });
+    }
+    reaped
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = ["f200-repo-worktree-budget"]
 repos = ["relais"]
 +++
@@ -63,3 +63,49 @@ the state directory.
   it is not needed.
 
 ## Resolution
+
+gist: the drive removes an open ticket's worktree once it is clean, idle 30 min, unclaimed, process-free and pushed to its own `origin/<branch>`, after copying its ignored non-dependency files.
+
+decided-by: agent (ADR-0080); reopen: set status = "open" in docs/programmes/follow-ups/f206-lossless-worktree-removal-rule.md
+
+The rule, one gate list, in order (a failed gate keeps; an unreadable probe is UNKNOWN and keeps):
+
+1. the ticket runs no launch and holds no live claim (the drive filters the
+   candidates; an unreadable claim store keeps everything);
+2. not locked, no `.no-sweep`, its own top level, a clean tree (untracked
+   root `AGENTS.md` / `CLAUDE.md` do not count), no process cwd inside;
+3. no Claude transcript for the path written within 30 minutes;
+4. HEAD's reflog unmoved for 30 minutes (`sweep.py`'s MIN_IDLE_MINUTES);
+5. HEAD reachable from `origin/<its own branch>` after one `git fetch --prune`.
+
+Then: ignored files outside `node_modules`, `target`, `.venv`, `dist`,
+`build`, `.next`, `__pycache__` are copied to `<state>/removed-files/<branch>-<head8>/`
+(through `.partial`, 256 MiB cap; a failed copy keeps the worktree), the cheap
+gates run again, the generated `AGENTS.md` / `CLAUDE.md` are dropped, and
+`git worktree remove` runs without `--force`. The local branch stays; a
+relaunch rebuilds from `origin/prog/<slug>/<id>`. Records go to `sweep.py`'s
+`removed.jsonl` / `removing.jsonl` with `by = relais-lossless`.
+
+Sharing with `sweep.py` (t42's concern): one code path inside relais
+(`reap::common_gates` and `remove_recorded` serve t42's reap and this rule),
+and the records are `sweep.py`'s own files. The gate list above is the one spec;
+`sweep.py` lives in greenharness/skills and is not edited here: filed for it as
+an inbox line (below).
+
+Scope: the pass covers `prog/<slug>/<id>` worktrees of the map it drives. The
+gates do not read the branch name, so non-ticket branches and other
+repositories need only a wider candidate list: a follow-up.
+
+Code: `crates/greenlift-programme/src/programme/reap/lossless.rs`, `reap.rs`,
+`crates/relais/src/cli/programme/drive.rs` (`remove_lossless`). Tests: one per
+gate on real temporary repositories. Plan:
+`docs/plans/2026-12-17-lossless-worktree-removal-rule.md`.
+
+Follow-ups for the fold:
+- widen the candidate list to non-ticket branches and every repository;
+- prune `<state>/removed-files/`;
+- the same rule for `sweep.py` in greenharness/skills (remote-ref gate with no
+  base requirement; copy ignored files first);
+- the standalone `relais programme reap` does not run the lossless pass;
+- first live pass: record the dry-run and removed counts against the 55 kept
+  worktrees of 2026-12-16.
