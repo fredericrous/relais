@@ -660,9 +660,10 @@ pub(crate) enum ProgrammeCommand {
     ///
     /// The two steps of a hand `claim` then `launch --detach`, as one command.
     /// It never steals: when the ticket is not open, or another live session
-    /// or a branch's board holder works it, nothing starts and the facts print
-    /// as one JSON line on stdout (`stopped`: `not_open` or `claimed`, with
-    /// the holder), exit 3. The session is `--session`, else
+    /// works it (a claim that does not parse counts), nothing starts and the
+    /// facts print as one JSON line on stdout (`stopped`: `not_open` or
+    /// `claimed`, with the holder), exit 3; `claim`'s own refusals (a branch's
+    /// board holder) print on stderr as `claim` does. The session is `--session`, else
     /// `RELAIS_SESSION_ID`, else `CLAUDE_CODE_SESSION_ID`. The pause, the
     /// tick-driven refusal (exit 8; `RELAIS_DRIVE_PASS=1` in a drive pass) and
     /// the kill switch are those of `claim` and `launch`. Prints `started <id>`.

@@ -13,12 +13,15 @@ G5 (mechanical-verbs): a measured drop in the hand `programme claim` +
 [--dir <d>]` claims the open ticket under the caller's session and launches it
 detached. It never steals. When the ticket is not open, or a live claim of
 another session holds it, it starts nothing and prints the facts as JSON on
-stdout (exit 8 for a live foreign claim, 2 for a ticket not open).
+stdout, exit 3 (`blocked`), with `stopped` = `claimed` (and the holder) or
+`not_open` (and `closed`). A claim that does not parse counts as another
+session's. A refusal inside `claim` (a branch's board holder, a lost race)
+prints on stderr as `claim` does.
 
 ## Steps
 
 1. `crates/relais/src/cli/programme/relaunch.rs`: read the ticket's state and
-   live claim; stop with the JSON facts (`ticket`, `open`, `holder`) when it is
+   live claim; stop with the JSON facts (`stopped`, `ticket`, `holder`, `closed`) when it is
    not open or held by another live session; else run `claim_command` (refuse
    contest, caller session) then `launch_command` with `detach`, driver = the
    caller. The map's pause, tick-driven and kill-switch refusals are the ones
