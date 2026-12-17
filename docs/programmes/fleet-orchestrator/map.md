@@ -60,35 +60,43 @@ ADR-0092's "starting a programme is the person's call".
 
 ## Handoff
 
-2026-12-16: t44 closed (the first real reap freed 0 GiB; its gate is
-unknown). Open and ready: t48, t49, t50, t51. Held on the person's
-install step below: t19 and t47; the rest are closed.
+2026-12-17: t48 closed (the tick reclaims disk to the floor). The programme
+is drained: nothing runs and nothing is ready. Open: t19, t47, t49, t50, t51.
 
-Closed: t01 to t10, t13, t16, t21, t23, t26 to t46. Dropped
+Closed: t01 to t10, t13, t16, t21, t23, t26 to t46, t48. Dropped
 (not reused): t11, t12, t14, t15, t17, t18, t20, t22, t24, t25. Once
 installed, the tick drives every approved or standing, unpaused programme;
 a model runs only per event (t27).
 
 Held, with reasons:
-- [t19](t19-session-notifier.md): the code is merged; the live proof waits
-  on the person's Discord `sessions` webhook and on the install step below
-  (hitl).
-- [t47](t47-stranded-backlog-drains.md): afk; the installed relais is
-  0.112.0, which has neither t45 nor t46. Tags v0.113.0 and v0.114.0 hold
-  both; once one is installed, t47 drains the 2026-12-14 backlog.
+- [t19](t19-session-notifier.md): hitl. The code is merged; the live proof
+  waits on the person's Discord `sessions` webhook. The file
+  `~/.config/relais/discord-sessions-webhook` was absent on 2026-12-17.
+- [t47](t47-stranded-backlog-drains.md): afk. Its blockers t45 and t46 are
+  closed, and the installed relais is 0.114.0 (checked 2026-12-17), which
+  holds both. Its own `## Handoff` still reads "installed relais is 0.112.0",
+  a stale hold; the next session that picks up t47 updates that line first.
+- [t49](t49-tick-writes-reap-report-to-log.md),
+  [t50](t50-reap-reports-skipped-launches-timeout.md),
+  [t51](t51-frontier-no-fetch-hangs-agents-many-nodes.md): afk. Their front
+  matter names no blocker and they carry no held line, yet the drain reports
+  each not ready. The cause is not recorded and is an open diagnosis: check
+  for a leftover claim, a pause, a budget brownout or a capacity gate.
 
 Steps only the person can run:
-- `relais orchestrator stop`, `relais install --watcher --write`, then
-  `relais orchestrator start`, so the installed job runs `programme tick`
-  (t27). Install v0.113.0 or later (it holds t45 and t46; the installed
-  relais is 0.112.0). This also unblocks t19's live proof and t47.
+- Confirm the installed orchestrator job runs `programme tick` (t27). Not
+  verified from this session: no `relais orchestrator status` exists, and
+  the launchd check returned nothing. If it is not running, run
+  `relais orchestrator stop`, `relais install --watcher --write`, then
+  `relais orchestrator start`.
 - Create the Discord `sessions` channel and its webhook, set the phone's
   notifications for it to All Messages, write the URL to
   `~/.config/relais/discord-sessions-webhook` (t19 step 1, mode 600), then
   relaunch t19.
-- After the install, relaunch t47 (it drains the stranded backlog).
+- Once the job runs, relaunch t47 (it drains the stranded backlog).
 
-The programme stays `approved`, not `done`, until t19, t47 and t48 to t51 close.
+The programme stays `approved`, not `done`, until t19, t47, t49, t50 and t51
+close.
 
 Spend: the daily ceiling was lifted by the person on 2026-12-08 and
 2026-12-09; t28 and t34 replace it with a graded budget once installed.
