@@ -602,13 +602,13 @@ impl Watched {
         let sink = std::sync::Arc::clone(&seen);
         let reader = std::thread::spawn(move || {
             let mut chunk = [0u8; 256];
-            while let Ok(n) = stderr.read(&mut chunk) {
-                if n == 0 {
+            while let Ok(count) = stderr.read(&mut chunk) {
+                if count == 0 {
                     break;
                 }
                 sink.lock()
                     .expect("lock")
-                    .push_str(&String::from_utf8_lossy(&chunk[..n]));
+                    .push_str(&String::from_utf8_lossy(&chunk[..count]));
             }
         });
         Watched {
