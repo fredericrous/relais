@@ -59,14 +59,15 @@ use self::programme::{
     list_command as programme_list_command, next_command as programme_next_command,
     notify_command as programme_notify_command, reap_command as programme_reap_command,
     rearm_command as programme_rearm_command, reclaim_command as programme_reclaim_command,
-    release_command as programme_release_command, session_command as programme_session_command,
-    show_command as programme_show_command, tick_command as programme_tick_command,
-    wait_command as programme_wait_command, watch_command as programme_watch_command,
-    Caller as ProgrammeNotifyCaller, DriveArgs as ProgrammeDriveArgs, Fetch, Format,
-    GraphArgs as ProgrammeGraphArgs, LaunchArgs as ProgrammeLaunchArgs,
-    LaunchesArgs as ProgrammeLaunchesArgs, Listing, NotifyArgs as ProgrammeNotifyArgs,
-    ReapArgs as ProgrammeReapArgs, RearmArgs as ProgrammeRearmArgs,
-    ReclaimArgs as ProgrammeReclaimArgs, TickArgs as ProgrammeTickArgs,
+    relaunch_command as programme_relaunch_command, release_command as programme_release_command,
+    session_command as programme_session_command, show_command as programme_show_command,
+    tick_command as programme_tick_command, wait_command as programme_wait_command,
+    watch_command as programme_watch_command, Caller as ProgrammeNotifyCaller,
+    DriveArgs as ProgrammeDriveArgs, Fetch, Format, GraphArgs as ProgrammeGraphArgs,
+    LaunchArgs as ProgrammeLaunchArgs, LaunchesArgs as ProgrammeLaunchesArgs, Listing,
+    NotifyArgs as ProgrammeNotifyArgs, ReapArgs as ProgrammeReapArgs,
+    RearmArgs as ProgrammeRearmArgs, ReclaimArgs as ProgrammeReclaimArgs,
+    RelaunchArgs as ProgrammeRelaunchArgs, TickArgs as ProgrammeTickArgs,
     WatchArgs as ProgrammeWatchArgs,
 };
 use self::protocol::{announce_unstarted, open_protocol};
@@ -653,6 +654,30 @@ pub(crate) enum ProgrammeCommand {
         /// Take the ticket over from a live session's `work` claim
         #[arg(long)]
         steal: bool,
+    },
+    /// Relaunch a held ticket: claim it for this session, then launch it
+    /// detached with this session as driver
+    ///
+    /// The two steps of a hand `claim` then `launch --detach`, as one command.
+    /// It never steals: when the ticket is not open, or another live session
+    /// or a branch's board holder works it, nothing starts and the facts print
+    /// as one JSON line on stdout (`stopped`: `not_open` or `claimed`, with
+    /// the holder), exit 3. The session is `--session`, else
+    /// `RELAIS_SESSION_ID`, else `CLAUDE_CODE_SESSION_ID`. The pause, the
+    /// tick-driven refusal (exit 8; `RELAIS_DRIVE_PASS=1` in a drive pass) and
+    /// the kill switch are those of `claim` and `launch`. Prints `started <id>`.
+    Relaunch {
+        /// The programme's slug (or a path ending docs/programmes/<slug>)
+        #[arg(value_parser = programme_slug)]
+        slug: String,
+        /// The ticket's id
+        id: String,
+        /// A directory inside the map's repository (default: the current one)
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// The session id (default: from the environment)
+        #[arg(long)]
+        session: Option<String>,
     },
     /// Start a ticket the driver claimed as an independent headless session,
     /// wait for it to end, and print its `DONE <PR>` or `HELD <reason>` line
@@ -2286,6 +2311,17 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 session.as_deref(),
                 greenlift_programme::programme::claim::Contest::from_steal_flag(steal),
             ),
+            ProgrammeCommand::Relaunch {
+                slug,
+                id,
+                dir,
+                session,
+            } => programme_relaunch_command(&ProgrammeRelaunchArgs {
+                slug: &slug,
+                id: &id,
+                dir: dir.as_deref(),
+                session: session.as_deref(),
+            }),
             ProgrammeCommand::Launch {
                 slug,
                 id,
