@@ -2418,7 +2418,8 @@ mod tests {
         let repo = committed_repo("load-hyphen");
         let (slug, id) = ("follow-ups", "f248-some-slug");
         let key = "alpha:follow-ups/f248-some-slug";
-        let plan = |id: &str| branch_plan(&Gate::new(4), &repo, slug, id, key).expect("answered");
+        let plan =
+            |asked: &str| branch_plan(&Gate::new(4), &repo, slug, asked, key).expect("answered");
         branch_with_plan(
             &repo,
             &format!("prog/{slug}/{id}"),
