@@ -68,17 +68,32 @@ and was lost gets `interrupted`.
 
 | # | Case | Recorded outcome | Message (80 columns) | Local retry |
 | --- | --- | --- | --- | --- |
-| 1 | Cluster unreachable at launch: the apiserver does not answer on 6443, the off-LAN route is down (t12, unproven), or the launcher exits non-zero before any actor exists | none; the run is placed on the laptop, `reason cluster-unavailable` | `ran on the laptop: cluster unreachable (https://192.168.1.65:6443)` then `next: relais status <run>` | Safe. Nothing started remotely |
-| 2 | Quota hit: the actor stays Pending | after 60 s (t08's slot wait) placed on the laptop, `reason cluster-unavailable: quota full` | `ran on the laptop: cluster quota full for 60 s` then `next: relais status <run>` | Safe. The Pending actor is deleted first (see "Safe fallback") |
-| 3 | Token budget spent (the ledger cap) | `budget_exhausted`, no fallback: the laptop spends the same ledger | `stopped: budget spent ($X of $Y today)` then `next: relais report --since <date>` | No. A local run would spend the same budget |
+| 1 | Cluster unreachable at launch: the apiserver does not answer on 6443, the off-LAN route is down (t12, unproven), or the launcher exits non-zero before any actor exists | none; the run is placed on the laptop, `reason cluster-unavailable` | `place laptop  reason cluster-unavailable: apiserver unreachable` then `next: relais status <run>` | Safe. Nothing started remotely |
+| 2 | Quota hit: the actor stays Pending | after 60 s (t08's slot wait) placed on the laptop, `reason cluster-unavailable: quota full`; the 60 s is this ticket's own bound on a Pending actor, not t08's slot wait | `place laptop  reason cluster-unavailable: quota full 60 s` then `next: relais status <run>` | Safe. The Pending actor is deleted first (see "Safe fallback") |
+| 3 | Token budget spent (the ledger cap) | `budget_exhausted`, no fallback: a local retry spends the same cap (t03: per ledger, so per node; the laptop's view of an actor's spend is t02's open follow-up 2) | `stopped: token budget spent (ledger cap)` then `next: relais report runs --since <date>` | No. A local run would spend the same budget |
 | 4 | The proxy answers 429 (t24: unproven live) | the actor's own run ends `failed` or retries by its own policy; no placement change | what the actor's run printed | Not a placement failure; the run's attempt rules apply |
-| 5 | Actor evicted, OOM-killed or deleted while the session runs | `interrupted`, reason `remote_lost: evicted\|oom\|deleted`; the reason is the actor's termination reason, `unknown` when none is readable | `lost the remote run: the actor was <oom-killed\|evicted\|deleted>` then `retrying once on the laptop` | Safe, once, from the same snapshot (see below) |
-| 6 | The apiserver stops answering mid-run | after 3 failed status polls (the `STATUS_FAILURES_ALLOWED` rule) the laptop treats the actor as unreachable, not lost: it keeps polling until the actor's deadline; then row 5 with `unknown` | `cluster unreachable for 3 polls; the run may still finish` then `next: relais status <run>` | Not yet: a retry waits for the deadline or a cancel that succeeds |
-| 7 | The patch or bundle is lost or does not match (t04: sha and digest rebind) | `failed`, reason `remote_patch_lost` (missing) or the existing `candidate_digest_mismatch` | `remote result unusable: patch missing\|digest mismatch` then `retrying once on the laptop` | Safe, once; verify binds sha, so a wrong patch is never applied |
-| 8 | The laptop sleeps or goes offline | none while asleep: the actor keeps running to its deadline (t26 item 4: result kept 7 days). On wake the run's wait loop sees the `SUSPEND_GAP` and collects: finished means the result is read; gone means row 5 | on wake: `laptop woke: remote run finished, collecting` or `laptop woke: remote run is gone` | Only through row 5, never while the actor still runs |
-| 9 | SIGINT or SIGTERM, or the session ends | `cancelled`; the launcher deletes the actor by its `relais-run=<run>` label before it exits | `cancelled: remote run <run> stopped` | Not automatic: the person chose to stop. A new `relais run` is safe |
-| 10 | The laptop cannot cancel (offline) | `cancelled` locally, the actor marked `cancel_pending`; the actor's own deadline and Lease TTL (about 60 s without renewal) end it | `cancelled; the cluster will stop it within <deadline>` then `next: relais status <run>` | A new run is safe: the old one writes nothing back (see below) |
-| 11 | An orphaned actor: its run is terminal or absent from the ledger | the reap sweep (the remote twin of `sweep_and_log`, same interval) deletes it by label and writes `interrupted`, reason `remote_reaped`, to the run when one exists | `reaped remote run <run> (the laptop no longer tracks it)` | Not applicable: nothing is waiting on it |
+| 5 | Actor evicted, OOM-killed or deleted while the session runs | `interrupted`, reason `remote_lost: evicted\|oom\|deleted`; the reason is the actor's termination reason, `unknown` when none is readable | `lost the remote run: the actor was <oom-killed\|evicted\|deleted>` then `retrying once on the laptop` then `next: relais status <run>` | Safe, once, from the same snapshot (see below) |
+| 6 | The apiserver stops answering mid-run | after 3 failed status polls (today's `STATUS_FAILURES_ALLOWED` ends the wait; this is a new rule for a remote run) the laptop treats the actor as unreachable, not lost: it keeps polling, with back-off, until the actor's deadline; then row 5 with `unknown` | `cluster unreachable for 3 polls; the run may still finish` then `next: relais status <run>` | Not yet: a retry waits for the deadline or a cancel that succeeds |
+| 7 | The patch or bundle is lost or does not match (t04: sha and digest rebind) | `failed`, reason `remote_patch_lost` (missing) or the existing `candidate_digest_mismatch` | `remote result unusable: patch missing\|digest mismatch` then `retrying once on the laptop` then `next: relais status <run>` | Safe, once; verify binds sha, so a wrong patch is never applied |
+| 8 | The laptop sleeps or goes offline | none while asleep: the actor keeps running to its deadline (t26 item 4 keeps Argo results 7 days; an actor's retention is not decided, so after the deadline the result may be gone and row 5 applies). On wake the run's wait loop sees the `SUSPEND_GAP` and collects: finished means the result is read; gone means row 5 | on wake: `laptop woke: remote run finished, collecting` or `laptop woke: remote run is gone` then `next: relais status <run>` | Only through row 5, never while the actor still runs |
+| 9 | SIGINT or SIGTERM, or the session ends | `cancelled`; the launcher deletes the actor by its `relais-run=<run>` label before it exits | `cancelled: remote run <run> stopped` then `next: relais status <run>` | Not automatic: the person chose to stop. A new `relais run` is safe |
+| 10 | The laptop cannot cancel (offline) | `cancelled` locally, the actor marked `cancel_pending`; the actor's own deadline (a Lease TTL of about 60 s, if the build adopts t07/t18's, applies only to worker pods; an actor relies on its deadline alone) end it | `cancelled; the cluster will stop it within <deadline>` then `next: relais status <run>` | A new run is safe: the old one writes nothing back (see below) |
+| 11 | An orphaned actor: its run is terminal or absent from the ledger | the reap sweep (the remote twin of `sweep_and_log`, same interval) deletes it by label and writes `interrupted`, reason `remote_reaped`, to the run when one exists | `reaped remote run <run> (the laptop no longer tracks it)` then `next: relais status <run>` | Not applicable: nothing is waiting on it |
+
+**Which ledger, and why a fresh local attempt.** The laptop's ledger holds the
+run the person started; the actor's own relais holds the worker run inside
+it. The `remote_*` outcomes and the attempt index above are the laptop
+ledger's, written from what the launcher and the actor's state show; summing
+the actor's spend into the cap is t02's open follow-up 2, and rows 3 and 4
+depend on it. A lost session is retried locally, not through
+`RELAIS_LAUNCHER_RESUME` (t02), because a local attempt from snapshot `S` is
+cheaper and safe to repeat; resume stays open to a `HELD` session, where the
+actor is alive and has context worth keeping. The bundle result path of t04
+applies only to a collected result: t02 follow-up 6 says the actor path has
+no user of it yet, so rows 7 and 8's patch cases are conditional on it. The
+place is t08's `node`, as t02 reads it; the messages say `cluster` and
+`cluster-unavailable` where t08 does, and `node-busy` applies when the
+actor's atespace has no room.
 
 **Safe fallback, in four rules.**
 
@@ -107,8 +122,9 @@ has been seen live (t08), so even a lost remote run leaves nothing to undo.
 code), the exact next command; each fits 80 columns. The place line of t08
 (`place laptop reason cluster-unavailable: <detail>`) is the first line of
 every row-1 and row-2 message, so `relais status` and the message agree.
-Reason codes are `remote_lost`, `remote_patch_lost`, `remote_reaped` and
-`cancel_pending`, added to t08's list.
+The outcome reasons `remote_lost`, `remote_patch_lost`, `remote_reaped` and
+`cancel_pending` are a separate list from t08's placement codes (snake case,
+recorded on the run's outcome, not on its place).
 
 Follow-ups for the fold (none filed here):
 
