@@ -1,0 +1,28 @@
+# relais command line: viewers
+
+## relais slots
+
+```
+relais slots [--once] [--ascii] [--width N] [--height N]
+```
+
+Shows the host slot holders (repository, command, age) and the queue behind
+them (`#n`, repository, command, time waited), one block per pool, as a bar
+of boxes: `[#]` held, `[ ]` free. It never waits for the admission lock
+(it takes it briefly when free), takes no slot and writes nothing to the slot
+directory.
+
+- On a terminal at both stdin and stdout it runs full-screen and refreshes
+  every second. `?` lists the keys (any key closes the list), `q` quits, any
+  other key answers "no such key; ? for help". A read that fails keeps the
+  last frame, marked STALE in the header.
+- With `--once`, or when stdin or stdout is not a terminal, it prints one plain
+  frame without escape sequences and never reads stdin.
+- `--width` and `--height` apply to the plain frame (else `COLUMNS`, `LINES`,
+  the terminal's size, 80x24). Below 40x8 the frame says the terminal is too
+  small.
+- `--ascii`, `RELAIS_GRAPH_ASCII=1`, `TERM=dumb` or a non-UTF-8 locale draw
+  ASCII glyphs; `NO_COLOR` turns colour off.
+
+Exit codes: 0 done, 1 the slots could not be read, 2 usage, 128+n when a
+signal ended it (130 for Ctrl-C).

@@ -41,7 +41,9 @@ mod rearm;
 mod reclaim;
 mod relaunch;
 pub(crate) use bump::{bump_command, bumps_command, unbump_command, BumpArgs};
-pub(crate) use capacity::{capacity_command, AskedFor};
+pub(crate) use capacity::{
+    capacity_command, resolve_host_pool, slot_settings, AskedFor, NoSlots,
+};
 pub(crate) use drive::{drive_command, tick_command, DriveArgs, TickArgs};
 pub(crate) use follow::{close_pane_command, follow_command, follow_resumed_command};
 pub(crate) use graph::{graph_command, GraphArgs};
@@ -127,7 +129,7 @@ fn programme_error(error: ProgrammeError) -> CliError {
 
 /// Writes the answer to stdout. A reader that went away early (`| head`)
 /// is the normal end of a pipeline, not a failure.
-fn print_stdout(text: &str) -> Result<(), CliError> {
+pub(crate) fn print_stdout(text: &str) -> Result<(), CliError> {
     let mut stdout = std::io::stdout().lock();
     match stdout
         .write_all(text.as_bytes())

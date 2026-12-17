@@ -7,7 +7,7 @@
 //! `--ready <n>`: a ticket map's want record, which a standing map's answer
 //! reads ([`greenlift_programme::programme::wants`]).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use greenlift_policy::policy::MachineSettings;
 use greenlift_programme::programme::capacity::{self, Capacity, Demand, Priority, Slots};
@@ -24,7 +24,7 @@ use super::{
 /// machine.toml's two slot settings: `[resources] host_slots` and
 /// `shared_host_slots`.
 #[derive(Debug, Default)]
-struct SlotSettings {
+pub(crate) struct SlotSettings {
     host_slots: Option<u32>,
     shared_host_slots: Option<String>,
 }
@@ -32,7 +32,7 @@ struct SlotSettings {
 /// The slot settings, or, when machine.toml exists but cannot be read or
 /// parsed, the line that says so beside the defaults. An absent file is
 /// the defaults with nothing to say.
-fn slot_settings() -> (SlotSettings, Option<String>) {
+pub(crate) fn slot_settings() -> (SlotSettings, Option<String>) {
     let path = match greenlift_core::paths::machine_settings_path() {
         Ok(path) => path,
         Err(error) => {
@@ -72,7 +72,7 @@ fn slot_settings() -> (SlotSettings, Option<String>) {
 
 /// Why no laptop pool was read.
 #[derive(Debug)]
-enum NoSlots {
+pub(crate) enum NoSlots {
     /// A setting sized the host slots to 0: a person undoes it by sizing
     /// the host.
     SizingOff(String),
@@ -82,7 +82,7 @@ enum NoSlots {
 }
 
 impl NoSlots {
-    fn why(&self) -> &str {
+    pub(crate) fn why(&self) -> &str {
         match self {
             Self::SizingOff(why) | Self::Unusable(why) => why,
         }
@@ -95,22 +95,36 @@ fn count(slot_count: usize) -> u32 {
     u32::try_from(slot_count).unwrap_or(u32::MAX)
 }
 
-/// The laptop's slots under `settings`, or why none can be read.
-fn read_slots(settings: &SlotSettings) -> Result<Slots, NoSlots> {
+/// The one pool the host slots make: its directory, sizing and machine, or
+/// why none can be read.
+pub(crate) fn resolve_host_pool(
+    settings: &SlotSettings,
+) -> Result<
+    (
+        PathBuf,
+        greenharness_slots::Sizing,
+        greenharness_slots::Machine,
+    ),
+    NoSlots,
+> {
     let plan = host_plan(
         &greenharness_slots::host::from_host(greenharness_slots::detect_cores()),
         settings.host_slots,
     );
-    let (dir, sizing, machine) = match host_queue_for(&plan, settings.shared_host_slots.as_deref())
-    {
-        HostQueue::SizingOff(why) => return Err(NoSlots::SizingOff(why)),
-        HostQueue::Unusable(why) => return Err(NoSlots::Unusable(why)),
+    match host_queue_for(&plan, settings.shared_host_slots.as_deref()) {
+        HostQueue::SizingOff(why) => Err(NoSlots::SizingOff(why)),
+        HostQueue::Unusable(why) => Err(NoSlots::Unusable(why)),
         HostQueue::On {
             dir,
             sizing,
             machine,
-        } => (dir, sizing, machine),
-    };
+        } => Ok((dir, sizing, machine)),
+    }
+}
+
+/// The laptop's slots under `settings`, or why none can be read.
+fn read_slots(settings: &SlotSettings) -> Result<Slots, NoSlots> {
+    let (dir, sizing, machine) = resolve_host_pool(settings)?;
     // A busy admission lock is not an error: the crate then reads every
     // slot's record without probing, so `held_by_others` can only be high.
     greenharness_slots::status_in_on(&dir, sizing, machine)

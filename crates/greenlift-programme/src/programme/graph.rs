@@ -7,6 +7,8 @@
 use std::collections::BTreeMap;
 
 use super::frontier::format_age;
+use super::render::{blank, cells, cut};
+pub use super::render::{Cell, Frame, GlyphSet, Style};
 
 /// Cells one node occupies, the last always blank.
 pub const NODE_WIDTH: usize = 24;
@@ -316,29 +318,6 @@ impl Layout {
     }
 }
 
-/// How a cell is drawn; the plain-text frame ignores it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Style {
-    Plain,
-    Bold,
-    Cyan,
-    Yellow,
-    Dim,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Cell {
-    pub ch: char,
-    pub style: Style,
-}
-
-/// The glyphs a frame is drawn with.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GlyphSet {
-    Unicode,
-    Ascii,
-}
-
 const UP: u8 = 1;
 const DOWN: u8 = 2;
 const LEFT: u8 = 4;
@@ -377,13 +356,6 @@ impl GlyphSet {
         }
     }
 
-    fn ellipsis(self) -> char {
-        match self {
-            Self::Unicode => '…',
-            Self::Ascii => '.',
-        }
-    }
-
     fn edge(self, mask: u8) -> char {
         let vertical = mask & (UP | DOWN) != 0;
         let horizontal = mask & (LEFT | RIGHT) != 0;
@@ -413,56 +385,6 @@ impl GlyphSet {
             Self::Unicode => "←→ scroll  f follow  q quit",
             Self::Ascii => "<> scroll  f follow  q quit",
         }
-    }
-}
-
-/// A frame: rows of cells, none wider than the pane.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Frame {
-    pub rows: Vec<Vec<Cell>>,
-}
-
-impl Frame {
-    /// The frame as text, one string per row, trailing blanks dropped.
-    pub fn lines(&self) -> Vec<String> {
-        self.rows
-            .iter()
-            .map(|row| {
-                let text: String = row.iter().map(|cell| cell.ch).collect();
-                text.trim_end().to_string()
-            })
-            .collect()
-    }
-
-    pub fn to_text(&self) -> String {
-        self.lines().join("\n")
-    }
-}
-
-fn cells(text: &str, style: Style) -> Vec<Cell> {
-    text.chars().map(|ch| Cell { ch, style }).collect()
-}
-
-fn blank(count: usize) -> Vec<Cell> {
-    vec![
-        Cell {
-            ch: ' ',
-            style: Style::Plain
-        };
-        count
-    ]
-}
-
-/// `text`, cut to `max` characters with the ellipsis as the last one.
-fn cut(text: &str, max: usize, glyphs: GlyphSet) -> String {
-    if text.chars().count() <= max {
-        return text.to_string();
-    }
-    let kept: String = text.chars().take(max.saturating_sub(1)).collect();
-    if max == 0 {
-        kept
-    } else {
-        format!("{kept}{}", glyphs.ellipsis())
     }
 }
 
