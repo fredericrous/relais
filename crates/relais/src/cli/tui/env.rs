@@ -1,8 +1,6 @@
 //! What a viewer reads of its surroundings to decide how to draw: the pane's
 //! size, the glyph set and whether a full-screen run is possible at all.
 
-use std::io::IsTerminal;
-
 use greenlift_programme::programme::render::GlyphSet;
 
 /// One dimension of the pane: the flag, then the environment, then the
@@ -18,6 +16,8 @@ pub(crate) fn dimension(flag: Option<u16>, env: Option<&str>, default: usize) ->
 pub(crate) fn measured_terminal_size() -> Option<(usize, usize)> {
     #[cfg(unix)]
     {
+        use std::io::IsTerminal;
+
         if std::io::stdout().is_terminal() {
             return greenlift_core::procs::terminal::size();
         }

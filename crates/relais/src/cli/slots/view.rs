@@ -1,6 +1,15 @@
 //! The slot viewer's pure part: pools of holders and waiting jobs to rows of
 //! cells. It knows nothing of the slot directory, the clock or the terminal:
 //! the time is an explicit `now_ms`, and the programme's demand is not here.
+//!
+//! The render types (`Cell`, `Style`, `GlyphSet`, `cut`) live in the
+//! programme crate, which `programme graph` also draws with: moving them to
+//! a neutral crate would touch every importer of both viewers, so this
+//! module borrows them for now.
+//!
+//! Width is counted in `char`s, one cell each: the workspace has no
+//! `unicode-width`, so a wide glyph (CJK, emoji) is unsupported and may
+//! push a row past the pane.
 
 use greenlift_programme::programme::render::{blank, cells, cut, Cell, GlyphSet, Style};
 
@@ -41,9 +50,25 @@ pub(crate) struct PoolView {
     pub name: String,
     pub cap: u32,
     pub holders: Vec<HolderView>,
-    /// Slots held by a job that left no record.
-    pub unrecorded: usize,
+    pub unrecorded: Unrecorded,
     pub queue: Vec<QueuedView>,
+}
+
+/// Slots held by a job that left no record: how many, or that the read was
+/// incomplete and the count cannot be told.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Unrecorded {
+    Counted(usize),
+    Unknown,
+}
+
+impl Unrecorded {
+    fn counted(self) -> usize {
+        match self {
+            Self::Counted(count) => count,
+            Self::Unknown => 0,
+        }
+    }
 }
 
 /// Where the frame is shown: the live viewer lists its keys, a plain frame
@@ -156,6 +181,9 @@ fn bar(held: usize, cap: u32, width: usize) -> Vec<Cell> {
     let boxes = held.max(usize::try_from(cap).unwrap_or(usize::MAX));
     let mut row = Vec::new();
     for index in 0..boxes {
+        if row.len() >= width {
+            break;
+        }
         if index > 0 {
             row.extend(blank(1));
         }
@@ -172,7 +200,7 @@ fn bar(held: usize, cap: u32, width: usize) -> Vec<Cell> {
 
 fn pool_lines(pool: &PoolView, context: &Context<'_>, width: usize) -> Vec<Vec<Cell>> {
     let glyphs = context.glyphs;
-    let held = pool.holders.len() + pool.unrecorded;
+    let held = pool.holders.len() + pool.unrecorded.counted();
     let mut rows = vec![
         line(
             &format!("{}  cap {}", pool.name, pool.cap),
@@ -181,7 +209,7 @@ fn pool_lines(pool: &PoolView, context: &Context<'_>, width: usize) -> Vec<Vec<C
         ),
         bar(held, pool.cap, width),
     ];
-    if held == 0 && pool.queue.is_empty() {
+    if held == 0 && pool.queue.is_empty() && pool.unrecorded == Unrecorded::Counted(0) {
         rows.push(line("0 held, 0 waiting", Style::Dim, width));
         return rows;
     }
@@ -200,12 +228,18 @@ fn pool_lines(pool: &PoolView, context: &Context<'_>, width: usize) -> Vec<Vec<C
         );
         rows.push(line(&text, Style::Plain, width));
     }
-    if pool.unrecorded > 0 {
-        rows.push(line(
-            &format!("  {} held with no record", pool.unrecorded),
+    match pool.unrecorded {
+        Unrecorded::Counted(0) => {}
+        Unrecorded::Counted(count) => rows.push(line(
+            &format!("  {count} held with no record"),
             Style::Dim,
             width,
-        ));
+        )),
+        Unrecorded::Unknown => rows.push(line(
+            "  held count unknown (the read was incomplete)",
+            Style::Yellow,
+            width,
+        )),
     }
     for job in &pool.queue {
         let (prefix, style) = match job.place {
@@ -248,13 +282,22 @@ fn header(context: &Context<'_>, width: usize) -> Vec<Cell> {
     }
 }
 
+/// Narrower than this the live footer keeps the keys and drops the legend.
+/// Below the legend's own width the keys-only footer is shown, so a cut
+/// never takes `? help` and `q quit` (the legend is ASCII, `len` is its width).
+const NARROW_FOOTER: usize = LIVE_LEGEND.len();
+const KEYS_ONLY: &str = "? help  q quit";
+const LIVE_LEGEND: &str = "[#] held  [ ] free  #n waiting  #- gone  ? help  q quit";
+const ONCE_LEGEND: &str = "[#] held  [ ] free  #n waiting  #- gone";
+
 fn footer(context: &Context<'_>, width: usize) -> Vec<Cell> {
     if let Some(notice) = context.notice {
         return line(notice, Style::Bold, width);
     }
     let text = match context.surface {
-        Surface::Live => "[#] held  [ ] free  #n waiting  ? help  q quit",
-        Surface::Once => "[#] held  [ ] free  #n waiting",
+        Surface::Live if width < NARROW_FOOTER => KEYS_ONLY,
+        Surface::Live => LIVE_LEGEND,
+        Surface::Once => ONCE_LEGEND,
     };
     line(text, Style::Dim, width)
 }
@@ -268,11 +311,13 @@ pub(crate) fn frame(
 ) -> Vec<Vec<Cell>> {
     let (width, height) = size;
     if width < MIN_WIDTH || height < MIN_HEIGHT {
-        return vec![line(
-            &format!("terminal too small (need {MIN_WIDTH}x{MIN_HEIGHT})"),
-            Style::Plain,
+        return wrapped(
+            &format!(
+                "terminal too small: {width}x{height}, need {MIN_WIDTH}x{MIN_HEIGHT}; enlarge the pane"
+            ),
             width,
-        )];
+            height,
+        );
     }
     let mut body: Vec<Vec<Cell>> = Vec::new();
     for (index, pool) in pools.iter().enumerate() {
@@ -286,7 +331,11 @@ pub(crate) fn frame(
         let shown = rows_for_body - 1;
         let more = body.len() - shown;
         body.truncate(shown);
-        body.push(line(&format!("+{more} more"), Style::Dim, width));
+        let hint = match context.surface {
+            Surface::Live => "enlarge the pane",
+            Surface::Once => "--height to see all",
+        };
+        body.push(line(&format!("+{more} more ({hint})"), Style::Dim, width));
     }
     let mut rows = vec![header(context, width)];
     rows.extend(body);
@@ -295,9 +344,15 @@ pub(crate) fn frame(
     rows
 }
 
-/// One line of text as a whole row, for a screen that has no pools to show.
-pub(crate) fn notice_row(text: &str, width: usize) -> Vec<Cell> {
-    line(text, Style::Plain, width)
+/// `text` broken every `width` characters into at most `height` rows, for a
+/// screen that has no pools to show.
+pub(crate) fn wrapped(text: &str, width: usize, height: usize) -> Vec<Vec<Cell>> {
+    let chars: Vec<char> = text.chars().collect();
+    chars
+        .chunks(width.max(1))
+        .take(height.max(1))
+        .map(|chunk| line(&chunk.iter().collect::<String>(), Style::Plain, width))
+        .collect()
 }
 
 /// The key list that covers the screen while `?` is open.
@@ -366,7 +421,7 @@ mod tests {
             name: "host slots".to_string(),
             cap,
             holders,
-            unrecorded: 0,
+            unrecorded: Unrecorded::Counted(0),
             queue,
         }
     }
@@ -506,15 +561,25 @@ mod tests {
         let lines = shown(&[pool(1, vec![], queue)], (80, 8));
         assert_eq!(lines.len(), 8);
         // title, bar, 3 queue rows, then "+N more": 2 + 12 = 14 lines, 5 shown, 9 hidden.
-        assert!(lines.contains(&"+9 more".to_string()), "{lines:?}");
+        assert!(
+            lines.contains(&"+9 more (--height to see all)".to_string()),
+            "{lines:?}"
+        );
     }
 
     #[test]
     fn below_forty_by_eight_it_says_the_terminal_is_too_small() {
         let lines = shown(&[pool(1, vec![], vec![])], (39, 24));
-        assert_eq!(lines, ["terminal too small (need 40x8)"]);
+        assert_eq!(
+            lines.join(""),
+            "terminal too small: 39x24, need 40x8; enlarge the pane"
+        );
+        assert!(lines.iter().all(|row| row.chars().count() <= 39));
         let lines = shown(&[pool(1, vec![], vec![])], (80, 7));
-        assert_eq!(lines, ["terminal too small (need 40x8)"]);
+        assert_eq!(
+            lines,
+            ["terminal too small: 80x7, need 40x8; enlarge the pane"]
+        );
     }
 
     #[test]
@@ -565,9 +630,59 @@ mod tests {
     #[test]
     fn unrecorded_holders_count_as_held() {
         let mut pool = pool(2, vec![], vec![]);
-        pool.unrecorded = 1;
+        pool.unrecorded = Unrecorded::Counted(1);
         let lines = shown(&[pool], (80, 24));
         assert!(lines.contains(&"[#] [ ]".to_string()));
         assert!(lines.contains(&"  1 held with no record".to_string()));
+    }
+
+    #[test]
+    fn an_incomplete_read_says_the_held_count_is_unknown() {
+        let mut pool = pool(2, vec![holder("r", "c", 1)], vec![]);
+        pool.unrecorded = Unrecorded::Unknown;
+        let lines = shown(&[pool], (80, 24));
+        assert!(lines.contains(&"[#] [ ]".to_string()), "{lines:?}");
+        assert!(
+            lines.iter().any(|l| l.contains("held count unknown")),
+            "{lines:?}"
+        );
+        assert!(!lines.contains(&"0 held, 0 waiting".to_string()));
+    }
+
+    #[test]
+    fn the_bar_is_bounded_by_the_width_whatever_the_cap() {
+        let row = bar(0, u32::MAX, 40);
+        assert_eq!(row.len(), 40);
+        let row = bar(2, u32::MAX, 10);
+        assert_eq!(row.len(), 10);
+    }
+
+    #[test]
+    fn a_narrow_live_footer_keeps_the_keys_and_the_legend_explains_gone() {
+        let mut live = context(GlyphSet::Ascii);
+        live.surface = Surface::Live;
+        let lines = text(&frame(&[pool(1, vec![], vec![])], &live, (40, 24)));
+        assert_eq!(lines.last().map(String::as_str), Some("? help  q quit"));
+        let lines = text(&frame(&[pool(1, vec![], vec![])], &live, (80, 24)));
+        assert!(lines.last().is_some_and(|l| l.contains("#- gone")));
+        let once = shown(&[pool(1, vec![], vec![])], (40, 24));
+        assert!(once.last().is_some_and(|l| l.contains("#- gone")));
+    }
+
+    #[test]
+    fn no_width_cuts_the_keys_off_the_live_footer() {
+        let mut live = context(GlyphSet::Ascii);
+        live.surface = Surface::Live;
+        for width in 40..=90 {
+            let lines = text(&frame(&[pool(1, vec![], vec![])], &live, (width, 24)));
+            let footer = lines.last().expect("footer");
+            assert!(footer.contains("q quit"), "width {width}: {footer:?}");
+        }
+    }
+
+    #[test]
+    fn a_wide_glyph_counts_as_one_cell_as_documented() {
+        let rows = shown(&[pool(1, vec![holder("漢字", "c", 1)], vec![])], (40, 24));
+        assert!(rows.iter().any(|row| row.starts_with("  漢字 - c")));
     }
 }

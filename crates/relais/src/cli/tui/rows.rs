@@ -61,14 +61,20 @@ pub(crate) fn parse_keys(bytes: &[u8]) -> Vec<Key> {
     keys
 }
 
-/// Whether the viewer may colour what it draws.
+/// Whether the viewer may colour what it draws. `Mono` drops colour but keeps
+/// bold and dim (what `programme graph` draws under `NO_COLOR`); `Unstyled`
+/// sends no escape at all (what `relais slots` draws under `NO_COLOR`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Palette {
     Colour,
     Mono,
+    Unstyled,
 }
 
 fn sgr(style: Style, palette: Palette) -> &'static str {
+    if palette == Palette::Unstyled {
+        return "";
+    }
     match style {
         Style::Plain => "",
         Style::Bold => "\x1b[1m",
@@ -175,6 +181,7 @@ mod tests {
             "\x1b[1ma\x1b[0m\x1b[36mb\x1b[0m"
         );
         assert_eq!(render_row(&row, Palette::Mono), "\x1b[1ma\x1b[0mb");
+        assert_eq!(render_row(&row, Palette::Unstyled), "ab");
         let one = vec!["x".to_string(), "y".to_string()];
         let two = vec!["x".to_string(), "z".to_string(), "w".to_string()];
         assert_eq!(diff(&one, &one), "");

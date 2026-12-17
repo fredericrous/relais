@@ -9,7 +9,7 @@ use greenlift_core::procs::terminal;
 use greenlift_programme::programme::render::GlyphSet;
 
 use super::view::{self, Context, PoolView, Surface};
-use super::{now_ms, read_pools, stamp, PoolSource};
+use super::{now_ms, read_pools, stamp, PoolSource, SlotsReadError};
 use crate::cli::tui::shell::{self, Exit, KeyRead, Screen, Typed};
 use crate::cli::tui::{Key, Palette};
 use crate::cli::{CliError, CliOutcome};
@@ -24,8 +24,11 @@ struct Good {
     updated: String,
 }
 
+/// Where one read of the pools comes from.
+type Source<'a> = &'a dyn Fn() -> Result<Vec<PoolView>, SlotsReadError>;
+
 struct Viewer<'a> {
-    sources: &'a [PoolSource],
+    source: Source<'a>,
     glyphs: GlyphSet,
     palette: Palette,
     flag_size: (usize, usize),
@@ -40,7 +43,7 @@ struct Viewer<'a> {
 
 impl Viewer<'_> {
     fn read(&mut self) {
-        match read_pools(self.sources) {
+        match (self.source)() {
             Ok(pools) => {
                 self.good = Some(Good {
                     pools,
@@ -48,7 +51,7 @@ impl Viewer<'_> {
                 });
                 self.failure = None;
             }
-            Err(cause) => self.failure = Some(cause),
+            Err(cause) => self.failure = Some(cause.to_string()),
         }
         self.last_read = Some(Instant::now());
     }
@@ -103,10 +106,11 @@ impl Viewer<'_> {
         }
         let Some(good) = &self.good else {
             let cause = self.failure.as_deref().unwrap_or("nothing read");
-            return vec![view::notice_row(
-                &format!("cannot read the slots: {cause}"),
+            return view::wrapped(
+                &format!("cannot read the slots: {cause}; it retries every second, q quits"),
                 size.0,
-            )];
+                size.1,
+            );
         };
         let context = Context {
             now_ms: now_ms(),
@@ -120,6 +124,9 @@ impl Viewer<'_> {
     }
 
     fn run_until_exit(&mut self) -> Exit {
+        // One read before the first key wait, so a `q` in the first quarter
+        // second is a clean exit when the read worked.
+        self.read();
         loop {
             if let Some(exit) = shell::signal_exit() {
                 return exit;
@@ -147,20 +154,27 @@ impl Viewer<'_> {
     }
 }
 
+/// Colour unless `NO_COLOR` is set to a non-empty value, the one switch;
+/// then no escape at all, bold and dim included.
+fn palette_for(env: &dyn Fn(&str) -> Option<String>) -> Palette {
+    if env("NO_COLOR").is_none_or(|value| value.is_empty()) {
+        Palette::Colour
+    } else {
+        Palette::Unstyled
+    }
+}
+
 pub(super) fn run(
     sources: &[PoolSource],
     glyphs: GlyphSet,
     flag_size: (usize, usize),
     env: &dyn Fn(&str) -> Option<String>,
 ) -> Result<CliOutcome, CliError> {
-    let palette = if env("NO_COLOR").is_none_or(|value| value.is_empty()) {
-        Palette::Colour
-    } else {
-        Palette::Mono
-    };
+    let palette = palette_for(env);
     let (exit, failure) = shell::full_screen(|| {
+        let source = || read_pools(sources);
         let mut viewer = Viewer {
-            sources,
+            source: &source,
             glyphs,
             palette,
             flag_size,
@@ -186,7 +200,10 @@ pub(super) fn run(
             }
             Ok(CliOutcome::OperationalFailure)
         }
-        Exit::Signal(_) => std::process::exit(exit.code()),
+        Exit::Signal(number) if number == terminal::SIGINT => Ok(CliOutcome::Sigint),
+        Exit::Signal(number) if number == terminal::SIGHUP => Ok(CliOutcome::Sighup),
+        // SIGTERM, the only other signal the shell records.
+        Exit::Signal(_) => Ok(CliOutcome::Sigterm),
     }
 }
 
@@ -194,9 +211,13 @@ pub(super) fn run(
 mod tests {
     use super::*;
 
-    fn viewer(sources: &[PoolSource]) -> Viewer<'_> {
+    fn no_pools() -> Result<Vec<PoolView>, SlotsReadError> {
+        Ok(Vec::new())
+    }
+
+    fn viewer(source: Source<'_>) -> Viewer<'_> {
         Viewer {
-            sources,
+            source,
             glyphs: GlyphSet::Ascii,
             palette: Palette::Mono,
             flag_size: (80, 24),
@@ -216,9 +237,73 @@ mod tests {
         }
     }
 
+    fn pool(name: &str) -> PoolView {
+        PoolView {
+            name: name.to_string(),
+            cap: 2,
+            holders: Vec::new(),
+            unrecorded: view::Unrecorded::Counted(0),
+            queue: Vec::new(),
+        }
+    }
+
+    fn header_of(viewer: &Viewer<'_>) -> String {
+        let rows = viewer.rows((80, 24));
+        rows[0].iter().map(|cell| cell.ch).collect::<String>()
+    }
+
+    #[test]
+    fn a_failing_then_recovering_source_gives_a_stale_frame_then_a_clean_one() {
+        let reads = std::cell::Cell::new(0);
+        let source = || {
+            reads.set(reads.get() + 1);
+            match reads.get() {
+                2 => Err(SlotsReadError::Status {
+                    dir: "/slots".into(),
+                    source: std::io::Error::other("gone"),
+                }),
+                _ => Ok(vec![pool("host slots")]),
+            }
+        };
+        let mut viewer = viewer(&source);
+        viewer.read();
+        assert!(header_of(&viewer).starts_with("relais slots  updated"));
+        viewer.read();
+        let stale = header_of(&viewer);
+        assert!(stale.starts_with("relais slots  STALE since"), "{stale}");
+        assert!(stale.contains("reading /slots: gone"), "{stale}");
+        viewer.read();
+        let clean = header_of(&viewer);
+        assert!(clean.starts_with("relais slots  updated"), "{clean}");
+        assert!(!clean.contains("STALE"));
+    }
+
+    #[test]
+    fn no_bold_or_dim_escape_reaches_the_screen_under_no_color() {
+        let painted = |env: &dyn Fn(&str) -> Option<String>| {
+            let source = || Ok(vec![pool("host slots")]);
+            let mut viewer = viewer(&source);
+            viewer.palette = palette_for(env);
+            viewer.read();
+            viewer
+                .rows((80, 24))
+                .iter()
+                .map(|row| crate::cli::tui::rows::render_row(row, viewer.palette))
+                .collect::<String>()
+        };
+        let coloured = painted(&|_| None);
+        assert!(
+            coloured.contains("\x1b[1m") || coloured.contains("\x1b[2m"),
+            "the frame has bold or dim to drop: {coloured:?}"
+        );
+        let plain = painted(&|name| (name == "NO_COLOR").then(|| "1".to_string()));
+        assert!(plain.contains("relais slots"));
+        assert!(!plain.contains('\u{1b}'), "{plain:?}");
+    }
+
     #[test]
     fn ctrl_c_with_the_help_overlay_open_exits_130() {
-        let mut viewer = viewer(&[]);
+        let mut viewer = viewer(&no_pools);
         viewer.help = true;
         let exit = viewer.typed(&typed(vec![Key::Interrupt], &[3]));
         let exit = exit.expect("Ctrl-C ends the viewer");
@@ -227,7 +312,7 @@ mod tests {
 
     #[test]
     fn another_key_only_closes_the_help_overlay() {
-        let mut viewer = viewer(&[]);
+        let mut viewer = viewer(&no_pools);
         viewer.help = true;
         assert!(viewer.typed(&typed(vec![Key::Quit], b"q")).is_none());
         assert!(!viewer.help);

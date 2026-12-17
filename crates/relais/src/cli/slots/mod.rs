@@ -11,7 +11,8 @@ use std::io::IsTerminal;
 use greenharness_slots::{JobState, Machine, Sizing};
 use greenlift_programme::programme::render::{Cell, GlyphSet};
 
-use super::programme::{print_stdout, resolve_host_pool, slot_settings, NoSlots};
+use super::host_slots::{resolve_host_pool, slot_settings, NoSlots};
+use super::stdout::print_stdout;
 use super::tui::{dimension, glyph_set, interactive_terminal, measured_terminal_size};
 use super::{CliError, CliOutcome};
 
@@ -19,7 +20,7 @@ use super::{CliError, CliOutcome};
 mod live;
 mod view;
 
-use view::{HolderView, Place, PoolView, QueuedView};
+use view::{HolderView, Place, PoolView, QueuedView, Unrecorded};
 
 const DEFAULT_WIDTH: usize = 80;
 const DEFAULT_HEIGHT: usize = 24;
@@ -37,6 +38,39 @@ struct PoolSource {
     dir: std::path::PathBuf,
     sizing: Sizing,
     machine: Machine,
+}
+
+/// Why a pool could not be read: which of the two reads failed, in which
+/// directory, and the io error under it.
+#[derive(Debug)]
+pub(crate) enum SlotsReadError {
+    Status {
+        dir: std::path::PathBuf,
+        source: std::io::Error,
+    },
+    Queue {
+        dir: std::path::PathBuf,
+        source: std::io::Error,
+    },
+}
+
+impl std::fmt::Display for SlotsReadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Status { dir, source } => write!(f, "reading {}: {source}", dir.display()),
+            Self::Queue { dir, source } => {
+                write!(f, "reading the queue in {}: {source}", dir.display())
+            }
+        }
+    }
+}
+
+impl std::error::Error for SlotsReadError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Status { source, .. } | Self::Queue { source, .. } => Some(source),
+        }
+    }
 }
 
 fn operational(
@@ -67,12 +101,22 @@ fn pool_sources() -> Result<Vec<PoolSource>, NoSlots> {
 /// One pool read, as the crate's two entry points give it: the holders (the
 /// admission lock taken briefly when free, never waited for), then the
 /// waiting jobs (no lock).
-fn read_pool(source: &PoolSource) -> Result<PoolView, String> {
+fn read_pool(source: &PoolSource) -> Result<PoolView, SlotsReadError> {
     let status = greenharness_slots::status_in_on(&source.dir, source.sizing, source.machine)
-        .map_err(|error| format!("reading {}: {error}", source.dir.display()))?;
-    let queue = greenharness_slots::queue_in(&source.dir)
-        .map_err(|error| format!("reading the queue in {}: {error}", source.dir.display()))?;
-    let unrecorded = if status.complete { status.unknown } else { 0 };
+        .map_err(|error| SlotsReadError::Status {
+            dir: source.dir.clone(),
+            source: error,
+        })?;
+    let queue =
+        greenharness_slots::queue_in(&source.dir).map_err(|error| SlotsReadError::Queue {
+            dir: source.dir.clone(),
+            source: error,
+        })?;
+    let unrecorded = if status.complete {
+        Unrecorded::Counted(status.unknown)
+    } else {
+        Unrecorded::Unknown
+    };
     Ok(PoolView {
         name: source.name.clone(),
         cap: status.cap,
@@ -107,7 +151,7 @@ fn read_pool(source: &PoolSource) -> Result<PoolView, String> {
     })
 }
 
-fn read_pools(sources: &[PoolSource]) -> Result<Vec<PoolView>, String> {
+fn read_pools(sources: &[PoolSource]) -> Result<Vec<PoolView>, SlotsReadError> {
     sources.iter().map(read_pool).collect()
 }
 
@@ -148,7 +192,7 @@ pub(crate) fn slots_command(args: SlotsArgs) -> Result<CliOutcome, CliError> {
         );
     if interactive && (width.is_some() || height.is_some()) {
         return Err(CliError::Usage {
-            detail: "--width and --height need --once".to_string(),
+            detail: "--width and --height need --once on a terminal".to_string(),
         });
     }
     let measured = measured_terminal_size();

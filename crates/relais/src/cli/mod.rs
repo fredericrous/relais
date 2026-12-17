@@ -12,6 +12,7 @@ pub(crate) mod doctor;
 pub(crate) mod evidence;
 pub(crate) mod feedback;
 pub(crate) mod find_session;
+pub(crate) mod host_slots;
 pub(crate) mod install;
 pub(crate) mod learn;
 pub(crate) mod native;
@@ -28,6 +29,7 @@ pub(crate) mod run;
 pub(crate) mod salvage;
 pub(crate) mod slots;
 pub(crate) mod status;
+pub(crate) mod stdout;
 pub(crate) mod trust;
 pub(crate) mod tui;
 
@@ -539,11 +541,13 @@ pub(crate) enum Command {
     /// second: ? lists the keys, q quits and Ctrl-C exits 130. With `--once`,
     /// or when stdin or stdout is not a terminal, it prints one plain frame
     /// and exits. It never waits for the admission lock, takes no slot and writes nothing.
-    /// `--width` and `--height` apply to that frame only, else `COLUMNS` and
-    /// `LINES`, else the terminal's size, else 80x24. Below 40x8 the frame
-    /// says the terminal is too small. `--ascii` (or `RELAIS_GRAPH_ASCII=1`)
-    /// draws ASCII glyphs; so does a locale that is not UTF-8 or
-    /// `TERM=dumb`. `NO_COLOR` turns colour off.
+    /// `--width` and `--height` apply to that frame only (on a terminal they
+    /// need `--once`), else `COLUMNS` and `LINES`, else the terminal's size,
+    /// else 80x24. Below 40x8 the frame says the terminal is too small.
+    /// `--ascii` (or `RELAIS_GRAPH_ASCII=1`) draws ASCII glyphs; so does a
+    /// locale that is not UTF-8 or `TERM=dumb`. `NO_COLOR` is the only
+    /// colour switch, as for `programme graph`; here it also turns off bold
+    /// and dim.
     Slots {
         /// Print one frame and exit (also what a non-terminal gets)
         #[arg(long)]

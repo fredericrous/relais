@@ -49,7 +49,7 @@ impl Exit {
 
 /// How the viewer ends once its terminal is gone (a write failed, or input
 /// ended): as the signal that interrupted it, when one did, else exit 0.
-pub(crate) fn gone_exit() -> Exit {
+pub(crate) fn mark_terminal_gone() -> Exit {
     GONE.store(true, Ordering::SeqCst);
     match SIGNAL.load(Ordering::SeqCst) {
         0 => Exit::Done,
@@ -142,7 +142,7 @@ pub(crate) enum KeyRead {
 pub(crate) fn read_keys() -> KeyRead {
     match terminal::wait_input(INPUT_WAIT_MS) {
         Input::Idle | Input::Interrupted => KeyRead::Quiet,
-        Input::Ended => KeyRead::Ended(gone_exit()),
+        Input::Ended => KeyRead::Ended(mark_terminal_gone()),
         Input::Bytes(bytes) => KeyRead::Keys(Typed {
             keys: parse_keys(&bytes),
             bytes,
@@ -192,7 +192,7 @@ impl Screen {
         }
         self.size = current;
         self.drawn.clear();
-        write_out(b"\x1b[2J").map_err(|_| gone_exit())?;
+        write_out(b"\x1b[2J").map_err(|_| mark_terminal_gone())?;
         Ok(true)
     }
 
@@ -206,7 +206,7 @@ impl Screen {
         let bytes = diff(&self.drawn, &next);
         self.drawn = next;
         if !bytes.is_empty() && write_out(bytes.as_bytes()).is_err() {
-            return Err(gone_exit());
+            return Err(mark_terminal_gone());
         }
         Ok(())
     }

@@ -19,10 +19,12 @@ directory.
 - With `--once`, or when stdin or stdout is not a terminal, it prints one plain
   frame without escape sequences and never reads stdin.
 - `--width` and `--height` apply to the plain frame (else `COLUMNS`, `LINES`,
-  the terminal's size, 80x24). Below 40x8 the frame says the terminal is too
-  small.
+  the terminal's size, 80x24); on a terminal they need `--once`. Below 40x8
+  the frame says the terminal is too small, with its size. Width counts
+  characters, so wide glyphs (CJK, emoji) are not supported.
 - `--ascii`, `RELAIS_GRAPH_ASCII=1`, `TERM=dumb` or a non-UTF-8 locale draw
-  ASCII glyphs; `NO_COLOR` turns colour off.
+  ASCII glyphs; `NO_COLOR` (any non-empty value) is the only colour switch,
+  as for `programme graph`; here it also turns off bold and dim.
 
 Exit codes: 0 done, 1 the slots could not be read, 2 usage, 128+n when a
 signal ended it (130 for Ctrl-C).
