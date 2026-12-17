@@ -1,0 +1,18 @@
+greengate-provenance-v1
+commit ad23fdc426628044745966597c29544dd757a6de
+tree 9996ef8c8bddaebaffefd0297027ff030df3c392
+canon 40ef91bd982785b6478fa2c7283f4bf7c1ef152f
+patch c54c204021207204f9af1b1f0fab2806bf002026
+plan docs/plans/2026-12-17-rollback-note-names-arm-budget-stops.md 25d3e3a9029037cb68aa9eef333695ec46d0d95d7985108aa505004e2a5abdaa
+review reviewed d49c88cb7f7ff3ac652d68d27be69d261777a77a920eb0608ec3c71cf5b46b97
+code-review backend reviewed d49c88cb7f7ff3ac652d68d27be69d261777a77a920eb0608ec3c71cf5b46b97
+code-review lang:rust reviewed d49c88cb7f7ff3ac652d68d27be69d261777a77a920eb0608ec3c71cf5b46b97
+preview not-required
+producer greenbelay 6.31.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAKfztRRn0Q5aF71Iw75yw2ivbd7LH/pCVZY1srI5lyI
+7qZU1xH1wfld4yRNyDbUe3cIoPmjUmLvmKHutH8bLSBg==
+-----END SSH SIGNATURE-----
