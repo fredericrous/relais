@@ -1,0 +1,18 @@
+greengate-provenance-v1
+commit 344ef4f1ae60eabb0fca4b9efa04b5fcdd8b98ca
+tree b5be5c02316291fcc5f4008cbdb15a20de50f01d
+canon 4f34fbd82ec6aa1236cb6d15166f6bc1da9aa106
+patch 8ba88a718c4d05c0b4c5ea87843ad90ba4184ffa
+plan docs/plans/2026-12-17-session-state-clap-mirror.md 2e03ca1f357663d24b04291015e9acd5d7b8c839730f79466a4da2bb2c6c2ea2
+review by-patch 13669a8eefa7f141941dde45ad2ce9dd59ac085a1b6347da9bd74fad21ef1d91
+code-review backend by-patch 13669a8eefa7f141941dde45ad2ce9dd59ac085a1b6347da9bd74fad21ef1d91
+code-review lang:rust by-patch 13669a8eefa7f141941dde45ad2ce9dd59ac085a1b6347da9bd74fad21ef1d91
+preview not-required
+producer greenbelay 6.31.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAPGqyDoIBbQyoRNUDoeaJ8nXYaSJSmz8rVXb2+DV/6m
+aSMfGWx8eJH1t0s/djk0W8LY56yLMisKL2TEd+HntoCg==
+-----END SSH SIGNATURE-----
