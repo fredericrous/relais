@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/relais-modularise/t38-programme-session-state-clap
 repos: [relais]
 ticket: relais:relais-modularise/t38-programme-session-state-clap
@@ -52,8 +52,10 @@ The map has no `## Goal anchor`.
   stderr and exit code of `relais native session-state --help` and of
   `relais native session-state --session x --state bogus`; the same commands
   after the change diff empty.
-- `cargo tree -p greenlift-programme -i clap` finds no such package;
-  `cargo check --workspace --locked` and `cargo test -p greenlift-programme -p relais` session-state tests pass.
+- `cargo tree -p greenlift-programme -i clap` → expected: no clap; observed: `error: package ID specification 'clap' did not match any packages`.
+- `cargo check --workspace --locked` → expected: passes; observed: finished, no error (`Cargo.lock` dropped `clap` from `greenlift-programme`).
+- Captured on main, then on the branch (`COLUMNS=80 NO_COLOR=1`): `--help` diff empty; `--state bogus` stdout, stderr and exit 2 diff empty (`IDENTICAL`).
+- `cargo test -p relais --bin relais the_session_state_mirror` → expected: pass; observed: `1 passed; 0 failed`.
 
 ## Code review
 
@@ -72,8 +74,12 @@ No change to the state vocabulary or the hook line format.
 Touches: `crates/greenlift-programme/src/programme/session_state.rs`, `crates/greenlift-programme/Cargo.toml`, `crates/relais/src/cli/mod.rs`, `crates/relais/src/cli/native.rs`.
 
 
+## Implementation review
+
+- implementation-review (opus): approve-with-changes; finding 1 (record observed results) fixed above; finding 2 (round-trip loop is only a build guard) `deliberate: the closure is the exhaustiveness guard, and the first loop is the runtime check`; candidate `names.reveal-intent` fine; drift lines unmapped, advisory.
+
 ## Full reviews (reference)
 
 See the panel summary above; six seats returned approve-with-changes, all findings accepted by hand-edit; backend delta resolved all.
 
-<!-- panel: repos=relais reviewers=architect,backend,lang:rust,po,tui,unix body-sha=b06cc5518b5e -->
+<!-- panel: repos=relais reviewers=architect,backend,lang:rust,po,tui,unix body-sha=2af2d6f41896 -->
