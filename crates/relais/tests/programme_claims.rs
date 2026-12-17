@@ -1849,3 +1849,16 @@ fn a_path_and_a_slug_name_the_same_ticket_claim() {
     assert!(text(&bad.stderr).contains("\"elsewhere/p\" is not a programme slug"));
     assert_eq!(claim_files(&world), files);
 }
+
+#[test]
+fn claim_and_launch_help_name_the_drive_pass_variable_and_refusal() {
+    let world = World::new("drive-pass-help");
+    for command in ["claim", "launch"] {
+        let out = world.run(&[command, "--help"]);
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+        let help = text(&out.stdout);
+        assert!(help.contains("RELAIS_DRIVE_PASS=1"), "{command}: {help}");
+        assert!(help.contains("exit 8"), "{command}: {help}");
+        assert!(help.contains("drives"), "{command}: {help}");
+    }
+}

@@ -633,6 +633,11 @@ pub(crate) enum ProgrammeCommand {
     /// `CLAUDE_CODE_SESSION_ID`; with none of them the command exits 2.
     /// While the map's `pause` holds, only the refresh of your own live `work`
     /// claim passes; any other claim exits 8.
+    ///
+    /// On a map the tick drives (approved or standing, not paused), a session
+    /// that is not a drive pass is refused with exit 8, nothing claimed,
+    /// unless it refreshes its own live `work` claim. The drive pass sets
+    /// `RELAIS_DRIVE_PASS=1`; set `pause` in map.md to drive by hand.
     Claim {
         /// The programme's slug (or a path ending docs/programmes/<slug>)
         #[arg(value_parser = programme_slug)]
@@ -669,6 +674,11 @@ pub(crate) enum ProgrammeCommand {
     /// Exit 0 with a report, 1 when the launch failed and nothing ran, 2 on
     /// a usage error, 3 when the claim is not the driver's, 4 when the
     /// session ended without a report.
+    ///
+    /// On a map the tick drives (approved or standing, not paused), `launch`
+    /// outside a drive pass is refused with exit 8, nothing started. The
+    /// drive pass sets `RELAIS_DRIVE_PASS=1`; set `pause` in map.md to drive
+    /// by hand.
     Launch {
         /// The programme's slug (or a path ending docs/programmes/<slug>)
         #[arg(value_parser = programme_slug)]
