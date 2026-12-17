@@ -277,10 +277,10 @@ One pass, under the programme's drive lock (a busy lock skips the pass):
   and 200 a day), and their cost counts toward the spend ceiling. A run that fails is retried up to 3 times, then reported;
   each run works in its own worktree;
 - a ticket held by its run stays held until someone launches it by hand
-  (`relais programme claim` then `launch`). On a paused map both exit 8 and
-  start nothing: `launch` first releases the claim of the driver it names
-  when that driver holds it, and says so; launch again once the pause
-  lifts. A ticket still held after its
+  (`relais programme relaunch <slug> <id>`, which claims it and launches it
+  detached; it never steals, and prints JSON facts when a live session holds
+  the ticket or it is not open). On a paused map it exits 8 and starts
+  nothing; relaunch again once the pause lifts. A ticket still held after its
   run is appended as `ticket_held` to
   `<state>/orchestrator/events.jsonl`, the file the notifier reads to page
   the person;

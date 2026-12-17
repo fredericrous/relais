@@ -1080,8 +1080,7 @@ must exit 0. When nothing needs folding, change nothing.{drift}",
             "The session of ticket {id} reported HELD: {detail}. A preview is never a hold reason in a drive \
 (ADR-0098): the push-preview guard passes a ticket's push once the branch's plan names the ticket, and \
 branch prog/{slug}/{id} carries no plan under docs/plans/ with `ticket: {key}` in its front matter. Do not \
-hold it and record no hold. Relaunch it: `relais programme claim {slug} {id} --session {session}` then \
-`relais programme launch {slug} {id} --driver {session} --detach` (its branch holds the work; the launch \
+hold it and record no hold. Relaunch it: `relais programme relaunch {slug} {id} --session {session}` (its branch holds the work; the launch \
 brief tells the new session to add the plan `docs/plans/<date>-<slug>.md` with that front matter, land, and \
 not hold for a preview). Hold it only when its report or its branch shows another reason that needs a \
 secret, sudo or a physical step.",
@@ -1091,15 +1090,13 @@ secret, sudo or a physical step.",
             "Ticket {id} is open, but its branch prog/{slug}/{id} is already merged into origin's default \
 branch and no session works it. Read the branch and its PR: when the work is done, close the ticket \
 (Resolution with a `gist:` line, `status = \"closed\"`) through a PR you merge on green; when the ticket \
-still has work, relaunch it: `relais programme claim {slug} {id} --session {session}` then \
-`relais programme launch {slug} {id} --driver {session} --detach`; or say why it stays open: record \
+still has work, relaunch it: `relais programme relaunch {slug} {id} --session {session}`; or say why it stays open: record \
 `held: <reason>` in its `## Handoff` through a PR you merge on green.",
         ),
         (EventKind::Ended, _) if event.stranded() => format!(
             "Ticket {id} is open and its branch prog/{slug}/{id} was parked ({detail} with no commit or \
 launch) with no live claim and no session on it. Read the branch and its PR, then decide: when it can \
-continue, relaunch it: `relais programme claim {slug} {id} --session {session}` then \
-`relais programme launch {slug} {id} --driver {session} --detach` (its branch holds the work); when it is \
+continue, relaunch it: `relais programme relaunch {slug} {id} --session {session}` (its branch holds the work); when it is \
 finished, close its ticket; when it needs a secret, sudo or a physical step, or cannot succeed as \
 written, hold it: leave the ticket open and record `held: <reason>` in its `## Handoff` through a PR \
 you merge on green. The pass reads a ticket still held after your run and records it.",
@@ -1107,8 +1104,7 @@ you merge on green. The pass reads a ticket still held after your run and record
         ),
         (EventKind::Held | EventKind::Ended, _) => format!(
             "The session of ticket {id} {what}: {detail}. Read its branch prog/{slug}/{id} and its PR, then decide: \
-when it can continue, relaunch it: `relais programme claim {slug} {id} --session {session}` then \
-`relais programme launch {slug} {id} --driver {session} --detach` (its branch holds the work; the new \
+when it can continue, relaunch it: `relais programme relaunch {slug} {id} --session {session}` (its branch holds the work; the new \
 session continues there); when it is finished, close its ticket; \
 when it needs a secret, sudo or a physical step, or cannot succeed as written, hold it: leave the ticket \
 open and record `held: <reason>` in its `## Handoff` through a PR you merge on green, and do not retry what \
@@ -1929,8 +1925,7 @@ mod tests {
             "ADR-0098",
             "ticket: alpha:p/t3",
             "Do not hold it",
-            "relais programme claim p t3 --session sess",
-            "relais programme launch p t3 --driver sess --detach",
+            "relais programme relaunch p t3 --session sess",
         ] {
             assert!(relaunch.contains(want), "{want}: {relaunch}");
         }
