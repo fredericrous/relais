@@ -200,6 +200,7 @@ fn tmp_names_keep_sessions_and_system_entries_out() {
     assert!(!tmp_name_ok(".hidden"));
 }
 
+#[cfg(unix)]
 #[test]
 fn the_real_host_removes_a_plain_entry_and_refuses_a_swapped_symlink() {
     let dir = scratch("real");
@@ -225,12 +226,14 @@ fn the_real_host_removes_a_plain_entry_and_refuses_a_swapped_symlink() {
     assert!(outside.join("keep").exists(), "a link is never followed");
 }
 
+#[cfg(unix)]
 fn age(path: &Path, days: u64) {
     let old = std::time::SystemTime::now() - Duration::from_secs(days * 86_400);
     let file = std::fs::File::open(path).expect("open");
     file.set_modified(old).expect("set mtime");
 }
 
+#[cfg(unix)]
 fn big_file(path: &Path) {
     let file = std::fs::File::create(path).expect("create");
     file.set_len(TMP_MIN_BYTES).expect("len");
@@ -238,6 +241,7 @@ fn big_file(path: &Path) {
     std::fs::write(path, vec![1u8; (TMP_MIN_BYTES + 4096) as usize]).expect("fill");
 }
 
+#[cfg(unix)]
 #[test]
 fn the_tmp_source_lists_only_aged_plain_entries_without_git() {
     let dir = scratch("tmp-source");
