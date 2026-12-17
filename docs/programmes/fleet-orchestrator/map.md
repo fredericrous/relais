@@ -36,9 +36,10 @@ ADR-0092's "starting a programme is the person's call".
   - Session state is read from hooks (t26) instead of transcript age and
     waits; t01 had read only signals from outside the process.
   - The pause tickets t13 to t15 are one ticket (t13).
-  - The cluster tickets (t11, t12, t25) wait in `## Not yet specified` below
+  - The cluster tickets (t11, t12, t25) waited in `## Not yet specified`
     until homelab agents-many-nodes an-t41 and homelab-offload t02 and t16
-    land.
+    landed; on 2026-12-17 the session path was charted as t55 to t58 (see
+    there).
   - Dropped ids (t11, t12, t14, t15, t17, t18, t20, t22, t24, t25) are not
     reused.
 - Read first: ADR-0092 (`decisions/docs/adr/0092-drive-is-the-only-mode.md`)
@@ -62,6 +63,11 @@ ADR-0092's "starting a programme is the person's call".
 
 2026-12-17: t52 closed (a drive fetches each repository once; round still ~13 min, t53 filed). The programme
 is drained: nothing runs and nothing is ready. Open: t19, t47, t49, t50, t51, t53.
+
+Later on 2026-12-17, charted at the person's request: the cluster as a second
+target, t55 to t58. t55 (a grilling) is ready; t56 and t57 wait on it, t58 on
+t55 and t56. t57 is hitl: the actor image's relais grant needs the person's
+yes.
 
 Closed: t01 to t10, t13, t16, t21, t23, t26 to t46, t48, t52. Dropped
 (not reused): t11, t12, t14, t15, t17, t18, t20, t22, t24, t25. Once
@@ -95,8 +101,8 @@ Steps only the person can run:
   relaunch t19.
 - Once the job runs, relaunch t47 (it drains the stranded backlog).
 
-The programme stays `approved`, not `done`, until t19, t47, t49, t50, t51 and t53
-close.
+The programme stays `approved`, not `done`, until t19, t47, t49, t50, t51, t53
+and t55 to t58 close.
 
 Spend: the daily ceiling was lifted by the person on 2026-12-08 and
 2026-12-09; t28 and t34 replace it with a graded budget once installed.
@@ -109,12 +115,19 @@ Spend: the daily ceiling was lifted by the person on 2026-12-08 and
 
 ## Not yet specified
 
-- The cluster as a second target: a runtime capacity figure (was t11),
-  trust for a fresh headless session in a container (was t12, also
-  agents-many-nodes an-t33), and a tick in a pod (was t25). Re-chart once
-  agents-many-nodes an-t41 and homelab-offload t02 (pod launcher) and t16
-  (cluster liveness) close; the launcher trait is already the seam.
-- With a tick on two hosts, which one owns a programme.
+- The cluster as a second target was charted on 2026-12-17, at the person's
+  request: an-t42 proved a ticket session in a cluster actor, and actor
+  liveness exists (an-t49, f165), so it no longer waits on homelab-offload
+  t02 and t16, which are about relais worker runs in pods. Tickets:
+  [t55](t55-which-sessions-start-in-the-cluster.md) (which sessions go and
+  how a launch picks its place),
+  [t56](t56-cluster-seats-in-capacity.md) (cluster seats in `capacity`, was
+  t11), [t57](t57-relais-runs-inside-an-actor.md) (relais runs inside an
+  actor, was t12 and an-t33; hitl for the image grant) and
+  [t58](t58-drive-launches-into-the-cluster.md) (the tick launches into the
+  cluster, proven on a real ticket).
+- A tick in a pod (was t25), and with a tick on two hosts, which one owns a
+  programme. Not before t58 closes.
 
 ## Out of scope
 

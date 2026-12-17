@@ -109,8 +109,6 @@ production.
 Open tickets, as of 2026-12-11 (`relais programme frontier` lists
 the ones with no open blocker):
 
-- [t24](t24-litellm-live-test.md): only cluster reachability to the proxy is
-  confirmed.
 - [t02](t02-remote-launcher.md),
   [t11](t11-auto-adjust-loop.md), [t16](t16-remote-run-visibility.md),
   [t17](t17-remote-failure-fallback.md): worker pods and placement. These
@@ -127,9 +125,15 @@ on its signature (t34, #841). On the way: t36 (gate pod DNS) and t37 (wk-3
 preemption).
 
 - Next:
-  - Open, the person's: t08 (placement policy, grilling) and t24 (live
-    LiteLLM test), both hitl.
-  - t02, t11, t16, t17 wait on the homelab programme agents-many-nodes.
+  - 2026-12-17: t24 closed (a pod with the `relais` key reaches Claude,
+    Codex and Qwen through the proxy; ledger rows from a pod and a live 429
+    stay unproven). With it every blocker of t02 is closed, so t02 is ready.
+    agents-many-nodes has since decided where sessions run: an-t42 (closed
+    2026-12-08) launches a ticket session into an Agent Substrate actor
+    through `RELAIS_LAUNCHER`, so t02 is about relais worker runs in a pod
+    only. Revisit t02, t11, t16 and t17 against that before working them.
+  - The tick starting ticket sessions in actors is charted in
+    fleet-orchestrator (t55 to t58), not here.
   - Unobserved: t37's `ci-heavy` change has not yet been seen through a
     heavy-runner burst with a `gate-batch` pod on wk-3 (no `Preempted`
     event on a gate pod is the check).
