@@ -21,6 +21,10 @@ pub const MIN_WIDTH: usize = 40;
 pub const MIN_HEIGHT: usize = 6;
 /// The footer is the first line dropped in a short pane.
 const FOOTER_MIN_HEIGHT: usize = 8;
+/// The minimap row goes before the footer does.
+const MINIMAP_MIN_HEIGHT: usize = 10;
+/// A closed ticket this many hops or more from open work is far.
+const FAR_DISTANCE: usize = 2;
 const KEYS_HINT: &str = " ? keys";
 /// The undrawn blockers named at the head of a node; more are counted.
 const MARKS_SHOWN: usize = 2;
@@ -113,6 +117,29 @@ pub struct Layout {
     /// The ids written as `◂id` at the head of a ticket's name, because the
     /// edge from them is not drawn.
     pub marks: Vec<Vec<String>>,
+    /// The fold rows, when the layout folds far closed tickets.
+    pub folds: Vec<Fold>,
+    /// For each ticket, the fold row that stands for it, if any.
+    pub folded_into: Vec<Option<usize>>,
+}
+
+/// One row standing for the far closed tickets of one depth. A folded
+/// ticket's [`Placed`] is its fold row's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fold {
+    pub placed: Placed,
+    /// The folded tickets, in id order.
+    pub members: Vec<usize>,
+    /// Short ids of the first and last member; not a range.
+    pub first: String,
+    pub last: String,
+}
+
+/// What occupies one slot of a column.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Slot {
+    Ticket(usize),
+    Fold(usize),
 }
 
 /// The first `-` segment of the id that holds a digit (`t71` in
@@ -179,14 +206,16 @@ impl<'a> DepthWalk<'a> {
     }
 }
 
-/// Lays the tickets out for a body of `body_rows` lines.
-pub fn layout(input: &GraphInput, body_rows: usize) -> Result<Layout, LayoutError> {
-    let body_rows = body_rows.max(1);
-    let count = input.tickets.len();
-    let ids: Vec<&str> = input.tickets.iter().map(|t| t.id.as_str()).collect();
-    let index: BTreeMap<&str, usize> = ids.iter().enumerate().map(|(i, id)| (*id, i)).collect();
-    // A blocker outside the programme is not in the index and is ignored.
-    let blockers: Vec<Vec<usize>> = input
+/// The in-programme blockers of each ticket, as indexes. A blocker outside
+/// the programme is not in the index and is ignored.
+fn blocker_indexes(input: &GraphInput) -> Vec<Vec<usize>> {
+    let index: BTreeMap<&str, usize> = input
+        .tickets
+        .iter()
+        .enumerate()
+        .map(|(i, t)| (t.id.as_str(), i))
+        .collect();
+    input
         .tickets
         .iter()
         .map(|ticket| {
@@ -199,12 +228,110 @@ pub fn layout(input: &GraphInput, body_rows: usize) -> Result<Layout, LayoutErro
             found.dedup();
             found
         })
-        .collect();
+        .collect()
+}
+
+fn is_open(state: NodeState) -> bool {
+    match state {
+        NodeState::Worked { .. } | NodeState::Ready | NodeState::Held | NodeState::Blocked => true,
+        NodeState::Closed | NodeState::OutOfScope => false,
+    }
+}
+
+/// Each ticket's hop distance from the nearest open ticket, over blocker
+/// edges taken undirected; `None` when no open ticket is reachable.
+fn distances_over(input: &GraphInput, blockers: &[Vec<usize>]) -> Vec<Option<usize>> {
+    let count = input.tickets.len();
+    let mut neighbours: Vec<Vec<usize>> = vec![Vec::new(); count];
+    for (ticket, list) in blockers.iter().enumerate() {
+        for &blocker in list {
+            neighbours[ticket].push(blocker);
+            neighbours[blocker].push(ticket);
+        }
+    }
+    let mut distance: Vec<Option<usize>> = vec![None; count];
+    let mut queue = std::collections::VecDeque::new();
+    for (i, ticket) in input.tickets.iter().enumerate() {
+        if is_open(input.state_of(ticket)) {
+            distance[i] = Some(0);
+            queue.push_back(i);
+        }
+    }
+    while let Some(at) = queue.pop_front() {
+        let next = distance[at].map_or(1, |d| d + 1);
+        for &other in &neighbours[at] {
+            if distance[other].is_none() {
+                distance[other] = Some(next);
+                queue.push_back(other);
+            }
+        }
+    }
+    distance
+}
+
+/// How far a ticket sits from open work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reach {
+    /// Open, or closed or out of scope within one hop of open work.
+    Near,
+    /// Closed or out of scope, two or more hops from open work or
+    /// unreachable from it.
+    Far,
+}
+
+/// Each ticket's [`Reach`]: one breadth-first pass over the blockers.
+fn reach_of(input: &GraphInput) -> Vec<Reach> {
+    distances_over(input, &blocker_indexes(input))
+        .iter()
+        .zip(&input.tickets)
+        .map(|(distance, ticket)| {
+            if !is_open(input.state_of(ticket)) && distance.is_none_or(|d| d >= FAR_DISTANCE) {
+                Reach::Far
+            } else {
+                Reach::Near
+            }
+        })
+        .collect()
+}
+
+/// Lays every ticket out for a body of `body_rows` lines.
+pub fn layout(input: &GraphInput, body_rows: usize) -> Result<Layout, LayoutError> {
+    layout_folded(input, body_rows, Folding::Off, &reach_of(input))
+}
+
+/// Whether far closed tickets share one row per depth.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Folding {
+    Off,
+    On,
+}
+
+/// Lays the tickets out for a body of `body_rows` lines. Depths come from
+/// the whole graph; folding only replaces the far closed tickets of a depth
+/// (two or more) with one slot at the top of its column. `reach` is
+/// [`reach_of`] the same input, computed once per frame by the caller.
+fn layout_folded(
+    input: &GraphInput,
+    body_rows: usize,
+    folding: Folding,
+    reach: &[Reach],
+) -> Result<Layout, LayoutError> {
+    let body_rows = body_rows.max(1);
+    let count = input.tickets.len();
+    let ids: Vec<&str> = input.tickets.iter().map(|t| t.id.as_str()).collect();
+    let blockers = blocker_indexes(input);
     let mut walk = DepthWalk::new(&ids, &blockers);
     let mut depths = Vec::with_capacity(count);
     for at in 0..count {
         depths.push(walk.visit(at)?);
     }
+    // Only far *closed* tickets fold; a far out-of-scope ticket stays drawn, faint.
+    let foldable: Vec<bool> = input
+        .tickets
+        .iter()
+        .zip(reach)
+        .map(|(t, r)| *r == Reach::Far && input.state_of(t) == NodeState::Closed)
+        .collect();
 
     let mut by_depth: Vec<Vec<usize>> = vec![Vec::new(); depths.iter().max().map_or(0, |d| d + 1)];
     let mut in_id_order: Vec<usize> = (0..count).collect();
@@ -213,21 +340,52 @@ pub fn layout(input: &GraphInput, body_rows: usize) -> Result<Layout, LayoutErro
         by_depth[depths[i]].push(i);
     }
     let mut placed = vec![Placed::default(); count];
+    let mut folds: Vec<Fold> = Vec::new();
+    let mut folded_into: Vec<Option<usize>> = vec![None; count];
     let mut columns = 0;
     for (depth, members) in by_depth.iter().enumerate() {
-        for (position, &i) in members.iter().enumerate() {
-            placed[i] = Placed {
+        let (folded, kept): (Vec<usize>, Vec<usize>) = members
+            .iter()
+            .partition(|&&i| folding == Folding::On && foldable[i]);
+        let mut slots: Vec<Slot> = Vec::new();
+        if folded.len() >= 2 {
+            slots.push(Slot::Fold(folds.len()));
+            let first = short_id(ids[folded[0]]).to_string();
+            let last = short_id(ids[folded[folded.len() - 1]]).to_string();
+            let at = Placed {
                 depth,
-                column: columns + position / body_rows,
-                row: position % body_rows,
+                column: columns,
+                row: 0,
             };
+            for &i in &folded {
+                placed[i] = at;
+                folded_into[i] = Some(folds.len());
+            }
+            folds.push(Fold {
+                placed: at,
+                members: folded,
+                first,
+                last,
+            });
+            slots.extend(kept.iter().map(|&i| Slot::Ticket(i)));
+        } else {
+            slots.extend(members.iter().map(|&i| Slot::Ticket(i)));
         }
-        columns += members.len().div_ceil(body_rows);
+        for (position, slot) in slots.iter().enumerate() {
+            if let Slot::Ticket(i) = slot {
+                placed[*i] = Placed {
+                    depth,
+                    column: columns + position / body_rows,
+                    row: position % body_rows,
+                };
+            }
+        }
+        columns += slots.len().div_ceil(body_rows);
     }
 
     let mut lanes: Vec<Vec<Lane>> = vec![Vec::new(); columns.saturating_sub(1)];
     let mut marks: Vec<Vec<String>> = vec![Vec::new(); count];
-    let mut targets: Vec<usize> = (0..count).collect();
+    let mut targets: Vec<usize> = (0..count).filter(|&i| folded_into[i].is_none()).collect();
     targets.sort_by_key(|&i| (placed[i].column, placed[i].row));
     for target in targets {
         let mut drawn = Vec::new();
@@ -235,7 +393,9 @@ pub fn layout(input: &GraphInput, body_rows: usize) -> Result<Layout, LayoutErro
             let adjacent = placed[source].depth + 1 == placed[target].depth
                 && placed[source].column + 1 == placed[target].column;
             if adjacent {
-                drawn.push(source);
+                if !drawn.iter().any(|&d| placed[d] == placed[source]) {
+                    drawn.push(source);
+                }
             } else {
                 marks[target].push(short_id(ids[source]).to_string());
             }
@@ -258,6 +418,8 @@ pub fn layout(input: &GraphInput, body_rows: usize) -> Result<Layout, LayoutErro
         columns,
         lanes,
         marks,
+        folds,
+        folded_into,
     })
 }
 
@@ -356,10 +518,26 @@ impl GlyphSet {
         }
     }
 
-    fn right(self) -> char {
+    /// The scroll glyph at the left edge summary.
+    fn scroll_left(self) -> &'static str {
         match self {
-            Self::Unicode => '▸',
-            Self::Ascii => '>',
+            Self::Unicode => "‹",
+            Self::Ascii => "<<",
+        }
+    }
+
+    fn scroll_right(self) -> &'static str {
+        match self {
+            Self::Unicode => "›",
+            Self::Ascii => ">>",
+        }
+    }
+
+    /// The first and last short id of a fold row, joined.
+    fn range(self) -> &'static str {
+        match self {
+            Self::Unicode => "‥",
+            Self::Ascii => "..",
         }
     }
 
@@ -387,10 +565,15 @@ impl GlyphSet {
         }
     }
 
-    fn scroll_keys(self) -> &'static str {
-        match self {
-            Self::Unicode => "←→ scroll  f follow  q quit",
-            Self::Ascii => "<> scroll  f follow  q quit",
+    /// The footer's keys. A printed frame cannot fold, so it names no `c`.
+    fn scroll_keys(self, surface: Surface, folding: Folding) -> &'static str {
+        match (self, surface, folding) {
+            (Self::Unicode, Surface::Printed, _) => "←→ scroll  f follow  q quit",
+            (Self::Unicode, Surface::Live, Folding::Off) => "←→ scroll  c fold  f follow  q quit",
+            (Self::Unicode, Surface::Live, Folding::On) => "←→ scroll  c unfold  f follow  q quit",
+            (Self::Ascii, Surface::Printed, _) => "<> scroll  f follow  q quit",
+            (Self::Ascii, Surface::Live, Folding::Off) => "<> scroll  c fold  f follow  q quit",
+            (Self::Ascii, Surface::Live, Folding::On) => "<> scroll  c unfold  f follow  q quit",
         }
     }
 }
@@ -405,6 +588,14 @@ fn style_of(state: NodeState) -> Style {
     }
 }
 
+/// A far ticket (closed or out of scope) is drawn fainter than a near one.
+fn node_style(state: NodeState, reach: Reach) -> Style {
+    match reach {
+        Reach::Far => Style::Faint,
+        Reach::Near => style_of(state),
+    }
+}
+
 /// One node: glyph, short id, the ids of undrawn blockers, the name, and
 /// for a worked ticket its age at the right edge. The name is cut first.
 fn node_cells(
@@ -412,6 +603,7 @@ fn node_cells(
     state: NodeState,
     marks: &[String],
     glyphs: GlyphSet,
+    style: Style,
 ) -> Vec<Cell> {
     let mut head = format!("{} {} ", glyphs.status(state), short_id(&ticket.id));
     if !marks.is_empty() {
@@ -442,15 +634,31 @@ fn node_cells(
         text.push_str(&" ".repeat(gap.max(1)));
         text.push_str(&age);
     }
-    let mut out = cells(&cut_hard(&text, NODE_CONTENT), style_of(state));
-    out.resize(
+    pad_node(cells(&cut_hard(&text, NODE_CONTENT), style))
+}
+
+fn pad_node(mut node: Vec<Cell>) -> Vec<Cell> {
+    node.resize(
         NODE_WIDTH,
         Cell {
             ch: ' ',
             style: Style::Plain,
         },
     );
-    out
+    node
+}
+
+/// A fold row: closed glyph, count, first and last short id.
+fn fold_cells(fold: &Fold, glyphs: GlyphSet) -> Vec<Cell> {
+    let text = format!(
+        "{}{} {}{}{}",
+        glyphs.status(NodeState::Closed),
+        fold.members.len(),
+        fold.first,
+        glyphs.range(),
+        fold.last
+    );
+    pad_node(cells(&cut_hard(&text, NODE_CONTENT), Style::Faint))
 }
 
 fn cut_hard(text: &str, max: usize) -> String {
@@ -581,33 +789,159 @@ fn header(
     row
 }
 
-fn hidden_line(
+/// The states the edge summary and the minimap name, most urgent first.
+const SUMMARY_STATES: [NodeState; 5] = [
+    NodeState::Worked { age_secs: 0 },
+    NodeState::Ready,
+    NodeState::Held,
+    NodeState::Blocked,
+    NodeState::Closed,
+];
+
+/// The slot of `state` in [`SUMMARY_STATES`]; out of scope has none.
+fn summary_slot(state: NodeState) -> Option<usize> {
+    match state {
+        NodeState::Worked { .. } => Some(0),
+        NodeState::Ready => Some(1),
+        NodeState::Held => Some(2),
+        NodeState::Blocked => Some(3),
+        NodeState::Closed => Some(4),
+        NodeState::OutOfScope => None,
+    }
+}
+
+/// How urgent a state is: the lower, the more urgent.
+fn urgency(state: NodeState) -> usize {
+    match state {
+        NodeState::Worked { .. } => 0,
+        NodeState::Held => 1,
+        NodeState::Ready => 2,
+        NodeState::Blocked => 3,
+        NodeState::Closed => 4,
+        NodeState::OutOfScope => 5,
+    }
+}
+
+/// The tickets in `range` of columns, counted by [`SUMMARY_STATES`].
+fn state_counts(
+    input: &GraphInput,
+    laid: &Layout,
+    range: std::ops::Range<usize>,
+) -> [usize; SUMMARY_STATES.len()] {
+    let mut counts = [0; SUMMARY_STATES.len()];
+    for (i, ticket) in input.tickets.iter().enumerate() {
+        if !range.contains(&laid.placed[i].column) {
+            continue;
+        }
+        if let Some(slot) = summary_slot(input.state_of(ticket)) {
+            counts[slot] += 1;
+        }
+    }
+    counts
+}
+
+/// What one side of the window hides: its columns and tickets by state.
+struct Hidden {
+    columns: usize,
+    counts: [usize; SUMMARY_STATES.len()],
+}
+
+/// The side's text with only the first `kept` states counted.
+fn side_text(side: &Hidden, kept: usize, edge: Edge, glyphs: GlyphSet) -> String {
+    if side.columns == 0 {
+        return String::new();
+    }
+    let counts: Vec<String> = SUMMARY_STATES
+        .iter()
+        .zip(side.counts)
+        .take(kept)
+        .filter(|(_, n)| *n > 0)
+        .map(|(state, n)| format!("{}{n}", glyphs.status(*state)))
+        .collect();
+    let columns = format!("{} cols", side.columns);
+    match edge {
+        Edge::Left => {
+            let mut parts = vec![glyphs.scroll_left().to_string(), columns];
+            parts.extend(counts);
+            parts.join(" ")
+        }
+        Edge::Right => {
+            let mut parts = counts;
+            parts.push(columns);
+            parts.push(glyphs.scroll_right().to_string());
+            parts.join(" ")
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Edge {
+    Left,
+    Right,
+}
+
+/// The line under the body: what each side hides, by state. When both sides
+/// do not fit, counts drop from the least urgent state up (`✓`, `·`, `◐`,
+/// `◆`, `●`); the column counts stay, and the line is cut to the width.
+fn edge_summary(width: usize, left: &Hidden, right: &Hidden, glyphs: GlyphSet) -> Vec<Cell> {
+    let mut line = String::new();
+    for kept in (0..=SUMMARY_STATES.len()).rev() {
+        let left_text = side_text(left, kept, Edge::Left, glyphs);
+        let right_text = side_text(right, kept, Edge::Right, glyphs);
+        let both = usize::from(!left_text.is_empty() && !right_text.is_empty());
+        let used = left_text.chars().count() + right_text.chars().count() + both;
+        let gap = width.saturating_sub(used - both).max(both);
+        line = format!("{left_text}{}{right_text}", " ".repeat(gap));
+        if used <= width {
+            break;
+        }
+    }
+    cells(&cut_hard(&line, width), Style::Dim)
+}
+
+/// One cell per visual column (or per bucket of them when they do not fit),
+/// each showing the most urgent state in it, with `[` `]` around the window.
+fn minimap(
+    input: &GraphInput,
+    laid: &Layout,
     width: usize,
-    left: (usize, usize),
-    right: (usize, usize),
+    window: std::ops::Range<usize>,
     glyphs: GlyphSet,
 ) -> Vec<Cell> {
-    let worked = glyphs.status(NodeState::Worked { age_secs: 0 });
-    let side = |(columns, hidden_worked): (usize, usize)| {
-        if columns == 0 && hidden_worked == 0 {
-            return None;
+    let room = width.saturating_sub(2).max(1);
+    let per_cell = laid.columns.div_ceil(room).max(1);
+    let mut urgent: Vec<Option<NodeState>> = vec![None; laid.columns.div_ceil(per_cell)];
+    for (i, ticket) in input.tickets.iter().enumerate() {
+        let state = input.state_of(ticket);
+        let slot = &mut urgent[laid.placed[i].column / per_cell];
+        if slot.is_none_or(|seen| urgency(state) < urgency(seen)) {
+            *slot = Some(state);
         }
-        let tail = if hidden_worked > 0 {
-            format!(" {worked}{hidden_worked}")
-        } else {
-            String::new()
-        };
-        Some((columns, tail))
+    }
+    let first = window.start / per_cell;
+    let last = (window.end.max(1) - 1) / per_cell;
+    let bracket = |ch| Cell {
+        ch,
+        style: Style::Plain,
     };
-    let left_text = side(left)
-        .map(|(n, tail)| format!("{} {n}{tail}", glyphs.left()))
-        .unwrap_or_default();
-    let right_text = side(right)
-        .map(|(n, tail)| format!("{n} {}{tail}", glyphs.right()))
-        .unwrap_or_default();
-    let gap = width.saturating_sub(left_text.chars().count() + right_text.chars().count());
-    let line = format!("{left_text}{}{right_text}", " ".repeat(gap));
-    cells(&cut_hard(&line, width), Style::Dim)
+    let mut row = Vec::new();
+    for (at, state) in urgent.iter().enumerate() {
+        if at == first {
+            row.push(bracket('['));
+        }
+        row.push(match state {
+            Some(state) => Cell {
+                ch: glyphs.status(*state),
+                style: style_of(*state),
+            },
+            None => bracket(' '),
+        });
+        if at == last {
+            row.push(bracket(']'));
+        }
+    }
+    row.truncate(width);
+    row
 }
 
 /// Where a frame's window sits: its left column, the columns of the whole
@@ -626,43 +960,86 @@ impl Window {
     }
 }
 
-/// The frame for a pane of `width` x `height`, following the worked tickets.
+/// How a frame is drawn beyond its pane: where the window sits, where the
+/// frame is shown, and whether far closed tickets fold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Draw {
+    /// The left column of a free window; `None` follows the worked tickets.
+    pub scroll: Option<usize>,
+    pub surface: Surface,
+    pub fold: Folding,
+}
+
+/// The frame for a pane of `width` x `height`, following the worked tickets
+/// and never folding.
 pub fn frame(
     input: &GraphInput,
     width: usize,
     height: usize,
     glyphs: GlyphSet,
 ) -> Result<Frame, LayoutError> {
-    frame_scrolled(input, width, height, glyphs, None, Surface::Printed).map(|(frame, _)| frame)
+    let draw = Draw {
+        scroll: None,
+        surface: Surface::Printed,
+        fold: Folding::Off,
+    };
+    frame_scrolled(input, width, height, glyphs, draw).map(|(frame, _)| frame)
 }
 
-/// The frame with its window at `scroll` (a free view, the header says so),
-/// or following the worked tickets when `scroll` is `None`. The window it
-/// drew is returned beside it; a too-small pane has none.
+/// The frame with its window at `draw.scroll` (a free view, the header says
+/// so), or following the worked tickets when it is `None`. A printed frame
+/// never folds. The window it drew is returned beside it; a too-small pane
+/// has none.
 pub fn frame_scrolled(
     input: &GraphInput,
     width: usize,
     height: usize,
     glyphs: GlyphSet,
-    scroll: Option<usize>,
-    surface: Surface,
+    draw: Draw,
 ) -> Result<(Frame, Option<Window>), LayoutError> {
     if width < MIN_WIDTH || height < MIN_HEIGHT {
         return Ok((too_small(width, height), None));
     }
+    let folding = match draw.surface {
+        Surface::Live => draw.fold,
+        Surface::Printed => Folding::Off,
+    };
+    let reach = reach_of(input);
     let footer = height >= FOOTER_MIN_HEIGHT;
-    let body_rows = height - 2 - usize::from(footer);
-    let laid = layout(input, body_rows)?;
     let visible = visible_columns(width);
+    let rows_without_minimap = height - 2 - usize::from(footer);
+    let (laid, with_minimap) = if height >= MINIMAP_MIN_HEIGHT {
+        let laid = layout_folded(input, rows_without_minimap - 1, folding, &reach)?;
+        if laid.columns > visible {
+            (laid, true)
+        } else {
+            (
+                layout_folded(input, rows_without_minimap, folding, &reach)?,
+                false,
+            )
+        }
+    } else {
+        (
+            layout_folded(input, rows_without_minimap, folding, &reach)?,
+            false,
+        )
+    };
+    let body_rows = rows_without_minimap - usize::from(with_minimap);
     let focus = laid.focus(input, visible);
-    let first = scroll
+    let first = draw
+        .scroll
         .map(|left| left.min(laid.columns.saturating_sub(visible)))
         .unwrap_or(focus.left);
     let end = (first + visible).min(laid.columns);
 
-    let mut grid: Vec<Vec<Option<usize>>> = vec![vec![None; body_rows]; laid.columns];
+    let mut grid: Vec<Vec<Option<Slot>>> = vec![vec![None; body_rows]; laid.columns];
     for (i, spot) in laid.placed.iter().enumerate() {
-        grid[spot.column][spot.row] = Some(i);
+        if laid.folded_into[i].is_none() {
+            grid[spot.column][spot.row] = Some(Slot::Ticket(i));
+        }
+    }
+    for (k, fold) in laid.folds.iter().enumerate() {
+        grid[fold.placed.column][fold.placed.row] = Some(Slot::Fold(k));
     }
     let masks: Vec<Vec<[u8; GUTTER_WIDTH]>> = (first..end.saturating_sub(1))
         .map(|c| gutter_masks(&laid.lanes[c], &laid.placed, body_rows))
@@ -672,26 +1049,29 @@ pub fn frame_scrolled(
         input,
         width,
         glyphs,
-        if scroll.is_some() {
+        if draw.scroll.is_some() {
             Follow::Free
         } else {
             Follow::Following
         },
-        surface,
+        draw.surface,
     )];
     for row in 0..body_rows {
         let mut line = Vec::new();
         for column in first..end {
             match grid[column][row] {
-                Some(i) => {
+                Some(Slot::Ticket(i)) => {
                     let ticket = &input.tickets[i];
+                    let state = input.state_of(ticket);
                     line.extend(node_cells(
                         ticket,
-                        input.state_of(ticket),
+                        state,
                         &laid.marks[i],
                         glyphs,
+                        node_style(state, reach[i]),
                     ));
                 }
+                Some(Slot::Fold(k)) => line.extend(fold_cells(&laid.folds[k], glyphs)),
                 None => line.extend(blank(NODE_WIDTH)),
             }
             if column + 1 < end {
@@ -707,28 +1087,26 @@ pub fn frame_scrolled(
         rows.push(line);
     }
 
-    let hidden_worked = |range: std::ops::Range<usize>| {
-        input
-            .tickets
-            .iter()
-            .enumerate()
-            .filter(|(i, t)| {
-                matches!(input.state_of(t), NodeState::Worked { .. })
-                    && range.contains(&laid.placed[*i].column)
-            })
-            .count()
-    };
-    rows.push(hidden_line(
+    rows.push(edge_summary(
         width,
-        (first, hidden_worked(0..first)),
-        (
-            laid.columns - end,
-            hidden_worked(end..laid.columns.max(end)),
-        ),
+        &Hidden {
+            columns: first,
+            counts: state_counts(input, &laid, 0..first),
+        },
+        &Hidden {
+            columns: laid.columns - end,
+            counts: state_counts(input, &laid, end..laid.columns.max(end)),
+        },
         glyphs,
     ));
+    if with_minimap {
+        rows.push(minimap(input, &laid, width, first..end, glyphs));
+    }
     if footer {
-        rows.push(cells(&cut_hard(glyphs.scroll_keys(), width), Style::Dim));
+        rows.push(cells(
+            &cut_hard(glyphs.scroll_keys(draw.surface, folding), width),
+            Style::Dim,
+        ));
     }
     let window = Window {
         left: first,
@@ -781,6 +1159,7 @@ mod tests {
             NodeState::Closed,
             &marks,
             GlyphSet::Unicode,
+            Style::Dim,
         );
         let shown: String = node.iter().map(|c| c.ch).collect();
         assert!(shown.starts_with("✓ t115 ◂t110,t111+2 na"), "{shown}");
@@ -1028,12 +1407,12 @@ mod tests {
     fn hidden_counts_include_hidden_worked_tickets() {
         let g = chain(8, &[(1, WORKED), (6, WORKED), (2, NodeState::Closed)]);
         let out = text(&g, 100, 12, GlyphSet::Unicode);
-        let counts = out.lines().rev().nth(1).expect("counts line");
-        assert!(counts.ends_with("5 ▸ ●1"), "{out}");
-        assert!(!counts.contains('◂'), "{out}");
+        let counts = out.lines().rev().nth(2).expect("counts line");
+        assert!(counts.ends_with("●1 ·4 5 cols ›"), "{out}");
+        assert!(!counts.contains('‹'), "{out}");
         let far = chain(8, &[(0, WORKED), (7, WORKED)]);
         let shifted = text(&far, 100, 12, GlyphSet::Ascii);
-        assert!(shifted.contains("5 > *1"), "{shifted}");
+        assert!(shifted.contains("*1 .4 5 cols >>"), "{shifted}");
     }
 
     #[test]
@@ -1041,8 +1420,8 @@ mod tests {
         // worked c5, c6 span 2 fit in 3; c1 stays worked but is hidden left.
         let g = chain(7, &[(5, WORKED), (6, WORKED)]);
         let out = text(&g, 100, 12, GlyphSet::Unicode);
-        let counts = out.lines().rev().nth(1).expect("counts line");
-        assert!(counts.starts_with("◂ 4"), "{out}");
+        let counts = out.lines().rev().nth(2).expect("counts line");
+        assert!(counts.starts_with("‹ 4 cols ·4"), "{out}");
     }
 
     #[test]
@@ -1144,5 +1523,444 @@ mod tests {
         let g = chain(3, &[]);
         assert!(text(&g, 100, 8, GlyphSet::Unicode).ends_with("q quit"));
         assert!(!text(&g, 100, 7, GlyphSet::Unicode).contains("q quit"));
+    }
+
+    fn fold_demo() -> GraphInput {
+        // c0..c4 closed chain feeding o5 (ready): c0..c2 are far, c3 and c4 near.
+        let mut tickets: Vec<GraphTicket> = (0..5)
+            .map(|i| {
+                let blockers: Vec<String> = if i == 0 {
+                    vec![]
+                } else {
+                    vec![format!("c{}", i - 1)]
+                };
+                GraphTicket {
+                    id: format!("c{i}"),
+                    name: format!("name of c{i}"),
+                    state: NodeState::Closed,
+                    blocked_by: blockers,
+                }
+            })
+            .collect();
+        tickets.push(ticket("o5", NodeState::Ready, &["c4"]));
+        input(tickets)
+    }
+
+    /// Each ticket's hop distance from the nearest open ticket.
+    fn distances(input: &GraphInput) -> Vec<Option<usize>> {
+        distances_over(input, &blocker_indexes(input))
+    }
+
+    /// Each ticket's reach, as `true` for far.
+    fn far_flags(g: &GraphInput) -> Vec<bool> {
+        reach_of(g).iter().map(|r| *r == Reach::Far).collect()
+    }
+
+    /// The layout of `g` in a 9-row body.
+    fn folded(g: &GraphInput, folding: Folding) -> Result<Layout, LayoutError> {
+        layout_folded(g, 9, folding, &reach_of(g))
+    }
+
+    #[test]
+    fn distance_runs_from_open_work_over_a_chain_and_a_diamond() {
+        let g = fold_demo();
+        assert_eq!(
+            distances(&g),
+            [Some(5), Some(4), Some(3), Some(2), Some(1), Some(0)]
+        );
+        let diamond = input(vec![
+            ticket("a", NodeState::Closed, &[]),
+            ticket("b", NodeState::Closed, &["a"]),
+            ticket("c", NodeState::Closed, &["a"]),
+            ticket("d", NodeState::Ready, &["b", "c"]),
+        ]);
+        assert_eq!(distances(&diamond), [Some(2), Some(1), Some(1), Some(0)]);
+        let lone = input(vec![ticket("z", NodeState::Closed, &[])]);
+        assert_eq!(distances(&lone), [None]);
+    }
+
+    #[test]
+    fn only_closed_work_two_hops_out_or_unreachable_is_far() {
+        let g = fold_demo();
+        assert_eq!(far_flags(&g), [true, true, true, true, false, false]);
+        let mut with_scope = g;
+        with_scope
+            .tickets
+            .push(ticket("x9", NodeState::OutOfScope, &[]));
+        assert!(far_flags(&with_scope)[6], "unreachable out of scope");
+        let blocked = input(vec![ticket("b", NodeState::Blocked, &[])]);
+        assert_eq!(far_flags(&blocked), [false]);
+    }
+
+    #[test]
+    fn two_or_more_far_closed_tickets_of_a_depth_fold_and_one_does_not() {
+        // c0 and s1 share depth 0 and are far; c3 and c4 are near.
+        let mut g = fold_demo();
+        g.tickets.push(ticket("s1", NodeState::Closed, &[]));
+        let laid = folded(&g, Folding::On).expect("lays out");
+        assert_eq!(laid.folds.len(), 1);
+        assert_eq!(laid.folds[0].members, [0, 6]);
+        assert_eq!(
+            (laid.folds[0].first.as_str(), laid.folds[0].last.as_str()),
+            ("c0", "s1")
+        );
+        let single = folded(&fold_demo(), Folding::On).expect("lays out");
+        assert!(single.folds.is_empty(), "one far closed ticket per depth");
+        let off = folded(&g, Folding::Off).expect("lays out");
+        assert!(off.folds.is_empty());
+    }
+
+    #[test]
+    fn folding_leaves_every_depth_where_it_was() {
+        let mut g = fold_demo();
+        g.tickets.push(ticket("s1", NodeState::Closed, &[]));
+        let off = folded(&g, Folding::Off).expect("lays out");
+        let on = folded(&g, Folding::On).expect("lays out");
+        let depths = |l: &Layout| l.placed.iter().map(|p| p.depth).collect::<Vec<_>>();
+        assert_eq!(depths(&off), depths(&on));
+        assert_eq!(off.columns, on.columns);
+    }
+
+    #[test]
+    fn a_fold_row_shows_count_and_first_and_last_id_and_draws_its_edge() {
+        let mut tickets: Vec<GraphTicket> = (0..4)
+            .map(|i| ticket(&format!("t{i}"), NodeState::Closed, &[]))
+            .collect();
+        // t0..t3 are depth 0; the open o2 blocks on t3, so t3 is near.
+        tickets.push(ticket("k", NodeState::Closed, &["t3"]));
+        tickets.push(ticket("o", NodeState::Ready, &["k"]));
+        tickets.push(ticket("o2", NodeState::Ready, &["t3"]));
+        let g = input(tickets);
+        let live = |glyphs| {
+            frame_scrolled(
+                &g,
+                100,
+                14,
+                glyphs,
+                Draw {
+                    scroll: None,
+                    surface: Surface::Live,
+                    fold: Folding::On,
+                },
+            )
+            .expect("lays out")
+            .0
+            .to_text()
+        };
+        let out = live(GlyphSet::Unicode);
+        assert!(out.contains("✓3 t0‥t2"), "{out}");
+        assert!(out.contains("✓ t3"), "near stays whole: {out}");
+        assert!(!out.contains("✓ t0 "), "{out}");
+        let ascii = live(GlyphSet::Ascii);
+        assert!(ascii.contains("v3 t0..t2"), "{ascii}");
+        assert!(ascii.is_ascii(), "{ascii}");
+        let laid = folded(&g, Folding::On).expect("lays out");
+        // the fold row sits above t3; only t3 has edges out of column 0
+        assert_eq!(laid.folds[0].placed.row, 0);
+        assert_eq!(laid.lanes[0].len(), 2);
+        assert!(laid.lanes[0].iter().all(|lane| lane.sources == [3]));
+    }
+
+    #[test]
+    fn a_fold_row_is_the_source_of_the_edge_into_its_target() {
+        // f1, f2 far at depth 0; x (depth 1, closed, far) blocks on them; y,z open chain
+        let g = input(vec![
+            ticket("f1", NodeState::Closed, &[]),
+            ticket("f2", NodeState::Closed, &[]),
+            ticket("x", NodeState::Closed, &["f1", "f2"]),
+            ticket("y", NodeState::Closed, &["x"]),
+            ticket("z", NodeState::Ready, &["y"]),
+        ]);
+        assert_eq!(far_flags(&g), [true, true, true, false, false]);
+        let laid = folded(&g, Folding::On).expect("lays out");
+        assert_eq!(laid.folds.len(), 1);
+        assert_eq!(laid.folds[0].members, [0, 1]);
+        assert_eq!(laid.folded_into, [Some(0), Some(0), None, None, None]);
+        // x is a single far closed ticket at depth 1: drawn, with one lane from the fold row.
+        assert_eq!(laid.lanes[0].len(), 1);
+        let lane = &laid.lanes[0][0];
+        assert_eq!(lane.target, 2);
+        assert_eq!(lane.sources.len(), 1, "both folded blockers share one row");
+        assert_eq!(laid.placed[lane.sources[0]].row, laid.folds[0].placed.row);
+    }
+
+    fn live_text(input: &GraphInput, width: usize, height: usize, glyphs: GlyphSet) -> String {
+        frame_scrolled(
+            input,
+            width,
+            height,
+            glyphs,
+            Draw {
+                scroll: None,
+                surface: Surface::Live,
+                fold: Folding::On,
+            },
+        )
+        .expect("lays out")
+        .0
+        .to_text()
+    }
+
+    #[test]
+    fn a_printed_frame_never_folds() {
+        let mut g = fold_demo();
+        g.tickets.push(ticket("s1", NodeState::Closed, &[]));
+        let draw = Draw {
+            scroll: None,
+            surface: Surface::Printed,
+            fold: Folding::On,
+        };
+        let printed = frame_scrolled(&g, 200, 14, GlyphSet::Unicode, draw)
+            .expect("lays out")
+            .0
+            .to_text();
+        assert!(
+            printed.contains("✓ c0 ") && printed.contains("✓ s1 "),
+            "{printed}"
+        );
+        assert!(!printed.contains('‥'), "{printed}");
+        assert!(live_text(&g, 200, 14, GlyphSet::Unicode).contains('‥'));
+    }
+
+    #[test]
+    fn far_closed_nodes_are_faint_and_near_ones_dim() {
+        let g = fold_demo();
+        let (frame, _) = frame_scrolled(
+            &g,
+            200,
+            14,
+            GlyphSet::Unicode,
+            Draw {
+                scroll: None,
+                surface: Surface::Printed,
+                fold: Folding::Off,
+            },
+        )
+        .expect("lays out");
+        let find = |id: &str| -> Style {
+            for row in &frame.rows {
+                let text: Vec<char> = row.iter().map(|c| c.ch).collect();
+                let needle: Vec<char> = format!("✓ {id} ").chars().collect();
+                if let Some(at) = text.windows(needle.len()).position(|w| w == needle) {
+                    return row[at].style;
+                }
+            }
+            panic!("{id} not drawn");
+        };
+        assert_eq!(find("c0"), Style::Faint);
+        assert_eq!(find("c3"), Style::Faint);
+        assert_eq!(find("c4"), Style::Dim);
+    }
+
+    /// The tickets of a wide programme: `length` tickets in a chain off one
+    /// worked ticket, every third held, so the graph has many columns.
+    fn wide(length: usize) -> GraphInput {
+        let mut tickets = vec![ticket("w0", WORKED, &[])];
+        for i in 1..=length {
+            tickets.push(ticket(
+                &format!("w{i}"),
+                if i % 3 == 0 {
+                    NodeState::Held
+                } else {
+                    NodeState::Closed
+                },
+                &[format!("w{}", i - 1).as_str()],
+            ));
+        }
+        input(tickets)
+    }
+
+    #[test]
+    fn the_edge_summary_is_never_wider_than_the_pane() {
+        let left = Hidden {
+            columns: 12,
+            counts: [1, 3, 2, 4, 74],
+        };
+        let right = Hidden {
+            columns: 4,
+            counts: [0, 3, 1, 0, 9],
+        };
+        for glyphs in [GlyphSet::Unicode, GlyphSet::Ascii] {
+            for width in 1..=60 {
+                let line = edge_summary(width, &left, &right, glyphs);
+                assert!(line.len() <= width, "{} cells at {width}", line.len());
+            }
+        }
+    }
+
+    #[test]
+    fn the_edge_summary_counts_hidden_tickets_by_state() {
+        let g = wide(20);
+        let out = text(&g, 100, 12, GlyphSet::Unicode);
+        let line = out.lines().rev().nth(2).expect("summary");
+        assert!(line.ends_with("◐6 ✓12 18 cols ›"), "{line}");
+        assert!(!line.contains('‹'), "{line}");
+        let mut middle = wide(20);
+        middle.tickets[0].state = NodeState::Closed;
+        middle.tickets[10].state = WORKED;
+        let out = text(&middle, 100, 12, GlyphSet::Unicode);
+        let line = out.lines().rev().nth(2).expect("summary");
+        assert!(line.starts_with("‹ ") && line.ends_with('›'), "{line}");
+        let narrow = text(&middle, 40, 12, GlyphSet::Unicode);
+        let line = narrow.lines().rev().nth(2).expect("summary");
+        assert!(line.chars().count() <= 40, "{line}");
+    }
+
+    #[test]
+    fn counts_drop_from_check_then_dot_then_held_then_ready_and_keep_columns() {
+        let side = |counts| Hidden {
+            columns: 12,
+            counts,
+        };
+        let left = side([1, 3, 2, 5, 74]);
+        let right = Hidden {
+            columns: 4,
+            counts: [0, 3, 1, 0, 9],
+        };
+        let line = |width| {
+            edge_summary(width, &left, &right, GlyphSet::Unicode)
+                .iter()
+                .map(|c| c.ch)
+                .collect::<String>()
+                .trim_end()
+                .to_string()
+        };
+        assert_eq!(
+            line(100).split_whitespace().collect::<Vec<_>>().join(" "),
+            "‹ 12 cols ●1 ◆3 ◐2 ·5 ✓74 ◆3 ◐1 ✓9 4 cols ›"
+        );
+        let squeezed = line(40);
+        assert!(squeezed.chars().count() <= 40, "{squeezed}");
+        assert!(!squeezed.contains('✓'), "{squeezed}");
+        assert!(squeezed.contains("·5"), "{squeezed}");
+        let tight = line(24);
+        assert!(!tight.contains('◆') && !tight.contains('◐'), "{tight}");
+        assert!(tight.contains("●1"), "{tight}");
+        assert!(
+            tight.contains("12 cols") && tight.contains("4 cols"),
+            "{tight}"
+        );
+        assert_eq!(line(20), "‹ 12 cols   4 cols ›");
+        let cut = line(10);
+        assert!(cut.chars().count() <= 10, "{cut}");
+    }
+
+    #[test]
+    fn the_ascii_summary_uses_double_angle_marks() {
+        let g = wide(20);
+        let out = text(&g, 100, 12, GlyphSet::Ascii);
+        assert!(out.is_ascii(), "{out}");
+        let line = out.lines().rev().nth(2).expect("summary");
+        assert!(line.ends_with(">>"), "{line}");
+    }
+
+    #[test]
+    fn the_minimap_marks_the_most_urgent_state_and_brackets_the_window() {
+        let g = wide(20);
+        let out = text(&g, 100, 12, GlyphSet::Unicode);
+        let map = out.lines().rev().nth(1).expect("minimap");
+        assert!(map.contains('[') && map.contains(']'), "{map}");
+        assert!(map.starts_with("[●"), "worked first: {map}");
+        let plain: String = map.chars().filter(|c| !"[]".contains(*c)).collect();
+        assert_eq!(plain.chars().count(), 21, "{map}");
+        let ascii = text(&g, 100, 12, GlyphSet::Ascii);
+        let map = ascii.lines().rev().nth(1).expect("minimap");
+        assert!(map.starts_with("[*"), "{map}");
+        assert!(map.contains('~') && map.contains('v'), "{map}");
+        // priority: a held and a closed ticket in one column show the held one
+        let mixed = input(vec![
+            ticket("a", NodeState::Closed, &[]),
+            ticket("b", NodeState::Held, &[]),
+            ticket("c", NodeState::OutOfScope, &["a"]),
+            ticket("d", NodeState::Blocked, &["c"]),
+            ticket("e", NodeState::Ready, &["d"]),
+            ticket("f", NodeState::Closed, &["e"]),
+        ]);
+        let shown = text(&mixed, 40, 12, GlyphSet::Ascii);
+        let map = shown.lines().rev().nth(1).expect("minimap");
+        assert!(map.contains('~'), "held beats closed in column 0: {map}");
+    }
+
+    #[test]
+    fn minimap_cells_cover_several_columns_when_they_do_not_fit() {
+        let g = wide(120);
+        let out = text(&g, 40, 12, GlyphSet::Unicode);
+        let map = out.lines().rev().nth(1).expect("minimap");
+        assert!(map.chars().count() <= 40, "{map}");
+        let open = map.find('[').expect("open");
+        let close = map.find(']').expect("close");
+        assert!(open < close, "{map}");
+        assert!(map.starts_with("[●"), "{map}");
+        // 121 columns over 38 cells: three columns per cell
+        let plain: String = map.chars().filter(|c| !"[]".contains(*c)).collect();
+        assert_eq!(
+            plain.chars().count(),
+            121usize.div_ceil(121usize.div_ceil(38))
+        );
+    }
+
+    #[test]
+    fn the_minimap_goes_first_then_the_footer_in_a_short_pane() {
+        let g = wide(20);
+        let rows = |height| text(&g, 100, height, GlyphSet::Unicode).lines().count();
+        let minimap = |height| {
+            text(&g, 100, height, GlyphSet::Unicode)
+                .lines()
+                .any(|l| l.contains('['))
+        };
+        assert!(minimap(10));
+        assert!(!minimap(9));
+        assert!(text(&g, 100, 9, GlyphSet::Unicode).contains("q quit"));
+        assert!(text(&g, 100, 8, GlyphSet::Unicode).contains("q quit"));
+        assert!(!text(&g, 100, 7, GlyphSet::Unicode).contains("q quit"));
+        assert_eq!(rows(9), 9);
+        assert_eq!(rows(10), 10);
+    }
+
+    #[test]
+    fn the_footer_reads_unfold_while_folded() {
+        let g = fold_demo();
+        assert!(live_text(&g, 100, 12, GlyphSet::Unicode).contains("c unfold"));
+        let printed = text(&g, 100, 12, GlyphSet::Unicode);
+        assert!(printed.contains("←→ scroll  f follow"), "{printed}");
+        assert!(!printed.contains("c fold"), "a printed frame cannot fold");
+    }
+
+    #[test]
+    fn no_line_is_wider_than_the_pane_folded_or_not_in_either_glyph_set() {
+        let mut g = wide(30);
+        g.tickets.push(ticket("s1", NodeState::Closed, &[]));
+        g.tickets.push(ticket("s2", NodeState::Closed, &[]));
+        for fold in [Folding::Off, Folding::On] {
+            for width in 40..130 {
+                for height in [6, 7, 8, 9, 10, 12, 24] {
+                    for glyphs in [GlyphSet::Unicode, GlyphSet::Ascii] {
+                        let (frame, _) = frame_scrolled(
+                            &g,
+                            width,
+                            height,
+                            glyphs,
+                            Draw {
+                                scroll: None,
+                                surface: Surface::Live,
+                                fold,
+                            },
+                        )
+                        .expect("lays out");
+                        let out = frame.to_text();
+                        for line in out.lines() {
+                            assert!(
+                                line.chars().count() <= width,
+                                "{width}x{height} fold={fold:?}: {line}"
+                            );
+                        }
+                        assert!(out.lines().count() <= height, "{width}x{height}");
+                        if glyphs == GlyphSet::Ascii {
+                            assert!(out.is_ascii(), "{width}x{height}: {out}");
+                        }
+                    }
+                }
+            }
+        }
     }
 }

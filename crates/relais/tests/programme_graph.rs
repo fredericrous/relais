@@ -30,6 +30,17 @@ const TICKETS: [(&str, &str, &str, &[&str]); 6] = [
     ("t06", "open", "Kill switch", &["t01", "t05"]),
 ];
 
+/// Three far closed tickets (f1 to f3, depth 0, more than one hop from open
+/// work) and a closed ticket and an open one after them.
+const FAR_TICKETS: [(&str, &str, &str, &[&str]); 6] = [
+    ("f1", "closed", "Far one", &[]),
+    ("f2", "closed", "Far two", &[]),
+    ("f3", "closed", "Far three", &[]),
+    ("g1", "closed", "Gate", &["f1", "f2", "f3"]),
+    ("g2", "closed", "Gate after", &["g1"]),
+    ("o1", "open", "Open work", &["g2"]),
+];
+
 fn git(dir: &Path, args: &[&str]) {
     let out = git_command(dir)
         .args([
@@ -67,6 +78,10 @@ struct World {
 
 impl World {
     fn new() -> Self {
+        Self::with_tickets(&TICKETS)
+    }
+
+    fn with_tickets(tickets: &[(&str, &str, &str, &[&str])]) -> Self {
         let scratch = short_temp_dir("graph");
         let root = scratch.to_path_buf();
         for sub in ["state", "config"] {
@@ -77,7 +92,7 @@ impl World {
         std::fs::create_dir_all(&dir).expect("programme dir");
         git(&repo, &["init", "-q"]);
         std::fs::write(dir.join("map.md"), MAP).expect("map");
-        for (id, status, name, blockers) in TICKETS {
+        for (id, status, name, blockers) in tickets.iter().copied() {
             std::fs::write(dir.join(format!("{id}.md")), ticket(status, name, blockers))
                 .expect("ticket");
         }
@@ -162,6 +177,58 @@ fn the_frame_matches_the_golden_at_each_width() {
             "an escape byte at width {width}"
         );
     }
+}
+
+#[test]
+fn once_draws_every_far_closed_ticket_and_never_folds() {
+    let world = World::with_tickets(&FAR_TICKETS);
+    let out = world.graph("200", "14");
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let shown = text(&out.stdout);
+    for id in ["f1", "f2", "f3", "g1", "g2", "o1"] {
+        assert!(shown.contains(&format!(" {id} ")), "{id}: {shown}");
+    }
+    assert!(!shown.contains('‥'), "{shown}");
+}
+
+#[test]
+fn a_live_frame_with_fold_on_shows_the_fold_row() {
+    use greenlift_programme::programme::graph::{
+        frame_scrolled, Draw, Folding, GlyphSet, GraphInput, GraphTicket, NodeState, Surface,
+    };
+    let tickets = FAR_TICKETS
+        .iter()
+        .map(|(id, status, name, blockers)| GraphTicket {
+            id: (*id).to_string(),
+            name: (*name).to_string(),
+            state: if *status == "open" {
+                NodeState::Ready
+            } else {
+                NodeState::Closed
+            },
+            blocked_by: blockers.iter().map(|b| (*b).to_string()).collect(),
+        })
+        .collect();
+    let input = GraphInput {
+        slug: "p".to_string(),
+        paused: false,
+        tickets,
+    };
+    let live = |fold| {
+        let draw = Draw {
+            scroll: None,
+            surface: Surface::Live,
+            fold,
+        };
+        frame_scrolled(&input, 200, 14, GlyphSet::Unicode, draw)
+            .expect("lays out")
+            .0
+            .to_text()
+    };
+    let folded = live(Folding::On);
+    assert!(folded.contains("✓3 f1‥f3"), "{folded}");
+    assert!(!folded.contains(" f2 "), "{folded}");
+    assert!(live(Folding::Off).contains(" f2 "));
 }
 
 #[test]

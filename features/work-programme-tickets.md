@@ -38,7 +38,7 @@ code:
 ### cli:relais programme graph
 
 **Trigger.** A person opens a programme's ticket graph.
-**Outcome.** Every ticket is drawn by dependency depth, with the worked ones in view.
+**Outcome.** The tickets are drawn by dependency depth, with the worked ones in view; the live viewer folds closed work far from open tickets into one row per column, and `--once` draws every ticket.
 
 ### cli:relais programme check
 
@@ -242,4 +242,5 @@ After, per Scenario (the source of `depends_on`):
 - `plugin:tool.call Bash|edit tools`: -
 - `plugin:ui.render Pane`: -
 - The graph keeps the leftmost ticket with a live session in view, and every other one that fits beside it.
+- The graph counts, by state, the tickets in the columns hidden on each side, and a minimap row brackets the window among all columns.
 - A herdr programme tab shows the programme's graph while it has a live session, and closes it with the tab.

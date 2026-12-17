@@ -10,6 +10,7 @@ pub(crate) enum Key {
     Home,
     End,
     Follow,
+    Fold,
     Help,
     Quit,
     /// Ctrl-C (byte 0x03): raw mode delivers it as a byte, not as SIGINT.
@@ -30,6 +31,7 @@ pub(crate) fn parse_keys(bytes: &[u8]) -> Vec<Key> {
             b'h' => keys.push(Key::Left),
             b'l' => keys.push(Key::Right),
             b'f' => keys.push(Key::Follow),
+            b'c' => keys.push(Key::Fold),
             b'?' => keys.push(Key::Help),
             0x1b => {
                 let introduced = matches!(bytes.get(at), Some(b'[' | b'O'));
@@ -38,7 +40,9 @@ pub(crate) fn parse_keys(bytes: &[u8]) -> Vec<Key> {
                 }
                 at += 1;
                 let start = at;
-                while at < bytes.len() && (bytes[at].is_ascii_digit() || bytes[at] == b';') {
+                // Every CSI parameter byte (`0-9 : ; < = > ?`), so a terminal
+                // reply such as `ESC [ ? 1 ; 2 c` is one sequence, never a `c`.
+                while at < bytes.len() && (0x30..=0x3f).contains(&bytes[at]) {
                     at += 1;
                 }
                 let Some(&last) = bytes.get(at) else { break };
@@ -79,6 +83,8 @@ fn sgr(style: Style, palette: Palette) -> &'static str {
         Style::Plain => "",
         Style::Bold => "\x1b[1m",
         Style::Dim => "\x1b[2m",
+        Style::Faint if palette == Palette::Colour => "\x1b[2;90m",
+        Style::Faint => "\x1b[2m",
         Style::Cyan if palette == Palette::Colour => "\x1b[36m",
         Style::Yellow if palette == Palette::Colour => "\x1b[33m",
         Style::Cyan | Style::Yellow => "",
@@ -158,6 +164,34 @@ mod tests {
             [Key::Left, Key::Right, Key::Follow, Key::Help]
         );
         assert_eq!(parse_keys(b"\x1bx\x1b[9"), [] as [Key; 0]);
+    }
+
+    #[test]
+    fn c_folds_but_the_arrow_that_ends_in_c_does_not() {
+        assert_eq!(parse_keys(b"c"), [Key::Fold]);
+        assert_eq!(parse_keys(b"\x1b[C"), [Key::Right]);
+        assert_eq!(parse_keys(b"\x1b[D"), [Key::Left]);
+        assert_eq!(parse_keys(b"\x1bOC"), [Key::Right]);
+        // A sequence split across two reads: the head is dropped, and the
+        // tail is a bare byte that is not a key; neither is ever Fold.
+        assert_eq!(parse_keys(b"\x1b["), [] as [Key; 0]);
+        assert_eq!(parse_keys(b"C"), [] as [Key; 0]);
+        assert_eq!(parse_keys(b"\x1b"), [] as [Key; 0]);
+        assert_eq!(parse_keys(b"D"), [] as [Key; 0]);
+    }
+
+    #[test]
+    fn a_terminal_reply_with_private_parameters_is_never_fold() {
+        assert_eq!(parse_keys(b"\x1b[?1;2c"), [] as [Key; 0]);
+        assert_eq!(parse_keys(b"\x1b[>0;95;0c"), [] as [Key; 0]);
+        assert_eq!(parse_keys(b"\x1b[?1;2cq"), [Key::Quit]);
+    }
+
+    #[test]
+    fn faint_is_dim_dark_grey_in_colour_dim_in_mono_and_nothing_unstyled() {
+        assert_eq!(sgr(Style::Faint, Palette::Colour), "\x1b[2;90m");
+        assert_eq!(sgr(Style::Faint, Palette::Mono), "\x1b[2m");
+        assert_eq!(sgr(Style::Faint, Palette::Unstyled), "");
     }
 
     #[test]

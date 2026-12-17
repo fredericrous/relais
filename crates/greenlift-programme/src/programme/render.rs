@@ -10,6 +10,8 @@ pub enum Style {
     Cyan,
     Yellow,
     Dim,
+    /// Dimmer than [`Style::Dim`]: closed work far from any open ticket.
+    Faint,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

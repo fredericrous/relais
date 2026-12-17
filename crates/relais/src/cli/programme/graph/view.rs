@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use greenlift_programme::programme::graph::{GraphInput, NodeState, Window};
+use greenlift_programme::programme::graph::{Folding, GraphInput, NodeState, Window};
 use greenlift_programme::programme::render::{Cell, GlyphSet, Style};
 
 use crate::cli::tui::Key;
@@ -26,12 +26,25 @@ pub(super) enum Step {
 }
 
 /// Whether the window follows the worked tickets or the person moved it.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct View {
     /// The left column of a free view; `None` follows.
     free: Option<usize>,
     last_key: Option<Duration>,
     help: bool,
+    /// Whether far closed tickets share one row per depth.
+    fold: Folding,
+}
+
+impl Default for View {
+    fn default() -> Self {
+        Self {
+            free: None,
+            last_key: None,
+            help: false,
+            fold: Folding::On,
+        }
+    }
 }
 
 impl View {
@@ -43,11 +56,23 @@ impl View {
         self.help
     }
 
+    pub(super) fn fold(&self) -> Folding {
+        self.fold
+    }
+
     /// One key at `now`, over the window last drawn.
     pub(super) fn press(&mut self, key: Key, now: Duration, window: Option<Window>) -> Step {
         match key {
             Key::Quit => return Step::Quit,
             Key::Interrupt => return Step::Interrupt,
+            Key::Fold => {
+                // Folding is a display choice: it neither pauses follow nor counts as a key.
+                self.fold = match self.fold {
+                    Folding::On => Folding::Off,
+                    Folding::Off => Folding::On,
+                };
+                return Step::Redraw;
+            }
             Key::Help | Key::Follow | Key::Left | Key::Right | Key::Home | Key::End => {}
         }
         self.last_key = Some(now);
@@ -61,14 +86,18 @@ impl View {
                         Key::Left => base.saturating_sub(1),
                         Key::Right => base + 1,
                         Key::Home => 0,
-                        Key::End | Key::Help | Key::Follow | Key::Quit | Key::Interrupt => {
-                            window.last_left()
-                        }
+                        Key::End
+                        | Key::Help
+                        | Key::Follow
+                        | Key::Fold
+                        | Key::Quit
+                        | Key::Interrupt => window.last_left(),
                     };
                     self.free = Some(target.min(window.last_left()));
                 }
             }
-            Key::Quit | Key::Interrupt => {}
+            // Answered by the match above.
+            Key::Fold | Key::Quit | Key::Interrupt => {}
         }
         Step::Redraw
     }
@@ -175,6 +204,10 @@ pub(super) fn overlay(width: usize, height: usize, glyphs: GlyphSet) -> Vec<Vec<
         ),
         (
             "f             follow the worked tickets".to_string(),
+            Style::Plain,
+        ),
+        (
+            "c             fold far closed work; a fold shows first, last id".to_string(),
             Style::Plain,
         ),
         ("?             close this list".to_string(), Style::Plain),
@@ -315,6 +348,30 @@ mod tests {
             .collect();
         assert!(text.iter().any(|line| line.contains("follow")));
         assert!(text.iter().any(|line| line.contains("quit")));
+        assert!(text.iter().any(|line| line.starts_with("c ")));
+    }
+
+    #[test]
+    fn no_overlay_line_is_wider_than_80_columns() {
+        for glyphs in [GlyphSet::Unicode, GlyphSet::Ascii] {
+            for row in overlay(200, 20, glyphs) {
+                assert!(row.len() <= 80, "{} cells", row.len());
+            }
+        }
+    }
+
+    #[test]
+    fn c_toggles_fold_and_leaves_free_and_last_key_alone() {
+        let mut view = View::default();
+        assert_eq!(view.fold(), Folding::On, "folded by default");
+        view.press(Key::Right, secs(1), window());
+        let before = view.clone();
+        assert_eq!(view.press(Key::Fold, secs(50), window()), Step::Redraw);
+        assert_eq!(view.fold(), Folding::Off);
+        assert_eq!(view.free, before.free);
+        assert_eq!(view.last_key, before.last_key);
+        view.press(Key::Fold, secs(60), window());
+        assert_eq!(view, before);
     }
 
     #[test]

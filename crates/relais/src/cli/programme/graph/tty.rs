@@ -95,8 +95,11 @@ fn compose(
         width,
         height,
         glyphs,
-        view.free_left(),
-        graph::Surface::Live,
+        graph::Draw {
+            scroll: view.free_left(),
+            surface: graph::Surface::Live,
+            fold: view.fold(),
+        },
     ) {
         Err(layout) => (
             view::failure_screen(&layout.to_string(), width, height),
