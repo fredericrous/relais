@@ -34,3 +34,7 @@ homelab-offload t24 found the proxy itself does not record spend per run.
 The grant's shape and where it is written, the person's yes recorded with its
 date, a rebuilt image digest, and one actor session whose `relais run` starts
 and settles, with its ledger row.
+
+## Handoff
+
+held: needs the person's recorded yes (with its date) on the actor-image relais grant: rebuild the image with `origin` set, or write the grant at start from a key the egress gateway injects, and its spend cap. No session can give that yes (an-t42). The 2026-12-17 session stopped before any branch, rebuild or cluster run. Once the person answers, relaunch the ticket.
