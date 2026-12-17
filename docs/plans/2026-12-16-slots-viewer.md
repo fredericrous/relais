@@ -85,6 +85,7 @@ Phase 1 rows, input → expected → actual (2026-12-17, tree after commit 70d9d
 - `--once` on this Mac against `amont slots` (03:47): both show 2 of 3 slots held and 3 waiting, with the same holders.
 - `programme graph docs/programmes/phase8-learner --once`, with and without `--ascii`, against a build of the base commit `b8d844311` → byte-identical (636 and 544 bytes).
 - `cargo clippy -p relais -p greenlift-programme --all-targets -- -D warnings` → clean.
+- After the last rebase onto main (tree `0e2d517b7661`, with main's `bump`, `relaunch` and `find_session` beside this branch's `host_slots` and `stdout`): `cargo clippy --workspace --all-targets -- -D warnings` clean; `cargo test -p relais --bins --test slots_once --test find_session` → 264, 3 and 1 passed, 0 failed (the source census and the capacity tests run in the bin target); `cargo test -p greenlift-programme` → 453 passed; `cargo check --workspace --tests --target x86_64-pc-windows-gnu` → finished. The `relais programme capacity --bumped` line on a built binary was not run by hand; the capacity tests cover it.
 
 Phase 2 rows (not part of this PR):
 
@@ -111,6 +112,7 @@ Phase 1 is built and verified; Phase 2 (the orchestrator space) is next, in its 
 - implementation-review: approve after one Delta and one confirming Delta; the plan record, lock wording, Files line and one name fixed; 14 candidates fine.
 - backend, lang:rust, tui, architect: approve-with-changes in round 1 and in the Delta; approve in the confirming Delta. unix approved at the Delta.
 - Fixed: live-path tests, a closed-pipe test that can fail, a neutral `host_slots` and `stdout`, typed read errors, a bounded bar, `NO_COLOR` without bold or dim, the narrow footer, the signal-mapping test.
+- Rebase Delta (three rebases onto main, additive conflicts in `programme.rs`, `mod.rs`, `ctx.rs`): all six seats approve; the one finding, no recorded check on the rebased tree, is the Verification row above.
 - Deliberate: `--json` and a feature file stay later tickets; render types stay in the programme crate until a third viewer; a signal exits 128+n through the outcome layer.
 
 <!-- panel: repos=relais adds=cli reviewers=backend,rust,unix,tui,architect,po body-sha=12e3093dc751 -->
