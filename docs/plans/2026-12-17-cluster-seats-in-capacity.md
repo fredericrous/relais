@@ -1,5 +1,5 @@
 ---
-status: open
+status: done
 branch: prog/fleet-orchestrator/t56-cluster-seats-in-capacity
 repos: [relais]
 ticket: relais:fleet-orchestrator/t56-cluster-seats-in-capacity
