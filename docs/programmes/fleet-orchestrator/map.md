@@ -75,7 +75,7 @@ Held, with reasons:
 - [t47](t47-stranded-backlog-drains.md): afk. Its blockers t45 and t46 are
   closed, and the installed relais is 0.114.0 (checked 2026-12-17), which
   holds both. Its own `## Handoff` still reads "installed relais is 0.112.0",
-  a stale hold; that line needs updating before t47 can be picked up.
+  a stale hold; the next session that picks up t47 updates that line first.
 - [t49](t49-tick-writes-reap-report-to-log.md),
   [t50](t50-reap-reports-skipped-launches-timeout.md),
   [t51](t51-frontier-no-fetch-hangs-agents-many-nodes.md): afk. Their front
@@ -93,8 +93,7 @@ Steps only the person can run:
   notifications for it to All Messages, write the URL to
   `~/.config/relais/discord-sessions-webhook` (t19 step 1, mode 600), then
   relaunch t19.
-- Once the job runs, relaunch t47 (it drains the stranded backlog, after its
-  stale hold line is updated).
+- Once the job runs, relaunch t47 (it drains the stranded backlog).
 
 The programme stays `approved`, not `done`, until t19, t47, t49, t50 and t51
 close.
