@@ -61,6 +61,8 @@ ADR-0092's "starting a programme is the person's call".
 
 ## Handoff
 
+2026-12-17: t54 closed (#1167): each session state line carries the session's name, and `relais find-session <name> [--json]` finds an ended session by it. Filed t72 in greenbelay's follow-ups map (a `SendMessage` to an ended name is refused or warned about, and `work-overlap` stops listing it as live), the follow-up its Resolution left unfiled. Nothing in Not yet specified or Out of scope changed.
+
 2026-12-17: t52 closed (a drive fetches each repository once; round still ~13 min, t53 filed). The programme
 is drained: nothing runs and nothing is ready. Open: t19, t47, t49, t50, t51, t53.
 
@@ -71,7 +73,7 @@ PR). t56 and t57 are ready; t58 waits on t56 and on homelab an-t284; t59
 (any Forgejo repository) waits on t58. t57 is hitl: the actor image's relais
 grant needs the person's yes.
 
-Closed: t01 to t10, t13, t16, t21, t23, t26 to t46, t48, t52. Dropped
+Closed: t01 to t10, t13, t16, t21, t23, t26 to t46, t48, t52, t54. Dropped
 (not reused): t11, t12, t14, t15, t17, t18, t20, t22, t24, t25. Once
 installed, the tick drives every approved or standing, unpaused programme;
 a model runs only per event (t27).
