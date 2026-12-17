@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use greenlift_programme::programme::budget;
+use greenlift_programme::programme::bumps::{Bumps, TicketRef};
 use greenlift_programme::programme::claim;
 use greenlift_programme::programme::drive::{
     self, Decision, Entry, Event, EventKind, HoldClass, LaunchRow, PastRun, RunSeen, RunState,
@@ -1222,6 +1223,7 @@ impl Pass<'_> {
                 self.ready.push(id);
             }
         }
+        let queued = self.queued_ids();
         for row in rows {
             let due_later = match row.due.as_deref().map(parse_due) {
                 Some(Ok(due)) => due > today,
@@ -1231,7 +1233,8 @@ impl Pass<'_> {
                 }
                 None => false,
             };
-            if due_later
+            // A bump overrides a due date, never a ticket an event or a session holds.
+            if (due_later && !queued.contains(&row.id))
                 || self.evented.contains(&row.id)
                 || self.running.contains(&row.id)
                 || self.ready.contains(&row.id)
@@ -1239,6 +1242,131 @@ impl Pass<'_> {
                 continue;
             }
             self.ready.push(row.id);
+        }
+        // The bumped ready tickets first, in queue order; the rest keep theirs.
+        let ready = std::mem::take(&mut self.ready);
+        let (mut first, rest): (Vec<String>, Vec<String>) =
+            ready.into_iter().partition(|id| queued.contains(id));
+        first.sort_by_key(|id| queued.iter().position(|queued_id| queued_id == id));
+        first.extend(rest);
+        self.ready = first;
+        Ok(())
+    }
+
+    fn queue_key(&self, id: &str) -> String {
+        format!("{}:{}/{id}", self.repo, self.slug)
+    }
+
+    /// This map's bump queue, oldest first. An entry whose ticket is no
+    /// longer open (closed, out of scope or gone) is dropped here and
+    /// journalled; a dry run only skips it. A queue that cannot be read is
+    /// said once and reads as empty.
+    fn queued_ids(&mut self) -> Vec<String> {
+        let bumps = Bumps::in_state_dir(&self.state_dir);
+        let keys = match bumps.for_map(&self.repo, self.slug) {
+            Ok(keys) => keys,
+            Err(error) => {
+                self.warn(format!("bump queue unread: {error}"));
+                return Vec::new();
+            }
+        };
+        let mut live = Vec::new();
+        for key in keys {
+            if self.open.contains(&key.id) {
+                live.push(key.id);
+            } else if !self.dry_run {
+                let dropped = bumps.remove(&key);
+                if let Ok(Some(entry)) = dropped {
+                    self.journal_bump(
+                        "ticket_unbumped",
+                        &entry.ticket,
+                        &[("by", "drive".into()), ("why", "closed".into())],
+                    );
+                }
+            }
+        }
+        live
+    }
+
+    /// One `events.jsonl` line about a bump.
+    fn journal_bump(&mut self, kind: &str, ticket: &str, more: &[(&str, serde_json::Value)]) {
+        let mut line = serde_json::json!({
+            "at": greenlift_programme::programme::orchestrator::now_rfc3339(),
+            "kind": kind,
+            "ticket": ticket,
+        });
+        if let Some(object) = line.as_object_mut() {
+            for (key, value) in more {
+                object.insert((*key).to_string(), value.clone());
+            }
+        }
+        if let Err(error) =
+            greenlift_programme::programme::orchestrator::append_json(&self.state_dir, &line)
+        {
+            self.warn(format!("could not record {kind}: {error}"));
+        }
+    }
+
+    /// The bump phase (f205): the queued ready tickets start first, at the
+    /// slots `capacity --bumped` frees, never over the worktree budget.
+    fn start_bumped(&mut self) -> Result<(), CliError> {
+        let queued = self.queued_ids();
+        let bumped: Vec<String> = self
+            .ready
+            .iter()
+            .filter(|id| queued.contains(id))
+            .cloned()
+            .collect();
+        if bumped.is_empty() || (self.interrupted)() {
+            return Ok(());
+        }
+        let budget = self.worktree_budget();
+        let admissible = budget
+            .as_ref()
+            .map_or(bumped.len(), |budget| budget.allowed.min(bumped.len()));
+        let answer: CapacityAnswer = self.ask(
+            &["programme", "capacity"],
+            &["--dir", &self.dir_arg, "--json", "--bumped"],
+        )?;
+        let take = answer.free.min(admissible);
+        let bumps = Bumps::in_state_dir(&self.state_dir);
+        for id in bumped.iter().take(take) {
+            if (self.interrupted)() {
+                break;
+            }
+            let key = self.queue_key(id);
+            if self.dry_run {
+                self.report.say(format!("would launch {id} (bumped)"));
+                self.report.launched += 1;
+                self.ready.retain(|ready| ready != id);
+                continue;
+            }
+            self.report.say(format!("starting bumped {key}"));
+            let before = self.launched;
+            self.start_one(id)?;
+            if self.launched > before {
+                let who = TicketRef::parse(&key)
+                    .ok()
+                    .and_then(|key| bumps.remove(&key).ok().flatten());
+                let (by, why) = who.map_or_else(Default::default, |entry| (entry.by, entry.why));
+                self.journal_bump(
+                    "ticket_bump_launched",
+                    &key,
+                    &[
+                        ("by", by.into()),
+                        ("why", why.into()),
+                        ("free", answer.free.into()),
+                        ("take", take.into()),
+                    ],
+                );
+                self.ready.retain(|ready| ready != id);
+            } else {
+                self.journal_bump(
+                    "ticket_bump_failed",
+                    &key,
+                    &[("reason", "claim or launch did not start it".into())],
+                );
+            }
         }
         Ok(())
     }
@@ -1248,6 +1376,15 @@ impl Pass<'_> {
         if self.ready.is_empty() || (self.interrupted)() {
             return Ok(());
         }
+        self.start_bumped()?;
+        if self.ready.is_empty() {
+            // Only bumped tickets were ready: what is unclaimed is nothing.
+            if self.launched > 0 && !self.dry_run {
+                self.record_demand(0);
+            }
+            return Ok(());
+        }
+        let normal_from = self.launched;
         let budget = self.worktree_budget();
         // A map the budget holds back publishes only the demand it can run,
         // so standing maps do not yield slots to it (ADR-0017).
@@ -1284,16 +1421,21 @@ impl Pass<'_> {
         }
         if self.launched > 0 {
             // What is still unclaimed stops counting the launched as demand.
-            let left = admissible.saturating_sub(self.launched).to_string();
-            let ran = self.relais.run(&command(
-                &["programme", "capacity"],
-                &["--dir", &self.dir_arg, "--ready", &left, "--json"],
-            ));
-            if !matches!(&ran, Ok(ran) if ran.code == 0) {
-                self.warn(format!("demand not recorded: {}", first_line(&ran)));
-            }
+            self.record_demand(admissible.saturating_sub(self.launched - normal_from));
         }
         Ok(())
+    }
+
+    /// Records the map's remaining unclaimed ready count as demand.
+    fn record_demand(&mut self, left: usize) {
+        let left = left.to_string();
+        let ran = self.relais.run(&command(
+            &["programme", "capacity"],
+            &["--dir", &self.dir_arg, "--ready", &left, "--json"],
+        ));
+        if !matches!(&ran, Ok(ran) if ran.code == 0) {
+            self.warn(format!("demand not recorded: {}", first_line(&ran)));
+        }
     }
 
     /// The pass's capacity answer, one `pass.log` line (f109), so the wait of
@@ -2252,7 +2394,8 @@ struct Target {
     dir: PathBuf,
 }
 
-/// The eligible maps under `root`, in t04's order: an overdue ready ticket
+/// The eligible maps under `root`, in t04's order after f205's: a map with a
+/// ready bumped ticket first (the oldest bump first), then an overdue ready ticket
 /// first, approved before standing, then the programme idle longest. A
 /// repository or map that cannot be read is named in the returned
 /// problems, never dropped without a word.
@@ -2286,7 +2429,14 @@ fn eligible(
     let store = claim::Store::in_state_dir(state_dir);
     let now = now_unix();
     let today = chrono::Local::now().date_naive();
-    let mut rows: Vec<(bool, bool, i64, Target)> = Vec::new();
+    // The bump queue is read once per tick; one that cannot be read orders nothing.
+    let queue = Bumps::in_state_dir(state_dir)
+        .list()
+        .unwrap_or_else(|error| {
+            eprintln!("relais: bump queue unread, no map ordered first: {error}");
+            Vec::new()
+        });
+    let mut rows: Vec<EligibleRow> = Vec::new();
     for one in found {
         let programme = match one.load(gate) {
             Ok(programme) => programme,
@@ -2301,19 +2451,39 @@ fn eligible(
         if !matches!(status, MapStatus::Approved | MapStatus::Standing) {
             continue;
         }
-        let overdue = match programme.standings(gate, Some(&store), now) {
-            Ok(standings) => programme.tickets.values().any(|ticket| {
-                standings
-                    .get(&ticket.id)
-                    .is_some_and(greenlift_programme::programme::frontier::is_ready)
-                    && ticket.due.is_some_and(|due| due <= today)
-            }),
+        let repo_name = one.repo.file_name().map_or_else(
+            || one.repo.display().to_string(),
+            |name| name.to_string_lossy().into_owned(),
+        );
+        let (overdue, bumped_at) = match programme.standings(gate, Some(&store), now) {
+            Ok(standings) => {
+                let ready = |id: &str| {
+                    standings
+                        .get(id)
+                        .is_some_and(greenlift_programme::programme::frontier::is_ready)
+                };
+                let overdue = programme
+                    .tickets
+                    .values()
+                    .any(|ticket| ready(&ticket.id) && ticket.due.is_some_and(|due| due <= today));
+                // f205: the arrival of the map's oldest queued ticket that is ready.
+                let bumped_at = queue
+                    .iter()
+                    .filter(|entry| {
+                        entry.key().is_some_and(|key| {
+                            key.repo == repo_name && key.slug == one.slug && ready(&key.id)
+                        })
+                    })
+                    .map(|entry| entry.at_ms)
+                    .min();
+                (overdue, bumped_at)
+            }
             Err(error) => {
                 eprintln!(
                     "relais: {}: standings unread, ordered as not overdue: {error}",
                     one.dir().display()
                 );
-                false
+                (false, None)
             }
         };
         let log = drive::programme_dir(state_dir, &claim::repo_key(&one.repo), &one.slug)
@@ -2324,11 +2494,8 @@ fn eligible(
             .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
             .and_then(|since| i64::try_from(since.as_secs()).ok())
             .unwrap_or(0);
-        let repo_name = one.repo.file_name().map_or_else(
-            || one.repo.display().to_string(),
-            |name| name.to_string_lossy().into_owned(),
-        );
         rows.push((
+            bumped_at.map_or((true, 0), |at| (false, at)),
             !overdue,
             !matches!(status, MapStatus::Approved),
             idle,
@@ -2340,14 +2507,24 @@ fn eligible(
         ));
     }
     rows.sort_by(|left, right| {
-        (left.0, left.1, left.2, &left.3.label).cmp(&(right.0, right.1, right.2, &right.3.label))
+        (left.0, left.1, left.2, left.3, &left.4.label).cmp(&(
+            right.0,
+            right.1,
+            right.2,
+            right.3,
+            &right.4.label,
+        ))
     });
     Ok(Eligible {
-        targets: rows.into_iter().map(|row| row.3).collect(),
+        targets: rows.into_iter().map(|row| row.4).collect(),
         problems,
         skipped,
     })
 }
+
+/// One eligible map with its sort key: not bumped (and the arrival of its
+/// oldest ready bumped ticket), not overdue, not approved, idle seconds.
+type EligibleRow = ((bool, u64), bool, bool, i64, Target);
 
 /// The maps a `drive` call runs, the problems met finding them, and the
 /// directories skipped for lack of file descriptors.
@@ -4233,6 +4410,268 @@ mod tests {
         assert_eq!(
             calls_when_interrupted_after("launch"),
             ["capacity", "claim", "launch", "capacity"]
+        );
+    }
+
+    /// f205: a script of the slots. `--bumped` capacity answers `bumped`, the
+    /// plain one `plain`; `claim` and `launch` succeed; every call recorded.
+    struct Slots {
+        bumped: u32,
+        plain: u32,
+        calls: RefCell<Vec<Vec<String>>>,
+    }
+
+    impl Relais for Slots {
+        fn run(&self, args: &[String]) -> std::io::Result<Ran> {
+            self.calls.borrow_mut().push(args.to_vec());
+            let stdout = match args.get(1).map(String::as_str) {
+                Some("capacity") => {
+                    let free = if args.iter().any(|arg| arg == "--bumped") {
+                        self.bumped
+                    } else {
+                        self.plain
+                    };
+                    format!(r#"{{"free":{free}}}"#)
+                }
+                Some("launch") => "started s".to_string(),
+                Some("frontier") => r#"[{"id":"t1"},{"id":"t2"}]"#.to_string(),
+                _ => String::new(),
+            };
+            Ok(Ran {
+                code: 0,
+                stdout,
+                stderr: String::new(),
+            })
+        }
+    }
+
+    impl Slots {
+        fn new(bumped: u32, plain: u32) -> Self {
+            Self {
+                bumped,
+                plain,
+                calls: RefCell::new(Vec::new()),
+            }
+        }
+
+        fn launched(&self) -> Vec<String> {
+            self.calls
+                .borrow()
+                .iter()
+                .filter(|call| call.get(1).map(String::as_str) == Some("launch"))
+                .map(|call| call[2].clone())
+                .collect()
+        }
+    }
+
+    /// Runs `body` on a pass over `ready` (t1, t2 open) whose state holds a
+    /// bump queue with `queued`; returns the state directory.
+    fn bump_pass(
+        tag: &str,
+        status: MapStatus,
+        relais: &dyn Relais,
+        queued: &[&str],
+        open: &[&str],
+        dry_run: bool,
+        body: impl FnOnce(&mut Pass<'_>),
+    ) -> greenlift_core::test_support::TempDir {
+        let state = greenlift_core::test_support::short_temp_dir(tag);
+        let bumps = Bumps::in_state_dir(&state);
+        for (index, id) in queued.iter().enumerate() {
+            let ticket = TicketRef::parse(&format!("alpha:p/{id}")).expect("ticket");
+            bumps
+                .add(&ticket, "person", "t111 unblocks five", 10 + index as u64)
+                .expect("queue");
+        }
+        let interrupted = || false;
+        let mut report = Report::default();
+        let gate = greenlift_programme::programme::gitgate::Gate::new(1);
+        let mut pass = Pass {
+            gate: &gate,
+            repo: "alpha".to_string(),
+            slug: "p",
+            dry_run,
+            relais,
+            interrupted: &interrupted,
+            state_dir: state.to_path_buf(),
+            own_dir: state.join("own"),
+            store_path: PathBuf::new(),
+            events: Store::default(),
+            pass_session: "pass".to_string(),
+            dir_arg: "d".to_string(),
+            now: 0,
+            open: open.iter().map(|id| id.to_string()).collect(),
+            titles: BTreeMap::new(),
+            closed: BTreeSet::new(),
+            status: Some(status),
+            anchored: false,
+            running: BTreeSet::new(),
+            evented: BTreeSet::new(),
+            listed: BTreeSet::new(),
+            parked: Vec::new(),
+            pending: Vec::new(),
+            ready: Vec::new(),
+            unlaunched: BTreeSet::new(),
+            over: Vec::new(),
+            done: BTreeSet::new(),
+            launched: 0,
+            disk_low: None,
+            disk: PassDisk::default(),
+            ended: Vec::new(),
+            budget: PassBudget::default(),
+            report: &mut report,
+        };
+        std::fs::create_dir_all(&pass.own_dir).expect("own dir");
+        body(&mut pass);
+        state
+    }
+
+    fn events_of(state: &Path) -> String {
+        std::fs::read_to_string(
+            greenlift_programme::programme::orchestrator::dir(state).join("events.jsonl"),
+        )
+        .unwrap_or_default()
+    }
+
+    #[test]
+    fn a_bumped_ticket_goes_first_and_waits_on_a_full_host() {
+        // Full host: capacity answers free 0 to both asks, so nothing starts and
+        // the entry stays.
+        let full = Slots::new(0, 0);
+        let state = bump_pass(
+            "f205-full",
+            MapStatus::Approved,
+            &full,
+            &["t2"],
+            &["t1", "t2"],
+            false,
+            |pass| {
+                pass.read_frontier().expect("frontier");
+                assert_eq!(pass.ready, ["t2", "t1"], "the bumped ticket leads");
+                pass.start_ready().expect("pass");
+            },
+        );
+        assert!(full.launched().is_empty(), "{:?}", full.calls.borrow());
+        let queued = Bumps::in_state_dir(&state).list().expect("queue");
+        assert_eq!(queued.len(), 1);
+        assert!(!events_of(&state).contains("ticket_bump_launched"));
+        // One slot frees: the bumped ticket starts, not the earlier-ready t1.
+        let one = Slots::new(1, 0);
+        let state = bump_pass(
+            "f205-one",
+            MapStatus::Approved,
+            &one,
+            &["t2"],
+            &["t1", "t2"],
+            false,
+            |pass| {
+                pass.read_frontier().expect("frontier");
+                pass.start_ready().expect("pass");
+                assert_eq!(pass.launched, 1);
+            },
+        );
+        let launched = one.launched();
+        assert_eq!(launched[0], "p", "{launched:?}");
+        let first_launch = one
+            .calls
+            .borrow()
+            .iter()
+            .find(|call| call.get(1).map(String::as_str) == Some("launch"))
+            .cloned()
+            .expect("a launch");
+        assert_eq!(first_launch[3], "t2", "{first_launch:?}");
+        assert!(Bumps::in_state_dir(&state)
+            .list()
+            .expect("queue")
+            .is_empty());
+        let events = events_of(&state);
+        assert!(events.contains("ticket_bump_launched"), "{events}");
+        assert!(
+            events.contains("alpha:p/t2") && events.contains("person"),
+            "{events}"
+        );
+        assert!(events.contains("t111 unblocks five"), "{events}");
+    }
+
+    #[test]
+    fn a_standing_map_asks_for_its_bumped_slots_as_a_ticket_map() {
+        let slots = Slots::new(1, 0);
+        bump_pass(
+            "f205-standing",
+            MapStatus::Standing,
+            &slots,
+            &["t1"],
+            &["t1", "t2"],
+            false,
+            |pass| {
+                pass.read_frontier().expect("frontier");
+                pass.start_ready().expect("pass");
+            },
+        );
+        let bumped_ask = slots.calls.borrow().iter().any(|call| {
+            call.get(1).map(String::as_str) == Some("capacity")
+                && call.iter().any(|a| a == "--bumped")
+        });
+        assert!(bumped_ask);
+        assert_eq!(slots.launched().len(), 1);
+    }
+
+    #[test]
+    fn a_bump_never_launches_past_the_bumped_free_count_or_in_a_dry_run() {
+        let two = Slots::new(1, 0);
+        bump_pass(
+            "f205-cap",
+            MapStatus::Approved,
+            &two,
+            &["t1", "t2"],
+            &["t1", "t2"],
+            false,
+            |pass| {
+                pass.read_frontier().expect("frontier");
+                pass.start_ready().expect("pass");
+                assert_eq!(pass.launched, 1);
+            },
+        );
+        assert_eq!(two.launched().len(), 1);
+        let dry = Slots::new(1, 1);
+        let state = bump_pass(
+            "f205-dry",
+            MapStatus::Approved,
+            &dry,
+            &["t2"],
+            &["t1", "t2"],
+            true,
+            |pass| {
+                pass.read_frontier().expect("frontier");
+                pass.start_ready().expect("pass");
+            },
+        );
+        assert!(dry.launched().is_empty());
+        assert_eq!(Bumps::in_state_dir(&state).list().expect("queue").len(), 1);
+    }
+
+    #[test]
+    fn a_closed_ticket_leaves_the_queue_with_a_journal_line() {
+        let slots = Slots::new(1, 1);
+        let state = bump_pass(
+            "f205-closed",
+            MapStatus::Approved,
+            &slots,
+            &["t2"],
+            &["t1"],
+            false,
+            |pass| {
+                assert!(pass.queued_ids().is_empty());
+            },
+        );
+        assert!(Bumps::in_state_dir(&state)
+            .list()
+            .expect("queue")
+            .is_empty());
+        let events = events_of(&state);
+        assert!(
+            events.contains("ticket_unbumped") && events.contains("closed"),
+            "{events}"
         );
     }
 }

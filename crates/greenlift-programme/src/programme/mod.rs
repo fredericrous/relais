@@ -7,6 +7,7 @@
 
 pub mod analysis;
 pub mod budget;
+pub mod bumps;
 pub mod capacity;
 pub mod claim;
 pub mod disk_floor;

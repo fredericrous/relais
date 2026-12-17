@@ -50,6 +50,7 @@ use self::native::native_command;
 use self::outcome::{exit_code, CliError, CliOutcome};
 use self::plan::{plan_command, PlanFormat};
 use self::programme::{
+    bump_command as programme_bump_command, bumps_command as programme_bumps_command,
     capacity_command as programme_capacity_command, check_command as programme_check_command,
     claim_command as programme_claim_command, close_pane_command as programme_close_pane_command,
     drive_command as programme_drive_command, follow_command as programme_follow_command,
@@ -61,8 +62,9 @@ use self::programme::{
     rearm_command as programme_rearm_command, reclaim_command as programme_reclaim_command,
     relaunch_command as programme_relaunch_command, release_command as programme_release_command,
     session_command as programme_session_command, show_command as programme_show_command,
-    tick_command as programme_tick_command, wait_command as programme_wait_command,
-    watch_command as programme_watch_command, Caller as ProgrammeNotifyCaller,
+    tick_command as programme_tick_command, unbump_command as programme_unbump_command,
+    wait_command as programme_wait_command, watch_command as programme_watch_command,
+    BumpArgs as ProgrammeBumpArgs, Caller as ProgrammeNotifyCaller,
     DriveArgs as ProgrammeDriveArgs, Fetch, Format, GraphArgs as ProgrammeGraphArgs,
     LaunchArgs as ProgrammeLaunchArgs, LaunchesArgs as ProgrammeLaunchesArgs, Listing,
     NotifyArgs as ProgrammeNotifyArgs, ReapArgs as ProgrammeReapArgs,
@@ -549,6 +551,61 @@ pub(crate) enum ProgrammeCommand {
         #[arg(long)]
         no_fetch: bool,
     },
+    /// Queue a ticket to start first at the next free slot (f205)
+    ///
+    /// `<repo>:<slug>/<id>` names the ticket. The queue is local to this
+    /// node; the tick's drive starts a bumped ticket ahead of every other
+    /// ready ticket, approved maps included, but never over the host cap,
+    /// the worktree budget or the disk floor. The bump is journalled in
+    /// `events.jsonl` with who and why. A repeat bump keeps its place.
+    /// Data on stdout, warnings and refusals on stderr. Exit 0 queued or
+    /// already queued, 1 an unknown, closed or out-of-scope ticket or an
+    /// unreadable map, 2 a malformed key or a missing, blank or over-1-KiB
+    /// `--why`.
+    Bump {
+        /// The ticket, as `<repo>:<slug>/<id>`
+        ticket: String,
+        /// Why it goes first (required)
+        #[arg(long)]
+        why: Option<String>,
+        /// Who bumps (default: `agent:<session id>` inside a session, else
+        /// `person`)
+        #[arg(long)]
+        by: Option<String>,
+        /// The directory holding the repositories (default: the parent of
+        /// the current repository's main checkout)
+        #[arg(long)]
+        root: Option<PathBuf>,
+        /// Machine-readable output
+        #[arg(long)]
+        json: bool,
+    },
+    /// Take a ticket off the bump queue (f205)
+    ///
+    /// Exit 0 removed, 1 when the ticket is not queued, 2 on a malformed key.
+    Unbump {
+        /// The ticket, as `<repo>:<slug>/<id>`
+        ticket: String,
+        /// Why (default: `unbumped`)
+        #[arg(long)]
+        why: Option<String>,
+        /// Who (as for `bump`)
+        #[arg(long)]
+        by: Option<String>,
+    },
+    /// The bump queue, oldest first: position, ticket, who, age, state, why
+    ///
+    /// State is one of ready, blocked, held, closed, gone, unknown or
+    /// map-not-eligible. `no bumps queued` when empty.
+    Bumps {
+        /// The directory holding the repositories (default: the parent of
+        /// the current repository's main checkout)
+        #[arg(long)]
+        root: Option<PathBuf>,
+        /// Machine-readable output
+        #[arg(long)]
+        json: bool,
+    },
     /// Open tickets whose blockers are closed and that no `prog/<slug>/<id>`
     /// branch works, one per line: id, type/mode, repos, name
     ///
@@ -911,6 +968,10 @@ pub(crate) enum ProgrammeCommand {
         /// warns; the answer still prints, exit 0
         #[arg(long, value_name = "N")]
         ready: Option<u32>,
+        /// Answer for a bumped ticket (f205): as a ticket map, so a standing
+        /// map yields no slot to demand for it, and record no demand
+        #[arg(long)]
+        bumped: bool,
         /// Machine-readable output: {free, held_by_driver, fallback, pools,
         /// priority, demand, cushion, yielded_to}
         #[arg(long)]
@@ -2264,6 +2325,25 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 Format::from_json_flag(json),
                 Fetch::from_no_fetch_flag(no_fetch),
             ),
+            ProgrammeCommand::Bump {
+                ticket,
+                why,
+                by,
+                root,
+                json,
+            } => programme_bump_command(&ProgrammeBumpArgs {
+                ticket: &ticket,
+                why: why.as_deref(),
+                by: by.as_deref(),
+                root: root.as_deref(),
+                format: Format::from_json_flag(json),
+            }),
+            ProgrammeCommand::Unbump { ticket, why, by } => {
+                programme_unbump_command(&ticket, why.as_deref(), by.as_deref())
+            }
+            ProgrammeCommand::Bumps { root, json } => {
+                programme_bumps_command(root.as_deref(), Format::from_json_flag(json))
+            }
             ProgrammeCommand::Graph {
                 dir,
                 once,
@@ -2398,9 +2478,17 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 resume,
                 format: Format::from_json_flag(json),
             }),
-            ProgrammeCommand::Capacity { dir, ready, json } => {
-                programme_capacity_command(dir.as_deref(), ready, Format::from_json_flag(json))
-            }
+            ProgrammeCommand::Capacity {
+                dir,
+                ready,
+                bumped,
+                json,
+            } => programme_capacity_command(
+                dir.as_deref(),
+                ready,
+                bumped,
+                Format::from_json_flag(json),
+            ),
             ProgrammeCommand::Drive {
                 slug,
                 all: _,

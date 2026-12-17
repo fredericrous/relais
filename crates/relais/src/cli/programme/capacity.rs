@@ -255,6 +255,7 @@ fn refuse_want(key: &ClaimKey, status: &str, ready: u32) {
 pub(crate) fn capacity_command(
     dir: Option<&Path>,
     ready: Option<u32>,
+    bumped: bool,
     format: Format,
 ) -> Result<CliOutcome, CliError> {
     let gate = &greenlift_programme::programme::gitgate::Gate::for_open_files();
@@ -276,7 +277,9 @@ pub(crate) fn capacity_command(
     let flight = capacity::in_flight(&holds, &open);
     let (settings, settings_warning) = slot_settings();
     let slots = read_slots(&settings);
-    let priority = if programme.map.status() == Some(MapStatus::Standing) {
+    // A bumped ticket (f205) goes ahead of every map, a standing one included:
+    // the answer is a ticket map's, which yields to no demand and records none.
+    let priority = if programme.map.status() == Some(MapStatus::Standing) && !bumped {
         Priority::Standing
     } else {
         Priority::Ticket
@@ -293,6 +296,7 @@ pub(crate) fn capacity_command(
         }
         Priority::Ticket => {
             match ready {
+                Some(_) if bumped => {}
                 Some(ready) if programme.map.runnable() => record_want(&key, ready),
                 Some(ready) => refuse_want(
                     &key,
