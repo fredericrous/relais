@@ -28,9 +28,25 @@ pub struct TicketRef {
     pub id: String,
 }
 
+/// A ticket name that is not `<repo>:<slug>/<id>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TicketRefError {
+    pub text: String,
+}
+
+impl fmt::Display for TicketRefError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "`{}` is not <repo>:<slug>/<id>", self.text)
+    }
+}
+
+impl std::error::Error for TicketRefError {}
+
 impl TicketRef {
-    pub fn parse(text: &str) -> Result<Self, String> {
-        let bad = || format!("`{text}` is not <repo>:<slug>/<id>");
+    pub fn parse(text: &str) -> Result<Self, TicketRefError> {
+        let bad = || TicketRefError {
+            text: text.to_string(),
+        };
         let (repo, rest) = text.split_once(':').ok_or_else(bad)?;
         let (slug, id) = rest.split_once('/').ok_or_else(bad)?;
         let clean = |part: &str| {
@@ -164,6 +180,34 @@ impl Bumps {
             .collect())
     }
 
+    fn parse_file(path: &Path) -> Option<Entry> {
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<Entry>(&text).ok())
+    }
+
+    /// The entry files that cannot be read or parsed: skipped by every
+    /// other call, listed here so a caller can say so. Temporary files are
+    /// not entries and never listed.
+    pub fn unreadable(&self) -> Vec<PathBuf> {
+        let Ok(read) = std::fs::read_dir(&self.dir) else {
+            return Vec::new();
+        };
+        let mut bad: Vec<PathBuf> = read
+            .flatten()
+            .map(|dir_entry| dir_entry.path())
+            .filter(|path| {
+                path.file_name().is_some_and(|name| {
+                    let name = name.to_string_lossy();
+                    !name.starts_with('.') && name.ends_with(SUFFIX)
+                })
+            })
+            .filter(|path| Self::parse_file(path).is_none())
+            .collect();
+        bad.sort();
+        bad
+    }
+
     /// Entries with the file that holds each, oldest name first, duplicates
     /// of a key last-by-name removed from the answer (not from disk).
     fn files(&self) -> Result<Vec<(PathBuf, Entry)>, BumpError> {
@@ -173,16 +217,14 @@ impl Bumps {
             Err(error) => return Err(failed("reading", &self.dir)(error)),
         };
         let mut found = Vec::new();
-        for item in read.flatten() {
-            let name = item.file_name().to_string_lossy().into_owned();
+        for dir_entry in read {
+            let dir_entry = dir_entry.map_err(failed("reading", &self.dir))?;
+            let name = dir_entry.file_name().to_string_lossy().into_owned();
             if name.starts_with('.') || !name.ends_with(SUFFIX) {
                 continue;
             }
-            let path = item.path();
-            let parsed = std::fs::read_to_string(&path)
-                .ok()
-                .and_then(|text| serde_json::from_str::<Entry>(&text).ok());
-            if let Some(entry) = parsed {
+            let path = dir_entry.path();
+            if let Some(entry) = Self::parse_file(&path) {
                 found.push((name, path, entry));
             }
         }
@@ -195,8 +237,8 @@ impl Bumps {
             .collect())
     }
 
-    /// Queue `ticket`, arriving at `at_ms`. `None` when the encoded name
-    /// would not fit a file name is impossible: long keys are hashed.
+    /// Queue `ticket`, arriving at `at_ms`, or report the older entry it
+    /// already has. A key too long for a file name is hashed.
     pub fn add(
         &self,
         ticket: &TicketRef,
@@ -231,10 +273,27 @@ impl Bumps {
         let temporary = self
             .dir
             .join(format!(".{at_ms:016}.{}.tmp", std::process::id()));
-        std::fs::write(&temporary, text).map_err(failed("writing", &temporary))?;
+        if let Err(error) = std::fs::write(&temporary, text) {
+            let _ = std::fs::remove_file(&temporary); // best effort: the write's own error is the one reported
+            return Err(failed("writing", &temporary)(error));
+        }
         let linked = std::fs::hard_link(&temporary, &path);
         let _ = std::fs::remove_file(&temporary); // best effort: the link's own result is the one reported
-        linked.map_err(failed("linking", &path))?;
+        match linked {
+            Ok(()) => {}
+            // A bump of the same key in the same millisecond won the name.
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                if let Some(older) = self
+                    .list()?
+                    .into_iter()
+                    .find(|other| other.key().as_ref() == Some(ticket))
+                {
+                    return Ok(Added::Already(older));
+                }
+                return Err(failed("linking", &path)(error));
+            }
+            Err(error) => return Err(failed("linking", &path)(error)),
+        }
         Ok(Added::New(entry))
     }
 
@@ -247,7 +306,7 @@ impl Bumps {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(failed("reading", &self.dir)(error)),
         };
-        let mut names: Vec<PathBuf> = read.flatten().map(|item| item.path()).collect();
+        let mut names: Vec<PathBuf> = read.flatten().map(|dir_entry| dir_entry.path()).collect();
         names.sort();
         for path in names {
             let hidden = path
@@ -293,7 +352,7 @@ mod tests {
 
     fn scratch(name: &str) -> PathBuf {
         let path = std::env::temp_dir().join(format!("relais-bumps-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&path);
+        let _ = std::fs::remove_dir_all(&path); // a scratch dir that may not exist yet
         std::fs::create_dir_all(&path).expect("scratch");
         path
     }
@@ -412,7 +471,7 @@ mod tests {
         let name_len = std::fs::read_dir(&dir)
             .expect("dir")
             .flatten()
-            .map(|item| item.file_name().len())
+            .map(|dir_entry| dir_entry.file_name().len())
             .max()
             .expect("files");
         assert!(name_len < 255);

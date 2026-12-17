@@ -130,24 +130,49 @@ fn load_map(
     found.load(gate).map_err(|error| error.to_string())
 }
 
-/// Where a bumped ticket stands now, as a word.
-fn state_of(programme: &Programme, id: &str, standing: Option<&Standing>) -> &'static str {
-    match standing {
-        Some(Standing::Closed | Standing::OutOfScope) => return "closed",
-        None if !programme.tickets.contains_key(id) => return "gone",
-        _ => {}
+/// Where a bumped ticket stands now.
+enum BumpState {
+    Ready,
+    Blocked(Vec<String>),
+    /// In flight, or held by its handoff.
+    Held,
+    Closed,
+    Gone,
+    NotEligible,
+}
+
+impl BumpState {
+    fn word(&self) -> &'static str {
+        match self {
+            Self::Ready => "ready",
+            Self::Blocked(_) => "blocked",
+            Self::Held => "held",
+            Self::Closed => "closed",
+            Self::Gone => "gone",
+            Self::NotEligible => "map-not-eligible",
+        }
+    }
+}
+
+fn state_of(programme: &Programme, id: &str, standing: Option<&Standing>) -> BumpState {
+    let Some(standing) = standing else {
+        return BumpState::Gone;
+    };
+    if matches!(standing, Standing::Closed | Standing::OutOfScope) {
+        return BumpState::Closed;
     }
     if !matches!(
         programme.map.status(),
         Some(MapStatus::Approved | MapStatus::Standing)
-    ) {
-        return "map-not-eligible";
+    ) || !programme.tickets.contains_key(id)
+    {
+        return BumpState::NotEligible;
     }
     match standing {
-        Some(Standing::Frontier) => "ready",
-        Some(Standing::Blocked(_)) => "blocked",
-        Some(Standing::InFlight { .. } | Standing::Held(_)) => "held",
-        Some(Standing::Closed | Standing::OutOfScope) | None => "unknown",
+        Standing::Frontier => BumpState::Ready,
+        Standing::Blocked(blockers) => BumpState::Blocked(blockers.clone()),
+        Standing::InFlight { .. } | Standing::Held(_) => BumpState::Held,
+        Standing::Closed | Standing::OutOfScope => BumpState::Closed,
     }
 }
 
@@ -161,14 +186,14 @@ fn event(kind: &str, entry: &Entry, by: &str, why: &str) -> Value {
     })
 }
 
-fn journal(state: &Path, value: &Value) {
-    if let Err(error) = orchestrator::append_json(state, value) {
+fn journal(state: &Path, line: &Value) {
+    if let Err(error) = orchestrator::append_json(state, line) {
         eprintln!("relais: warning: events.jsonl: {error}; the bump is kept");
     }
 }
 
 pub(crate) fn bump_command(args: &BumpArgs<'_>) -> Result<CliOutcome, CliError> {
-    let ticket = TicketRef::parse(args.ticket).map_err(usage)?;
+    let ticket = TicketRef::parse(args.ticket).map_err(|error| usage(error.to_string()))?;
     let why = valid_why(args.why)?;
     let by = by_of(args.by);
     let gate = &greenlift_programme::programme::gitgate::Gate::for_open_files();
@@ -195,29 +220,25 @@ pub(crate) fn bump_command(args: &BumpArgs<'_>) -> Result<CliOutcome, CliError> 
     let standings = programme
         .standings(gate, view_store().as_ref(), gate_now)
         .map_err(|error| refusal("programme bump", error.to_string()))?;
-    let state = state_of(&programme, &ticket.id, standings.get(&ticket.id));
-    match state {
-        "closed" => {
+    match state_of(&programme, &ticket.id, standings.get(&ticket.id)) {
+        BumpState::Closed | BumpState::Gone => {
             return Err(refusal(
                 "programme bump",
                 format!("{ticket} is closed or out of scope; nothing to start"),
             ))
         }
-        "blocked" => {
-            let blockers = match standings.get(&ticket.id) {
-                Some(Standing::Blocked(by)) => by.join(", "),
-                _ => String::new(),
-            };
-            eprintln!("relais: warning: {ticket} is blocked by {blockers}; it starts once ready");
-        }
-        "held" => eprintln!(
+        BumpState::Blocked(blockers) => eprintln!(
+            "relais: warning: {ticket} is blocked by {}; it starts once ready",
+            blockers.join(", ")
+        ),
+        BumpState::Held => eprintln!(
             "relais: warning: {ticket} is in flight or held; the drive starts it only once a hand launch frees it"
         ),
-        "map-not-eligible" => eprintln!(
+        BumpState::NotEligible => eprintln!(
             "relais: warning: {}:{} is not approved or standing; only an eligible map acts on a bump",
             ticket.repo, ticket.slug
         ),
-        _ => {}
+        BumpState::Ready => {}
     }
     let state_path = state_dir()?;
     let bumps = Bumps::in_state_dir(&state_path);
@@ -233,10 +254,15 @@ pub(crate) fn bump_command(args: &BumpArgs<'_>) -> Result<CliOutcome, CliError> 
     };
     match added {
         Added::Already(entry) => {
-            print_stdout(&format!(
-                "already queued at position {}\n",
-                position(&entry)
-            ))?;
+            let at = position(&entry);
+            let line = match args.format {
+                Format::Text => format!("already queued at position {at}\n"),
+                Format::Json => format!(
+                    "{}\n",
+                    json!({"ticket": entry.ticket, "position": at, "by": entry.by, "already": true})
+                ),
+            };
+            print_stdout(&line)?;
         }
         Added::New(entry) => {
             journal(&state_path, &event("ticket_bumped", &entry, &by, why));
@@ -262,7 +288,7 @@ pub(crate) fn unbump_command(
     why: Option<&str>,
     by: Option<&str>,
 ) -> Result<CliOutcome, CliError> {
-    let ticket = TicketRef::parse(ticket).map_err(usage)?;
+    let ticket = TicketRef::parse(ticket).map_err(|error| usage(error.to_string()))?;
     let by = by_of(by);
     let state = state_dir()?;
     match Bumps::in_state_dir(&state)
@@ -292,9 +318,8 @@ fn age_text(at_ms: u64) -> String {
     greenlift_programme::programme::frontier::format_age(secs)
 }
 
-fn terminal_columns() -> usize {
-    80
-}
+/// Text rows are cut to this many columns.
+const COLUMNS: usize = 80;
 
 fn cut(text: &str, room: usize) -> String {
     let one_line: String = text
@@ -310,7 +335,14 @@ fn cut(text: &str, room: usize) -> String {
 
 pub(crate) fn bumps_command(root: Option<&Path>, format: Format) -> Result<CliOutcome, CliError> {
     let state = state_dir()?;
-    let entries = Bumps::in_state_dir(&state).list().map_err(bumps_error)?;
+    let queue = Bumps::in_state_dir(&state);
+    for path in queue.unreadable() {
+        eprintln!(
+            "relais: warning: {}: unreadable bump entry, skipped",
+            path.display()
+        );
+    }
+    let entries = queue.list().map_err(bumps_error)?;
     let gate = &greenlift_programme::programme::gitgate::Gate::for_open_files();
     let root = match root {
         Some(root) => root.to_path_buf(),
@@ -322,13 +354,13 @@ pub(crate) fn bumps_command(root: Option<&Path>, format: Format) -> Result<CliOu
     let mut rows = Vec::new();
     for (index, entry) in entries.iter().enumerate() {
         let state_word = match entry.key() {
-            None => "unknown",
+            None => "unreadable",
             Some(key) => {
                 let programme = maps
                     .entry((key.repo.clone(), key.slug.clone()))
                     .or_insert_with(|| load_map(gate, &root, &key.repo, &key.slug).ok());
                 match programme {
-                    None => "map-not-eligible",
+                    None => BumpState::NotEligible.word(),
                     Some(programme) => {
                         let standings = programme.standings(gate, view_store().as_ref(), now);
                         state_of(
@@ -336,6 +368,7 @@ pub(crate) fn bumps_command(root: Option<&Path>, format: Format) -> Result<CliOu
                             &key.id,
                             standings.as_ref().ok().and_then(|s| s.get(&key.id)),
                         )
+                        .word()
                     }
                 }
             }
@@ -370,7 +403,7 @@ pub(crate) fn bumps_command(root: Option<&Path>, format: Format) -> Result<CliOu
                     short_by(&entry.by),
                     age_text(entry.at_ms)
                 );
-                let room = terminal_columns().saturating_sub(head.chars().count());
+                let room = COLUMNS.saturating_sub(head.chars().count());
                 text.push_str(&format!("{head}{}\n", cut(&entry.why, room.max(12))));
             }
             text

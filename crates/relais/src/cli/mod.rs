@@ -63,7 +63,7 @@ use self::programme::{
     relaunch_command as programme_relaunch_command, release_command as programme_release_command,
     session_command as programme_session_command, show_command as programme_show_command,
     tick_command as programme_tick_command, unbump_command as programme_unbump_command,
-    wait_command as programme_wait_command, watch_command as programme_watch_command,
+    wait_command as programme_wait_command, watch_command as programme_watch_command, AskedFor,
     BumpArgs as ProgrammeBumpArgs, Caller as ProgrammeNotifyCaller,
     DriveArgs as ProgrammeDriveArgs, Fetch, Format, GraphArgs as ProgrammeGraphArgs,
     LaunchArgs as ProgrammeLaunchArgs, LaunchesArgs as ProgrammeLaunchesArgs, Listing,
@@ -2486,7 +2486,11 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
             } => programme_capacity_command(
                 dir.as_deref(),
                 ready,
-                bumped,
+                if bumped {
+                    AskedFor::BumpedTicket
+                } else {
+                    AskedFor::Map
+                },
                 Format::from_json_flag(json),
             ),
             ProgrammeCommand::Drive {
