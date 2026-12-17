@@ -907,7 +907,7 @@ impl Pass<'_> {
         if !self.dry_run {
             let markers = self.push_markers();
             for id in &reapable {
-                push::clear_marker(&markers, id);
+                push::clear_marker(&markers, self.slug, id);
             }
         }
         let effects = Effects::from_dry_run(self.dry_run);

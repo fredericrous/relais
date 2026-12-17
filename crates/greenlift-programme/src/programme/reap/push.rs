@@ -7,7 +7,7 @@
 //!
 //! This is the only remote-mutating step of the reap family; the gates in
 //! `give_back` only read git. A failed push writes a marker holding the head
-//! and the time, so the same head waits [`RETRY_SECS`] before the gate runs
+//! and the time (a wall counts as a failure), so the same head waits [`RETRY_SECS`] before the gate runs
 //! again, and a new commit goes at once.
 
 use std::path::{Path, PathBuf};
@@ -34,31 +34,31 @@ pub enum Pushed {
 }
 
 /// Where a ticket's failure marker lives.
-pub fn marker_path(marker_dir: &Path, id: &str) -> PathBuf {
-    marker_dir.join(id)
+pub fn marker_path(marker_dir: &Path, slug: &str, id: &str) -> PathBuf {
+    marker_dir.join(format!("{slug}.{id}"))
 }
 
-fn read_marker(marker_dir: &Path, id: &str) -> Option<(String, i64)> {
-    let text = std::fs::read_to_string(marker_path(marker_dir, id)).ok()?;
+fn read_marker(marker_dir: &Path, slug: &str, id: &str) -> Option<(String, i64)> {
+    let text = std::fs::read_to_string(marker_path(marker_dir, slug, id)).ok()?;
     let (head, at) = text.trim().split_once(' ')?;
     Some((head.to_string(), at.parse().ok()?))
 }
 
 /// Written to a temp file and renamed, so a crash leaves no torn marker.
-fn write_marker(marker_dir: &Path, id: &str, head: &str, now: i64) {
+fn write_marker(marker_dir: &Path, slug: &str, id: &str, head: &str, now: i64) {
     let write = || -> std::io::Result<()> {
         std::fs::create_dir_all(marker_dir)?;
-        let tmp = marker_dir.join(format!(".{id}.tmp"));
+        let tmp = marker_dir.join(format!(".{slug}.{id}.{}.tmp", std::process::id()));
         std::fs::write(&tmp, format!("{head} {now}\n"))?;
-        std::fs::rename(&tmp, marker_path(marker_dir, id))
+        std::fs::rename(&tmp, marker_path(marker_dir, slug, id))
     };
     // A marker that cannot be written only means the next pass tries again.
     let _ = write();
 }
 
 /// Removes a ticket's marker (a push went through, or the ticket was reaped).
-pub fn clear_marker(marker_dir: &Path, id: &str) {
-    let _ = std::fs::remove_file(marker_path(marker_dir, id));
+pub fn clear_marker(marker_dir: &Path, slug: &str, id: &str) {
+    let _ = std::fs::remove_file(marker_path(marker_dir, slug, id));
 }
 
 /// The first line of `text`, cut to `max` characters.
@@ -101,7 +101,7 @@ pub fn push_ended(
         PROBE_WALL,
     ) {
         if out.code == 0 && out.stdout.trim() == head {
-            clear_marker(marker_dir, id);
+            clear_marker(marker_dir, slug, id);
             return Pushed::Nothing;
         }
     }
@@ -116,7 +116,7 @@ pub fn push_ended(
         Ok(out) if out.code == 0 && out.stdout.trim() != "0" => {}
         _ => return Pushed::Nothing,
     }
-    if let Some((marked, at)) = read_marker(marker_dir, id) {
+    if let Some((marked, at)) = read_marker(marker_dir, slug, id) {
         if marked == head && now - at < RETRY_SECS {
             return Pushed::Nothing;
         }
@@ -139,24 +139,41 @@ pub fn push_ended(
     );
     match ran {
         Ok(out) if out.code == 0 => {
-            clear_marker(marker_dir, id);
-            Pushed::Pushed { head }
+            // Exit 0 is not proof: the branch must read at HEAD on origin.
+            let on_origin = git(
+                runner,
+                &wt.path,
+                &["ls-remote", "origin", &format!("refs/heads/{branch}")],
+                PROBE_WALL,
+            )
+            .ok()
+            .filter(|out| out.code == 0)
+            .and_then(|out| out.stdout.split_whitespace().next().map(str::to_string));
+            if on_origin.as_deref() == Some(head.as_str()) {
+                clear_marker(marker_dir, slug, id);
+                Pushed::Pushed { head }
+            } else {
+                write_marker(marker_dir, slug, id, &head, now);
+                Pushed::Failed {
+                    head,
+                    reason: "greengate land exited 0 but origin does not hold the head".into(),
+                }
+            }
         }
         Ok(out) => {
-            let reason = format!(
-                "greengate land exit {}: {}",
-                out.code,
-                if out.stderr.trim().is_empty() {
-                    out.stdout.trim()
-                } else {
-                    out.stderr.trim()
-                }
-            );
-            write_marker(marker_dir, id, &head, now);
+            let detail = if out.stderr.trim().is_empty() {
+                out.stdout.trim()
+            } else {
+                out.stderr.trim()
+            };
+            let reason = format!("greengate land exit {}: {detail}", out.code);
+            write_marker(marker_dir, slug, id, &head, now);
             Pushed::Failed { head, reason }
         }
         Err(cause) => {
-            // A wall or an interrupt writes no marker: the next pass tries.
+            // A wall writes a marker too: one hung gate must not take every
+            // pass's attempt from the tickets behind it.
+            write_marker(marker_dir, slug, id, &head, now);
             Pushed::Failed {
                 head,
                 reason: format!("greengate land: {cause}"),
@@ -197,6 +214,7 @@ mod tests {
 
     /// Real git; `env … greengate` pushes HEAD (or fails, or is a live pid).
     struct Gate {
+        timeout: bool,
         exit: i32,
         busy: bool,
         calls: Cell<u32>,
@@ -222,6 +240,9 @@ mod tests {
                 "lsof" => ok(1, "", ""),
                 "env" => {
                     self.calls.set(self.calls.get() + 1);
+                    if self.timeout {
+                        return Err("timed out after 300s".into());
+                    }
                     if self.exit != 0 {
                         return ok(self.exit, "", "gate refused\nsecond line\n");
                     }
@@ -296,6 +317,16 @@ mod tests {
         push_ended(gate, &w.repo, "p", "f1", &w.markers, now, WALL)
     }
 
+    fn on_origin_missing(w: &World) -> bool {
+        !Command::new("git")
+            .args(["rev-parse", "--verify", "-q", "refs/heads/prog/p/f1"])
+            .current_dir(&w.origin)
+            .output()
+            .expect("git runs")
+            .status
+            .success()
+    }
+
     fn on_origin(w: &World) -> String {
         sh(
             &w.origin,
@@ -308,6 +339,7 @@ mod tests {
         let w = world("f208-push");
         commit(&w, "b.txt");
         let gate = Gate {
+            timeout: false,
             exit: 0,
             busy: false,
             calls: Cell::new(0),
@@ -325,6 +357,7 @@ mod tests {
     fn a_branch_with_no_commit_and_a_live_pid_push_nothing() {
         let w = world("f208-none");
         let gate = Gate {
+            timeout: false,
             exit: 0,
             busy: false,
             calls: Cell::new(0),
@@ -332,6 +365,7 @@ mod tests {
         assert_eq!(run(&w, &gate, 100), Pushed::Nothing);
         commit(&w, "b.txt");
         let busy = Gate {
+            timeout: false,
             exit: 0,
             busy: true,
             calls: Cell::new(0),
@@ -346,6 +380,7 @@ mod tests {
         commit(&w, "b.txt");
         std::fs::write(w.wt.join("c.txt"), "wip\n").expect("wip");
         let gate = Gate {
+            timeout: false,
             exit: 0,
             busy: false,
             calls: Cell::new(0),
@@ -359,6 +394,7 @@ mod tests {
         let w = world("f208-fail");
         commit(&w, "b.txt");
         let gate = Gate {
+            timeout: false,
             exit: 3,
             busy: false,
             calls: Cell::new(0),
@@ -380,12 +416,58 @@ mod tests {
         // A new commit goes at once, and a good push clears the marker.
         commit(&w, "d.txt");
         let good = Gate {
+            timeout: false,
             exit: 0,
             busy: false,
             calls: Cell::new(0),
         };
         assert!(matches!(run(&w, &good, 1001), Pushed::Pushed { .. }));
-        assert!(!marker_path(&w.markers, "f1").exists());
+        assert!(!marker_path(&w.markers, "p", "f1").exists());
+    }
+
+    #[test]
+    fn a_gate_that_overruns_its_wall_fails_and_does_not_take_every_pass() {
+        let w = world("f208-wall");
+        commit(&w, "b.txt");
+        let gate = Gate {
+            timeout: true,
+            exit: 0,
+            busy: false,
+            calls: Cell::new(0),
+        };
+        assert!(matches!(run(&w, &gate, 10), Pushed::Failed { .. }));
+        assert!(on_origin_missing(&w));
+        assert_eq!(run(&w, &gate, 11), Pushed::Nothing);
+        assert_eq!(gate.calls.get(), 1);
+    }
+
+    #[test]
+    fn exit_zero_without_the_head_on_origin_is_a_failure() {
+        let w = world("f208-liar");
+        commit(&w, "b.txt");
+        let gate = Gate {
+            timeout: false,
+            exit: 0,
+            busy: false,
+            calls: Cell::new(0),
+        };
+        gate.calls.set(0);
+        struct Liar(Gate);
+        impl Runner for Liar {
+            fn run(&self, p: &str, a: &[&str], c: &Path, w: Duration) -> Result<Out, String> {
+                if p == "env" {
+                    return Ok(Out {
+                        code: 0,
+                        stdout: "{}".into(),
+                        stderr: String::new(),
+                    });
+                }
+                self.0.run(p, a, c, w)
+            }
+        }
+        let liar = Liar(gate);
+        let out = push_ended(&liar, &w.repo, "p", "f1", &w.markers, 1, WALL);
+        assert!(matches!(out, Pushed::Failed { .. }), "{out:?}");
     }
 
     #[test]
@@ -393,8 +475,9 @@ mod tests {
         let w = world("f208-marker");
         commit(&w, "b.txt");
         std::fs::create_dir_all(&w.markers).expect("dir");
-        std::fs::write(marker_path(&w.markers, "f1"), "garbage").expect("marker");
+        std::fs::write(marker_path(&w.markers, "p", "f1"), "garbage").expect("marker");
         let gate = Gate {
+            timeout: false,
             exit: 0,
             busy: false,
             calls: Cell::new(0),

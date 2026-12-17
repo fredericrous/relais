@@ -61,6 +61,15 @@ at once; a reap clears it). A branch whose gate keeps failing stays on one disk.
 - Tests: push.rs (one commit lands on origin, a dirty tree keeps its files, a
   failed gate waits an hour for the same head, a live pid pushes nothing) and
   the drive test for an ended launch with one unpushed commit.
-- Follow-ups for the fold: the wall kill is covered by `Real`'s own tests, not
-  by one here; the push does not check the gate's `--json` result beyond the
-  exit code.
+- Where the build differs from the plan, after the implementation review: a
+  wall or spawn failure also writes the marker (a hung gate would otherwise
+  take every pass's attempt), the marker is keyed `<slug>.<id>`, and an exit 0
+  counts only when `git ls-remote` shows the head on origin.
+- Follow-ups for the fold:
+  - an interrupt cannot cancel a push in flight: `reap::Real` passes no cancel
+    flag to `run_with_timeout`, so Ctrl-C waits out the 5 minute wall at worst;
+  - the wall kill itself rests on `run_with_timeout`'s own tests;
+  - the drive has no test for the `push_failed` event line or the one-a-pass
+    cap with two tickets;
+  - `greengate land --detach --json` was not run here (no pull request is
+    taken from its documented detached form).
