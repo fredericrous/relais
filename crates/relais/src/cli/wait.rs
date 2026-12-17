@@ -167,6 +167,10 @@ pub(crate) fn wait(source: &mut dyn Source, cap: Duration, seed: u64) -> Ended {
         }
         let left = cap.saturating_sub(source.elapsed());
         if left.is_zero() {
+            if !read_once && failed > 0 {
+                let reason = "no read of the ledger succeeded".to_string();
+                return ended(Kind::Error, last, polls, Some(reason));
+            }
             return ended(Kind::Pending, last, polls, None);
         }
         source.sleep(jittered(interval, seed, polls).min(left));
@@ -209,6 +213,7 @@ impl Source for LedgerSource {
 /// The command a shell runs again, quoted as it stands.
 fn rerun_line(run: &str, cap_s: u64) -> String {
     let safe = !run.is_empty()
+        && !run.starts_with('-')
         && run
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || "-_.:/@".contains(c));
@@ -258,13 +263,27 @@ fn json_object(
 /// `relais wait run <run_id> [--wait SECONDS] [--json]`.
 pub(crate) fn run_command(run_id: &str, cap_s: u64, json: bool) -> Result<CliOutcome, CliError> {
     if cap_s > MAX_CAP_S {
+        if json {
+            let usage = Ended {
+                kind: Kind::Error,
+                run_state: None,
+                polls: 0,
+                reason: Some(format!("--wait {cap_s} is above {MAX_CAP_S}")),
+            };
+            out_line!(
+                "{}",
+                json_object(run_id, &usage, 2, Duration::ZERO, cap_s, None)
+            );
+        }
         return Err(CliError::Usage {
             detail: format!(
                 "relais wait run: --wait {cap_s} is above {MAX_CAP_S}; the Bash tool ends a call at 600 s"
             ),
         });
     }
-    let _ = interrupt::defer();
+    if let Err(why) = interrupt::defer() {
+        eprintln!("relais wait run: warning: signals are not handled ({why}); a signal ends the verb with no rerun line");
+    }
     let started = Instant::now();
     let seed = u64::from(std::process::id())
         ^ u64::try_from(
@@ -497,6 +516,18 @@ mod tests {
         ]);
         wait(&mut fake, CAP, 1);
         assert_eq!(fake.notes, vec!["relais: run is now verifying"]);
+    }
+
+    #[test]
+    fn a_short_cap_with_no_successful_read_is_an_error_not_pending() {
+        let mut fake = Fake::new(vec![Err("locked".into())]);
+        let ended = wait(&mut fake, Duration::ZERO, 1);
+        assert_eq!(ended.kind, Kind::Error);
+    }
+
+    #[test]
+    fn a_dash_id_is_quoted() {
+        assert_eq!(rerun_line("-x", 540), "relais wait run '-x'");
     }
 
     #[test]
