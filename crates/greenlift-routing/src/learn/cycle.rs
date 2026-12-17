@@ -643,32 +643,22 @@ pub fn routed_outcome(ledger: &Ledger, run: &RunId) -> Result<RoutedOutcome, Led
 }
 
 /// How a live run of a promoted typed research recipe ended, for its
-/// rollback: an [`Ended`] with its accepted flag, or `None` when the ledger
-/// has no verdict for it. A budget stop the arm caused (the attempt
-/// ceiling, or the work budget with no host suspend of a minute or more)
-/// is `Ended { accepted: false, arm_stop: true }` under
-/// [`BudgetRule::ByCause`]; every other budget stop, and one with no stored
-/// cause, stays unknown.
+/// rollback: an [`Ended`], or `None` when the ledger has no verdict for it.
+/// A budget stop the arm caused (the attempt ceiling, or the work budget
+/// with no host suspend of a minute or more) is [`Ended::ArmBudgetStop`]
+/// under [`BudgetRule::ByCause`]; every other budget stop, and one with no
+/// stored cause, stays unknown.
 pub fn rollback_ended(
     ledger: &Ledger,
     run: &RunId,
     rule: BudgetRule,
 ) -> Result<Option<Ended>, LedgerError> {
     match routed_outcome(ledger, run)? {
-        RoutedOutcome::Accepted => Ok(Some(Ended {
-            accepted: true,
-            arm_stop: false,
-        })),
-        RoutedOutcome::NotAccepted | RoutedOutcome::Regressed => Ok(Some(Ended {
-            accepted: false,
-            arm_stop: false,
-        })),
+        RoutedOutcome::Accepted => Ok(Some(Ended::Accepted)),
+        RoutedOutcome::NotAccepted | RoutedOutcome::Regressed => Ok(Some(Ended::NotAccepted)),
         RoutedOutcome::Unlabelled => {
             if arm_budget_stop(ledger, run, rule)? {
-                Ok(Some(Ended {
-                    accepted: false,
-                    arm_stop: true,
-                }))
+                Ok(Some(Ended::ArmBudgetStop))
             } else {
                 Ok(None)
             }
@@ -2652,6 +2642,48 @@ tier = "research"
     }
 
     #[test]
+    fn rollback_ended_reads_the_arm_stop_by_its_cause() {
+        let repo = RepoPolicy::from_toml_str(TYPED_POLICY).expect("policy");
+        let world = World::new("rollback-arm-cause");
+        let cases = [
+            ("accepted", Ends::Accepted, Some(Ended::Accepted)),
+            (
+                "attempts",
+                Ends::Stopped(stop("attempts")),
+                Some(Ended::ArmBudgetStop),
+            ),
+            (
+                "work-59999",
+                Ends::Stopped(work_stop(59_999)),
+                Some(Ended::ArmBudgetStop),
+            ),
+            ("work-60000", Ends::Stopped(work_stop(60_000)), None),
+            ("admission", Ends::Stopped(stop("admission")), None),
+            ("no-cause", Ends::StoppedWithoutCause("test"), None),
+        ];
+        for (name, ends, expected) in cases {
+            let run = live_run(&world, name, research_intent(&repo), 1, ends);
+            assert_eq!(
+                rollback_ended(&world.ledger, &run, BudgetRule::ByCause).expect("reads"),
+                expected,
+                "{name}"
+            );
+        }
+        // A grandfathered revision keeps its attempts stops unknown.
+        let run = live_run(
+            &world,
+            "grandfathered",
+            research_intent(&repo),
+            1,
+            Ends::Stopped(stop("attempts")),
+        );
+        assert_eq!(
+            rollback_ended(&world.ledger, &run, BudgetRule::Grandfathered).expect("reads"),
+            None
+        );
+    }
+
+    #[test]
     fn stops_that_are_not_the_arms_move_neither_prong() {
         let repo = RepoPolicy::from_toml_str(TYPED_POLICY).expect("policy");
         for (name, detail, counts) in [
@@ -2738,9 +2770,7 @@ tier = "research"
         let repo = RepoPolicy::from_toml_str(TYPED_POLICY).expect("policy");
         let ended = |name: &str, ends: Ends<'_>| {
             let run = live_run(&world, name, research_intent(&repo), 1, ends);
-            rollback_ended(&world.ledger, &run, BudgetRule::ByCause)
-                .expect("reads")
-                .map(|ended| ended.accepted)
+            rollback_ended(&world.ledger, &run, BudgetRule::ByCause).expect("reads")
         };
         assert_eq!(ended("r-test", Ends::StoppedWithoutCause("test")), None);
         assert_eq!(ended("r-wall", Ends::Stopped(stop("wall_clock"))), None);
@@ -2756,7 +2786,7 @@ tier = "research"
             None
         );
         assert_eq!(ended("r-negative", Ends::Stopped(work_stop_raw(-1))), None);
-        assert_eq!(ended("r-ok", Ends::Accepted), Some(true));
+        assert_eq!(ended("r-ok", Ends::Accepted), Some(Ended::Accepted));
     }
 
     fn work_stop_raw(suspended_ms: i64) -> serde_json::Value {
@@ -2790,15 +2820,11 @@ tier = "research"
         assert_eq!(chain.len(), 2);
         assert_eq!(chain[1].reason, "worktree_retired");
         assert_eq!(
-            rollback_ended(&world.ledger, &run, BudgetRule::ByCause)
-                .expect("reads")
-                .map(|ended| ended.accepted),
-            Some(false)
+            rollback_ended(&world.ledger, &run, BudgetRule::ByCause).expect("reads"),
+            Some(Ended::ArmBudgetStop)
         );
         assert_eq!(
-            rollback_ended(&world.ledger, &run, BudgetRule::Grandfathered)
-                .expect("reads")
-                .map(|ended| ended.accepted),
+            rollback_ended(&world.ledger, &run, BudgetRule::Grandfathered).expect("reads"),
             None
         );
     }
