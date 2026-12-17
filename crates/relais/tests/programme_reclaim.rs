@@ -18,6 +18,9 @@ fn reclaim(home: &std::path::Path, floor: &str, args: &[&str]) -> std::process::
         .expect("relais runs")
 }
 
+// Reads free space through statvfs, which only unix has: off unix the probe
+// answers "could not be read" and the command exits 1.
+#[cfg(unix)]
 #[test]
 fn a_disk_above_the_target_has_nothing_to_do() {
     let home = short_temp_dir("reclaim-met");
@@ -28,6 +31,9 @@ fn a_disk_above_the_target_has_nothing_to_do() {
     assert!(text.starts_with("reclaim (dry run)"), "{text}");
 }
 
+// Reads free space through statvfs, which only unix has: off unix the probe
+// answers "could not be read" and the command exits 1.
+#[cfg(unix)]
 #[test]
 fn json_carries_the_stable_fields() {
     let home = short_temp_dir("reclaim-json");
