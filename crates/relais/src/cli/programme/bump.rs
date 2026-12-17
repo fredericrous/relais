@@ -137,7 +137,10 @@ enum BumpState {
     /// In flight, or held by its handoff.
     Held,
     Closed,
+    /// The map has no such ticket.
     Gone,
+    /// The ticket is in the map but its standing could not be read.
+    Unknown,
     NotEligible,
 }
 
@@ -149,6 +152,7 @@ impl BumpState {
             Self::Held => "held",
             Self::Closed => "closed",
             Self::Gone => "gone",
+            Self::Unknown => "unknown",
             Self::NotEligible => "map-not-eligible",
         }
     }
@@ -156,7 +160,11 @@ impl BumpState {
 
 fn state_of(programme: &Programme, id: &str, standing: Option<&Standing>) -> BumpState {
     let Some(standing) = standing else {
-        return BumpState::Gone;
+        return if programme.tickets.contains_key(id) {
+            BumpState::Unknown
+        } else {
+            BumpState::Gone
+        };
     };
     if matches!(standing, Standing::Closed | Standing::OutOfScope) {
         return BumpState::Closed;
@@ -221,7 +229,7 @@ pub(crate) fn bump_command(args: &BumpArgs<'_>) -> Result<CliOutcome, CliError> 
         .standings(gate, view_store().as_ref(), gate_now)
         .map_err(|error| refusal("programme bump", error.to_string()))?;
     match state_of(&programme, &ticket.id, standings.get(&ticket.id)) {
-        BumpState::Closed | BumpState::Gone => {
+        BumpState::Closed => {
             return Err(refusal(
                 "programme bump",
                 format!("{ticket} is closed or out of scope; nothing to start"),
@@ -237,6 +245,15 @@ pub(crate) fn bump_command(args: &BumpArgs<'_>) -> Result<CliOutcome, CliError> 
         BumpState::NotEligible => eprintln!(
             "relais: warning: {}:{} is not approved or standing; only an eligible map acts on a bump",
             ticket.repo, ticket.slug
+        ),
+        BumpState::Gone => {
+            return Err(refusal(
+                "programme bump",
+                format!("{ticket} is not in the map; see relais programme frontier {}:{}", ticket.repo, ticket.slug),
+            ))
+        }
+        BumpState::Unknown => eprintln!(
+            "relais: warning: {ticket}'s standing could not be read; it is queued all the same"
         ),
         BumpState::Ready => {}
     }
@@ -354,7 +371,7 @@ pub(crate) fn bumps_command(root: Option<&Path>, format: Format) -> Result<CliOu
     let mut rows = Vec::new();
     for (index, entry) in entries.iter().enumerate() {
         let state_word = match entry.key() {
-            None => "unreadable",
+            None => BumpState::Unknown.word(),
             Some(key) => {
                 let programme = maps
                     .entry((key.repo.clone(), key.slug.clone()))

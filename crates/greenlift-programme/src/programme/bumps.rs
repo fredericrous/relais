@@ -306,7 +306,10 @@ impl Bumps {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(failed("reading", &self.dir)(error)),
         };
-        let mut names: Vec<PathBuf> = read.flatten().map(|dir_entry| dir_entry.path()).collect();
+        let mut names: Vec<PathBuf> = Vec::new();
+        for dir_entry in read {
+            names.push(dir_entry.map_err(failed("reading", &self.dir))?.path());
+        }
         names.sort();
         for path in names {
             let hidden = path
