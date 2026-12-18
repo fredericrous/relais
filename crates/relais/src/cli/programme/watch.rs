@@ -334,7 +334,7 @@ pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError
     }
     let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
     let watch_dir = rules::watch_dir(&state_dir);
-    touch(&rules::last_tick_path(&watch_dir));
+    greenlift_programme::programme::heartbeat::touch(&watch_dir);
     if args.resume {
         rules::prune(&watch_dir, now);
     }
@@ -576,18 +576,6 @@ fn render(listed: &[Listed], programmes: &[Programme], scope: Scope, format: For
             })
             .collect(),
     }
-}
-
-/// Sets a file's modification time to now, creating it; best effort.
-fn touch(path: &Path) {
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir); // a tick still acts when its marker cannot be written
-    }
-    let _ = std::fs::File::options()
-        .create(true)
-        .append(true)
-        .open(path)
-        .and_then(|file| file.set_modified(std::time::SystemTime::now())); // as above
 }
 
 /// What a tick acts with.

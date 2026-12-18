@@ -23,6 +23,7 @@ use greenlift_programme::programme::drive::{
     self, Decision, Entry, Event, EventKind, HoldClass, LaunchRow, PastRun, RunSeen, RunState,
     Store,
 };
+use greenlift_programme::programme::heartbeat;
 use greenlift_programme::programme::launch::record;
 use greenlift_programme::programme::launch::{self as session, ClaudeCode, Launch, Launcher};
 use greenlift_programme::programme::load::{self, RefHead, Source};
@@ -2687,6 +2688,33 @@ struct Eligible {
     skipped: Vec<PathBuf>,
 }
 
+/// The root `drive --all` reads: `RELAIS_PROGRAMME_ROOT`, else the default.
+fn programme_root(
+    gate: &greenlift_programme::programme::gitgate::Gate,
+) -> Result<PathBuf, CliError> {
+    match std::env::var_os("RELAIS_PROGRAMME_ROOT").filter(|root| !root.is_empty()) {
+        Some(root) => Ok(PathBuf::from(root)),
+        None => default_root(gate),
+    }
+}
+
+/// Whether the tick has a map to drive: any eligible map under the root
+/// `drive --all` reads. A state directory, root or map that cannot be read is
+/// `Unknown`, with the reason.
+pub(crate) fn driving() -> relais::doctor::Driving {
+    use relais::doctor::Driving;
+    let state_dir = match greenlift_core::paths::state_dir() {
+        Ok(state_dir) => state_dir,
+        Err(error) => return Driving::Unknown(error.to_string()),
+    };
+    let gate = greenlift_programme::programme::gitgate::Gate::for_open_files();
+    match programme_root(&gate).and_then(|root| eligible(&gate, &root, &state_dir)) {
+        Ok(found) if found.targets.is_empty() => Driving::No,
+        Ok(_) => Driving::Yes,
+        Err(error) => Driving::Unknown(error.to_string()),
+    }
+}
+
 pub(crate) fn drive_command(args: &DriveArgs<'_>) -> Result<CliOutcome, CliError> {
     let floor =
         greenlift_programme::programme::disk_floor::floor_bytes(&|name| std::env::var(name).ok())
@@ -2726,9 +2754,7 @@ fn targets(
         None => {
             let root = match args.root {
                 Some(root) => root.to_path_buf(),
-                None => std::env::var_os("RELAIS_PROGRAMME_ROOT")
-                    .filter(|value| !value.is_empty())
-                    .map_or_else(|| default_root(gate), |value| Ok(PathBuf::from(value)))?,
+                None => programme_root(gate)?,
             };
             // One fetch per repository for the whole round, before the maps
             // are read and ordered; every pass then reads that fetch (t52).
@@ -2920,6 +2946,13 @@ pub(crate) fn tick_command(args: &TickArgs<'_>) -> Result<CliOutcome, CliError> 
     // lets the step under way finish.
     interrupt::defer().map_err(io_error)?;
     let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
+    // The heartbeat `relais doctor` reads: touched now and when the pass
+    // returns, whatever its result; a hang, a kill or a panic leaves it stale.
+    let watch_dir = greenlift_programme::programme::watch::resume::watch_dir(&state_dir);
+    let _beat = (!args.dry_run).then(|| {
+        heartbeat::touch(&watch_dir);
+        heartbeat::Guard::new(&watch_dir)
+    });
     let floor = greenlift_programme::programme::disk_floor::floor_or_default();
     let effects = Effects::from_dry_run(args.dry_run);
     let mut watched_paths = vec![state_dir.clone()];

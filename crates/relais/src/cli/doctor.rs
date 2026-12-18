@@ -279,7 +279,7 @@ pub(crate) fn doctor_command(json: bool) -> Result<CliOutcome, CliError> {
         .map_err(Clone::clone)
         .and_then(Claude::installed);
     let integration = relais::install::plugin::integration(&claude, &listing);
-    let mut report = doctor::doctor(&project_dir()?, listing);
+    let mut report = doctor::doctor(&project_dir()?, listing, &crate::cli::programme::driving);
     // One state for every finding that reads the machine through it
     // (an-t29). One that does not build says nothing on those two findings,
     // as before; only the external-absent case is reported, by

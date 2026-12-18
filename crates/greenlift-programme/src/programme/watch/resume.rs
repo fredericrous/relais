@@ -59,7 +59,8 @@ pub fn log_path(watch: &Path) -> PathBuf {
     watch.join("actions.log")
 }
 
-/// `<state>/watch/last-tick`, touched by every acting tick.
+/// `<state>/watch/last-tick`, touched by every acting tick and by `programme
+/// tick` when it starts and returns; `relais doctor` reads its age.
 pub fn last_tick_path(watch: &Path) -> PathBuf {
     watch.join("last-tick")
 }

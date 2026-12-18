@@ -15,6 +15,7 @@ pub mod drive;
 pub mod frontier;
 pub mod gitgate;
 pub mod graph;
+pub mod heartbeat;
 pub mod herdr;
 mod host;
 pub mod launch;

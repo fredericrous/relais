@@ -41,7 +41,7 @@ mod reclaim;
 mod relaunch;
 pub(crate) use bump::{bump_command, bumps_command, unbump_command, BumpArgs};
 pub(crate) use capacity::{capacity_command, AskedFor};
-pub(crate) use drive::{drive_command, tick_command, DriveArgs, TickArgs};
+pub(crate) use drive::{drive_command, driving, tick_command, DriveArgs, TickArgs};
 pub(crate) use follow::{close_pane_command, follow_command, follow_resumed_command};
 pub(crate) use graph::{graph_command, GraphArgs};
 pub(crate) use launch::{launch_command, LaunchArgs};

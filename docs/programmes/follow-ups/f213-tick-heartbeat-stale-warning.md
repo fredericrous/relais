@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -52,3 +52,14 @@ one?
   command that restarts the tick. With the stop in force, it says nothing.
 - The heartbeat is written at the end of every pass, whatever the pass's
   exit code.
+
+## Resolution
+
+gist: `relais doctor` has a `tick` line that warns, with the age and the restart command, when `last-tick` is over 5 min old while a map is driving.
+
+1. Read in `relais doctor` only (on demand; `programme notify` cannot page from a dead tick).
+2. Stale is a fixed 5 min (`STALE_AFTER`); a pass longer than that reads stale while it runs.
+3. Ok with a reason under `relais orchestrator stop` or with no eligible map; a missing heartbeat warns only while a map is driving; unreadable maps warn "could not tell".
+4. `programme tick` touches `last-tick` at its start and when it returns (not on `--dry-run`, not during a panic); a hang or kill leaves it stale.
+
+Plan: `docs/plans/2026-12-17-tick-heartbeat-stale-warning.md`. Follow-up not filed: nothing prompts a person to run `doctor`; a proactive signal (a `show` banner) is open.
