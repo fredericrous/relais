@@ -1199,11 +1199,14 @@ mod tests {
         let fake = bin.join("amont");
         std::fs::write(
             &fake,
-            format!("#!/bin/sh\necho 'running advice'\nprintf '%s\\n' '{report}'\nexit {code}\n"),
+            format!(
+                "#!/bin/sh\nif [ \"${{1:-}}\" = prime ]; then exit 0; fi\necho 'running advice'\nprintf '%s\\n' '{report}'\nexit {code}\n"
+            ),
         )
         .expect("fake");
         use std::os::unix::fs::PermissionsExt as _;
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        greenlift_core::test_support::prime_script(&fake);
         let mut spec = command(&["amont", "run", "--stamp", "advice"], 30);
         spec.retry = retry;
         spec.env

@@ -2138,10 +2138,11 @@ mod tests {
         let program = dir.join("herdr");
         std::fs::write(
             &program,
-            "#!/bin/sh\necho '{\"error\":{\"code\":\"tab_not_found\",\"message\":\"tab w1:t1 not found\"}}' >&2\nexit 1\n",
+            "#!/bin/sh\nif [ \"${1:-}\" = prime ]; then exit 0; fi\necho '{\"error\":{\"code\":\"tab_not_found\",\"message\":\"tab w1:t1 not found\"}}' >&2\nexit 1\n",
         )
         .unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        greenlift_core::test_support::prime_script(&program);
         let cli = Cli::with_program(program);
         let cause = cli.call(&["tab", "close", "w1:t1"]).unwrap_err();
         assert_eq!(cause, "tab w1:t1 not found");

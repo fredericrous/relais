@@ -159,11 +159,20 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     /// A fresh script per name: rewriting one path a sibling test thread
-    /// may be executing risks ETXTBSY.
+    /// may be executing risks ETXTBSY. The script is also primed: on Linux a
+    /// sibling test's forked child can still hold its write handle, and the
+    /// exec of the code under test would fail with "Text file busy".
+    /// `prime_script` retries through that; the guard keeps the body from
+    /// running during the prime.
     fn script(dir: &std::path::Path, name: &str, body: &str) -> std::path::PathBuf {
         let path = dir.join(name);
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("script");
+        std::fs::write(
+            &path,
+            format!("#!/bin/sh\nif [ \"${{1:-}}\" = prime ]; then exit 0; fi\n{body}\n"),
+        )
+        .expect("script");
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        greenlift_core::test_support::prime_script(&path);
         path
     }
 
