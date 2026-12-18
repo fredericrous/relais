@@ -36,12 +36,14 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::drift;
+mod main_red;
 use super::{
     claim_target_read, default_root, fetch_all, now_unix, print_stdout, programme_error,
     resolve_dir, CliError, CliOutcome, Fetch, Format, Loaded,
 };
 use greenlift_core::procs::interrupt::{self, Interrupt};
 use greenlift_core::procs::LockFile;
+pub(crate) use main_red::{GhMainCi, MainCi};
 
 /// What `drive` was asked for.
 #[derive(Clone, Copy)]
@@ -177,6 +179,8 @@ struct Report {
     tripwire: Option<String>,
     /// The programme's state directory, once the pass knows it.
     own_dir: Option<PathBuf>,
+    /// What the main-red guard held back and why.
+    main_red: main_red::MainRedReport,
 }
 
 impl Report {
@@ -188,9 +192,12 @@ impl Report {
         match &self.skipped {
             Some(reason) => format!("idle: {reason}"),
             None if self.launched + self.events + self.held + self.failures == 0 => {
-                match &self.tripwire {
-                    Some(line) => format!("idle: {line}"),
-                    None => "idle: nothing to start".to_string(),
+                match (&self.tripwire, self.main_red.idle_text()) {
+                    (Some(line), _) => format!("idle: {line}"),
+                    (None, Some(text)) => text,
+                    (None, None) => {
+                        format!("idle: nothing to start{}", self.main_red.pass_suffix())
+                    }
                 }
             }
             None => {
@@ -199,14 +206,15 @@ impl Report {
                 } else {
                     ""
                 };
+                let held_back = self.main_red.pass_suffix();
                 if self.failures > 0 {
                     format!(
-                        "pass: {} launched, {} events, {} held, {} failed{tripped}",
+                        "pass: {} launched, {} events, {} held, {} failed{tripped}{held_back}",
                         self.launched, self.events, self.held, self.failures
                     )
                 } else {
                     format!(
-                        "pass: {} launched, {} events, {} held{tripped}",
+                        "pass: {} launched, {} events, {} held{tripped}{held_back}",
                         self.launched, self.events, self.held
                     )
                 }
@@ -352,6 +360,8 @@ struct Pass<'a> {
     ended: Vec<EndedSession>,
     /// The day's budget step and each open ticket's overrides (t28).
     budget: PassBudget,
+    /// The main-red guard's wiring; `None` leaves the step out.
+    main_red: Option<main_red::Guard<'a>>,
     report: &'a mut Report,
 }
 
@@ -681,7 +691,7 @@ fn pass(
     slug: &str,
     dir: &Path,
     args: &DriveArgs<'_>,
-    relais: &dyn Relais,
+    (relais, ci): (&dyn Relais, &dyn MainCi),
     disk: (&dyn greenlift_core::disk::DiskProbe, u64),
     report: &mut Report,
 ) -> Result<(), CliError> {
@@ -763,6 +773,30 @@ fn pass(
         floor,
     };
     let (parked, kept_stranded) = read_parked(gate, slug, &loaded, &events);
+    let env = |name: &str| std::env::var(name).ok();
+    let guard = main_red::Guard {
+        ci,
+        env: &env,
+        // An unreadable machine.toml leaves the guard to its default; every
+        // command that needs the file reports it.
+        machine: super::super::ctx::load_machine()
+            .ok()
+            .and_then(|machine| machine.drive.main_red_guard),
+        root: loaded.root.clone(),
+        tickets: loaded
+            .tickets
+            .iter()
+            .map(|(id, ticket)| {
+                (
+                    id.clone(),
+                    main_red::GuardTicket {
+                        repos: loaded.repos_of(ticket),
+                        repairs_main: ticket.repairs_main,
+                    },
+                )
+            })
+            .collect(),
+    };
     let mut pass = Pass {
         gate,
         repo: state.repo.clone(),
@@ -796,6 +830,7 @@ fn pass(
         disk: pass_disk,
         ended: Vec::new(),
         budget: pass_budget,
+        main_red: Some(guard),
         report,
     };
     let ended = pass.steps(&repo_dir);
@@ -821,6 +856,7 @@ impl Pass<'_> {
             return Ok(());
         }
         self.read_frontier()?;
+        self.guard_main_red();
         let waiting = self.events_waiting_for_a_run();
         let drift_held = drift::holding(&self.events);
         if !drift_held.is_empty() {
@@ -1712,6 +1748,7 @@ impl Pass<'_> {
             && self.pending.is_empty()
             && !evented
             && self.launched == 0
+            && self.report.main_red.held_back.is_empty()
             && matches!(self.status, Some(MapStatus::Approved));
         if !drained {
             return;
@@ -2721,10 +2758,12 @@ pub(crate) fn drive_command(args: &DriveArgs<'_>) -> Result<CliOutcome, CliError
             .map_err(|error| CliError::Usage {
             detail: error.to_string(),
         })?;
+    let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
     drive_with(
         args,
         &SelfExec,
         (&greenlift_core::disk::StatvfsProbe, floor),
+        &GhMainCi::in_state(&state_dir),
     )
 }
 
@@ -2803,6 +2842,7 @@ pub(crate) fn drive_with(
     args: &DriveArgs<'_>,
     relais: &dyn Relais,
     disk: (&dyn greenlift_core::disk::DiskProbe, u64),
+    ci: &dyn MainCi,
 ) -> Result<CliOutcome, CliError> {
     // Models are validated before anything starts, so a typo never shows up
     // as a failed detached run nobody reads: a usage error, exit 2.
@@ -2850,7 +2890,7 @@ pub(crate) fn drive_with(
             slug,
             &target.dir,
             &pass_args,
-            relais,
+            (relais, ci),
             disk,
             &mut report,
         )
@@ -3018,6 +3058,7 @@ pub(crate) fn tick_command(args: &TickArgs<'_>) -> Result<CliOutcome, CliError> 
         },
         &SelfExec,
         (&greenlift_core::disk::StatvfsProbe, floor),
+        &GhMainCi::in_state(&state_dir),
     );
     if !args.dry_run && interrupt::pending().is_none() {
         let cadence = if low.is_some() {
@@ -3414,6 +3455,7 @@ mod tests {
             disk: PassDisk::default(),
             ended: Vec::new(),
             budget: PassBudget::default(),
+            main_red: None,
             report: &mut report,
         };
         pass.start_ready().expect("the pass runs");
@@ -3476,6 +3518,7 @@ mod tests {
             disk: PassDisk::default(),
             ended: Vec::new(),
             budget: PassBudget::default(),
+            main_red: None,
             report: &mut report,
         };
         let result = pass.start_ready();
@@ -3570,6 +3613,7 @@ mod tests {
             },
             ended: Vec::new(),
             budget: PassBudget::default(),
+            main_red: None,
             report: &mut report,
         };
         pass.start_ready().expect("the pass runs");
@@ -3794,6 +3838,7 @@ mod tests {
                 at: now - 60,
             }],
             budget: PassBudget::default(),
+            main_red: None,
             report: &mut report,
         };
         pass.measure_and_give_back(&repo);
@@ -3942,6 +3987,7 @@ mod tests {
                 at: now - 60,
             }],
             budget: PassBudget::default(),
+            main_red: None,
             report: &mut report,
         };
         let wall = std::time::Duration::from_secs(60);
@@ -4097,6 +4143,7 @@ mod tests {
                 },
             ],
             budget: PassBudget::default(),
+            main_red: None,
             report: &mut report,
         };
         let wall = std::time::Duration::from_secs(60);
@@ -4268,6 +4315,7 @@ mod tests {
                 map: budget::Resolved::default(),
                 relaunch: Vec::new(),
             },
+            main_red: None,
             report: &mut report,
         };
         pass.read_launches().expect("launches");
@@ -4358,6 +4406,7 @@ mod tests {
                 relaunch,
                 ..PassBudget::default()
             },
+            main_red: None,
             report: &mut report,
         };
         pass.read_stranded();
@@ -4511,6 +4560,7 @@ mod tests {
             disk: PassDisk::default(),
             ended: Vec::new(),
             budget: PassBudget::default(),
+            main_red: None,
             report: &mut report,
         };
         pass.steps(&state).expect("the pass runs");
@@ -4616,6 +4666,7 @@ mod tests {
             disk: PassDisk::default(),
             ended: Vec::new(),
             budget: PassBudget::default(),
+            main_red: None,
             report: &mut report,
         };
         pass.steps(state).expect("the pass runs");
@@ -4816,6 +4867,7 @@ mod tests {
                 map: budget::Resolved::default(),
                 relaunch: Vec::new(),
             },
+            main_red: None,
             report: &mut report,
         };
         let fake = Briefed(RefCell::new(Vec::new()));
@@ -5061,6 +5113,7 @@ mod tests {
             disk: PassDisk::default(),
             ended: Vec::new(),
             budget: PassBudget::default(),
+            main_red: None,
             report: &mut report,
         };
         std::fs::create_dir_all(&pass.own_dir).expect("own dir");

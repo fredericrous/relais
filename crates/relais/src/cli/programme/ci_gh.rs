@@ -2,12 +2,6 @@
 //! open pull requests, each read by one `gh` child that is killed when it
 //! outlives its timeout.
 
-// holds-until: the main-red guard step in drive.rs (Phase 3, second half) calls this.
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the drive pass reads main CI in the next phase")
-)]
-
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
