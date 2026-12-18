@@ -2,8 +2,10 @@
 //! conclusion. Reading `gh` output is the caller's job through [`CiSource`];
 //! nothing here performs I/O.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 /// The environment variable that overrides the main-red guard.
 pub const GUARD_ENV: &str = "RELAIS_MAIN_RED_GUARD";
@@ -78,7 +80,7 @@ pub struct WorkflowRun {
 }
 
 /// One step of a job.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Step {
     pub status: String,
     #[serde(default)]
@@ -86,7 +88,7 @@ pub struct Step {
 }
 
 /// One job from `runs/<id>/jobs` (`jobs` array).
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Job {
     pub name: String,
     pub status: String,
@@ -265,6 +267,259 @@ pub fn judge(runs: &[RunJobs]) -> Verdict {
         suspects.sort_by(|a, b| (&a.name, &a.sha).cmp(&(&b.name, &b.sha)));
         Verdict::Suspect { jobs: suspects }
     }
+}
+
+/// How long a cached verdict answers without a source call.
+pub const CACHE_TTL: Duration = Duration::from_secs(5 * 60);
+
+/// A leftover temp file older than this is removed on refresh.
+const STALE_TEMP: Duration = Duration::from_secs(60 * 60);
+
+/// Runs of one workflow whose jobs are always read.
+const JUDGED_RUNS: usize = 2;
+
+/// A filesystem-safe key for a repository's cache file, e.g. `owner__name`.
+pub fn repo_key(repo: &RepoRef) -> String {
+    let safe = |part: &str| -> String {
+        part.chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || matches!(c, '-' | '.') {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect()
+    };
+    format!("{}__{}", safe(&repo.owner), safe(&repo.name))
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+enum CachedVerdict {
+    Green,
+    Suspect { jobs: Vec<(String, String)> },
+    Red { since: String, jobs: Vec<String> },
+    Unknown { reason: String },
+}
+
+impl From<&Verdict> for CachedVerdict {
+    fn from(verdict: &Verdict) -> Self {
+        match verdict {
+            Verdict::Green => Self::Green,
+            Verdict::Suspect { jobs } => Self::Suspect {
+                jobs: jobs
+                    .iter()
+                    .map(|job| (job.name.clone(), job.sha.clone()))
+                    .collect(),
+            },
+            Verdict::Red { since, jobs } => Self::Red {
+                since: since.clone(),
+                jobs: jobs.clone(),
+            },
+            Verdict::Unknown(reason) => Self::Unknown {
+                reason: reason.clone(),
+            },
+        }
+    }
+}
+
+impl From<CachedVerdict> for Verdict {
+    fn from(cached: CachedVerdict) -> Self {
+        match cached {
+            CachedVerdict::Green => Self::Green,
+            CachedVerdict::Suspect { jobs } => Self::Suspect {
+                jobs: jobs
+                    .into_iter()
+                    .map(|(name, sha)| SuspectJob { name, sha })
+                    .collect(),
+            },
+            CachedVerdict::Red { since, jobs } => Self::Red { since, jobs },
+            CachedVerdict::Unknown { reason } => Self::Unknown(reason),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct CacheFile {
+    read_at_secs: u64,
+    verdict: CachedVerdict,
+}
+
+fn epoch_secs(time: SystemTime) -> u64 {
+    time.duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
+}
+
+fn read_cache(path: &Path) -> Option<(u64, Verdict)> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let file: CacheFile = serde_json::from_str(&text).ok()?;
+    Some((file.read_at_secs, file.verdict.into()))
+}
+
+/// Write `text` to `path` through a temp file in the same directory and a rename.
+fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
+    let mut temp = path.as_os_str().to_owned();
+    temp.push(format!(".{}.tmp", std::process::id()));
+    let temp = PathBuf::from(temp);
+    std::fs::write(&temp, text)?;
+    std::fs::rename(&temp, path).inspect_err(|_| {
+        // The temp file is ours; if its removal fails too, the next refresh sweeps it.
+        let _ = std::fs::remove_file(&temp);
+    })
+}
+
+fn remove_stale_temps(dir: &Path, now: SystemTime) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().is_none_or(|ext| ext != "tmp") {
+            continue;
+        }
+        let old = entry
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .ok()
+            .and_then(|modified| now.duration_since(modified).ok())
+            .is_some_and(|age| age > STALE_TEMP);
+        if old {
+            // A temp file another refresh just renamed away is already gone.
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
+/// Jobs of one completed run: from `<cache_dir>/jobs/<id>.json` when there,
+/// else from the source, and stored there when `write`.
+fn jobs_of(
+    source: &dyn CiSource,
+    repo: &RepoRef,
+    run_id: u64,
+    cache_dir: &Path,
+    write: bool,
+) -> Result<Vec<Job>, String> {
+    let path = cache_dir.join("jobs").join(format!("{run_id}.json"));
+    if let Some(jobs) = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Vec<Job>>(&text).ok())
+    {
+        return Ok(jobs);
+    }
+    let jobs = source.jobs(repo, run_id)?;
+    if write {
+        // A cache that cannot be written only costs a later re-fetch.
+        let stored = serde_json::to_string(&jobs)
+            .map_err(std::io::Error::other)
+            .and_then(|text| {
+                std::fs::create_dir_all(cache_dir.join("jobs"))?;
+                write_atomic(&path, &text)
+            });
+        drop(stored);
+    }
+    Ok(jobs)
+}
+
+fn newest_red(newest: &RunJobs, previous: Option<&RunJobs>) -> bool {
+    newest
+        .jobs
+        .iter()
+        .filter(|job| job.failed())
+        .any(|job| job.run_attempt >= 2 || previous.is_some_and(|run| failed_in(run, &job.name)))
+}
+
+fn fetch_verdict(
+    source: &dyn CiSource,
+    repo: &RepoRef,
+    cache_dir: &Path,
+    write: bool,
+) -> Result<Verdict, String> {
+    let runs = source.completed_runs(repo)?;
+    let mut workflows: BTreeMap<String, Vec<WorkflowRun>> = BTreeMap::new();
+    for run in runs.into_iter().filter(|run| run.status == "completed") {
+        workflows.entry(run.name.clone()).or_default().push(run);
+    }
+    let mut judged: Vec<RunJobs> = Vec::new();
+    for group in workflows.values_mut() {
+        group.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        let mut taken: Vec<RunJobs> = Vec::new();
+        for run in group.iter().take(JUDGED_RUNS) {
+            let jobs = jobs_of(source, repo, run.id, cache_dir, write)?;
+            taken.push(RunJobs {
+                run: run.clone(),
+                jobs,
+            });
+        }
+        if newest_red(&taken[0], taken.get(1)) {
+            for run in group.iter().skip(JUDGED_RUNS).take(STREAK_WALK_BACK) {
+                let jobs = jobs_of(source, repo, run.id, cache_dir, write)?;
+                taken.push(RunJobs {
+                    run: run.clone(),
+                    jobs,
+                });
+            }
+        }
+        judged.extend(taken);
+    }
+    Ok(judge(&judged))
+}
+
+/// Main's verdict for `repo`, from `<cache_dir>/<repo_key>.json` while it is
+/// younger than [`CACHE_TTL`], else read through `source` and cached. Any
+/// source failure is `Unknown`, which is cached for the TTL like any verdict.
+/// With `write == false` nothing under `cache_dir` is created or changed.
+pub fn read_verdict(
+    source: &dyn CiSource,
+    repo: &RepoRef,
+    cache_dir: &Path,
+    now: SystemTime,
+    write: bool,
+) -> Verdict {
+    let cache_path = cache_dir.join(format!("{}.json", repo_key(repo)));
+    let previous = read_cache(&cache_path);
+    if let Some((read_at, verdict)) = &previous {
+        let now_secs = epoch_secs(now);
+        if *read_at <= now_secs && now_secs - *read_at < CACHE_TTL.as_secs() {
+            return verdict.clone();
+        }
+    }
+    if write {
+        remove_stale_temps(cache_dir, now);
+        remove_stale_temps(&cache_dir.join("jobs"), now);
+    }
+    let mut verdict =
+        fetch_verdict(source, repo, cache_dir, write).unwrap_or_else(Verdict::Unknown);
+    if let (
+        Verdict::Red { since, jobs },
+        Some((
+            _,
+            Verdict::Red {
+                since: kept,
+                jobs: before,
+            },
+        )),
+    ) = (&mut verdict, &previous)
+    {
+        if jobs.iter().any(|name| before.contains(name)) {
+            since.clone_from(kept);
+        }
+    }
+    if write {
+        let file = CacheFile {
+            read_at_secs: epoch_secs(now),
+            verdict: CachedVerdict::from(&verdict),
+        };
+        // An unwritable cache only means the next read asks the source again.
+        let stored = serde_json::to_string(&file)
+            .map_err(std::io::Error::other)
+            .and_then(|text| {
+                std::fs::create_dir_all(cache_dir)?;
+                write_atomic(&cache_path, &text)
+            });
+        drop(stored);
+    }
+    verdict
 }
 
 #[cfg(test)]
@@ -528,5 +783,218 @@ mod tests {
         assert_eq!(parse_github_remote("https://gitlab.com/o/r.git"), None);
         assert_eq!(parse_github_remote("git@git.example.com:o/r.git"), None);
         assert_eq!(parse_github_remote("https://github.com/o"), None);
+    }
+
+    use std::cell::{Cell, RefCell};
+    use std::collections::HashMap;
+
+    struct Fake {
+        runs: Result<Vec<WorkflowRun>, String>,
+        jobs: HashMap<u64, Vec<Job>>,
+        runs_calls: Cell<usize>,
+        job_calls: RefCell<Vec<u64>>,
+    }
+
+    impl Fake {
+        fn new(runs: Vec<WorkflowRun>, jobs: Vec<(u64, Vec<Job>)>) -> Self {
+            Fake {
+                runs: Ok(runs),
+                jobs: jobs.into_iter().collect(),
+                runs_calls: Cell::new(0),
+                job_calls: RefCell::default(),
+            }
+        }
+        fn calls(&self) -> usize {
+            self.runs_calls.get() + self.job_calls.borrow().len()
+        }
+    }
+
+    impl CiSource for Fake {
+        fn completed_runs(&self, _: &RepoRef) -> Result<Vec<WorkflowRun>, String> {
+            self.runs_calls.set(self.runs_calls.get() + 1);
+            self.runs.clone()
+        }
+        fn jobs(&self, _: &RepoRef, run_id: u64) -> Result<Vec<Job>, String> {
+            self.job_calls.borrow_mut().push(run_id);
+            self.jobs.get(&run_id).cloned().ok_or("no jobs".to_string())
+        }
+        fn open_prs(&self, _: &RepoRef) -> Result<Vec<OpenPr>, String> {
+            Ok(Vec::new())
+        }
+    }
+
+    fn repo() -> RepoRef {
+        RepoRef {
+            owner: "o".into(),
+            name: "r".into(),
+            default_branch: "main".into(),
+        }
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let path =
+            std::env::temp_dir().join(format!("relais-main-ci-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path); // a fresh scratch: absence is fine
+        std::fs::create_dir_all(&path).expect("scratch");
+        path
+    }
+
+    fn at(secs: u64) -> SystemTime {
+        SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000 + secs)
+    }
+
+    /// `count` runs, ids 1..=count, run `n` created at hour `n`.
+    fn history(count: u64, failing_ids: &[u64]) -> Fake {
+        let runs = (1..=count)
+            .map(|n| {
+                run(
+                    n,
+                    &format!("sha{n}"),
+                    &format!("2026-12-17T{n:02}:00:00Z"),
+                    1,
+                    "completed",
+                )
+            })
+            .collect();
+        let jobs = (1..=count)
+            .map(|n| {
+                let list = if failing_ids.contains(&n) {
+                    failing("t")
+                } else {
+                    passing("t")
+                };
+                (n, list)
+            })
+            .collect();
+        Fake::new(runs, jobs)
+    }
+
+    #[test]
+    fn repo_key_is_filesystem_safe() {
+        assert_eq!(repo_key(&repo()), "o__r");
+        let odd = RepoRef {
+            owner: "a/b".into(),
+            name: "c d".into(),
+            default_branch: "main".into(),
+        };
+        assert_eq!(repo_key(&odd), "a_b__c_d");
+    }
+
+    #[test]
+    fn fresh_cache_answers_without_a_source_call() {
+        let dir = scratch("fresh");
+        let source = history(3, &[]);
+        assert_eq!(
+            read_verdict(&source, &repo(), &dir, at(0), true),
+            Verdict::Green
+        );
+        let calls = source.calls();
+        assert!(calls > 0);
+        assert_eq!(
+            read_verdict(&source, &repo(), &dir, at(299), true),
+            Verdict::Green
+        );
+        assert_eq!(source.calls(), calls);
+        read_verdict(&source, &repo(), &dir, at(300), true);
+        assert!(source.calls() > calls);
+    }
+
+    #[test]
+    fn only_the_newest_two_runs_are_read_when_green() {
+        let dir = scratch("two");
+        let source = history(5, &[]);
+        read_verdict(&source, &repo(), &dir, at(0), true);
+        let mut read = source.job_calls.borrow().clone();
+        read.sort();
+        assert_eq!(read, vec![4, 5]);
+    }
+
+    #[test]
+    fn red_workflow_walks_back_at_most_ten_more() {
+        let dir = scratch("walk");
+        let all: Vec<u64> = (1..=20).collect();
+        let source = history(20, &all);
+        let verdict = read_verdict(&source, &repo(), &dir, at(0), true);
+        assert_eq!(source.job_calls.borrow().len(), 12);
+        assert!(matches!(verdict, Verdict::Red { .. }));
+    }
+
+    #[test]
+    fn completed_run_jobs_are_never_refetched() {
+        let dir = scratch("jobs");
+        let source = history(3, &[]);
+        read_verdict(&source, &repo(), &dir, at(0), true);
+        assert!(dir.join("jobs/3.json").is_file());
+        read_verdict(&source, &repo(), &dir, at(1000), true);
+        let read = source.job_calls.borrow().clone();
+        assert_eq!(read.len(), 2, "{read:?}");
+    }
+
+    #[test]
+    fn red_since_is_kept_across_refreshes() {
+        let dir = scratch("since");
+        let source = history(4, &[3, 4]);
+        let first = read_verdict(&source, &repo(), &dir, at(0), true);
+        let red = |since: &str| Verdict::Red {
+            since: since.into(),
+            jobs: vec!["t".into()],
+        };
+        assert_eq!(first, red("sha3"));
+        // The window moves: run 3 drops out of the list, the streak start with it.
+        let mut grown = history(5, &[3, 4, 5]);
+        grown.runs.as_mut().unwrap().retain(|r| r.id != 3);
+        grown
+            .runs
+            .as_mut()
+            .unwrap()
+            .retain(|r| r.id != 2 && r.id != 1);
+        let second = read_verdict(&grown, &repo(), &dir, at(400), true);
+        assert_eq!(second, red("sha3"));
+    }
+
+    #[test]
+    fn dry_run_creates_and_changes_nothing() {
+        let dir = scratch("dry");
+        let source = history(3, &[]);
+        read_verdict(&source, &repo(), &dir, at(0), false);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        let before = source.calls();
+        read_verdict(&source, &repo(), &dir, at(1), false);
+        assert!(source.calls() > before, "nothing is cached on a dry run");
+    }
+
+    #[test]
+    fn stale_temp_files_are_removed_and_fresh_ones_kept() {
+        let dir = scratch("tmp");
+        let old = dir.join("old.tmp");
+        let young = dir.join("young.tmp");
+        std::fs::write(&old, "x").unwrap();
+        std::fs::write(&young, "x").unwrap();
+        let file = std::fs::File::options().write(true).open(&old).unwrap();
+        file.set_modified(SystemTime::now() - Duration::from_secs(7200))
+            .unwrap();
+        drop(file);
+        read_verdict(&history(1, &[]), &repo(), &dir, SystemTime::now(), true);
+        assert!(!old.exists());
+        assert!(young.exists());
+    }
+
+    #[test]
+    fn source_error_and_no_run_are_unknown_and_cached() {
+        let dir = scratch("unknown");
+        let mut source = history(0, &[]);
+        source.runs = Err("gh not installed".into());
+        let verdict = read_verdict(&source, &repo(), &dir, at(0), true);
+        assert_eq!(verdict, Verdict::Unknown("gh not installed".into()));
+        let calls = source.calls();
+        read_verdict(&source, &repo(), &dir, at(10), true);
+        assert_eq!(source.calls(), calls);
+
+        let empty = history(0, &[]);
+        let dir = scratch("empty");
+        assert!(matches!(
+            read_verdict(&empty, &repo(), &dir, at(0), true),
+            Verdict::Unknown(_)
+        ));
     }
 }

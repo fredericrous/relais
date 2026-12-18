@@ -28,6 +28,7 @@ use super::outcome::{CliError, CliOutcome};
 
 mod bump;
 mod capacity;
+mod ci_gh;
 mod drift;
 mod drive;
 mod follow;
