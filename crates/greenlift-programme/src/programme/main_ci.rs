@@ -224,7 +224,9 @@ pub fn judge(runs: &[RunJobs]) -> Verdict {
         for job in newest.jobs.iter().filter(|job| job.failed()) {
             let name = job.name.as_str();
             let previous_failed = group.get(1).is_some_and(|run| failed_in(run, name));
-            if !previous_failed && newest.run.run_attempt < 2 {
+            // The job's own attempt, not the run's: re-running one job bumps
+            // the run's attempt while a job left alone keeps attempt 1.
+            if !previous_failed && job.run_attempt < 2 {
                 suspects.push(SuspectJob {
                     name: name.to_string(),
                     sha: newest.run.head_sha.clone(),
@@ -375,9 +377,11 @@ mod tests {
 
     #[test]
     fn failure_on_second_attempt_is_red() {
+        let mut rerun = failing("t");
+        rerun[0].run_attempt = 2;
         let runs = [entry(
             run(2, "bbb", "2026-12-17T10:00:00Z", 2, "completed"),
-            failing("t"),
+            rerun,
         )];
         assert_eq!(
             judge(&runs),
@@ -386,6 +390,15 @@ mod tests {
                 jobs: vec!["t".into()]
             }
         );
+    }
+
+    #[test]
+    fn job_left_at_attempt_one_in_a_rerun_run_is_suspect() {
+        let runs = [entry(
+            run(2, "bbb", "2026-12-17T10:00:00Z", 2, "completed"),
+            failing("t"),
+        )];
+        assert!(matches!(judge(&runs), Verdict::Suspect { .. }));
     }
 
     #[test]
