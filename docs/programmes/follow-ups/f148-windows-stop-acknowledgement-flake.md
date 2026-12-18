@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -30,3 +30,11 @@ too short on a loaded Windows runner, the same shape as
 Either the test waits on the spawn event rather than a fixed 1 s, or its limit
 scales with the runner, and it passes in repeated runs on `windows-latest`.
 Or a Resolution says why the 1 s stays fixed and what settles it.
+
+## Resolution
+
+gist: duplicate of [f145](f145-windows-stop-acknowledgement-flake.md), which fixed the spawn wait (PR 1038); the Windows run it did not do is filed as f177.
+
+Same question as f145, filed twice (renumbered in c96b820d7). Closed here
+without a second plan: f145's Resolution answers it, and the one thing
+still unverified, a passing run on `windows-latest`, is [f177](f177-stop-test-on-windows-latest.md).
