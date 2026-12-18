@@ -56,7 +56,7 @@ trigger to revisit.
 No ledger-row push, no schema change, no homelab change. Not solved here: the orchestrator's daily ceiling misses sessions that run in an actor (ticket follow-up 2); a real actor with a conforming primary is unproven (follow-up 1).
 
 ## Code review
-- relais: backend, lang:rust
+- relais: none — one test plus a docs resolution, no production code; backend and lang:rust reviewed the first tree and left only low or carried items
 
 
 ## Full reviews (reference)
