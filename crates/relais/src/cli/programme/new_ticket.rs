@@ -79,9 +79,10 @@ pub(crate) fn ticket_text(args: &NewTicketArgs<'_>, repo_name: &str) -> String {
     )
 }
 
-fn toplevel(base: &Path) -> Result<PathBuf, CliError> {
+/// One path `git rev-parse` prints for `base`, absolute.
+fn rev_parse_path(base: &Path, flag: &str) -> Result<PathBuf, CliError> {
     let output = git_command(base)
-        .args(["rev-parse", "--show-toplevel"])
+        .args(["rev-parse", "--path-format=absolute", flag])
         .output()
         .map_err(|error| usage(format!("cannot run git in {}: {error}", base.display())))?;
     if !output.status.success() {
@@ -95,16 +96,43 @@ fn toplevel(base: &Path) -> Result<PathBuf, CliError> {
     ))
 }
 
+/// The repository's own name, the same from every worktree: the directory
+/// holding the common `.git`, or a bare repository's name without `.git`.
+pub(crate) fn repository_name(common_dir: &Path) -> String {
+    let name_of = |path: &Path| {
+        path.file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+    };
+    let own = name_of(common_dir);
+    if own == ".git" {
+        common_dir.parent().map_or_else(String::new, name_of)
+    } else {
+        own.strip_suffix(".git").unwrap_or(&own).to_string()
+    }
+}
+
 fn shell_single_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
 }
 
-/// The line a person pastes to queue the ticket when the forge is down.
-fn inbox_command(slug: &str, name: &str) -> String {
-    let note = format!("new-ticket {slug}: {name}");
+/// The command a person pastes to queue the ticket in the repository's
+/// inbox (`<git-common-dir>/greenharness/inbox.md`, one
+/// `<date> <session8> <text>` line) when the forge is down.
+pub(crate) fn inbox_command(
+    common_dir: &Path,
+    date: &str,
+    session: &str,
+    slug: &str,
+    name: &str,
+) -> String {
+    let inbox = common_dir.join("greenharness").join("inbox.md");
+    let session8: String = session.chars().take(8).collect();
+    let line = format!("{date} {session8} new-ticket {slug}: {name}");
     format!(
-        "printf '%s\\n' {} >> \"${{RELAIS_INBOX:-$HOME/.claude/inbox.md}}\"",
-        shell_single_quote(&note)
+        "mkdir -p {} && printf '%s\\n' {} >> {}",
+        shell_single_quote(&common_dir.join("greenharness").display().to_string()),
+        shell_single_quote(&line),
+        shell_single_quote(&inbox.display().to_string())
     )
 }
 
@@ -112,7 +140,8 @@ fn summary(slug: &str, tries: u32, outcome: &str) {
     eprintln!("new-ticket slug={slug} tries={tries} outcome={outcome}");
 }
 
-pub(crate) fn new_ticket_command(args: &NewTicketArgs<'_>) -> Result<CliOutcome, CliError> {
+/// The ticket's name slug, once `--type`, `--mode` and `--name` are valid.
+fn checked_name_slug(args: &NewTicketArgs<'_>) -> Result<String, CliError> {
     if !matches!(args.kind, "research" | "prototype" | "grilling" | "task") {
         return Err(usage(format!(
             "unknown --type `{}`: use one of research, prototype, grilling, task",
@@ -125,90 +154,103 @@ pub(crate) fn new_ticket_command(args: &NewTicketArgs<'_>) -> Result<CliOutcome,
             args.mode
         )));
     }
-    let name_slug = name_slug(args.name);
-    if name_slug.is_empty() {
+    let slug = name_slug(args.name);
+    if slug.is_empty() {
         return Err(usage("--name needs at least one letter or digit"));
     }
-    let base = match args.dir {
-        Some(dir) => dir.to_path_buf(),
-        None => std::env::current_dir().map_err(CliError::Cwd)?,
-    };
-    let repo = toplevel(&base)?;
-    let programme_dir = repo.join("docs").join("programmes").join(args.slug);
-    let map_path = programme_dir.join("map.md");
-    let map_text = std::fs::read_to_string(&map_path).map_err(|cause| CliError::Read {
+    Ok(slug)
+}
+
+/// `Some(NeedsDecision)` when the map takes no new work.
+fn closed_map(slug: &str, map_path: &Path) -> Result<Option<CliOutcome>, CliError> {
+    let map_text = std::fs::read_to_string(map_path).map_err(|cause| CliError::Read {
         what: "the programme map",
-        path: map_path.clone(),
+        path: map_path.to_path_buf(),
         cause,
     })?;
     let (map, _) = parse_map(&map_text);
     match map.status() {
         Some(status @ (MapStatus::Proposed | MapStatus::Abandoned | MapStatus::Done)) => {
             eprintln!(
-                "{} is {}: file new work in the follow-ups map",
-                args.slug,
+                "{slug} is {}: file new work in the follow-ups map",
                 status.as_str()
             );
-            return Ok(CliOutcome::NeedsDecision);
+            Ok(Some(CliOutcome::NeedsDecision))
         }
-        Some(MapStatus::Approved | MapStatus::Standing) | None => {}
+        Some(MapStatus::Approved | MapStatus::Standing) | None => Ok(None),
+    }
+}
+
+/// The outcome of a reservation that handed out no pair.
+fn failed(failure: Failure, remote: &str, inbox: &str, slug: &str) -> Result<CliOutcome, CliError> {
+    match failure {
+        Failure::Refused { tries, reason } => {
+            eprintln!("relais: the forge refused the id reservation: {reason}");
+            summary(slug, tries, "refused");
+            Ok(CliOutcome::OperationalFailure)
+        }
+        Failure::Exhausted { tries } => {
+            eprintln!("relais: every one of {tries} drawn ids was already taken");
+            summary(slug, tries, "refused");
+            Ok(CliOutcome::OperationalFailure)
+        }
+        Failure::Local { cause } => Err(CliError::Operational {
+            operation: "programme new-ticket",
+            cause: cause.into(),
+        }),
+        Failure::Unreachable { tries, cause } => {
+            eprintln!("relais: cannot reach {remote}: {cause}");
+            eprintln!(
+                "no id was reserved and nothing was written; to file it later, paste:\n{inbox}"
+            );
+            summary(slug, tries, "unreachable");
+            Ok(CliOutcome::ForgeUnreachable)
+        }
+    }
+}
+
+pub(crate) fn new_ticket_command(args: &NewTicketArgs<'_>) -> Result<CliOutcome, CliError> {
+    let name_slug = checked_name_slug(args)?;
+    let base = match args.dir {
+        Some(dir) => dir.to_path_buf(),
+        None => std::env::current_dir().map_err(CliError::Cwd)?,
+    };
+    let repo = rev_parse_path(&base, "--show-toplevel")?;
+    let common_dir = rev_parse_path(&base, "--git-common-dir")?;
+    let programme_dir = repo.join("docs").join("programmes").join(args.slug);
+    if let Some(outcome) = closed_map(args.slug, &programme_dir.join("map.md"))? {
+        return Ok(outcome);
     }
     let remote = remote_name(args.remote, std::env::var("RELAIS_REMOTE").ok());
     let session = relais::coordinator::resolve_session().id;
     let date = chrono::Local::now().format("%Y-%m-%d").to_string();
     let seed = std::env::var(ids::SEED_VARIABLE).ok();
-    let reserved = ids::reserve(
-        &Request {
-            repo: &repo,
-            remote: &remote,
-            slug: args.slug,
-            name_slug: &name_slug,
-            name: args.name.trim(),
-            session: &session,
-            date: &date,
-        },
+    let request = Request {
+        repo: &repo,
+        remote: &remote,
+        slug: args.slug,
+        name_slug: &name_slug,
+        name: args.name.trim(),
+        session: &session,
+        date: &date,
+    };
+    let reserved = match ids::reserve(
+        &request,
         &mut ids::generator(seed.as_deref()),
         &mut ids::generator(None),
-    );
-    let reserved = match reserved {
+    ) {
         Ok(reserved) => reserved,
-        Err(Failure::Refused { tries, reason }) => {
-            eprintln!("relais: the forge refused the id reservation: {reason}");
-            summary(args.slug, tries, "refused");
-            return Ok(CliOutcome::OperationalFailure);
-        }
-        Err(Failure::Exhausted { tries }) => {
-            eprintln!("relais: every one of {tries} drawn ids was already taken");
-            summary(args.slug, tries, "refused");
-            return Ok(CliOutcome::OperationalFailure);
-        }
-        Err(Failure::Local { cause }) => {
-            return Err(CliError::Operational {
-                operation: "programme new-ticket",
-                cause: cause.into(),
-            });
-        }
-        Err(Failure::Unreachable { tries, cause }) => {
-            eprintln!("relais: cannot reach {remote}: {cause}");
-            eprintln!(
-                "no id was reserved and nothing was written; to file it later, paste:\n{}",
-                inbox_command(args.slug, args.name.trim())
-            );
-            summary(args.slug, tries, "unreachable");
-            return Ok(CliOutcome::ForgeUnreachable);
+        Err(failure) => {
+            let inbox = inbox_command(&common_dir, &date, &session, args.slug, args.name.trim());
+            return failed(failure, &remote, &inbox, args.slug);
         }
     };
-    let stem = format!("{}-{name_slug}", reserved.pair);
-    let path = programme_dir.join(format!("{stem}.md"));
-    let repo_name = repo
-        .file_name()
-        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-    greenlift_core::fsutil::write_atomic(&path, &ticket_text(args, &repo_name)).map_err(
-        |cause| CliError::Operational {
-            operation: "programme new-ticket (the id is reserved; write the file by hand)",
-            cause: Box::new(cause),
-        },
-    )?;
+    let path = programme_dir.join(format!("{}-{name_slug}.md", reserved.pair));
+    let text = ticket_text(args, &repository_name(&common_dir));
+    greenlift_core::fsutil::write_atomic(&path, &text).map_err(|cause| CliError::Operational {
+        operation: "programme new-ticket (the id is reserved; write the file by hand)",
+        cause: Box::new(cause),
+    })?;
     summary(args.slug, reserved.tries, "ok");
     print_stdout(&format!("{}\t{}\n", reserved.pair, path.display()))?;
     Ok(CliOutcome::Accepted)
@@ -232,7 +274,27 @@ mod tests {
     }
 
     #[test]
-    fn the_inbox_command_quotes_the_name() {
-        assert!(inbox_command("follow-ups", "it's").contains("'new-ticket follow-ups: it'\\''s'"));
+    fn the_inbox_command_appends_one_dated_line_to_the_repository_inbox() {
+        let command = inbox_command(
+            Path::new("/r/relais/.git"),
+            "2026-12-18",
+            "0123456789abcdef",
+            "follow-ups",
+            "it's",
+        );
+        assert!(
+            command.contains("'2026-12-18 01234567 new-ticket follow-ups: it'\\''s'"),
+            "{command}"
+        );
+        assert!(
+            command.ends_with(">> '/r/relais/.git/greenharness/inbox.md'"),
+            "{command}"
+        );
+    }
+
+    #[test]
+    fn the_repository_name_is_the_same_from_every_worktree() {
+        assert_eq!(repository_name(Path::new("/d/relais/.git")), "relais");
+        assert_eq!(repository_name(Path::new("/d/origin.git")), "origin");
     }
 }
