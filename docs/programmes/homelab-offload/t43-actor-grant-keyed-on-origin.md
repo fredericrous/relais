@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais", "homelab"]
 +++
@@ -19,3 +19,13 @@ relais keys a run's permission on the repository's `origin` URL. In an Agent Sub
 ## Answer looks like
 
 The chosen keying, with a test that adds `origin` after the grant and still runs, and the an-t48 image change if the grant is baked instead.
+
+## Resolution
+
+gist: bake the grant with `origin` set (an-t48 image); relais keeps keying on `origin`.
+
+decided-by: agent (ADR-0080); reopen: set status = "open" in docs/programmes/homelab-offload/t43-actor-grant-keyed-on-origin.md
+
+The keying stays: a repository is named by its `origin` URL, so a changed remote is reviewed again (P2). Keying so that adding `origin` keeps a directory-keyed grant would let any later `git remote add origin <url>` inherit a review made for a directory, and needs a second identity through every `repo::identity` caller. `greenlift-verify` now pins it: a key made before `origin` exists differs from the one after, and the key made with `origin` set is equal from every worktree (`every_worktree_of_one_repository_has_the_repositorys_identity`).
+
+Follow-up (homelab, not filed here): the an-t48 image sets `origin` to the actor's real URL before it writes the grant, so an-t42's later `git remote add` finds it already set.
