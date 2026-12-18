@@ -65,9 +65,9 @@ uses it.
 - **What relais already parses.** `parse_map` (`greenlift-programme`
   `programme/parse.rs`) splits sections on `## ` lines outside fences.
   `analysis::links(line, id)` matches `(<id>.md)`. `MAP_SECTION_ORDER` has no
-  `Handoff`, so a second `## Handoff` is not reported: `relais programme
-  check` on the `merge=union` result of f421 (two `## Handoff`) exits 0
-  (measured).
+  `Handoff`, so a second `## Handoff` is not reported:
+  `relais programme check` on the `merge=union` result of f421 (two
+  `## Handoff`) exits 0 (measured).
 - **The corpus, at `origin/main` in 16 repositories with 47 maps:**
   - Decisions entries are `- [..](<id>.md)` with indented continuation lines
     (relais) or one long line (greenrack).
@@ -174,11 +174,12 @@ branch.
 
 - `%A` holds the same markers git would have written, labelled with `%X`,
   `%S` and `%Y`, so a person resolves it the usual way.
-- The driver exits 1. Git prints `CONFLICT (content): Merge conflict in
-  <path>`, and the rebase stops as it does today.
+- The driver exits 1. Git prints
+  `CONFLICT (content): Merge conflict in <path>`, and the rebase stops as it
+  does today.
 - Above that, stderr names the path and each reason, one line each, for
-  example: `relais programme merge-map: docs/programmes/follow-ups/map.md:
-  refused: entry f142-… changed on both sides`.
+  example:
+  `relais programme merge-map: docs/programmes/follow-ups/map.md: refused: entry f142-… changed on both sides`.
 - Each run appends one line to relais's events journal:
   `map_merge {path, result: merged|refused|text, reasons}`. That journal
   is the After-release measure.
@@ -207,9 +208,9 @@ branch.
     bakes its hook shims (open question 2).
 - **Where it is written.** greengate writes its keys into the clone's
   common `.git/config` (`greengate.*`) and its hooks under `.git/hooks`,
-  and `amont setup` offers repo or global scope. relais's `install
-  --claude` already has a plan/apply shape (`--write`, `--user`). This
-  plan reuses both:
+  and `amont setup` offers repo or global scope. relais's
+  `install --claude` already has a plan/apply shape (`--write`, `--user`).
+  This plan reuses both:
   - `relais install --git` prints the three keys and the `.gitattributes`
     line it would add. `--write` applies them to the clone's common config;
     `--user` writes them to the user's global config instead. It is
@@ -261,11 +262,16 @@ branch.
 
 ## Verification
 
-Fixtures live under
-`crates/greenlift-programme/tests/fixtures/map_merge/<case>/`. Each case
-has `base.md`, `a.md`, `b.md` and `expected.md`, extracted with `git show`
-from the shas below (path `docs/programmes/follow-ups/map.md` in each
-repository).
+The fixtures are already extracted, with `git show` from the shas below
+(path `docs/programmes/follow-ups/map.md` in each repository), into
+[`2026-12-18-programme-map-merge-driver.fixtures/`](2026-12-18-programme-map-merge-driver.fixtures/).
+Each case has `base.md`, `a.md`, `b.md` and `expected.md`; `f40-r1` also
+has `person.md`, and `f421-union` has `union.md`. Most of these shas sit
+only in reflogs or in branches that will be deleted, so the copies are the
+record. Phase 1 moves them to
+`crates/greenlift-programme/tests/fixtures/map_merge/<case>/`. They total
+432 KB, because they are whole maps: Phase 1 may trim each one to its
+`## Decisions so far` and `## Handoff` sections if the size gate objects.
 
 | Case | Repo | base | a (`%A`, main) | b (`%B`, branch) | expected | Row |
 |---|---|---|---|---|---|---|
@@ -283,8 +289,9 @@ Plus synthetic cases for rows 2–5, 7, 8, 10–13, 15 and 16. Done when:
   refused with markers in the file and exit 1; missing binary with markers
   and the rebase stopped.
 - A piloted run in a throwaway clone of greenrack, at `0af238a1`, with
-  `relais install --git --write` and the attributes line: `git rebase
-  05159bbe` completes with no stop, and the map equals `f40-r1/expected.md`.
+  `relais install --git --write` and the attributes line:
+  `git rebase 05159bbe` completes with no stop, and the map equals
+  `f40-r1/expected.md`.
 
 ## After release
 
