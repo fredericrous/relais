@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -32,3 +32,13 @@ Fable 5.2's rates, and do they go in the built-in table?
 A `claude-fable-5-2` row in `built_in_prices()` with the rates and the date
 they were read, a unit test that it prices, and `unpriced_models` empty for it
 in `relais report --json`.
+
+## Resolution
+
+gist: `built_in_prices()` prices `claude-fable-5-2` at $8 input, $40 output, $0.20 cache read, $10 and $16 cache writes per million tokens, fast mode $16 / $80; the list's version is now `relais built-in 2026-12-18`.
+
+Rates read from platform.claude.com/docs/en/about-claude/pricing on 2026-12-18. The page gives one value per rate for this model (cache reads at 0.025x input in both its model table and its caching section), so no lower-saving choice was needed. The other seven rows were read again the same day and are unchanged, including the fast rates of `claude-opus-5-5` and `claude-opus-5`; the page's model table now agrees with the $0.10 cache read kept for `claude-sonnet-5-5`, so that note left the source comment.
+
+Checked on this machine's ledger, `relais report --json --since 2026-12-01 --no-import`: the installed relais lists `claude-fable-5-2` under `unpriced_models` for the `routed` and `shadow` arms; the build of this branch lists none in any arm. The unit test `the_built_in_list_prices_fable_5_2` prices one million tokens of each kind at standard and fast speed.
+
+Fog: a cost already stored keeps the version label it was priced under; only figures computed after the release carry the new list. A machine whose `machine.toml` prices `claude-fable-5-2` itself keeps its own entry.
