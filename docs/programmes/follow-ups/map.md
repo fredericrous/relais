@@ -300,8 +300,70 @@ ticket here until it is resolved or moved into a programme of its own.
   processes on 12 cores. Not filed: the plan's cancel-path mutation could not
   run, because relais has no SIGINT handler, so the 9 s stop check has not been
   seen to fail on a real slow stop; the ticket Resolution records that.
+- [f104](f104-drive-rs-functions-over-100-lines.md) (2026-12-12, closed 2026-12-13,
+  #931): `pass`, `start_run` and `drive_with` in `drive.rs` are cut under 100
+  lines by pure extraction (`skip_reason`, `next_attempt`, `start_failed`,
+  `finish`), order of effects unchanged. Follow-ups: f112 (the planned
+  old/new binary diff was not run), f113 (no test pins the `disk_low` suffix
+  of `start_failed`).
+- [f88](f88-size-tree-gate-on-untouched-files.md) (2026-12-12, closed, #868):
+  the `greenspotter-size-tree` gate reads the whole committed tree, so it
+  printed 13 group findings on origin/main and no file finding. Those are
+  answered with `holds-until: 2027-03-31` waivers on line 1 of each entry
+  file, and the gate is unchanged (ADR-0089). Filed f228 for the renewal and
+  f229 for the unrun over-limit push case.
+- [f228](f228-size-tree-waivers-renewal.md) (2026-12-13, open): renew or
+  split the 13 size-tree waivers before they lapse on 2027-03-31; the
+  relais-modularise programme owns it, with no ticket there yet.
+- [f229](f229-over-limit-growth-push-fails.md) (2026-12-13, open): f88 says
+  a push adding lines to an over-limit file still fails. Its session did not
+  run that case; check it on a throwaway staged change.
+- [f157](f157-greenspotter-cli-probe-gate-times-out.md) (2026-12-15, closed, #1060):
+  the `greenspotter-cli-probe` gate's timeout is probably a cold debug build
+  hitting greenspotter's fixed 600 s limit (or greengate's silence clock), made
+  worse by host load; no change, the gate stays advisory. CI does not run the probe; that step is filed as
+  f231, and a configurable limit is greenspotter's, filed there as f10.
+- [f156](f156-place-zero-on-admission-lock-miss.md) (2026-12-15, closed, #1059):
+  `take` in `heavy.rs` repeats the last real place when a poll misses the
+  host-slot admission lock (an empty queue, `waiting == 0`), so the pane is no
+  longer told "place 0" once a real place was read. The wait tests stayed green
+  under f54's harness (16 of 16 runs). Filed from its final answer: the push-gate
+  status that never posted on the head as f232; the review with no brief or
+  active rules as f233; the `greenspotter-size` warning on `heavy.rs` as f234.
+- [f235](f235-enable-trials-for-budget-recount.md) (2026-12-15, open, hitl):
+  whether this machine enables `[trials]`, which spends budget. The
+  `~/.config/relais` file has no such section, so t25's trial-based measures
+  have no data. The person's call.
+- [f236](f236-recount-budget-stops-after-first-trial.md) (2026-12-15, open,
+  blocked by f235): re-run blue-factory t25's four counts after the first trial
+  that stops on its budget.
+- [f166](f166-wait-command-over-size-limit.md) (closed 2026-12-15, #1078):
+  `wait_command` is split at the ended-session read: the post-loop match moved
+  into `ended_session`. It is 99 lines, under the size gate's 100, and `wait`
+  prints the same. No waiver.
+- [f165](f165-watch-reads-exit-file-for-actor.md) (2026-12-15, closed, #1075):
+  no change. The `.exit` file records when the launcher program exits, not
+  when the session does: a wrapper that starts a cluster actor and returns
+  writes status 0 at once, and a local fake that ran to the end writes the
+  same file. Freeing on status 0 would relaunch a live actor (an-t49); freeing
+  on a non-zero status risks two sessions on one ticket. An actor stays
+  `unknown` until its claim expires (8 h). A cluster-side exit signal needs a
+  wrapper contract and is filed as f237.
+- [f178](f178-remaining-println-closed-pipe.md) (2026-12-16, closed, #1111): all
+  six files (`decide`, `evidence`, `feedback`, `report`, `trust`, `programme
+  launch`) print through `out_line!`/`out_text!`, 14 sites; none stays on
+  `println!`. The closed-pipe test covers seven commands. Two moved sites have
+  no test: `trust grant` and `programme launch --detach`, filed as f241 and f242.
+  The full-disk exit stays pinned by `a_full_stdout_exits_one_with_one_stderr_line`.
 
 ## Handoff
+
+2026-12-16, f172 closed by PR #1101: `features/work-programme-tickets.md`
+has the Rule that a launch brief for a branch with no plan naming the ticket
+tells the session, when the ticket changes code or config, to add the plan as
+the next commit and land, and that a push-preview refusal is never a hold
+reason. Filed f238: the launch-brief
+plan's Verification section names a check and records no result.
 
 2026-12-11, drive stopped (nothing running; left: f83 ready, then f82, f85
 ready, dated tickets). Closed
@@ -392,3 +454,8 @@ None.
 - A report-only-new-groups change to the `greenspotter-size-tree` gate
   (ADR-0089's signal, `code.size-signals`). f88 did not take it; greenspotter
   follow-up f06 records it as the person's call.
+- A configurable build limit for `greenspotter cli-probe`, or reuse of an
+  existing binary by the probe (f157). Both are greenspotter changes, past this
+  map's Destination: `greenspotter cli-probe`'s 600 s `BUILD_DEADLINE` is set in
+  greenspotter, not in `greenspotter.toml`, and the gate line is vendored from
+  its pack. Filed there as greenspotter follow-up f10, not here.
