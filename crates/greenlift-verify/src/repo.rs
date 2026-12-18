@@ -576,6 +576,17 @@ mod tests {
             grant_key("authority", &identity(&second)),
             grant_key("authority", &identity(&live))
         );
+
+        // t43: the key follows the identity. A key made while there was
+        // no origin does not survive adding one (the repository is then
+        // named by its URL and reviewed again); the key made with the
+        // origin set is what an actor image bakes, and it holds from
+        // every checkout.
+        assert_ne!(
+            grant_key("authority", &identity(&live)),
+            grant_key("authority", &common),
+            "a grant baked before `origin` existed is re-keyed by adding it"
+        );
         std::fs::remove_dir_all(&base).ok();
     }
 }
