@@ -268,7 +268,7 @@ follow-up ticket, filed in Phase 5.
 
 ## Phases
 
-- [ ] Phase 1 — Failing tests first, then the judgement and the source:
+- [x] Phase 1 — Failing tests first, then the judgement and the source:
   `crates/greenlift-programme/src/programme/main_ci.rs`,
   `crates/greenlift-programme/src/programme/mod.rs`. Tests:
   - a failed job on two consecutive runs is red, with since = streak start;
