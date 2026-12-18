@@ -315,37 +315,32 @@ Plus synthetic cases for rows 2–5, 7, 8, 10–13, 15 and 16. Done when:
 - Rollback: delete the `.gitattributes` line. Git falls back to the text
   merge.
 
-## Open questions for the person
+## Decided questions
 
-1. **Install scope.** The proposal is per clone, self-healed by relais
-   (`claim` and the drive pass) and covering remote hosts. The alternative
-   is one machine-wide line in the chezmoi `shared_config.toml`: simpler,
-   but only on this Mac, and it needs your dotfiles. Or both.
-2. **The relais path in the driver.** The proposal bakes the absolute path,
-   as greengate's shims do, and `doctor` reports a stale one. The
-   alternative is a PATH lookup of `relais`, which fails in a GUI git
-   client without your PATH; the wrapper then falls back to text.
-3. **The other 15 repositories.** The options are one follow-up ticket per
-   repository, one greengate-fleet sweep, or having `relais programme`
-   (chart or fold) add the line when it writes a map.
-4. **Text merge first.** The proposal keeps git's clean result whenever
-   there is one (row 14), and the driver acts only where git would stop.
-   The alternative is to always use the structured merge.
-5. **`git merge` instead of rebase.** That swaps A and B, so the branch's
-   Decisions entries come first. The proposal accepts that, because rebase
-   is the workflow. The alternative is to detect a rebase
-   (`.git/rebase-merge`) and swap.
-6. **Two replaced Handoffs (row 11).** The proposal keeps both, newest
-   first, as asked ("keeping both sides"). This conflicts with
-   worktree-task's "replace the map's `## Handoff` section". The
-   alternative is to refuse when both sides delete base Handoff paragraphs.
-7. **Format change in row 9.** An entry written without a blank line gets
-   one when the paragraph it was attached to has been rewritten.
-8. **greenrack text in relais.** The fixture sidecar copies greenrack map
-   text into relais, and Phase 1 commits it under `crates/`. Before Phase 1
-   pushes, compare the two repositories' visibility
-   (`gh repo view <repo> --json visibility`). If relais is more public
-   than greenrack, keep only trimmed or synthetic copies.
+Decided 2026-12-18 by the agent, on the person's instruction to answer them.
+Say a number to reopen.
+
+1. **Install scope: per clone**, self-healed by relais (`claim` and the drive
+   pass). It covers remote hosts and needs no dotfiles change. The
+   machine-wide line is not added.
+2. **The relais path: absolute**, as greengate's shims do, with `doctor`
+   reporting a stale one. A PATH lookup would fail in a GUI git client, and
+   the wrapper's text fallback would hide it.
+3. **The other 15 repositories: `relais programme` adds the line** when it
+   charts or folds a map. No per-repository tickets and no fleet sweep: a map
+   that is never written again never conflicts.
+4. **Text merge first.** git's clean result is kept whenever there is one
+   (row 14); the driver acts only where git would stop.
+5. **`git merge` swapping A and B: accepted.** Rebase is the workflow; no
+   rebase detection.
+6. **Two replaced Handoffs: keep both, newest first.** Nothing is lost, and a
+   reader drops the stale paragraph at the next fold. worktree-task's
+   "replace the `## Handoff` section" is read as one side's edit, not a rule
+   the merge must enforce.
+7. **The row 9 blank line: accepted.**
+8. **greenrack text in relais: kept as is.** Checked 2026-12-18:
+   `fredericrous/relais` and `greenharness/greenrack` are both PUBLIC, so the
+   fixtures carry no text that is not already public.
 
 ## Not verified yet
 
