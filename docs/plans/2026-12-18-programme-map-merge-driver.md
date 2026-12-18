@@ -36,6 +36,11 @@ uses it.
 - No change to how sessions write the map (the worktree-task Handoff rules
   stay as they are).
 - No `merge=union` anywhere.
+- Server-side merges are not covered. GitHub's merge and "Update branch"
+  buttons, and Forgejo's scheduled merge (how homelab lands its `prog/`
+  branches), never run a custom merge driver. The driver acts only on
+  local rebase, merge and cherry-pick: a conflict a server reports still
+  needs a local rebase.
 
 ## Code review
 
@@ -132,17 +137,25 @@ uses it.
 
 ### The merge
 
-1. Run `git merge-file -p` on the whole file. When it is clean and the
-   result has no more `parse_map` problems than either side, write it and
-   exit 0. A clean text merge stays exactly what git does today.
+0. **The heading guard**, used in steps 1, 2 and 5. Any result that has a
+   `## ` heading twice, or headings out of `MAP_SECTION_ORDER`, is
+   refused. This holds even when an input was already damaged in that
+   way, so a map left broken by `merge=union` can never pass.
+1. Run `git merge-file -p` on the whole file. When it is clean, passes
+   the heading guard, and has no more `parse_map` problems than either
+   side, write it and exit 0. A clean text merge stays exactly what git
+   does today.
 2. Otherwise, cut each version into sections and match them by heading.
+   When any version has a heading twice, refuse there (row 13): the
+   section matcher never has to choose between two copies.
 3. Take each section that only one side changed from that side. When
    neither side changed it, keep the base.
 4. When both sides changed one section, apply the rules in the table below.
-5. Assemble the result and parse it. When `parse_map` reports more problems
-   than the worse of the two sides, refuse. A repeated `## Handoff` heading
-   counts as a problem: Phase 1 adds that check. Otherwise write `%A` and
-   exit 0.
+5. Assemble the result, apply the heading guard, and parse it. When
+   `parse_map` reports more problems than the worse of the two sides,
+   refuse. Phase 1 also makes `parse_map` report a repeated
+   `## Handoff`, so `programme check` catches one too. Otherwise write
+   `%A` and exit 0.
 6. To refuse: write the `git merge-file` output with markers to `%A`, using
    `%L`, `%S`, `%X` and `%Y`. Exit 1, with one stderr line per reason.
 
@@ -328,3 +341,20 @@ Plus synthetic cases for rows 2–5, 7, 8, 10–13, 15 and 16. Done when:
    alternative is to refuse when both sides delete base Handoff paragraphs.
 7. **Format change in row 9.** An entry written without a blank line gets
    one when the paragraph it was attached to has been rewritten.
+8. **greenrack text in relais.** The fixture sidecar copies greenrack map
+   text into relais, and Phase 1 commits it under `crates/`. Before Phase 1
+   pushes, compare the two repositories' visibility
+   (`gh repo view <repo> --json visibility`). If relais is more public
+   than greenrack, keep only trimmed or synthetic copies.
+
+## Not verified yet
+
+- Rows 1 and 6 match the person's resolutions byte for byte only in a
+  Python replay of these rules. No driver has been written or run.
+- `merge.programme-map.recursive = text` (the criss-cross case) was not
+  probed. Of the wrapper line, only the missing-binary path was probed.
+- The entry grammar was not run over the 47 maps; only an awk census
+  was. That includes the adjacent dated lines and the wrapped dates it
+  claims to handle.
+- The self-healing config write from `claim` and the drive pass was not
+  probed, including parallel launches racing on `.git/config.lock`.
