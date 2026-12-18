@@ -65,8 +65,9 @@ uses it.
 - **What relais already parses.** `parse_map` (`greenlift-programme`
   `programme/parse.rs`) splits sections on `## ` lines outside fences.
   `analysis::links(line, id)` matches `(<id>.md)`. `MAP_SECTION_ORDER` has no
-  `Handoff`, so a second `## Handoff` is not reported by `programme check`
-  (from reading the code: an unlisted heading `continue`s; not run).
+  `Handoff`, so a second `## Handoff` is not reported: `relais programme
+  check` on the `merge=union` result of f421 (two `## Handoff`) exits 0
+  (measured).
 - **The corpus, at `origin/main` in 16 repositories with 47 maps:**
   - Decisions entries are `- [..](<id>.md)` with indented continuation lines
     (relais) or one long line (greenrack).
