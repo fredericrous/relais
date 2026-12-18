@@ -61,8 +61,11 @@ ADR-0092's "starting a programme is the person's call".
 
 ## Handoff
 
-2026-12-17: t52 closed (a drive fetches each repository once; round still ~13 min, t53 filed). The programme
-is drained: nothing runs and nothing is ready. Open: t19, t47, t49, t50, t51, t53.
+2026-12-17: t52 closed (a drive fetches each repository once; round still ~13 min, t53 filed). t53 closed:
+a pass judges open tickets' branches only; the dry-run round fell from 12 min 52 s to 6 min 0 s, not under
+two minutes, and t60 is filed for the next cost. The ready-to-launched time for one real ticket was not
+measured; measure it on the next ticket that becomes ready. Apart from the cluster tickets t56 and t57, the
+programme is drained except t60, which is ready. Open: t19, t47, t49, t50, t51, t60.
 
 Later on 2026-12-17, charted at the person's request: the cluster as a second
 target, t55 to t59. t55 closed the same day, grilled with the person (eligible
@@ -71,7 +74,7 @@ PR). t56 and t57 are ready; t58 waits on t56 and on homelab an-t284; t59
 (any Forgejo repository) waits on t58. t57 is hitl: the actor image's relais
 grant needs the person's yes.
 
-Closed: t01 to t10, t13, t16, t21, t23, t26 to t46, t48, t52. Dropped
+Closed: t01 to t10, t13, t16, t21, t23, t26 to t46, t48, t52, t53. Dropped
 (not reused): t11, t12, t14, t15, t17, t18, t20, t22, t24, t25. Once
 installed, the tick drives every approved or standing, unpaused programme;
 a model runs only per event (t27).
@@ -103,7 +106,7 @@ Steps only the person can run:
   relaunch t19.
 - Once the job runs, relaunch t47 (it drains the stranded backlog).
 
-The programme stays `approved`, not `done`, until t19, t47, t49, t50, t51, t53
+The programme stays `approved`, not `done`, until t19, t47, t49, t50, t51, t60
 and t56 to t59 close.
 
 Spend: the daily ceiling was lifted by the person on 2026-12-08 and
