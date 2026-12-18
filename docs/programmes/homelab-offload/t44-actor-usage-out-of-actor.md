@@ -40,9 +40,13 @@ Decided 2026-12-18 in a drive, from the code on main.
   the counter already carries.
 - **Evidence:** `two_nodes_with_their_own_ledgers_share_one_day_for_the_cap`
   (`crates/relais/src/shared_state/node.rs`): two nodes settle 300 and 450
-  into one primary, the actor's ledger file is deleted, and the laptop's
-  `daily_spent` reads 750; a ledger alone reads 0. It is a test against the
+  into one primary, each with a row in its own ledger, the actor's ledger
+  file is deleted, and the laptop's `daily_spent` reads 750; its ledger alone
+  reads 300. It is a test against the
   seam's fake primary, not a measured actor run.
+- **Residual loss:** settles the primary refused or that waited past a day
+  (`docs/shared-state.md`) live only in the actor's ledger; the 5%
+  counter-versus-ledger check is the trigger to revisit.
 - **What is lost:** the actor's per-run rows (phases, models, outcomes) die
   with it; only the spend survives. A report by run across nodes is not
   built. The launcher's readback may carry `relais report runs --json` (a

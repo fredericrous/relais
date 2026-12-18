@@ -955,6 +955,47 @@ mod daily_spent_tests {
             MicroUsd::from_micros(450),
         )
         .expect("actor booked");
+        for (ledger, run, id, cost) in [
+            (&laptop, "r-laptop", "e-laptop", 300),
+            (&actor, "r-actor", "e-actor", 450),
+        ] {
+            ledger
+                .insert_run(
+                    &RunId::from_stored(run),
+                    "/elsewhere",
+                    None,
+                    &greenlift_core::ids::TaskId::from_stored(run),
+                    "rk",
+                )
+                .expect("run");
+            ledger
+                .record_usage(&greenlift_ledger::UsageEvent {
+                    event_id: id.into(),
+                    run_id: RunId::from_stored(run),
+                    attempt_id: None,
+                    parent_event_id: None,
+                    model: Some("sonnet".into()),
+                    input_tokens: None,
+                    output_tokens: None,
+                    cache_read_tokens: None,
+                    cache_write_tokens: None,
+                    cost: Some(MicroUsd::from_micros(cost)),
+                    cost_kind: greenlift_core::money::CostKind::ApiSpend,
+                    completeness: greenlift_core::money::CostCompleteness::Actual,
+                    inclusive: false,
+                    at: "2026-01-01T08:00:00+00:00".into(),
+                    phase: None,
+                    duration_ms: None,
+                    requested_model: None,
+                    requested_effort: None,
+                    harness: None,
+                })
+                .expect("usage");
+        }
+        assert_eq!(
+            actor.spend_since(day).expect("actor sum"),
+            MicroUsd::from_micros(450)
+        );
         drop(actor);
         std::fs::remove_file(dir.join("actor.db")).expect("the actor goes");
         assert_eq!(
@@ -964,8 +1005,8 @@ mod daily_spent_tests {
         );
         assert_eq!(
             daily_spent(&crate::shared_state::LocalState::new(), &laptop, day).expect("read"),
-            MicroUsd::from_micros(0),
-            "a ledger alone sees none of it"
+            MicroUsd::from_micros(300),
+            "a ledger alone sees only its own node's spend"
         );
         std::fs::remove_dir_all(&dir).ok(); // best-effort temp cleanup
     }
