@@ -8982,9 +8982,12 @@ impl Gate for FaultyGate {
 fn a_lease_this_run_could_not_give_back_is_not_waited_on() {
     let fixture = Fixture::new();
     let mut repo = fixture.repo_policy(vec![main_gone_check()], 3);
-    // Short clock: if the run waits on its own lease at all, it
-    // ends interrupted here rather than making the suite slow.
-    repo.execution.max_wall_seconds = 3;
+    // The budget is only read on the failing path: a run that waits
+    // on its own lease ends interrupted here rather than hanging. It
+    // is far above the run's own time (1.6 s idle; 3 s was lost to a
+    // loaded runner, f195). The slowest of 20 runs beside 3 parallel
+    // suites took 7.6 s, so 60 s is ~8x that (ADR-0113).
+    repo.execution.max_wall_seconds = 60;
     let machine = fixture.machine_for(&repo);
     let gate = FaultyGate::new(Fault::ReleaseWrite);
     let backend = conditional_worker("relais task");

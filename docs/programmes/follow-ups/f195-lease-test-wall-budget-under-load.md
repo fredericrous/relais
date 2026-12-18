@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -22,3 +22,12 @@ repos = ["relais"]
 The test proves the same behaviour with controlled time, or with a budget set from the slowest of 5 loaded runs ×2 and recorded in the commit; it passes 20 runs in a row under `greengate slot run` at ~4 parallel suites. No retry and no `#[ignore]`.
 
 ## Resolution
+
+gist: the lease test raced its own whole-run wall clock (3 s; 1.6 s idle), not the lease wait; budget is now 60 s.
+
+The budget is read only when the run waits on its own lease, so it can be
+generous at no cost on the passing path. Under a storm of 4 full runner suites
+(660 s each) the 3 s budget failed 3 of 4 runs. With 60 s, 20 runs beside 3
+full suites all passed, slowest 7.57 s; 60 s is ~8x that. Controlled time was
+not used: the wait is bounded by the engine's real run clock, which is what
+the test proves the run does not wait on. No retry, no `#[ignore]`.
