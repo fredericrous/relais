@@ -1860,5 +1860,13 @@ fn claim_and_launch_help_name_the_drive_pass_variable_and_refusal() {
         assert!(help.contains("RELAIS_DRIVE_PASS=1"), "{command}: {help}");
         assert!(help.contains("exit 8"), "{command}: {help}");
         assert!(help.contains("drives"), "{command}: {help}");
+        if command == "launch" {
+            // clap re-wraps doc comments: collapse the whitespace before matching.
+            let flat = help.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(
+                flat.contains("without a report, 8 when the map is tick-driven"),
+                "launch's exit list leaves out exit 8: {help}"
+            );
+        }
     }
 }

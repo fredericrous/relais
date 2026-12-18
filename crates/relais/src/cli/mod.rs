@@ -810,7 +810,8 @@ pub(crate) enum ProgrammeCommand {
     /// the waiting only: the session keeps running and holding its claim.
     /// Exit 0 with a report, 1 when the launch failed and nothing ran, 2 on
     /// a usage error, 3 when the claim is not the driver's, 4 when the
-    /// session ended without a report.
+    /// session ended without a report, 8 when the map is tick-driven and this
+    /// is not a drive pass (see below).
     ///
     /// On a map the tick drives (approved or standing, not paused), `launch`
     /// outside a drive pass is refused with exit 8, nothing started. The
