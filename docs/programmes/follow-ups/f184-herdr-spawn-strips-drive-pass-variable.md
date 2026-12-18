@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -21,3 +21,9 @@ not built. The drive pass sets `RELAIS_DRIVE_PASS=1` on its children, and its ot
 ## Answer looks like
 
 A pane spawned by herdr does not carry `RELAIS_DRIVE_PASS`, with a test; the pass's own `claim` and `launch` still carry it.
+
+## Resolution
+
+gist: the `herdr` child runs with `RELAIS_DRIVE_PASS` removed, so panes it spawns do not carry it; the pass's own `claim` and `launch` still do.
+
+`Cli::call` in `herdr.rs` calls `env_remove(PASS_ENV)`; a stub-herdr test sets the variable in the parent and reads it unset in the child.

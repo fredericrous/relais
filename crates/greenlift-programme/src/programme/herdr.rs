@@ -104,6 +104,16 @@ fn on_path(name: &str) -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 
+impl Cli {
+    /// The `herdr` command. A pane inherits herdr's environment: a hand
+    /// `claim` typed in one must not pass as the drive pass's own.
+    fn command(&self) -> Command {
+        let mut command = Command::new(&self.program);
+        command.env_remove(crate::programme::drive::PASS_ENV);
+        command
+    }
+}
+
 impl Api for Cli {
     fn call(&self, args: &[&str]) -> Result<Value, String> {
         let left = self.until.saturating_duration_since(Instant::now());
@@ -111,7 +121,8 @@ impl Api for Cli {
         if limit.is_zero() {
             return Err("herdr is slow: the launch's time for it is spent".to_string());
         }
-        let mut child = Command::new(&self.program)
+        let mut child = self
+            .command()
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -2082,6 +2093,18 @@ mod tests {
         assert!(close_one(&cli, "tab", "w1:t1").is_ok());
         // a workspace herdr closed with its last tab lists no tabs
         assert_eq!(tab_ids_in(&cli, "w1"), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn the_herdr_child_does_not_carry_the_drive_pass_variable() {
+        let cli = Cli::with_program(PathBuf::from("herdr"));
+        let command = cli.command();
+        assert!(
+            command
+                .get_envs()
+                .any(|(name, value)| name == crate::programme::drive::PASS_ENV && value.is_none()),
+            "RELAIS_DRIVE_PASS must be removed from the herdr child"
+        );
     }
 
     #[test]
