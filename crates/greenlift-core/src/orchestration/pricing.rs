@@ -95,16 +95,19 @@ impl PriceTable {
 }
 
 /// The version recorded for a cost priced only from [`built_in_prices`].
-pub const BUILT_IN_PRICES_VERSION: &str = "relais built-in 2026-10-07";
+pub const BUILT_IN_PRICES_VERSION: &str = "relais built-in 2026-12-18";
 
 /// The built-in rates, micro-USD per million tokens, used where machine.toml
 /// prices no entry for a model (a machine.toml entry wins per model).
-/// Source: platform.claude.com/docs/en/about-claude/pricing, read
-/// 2026-10-07. Where the page gives two values, the lower-saving one is
-/// kept, so a switch's saving is never overstated:
-/// - claude-haiku-5-5: the over-100k-prompt tier ($0.50 / $2.50);
-/// - claude-sonnet-5-5: cache reads at 0.05x ($0.10), as the page's caching
-///   section states, not the $0.20 in its model table.
+/// Source: platform.claude.com/docs/en/about-claude/pricing, every row read
+/// again 2026-12-18, when claude-fable-5-2 was added (the other rows were
+/// unchanged from the 2026-10-07 read). Where the page gives two values,
+/// the lower-saving one is kept, so a switch's saving is never overstated:
+/// - claude-haiku-5-5: the over-100k-prompt tier ($0.50 / $2.50).
+///
+/// Cache reads are not 0.1x input on every model: 0.05x on
+/// claude-sonnet-5-5 and claude-opus-5-5, 0.025x on claude-fable-5-1 and
+/// claude-fable-5-2.
 pub fn built_in_prices() -> Vec<ModelPrice> {
     let price = |ids: &[&str], rates: [i64; 5], fast: Option<(i64, i64)>| ModelPrice {
         ids: ids.iter().map(|id| id.to_string()).collect(),
@@ -151,6 +154,11 @@ pub fn built_in_prices() -> Vec<ModelPrice> {
             &["claude-fable-5-1"],
             [10_000_000, 50_000_000, 250_000, 12_500_000, 20_000_000],
             None,
+        ),
+        price(
+            &["claude-fable-5-2"],
+            [8_000_000, 40_000_000, 200_000, 10_000_000, 16_000_000],
+            Some((16_000_000, 80_000_000)),
         ),
     ]
 }
@@ -270,6 +278,35 @@ mod tests {
         assert_eq!(mine.rate("claude-haiku-5-5").unwrap().input, 1);
         assert_eq!(mine.models.len(), built_in_prices().len());
         assert_eq!(mine.rate("claude-sonnet-5-5").unwrap().input, 2_000_000);
+    }
+
+    #[test]
+    fn the_built_in_list_prices_fable_5_2() {
+        let table = PriceTable::empty().with_built_in_defaults();
+        // One million tokens of each kind, so the cost is the sum of the rates.
+        let mut rec = record(
+            1_000_000,
+            1_000_000,
+            1_000_000,
+            CacheWrites {
+                ephemeral_5m_input_tokens: 1_000_000,
+                ephemeral_1h_input_tokens: 1_000_000,
+            },
+        );
+        rec.model = "claude-fable-5-2".into();
+        assert_eq!(unpriced_reason(&rec, &table), None);
+        let priced = price(&rec, &table);
+        // $8 input + $40 output + $0.20 cache read + $10 and $16 cache writes.
+        assert_eq!(priced.cost, Some(MicroUsd::from_micros(74_200_000)));
+        assert_eq!(priced.completeness, CostCompleteness::Estimated);
+        assert_eq!(priced.pricing_version, BUILT_IN_PRICES_VERSION);
+        // Fast mode has its own rates: $16 input, $80 output.
+        rec.speed = Speed::Other("fast".into());
+        assert_eq!(unpriced_reason(&rec, &table), None);
+        assert_eq!(
+            price(&rec, &table).cost,
+            Some(MicroUsd::from_micros(122_200_000))
+        );
     }
 
     fn record(input: u64, output: u64, cache_read: u64, cache: CacheWrites) -> UsageRecord {
