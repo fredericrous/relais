@@ -933,6 +933,44 @@ mod daily_spent_tests {
     }
 
     #[test]
+    fn two_nodes_with_their_own_ledgers_share_one_day_for_the_cap() {
+        let dir = greenlift_core::test_support::temp_dir("daily-spent-two-nodes");
+        let laptop = Ledger::open(&dir.join("laptop.db")).expect("ledger");
+        let actor = Ledger::open(&dir.join("actor.db")).expect("ledger");
+        let state = FakeState::new();
+        let day = "2026-01-01T00:00:00+00:00";
+        // Each node books its own settle to the one primary; neither ledger
+        // holds the other's rows, and the actor's is deleted at the end.
+        book_unmanaged_spend(
+            &state,
+            &Principal::node("laptop"),
+            "d-laptop",
+            MicroUsd::from_micros(300),
+        )
+        .expect("laptop booked");
+        book_unmanaged_spend(
+            &state,
+            &Principal::node("actor-1"),
+            "d-actor",
+            MicroUsd::from_micros(450),
+        )
+        .expect("actor booked");
+        drop(actor);
+        std::fs::remove_file(dir.join("actor.db")).expect("the actor goes");
+        assert_eq!(
+            daily_spent(&state, &laptop, day).expect("read"),
+            MicroUsd::from_micros(750),
+            "the laptop's cap sees the actor's spend with the actor gone"
+        );
+        assert_eq!(
+            daily_spent(&crate::shared_state::LocalState::new(), &laptop, day).expect("read"),
+            MicroUsd::from_micros(0),
+            "a ledger alone sees none of it"
+        );
+        std::fs::remove_dir_all(&dir).ok(); // best-effort temp cleanup
+    }
+
+    #[test]
     fn a_failing_primary_and_a_held_seat_are_errors_the_caller_reports() {
         let state = FakeState::new();
         state.set_degraded(Some("network down"));
