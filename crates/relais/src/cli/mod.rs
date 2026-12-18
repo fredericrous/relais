@@ -62,7 +62,7 @@ use self::programme::{
     follow_resumed_command as programme_follow_resumed_command,
     frontier_command as programme_frontier_command, graph_command as programme_graph_command,
     launch_command as programme_launch_command, launches_command as programme_launches_command,
-    list_command as programme_list_command, next_command as programme_next_command,
+    list_command as programme_list_command, new_ticket_command as programme_new_ticket_command, next_command as programme_next_command,
     next_id_command as programme_next_id_command, notify_command as programme_notify_command,
     reap_command as programme_reap_command, rearm_command as programme_rearm_command,
     reclaim_command as programme_reclaim_command, relaunch_command as programme_relaunch_command,
@@ -72,7 +72,7 @@ use self::programme::{
     wait_command as programme_wait_command, watch_command as programme_watch_command, AskedFor,
     BumpArgs as ProgrammeBumpArgs, Caller as ProgrammeNotifyCaller,
     DriveArgs as ProgrammeDriveArgs, Fetch, Format, GraphArgs as ProgrammeGraphArgs,
-    LaunchArgs as ProgrammeLaunchArgs, LaunchesArgs as ProgrammeLaunchesArgs, Listing,
+    LaunchArgs as ProgrammeLaunchArgs, LaunchesArgs as ProgrammeLaunchesArgs, Listing, NewTicketArgs as ProgrammeNewTicketArgs,
     NotifyArgs as ProgrammeNotifyArgs, ReapArgs as ProgrammeReapArgs,
     RearmArgs as ProgrammeRearmArgs, ReclaimArgs as ProgrammeReclaimArgs,
     RelaunchArgs as ProgrammeRelaunchArgs, ReplayArgs as ProgrammeReplayArgs,
@@ -751,6 +751,41 @@ pub(crate) enum ProgrammeCommand {
         /// HEAD, so an id the ref took is a duplicate here
         #[arg(long, value_name = "REF")]
         with_ref: Option<String>,
+    },
+    /// File a ticket under an id the forge holds for it
+    ///
+    /// Draws two words (`amber-otter`), reserves the ref
+    /// `refs/programmes/ids/<slug>/<pair>` on the remote with a create-only
+    /// push, and writes `docs/programmes/<slug>/<pair>-<name>.md`. Stdout is
+    /// `<pair>`, a tab and the path. Exit 1: the forge refused; 8: the map is
+    /// proposed, abandoned or done; 23: the forge cannot be reached (nothing
+    /// written; stderr gives a command that queues the ticket in the inbox).
+    NewTicket {
+        /// The programme's slug (or a path ending docs/programmes/<slug>)
+        #[arg(value_parser = programme_slug)]
+        slug: String,
+        /// The ticket's name: its `# ` heading and the end of its file name
+        #[arg(long)]
+        name: String,
+        /// research, prototype, grilling or task
+        #[arg(long = "type", default_value = "task")]
+        kind: String,
+        /// afk or hitl
+        #[arg(long, default_value = "afk")]
+        mode: String,
+        /// YYYY-MM-DD, for a task that waits for a date
+        #[arg(long)]
+        due: Option<String>,
+        /// A ticket id this one waits for (repeatable)
+        #[arg(long = "blocked-by")]
+        blocked_by: Vec<String>,
+        /// A directory inside the map's repository (default: the current one)
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// The git remote that holds the id reservations (default:
+        /// `RELAIS_REMOTE`, then `origin`)
+        #[arg(long)]
+        remote: Option<String>,
     },
     /// Take a ticket for this session as `work`; exit 3 when another live
     /// session holds it as `work`
@@ -2521,6 +2556,25 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 Fetch::from_no_fetch_flag(no_fetch),
                 with_ref.as_deref(),
             ),
+            ProgrammeCommand::NewTicket {
+                slug,
+                name,
+                kind,
+                mode,
+                due,
+                blocked_by,
+                dir,
+                remote,
+            } => programme_new_ticket_command(&ProgrammeNewTicketArgs {
+                slug: &slug,
+                name: &name,
+                kind: &kind,
+                mode: &mode,
+                due: due.as_deref(),
+                blocked_by: &blocked_by,
+                dir: dir.as_deref(),
+                remote: remote.as_deref(),
+            }),
             ProgrammeCommand::Claim {
                 slug,
                 id,

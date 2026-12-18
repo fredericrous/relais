@@ -37,6 +37,7 @@ mod launch;
 mod launches;
 mod list;
 mod next_id;
+mod new_ticket;
 mod notify;
 mod reap;
 mod rearm;
@@ -50,6 +51,7 @@ pub(crate) use follow::{close_pane_command, follow_command, follow_resumed_comma
 pub(crate) use graph::{graph_command, GraphArgs};
 pub(crate) use launch::{launch_command, LaunchArgs};
 pub(crate) use next_id::next_id_command;
+pub(crate) use new_ticket::{new_ticket_command, NewTicketArgs};
 pub(crate) use notify::{notify_command, Caller, NotifyArgs};
 pub(crate) use reap::{reap_command, ReapArgs};
 pub(crate) use rearm::{rearm_command, RearmArgs};

@@ -18,6 +18,7 @@ pub mod graph;
 pub mod heartbeat;
 pub mod herdr;
 mod host;
+pub mod ids;
 pub mod launch;
 pub mod leftovers;
 pub mod load;
@@ -36,6 +37,7 @@ pub mod session_state;
 pub mod sweep_spawn;
 pub mod wants;
 pub mod watch;
+pub mod words;
 pub mod worktree_budget;
 
 /// The name every scoped worker of a programme read carries. The

@@ -434,6 +434,7 @@ version = "0.114.0"
 dependencies = [
  "chrono",
  "greenlift-core",
+ "rand",
  "serde",
  "serde_json",
  "sha2",

@@ -1,0 +1,436 @@
+//! Ticket ids that cannot collide (docs/plans/2026-12-18-ticket-id-allocator.md):
+//! a seeded draw of two words, reserved by a create-only push of
+//! `refs/programmes/ids/<slug>/<pair>` to the forge. The forge applies one
+//! create per ref, so two sessions on any machines cannot both hold a pair.
+//!
+//! The calculations ([`draw_pair`], [`record_message`], [`classify`]) are pure;
+//! [`reserve`] is the one action and takes its generators as arguments.
+
+use std::io::Read;
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use greenlift_core::git::git_command;
+use rand::rngs::StdRng;
+use rand::{Rng, SeedableRng};
+
+use super::words::{ADJECTIVES, NOUNS};
+
+/// The ref namespace a reservation lives in.
+pub const REF_PREFIX: &str = "refs/programmes/ids";
+
+/// Draws after which a run gives up: with 250,000 pairs per slug, twenty
+/// clashes in a row mean the namespace is not behaving.
+pub const MAX_TRIES: u32 = 20;
+
+/// How long one push may take before it counts as an unreachable forge.
+const PUSH_DEADLINE: Duration = Duration::from_secs(60);
+
+/// The environment variable that seeds the draw, for tests.
+pub const SEED_VARIABLE: &str = "RELAIS_ID_SEED";
+
+/// A seeded generator when `seed` is given, else one from the OS.
+pub fn generator(seed: Option<&str>) -> StdRng {
+    match seed {
+        Some(text) => StdRng::seed_from_u64(seed_value(text)),
+        None => StdRng::from_os_rng(),
+    }
+}
+
+/// A number stands for itself; any other text is folded (FNV-1a) so that the
+/// same text always seeds the same draw.
+fn seed_value(text: &str) -> u64 {
+    text.trim().parse::<u64>().unwrap_or_else(|_| {
+        text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        })
+    })
+}
+
+/// One `<adjective>-<noun>` pair.
+pub fn draw_pair(rng: &mut impl Rng) -> String {
+    let adjective = ADJECTIVES[rng.random_range(0..ADJECTIVES.len())];
+    let noun = NOUNS[rng.random_range(0..NOUNS.len())];
+    format!("{adjective}-{noun}")
+}
+
+/// `refs/programmes/ids/<slug>/<pair>`.
+pub fn ref_name(slug: &str, pair: &str) -> String {
+    format!("{REF_PREFIX}/{slug}/{pair}")
+}
+
+/// What a reservation commit records.
+pub struct Record<'a> {
+    pub slug: &'a str,
+    pub stem: &'a str,
+    pub name: &'a str,
+    pub session: &'a str,
+    pub date: &'a str,
+    pub nonce: u64,
+}
+
+/// The commit message of a reservation. The nonce keeps two reservations of
+/// the same stem from being the identical commit, which a push would report
+/// as "up to date", a success.
+pub fn record_message(record: &Record<'_>) -> String {
+    format!(
+        "reserve {stem}\n\nslug: {slug}\nstem: {stem}\nname: {name}\nsession: {session}\ndate: {date}\nnonce: {nonce:016x}\n",
+        stem = record.stem,
+        slug = record.slug,
+        name = record.name.replace('\n', " "),
+        session = record.session,
+        date = record.date,
+        nonce = record.nonce,
+    )
+}
+
+/// What one push of a reservation came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Push {
+    /// The ref was created.
+    Created,
+    /// The id is already held: draw again.
+    Taken,
+    /// The forge refused for another reason; drawing again would not help.
+    Refused(String),
+    /// No per-ref answer: the forge could not be reached.
+    Unreachable(String),
+}
+
+/// Reads `git push --porcelain` output for `reference`. `exited_ok` is
+/// git's own exit status; the output is read under `LC_ALL=C`.
+pub fn classify(stdout: &str, stderr: &str, reference: &str, exited_ok: bool) -> Push {
+    let status = stdout.lines().find_map(|line| {
+        let (flag, rest) = line.split_once('\t')?;
+        let (refs, summary) = rest.split_once('\t').unwrap_or((rest, ""));
+        refs.ends_with(&format!(":{reference}"))
+            .then_some((flag, summary))
+    });
+    match status {
+        Some(("*", _)) => Push::Created,
+        Some(("=", _)) => Push::Taken,
+        Some(("!", summary)) => {
+            const TAKEN: [&str; 4] = [
+                "stale info",
+                "already exists",
+                "failed to update ref",
+                "cannot lock ref",
+            ];
+            if TAKEN.iter().any(|reason| summary.contains(reason)) {
+                Push::Taken
+            } else {
+                Push::Refused(summary.trim().to_string())
+            }
+        }
+        Some((_, summary)) => Push::Refused(summary.trim().to_string()),
+        None if exited_ok => Push::Refused("git reported no status for the reservation".into()),
+        // No status line: git never reached the remote, or a local
+        // pre-push hook refused before it did. Only a connection failure
+        // sends the follow-up to the inbox; a refusal is the person's.
+        None if names_a_connection_failure(stderr) => Push::Unreachable(first_line(stderr)),
+        None => Push::Refused(first_line(stderr)),
+    }
+}
+
+/// Whether git's stderr (read under `LC_ALL=C`) says the remote could not
+/// be reached, as opposed to a hook or a rule refusing the push.
+fn names_a_connection_failure(stderr: &str) -> bool {
+    const UNREACHABLE: [&str; 8] = [
+        "could not read from remote repository",
+        "unable to access",
+        "could not resolve",
+        "connection refused",
+        "timed out",
+        "network is unreachable",
+        "failed to connect",
+        "connection reset",
+    ];
+    let lower = stderr.to_ascii_lowercase();
+    UNREACHABLE.iter().any(|needle| lower.contains(needle))
+}
+
+fn first_line(stderr: &str) -> String {
+    stderr
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map_or_else(|| "cannot reach the remote".to_string(), str::to_string)
+}
+
+/// Why [`reserve`] did not hand out a pair.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Failure {
+    /// The forge refused for a reason a redraw does not cure.
+    Refused { tries: u32, reason: String },
+    /// The forge could not be reached.
+    Unreachable { tries: u32, cause: String },
+    /// Every draw was taken.
+    Exhausted { tries: u32 },
+    /// A local git step failed before any push.
+    Local { cause: String },
+}
+
+/// A reserved pair and the draws it took.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reserved {
+    pub pair: String,
+    pub tries: u32,
+}
+
+/// What a reservation is for, besides the pair.
+pub struct Request<'a> {
+    pub repo: &'a Path,
+    pub remote: &'a str,
+    pub slug: &'a str,
+    pub name_slug: &'a str,
+    pub name: &'a str,
+    pub session: &'a str,
+    pub date: &'a str,
+}
+
+/// Draws pairs from `pair_rng` and reserves the first the forge accepts.
+/// `nonce_rng` feeds each reservation commit's nonce, so it must not be the
+/// seeded one. Redraws only when the forge says the id is taken.
+pub fn reserve(
+    request: &Request<'_>,
+    pair_rng: &mut impl Rng,
+    nonce_rng: &mut impl Rng,
+) -> Result<Reserved, Failure> {
+    let tree = empty_tree(request.repo)?;
+    for tries in 1..=MAX_TRIES {
+        let pair = draw_pair(pair_rng);
+        let stem = format!("{pair}-{}", request.name_slug);
+        let message = record_message(&Record {
+            slug: request.slug,
+            stem: &stem,
+            name: request.name,
+            session: request.session,
+            date: request.date,
+            nonce: nonce_rng.random(),
+        });
+        let commit = commit_record(request.repo, &tree, &message)?;
+        let reference = ref_name(request.slug, &pair);
+        match push_create(request.repo, request.remote, &commit, &reference) {
+            Push::Created => return Ok(Reserved { pair, tries }),
+            Push::Taken => {}
+            Push::Refused(reason) => return Err(Failure::Refused { tries, reason }),
+            Push::Unreachable(cause) => return Err(Failure::Unreachable { tries, cause }),
+        }
+    }
+    Err(Failure::Exhausted { tries: MAX_TRIES })
+}
+
+fn local(cause: impl std::fmt::Display) -> Failure {
+    Failure::Local {
+        cause: cause.to_string(),
+    }
+}
+
+fn empty_tree(repo: &Path) -> Result<String, Failure> {
+    let output = git_command(repo)
+        .arg("mktree")
+        .stdin(Stdio::null())
+        .output()
+        .map_err(local)?;
+    let tree = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if !output.status.success() || tree.is_empty() {
+        return Err(local("git mktree failed"));
+    }
+    Ok(tree)
+}
+
+fn commit_record(repo: &Path, tree: &str, message: &str) -> Result<String, Failure> {
+    let output = git_command(repo)
+        .args(["commit-tree", tree, "-m", message])
+        .env("GIT_AUTHOR_NAME", "relais")
+        .env("GIT_AUTHOR_EMAIL", "relais@localhost")
+        .env("GIT_COMMITTER_NAME", "relais")
+        .env("GIT_COMMITTER_EMAIL", "relais@localhost")
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", "commit.gpgsign")
+        .env("GIT_CONFIG_VALUE_0", "false")
+        .output()
+        .map_err(local)?;
+    if !output.status.success() {
+        return Err(local(format!(
+            "git commit-tree failed: {}",
+            first_line(&String::from_utf8_lossy(&output.stderr))
+        )));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+/// The ssh command git runs: the caller's own `GIT_SSH_COMMAND` (or `ssh`),
+/// with `BatchMode=yes` and a connect timeout unless it names them.
+fn ssh_command(ambient: Option<&str>) -> String {
+    let mut command = ambient
+        .filter(|text| !text.trim().is_empty())
+        .unwrap_or("ssh")
+        .to_string();
+    if !command.contains("BatchMode") {
+        command.push_str(" -o BatchMode=yes");
+    }
+    if !command.contains("ConnectTimeout") {
+        command.push_str(" -o ConnectTimeout=15");
+    }
+    command
+}
+
+fn read_all<R: Read + Send + 'static>(pipe: Option<R>) -> std::thread::JoinHandle<String> {
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        if let Some(mut pipe) = pipe {
+            let _ = pipe.read_to_end(&mut bytes);
+        }
+        String::from_utf8_lossy(&bytes).into_owned()
+    })
+}
+
+fn push_create(repo: &Path, remote: &str, commit: &str, reference: &str) -> Push {
+    let ambient = std::env::var("GIT_SSH_COMMAND").ok();
+    let mut command: Command = git_command(repo);
+    command
+        .args(["push", "--porcelain"])
+        .arg(format!("--force-with-lease={reference}:"))
+        .arg(remote)
+        .arg(format!("{commit}:{reference}"))
+        .env("LC_ALL", "C")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_SSH_COMMAND", ssh_command(ambient.as_deref()))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => return Push::Unreachable(format!("cannot run git: {error}")),
+    };
+    let out = read_all(child.stdout.take());
+    let err = read_all(child.stderr.take());
+    let deadline = Instant::now() + PUSH_DEADLINE;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+            Err(error) => return Push::Unreachable(format!("waiting for git failed: {error}")),
+        }
+    };
+    let stdout = out.join().unwrap_or_default();
+    let stderr = err.join().unwrap_or_default();
+    match status {
+        None => Push::Unreachable("git push timed out".to_string()),
+        Some(status) => classify(&stdout, &stderr, reference, status.success()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::programme::words::is_word_id;
+
+    const REF: &str = "refs/programmes/ids/follow-ups/amber-otter";
+
+    fn line(flag: &str, summary: &str) -> String {
+        format!("To origin\n{flag}\tabc:{REF}\t{summary}\nDone\n")
+    }
+
+    #[test]
+    fn a_created_ref_is_a_reservation() {
+        let out = line("*", "[new reference]");
+        assert_eq!(classify(&out, "", REF, true), Push::Created);
+    }
+
+    #[test]
+    fn a_ref_that_exists_is_taken_for_each_wording_git_uses() {
+        for reason in [
+            "[rejected] (stale info)",
+            "[rejected] (already exists)",
+            "[remote rejected] (failed to update ref)",
+            "[remote rejected] (cannot lock ref 'x': reference already exists)",
+        ] {
+            assert_eq!(
+                classify(&line("!", reason), "", REF, false),
+                Push::Taken,
+                "{reason}"
+            );
+        }
+    }
+
+    #[test]
+    fn another_reject_is_refused_without_a_redraw() {
+        let out = line("!", "[remote rejected] (pre-receive hook declined)");
+        assert_eq!(
+            classify(&out, "", REF, false),
+            Push::Refused("[remote rejected] (pre-receive hook declined)".into())
+        );
+    }
+
+    #[test]
+    fn no_status_line_and_a_failed_git_is_an_unreachable_forge() {
+        assert_eq!(
+            classify("", "\nfatal: unable to access remote\n", REF, false),
+            Push::Unreachable("fatal: unable to access remote".into())
+        );
+    }
+
+    #[test]
+    fn a_local_hook_refusal_with_no_status_line_is_refused_not_unreachable() {
+        let stderr = "push refused: gates failed\nerror: failed to push some refs to 'origin'\n";
+        assert_eq!(
+            classify("", stderr, REF, false),
+            Push::Refused("push refused: gates failed".into())
+        );
+    }
+
+    #[test]
+    fn the_same_seed_draws_the_same_pairs_and_every_pair_is_listed() {
+        let mut first = generator(Some("42"));
+        let mut second = generator(Some("42"));
+        for _ in 0..20 {
+            let pair = draw_pair(&mut first);
+            assert_eq!(pair, draw_pair(&mut second));
+            assert!(is_word_id(&pair), "{pair}");
+        }
+        let mut other = generator(Some("43"));
+        assert_ne!(draw_pair(&mut generator(Some("42"))), draw_pair(&mut other));
+    }
+
+    #[test]
+    fn the_record_names_slug_stem_name_session_date_and_nonce() {
+        let message = record_message(&Record {
+            slug: "follow-ups",
+            stem: "amber-otter-x",
+            name: "X",
+            session: "s1",
+            date: "2026-12-18",
+            nonce: 255,
+        });
+        for part in [
+            "slug: follow-ups",
+            "stem: amber-otter-x",
+            "name: X",
+            "session: s1",
+            "date: 2026-12-18",
+            "nonce: 00000000000000ff",
+        ] {
+            assert!(message.contains(part), "{part}");
+        }
+    }
+
+    #[test]
+    fn batch_mode_is_added_once_and_the_callers_command_kept() {
+        assert_eq!(
+            ssh_command(None),
+            "ssh -o BatchMode=yes -o ConnectTimeout=15"
+        );
+        assert_eq!(
+            ssh_command(Some("ssh -o BatchMode=yes")),
+            "ssh -o BatchMode=yes -o ConnectTimeout=15"
+        );
+    }
+}
