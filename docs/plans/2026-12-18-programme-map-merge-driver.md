@@ -3,8 +3,16 @@ status: open
 branch: prog/follow-ups/map-merge-driver
 repos: [relais]
 adrs: []
+plan-id: p-01MA5FKSNFSW6P7PCWS303GBQT
 ---
 # A merge driver for programme maps
+
+## Review panel
+
+👉 **Decide:** none — approve if a refusing, journalled driver costs less than the weekly manual map conflicts.
+📍 relais · 4 phases · 2 releases · next: Phase 1 and its 47-map corpus gate. Panel: backend, lang:rust, architect, po, tui, unix (sonnet), codex.
+**Changed by review:** a refusal after a clean text merge writes a whole-file conflict; the wrapper keeps clean fallbacks clean and errors exit 70; rollback commits `merge=text`, which adoption preserves.
+**Verdicts:** 6 approve-with-changes, codex 3 high applied; Decided 6 revised to refuse; 5 carried; words 3331 → 4099 (×1.23); remove 0, merge 0 (backend#6 rejected).
 
 ## Goal
 
@@ -137,7 +145,7 @@ uses it.
 
 ### The merge
 
-0. **The heading guard**, used in steps 1, 2 and 5. Any result that has a
+0. **The heading guard**, used in steps 1 and 5. Any result that has a
    `## ` heading twice, or headings out of `MAP_SECTION_ORDER`, is
    refused. This holds even when an input was already damaged in that
    way, so a map left broken by `merge=union` can never pass.
@@ -156,8 +164,15 @@ uses it.
    refuse. Phase 1 also makes `parse_map` report a repeated
    `## Handoff`, so `programme check` catches one too. Otherwise write
    `%A` and exit 0.
-6. To refuse: write the `git merge-file` output with markers to `%A`, using
-   `%L`, `%S`, `%X` and `%Y`. Exit 1, with one stderr line per reason.
+6. To refuse: when `git merge-file` reports textual conflicts, write its
+   marked output to `%A`, using `%L`, `%S`, `%X` and `%Y`. When text merge
+   succeeds but semantic validation rejects the result, construct a
+   whole-file diff3 conflict containing the original A, O and B bytes,
+   labelled with `%X`, `%S` and `%Y` and using marker size `%L`.
+   Write atomically, then exit 1 with one stderr line per reason.
+   Add a regression using f421-union/union.md as A and f421-r1/base.md
+   as both O and B: text merge is clean, but the driver must refuse with
+   markers preserving all three inputs.
 
 ### Conflict shapes
 
@@ -176,32 +191,40 @@ branch.
 | 8 | Same as 6 in a log of unknown direction | Merged only when the gap is the start of the section (read as newest-first) or the end (read as oldest-first). Otherwise refused: `handoff order unknown`. |
 | 9 | One side rewrites a Handoff paragraph `P`; the other adds a dated line directly above `P`, with no blank line (greenrack f40: main rewrites `P` into four paragraphs, the branch adds `2026-12-14, filed f40 …` above it) | Merged. The rewrite is taken, and `X` becomes its own paragraph, placed by date in the log's direction: here after the `2026-12-15` paragraph, at the end. The `filed f35 …` text appears once, where the person's `2d224150` has it twice. |
 | 10 | Both sides edit the same Handoff paragraph differently, or one deletes it and the other edits it | Refused: `handoff entry <date or first words> changed on both sides`. |
-| 11 | Both sides replace the whole Handoff (relais's replace convention): each deletes the base paragraphs and writes its own | The identical deletions agree, and the two new runs merge as in row 6. Both handoffs are kept, newest first (open question 6). |
+| 11 | Both sides replace the whole Handoff (relais's replace convention): each deletes the base paragraphs and writes its own | Refused in v1: `both sides replaced the handoff`. Revisited once the journal shows how often it happens. |
 | 12 | Both sides change the same section other than these two (`Notes`, `Not yet specified`, `Out of scope`, `Destination`, `Goal anchor`), the front matter, or the text above the first heading | Refused: `section <name> changed on both sides`. |
 | 13 | A heading is added, removed or renamed on both sides differently, or the result repeats a section (the `merge=union` damage) | Refused: `sections differ: <list>`. |
 | 14 | A clean text merge (relais f133 second rebase `8f585ac64..341db2783` onto `320d31fc4`; greenrack f421 second rebase onto `3adfdf7c`; `fold-f421` `d88ccc4b`) | Unchanged: git's own clean result, exit 0. |
 | 15 | CRLF on one side and LF on the other, or a file that is not UTF-8 | Refused: `line endings differ` or `not UTF-8`. |
-| 16 | The driver panics or cannot read its inputs | Exits 2 or more without writing. The wrapper (see Install) then writes the text-merge markers. |
+| 16 | The driver panics or cannot read its inputs | Exits 70 (101 on a panic) without touching `%A`. The wrapper (see Install) then runs the text merge. |
 
 ## How a refusal is reported
 
-- `%A` holds the same markers git would have written, labelled with `%X`,
-  `%S` and `%Y`, so a person resolves it the usual way.
+- `%A` holds git's conflict output, or the explicit whole-file diff3
+  conflict from step 6 when a clean text result fails semantic validation.
+  Labels are `%X`, `%S` and `%Y`, so the person can inspect all three inputs.
 - The driver exits 1. Git prints
   `CONFLICT (content): Merge conflict in <path>`, and the rebase stops as it
   does today.
-- Above that, stderr names the path and each reason, one line each, for
-  example:
-  `relais programme merge-map: docs/programmes/follow-ups/map.md: refused: entry f142-… changed on both sides`.
+- Above that, stderr names the path and each reason, one line each, with
+  the full key, at most 5 lines and then `+N more`. For example:
+  `relais programme merge-map: docs/programmes/follow-ups/map.md: refused: entry f142-example changed on both sides`.
+  The last line says what to run next:
+  `resolve the markers in <path>, then: git add <path> && git rebase --continue`.
 - Each run appends one line to relais's events journal:
   `map_merge {path, result: merged|refused|text, reasons}`. That journal
-  is the After-release measure.
+  is the After-release measure. The append is best-effort: one `O_APPEND`
+  line written before the `%A` rename, and its errors never change the
+  exit code.
 
 ## Install
 
 - **Exit contract.**
   - Exit 0 means merged; `%A` holds the result.
-  - Exit 1 means refused; `%A` holds the markers.
+  - Exit 1 means refused; `%A` holds the markers. Exit 1 is returned only
+    after the markers are fully written (temp file, then rename, as the
+    last action). Every internal error (I/O, an `Err` from `main`, a failed
+    `git merge-file`) exits 70, never 1, and leaves `%A` untouched.
   - Any other exit means the driver failed. The configured command then
     runs git's text merge, so no exit leaves `%A` without markers. This
     covers a missing binary (127), a relais too old to have the subcommand
@@ -211,39 +234,60 @@ branch.
 
   ```
   merge.programme-map.name = relais programme map
-  merge.programme-map.driver = '<relais> programme merge-map %O %A %B %P %L %S %X %Y || { rc=$?; [ $rc -ne 1 ] && git merge-file --marker-size=%L -L %X -L %S -L %Y %A %O %B; exit 1; }'
+  merge.programme-map.driver = '<relais> programme merge-map %O %A %B %P %L %S %X %Y || { rc=$?; [ $rc -eq 1 ] && exit 1; echo "relais programme merge-map: driver failed (exit $rc), text merge used; fix: relais install --git --write" >&2; git merge-file --marker-size=%L -L %X -L %S -L %Y %A %O %B; exit $?; }'
   merge.programme-map.recursive = text
   ```
 
   - `recursive = text`: in a criss-cross merge the virtual ancestor is
     built by git's text merge, so the driver only ever sees real files.
   - `<relais>` is the absolute path of the installing binary, as greengate
-    bakes its hook shims (open question 2).
+    bakes its hook shims (Decided 2), written shell-quoted. A test installs
+    from a path that contains a space.
+  - The fallback exits with `git merge-file`'s own status, so a clean text
+    merge is not reported as a conflict; only the driver's own exit 1
+    becomes git's conflict without the fallback.
 - **Where it is written.** greengate writes its keys into the clone's
   common `.git/config` (`greengate.*`) and its hooks under `.git/hooks`,
   and `amont setup` offers repo or global scope. relais's
   `install --claude` already has a plan/apply shape (`--write`, `--user`).
   This plan reuses both:
-  - `relais install --git` prints the three keys and the `.gitattributes`
-    line it would add. `--write` applies them to the clone's common config;
-    `--user` writes them to the user's global config instead. It is
-    idempotent and rewrites a key whose value differs.
+  - `relais install --git` prints the three keys as runnable `git config`
+    commands and the `.gitattributes` line it would add, ends with
+    `re-run with --write to apply`, and exits 0. `--write` applies the keys
+    to the clone's common config and idempotently adds the attributes line
+    to the current worktree's root `.gitattributes`, preserving unrelated
+    content and the explicit `merge=text` opt-out. Config installation
+    rewrites a key whose value differs, a stale path included. The
+    claim/drive self-healing path remains config-only.
   - **Self-healing.** `relais programme claim`, and the drive pass before
     it launches a ticket, run the same project-scope write when the
     repository's `.gitattributes` names `merge=programme-map` and the
     driver key is missing or stale. Every ticket session therefore has the
     driver before its first rebase, on any host relais runs on. The write
-    prints nothing when nothing changed, and one stderr line when it
-    writes.
-  - `relais doctor` reports the driver line for the current repository:
-    present, stale (another path) or missing.
+    reads the key first and skips the write when it matches; it prints
+    nothing when nothing changed, and one stderr line naming the key and the
+    config path when it writes. On a `.git/config.lock` failure it retries 3
+    times with backoff, then warns with the exact `relais install --git
+    --write` command; the write never changes the exit code of `claim` or
+    the drive pass.
+  - `relais doctor` reports the driver line for the current repository as a
+    word, never colour alone: present, stale (the other path shown) or
+    missing, then the exact fix command. It names the config scope that
+    supplies the value (the clone's overrides the user's, as in git) and
+    checks that git supports `%S %X %Y`.
   - `relais programme check` notes a repository with maps whose
     `.gitattributes` lacks the line. It is a note, not a problem, so the
-    exit code is unchanged.
+    exit code is unchanged. It prints on stderr, once per run, and stays
+    out of any JSON output.
+- **Explicit override.** Installation and automatic adoption preserve an
+  existing `docs/programmes/*/map.md merge=text` rule as an intentional
+  opt-out. Re-enabling requires explicitly changing that rule back to
+  `merge=programme-map`; a missing-line note must not recommend undoing it.
 - **The attributes line.** The line
   `docs/programmes/*/map.md merge=programme-map` lands in relais's
-  `.gitattributes` in this change. The other 15 repositories with maps get
-  it in Phase 4.
+  `.gitattributes` in this change, and in greenrack's (two of the three
+  incidents) by one PR in the same release. The other 14 repositories get
+  it when the charting skill or the fold brief next runs `relais install --git --write` there (Phase 4, Decided 3).
 
 ## Phases
 
@@ -253,25 +297,44 @@ branch.
     section and fence cutter.
   - A `## Handoff appears twice` problem in `parse_map`.
   - Unit tests for every row of the table, plus the fixtures below.
+  - Exit gate: the entry grammar run over all 47 maps at `origin/main`, and
+    over their historical merges, with zero mis-keyed or mis-dated entries;
+    the count of maps already repeating `## Handoff` is recorded first. A
+    row with no corpus case ships as refuse.
 - [ ] **Phase 2: the CLI.**
+  - Files: `crates/relais/src/cli/programme.rs` and
+    `crates/relais/src/cli/programme/`.
   - `relais programme merge-map <O> <A> <B> <P> [<L> <S> <X> <Y>]`. It runs
-    `git merge-file -p` first, writes `%A` atomically, follows the exit
-    contract and journals `map_merge`.
+    `git merge-file -p` first, journals `map_merge`, then writes `%A`
+    atomically as its last action, and follows the exit contract.
+  - A test kills the driver after the journal write: `%A` is untouched.
   - Its `--help` names the exit codes.
   - An integration test drives a real `git rebase` in a scratch repository
     with the configured command, for a merged case, a refused case and a
     missing binary.
 - [ ] **Phase 3: the install.**
-  - `relais install --git [--user] [--write]`, the self-healing write in
-    `claim` and the drive pass, the `doctor` line and the `programme check`
-    note.
+  - Files: `crates/relais/src/cli/install.rs`,
+    `crates/greenlift-programme/src/programme/claim.rs`,
+    `crates/greenlift-programme/src/programme/drive.rs`,
+    `crates/relais/src/cli/doctor.rs`, `.gitattributes`.
+  - `relais install --git [--write]`, the self-healing write in `claim` and
+    the drive pass, the `doctor` line and the `programme check` note.
+  - 20 parallel `claim` runs on one clone: all exit 0, one value written.
   - The `.gitattributes` line in relais.
   - A release note fragment (`amont changelog new`).
-- [ ] **Phase 4: the fleet.**
-  - Add the attributes line to each repository with maps.
-  - File one follow-up ticket per repository, or use one sweep (open
-    question 3).
-  - Re-run the three replays from each repository's own history.
+- [ ] **Phase 4: the other repositories.**
+  - Files: `crates/relais/src/cli/install.rs`,
+    `claude-plugin/skills/programme/SKILL.md`, and the fold brief in
+    `crates/greenlift-programme/src/programme/drive.rs`.
+  - The programme charting skill and fold instructions invoke
+    `relais install --git --write` in the map's repository before committing
+    map changes, and include any resulting `.gitattributes` change in that
+    commit. This is the authoring workflow meant by Decided 3; there is no
+    Rust map writer in `render.rs`.
+  - Verify adoption through both actual workflows in a repository without
+    attributes, repeat to verify idempotence, and run `make plugin`.
+  - Greenrack's line, by one PR in the same release as relais.
+  - Re-run the three replays from greenrack's own history.
 
 ## Verification
 
@@ -293,11 +356,12 @@ record. Phase 1 moves them to
 | `f40-r1` | greenrack | `e8972e13` | `05159bbe` | `0af238a1` | computed: `05159bbe` plus the f40 line as its own last Handoff paragraph (not `2d224150`, which duplicates `filed f35`) | 9 |
 | `f133-r2` | relais | `8f585ac64` | `320d31fc4` | `341db2783` | `git merge-file` result (clean) | 14 |
 | `f421-r2` | greenrack | `05159bbe` | `3adfdf7c` | `37c8dc8f` | `git merge-file` result (clean) | 14 |
-| `f421-union` | greenrack | as `f421-r1` | | | `merge-file --union` output, fed back as `a`: it must refuse (two `## Handoff`) | 13 |
+| `f421-union` | greenrack | `f421-r1/base.md` (as both O and B) | `f421-union/union.md` | `f421-r1/base.md` | text merge is clean; the driver must refuse (two `## Handoff`), exit 1, with a whole-file diff3 conflict preserving A, O and B; journal result `refused` | 13 |
 
 Plus synthetic cases for rows 2–5, 7, 8, 10–13, 15 and 16. Done when:
 
 - `cargo test -p greenlift-programme map_merge` passes.
+- A repository whose `.gitattributes` has `docs/programmes/*/map.md merge=text`: `relais install --git --write`, chart, fold, claim and drive, each run twice, leave that line unchanged, and `programme check` prints no missing-line note.
 - The rebase integration test shows the three outcomes: merged and exit 0;
   refused with markers in the file and exit 1; missing binary with markers
   and the rebase stopped.
@@ -312,8 +376,15 @@ Plus synthetic cases for rows 2–5, 7, 8, 10–13, 15 and 16. Done when:
   text counts, and the refusal reasons. If refusals of row 10 or 12 make up
   most of the stops, the next change is in how sessions write the map, not
   in the driver.
-- Rollback: delete the `.gitattributes` line. Git falls back to the text
-  merge.
+- Silent-loss check: after each `merged` result, `programme check` is clean
+  and no base entry is missing.
+- Weekly count of rebases that stopped on a map, against 3 this week.
+- Rollback: replace the attributes line with
+  `docs/programmes/*/map.md merge=text` and commit it. This explicitly
+  selects git's text driver and prevents automatic adoption from restoring
+  programme-map. Verify that chart, fold, claim and drive preserve this
+  override across repeated runs. Roll back on any one silent loss, or when
+  refusals exceed 50% of runs in 14 days.
 
 ## Decided questions
 
@@ -326,17 +397,19 @@ Say a number to reopen.
 2. **The relais path: absolute**, as greengate's shims do, with `doctor`
    reporting a stale one. A PATH lookup would fail in a GUI git client, and
    the wrapper's text fallback would hide it.
-3. **The other 15 repositories: `relais programme` adds the line** when it
-   charts or folds a map. No per-repository tickets and no fleet sweep: a map
-   that is never written again never conflicts.
+3. **The other 15 repositories: the charting skill and the fold brief add the line** (by running `relais install --git --write`) when they chart or fold a map, and greenrack gets it by one PR in the same
+   release. No other tickets and no fleet sweep: a map that is never written
+   again never conflicts. The architect preferred one explicit sweep, so
+   that no fold commit edits `.gitattributes`; kept by the agent because the
+   line is static and the driver's own `programme check` notes a missing one.
 4. **Text merge first.** git's clean result is kept whenever there is one
    (row 14); the driver acts only where git would stop.
 5. **`git merge` swapping A and B: accepted.** Rebase is the workflow; no
    rebase detection.
-6. **Two replaced Handoffs: keep both, newest first.** Nothing is lost, and a
-   reader drops the stale paragraph at the next fold. worktree-task's
-   "replace the `## Handoff` section" is read as one side's edit, not a rule
-   the merge must enforce.
+6. **Two replaced Handoffs: refused in v1** (revised 2026-12-18 by the agent
+   after the panel's PO review, over "keep both"). Keeping both leaves a stale
+   Handoff with nothing to flag it; a refusal costs one manual resolution.
+   Revisited once the journal shows how often it happens.
 7. **The row 9 blank line: accepted.**
 8. **greenrack text in relais: kept as is.** Checked 2026-12-18:
    `fredericrous/relais` and `greenharness/greenrack` are both PUBLIC, so the
@@ -353,3 +426,12 @@ Say a number to reopen.
   claims to handle.
 - The self-healing config write from `claim` and the drive pass was not
   probed, including parallel launches racing on `.git/config.lock`.
+
+## Full reviews (reference)
+
+- Round 1, all approve-with-changes: architect (25k, 20 s), lang:rust (24k, 26 s), backend (27k, 30 s), po (23k, 22 s), tui (24k, 28 s), unix (25k, 34 s). Conflicting positions decided by the agent on the person's standing instruction: Decided 3 kept (auto-add) with greenrack's PR added, over the architect's explicit sweep; Decided 6 revised to refuse, the PO's position. Rejected: backend#6 and po#5 (merge Phase 1 and 2, separate the self-heal phase): the Phase 1 corpus gate must pass first, and the self-heal is best-effort.
+- Round 2, backend approve-with-changes (34k, 27 s), mediums carried.
+- Codex (high effort), approve-with-changes, three highs applied: markers for a semantic refusal after a clean text merge (probed on the f421 fixtures), rollback by an explicit `merge=text` line, Phase 4 through `relais install --git --write` called from the charting skill and fold brief (no Rust map writer exists). Backend re-ran twice; its blocker (no test for the opt-out) fixed.
+- Carried into implementation: row 11 in the After-release rule; the `programme check` note must skip an explicit `merge=text` opt-out; the refusal's next line names rebase, merge or cherry-pick; Decided 3 says 14 repositories; the stale "Not verified yet" line on the claim race.
+
+<!-- panel: repos=relais adds=contract reviewers=backend,lang:rust,architect,po,tui,unix,codex body-sha=24ffea9c5793 -->
