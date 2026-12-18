@@ -605,7 +605,7 @@ fn run(
     if target.release(session_id, now_unix()) {
         eprintln!("relais: released leftover claim {session_id}");
     }
-    print_end(&target.ending(session_id), format, ended.exit, ending)
+    print_end(&target.ending(session_id), format, ended.exit, ending, None)
 }
 
 /// `ending`, without its report when the session exited non-zero: such a
@@ -1044,33 +1044,89 @@ pub(super) struct Ending<'a> {
     pub(super) driver: &'a str,
 }
 
+/// The verb name in a wait's `--json` object.
+pub(super) const WAIT_VERB: &str = "relais programme wait";
+
+/// What a wait measured, for the contract's `--json` object (ADR-0114).
+pub(super) struct WaitStats {
+    pub(super) elapsed_s: u64,
+    pub(super) cap_s: u64,
+    pub(super) polls: u64,
+}
+
+/// A `programme wait`'s verdict on an ended session, as the contract's
+/// exits: a HELD report is bad (10), a session with no report is blocked (11).
+fn wait_outcome(ending: &session::SessionResult) -> CliOutcome {
+    match &ending.report {
+        Some(report) if report.kind == session::ReportKind::Held => CliOutcome::WaitBad,
+        Some(_) => CliOutcome::Accepted,
+        None => CliOutcome::WaitBlocked,
+    }
+}
+
 /// Prints the session's end on stdout, and on stderr what to do when it
 /// left no report.
 /// `launch` and `wait` both end here; `exit` is `None` when the session was
-/// not this process's child.
+/// not this process's child. With `wait`, the exits are the wait contract's
+/// and `--json` is its object, the session's own data under `detail`.
 pub(super) fn print_end(
     who: &Ending<'_>,
     format: Format,
     exit: Option<i32>,
     ending: session::SessionResult,
+    wait: Option<&WaitStats>,
 ) -> Result<CliOutcome, CliError> {
     let (slug, id, session_id) = (who.slug, who.id, who.session);
+    let outcome = match wait {
+        Some(_) => wait_outcome(&ending),
+        None if ending.report.is_some() => CliOutcome::Accepted,
+        None => CliOutcome::Failed,
+    };
     match format {
         Format::Json => {
             let report = ending
                 .report
                 .as_ref()
                 .map(|report| json!({"kind": report.kind.as_str(), "text": report.text}));
-            let line = json!({
-                "repo": who.repo,
-                "slug": slug,
-                "ticket": id,
-                "session": session_id,
-                "driver": who.driver,
-                "exit": exit,
-                "report": report,
-                "result": ending.result,
-            });
+            let line = match wait {
+                None => json!({
+                    "repo": who.repo,
+                    "slug": slug,
+                    "ticket": id,
+                    "session": session_id,
+                    "driver": who.driver,
+                    "exit": exit,
+                    "report": report,
+                    "result": ending.result,
+                }),
+                Some(stats) => {
+                    let code = crate::cli::outcome::exit_code(&outcome);
+                    let state = match code {
+                        0 => "ok",
+                        10 => "bad",
+                        _ => "blocked",
+                    };
+                    json!({
+                        "verb": WAIT_VERB,
+                        "target": format!("{slug}/{id}"),
+                        "state": state,
+                        "exit": code,
+                        "elapsed_s": stats.elapsed_s,
+                        "cap_s": stats.cap_s,
+                        "polls": stats.polls,
+                        "detail": {
+                            "repo": who.repo,
+                            "slug": slug,
+                            "ticket": id,
+                            "session": session_id,
+                            "driver": who.driver,
+                            "session_exit": exit,
+                            "report": report,
+                            "result": ending.result,
+                        },
+                    })
+                }
+            };
             print_stdout(&format!("{line}\n"))?;
         }
         Format::Text => {
@@ -1085,7 +1141,7 @@ pub(super) fn print_end(
         }
     }
     if ending.report.is_some() {
-        return Ok(CliOutcome::Accepted);
+        return Ok(outcome);
     }
     let why = ending.problem.unwrap_or_else(|| match exit {
         Some(exit) => format!("the session exited {exit}"),
@@ -1099,7 +1155,7 @@ pub(super) fn print_end(
     eprintln!(
         "next: check the branch prog/{slug}/{id} and its PR before the ticket is claimed again"
     );
-    Ok(CliOutcome::Failed)
+    Ok(outcome)
 }
 
 /// What the handover's previous holder says.
@@ -1123,6 +1179,25 @@ fn previous_holder(from: Option<&claim::Holder>, driver: &str) -> Previous {
 
 #[cfg(test)]
 mod tests {
+    fn ending(kind: Option<session::ReportKind>) -> session::SessionResult {
+        session::SessionResult {
+            result: None,
+            report: kind.map(|kind| session::Report {
+                kind,
+                text: "x".into(),
+            }),
+            problem: None,
+        }
+    }
+
+    #[test]
+    fn done_is_0_held_is_10_and_no_report_is_11() {
+        use crate::cli::outcome::exit_code;
+        let code = |kind| exit_code(&wait_outcome(&ending(kind)));
+        assert_eq!(code(Some(session::ReportKind::Done)), 0);
+        assert_eq!(code(Some(session::ReportKind::Held)), 10);
+        assert_eq!(code(None), 11);
+    }
 
     #[test]
     fn a_missing_herdr_is_logged_and_the_launch_goes_on() {

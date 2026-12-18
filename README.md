@@ -86,6 +86,8 @@ split wherever a caller has to act differently.
 | 20 | `learn cycle`: another cycle holds the Training lease (its pid and start time are named); nothing was queued and no row was written |
 | 21 | relais's own storage is full and the run could not be recorded (one stderr line names the volume); `relais resume <run>` reconciles from the last durable ledger state |
 
+`relais programme wait <slug> <id> [--wait SECONDS]` has its own codes (ADR-0114, the wait contract): 0 DONE, 10 HELD, 11 the session ended with no report or its launch became unreadable after a first read, 75 still running at the cap (`--wait`, default 540, at most 570; `rerun: <command>` is the last stderr line), 3 no launch record, 1 launch unreadable, 2 usage, 130 and 143 stopped by a signal (the session keeps running).
+
 `relais native review-outcome [--ledger <path>] [--plan-root <dir>] [--dry-run]`
 ingests greenbelay's plan-review outcomes ledger (default
 `$CLAUDE_CONFIG_DIR/greenbelay/plan-review/outcomes.jsonl`, `~/.claude` when
