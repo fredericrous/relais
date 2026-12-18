@@ -20,3 +20,7 @@ f117 added the `charter_tickets` key and the drive tripwire. An older relais rea
 ## Answer looks like
 
 Each map's front matter gains `charter_tickets = <count at approval>` (25 and 23), `relais programme check` exits 0 on both, and a `relais programme drive --dry-run` on each reports no tripwire (34 and 31 are under 50 and 46).
+
+## Handoff
+
+held: f117 (858d220ad) is in no release. The newest tag, v0.111.0, predates it, and the installed relais 0.111.0 rejects `charter_tickets` as an unknown frontmatter key (`relais programme check` exits 2 on a map carrying it). Writing the key now would make both approved maps invalid for the tick that drives them. Resume once a release containing 858d220ad is installed on the tick machine; the counts stay 25 (fleet-orchestrator) and 23 (relais-modularise).
