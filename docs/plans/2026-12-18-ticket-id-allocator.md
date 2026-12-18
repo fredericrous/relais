@@ -23,13 +23,13 @@ One create-only push per id; CI matches each new ticket to its ref.
  session (any node)                 forge (origin)
  ──────────────────                 ──────────────
  relais programme new-ticket follow-ups --name "…"
-   draw amber-otter ─create-only─▶  refs/relais/ids/
+   draw amber-otter ─create-only─▶  refs/programmes/ids/
         ▲  lease reject ◀─────────    follow-ups/amber-otter
         └─ redraw                     (one per id, never deleted)
         (other reject → exit 1; no connection → exit 23)
    write docs/programmes/follow-ups/amber-otter-<name>.md
    print amber-otter <path>
-                                    PR ─ CI fetches refs/relais/ids/*
+                                    PR ─ CI fetches refs/programmes/ids/*
                                     check: new ticket ⇔ its ref's stem
  relais programme claim follow-ups amber-otter  → the one stem
 ```
@@ -96,11 +96,11 @@ duplicate cannot reach main even when two PRs each pass alone.
 | d. provisional id, final at merge | yes | yes | works | yes | every `blocked_by`, branch and claim is rewritten at merge; the tick, claims and the board key on the stem, so a moving id breaks them all |
 
 **Chosen: c + b.** The id is a random word pair, `<adjective>-<noun>`. Its reservation is an
-atomic forge ref, `refs/relais/ids/<slug>/<id>`.
+atomic forge ref, `refs/programmes/ids/<slug>/<id>`.
 - The words give the person a short id they can type and say. They also make a clash rare,
   so the create almost never retries.
 - **The create.** The verb runs
-  `git push --porcelain --force-with-lease=refs/relais/ids/<slug>/<id>: origin <commit>:refs/relais/ids/<slug>/<id>`.
+  `git push --porcelain --force-with-lease=refs/programmes/ids/<slug>/<id>: origin <commit>:refs/programmes/ids/<slug>/<id>`.
   The empty expected value means "create only".
   - The verb parses the porcelain per-ref status line, with `LC_ALL=C`. Only "stale info", "already exists", "failed to update ref" or "cannot lock ref" (the server-side race loser) mean the id is taken, and only then does it redraw.
   - Any other reject (a hook refusal, auth, a protected namespace) exits 1 with git's reason
@@ -120,7 +120,7 @@ atomic forge ref, `refs/relais/ids/<slug>/<id>`.
   `origin/main` nor any remote branch. `relais programme ids <slug>` lists it as expired.
 - Its id is never handed out again, because the ref still exists and the create is refused.
   Then the verb draws new words.
-- A ref is a few hundred bytes. With 500 x 500 = 250,000 pairs per slug, a draw collides with probability n/250,000 (0.4% at n=1,000). CI fetches only the `refs/relais/ids/&lt;slug&gt;/*` of the slugs the PR touches, so the ref advertisement does not grow with every map.
+- A ref is a few hundred bytes. With 500 x 500 = 250,000 pairs per slug, a draw collides with probability n/250,000 (0.4% at n=1,000). CI fetches only the `refs/programmes/ids/&lt;slug&gt;/*` of the slugs the PR touches, so the ref advertisement does not grow with every map.
 
 **Merge race (behaviour 4): made unreachable, not re-checked at merge.**
 - `relais programme check --with-ref origin/main` (CI) requires each ticket added since the
@@ -209,9 +209,9 @@ ref, and the old ref stays as an expired tombstone. No force push exists anywher
      both the checker and `scripts/check-programmes.sh` must reject it.
    - With `--with-ref`, it adds `numbered id <id> added after the allocator; rename it with
      relais programme rename-ticket` for a numbered ticket added since the merge-base.
-   - Its default fetch also fetches `+refs/relais/ids/*:refs/relais/ids/*`, so the local check
+   - Its default fetch also fetches `+refs/programmes/ids/*:refs/programmes/ids/*`, so the local check
      that worktree-task runs sees the refs.
-   - Without the refs fetched (`--no-fetch`, offline), the ref checks print `unverified: id refs not fetched; run git fetch origin '+refs/relais/ids/*:refs/relais/ids/*'` once on stderr. They are never reported as passing. Locally this exits 0 with that warning. With `--with-ref` it exits 23 only once PR 4 turns enforcement on; before that it warns and exits 0.
+   - Without the refs fetched (`--no-fetch`, offline), the ref checks print `unverified: id refs not fetched; run git fetch origin '+refs/programmes/ids/*:refs/programmes/ids/*'` once on stderr. They are never reported as passing. Locally this exits 0 with that warning. With `--with-ref` it exits 23 only once PR 4 turns enforcement on; before that it warns and exits 0.
    - Every check message names the file path and the exact command, with slug and stem filled in.
 6. **CI** (its own last PR, merged only after the relais release, the plugin refresh and the worktree-task text are live; until then the ref checks warn as `unverified`): the `programmes` job checks out with `fetch-depth: 0` (it uses depth 1 today, so
    no merge-base exists), fetches the refs and runs `scripts/check-programmes.sh` with
@@ -250,7 +250,7 @@ rename-ticket, ids and forge-unreachable. The exact files are named in Phase 1 a
 ## Phases
 
 - [ ] Phase 0: probe. Also run the same create-only push twice against a Forgejo remote behind mTLS (homelab); if it fails, scope the filing text to GitHub repos. In the task worktree, run the create-only push of a throwaway
-  `refs/relais/ids/_probe/<random>` to origin twice. The first must be `*` (new) and the second
+  `refs/programmes/ids/_probe/<random>` to origin twice. The first must be `*` (new) and the second
   a lease reject. Leave the `_probe` ref in place (the one exception to "never deleted"; a delete may be refused). Confirm that greengate's pre-push neither runs the gate
   suite on a push without a branch nor refuses it. If it refuses, stop and file a greengate
   ticket (a push carrying only `refs/relais/` refs skips the gates), and hold this plan.
@@ -344,6 +344,12 @@ The follow-up ticket decides which to rename and which to close.
 - Renaming or closing the colliding open PRs (a follow-up ticket does it).
 - The CI check in repositories other than relais, and greenbelay's hint text.
 - Changing legacy numbered tickets already on main.
+
+## Decision log
+
+- 2026-12-18, Phase 0: greenbelay's push guard refuses a session `git push` to a ref that is neither a branch nor a tag (`greenbelay-guard/src/push_target.rs:300-308`), so the probe could not run; nothing was pushed. The person chose:
+  - the namespace is `refs/programmes/ids/<slug>/<pair>`, not `refs/programmes/ids/`: it names the concept and survives the relais → greenlift rename. The decisions ADR records this as an exception to ADR-0076's tool-named rule. Every `refs/relais/ids` the review saw now reads `refs/programmes/ids`;
+  - greenbelay first: one greenbelay PR and release, in which a push whose every destination is under `refs/programmes/ids/` and whose source is a parentless empty-tree commit is judged a reservation and needs no implementation review. The relais code and its tests (local bare repos) go ahead meanwhile. The live probe, the skills PR and the enforcement PR wait for that release. greengate's pre-push behaviour on such a push is checked in the same probe.
 
 ## Code review
 
