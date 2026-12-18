@@ -1205,6 +1205,7 @@ mod tests {
     fn machine_for(repo: &RepoPolicy) -> MachineSettings {
         let mut machine = MachineSettings {
             fingerprint: Default::default(),
+            drive: Default::default(),
             holdouts: Default::default(),
             workspace: Default::default(),
             resources: Default::default(),
@@ -1573,6 +1574,7 @@ mod tests {
         let repo = repo_policy();
         let machine = MachineSettings {
             fingerprint: Default::default(),
+            drive: Default::default(),
             holdouts: Default::default(),
             workspace: Default::default(),
             resources: Default::default(),
@@ -2169,6 +2171,7 @@ mod tests {
         let repo = repo_policy();
         let machine = MachineSettings {
             fingerprint: Default::default(),
+            drive: Default::default(),
             holdouts: Default::default(),
             workspace: Default::default(),
             resources: Default::default(),

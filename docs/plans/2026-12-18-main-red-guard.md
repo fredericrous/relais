@@ -281,7 +281,7 @@ follow-up ticket, filed in Phase 5.
   - recorded `gh` JSON of runs 50151965297 and 50294031023 parses into
     `RunJobs { id, attempt, sha, jobs: [{ name, conclusion, steps }] }`,
     with a null `conclusion` and an empty `steps` read as not failed.
-- [ ] Phase 2 — Ticket key and kill switch (an older relais reports
+- [x] Phase 2 — Ticket key and kill switch (an older relais reports
   `repairs_main` as an unknown key and drops that one ticket, not the map;
   the tick and the filing run use the same binary, so this ships as one
   release):
@@ -361,6 +361,10 @@ follow-up ticket, filed in Phase 5.
 - 2026-12-18 — `next-id` is a verb, not brief prose. The f217 to f221
   collisions came from models numbering from main alone. A verb that also
   reads open PRs' files makes it mechanical.
+- 2026-12-18 — `install/mod.rs` has no env listing (it only asserts skill
+  phrases), so Phase 2 names `RELAIS_MAIN_RED_GUARD=off` in the
+  `programme drive` help, and Phase 5 adds it to the skill and its phrase
+  test.
 
 ## Measure and rollback
 

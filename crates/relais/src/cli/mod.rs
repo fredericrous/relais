@@ -1054,6 +1054,11 @@ pub(crate) enum ProgrammeCommand {
     /// no free slot does nothing. `--all` runs every eligible map under the
     /// root in the tick's order. Exit 0 for a pass or a refusal, 1 when a
     /// pass failed, 2 on a usage error.
+    ///
+    /// While main's CI is red the pass launches no ticket except one with
+    /// `repairs_main = true`. `RELAIS_MAIN_RED_GUARD=off` is the kill switch
+    /// for this main-red guard (machine.toml `[drive] main_red_guard = false`
+    /// does the same).
     Drive {
         /// The programme's slug (or `--all`)
         #[arg(required_unless_present = "all", value_parser = programme_slug)]

@@ -292,6 +292,7 @@ pub fn parse_ticket(id: &str, text: &str) -> (Option<Ticket>, Vec<Problem>) {
             "budget_downshift",
             "serves",
             "invariant",
+            "repairs_main",
         ]
         .contains(&key.as_str())
         {
@@ -361,6 +362,15 @@ pub fn parse_ticket(id: &str, text: &str) -> (Option<Ticket>, Vec<Problem>) {
             "`invariant` must be a string",
         )),
     };
+    let repairs_main = match table.get("repairs_main") {
+        None => Ok(false),
+        Some(toml::Value::Boolean(flag)) => Ok(*flag),
+        Some(_) => Err(problem(
+            &file,
+            key_line("repairs_main"),
+            "`repairs_main` must be a boolean",
+        )),
+    };
     let kind = kind.map_err(|found| problems.push(found)).ok();
     let mode = mode.map_err(|found| problems.push(found)).ok();
     let status = status.map_err(|found| problems.push(found)).ok();
@@ -374,6 +384,10 @@ pub fn parse_ticket(id: &str, text: &str) -> (Option<Ticket>, Vec<Problem>) {
         .map_err(|found| problems.push(found))
         .ok()
         .flatten();
+    let repairs_main = repairs_main
+        .map_err(|found| problems.push(found))
+        .ok()
+        .unwrap_or(false);
     let due = match (table.get("due"), kind) {
         (Some(raw_due), Some(TicketType::Task)) => parse_due(raw_due)
             .map_err(|message| problems.push(problem(&file, key_line("due"), message)))
@@ -453,6 +467,7 @@ pub fn parse_ticket(id: &str, text: &str) -> (Option<Ticket>, Vec<Problem>) {
         serves,
         serves_line: key_line("serves"),
         invariant,
+        repairs_main,
         overrides,
     };
     (Some(ticket), problems)
@@ -1369,6 +1384,11 @@ mod tests {
             ("serves = \"G1\"", 5, "`serves` must be an array of strings"),
             ("serves = [1]", 5, "`serves` must be an array of strings"),
             ("invariant = 1", 5, "`invariant` must be a string"),
+            (
+                "repairs_main = \"yes\"",
+                5,
+                "`repairs_main` must be a boolean",
+            ),
         ] {
             let (_, problems) = parse_ticket(
                 "A",
@@ -1380,6 +1400,19 @@ mod tests {
                 .collect();
             assert_eq!(found, [(line, message)], "{extra}");
         }
+    }
+
+    #[test]
+    fn repairs_main_is_read_and_defaults_to_false() {
+        let (ticket, problems) = parse_ticket(
+            "A",
+            &TICKET.replace("blocked_by", "repairs_main = true\nblocked_by"),
+        );
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(ticket.unwrap().repairs_main);
+        let (plain, problems) = parse_ticket("A", TICKET);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(!plain.unwrap().repairs_main);
     }
 
     #[test]

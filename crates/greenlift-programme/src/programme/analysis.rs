@@ -730,6 +730,7 @@ mod tests {
             serves: None,
             serves_line: 9,
             invariant: None,
+            repairs_main: false,
             overrides: Default::default(),
         }
     }

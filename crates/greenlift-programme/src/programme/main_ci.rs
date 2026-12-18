@@ -5,6 +5,62 @@
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
+/// The environment variable that overrides the main-red guard.
+pub const GUARD_ENV: &str = "RELAIS_MAIN_RED_GUARD";
+
+/// Where the guard's setting came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuardSource {
+    Env,
+    MachineToml,
+    Default,
+}
+
+/// Whether the main-red guard is on, where that came from, and a warning
+/// when the environment value was not understood.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuardSetting {
+    pub on: bool,
+    pub source: GuardSource,
+    pub warning: Option<String>,
+}
+
+/// Resolve the guard: `RELAIS_MAIN_RED_GUARD`, then machine.toml
+/// `[drive] main_red_guard`, then on. An empty value is unset; an
+/// unrecognised one leaves the lower sources in charge and warns.
+pub fn guard_setting(env: &dyn Fn(&str) -> Option<String>, machine: Option<bool>) -> GuardSetting {
+    let lower = |warning: Option<String>| match machine {
+        Some(on) => GuardSetting {
+            on,
+            source: GuardSource::MachineToml,
+            warning,
+        },
+        None => GuardSetting {
+            on: true,
+            source: GuardSource::Default,
+            warning,
+        },
+    };
+    let raw = env(GUARD_ENV).unwrap_or_default();
+    let word = raw.trim().to_ascii_lowercase();
+    match word.as_str() {
+        "" => lower(None),
+        "off" | "0" | "false" => GuardSetting {
+            on: false,
+            source: GuardSource::Env,
+            warning: None,
+        },
+        "on" | "1" | "true" => GuardSetting {
+            on: true,
+            source: GuardSource::Env,
+            warning: None,
+        },
+        _ => lower(Some(format!(
+            "{GUARD_ENV}={raw:?} is not recognised; use off, 0, false, on, 1 or true"
+        ))),
+    }
+}
+
 /// How many earlier runs a failure streak is walked back through.
 const STREAK_WALK_BACK: usize = 10;
 
@@ -397,6 +453,50 @@ mod tests {
         assert!(!jobs[0].failed());
         assert!(!job("j", Some("failure"), 0).failed());
         assert!(!job("j", Some("timed_out"), 2).failed());
+    }
+
+    fn env_of(value: Option<&'static str>) -> impl Fn(&str) -> Option<String> {
+        move |name| {
+            assert_eq!(name, GUARD_ENV);
+            value.map(str::to_string)
+        }
+    }
+
+    #[test]
+    fn guard_env_off_beats_machine_on() {
+        for word in ["off", "OFF", "0", "False"] {
+            let got = guard_setting(&env_of(Some(word)), Some(true));
+            assert!(!got.on, "{word}");
+            assert_eq!(got.source, GuardSource::Env);
+            assert_eq!(got.warning, None);
+        }
+        let got = guard_setting(&env_of(Some("On")), Some(false));
+        assert!(got.on);
+        assert_eq!(got.source, GuardSource::Env);
+    }
+
+    #[test]
+    fn guard_defaults_on_and_machine_false_turns_it_off() {
+        let got = guard_setting(&env_of(None), None);
+        assert_eq!((got.on, got.source), (true, GuardSource::Default));
+        let got = guard_setting(&env_of(None), Some(false));
+        assert_eq!((got.on, got.source), (false, GuardSource::MachineToml));
+    }
+
+    #[test]
+    fn guard_empty_env_is_unset_and_unknown_warns() {
+        let got = guard_setting(&env_of(Some("")), Some(false));
+        assert_eq!((got.on, got.source), (false, GuardSource::MachineToml));
+        assert_eq!(got.warning, None);
+        let got = guard_setting(&env_of(Some("maybe")), None);
+        assert_eq!((got.on, got.source), (true, GuardSource::Default));
+        assert!(got
+            .warning
+            .unwrap()
+            .contains("off, 0, false, on, 1 or true"));
+        let got = guard_setting(&env_of(Some("maybe")), Some(false));
+        assert_eq!((got.on, got.source), (false, GuardSource::MachineToml));
+        assert!(got.warning.is_some());
     }
 
     #[test]
