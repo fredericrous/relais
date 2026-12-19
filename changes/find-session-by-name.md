@@ -1,1 +1,0 @@
-Each session state line now carries the session's name, and `relais find-session <name> [--json]` finds a session by it, an ended one included (tab-separated name, session id, state and, for an ended session, its end time; exit 10 on no match). A session that ended before this release carries no name and is not found.
