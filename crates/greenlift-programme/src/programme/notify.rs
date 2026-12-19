@@ -185,13 +185,21 @@ pub fn page_of(event: &Value, now: DateTime<Utc>) -> Option<Page> {
             let programme = field("programme")?;
             let ticket = field("ticket")?;
             let title = field("title").unwrap_or_else(|| ticket.clone());
-            let why =
-                field("reason").unwrap_or_else(|| "Its model run could not settle it.".into());
+            let reason = field("reason");
+            let why = reason
+                .clone()
+                .unwrap_or_else(|| "Its model run could not settle it.".into());
             let mut text = format!("HELD {programme}/{ticket} - {title}\n{why}");
             if let Some(event) = field("event") {
                 text.push_str(&format!("\nclaude --resume {event}"));
             }
-            (format!("ticket_held {programme}/{ticket} {day}"), text)
+            // A hold with its own reason (a dirty worktree) is not the day's
+            // model-run hold: it keeps its own page.
+            let identity = match reason {
+                Some(reason) => format!("ticket_held {programme}/{ticket} {day} {reason}"),
+                None => format!("ticket_held {programme}/{ticket} {day}"),
+            };
+            (identity, text)
         }
         // A fold judged a ticket to contradict the map's goal anchor (f116).
         "drift_contradicts" => drift_page(event, &day)?,
@@ -687,6 +695,22 @@ add a pause to docs/programmes/p/map.md, then remove it\nclaude --resume r1"
         assert_eq!(
             page.text,
             "HELD p/t1 - A title\nIts model run could not settle it.\nclaude --resume s-1"
+        );
+    }
+
+    #[test]
+    fn a_dirty_worktree_hold_pages_its_reason_apart_from_the_model_run_hold() {
+        let plain = held("2026-12-08T10:00:00+00:00", "t1", "s-1");
+        let mut dirty = held("2026-12-08T11:00:00+00:00", "t1", "s-1");
+        dirty["reason"] = json!("HELD dirty worktree /w: 2 files");
+        let (plain, dirty) = (
+            page_of(&plain, now()).expect("plain"),
+            page_of(&dirty, now()).expect("dirty"),
+        );
+        assert_ne!(plain.identity, dirty.identity);
+        assert_eq!(
+            dirty.text,
+            "HELD p/t1 - A title\nHELD dirty worktree /w: 2 files\nclaude --resume s-1"
         );
     }
 
