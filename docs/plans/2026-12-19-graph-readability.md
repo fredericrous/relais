@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f218-graph-readability
 repos: [relais]
 adrs: []
@@ -54,6 +54,7 @@ on, and the ticket requires a map with no isolated tickets to print as before.
   body rows before the layout and the minimap check; at 9 rows the legend takes
   the row, and the minimap threshold (10 rows) is measured on the body rows left after the legend, so a split frame shows the minimap from height 11.
 - Without a split the frame is byte-identical to today's.
+- A ready ticket of the unlinked group is not the one the window follows, so the first screen shows the chains.
 - Titles stay cut at the 24-cell node, and the legend does not say otherwise.
 - Non-goal: no hidden-columns cue in this change.
 - Frame height is the existing `--height`, `LINES`, terminal size, default order; the test sets it explicitly. A closed pipe on `--once` is as today.
@@ -73,7 +74,7 @@ Isolated tickets (t05..) leave the chain's column and form their own group.
 
 ## Phases
 
-- [ ] Phase 1 — layout, legend and ticket resolution: `crates/greenlift-programme/src/programme/graph.rs`, `docs/programmes/follow-ups/f218-graph-readability.md`
+- [x] Phase 1 — layout, legend and ticket resolution: `crates/greenlift-programme/src/programme/graph.rs`, `docs/programmes/follow-ups/f218-graph-readability.md`
 
 ## Verification
 
@@ -85,9 +86,26 @@ Frame tests, input → expected → actual:
 - Heights 8, 9 and 10 with a split: legend absent at 8, present at 9 and 10; with a split the minimap is absent at 10 and present at 11; an unsplit frame keeps it at 10.
 - `--once` piped to `cat` with no height set: legend present (default rows), and the test asserts the default row count is at least `LEGEND_MIN_HEIGHT`.
 - The legend method is tested on both `GlyphSet` variants: the ascii one is `is_ascii()`, both name every drawn state glyph.
-- `--ascii` with a split is pure ASCII; every line fits 40 and 80 columns; at about 30 the depth, blocks and unlinked clauses stay and the glyph list drops first, whole items only.
+- `--ascii` with a split is pure ASCII; every line fits 40 and 80 columns; at 40 the depth and unlinked clauses stay and at 30 the depth clause, the glyph list dropping first, whole items only.
 - A ticket with only an outside blocker is isolated and keeps its mark.
 - A scrolled frame with the isolated group off-screen: edge summary and minimap count it.
 - `relais programme graph docs/programmes/phase8-learner --once --ascii` before and after, recorded in the plan: after = chain columns first, isolated tickets in trailing columns, one legend line, pure ASCII, within the width; an unsplit map diffs empty.
 
-<!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=9ae2f8b38eac -->
+## Outcome
+
+Observed (`relais programme graph docs/programmes/phase8-learner --once --ascii`):
+before, the chain t01..t04 shared rows with t02..t17 in column 0 and no legend
+(17 rows of nodes, `v2 2 cols >>`); after, the first screen shows the chain
+t01 -+- t03 / t04 and the 13 isolated tickets sit in trailing columns
+(`+1 ~1 v12 3 cols >>`), pure ASCII, with one `legend:` line. Frame tests: split
+map, all-connected and all-isolated unchanged (frames captured from the
+pre-change code and compared with trailing padding trimmed), heights 8..11,
+widths 40..129 in both glyph sets, wrap and fold inside the group, scrolled
+frame counts, window follow; `cargo test -p greenlift-programme` passes.
+
+## Implementation review
+
+- implementation-review: approve-with-changes; plan ticked, default-height test, chain-order test, scrolled-frame test, legend wording fixed; trimmed compare deliberate: lines are padded to the pane width.
+- backend, lang:rust, tui: approve-with-changes; chain test, one `split_of`, ready isolated ticket not followed, legend order fixed; legend wording kept deliberate: terse by design.
+
+<!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=09067847de7b -->
