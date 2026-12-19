@@ -1,0 +1,45 @@
++++
+type = "task"
+mode = "afk"
+status = "open"
+blocked_by = []
+repos = ["relais"]
++++
+# A moving host-slot wait does not consume the run's total
+
+## Question
+
+Decided by the person on 2026-12-19: a run's budget is not consumed while it
+waits for a host slot. Today ADR-0015 rule 2 charges the admission overrun
+(host-slot wait past `admission_wait_seconds` while the line still moves) to
+`total`, so a long queue starves the work that follows. Run
+`run-662fa5f6cfdf4-1831c` (relais-fabric) queued behind about 13 runs during
+verification and ended `budget_exhausted (total)` while `cargo test` was still
+compiling, with no failure; its log reads "charged to the total only". The
+person reports this happens often.
+
+Change it so the overrun extends the total instead of using it: in
+`crates/greenlift-policy/src/policy/budgets.rs`, `total_remaining` (and every
+reader of the total) allows `limits.total + admission_overrun`. The stall rule
+(ADR-0015 rule 1) still ends a wait whose line stops moving, so no wait is
+unbounded. Amend ADR-0015 (rule 2, its consequences "up to the total", and the
+`admission_overrun` decision text in `greenlift-verify/src/verify/heavy.rs`),
+rewrite the tests that pin the old rule
+(`a_moving_host_slot_wait_outlives_the_admission_budget_without_exhausting_it`,
+`the_total_still_ends_a_moving_host_slot_wait`), and add a changelog fragment.
+
+## Look at
+
+- `crates/greenlift-policy/src/policy/budgets.rs`: `charge_wait`, `overrun`,
+  `total_remaining`, `exhausted`, and the tests near line 1115.
+- `crates/greenlift-verify/src/verify/heavy.rs` around line 1808 and its tests
+  at 2101 and 2457.
+- `.adr/records/0015-a-moving-host-slot-line-outlives-the-admission-budget.md`.
+
+## Answer looks like
+
+A merged PR where a scripted-clock test shows a moving host-slot wait of any
+length leaves `total_remaining` and `work_remaining` untouched, a stalled line
+still ends `blocked (admission_wait_exhausted)`, ADR-0015 is amended with the
+person's decision, and the `admission_overrun` decision no longer says
+"charged to the total only".
