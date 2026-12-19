@@ -2,7 +2,7 @@
 type = "grilling"
 mode = "hitl"
 status = "open"
-blocked_by = ["t02-remote-launcher", "t09-sandbox-floor", "t10-pod-denial-signals"]
+blocked_by = ["t02-remote-launcher", "t09-sandbox-floor", "t10-pod-denial-signals", "t51-actor-denials-from-gateway-log"]
 repos = ["relais", "homelab"]
 +++
 # How the sandbox policy adapts from denials by itself
@@ -19,12 +19,14 @@ The old loop was manual (#164, #170: people edited rules after reading denials).
   enforcing namespaces one by one on 2026-11-11. `amont-gates` is cleared but
   not enforced yet. Until it is, the loop would read no denials.
 - t26 item 3 amended t09's floor: detached pods may reach the apiserver.
+- t46 (2026-12-19): in an actor the floor is the egress gateway's allowlist plus no token, secrets or hostPath, not PSA, non-root or dropped caps (the worker pod is Substrate's and out of reach). The loop may only narrow a per-actor EgressPolicy rule or a credential grant, never add one for `vault`, the apiserver, `world` or a wildcard host. Its denial signal for an actor is the gateway log (t51), not Hubble.
 - The loop is premature until a worker runs remotely at all (t02).
 
 ## Look at
 
 - t09's Resolution and t26 item 3.
 - t10's Resolution.
+- t46's Resolution (`t46-sandbox-floor-on-gvisor.md`), the floor in an actor.
 - The egress-enforcement programme in the homelab repository, tickets for
   `amont-gates`.
 - decisions ADR-0003.
