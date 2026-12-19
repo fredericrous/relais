@@ -482,3 +482,22 @@ fn a_fold_worktree_with_unpushed_work_is_kept() {
     assert_eq!(done.removed(), 0, "{:?}", done.entries);
     assert!(path.exists());
 }
+
+#[test]
+fn a_fold_whose_ticket_runs_or_is_claimed_is_kept() {
+    let f = fx("lossless-fold-claimed");
+    let path = fold_tree(&f, "t1-fold");
+    sh(&path, &["push", "origin", "HEAD:refs/heads/prog/p/t1-fold"]);
+    let done = pass_full(
+        &f,
+        &[],
+        &[],
+        true,
+        Effects::Write,
+        now(),
+        &Stub::default(),
+        &|id| id != "t1",
+    );
+    kept_because(&done, "its ticket runs or is claimed");
+    assert!(path.exists());
+}

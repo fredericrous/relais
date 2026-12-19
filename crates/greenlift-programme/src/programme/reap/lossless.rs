@@ -373,6 +373,11 @@ fn cheap_recheck(
     over: bool,
 ) -> Option<Verdict> {
     let id = branch.rsplit('/').next().unwrap_or_default();
+    let id = if is_fold(request.slug, branch) {
+        id.rsplit_once("-fold").map_or(id, |(ticket, _)| ticket)
+    } else {
+        id
+    };
     if !(request.still_candidate)(id) {
         return Some(Verdict::Kept("claimed during the pass".into()));
     }
