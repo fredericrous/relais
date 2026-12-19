@@ -40,8 +40,8 @@ on this host for every launcher that returns a result.
 - `crates/relais/src/cli/orchestrator.rs` declares `mod actor;`.
   `launched_sessions` returns `(session, actor)` pairs from
   `LaunchRecord.actor`, reading a result only for records inside its 2-day
-  window; `measured_sessions` and `Measured` carry the flag, and a session
-  also named by a run or resume keeps its first-seen group.
+  window; `actor::readbacks` builds a map of actor sessions to their readback, which
+  `session_rows` reads; `Measured` is unchanged.
 - `crates/relais/src/cli/orchestrator/actor.rs`: `actor_costs` reads each
   actor's result with `record::read_result_file` and takes the file's mtime
   (a separate `metadata` call) as its finish time (the result JSON has no

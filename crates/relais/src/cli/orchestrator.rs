@@ -560,16 +560,9 @@ pub(crate) fn measure(
     let projects_dir = paths::claude_projects_dir().map_err(CliError::Home)?;
     let (launched, mut complete) = launched_sessions(state_dir);
     let launches_dir = record::launches_dir(state_dir);
-    let mut actors = std::collections::BTreeMap::new();
-    for (session, _) in launched.iter().filter(|(_, actor)| *actor) {
-        let readback = match actor::read(&launches_dir, session) {
-            Ok(readback) => readback,
-            Err(why) => {
-                eprintln!("{}", actor::unreadable_line(&launches_dir, session, &why));
-                None
-            }
-        };
-        actors.insert(session.clone(), readback);
+    let (actors, lines) = actor::readbacks(&launches_dir, &launched);
+    for line in &lines {
+        eprintln!("{line}");
     }
     let launches: Vec<String> = launched.into_iter().map(|(session, _)| session).collect();
     // The tick's own model runs cost money too.
@@ -1353,6 +1346,38 @@ mod tests {
     }
 
     #[test]
+    fn an_actor_flag_survives_the_launch_record() {
+        let state = greenlift_core::test_support::short_temp_dir("ceiling-actor");
+        let launches = record::launches_dir(&state);
+        let session = "0a1b2c3d-0000-4000-8000-00000000beef";
+        record::write(
+            &launches,
+            &LaunchRecord {
+                version: 1,
+                repo: "r".into(),
+                repo_key: "r".into(),
+                slug: "p".into(),
+                ticket: "t1".into(),
+                session: session.into(),
+                driver: session.into(),
+                pid: None,
+                started: None,
+                launcher_pid: None,
+                launched_at: 0,
+                actor: true,
+                resume: None,
+                heartbeat: None,
+                claimed_at: None,
+            },
+        )
+        .expect("record");
+        assert_eq!(
+            launched_sessions(&state),
+            (vec![(session.to_string(), true)], true)
+        );
+    }
+
+    #[test]
     fn a_session_run_in_an_actor_trips_the_ceiling() {
         let rows = actor_row(readback(30, "2026-12-09T12:00:00"), "2026-12-09T00:00:00");
         let spend = budget::with_estimates(&rows);
@@ -1388,6 +1413,11 @@ mod tests {
         assert_eq!(window[0].micros, 30_000_000);
         assert_eq!(day_before[0].micros, 30_000_000);
         assert_eq!(after[0].micros, 0, "finished before the bound");
+        let on_the_bound = actor_row(readback(30, finished), finished);
+        assert_eq!(
+            on_the_bound[0].micros, 30_000_000,
+            "the bound itself counts"
+        );
         assert!(after[0].known);
     }
 

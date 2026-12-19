@@ -3,6 +3,7 @@
 //! the launcher's readback instead: the `total_cost_usd` of the result file
 //! the launcher wrote at `launches/<session>.json`.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use greenlift_programme::programme::launch::record;
@@ -39,6 +40,28 @@ pub(super) fn read(launches: &Path, session: &str) -> Result<Option<Readback>, S
     }))
 }
 
+/// The readback of each actor session among `launched` (`(session, actor)`
+/// pairs), and one stderr line for each result that gives no cost. A session
+/// with no readback maps to `None`: unknown, so estimated.
+pub(super) fn readbacks(
+    launches: &Path,
+    launched: &[(String, bool)],
+) -> (BTreeMap<String, Option<Readback>>, Vec<String>) {
+    let mut found = BTreeMap::new();
+    let mut lines = Vec::new();
+    for (session, _) in launched.iter().filter(|(_, actor)| *actor) {
+        let readback = match read(launches, session) {
+            Ok(readback) => readback,
+            Err(why) => {
+                lines.push(unreadable_line(launches, session, &why));
+                None
+            }
+        };
+        found.insert(session.clone(), readback);
+    }
+    (found, lines)
+}
+
 /// The stderr line for a result that gives no cost.
 pub(super) fn unreadable_line(launches: &Path, session: &str, why: &str) -> String {
     format!(
@@ -57,7 +80,7 @@ mod tests {
             .to_string()
     }
 
-    fn dir() -> std::path::PathBuf {
+    fn dir() -> impl std::ops::Deref<Target = Path> {
         greenlift_core::test_support::short_temp_dir("actor-readback")
     }
 
@@ -96,5 +119,33 @@ mod tests {
         )
         .unwrap();
         assert_eq!(read(&launches, "s1"), Ok(None));
+    }
+
+    #[test]
+    fn only_actor_sessions_are_read_and_a_bad_result_names_its_line() {
+        let launches = dir();
+        let write = |session: &str, body: &str| {
+            std::fs::write(record::result_path(&launches, session), body).unwrap();
+        };
+        write("good", r#"{"type":"result","total_cost_usd":30.0}"#);
+        write("bad", r#"{"type":"result"}"#);
+        write("local", r#"{"type":"result","total_cost_usd":9.0}"#);
+        let launched = vec![
+            ("good".to_string(), true),
+            ("bad".to_string(), true),
+            ("late".to_string(), true),
+            ("local".to_string(), false),
+        ];
+        let (found, lines) = readbacks(&launches, &launched);
+        assert_eq!(found.len(), 3, "the local session is not an actor");
+        assert_eq!(found["good"].as_ref().map(|r| r.micros), Some(30_000_000));
+        assert_eq!(found["bad"], None);
+        assert_eq!(found["late"], None);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(
+            lines[0].starts_with("relais: session bad result \""),
+            "{lines:?}"
+        );
+        assert!(lines[0].ends_with("unreadable: no readable total_cost_usd; its cost is estimated"));
     }
 }
