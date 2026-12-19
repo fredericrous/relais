@@ -8,7 +8,7 @@ ticket: relais:follow-ups/f215-replay-a-recorded-answer-through-the-fold-brief
 # Replay a recorded answer through the `Done` fold brief
 
 ## Goal
-Add `relais programme replay <slug> --result <file>`: it builds the `Done`
+Add `relais programme replay <slug> <result-file>`: it builds the `Done`
 fold brief from a recorded ticket-session answer exactly as the drive does
 (`drive::brief`, same `Said`, same cutoff) and prints it. It writes nothing
 to the map, `events.jsonl`, `events.json` or any repository.

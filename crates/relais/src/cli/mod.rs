@@ -1118,7 +1118,6 @@ pub(crate) enum ProgrammeCommand {
         #[arg(value_parser = programme_slug)]
         slug: String,
         /// The result file (`~/.local/state/relais/launches/<session>.json`)
-        #[arg(long)]
         result: PathBuf,
         /// The ticket (default: the `<session>.launch.json` beside the result)
         #[arg(long)]
@@ -2830,7 +2829,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(seen, 10);
+        assert_eq!(seen, 11);
     }
 
     #[test]

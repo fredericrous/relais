@@ -42,7 +42,7 @@ live check closed with that run.
 
 ## Resolution
 
-gist: `relais programme replay <slug> --result <file> [--ticket id] [--dir d] [--json]` prints the `Done` fold brief of a recorded answer, built by the drive's own `drive::brief`, and writes nothing.
+gist: `relais programme replay <slug> <result-file> [--ticket id] [--dir d] [--json]` prints the `Done` fold brief of a recorded answer, built by the drive's own `drive::brief`, and writes nothing.
 
 - Shape: input is a ticket session's result file (`~/.local/state/relais/launches/<session>.json`); the ticket comes from `--ticket` or the `<session>.launch.json` beside it; the map is read like `reap` does. `--json` adds `truncated` and the answer's own recorded `left:`.
 - Decision: it prints the brief and never runs a model. The brief tells the fold to open and merge a PR, so a model run of it cannot be write-free. A person who wants the fold's output hands the printed brief to a model under plan mode.
