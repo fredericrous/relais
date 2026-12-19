@@ -255,8 +255,6 @@ impl IdState {
     }
 }
 
-/// The state of a reservation `age_days` old (`None` when its date does not
-/// read), whose stem is `on_main` or on `branch`.
 /// Whether a reserved stem is on the default branch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Landed {
@@ -264,6 +262,8 @@ pub enum Landed {
     No,
 }
 
+/// The state of a reservation `age_days` old (`None` when its date does not
+/// read), whose stem is `landed` or on `branch`.
 pub fn id_state(age_days: Option<i64>, landed: Landed, branch: Option<&str>) -> IdState {
     if landed == Landed::Yes {
         IdState::OnMain
