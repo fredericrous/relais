@@ -306,10 +306,23 @@ pub struct Hold {
     pub expires_at: Option<i64>,
 }
 
+impl ResourceId {
+    /// The kind of hold this resource is: the variant decides it.
+    pub fn kind(&self) -> HoldKind {
+        match self {
+            ResourceId::Seat { .. } => HoldKind::Seat,
+            ResourceId::Ticket { .. } => HoldKind::Ticket,
+            ResourceId::Intent(_) => HoldKind::Intent,
+        }
+    }
+}
+
 impl Hold {
-    pub fn new(kind: HoldKind, resource: ResourceId, holder: Principal) -> Self {
+    /// A hold on `resource`; its `kind` is derived from the resource, so the
+    /// two never disagree.
+    pub fn new(resource: ResourceId, holder: Principal) -> Self {
         Self {
-            kind,
+            kind: resource.kind(),
             resource,
             holder,
             node: None,

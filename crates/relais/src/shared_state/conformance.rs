@@ -185,7 +185,7 @@ pub fn holds_lists_live_seats_and_tickets(state: &dyn SharedState, fixture: &Fix
 fn listed_or_unsupported(state: &dyn SharedState) -> Option<super::types::Holds> {
     match state.holds() {
         Ok(listed) => Some(listed),
-        Err(SharedStateError::Refused { reason }) if reason == super::HOLDS_UNSUPPORTED => None,
+        Err(e) if e.is_holds_unsupported() => None,
         Err(other) => panic!("holds: {other}"),
     }
 }

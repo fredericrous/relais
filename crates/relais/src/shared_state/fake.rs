@@ -14,9 +14,9 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use super::types::{
-    DecisionGrant, Hold, HoldKind, Holds, IntentAnswer, LeaseToken, Mode, Pointer, Principal,
-    PublishReceipt, PublishRow, Reservation, ResourceId, SettingsEdit, SettingsWhen, SettingsWrite,
-    Settlement, Slice, Swap, TicketAnswer, TicketRequest, DECISION_GRANT_TTL_SECS,
+    DecisionGrant, Hold, Holds, IntentAnswer, LeaseToken, Mode, Pointer, Principal, PublishReceipt,
+    PublishRow, Reservation, ResourceId, SettingsEdit, SettingsWhen, SettingsWrite, Settlement,
+    Slice, Swap, TicketAnswer, TicketRequest, DECISION_GRANT_TTL_SECS,
 };
 use super::{Selection, SharedState, SharedStateError};
 use greenlift_core::ids::RunId;
@@ -146,8 +146,9 @@ impl FakeState {
         self.lock().settles_conflict = expected.map(str::to_string);
     }
 
-    /// Make the session-wide renew and release take `delay` (`None`: answer
-    /// at once), so a test sees what a caller with a deadline does.
+    /// Make the session-wide renew and release, and `holds()`, take `delay`
+    /// (`None`: answer at once), so a test sees what a caller with a
+    /// deadline does.
     pub fn set_slow(&self, delay: Option<std::time::Duration>) {
         self.lock().slow = delay;
     }
@@ -643,6 +644,7 @@ impl SharedState for FakeState {
     }
 
     fn holds(&self) -> Result<Holds, SharedStateError> {
+        self.wait_if_slow();
         self.online()?;
         let now = self.now();
         let inner = self.lock();
@@ -652,12 +654,7 @@ impl SharedState for FakeState {
             if row.expires_at <= now {
                 continue;
             }
-            let kind = match resource {
-                ResourceId::Seat { .. } => HoldKind::Seat,
-                ResourceId::Ticket { .. } => HoldKind::Ticket,
-                ResourceId::Intent(_) => HoldKind::Intent,
-            };
-            let mut hold = Hold::new(kind, resource.clone(), holder.clone())
+            let mut hold = Hold::new(resource.clone(), holder.clone())
                 .with_epoch(row.epoch)
                 .with_acquired_at(row.claimed_at)
                 .with_expires_at(row.expires_at);
@@ -668,7 +665,6 @@ impl SharedState for FakeState {
         }
         for (intent_id, run) in &inner.intents {
             holds.push(Hold::new(
-                HoldKind::Intent,
                 ResourceId::Intent(intent_id.clone()),
                 Principal::task(run.to_string()),
             ));

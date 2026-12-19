@@ -54,6 +54,16 @@ pub enum SharedStateError {
     },
 }
 
+impl SharedStateError {
+    /// Whether this is [`super::SharedState::holds`]'s default refusal,
+    /// [`super::HOLDS_UNSUPPORTED`]. The reason text is the compatibility
+    /// contract with an implementation built before the method existed, so
+    /// every caller asks here instead of comparing the string itself.
+    pub fn is_holds_unsupported(&self) -> bool {
+        matches!(self, SharedStateError::Refused { reason } if reason == super::HOLDS_UNSUPPORTED)
+    }
+}
+
 impl std::fmt::Display for SharedStateError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {

@@ -4,14 +4,11 @@
 //! nothing and prompts nothing.
 
 use std::io::IsTerminal;
-use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, SecondsFormat};
-use relais::shared_state::node::{local_holds, within, Unanswered};
-use relais::shared_state::{
-    Hold, HoldKind, Holds, ResourceId, SharedState, SharedStateError, HOLDS_UNSUPPORTED,
-};
+use relais::shared_state::node::{holds_within, local_holds};
+use relais::shared_state::{Hold, HoldKind, Holds, ResourceId, SharedStateError};
 use serde_json::{json, Value};
 
 use super::super::decision_record::print_error_object;
@@ -124,12 +121,12 @@ fn split(answer: Result<Holds, SharedStateError>) -> (Vec<Hold>, bool, Option<Pa
     let error = match answer {
         Ok(holds) if holds.complete => return (holds.holds, true, None),
         Ok(holds) => return (holds.holds, false, Some(Partial::LocalOnly)),
+        Err(error) if error.is_holds_unsupported() => {
+            return (Vec::new(), false, Some(Partial::NotSupported))
+        }
         Err(error) => error,
     };
     let partial = match error {
-        SharedStateError::Refused { reason } if reason == HOLDS_UNSUPPORTED => {
-            Partial::NotSupported
-        }
         SharedStateError::Refused { reason } => Partial::Refused(reason),
         SharedStateError::Unreachable { detail } => Partial::Unreachable(detail),
         other @ (SharedStateError::LeaseLost { .. }
@@ -303,16 +300,6 @@ pub(crate) fn render_json(view: &View, skipped: &[String]) -> Result<Value, serd
     }))
 }
 
-/// The shared state's list, bounded; an answer that never comes is
-/// `Unreachable`.
-fn ask(state: &Arc<dyn SharedState>) -> Result<Holds, SharedStateError> {
-    within(state, HOLDS_WAIT, |s| s.holds()).unwrap_or_else(|unanswered: Unanswered| {
-        Err(SharedStateError::Unreachable {
-            detail: unanswered.to_string(),
-        })
-    })
-}
-
 fn fail(format: Format, error: &CliError) -> CliOutcome {
     let outcome = error.outcome();
     let message = error.to_string();
@@ -344,7 +331,7 @@ fn gather(format: Format) -> Result<CliOutcome, CliError> {
             escaped(name)
         );
     }
-    let view = merge(ask(&state), local.holds);
+    let view = merge(holds_within(&state, HOLDS_WAIT), local.holds);
     for conflict in &view.conflicts {
         eprintln!("relais: warning: conflict: {conflict}");
     }
@@ -371,11 +358,10 @@ fn gather(format: Format) -> Result<CliOutcome, CliError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use relais::shared_state::Principal;
+    use relais::shared_state::{Principal, HOLDS_UNSUPPORTED};
 
     fn ticket(id: &str, holder: &str) -> Hold {
         Hold::new(
-            HoldKind::Ticket,
             ResourceId::Ticket {
                 repo_key: "r".into(),
                 slug: "s".into(),
@@ -445,7 +431,6 @@ mod tests {
     #[test]
     fn a_holder_matches_by_id_whatever_its_kind() {
         let primary = Hold::new(
-            HoldKind::Ticket,
             ResourceId::Ticket {
                 repo_key: "r".into(),
                 slug: "s".into(),

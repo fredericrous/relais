@@ -22,7 +22,7 @@
 use std::path::PathBuf;
 
 use super::types::{
-    DecisionGrant, Hold, HoldKind, IntentAnswer, LeaseToken, Pointer, Principal, ResourceId, Swap,
+    DecisionGrant, Hold, IntentAnswer, LeaseToken, Pointer, Principal, ResourceId, Swap,
     TicketAnswer, TicketRequest,
 };
 use super::{SharedState, SharedStateError};
@@ -838,6 +838,20 @@ fn pointer_lock(registry: &Registry, wait: Duration) -> Result<LockFile, NodeErr
     }
 }
 
+/// The shared state's [`SharedState::holds`], bounded by `wait`: an answer
+/// that does not come in time is [`SharedStateError::Unreachable`] (an-t10),
+/// so a stuck primary never hangs a read-only view.
+pub fn holds_within(
+    state: &Arc<dyn SharedState>,
+    wait: Duration,
+) -> Result<super::types::Holds, SharedStateError> {
+    within(state, wait, |s| s.holds()).unwrap_or_else(|unanswered| {
+        Err(SharedStateError::Unreachable {
+            detail: unanswered.to_string(),
+        })
+    })
+}
+
 /// What this node's claim files say is held: the live holds, and the
 /// files that could not be read as a claim (half-written), by path-like
 /// name, so a caller can warn instead of dropping them silently.
@@ -879,7 +893,6 @@ pub fn local_holds(store: &Store, now: i64) -> Result<LocalHolds, ClaimError> {
                 ClaimRecord::Parsed(claim) if live => {
                     holds.push(
                         Hold::new(
-                            HoldKind::Ticket,
                             ResourceId::Ticket {
                                 repo_key: key.repo_key.clone(),
                                 slug: key.slug.clone(),
@@ -1117,6 +1130,7 @@ mod daily_spent_tests {
 
     mod local_holds {
         use super::*;
+        use crate::shared_state::types::HoldKind;
         use greenlift_core::test_support::temp_dir;
         use greenlift_programme::programme::claim::WORK_HOLD_SECS;
 
@@ -1153,6 +1167,26 @@ mod daily_spent_tests {
             assert_eq!(later.holds.len(), 1, "only the claim refreshed later holds");
             assert_eq!(later.holds[0].holder, Principal::operator("sess-b"));
             std::fs::remove_dir_all(&dir).ok(); // best-effort temp cleanup
+        }
+
+        #[test]
+        fn a_shared_state_that_does_not_answer_in_time_is_unreachable() {
+            let fake = crate::shared_state::fake::FakeState::new();
+            fake.set_slow(Some(Duration::from_secs(2)));
+            let state: Arc<dyn SharedState> = Arc::new(fake);
+            let started = std::time::Instant::now();
+            let answer = holds_within(&state, Duration::from_millis(50));
+            assert!(
+                started.elapsed() < Duration::from_secs(1),
+                "the wait is bounded"
+            );
+            assert!(
+                matches!(answer, Err(SharedStateError::Unreachable { .. })),
+                "got {answer:?}"
+            );
+            let prompt: Arc<dyn SharedState> =
+                Arc::new(crate::shared_state::fake::FakeState::new());
+            assert!(holds_within(&prompt, Duration::from_secs(5)).is_ok());
         }
 
         #[test]
