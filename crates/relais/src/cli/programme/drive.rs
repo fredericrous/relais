@@ -3323,20 +3323,36 @@ fn sweep_hourly(state_dir: &Path, root: Option<&Path>, cadence: Cadence) {
     }
     // A sweep that still runs keeps every worktree anyway: skip the reap.
     if !sweep_spawn::alive(state_dir) {
-        let reaped = super::reap::reap_with(&super::reap::ReapArgs {
+        let reaped = super::reap::reap_collect(&super::reap::ReapArgs {
             slug: None,
             dir: None,
             root,
             effects: Effects::Write,
             format: Format::Text,
         });
-        match reaped {
-            Ok(CliOutcome::Accepted) => {}
-            Ok(other) => eprintln!(
-                "relais: reap --all ended with exit {}",
-                crate::cli::outcome::exit_code(&other)
-            ),
-            Err(error) => eprintln!("relais: reap --all failed: {error}"),
+        // The launchd job sends stdout to /dev/null: the report goes to
+        // `<state>/orchestrator/reap.log` instead (t49).
+        let now = chrono::Utc::now();
+        let logged = match reaped {
+            Ok((outcome, all)) => {
+                let exit = crate::cli::outcome::exit_code(&outcome);
+                if exit != 0 {
+                    eprintln!("relais: reap --all ended with exit {exit}");
+                }
+                super::reap::append_log(state_dir, now, exit, &all)
+            }
+            Err(error) => {
+                eprintln!("relais: reap --all failed: {error}");
+                super::reap::append_failure(state_dir, now, &error)
+            }
+        };
+        if let Err(error) = logged {
+            eprintln!(
+                "relais: cannot append to {}: {error}",
+                greenlift_programme::programme::orchestrator::dir(state_dir)
+                    .join("reap.log")
+                    .display()
+            );
         }
     }
     let Some(script) = sweep_spawn::script() else {
