@@ -17,8 +17,12 @@ instead of staying silent.
 1. `View` keeps a notice with an expiry; `press` takes whether a ticket is
    worked, sets "all columns fit" or "no worked ticket to follow", and clears
    the notice on every key; `tick` ends it after 2 s and asks for a redraw.
-2. `compose` draws the notice on the last row.
+2. `compose` draws the notice on the screen's last row (rows padded to the
+   height first, so no line of a short frame is replaced).
 
 ## Verification
 
-Unit tests in `graph/view.rs`: one per case, plus the 2 s expiry.
+`cargo test -p relais --lib programme::graph`: passes, with
+`a_key_that_cannot_act_shows_a_notice_for_two_seconds`,
+`f_with_no_worked_ticket_shows_a_notice` and
+`the_notice_takes_the_screens_last_row_and_no_other` among them.

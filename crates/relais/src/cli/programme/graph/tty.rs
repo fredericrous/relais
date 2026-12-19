@@ -117,8 +117,8 @@ fn compose(
                 }
             }
             rows.truncate(height);
-            if let (Some(notice), Some(last)) = (view.notice(), rows.last_mut()) {
-                *last = view::notice_row(notice, width);
+            if let Some(notice) = view.notice() {
+                view::put_notice(&mut rows, notice, width, height);
             }
             (rows, window)
         }

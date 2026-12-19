@@ -271,9 +271,14 @@ pub(super) fn failure_screen(cause: &str, width: usize, height: usize) -> Vec<Ve
         .collect()
 }
 
-/// The footer row a key that could not act leaves.
-pub(super) fn notice_row(text: &str, width: usize) -> Vec<Cell> {
-    plain_row(text, width, Style::Bold)
+/// Puts `text` on the screen's last row: the rows are padded to `height`
+/// first, so a short frame or the key list keeps all its own lines.
+pub(super) fn put_notice(rows: &mut Vec<Vec<Cell>>, text: &str, width: usize, height: usize) {
+    if height == 0 {
+        return;
+    }
+    rows.resize(height, Vec::new());
+    rows[height - 1] = plain_row(text, width, Style::Bold);
 }
 
 /// A one-line header over the last good frame: the first line of `message`.
@@ -453,5 +458,16 @@ mod tests {
         assert_eq!(view.notice(), Some("no worked ticket to follow"));
         view.press(Key::Follow, secs(2), window(), true);
         assert_eq!(view.notice(), None);
+    }
+
+    #[test]
+    fn the_notice_takes_the_screens_last_row_and_no_other() {
+        let mut rows = overlay(40, 8, GlyphSet::Unicode);
+        let kept = rows.clone();
+        put_notice(&mut rows, "all columns fit", 40, 12);
+        assert_eq!(rows.len(), 12);
+        assert_eq!(rows[..8], kept[..], "the key list keeps its lines");
+        let last: String = rows[11].iter().map(|cell| cell.ch).collect();
+        assert_eq!(last, "all columns fit");
     }
 }
