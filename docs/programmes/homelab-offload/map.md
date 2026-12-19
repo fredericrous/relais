@@ -122,31 +122,36 @@ the ones with no open blocker):
 
 ## Handoff
 
-2026-12-11, drive stopped (nothing running). The person's choice of
-2026-12-10 (relais follow-ups f63, option b) is done: t31 to t39 closed,
-and relais's `cargo test` runs on the cluster with CI's Linux leg skipping
-on its signature (t34, #841). On the way: t36 (gate pod DNS) and t37 (wk-3
-preemption).
+2026-12-19, drained (nothing runs, nothing is ready). Two tickets stay
+open, so the programme stays `approved`.
 
-- Next:
-  - 2026-12-17: t24 closed (a pod with the `relais` key reaches Claude,
-    Codex and Qwen through the proxy; ledger rows from a pod and a live 429
-    stay unproven). With it every blocker of t02 is closed, so t02 is ready.
-    agents-many-nodes has since decided where sessions run: an-t42 (closed
-    2026-12-08) launches a ticket session into an Agent Substrate actor
-    through `RELAIS_LAUNCHER`, so t02 is about relais worker runs in a pod
-    only. Revisit t02, t11, t16 and t17 against that before working them.
-  - The tick starting ticket sessions in actors is charted in
-    fleet-orchestrator (t55 to t58), not here.
-  - Unobserved: t37's `ci-heavy` change has not yet been seen through a
-    heavy-runner burst with a `gate-batch` pod on wk-3 (no `Preempted`
-    event on a gate pod is the check).
+- Done: t02 (worker runs in an actor), t24, t45, t46, t47, t49, t50 and t51
+  closed, as did t16 and t17. relais's `cargo test` runs on the cluster and
+  CI's Linux leg skips on its signature (t34, t31 to t39, since 2026-12-11).
+  Placement thresholds (t41) kept 0.75, 0.5 and 60 s.
+- Held:
+  - [t48](t48-actor-image-shared-state-primary.md): relais-fabric's primary has
+    no spend counter (`daily_spent` and `spent_between` answer `None`), so an
+    actor's settle cannot be read back. Needs the spend slice in
+    relais-fabric, an-t152's agent grants and `relais-private` (an-t138) in
+    the actor image. Retry once the spend slice lands.
+  - [t11](t11-auto-adjust-loop.md): a person-led grilling (`mode = "hitl"`),
+    so no tick runs it. All its blockers (t02, t09, t10, t51) are closed.
+- The person's steps:
+  1. Run t11 with them: the adapting loop, its rollback and evidence
+     threshold, restating the actor floor from t46.
+  2. Answer the open question under Out of scope (does the `node` place of t08
+     cover remote worker runs, or is that agents-many-nodes').
+  3. Watch for the relais-fabric spend slice; then reopen t48.
+- Unobserved: t37's `ci-heavy` change has not been seen through a heavy-runner
+  burst with a `gate-batch` pod on wk-3 (no `Preempted` event on a gate pod is
+  the check). Also `atenet-router` has been unready since 2026-12-16 (t45).
 - Lessons:
   - A held ticket's report is in the launch record's `result`
-    (`~/.local/state/relais/launches/<session>.json`). The ticket's
-    Handoff section can be stale from an earlier hold.
-  - A full disk ends a ticket session silently: its launch record is
-    empty. Check `df -h /` before a Rust-heavy drive.
+    (`~/.local/state/relais/launches/<session>.json`). The ticket's Handoff
+    section can be stale from an earlier hold.
+  - A full disk ends a ticket session silently: its launch record is empty.
+    Check `df -h /` before a Rust-heavy drive.
 
 ## Out of scope
 
