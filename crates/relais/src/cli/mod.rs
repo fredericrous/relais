@@ -32,6 +32,7 @@ pub(crate) mod status;
 pub(crate) mod stdout;
 pub(crate) mod trust;
 pub(crate) mod tui;
+pub(crate) mod wait;
 
 use std::path::PathBuf;
 
@@ -231,6 +232,13 @@ pub(crate) enum Command {
     Status { run_id: Option<String> },
     /// Explain one run: route reasons, transitions, costs, decisions
     Explain { run_id: String },
+    /// Wait for something relais owns, under the shared wait contract
+    /// (ADR-0114): ends by itself at its cap and prints the command to run
+    /// again
+    Wait {
+        #[command(subcommand)]
+        cmd: WaitCommand,
+    },
     /// Reconcile interrupted state; never blindly repeats the last
     /// command (SPEC §3). With --retire, also retire the worktree of a
     /// terminal run (SPEC §8): everything tracked that no candidate holds
@@ -1336,6 +1344,27 @@ pub(crate) enum EvidenceCommand {
 }
 
 #[derive(Subcommand)]
+pub(crate) enum WaitCommand {
+    /// Wait for a run to end. Exits 0 accepted, 10 failed, budget_exhausted
+    /// or cancelled, 11 needs_review, needs_decision, blocked or
+    /// interrupted (read the state), 75 still running at the cap (run the
+    /// last `rerun:` line on stderr again), 3 no such run, 1 the ledger
+    /// cannot be read, 2 usage
+    Run {
+        run_id: String,
+        /// Seconds to wait before giving up with 75; 0 reads once; at most
+        /// 570 (the Bash tool ends a call at 600 s: set its timeout to the
+        /// cap plus 30 s)
+        #[arg(long = "wait", value_name = "SECONDS", default_value_t = wait::DEFAULT_CAP_S)]
+        wait: u64,
+        /// One JSON object on stdout: verb, target, state, exit, elapsed_s,
+        /// cap_s, polls, detail, and rerun when pending or stopped
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand)]
 pub(crate) enum CoordinatorCommand {
     /// Run the shared per-user coordinator in the foreground (internal;
     /// the CLI spawns this detached)
@@ -2240,6 +2269,9 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
         }
         Command::Status { run_id } => status_command(run_id.as_deref()),
         Command::Explain { run_id } => explain_command(&run_id),
+        Command::Wait {
+            cmd: WaitCommand::Run { run_id, wait, json },
+        } => wait::run_command(&run_id, wait, json),
         Command::Resume {
             run_id,
             retire,
