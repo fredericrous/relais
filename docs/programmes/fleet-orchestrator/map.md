@@ -49,65 +49,53 @@ ADR-0092's "starting a programme is the person's call".
   `relais programme watch --all --end-dead --resume` every 60 s. It frees
   the claims of dead sessions and resumes a dead driver. It sees only
   sessions that hold a claim. It is the tick this map grows.
-- A pause today is prose at the top of a map's `## Handoff` (the relais
-  and decisions follow-ups drives are paused until homelab
-  agents-many-nodes an-t41 closes). No tool reads it, so the tick cannot
-  start a drive before [t13](t13-pause-key-and-resolver.md) lands.
-- Load: on 2026-12-05 the laptop ran 14 claude processes at load 56 to
-  332. `greengate slots` is the one capacity figure; no second load rule.
-- Open follow-ups that sit in this space and stay where they are:
-  follow-ups f68 (a failed resume is logged, SIGTERM'd drivers) and f69
-  (launch status in the pane).
+- A pause today is prose at the top of a map's `## Handoff
 
-## Handoff
+2026-12-19, drained: nothing runs and nothing is ready. Open: t19, t47, t49,
+t50, t51, t56 to t60. Closed since the last handoff: t52, t53, t54, t61 (and
+t55). `relais programme launches` shows the ticket sessions' last outcomes.
 
-2026-12-17: t52 closed (a drive fetches each repository once; round still ~13 min, t53 filed). t53 closed:
-a pass judges open tickets' branches only; the dry-run round fell from 12 min 52 s to 6 min 0 s, not under
-two minutes, and t60 is filed for the next cost. The ready-to-launched time for one real ticket was not
-measured; measure it on the next ticket that becomes ready. Apart from the cluster tickets t56 and t57, the
-programme is drained except t60, which is ready. Open: t19, t47, t49, t50, t51, t60.
-
-Later on 2026-12-17, charted at the person's request: the cluster as a second
-target, t55 to t59. t55 closed the same day, grilled with the person (eligible
-homelab tickets start in the cluster first; the drive ships the actor's fork
-PR). t56 and t57 are ready; t58 waits on t56 and on homelab an-t284; t59
-(any Forgejo repository) waits on t58. t57 is hitl: the actor image's relais
-grant needs the person's yes.
-
-Closed: t01 to t10, t13, t16, t21, t23, t26 to t46, t48, t52, t53. Dropped
-(not reused): t11, t12, t14, t15, t17, t18, t20, t22, t24, t25. Once
+Closed: t01 to t10, t13, t16, t21, t23, t26 to t46, t48, t52 to t55, t61.
+Dropped (not reused): t11, t12, t14, t15, t17, t18, t20, t22, t24, t25. Once
 installed, the tick drives every approved or standing, unpaused programme;
 a model runs only per event (t27).
 
 Held, with reasons:
 - [t19](t19-session-notifier.md): hitl. The code is merged; the live proof
-  waits on the person's Discord `sessions` webhook. The file
-  `~/.config/relais/discord-sessions-webhook` was absent on 2026-12-17.
-- [t47](t47-stranded-backlog-drains.md): afk. Its blockers t45 and t46 are
-  closed, and the installed relais is 0.114.0 (checked 2026-12-17), which
-  holds both. Its own `## Handoff` still reads "installed relais is 0.112.0",
-  a stale hold; the next session that picks up t47 updates that line first.
+  waits on the person's Discord `sessions` webhook
+  (`~/.config/relais/discord-sessions-webhook`, absent on 2026-12-17).
+- [t47](t47-stranded-backlog-drains.md): afk. Blockers t45 and t46 are closed
+  and the installed relais is 0.114.0, which holds both. Its last session
+  held on "installed relais is 0.112.0", a stale hold; the next session
+  updates that line first.
 - [t49](t49-tick-writes-reap-report-to-log.md),
   [t50](t50-reap-reports-skipped-launches-timeout.md),
-  [t51](t51-frontier-no-fetch-hangs-agents-many-nodes.md): afk. Their front
-  matter names no blocker and they carry no held line, yet the drain reports
-  each not ready. The cause is not recorded and is an open diagnosis: check
-  for a leftover claim, a pause, a budget brownout or a capacity gate.
+  [t51](t51-frontier-no-fetch-hangs-agents-many-nodes.md),
+  [t56](t56-cluster-seats-in-capacity.md),
+  [t60](t60-pass-loads-the-map-once.md): afk, no blocker open, yet not
+  ready. Cause found: each one's last session (49 c35e8e46, 50 1b908071,
+  51 b318f27c, 56 56427bce, 60 d0aaf979) ended with no DONE or HELD line,
+  the result an error, so the drive treats them as failed attempts. Read
+  one session's transcript (`claude --resume <id>`) for the error, then
+  relaunch; if all five share it, it is one defect to file in follow-ups.
+- [t57](t57-relais-runs-inside-an-actor.md): hitl. The actor image's relais
+  grant (rebuild with `origin` set) needs the person's recorded yes.
+- [t58](t58-drive-launches-into-the-cluster.md) waits on t56 and homelab
+  an-t284; [t59](t59-actor-launcher-for-any-forgejo-repo.md) waits on t58.
 
 Steps only the person can run:
 - Confirm the installed orchestrator job runs `programme tick` (t27). Not
-  verified from this session: no `relais orchestrator status` exists, and
-  the launchd check returned nothing. If it is not running, run
-  `relais orchestrator stop`, `relais install --watcher --write`, then
+  verified: no `relais orchestrator status` exists. If it is not running,
+  run `relais orchestrator stop`, `relais install --watcher --write`, then
   `relais orchestrator start`.
-- Create the Discord `sessions` channel and its webhook, set the phone's
-  notifications for it to All Messages, write the URL to
-  `~/.config/relais/discord-sessions-webhook` (t19 step 1, mode 600), then
-  relaunch t19.
-- Once the job runs, relaunch t47 (it drains the stranded backlog).
+- Create the Discord `sessions` webhook, write its URL to
+  `~/.config/relais/discord-sessions-webhook` (mode 600), relaunch t19.
+- Give or refuse t57's actor-image grant, then relaunch t57.
+- Look at the five errored sessions above and clear the failed attempts so
+  the drive relaunches them.
 
-The programme stays `approved`, not `done`, until t19, t47, t49, t50, t51, t60
-and t56 to t59 close.
+The programme stays `approved`, not `done`, until t19, t47, t49, t50, t51
+and t56 to t60 close.
 
 Spend: the daily ceiling was lifted by the person on 2026-12-08 and
 2026-12-09; t28 and t34 replace it with a graded budget once installed.
