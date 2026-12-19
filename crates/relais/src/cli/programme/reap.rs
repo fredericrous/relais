@@ -247,7 +247,7 @@ pub(super) fn log_reap(
     };
     if let Err(error) = append_record(state_dir, &record) {
         eprintln!(
-            "relais: cannot append to {}: {error}",
+            "relais: reap.log write or rotation failed at {}: {error}",
             log_path(state_dir).display()
         );
     }
@@ -417,8 +417,8 @@ mod log_tests {
     #[test]
     fn a_troubled_pass_logs_its_exit_status() {
         let dir = scratch("troubled");
-        let result = Ok((CliOutcome::OperationalFailure, report("UNKNOWN probe")));
-        log_reap(&dir, chrono::Utc::now(), &result);
+        let troubled_pass = Ok((CliOutcome::OperationalFailure, report("UNKNOWN probe")));
+        log_reap(&dir, chrono::Utc::now(), &troubled_pass);
         let text = std::fs::read_to_string(log_path(&dir)).unwrap();
         assert!(text.contains("reap --all (exit 1)"), "{text}");
     }
