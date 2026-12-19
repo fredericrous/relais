@@ -1052,9 +1052,7 @@ impl Pass<'_> {
             for line in entry.lines() {
                 self.report.say(line);
             }
-            if let reap::Verdict::Dirty(files) = entry.verdict {
-                self.hold_dirty(entry, files);
-            }
+            self.hold_dirty(entry);
             if matches!(entry.verdict, reap::Verdict::Removed(_)) && !self.dry_run {
                 let line = serde_json::json!({
                     "kind": "worktree_removed",
@@ -1082,7 +1080,10 @@ impl Pass<'_> {
     /// f209: an ended launch left real edits in its worktree. The ticket is
     /// held (`ticket_held`, which the notifier pages) once per session, and
     /// the worktree stays.
-    fn hold_dirty(&mut self, entry: &reap::Entry, files: usize) {
+    fn hold_dirty(&mut self, entry: &reap::Entry) {
+        let reap::Verdict::Dirty(files) = entry.verdict else {
+            return;
+        };
         let prefix = format!("prog/{}/", self.slug);
         let Some(ticket) = entry.branch.strip_prefix(&prefix) else {
             return;
