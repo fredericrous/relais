@@ -390,6 +390,17 @@ pub(crate) fn result_object(text: &str) -> Option<serde_json::Map<String, Value>
         .and_then(pick)
 }
 
+/// The largest cost a result may report; above it the figure is not believed.
+const MAX_RESULT_USD: f64 = 1e6;
+
+/// The session's cost in micro-USD from its result document's
+/// `total_cost_usd`, rounded to the nearest. `None` when there is no result
+/// object, no such field, or the figure is not a finite, non-negative number.
+pub fn result_cost_micros(text: &str) -> Option<i64> {
+    let usd = result_object(text)?.get("total_cost_usd")?.as_f64()?;
+    (usd.is_finite() && (0.0..=MAX_RESULT_USD).contains(&usd)).then(|| (usd * 1e6).round() as i64)
+}
+
 fn report_line(result: &str) -> Option<Report> {
     result.lines().rev().find_map(|line| {
         let line = printable(line);
@@ -469,6 +480,29 @@ fn cut(text: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_result_cost_is_micro_usd_rounded_and_bounded() {
+        let doc = |cost: &str| format!(r#"{{"type":"result","total_cost_usd":{cost}}}"#);
+        assert_eq!(result_cost_micros(&doc("0.002")), Some(2000));
+        assert_eq!(
+            result_cost_micros(&doc("1000000.0")),
+            Some(1_000_000_000_000)
+        );
+        assert_eq!(result_cost_micros(&doc("1000001.0")), None);
+        assert_eq!(result_cost_micros(&doc("1e300")), None);
+        assert_eq!(result_cost_micros(&doc("-1.0")), None);
+        assert_eq!(result_cost_micros(&doc("\"x\"")), None);
+        assert_eq!(result_cost_micros(r#"{"type":"result"}"#), None);
+        let array = format!("[{{\"type\":\"system\"}},{}]", doc("30.0"));
+        assert_eq!(result_cost_micros(&array), Some(30_000_000));
+        let stream = format!("{{\"type\":\"system\"}}\n{}\n", doc("0.5"));
+        assert_eq!(result_cost_micros(&stream), Some(500_000));
+        assert_eq!(
+            result_cost_micros("{\"type\":\"result\",\"total_cost"),
+            None
+        );
+    }
     use std::cell::Cell;
 
     #[test]
