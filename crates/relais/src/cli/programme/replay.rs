@@ -10,6 +10,7 @@ use std::path::Path;
 
 use greenlift_programme::programme::drive::{self, Event, EventKind, Left};
 use greenlift_programme::programme::launch::{self, record};
+use greenlift_programme::programme::model::AnchorItem;
 
 use super::{print_stdout, programme_error, resolve_dir, CliError, CliOutcome, Fetch, Format};
 
@@ -86,7 +87,15 @@ struct Recorded<'a> {
 }
 
 /// The `Done` brief of a recorded answer, built by the drive's own builder.
-fn replay_brief(repo_dir: &Path, slug: &str, recorded: &Recorded<'_>, anchored: bool) -> String {
+/// The event, ticket path and `Said` are assembled here as `start_run` does in
+/// the drive, not shared with it.
+// holds-until: a shared `done_brief` helper in greenlift-programme replaces both copies
+fn replay_brief(
+    repo_dir: &Path,
+    slug: &str,
+    recorded: &Recorded<'_>,
+    goal_anchor: Option<&[AnchorItem]>,
+) -> String {
     let event = Event {
         key: recorded.session.to_string(),
         kind: EventKind::Done,
@@ -104,7 +113,7 @@ fn replay_brief(repo_dir: &Path, slug: &str, recorded: &Recorded<'_>, anchored: 
             answer_path: Some(recorded.result_path),
             truncated: drive::answer_truncated(recorded.answer),
             preview_without_plan: None,
-            anchored,
+            anchored: goal_anchor.is_some(),
         },
     )
 }
@@ -148,7 +157,7 @@ pub(crate) fn replay_command(args: &ReplayArgs<'_>) -> Result<CliOutcome, CliErr
             answer,
             result_path: args.result,
         },
-        programme.map.goal_anchor.is_some(),
+        programme.map.goal_anchor.as_deref(),
     );
     match args.format {
         Format::Json => print_stdout(&format!(
@@ -246,7 +255,7 @@ mod tests {
                 answer: &answer,
                 result_path: path,
             },
-            false,
+            None,
         );
         assert!(drive::answer_truncated(&answer));
         assert!(brief.contains("/state/launches/s1.json"), "{brief}");
