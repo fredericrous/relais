@@ -284,10 +284,18 @@ pub(crate) fn repo_ref_for(repo_dir: &Path) -> Result<RepoRef, String> {
     })
 }
 
-#[cfg(test)]
+// The tests run `/bin/sh` shims in place of `gh`, so they are unix-only.
+#[cfg(all(test, unix))]
 mod tests {
-    use super::*;
+    use std::io::Read;
     use std::os::unix::fs::PermissionsExt;
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+
+    use greenlift_programme::programme::main_ci::{CiSource, OpenPr, RepoRef};
+
+    use super::{drain, repo_ref_for, run_timed, GhCiSource, DEFAULT_TIMEOUT};
 
     const RUNS: &str =
         include_str!("../../../../greenlift-programme/tests/fixtures/main_ci/runs.json");

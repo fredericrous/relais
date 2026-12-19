@@ -71,6 +71,13 @@ impl World {
         git(&root, &["clone", "-q", "origin.git", "clone"]);
         let bin = root.join("bin");
         std::fs::create_dir_all(&bin).expect("bin");
+        // Only the tools next-id and the shim run, never the host's
+        // directories: a CI runner keeps a real `gh` in /usr/bin.
+        let tools = root.join("tools");
+        std::fs::create_dir_all(&tools).expect("tools");
+        for tool in ["git", "sh", "cat"] {
+            std::os::unix::fs::symlink(on_path(tool), tools.join(tool)).expect("tool link");
+        }
         if let Some(json) = gh_json {
             let shim = bin.join("gh");
             std::fs::write(&shim, format!("#!/bin/sh\ncat <<'EOF'\n{json}\nEOF\n")).expect("shim");
@@ -84,7 +91,8 @@ impl World {
     }
 
     fn next_id(&self, dir: &Path) -> Output {
-        let path = format!("{}:/usr/bin:/bin", self.bin.display());
+        let tools = self.bin.with_file_name("tools");
+        let path = format!("{}:{}", self.bin.display(), tools.display());
         Command::new(BIN)
             .env("PATH", path)
             .args(["programme", "next-id", "--dir"])
@@ -96,6 +104,15 @@ impl World {
     fn follow_ups(&self) -> PathBuf {
         self.clone.join(FOLLOW_UPS)
     }
+}
+
+/// `tool`'s full path on this process's PATH.
+fn on_path(tool: &str) -> PathBuf {
+    let search = std::env::var_os("PATH").expect("PATH is set");
+    std::env::split_paths(&search)
+        .map(|dir| dir.join(tool))
+        .find(|candidate| candidate.is_file())
+        .unwrap_or_else(|| panic!("{tool} is not on PATH"))
 }
 
 fn text(bytes: &[u8]) -> String {
