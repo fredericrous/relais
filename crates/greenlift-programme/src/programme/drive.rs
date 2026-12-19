@@ -540,6 +540,40 @@ pub fn hold_class(answer: &str) -> Option<HoldClass> {
     })
 }
 
+/// Whether the answer's `HELD` line is `HELD wait: main red`, in any case and
+/// with any text after it: the one wait the main-red guard lifts, not the
+/// backoff.
+pub fn waits_on_main_red(answer: &str) -> bool {
+    let Some(last) = answer
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+    else {
+        return false;
+    };
+    let last = last.trim_matches(|c| c == '`' || c == '*');
+    let Some(head) = last.get(..4) else {
+        return false;
+    };
+    if !head.eq_ignore_ascii_case("HELD") {
+        return false;
+    }
+    let rest = last[4..].trim_start_matches([':', ' ', '\t']);
+    let Some(reason) = rest.get(..5) else {
+        return false;
+    };
+    if !reason.eq_ignore_ascii_case("wait:") {
+        return false;
+    }
+    let reason = rest[5..].trim_start();
+    // "main red", then the end or a non-letter: "main redo" is another reason.
+    reason
+        .get(..8)
+        .is_some_and(|word| word.eq_ignore_ascii_case("main red"))
+        && !reason[8..].starts_with(|c: char| c.is_alphanumeric())
+}
+
 /// How many times a `HELD wait` event is run again before it pages.
 pub const WAIT_RERUNS_MAX: u32 = 5;
 
@@ -1126,6 +1160,57 @@ when it exits 3, change nothing and end with `HELD wait: next-id`. \
     )
 }
 
+/// One repository of a ticket whose main CI reads red.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RedMain {
+    /// The first nine characters of the sha the red began at.
+    pub since9: String,
+    pub jobs: Vec<String>,
+}
+
+/// What the guard tells a `held` or `ended` event's run: the red mains of its
+/// ticket's repositories, and whether the strictest mode among them is `rnd`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MainRedNote {
+    pub reds: Vec<RedMain>,
+    pub rnd: bool,
+}
+
+impl MainRedNote {
+    /// The paragraph a brief carries: one red line per repository, then the
+    /// mode's instruction.
+    fn paragraph(&self) -> String {
+        let said: Vec<String> = self
+            .reds
+            .iter()
+            .map(|red| {
+                format!(
+                    "main is red since {}: {} (relais guard)",
+                    red.since9,
+                    red.jobs.join(", ")
+                )
+            })
+            .collect();
+        let instruction = if self.rnd {
+            let inbox: Vec<String> = self
+                .reds
+                .iter()
+                .map(|red| format!("`red main since {}: {}`", red.since9, red.jobs.join(", ")))
+                .collect();
+            format!(
+                "This is an rnd repository: a PR that is red only on main's red jobs merges. Append {} \
+to the repository's inbox, then relaunch the ticket so its session merges; never end your answer with a \
+wait on the red main.",
+                inbox.join(" and ")
+            )
+        } else {
+            "Change nothing and end with `HELD wait: main red`; the tick runs you again once main reads \
+green.".to_string()
+        };
+        format!("\n\n{}\n{instruction}", said.join("\n"))
+    }
+}
+
 /// The brief of an event's model run: the ticket file and the event are its
 /// whole context.
 pub fn brief(
@@ -1135,6 +1220,20 @@ pub fn brief(
     ticket_file: &str,
     session: &str,
     said: &Said<'_>,
+) -> String {
+    brief_with_main_red(event, repo, slug, ticket_file, session, said, None)
+}
+
+/// [`brief`], with the guard's note on a red main added to a `held` or
+/// `ended` event.
+pub fn brief_with_main_red(
+    event: &Event,
+    repo: &Path,
+    slug: &str,
+    ticket_file: &str,
+    session: &str,
+    said: &Said<'_>,
+    red: Option<&MainRedNote>,
 ) -> String {
     let Said {
         answer,
@@ -1214,6 +1313,10 @@ closed or out of scope, set `status = \"done\"` in the same PR and keep its `app
         (EventKind::Relay | EventKind::Waiting, _) => event.detail.clone(),
         (EventKind::MainRed, _) => main_red_task(&event.detail),
     };
+    let red = match event.kind {
+        EventKind::Held | EventKind::Ended => red.map_or_else(String::new, MainRedNote::paragraph),
+        _ => String::new(),
+    };
     let answer = answer.map_or_else(String::new, |text| {
         let cut = if truncated {
             let source = answer_path.map_or_else(
@@ -1255,7 +1358,7 @@ in docs/programmes/{slug}/map.md only as far as you need. Do not enter plan mode
 touch no other programme, and file findings you make in the follow-ups map of the repository concerned. \
 Make every edit in a worktree of your own from origin/main (`git worktree add`), never in the checkout at {repo}, \
 and remove the worktree when you are done: other runs share that checkout.\n\n\
-Event: {kind}.\n{task}{sorted}{answer}\n\n{ending}`DONE <PR or none>` or `HELD <reason>`.",
+Event: {kind}.\n{task}{red}{sorted}{answer}\n\n{ending}`DONE <PR or none>` or `HELD <reason>`.",
         kind = event.kind.word()
     )
 }
@@ -1274,6 +1377,89 @@ mod tests {
         assert_eq!(bare.reference, "none");
         assert_eq!(repair_answer("HELD wait: next-id"), None);
         assert_eq!(repair_answer("DONEZO f1"), None);
+    }
+
+    #[test]
+    fn a_main_red_wait_is_read_from_the_last_held_line() {
+        for yes in [
+            "HELD wait: main red",
+            "x\n`HELD wait: main red`",
+            "held WAIT: Main Red since abc",
+            "HELD wait: main red (relais guard)\n",
+        ] {
+            assert!(waits_on_main_red(yes), "{yes}");
+        }
+        for no in [
+            "",
+            "HELD wait: CI pending",
+            "HELD person: main red",
+            "HELD main red",
+            "HELD wait: main red\nDONE 1",
+            "DONE main red",
+            "HELD wait: mäin red",
+            "HELD wait: main redo",
+        ] {
+            assert!(!waits_on_main_red(no), "{no}");
+        }
+    }
+
+    fn red_event(kind: EventKind) -> Event {
+        Event {
+            key: "k".into(),
+            kind,
+            ticket: Some("t1".into()),
+            detail: "ended".into(),
+        }
+    }
+
+    fn note(rnd: bool) -> MainRedNote {
+        MainRedNote {
+            reds: vec![RedMain {
+                since9: "012345678".into(),
+                jobs: vec!["test (windows-latest)".into()],
+            }],
+            rnd,
+        }
+    }
+
+    fn red_brief(kind: EventKind, red: Option<&MainRedNote>) -> String {
+        brief_with_main_red(
+            &red_event(kind),
+            Path::new("/w/relais"),
+            "p",
+            "f.md",
+            "s",
+            &Said::default(),
+            red,
+        )
+    }
+
+    #[test]
+    fn an_rnd_brief_merges_and_never_ends_on_the_main_red_wait() {
+        for kind in [EventKind::Held, EventKind::Ended] {
+            let text = red_brief(kind, Some(&note(true)));
+            assert!(
+                text.contains("main is red since 012345678: test (windows-latest) (relais guard)"),
+                "{text}"
+            );
+            assert!(text.contains("red main since 012345678: test (windows-latest)"));
+            assert!(text.contains("merges"));
+            assert!(text.contains("relaunch the ticket"));
+            assert!(!text.contains("HELD wait: main red"), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_maintenance_brief_ends_on_the_main_red_wait() {
+        let text = red_brief(EventKind::Held, Some(&note(false)));
+        assert!(text.contains("main is red since 012345678"));
+        assert!(text.contains("end with `HELD wait: main red`"), "{text}");
+    }
+
+    #[test]
+    fn a_green_repo_adds_no_red_paragraph_and_other_events_ignore_it() {
+        assert!(!red_brief(EventKind::Held, None).contains("main is red"));
+        assert!(!red_brief(EventKind::Done, Some(&note(false))).contains("main is red"));
     }
 
     #[test]

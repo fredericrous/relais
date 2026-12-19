@@ -5,6 +5,7 @@
 //! Main's CI is read through [`MainCi`], so a test stands a fake in beside the
 //! fake `Relais`. Every wait of the real reader is bounded in `ci_gh.rs`.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -12,9 +13,10 @@ use std::time::SystemTime;
 
 use greenlift_programme::programme::drive::{
     main_red_detail, main_red_key, main_red_prefix, repair_answer, short_sha, Entry, Event,
-    EventKind, RepairAnswer, RunSeen, RunState,
+    EventKind, MainRedNote, RedMain, RepairAnswer, RunSeen, RunState,
 };
 use greenlift_programme::programme::launch::{self as session, record};
+use greenlift_programme::programme::load::{origin_project_mode, ProjectMode};
 use greenlift_programme::programme::main_ci::{
     guard_setting, read_verdict, repo_key, GuardSource, Verdict,
 };
@@ -181,6 +183,19 @@ pub(super) struct Guard<'a> {
     /// The parent of the repositories: `<root>/<name>`.
     pub root: PathBuf,
     pub tickets: BTreeMap<String, GuardTicket>,
+    /// Each repository's verdict as this pass read it, by repository name.
+    pub reads: RefCell<BTreeMap<String, Verdict>>,
+}
+
+/// How a ticket's repositories read to a `HELD wait: main red` event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RedState {
+    /// Every repository reads green or suspect.
+    Clear,
+    /// One reads red.
+    Red,
+    /// The guard is off, or one repository cannot be read: the backoff rules.
+    Unread,
 }
 
 /// One red repository, as the summary says it.
@@ -474,7 +489,12 @@ impl Pass<'_> {
         let mut red: BTreeSet<String> = BTreeSet::new();
         for repo in &repos {
             let dir = guard.root.join(repo);
-            match guard.ci.verdict(&dir, !self.dry_run) {
+            let verdict = guard.ci.verdict(&dir, !self.dry_run);
+            guard
+                .reads
+                .borrow_mut()
+                .insert(repo.clone(), verdict.clone());
+            match verdict {
                 Verdict::Red { since, jobs } => {
                     let line = self.on_red(&guard, repo, &dir, &since, &jobs);
                     self.report.main_red.red.push(line);
@@ -513,6 +533,87 @@ impl Pass<'_> {
         }
         front.extend(rest);
         self.ready = front;
+    }
+
+    /// Main's verdict for `repo` as this pass read it, read now when no
+    /// ticket of the ready set touched it. `None` when the guard is off.
+    fn repo_verdict(&self, guard: &Guard<'_>, repo: &str) -> Option<Verdict> {
+        if !guard_setting(guard.env, guard.machine).on {
+            return None;
+        }
+        if let Some(read) = guard.reads.borrow().get(repo) {
+            return Some(read.clone());
+        }
+        let verdict = guard.ci.verdict(&guard.root.join(repo), !self.dry_run);
+        guard
+            .reads
+            .borrow_mut()
+            .insert(repo.to_string(), verdict.clone());
+        Some(verdict)
+    }
+
+    /// The verdicts of every repository `ticket` touches; `None` when the
+    /// guard is off or the ticket is unknown to it.
+    fn ticket_verdicts(&self, ticket: &str) -> Option<Vec<(String, Verdict)>> {
+        let guard = self.main_red.as_ref()?;
+        let repos = &guard.tickets.get(ticket)?.repos;
+        repos
+            .iter()
+            .map(|repo| Some((repo.clone(), self.repo_verdict(guard, repo)?)))
+            .collect()
+    }
+
+    /// How the repositories of `ticket` read for a `HELD wait: main red`.
+    pub(super) fn main_red_state(&self, ticket: Option<&str>) -> RedState {
+        let Some(verdicts) = ticket.and_then(|id| self.ticket_verdicts(id)) else {
+            return RedState::Unread;
+        };
+        if verdicts.is_empty() {
+            return RedState::Unread;
+        }
+        if verdicts
+            .iter()
+            .any(|(_, verdict)| matches!(verdict, Verdict::Red { .. }))
+        {
+            RedState::Red
+        } else if verdicts
+            .iter()
+            .any(|(_, verdict)| matches!(verdict, Verdict::Unknown(_)))
+        {
+            RedState::Unread
+        } else {
+            RedState::Clear
+        }
+    }
+
+    /// The note a held or ended event's brief carries while a repository of
+    /// its ticket reads red; `None` when none does. The mode is the
+    /// strictest of the ticket's repositories: any mode but rnd wins.
+    pub(super) fn main_red_note(&self, ticket: Option<&str>) -> Option<MainRedNote> {
+        let id = ticket?;
+        let guard = self.main_red.as_ref()?;
+        let verdicts = self.ticket_verdicts(id)?;
+        let reds: Vec<RedMain> = verdicts
+            .iter()
+            .filter_map(|(_, verdict)| match verdict {
+                Verdict::Red { since, jobs } => {
+                    let mut jobs = jobs.clone();
+                    jobs.sort();
+                    Some(RedMain {
+                        since9: short_sha(since),
+                        jobs,
+                    })
+                }
+                _ => None,
+            })
+            .collect();
+        if reds.is_empty() {
+            return None;
+        }
+        let rnd = verdicts.iter().all(|(repo, _)| {
+            origin_project_mode(self.gate, &guard.root.join(repo)) == ProjectMode::Rnd
+        });
+        Some(MainRedNote { reds, rnd })
     }
 
     /// A repository that reads red: the once-per-change report, the stuck
@@ -925,6 +1026,7 @@ mod tests {
                 machine: None,
                 root: state.join("repos"),
                 tickets: tickets(),
+                reads: RefCell::new(BTreeMap::new()),
             };
             let mut pass = Pass {
                 gate: &gate,
@@ -1323,6 +1425,134 @@ mod tests {
         let done = harness.pass(&["t1"], false, 0);
         assert_eq!(done.pending.len(), 1);
         assert!(harness.filed().unwrap().starts_with("queued 012345678"));
+    }
+
+    /// A pass over the tickets of `tickets()` with one finished event entry
+    /// for t1 answering `answer`, started at 0; the decision at `now`.
+    fn decision_on(
+        harness: &mut Harness,
+        answer: &str,
+        waits: u32,
+        now: i64,
+        guard_on: bool,
+    ) -> (crate::cli::programme::drive::Decision, u32) {
+        let runs = harness.own().join("runs");
+        std::fs::create_dir_all(&runs).unwrap();
+        let body =
+            json!({"type": "result", "is_error": false, "session_id": "r1", "result": answer});
+        std::fs::write(record::result_path(&runs, "r1"), body.to_string()).unwrap();
+        let mut entry = Entry::pending("r1".into(), EventKind::Ended, Some("t1".into()), 0);
+        entry.state = RunState::Started;
+        entry.waits = waits;
+        harness.events.events.insert("k".into(), entry);
+        let env_value = if guard_on { None } else { Some("off") };
+        let env = move |name: &str| {
+            (name == "RELAIS_MAIN_RED_GUARD")
+                .then(|| env_value.map(str::to_string))
+                .flatten()
+        };
+        let relais = FakeRelais(RefCell::new(Vec::new()));
+        let interrupted = || false;
+        let mut report = Report::default();
+        let gate = greenlift_programme::programme::gitgate::Gate::new(1);
+        let state = harness.state();
+        let guard = Guard {
+            ci: &harness.ci,
+            env: &env,
+            machine: None,
+            root: state.join("repos"),
+            tickets: tickets(),
+            reads: RefCell::new(BTreeMap::new()),
+        };
+        let pass = Pass {
+            gate: &gate,
+            repo: "alpha".to_string(),
+            slug: "p",
+            dry_run: false,
+            relais: &relais,
+            interrupted: &interrupted,
+            state_dir: state.clone(),
+            own_dir: state.join("own"),
+            store_path: state.join("own/events.json"),
+            events: harness.events.clone(),
+            pass_session: "pass".to_string(),
+            dir_arg: "d".to_string(),
+            now,
+            open: BTreeSet::new(),
+            titles: BTreeMap::new(),
+            closed: BTreeSet::new(),
+            status: Some(MapStatus::Approved),
+            anchored: false,
+            running: BTreeSet::new(),
+            evented: BTreeSet::new(),
+            listed: BTreeSet::new(),
+            parked: Vec::new(),
+            pending: Vec::new(),
+            ready: Vec::new(),
+            unlaunched: BTreeSet::new(),
+            over: Vec::new(),
+            done: BTreeSet::new(),
+            launched: 0,
+            disk_low: None,
+            disk: PassDisk::default(),
+            ended: Vec::new(),
+            budget: PassBudget::default(),
+            main_red: Some(guard),
+            report: &mut report,
+        };
+        let decision = pass.decide("k");
+        let waits = crate::cli::programme::drive::next_waits(
+            waits,
+            decision,
+            pass.main_red_state(Some("t1")) == RedState::Clear,
+        );
+        (decision, waits)
+    }
+
+    #[test]
+    fn a_main_red_wait_is_not_due_while_red_however_old() {
+        use crate::cli::programme::drive::Decision;
+        let mut harness = Harness::new("mr-wait-red", red(&[JOB]));
+        let (decision, _) = decision_on(&mut harness, "HELD wait: main red", 0, 100 * 86400, true);
+        assert_eq!(decision, Decision::Skip);
+    }
+
+    #[test]
+    fn a_main_red_wait_is_due_on_the_first_green_pass_and_waits_stay() {
+        use crate::cli::programme::drive::Decision;
+        for verdict in [Verdict::Green, Verdict::Suspect { jobs: Vec::new() }] {
+            let mut harness = Harness::new("mr-wait-green", verdict);
+            let (decision, waits) = decision_on(&mut harness, "HELD wait: main red", 2, 10, true);
+            assert_eq!(decision, Decision::Rerun);
+            assert_eq!(waits, 2, "the lifted rerun is not counted");
+        }
+    }
+
+    #[test]
+    fn an_unread_main_or_a_guard_off_falls_back_to_the_backoff() {
+        use crate::cli::programme::drive::Decision;
+        let mut harness = Harness::new("mr-wait-unknown", Verdict::Unknown("gh".into()));
+        let early = decision_on(&mut harness, "HELD wait: main red", 0, 10, true);
+        assert_eq!(early.0, Decision::Skip);
+        let (decision, waits) = decision_on(&mut harness, "HELD wait: main red", 0, 3600, true);
+        assert_eq!((decision, waits), (Decision::Rerun, 1));
+        let mut off = Harness::new("mr-wait-off", Verdict::Green);
+        assert_eq!(
+            decision_on(&mut off, "HELD wait: main red", 0, 10, false).0,
+            Decision::Skip
+        );
+        assert_eq!(
+            decision_on(&mut off, "HELD wait: main red", 0, 3600, false).0,
+            Decision::Rerun
+        );
+    }
+
+    #[test]
+    fn another_wait_keeps_the_backoff_even_on_green() {
+        use crate::cli::programme::drive::Decision;
+        let mut harness = Harness::new("mr-wait-other", Verdict::Green);
+        let (decision, _) = decision_on(&mut harness, "HELD wait: CI pending", 0, 10, true);
+        assert_eq!(decision, Decision::Skip);
     }
 
     #[test]

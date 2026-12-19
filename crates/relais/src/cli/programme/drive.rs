@@ -271,14 +271,24 @@ fn run_seen(entry: &Entry, runs_dir: &Path) -> RunSeen {
     }
 }
 
-/// The class of the `HELD` line a finished event run answered, if it did (t45).
-fn hold_class_of(entry: &Entry, runs_dir: &Path) -> Option<HoldClass> {
+/// The `waits` count of an event's next run: a rerun counts toward
+/// `WAIT_RERUNS_MAX`, unless the main-red guard lifted the wait.
+fn next_waits(waits: u32, decision: Decision, lifted_by_guard: bool) -> u32 {
+    waits + u32::from(decision == Decision::Rerun && !lifted_by_guard)
+}
+
+/// The final answer of a finished event run, if it gave one.
+fn finished_answer(entry: &Entry, runs_dir: &Path) -> Option<String> {
     if alive(entry) {
         return None;
     }
     let bytes = std::fs::read(record::result_path(runs_dir, &entry.session)).ok()?;
-    let answer = session::read_result(&bytes, &entry.session).result?;
-    drive::hold_class(&answer)
+    session::read_result(&bytes, &entry.session).result
+}
+
+/// The class of the `HELD` line a finished event run answered, if it did (t45).
+fn hold_class_of(entry: &Entry, runs_dir: &Path) -> Option<HoldClass> {
+    drive::hold_class(&finished_answer(entry, runs_dir)?)
 }
 
 /// Whether `settle` keeps an event's entry: a drained key (dropping it would
@@ -796,6 +806,7 @@ fn pass(
                 )
             })
             .collect(),
+        reads: std::cell::RefCell::new(BTreeMap::new()),
     };
     let mut pass = Pass {
         gate,
@@ -1318,14 +1329,28 @@ impl Pass<'_> {
         let decision = drive::decide(entry, &|entry| run_seen(entry, &runs_dir));
         match entry {
             Some(entry)
-                if decision == Decision::Skip
-                    && run_seen(entry, &runs_dir) == RunSeen::Fine
-                    && drive::wait_due(entry, hold_class_of(entry, &runs_dir), self.now) =>
+                if decision == Decision::Skip && run_seen(entry, &runs_dir) == RunSeen::Fine =>
             {
-                Decision::Rerun
+                match self.main_red_wait(entry) {
+                    Some(main_red::RedState::Clear) => Decision::Rerun,
+                    Some(main_red::RedState::Red) => Decision::Skip,
+                    Some(main_red::RedState::Unread) | None
+                        if drive::wait_due(entry, hold_class_of(entry, &runs_dir), self.now) =>
+                    {
+                        Decision::Rerun
+                    }
+                    Some(main_red::RedState::Unread) | None => decision,
+                }
             }
             _ => decision,
         }
+    }
+
+    /// How the ticket's repositories read, when the entry's answer is
+    /// `HELD wait: main red`; `None` for any other answer.
+    fn main_red_wait(&self, entry: &Entry) -> Option<main_red::RedState> {
+        let answer = finished_answer(entry, &self.own_dir.join("runs"))?;
+        drive::waits_on_main_red(&answer).then(|| self.main_red_state(entry.ticket.as_deref()))
     }
 
     /// The ready tickets: not due later, not running, not left to an
@@ -2151,9 +2176,15 @@ impl Pass<'_> {
             RetryCost::Counted
         };
         let (attempts, earlier, network_retries) = next_attempt(previous.as_ref(), decision, cost);
+        // A rerun the guard lifted is no backoff rerun: it never counts.
         let waits = previous.as_ref().map_or(0, |entry| {
-            entry.waits + u32::from(decision == Decision::Rerun)
+            let lifted = matches!(self.main_red_wait(entry), Some(main_red::RedState::Clear));
+            next_waits(entry.waits, decision, lifted)
         });
+        let red_note = match event.kind {
+            EventKind::Held | EventKind::Ended => self.main_red_note(event.ticket.as_deref()),
+            _ => None,
+        };
         self.events.events.insert(
             event.key.clone(),
             Entry {
@@ -2181,7 +2212,7 @@ impl Pass<'_> {
             driver: self.pass_session.clone(),
             name: format!("{slug}/{}", event.kind.word()),
             cwd: repo_dir.to_path_buf(),
-            brief: drive::brief(
+            brief: drive::brief_with_main_red(
                 event,
                 repo_dir,
                 slug,
@@ -2194,6 +2225,7 @@ impl Pass<'_> {
                     preview_without_plan: preview_key.as_deref(),
                     anchored: self.anchored,
                 },
+                red_note.as_ref(),
             ),
             model: Some(model.to_string()),
             budget_cap: None,
@@ -2262,6 +2294,13 @@ impl Pass<'_> {
         let mut warnings = Vec::new();
         let mut unpushed = Vec::new();
         let runs_dir = self.own_dir.join("runs");
+        let red_waits: BTreeSet<String> = self
+            .events
+            .events
+            .iter()
+            .filter(|(_, entry)| self.main_red_wait(entry) == Some(main_red::RedState::Red))
+            .map(|(key, _)| key.clone())
+            .collect();
         for (key, entry) in &mut self.events.events {
             if alive(entry) {
                 if now - entry.started_at > drive::STALE_SECS && !entry.stale_said {
@@ -2281,7 +2320,8 @@ impl Pass<'_> {
             };
             // A `HELD wait` with re-runs left is not paged: the tick runs it
             // again (t45).
-            let waiting = drive::wait_pending(entry, hold_class_of(entry, &runs_dir));
+            let waiting = drive::wait_pending(entry, hold_class_of(entry, &runs_dir))
+                || red_waits.contains(key);
             let held = entry.state == RunState::Started
                 && !entry.emitted
                 && !waiting

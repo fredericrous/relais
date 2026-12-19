@@ -1003,6 +1003,15 @@ pub fn read_project_mode(repo: &Path, rev: &str) -> ProjectMode {
     project_mode(conf.as_deref())
 }
 
+/// The mode `greengate.conf` declares on `repo`'s `origin/<default>`; a
+/// repository with no such ref reads as unreadable, hence `maintenance`.
+pub fn origin_project_mode(gate: &Gate, repo: &Path) -> ProjectMode {
+    match origin_default(gate, repo) {
+        Ok(Some(rev)) => read_project_mode(repo, &rev),
+        _ => project_mode(None),
+    }
+}
+
 /// The slugs of `docs/programmes/*/map.md` in the commit `rev`, sorted.
 fn programmes_at(gate: &Gate, repo: &Path, rev: &str) -> Result<BTreeSet<String>, ProgrammeError> {
     let names = git_stdout(
