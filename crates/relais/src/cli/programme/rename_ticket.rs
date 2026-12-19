@@ -132,6 +132,63 @@ fn move_file(repo: &Path, from: &Path, to: &Path) -> Result<(), CliError> {
         .map_err(|cause| operational("programme rename-ticket: moving the file", cause))
 }
 
+/// Sets the ticket's `# ` heading to `name`.
+fn retitle(path: &Path, name: &str) -> Result<(), CliError> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|cause| operational("programme rename-ticket: reading the ticket", cause))?;
+    let retitled = text
+        .lines()
+        .map(|line| {
+            if line.starts_with("# ") {
+                format!("# {name}")
+            } else {
+                line.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + if text.ends_with('\n') { "\n" } else { "" };
+    write_if_changed(path, &text, &retitled)?;
+    Ok(())
+}
+
+/// Rewrites the old stem in `map.md` and in every ticket's `blocked_by`.
+fn rewrite_references(programme_dir: &Path, old: &str, new: &str) -> Result<(), CliError> {
+    for ticket in markdown_files(programme_dir) {
+        let is_map = ticket.file_name().is_some_and(|name| name == "map.md");
+        let before = std::fs::read_to_string(&ticket)
+            .map_err(|cause| operational("programme rename-ticket: reading a ticket", cause))?;
+        let after = if is_map {
+            replace_stem(&before, old, new)
+        } else {
+            rewrite_blocked_by(&before, old, new)
+        };
+        write_if_changed(&ticket, &before, &after)?;
+    }
+    Ok(())
+}
+
+/// Rewrites exact `ticket:` keys naming the old stem in `docs/plans`.
+fn rewrite_plans(
+    repo: &Path,
+    repo_name: &str,
+    slug: &str,
+    old: &str,
+    new: &str,
+) -> Result<(), CliError> {
+    let old_key = format!("{repo_name}:{slug}/{old}");
+    let new_key = format!("{repo_name}:{slug}/{new}");
+    for plan in markdown_files(&repo.join("docs").join("plans")) {
+        let before = std::fs::read_to_string(&plan)
+            .map_err(|cause| operational("programme rename-ticket: reading a plan", cause))?;
+        let after = rewrite_plan_keys(&before, &old_key, &new_key);
+        if write_if_changed(&plan, &before, &after)? {
+            eprintln!("relais: rewrote the ticket key in {}", plan.display());
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn rename_ticket_command(args: &RenameTicketArgs<'_>) -> Result<CliOutcome, CliError> {
     let base = match args.dir {
         Some(dir) => dir.to_path_buf(),
@@ -207,46 +264,11 @@ pub(crate) fn rename_ticket_command(args: &RenameTicketArgs<'_>) -> Result<CliOu
     let new_path = programme_dir.join(format!("{new}.md"));
     move_file(&repo, &old_path, &new_path)?;
     if let Some(name) = &new_name {
-        let text = std::fs::read_to_string(&new_path)
-            .map_err(|cause| operational("programme rename-ticket: reading the ticket", cause))?;
-        let retitled = text
-            .lines()
-            .map(|line| {
-                if line.starts_with("# ") {
-                    format!("# {name}")
-                } else {
-                    line.to_string()
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-            + if text.ends_with('\n') { "\n" } else { "" };
-        write_if_changed(&new_path, &text, &retitled)?;
+        retitle(&new_path, name)?;
     }
-    for ticket in markdown_files(&programme_dir) {
-        let is_map = ticket.file_name().is_some_and(|name| name == "map.md");
-        let before = std::fs::read_to_string(&ticket)
-            .map_err(|cause| operational("programme rename-ticket: reading a ticket", cause))?;
-        let after = if is_map {
-            replace_stem(&before, &old, &new)
-        } else {
-            rewrite_blocked_by(&before, &old, &new)
-        };
-        write_if_changed(&ticket, &before, &after)?;
-    }
+    rewrite_references(&programme_dir, &old, &new)?;
     let repo_name = repository_name(&common_dir);
-    let (old_key, new_key) = (
-        format!("{repo_name}:{}/{old}", args.slug),
-        format!("{repo_name}:{}/{new}", args.slug),
-    );
-    for plan in markdown_files(&repo.join("docs").join("plans")) {
-        let before = std::fs::read_to_string(&plan)
-            .map_err(|cause| operational("programme rename-ticket: reading a plan", cause))?;
-        let after = rewrite_plan_keys(&before, &old_key, &new_key);
-        if write_if_changed(&plan, &before, &after)? {
-            eprintln!("relais: rewrote the ticket key in {}", plan.display());
-        }
-    }
+    rewrite_plans(&repo, &repo_name, args.slug, &old, &new)?;
     if !branch_refs(&repo, args.slug, &old).is_empty() {
         eprintln!("{}", migration_recipe(args.slug, &old, &new, &remote));
     }
