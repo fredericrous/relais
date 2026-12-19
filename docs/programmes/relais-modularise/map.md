@@ -118,37 +118,34 @@ met: the build time after a one-line edit, and the size of the largest file.
 
 ## Handoff
 
-2026-12-16, a decision by the person: epic-vocabulary's t01 closed with no
-rename, which frees the `programme` crate and the tool rename.
+2026-12-19, drained: nothing runs and nothing is ready. The four open tickets
+are t34 to t37; each launched session on 2026-12-17 ended with an error and no
+DONE or HELD line, so none did any work.
 
-- Done since the last handoff: t33 closed (#1105): `greenlift-programme` is
-  cut, with no shim. Its follow-ups are filed:
-  [t35](t35-split-programme-crate-files.md) and
-  [t36](t36-split-cli-programme-files.md) (files over 700 lines),
-  [t37](t37-programme-children-cycles.md) (four cycles, then the
-  `child-cycles-programme` gate t33 could not wire), and
-  [t38](t38-programme-session-state-clap.md) (the crate drops `clap`).
-  Before that, epic-vocabulary t01 closed ("programme" and
-  "ticket" stay). Filed t33 (cut `greenlift-programme`) and t34 (chart the
-  tool rename window). Before that, to 2026-12-15: t21 to t32 closed (the
-  admission, verify, coordinator, report and seats splits, the
-  `child-cycles-*` gates in #993, `debug = 0` in #804 with the rebuild
-  target moved to 12 s by the person).
-- Held, with reasons: [t38](t38-programme-session-state-clap.md), PR #1128
-  (clap mirror in the CLI): `test (windows-latest)` fails on a build error in
-  `reclaim.rs` (`std::os::unix`), which is on main and not this change, and
-  `test (macos-latest)` also failed after 20 min (not read). Merge once main's
-  Windows build is fixed and both checks pass. t34 to t37: each launched
-  session ended on 2026-12-17 with no DONE or HELD line (an error result), so
-  none did any work; the tickets are still open and ready.
-- The person's steps: fix main's Windows build (`reclaim.rs`); then t37 needs
-  `greengate trust` after its wiring lands. Re-arm t34 to t37 with
-  `relais programme rearm` if the drive gave them up.
-- Live state: none in flight; the drained event is the sessions' errors, not a
-  finished programme. Not done: t34 to t38 are open, so `status` stays
-  "approved".
-- Next, in order: [t34](t34-chart-tool-rename-window.md), with t35 to t38
-  ready beside it; then chart the next file splits
+- Done since the last handoff: t38 closed: PR #1128 (clap mirror in the CLI)
+  merged on 2026-12-19, so `greenlift-programme` no longer depends on `clap`.
+  Its Windows failure came from `reclaim.rs` on main, fixed by 87bccd2f2
+  (`fix(programme): reclaim builds off unix`). t37's code landed in #1139
+  (b8ff39003, the four cycles broken and the gate script wired into the
+  Makefile and CI); its plan is `done`.
+- Open, not ready: [t34](t34-chart-tool-rename-window.md) (chart the tool
+  rename window), [t35](t35-split-programme-crate-files.md) and
+  [t36](t36-split-cli-programme-files.md) (files over 700 lines). All are
+  blocked by t33, which is closed. [t37](t37-programme-children-cycles.md)
+  stays open until its Resolution: `child-cycles-programme` is not yet in
+  `greengate.conf`, and that waits for the person's `greengate trust`.
+- Held, with reasons: `status` stays "approved" (approved 2026-11-26), since
+  t34 to t37 are open. The `pause` in the front matter names f210, which is
+  closed now; nothing here clears it.
+- The person's steps:
+  - Check that main's CI is green after 87bccd2f2 and b8ff39003 (main's runs
+    for 0050e6174 were still in progress when this handoff was written).
+  - Re-arm t34 to t36 with `relais programme rearm`.
+  - Run `greengate trust` for t37's `child-cycles-programme` gate, then let its
+    Resolution land.
+  - Decide whether the front-matter `pause` (f210) still holds or is cleared.
+- Next, in order: [t34](t34-chart-tool-rename-window.md), with t35 and t36
+  ready beside it, and t37 once its gate is trusted; then chart the next file splits
   from a fresh count of production files over 700 non-blank lines (45 on
   2026-12-11, before t31; `cli/mod.rs` at 1438 is the largest free to
   split).
