@@ -1,5 +1,5 @@
 ---
-status: open
+status: done
 branch: prog/follow-ups/f220-slots-viewer-later-work
 repos: [relais]
 ticket: relais:follow-ups/f220-slots-viewer-later-work
