@@ -27,12 +27,22 @@ to the map, `events.jsonl`, `events.json` or any repository.
 ## Steps
 1. `cli/programme/replay.rs`: `ReplayArgs`, `replay_command`, a pure
    `replay_brief` over `drive::brief`; wire `Replay` in `cli/mod.rs`.
-2. Tests: an answer with a leftover before the 6,000-character cutoff yields
-   a brief that names the full result file and the leftovers rule; the
-   command has no write path: it reads the map and the result file only.
+2. Tests: an answer past the cutoff yields a brief naming the full result file
+   and the leftovers rule; the refusals (`done_answer`) and the launch-record
+   lookup (`ticket_beside`) are unit tests. That the command has no write path
+   was checked by reading it (it calls `resolve_dir` with `LastFetch`, reads
+   two files and prints); no test runs `replay_command`.
 3. First run on homelab t65's answer, recorded in the ticket's Resolution. The
    fold's own `left:` and filed ids need a model run, which this command
    does not make, so the live check stops at the brief.
 
 ## Code review
 architect
+
+## Carried review findings
+- The brief's `Event`, ticket path and `Said` are built beside the drive's, not
+  shared: a later change to the drive's assembly is not caught here. A shared
+  `done_brief` helper in greenlift-programme would fix it.
+- `recorded_left` reads a `left:` line a ticket session is never asked for; it
+  is mostly `null`.
+- `features/work-programme-tickets.md` has no `programme replay` scenario yet.
