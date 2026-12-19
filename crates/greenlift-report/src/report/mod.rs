@@ -635,7 +635,9 @@ mod tests {
     #[test]
     fn a_placement_prints_under_its_run_and_an_absent_one_prints_nothing() {
         let placed = RunLine {
-            placement: Some(greenlift_ledger::Placement::linux_gate_waiting(true)),
+            placement: Some(greenlift_ledger::Placement::linux_gate_waiting(
+                greenlift_ledger::OnBusy::Defer,
+            )),
             ..accepted_run(None)
         };
         let rendered = one_run_report(placed.clone()).render();

@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -21,3 +21,9 @@ Should they become named types (an enum or a small struct), so that a call reads
 ## Answer looks like
 
 Typed arguments at the signatures, the call sites updated, and the Resolution naming the types.
+
+## Resolution
+
+gist: `Placement::decide` takes `PreviousPlace { Stayed, Left }` and `Placement::linux_gate_waiting` takes `OnBusy { Wait, Defer }`.
+
+Both are `Copy` enums in `greenlift-ledger` `placement`, re-exported from the crate root; the call sites (preflight, report) and tests are updated, and output is unchanged. The `Previous` name was avoided to stay clear of a private `Previous` in `cli/programme/launch.rs`. Plan: `docs/plans/2026-12-16-placement-typed-arguments.md`.

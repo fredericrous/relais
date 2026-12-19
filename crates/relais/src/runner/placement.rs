@@ -10,11 +10,11 @@ pub(super) fn record_placement(
     load5: Option<f64>,
     ncpu: Option<usize>,
 ) {
-    // holds-until: 2027-03-01 — `away` is always false until t02 lands and
+    // holds-until: 2027-03-01 — the previous place is always `PreviousPlace::Stayed` until t02 lands and
     // the previous side is persisted; no run leaves the laptop before then.
-    let decided = load5
-        .zip(ncpu)
-        .and_then(|(load5, ncpu)| greenlift_ledger::Placement::decide(load5, ncpu, false));
+    let decided = load5.zip(ncpu).and_then(|(load5, ncpu)| {
+        greenlift_ledger::Placement::decide(load5, ncpu, greenlift_ledger::PreviousPlace::Stayed)
+    });
     let Some(placement) = decided else {
         if cfg!(unix) {
             eprintln!("{}", unreadable_notice(load5));
@@ -110,11 +110,22 @@ mod tests {
         for load in loads {
             for ncpu in [None, Some(0), Some(12)] {
                 let decided = load.zip(ncpu).and_then(|(load, cpus)| {
-                    greenlift_ledger::Placement::decide(load, cpus, false)
+                    greenlift_ledger::Placement::decide(
+                        load,
+                        cpus,
+                        greenlift_ledger::PreviousPlace::Stayed,
+                    )
                 });
                 if decided.is_none() {
                     let load_bad = load
-                        .map(|load| greenlift_ledger::Placement::decide(load, 12, false).is_none())
+                        .map(|load| {
+                            greenlift_ledger::Placement::decide(
+                                load,
+                                12,
+                                greenlift_ledger::PreviousPlace::Stayed,
+                            )
+                            .is_none()
+                        })
                         .unwrap_or(true);
                     let want = if load_bad {
                         "load average"
