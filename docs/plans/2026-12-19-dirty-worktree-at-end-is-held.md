@@ -35,5 +35,14 @@ real work to page.
 
 ## Verification
 
-- `cargo test -p greenlift-programme reap` (includes lossless): 64 passed.
-- `cargo test -p greenlift-programme notify`: 17 passed.
+- `an_ended_tree_with_only_junk_is_cleaned_and_removed`: `__pycache__`, `.venv`,
+  a watchman cookie and an untracked `AGENTS.md` on an ended, pushed tree;
+  expected one removal and the path gone; seen: passes.
+- `an_ended_tree_with_a_modified_tracked_file_is_dirty_and_kept`: a modified
+  `a.txt` plus one stray untracked file; expected `Verdict::Dirty(2)`, a line
+  starting `HELD dirty worktree`, the path kept, and an unended ticket an
+  ordinary `dirty` keep; seen: passes.
+- Plain reap and give-back tests (`cargo test -p greenlift-programme reap`, 64
+  in all) still pass: their dirt rule is unchanged.
+- Not covered, filed as a fold follow-up: a drive-level test of the
+  once-per-session `ticket_held` marker.
