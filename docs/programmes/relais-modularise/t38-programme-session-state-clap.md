@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = ["t33-crate-programme"]
 repos = ["relais"]
 +++
@@ -18,3 +18,9 @@ repos = ["relais"]
 ## Answer looks like
 
 `cargo tree -p greenlift-programme -e normal` lists no `clap`, and the CLI's possible-values lists are byte-identical.
+
+## Resolution
+
+gist: `session_state::State` lost its clap derive; a `SessionStateArg` mirror in `cli/mod.rs` carries it, and `greenlift-programme` no longer depends on `clap`.
+
+`cargo tree -p greenlift-programme -i clap` finds no such package. `relais native session-state --help` and the `--state bogus` error (stdout, stderr, exit 2) are byte-identical to main's. A parity test in `cli/mod.rs` pins each possible-value name to `State::as_str()`. Plan: `docs/plans/2026-12-17-session-state-clap-mirror.md`.

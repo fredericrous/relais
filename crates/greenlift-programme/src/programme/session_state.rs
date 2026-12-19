@@ -67,9 +67,9 @@ impl Marker {
     }
 }
 
-/// The states a hook reports: the vocabulary of `--state`, parsed once at
-/// the command line.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+/// The states a hook reports: the vocabulary of `--state`. The command line
+/// parses it through a mirror enum in the CLI layer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
     Working,
     Idle,

@@ -1463,6 +1463,27 @@ pub(crate) enum DatasetCommand {
     },
 }
 
+// The `--state` values of `relais native session-state`. A mirror of
+// `session_state::State`, so that `greenlift-programme` needs no `clap`.
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum SessionStateArg {
+    Working,
+    Idle,
+    Waiting,
+    Ended,
+}
+
+impl From<SessionStateArg> for greenlift_programme::programme::session_state::State {
+    fn from(arg: SessionStateArg) -> Self {
+        match arg {
+            SessionStateArg::Working => Self::Working,
+            SessionStateArg::Idle => Self::Idle,
+            SessionStateArg::Waiting => Self::Waiting,
+            SessionStateArg::Ended => Self::Ended,
+        }
+    }
+}
+
 /// The verdicts `relais dataset judge-trial` takes.
 #[derive(Clone, Copy, clap::ValueEnum)]
 pub(crate) enum JudgeVerdict {
@@ -1582,7 +1603,7 @@ pub(crate) enum NativeCommand {
         #[arg(long)]
         session: String,
         #[arg(long, value_enum)]
-        state: greenlift_programme::programme::session_state::State,
+        state: SessionStateArg,
         /// What a `waiting` session waits for; only valid with `--state waiting`
         #[arg(long)]
         kind: Option<String>,
@@ -2707,6 +2728,27 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_session_state_mirror_follows_state() {
+        use greenlift_programme::programme::session_state::State;
+        for arg in SessionStateArg::value_variants() {
+            let state = State::from(*arg);
+            let name = arg.to_possible_value().map(|v| v.get_name().to_owned());
+            assert_eq!(name.as_deref(), Some(state.as_str()));
+        }
+        // No wildcard: a new `State` variant breaks the build until the
+        // mirror follows.
+        let mirror = |state: State| match state {
+            State::Working => SessionStateArg::Working,
+            State::Idle => SessionStateArg::Idle,
+            State::Waiting => SessionStateArg::Waiting,
+            State::Ended => SessionStateArg::Ended,
+        };
+        for arg in SessionStateArg::value_variants() {
+            assert_eq!(State::from(mirror(State::from(*arg))), State::from(*arg));
+        }
+    }
 
     #[test]
     fn a_resumed_follow_needs_all_three_flags() {
