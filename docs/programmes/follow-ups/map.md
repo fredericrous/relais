@@ -371,6 +371,14 @@ ticket here until it is resolved or moved into a programme of its own.
   not. Filed from its answer: a real-terminal check as f274, a retroactive
   plan-review panel on the key-hints plan as f275, and one notice mechanism for
   both viewers as f276.
+- [f207](f207-drive-removes-ended-worktrees.md) (2026-12-19, closed, #1225): the
+  drive pass removes an ended ticket launch's worktree (`DONE`, `HELD`, no
+  report) in the pass that reads its end, with the transcript and HEAD-age waits
+  waived, and a fold run's worktree (`prog/<slug>/<id>-fold[-<n>]`) once no event
+  run is busy and the fold's ticket is neither running nor claimed; the other f206
+  gates hold, and each removal appends `worktree_removed` to `events.jsonl`. Filed
+  from its answer: `docs/fold-*` and squash-merged folds as f277, three missing
+  tests as f278, `remove_lossless` at 101 lines as f279.
 
 ## Handoff
 
