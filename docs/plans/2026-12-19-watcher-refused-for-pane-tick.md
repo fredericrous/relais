@@ -29,3 +29,7 @@ from the LAN API proxy, so every session it launches fails.
 
 Tests in `install_watcher.rs` (pane refuses; `launchd` installs as before;
 doctor names the plist) and a policy unit test for the key.
+
+Observed: `cargo test -p relais --test install_watcher` passes all
+tests, three of them new for pane, launchd and doctor, and one for a typo
+(`tick = "pnae"` refuses and writes no plist); the policy unit test passes.

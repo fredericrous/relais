@@ -60,9 +60,9 @@ pub fn shared_state_finding(machine_toml: &Path, client_linked: bool) -> Option<
 /// A warning when `machine.toml` sets `tick = "pane"` and the launchd
 /// watcher's plist is installed anyway: that tick starts sessions that
 /// fail to reach the LAN API proxy. `None` otherwise.
-pub fn tick_finding(machine_toml: &Path, home: &Path) -> Option<Finding> {
+pub fn pane_watcher_finding(machine_toml: &Path, home: &Path) -> Option<Finding> {
     use greenlift_policy::policy::TickMode;
-    if crate::install::watcher::tick_mode(machine_toml) != TickMode::Pane {
+    if crate::install::watcher::tick_mode(machine_toml) != Ok(TickMode::Pane) {
         return None;
     }
     let plist = crate::install::watcher::plist_path(home);
@@ -73,7 +73,7 @@ pub fn tick_finding(machine_toml: &Path, home: &Path) -> Option<Finding> {
         return None;
     }
     Some(Finding {
-        component: "tick",
+        component: "tick_setting",
         level: Level::Warn,
         detail: format!(
             "{} sets tick = \"pane\", but the launchd watcher {} is installed; its sessions fail to reach the LAN API proxy. Remove it: relais uninstall --watcher --write",

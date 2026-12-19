@@ -29,7 +29,7 @@ pub use effort::{
 pub use hooks::plugin_finding;
 pub use local_state::count_strays;
 pub use repository::setup_finding;
-pub use workspace::{shared_state_finding, tick_finding};
+pub use workspace::{pane_watcher_finding, shared_state_finding};
 
 use serde::Serialize;
 use std::path::Path;

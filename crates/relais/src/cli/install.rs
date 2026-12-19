@@ -553,10 +553,19 @@ pub(crate) fn install_watcher_command(mode: Mode) -> Result<CliOutcome, CliError
         return Ok(CliOutcome::InvalidInput);
     }
     let home = paths::home_dir().map_err(CliError::Home)?;
-    if let Ok(machine_toml) = paths::machine_settings_path() {
-        if watcher::tick_mode(&machine_toml) == greenlift_policy::policy::TickMode::Pane {
+    let machine_toml = paths::machine_settings_path().map_err(CliError::Home)?;
+    match watcher::tick_mode(&machine_toml) {
+        Ok(greenlift_policy::policy::TickMode::Launchd) => {}
+        Ok(greenlift_policy::policy::TickMode::Pane) => {
             eprintln!(
                 "relais install --watcher: {} sets tick = \"pane\": a launchd tick cannot reach the LAN API proxy (macOS Local Network privacy), so its sessions fail. Run `relais programme tick` in a pane loop, or remove the setting to install the watcher",
+                machine_toml.display()
+            );
+            return Ok(CliOutcome::InvalidInput);
+        }
+        Err(why) => {
+            eprintln!(
+                "relais install --watcher: {}: {why}",
                 machine_toml.display()
             );
             return Ok(CliOutcome::InvalidInput);

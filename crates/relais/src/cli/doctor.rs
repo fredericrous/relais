@@ -298,7 +298,7 @@ pub(crate) fn doctor_command(json: bool) -> Result<CliOutcome, CliError> {
         if let Ok(home) = greenlift_core::paths::home_dir() {
             report
                 .findings
-                .extend(doctor::tick_finding(&machine_toml, &home));
+                .extend(doctor::pane_watcher_finding(&machine_toml, &home));
         }
     }
     if json {

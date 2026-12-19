@@ -243,11 +243,33 @@ fn doctor_on_a_pane_machine_names_the_plist_and_the_uninstall() {
     let out = world.run(&["install", "--watcher", "--write"], None);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     set_tick(&world, "tick = \"pane\"\nschema_version = 1\n");
-    let out = world.run(&["doctor"], None);
+    let out = world.run(&["doctor", "--json"], None);
     let stdout = text(&out.stdout);
+    let doc: serde_json::Value = serde_json::from_str(&stdout).expect("json");
+    let finding = doc["findings"]
+        .as_array()
+        .expect("findings")
+        .iter()
+        .find(|f| f["component"] == "tick_setting")
+        .unwrap_or_else(|| panic!("no tick finding: {stdout}"));
+    assert_eq!(finding["level"], "warn");
+    let detail = finding["detail"].as_str().expect("detail");
     assert!(
-        stdout.contains(&world.plist().display().to_string())
-            && stdout.contains("relais uninstall --watcher --write"),
-        "{stdout}"
+        detail.contains(&world.plist().display().to_string()),
+        "{detail}"
     );
+    assert!(
+        detail.contains("relais uninstall --watcher --write"),
+        "{detail}"
+    );
+}
+
+#[test]
+fn an_unknown_tick_value_refuses_instead_of_reading_as_launchd() {
+    let world = World::new("tick-typo");
+    set_tick(&world, "tick = \"pnae\"\nschema_version = 1\n");
+    let out = world.run(&["install", "--watcher", "--write"], None);
+    assert_ne!(out.status.code(), Some(0));
+    assert!(text(&out.stderr).contains("tick"), "{}", text(&out.stderr));
+    assert!(!world.plist().exists());
 }
