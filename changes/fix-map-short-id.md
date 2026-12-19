@@ -1,1 +1,0 @@
-`relais programme graph` names each ticket by its numbered segment, so ids that share a prefix (`an-t71-…`) show as `t71` instead of `an` on every node and every `◂` mark. A node with more than two undrawn blockers names two and counts the rest (`◂t110,t111+4`), which leaves room for its name.
