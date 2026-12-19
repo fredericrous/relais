@@ -341,9 +341,8 @@ One pass, under the programme's drive lock (a busy lock skips the pass):
   and says once per change `main red since <sha9>: <jobs>` (`main_red` in
   `events.jsonl`; `main_green` when it lifts; `main_red_stuck` past 6 h).
   It files one repair ticket per red through a `main_red` event run, which
-  reuses an open ticket or PR that names the job and sha, and numbers a new
-  one with `relais programme next-id --dir <map dir>` (main plus the ticket
-  files of open PRs). A `HELD wait: main red` event runs again on the first
+  reuses an open ticket or PR that names the job and sha, and files a new
+  one with `relais programme new-ticket follow-ups --name "<name>"`. A `HELD wait: main red` event runs again on the first
   green pass. CI that cannot be read (no `gh`, no auth, not GitHub) fails
   open with one warning. `RELAIS_MAIN_RED_GUARD=off`, or `[drive]
   main_red_guard = false` in `machine.toml`, turns the guard off. `relais
