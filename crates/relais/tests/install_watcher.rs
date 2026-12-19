@@ -204,3 +204,82 @@ fn install_names_both_targets_when_given_none() {
         text(&out.stderr)
     );
 }
+
+fn set_tick(world: &World, line: &str) {
+    let dir = world.root.join("home/.config/relais");
+    std::fs::create_dir_all(&dir).expect("config dir");
+    std::fs::write(dir.join("machine.toml"), line).expect("machine.toml");
+}
+
+#[test]
+fn a_pane_machine_refuses_the_watcher_and_writes_no_plist() {
+    let world = World::new("pane");
+    set_tick(&world, "tick = \"pane\"\nschema_version = 1\n");
+    for args in [
+        &["install", "--watcher"][..],
+        &["install", "--watcher", "--write"][..],
+    ] {
+        let out = world.run(args, None);
+        assert_ne!(out.status.code(), Some(0), "{args:?}");
+        let stderr = text(&out.stderr);
+        assert!(stderr.contains("tick = \"pane\""), "{stderr}");
+        assert!(!world.plist().exists());
+        assert_eq!(world.calls(), "");
+    }
+}
+
+#[test]
+fn a_launchd_setting_installs_as_before() {
+    let world = World::new("launchd");
+    set_tick(&world, "tick = \"launchd\"\nschema_version = 1\n");
+    let out = world.run(&["install", "--watcher", "--write"], None);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(world.plist().exists());
+}
+
+#[test]
+fn doctor_on_a_pane_machine_names_the_plist_and_the_uninstall() {
+    let world = World::new("doctor");
+    let out = world.run(&["install", "--watcher", "--write"], None);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    set_tick(&world, "tick = \"pane\"\nschema_version = 1\n");
+    let out = world.run(&["doctor", "--json"], None);
+    let stdout = text(&out.stdout);
+    let doc: serde_json::Value = serde_json::from_str(&stdout).expect("json");
+    let finding = doc["findings"]
+        .as_array()
+        .expect("findings")
+        .iter()
+        .find(|f| f["component"] == "tick_setting")
+        .unwrap_or_else(|| panic!("no tick finding: {stdout}"));
+    assert_eq!(finding["level"], "warn");
+    let detail = finding["detail"].as_str().expect("detail");
+    assert!(
+        detail.contains(&world.plist().display().to_string()),
+        "{detail}"
+    );
+    assert!(
+        detail.contains("relais uninstall --watcher --write"),
+        "{detail}"
+    );
+}
+
+#[test]
+fn an_unknown_tick_value_refuses_instead_of_reading_as_launchd() {
+    let world = World::new("tick-typo");
+    set_tick(&world, "tick = \"pnae\"\nschema_version = 1\n");
+    let out = world.run(&["install", "--watcher", "--write"], None);
+    assert_ne!(out.status.code(), Some(0));
+    assert!(text(&out.stderr).contains("tick"), "{}", text(&out.stderr));
+    assert!(!world.plist().exists());
+}
+
+#[test]
+fn a_machine_toml_that_is_not_toml_refuses_the_watcher() {
+    let world = World::new("tick-broken");
+    set_tick(&world, "tick = \n");
+    let out = world.run(&["install", "--watcher", "--write"], None);
+    assert_ne!(out.status.code(), Some(0));
+    assert!(!world.plist().exists());
+    assert_eq!(world.calls(), "");
+}

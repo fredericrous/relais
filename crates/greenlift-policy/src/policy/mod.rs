@@ -52,8 +52,8 @@ pub use machine::{
     AutoPromote, AutoPromoteOff, ConcurrencyLimits, CoordinatorUnreachableBehavior,
     EffortModelEntry, EffortSettings, FingerprintSettings, HookAdmissionSettings, LearningSettings,
     MachineSettings, Permissions, QueueBehaviour, ResourceSettings, RoutingEnvelope, RoutingOff,
-    RoutingSettings, SessionRoutingSettings, SharedStateSelection, SpendingCeilings, TrialEnvelope,
-    TrustGrant, WorkspaceMode, WorkspaceSettings, DEFAULT_QUEUE_WAIT_SECS,
+    RoutingSettings, SessionRoutingSettings, SharedStateSelection, SpendingCeilings, TickMode,
+    TrialEnvelope, TrustGrant, WorkspaceMode, WorkspaceSettings, DEFAULT_QUEUE_WAIT_SECS,
 };
 
 mod authority;
