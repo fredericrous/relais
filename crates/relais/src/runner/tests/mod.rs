@@ -259,6 +259,7 @@ impl Fixture {
         );
         MachineSettings {
             fingerprint: Default::default(),
+            drive: Default::default(),
             holdouts: Default::default(),
             workspace: Default::default(),
             resources: greenlift_policy::policy::ResourceSettings {

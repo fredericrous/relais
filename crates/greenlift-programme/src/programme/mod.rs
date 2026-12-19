@@ -21,6 +21,7 @@ mod host;
 pub mod launch;
 pub mod leftovers;
 pub mod load;
+pub mod main_ci;
 pub mod model;
 pub mod notify;
 pub mod orchestrator;

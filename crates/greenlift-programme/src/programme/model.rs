@@ -124,6 +124,9 @@ pub struct Ticket {
     /// What every step of the ticket must keep true (`invariant`), read by
     /// its plan and implementation reviews.
     pub invariant: Option<String>,
+    /// `repairs_main`: the ticket repairs a red main, so the main-red guard
+    /// lets it launch while main is red.
+    pub repairs_main: bool,
     /// `model_floor` and `budget_downshift` (t28): what a budget downshift
     /// may not move.
     pub overrides: crate::programme::budget::Overrides,

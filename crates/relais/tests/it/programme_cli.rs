@@ -601,8 +601,8 @@ fn list_finds_the_maps_of_every_repository_under_the_root() {
     assert_eq!(
         text(&out.stdout),
         format!(
-            "{root}/alpha/docs/programmes/demo/map.md\tShip the demo.\topen 3 frontier 2 closed 1\tworking-tree\tapproved\n\
-             {root}/other/docs/programmes/second/map.md\tSecond goal.\topen 1 frontier 1 closed 1\tworking-tree\tapproved\n"
+            "{root}/alpha/docs/programmes/demo/map.md\tShip the demo.\topen 3 frontier 2 closed 1\tworking-tree\tapproved  main: unread\n\
+             {root}/other/docs/programmes/second/map.md\tSecond goal.\topen 1 frontier 1 closed 1\tworking-tree\tapproved  main: unread\n"
         )
     );
     let out = world.relais(&["programme", "list", "--root", root, "--json"]);
@@ -798,8 +798,8 @@ fn list_reads_maps_from_the_origin_default_branch() {
     assert_eq!(
         text(&out.stdout),
         format!(
-            "{root}/alpha/docs/programmes/demo/map.md\tShip the demo.\topen 2 frontier 2 closed 2\torigin/{branch}\tapproved\n\
-             {root}/alpha/docs/programmes/later/map.md\tLater goal.\topen 0 frontier 0 closed 0\torigin/{branch}\tapproved\n"
+            "{root}/alpha/docs/programmes/demo/map.md\tShip the demo.\topen 2 frontier 2 closed 2\torigin/{branch}\tapproved  main: unread\n\
+             {root}/alpha/docs/programmes/later/map.md\tLater goal.\topen 0 frontier 0 closed 0\torigin/{branch}\tapproved  main: unread\n"
         )
     );
     let out = world.relais(&["programme", "list", "--root", root, "--json"]);
@@ -2262,7 +2262,7 @@ fn list_ends_each_row_with_the_map_status() {
             .next()
             .and_then(|row| row.rsplit('\t').next())
             .unwrap_or_default()
-            .to_string()
+            .replace("  main: unread", "")
     };
     assert_eq!(first_row(&world), "approved");
     world.write("map.md", &front_matter(""));
@@ -2539,4 +2539,91 @@ fn a_prog_branch_merged_by_merge_commit_holds_no_ticket() {
     let out = world.programme(&["frontier"]);
     assert_eq!(ids(&out.stdout), ["B"]);
     assert_eq!(text(&out.stderr), "");
+}
+
+/// Gives `<root>/alpha` a GitHub origin `o/r` and seeds main's CI cache for it.
+fn seed_main_ci(world: &World, verdict: &str) {
+    let remotes = git_command(&world.root.join("alpha"))
+        .args(["remote"])
+        .output()
+        .expect("git remote");
+    if text(&remotes.stdout).trim().is_empty() {
+        git(
+            &world.root.join("alpha"),
+            &["remote", "add", "origin", "git@github.com:o/r.git"],
+        );
+    }
+    let cache = world.state.join("orchestrator/main-ci");
+    std::fs::set_permissions(&world.state, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    std::fs::create_dir_all(&cache).expect("cache dir");
+    std::fs::write(
+        cache.join("o__r.json"),
+        format!("{{\"read_at_secs\":0,\"verdict\":{verdict}}}"),
+    )
+    .expect("cache file");
+}
+
+const RED: &str = r#"{"state":"red","since":"0123456789abcdef","jobs":["test (linux)","lint"]}"#;
+
+fn alpha_list_line(world: &World) -> String {
+    let root = world.root.to_str().expect("utf8");
+    let out = world.relais(&["programme", "list", "--root", root, "--no-fetch"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    text(&out.stdout)
+        .lines()
+        .find(|line| line.contains("/alpha/"))
+        .expect("alpha row")
+        .to_string()
+}
+
+#[test]
+fn list_says_main_red_from_the_cache_beside_the_row() {
+    let world = World::new("list-red");
+    seed_main_ci(&world, RED);
+    let line = alpha_list_line(&world);
+    assert!(
+        line.ends_with("\tapproved  main red since 012345678: lint, test (linux)"),
+        "{line}"
+    );
+    let root = world.root.to_str().expect("utf8");
+    let out = world.relais(&["programme", "list", "--root", root, "--no-fetch", "--json"]);
+    let rows: serde_json::Value = serde_json::from_slice(&out.stdout).expect("json");
+    let alpha = rows
+        .as_array()
+        .and_then(|rows| {
+            rows.iter()
+                .find(|row| row["path"].as_str().is_some_and(|p| p.contains("/alpha/")))
+        })
+        .expect("alpha");
+    assert_eq!(
+        alpha["main_ci"],
+        serde_json::json!({"state": "red", "since": "012345678", "jobs": ["lint", "test (linux)"]})
+    );
+}
+
+#[test]
+fn list_marks_a_red_the_guard_called_stuck() {
+    let world = World::new("list-stuck");
+    seed_main_ci(&world, RED);
+    let common = std::fs::canonicalize(world.root.join("alpha/.git")).expect("git dir");
+    let key = greenlift_programme::programme::claim::repo_key(&common);
+    let own = greenlift_programme::programme::drive::programme_dir(&world.state, &key, "demo");
+    std::fs::create_dir_all(&own).expect("own dir");
+    std::fs::write(own.join("main_red_stuck"), "alpha 012345678\n").expect("marker");
+    let line = alpha_list_line(&world);
+    assert!(
+        line.ends_with("\tapproved  main red since 012345678 (stuck): lint, test (linux)"),
+        "{line}"
+    );
+}
+
+#[test]
+fn list_is_silent_on_green_and_suspect_and_unread_without_a_cache() {
+    let world = World::new("list-quiet");
+    let line = alpha_list_line(&world);
+    assert!(line.ends_with("\tapproved  main: unread"), "{line}");
+    seed_main_ci(&world, r#"{"state":"green"}"#);
+    assert!(alpha_list_line(&world).ends_with("\tapproved"));
+    seed_main_ci(&world, r#"{"state":"suspect","jobs":[["lint","abc"]]}"#);
+    assert!(alpha_list_line(&world).ends_with("\tapproved"));
 }

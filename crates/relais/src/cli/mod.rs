@@ -63,20 +63,20 @@ use self::programme::{
     frontier_command as programme_frontier_command, graph_command as programme_graph_command,
     launch_command as programme_launch_command, launches_command as programme_launches_command,
     list_command as programme_list_command, next_command as programme_next_command,
-    notify_command as programme_notify_command, reap_command as programme_reap_command,
-    rearm_command as programme_rearm_command, reclaim_command as programme_reclaim_command,
-    relaunch_command as programme_relaunch_command, release_command as programme_release_command,
-    replay_command as programme_replay_command, session_command as programme_session_command,
-    show_command as programme_show_command, tick_command as programme_tick_command,
-    unbump_command as programme_unbump_command, wait_command as programme_wait_command,
-    watch_command as programme_watch_command, AskedFor, BumpArgs as ProgrammeBumpArgs,
-    Caller as ProgrammeNotifyCaller, DriveArgs as ProgrammeDriveArgs, Fetch, Format,
-    GraphArgs as ProgrammeGraphArgs, LaunchArgs as ProgrammeLaunchArgs,
-    LaunchesArgs as ProgrammeLaunchesArgs, Listing, NotifyArgs as ProgrammeNotifyArgs,
-    ReapArgs as ProgrammeReapArgs, RearmArgs as ProgrammeRearmArgs,
-    ReclaimArgs as ProgrammeReclaimArgs, RelaunchArgs as ProgrammeRelaunchArgs,
-    ReplayArgs as ProgrammeReplayArgs, TickArgs as ProgrammeTickArgs,
-    WatchArgs as ProgrammeWatchArgs,
+    next_id_command as programme_next_id_command, notify_command as programme_notify_command,
+    reap_command as programme_reap_command, rearm_command as programme_rearm_command,
+    reclaim_command as programme_reclaim_command, relaunch_command as programme_relaunch_command,
+    release_command as programme_release_command, replay_command as programme_replay_command,
+    session_command as programme_session_command, show_command as programme_show_command,
+    tick_command as programme_tick_command, unbump_command as programme_unbump_command,
+    wait_command as programme_wait_command, watch_command as programme_watch_command, AskedFor,
+    BumpArgs as ProgrammeBumpArgs, Caller as ProgrammeNotifyCaller,
+    DriveArgs as ProgrammeDriveArgs, Fetch, Format, GraphArgs as ProgrammeGraphArgs,
+    LaunchArgs as ProgrammeLaunchArgs, LaunchesArgs as ProgrammeLaunchesArgs, Listing,
+    NotifyArgs as ProgrammeNotifyArgs, ReapArgs as ProgrammeReapArgs,
+    RearmArgs as ProgrammeRearmArgs, ReclaimArgs as ProgrammeReclaimArgs,
+    RelaunchArgs as ProgrammeRelaunchArgs, ReplayArgs as ProgrammeReplayArgs,
+    TickArgs as ProgrammeTickArgs, WatchArgs as ProgrammeWatchArgs,
 };
 use self::protocol::{announce_unstarted, open_protocol};
 use self::recipe::{
@@ -603,6 +603,21 @@ pub(crate) enum ProgrammeCommand {
         #[arg(long)]
         no_fetch: bool,
     },
+    /// The next free ticket id of a map directory
+    ///
+    /// Fetches origin, then prints `<id>` on stdout: one more than the
+    /// highest ticket id among the files on `origin/<default>` and the ticket
+    /// files open pull requests add under `--dir`, keeping the prefix and the
+    /// zero-padding width. Exit codes: 0 the id is printed; 2 `--dir` is
+    /// missing or unreadable, or holds no ticket id to infer a prefix from;
+    /// 3 `gh` or the fetch cannot answer (nothing on stdout; stderr says
+    /// `next-id: gh cannot list PRs (<reason>); run gh auth status, then
+    /// retry`).
+    NextId {
+        /// The map directory, e.g. docs/programmes/follow-ups
+        #[arg(long)]
+        dir: PathBuf,
+    },
     /// Queue a ticket to start first at the next free slot (f205)
     ///
     /// `<repo>:<slug>/<id>` names the ticket. The queue is local to this
@@ -1054,6 +1069,11 @@ pub(crate) enum ProgrammeCommand {
     /// no free slot does nothing. `--all` runs every eligible map under the
     /// root in the tick's order. Exit 0 for a pass or a refusal, 1 when a
     /// pass failed, 2 on a usage error.
+    ///
+    /// While main's CI is red the pass launches no ticket except one with
+    /// `repairs_main = true`. `RELAIS_MAIN_RED_GUARD=off` is the kill switch
+    /// for this main-red guard (machine.toml `[drive] main_red_guard = false`
+    /// does the same).
     Drive {
         /// The programme's slug (or `--all`)
         #[arg(required_unless_present = "all", value_parser = programme_slug)]
@@ -2435,6 +2455,7 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 Format::from_json_flag(json),
                 Fetch::from_no_fetch_flag(no_fetch),
             ),
+            ProgrammeCommand::NextId { dir } => programme_next_id_command(&dir),
             ProgrammeCommand::Frontier {
                 dir,
                 all,

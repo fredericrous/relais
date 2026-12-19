@@ -81,6 +81,7 @@ blocked_by = ["t01-auth-model"]
 repos = ["relais", "amont"]   # the repositories it touches; default: the map's
 serves = ["G1"]          # the goals of ## Goal anchor it serves; required there
 invariant = "no step needs the person"   # optional: what every step keeps true
+repairs_main = true      # optional: fixes a red main; the main-red guard lets it run
 +++
 # Which object store holds the lake
 ## Question
@@ -317,7 +318,25 @@ One pass, under the programme's drive lock (a busy lock skips the pass):
   `worktree budget: …` and appends one `worktree_budget` event per
   episode. A held ticket keeps its worktree. A day after its session ended,
   if its branch is on origin and its tree is clean, the pass gives back its
-  ignored `node_modules`, `target` and `.venv`. A relaunch reinstalls them.
+  ignored `node_modules`, `target` and `.venv`. A relaunch reinstalls them;
+- **main is red**: before it starts a ticket, the pass reads the last
+  completed CI runs on the default branch of each repository the ticket
+  touches (GitHub, through `gh`, cached 5 min). It judges per job, never
+  from the run's conclusion: a job is red when it failed (with a step run)
+  on two consecutive runs of its workflow, or on a re-run attempt; a
+  `cancelled`, `skipped` or never-started job is not. One failure is
+  `suspect` and blocks nothing. While a repository is red, the pass starts
+  no ticket on it except a `repairs_main = true` ticket, which goes first,
+  and says once per change `main red since <sha9>: <jobs>` (`main_red` in
+  `events.jsonl`; `main_green` when it lifts; `main_red_stuck` past 6 h).
+  It files one repair ticket per red through a `main_red` event run, which
+  reuses an open ticket or PR that names the job and sha, and numbers a new
+  one with `relais programme next-id --dir <map dir>` (main plus the ticket
+  files of open PRs). A `HELD wait: main red` event runs again on the first
+  green pass. CI that cannot be read (no `gh`, no auth, not GitHub) fails
+  open with one warning. `RELAIS_MAIN_RED_GUARD=off`, or `[drive]
+  main_red_guard = false` in `machine.toml`, turns the guard off. `relais
+  programme list` shows `main red since …` from the cache.
 
 The person's controls are `relais orchestrator stop` and `start`, the spend
 ceiling, and a map's `pause` key. A session with a terminal attached is the

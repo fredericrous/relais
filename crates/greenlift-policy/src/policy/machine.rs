@@ -176,6 +176,25 @@ pub struct MachineSettings {
     /// directory (SPEC §8). Machine-owned, so it feeds no authority hash.
     #[serde(default, skip_serializing_if = "FingerprintSettings::is_default")]
     pub fingerprint: FingerprintSettings,
+    /// `[drive]`: how the programme drive loop behaves on this machine.
+    #[serde(default, skip_serializing_if = "DriveSettings::is_default")]
+    pub drive: DriveSettings,
+}
+
+/// `[drive]` in machine.toml.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct DriveSettings {
+    /// Whether a red main blocks launching tickets. `None` leaves the
+    /// guard on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub main_red_guard: Option<bool>,
+}
+
+impl DriveSettings {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// `[fingerprint]` in machine.toml: whether a run snapshots the watched
@@ -1084,6 +1103,17 @@ mod tests {
         let err = MachineSettings::from_toml_str(&format!("tick = \"cron\"\n{base}"))
             .expect_err("unknown value");
         assert!(err.to_string().contains("tick"), "{err}");
+    }
+
+    /// `[drive]` is optional; `main_red_guard` is read when present.
+    #[test]
+    fn drive_main_red_guard_is_optional_and_read() {
+        let machine = MachineSettings::from_toml_str(&machine_toml("")).expect("parses");
+        assert_eq!(machine.drive.main_red_guard, None);
+        let machine =
+            MachineSettings::from_toml_str(&machine_toml("[drive]\nmain_red_guard = false\n"))
+                .expect("parses");
+        assert_eq!(machine.drive.main_red_guard, Some(false));
     }
 
     /// A machine.toml written before `[admission]` existed has no such

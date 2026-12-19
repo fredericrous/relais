@@ -62,6 +62,8 @@ pub enum EventKind {
     Relay,
     /// A headless root session waiting on the person got a model run (t21).
     Waiting,
+    /// A repository's main CI is red and no repair ticket or PR exists: file one.
+    MainRed,
 }
 
 impl EventKind {
@@ -73,13 +75,14 @@ impl EventKind {
             Self::Drained => "drained",
             Self::Relay => "relay",
             Self::Waiting => "waiting",
+            Self::MainRed => "main_red",
         }
     }
 
     /// Which model the event gets: the small one for a clean report, the
     /// larger one for anything that needs a judgement.
     pub fn small(self) -> bool {
-        matches!(self, Self::Done)
+        matches!(self, Self::Done | Self::MainRed)
     }
 
     /// The runs a pass may start of this kind's allowance: `done` runs have
@@ -107,7 +110,7 @@ impl EventKind {
         match self {
             Self::Ended => 0,
             Self::Held => 1,
-            Self::Drained => 2,
+            Self::Drained | Self::MainRed => 2,
             Self::Relay | Self::Waiting => 3,
             Self::Done => 4,
         }
@@ -535,6 +538,40 @@ pub fn hold_class(answer: &str) -> Option<HoldClass> {
     } else {
         HoldClass::Person
     })
+}
+
+/// Whether the answer's `HELD` line is `HELD wait: main red`, in any case and
+/// with any text after it: the one wait the main-red guard lifts, not the
+/// backoff.
+pub fn waits_on_main_red(answer: &str) -> bool {
+    let Some(last) = answer
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+    else {
+        return false;
+    };
+    let last = last.trim_matches(|c| c == '`' || c == '*');
+    let Some(head) = last.get(..4) else {
+        return false;
+    };
+    if !head.eq_ignore_ascii_case("HELD") {
+        return false;
+    }
+    let rest = last[4..].trim_start_matches([':', ' ', '\t']);
+    let Some(reason) = rest.get(..5) else {
+        return false;
+    };
+    if !reason.eq_ignore_ascii_case("wait:") {
+        return false;
+    }
+    let reason = rest[5..].trim_start();
+    // "main red", then the end or a non-letter: "main redo" is another reason.
+    reason
+        .get(..8)
+        .is_some_and(|word| word.eq_ignore_ascii_case("main red"))
+        && !reason[8..].starts_with(|c: char| c.is_alphanumeric())
 }
 
 /// How many times a `HELD wait` event is run again before it pages.
@@ -1046,6 +1083,135 @@ fn squash(text: &str) -> String {
 /// never cut inside a ticket id.
 const LEFT_LINE_MAX: usize = 2000;
 
+/// The first characters of a sha that name a commit in a ticket or PR.
+pub fn short_sha(sha: &str) -> String {
+    sha.chars().take(9).collect()
+}
+
+/// The event key of the repair run for `repo`'s red since `since` that
+/// follows `ended_before` earlier runs.
+pub fn main_red_key(repo: &str, since: &str, ended_before: usize) -> String {
+    format!("{}{ended_before}", main_red_prefix(repo, since))
+}
+
+/// What every `main_red` key of one red (`repo`, `since`) starts with.
+pub fn main_red_prefix(repo: &str, since: &str) -> String {
+    format!("main_red:{repo}:{}:", short_sha(since))
+}
+
+/// The facts a `main_red` event carries to its model run.
+pub fn main_red_detail(repo: &str, checkout: &Path, since: &str, jobs: &[String]) -> String {
+    format!(
+        "repository {repo} (checkout {}) has had a red main since {}; red jobs: {}",
+        checkout.display(),
+        short_sha(since),
+        jobs.join(", ")
+    )
+}
+
+/// What a finished repair run answered: `DONE reused <ref>` is a repair that
+/// already existed, `DONE <ref>` one it filed. `None` when the last line is
+/// not a `DONE`.
+pub fn repair_answer(answer: &str) -> Option<RepairAnswer> {
+    let last = answer
+        .lines()
+        .rev()
+        .map(|line| line.trim().trim_matches(|c| c == '`' || c == '*'))
+        .find(|line| !line.is_empty())?;
+    let rest = last.strip_prefix("DONE")?;
+    if !(rest.is_empty() || rest.starts_with(char::is_whitespace)) {
+        return None;
+    }
+    let rest = rest.trim();
+    let (reused, reference) = match rest.strip_prefix("reused") {
+        Some(after) if after.is_empty() || after.starts_with(char::is_whitespace) => {
+            (true, after.trim())
+        }
+        _ => (false, rest),
+    };
+    let reference = reference.split_whitespace().next().unwrap_or("none");
+    Some(RepairAnswer {
+        reused,
+        reference: reference.to_string(),
+    })
+}
+
+/// A `DONE` answer of a `main_red` run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepairAnswer {
+    /// The repair existed already.
+    pub reused: bool,
+    /// The ticket id or `#<PR>` it names, or `none`.
+    pub reference: String,
+}
+
+fn main_red_task(detail: &str) -> String {
+    format!(
+        "Main CI is red: {detail}. File exactly one repair ticket, or find the one that exists. \
+1. `git fetch origin`, then check again for an existing open ticket in the repository's \
+docs/programmes/follow-ups/ on origin's default branch, and an open PR (`gh pr list --state open`), whose \
+text names a red job and the since sha above; when you find one, change nothing and end with \
+`DONE reused <ref>` (the ticket id or `#<PR>`). \
+2. Otherwise take the id from `relais programme next-id --dir <that checkout>/docs/programmes/follow-ups`; \
+when it exits 3, change nothing and end with `HELD wait: next-id`. \
+3. Write a `task`/`afk` ticket with that id in a worktree of your own, `repairs_main = true` in its frontmatter, \
+`repos = [<repo>]`, the red job names, the since sha and the failing run's URL in its body, and the sections \
+`## Look at` and `## Answer looks like`. \
+4. Land it as a docs-only PR and merge it on green; end with `DONE <ticket id>`."
+    )
+}
+
+/// One repository of a ticket whose main CI reads red.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RedMain {
+    /// The first nine characters of the sha the red began at.
+    pub since9: String,
+    pub jobs: Vec<String>,
+}
+
+/// What the guard tells a `held` or `ended` event's run: the red mains of its
+/// ticket's repositories, and whether the strictest mode among them is `rnd`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MainRedNote {
+    pub reds: Vec<RedMain>,
+    pub rnd: bool,
+}
+
+impl MainRedNote {
+    /// The paragraph a brief carries: one red line per repository, then the
+    /// mode's instruction.
+    fn paragraph(&self) -> String {
+        let said: Vec<String> = self
+            .reds
+            .iter()
+            .map(|red| {
+                format!(
+                    "main is red since {}: {} (relais guard)",
+                    red.since9,
+                    red.jobs.join(", ")
+                )
+            })
+            .collect();
+        let instruction = if self.rnd {
+            let inbox: Vec<String> = self
+                .reds
+                .iter()
+                .map(|red| format!("`red main since {}: {}`", red.since9, red.jobs.join(", ")))
+                .collect();
+            format!(
+                "This is an rnd repository: a PR that is red only on main's red jobs merges. Append {} \
+to the repository's inbox, then relaunch the ticket so its session merges; never end your answer with a \
+wait on the red main.",
+                inbox.join(" and ")
+            )
+        } else {
+            "Change nothing and end with `HELD wait: main red`; the tick runs you again once main reads \
+green.".to_string()
+        };
+        format!("\n\n{}\n{instruction}", said.join("\n"))
+    }
+}
+
 /// The brief of an event's model run: the ticket file and the event are its
 /// whole context.
 pub fn brief(
@@ -1055,6 +1221,20 @@ pub fn brief(
     ticket_file: &str,
     session: &str,
     said: &Said<'_>,
+) -> String {
+    brief_with_main_red(event, repo, slug, ticket_file, session, said, None)
+}
+
+/// [`brief`], with the guard's note on a red main added to a `held` or
+/// `ended` event.
+pub fn brief_with_main_red(
+    event: &Event,
+    repo: &Path,
+    slug: &str,
+    ticket_file: &str,
+    session: &str,
+    said: &Said<'_>,
+    red: Option<&MainRedNote>,
 ) -> String {
     let Said {
         answer,
@@ -1132,6 +1312,15 @@ closed or out of scope, set `status = \"done\"` in the same PR and keep its `app
         // A root session's runs are briefed by `watch::roots`, never through
         // a programme: no pass makes these events.
         (EventKind::Relay | EventKind::Waiting, _) => event.detail.clone(),
+        (EventKind::MainRed, _) => main_red_task(&event.detail),
+    };
+    let red = match event.kind {
+        EventKind::Held | EventKind::Ended => red.map_or_else(String::new, MainRedNote::paragraph),
+        EventKind::Done
+        | EventKind::Drained
+        | EventKind::Relay
+        | EventKind::Waiting
+        | EventKind::MainRed => String::new(),
     };
     let answer = answer.map_or_else(String::new, |text| {
         let cut = if truncated {
@@ -1157,13 +1346,13 @@ answer in {source} before you sort anything; when you cannot read it, the input 
         EventKind::Done | EventKind::Held | EventKind::Ended | EventKind::Drained => {
             format!("\n\n{LEFTOVERS_RULE}")
         }
-        EventKind::Relay | EventKind::Waiting => String::new(),
+        EventKind::Relay | EventKind::Waiting | EventKind::MainRed => String::new(),
     };
     let ending = match event.kind {
         EventKind::Done | EventKind::Held | EventKind::Ended | EventKind::Drained => {
             format!("End your final answer with {LEFT_LINE}, then one line: ")
         }
-        EventKind::Relay | EventKind::Waiting => {
+        EventKind::Relay | EventKind::Waiting | EventKind::MainRed => {
             "End your final answer with one line: ".to_string()
         }
     };
@@ -1174,7 +1363,7 @@ in docs/programmes/{slug}/map.md only as far as you need. Do not enter plan mode
 touch no other programme, and file findings you make in the follow-ups map of the repository concerned. \
 Make every edit in a worktree of your own from origin/main (`git worktree add`), never in the checkout at {repo}, \
 and remove the worktree when you are done: other runs share that checkout.\n\n\
-Event: {kind}.\n{task}{sorted}{answer}\n\n{ending}`DONE <PR or none>` or `HELD <reason>`.",
+Event: {kind}.\n{task}{red}{sorted}{answer}\n\n{ending}`DONE <PR or none>` or `HELD <reason>`.",
         kind = event.kind.word()
     )
 }
@@ -1182,6 +1371,150 @@ Event: {kind}.\n{task}{sorted}{answer}\n\n{ending}`DONE <PR or none>` or `HELD <
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_repair_answer_reads_filed_reused_and_none() {
+        let filed = repair_answer("work\nDONE f224").unwrap();
+        assert_eq!((filed.reused, filed.reference.as_str()), (false, "f224"));
+        let reused = repair_answer("`DONE reused #12`").unwrap();
+        assert_eq!((reused.reused, reused.reference.as_str()), (true, "#12"));
+        let bare = repair_answer("DONE").unwrap();
+        assert_eq!(bare.reference, "none");
+        assert_eq!(repair_answer("HELD wait: next-id"), None);
+        assert_eq!(repair_answer("DONEZO f1"), None);
+    }
+
+    #[test]
+    fn a_main_red_wait_is_read_from_the_last_held_line() {
+        for yes in [
+            "HELD wait: main red",
+            "x\n`HELD wait: main red`",
+            "held WAIT: Main Red since abc",
+            "HELD wait: main red (relais guard)\n",
+        ] {
+            assert!(waits_on_main_red(yes), "{yes}");
+        }
+        for no in [
+            "",
+            "HELD wait: CI pending",
+            "HELD person: main red",
+            "HELD main red",
+            "HELD wait: main red\nDONE 1",
+            "DONE main red",
+            "HELD wait: mäin red",
+            "HELD wait: main redo",
+        ] {
+            assert!(!waits_on_main_red(no), "{no}");
+        }
+    }
+
+    fn red_event(kind: EventKind) -> Event {
+        Event {
+            key: "k".into(),
+            kind,
+            ticket: Some("t1".into()),
+            detail: "ended".into(),
+        }
+    }
+
+    fn note(rnd: bool) -> MainRedNote {
+        MainRedNote {
+            reds: vec![RedMain {
+                since9: "012345678".into(),
+                jobs: vec!["test (windows-latest)".into()],
+            }],
+            rnd,
+        }
+    }
+
+    fn red_brief(kind: EventKind, red: Option<&MainRedNote>) -> String {
+        brief_with_main_red(
+            &red_event(kind),
+            Path::new("/w/relais"),
+            "p",
+            "f.md",
+            "s",
+            &Said::default(),
+            red,
+        )
+    }
+
+    #[test]
+    fn an_rnd_brief_merges_and_never_ends_on_the_main_red_wait() {
+        for kind in [EventKind::Held, EventKind::Ended] {
+            let text = red_brief(kind, Some(&note(true)));
+            assert!(
+                text.contains("main is red since 012345678: test (windows-latest) (relais guard)"),
+                "{text}"
+            );
+            assert!(text.contains("red main since 012345678: test (windows-latest)"));
+            assert!(text.contains("merges"));
+            assert!(text.contains("relaunch the ticket"));
+            assert!(!text.contains("HELD wait: main red"), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_maintenance_brief_ends_on_the_main_red_wait() {
+        let text = red_brief(EventKind::Held, Some(&note(false)));
+        assert!(text.contains("main is red since 012345678"));
+        assert!(text.contains("end with `HELD wait: main red`"), "{text}");
+    }
+
+    #[test]
+    fn a_green_repo_adds_no_red_paragraph_and_other_events_ignore_it() {
+        assert!(!red_brief(EventKind::Held, None).contains("main is red"));
+        assert!(!red_brief(EventKind::Done, Some(&note(false))).contains("main is red"));
+    }
+
+    #[test]
+    fn a_main_red_key_counts_runs_of_one_red() {
+        assert_eq!(
+            main_red_key("relais", "0123456789abcdef", 2),
+            "main_red:relais:012345678:2"
+        );
+        assert!(main_red_key("relais", "0123456789abcdef", 0)
+            .starts_with(&main_red_prefix("relais", "0123456789")));
+    }
+
+    #[test]
+    fn the_main_red_brief_sends_the_run_to_reuse_or_file_one_ticket() {
+        let event = Event {
+            key: "main_red:relais:012345678:0".into(),
+            kind: EventKind::MainRed,
+            ticket: None,
+            detail: main_red_detail(
+                "relais",
+                Path::new("/w/relais"),
+                "0123456789abcdef",
+                &["test (windows-latest)".to_string()],
+            ),
+        };
+        let said = Said {
+            answer: None,
+            answer_path: None,
+            truncated: false,
+            preview_without_plan: None,
+            anchored: false,
+        };
+        let text = brief(&event, Path::new("/w/relais"), "p", "f.md", "s", &said);
+        for needle in [
+            "Event: main_red.",
+            "since 012345678",
+            "test (windows-latest)",
+            "`DONE reused <ref>`",
+            "relais programme next-id --dir",
+            "HELD wait: next-id",
+            "repairs_main = true",
+            "## Look at",
+            "## Answer looks like",
+            "docs-only PR",
+        ] {
+            assert!(text.contains(needle), "{needle}: {text}");
+        }
+        assert!(EventKind::MainRed.small());
+        assert_eq!(EventKind::MainRed.word(), "main_red");
+    }
 
     #[test]
     fn a_hold_line_is_wait_only_when_it_says_so() {

@@ -961,6 +961,57 @@ pub(super) fn read_at_origin(gate: &Gate, repo: &Path, path: &str) -> Result<Str
         .map_err(|e| format!("{path} cannot be read on {rev}: {e}"))
 }
 
+/// A repository's project mode, from `set mode <word>` in `greengate.conf`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProjectMode {
+    Rnd,
+    Other(String),
+}
+
+/// The mode of `greengate.conf`'s text: the last uncommented `set mode <word>`
+/// line decides; a readable file without one is `rnd`; `None` (unreadable)
+/// is `maintenance`, so a manifest that cannot be read never weakens a guard.
+pub fn project_mode(conf: Option<&str>) -> ProjectMode {
+    let Some(text) = conf else {
+        return ProjectMode::Other("maintenance".to_string());
+    };
+    let word = text
+        .lines()
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            match (words.next(), words.next(), words.next()) {
+                (Some("set"), Some("mode"), Some(word)) => Some(word),
+                _ => None,
+            }
+        })
+        .next_back();
+    match word {
+        None | Some("rnd") => ProjectMode::Rnd,
+        Some(other) => ProjectMode::Other(other.to_string()),
+    }
+}
+
+/// The mode `greengate.conf` declares at `rev` in `repo`; a file git cannot
+/// show reads as unreadable, hence `maintenance`.
+pub fn read_project_mode(repo: &Path, rev: &str) -> ProjectMode {
+    let mut command = greenlift_core::git::git_command(repo);
+    command.args(["show", &format!("{rev}:greengate.conf")]);
+    let conf = greenlift_core::procs::run_with_timeout(command, GIT_TIMEOUT, None, None)
+        .ok()
+        .filter(|ended| ended.ended.succeeded())
+        .map(|ended| ended.stdout);
+    project_mode(conf.as_deref())
+}
+
+/// The mode `greengate.conf` declares on `repo`'s `origin/<default>`; a
+/// repository with no such ref reads as unreadable, hence `maintenance`.
+pub fn origin_project_mode(gate: &Gate, repo: &Path) -> ProjectMode {
+    match origin_default(gate, repo) {
+        Ok(Some(rev)) => read_project_mode(repo, &rev),
+        _ => project_mode(None),
+    }
+}
+
 /// The slugs of `docs/programmes/*/map.md` in the commit `rev`, sorted.
 fn programmes_at(gate: &Gate, repo: &Path, rev: &str) -> Result<BTreeSet<String>, ProgrammeError> {
     let names = git_stdout(
@@ -2071,6 +2122,26 @@ pub fn has_handoff(map_text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn project_mode_reads_the_last_uncommented_set_mode_line() {
+        use super::{project_mode, ProjectMode};
+        assert_eq!(project_mode(Some("set foo bar\n")), ProjectMode::Rnd);
+        assert_eq!(project_mode(Some("set mode rnd\n")), ProjectMode::Rnd);
+        assert_eq!(
+            project_mode(Some("set mode maintenance\n")),
+            ProjectMode::Other("maintenance".into())
+        );
+        assert_eq!(
+            project_mode(Some("set mode maintenance\n# set mode rnd\n")),
+            ProjectMode::Other("maintenance".into())
+        );
+        assert_eq!(
+            project_mode(Some("set mode rnd\nset mode maintenance\n")),
+            ProjectMode::Other("maintenance".into())
+        );
+        assert_eq!(project_mode(None), ProjectMode::Other("maintenance".into()));
+    }
+
     use super::*;
 
     fn ref_head(ticket: &str, tip: &str, committed_unix: i64, merged: bool) -> RefHead {
