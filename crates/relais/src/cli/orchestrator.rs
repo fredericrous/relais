@@ -699,11 +699,13 @@ fn session_rows(
     measured
         .iter()
         .map(|one| {
-            if let Some(readback) = actors.get(&one.session) {
+            if let Some(measured_cost) = actors.get(&one.session) {
                 // The whole readback counts in each sum whose bound it
                 // finished after (a result is one lump: t49's known limit).
-                let (micros, known) = match readback {
-                    Some(r) if r.finished.as_str() >= one.since.as_str() => (r.micros, true),
+                let (micros, known) = match measured_cost {
+                    Some(cost) if cost.finished.as_str() >= one.since.as_str() => {
+                        (cost.micros, true)
+                    }
                     Some(_) => (0, true),
                     None => (0, false),
                 };
