@@ -1,4 +1,4 @@
-//! The readers that gather [`super::watch::judge`]'s evidence from the host:
+//! The readers that gather `watch::judge`'s evidence from the host:
 //! Claude Code's session registry, `pgrep` and the transcripts' mtimes.
 
 use std::path::{Path, PathBuf};
