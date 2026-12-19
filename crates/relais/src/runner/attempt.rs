@@ -1385,14 +1385,26 @@ impl<'a> RunEngine<'a> {
         // An inspection changes nothing, so a check already failing at
         // the base is not its to repair (SPEC §10).
         //
-        // An inspection whose tree is the base's has no check of its own:
-        // a check that ended with no verdict (a timeout) is not in the
-        // base's failures either, yet no repair can change the tree it
+        // An inspection whose tree is the base's cannot repair a check that
+        // ended with no verdict (a timeout, a kill): it is not in the base's
+        // failures either, yet nothing the worker does changes the tree it
         // ran on. The report stands, and the red check rides on the receipt.
-        let mut failures: Vec<String> = if inspecting && identical {
-            Vec::new()
-        } else if inspecting {
+        // A check that exited non-zero is still a new failure against a
+        // green base.
+        let mut failures: Vec<String> = if inspecting {
             verify::new_failure_labels(&checks, &base_failures)
+                .into_iter()
+                .filter(|label| {
+                    !identical
+                        || checks.iter().any(|check| {
+                            check.label == *label
+                                && matches!(
+                                    check.ended.recorded(),
+                                    Some(greenlift_core::procs::Ended::Exited(_))
+                                )
+                        })
+                })
+                .collect()
         } else {
             red
         };

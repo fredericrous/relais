@@ -17,8 +17,10 @@ run went `repairing -> blocked (env_missing)`.
 ## Steps
 
 1. In `runner/attempt.rs`, an inspection whose candidate is identical to the
-   base has no check failures of its own: `failures` starts empty. The checks
-   still run and ride on the receipt; the report is judged as before
+   base drops a failing check that ended with no verdict (a timeout, a kill):
+   no repair can change that tree. A check that exited non-zero against a
+   green base still fails (an existing test pins it). The checks still run
+   and ride on the receipt; the report is judged as before
    (`judge_inspection`, `empty_report`).
 2. A runner test: an inspect run whose one check times out on the unchanged
    tree is accepted, enters no `repairing` state and dispatches one worker.
@@ -32,8 +34,8 @@ run went `repairing -> blocked (env_missing)`.
 
 ## Not doing
 
-An inspect run still verifies a changed tree (a worker that wrote files) with
-`new_failure_labels` against the base.
+A changed inspect tree, and an identical one whose check exited non-zero, are
+still judged by `new_failure_labels` against the base.
 
 ## Code review
 
