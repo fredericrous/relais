@@ -34,6 +34,19 @@ pub const KEPT_ENV: [&str; 4] = [
     "RELAIS_PROGRAMME_ROOT",
 ];
 
+/// The tick mode the `machine.toml` at `path` states; an absent, unreadable
+/// or invalid file, or an unknown value, reads as the default (launchd).
+pub fn tick_mode(path: &Path) -> greenlift_policy::policy::TickMode {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| {
+            greenlift_policy::policy::TickMode::in_text(&text)
+                .ok()
+                .flatten()
+        })
+        .unwrap_or_default()
+}
+
 /// `~/Library/LaunchAgents/relais.programme-watch.plist`.
 pub fn plist_path(home: &Path) -> PathBuf {
     home.join("Library")

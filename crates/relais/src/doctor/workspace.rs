@@ -57,6 +57,32 @@ pub fn shared_state_finding(machine_toml: &Path, client_linked: bool) -> Option<
     })
 }
 
+/// A warning when `machine.toml` sets `tick = "pane"` and the launchd
+/// watcher's plist is installed anyway: that tick starts sessions that
+/// fail to reach the LAN API proxy. `None` otherwise.
+pub fn tick_finding(machine_toml: &Path, home: &Path) -> Option<Finding> {
+    use greenlift_policy::policy::TickMode;
+    if crate::install::watcher::tick_mode(machine_toml) != TickMode::Pane {
+        return None;
+    }
+    let plist = crate::install::watcher::plist_path(home);
+    if !matches!(
+        crate::install::watcher::present(&plist),
+        crate::install::watcher::Present::Ours(_)
+    ) {
+        return None;
+    }
+    Some(Finding {
+        component: "tick",
+        level: Level::Warn,
+        detail: format!(
+            "{} sets tick = \"pane\", but the launchd watcher {} is installed; its sessions fail to reach the LAN API proxy. Remove it: relais uninstall --watcher --write",
+            machine_toml.display(),
+            plist.display()
+        ),
+    })
+}
+
 /// Where a run started from here would work, why, whether copy-on-write
 /// seeding is available, and any in-place run left unfinished. A left run
 /// or a seed that cannot clone is a warning that names its fix.
