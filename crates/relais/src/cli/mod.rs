@@ -1238,8 +1238,9 @@ pub(crate) enum ProgrammeCommand {
     },
     /// Read-only: what is held, merged from the selected shared state's own
     /// list and this node's claim files. A partial view exits 0 and says so
-    /// on stderr. `--json` prints `{"holds", "complete", "partial"}`; a
-    /// failure prints `{"error", "exit"}` and exits with the same status.
+    /// on stderr. `--json` prints `{"holds", "complete", "partial",
+    /// "skipped"}`; a failure prints `{"error", "exit"}` and exits with the
+    /// same status.
     Holders {
         /// Machine-readable output
         #[arg(long)]

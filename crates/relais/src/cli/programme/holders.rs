@@ -163,7 +163,9 @@ pub(crate) fn merge(answer: Result<Holds, SharedStateError>, claims: Vec<Hold>) 
                 && row.hold.resource == claim.resource
         });
         match same_resource {
-            Some(row) if row.hold.holder.id == claim.holder.id => fill(&mut row.hold, &claim),
+            Some(row) if row.hold.holder.id == claim.holder.id => {
+                row.hold = filled(row.hold.clone(), &claim);
+            }
             Some(row) => {
                 conflicts.push(format!(
                     "{} is held by {} in the primary and by {} in a claim file",
@@ -200,14 +202,17 @@ impl Row {
     }
 }
 
-fn fill(into: &mut Hold, from: &Hold) {
-    if into.node.is_none() {
-        into.node.clone_from(&from.node);
+/// The primary's hold with the fields it left empty taken from the claim
+/// file's.
+fn filled(mut primary: Hold, claim: &Hold) -> Hold {
+    if primary.node.is_none() {
+        primary.node.clone_from(&claim.node);
     }
-    into.epoch = into.epoch.or(from.epoch);
-    into.acquired_at = into.acquired_at.or(from.acquired_at);
-    into.renewed_at = into.renewed_at.or(from.renewed_at);
-    into.expires_at = into.expires_at.or(from.expires_at);
+    primary.epoch = primary.epoch.or(claim.epoch);
+    primary.acquired_at = primary.acquired_at.or(claim.acquired_at);
+    primary.renewed_at = primary.renewed_at.or(claim.renewed_at);
+    primary.expires_at = primary.expires_at.or(claim.expires_at);
+    primary
 }
 
 /// The resource without its kind, which has a column of its own.
@@ -250,12 +255,19 @@ fn rfc3339(seconds: Option<i64>) -> String {
         )
 }
 
-pub(crate) fn render_text(view: &View, header: bool) -> String {
+/// Whether the text view starts with its column names: on a terminal only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Header {
+    Shown,
+    Omitted,
+}
+
+pub(crate) fn render_text(view: &View, header: Header) -> String {
     if view.rows.is_empty() {
         return "no holds\n".to_string();
     }
     let mut out = String::new();
-    if header {
+    if header == Header::Shown {
         out.push_str("kind\tkey\tholder\tnode\tepoch\tacquired\trenewed\texpires\tsource\n");
     }
     for row in &view.rows {
@@ -283,10 +295,10 @@ pub(crate) fn render_text(view: &View, header: bool) -> String {
 pub(crate) fn render_json(view: &View, skipped: &[String]) -> Result<Value, serde_json::Error> {
     let mut holds = Vec::with_capacity(view.rows.len());
     for row in &view.rows {
-        let mut value = serde_json::to_value(&row.hold)?;
-        value["key"] = json!(key(&row.hold.resource));
-        value["source"] = json!(row.source.as_str());
-        holds.push(value);
+        let mut hold_json = serde_json::to_value(&row.hold)?;
+        hold_json["key"] = json!(key(&row.hold.resource));
+        hold_json["source"] = json!(row.source.as_str());
+        holds.push(hold_json);
     }
     let partial = view
         .partial
@@ -342,14 +354,21 @@ fn gather(format: Format) -> Result<CliOutcome, CliError> {
     }
     let text = match format {
         Format::Json => {
-            let value =
+            let document =
                 render_json(&view, &local.unreadable).map_err(|e| CliError::Operational {
                     operation: "rendering the holds as JSON",
                     cause: Box::new(e),
                 })?;
-            format!("{value}\n")
+            format!("{document}\n")
         }
-        Format::Text => render_text(&view, std::io::stdout().is_terminal()),
+        Format::Text => {
+            let header = if std::io::stdout().is_terminal() {
+                Header::Shown
+            } else {
+                Header::Omitted
+            };
+            render_text(&view, header)
+        }
     };
     print_stdout(&text)?;
     Ok(CliOutcome::Accepted)
@@ -456,13 +475,13 @@ mod tests {
     #[test]
     fn text_has_one_escaped_line_per_row_and_dashes_for_unknowns() {
         let view = merge(Ok(Holds::new(vec![], false)), vec![ticket("t\t1", "a")]);
-        let text = render_text(&view, false);
+        let text = render_text(&view, Header::Omitted);
         assert_eq!(text, "ticket\tr/s/t\\t1\ta\t-\t-\t-\t-\t-\tclaim-file\n");
         assert_eq!(
-            render_text(&merge(Ok(Holds::new(vec![], true)), vec![]), true),
+            render_text(&merge(Ok(Holds::new(vec![], true)), vec![]), Header::Shown),
             "no holds\n"
         );
-        assert!(render_text(&view, true).starts_with("kind\tkey\t"));
+        assert!(render_text(&view, Header::Shown).starts_with("kind\tkey\t"));
     }
 
     #[test]
@@ -471,7 +490,7 @@ mod tests {
             Ok(Holds::new(vec![], false)),
             vec![ticket("t1", "a").with_renewed_at(86_400)],
         );
-        assert!(render_text(&view, false).contains("1970-01-02T00:00:00Z"));
+        assert!(render_text(&view, Header::Omitted).contains("1970-01-02T00:00:00Z"));
         let json = render_json(&view, &["r/s/bad".to_string()]).expect("json");
         assert_eq!(json["holds"][0]["renewed_at"], 86_400);
         assert_eq!(json["holds"][0]["acquired_at"], Value::Null);

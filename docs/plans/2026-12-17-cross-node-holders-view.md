@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/agents-many-nodes/an-t287-cross-node-holders-view
 repos: [relais]
 adrs: []
@@ -70,15 +70,17 @@ An operator or agent debugging a stuck ticket runs `relais programme holders` an
 ## Phases
 
 - [x] Phase 1 — types, trait method with default, Local and Fake answers, conformance case: `crates/relais/src/shared_state/types.rs`, `crates/relais/src/shared_state/mod.rs`, `crates/relais/src/shared_state/local.rs`, `crates/relais/src/shared_state/fake.rs`, `crates/relais/src/shared_state/conformance.rs`
-- [x] Phase 2 — claim-file reader and the `programme holders` CLI with `--json`, tests and docs: `crates/relais/src/shared_state/node.rs`, `crates/relais/src/cli/programme.rs`, `crates/relais/src/cli/programme/holders.rs`, `crates/relais/tests/shared_state_cli.rs`, `docs/shared-state.md`, `changes/cross-node-holders-view.md`
+- [x] Phase 2 — claim-file reader and the `programme holders` CLI with `--json`, tests and docs: `crates/relais/src/shared_state/node.rs`, `crates/greenlift-programme/src/programme/claim/store.rs`, `crates/relais/src/cli/programme.rs`, `crates/relais/src/cli/programme/holders.rs`, `crates/relais/tests/shared_state_cli.rs`, `docs/shared-state.md`, `changes/cross-node-holders-view.md`, `features/work-programme-tickets.md`
 
 ## Verification
 
-- Conformance (Local, Fake): acquire a seat, claim a ticket (Fake also an intent) → listed with holder, epoch, expiry; release → gone; Fake clock past expiry → absent; a stub `impl SharedState` overriding nothing still compiles and yields `HOLDS_UNSUPPORTED`.
-- `programme holders --json` on a temp state dir with two claim files → both rows with holder, claimed-at, renewed, `node` = this node, `complete:false`, exit 0; text mode warns on stderr.
-- A seat in both sources → one row; `Refused("other")` prints that reason, not "not supported".
-- A bad state dir under `--json` → one stdout object whose `exit` equals the status; `holders | head -1` exits quietly.
-- relais-fabric builds against the branch (default method).
+Each entry: input → expected; observed on the branch, 2026-12-19.
+
+- Conformance (Local, Fake): acquire a seat, claim a ticket (Fake also an intent) → listed with holder, epoch, expiry; release → gone; Fake clock past expiry → absent; a stub `impl SharedState` overriding nothing yields `HOLDS_UNSUPPORTED`. Observed: `cargo test -p relais --lib shared_state` passes, including `holds_lists_live_seats_and_tickets` (both), `a_primary_lists_intents_and_drops_expired` (Fake), `the_default_holds_refuses_as_unsupported` and `in_tree_implementations_list_holds`.
+- `programme holders --json` on a temp state dir with two claim files → both rows with holder, claimed-at, renewed, `node` = this node, `source` claim-file, `complete:false`, `partial.kind` local_only, exit 0; text mode warns on stderr. Observed: `programme_holders_json_lists_this_nodes_claim_files_as_partial` and `programme_holders_text_warns_on_stderr_and_keeps_stdout_data` pass.
+- A seat in both sources → one row; differing holders → two rows and a conflict; `Refused("other")` → `partial` refused/other, not not_supported; a shared state slower than the wait → unreachable within the bound. Observed: the `holders` unit tests and `a_shared_state_that_does_not_answer_in_time_is_unreachable` pass.
+- A failing shared-state selection (`shared_state = "external"` with no client in this build) under `--json` → one stdout object whose `exit` equals the status. Observed: `programme_holders_failure_under_json_is_one_object_whose_exit_is_the_status` passes. Closed pipe: `relais programme holders --json | true` → relais's own status (`pipestatus[1]`) 0; stdout closed (`>&-`) → 0. The output is smaller than the pipe buffer, so no write hits EPIPE here; that path is the shared `ctx::write_text`, which maps BrokenPipe to success. `--bogus` → exit 2.
+- relais-fabric builds against the branch (default method). Observed: a copy of relais-fabric `main` with its relais git deps patched to this worktree (lock re-resolved), `cargo check --workspace --all-targets` → exit 0 (`relais v0.115.0` from the worktree; fabric keeps the default `holds()`).
 
 ## Full reviews (reference)
 

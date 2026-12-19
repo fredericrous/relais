@@ -271,7 +271,7 @@ state:
   `relais: warning: local only: …` line and a `next:` line naming what to do
   on stderr. `--json` prints `{"holds":[...],"complete":bool,"partial":null|
   {"kind":"not_supported|local_only|unreachable|refused|failed","detail":
-  null|"<text>"},"skipped":["<repo>/<slug>[/<id>]"]}` with unix-second times
+  null|"<text>"},"skipped":["<repo>/<slug>/<id>" or "<repo>/<slug> (<error>)"]}` with unix-second times
   (null when unknown); a script tells a whole list by `complete`. The primary
   is given 5 seconds. A failure exits with
   the usual table (2 usage, 3 refused by the environment, 1 operational),

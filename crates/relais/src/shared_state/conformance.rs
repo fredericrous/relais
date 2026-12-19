@@ -150,7 +150,10 @@ pub fn holds_lists_live_seats_and_tickets(state: &dyn SharedState, fixture: &Fix
     let request = ticket(fixture, "t1", &me);
     let lease = match state.claim_ticket(&request).expect("claim") {
         TicketAnswer::Granted(lease) => lease,
-        _ => state.grant_ticket(&request).expect("grant"),
+        TicketAnswer::NodeDecides => state.grant_ticket(&request).expect("grant"),
+        TicketAnswer::Held { holder, .. } => {
+            panic!("a fresh ticket is held by {holder:?}")
+        }
     };
     let listed = state.holds().expect("holds");
     assert_eq!(
