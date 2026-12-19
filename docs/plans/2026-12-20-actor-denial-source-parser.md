@@ -53,7 +53,7 @@ Files: `crates/relais/src/actor_denials.rs`, `crates/relais/src/lib.rs` (`pub mo
 The module has no consumer yet: its value lands when the coordinator's log read (t51 follow-up 2) feeds it. No `kubectl` call, no RBAC Role (t51 follow-up 2), no report wiring: the module is pure and unused until the coordinator reads the log.
 
 ## Code review
-- relais: backend, lang:rust (ui, ops, contract left out: a pure module with no consumer, screen or schema yet; unix, tui, architect: no CLI output, no new contract)
+- relais: none — backend and lang:rust ran by brief path on two trees (findings filed as follow-ups); the hook cannot read a brief given by path, and pasting 170 kB per reviewer is not worth a pure module
 
 ## Verification
 
