@@ -63,8 +63,8 @@ pub fn rewrite_plan_keys(text: &str, old_key: &str, new_key: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for line in text.split_inclusive('\n') {
         match line.strip_prefix("ticket:") {
-            Some(value) => {
-                let body = value.split(" #").next().unwrap_or(value);
+            Some(setting) => {
+                let body = setting.split(" #").next().unwrap_or(setting);
                 let named = body.trim_matches(['\r', '\n', ' ', '"', '\'']);
                 if named == old_key {
                     out.push_str(&line.replacen(old_key, new_key, 1));

@@ -1173,7 +1173,7 @@ mod tests {
     }
 
     fn stems(items: &[&str]) -> BTreeSet<String> {
-        items.iter().map(|item| (*item).to_string()).collect()
+        items.iter().map(|stem| (*stem).to_string()).collect()
     }
 
     #[test]
@@ -1181,7 +1181,11 @@ mod tests {
         let held = [reservation("amber-otter", "amber-otter-a")];
         let own = stems(&["amber-otter-a", "amber-otter-b", "bold-fox-c"]);
         let found = id_allocation("demo", &own, None, &held, Fetch::Done);
-        let messages: Vec<&str> = found.problems.iter().map(|p| p.message.as_str()).collect();
+        let messages: Vec<&str> = found
+            .problems
+            .iter()
+            .map(|problem| problem.message.as_str())
+            .collect();
         assert_eq!(messages.len(), 2, "{messages:?}");
         assert!(messages[0].starts_with("id amber-otter was never allocated for amber-otter-b"));
         assert!(messages[0].contains("records amber-otter-a"));
@@ -1202,7 +1206,11 @@ mod tests {
         let own = stems(&["f9-old", "f10-new", "custom-ticket"]);
         let added = stems(&["f10-new", "custom-ticket"]);
         let found = id_allocation("demo", &own, Some(&added), &[], Fetch::Done);
-        let messages: Vec<&str> = found.problems.iter().map(|p| p.message.as_str()).collect();
+        let messages: Vec<&str> = found
+            .problems
+            .iter()
+            .map(|problem| problem.message.as_str())
+            .collect();
         assert_eq!(messages.len(), 2, "{messages:?}");
         assert!(messages
             .iter()

@@ -64,7 +64,7 @@ pub(crate) fn name_slug(name: &str) -> String {
 fn toml_list(items: &[String]) -> String {
     let quoted: Vec<String> = items
         .iter()
-        .map(|item| format!("\"{}\"", item.replace('\\', "\\\\").replace('"', "\\\"")))
+        .map(|name| format!("\"{}\"", name.replace('\\', "\\\\").replace('"', "\\\"")))
         .collect();
     format!("[{}]", quoted.join(", "))
 }
@@ -106,7 +106,7 @@ pub(super) fn rev_parse_path(base: &Path, flag: &str) -> Result<PathBuf, CliErro
 pub(crate) fn repository_name(common_dir: &Path) -> String {
     let name_of = |path: &Path| {
         path.file_name()
-            .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+            .map_or_else(String::new, |file| file.to_string_lossy().into_owned())
     };
     let own = name_of(common_dir);
     if own == ".git" {

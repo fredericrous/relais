@@ -222,7 +222,7 @@ pub fn parse_reservations(listing: &str, slug: &str) -> Vec<Reservation> {
             })
         })
         .collect();
-    found.sort_by(|a, b| a.pair.cmp(&b.pair));
+    found.sort_by(|left, right| left.pair.cmp(&right.pair));
     found
 }
 
@@ -410,7 +410,7 @@ fn read_all<R: Read + Send + 'static>(pipe: Option<R>) -> Receiver<Result<String
             None => Ok(String::new()),
         };
         // The receiver is gone only when the caller already gave up at its deadline.
-        sender.send(read).ok();
+        let _ = sender.send(read); // receiver dropped at deadline; nothing to report
     });
     receiver
 }

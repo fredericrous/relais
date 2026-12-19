@@ -131,8 +131,8 @@ impl World {
             .args(["programme", "new-ticket", "demo", "--dir"])
             .arg(self.repo())
             .args(extra);
-        for (key, value) in env {
-            command.env(key, value);
+        for (name, setting) in env {
+            command.env(name, setting);
         }
         command.output().expect("relais runs")
     }
@@ -342,8 +342,8 @@ impl World {
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .args(["programme"])
             .args(args);
-        for (key, value) in env {
-            command.env(key, value);
+        for (name, setting) in env {
+            command.env(name, setting);
         }
         command.output().expect("relais runs")
     }
