@@ -28,7 +28,7 @@ The launchd tick sends stdout to /dev/null, so `reap --all`'s report (what it re
 ## Steps
 
 1. In `crates/relais/src/cli/programme/reap.rs`, split `reap_with` into `reap_collect` (runs, returns outcome and `Reaped`) and the printing, with `render_text` shared.
-2. In `crates/relais/src/cli/programme/drive.rs`, the tick's hourly reap calls `reap_collect` and appends the text report through `log_reap` to `<state>/orchestrator/reap.log`, headed by an RFC 3339 time and the exit status. An empty clean pass appends nothing; a reap that fails (`Err`) appends one `reap failed: <error>` line. Each record is one `write_all`, so two writers do not interleave. A failed append is one stderr line naming the path and the error, never a tick failure.
+2. In `crates/relais/src/cli/programme/drive.rs`, the tick's hourly reap calls `reap_collect` and appends the text report through `log_reap` to `<state>/orchestrator/reap.log`, headed by an RFC 3339 time and the exit status. An empty clean pass appends nothing; a reap that fails (`Err`) appends one `reap --all failed: <error>` line. Each record is one `write_all`, so two writers do not interleave. A failed append is one stderr line naming the path and the error, never a tick failure.
 3. The log is bounded: once it holds 256 KiB, the next append first moves the whole file to `reap.log.1` (replacing any older one), so both together stay under about 512 KiB plus one report (roughly 10 days at about 1 KiB a pass). A rotation that races another writer may drop one old log; accepted for an hourly tick. The log takes the mode of the orchestrator directory. The `relais programme reap` command is unchanged. Read the log with `tail -n 50 <state>/orchestrator/reap.log`.
 
 ## Non-goals
