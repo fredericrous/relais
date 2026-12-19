@@ -47,7 +47,7 @@ gist: the graph sets isolated tickets apart in trailing columns and adds a legen
   The 24-cell node is the unit of the scroll, minimap and edge-summary
   arithmetic; widening it would change every printed frame, which this ticket
   says must stay as is. Titles keep their 20-character cut.
-- The window follows a ready or worked ticket of the chains, never one of the
-  unlinked group, so the first screen shows the chains.
+- The window follows a worked ticket, else a ready ticket of the chains, never a
+  ready one of the unlinked group, so the first screen shows the chains.
 
 decided-by: agent (ADR-0080); reopen: set status = "open" in docs/programmes/follow-ups/f218-graph-readability.md

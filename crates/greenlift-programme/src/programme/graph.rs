@@ -513,7 +513,7 @@ pub struct Focus {
 impl Layout {
     /// The window over `visible` columns. The anchor is the leftmost worked
     /// ticket by graph position (column, then row), else the leftmost ready
-    /// one. When every worked ticket fits, the window centres the span that
+    /// one outside the unlinked group. When every worked ticket fits, the window centres the span that
     /// covers them; otherwise its left edge is one column before the anchor,
     /// unless that would push a worked ticket out, and it runs on from there.
     pub fn focus(&self, input: &GraphInput, visible: usize) -> Focus {
