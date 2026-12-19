@@ -19,3 +19,7 @@ t44 settled that an actor's spend reaches the laptop through the shared counter 
 ## Answer looks like
 
 The image's machine settings and a measured actor run whose settle is read back by the laptop's `daily_spent`.
+
+## Handoff
+
+held: relais-fabric's primary has no spend counter (the client's `daily_spent` and `spent_between` answer `None`, `crates/client/src/lib.rs:238,243`), so a measured actor settle cannot be read back by the laptop. Needs first: the spend slice in relais-fabric (global counter, `spent_between`, cap), an-t152's agent grants, and `relais-private` (an-t138) in the actor image (an-t48 still installs public relais 0.104.0, no `shared_state = "external"`, no primary address). Setting `external` now would fail closed or read `None`. Retry once the spend slice lands.
