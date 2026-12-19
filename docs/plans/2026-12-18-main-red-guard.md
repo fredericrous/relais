@@ -326,7 +326,7 @@ follow-up ticket, filed in Phase 5.
   - the highest id across main and the PR files plus one (fake `gh` on PATH);
   - `gh` absent exits 3;
   - `list` shows the suffix from a seeded cache.
-- [ ] Phase 5 — Docs and release note: `claude-plugin/skills/programme/SKILL.md`
+- [x] Phase 5 — Docs and release note: `claude-plugin/skills/programme/SKILL.md`
   (the Drive section gains a "main is red" bullet, plus `next-id` and
   `repairs_main` under the files and the ticket protocol),
   `changes/main-red-guard.md` (`amont changelog new`). Follow-up tickets go in
