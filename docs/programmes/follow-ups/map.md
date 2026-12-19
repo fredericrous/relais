@@ -355,6 +355,15 @@ ticket here until it is resolved or moved into a programme of its own.
   `println!`. The closed-pipe test covers seven commands. Two moved sites have
   no test: `trust grant` and `programme launch --detach`, filed as f241 and f242.
   The full-disk exit stays pinned by `a_full_stdout_exits_one_with_one_stderr_line`.
+- [f215](f215-replay-a-recorded-answer-through-the-fold-brief.md) (2026-12-19, closed, #1208):
+  `relais programme replay <slug> <result-file>` prints the `Done` fold brief of
+  a recorded answer, built by the drive's `drive::brief`, and runs no model (the
+  brief tells the fold to open and merge a PR, so a run is not write-free). It
+  refuses error, foreign-session and `HELD` results. On homelab t65 the brief
+  builds (5,330 characters, not truncated); that answer has no `left:` line, so
+  the leftovers rule's live check stopped at the brief. The brief assembly shared
+  with the drive is filed as f264; the scenario, end-to-end test and
+  `recorded_left` as f265.
 
 ## Handoff
 
