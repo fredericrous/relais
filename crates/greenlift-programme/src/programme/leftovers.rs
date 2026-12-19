@@ -12,7 +12,10 @@ worktree, re-run the rollout); ticket sessions only, a fold never executes. File
 could do, as an `afk` ticket named by id, in this map when it lies within the Destination, else in the \
 follow-ups map of the repository concerned; this covers implementation-review findings left unfixed and \
 every unplanned step, destructive ones above all (a plan panel's carried findings stay in the plan; an \
-inbox line counts only once filed at the run's boundary). Before filing, reuse an open ticket with the \
+inbox line counts only once filed at the run's boundary). File each ticket with `relais programme \
+new-ticket <slug> --name \"<name>\"`, which prints its id and path and writes the file; never pick or \
+increment an id yourself, and when it exits 23 (the forge holding the ids cannot be reached) put the line \
+back in the inbox and file nothing. Before filing, reuse an open ticket with the \
 same subject in the map; a ticket filed by a fold, and a `grilling` ticket, files no further `grilling` \
 ticket, and a retried fold files nothing twice. A ticket session files nothing and touches no other \
 ticket or map section: it lists its \"file\" and \"hold\" items in its report under a plain `leftovers:` \

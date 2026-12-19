@@ -70,7 +70,17 @@ check` refuses an open ticket that serves no goal, a `serves` id the anchor
 does not hold, and one that names an N or S id. A map without the section
 checks as before, and a ticket there may not carry `serves`.
 
-A ticket, `<id>.md` (the id is the file stem, for example `t03-storage`):
+**File a ticket with `relais programme new-ticket <slug> --name "<name>"`.**
+It reserves a two-word id (`amber-otter`) as a forge ref, writes
+`docs/programmes/<slug>/<id>-<name-slug>.md` and prints `<id>` and the path.
+Never pick or increment an id yourself. Exit 23 means the forge cannot be
+reached and nothing was written: send the line back to the inbox and file it
+at the next boundary. Every ticket command accepts the bare two words
+(`relais programme claim <slug> amber-otter`); `relais programme ids <slug>`
+lists the reserved ids and `relais programme rename-ticket <slug> <id>` gives
+a ticket a fresh one. Tickets numbered before the allocator keep their names.
+
+A ticket, `<id>.md` (the id is the file stem, for example `amber-otter-storage`, or `t03-storage` for one numbered earlier):
 
 ```markdown
 +++
@@ -184,7 +194,8 @@ Resolution.
    work fits one session, stop and say "medium tier: use plan mode".
    Multi-session work with every decision clear still gets a map. Done when
    each decision is a ticket or a line under Not yet specified.
-3. **Write the files.** Make a question a ticket when you can state it
+3. **Write the files.** File each ticket with `relais programme new-ticket
+   <slug> --name "<name>"` (exit 23: put the line back in the inbox). Make a question a ticket when you can state it
    precisely now, even if it is blocked; otherwise it is fog. An afk
    ticket requires `## Look at` and `## Answer looks like`; `check` warns
    on an open afk ticket without them. Done when
@@ -435,7 +446,8 @@ older `check` still asks for a `(<id>.md)` line under Decisions so far, and
 the agent adds it. A map's hand-written lines stay valid and are listed
 under Map notes. The event's model run writes
 every other section. It **reconciles** each report in its own worktree:
-every leftover sorted by the leftovers rule (file it as an `afk` ticket,
+every leftover sorted by the leftovers rule (file it with `relais programme new-ticket <slug> --name "<name>"`
+as an `afk` ticket, exit 23 sending the line back to the inbox;
 decide it with `decided-by: agent (ADR-0080)`, or hold it as a `hitl` ticket
 only for a secret, sudo or a physical step), clarified fog removed from Not yet
 specified, tickets past the Destination ruled out with their dependents
