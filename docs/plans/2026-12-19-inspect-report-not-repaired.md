@@ -23,6 +23,13 @@ run went `repairing -> blocked (env_missing)`.
 2. A runner test: an inspect run whose one check times out on the unchanged
    tree is accepted, enters no `repairing` state and dispatches one worker.
 
+## Verification
+
+- `cargo test -p relais an_inspect_report_is_not_repaired`: input, an inspect
+  run with one check that times out on the unchanged tree; expected, accepted
+  with the red check on the receipt, no `repairing`, one worker; actual, red
+  on the old code (repaired), green with the change.
+
 ## Not doing
 
 An inspect run still verifies a changed tree (a worker that wrote files) with

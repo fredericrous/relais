@@ -4418,11 +4418,22 @@ fn an_inspect_report_is_not_repaired_for_a_timed_out_check_on_an_identical_tree(
     let outcome = fixture.execute(&contract, &repo, &backend);
     let RunOutcome {
         run_id,
-        terminal: Terminal::Accepted(_),
+        terminal: Terminal::Accepted(receipt),
     } = outcome
     else {
         panic!("expected acceptance, got {outcome:?}");
     };
+    // The check really ended red (timed out) and rides on the receipt.
+    assert_eq!(receipt.verification.checks.len(), 1);
+    assert!(
+        receipt.verification.checks[0].failed()
+            && !matches!(
+                receipt.verification.checks[0].ended.recorded(),
+                Some(greenlift_core::procs::Ended::Exited(_))
+            ),
+        "{:?}",
+        receipt.verification.checks
+    );
     let transitions = fixture.ledger.transitions(&run_id).expect("history");
     assert!(
         !transitions.iter().any(|t| t.to_state == State::Repairing),
