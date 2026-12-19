@@ -21,8 +21,9 @@ it was recreated at 00:13:55Z, 20 s later, by the next `safe_dir` caller.
    5 times, one `admission_queue_rejoined` decision event each. The tickets
    went with the directory, so the place is lost either way; a failed rejoin or
    a sixth vanishing ends as before (`admission_queue_unreadable`).
-2. Tests: a line removed once is rejoined and admitted; a directory replaced
-   by a plain file cannot be made again and still ends `Unreadable`. The cap
+2. Tests: a line removed once is rejoined and admitted; a line whose parent is
+   read-only cannot be made again: `admission_queue_rejoin_failed`, then
+   `Unreadable`. The cap
    of 5 is not tested: a rejoined waiter is granted at once (the vanished
    directory took every other holder), so a line cannot be made to vanish on
    every pause.
@@ -32,5 +33,8 @@ fixed, because no remover in our code was found (see the ticket Resolution).
 
 ## Verification
 
-`cargo test -p greenlift-verify --lib heavy`: 76 tests ran; both new ones pass
-(`host_slots::a_line_that_vanishes_once_…`, `…cannot_be_made_again_…`).
+`cargo test -p greenlift-verify --lib host_slots::a_line`, observed: the first
+new test's events hold `admission_queue_rejoined` and no
+`admission_queue_unreadable`; the second's hold `admission_queue_rejoin_failed`
+then `admission_queue_unreadable`, and the stop is `Unreadable { failures: 3 }`.
+The whole `heavy` module (76 tests) passed before the last test edit.
