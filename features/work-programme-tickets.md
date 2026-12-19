@@ -80,6 +80,11 @@ code:
 **Trigger.** A driver waits for a session another driver started on a ticket.
 **Outcome.** The session's report line is printed when it ends, and a claim it still holds is released.
 
+### cli:relais programme holders
+
+**Trigger.** A person or agent asks who holds what: which session or node holds each seat, ticket or intent, at which epoch, renewed when.
+**Outcome.** The shared state's own list and this node's claim files are merged into one row per hold, with its source; when the shared state cannot give the whole list the view says it is local only and why, and still exits 0.
+
 ### cli:relais programme watch
 
 **Trigger.** A driver asks which sessions holding a programme's claims are alive, silent, dead or ended.
@@ -157,6 +162,7 @@ code:
 
 ## Rules
 
+- The holders view writes nothing and lists only live holds: a released or expired hold, and a claim of a session with an `ended/` tombstone, is absent.
 - Only open tickets whose blockers are closed, and that no branch or claim holds, are on the frontier.
 - A ticket a session claims is not offered to another session while the claim holds; a claim lapses unless refreshed.
 - Releasing a claim deletes it, and only the session that holds it can release it.
@@ -227,6 +233,7 @@ After, per Scenario (the source of `depends_on`):
 - `cli:relais programme launch`: -
 - `cli:relais programme launches`: -
 - `cli:relais programme wait`: -
+- `cli:relais programme holders`: -
 - `cli:relais programme watch`: -
 - `cli:relais programme capacity`: -
 - `cli:relais programme drive`: -

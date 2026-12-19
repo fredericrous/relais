@@ -62,22 +62,23 @@ use self::programme::{
     drive_command as programme_drive_command, follow_command as programme_follow_command,
     follow_resumed_command as programme_follow_resumed_command,
     frontier_command as programme_frontier_command, graph_command as programme_graph_command,
-    launch_command as programme_launch_command, launches_command as programme_launches_command,
-    list_command as programme_list_command, next_command as programme_next_command,
-    next_id_command as programme_next_id_command, notify_command as programme_notify_command,
-    reap_command as programme_reap_command, rearm_command as programme_rearm_command,
-    reclaim_command as programme_reclaim_command, relaunch_command as programme_relaunch_command,
-    release_command as programme_release_command, replay_command as programme_replay_command,
-    session_command as programme_session_command, show_command as programme_show_command,
-    tick_command as programme_tick_command, unbump_command as programme_unbump_command,
-    wait_command as programme_wait_command, watch_command as programme_watch_command, AskedFor,
-    BumpArgs as ProgrammeBumpArgs, Caller as ProgrammeNotifyCaller,
-    DriveArgs as ProgrammeDriveArgs, Fetch, Format, GraphArgs as ProgrammeGraphArgs,
-    LaunchArgs as ProgrammeLaunchArgs, LaunchesArgs as ProgrammeLaunchesArgs, Listing,
-    NotifyArgs as ProgrammeNotifyArgs, ReapArgs as ProgrammeReapArgs,
-    RearmArgs as ProgrammeRearmArgs, ReclaimArgs as ProgrammeReclaimArgs,
-    RelaunchArgs as ProgrammeRelaunchArgs, ReplayArgs as ProgrammeReplayArgs,
-    TickArgs as ProgrammeTickArgs, WatchArgs as ProgrammeWatchArgs,
+    holders_command as programme_holders_command, launch_command as programme_launch_command,
+    launches_command as programme_launches_command, list_command as programme_list_command,
+    next_command as programme_next_command, next_id_command as programme_next_id_command,
+    notify_command as programme_notify_command, reap_command as programme_reap_command,
+    rearm_command as programme_rearm_command, reclaim_command as programme_reclaim_command,
+    relaunch_command as programme_relaunch_command, release_command as programme_release_command,
+    replay_command as programme_replay_command, session_command as programme_session_command,
+    show_command as programme_show_command, tick_command as programme_tick_command,
+    unbump_command as programme_unbump_command, wait_command as programme_wait_command,
+    watch_command as programme_watch_command, AskedFor, BumpArgs as ProgrammeBumpArgs,
+    Caller as ProgrammeNotifyCaller, DriveArgs as ProgrammeDriveArgs, Fetch, Format,
+    GraphArgs as ProgrammeGraphArgs, LaunchArgs as ProgrammeLaunchArgs,
+    LaunchesArgs as ProgrammeLaunchesArgs, Listing, NotifyArgs as ProgrammeNotifyArgs,
+    ReapArgs as ProgrammeReapArgs, RearmArgs as ProgrammeRearmArgs,
+    ReclaimArgs as ProgrammeReclaimArgs, RelaunchArgs as ProgrammeRelaunchArgs,
+    ReplayArgs as ProgrammeReplayArgs, TickArgs as ProgrammeTickArgs,
+    WatchArgs as ProgrammeWatchArgs,
 };
 use self::protocol::{announce_unstarted, open_protocol};
 use self::recipe::{
@@ -1234,6 +1235,16 @@ pub(crate) enum ProgrammeCommand {
         /// Print only errors
         #[arg(long)]
         quiet: bool,
+    },
+    /// Read-only: what is held, merged from the selected shared state's own
+    /// list and this node's claim files. A partial view exits 0 and says so
+    /// on stderr. `--json` prints `{"holds", "complete", "partial",
+    /// "skipped"}`; a failure prints `{"error", "exit"}` and exits with the
+    /// same status.
+    Holders {
+        /// Machine-readable output
+        #[arg(long)]
+        json: bool,
     },
     /// Delete this session's claim on a ticket
     Release {
@@ -2761,6 +2772,9 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 quiet,
                 caller: ProgrammeNotifyCaller::Command,
             }),
+            ProgrammeCommand::Holders { json } => {
+                programme_holders_command(Format::from_json_flag(json))
+            }
             ProgrammeCommand::Release {
                 slug,
                 id,

@@ -22,7 +22,8 @@
 use std::path::PathBuf;
 
 use super::types::{
-    DecisionGrant, IntentAnswer, LeaseToken, Pointer, Principal, Swap, TicketAnswer, TicketRequest,
+    DecisionGrant, Hold, IntentAnswer, LeaseToken, Pointer, Principal, ResourceId, Swap,
+    TicketAnswer, TicketRequest,
 };
 use super::{SharedState, SharedStateError};
 use greenlift_core::ids::RunId;
@@ -32,7 +33,7 @@ use greenlift_ledger::{
     Claim, DecisionAnswer, IntentState, Ledger, NewIntent, SuccessorIntent, SuccessorProcess,
 };
 use greenlift_programme::programme::claim::{
-    ClaimError, ClaimKey, Contest, Holder, Kind, Pass, Store, Taken, LOCK_WAIT,
+    held, ClaimError, ClaimKey, ClaimRecord, Contest, Holder, Kind, Pass, Store, Taken, LOCK_WAIT,
 };
 use greenlift_routing::learn::cycle::{PointerRefusal, PointerWrites};
 use greenlift_routing::learn::registry::{ArtifactError, EvaluatedArtifact, Registry};
@@ -837,6 +838,83 @@ fn pointer_lock(registry: &Registry, wait: Duration) -> Result<LockFile, NodeErr
     }
 }
 
+/// The shared state's [`SharedState::holds`], bounded by `wait`: an answer
+/// that does not come in time is [`SharedStateError::Unreachable`] (an-t10),
+/// so a stuck primary never hangs a read-only view.
+pub fn holds_within(
+    state: &Arc<dyn SharedState>,
+    wait: Duration,
+) -> Result<super::types::Holds, SharedStateError> {
+    within(state, wait, |s| s.holds()).unwrap_or_else(|unanswered| {
+        Err(SharedStateError::Unreachable {
+            detail: unanswered.to_string(),
+        })
+    })
+}
+
+/// What this node's claim files say is held: the live holds, and the
+/// files that could not be read as a claim (half-written), by path-like
+/// name, so a caller can warn instead of dropping them silently.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalHolds {
+    pub holds: Vec<Hold>,
+    pub unreadable: Vec<String>,
+}
+
+/// The tickets this node's programme claim files hold at `now` (unix
+/// seconds), as [`Hold`]s of kind ticket. `node` is this node's host name
+/// (`local` when the OS gives none, as [`seat_holder`] does). A claim file
+/// has no epoch and no expiry, so those stay `None`; the holder is the
+/// claiming session. A claim of a session with an `ended/` tombstone is not
+/// live (the next locked write deletes it, as [`Store::claims_of`] reads
+/// it), and a programme directory that cannot be read is listed as
+/// unreadable, not fatal. Read without any lock, and nothing is written.
+pub fn local_holds(store: &Store, now: i64) -> Result<LocalHolds, ClaimError> {
+    let node = seat_holder(super::Selection::Local, greenlift_core::procs::host_name())
+        .map_or_else(|| "local".to_string(), |principal| principal.id);
+    let mut holds = Vec::new();
+    let mut unreadable = Vec::new();
+    let ended: BTreeSet<String> = store.ended_sessions()?.into_iter().collect();
+    for key in store.programmes()? {
+        let records = match store.records(&key) {
+            Ok(records) => records,
+            Err(ClaimError::Io { cause, .. }) if cause.kind() == std::io::ErrorKind::NotFound => {
+                continue;
+            }
+            Err(e) => {
+                unreadable.push(format!("{}/{} ({e})", key.repo_key, key.slug));
+                continue;
+            }
+        };
+        for (id, record) in records {
+            let live = held(&record, now);
+            match record {
+                ClaimRecord::Parsed(claim) if live && ended.contains(&claim.session) => {}
+                ClaimRecord::Parsed(claim) if live => {
+                    holds.push(
+                        Hold::new(
+                            ResourceId::Ticket {
+                                repo_key: key.repo_key.clone(),
+                                slug: key.slug.clone(),
+                                id,
+                            },
+                            Principal::operator(claim.session),
+                        )
+                        .with_node(node.clone())
+                        .with_acquired_at(claim.claimed_at)
+                        .with_renewed_at(claim.refreshed_at),
+                    );
+                }
+                ClaimRecord::Parsed(_) => {}
+                ClaimRecord::Unparsed { .. } => {
+                    unreadable.push(format!("{}/{}/{}", key.repo_key, key.slug, id));
+                }
+            }
+        }
+    }
+    Ok(LocalHolds { holds, unreadable })
+}
+
 #[cfg(test)]
 mod daily_spent_tests {
     use super::*;
@@ -1048,5 +1126,93 @@ mod daily_spent_tests {
             seat_holder(Selection::Local, Some("localhost".into())),
             Some(Principal::node("local"))
         );
+    }
+
+    mod local_holds {
+        use super::*;
+        use crate::shared_state::types::HoldKind;
+        use greenlift_core::test_support::temp_dir;
+        use greenlift_programme::programme::claim::WORK_HOLD_SECS;
+
+        fn key() -> ClaimKey {
+            ClaimKey {
+                repo_key: "repo".into(),
+                slug: "prog".into(),
+            }
+        }
+
+        #[test]
+        fn live_claims_are_listed_and_expired_ones_are_not() {
+            let dir = temp_dir("local-holds");
+            let store = Store::in_state_dir(&dir);
+            let lock = store.lock(&key(), LOCK_WAIT, 1_000).expect("lock");
+            lock.claim_work("t1", "sess-a", "/r", Contest::Refuse, 1_000)
+                .expect("claim");
+            lock.claim_work("t2", "sess-b", "/r", Contest::Refuse, 1_100)
+                .expect("claim");
+            drop(lock);
+
+            let listed = local_holds(&store, 1_200).expect("read");
+            assert_eq!(listed.holds.len(), 2);
+            let first = &listed.holds[0];
+            assert_eq!(first.kind, HoldKind::Ticket);
+            assert_eq!(first.holder, Principal::operator("sess-a"));
+            assert_eq!(first.acquired_at, Some(1_000));
+            assert_eq!(first.renewed_at, Some(1_000));
+            assert_eq!(first.epoch, None);
+            assert_eq!(first.expires_at, None);
+            assert!(first.node.is_some());
+
+            let later = local_holds(&store, 1_000 + WORK_HOLD_SECS + 50).expect("read");
+            assert_eq!(later.holds.len(), 1, "only the claim refreshed later holds");
+            assert_eq!(later.holds[0].holder, Principal::operator("sess-b"));
+            std::fs::remove_dir_all(&dir).ok(); // best-effort temp cleanup
+        }
+
+        #[test]
+        fn a_shared_state_that_does_not_answer_in_time_is_unreachable() {
+            let fake = crate::shared_state::fake::FakeState::new();
+            fake.set_slow(Some(Duration::from_secs(2)));
+            let state: Arc<dyn SharedState> = Arc::new(fake);
+            let started = std::time::Instant::now();
+            let answer = holds_within(&state, Duration::from_millis(50));
+            assert!(
+                started.elapsed() < Duration::from_secs(1),
+                "the wait is bounded"
+            );
+            assert!(
+                matches!(answer, Err(SharedStateError::Unreachable { .. })),
+                "got {answer:?}"
+            );
+            let prompt: Arc<dyn SharedState> =
+                Arc::new(crate::shared_state::fake::FakeState::new());
+            assert!(holds_within(&prompt, Duration::from_secs(5)).is_ok());
+        }
+
+        #[test]
+        fn an_ended_sessions_claim_is_not_listed() {
+            let dir = temp_dir("local-holds-ended");
+            let store = Store::in_state_dir(&dir);
+            let lock = store.lock(&key(), LOCK_WAIT, 1_000).expect("lock");
+            lock.claim_work("t1", "sess-a", "/r", Contest::Refuse, 1_000)
+                .expect("claim");
+            lock.claim_work("t2", "sess-b", "/r", Contest::Refuse, 1_000)
+                .expect("claim");
+            drop(lock);
+            store.mark_ended("sess-a", 1_100).expect("tombstone");
+
+            let listed = local_holds(&store, 1_200).expect("read");
+            assert_eq!(listed.holds.len(), 1, "got {listed:?}");
+            assert_eq!(listed.holds[0].holder, Principal::operator("sess-b"));
+            std::fs::remove_dir_all(&dir).ok(); // best-effort temp cleanup
+        }
+
+        #[test]
+        fn a_store_with_no_claims_lists_nothing() {
+            let dir = temp_dir("local-holds-empty");
+            let listed = local_holds(&Store::in_state_dir(&dir), 5).expect("read");
+            assert!(listed.holds.is_empty() && listed.unreadable.is_empty());
+            std::fs::remove_dir_all(&dir).ok(); // best-effort temp cleanup
+        }
     }
 }

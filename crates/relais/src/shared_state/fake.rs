@@ -14,9 +14,9 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use super::types::{
-    DecisionGrant, IntentAnswer, LeaseToken, Mode, Pointer, Principal, PublishReceipt, PublishRow,
-    Reservation, ResourceId, SettingsEdit, SettingsWhen, SettingsWrite, Settlement, Slice, Swap,
-    TicketAnswer, TicketRequest, DECISION_GRANT_TTL_SECS,
+    DecisionGrant, Hold, Holds, IntentAnswer, LeaseToken, Mode, Pointer, Principal, PublishReceipt,
+    PublishRow, Reservation, ResourceId, SettingsEdit, SettingsWhen, SettingsWrite, Settlement,
+    Slice, Swap, TicketAnswer, TicketRequest, DECISION_GRANT_TTL_SECS,
 };
 use super::{Selection, SharedState, SharedStateError};
 use greenlift_core::ids::RunId;
@@ -146,8 +146,9 @@ impl FakeState {
         self.lock().settles_conflict = expected.map(str::to_string);
     }
 
-    /// Make the session-wide renew and release take `delay` (`None`: answer
-    /// at once), so a test sees what a caller with a deadline does.
+    /// Make the session-wide renew and release, and `holds()`, take `delay`
+    /// (`None`: answer at once), so a test sees what a caller with a
+    /// deadline does.
     pub fn set_slow(&self, delay: Option<std::time::Duration>) {
         self.lock().slow = delay;
     }
@@ -640,6 +641,36 @@ impl SharedState for FakeState {
             },
             None => Mode::Online,
         }
+    }
+
+    fn holds(&self) -> Result<Holds, SharedStateError> {
+        self.wait_if_slow();
+        self.online()?;
+        let now = self.now();
+        let inner = self.lock();
+        let mut holds = Vec::new();
+        for (resource, row) in &inner.rows {
+            let Some(holder) = &row.holder else { continue };
+            if row.expires_at <= now {
+                continue;
+            }
+            let mut hold = Hold::new(resource.clone(), holder.clone())
+                .with_epoch(row.epoch)
+                .with_acquired_at(row.claimed_at)
+                .with_expires_at(row.expires_at);
+            if let ResourceId::Seat { node, .. } = resource {
+                hold = hold.with_node(node.clone());
+            }
+            holds.push(hold);
+        }
+        for (intent_id, run) in &inner.intents {
+            holds.push(Hold::new(
+                ResourceId::Intent(intent_id.clone()),
+                Principal::task(run.to_string()),
+            ));
+        }
+        holds.sort_by_cached_key(|hold| hold.resource.to_string());
+        Ok(Holds::new(holds, true))
     }
 }
 

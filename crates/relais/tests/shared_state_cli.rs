@@ -1345,3 +1345,81 @@ fn a_stale_holdout_review_is_one_error_object_with_its_code_and_detail() {
         )
     );
 }
+
+fn scratch_with_two_claims(tag: &str) -> Scratch {
+    use greenlift_programme::programme::claim::{now_unix, ClaimKey, Contest, Store, LOCK_WAIT};
+    let scratch = Scratch::short(tag);
+    let store = Store::in_state_dir(&scratch.dir.join("state"));
+    let key = ClaimKey {
+        repo_key: "repo".into(),
+        slug: "prog".into(),
+    };
+    let now = now_unix();
+    let lock = store.lock(&key, LOCK_WAIT, now).expect("lock");
+    for (id, session) in [("t1", "sess-a"), ("t2", "sess-b")] {
+        lock.claim_work(id, session, "/r", Contest::Refuse, now)
+            .expect("claim");
+    }
+    drop(lock);
+    scratch
+}
+
+#[test]
+fn programme_holders_json_lists_this_nodes_claim_files_as_partial() {
+    let scratch = scratch_with_two_claims("holders-json");
+    let out = scratch.relais(&["programme", "holders", "--json"], "");
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("one JSON object");
+    assert_eq!(doc["complete"], false);
+    let rows = doc["holds"].as_array().expect("holds");
+    assert_eq!(rows.len(), 2, "{doc}");
+    let node = greenlift_core::procs::host_name().unwrap_or_else(|| "local".into());
+    for (row, session) in rows.iter().zip(["sess-a", "sess-b"]) {
+        assert_eq!(row["holder"]["id"], session);
+        assert_eq!(row["node"], node);
+        assert_eq!(row["source"], "claim-file");
+        assert!(row["acquired_at"].is_i64() && row["renewed_at"].is_i64());
+    }
+    assert_eq!(doc["partial"]["kind"], "local_only", "{doc}");
+    assert_eq!(doc["skipped"], serde_json::json!([]), "{doc}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("local only"));
+}
+
+#[test]
+fn programme_holders_text_warns_on_stderr_and_keeps_stdout_data() {
+    let scratch = scratch_with_two_claims("holders-text");
+    let out = scratch.relais(&["programme", "holders"], "");
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let stderr = String::from_utf8(out.stderr).expect("utf-8");
+    assert!(
+        stderr
+            .contains("relais: warning: local only: the shared state answered for this node only"),
+        "{stderr}"
+    );
+    let stdout = String::from_utf8(out.stdout).expect("utf-8");
+    assert_eq!(
+        stdout.lines().count(),
+        2,
+        "no header off a terminal: {stdout}"
+    );
+    assert!(stdout.lines().all(|l| l.starts_with("ticket\trepo/prog/t")));
+}
+
+#[test]
+fn programme_holders_failure_under_json_is_one_object_whose_exit_is_the_status() {
+    let scratch = Scratch::with_machine_toml(
+        "holders-fail",
+        "schema_version = 1\nshared_state = \"external\"\n",
+    );
+    let out = scratch.relais(&["programme", "holders", "--json"], "");
+    let code = out.status.code().expect("exit code");
+    assert_ne!(code, 0, "{out:?}");
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("one object");
+    assert_eq!(doc["exit"], code);
+    assert!(doc["error"].is_string());
+    let stderr = String::from_utf8(out.stderr).expect("utf-8");
+    assert!(
+        stderr.starts_with("relais: ") && stderr.contains("\nnext: "),
+        "{stderr}"
+    );
+}

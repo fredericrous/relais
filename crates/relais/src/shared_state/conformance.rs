@@ -70,7 +70,7 @@ pub type Check = fn(&dyn SharedState, &Fixture);
 
 /// Every check, each on a fresh implementation and fixture.
 pub fn run_all<S: SharedState>(make: impl Fn() -> S) {
-    let checks: [(&str, Check); 14] = [
+    let checks: [(&str, Check); 15] = [
         ("epoch_rises_on_every_acquire", epoch_rises_on_every_acquire),
         ("a_stale_epoch_is_lease_lost", a_stale_epoch_is_lease_lost),
         (
@@ -103,6 +103,10 @@ pub fn run_all<S: SharedState>(make: impl Fn() -> S) {
         ),
         ("a_counter_range_is_checked", a_counter_range_is_checked),
         ("a_counter_adds_up", a_counter_adds_up),
+        (
+            "holds_lists_live_seats_and_tickets",
+            holds_lists_live_seats_and_tickets,
+        ),
     ];
     for (name, check) in checks {
         let state = make();
@@ -122,10 +126,109 @@ pub fn run_all_with_clock<S: SharedState>(make: impl Fn() -> S, advance: impl Fn
     let state = make();
     let fixture = Fixture::new("a_decision_grant_lapses");
     a_decision_grant_lapses(&state, &fixture, &|secs| advance(&state, secs));
+    let state = make();
+    let fixture = Fixture::new("a_primary_lists_intents_and_drops_expired");
+    a_primary_lists_intents_and_drops_expired(&state, &fixture, &|secs| advance(&state, secs));
 }
 
 fn holder(fixture: &Fixture, who: &str) -> Principal {
     Principal::task(format!("{who}-{}", fixture.name))
+}
+
+/// `holds()` lists a seat acquired and a ticket granted with their holder
+/// and epoch, and not the ones released; only a single node's view is
+/// incomplete.
+pub fn holds_lists_live_seats_and_tickets(state: &dyn SharedState, fixture: &Fixture) {
+    use super::types::HoldKind;
+    use super::{Selection, TicketAnswer};
+    if listed_or_unsupported(state).is_none() {
+        return;
+    }
+    let me = holder(fixture, "a");
+    let dispatch = format!("{}-d", fixture.name);
+    let seat = state.acquire_seat(&me, &dispatch).expect("acquire");
+    let request = ticket(fixture, "t1", &me);
+    let lease = match state.claim_ticket(&request).expect("claim") {
+        TicketAnswer::Granted(lease) => lease,
+        TicketAnswer::NodeDecides => state.grant_ticket(&request).expect("grant"),
+        TicketAnswer::Held { holder, .. } => {
+            panic!("a fresh ticket is held by {holder:?}")
+        }
+    };
+    let listed = state.holds().expect("holds");
+    assert_eq!(
+        listed.complete,
+        state.selection() == Selection::External,
+        "only a primary's list is complete"
+    );
+    let seat_hold = find_in(&listed, &seat.resource).expect("the seat is listed");
+    assert_eq!(seat_hold.kind, HoldKind::Seat);
+    assert_eq!(seat_hold.holder, me);
+    assert_eq!(seat_hold.epoch, Some(seat.epoch));
+    assert_eq!(seat_hold.expires_at, seat.expires_at);
+    let ticket_hold = find_in(&listed, &lease.resource).expect("the ticket is listed");
+    assert_eq!(ticket_hold.kind, HoldKind::Ticket);
+    assert_eq!(ticket_hold.holder, me);
+    assert_eq!(ticket_hold.epoch, Some(lease.epoch));
+    assert_eq!(ticket_hold.expires_at, lease.expires_at);
+
+    state.release_seat(&seat).expect("release seat");
+    state.release_ticket(&lease).expect("release ticket");
+    let after = state.holds().expect("holds");
+    assert!(
+        find_in(&after, &seat.resource).is_none() && find_in(&after, &lease.resource).is_none(),
+        "released holds are absent, got {after:?}"
+    );
+}
+
+/// The implementation's list, or `None` when it keeps the default
+/// [`super::HOLDS_UNSUPPORTED`] refusal: relais-fabric before it implements
+/// the method still conforms. The in-tree local and fake implementations
+/// are held to listing by `in_tree_implementations_list_holds` below.
+fn listed_or_unsupported(state: &dyn SharedState) -> Option<super::types::Holds> {
+    match state.holds() {
+        Ok(listed) => Some(listed),
+        Err(e) if e.is_holds_unsupported() => None,
+        Err(other) => panic!("holds: {other}"),
+    }
+}
+
+fn find_in<'a>(
+    holds: &'a super::types::Holds,
+    resource: &super::types::ResourceId,
+) -> Option<&'a super::types::Hold> {
+    holds.holds.iter().find(|hold| &hold.resource == resource)
+}
+
+/// A primary also lists a claimed intent, and drops a hold once its lease
+/// has expired on the primary's clock.
+pub fn a_primary_lists_intents_and_drops_expired(
+    state: &dyn SharedState,
+    fixture: &Fixture,
+    advance: &dyn Fn(i64),
+) {
+    use super::types::{HoldKind, ResourceId};
+    if listed_or_unsupported(state).is_none() {
+        return;
+    }
+    let me = holder(fixture, "a");
+    let intent_id = format!("{}-intent", fixture.name);
+    let run = RunId::from_stored(format!("run-{}", fixture.name));
+    state.claim_intent(&intent_id, &run, None).expect("claim");
+    let seat = state
+        .acquire_seat(&me, &format!("{}-d", fixture.name))
+        .expect("acquire");
+    let listed = state.holds().expect("holds");
+    let intent =
+        find_in(&listed, &ResourceId::Intent(intent_id.clone())).expect("the intent is listed");
+    assert_eq!(intent.kind, HoldKind::Intent);
+    assert!(find_in(&listed, &seat.resource).is_some());
+    advance(10_000_000);
+    let later = state.holds().expect("holds");
+    assert!(
+        find_in(&later, &seat.resource).is_none(),
+        "an expired hold is absent, got {later:?}"
+    );
 }
 
 /// Release then re-acquire gives a higher epoch.
@@ -776,6 +879,140 @@ mod tests {
     #[test]
     fn the_fake_conforms_on_settings_writes() {
         run_settings_writes(|_| super::super::fake::FakeState::new());
+    }
+
+    /// A stub that overrides nothing it need not: `holds()` refuses with the
+    /// named reason.
+    #[test]
+    fn the_default_holds_refuses_as_unsupported() {
+        use super::super::types::{
+            IntentAnswer, Mode, Pointer, PublishReceipt, Reservation, SettingsWrite, Settlement,
+            Swap,
+        };
+        use super::super::{LeaseToken, LocalState, Selection, TicketAnswer, TicketRequest};
+        struct Stub(LocalState);
+        impl SharedState for Stub {
+            fn selection(&self) -> Selection {
+                self.0.selection()
+            }
+            fn machine_settings(
+                &self,
+            ) -> Result<greenlift_policy::policy::MachineSettings, SharedStateError> {
+                self.0.machine_settings()
+            }
+            fn write_settings(
+                &self,
+                writer: &Principal,
+                edit: &SettingsEdit,
+            ) -> Result<SettingsWrite, SharedStateError> {
+                self.0.write_settings(writer, edit)
+            }
+            fn daily_spent(&self, d: &str) -> Result<Option<MicroUsd>, SharedStateError> {
+                self.0.daily_spent(d)
+            }
+            fn spent_between(
+                &self,
+                f: &str,
+                t: &str,
+            ) -> Result<Option<MicroUsd>, SharedStateError> {
+                self.0.spent_between(f, t)
+            }
+            fn slice(&self) -> Result<Slice, SharedStateError> {
+                self.0.slice()
+            }
+            fn reserve_spend(
+                &self,
+                seat: &LeaseToken,
+                amount: MicroUsd,
+            ) -> Result<Reservation, SharedStateError> {
+                self.0.reserve_spend(seat, amount)
+            }
+            fn settle_spend(
+                &self,
+                r: &Reservation,
+                actual: MicroUsd,
+            ) -> Result<Settlement, SharedStateError> {
+                self.0.settle_spend(r, actual)
+            }
+            fn acquire_seat(&self, h: &Principal, d: &str) -> Result<LeaseToken, SharedStateError> {
+                self.0.acquire_seat(h, d)
+            }
+            fn renew_seat(&self, l: &LeaseToken) -> Result<LeaseToken, SharedStateError> {
+                self.0.renew_seat(l)
+            }
+            fn release_seat(&self, l: &LeaseToken) -> Result<(), SharedStateError> {
+                self.0.release_seat(l)
+            }
+            fn claim_ticket(&self, r: &TicketRequest) -> Result<TicketAnswer, SharedStateError> {
+                self.0.claim_ticket(r)
+            }
+            fn grant_ticket(&self, r: &TicketRequest) -> Result<LeaseToken, SharedStateError> {
+                self.0.grant_ticket(r)
+            }
+            fn release_ticket(&self, l: &LeaseToken) -> Result<(), SharedStateError> {
+                self.0.release_ticket(l)
+            }
+            fn renew_tickets(&self, h: &Principal) -> Result<(), SharedStateError> {
+                self.0.renew_tickets(h)
+            }
+            fn release_tickets(&self, h: &Principal) -> Result<(), SharedStateError> {
+                self.0.release_tickets(h)
+            }
+            fn claim_intent(
+                &self,
+                i: &str,
+                r: &RunId,
+                p: Option<&RunId>,
+            ) -> Result<IntentAnswer, SharedStateError> {
+                self.0.claim_intent(i, r, p)
+            }
+            fn release_intent(&self, i: &str, r: &RunId) -> Result<(), SharedStateError> {
+                self.0.release_intent(i, r)
+            }
+            fn answer_decision(&self, r: &RunId) -> Result<DecisionGrant, SharedStateError> {
+                self.0.answer_decision(r)
+            }
+            fn release_decision(&self, r: &RunId) -> Result<(), SharedStateError> {
+                self.0.release_decision(r)
+            }
+            fn registry_pointer(&self) -> Result<Pointer, SharedStateError> {
+                self.0.registry_pointer()
+            }
+            fn swap_registry_pointer(
+                &self,
+                e: Option<&str>,
+                t: Option<&str>,
+            ) -> Result<Swap, SharedStateError> {
+                self.0.swap_registry_pointer(e, t)
+            }
+            fn announce_schema(&self, n: &str, v: u64) -> Result<(), SharedStateError> {
+                self.0.announce_schema(n, v)
+            }
+            fn publish(&self, rows: &[PublishRow]) -> Result<PublishReceipt, SharedStateError> {
+                self.0.publish(rows)
+            }
+            fn queued(&self) -> Result<u64, SharedStateError> {
+                self.0.queued()
+            }
+            fn mode(&self) -> Mode {
+                self.0.mode()
+            }
+        }
+        match Stub(LocalState::new()).holds() {
+            Err(SharedStateError::Refused { reason }) => {
+                assert_eq!(reason, super::super::HOLDS_UNSUPPORTED)
+            }
+            other => panic!("expected the unsupported refusal, got {other:?}"),
+        }
+    }
+
+    /// The early return on `HOLDS_UNSUPPORTED` above is for an external
+    /// implementation that has not implemented `holds()` yet; the in-tree
+    /// ones must list, or the holds cases would pass without listing.
+    #[test]
+    fn in_tree_implementations_list_holds() {
+        assert!(super::super::LocalState::new().holds().is_ok());
+        assert!(super::super::fake::FakeState::new().holds().is_ok());
     }
 
     #[test]
