@@ -49,7 +49,8 @@ lint-tools:
 
 # Dead code and unused imports that only the Windows build sees. Needs
 # `rustup target add x86_64-pc-windows-gnu` and a mingw-w64 gcc for bundled
-# SQLite; CI's lint job runs the same cargo line.
+# SQLite; CI's lint job runs the same cargo line. `make lint` and `make check`
+# do not run it.
 lint-windows:
 	$(CARGO) clippy --workspace --all-targets --target x86_64-pc-windows-gnu -- -D warnings
 

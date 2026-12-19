@@ -44,11 +44,11 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # `make lint`: its commands, exactly.
+  # `make lint`: its commands, exactly, plus the Windows clippy step (`make lint-windows`).
   lint:
     name: lint (fmt, clippy -D warnings)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       # rust-toolchain.toml pins the build toolchain; rustup on the runner

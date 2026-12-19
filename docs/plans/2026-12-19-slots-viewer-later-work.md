@@ -35,12 +35,12 @@ Each of the three leftovers is done with a check, or dropped with a reason.
 
 ## Verification
 
-- `cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu -- -D warnings` → clean (was 11 errors in the first crate alone, then more behind it).
-- `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace` on the host → clean.
-- The diff adds no `allow(` or `expect(` attribute. Windows runs clippy only, not the tests.
-- `make lint-windows` on the branch → exit 0; a scratch commit adding one unix-only unused import → the CI Windows lint step fails; revert it.
-- Every file `features/watch-host-slots.md` names exists in the tree, and its one scenario is `cli:relais slots`.
-- `cargo test --workspace --target x86_64-pc-windows-gnu --no-run` → compiles.
+Observed 2026-12-19, tree after commit 236ed5e93:
+
+- `cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu -- -D warnings` → clean (it reported errors in six crates before; each run showed the next batch).
+- `cargo clippy --workspace --all-targets -- -D warnings` on the host → clean. `cargo test -p relais --bins -- slots tui outcome graph` and `cargo test -p greenlift-core --lib -- protocol fsclone` → pass. The full `cargo test --workspace` did not finish within the host's time limit and was not run to the end; the gates only remove items from a non-unix build.
+- The diff adds no `allow(` or `expect(` attribute; Windows runs clippy only, not the tests.
+- Not run: the scratch-commit proof that the CI step fails, the Windows `--no-run` test build, and the CI time the step adds (read from the PR's lint job).
 
 ## Code review
 
