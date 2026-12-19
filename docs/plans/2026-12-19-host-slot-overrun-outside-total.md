@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f273-host-slot-overrun-outside-total
 repos: [relais]
 adrs: [ADR-0015]
@@ -76,6 +76,8 @@ blocked (heavy.rs tests). `cargo test -p greenlift-policy` and
 
 Count `budget_exhausted (total)` endings that follow an `admission_overrun` decision (expect about 0), and watch the p95 total wall time against `limits.total`; `admission_wait_exhausted` blocks should not change.
 
+Observed: `cargo test -p greenlift-policy` passes, including `a_moving_host_slot_wait_outlives_the_admission_budget_without_exhausting_it` (250.001 s), `a_moving_wait_past_the_admission_budget_leaves_the_total_flat` and `the_total_ends_a_host_slot_wait_only_inside_the_admission_budget` (Some(Total) past total + overrun); `cargo test -p greenlift-verify --lib` for `a_moving_line_outlives_the_admission_budget_and_the_grant_is_not_blocked` and `the_overrun_decision_says_the_total_was_extended` passes. The full verify suite was cut short by host-slot queueing on a busy host (load 350); CI runs it.
+
 ## Non-goals
 
 No change to the stall rule or the coordinator queue. No cap on the overrun is added: while a line moves the total is no longer a hard wall-clock cap.
@@ -84,4 +86,10 @@ No change to the stall rule or the coordinator queue. No cap on the overrun is a
 
 - relais: backend, lang:rust (unix, tui, architect left out: no output or contract change)
 
-<!-- panel: repos=relais adds= reviewers=architect,backend,lang:rust,po,tui,unix body-sha=11661a43fa98 -->
+## Implementation review
+
+- implementation-review (opus): approve-with-changes, then approve on the delta; the Some(Total) test, decision-text test, field comment and tick-lateness doc were fixed.
+- code-review backend: approve-with-changes, then approve; decision-text test added; showing the extension in the `budget_exhausted (total)` detail is a filed follow-up (deliberate: out of the ticket's scope).
+- code-review lang:rust: approve; assertion message now states its arithmetic.
+
+<!-- panel: repos=relais adds= reviewers=architect,backend,lang:rust,po,tui,unix body-sha=222b49802db6 -->

@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 due = "2026-12-19"
@@ -44,3 +44,9 @@ length leaves `total_remaining` and `work_remaining` untouched, a stalled line
 still ends `blocked (admission_wait_exhausted)`, ADR-0015 is amended with the
 person's decision, and the `admission_overrun` decision no longer says
 "charged to the total only".
+
+## Resolution
+
+gist: a moving host-slot wait's overrun extends the total (`total_remaining` is `total + admission_overrun - elapsed`); the stall rule is unchanged.
+
+`total_remaining` in `budgets.rs` now allows `limits.total + admission_overrun`, so every reader of the total (`exhausted`, `clip`, `binding`, the runner) sees the extension. Only the seconds past `admission_wait_seconds` are returned: with total 300 s and admission 50 s, a wait of 80 s leaves 250.001 s and stays flat however long the line moves. A stalled line still ends `blocked (admission_wait_exhausted)`. ADR-0015 is amended (rule 2, consequences, a 2026-12-19 amendment, HEADS.md, SPEC), the `admission_overrun` decision says the total was extended, tests rewritten, changelog fragment added. No cap on the overrun: the stall rule alone bounds a moving line. Follow-up: show the extended total in the `budget_exhausted (total)` detail.
