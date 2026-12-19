@@ -35,18 +35,16 @@ pub const KEPT_ENV: [&str; 4] = [
 ];
 
 /// The tick mode the `machine.toml` at `path` states: the default when the
-/// file is absent, unreadable or not TOML (the strict read reports those),
-/// and `Err` with a sentence when the `tick` key holds an unknown value, so
-/// a typo does not read as `launchd`.
+/// file is absent or has no `tick` key, and `Err` with a sentence when it
+/// cannot be read or parsed or `tick` holds an unknown value, so a typo or a
+/// broken file does not read as `launchd`.
 pub fn tick_mode(path: &Path) -> Result<greenlift_policy::policy::TickMode, String> {
     use greenlift_policy::policy::TickMode;
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return Ok(TickMode::default());
-    };
-    if text.parse::<toml::Table>().is_err() {
-        return Ok(TickMode::default());
+    match std::fs::read_to_string(path) {
+        Ok(text) => TickMode::in_text(&text).map(Option::unwrap_or_default),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(TickMode::default()),
+        Err(error) => Err(error.to_string()),
     }
-    TickMode::in_text(&text).map(Option::unwrap_or_default)
 }
 
 /// `~/Library/LaunchAgents/relais.programme-watch.plist`.
