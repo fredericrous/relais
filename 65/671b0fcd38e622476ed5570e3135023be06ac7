@@ -1,0 +1,16 @@
+greengate-provenance-v1
+commit 40daf665f6c7ad4f7e9c1fc6c3c9264cca10fed4
+tree 65671b0fcd38e622476ed5570e3135023be06ac7
+canon d4fcab93b9cc14283470f6722b6cf0c66288d7c5
+patch f03bad370042a95f24100340f65afe84e50c663d
+plan docs/plans/2026-12-19-drive-removes-ended-worktrees.md 5310a478fc62c59e488174c7ef478c646d591a16a4dea9ff187a64da6075cbad
+review reviewed 407bfb23d47dbd1a85bc5fe3e6e4af0934655d733e3b9c2f4eb505c9c8b226d1
+preview not-required
+producer greenbelay 6.34.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAPcDVsC12IHnuka5BwRdG4Yi9tp0+KAUAHxi5fzdhqg
+pY0CgivSAb2MRziTXzgX8isiJnyYxP7eChGOOiZ3trBQ==
+-----END SSH SIGNATURE-----
