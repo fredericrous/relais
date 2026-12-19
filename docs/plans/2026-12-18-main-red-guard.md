@@ -401,8 +401,12 @@ follow-up ticket, filed in Phase 5.
 ### Results (2026-12-19, worktree binary)
 
 - Tests: `cargo test -p greenlift-programme` and `cargo test -p relais --bin
-  relais` pass (main_ci 13, main_red 19 among them); `--test it programme`
-  and `--test programme_next_id` pass; workspace clippy `-D warnings` clean.
+  relais` pass (after the review fixes: main_ci 26, main_red 25, ci_gh 10
+  tests among them); `--test it programme` and `--test programme_next_id`
+  pass; workspace clippy `-D warnings` clean.
+- Tests first: the relais workers wrote each phase's tests in the same run
+  as its code, so no test was watched failing before its code. This is
+  recorded rather than claimed.
 - Red shim (input: runs 50051335996 and 50043086753, windows failed on both;
   50151965297's previous run failed another job, so it was not used) →
   expected all ready tickets held → actual: stderr
