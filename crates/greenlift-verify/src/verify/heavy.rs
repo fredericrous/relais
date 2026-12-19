@@ -1653,16 +1653,16 @@ mod slots {
     use std::time::Duration;
 
     use greenharness_slots::{Ended, LineEnd, Pause, WaitBounds, WaitEnd};
-
-    /// How many times a wait joins the host slot line again after its
-    /// directory vanished (t45) before it ends as unreadable.
-    const MAX_LINE_REJOINS: u32 = 5;
     use greenlift_admission::admission::{GateError, HeartbeatStatus};
 
     use super::{
         Ask, Bound, Event, Gate, HeavyAdmission, Holding, LeaseStop, LineClockOf, Queue,
         SlotLineEnd,
     };
+
+    /// How many times a wait joins the host slot line again after its
+    /// directory vanished (t45) before it ends as unreadable.
+    const MAX_LINE_REJOINS: u32 = 5;
 
     /// Whether the slot directory can be used, before anything is queued
     /// for. `Ok(None)`: it cannot, which is said once and not fatal, the
@@ -1844,11 +1844,19 @@ mod slots {
                                      (rejoin {rejoins} of {MAX_LINE_REJOINS})"
                                 ),
                             });
-                            joined_at = None;
                             last_real = None;
                             waiter = again;
                         }
-                        Err(_) => break ended,
+                        Err(again) => {
+                            admission.events.emit(Event::Decision {
+                                what: "admission_queue_rejoin_failed".into(),
+                                reason: format!(
+                                    "the host slot line vanished ({error}) and could not be \
+                                     joined again: {again}"
+                                ),
+                            });
+                            break ended;
+                        }
                     }
                 }
                 other => break other,
