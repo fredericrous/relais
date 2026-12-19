@@ -117,6 +117,9 @@ fn compose(
                 }
             }
             rows.truncate(height);
+            if let (Some(notice), Some(last)) = (view.notice(), rows.last_mut()) {
+                *last = view::notice_row(notice, width);
+            }
             (rows, window)
         }
     }
@@ -195,7 +198,12 @@ impl<'a> Viewer<'a> {
             KeyRead::Ended(exit) => return Some(exit),
             KeyRead::Keys(typed) => {
                 for key in typed.keys {
-                    match self.view.press(key, self.started.elapsed(), self.window) {
+                    match self.view.press(
+                        key,
+                        self.started.elapsed(),
+                        self.window,
+                        !self.worked.is_empty(),
+                    ) {
                         Step::Quit => return Some(Exit::Done),
                         Step::Interrupt => return Some(Exit::Signal(terminal::SIGINT)),
                         Step::Redraw => self.dirty = true,
