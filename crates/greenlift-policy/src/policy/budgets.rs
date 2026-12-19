@@ -139,7 +139,7 @@ struct Spent {
     work_started: Option<Mark>,
     admission_waited: i64,
     /// Host-slot wait past `admission_wait`, while the line moved (ADR-0015):
-    /// inside the total, outside `admission_waited`, so it never exhausts.
+    /// outside `admission_waited`, so it never exhausts; it extends the total.
     admission_overrun: i64,
     disk_waited: i64,
     /// Waits charged since `work_started`: excluded from the work budget.
@@ -336,6 +336,8 @@ impl Budgets {
     /// What remains of the total. A host-slot wait past `admission_wait`
     /// while its line moves (the overrun) extends the total instead of
     /// using it (ADR-0015, amended 2026-12-19).
+    /// The overrun is accrued at each tick of the wait and on drop, so a read
+    /// between ticks sees it at most one poll late (too small, never too large).
     pub fn total_remaining(&self) -> Duration {
         let now = self.now();
         let spent = self.lock();
@@ -1198,6 +1200,13 @@ mod tests {
             budgets.total_remaining(),
             Duration::from_millis(70_001),
             "total - admission_wait + 1 ms, however long the wait"
+        );
+        drop(wait);
+        clock.advance(71);
+        assert_eq!(
+            budgets.exhausted(),
+            Some(Exhausted::Total),
+            "past total + overrun the total is spent"
         );
     }
 

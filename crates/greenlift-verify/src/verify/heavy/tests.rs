@@ -2076,6 +2076,15 @@ mod host_slots {
         assert!(observe(1800), "the budget ends it");
     }
 
+    #[test]
+    fn the_overrun_decision_says_the_total_was_extended() {
+        assert_eq!(
+            overrun_reason(Duration::from_secs(90)),
+            "queued 90 s past `admission_wait_seconds` while the host slot line moved; \
+             the total was extended by 90 s"
+        );
+    }
+
     /// ADR-0015: a host-slot line that is still moving outlives
     /// `admission_wait_seconds`; the run is granted and not blocked after.
     #[test]
@@ -2115,7 +2124,8 @@ mod host_slots {
         );
         assert!(
             with_slots.budgets.total_remaining() >= Duration::from_secs(594),
-            "past the admission budget the wait extended the total, it did not use it"
+            "600 s total, 5 s admission budget, a 20 s scripted wait: the 15 s past the \
+             budget extended the total instead of using it"
         );
         drop(lease);
         std::fs::remove_dir_all(&slots_dir).ok(); // best-effort: a scratch dir

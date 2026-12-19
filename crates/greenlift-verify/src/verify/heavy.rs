@@ -59,6 +59,17 @@ use greenlift_core::procs::Ended;
 use greenlift_core::protocol::{Event, Events};
 use greenlift_policy::policy::{Bound, BudgetLimits, Budgets, Exhausted, WaitKind};
 
+/// The `admission_overrun` decision's reason: the seconds queued past the
+/// admission budget, which extended the total (ADR-0015).
+pub(crate) fn overrun_reason(over: Duration) -> String {
+    format!(
+        "queued {} s past `admission_wait_seconds` while the host slot line moved; \
+         the total was extended by {} s",
+        over.as_secs(),
+        over.as_secs()
+    )
+}
+
 /// How often a queued command says it is still queued.
 pub const ANNOUNCE_EVERY: Duration = Duration::from_secs(30);
 
@@ -1809,11 +1820,7 @@ mod slots {
                 if !over.is_zero() {
                     admission.events.emit(Event::Decision {
                         what: "admission_overrun".into(),
-                        reason: format!(
-                            "queued {} s past `admission_wait_seconds` while the host slot \
-                             line moved; the total was extended by it",
-                            over.as_secs()
-                        ),
+                        reason: crate::verify::heavy::overrun_reason(over),
                     });
                 }
                 return Ok(Some(held));
