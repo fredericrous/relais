@@ -276,7 +276,7 @@ rename-ticket, ids and forge-unreachable. The exact files are named in Phase 1 a
 - [ ] Phase 3: `analysis.rs` check rules, `load.rs` ref reading and fetch,
   and the `--with-ref` flag, which ships report-only (warning). `scripts/check-programmes.sh` and the `.github/workflows/ci.yaml` job change only in Phase 4 PR 4.
 - [ ] Phase 4: text and cutover, in four PRs that land in this order.
-  1. decisions: the ADR amending `work.programme-map` (and the stale layout-rule text). Then
+  1. (merged: decisions #935, ADR-0116, 2026-12-18) decisions: the ADR amending `work.programme-map` (and the stale layout-rule text). Then
      `greentopo add` refreshes relais's pack in the relais PR.
   2. relais: the programme skill, the `drive.rs` `LEFTOVERS_RULE`, `docs/SPEC.md` (the
      programme verbs), `changes/ticket-id-allocator.md` and the `features/` files.
@@ -348,7 +348,7 @@ The follow-up ticket decides which to rename and which to close.
 ## Decision log
 
 - 2026-12-18, Phase 0: greenbelay's push guard refuses a session `git push` to a ref that is neither a branch nor a tag (`greenbelay-guard/src/push_target.rs:300-308`), so the probe could not run; nothing was pushed. The person chose:
-  - the namespace is `refs/programmes/ids/<slug>/<pair>`, not `refs/programmes/ids/`: it names the concept and survives the relais → greenlift rename. The decisions ADR records this as an exception to ADR-0076's tool-named rule. Every `refs/relais/ids` the review saw now reads `refs/programmes/ids`;
+  - the namespace is `refs/programmes/ids/<slug>/<pair>`, not `refs/relais/ids/`: it names the concept and survives the relais → greenlift rename. The decisions ADR records this as an exception to ADR-0076's tool-named rule. Every `refs/relais/ids` the review saw now reads `refs/programmes/ids`;
   - greenbelay first: one greenbelay PR and release, in which a push whose every destination is under `refs/programmes/ids/` and whose source is a parentless empty-tree commit is judged a reservation and needs no implementation review. The relais code and its tests (local bare repos) go ahead meanwhile. The live probe, the skills PR and the enforcement PR wait for that release. greengate's pre-push behaviour on such a push is checked in the same probe.
 
 ## Code review
