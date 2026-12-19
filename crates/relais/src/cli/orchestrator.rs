@@ -15,6 +15,7 @@ use greenlift_programme::programme::budget;
 use greenlift_programme::programme::launch::record::{self, LaunchRecord};
 use greenlift_programme::programme::orchestrator::{self as orch, Lift, Source, Spend, Stop};
 
+mod actor;
 mod resumed;
 
 use super::ctx::out_line;
@@ -557,7 +558,13 @@ pub(crate) fn measure(
     let ledger = open_ledger()?;
     let price_table = prices()?;
     let projects_dir = paths::claude_projects_dir().map_err(CliError::Home)?;
-    let (launches, mut complete) = launched_sessions(state_dir);
+    let (launched, mut complete) = launched_sessions(state_dir);
+    let launches_dir = record::launches_dir(state_dir);
+    let (actors, lines) = actor::readbacks(&launches_dir, &launched);
+    for line in &lines {
+        eprintln!("{line}");
+    }
+    let launches: Vec<String> = launched.into_iter().map(|(session, _)| session).collect();
     // The tick's own model runs cost money too.
     let two_days_ago = now.timestamp() - 2 * 24 * 3600;
     let (runs, runs_complete) =
@@ -572,6 +579,10 @@ pub(crate) fn measure(
     let mut unimported = std::collections::BTreeSet::new();
     for one in &measured {
         let session = &one.session;
+        // An actor's transcript is in the actor: its cost is the readback's.
+        if actors.contains_key(session) {
+            continue;
+        }
         if let Err(error) = import_session(&ledger, &projects_dir, &price_table, session) {
             if one.group.estimated() {
                 eprintln!("relais: session {session} not imported, estimated: {error}");
@@ -594,7 +605,7 @@ pub(crate) fn measure(
             ledger.orchestration_spend_by_session_bounded(&bounds),
             "orchestrator: the spend sum",
         )?;
-        let rows = session_rows(&measured, &by_session, &unimported);
+        let rows = session_rows(&measured, &by_session, &unimported, &actors);
         Ok(budget::with_estimates(&rows))
     };
     let estimated = sum_from(&day_start)?;
@@ -683,10 +694,28 @@ fn session_rows(
     measured: &[Measured],
     by_session: &std::collections::BTreeMap<String, (MicroUsd, CostCompleteness)>,
     unimported: &std::collections::BTreeSet<String>,
+    actors: &std::collections::BTreeMap<String, Option<actor::Readback>>,
 ) -> Vec<budget::SessionSpend> {
     measured
         .iter()
         .map(|one| {
+            if let Some(measured_cost) = actors.get(&one.session) {
+                // The whole readback counts in each sum whose bound it
+                // finished after (a result is one lump: t49's known limit).
+                let (micros, known) = match measured_cost {
+                    Some(cost) if cost.finished.as_str() >= one.since.as_str() => {
+                        (cost.micros, true)
+                    }
+                    Some(_) => (0, true),
+                    None => (0, false),
+                };
+                return budget::SessionSpend {
+                    session: one.session.clone(),
+                    group: one.group,
+                    micros,
+                    known,
+                };
+            }
             let (micros, completeness) = by_session
                 .get(&one.session)
                 .map_or((0, CostCompleteness::Actual), |(total, completeness)| {
@@ -710,7 +739,7 @@ fn session_rows(
 /// keeps a closed ticket's record for three days, so a session resumed across
 /// midnight is still counted. The flag is false when a record could
 /// not be read, so the sum is then a lower bound.
-fn launched_sessions(state_dir: &Path) -> (Vec<String>, bool) {
+fn launched_sessions(state_dir: &Path) -> (Vec<(String, bool)>, bool) {
     let launches = record::launches_dir(state_dir);
     let cutoff = SystemTime::now()
         .checked_sub(Duration::from_secs(2 * 24 * 3600))
@@ -744,7 +773,7 @@ fn launched_sessions(state_dir: &Path) -> (Vec<String>, bool) {
                 serde_json::from_str::<LaunchRecord>(&text).map_err(|error| error.to_string())
             });
         match launch {
-            Ok(launch) => sessions.push(launch.session),
+            Ok(launch) => sessions.push((launch.session, launch.actor)),
             Err(error) => {
                 eprintln!("relais: launch record {} unread: {error}", path.display());
                 complete = false;
@@ -1282,13 +1311,116 @@ mod tests {
                 .collect();
         let unimported: std::collections::BTreeSet<String> =
             ["failed-resume".to_string()].into_iter().collect();
-        let rows = session_rows(&measured, &by_session, &unimported);
+        let rows = session_rows(
+            &measured,
+            &by_session,
+            &unimported,
+            &std::collections::BTreeMap::new(),
+        );
         assert!(!rows[1].known, "a failed import is not known");
         assert_eq!(rows[1].micros, 1_200, "its recorded rows stay");
         let estimated = budget::with_estimates(&rows);
         assert_eq!(estimated.total_micros, 1_700);
         assert_eq!(estimated.estimate_micros, 0, "no median for a resume");
         assert!(!estimated.all_known, "the spend is a lower bound");
+    }
+
+    fn actor_row(readback: Option<actor::Readback>, since: &str) -> Vec<budget::SessionSpend> {
+        let measured = vec![Measured {
+            session: "in-actor".into(),
+            group: budget::SpendGroup::Launch,
+            since: since.into(),
+        }];
+        let actors = [("in-actor".to_string(), readback)].into_iter().collect();
+        session_rows(
+            &measured,
+            &std::collections::BTreeMap::new(),
+            &std::collections::BTreeSet::new(),
+            &actors,
+        )
+    }
+
+    fn readback(usd: i64, finished: &str) -> Option<actor::Readback> {
+        Some(actor::Readback {
+            micros: usd * 1_000_000,
+            finished: finished.into(),
+        })
+    }
+
+    #[test]
+    fn an_actor_flag_survives_the_launch_record() {
+        let state = greenlift_core::test_support::short_temp_dir("ceiling-actor");
+        let launches = record::launches_dir(&state);
+        let session = "0a1b2c3d-0000-4000-8000-00000000beef";
+        record::write(
+            &launches,
+            &LaunchRecord {
+                version: 1,
+                repo: "r".into(),
+                repo_key: "r".into(),
+                slug: "p".into(),
+                ticket: "t1".into(),
+                session: session.into(),
+                driver: session.into(),
+                pid: None,
+                started: None,
+                launcher_pid: None,
+                launched_at: 0,
+                actor: true,
+                resume: None,
+                heartbeat: None,
+                claimed_at: None,
+            },
+        )
+        .expect("record");
+        assert_eq!(
+            launched_sessions(&state),
+            (vec![(session.to_string(), true)], true)
+        );
+    }
+
+    #[test]
+    fn a_session_run_in_an_actor_trips_the_ceiling() {
+        let rows = actor_row(readback(30, "2026-12-09T12:00:00"), "2026-12-09T00:00:00");
+        let spend = budget::with_estimates(&rows);
+        assert_eq!(spend.total_micros, 30_000_000);
+        assert!(spend.all_known);
+        assert!(orch::trips(spend.total_micros, 25_000_000, None));
+        let stop = orch::ceiling_stop(
+            spend.total_micros,
+            25_000_000,
+            orch::now_rfc3339(),
+            "2026-12-09".into(),
+        );
+        assert_eq!(
+            stop.reason,
+            "daily spend USD 30.00 passed the USD 25.00 ceiling"
+        );
+    }
+
+    #[test]
+    fn an_actor_session_without_a_readback_is_unknown_not_zero() {
+        let rows = actor_row(None, "2026-12-09T00:00:00");
+        assert!(!rows[0].known);
+        assert_eq!(rows[0].micros, 0);
+    }
+
+    #[test]
+    fn an_actor_result_counts_in_the_sums_whose_bound_it_finished_after() {
+        let finished = "2026-12-09T00:30:00";
+        // The window's bound is yesterday 20:00, the day's 00:00.
+        let window = actor_row(readback(30, finished), "2026-12-08T20:00:00");
+        let day_before = actor_row(readback(30, finished), "2026-12-09T00:00:00");
+        let after = actor_row(readback(30, finished), "2026-12-09T00:30:01");
+        assert_eq!(window[0].micros, 30_000_000);
+        assert_eq!(day_before[0].micros, 30_000_000);
+        assert_eq!(after[0].micros, 0, "finished before the bound");
+        let on_the_bound = actor_row(readback(30, finished), finished);
+        assert_eq!(
+            on_the_bound[0].micros, 30_000_000,
+            "the bound itself counts"
+        );
+        assert!(after[0].known);
     }
 
     #[test]
@@ -1493,6 +1625,9 @@ mod tests {
             r#"{"type":"result"}"#,
         )
         .expect("result");
-        assert_eq!(launched_sessions(&state), (vec![session.to_string()], true));
+        assert_eq!(
+            launched_sessions(&state),
+            (vec![(session.to_string(), false)], true)
+        );
     }
 }
