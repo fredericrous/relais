@@ -1,0 +1,22 @@
++++
+type = "task"
+mode = "afk"
+status = "open"
+blocked_by = []
+repos = ["relais"]
++++
+# A refusal names the command that would work
+
+## Question
+
+On a tick-driven map, `relais programme claim` exits 8 and prints only "next: set `pause` in map.md to drive by hand", which stops the whole map and needs a commit on main; it does not name `relaunch` or the re-arm of f221. `relais programme rearm --ticket <id>` on a held ticket has nothing to re-arm and does not say that held tickets are not its job.
+
+Which next command should each refusal print for a person who wants one ticket started again?
+
+## Look at
+
+- `refuse_tick_driven` in `crates/relais/src/cli/programme.rs`; `rearm`; `relaunch.rs` (mechanical-verbs t10); f221.
+
+## Answer looks like
+
+Each refusal prints the lightest command that does what was asked, tested by its text; the `pause` route stays as the second line.
