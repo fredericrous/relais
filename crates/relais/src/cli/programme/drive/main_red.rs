@@ -1158,8 +1158,8 @@ mod tests {
         }
     }
 
-    fn red_key(n: usize) -> String {
-        format!("main_red:alpha:012345678:{n}")
+    fn red_key(ended_before: usize) -> String {
+        format!("main_red:alpha:012345678:{ended_before}")
     }
 
     #[test]

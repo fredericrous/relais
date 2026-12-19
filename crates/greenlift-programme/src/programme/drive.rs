@@ -1316,7 +1316,11 @@ closed or out of scope, set `status = \"done\"` in the same PR and keep its `app
     };
     let red = match event.kind {
         EventKind::Held | EventKind::Ended => red.map_or_else(String::new, MainRedNote::paragraph),
-        _ => String::new(),
+        EventKind::Done
+        | EventKind::Drained
+        | EventKind::Relay
+        | EventKind::Waiting
+        | EventKind::MainRed => String::new(),
     };
     let answer = answer.map_or_else(String::new, |text| {
         let cut = if truncated {

@@ -5,6 +5,8 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use greenlift_core::procs::interrupt;
+
 use super::ci_gh::{process_interrupted, run_timed, GhCiSource};
 use super::{print_stdout, CliError, CliOutcome};
 
@@ -92,7 +94,18 @@ fn cannot_answer(blocker: Blocker, reason: &str) -> Result<CliOutcome, CliError>
 }
 
 pub(crate) fn next_id_command(dir: &Path) -> Result<CliOutcome, CliError> {
-    next_id_with(dir, &GhCiSource::default())
+    // Deferred, so a SIGINT or SIGTERM reaches `run_timed`'s poll, which
+    // kills the `gh` or `git` child instead of leaving it behind.
+    interrupt::defer().map_err(|cause| CliError::Operational {
+        operation: "programme next-id: handling signals",
+        cause: Box::new(cause),
+    })?;
+    let answer = next_id_with(dir, &GhCiSource::default());
+    match interrupt::pending() {
+        Some(interrupt::Interrupt::Int) => Ok(CliOutcome::Sigint),
+        Some(interrupt::Interrupt::Term) => Ok(CliOutcome::Sigterm),
+        None => answer,
+    }
 }
 
 fn next_id_with(dir: &Path, gh: &GhCiSource) -> Result<CliOutcome, CliError> {

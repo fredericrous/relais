@@ -141,9 +141,9 @@ pub(crate) fn run_timed(
                 return Err(format!("{label} {} interrupted", args.join(" ")));
             }
             Ok(None) if started.elapsed() >= timeout => {
+                // The readers are left to end when a grandchild closes the pipes.
                 let _ = child.kill(); // already exited between the poll and the kill is fine
                 let _ = child.wait(); // reaping only; the call fails as timed out either way
-                                      // The readers are left to end when a grandchild closes the pipes.
                 return Err(format!(
                     "{label} {} timed out after {}s",
                     args.join(" "),

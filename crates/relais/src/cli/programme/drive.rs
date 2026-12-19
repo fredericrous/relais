@@ -2199,7 +2199,11 @@ impl Pass<'_> {
         });
         let red_note = match event.kind {
             EventKind::Held | EventKind::Ended => self.main_red_note(event.ticket.as_deref()),
-            _ => None,
+            EventKind::Done
+            | EventKind::Drained
+            | EventKind::Relay
+            | EventKind::Waiting
+            | EventKind::MainRed => None,
         };
         self.events.events.insert(
             event.key.clone(),
