@@ -34,4 +34,4 @@ doctor names the plist) and a policy unit test for the key.
 
 Observed: `cargo test -p relais --test install_watcher` passes all
 tests, three of them new for pane, launchd and doctor, and one for a typo
-(`tick = "pnae"` refuses and writes no plist); the policy unit test passes.
+(`tick = "pnae"` refuses and writes no plist); a machine.toml of `tick = ` (not TOML) exits non-zero with no plist and no launchctl call; the policy unit test passes.

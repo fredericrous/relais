@@ -273,3 +273,13 @@ fn an_unknown_tick_value_refuses_instead_of_reading_as_launchd() {
     assert!(text(&out.stderr).contains("tick"), "{}", text(&out.stderr));
     assert!(!world.plist().exists());
 }
+
+#[test]
+fn a_machine_toml_that_is_not_toml_refuses_the_watcher() {
+    let world = World::new("tick-broken");
+    set_tick(&world, "tick = \n");
+    let out = world.run(&["install", "--watcher", "--write"], None);
+    assert_ne!(out.status.code(), Some(0));
+    assert!(!world.plist().exists());
+    assert_eq!(world.calls(), "");
+}
