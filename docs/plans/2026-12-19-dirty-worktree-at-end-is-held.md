@@ -26,3 +26,14 @@ removal.
 4. `notify.rs`: a `ticket_held` with a `reason` pages that text.
 5. Tests: junk-only ended tree removed; modified tracked file is `Dirty`, kept,
    and an unended ticket stays an ordinary keep.
+
+The wider junk set applies only to the lossless pass (`common_gates_skipping`);
+the plain reap and give-back passes keep ignoring just the generated agent
+files, since they never delete junk. The dirty check runs before the other
+gates on purpose: edits in a tree that is also in use or opted out are still
+real work to page.
+
+## Verification
+
+- `cargo test -p greenlift-programme reap` (includes lossless): 64 passed.
+- `cargo test -p greenlift-programme notify`: 17 passed.

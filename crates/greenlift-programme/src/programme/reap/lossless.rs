@@ -22,7 +22,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use super::{
-    busy_pids, common_gates, git, junk_path, now_secs, parse_worktrees, remove_recorded,
+    busy_pids, common_gates_skipping, git, junk_path, now_secs, parse_worktrees, remove_recorded,
     work_lines, Entry, Reaped, Removal, Runner, Verdict, Worktree, FETCH_WALL, MAX_REMOVALS,
     PROBE_WALL,
 };
@@ -405,7 +405,7 @@ fn cheap_recheck(
         Ok(fresh) => fresh,
         Err(why) => return Some(Verdict::Unknown(why)),
     };
-    if let Some(verdict) = common_gates(runner, wt, &fresh) {
+    if let Some(verdict) = common_gates_skipping(runner, wt, &fresh, junk_path) {
         return Some(verdict);
     }
     if !over {
@@ -478,13 +478,13 @@ fn decide(
     let id = branch.rsplit('/').next().unwrap_or_default();
     // An ended ticket's edits are not lost to a sweep: the pass holds it (f209).
     if request.ended.contains(id) && !wt.locked && wt.path.exists() {
-        match work_lines(runner, wt) {
+        match work_lines(runner, wt, junk_path) {
             Ok(0) => {}
             Ok(files) => return Verdict::Dirty(files),
             Err(why) => return Verdict::Unknown(why),
         }
     }
-    if let Some(verdict) = common_gates(runner, wt, table) {
+    if let Some(verdict) = common_gates_skipping(runner, wt, table, junk_path) {
         return verdict;
     }
     let fold = request.events_idle && is_fold(request.slug, branch);

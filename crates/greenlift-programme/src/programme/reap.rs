@@ -351,11 +351,17 @@ fn unknown(why: String) -> Gate {
     Gate::Unknown(why)
 }
 
+/// The generated agent files at the root: the only untracked dirt the plain
+/// reap and give-back passes ignore, since they never delete it.
+fn generated_path(rel: &str) -> bool {
+    matches!(rel, "AGENTS.md" | "CLAUDE.md")
+}
+
 /// Untracked generated files and caches are not work: the root `AGENTS.md` /
 /// `CLAUDE.md`, a `.venv` or `__pycache__` directory and a watchman cookie
 /// (f209). The path is a `git status --porcelain` untracked line's.
 pub(crate) fn junk_path(rel: &str) -> bool {
-    matches!(rel, "AGENTS.md" | "CLAUDE.md")
+    generated_path(rel)
         || rel.split('/').any(|part| {
             matches!(part, ".venv" | "__pycache__") || part.starts_with(".watchman-cookie-")
         })
@@ -363,7 +369,11 @@ pub(crate) fn junk_path(rel: &str) -> bool {
 
 /// How many `git status` lines of the worktree are not junk (f209), or why
 /// the probe could not answer.
-pub(crate) fn work_lines(runner: &dyn Runner, wt: &Worktree) -> Result<usize, String> {
+pub(crate) fn work_lines(
+    runner: &dyn Runner,
+    wt: &Worktree,
+    leave_out: fn(&str) -> bool,
+) -> Result<usize, String> {
     let out = git(
         runner,
         &wt.path,
@@ -376,13 +386,22 @@ pub(crate) fn work_lines(runner: &dyn Runner, wt: &Worktree) -> Result<usize, St
     Ok(out
         .stdout
         .lines()
-        .filter(|line| !line.strip_prefix("?? ").is_some_and(junk_path))
+        .filter(|line| !line.strip_prefix("?? ").is_some_and(leave_out))
         .count())
 }
 
 /// The local gates that are re-run right before a removal.
 fn local_gates(runner: &dyn Runner, wt: &Worktree, table: &[(u32, PathBuf)]) -> Gate {
-    let changes = match work_lines(runner, wt) {
+    local_gates_skipping(runner, wt, table, generated_path)
+}
+
+fn local_gates_skipping(
+    runner: &dyn Runner,
+    wt: &Worktree,
+    table: &[(u32, PathBuf)],
+    leave_out: fn(&str) -> bool,
+) -> Gate {
+    let changes = match work_lines(runner, wt, leave_out) {
         Ok(changes) => changes,
         Err(why) => return unknown(why),
     };
@@ -612,6 +631,17 @@ pub(crate) fn common_gates(
     wt: &Worktree,
     table: &[(u32, PathBuf)],
 ) -> Option<Verdict> {
+    common_gates_skipping(runner, wt, table, generated_path)
+}
+
+/// [`common_gates`] with the untracked paths `leave_out` names left out of the
+/// dirt; the caller deletes them before the removal.
+pub(crate) fn common_gates_skipping(
+    runner: &dyn Runner,
+    wt: &Worktree,
+    table: &[(u32, PathBuf)],
+    leave_out: fn(&str) -> bool,
+) -> Option<Verdict> {
     let kept = |gate: Gate| match gate {
         Gate::Pass => None,
         Gate::Keep(why) => Some(Verdict::Kept(why)),
@@ -629,7 +659,7 @@ pub(crate) fn common_gates(
     if !owns_toplevel(runner, wt) {
         return Some(Verdict::Kept("not its own top level".into()));
     }
-    kept(local_gates(runner, wt, table))
+    kept(local_gates_skipping(runner, wt, table, leave_out))
 }
 
 fn decide(
@@ -1248,7 +1278,7 @@ mod tests {
     #[test]
     fn a_line_written_here_loads_in_sweep_py() {
         let Some(script) = super::super::sweep_spawn::script() else {
-            eprintln!("skipped: HOME is not set");
+            eprintln!("not run: HOME is not set");
             return;
         };
         if !script.is_file()
@@ -1257,7 +1287,7 @@ mod tests {
                 .output()
                 .is_err()
         {
-            eprintln!("skipped: python3 or {} is absent", script.display());
+            eprintln!("not run: python3 or {} is absent", script.display());
             return;
         }
         let fixture = world("sweeppy");
