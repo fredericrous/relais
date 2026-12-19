@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -49,3 +49,15 @@ not get a launchd tick?
   setting, the behaviour does not change.
 - `relais doctor` on a `pane` machine with the plist present names it and
   the uninstall command.
+
+## Resolution
+
+gist: a machine setting `tick = "pane"` in machine.toml makes `install --watcher` refuse; doctor warns about an installed plist.
+
+decided-by: agent (ADR-0080); reopen: set status = "open" in docs/programmes/follow-ups/f214-watcher-install-refused-for-pane-tick.md
+
+1. Setting, not a probe: top-level `tick = "launchd" | "pane"` (absent is `launchd`), read like `shared_state` and left out of the strict settings parse. `install --watcher`, preview or `--write`, exits 2 on `pane`, writes no plist, runs no launchctl and names the file and the setting. A probe would need a non-Apple binary and a LaunchAgent, and fails open.
+2. `relais doctor` warns (component `tick_setting`) when the setting is `pane` and a relais-owned plist is present, naming it and `relais uninstall --watcher --write`.
+3. No relais message or skill outside `install --watcher` itself suggests the command; the plugin and programme skill have none.
+
+Tests: `install_watcher.rs` (3), `the_tick_key_reads_as_two_modes_and_is_not_a_setting`.

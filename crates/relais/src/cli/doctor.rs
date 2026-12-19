@@ -295,6 +295,11 @@ pub(crate) fn doctor_command(json: bool) -> Result<CliOutcome, CliError> {
             &machine_toml,
             super::ctx::EXTERNAL_CLIENT.is_some(),
         ));
+        if let Ok(home) = greenlift_core::paths::home_dir() {
+            report
+                .findings
+                .extend(doctor::pane_watcher_finding(&machine_toml, &home));
+        }
     }
     if json {
         print_document(&DoctorDocument {

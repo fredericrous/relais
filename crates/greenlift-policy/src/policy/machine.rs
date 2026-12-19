@@ -930,6 +930,61 @@ fn strip_shared_state(text: &str) -> Result<Option<String>, PolicyError> {
     Ok(Some(doc.to_string()))
 }
 
+/// Where this machine's programme tick runs, from the top-level `tick` key
+/// of `machine.toml`. Absent means [`TickMode::Launchd`], the job
+/// `relais install --watcher` writes. `pane` says a loop in a terminal pane
+/// runs it, because macOS Local Network privacy blocks a launchd child from
+/// the LAN API proxy: a launchd tick there starts sessions that all fail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TickMode {
+    #[default]
+    Launchd,
+    Pane,
+}
+
+impl TickMode {
+    pub fn parse(value: &str) -> Result<Self, String> {
+        match value {
+            "launchd" => Ok(TickMode::Launchd),
+            "pane" => Ok(TickMode::Pane),
+            other => Err(format!(
+                "tick = {other:?}: expected \"launchd\" or \"pane\""
+            )),
+        }
+    }
+
+    /// The mode `machine.toml` text gives: `Ok(None)` when the top-level key
+    /// is absent, `Err` with a sentence when its value is not one of the two
+    /// or the text is not TOML.
+    pub fn in_text(text: &str) -> Result<Option<Self>, String> {
+        let table: toml::Table = text.parse().map_err(|e: toml::de::Error| e.to_string())?;
+        match table.get("tick") {
+            None => Ok(None),
+            Some(toml::Value::String(value)) => Self::parse(value).map(Some),
+            Some(other) => Err(format!("tick = {other}: expected \"launchd\" or \"pane\"")),
+        }
+    }
+}
+
+/// `text` without its top-level `tick` key, once its value is known to be
+/// one of the two modes; `None` when there is no such key.
+fn strip_tick(text: &str) -> Result<Option<String>, PolicyError> {
+    let Ok(mut doc) = text.parse::<toml_edit::DocumentMut>() else {
+        return Ok(None);
+    };
+    let Some(item) = doc.remove("tick") else {
+        return Ok(None);
+    };
+    let value = item.as_str().ok_or_else(|| {
+        PolicyError::MalformedToml(format!(
+            "tick = {}: expected \"launchd\" or \"pane\"",
+            item.to_string().trim()
+        ))
+    })?;
+    TickMode::parse(value).map_err(PolicyError::MalformedToml)?;
+    Ok(Some(doc.to_string()))
+}
+
 impl MachineSettings {
     pub fn from_toml_str(text: &str) -> Result<Self, PolicyError> {
         // `shared_state` selects the shared-state implementation before
@@ -942,6 +997,20 @@ impl MachineSettings {
                 Some(stripped) => {
                     without_selector = stripped;
                     without_selector.as_str()
+                }
+                None => text,
+            }
+        } else {
+            text
+        };
+        // `tick` says where the programme tick runs, read by `install` and
+        // `doctor`; like `shared_state` it is not one of these settings.
+        let without_tick;
+        let text = if text.contains("tick") {
+            match strip_tick(text)? {
+                Some(stripped) => {
+                    without_tick = stripped;
+                    without_tick.as_str()
                 }
                 None => text,
             }
@@ -998,6 +1067,24 @@ impl MachineSettings {
 mod tests {
     use super::*;
     use crate::policy::tests::machine_toml;
+
+    #[test]
+    fn the_tick_key_reads_as_two_modes_and_is_not_a_setting() {
+        assert_eq!(TickMode::in_text("schema_version = 1\n"), Ok(None));
+        assert_eq!(
+            TickMode::in_text("tick = \"pane\"\n"),
+            Ok(Some(TickMode::Pane))
+        );
+        assert!(TickMode::in_text("tick = \"cron\"\n").is_err());
+        let base = format!("schema_version = {MACHINE_SCHEMA_VERSION}\n");
+        let plain = MachineSettings::from_toml_str(&base).expect("no key");
+        let pane =
+            MachineSettings::from_toml_str(&format!("tick = \"pane\"\n{base}")).expect("pane");
+        assert_eq!(pane, plain);
+        let err = MachineSettings::from_toml_str(&format!("tick = \"cron\"\n{base}"))
+            .expect_err("unknown value");
+        assert!(err.to_string().contains("tick"), "{err}");
+    }
 
     /// A machine.toml written before `[admission]` existed has no such
     /// table at all, and must still parse and mean what it meant: the
