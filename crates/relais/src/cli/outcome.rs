@@ -129,6 +129,7 @@ pub(crate) enum CliOutcome {
     /// The same for `SIGTERM`.
     Sigterm,
     /// The same for `SIGHUP`: the terminal went away.
+    #[cfg(unix)]
     Sighup,
 }
 
@@ -167,6 +168,7 @@ pub(crate) const fn exit_code(outcome: &CliOutcome) -> i32 {
         CliOutcome::WaitPending => 75,
         CliOutcome::Sigint => 130,
         CliOutcome::Sigterm => 143,
+        #[cfg(unix)]
         CliOutcome::Sighup => 129,
     }
 }

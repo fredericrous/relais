@@ -69,6 +69,15 @@ jobs:
       # needs. On failure see [features] in crates/relais/Cargo.toml.
       - name: conformance feature alone (~1.5 min; on failure see crates/relais/Cargo.toml)
         run: cargo check -p relais --no-default-features --features conformance
+      # The Windows target, linted on Linux: the test leg only builds it on a
+      # push to main, so a dead-code warning that only Windows sees (items used
+      # by unix-only code) went unseen (follow-ups f220). Bundled SQLite needs
+      # a C cross compiler; `make lint-windows` runs the same cargo line.
+      - name: clippy on the Windows target
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q gcc-mingw-w64-x86-64
+          rustup target add x86_64-pc-windows-gnu
+          cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu -- -D warnings
       # greenspotter and the ast-grep it drives, pinned by checksum, so a
       # moved tag fails here. `make lint` checks the same two versions.
       # Fetched through the API (`gh release download`), not the public

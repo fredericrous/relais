@@ -203,6 +203,7 @@ impl ClaudeCode {
 /// The argv of a detached resume: `claude -p <prompt> --resume <session>
 /// --output-format json --permission-mode <mode>`, and `--model <model>`
 /// when the budget moves the driver (fleet-orchestrator t28).
+#[cfg(unix)]
 fn resume_argv(program: &Path, resume: &Resume) -> Vec<std::ffi::OsString> {
     let mut args: Vec<std::ffi::OsString> = vec![program.as_os_str().to_owned()];
     for arg in [
@@ -402,6 +403,7 @@ fn strip_inherited(mut command: Command) -> Command {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     fn resume_on(model: Option<&str>) -> Resume {
         Resume {
             session: "s-1".into(),
@@ -413,6 +415,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_resume_names_the_model_only_when_the_budget_moves_it() {
         let program = Path::new("claude");

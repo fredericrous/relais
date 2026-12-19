@@ -3,12 +3,15 @@ status: open
 branch: prog/follow-ups/f220-slots-viewer-later-work
 repos: [relais]
 ticket: relais:follow-ups/f220-slots-viewer-later-work
+plan-id: p-01MA7943PMCSR0SNNVRNTDFGJ2
 ---
 # Slots viewer: the three pieces Phase 1 left for later
 
 ## Review panel
 
-- pending — approve if dropping `--json` and fixing the Windows warnings by `cfg` gates is what you want.
+none — approve if dropping `--json` and fixing the Windows warnings by `cfg` gates is what you want.
+📍 relais · 1 phase · 1 PR · next: Phase 1. Panel: backend, lang:rust (sonnet).
+**Verdicts:** 2 approve-with-changes; 5 applied, 0 carried.
 
 ## Picture
 
@@ -27,18 +30,31 @@ Each of the three leftovers is done with a check, or dropped with a reason.
 ## Decisions
 
 - `--json`: dropped. It was a Non-goal of Phase 1 for lack of a consumer, and none has appeared; `relais programme capacity --json` already answers the machine's question (free slots). A public JSON frame is a schema the project then keeps. It reopens when a script needs holders or the queue.
-- Feature file: `features/watch-host-slots.md` names `host_slots.rs`, `slots/`, `tui/`, `stdout.rs` and `outcome.rs`, with one scenario (`cli:relais slots`) and the viewer's rules.
-- Windows lint: the clippy run reported 40-odd items, not the four named, across six crates (items and imports used only by unix code or by unix-only tests). Each is gated `#[cfg(unix)]`, or `#[cfg(any(unix, test))]` where tests use it on every platform; no `allow` or `expect`. A Makefile target `lint-windows` and a step in CI's Linux lint job (mingw for bundled SQLite) keep it clean.
+- Feature file: `features/watch-host-slots.md` names `host_slots.rs`, `slots/`, `tui/`, `stdout.rs` and `outcome.rs`, with one scenario (`cli:relais slots`, bound to the existing `crates/relais/tests/slots_once.rs`) and the viewer's rules.
+- Windows lint: the clippy run reported 40-odd items, not the four named, across six crates (items and imports used only by unix code or by unix-only tests). Each is gated `#[cfg(unix)]`, or `#[cfg(any(unix, test))]` where tests use it on every platform; no `allow` or `expect`. A Makefile target `lint-windows` and a step in CI's Linux lint job (mingw for bundled SQLite) keep it clean. The step's added CI time is measured and noted in the PR; the target and mingw are installed and cached in the job.
 
 ## Verification
 
 - `cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu -- -D warnings` → clean (was 11 errors in the first crate alone, then more behind it).
 - `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace` on the host → clean.
+- The diff adds no `allow(` or `expect(` attribute. Windows runs clippy only, not the tests.
+- `make lint-windows` on the branch → exit 0; a scratch commit adding one unix-only unused import → the CI Windows lint step fails; revert it.
+- Every file `features/watch-host-slots.md` names exists in the tree, and its one scenario is `cli:relais slots`.
+- `cargo test --workspace --target x86_64-pc-windows-gnu --no-run` → compiles.
 
 ## Code review
 
-- relais: backend, lang:rust
+- relais: backend, lang:rust (left out: unix, tui, architect: no flag, screen or contract changes; the cfg gates only remove unix-only items from the Windows build)
+
+## Phases
+
+### Phase 1: one PR
+
+Files: every file the Windows clippy run flags, across the six crates (the PR description lists them), plus `features/watch-host-slots.md`, `Makefile`, `.github/workflows/ci.yaml`
+
+- The `cfg` gates, the feature file, `make lint-windows` and its CI step.
 
 ## Non-goals
 
 - The Phase 2 `orchestrator` herdr space stays in `2026-12-16-slots-viewer.md`.
+<!-- panel: repos=relais reviewers=backend,lang:rust body-sha=a17172d9d1bb -->

@@ -146,7 +146,7 @@ pub fn now_rfc3339() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{continuous_reading, Clock, SleepCounting, SystemClock};
+    use super::{continuous_reading, SleepCounting};
 
     #[test]
     fn with_no_sleep_counting_clock_the_reading_is_the_awake_one() {
@@ -174,6 +174,7 @@ mod tests {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[test]
     fn the_real_clocks_read_and_report_no_sleep_when_the_host_is_awake() {
+        use super::{Clock, SystemClock};
         assert!(
             greenlift_core::procs::sleep_counting_millis().is_some(),
             "the sleep-counting clock reads on this platform"

@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 
 use super::*;
 
+#[cfg(unix)]
 use std::time::Duration;
 
 const GIB: u64 = 1024 * 1024 * 1024;
