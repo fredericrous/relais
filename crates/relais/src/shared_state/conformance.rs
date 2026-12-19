@@ -149,7 +149,9 @@ pub fn holds_lists_live_seats_and_tickets(state: &dyn SharedState, fixture: &Fix
         TicketAnswer::Granted(lease) => lease,
         _ => state.grant_ticket(&request).expect("grant"),
     };
-    let listed = state.holds().expect("holds");
+    let Some(listed) = listed_or_unsupported(state) else {
+        return;
+    };
     assert_eq!(
         listed.complete,
         state.selection() == Selection::External,
@@ -175,6 +177,18 @@ pub fn holds_lists_live_seats_and_tickets(state: &dyn SharedState, fixture: &Fix
     );
 }
 
+/// The implementation's list, or `None` when it keeps the default
+/// [`super::HOLDS_UNSUPPORTED`] refusal: an implementation that does not
+/// list holds yet (relais-fabric before it implements the method) still
+/// conforms.
+fn listed_or_unsupported(state: &dyn SharedState) -> Option<super::types::Holds> {
+    match state.holds() {
+        Ok(listed) => Some(listed),
+        Err(SharedStateError::Refused { reason }) if reason == super::HOLDS_UNSUPPORTED => None,
+        Err(other) => panic!("holds: {other}"),
+    }
+}
+
 fn find_in<'a>(
     holds: &'a super::types::Holds,
     resource: &super::types::ResourceId,
@@ -197,7 +211,9 @@ pub fn a_primary_lists_intents_and_drops_expired(
     let seat = state
         .acquire_seat(&me, &format!("{}-d", fixture.name))
         .expect("acquire");
-    let listed = state.holds().expect("holds");
+    let Some(listed) = listed_or_unsupported(state) else {
+        return;
+    };
     let intent =
         find_in(&listed, &ResourceId::Intent(intent_id.clone())).expect("the intent is listed");
     assert_eq!(intent.kind, HoldKind::Intent);

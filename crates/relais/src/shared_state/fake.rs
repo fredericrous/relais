@@ -673,7 +673,7 @@ impl SharedState for FakeState {
                 Principal::task(run.to_string()),
             ));
         }
-        holds.sort_by_key(|hold| hold.resource.to_string());
+        holds.sort_by_cached_key(|hold| hold.resource.to_string());
         Ok(Holds::new(holds, true))
     }
 }

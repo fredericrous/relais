@@ -1380,6 +1380,8 @@ fn programme_holders_json_lists_this_nodes_claim_files_as_partial() {
         assert_eq!(row["source"], "claim-file");
         assert!(row["acquired_at"].is_i64() && row["renewed_at"].is_i64());
     }
+    assert_eq!(doc["partial"]["kind"], "local_only", "{doc}");
+    assert_eq!(doc["skipped"], serde_json::json!([]), "{doc}");
     assert!(String::from_utf8_lossy(&out.stderr).contains("local only"));
 }
 
@@ -1390,7 +1392,8 @@ fn programme_holders_text_warns_on_stderr_and_keeps_stdout_data() {
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     let stderr = String::from_utf8(out.stderr).expect("utf-8");
     assert!(
-        stderr.contains("relais: warning: local only: the primary was not asked ("),
+        stderr
+            .contains("relais: warning: local only: the shared state answered for this node only"),
         "{stderr}"
     );
     let stdout = String::from_utf8(out.stdout).expect("utf-8");

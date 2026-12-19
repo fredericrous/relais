@@ -262,12 +262,18 @@ state:
   when empty. `source` is `primary` or `claim-file`; a claim-file row has no
   epoch and no expiry and may be stale (a claim file holds for the work-claim
   window after its last refresh). It fetches nothing, writes nothing and
-  prompts nothing; a half-written claim file is skipped with a stderr warning.
-  A partial view (the primary does not list holds, is unreachable or
-  refuses, or answers for this node only) exits 0 with `relais: warning:
-  local only: the primary was not asked (<not supported|unreachable|reason>)`
+  prompts nothing; a half-written claim file (or an unreadable programme
+  directory) is skipped with a stderr warning and listed under `skipped`, and
+  a claim of a session with an `ended/` tombstone is not listed. Holders
+  match by id: a claim file knows a session, not its principal kind.
+  A partial view (the shared state does not list holds, answers for this
+  node only, or the primary is unreachable, refuses or fails) exits 0 with a
+  `relais: warning: local only: …` line and a `next:` line naming what to do
   on stderr. `--json` prints `{"holds":[...],"complete":bool,"partial":null|
-  "<why>"}` with unix-second times (null when unknown). A failure exits with
+  {"kind":"not_supported|local_only|unreachable|refused|failed","detail":
+  null|"<text>"},"skipped":["<repo>/<slug>[/<id>]"]}` with unix-second times
+  (null when unknown); a script tells a whole list by `complete`. The primary
+  is given 5 seconds. A failure exits with
   the usual table (2 usage, 3 refused by the environment, 1 operational),
   prints `relais: <what>` and `next: <command>` on stderr and, under
   `--json`, one `{"error","exit"}` object on stdout whose `exit` equals the

@@ -851,16 +851,27 @@ pub struct LocalHolds {
 /// seconds), as [`Hold`]s of kind ticket. `node` is this node's host name
 /// (`local` when the OS gives none, as [`seat_holder`] does). A claim file
 /// has no epoch and no expiry, so those stay `None`; the holder is the
-/// claiming session. Read without any lock, and nothing is written.
+/// claiming session. A claim of a session with an `ended/` tombstone is not
+/// live (the next locked write deletes it, as [`Store::claims_of`] reads
+/// it), and a programme directory that cannot be read is listed as
+/// unreadable, not fatal. Read without any lock, and nothing is written.
 pub fn local_holds(store: &Store, now: i64) -> Result<LocalHolds, ClaimError> {
     let node = seat_holder(super::Selection::Local, greenlift_core::procs::host_name())
         .map_or_else(|| "local".to_string(), |principal| principal.id);
     let mut holds = Vec::new();
     let mut unreadable = Vec::new();
     for key in store.programmes()? {
-        for (id, record) in store.records(&key)? {
+        let records = match store.records(&key) {
+            Ok(records) => records,
+            Err(_) => {
+                unreadable.push(format!("{}/{}", key.repo_key, key.slug));
+                continue;
+            }
+        };
+        for (id, record) in records {
             let live = held(&record, now);
             match record {
+                ClaimRecord::Parsed(claim) if live && store.ended_at(&claim.session).is_some() => {}
                 ClaimRecord::Parsed(claim) if live => {
                     holds.push(
                         Hold::new(
@@ -1137,6 +1148,24 @@ mod daily_spent_tests {
             let later = local_holds(&store, 1_000 + WORK_HOLD_SECS + 50).expect("read");
             assert_eq!(later.holds.len(), 1, "only the claim refreshed later holds");
             assert_eq!(later.holds[0].holder, Principal::operator("sess-b"));
+            std::fs::remove_dir_all(&dir).ok(); // best-effort temp cleanup
+        }
+
+        #[test]
+        fn an_ended_sessions_claim_is_not_listed() {
+            let dir = temp_dir("local-holds-ended");
+            let store = Store::in_state_dir(&dir);
+            let lock = store.lock(&key(), LOCK_WAIT, 1_000).expect("lock");
+            lock.claim_work("t1", "sess-a", "/r", Contest::Refuse, 1_000)
+                .expect("claim");
+            lock.claim_work("t2", "sess-b", "/r", Contest::Refuse, 1_000)
+                .expect("claim");
+            drop(lock);
+            store.mark_ended("sess-a", 1_100).expect("tombstone");
+
+            let listed = local_holds(&store, 1_200).expect("read");
+            assert_eq!(listed.holds.len(), 1, "got {listed:?}");
+            assert_eq!(listed.holds[0].holder, Principal::operator("sess-b"));
             std::fs::remove_dir_all(&dir).ok(); // best-effort temp cleanup
         }
 

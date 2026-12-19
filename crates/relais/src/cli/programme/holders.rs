@@ -42,42 +42,115 @@ pub(crate) struct Row {
     pub(crate) source: Source,
 }
 
+/// Why the view is not the whole list. `--json` carries it as
+/// `{"kind", "detail"}`; stderr says it in words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Partial {
+    /// The shared state keeps the default: it cannot list holds.
+    NotSupported,
+    /// The shared state answered with this node's view only.
+    LocalOnly,
+    /// The primary did not answer.
+    Unreachable(String),
+    /// The primary refused, for this reason.
+    Refused(String),
+    /// The shared state failed otherwise.
+    Failed(String),
+}
+
+impl Partial {
+    fn kind(&self) -> &'static str {
+        match self {
+            Partial::NotSupported => "not_supported",
+            Partial::LocalOnly => "local_only",
+            Partial::Unreachable(_) => "unreachable",
+            Partial::Refused(_) => "refused",
+            Partial::Failed(_) => "failed",
+        }
+    }
+
+    fn detail(&self) -> Option<&str> {
+        match self {
+            Partial::NotSupported | Partial::LocalOnly => None,
+            Partial::Unreachable(d) | Partial::Refused(d) | Partial::Failed(d) => Some(d),
+        }
+    }
+
+    /// The stderr warning and its `next:` line.
+    fn warning(&self) -> (String, &'static str) {
+        let other_nodes = "run `relais programme holders` on the other nodes";
+        let primary = "check the primary, then run `relais programme holders` again";
+        match self {
+            Partial::NotSupported => (
+                "local only: the shared state cannot list holds (not supported)".into(),
+                other_nodes,
+            ),
+            Partial::LocalOnly => (
+                "local only: the shared state answered for this node only".into(),
+                other_nodes,
+            ),
+            Partial::Unreachable(d) => (
+                format!(
+                    "local only: the primary did not answer (unreachable: {})",
+                    escaped(d)
+                ),
+                primary,
+            ),
+            Partial::Refused(d) => (
+                format!("local only: the primary refused ({})", escaped(d)),
+                primary,
+            ),
+            Partial::Failed(d) => (
+                format!("local only: the shared state failed ({})", escaped(d)),
+                primary,
+            ),
+        }
+    }
+}
+
 /// The merged list, and what is to be said about it on stderr.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct View {
     pub(crate) rows: Vec<Row>,
     pub(crate) complete: bool,
     /// Why the primary's list is missing or partial; `None` when it is whole.
-    pub(crate) partial: Option<String>,
+    pub(crate) partial: Option<Partial>,
     pub(crate) conflicts: Vec<String>,
 }
 
-fn is_unsupported(e: &SharedStateError) -> bool {
-    matches!(e, SharedStateError::Refused { reason } if reason == HOLDS_UNSUPPORTED)
-}
-
-/// The text `partial` carries for a primary that did not answer with a
-/// whole list.
-fn partial_of(answer: &Result<Holds, SharedStateError>) -> Option<String> {
-    match answer {
-        Ok(holds) if holds.complete => None,
-        Ok(_) => Some("this node's view only".to_string()),
-        Err(e) if is_unsupported(e) => Some("not supported".to_string()),
-        Err(SharedStateError::Unreachable { .. }) => Some("unreachable".to_string()),
-        Err(SharedStateError::Refused { reason }) => Some(reason.clone()),
-        Err(other) => Some(other.to_string()),
-    }
+/// Splits the shared state's answer into its rows, whether it is whole,
+/// and why not.
+fn split(answer: Result<Holds, SharedStateError>) -> (Vec<Hold>, bool, Option<Partial>) {
+    let error = match answer {
+        Ok(holds) if holds.complete => return (holds.holds, true, None),
+        Ok(holds) => return (holds.holds, false, Some(Partial::LocalOnly)),
+        Err(error) => error,
+    };
+    let partial = match error {
+        SharedStateError::Refused { reason } if reason == HOLDS_UNSUPPORTED => {
+            Partial::NotSupported
+        }
+        SharedStateError::Refused { reason } => Partial::Refused(reason),
+        SharedStateError::Unreachable { detail } => Partial::Unreachable(detail),
+        other @ (SharedStateError::LeaseLost { .. }
+        | SharedStateError::ClaimLost { .. }
+        | SharedStateError::CasConflict { .. }
+        | SharedStateError::SliceExhausted { .. }
+        | SharedStateError::ExternalAbsent { .. }
+        | SharedStateError::Home(_)
+        | SharedStateError::Read { .. }
+        | SharedStateError::SettingsWrite { .. }
+        | SharedStateError::Invalid { .. }) => Partial::Failed(other.to_string()),
+    };
+    (Vec::new(), false, Some(partial))
 }
 
 /// Merge by (kind, resource): the primary's row wins and the claim file
-/// fills only its `None` fields when the holders match; a differing holder
-/// keeps both rows and says so.
+/// fills only its `None` fields when the holders match (by id: a claim file
+/// knows a session, not its principal kind); a differing holder keeps both
+/// rows and says so.
 pub(crate) fn merge(answer: Result<Holds, SharedStateError>, claims: Vec<Hold>) -> View {
-    let partial = partial_of(&answer);
-    let (primary, complete) = match answer {
-        Ok(holds) => (holds.holds, holds.complete),
-        Err(_) => (Vec::new(), false),
-    };
+    let (primary, complete, partial) = split(answer);
     let mut rows: Vec<Row> = primary
         .into_iter()
         .map(|hold| Row {
@@ -93,13 +166,13 @@ pub(crate) fn merge(answer: Result<Holds, SharedStateError>, claims: Vec<Hold>) 
                 && row.hold.resource == claim.resource
         });
         match same_resource {
-            Some(row) if row.hold.holder == claim.holder => fill(&mut row.hold, &claim),
+            Some(row) if row.hold.holder.id == claim.holder.id => fill(&mut row.hold, &claim),
             Some(row) => {
                 conflicts.push(format!(
                     "{} is held by {} in the primary and by {} in a claim file",
-                    key(&claim.resource),
-                    row.hold.holder.id,
-                    claim.holder.id
+                    escaped(&key(&claim.resource)),
+                    escaped(&row.hold.holder.id),
+                    escaped(&claim.holder.id)
                 ));
                 rows.push(Row {
                     hold: claim,
@@ -213,22 +286,27 @@ pub(crate) fn render_text(view: &View, header: bool) -> String {
     out
 }
 
-pub(crate) fn render_json(view: &View) -> Value {
-    let holds: Vec<Value> = view
-        .rows
-        .iter()
-        .map(|row| {
-            let mut value = serde_json::to_value(&row.hold).unwrap_or(Value::Null);
-            value["key"] = json!(key(&row.hold.resource));
-            value["source"] = json!(row.source.as_str());
-            value
-        })
-        .collect();
-    json!({
+/// The `--json` object. `skipped` names the claim files (or programme
+/// directories) that could not be read, so a reader of stdout alone sees
+/// them too.
+pub(crate) fn render_json(view: &View, skipped: &[String]) -> Result<Value, serde_json::Error> {
+    let mut holds = Vec::with_capacity(view.rows.len());
+    for row in &view.rows {
+        let mut value = serde_json::to_value(&row.hold)?;
+        value["key"] = json!(key(&row.hold.resource));
+        value["source"] = json!(row.source.as_str());
+        holds.push(value);
+    }
+    let partial = view
+        .partial
+        .as_ref()
+        .map(|p| json!({"kind": p.kind(), "detail": p.detail()}));
+    Ok(json!({
         "holds": holds,
         "complete": view.complete,
-        "partial": view.partial,
-    })
+        "partial": partial,
+        "skipped": skipped,
+    }))
 }
 
 /// The shared state's list, bounded; an answer that never comes is
@@ -267,19 +345,29 @@ fn gather(format: Format) -> Result<CliOutcome, CliError> {
         cause: Box::new(e),
     })?;
     for name in &local.unreadable {
-        eprintln!("relais: warning: skipped the unreadable claim file {name}");
+        eprintln!(
+            "relais: warning: skipped the unreadable claim file {}",
+            escaped(name)
+        );
     }
     let view = merge(ask(&state), local.holds);
     for conflict in &view.conflicts {
         eprintln!("relais: warning: conflict: {conflict}");
     }
-    if !view.complete {
-        let why = view.partial.as_deref().unwrap_or("this node's view only");
-        eprintln!("relais: warning: local only: the primary was not asked ({why})");
-        eprintln!("next: run `relais programme holders` on the other nodes");
+    if let Some(partial) = &view.partial {
+        let (warning, next) = partial.warning();
+        eprintln!("relais: warning: {warning}");
+        eprintln!("next: {next}");
     }
     let text = match format {
-        Format::Json => format!("{}\n", render_json(&view)),
+        Format::Json => {
+            let value =
+                render_json(&view, &local.unreadable).map_err(|e| CliError::Operational {
+                    operation: "rendering the holds as JSON",
+                    cause: Box::new(e),
+                })?;
+            format!("{value}\n")
+        }
         Format::Text => render_text(&view, std::io::stdout().is_terminal()),
     };
     print_stdout(&text)?;
@@ -337,7 +425,7 @@ mod tests {
             }),
             vec![ticket("t1", "a")],
         );
-        assert_eq!(unsupported.partial.as_deref(), Some("not supported"));
+        assert_eq!(unsupported.partial, Some(Partial::NotSupported));
         assert!(!unsupported.complete);
         let other = merge(
             Err(SharedStateError::Refused {
@@ -345,14 +433,45 @@ mod tests {
             }),
             vec![],
         );
-        assert_eq!(other.partial.as_deref(), Some("other"));
+        assert_eq!(other.partial, Some(Partial::Refused("other".into())));
+        assert!(other
+            .partial
+            .as_ref()
+            .map(|p| p.warning().0)
+            .is_some_and(|w| w.contains("refused (other)")));
         let down = merge(
             Err(SharedStateError::Unreachable {
                 detail: "down".into(),
             }),
             vec![],
         );
-        assert_eq!(down.partial.as_deref(), Some("unreachable"));
+        assert_eq!(down.partial, Some(Partial::Unreachable("down".into())));
+    }
+
+    #[test]
+    fn a_holder_matches_by_id_whatever_its_kind() {
+        let primary = Hold::new(
+            HoldKind::Ticket,
+            ResourceId::Ticket {
+                repo_key: "r".into(),
+                slug: "s".into(),
+                id: "t1".into(),
+            },
+            Principal::task("a"),
+        );
+        let view = merge(Ok(Holds::new(vec![primary], true)), vec![ticket("t1", "a")]);
+        assert_eq!(view.rows.len(), 1);
+        assert!(view.conflicts.is_empty());
+    }
+
+    #[test]
+    fn a_conflict_escapes_control_characters() {
+        let view = merge(
+            Ok(Holds::new(vec![ticket("t1", "a")], true)),
+            vec![ticket("t1", "b\u{1b}[2J\nrelais: fake")],
+        );
+        assert_eq!(view.conflicts.len(), 1);
+        assert!(!view.conflicts[0].chars().any(char::is_control));
     }
 
     #[test]
@@ -374,9 +493,11 @@ mod tests {
             vec![ticket("t1", "a").with_renewed_at(86_400)],
         );
         assert!(render_text(&view, false).contains("1970-01-02T00:00:00Z"));
-        let json = render_json(&view);
+        let json = render_json(&view, &["r/s/bad".to_string()]).expect("json");
         assert_eq!(json["holds"][0]["renewed_at"], 86_400);
         assert_eq!(json["holds"][0]["acquired_at"], Value::Null);
-        assert_eq!(json["partial"], "this node's view only");
+        assert_eq!(json["partial"]["kind"], "local_only");
+        assert_eq!(json["partial"]["detail"], Value::Null);
+        assert_eq!(json["skipped"][0], "r/s/bad");
     }
 }
