@@ -82,7 +82,7 @@ Frame tests, input → expected → actual:
 - Chain of 3 plus 4 isolated tickets: isolated ids in trailing columns in id order, legend present, blank gutter before them.
 - Three chains sharing depths, ids interleaved (a1, b1, a2, b2): rows of each chain contiguous, which an id-only sort would fail.
 - Isolated group larger than the body rows, with a far closed isolated ticket: wraps into sub-columns, the closed one folds inside the group.
-- All connected, and all isolated: byte-identical to frames captured as checked-in expected strings in a commit before the layout change, no legend.
+- All connected, and all isolated: identical, up to the pane's trailing padding, to frames captured as checked-in expected strings from the code before the layout change, no legend.
 - Heights 8, 9 and 10 with a split: legend absent at 8, present at 9 and 10; with a split the minimap is absent at 10 and present at 11; an unsplit frame keeps it at 10.
 - `--once` piped to `cat` with no height set: legend present (default rows), and the test asserts the default row count is at least `LEGEND_MIN_HEIGHT`.
 - The legend method is tested on both `GlyphSet` variants: the ascii one is `is_ascii()`, both name every drawn state glyph.
@@ -103,9 +103,13 @@ pre-change code and compared with trailing padding trimmed), heights 8..11,
 widths 40..129 in both glyph sets, wrap and fold inside the group, scrolled
 frame counts, window follow; `cargo test -p greenlift-programme` passes.
 
+## Decision log
+
+- Review round 1 asked that a ready isolated ticket not anchor the window (Behaviour line added after the panel); features/work-programme-tickets.md gained the matching rules.
+
 ## Implementation review
 
 - implementation-review: approve-with-changes; plan ticked, default-height test, chain-order test, scrolled-frame test, legend wording fixed; trimmed compare deliberate: lines are padded to the pane width.
 - backend, lang:rust, tui: approve-with-changes; chain test, one `split_of`, ready isolated ticket not followed, legend order fixed; legend wording kept deliberate: terse by design.
 
-<!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=09067847de7b -->
+<!-- panel: repos=relais reviewers=backend,lang:rust,tui,unix body-sha=69a51441cd33 -->
