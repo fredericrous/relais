@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/homelab-offload/t47-actor-image-hook-and-run-wait
 repos: [relais, homelab]
 adrs: []
@@ -48,19 +48,19 @@ the caps enforceable in the actor.
   hooks `grh` writes stay beside it.
 - `scripts/substrate/relais-actor/hold-for-run.sh` is a `Stop` hook. It reads
   `stop_hook_active` from stdin and runs `relais status` in `/home/agent/homelab`
-  (one actor, one session, so the ledger holds only this session's runs; Phase 2
-  checks it). While any run is non-terminal it polls every 15 s outside the model;
+  (`relais status` is machine-wide and an actor holds one session, so the ledger is this
+  session's runs; an assumption nothing checks). While any run is non-terminal it polls every 15 s outside the model;
   a failing `relais status` is retried, then blocks with "status unreadable". When
-  every run is terminal it answers
+  a run ended that it has not reported (a state file keeps the ids) it answers
   `{"decision":"block","reason":"relais run <id> ended <state>: report it"}` once,
   naming every run that ended, so the model reports; with `stop_hook_active` set
-  and no run open it exits 0. It gives up after `HOLD_RUN_MAX` seconds (default
+  a still-open run, an unreadable status or the timeout let the stop through at once. It gives up after `HOLD_RUN_MAX` seconds (default
   3000, below the entrypoint's timeout) with a block saying the run is still open,
   and writes one stderr line per hold, release and timeout.
 - The Dockerfile registers it in `settings.json` with a hook `timeout` above
   `HOLD_RUN_MAX`, and asserts with `jq -e` that settings.json holds the relais
   `PreToolUse`, the greenbelay hook and the `Stop` hook, so a clobbering merge fails
-  the build. The entrypoint's `timeout 900` on `claude -p` rises to `HOLD_RUN_MAX`
+  the build. The entrypoint's `timeout 900` (now 3300) on `claude -p` rises to `HOLD_RUN_MAX`
   plus a margin; `--max-budget-usd` stays.
 - The relais `PreToolUse` hook answers silence when the coordinator is unreachable
   (`on_coordinator_unreachable` defaults to carry-on); the image keeps that default.
@@ -75,8 +75,8 @@ image holds no data).
 
 ## Phases
 
-- [ ] Phase 1 — the image and the hook: `scripts/substrate/relais-actor/Dockerfile`, `scripts/substrate/relais-actor/hold-for-run.sh`, `scripts/substrate/relais-actor/build.sh`, `scripts/substrate/relais-actor/build-job.yaml`, `scripts/substrate/relais-actor/entrypoint.sh`, `scripts/substrate/ticket-launch/launch.sh`
-- [ ] Phase 2 — the checks and the Resolution: `scripts/substrate/relais-actor/hook-actor-check.sh` (runs in the actor), `scripts/substrate/relais-actor/hook-check.sh` (starts it and prints its MARK lines), `docs/programmes/homelab-offload/t47-actor-image-hook-and-run-wait.md`
+- [x] Phase 1 — the image and the hook: `scripts/substrate/relais-actor/Dockerfile`, `scripts/substrate/relais-actor/hold-for-run.sh`, `scripts/substrate/relais-actor/build.sh`, `scripts/substrate/relais-actor/build-job.yaml`, `scripts/substrate/relais-actor/entrypoint.sh`, `scripts/substrate/ticket-launch/launch.sh`
+- [x] Phase 2 — the checks and the Resolution: `scripts/substrate/relais-actor/hook-actor-check.sh` (runs in the actor), `scripts/substrate/relais-actor/hook-check.sh` (starts it and prints its MARK lines), `docs/programmes/homelab-offload/t47-actor-image-hook-and-run-wait.md`
 
 ## Decision log
 
@@ -85,7 +85,18 @@ image holds no data).
 
 ## Verification
 
-- Phase 1: `bash -n` and `shellcheck` on the scripts; the script run against a stub `relais` (open, then accepted) prints the block; the image builds in the cluster.
-- Phase 2: a run started outside the session does not hold it. An actor with a scratch config dir of `max_active_agents_per_session = 1`: a `claude -p` session asked to start two agents at once → the second spawn is denied by the hook (the journal and the session's tool result say so). A second actor: a `claude -p` session that starts a relais run and ends its turn → the Stop hook holds it; the run ends `accepted`; the session's last message names the outcome.
+- Phase 1: `bash -n`, `shellcheck` and hadolint on the scripts and the Dockerfile → clean. `hold-for-run.sh` against a stub `relais`: open then accepted → one block naming the runs; a second stop → nothing; no runs → exit 0; garbage status → "status unreadable" block, and exit 0 when `stop_hook_active`; timeout → one block, then exit 0. The image builds in the cluster: `sha256:f166353a64fb7437c5e5beaeb9741d1e0d6e3e28a7e30e6bd99b4275ff40ea2d` (homelab commit f0b3c6204; its `jq -e` assertion on settings.json passed).
+- Phase 2, refusal: `hook-check.sh` on the image → `MARK hooks` lists relais's hook on PreToolUse, SubagentStart, SubagentStop, SessionStart and SessionEnd, greenbelay's, and `hold-for-run.sh` on Stop; with `max_active_agents_per_session = 1` in a scratch config dir, a session's second background Agent was denied: `PreToolUse:Agent hook error: relais did not admit this agent: the session is at its limit and this spawn was queued at position 1`.
+- Phase 2, no run: a session that starts no run ended in 4 s with no block.
+- Phase 2, wait: `run.sh MODE=run` → the session started the run and ended its turn (the prompt no longer asks it to poll), the run ended `accepted` (run-662f52499858a-bd, $0.10289) and the session's next reply named it. Not shown: the hook's own hold. The scratch run takes about 30 s and the worker's notification also woke the session, so this run cannot tell the hold from the notification; the stub tests exercise the hold, and a long run in an actor would show it. The planned "a run started outside the session does not hold it" check was dropped: `relais status` is machine-wide and an actor holds one session.
+
+## Implementation review
+
+- implementation-review: round 1 approve-with-changes (unbounded cliproxy wait, loop guard, unparsable status, plan record), fixed; delta approve-with-changes, its findings fixed.
+- code-review unix and platform: round 1 approve-with-changes (fail-open parse, double hold, fast run unreported, SIGPIPE, orphan sleep), fixed; unix confirming delta approve, platform delta approve; the last delta on the closing tree approve-with-changes: only the plan record (done here) and `deliberate: an unwritable state file lets the stop through, a stderr note the only trace`.
+
+## Outcome
+
+The image wires relais's hook and a Stop hook that waits for a run outside the model; both ran in an actor. A surprise: the hooks install needed settings.json rewritten by `jq -S` first, because another step leaves it in an order relais will not edit.
 
 <!-- panel: repos=relais,homelab reviewers=backend,platform body-sha=e9fad383a3c7 -->
