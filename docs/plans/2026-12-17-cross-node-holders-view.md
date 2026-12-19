@@ -69,8 +69,8 @@ An operator or agent debugging a stuck ticket runs `relais programme holders` an
 
 ## Phases
 
-- [ ] Phase 1 — types, trait method with default, Local and Fake answers, conformance case: `crates/relais/src/shared_state/types.rs`, `crates/relais/src/shared_state/mod.rs`, `crates/relais/src/shared_state/local.rs`, `crates/relais/src/shared_state/fake.rs`, `crates/relais/src/shared_state/conformance.rs`
-- [ ] Phase 2 — claim-file reader and the `programme holders` CLI with `--json`, tests and docs: `crates/relais/src/shared_state/node.rs`, `crates/relais/src/cli/programme.rs`, `crates/relais/tests/shared_state_cli.rs`, `docs/shared-state.md`, `changes/cross-node-holders-view.md`
+- [x] Phase 1 — types, trait method with default, Local and Fake answers, conformance case: `crates/relais/src/shared_state/types.rs`, `crates/relais/src/shared_state/mod.rs`, `crates/relais/src/shared_state/local.rs`, `crates/relais/src/shared_state/fake.rs`, `crates/relais/src/shared_state/conformance.rs`
+- [x] Phase 2 — claim-file reader and the `programme holders` CLI with `--json`, tests and docs: `crates/relais/src/shared_state/node.rs`, `crates/relais/src/cli/programme.rs`, `crates/relais/tests/shared_state_cli.rs`, `docs/shared-state.md`, `changes/cross-node-holders-view.md`
 
 ## Verification
 

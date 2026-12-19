@@ -251,6 +251,27 @@ state:
   `cutover` is the first day the counter was fed, and the days before it that
   spent while the counter read 0: leave them out of the check. A run with no coordinator logs its drop
   on its own stderr, which the command does not read.
+- `relais programme holders [--json]` lists what is held (an-t287). It
+  asks the selected shared state for its `holds()` and reads this node's
+  programme claim files, and merges them by (kind, resource): the primary's
+  row wins and the claim file fills only the fields it left empty; a
+  different holder for the same resource keeps both rows and warns
+  `conflict` on stderr. Text rows are tab-separated, sorted by (kind, key):
+  `kind key holder node epoch acquired renewed expires source`, `-` for an
+  unknown field, RFC3339 UTC times, a header only on a terminal, `no holds`
+  when empty. `source` is `primary` or `claim-file`; a claim-file row has no
+  epoch and no expiry and may be stale (a claim file holds for the work-claim
+  window after its last refresh). It fetches nothing, writes nothing and
+  prompts nothing; a half-written claim file is skipped with a stderr warning.
+  A partial view (the primary does not list holds, is unreachable or
+  refuses, or answers for this node only) exits 0 with `relais: warning:
+  local only: the primary was not asked (<not supported|unreachable|reason>)`
+  on stderr. `--json` prints `{"holds":[...],"complete":bool,"partial":null|
+  "<why>"}` with unix-second times (null when unknown). A failure exits with
+  the usual table (2 usage, 3 refused by the environment, 1 operational),
+  prints `relais: <what>` and `next: <command>` on stderr and, under
+  `--json`, one `{"error","exit"}` object on stdout whose `exit` equals the
+  status. A closed pipe ends quietly with exit 0.
 - The command does not read the primary's slice or seats. A private build's client
   (an-t13) or the primary's operator reads them; a status command is a
   follow-up.
