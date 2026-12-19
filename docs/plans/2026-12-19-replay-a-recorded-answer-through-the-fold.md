@@ -19,8 +19,10 @@ to the map, `events.jsonl`, `events.json` or any repository.
   cannot be write-free. The brief is printed; a person may hand it to a model
   under plan mode by hand.
 - Input: a result file (Claude `-p` JSON with `result`); the ticket comes
-  from `--ticket` or the `<session>.launch.json` beside the file. Detail is
-  the answer's `DONE`/`HELD` line.
+  from `--ticket` or the `<session>.launch.json` beside the file. A result
+  that is an error, another session's, a `HELD` or has no `DONE` line is
+  refused (the drive builds no `Done` event from it), and the ticket must be
+  on the map.
 
 ## Steps
 1. `cli/programme/replay.rs`: `ReplayArgs`, `replay_command`, a pure

@@ -9,7 +9,7 @@
 use std::path::Path;
 
 use greenlift_programme::programme::drive::{self, Event, EventKind, Left};
-use greenlift_programme::programme::launch;
+use greenlift_programme::programme::launch::{self, record};
 
 use super::{print_stdout, programme_error, resolve_dir, CliError, CliOutcome, Fetch, Format};
 
@@ -25,25 +25,33 @@ fn usage(detail: String) -> CliError {
     CliError::Usage { detail }
 }
 
-/// The ticket the launch record beside `result` names; `None` when there is
-/// no record, an error when one exists and cannot be read.
-fn ticket_beside(result: &Path) -> Result<Option<String>, CliError> {
-    let Some(stem) = result.file_stem().and_then(|stem| stem.to_str()) else {
+/// The ticket the launch record beside `result` names, for `slug`; `None`
+/// when there is no record. An unreadable or malformed record, one that names
+/// another programme, is an error.
+fn ticket_beside(result: &Path, session: &str, slug: &str) -> Result<Option<String>, CliError> {
+    let Some(launches) = result.parent() else {
         return Ok(None);
     };
-    let record = result.with_file_name(format!("{stem}.launch.json"));
+    let record = record::record_path(launches, session);
     let bytes = match std::fs::read(&record) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(usage(format!("cannot read {}: {error}", record.display()))),
     };
-    let value: serde_json::Value = serde_json::from_slice(&bytes)
-        .map_err(|error| usage(format!("{} is not JSON: {error}", record.display())))?;
-    value
-        .get("ticket")
-        .and_then(|t| t.as_str())
-        .map(|ticket| Some(ticket.to_string()))
-        .ok_or_else(|| usage(format!("{} names no ticket", record.display())))
+    let launched: record::LaunchRecord = serde_json::from_slice(&bytes).map_err(|error| {
+        usage(format!(
+            "{} is not a launch record: {error}",
+            record.display()
+        ))
+    })?;
+    if launched.slug != slug {
+        return Err(usage(format!(
+            "{} belongs to programme {}, not {slug}",
+            record.display(),
+            launched.slug
+        )));
+    }
+    Ok(Some(launched.ticket))
 }
 
 /// The answer and `DONE` line of a result a drive would fold: a clean result
@@ -120,7 +128,7 @@ pub(crate) fn replay_command(args: &ReplayArgs<'_>) -> Result<CliOutcome, CliErr
     let answer = answer.as_str();
     let ticket = match args.ticket {
         Some(ticket) => ticket.to_string(),
-        None => ticket_beside(args.result)?.ok_or_else(|| {
+        None => ticket_beside(args.result, session, args.slug)?.ok_or_else(|| {
             usage("name the ticket with --ticket (no launch record beside the result)".into())
         })?,
     };
@@ -142,21 +150,6 @@ pub(crate) fn replay_command(args: &ReplayArgs<'_>) -> Result<CliOutcome, CliErr
         },
         programme.map.goal_anchor.is_some(),
     );
-    let ids = |ids: &[String]| {
-        if ids.is_empty() {
-            "-".to_string()
-        } else {
-            ids.join(", ")
-        }
-    };
-    let left = match drive::parse_left(answer) {
-        Some(Left::Clear) => "left: none".to_string(),
-        Some(Left::Filed { filed, hitl }) => {
-            format!("left: filed {} ; hitl {}", ids(&filed), ids(&hitl))
-        }
-        Some(Left::Unread) => "left: unread".to_string(),
-        None => "(the recorded answer has no left: line)".to_string(),
-    };
     match args.format {
         Format::Json => print_stdout(&format!(
             "{}\n",
@@ -164,13 +157,25 @@ pub(crate) fn replay_command(args: &ReplayArgs<'_>) -> Result<CliOutcome, CliErr
                 "ticket": ticket,
                 "report": report,
                 "truncated": drive::answer_truncated(answer),
-                "recorded_left": left,
+                "recorded_left": recorded_left(answer),
                 "brief": brief,
             })
         ))?,
         Format::Text => print_stdout(&format!("{brief}\n"))?,
     }
     Ok(CliOutcome::Accepted)
+}
+
+/// The answer's own `left:` line as data; `null` when it has none.
+fn recorded_left(answer: &str) -> serde_json::Value {
+    match drive::parse_left(answer) {
+        Some(Left::Clear) => serde_json::json!({"kind": "clear"}),
+        Some(Left::Filed { filed, hitl }) => {
+            serde_json::json!({"kind": "filed", "filed": filed, "hitl": hitl})
+        }
+        Some(Left::Unread) => serde_json::json!({"kind": "unread"}),
+        None => serde_json::Value::Null,
+    }
 }
 
 #[cfg(test)]
@@ -182,6 +187,31 @@ mod tests {
         serde_json::json!({"type": "result", "is_error": is_error, "session_id": session, "result": text})
             .to_string()
             .into_bytes()
+    }
+
+    #[test]
+    fn the_launch_record_beside_a_result_names_the_ticket_for_its_programme() {
+        let dir = greenlift_core::test_support::temp_dir("replay-launch-record");
+        let result = dir.join("s1.json");
+        assert_eq!(ticket_beside(&result, "s1", "p").unwrap(), None);
+        let write = |text: &str| std::fs::write(dir.join("s1.launch.json"), text).unwrap();
+        write("not json");
+        assert!(ticket_beside(&result, "s1", "p").is_err());
+        let record = serde_json::json!({
+            "version": 1, "repo": "r", "repo_key": "k", "slug": "p", "ticket": "t1",
+            "session": "s1", "driver": "d", "pid": null, "started": "0",
+            "launcher_pid": 1, "launched_at": 0, "actor": false, "resume": null,
+            "claimed_at": 0
+        });
+        write(&record.to_string());
+        assert_eq!(
+            ticket_beside(&result, "s1", "p").unwrap().as_deref(),
+            Some("t1")
+        );
+        let error = ticket_beside(&result, "s1", "other")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("belongs to programme p"), "{error}");
     }
 
     #[test]

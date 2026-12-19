@@ -186,7 +186,6 @@ Add a `changes/` fragment.
   push.
 - Baseline before release: count DONE and Drained answers in the last 20 runs under `drive/*/runs/` that contain a list for the person. Success: 0 of the next 10 folds do. Rollback: more than 1 in 10 hitl tickets filed for a non-secret, non-sudo, non-physical reason, or a median above 5 tickets filed per fold.
 - Live check after the release: replay the t65 answer through the `Done` fold brief.
-  (f215: `relais programme replay` builds that brief and was run on t65's answer; the fold's own `left:` needs a model run it does not make, so this check stays the person's or a later drive's.)
   Expected: tickets filed in the homelab follow-ups map, every id in its `left:` line on
   `origin/main`, and no list for the person. Also `relais programme drive <slug> --dry-run`
   on one map.
