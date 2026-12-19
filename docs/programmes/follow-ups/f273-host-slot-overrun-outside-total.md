@@ -4,6 +4,7 @@ mode = "afk"
 status = "open"
 blocked_by = []
 repos = ["relais"]
+due = "2026-12-19"
 +++
 # A moving host-slot wait does not consume the run's total
 
