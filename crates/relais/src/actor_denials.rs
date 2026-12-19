@@ -47,6 +47,7 @@ pub struct ActorDenials {
 }
 
 /// What the coordinator knows about one actor's run.
+#[derive(Debug, Clone)]
 pub struct Query<'a> {
     pub actor_san: &'a str,
     /// Lines before this are another run's (an actor name can be reused).
@@ -65,6 +66,7 @@ pub struct Query<'a> {
 
 /// Read the actor's denials. `log` is the gateway log text, or why it could
 /// not be read.
+#[must_use]
 pub fn read(query: &Query<'_>, log: Result<&str, &str>) -> ActorDenials {
     let suspected_nxdomain = count_nxdomain(query.actor_output);
     let unknown = |why: String| ActorDenials {
@@ -83,9 +85,13 @@ pub fn read(query: &Query<'_>, log: Result<&str, &str>) -> ActorDenials {
         let Some(parsed) = parse_line(line, query.actor_san) else {
             continue;
         };
-        let in_window = parsed
-            .time
-            .is_none_or(|t| t >= query.run_start && query.run_end.is_none_or(|end| t <= end));
+        // A missing time is in the window (t46's form may carry none); a time
+        // that is present but unreadable is not: it cannot be placed in the run.
+        let in_window = match (&parsed.time, &parsed.time_text) {
+            (Some(t), _) => *t >= query.run_start && query.run_end.is_none_or(|end| *t <= end),
+            (None, None) => true,
+            (None, Some(_)) => false,
+        };
         if !parsed.ours || !in_window {
             continue;
         }
@@ -137,7 +143,10 @@ fn parse_line(line: &str, san: &str) -> Option<Line> {
         let chain_denied = v.get("chain").and_then(Value::as_str) == Some("denied");
         let upstream_less_403 = v.get("status").and_then(Value::as_i64) == Some(403)
             && v.get("upstream").is_none_or(Value::is_null)
-            && v.get("details").and_then(Value::as_str) != Some("via_upstream");
+            && !v
+                .get("details")
+                .and_then(Value::as_str)
+                .is_some_and(|d| d.contains("via_upstream"));
         return Some(Line {
             ours: v.get("actor").and_then(Value::as_str) == Some(san),
             denied: chain_denied || upstream_less_403,
@@ -325,8 +334,15 @@ mod tests {
     }
 
     #[test]
+    fn a_denial_with_an_unreadable_time_is_not_in_the_window() {
+        let garbled = CLIENTHELLO.replace("2026-12-19T04:17:21.402Z", "yesterday");
+        assert_ne!(garbled, CLIENTHELLO);
+        assert!(read(&query(""), Ok(&garbled)).verified.is_empty());
+    }
+
+    #[test]
     fn a_truncated_or_malformed_line_is_skipped() {
-        let log = format!("{}\nnot json\n{{\"actor\":", CLIENTHELLO);
+        let log = format!("{CLIENTHELLO}\nnot json\n{{\"actor\":");
         assert_eq!(read(&query(""), Ok(&log)).verified.len(), 1);
     }
 
