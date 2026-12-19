@@ -4387,6 +4387,57 @@ fn an_inspect_answer_is_kept_and_its_identical_tree_runs_no_base() {
     std::fs::remove_dir_all(&fixture.dir).ok(); // best-effort temp cleanup
 }
 
+/// A check that times out on an inspection's unchanged tree is no
+/// verdict the base holds, and no repair can change that tree: the report
+/// ends the run, accepted, with no repair dispatched.
+#[test]
+fn an_inspect_report_is_not_repaired_for_a_timed_out_check_on_an_identical_tree() {
+    let fixture = Fixture::new();
+    let slow = CommandSpec {
+        argv: vec!["sh".into(), "-c".into(), "sleep 30".into()],
+        timeout_seconds: 1,
+        ..passing_check()
+    };
+    let repo = fixture.repo_policy(vec![slow], 3);
+    let (backend, launches) = inspecting_backend(
+        "REPORT: the check is inert because its trust entry is stale",
+        "[1] met: read the trust entry",
+    );
+    let contract = TaskContract::from_json_str(
+        &serde_json::json!({
+            "schema_version": 1,
+            "kind": "inspect",
+            "objective": "Say why the check is inert",
+            "base_ref": "HEAD",
+            "acceptance": ["evidence of why the check is inert"],
+            "verification_profile": "profile",
+        })
+        .to_string(),
+    )
+    .expect("contract");
+    let outcome = fixture.execute(&contract, &repo, &backend);
+    let RunOutcome {
+        run_id,
+        terminal: Terminal::Accepted(_),
+    } = outcome
+    else {
+        panic!("expected acceptance, got {outcome:?}");
+    };
+    let transitions = fixture.ledger.transitions(&run_id).expect("history");
+    assert!(
+        !transitions.iter().any(|t| t.to_state == State::Repairing),
+        "{transitions:?}"
+    );
+    let workers = launches
+        .lock()
+        .expect("launches")
+        .iter()
+        .filter(|spec| spec.agent != AgentKind::Reviewer)
+        .count();
+    assert_eq!(workers, 1);
+    std::fs::remove_dir_all(&fixture.dir).ok(); // best-effort temp cleanup
+}
+
 /// The base's check outcomes survive in the cache (ADR-0009): a second
 /// inspect run reads them, so its identical candidate needs no worktree
 /// and no re-run, and the logs it cites are its own copies with the hash

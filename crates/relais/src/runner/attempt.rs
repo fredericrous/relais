@@ -1384,7 +1384,14 @@ impl<'a> RunEngine<'a> {
         let base_failures = self.base_failures(ctx.baseline);
         // An inspection changes nothing, so a check already failing at
         // the base is not its to repair (SPEC §10).
-        let mut failures: Vec<String> = if inspecting {
+        //
+        // An inspection whose tree is the base's has no check of its own:
+        // a check that ended with no verdict (a timeout) is not in the
+        // base's failures either, yet no repair can change the tree it
+        // ran on. The report stands, and the red check rides on the receipt.
+        let mut failures: Vec<String> = if inspecting && identical {
+            Vec::new()
+        } else if inspecting {
             verify::new_failure_labels(&checks, &base_failures)
         } else {
             red
