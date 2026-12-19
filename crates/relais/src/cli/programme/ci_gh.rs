@@ -59,68 +59,95 @@ fn drain(mut pipe: impl Read + Send + 'static) -> thread::JoinHandle<Vec<u8>> {
 impl GhCiSource {
     /// Run `gh <args>` and return its stdout, or why it failed.
     fn run(&self, args: &[&str]) -> Result<String, String> {
-        let mut child = Command::new(&self.program)
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .env("GH_PROMPT_DISABLED", "1")
-            .env("NO_COLOR", "1")
-            .spawn()
-            .map_err(|error| {
-                if error.kind() == std::io::ErrorKind::NotFound {
-                    "gh not installed".to_string()
-                } else {
-                    format!("gh could not start: {error}")
-                }
-            })?;
-        let stdout = child.stdout.take().map(drain);
-        let stderr = child.stderr.take().map(drain);
-        let started = Instant::now();
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(status)) => break status,
-                Ok(None) if started.elapsed() >= self.timeout => {
-                    // Already exited between the poll and the kill is fine.
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    // The readers are left to end when a grandchild closes the pipes.
-                    return Err(format!(
-                        "gh {} timed out after {}s",
-                        args.join(" "),
-                        self.timeout.as_secs_f32()
-                    ));
-                }
-                Ok(None) => thread::sleep(POLL),
-                Err(error) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(format!("gh could not be waited on: {error}"));
-                }
-            }
-        };
-        let collect = |handle: Option<thread::JoinHandle<Vec<u8>>>| {
-            handle
-                .and_then(|handle| handle.join().ok())
-                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-                .unwrap_or_default()
-        };
-        let out = collect(stdout);
-        let err = collect(stderr);
-        if status.success() {
-            return Ok(out);
-        }
-        let err = err.trim();
-        let mut message = format!("gh {} failed: {err}", args.join(" "));
-        let lower = err.to_ascii_lowercase();
-        if ["auth login", "authentication", "not logged", "401"]
-            .iter()
-            .any(|needle| lower.contains(needle))
-        {
-            message.push_str(" (run gh auth login)");
-        }
-        Err(message)
+        self.run_in(None, args)
     }
+
+    /// [`Self::run`] with `cwd` as the child's working directory, which `gh`
+    /// reads the repository from when it is not told one.
+    fn run_in(&self, cwd: Option<&Path>, args: &[&str]) -> Result<String, String> {
+        run_timed(&self.program, "gh", cwd, args, self.timeout).map_err(add_auth_hint)
+    }
+}
+
+/// `gh` failures that mean a login is missing get the command that fixes it.
+fn add_auth_hint(mut message: String) -> String {
+    let lower = message.to_ascii_lowercase();
+    if ["auth login", "authentication", "not logged", "401"]
+        .iter()
+        .any(|needle| lower.contains(needle))
+    {
+        message.push_str(" (run gh auth login)");
+    }
+    message
+}
+
+/// Run `program <args>` (named `label` in messages) with stdin from
+/// /dev/null, and kill it once `timeout` passes: `Command::output` cannot
+/// time out. Returns its stdout, or why it failed with its stderr folded in.
+pub(crate) fn run_timed(
+    program: &Path,
+    label: &str,
+    cwd: Option<&Path>,
+    args: &[&str],
+    timeout: Duration,
+) -> Result<String, String> {
+    let mut command = Command::new(program);
+    if let Some(cwd) = cwd {
+        command.current_dir(cwd);
+    }
+    let mut child = command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .env("GH_PROMPT_DISABLED", "1")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("NO_COLOR", "1")
+        .spawn()
+        .map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                format!("{label} not installed")
+            } else {
+                format!("{label} could not start: {error}")
+            }
+        })?;
+    let stdout = child.stdout.take().map(drain);
+    let stderr = child.stderr.take().map(drain);
+    let started = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if started.elapsed() >= timeout => {
+                // Already exited between the poll and the kill is fine.
+                let _ = child.kill();
+                let _ = child.wait();
+                // The readers are left to end when a grandchild closes the pipes.
+                return Err(format!(
+                    "{label} {} timed out after {}s",
+                    args.join(" "),
+                    timeout.as_secs_f32()
+                ));
+            }
+            Ok(None) => thread::sleep(POLL),
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("{label} could not be waited on: {error}"));
+            }
+        }
+    };
+    let collect = |handle: Option<thread::JoinHandle<Vec<u8>>>| {
+        handle
+            .and_then(|handle| handle.join().ok())
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+            .unwrap_or_default()
+    };
+    let out = collect(stdout);
+    let err = collect(stderr);
+    if status.success() {
+        return Ok(out);
+    }
+    Err(format!("{label} {} failed: {}", args.join(" "), err.trim()))
 }
 
 impl CiSource for GhCiSource {
@@ -164,6 +191,30 @@ impl CiSource for GhCiSource {
                 body: document.body.unwrap_or_default(),
                 files: document.files.into_iter().map(|file| file.path).collect(),
             })
+            .collect())
+    }
+}
+
+impl GhCiSource {
+    /// The paths every open pull request of the repository at `repo_dir`
+    /// adds or changes.
+    pub(crate) fn open_pr_files(&self, repo_dir: &Path) -> Result<Vec<String>, String> {
+        let printed = self.run_in(
+            Some(repo_dir),
+            &[
+                "pr", "list", "--state", "open", "--limit", "1000", "--json", "files",
+            ],
+        )?;
+        #[derive(Deserialize)]
+        struct Document {
+            #[serde(default)]
+            files: Vec<PrFile>,
+        }
+        let documents: Vec<Document> = serde_json::from_str(&printed)
+            .map_err(|error| format!("unparsable pull request JSON: {error}"))?;
+        Ok(documents
+            .into_iter()
+            .flat_map(|document| document.files.into_iter().map(|file| file.path))
             .collect())
     }
 }

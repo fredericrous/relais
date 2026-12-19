@@ -290,7 +290,7 @@ follow-up ticket, filed in Phase 5.
   `crates/greenlift-policy/src/policy/machine.rs`,
   `crates/relais/src/install/mod.rs`. Tests: `repairs_main` is read and
   type-checked; env off beats `machine.toml` on; the default is on.
-- [ ] Phase 3 — The guard in the pass, failing tests first, with a fake
+- [x] Phase 3 — The guard in the pass, failing tests first, with a fake
   `CiSource` beside the fake `Relais`: `crates/relais/src/cli/programme/drive.rs`,
   `crates/relais/src/cli/programme/ci_gh.rs` (`GhCiSource`, the timed child),
   `crates/greenlift-programme/src/programme/main_ci.rs` (cache, markers),
@@ -319,7 +319,7 @@ follow-up ticket, filed in Phase 5.
   - a red that turns `Unknown` keeps both markers and queues nothing;
   - the summary reads `idle: main red since <sha9> (1 jobs); repair queued`;
   - a `gh` shim that sleeps 30 s is killed at 10 s and gives `Unknown`.
-- [ ] Phase 4 — The `list` suffix, plus `next-id` as an independent slice that may ship separately (it fixes the f217-f221 collisions, not red main):
+- [x] Phase 4 — The `list` suffix, plus `next-id` as an independent slice that may ship separately (it fixes the f217-f221 collisions, not red main):
   `crates/relais/src/cli/mod.rs`, `crates/relais/src/cli/programme.rs`,
   `crates/relais/src/cli/programme/next_id.rs`,
   `crates/relais/tests/it/programme_cli.rs`. Tests:

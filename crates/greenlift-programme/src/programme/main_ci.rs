@@ -357,6 +357,13 @@ fn read_cache(path: &Path) -> Option<(u64, Verdict)> {
     Some((file.read_at_secs, file.verdict.into()))
 }
 
+/// What `repo`'s cache file under `cache_dir` last recorded, whatever its
+/// age; `None` when there is no readable file. Never touches the network or
+/// the directory.
+pub fn cached_verdict(cache_dir: &Path, repo: &RepoRef) -> Option<Verdict> {
+    read_cache(&cache_dir.join(format!("{}.json", repo_key(repo)))).map(|(_, verdict)| verdict)
+}
+
 /// Write `text` to `path` through a temp file in the same directory and a rename.
 fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
     let mut temp = path.as_os_str().to_owned();

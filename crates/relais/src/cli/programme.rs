@@ -35,6 +35,8 @@ mod follow;
 mod graph;
 mod launch;
 mod launches;
+mod list;
+mod next_id;
 mod notify;
 mod reap;
 mod rearm;
@@ -47,6 +49,7 @@ pub(crate) use drive::{drive_command, driving, tick_command, DriveArgs, TickArgs
 pub(crate) use follow::{close_pane_command, follow_command, follow_resumed_command};
 pub(crate) use graph::{graph_command, GraphArgs};
 pub(crate) use launch::{launch_command, LaunchArgs};
+pub(crate) use next_id::next_id_command;
 pub(crate) use notify::{notify_command, Caller, NotifyArgs};
 pub(crate) use reap::{reap_command, ReapArgs};
 pub(crate) use rearm::{rearm_command, RearmArgs};
@@ -957,6 +960,7 @@ type ListRow = (
     String,
     &'static str,
     Option<greenlift_programme::programme::pause::Held>,
+    list::MainCiView,
 );
 
 // holds-until: 2027-03-01 — `list` is split into its read, its rows and its print once the fleet-orchestrator tickets settle
@@ -1013,6 +1017,7 @@ pub(crate) fn list_command(
         }
     }
     let store = view_store();
+    let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
     let now = now_unix();
     let today = chrono::Local::now().date_naive();
     let loaded_all = par_map(&found_all, |found| {
@@ -1040,6 +1045,7 @@ pub(crate) fn list_command(
                     found.source.label().to_string(),
                     programme.map.status_label(),
                     programme.paused(gate, today),
+                    list::main_ci_view(gate, &state_dir, found),
                 ));
             }
             Err(error) => {
@@ -1055,7 +1061,7 @@ pub(crate) fn list_command(
         Format::Json => {
             let items: Vec<Value> = rows
                 .iter()
-                .map(|(path, destination, counts, source, status, paused)| {
+                .map(|(path, destination, counts, source, status, paused, main_ci)| {
                     json!({
                         "path": path.display().to_string(),
                         "destination": destination,
@@ -1069,6 +1075,7 @@ pub(crate) fn list_command(
                             "until": held.until,
                             "unreadable": held.unreadable,
                         })),
+                        "main_ci": main_ci.json(),
                     })
                 })
                 .collect();
@@ -1076,13 +1083,14 @@ pub(crate) fn list_command(
         }
         Format::Text => rows
             .iter()
-            .map(|(path, destination, counts, source, status, paused)| {
+            .map(|(path, destination, counts, source, status, paused, main_ci)| {
                 // A paused programme adds a sixth field: its reason and `until`.
                 let pause = paused
                     .as_ref()
                     .map_or_else(String::new, |held| format!("\tpaused: {}", held.line()));
+                let main_ci = main_ci.suffix();
                 format!(
-                    "{}\t{destination}\topen {} frontier {} closed {}\t{source}\t{status}{pause}\n",
+                    "{}\t{destination}\topen {} frontier {} closed {}\t{source}\t{status}{pause}{main_ci}\n",
                     path.display(),
                     counts.open,
                     counts.frontier,
