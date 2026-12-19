@@ -47,8 +47,7 @@ gist: the graph sets isolated tickets apart in trailing columns and adds a legen
   The 24-cell node is the unit of the scroll, minimap and edge-summary
   arithmetic; widening it would change every printed frame, which this ticket
   says must stay as is. Titles keep their 20-character cut.
-- Known: a printed frame follows the ready or worked ticket, so on
-  phase8-learner (ready t17 is isolated) it opens on the unlinked group, with
-  `<< 3 cols` naming what is to the left.
+- The window follows a ready or worked ticket of the chains, never one of the
+  unlinked group, so the first screen shows the chains.
 
 decided-by: agent (ADR-0080); reopen: set status = "open" in docs/programmes/follow-ups/f218-graph-readability.md

@@ -259,6 +259,11 @@ mod tests {
     }
 
     #[test]
+    fn the_default_height_has_room_for_the_legend() {
+        assert!(DEFAULT_HEIGHT >= greenlift_programme::programme::graph::LEGEND_MIN_HEIGHT);
+    }
+
+    #[test]
     fn the_size_comes_from_the_flag_then_the_environment_then_the_default() {
         assert_eq!(dimension(Some(100), Some("60"), 80), 100);
         assert_eq!(dimension(None, Some("60"), 80), 60);

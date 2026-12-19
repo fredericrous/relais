@@ -96,6 +96,7 @@ impl GlyphSet {
             "line=blocks".to_string(),
             format!("{}id=blocker", self.left()),
         ];
+        // The state only picks the glyph; its age is not drawn.
         for (state, name) in [
             (NodeState::Worked { age_secs: 0 }, "working"),
             (NodeState::Ready, "ready"),
@@ -108,7 +109,7 @@ impl GlyphSet {
         }
         let mut kept = items.len();
         loop {
-            let line = format!("legend: {}", items[..kept].join("  "));
+            let line = format!("legend: {}", items[..kept].join(" "));
             if line.chars().count() <= width || kept == 0 {
                 return cut_hard(&line, width);
             }
