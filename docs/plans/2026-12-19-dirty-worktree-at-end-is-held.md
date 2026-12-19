@@ -42,6 +42,9 @@ real work to page.
   `a.txt` plus one stray untracked file; expected `Verdict::Dirty(2)`, a line
   starting `HELD dirty worktree`, the path kept, and an unended ticket an
   ordinary `dirty` keep; seen: passes.
+- `a_dirty_worktree_hold_pages_its_reason_apart_from_the_model_run_hold`: a
+  plain hold and one with a `reason`, same ticket and day; expected different
+  page identities and the reason line in the text; seen: passes.
 - Plain reap and give-back tests (`cargo test -p greenlift-programme reap`, 64
   in all) still pass: their dirt rule is unchanged.
 - Not covered, filed as a fold follow-up: a drive-level test of the
