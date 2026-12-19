@@ -1052,6 +1052,9 @@ impl Pass<'_> {
             for line in entry.lines() {
                 self.report.say(line);
             }
+            if let reap::Verdict::Dirty(files) = entry.verdict {
+                self.hold_dirty(entry, files);
+            }
             if matches!(entry.verdict, reap::Verdict::Removed(_)) && !self.dry_run {
                 let line = serde_json::json!({
                     "kind": "worktree_removed",
@@ -1073,6 +1076,54 @@ impl Pass<'_> {
         }
         if done.troubled() {
             self.report.failures += 1;
+        }
+    }
+
+    /// f209: an ended launch left real edits in its worktree. The ticket is
+    /// held (`ticket_held`, which the notifier pages) once per session, and
+    /// the worktree stays.
+    fn hold_dirty(&mut self, entry: &reap::Entry, files: usize) {
+        let prefix = format!("prog/{}/", self.slug);
+        let Some(ticket) = entry.branch.strip_prefix(&prefix) else {
+            return;
+        };
+        let Some(session) = self
+            .ended
+            .iter()
+            .find(|one| one.ticket == ticket)
+            .map(|one| one.session.clone())
+        else {
+            return;
+        };
+        let marker = self.own_dir.join("dirty-held").join(&session);
+        if self.dry_run || marker.exists() {
+            return;
+        }
+        let reason = format!(
+            "HELD dirty worktree {}: {files} files",
+            entry.path.display()
+        );
+        let line = json!({
+            "at": greenlift_programme::programme::orchestrator::now_rfc3339(),
+            "kind": "ticket_held",
+            "programme": self.slug,
+            "ticket": ticket,
+            "title": self.titles.get(ticket),
+            "event": session,
+            "reason": reason,
+        });
+        match greenlift_programme::programme::orchestrator::append_json(&self.state_dir, &line) {
+            Ok(()) => {
+                self.report.held += 1;
+                self.report.say(format!("held {ticket}: {reason}"));
+                let written = std::fs::create_dir_all(marker.parent().unwrap_or(&self.own_dir))
+                    .and_then(|()| std::fs::write(&marker, &reason));
+                if let Err(error) = written {
+                    self.warn(format!("could not record the dirty hold: {error}"));
+                }
+            }
+            // No marker: the next pass appends it again.
+            Err(error) => self.warn(format!("could not append ticket_held: {error}")),
         }
     }
 

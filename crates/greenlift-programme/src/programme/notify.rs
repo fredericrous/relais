@@ -185,8 +185,12 @@ pub fn page_of(event: &Value, now: DateTime<Utc>) -> Option<Page> {
             let programme = field("programme")?;
             let ticket = field("ticket")?;
             let title = field("title").unwrap_or_else(|| ticket.clone());
-            let mut text =
-                format!("HELD {programme}/{ticket} - {title}\nIts model run could not settle it.");
+            let mut text = match field("reason") {
+                Some(reason) => format!("HELD {programme}/{ticket} - {title}\n{reason}"),
+                None => format!(
+                    "HELD {programme}/{ticket} - {title}\nIts model run could not settle it."
+                ),
+            };
             if let Some(event) = field("event") {
                 text.push_str(&format!("\nclaude --resume {event}"));
             }

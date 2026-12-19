@@ -501,3 +501,37 @@ fn a_fold_whose_ticket_runs_or_is_claimed_is_kept() {
     kept_because(&done, "its ticket runs or is claimed");
     assert!(path.exists());
 }
+
+#[test]
+fn an_ended_tree_with_only_junk_is_cleaned_and_removed() {
+    let f = fx("lossless-junk");
+    let path = pushed_tree(&f, "t1");
+    std::fs::create_dir_all(path.join("app/__pycache__")).expect("mk");
+    std::fs::write(path.join("app/__pycache__/a.pyc"), "x").expect("pyc");
+    std::fs::create_dir_all(path.join(".venv/lib")).expect("mk");
+    std::fs::write(path.join(".venv/lib/x"), "x").expect("venv");
+    std::fs::write(path.join(".watchman-cookie-h-1-2"), "x").expect("cookie");
+    std::fs::write(path.join("AGENTS.md"), "g\n").expect("agents");
+    let done = full(&f, &["t1"], &["t1"], false, &Stub::default());
+    assert_eq!(done.removed(), 1, "{:?}", done.entries);
+    assert!(!path.exists());
+}
+
+#[test]
+fn an_ended_tree_with_a_modified_tracked_file_is_dirty_and_kept() {
+    let f = fx("lossless-held");
+    let path = pushed_tree(&f, "t1");
+    std::fs::write(path.join("a.txt"), "changed\n").expect("write");
+    std::fs::write(path.join("__pycache__x.pyc"), "x").expect("write");
+    let done = full(&f, &["t1"], &["t1"], false, &Stub::default());
+    assert!(
+        matches!(done.entries[0].verdict, Verdict::Dirty(2)),
+        "{:?}",
+        done.entries
+    );
+    assert!(done.entries[0].lines()[0].starts_with("HELD dirty worktree "));
+    assert!(path.exists());
+    // A ticket the pass did not read as ended stays an ordinary keep.
+    let done = pass(&f, &["t1"], Effects::Write, idle(), &Stub::default());
+    kept_because(&done, "dirty");
+}
