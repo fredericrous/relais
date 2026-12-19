@@ -8,7 +8,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::super::drive::LEFTOVERS_RULE;
+use super::super::leftovers::LEFTOVERS_RULE;
 use super::super::session_state::{Marker, Record};
 use super::{Argv, RegistryAnswer};
 
@@ -258,8 +258,17 @@ pub fn shell_quote(text: &str) -> String {
     }
 }
 
+/// `at` as a UTC second, `2026-12-14T09:30:00Z`: the time every watch-log
+/// line and prompt prints; the Unix seconds when `at` is out of range.
+pub fn utc_stamp(at: i64) -> String {
+    chrono::DateTime::from_timestamp(at, 0).map_or_else(
+        || at.to_string(),
+        |time| time.format("%Y-%m-%dT%H:%M:%SZ").to_string(),
+    )
+}
+
 fn when(at: i64) -> String {
-    super::resume::utc_stamp(at)
+    utc_stamp(at)
 }
 
 /// The prompt a resumed root session receives.

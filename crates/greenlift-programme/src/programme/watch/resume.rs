@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+pub use super::roots::utc_stamp;
+
 /// A driver is resumed at most once in this many seconds (t17).
 pub const RESUME_EVERY_SECS: i64 = 10 * 60;
 
@@ -328,15 +330,6 @@ impl Action {
     pub fn failed(&self) -> bool {
         matches!(self, Self::Failed { .. })
     }
-}
-
-/// `at` as a UTC second, `2026-12-14T09:30:00Z`: the time every watch-log
-/// line and prompt prints; the Unix seconds when `at` is out of range.
-pub fn utc_stamp(at: i64) -> String {
-    chrono::DateTime::from_timestamp(at, 0).map_or_else(
-        || at.to_string(),
-        |time| time.format("%Y-%m-%dT%H:%M:%SZ").to_string(),
-    )
 }
 
 /// One `actions.log` line: `<ISO 8601 UTC> <slug> <text> tickets=<a,b>`,

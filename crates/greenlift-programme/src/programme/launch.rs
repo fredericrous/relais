@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use super::drive::LEFTOVERS_RULE;
+use super::leftovers::LEFTOVERS_RULE;
 use super::plan_holder;
 
 mod claude_code;

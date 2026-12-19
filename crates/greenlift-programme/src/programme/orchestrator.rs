@@ -1,5 +1,5 @@
 //! The orchestrator's kill switch and daily spend ceiling (ticket t23); the
-//! graded budget's steps on top of it live in [`super::budget`] (t28).
+//! graded budget's steps on top of it live in `budget` (t28).
 //!
 //! Everything lives under `<state_dir>/orchestrator/`: `stop.json` (the
 //! switch), `lifted.json` (a day's lift of a tripped ceiling), `spend.json`
@@ -20,7 +20,7 @@ use greenlift_core::fsutil::write_atomic_with_mode;
 use greenlift_core::procs::LockFile;
 use serde::{Deserialize, Serialize};
 
-/// t23's name for the daily budget, in micro-USD; [`super::budget`] reads
+/// t23's name for the daily budget, in micro-USD; `budget` reads
 /// it when its own name is unset.
 pub const CEILING_ENV: &str = "RELAIS_ORCHESTRATOR_DAILY_CEILING_MICROS";
 /// USD 25 a UTC day: the budget where the spend is real.
