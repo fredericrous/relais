@@ -95,12 +95,31 @@ fn pass_with(
     stub: &Stub,
     still: &dyn Fn(&str) -> bool,
 ) -> Reaped {
+    pass_full(fx, cands, &[], false, effects, at, stub, still)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a test helper over every knob of the pass"
+)]
+fn pass_full(
+    fx: &Fx,
+    cands: &[&str],
+    ended: &[&str],
+    events_idle: bool,
+    effects: Effects,
+    at: f64,
+    stub: &Stub,
+    still: &dyn Fn(&str) -> bool,
+) -> Reaped {
     let cands = ids(cands);
     lossless(
         &Request {
             repo_dir: &fx.w.clone,
             slug: "p",
             candidates: &cands,
+            ended: &ids(ended),
+            events_idle,
             effects,
             interrupted: &|| false,
             sweep_dir: &fx.sweep,
@@ -387,4 +406,98 @@ fn a_hand_written_untracked_agents_file_is_copied_before_it_is_dropped() {
         std::fs::read_to_string(copy.path().join("AGENTS.md")).expect("kept"),
         "mine\n"
     );
+}
+
+fn full(f: &Fx, cands: &[&str], ended: &[&str], idle_events: bool, stub: &Stub) -> Reaped {
+    pass_full(
+        f,
+        cands,
+        ended,
+        idle_events,
+        Effects::Write,
+        now(),
+        stub,
+        &|_| true,
+    )
+}
+
+#[test]
+fn an_ended_ticket_is_removed_while_its_transcript_and_head_are_fresh() {
+    let f = fx("lossless-ended");
+    let path = pushed_tree(&f, "t1");
+    // `now()` is the clock: HEAD moved seconds ago, so the idle guard keeps it.
+    kept_because(
+        &full(&f, &["t1"], &[], false, &Stub::default()),
+        "HEAD moved",
+    );
+    let done = full(&f, &["t1"], &["t1"], false, &Stub::default());
+    assert_eq!(done.removed(), 1, "{:?}", done.entries);
+    assert!(!path.exists());
+}
+
+#[test]
+fn an_ended_ticket_with_a_process_inside_or_unpushed_work_is_kept() {
+    let f = fx("lossless-ended-kept");
+    let path = pushed_tree(&f, "t1");
+    let busy = Stub {
+        busy: true,
+        ..Stub::default()
+    };
+    kept_because(&full(&f, &["t1"], &["t1"], false, &busy), "in use by pid");
+    std::fs::write(path.join("b.txt"), "b\n").expect("write");
+    sh(&path, &["add", "b.txt"]);
+    sh(&path, &["commit", "-m", "b"]);
+    let done = full(&f, &["t1"], &["t1"], false, &Stub::default());
+    kept_because(&done, "not on origin/prog/p/t1");
+    assert!(path.exists());
+}
+
+fn fold_tree(f: &Fx, name: &str) -> PathBuf {
+    let path = f.w.worktree(name);
+    sh(&path, &["branch", "-m", &format!("prog/p/{name}")]);
+    path
+}
+
+#[test]
+fn a_pushed_fold_worktree_goes_once_no_event_run_lives() {
+    let f = fx("lossless-fold");
+    let path = fold_tree(&f, "t1-fold");
+    sh(&path, &["push", "origin", "HEAD:refs/heads/prog/p/t1-fold"]);
+    let live = full(&f, &[], &[], false, &Stub::default());
+    assert!(live.entries.is_empty());
+    assert!(path.exists());
+    let done = full(&f, &[], &[], true, &Stub::default());
+    assert_eq!(done.removed(), 1, "{:?}", done.entries);
+    assert!(!path.exists());
+}
+
+#[test]
+fn a_fold_worktree_with_unpushed_work_is_kept() {
+    let f = fx("lossless-fold-unpushed");
+    let path = fold_tree(&f, "t1-fold-2");
+    std::fs::write(path.join("b.txt"), "b\n").expect("write");
+    sh(&path, &["add", "b.txt"]);
+    sh(&path, &["commit", "-m", "b"]);
+    let done = full(&f, &[], &[], true, &Stub::default());
+    assert_eq!(done.removed(), 0, "{:?}", done.entries);
+    assert!(path.exists());
+}
+
+#[test]
+fn a_fold_whose_ticket_runs_or_is_claimed_is_kept() {
+    let f = fx("lossless-fold-claimed");
+    let path = fold_tree(&f, "t1-fold");
+    sh(&path, &["push", "origin", "HEAD:refs/heads/prog/p/t1-fold"]);
+    let done = pass_full(
+        &f,
+        &[],
+        &[],
+        true,
+        Effects::Write,
+        now(),
+        &Stub::default(),
+        &|id| id != "t1",
+    );
+    kept_because(&done, "its ticket runs or is claimed");
+    assert!(path.exists());
 }

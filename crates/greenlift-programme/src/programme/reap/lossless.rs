@@ -49,6 +49,12 @@ pub struct Request<'a> {
     pub slug: &'a str,
     /// Tickets with no running launch and no live claim.
     pub candidates: &'a BTreeSet<String>,
+    /// Candidates whose launch the pass read as ended: their session is over,
+    /// so the transcript and HEAD-age gates are waived (f207).
+    pub ended: &'a BTreeSet<String>,
+    /// No event run of the programme has a live process: its fold worktrees
+    /// (`prog/<slug>/<x>-fold[-n]`) are candidates, treated as ended (f207).
+    pub events_idle: bool,
     pub effects: Effects,
     pub interrupted: &'a dyn Fn() -> bool,
     /// `removed.jsonl` and `removing.jsonl`.
@@ -364,8 +370,14 @@ fn cheap_recheck(
     branch: &str,
     head: &str,
     copied: &[(PathBuf, u64, f64)],
+    over: bool,
 ) -> Option<Verdict> {
     let id = branch.rsplit('/').next().unwrap_or_default();
+    let id = if is_fold(request.slug, branch) {
+        id.rsplit_once("-fold").map_or(id, |(ticket, _)| ticket)
+    } else {
+        id
+    };
     if !(request.still_candidate)(id) {
         return Some(Verdict::Kept("claimed during the pass".into()));
     }
@@ -376,8 +388,10 @@ fn cheap_recheck(
     if let Some(verdict) = common_gates(runner, wt, &fresh) {
         return Some(verdict);
     }
-    if let Some(verdict) = head_idle(wt, request.now) {
-        return Some(verdict);
+    if !over {
+        if let Some(verdict) = head_idle(wt, request.now) {
+            return Some(verdict);
+        }
     }
     match head_of(runner, wt) {
         Ok(now) if now == head => {}
@@ -393,6 +407,46 @@ fn cheap_recheck(
     }
 }
 
+/// A programme's fold run branch: `prog/<slug>/<x>-fold` or `-fold-<n>`.
+fn is_fold(slug: &str, branch: &str) -> bool {
+    let Some(rest) = branch.strip_prefix(&format!("prog/{slug}/")) else {
+        return false;
+    };
+    let Some((_, tail)) = rest.rsplit_once("-fold") else {
+        return false;
+    };
+    tail.is_empty()
+        || tail
+            .strip_prefix('-')
+            .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// The remote-tracking base, `origin/HEAD`'s target, else `origin/main`.
+fn base_ref(runner: &dyn Runner, repo: &Path) -> String {
+    git(
+        runner,
+        repo,
+        &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+        PROBE_WALL,
+    )
+    .ok()
+    .filter(|out| out.code == 0)
+    .map(|out| out.stdout.trim().to_string())
+    .filter(|name| name.starts_with("origin/"))
+    .unwrap_or_else(|| "origin/main".into())
+}
+
+/// A fold's HEAD is also fine on the base: its PR merged and the branch went.
+fn on_base(runner: &dyn Runner, wt: &Worktree, base: &str) -> bool {
+    git(
+        runner,
+        &wt.path,
+        &["merge-base", "--is-ancestor", "HEAD", base],
+        PROBE_WALL,
+    )
+    .is_ok_and(|out| out.code == 0)
+}
+
 fn decide(
     request: &Request<'_>,
     runner: &dyn Runner,
@@ -404,18 +458,33 @@ fn decide(
     if let Some(verdict) = common_gates(runner, wt, table) {
         return verdict;
     }
-    if let Some(verdict) = session_seen(request, wt) {
-        return verdict;
+    let fold = request.events_idle && is_fold(request.slug, branch);
+    let id = branch.rsplit('/').next().unwrap_or_default();
+    if fold {
+        // The ticket a fold belongs to must not run or hold a claim.
+        let ticket = id.rsplit_once("-fold").map_or(id, |(ticket, _)| ticket);
+        if !(request.still_candidate)(ticket) {
+            return Verdict::Kept("its ticket runs or is claimed".into());
+        }
     }
-    if let Some(verdict) = head_idle(wt, request.now) {
-        return verdict;
+    let over = fold || request.ended.contains(id);
+    if !over {
+        if let Some(verdict) = session_seen(request, wt) {
+            return verdict;
+        }
+        if let Some(verdict) = head_idle(wt, request.now) {
+            return verdict;
+        }
     }
     let head = match head_of(runner, wt) {
         Ok(head) => head,
         Err(verdict) => return verdict,
     };
     if let Some(verdict) = pushed(runner, wt, branch) {
-        return verdict;
+        let merged = fold && on_base(runner, wt, &base_ref(runner, request.repo_dir));
+        if !merged {
+            return verdict;
+        }
     }
     if removals >= MAX_REMOVALS {
         return Verdict::Deferred;
@@ -436,7 +505,7 @@ fn decide(
         Ok(copied) => copied,
         Err(cause) => return Verdict::Failed(format!("copy failed: {cause}")),
     };
-    if let Some(verdict) = cheap_recheck(request, runner, wt, branch, &head, &copied) {
+    if let Some(verdict) = cheap_recheck(request, runner, wt, branch, &head, &copied, over) {
         return verdict;
     }
     drop_generated(runner, wt);
@@ -457,9 +526,9 @@ fn select(request: &Request<'_>, listed: &[Worktree]) -> Vec<(String, Worktree)>
         .skip(1)
         .filter_map(|wt| {
             let id = wt.branch.as_deref()?.strip_prefix(&prefix)?;
-            request
-                .candidates
-                .contains(id)
+            let fold = request.events_idle
+                && is_fold(request.slug, &format!("prog/{}/{id}", request.slug));
+            (fold || request.candidates.contains(id))
                 .then(|| branch_of(wt).map(|branch| (branch, wt.clone())))
                 .flatten()
         })
