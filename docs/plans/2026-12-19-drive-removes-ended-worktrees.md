@@ -37,5 +37,6 @@ they stay for the hourly sweep (follow-up).
 On real temporary repositories: an ended ticket's clean pushed worktree is
 removed in a pass whose transcript and HEAD are fresh; the same ticket not
 ended is kept; an ended one with a process inside is kept; a fold worktree is
-removed when events are idle and pushed, kept when an event run lives, and
-removed when merged to base with its remote branch gone.
+removed when events are idle and pushed, and kept when unpushed. Deferred to
+the fold (named in the ticket): the merged-to-base fold, the `worktree_removed`
+line, and a `Pending` run counting as busy.

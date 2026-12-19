@@ -455,6 +455,13 @@ fn decide(
     }
     let fold = request.events_idle && is_fold(request.slug, branch);
     let id = branch.rsplit('/').next().unwrap_or_default();
+    if fold {
+        // The ticket a fold belongs to must not run or hold a claim.
+        let ticket = id.rsplit_once("-fold").map_or(id, |(ticket, _)| ticket);
+        if !(request.still_candidate)(ticket) {
+            return Verdict::Kept("its ticket runs or is claimed".into());
+        }
+    }
     let over = fold || request.ended.contains(id);
     if !over {
         if let Some(verdict) = session_seen(request, wt) {

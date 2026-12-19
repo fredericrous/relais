@@ -75,5 +75,7 @@ Follow-ups for the fold:
 - `docs/fold-*` branches carry no programme slug, so they stay for the hourly
   sweep: widen the candidate list.
 - a test for the fold merged to base with its remote branch pruned (the code
-  path exists, `on_base`).
-- a drive-level test that the pass appends `worktree_removed`.
+  path exists, `on_base`); a squash-merged fold is not on base by sha and stays
+  for the hourly sweep.
+- a drive-level test that the pass appends `worktree_removed`, and one for a
+  `Pending` event run counting as busy (`event_run_busy`).

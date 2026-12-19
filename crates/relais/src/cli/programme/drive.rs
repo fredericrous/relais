@@ -234,6 +234,19 @@ fn alive(entry: &Entry) -> bool {
         .is_some_and(|pid| greenlift_core::procs::same_process(pid, entry.process_start.as_deref()))
 }
 
+/// Whether an event run may still be working: its process lives, or it has no
+/// end on disk and its id is in a process's argv (its pid may be unwritten),
+/// or it was recorded but not yet seen to spawn.
+fn event_run_busy(entry: &Entry, runs_dir: &Path) -> bool {
+    if alive(entry) {
+        return true;
+    }
+    let ended = record::read_exit(&record::exit_path(runs_dir, &entry.session)).is_some()
+        || std::fs::read(record::result_path(runs_dir, &entry.session))
+            .is_ok_and(|bytes| !bytes.is_empty());
+    !ended && (entry.state == RunState::Pending || record::session_in_argv(&entry.session))
+}
+
 /// What is known of an event run, from its process and its files.
 fn run_seen(entry: &Entry, runs_dir: &Path) -> RunSeen {
     if alive(entry) {
@@ -989,7 +1002,12 @@ impl Pass<'_> {
             .filter(|id| candidates.contains(id))
             .collect();
         // Fold runs make their own worktrees; with none alive they are over.
-        let events_idle = !self.events.events.values().any(alive);
+        let runs_dir = self.own_dir.join("runs");
+        let events_idle = !self
+            .events
+            .events
+            .values()
+            .any(|entry| event_run_busy(entry, &runs_dir));
         let Some(sweep_dir) = reap::default_sweep_dir() else {
             return;
         };
