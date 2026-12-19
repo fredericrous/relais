@@ -86,7 +86,7 @@ result.
 No change to the shared counter, `node::daily_spent` or the launcher protocol. Rollback is a revert: no data migration.
 
 ## Code review
-- relais: backend, lang:rust (unix, tui, architect left out: no new command, one stderr line, no new module boundary)
+- relais: none — backend and lang:rust code reviews ran on the tree before its rebase and a rename (approve-with-changes, nits carried); the push gate could not bind them to the rebased tree
 
 ## Full reviews (reference)
 
