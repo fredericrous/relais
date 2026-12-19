@@ -61,21 +61,25 @@ use self::programme::{
     drive_command as programme_drive_command, follow_command as programme_follow_command,
     follow_resumed_command as programme_follow_resumed_command,
     frontier_command as programme_frontier_command, graph_command as programme_graph_command,
-    launch_command as programme_launch_command, launches_command as programme_launches_command,
-    list_command as programme_list_command, new_ticket_command as programme_new_ticket_command, next_command as programme_next_command,
+    ids_command as programme_ids_command, launch_command as programme_launch_command,
+    launches_command as programme_launches_command, list_command as programme_list_command,
+    new_ticket_command as programme_new_ticket_command, next_command as programme_next_command,
     next_id_command as programme_next_id_command, notify_command as programme_notify_command,
     reap_command as programme_reap_command, rearm_command as programme_rearm_command,
     reclaim_command as programme_reclaim_command, relaunch_command as programme_relaunch_command,
-    release_command as programme_release_command, replay_command as programme_replay_command,
-    session_command as programme_session_command, show_command as programme_show_command,
-    tick_command as programme_tick_command, unbump_command as programme_unbump_command,
-    wait_command as programme_wait_command, watch_command as programme_watch_command, AskedFor,
-    BumpArgs as ProgrammeBumpArgs, Caller as ProgrammeNotifyCaller,
-    DriveArgs as ProgrammeDriveArgs, Fetch, Format, GraphArgs as ProgrammeGraphArgs,
-    LaunchArgs as ProgrammeLaunchArgs, LaunchesArgs as ProgrammeLaunchesArgs, Listing, NewTicketArgs as ProgrammeNewTicketArgs,
-    NotifyArgs as ProgrammeNotifyArgs, ReapArgs as ProgrammeReapArgs,
-    RearmArgs as ProgrammeRearmArgs, ReclaimArgs as ProgrammeReclaimArgs,
-    RelaunchArgs as ProgrammeRelaunchArgs, ReplayArgs as ProgrammeReplayArgs,
+    release_command as programme_release_command,
+    rename_ticket_command as programme_rename_ticket_command,
+    replay_command as programme_replay_command, session_command as programme_session_command,
+    show_command as programme_show_command, tick_command as programme_tick_command,
+    unbump_command as programme_unbump_command, wait_command as programme_wait_command,
+    watch_command as programme_watch_command, AskedFor, BumpArgs as ProgrammeBumpArgs,
+    Caller as ProgrammeNotifyCaller, DriveArgs as ProgrammeDriveArgs, Fetch, Format,
+    GraphArgs as ProgrammeGraphArgs, IdsArgs as ProgrammeIdsArgs,
+    LaunchArgs as ProgrammeLaunchArgs, LaunchesArgs as ProgrammeLaunchesArgs, Listing,
+    NewTicketArgs as ProgrammeNewTicketArgs, NotifyArgs as ProgrammeNotifyArgs,
+    ReapArgs as ProgrammeReapArgs, RearmArgs as ProgrammeRearmArgs,
+    ReclaimArgs as ProgrammeReclaimArgs, RelaunchArgs as ProgrammeRelaunchArgs,
+    RenameTicketArgs as ProgrammeRenameTicketArgs, ReplayArgs as ProgrammeReplayArgs,
     TickArgs as ProgrammeTickArgs, WatchArgs as ProgrammeWatchArgs,
 };
 use self::protocol::{announce_unstarted, open_protocol};
@@ -786,6 +790,58 @@ pub(crate) enum ProgrammeCommand {
         /// `RELAIS_REMOTE`, then `origin`)
         #[arg(long)]
         remote: Option<String>,
+    },
+    /// Give a ticket a fresh reserved id and move its file
+    ///
+    /// `<ticket>` is a full stem or a bare word pair. Reserves a new pair as
+    /// `new-ticket` does, `git mv`s the file, and rewrites the `blocked_by`
+    /// entries, the `map.md` mentions and the exact `ticket: <repo>:<slug>/<stem>`
+    /// plan keys under docs/plans of this checkout that name the old stem.
+    /// Stdout is `<old stem>`, a tab and `<new stem>`. When a
+    /// `prog/<slug>/<old stem>` branch exists, stderr gives the commands that
+    /// move its work to a new branch and a replacement pull request; remote
+    /// branches and pull requests are never changed. Exit 0; 1 the forge
+    /// refused; 24 no such ticket; 23 the forge cannot be reached.
+    RenameTicket {
+        /// The programme's slug (or a path ending docs/programmes/<slug>)
+        #[arg(value_parser = programme_slug)]
+        slug: String,
+        /// The ticket: its full stem or its bare `<adjective>-<noun>`
+        ticket: String,
+        /// The ticket's new name (default: keep the name in its file name)
+        #[arg(long)]
+        name: Option<String>,
+        /// A directory inside the map's repository (default: the current one)
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// The git remote that holds the id reservations (default:
+        /// `RELAIS_REMOTE`, then `origin`)
+        #[arg(long)]
+        remote: Option<String>,
+    },
+    /// The ids the forge holds for a programme, read-only
+    ///
+    /// One tab-separated line per reserved id: pair, stem, date, session and
+    /// a state: `on main`, `on branch <b>`, `reserved`, or `expired` (7 days
+    /// old, on no branch; the id is still never handed out again). A header
+    /// line only on a terminal. Exit 23 when the remote cannot be read.
+    Ids {
+        /// The programme's slug (or a path ending docs/programmes/<slug>)
+        #[arg(value_parser = programme_slug)]
+        slug: String,
+        /// A directory inside the map's repository (default: the current one)
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// The git remote that holds the id reservations (default:
+        /// `RELAIS_REMOTE`, then `origin`)
+        #[arg(long)]
+        remote: Option<String>,
+        /// Machine-readable output: one JSON array of records
+        #[arg(long)]
+        json: bool,
+        /// End each record with NUL instead of a newline
+        #[arg(short = 'z', long = "null")]
+        null: bool,
     },
     /// Take a ticket for this session as `work`; exit 3 when another live
     /// session holds it as `work`
@@ -2574,6 +2630,32 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 blocked_by: &blocked_by,
                 dir: dir.as_deref(),
                 remote: remote.as_deref(),
+            }),
+            ProgrammeCommand::RenameTicket {
+                slug,
+                ticket,
+                name,
+                dir,
+                remote,
+            } => programme_rename_ticket_command(&ProgrammeRenameTicketArgs {
+                slug: &slug,
+                ticket: &ticket,
+                name: name.as_deref(),
+                dir: dir.as_deref(),
+                remote: remote.as_deref(),
+            }),
+            ProgrammeCommand::Ids {
+                slug,
+                dir,
+                remote,
+                json,
+                null,
+            } => programme_ids_command(&ProgrammeIdsArgs {
+                slug: &slug,
+                dir: dir.as_deref(),
+                remote: remote.as_deref(),
+                format: Format::from_json_flag(json),
+                nul_records: null,
             }),
             ProgrammeCommand::Claim {
                 slug,

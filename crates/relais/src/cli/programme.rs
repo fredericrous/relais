@@ -15,6 +15,7 @@ use greenlift_programme::programme::claim;
 use greenlift_programme::programme::frontier::{
     due_mark, format_age, is_overdue, is_ready, order_frontier,
 };
+use greenlift_programme::programme::ids;
 use greenlift_programme::programme::load::{
     self, main_checkout, Found, Programme, ProgrammeError, Source,
 };
@@ -36,28 +37,32 @@ mod graph;
 mod launch;
 mod launches;
 mod list;
-mod next_id;
 mod new_ticket;
+mod next_id;
 mod notify;
 mod reap;
 mod rearm;
 mod reclaim;
 mod relaunch;
+mod rename_ticket;
 mod replay;
+mod reservations;
 pub(crate) use bump::{bump_command, bumps_command, unbump_command, BumpArgs};
 pub(crate) use capacity::{capacity_command, AskedFor};
 pub(crate) use drive::{drive_command, driving, tick_command, DriveArgs, TickArgs};
 pub(crate) use follow::{close_pane_command, follow_command, follow_resumed_command};
 pub(crate) use graph::{graph_command, GraphArgs};
 pub(crate) use launch::{launch_command, LaunchArgs};
-pub(crate) use next_id::next_id_command;
 pub(crate) use new_ticket::{new_ticket_command, NewTicketArgs};
+pub(crate) use next_id::next_id_command;
 pub(crate) use notify::{notify_command, Caller, NotifyArgs};
 pub(crate) use reap::{reap_command, ReapArgs};
 pub(crate) use rearm::{rearm_command, RearmArgs};
 pub(crate) use reclaim::{reclaim_command, ReclaimArgs};
 pub(crate) use relaunch::{relaunch_command, RelaunchArgs};
+pub(crate) use rename_ticket::{rename_ticket_command, RenameTicketArgs};
 pub(crate) use replay::{replay_command, ReplayArgs};
+pub(crate) use reservations::{ids_command, IdsArgs};
 mod watch;
 pub(crate) use launches::{launches_command, wait_command, LaunchesArgs};
 pub(crate) use watch::{watch_command, WatchArgs};
@@ -661,6 +666,63 @@ fn fit_line(head: &str, text: &str) -> String {
     format!("{kept}...")
 }
 
+/// The id checks of `check`: each word-id ticket against its reservation
+/// ref, and with `with_ref` each ticket the branch added against the ref it
+/// was reserved under. Fetches the slug's refs first unless `fetch` says
+/// not to; a fetch that fails leaves them unverified.
+fn id_allocation_warnings(
+    gate: &greenlift_programme::programme::gitgate::Gate,
+    dir: &Path,
+    fetch: Fetch,
+    with_ref: Option<&str>,
+) -> Result<analysis::IdAllocation, CliError> {
+    let located = load::locate(gate, dir).map_err(programme_error)?;
+    let own = load::branch_ticket_ids(&located.checkout, &located.slug).map_err(programme_error)?;
+    let remote = "origin";
+    let fetched = match fetch {
+        Fetch::Origin if ids::remote_exists(&located.checkout, remote) => {
+            match ids::fetch_reservations(&located.checkout, remote, &located.slug) {
+                Ok(()) => true,
+                Err(cause) => {
+                    eprintln!("relais: warning: cannot fetch the id refs of {remote}: {cause}");
+                    false
+                }
+            }
+        }
+        Fetch::Origin | Fetch::LastFetch => false,
+    };
+    let reservations =
+        ids::read_reservations(&located.checkout, &located.slug).map_err(|cause| {
+            CliError::Operational {
+                operation: "programme check: reading the id refs",
+                cause: cause.into(),
+            }
+        })?;
+    let added = match with_ref {
+        Some(rev) => {
+            let base = load::merge_base(gate, &located.checkout, rev).map_err(programme_error)?;
+            let on_base = load::ticket_stems_at(gate, &located.checkout, &located.slug, &base)
+                .map_err(programme_error)?;
+            let on_ref = load::ticket_stems_at(gate, &located.checkout, &located.slug, rev)
+                .map_err(programme_error)?;
+            Some(
+                own.iter()
+                    .filter(|stem| !on_base.contains(*stem) && !on_ref.contains(*stem))
+                    .cloned()
+                    .collect::<BTreeSet<String>>(),
+            )
+        }
+        None => None,
+    };
+    Ok(analysis::id_allocation(
+        &located.slug,
+        &own,
+        added.as_ref(),
+        &reservations,
+        fetched,
+    ))
+}
+
 // holds-until: 2027-03-01 — the programme command surface is split into a module per command once the fleet-orchestrator tickets settle
 pub(crate) fn check_command(
     dir: &Path,
@@ -728,7 +790,16 @@ pub(crate) fn check_command(
     if !problems.is_empty() {
         eprintln!("{} problems", problems.len());
     }
-    let warnings = analysis::warnings(&programme.map, &programme.tickets);
+    let mut warnings = analysis::warnings(&programme.map, &programme.tickets);
+    // Report-only until the CI job turns the id checks on: they print as
+    // warnings and leave the exit code alone.
+    let allocation = id_allocation_warnings(gate, dir, fetch, with_ref)?;
+    if allocation.unverified {
+        eprintln!(
+            "unverified: id refs not fetched; run git fetch origin '+refs/programmes/ids/*:refs/programmes/ids/*'"
+        );
+    }
+    warnings.extend(allocation.problems);
     for warning in &warnings {
         eprintln!(
             "{}:{}: {tag}warning: {}",
@@ -1427,6 +1498,51 @@ fn programme_state(
     Ok((state, ticket_repos, programme.map, paused))
 }
 
+/// What a verb says when a bare word pair names no single ticket.
+pub(crate) fn unresolved_message(slug: &str, pair: &str, unresolved: &load::Unresolved) -> String {
+    match unresolved {
+        load::Unresolved::NoMatch => {
+            format!("no ticket {pair} in {slug}; list them with: relais programme ids {slug}")
+        }
+        load::Unresolved::Ambiguous(stems) => format!(
+            "{pair} names {} tickets in {slug}; use one full stem:\n{}",
+            stems.len(),
+            stems.join("\n")
+        ),
+    }
+}
+
+/// `id` as a ticket stem of the map: a full stem unchanged, a bare word pair
+/// resolved to the one ticket it starts. A pair that names none, or several,
+/// is reported on stderr and ends the verb with [`CliOutcome::NoSuchTicket`].
+pub(crate) fn resolve_ticket_id<'a>(
+    slug: &str,
+    id: &str,
+    stems: impl IntoIterator<Item = &'a str>,
+) -> Result<String, CliOutcome> {
+    load::resolve_ticket(id, stems).map_err(|unresolved| {
+        eprintln!("relais: {}", unresolved_message(slug, id, &unresolved));
+        CliOutcome::NoSuchTicket
+    })
+}
+
+/// [`resolve_ticket_id`] against every ticket of `state`, open or closed.
+pub(crate) fn resolve_in_state(
+    state: &claim::ProgrammeState,
+    slug: &str,
+    id: &str,
+) -> Result<String, CliOutcome> {
+    resolve_ticket_id(
+        slug,
+        id,
+        state
+            .open
+            .keys()
+            .map(String::as_str)
+            .chain(state.closed.iter().map(String::as_str)),
+    )
+}
+
 /// The programme `slug` of the repository `dir` is inside (default: the
 /// current directory), as the claim commands read it.
 fn claim_target(
@@ -1491,6 +1607,11 @@ pub(crate) fn claim_command(
         paused,
         source,
     } = claim_target(gate, slug, dir, &store, now)?;
+    let id = match resolve_in_state(&state, slug, id) {
+        Ok(stem) => stem,
+        Err(outcome) => return Ok(outcome),
+    };
+    let id = id.as_str();
     if let Some(refusal) = map.claim_refusal() {
         eprintln!(
             "{}",
@@ -2183,6 +2304,11 @@ pub(crate) fn release_command(
     let store = claim_store()?;
     let now = now_unix();
     let Loaded { state, .. } = claim_target(gate, slug, dir, &store, now)?;
+    let id = match resolve_in_state(&state, slug, id) {
+        Ok(stem) => stem,
+        Err(outcome) => return Ok(outcome),
+    };
+    let id = id.as_str();
     let repo = &state.repo;
     let retry = format!("relais programme release {slug} {id}{}", dir_argument(dir));
     let released = store

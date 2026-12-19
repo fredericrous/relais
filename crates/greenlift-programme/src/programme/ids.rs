@@ -6,6 +6,7 @@
 //! The calculations ([`draw_pair`], [`record_message`], [`classify`]) are pure;
 //! [`reserve`] is the one action and takes its generators as arguments.
 
+use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -158,6 +159,96 @@ fn first_line(stderr: &str) -> String {
         .map_or_else(|| "cannot reach the remote".to_string(), str::to_string)
 }
 
+/// A reservation read back from its ref.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reservation {
+    pub pair: String,
+    pub stem: String,
+    pub name: String,
+    pub session: String,
+    pub date: String,
+}
+
+/// Separators of the listing [`LISTING_FORMAT`] asks `git for-each-ref` for.
+const FIELD: char = '\u{1f}';
+const RECORD: char = '\u{1e}';
+
+/// The `for-each-ref --format` that [`parse_reservations`] reads.
+pub const LISTING_FORMAT: &str = "%(refname)%1f%(contents)%1e";
+
+/// The reservations in `listing`, one per ref of `slug`, ordered by pair. A
+/// ref outside `refs/programmes/ids/<slug>/` is skipped.
+pub fn parse_reservations(listing: &str, slug: &str) -> Vec<Reservation> {
+    let prefix = format!("{REF_PREFIX}/{slug}/");
+    let mut found: Vec<Reservation> = listing
+        .split(RECORD)
+        .filter_map(|record| {
+            let (reference, contents) = record.trim_start().split_once(FIELD)?;
+            let pair = reference.trim().strip_prefix(prefix.as_str())?;
+            let field = |key: &str| {
+                contents
+                    .lines()
+                    .find_map(|line| line.strip_prefix(key)?.strip_prefix(": "))
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string()
+            };
+            Some(Reservation {
+                pair: pair.to_string(),
+                stem: field("stem"),
+                name: field("name"),
+                session: field("session"),
+                date: field("date"),
+            })
+        })
+        .collect();
+    found.sort_by(|a, b| a.pair.cmp(&b.pair));
+    found
+}
+
+/// Days after which a reservation that reached no branch counts as expired.
+pub const EXPIRY_DAYS: i64 = 7;
+
+/// Where a reserved id stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IdState {
+    /// Its stem is a ticket on the remote's default branch.
+    OnMain,
+    /// Its stem is a ticket on this remote branch.
+    OnBranch(String),
+    /// Reserved, not yet on any branch, and younger than [`EXPIRY_DAYS`].
+    Reserved,
+    /// [`EXPIRY_DAYS`] old or more, and on no branch. The id is still never
+    /// handed out again: its ref exists.
+    Expired,
+}
+
+impl IdState {
+    /// The state as the word `ids` prints.
+    pub fn label(&self) -> String {
+        match self {
+            Self::OnMain => "on main".to_string(),
+            Self::OnBranch(branch) => format!("on branch {branch}"),
+            Self::Reserved => "reserved".to_string(),
+            Self::Expired => "expired".to_string(),
+        }
+    }
+}
+
+/// The state of a reservation `age_days` old (`None` when its date does not
+/// read), whose stem is `on_main` or on `branch`.
+pub fn id_state(age_days: Option<i64>, on_main: bool, branch: Option<&str>) -> IdState {
+    if on_main {
+        IdState::OnMain
+    } else if let Some(branch) = branch {
+        IdState::OnBranch(branch.to_string())
+    } else if age_days.is_some_and(|days| days >= EXPIRY_DAYS) {
+        IdState::Expired
+    } else {
+        IdState::Reserved
+    }
+}
+
 /// Why [`reserve`] did not hand out a pair.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Failure {
@@ -287,24 +378,35 @@ fn read_all<R: Read + Send + 'static>(pipe: Option<R>) -> std::thread::JoinHandl
     })
 }
 
-fn push_create(repo: &Path, remote: &str, commit: &str, reference: &str) -> Push {
+/// What a bounded git process printed.
+struct Finished {
+    success: bool,
+    stdout: String,
+    stderr: String,
+}
+
+/// A git command that talks to a remote without ever prompting: `args` run
+/// in `repo` under `LC_ALL=C`, no terminal prompt, ssh in batch mode.
+fn network_git(repo: &Path, args: &[&str]) -> Command {
     let ambient = std::env::var("GIT_SSH_COMMAND").ok();
     let mut command: Command = git_command(repo);
     command
-        .args(["push", "--porcelain"])
-        .arg(format!("--force-with-lease={reference}:"))
-        .arg(remote)
-        .arg(format!("{commit}:{reference}"))
+        .args(args)
         .env("LC_ALL", "C")
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_SSH_COMMAND", ssh_command(ambient.as_deref()))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = match command.spawn() {
-        Ok(child) => child,
-        Err(error) => return Push::Unreachable(format!("cannot run git: {error}")),
-    };
+    command
+}
+
+/// Runs `command` for at most [`PUSH_DEADLINE`]. `Err` is why it could not
+/// run or be waited for, `Ok(None)` that it timed out and was killed.
+fn run_bounded(mut command: Command) -> Result<Option<Finished>, String> {
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("cannot run git: {error}"))?;
     let out = read_all(child.stdout.take());
     let err = read_all(child.stderr.take());
     let deadline = Instant::now() + PUSH_DEADLINE;
@@ -317,15 +419,161 @@ fn push_create(repo: &Path, remote: &str, commit: &str, reference: &str) -> Push
                 break None;
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(20)),
-            Err(error) => return Push::Unreachable(format!("waiting for git failed: {error}")),
+            Err(error) => return Err(format!("waiting for git failed: {error}")),
         }
     };
     let stdout = out.join().unwrap_or_default();
     let stderr = err.join().unwrap_or_default();
-    match status {
-        None => Push::Unreachable("git push timed out".to_string()),
-        Some(status) => classify(&stdout, &stderr, reference, status.success()),
+    Ok(status.map(|status| Finished {
+        success: status.success(),
+        stdout,
+        stderr,
+    }))
+}
+
+fn push_create(repo: &Path, remote: &str, commit: &str, reference: &str) -> Push {
+    let lease = format!("--force-with-lease={reference}:");
+    let refspec = format!("{commit}:{reference}");
+    let command = network_git(repo, &["push", "--porcelain", &lease, remote, &refspec]);
+    match run_bounded(command) {
+        Err(cause) => Push::Unreachable(cause),
+        Ok(None) => Push::Unreachable("git push timed out".to_string()),
+        Ok(Some(done)) => classify(&done.stdout, &done.stderr, reference, done.success),
     }
+}
+
+/// Fetches every reservation of `slug` from `remote` into the same ref names
+/// here, so [`read_reservations`] and `programme check` see them. `Err` is
+/// git's reason, or that the remote could not be reached.
+pub fn fetch_reservations(repo: &Path, remote: &str, slug: &str) -> Result<(), String> {
+    let refspec = format!("+{REF_PREFIX}/{slug}/*:{REF_PREFIX}/{slug}/*");
+    let command = network_git(repo, &["fetch", "--quiet", remote, &refspec]);
+    match run_bounded(command)? {
+        None => Err("git fetch timed out".to_string()),
+        Some(done) if done.success => Ok(()),
+        Some(done) => Err(first_line(&done.stderr)),
+    }
+}
+
+/// Fetches `remote`'s branches into its remote-tracking refs.
+pub fn fetch_branches(repo: &Path, remote: &str) -> Result<(), String> {
+    let command = network_git(repo, &["fetch", "--quiet", remote]);
+    match run_bounded(command)? {
+        None => Err("git fetch timed out".to_string()),
+        Some(done) if done.success => Ok(()),
+        Some(done) => Err(first_line(&done.stderr)),
+    }
+}
+
+/// Whether `repo` has a remote named `remote`.
+pub fn remote_exists(repo: &Path, remote: &str) -> bool {
+    git_output(repo, &["remote", "get-url", remote]).is_ok()
+}
+
+fn git_output(repo: &Path, args: &[&str]) -> Result<String, String> {
+    let output = git_command(repo)
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| format!("cannot run git: {error}"))?;
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    } else {
+        Err(first_line(&String::from_utf8_lossy(&output.stderr)))
+    }
+}
+
+/// The reservations of `slug` among the refs held here, ordered by pair.
+pub fn read_reservations(repo: &Path, slug: &str) -> Result<Vec<Reservation>, String> {
+    let format = format!("--format={LISTING_FORMAT}");
+    let listing = git_output(
+        repo,
+        &["for-each-ref", &format, &format!("{REF_PREFIX}/{slug}/")],
+    )?;
+    Ok(parse_reservations(&listing, slug))
+}
+
+/// The ticket stems of `slug` on `remote`'s default branch as last fetched:
+/// `<remote>/HEAD`, else `<remote>/main`, else `<remote>/master`.
+pub fn stems_on_default_branch(repo: &Path, remote: &str, slug: &str) -> BTreeSet<String> {
+    let head = git_output(
+        repo,
+        &[
+            "symbolic-ref",
+            "-q",
+            "--short",
+            &format!("refs/remotes/{remote}/HEAD"),
+        ],
+    )
+    .ok()
+    .map(|name| name.trim().to_string());
+    let candidates = head
+        .into_iter()
+        .chain([format!("{remote}/main"), format!("{remote}/master")]);
+    let relative = format!("docs/programmes/{slug}/");
+    for candidate in candidates {
+        let Ok(listing) = git_output(
+            repo,
+            &[
+                "ls-tree",
+                "--name-only",
+                "--full-name",
+                &format!("refs/remotes/{candidate}"),
+                &relative,
+            ],
+        ) else {
+            continue;
+        };
+        return listing
+            .lines()
+            .filter_map(|path| path.strip_prefix(relative.as_str()))
+            .filter_map(|name| name.strip_suffix(".md"))
+            .map(str::to_string)
+            .collect();
+    }
+    BTreeSet::new()
+}
+
+/// A branch of `remote` whose history touched `<stem>.md` of `slug`, by name
+/// without the remote's prefix: the first in name order.
+pub fn branch_holding(repo: &Path, remote: &str, slug: &str, stem: &str) -> Option<String> {
+    let path = format!("docs/programmes/{slug}/{stem}.md");
+    let touched = git_output(
+        repo,
+        &[
+            "log",
+            &format!("--remotes={remote}"),
+            "-1",
+            "--format=%H",
+            "--",
+            &path,
+        ],
+    )
+    .ok()?;
+    let commit = touched.trim();
+    if commit.is_empty() {
+        return None;
+    }
+    let containing = git_output(
+        repo,
+        &[
+            "branch",
+            "-r",
+            "--format=%(refname:short)",
+            "--contains",
+            commit,
+        ],
+    )
+    .ok()?;
+    let prefix = format!("{remote}/");
+    let mut branches: Vec<&str> = containing
+        .lines()
+        .map(str::trim)
+        .filter_map(|name| name.strip_prefix(prefix.as_str()))
+        .filter(|name| *name != "HEAD")
+        .collect();
+    branches.sort_unstable();
+    branches.first().map(|name| (*name).to_string())
 }
 
 #[cfg(test)]
@@ -432,5 +680,33 @@ mod tests {
             ssh_command(Some("ssh -o BatchMode=yes")),
             "ssh -o BatchMode=yes -o ConnectTimeout=15"
         );
+    }
+
+    #[test]
+    fn a_listing_reads_back_each_reservation_of_the_slug() {
+        let listing = format!(
+            "refs/programmes/ids/demo/amber-otter{f}reserve amber-otter-x\n\nslug: demo\nstem: amber-otter-x\nname: X y\nsession: s1\ndate: 2026-12-18\nnonce: 00\n{r}\nrefs/programmes/ids/other/bold-fox{f}stem: bold-fox-z\n{r}",
+            f = FIELD,
+            r = RECORD
+        );
+        assert_eq!(
+            parse_reservations(&listing, "demo"),
+            vec![Reservation {
+                pair: "amber-otter".into(),
+                stem: "amber-otter-x".into(),
+                name: "X y".into(),
+                session: "s1".into(),
+                date: "2026-12-18".into(),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_state_is_main_then_branch_then_age() {
+        assert_eq!(id_state(Some(30), true, Some("b")), IdState::OnMain);
+        assert_eq!(id_state(Some(30), false, Some("b")).label(), "on branch b");
+        assert_eq!(id_state(Some(6), false, None), IdState::Reserved);
+        assert_eq!(id_state(Some(7), false, None), IdState::Expired);
+        assert_eq!(id_state(None, false, None), IdState::Reserved);
     }
 }

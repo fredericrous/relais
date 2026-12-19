@@ -36,6 +36,7 @@
 //! | 22 | `Parked` | `programme next`: no ticket is eligible (in the `--from` programme, when given; exit 2 is kept only when `--from` names a map with invalid front matter; another invalid map is reported on stderr and marks the ready-elsewhere list partial); stdout says `parked: next due <date>` or `parked: nothing due` (`parked: paused` when `--from` names a paused programme), then any `ready elsewhere: <repo>:<slug> (<n> ready)` lines |
 //! | 3, 10, 11, 75 | `WaitUnknown`, `WaitBad`, `WaitBlocked`, `WaitPending` | a wait verb's own codes (ADR-0114): `programme wait` ends 3 for a ticket with no launch record, 10 for a HELD report, 11 for a session that ended with no report or whose launch stayed unreadable after one read, 75 when the cap ended the wait with the session still running (the last stderr line is then `rerun: <command>`) |
 //! | 23 | `ForgeUnreachable` | `programme new-ticket`: the forge holding the id reservations cannot be reached; no id was reserved and nothing was written, and stderr gives a command that queues the ticket in the inbox |
+//! | 24 | `NoSuchTicket` | a programme verb was given a ticket id (a full stem or a bare word pair) that names no ticket, or more than one, in the map; stderr says how to list them |
 //! | 130 | `Sigint` | `programme drive`, `tick` and `programme wait`: `SIGINT` arrived; the step under way finished, claims with no session were released and nothing new started |
 //! | 143 | `Sigterm` | the same for `SIGTERM` |
 //!
@@ -128,6 +129,9 @@ pub(crate) enum CliOutcome {
     /// `programme new-ticket`: the forge cannot be reached, so no id was
     /// reserved and nothing was written.
     ForgeUnreachable,
+    /// A programme verb was given a ticket id that names no ticket, or more
+    /// than one, in the map.
+    NoSuchTicket,
     /// `programme drive`: stopped by `SIGINT` after finishing its step.
     Sigint,
     /// The same for `SIGTERM`.
@@ -170,6 +174,7 @@ pub(crate) const fn exit_code(outcome: &CliOutcome) -> i32 {
         CliOutcome::WaitBlocked => 11,
         CliOutcome::WaitPending => 75,
         CliOutcome::ForgeUnreachable => 23,
+        CliOutcome::NoSuchTicket => 24,
         CliOutcome::Sigint => 130,
         CliOutcome::Sigterm => 143,
         CliOutcome::Sighup => 129,

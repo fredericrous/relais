@@ -326,3 +326,487 @@ fn the_remote_comes_from_the_flag_then_the_environment() {
     let env = world.new_ticket_with("2", &["--name", "By env"], &[("RELAIS_REMOTE", "forge")]);
     assert_eq!(env.status.code(), Some(0), "{}", text(&env.stderr));
 }
+
+const TICKET: &str = "+++\ntype = \"task\"\nmode = \"afk\"\nstatus = \"open\"\nblocked_by = []\nrepos = [\"alpha\"]\n+++\n# A ticket\n\n## Question\n\n";
+
+impl World {
+    fn relais(&self, args: &[&str], env: &[(&str, &str)]) -> Output {
+        let mut command = common::relais(BIN);
+        command
+            .env("RELAIS_STATE_DIR", self.root.join("state"))
+            .env("RELAIS_SESSION_ID", "test-session")
+            .env("GIT_CONFIG_GLOBAL", self.root.join("gitconfig"))
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .args(["programme"])
+            .args(args);
+        for (key, value) in env {
+            command.env(key, value);
+        }
+        command.output().expect("relais runs")
+    }
+
+    fn programme_dir(&self) -> PathBuf {
+        self.repo().join("docs/programmes/demo")
+    }
+
+    fn check(&self, extra: &[&str]) -> Output {
+        let dir = self.programme_dir();
+        let mut args = vec!["check"];
+        args.extend_from_slice(extra);
+        args.push(dir.to_str().expect("utf8"));
+        self.relais(&args, &[])
+    }
+
+    fn write_ticket(&self, stem: &str) {
+        std::fs::write(self.programme_dir().join(format!("{stem}.md")), TICKET).expect("ticket");
+    }
+
+    /// A reservation ref as `new-ticket` would leave it, with `date`.
+    fn reserve_by_hand(&self, pair: &str, stem: &str, date: &str) {
+        let repo = self.repo();
+        let tree = git(&repo, &["mktree"]);
+        let message = format!(
+            "reserve {stem}\n\nslug: demo\nstem: {stem}\nname: By hand\nsession: hand\ndate: {date}\nnonce: 0000000000000001\n"
+        );
+        let commit = git(&repo, &["commit-tree", tree.trim(), "-m", &message]);
+        git(
+            &repo,
+            &[
+                "push",
+                "origin",
+                &format!("{}:refs/programmes/ids/demo/{pair}", commit.trim()),
+            ],
+        );
+    }
+
+    fn commit_all(&self, message: &str) {
+        git(&self.repo(), &["add", "."]);
+        git(&self.repo(), &["commit", "-q", "-m", message]);
+    }
+
+    fn push_main(&self) {
+        git(
+            &self.repo(),
+            &["push", "-q", "origin", "HEAD:refs/heads/main"],
+        );
+        git(&self.repo(), &["fetch", "-q", "origin"]);
+    }
+}
+
+fn stem_of(out: &Output) -> String {
+    let stdout = text(&out.stdout);
+    let (_, path) = stdout.trim_end().split_once('\t').expect("pair and path");
+    Path::new(path)
+        .file_stem()
+        .expect("stem")
+        .to_string_lossy()
+        .into_owned()
+}
+
+#[test]
+fn a_bare_pair_names_the_ticket_in_claim_and_release_and_an_unknown_pair_exits_24() {
+    let world = World::new("resolve", MAP);
+    let made = world.new_ticket("21", &["--name", "Resolve me"]);
+    assert_eq!(made.status.code(), Some(0), "{}", text(&made.stderr));
+    let (pair, stem) = (pair_of(&made), stem_of(&made));
+    let dir = world.repo();
+    let dir = dir.to_str().expect("utf8");
+    let drive = [("RELAIS_DRIVE_PASS", "1")];
+    let by_pair = world.relais(
+        &["claim", "demo", &pair, "--dir", dir, "--session", "s1"],
+        &drive,
+    );
+    assert_eq!(by_pair.status.code(), Some(0), "{}", text(&by_pair.stderr));
+    assert!(
+        text(&by_pair.stderr).contains(&stem),
+        "{}",
+        text(&by_pair.stderr)
+    );
+    let released = world.relais(
+        &["release", "demo", &pair, "--dir", dir, "--session", "s1"],
+        &[],
+    );
+    assert_eq!(
+        released.status.code(),
+        Some(0),
+        "{}",
+        text(&released.stderr)
+    );
+    assert!(text(&released.stderr).contains(&stem));
+    let by_stem = world.relais(
+        &["claim", "demo", &stem, "--dir", dir, "--session", "s1"],
+        &drive,
+    );
+    assert_eq!(by_stem.status.code(), Some(0), "{}", text(&by_stem.stderr));
+    let unknown = world.relais(
+        &[
+            "claim",
+            "demo",
+            "bold-otter",
+            "--dir",
+            dir,
+            "--session",
+            "s1",
+        ],
+        &drive,
+    );
+    assert_eq!(unknown.status.code(), Some(24), "{}", text(&unknown.stderr));
+    assert!(text(&unknown.stderr)
+        .contains("no ticket bold-otter in demo; list them with: relais programme ids demo"));
+    let wait = world.relais(&["wait", "demo", "bold-otter", "--dir", dir], &[]);
+    assert_eq!(wait.status.code(), Some(24));
+    let launch = world.relais(
+        &[
+            "launch",
+            "demo",
+            "bold-otter",
+            "--dir",
+            dir,
+            "--driver",
+            "s1",
+        ],
+        &[],
+    );
+    assert_eq!(launch.status.code(), Some(24), "{}", text(&launch.stderr));
+}
+
+#[test]
+fn a_pair_that_starts_two_files_lists_each_stem_and_exits_24() {
+    let world = World::new("ambiguous", MAP);
+    world.write_ticket("amber-otter-one");
+    world.write_ticket("amber-otter-two");
+    let dir = world.repo();
+    let out = world.relais(
+        &[
+            "release",
+            "demo",
+            "amber-otter",
+            "--dir",
+            dir.to_str().expect("utf8"),
+            "--session",
+            "s",
+        ],
+        &[],
+    );
+    assert_eq!(out.status.code(), Some(24), "{}", text(&out.stderr));
+    let stderr = text(&out.stderr);
+    assert!(
+        stderr.lines().any(|line| line == "amber-otter-one"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.lines().any(|line| line == "amber-otter-two"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn new_ticket_blocked_by_takes_a_bare_pair_and_stores_the_full_stem() {
+    let world = World::new("blocked", MAP);
+    let first = world.new_ticket("31", &["--name", "First"]);
+    let stem = stem_of(&first);
+    let second = world.new_ticket(
+        "32",
+        &["--name", "Second", "--blocked-by", &pair_of(&first)],
+    );
+    assert_eq!(second.status.code(), Some(0), "{}", text(&second.stderr));
+    let file = std::fs::read_to_string(
+        text(&second.stdout)
+            .trim_end()
+            .split_once('\t')
+            .expect("path")
+            .1,
+    )
+    .expect("file");
+    assert!(
+        file.contains(&format!("blocked_by = [\"{stem}\"]")),
+        "{file}"
+    );
+    let unknown = world.new_ticket("33", &["--name", "Third", "--blocked-by", "bold-otter"]);
+    assert_eq!(unknown.status.code(), Some(24), "{}", text(&unknown.stderr));
+    assert_eq!(world.reserved_refs().len(), 2);
+}
+
+#[test]
+fn rename_ticket_moves_the_file_and_rewrites_what_names_it() {
+    let world = World::new("rename", MAP);
+    let first = world.new_ticket("41", &["--name", "Old name"]);
+    let old = stem_of(&first);
+    let second = world.new_ticket("42", &["--name", "Waits", "--blocked-by", &old]);
+    let waiting = stem_of(&second);
+    let map_path = world.programme_dir().join("map.md");
+    let map = std::fs::read_to_string(&map_path).expect("map");
+    std::fs::write(&map_path, format!("{map}\nSee {old} first.\n")).expect("map");
+    std::fs::create_dir_all(world.repo().join("docs/plans")).expect("plans");
+    let plan = world.repo().join("docs/plans/p.md");
+    std::fs::write(
+        &plan,
+        format!("---\nticket: alpha:demo/{old}\n---\n# Plan\n"),
+    )
+    .expect("plan");
+    world.commit_all("tickets");
+    git(&world.repo(), &["branch", &format!("prog/demo/{old}")]);
+    let dir = world.repo();
+    let out = world.relais(
+        &[
+            "rename-ticket",
+            "demo",
+            &pair_of(&first),
+            "--dir",
+            dir.to_str().expect("utf8"),
+        ],
+        &[("RELAIS_ID_SEED", "43")],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let stdout = text(&out.stdout);
+    let (printed_old, new) = stdout.trim_end().split_once('\t').expect("old and new");
+    assert_eq!(printed_old, old);
+    assert!(new.ends_with("-old-name"), "{new}");
+    assert_ne!(new, old);
+    let files = world.tickets();
+    assert!(
+        files.contains(&format!("{new}.md")) && !files.contains(&format!("{old}.md")),
+        "{files:?}"
+    );
+    let waits = std::fs::read_to_string(world.programme_dir().join(format!("{waiting}.md")))
+        .expect("waits");
+    assert!(
+        waits.contains(&format!("\"{new}\"")) && !waits.contains(&old),
+        "{waits}"
+    );
+    let map = std::fs::read_to_string(&map_path).expect("map");
+    assert!(map.contains(&format!("See {new} first.")), "{map}");
+    let plan_text = std::fs::read_to_string(&plan).expect("plan");
+    assert!(
+        plan_text.contains(&format!("ticket: alpha:demo/{new}\n")),
+        "{plan_text}"
+    );
+    let stderr = text(&out.stderr);
+    for part in [
+        format!("git push origin prog/demo/{new}"),
+        "gh pr close".to_string(),
+        "closes its open pull request".to_string(),
+    ] {
+        assert!(stderr.contains(&part), "{part} in {stderr}");
+    }
+    assert!(world
+        .reserved_refs()
+        .iter()
+        .any(|name| name.ends_with(new.split("-old-name").next().expect("pair"))));
+    // The repaired plan, committed on the new programme branch, names the new key.
+    git(
+        &world.repo(),
+        &["checkout", "-q", "-b", &format!("prog/demo/{new}")],
+    );
+    world.commit_all("rename");
+    let gate = greenlift_programme::programme::gitgate::Gate::for_open_files();
+    let key = format!("alpha:demo/{new}");
+    assert_eq!(
+        greenlift_programme::programme::load::branch_plan(&gate, &world.repo(), "demo", new, &key)
+            .expect("plan holder"),
+        greenlift_programme::programme::load::BranchPlan::Named
+    );
+}
+
+#[test]
+fn rename_ticket_of_an_unknown_pair_exits_24_and_reserves_nothing() {
+    let world = World::new("rename-none", MAP);
+    let dir = world.repo();
+    let out = world.relais(
+        &[
+            "rename-ticket",
+            "demo",
+            "bold-otter",
+            "--dir",
+            dir.to_str().expect("utf8"),
+        ],
+        &[],
+    );
+    assert_eq!(out.status.code(), Some(24), "{}", text(&out.stderr));
+    assert!(world.reserved_refs().is_empty());
+}
+
+fn ids_of(world: &World, extra: &[&str]) -> Output {
+    let dir = world.repo();
+    let mut args = vec!["ids", "demo", "--dir", dir.to_str().expect("utf8")];
+    args.extend_from_slice(extra);
+    world.relais(&args, &[])
+}
+
+#[test]
+fn ids_lists_each_reservation_with_its_state() {
+    let world = World::new("ids", MAP);
+    let main_ticket = world.new_ticket("51", &["--name", "On main"]);
+    world.commit_all("main ticket");
+    world.push_main();
+    git(&world.repo(), &["checkout", "-q", "-b", "feature"]);
+    let branch_ticket = world.new_ticket("52", &["--name", "On branch"]);
+    world.commit_all("branch ticket");
+    git(&world.repo(), &["push", "-q", "origin", "feature"]);
+    let loose = world.new_ticket("53", &["--name", "Loose"]);
+    world.reserve_by_hand("amber-otter", "amber-otter-old", "2020-01-01");
+    let out = ids_of(&world, &[]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let stdout = text(&out.stdout);
+    let rows: Vec<Vec<&str>> = stdout
+        .lines()
+        .map(|line| line.split('\t').collect())
+        .collect();
+    assert_eq!(rows.len(), 4, "{stdout}");
+    let state_of = |pair: &str| {
+        rows.iter()
+            .find(|row| row[0] == pair)
+            .map(|row| (row[1], row[3], row[4]))
+            .expect("row")
+    };
+    assert_eq!(state_of(&pair_of(&main_ticket)).2, "on main");
+    assert_eq!(state_of(&pair_of(&branch_ticket)).2, "on branch feature");
+    assert_eq!(state_of(&pair_of(&loose)).2, "reserved");
+    let old = state_of("amber-otter");
+    assert_eq!(
+        (old.0, old.1, old.2),
+        ("amber-otter-old", "hand", "expired")
+    );
+    let nul = ids_of(&world, &["-z"]);
+    assert_eq!(
+        text(&nul.stdout)
+            .split('\0')
+            .filter(|record| !record.is_empty())
+            .count(),
+        4
+    );
+    assert!(!text(&nul.stdout).contains('\n'));
+    let json = ids_of(&world, &["--json"]);
+    let records: serde_json::Value = serde_json::from_slice(&json.stdout).expect("json");
+    assert_eq!(records.as_array().expect("array").len(), 4);
+    assert_eq!(records[0]["pair"], "amber-otter");
+    assert_eq!(records[0]["state"], "expired");
+}
+
+#[test]
+fn ids_exits_23_when_the_remote_cannot_be_read() {
+    let world = World::new("ids-down", MAP);
+    git(
+        &world.repo(),
+        &["remote", "set-url", "origin", "/nonexistent/origin.git"],
+    );
+    let out = ids_of(&world, &[]);
+    assert_eq!(out.status.code(), Some(23), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "");
+}
+
+const UNVERIFIED: &str = "unverified: id refs not fetched; run git fetch origin '+refs/programmes/ids/*:refs/programmes/ids/*'";
+
+#[test]
+fn check_without_the_refs_says_unverified_once_and_exits_0() {
+    let world = World::new("unverified", MAP);
+    world.write_ticket("amber-otter-first");
+    world.write_ticket("bold-fox-second");
+    let out = world.check(&["--no-fetch"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(
+        text(&out.stderr).matches(UNVERIFIED).count(),
+        1,
+        "{}",
+        text(&out.stderr)
+    );
+}
+
+#[test]
+fn check_warns_about_a_word_id_nobody_allocated_and_still_exits_0() {
+    let world = World::new("never", MAP);
+    world.write_ticket("amber-otter-first");
+    let out = world.check(&[]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let stderr = text(&out.stderr);
+    assert!(stderr.contains("amber-otter-first.md:1:"), "{stderr}");
+    assert!(
+        stderr.contains("id amber-otter was never allocated"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("unverified"), "{stderr}");
+}
+
+#[test]
+fn check_reports_a_hand_renamed_word_id_with_both_stems() {
+    let world = World::new("renamed", MAP);
+    let made = world.new_ticket("61", &["--name", "Original"]);
+    let (pair, stem) = (pair_of(&made), stem_of(&made));
+    let dir = world.programme_dir();
+    std::fs::rename(
+        dir.join(format!("{stem}.md")),
+        dir.join(format!("{pair}-by-hand.md")),
+    )
+    .expect("rename");
+    let out = world.check(&[]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let stderr = text(&out.stderr);
+    assert!(
+        stderr.contains(&format!("id {pair} was never allocated for {pair}-by-hand")),
+        "{stderr}"
+    );
+    assert!(stderr.contains(&stem), "{stderr}");
+}
+
+#[test]
+fn two_pr_trees_reusing_one_pair_are_told_apart_by_their_stems() {
+    let world = World::new("two-trees", MAP);
+    let made = world.new_ticket("71", &["--name", "Mine"]);
+    let (pair, stem) = (pair_of(&made), stem_of(&made));
+    world.commit_all("base");
+    for (branch, name) in [
+        ("tree-a", stem.clone()),
+        ("tree-b", format!("{pair}-copied")),
+    ] {
+        let tree = world.root.join(branch);
+        git(
+            &world.repo(),
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                branch,
+                tree.to_str().expect("utf8"),
+            ],
+        );
+        let programme = tree.join("docs/programmes/demo");
+        let _ = std::fs::remove_file(programme.join(format!("{stem}.md")));
+        std::fs::write(programme.join(format!("{name}.md")), TICKET).expect("ticket");
+        let out = common::relais(BIN)
+            .env("RELAIS_STATE_DIR", world.root.join("state"))
+            .env("GIT_CONFIG_GLOBAL", world.root.join("gitconfig"))
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .args(["programme", "check"])
+            .arg(&programme)
+            .output()
+            .expect("check runs");
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+        let stderr = text(&out.stderr);
+        let reported = stderr.contains(&format!("id {pair} was never allocated for {pair}-copied"));
+        assert_eq!(reported, branch == "tree-b", "{branch}: {stderr}");
+    }
+}
+
+#[test]
+fn check_with_a_ref_reports_added_numbered_and_unlisted_stems_and_not_legacy_ones() {
+    let world = World::new("with-ref", MAP);
+    world.write_ticket("f9-legacy");
+    world.commit_all("legacy");
+    world.push_main();
+    git(&world.repo(), &["checkout", "-q", "-b", "feature"]);
+    world.write_ticket("f10-new");
+    world.write_ticket("custom-ticket");
+    let out = world.check(&["--no-fetch", "--with-ref", "origin/main"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let stderr = text(&out.stderr);
+    assert!(
+        stderr.contains("numbered id f10 added after the allocator; rename it with relais programme rename-ticket demo f10-new"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("id custom-ticket was never allocated"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("f9-legacy.md:1:"), "{stderr}");
+}

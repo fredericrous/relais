@@ -17,6 +17,7 @@ use greenlift_programme::programme::parse::parse_map;
 use super::{print_stdout, CliError, CliOutcome};
 
 /// What `new-ticket` was asked for.
+#[derive(Clone, Copy)]
 pub(crate) struct NewTicketArgs<'a> {
     pub(crate) slug: &'a str,
     pub(crate) name: &'a str,
@@ -28,14 +29,14 @@ pub(crate) struct NewTicketArgs<'a> {
     pub(crate) remote: Option<&'a str>,
 }
 
-fn usage(detail: impl Into<String>) -> CliError {
+pub(super) fn usage(detail: impl Into<String>) -> CliError {
     CliError::Usage {
         detail: detail.into(),
     }
 }
 
 /// `Some(remote)` from the flag, else `RELAIS_REMOTE`, else `origin`.
-fn remote_name(flag: Option<&str>, environment: Option<String>) -> String {
+pub(super) fn remote_name(flag: Option<&str>, environment: Option<String>) -> String {
     flag.map(str::to_string)
         .or_else(|| environment.filter(|text| !text.trim().is_empty()))
         .unwrap_or_else(|| "origin".to_string())
@@ -80,7 +81,7 @@ pub(crate) fn ticket_text(args: &NewTicketArgs<'_>, repo_name: &str) -> String {
 }
 
 /// One path `git rev-parse` prints for `base`, absolute.
-fn rev_parse_path(base: &Path, flag: &str) -> Result<PathBuf, CliError> {
+pub(super) fn rev_parse_path(base: &Path, flag: &str) -> Result<PathBuf, CliError> {
     let output = git_command(base)
         .args(["rev-parse", "--path-format=absolute", flag])
         .output()
@@ -111,7 +112,7 @@ pub(crate) fn repository_name(common_dir: &Path) -> String {
     }
 }
 
-fn shell_single_quote(text: &str) -> String {
+pub(super) fn shell_single_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
 }
 
@@ -136,8 +137,8 @@ pub(crate) fn inbox_command(
     )
 }
 
-fn summary(slug: &str, tries: u32, outcome: &str) {
-    eprintln!("new-ticket slug={slug} tries={tries} outcome={outcome}");
+fn summary(verb: &str, slug: &str, tries: u32, outcome: &str) {
+    eprintln!("{verb} slug={slug} tries={tries} outcome={outcome}");
 }
 
 /// The ticket's name slug, once `--type`, `--mode` and `--name` are valid.
@@ -181,17 +182,25 @@ fn closed_map(slug: &str, map_path: &Path) -> Result<Option<CliOutcome>, CliErro
     }
 }
 
-/// The outcome of a reservation that handed out no pair.
-fn failed(failure: Failure, remote: &str, inbox: &str, slug: &str) -> Result<CliOutcome, CliError> {
+/// The outcome of a reservation that handed out no pair, for the verb
+/// `verb`. `inbox` is the command that queues the work for later, when the
+/// verb has one.
+pub(super) fn failed(
+    failure: Failure,
+    verb: &str,
+    remote: &str,
+    inbox: Option<&str>,
+    slug: &str,
+) -> Result<CliOutcome, CliError> {
     match failure {
         Failure::Refused { tries, reason } => {
             eprintln!("relais: the forge refused the id reservation: {reason}");
-            summary(slug, tries, "refused");
+            summary(verb, slug, tries, "refused");
             Ok(CliOutcome::OperationalFailure)
         }
         Failure::Exhausted { tries } => {
             eprintln!("relais: every one of {tries} drawn ids was already taken");
-            summary(slug, tries, "refused");
+            summary(verb, slug, tries, "refused");
             Ok(CliOutcome::OperationalFailure)
         }
         Failure::Local { cause } => Err(CliError::Operational {
@@ -200,10 +209,15 @@ fn failed(failure: Failure, remote: &str, inbox: &str, slug: &str) -> Result<Cli
         }),
         Failure::Unreachable { tries, cause } => {
             eprintln!("relais: cannot reach {remote}: {cause}");
-            eprintln!(
-                "no id was reserved and nothing was written; to file it later, paste:\n{inbox}"
-            );
-            summary(slug, tries, "unreachable");
+            match inbox {
+                Some(inbox) => eprintln!(
+                    "no id was reserved and nothing was written; to file it later, paste:\n{inbox}"
+                ),
+                None => eprintln!(
+                    "no id was reserved and nothing was changed; retry when {remote} is reachable"
+                ),
+            }
+            summary(verb, slug, tries, "unreachable");
             Ok(CliOutcome::ForgeUnreachable)
         }
     }
@@ -220,6 +234,18 @@ pub(crate) fn new_ticket_command(args: &NewTicketArgs<'_>) -> Result<CliOutcome,
     let programme_dir = repo.join("docs").join("programmes").join(args.slug);
     if let Some(outcome) = closed_map(args.slug, &programme_dir.join("map.md"))? {
         return Ok(outcome);
+    }
+    let existing = greenlift_programme::programme::load::branch_ticket_ids(&repo, args.slug)
+        .map_err(|error| CliError::Operational {
+            operation: "programme new-ticket: listing the tickets",
+            cause: Box::new(error),
+        })?;
+    let mut blocked_by = Vec::new();
+    for given in args.blocked_by {
+        match super::resolve_ticket_id(args.slug, given, existing.iter().map(String::as_str)) {
+            Ok(stem) => blocked_by.push(stem),
+            Err(outcome) => return Ok(outcome),
+        }
     }
     let remote = remote_name(args.remote, std::env::var("RELAIS_REMOTE").ok());
     let session = relais::coordinator::resolve_session().id;
@@ -242,16 +268,22 @@ pub(crate) fn new_ticket_command(args: &NewTicketArgs<'_>) -> Result<CliOutcome,
         Ok(reserved) => reserved,
         Err(failure) => {
             let inbox = inbox_command(&common_dir, &date, &session, args.slug, args.name.trim());
-            return failed(failure, &remote, &inbox, args.slug);
+            return failed(failure, "new-ticket", &remote, Some(&inbox), args.slug);
         }
     };
     let path = programme_dir.join(format!("{}-{name_slug}.md", reserved.pair));
-    let text = ticket_text(args, &repository_name(&common_dir));
+    let text = ticket_text(
+        &NewTicketArgs {
+            blocked_by: &blocked_by,
+            ..*args
+        },
+        &repository_name(&common_dir),
+    );
     greenlift_core::fsutil::write_atomic(&path, &text).map_err(|cause| CliError::Operational {
         operation: "programme new-ticket (the id is reserved; write the file by hand)",
         cause: Box::new(cause),
     })?;
-    summary(args.slug, reserved.tries, "ok");
+    summary("new-ticket", args.slug, reserved.tries, "ok");
     print_stdout(&format!("{}\t{}\n", reserved.pair, path.display()))?;
     Ok(CliOutcome::Accepted)
 }

@@ -32,6 +32,7 @@ pub mod pause;
 pub mod plan_holder;
 pub mod reap;
 pub mod reclaim;
+pub mod rename;
 pub mod render;
 pub mod session_state;
 pub mod sweep_spawn;
