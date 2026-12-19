@@ -125,23 +125,27 @@ DONE or HELD line, so none did any work.
 - Done since the last handoff: t38 closed: PR #1128 (clap mirror in the CLI)
   merged on 2026-12-19, so `greenlift-programme` no longer depends on `clap`.
   Its Windows failure came from `reclaim.rs` on main, fixed by 87bccd2f2
-  (`fix(programme): reclaim builds off unix`).
+  (`fix(programme): reclaim builds off unix`). t37's code landed in #1139
+  (b8ff39003, the four cycles broken and the gate script wired into the
+  Makefile and CI); its plan is `done`.
 - Open, not ready: [t34](t34-chart-tool-rename-window.md) (chart the tool
   rename window), [t35](t35-split-programme-crate-files.md) and
-  [t36](t36-split-cli-programme-files.md) (files over 700 lines), and
-  [t37](t37-programme-children-cycles.md) (four cycles, then the
-  `child-cycles-programme` gate). All four are blocked by t33, which is closed.
+  [t36](t36-split-cli-programme-files.md) (files over 700 lines). All are
+  blocked by t33, which is closed. [t37](t37-programme-children-cycles.md)
+  stays open until its Resolution: `child-cycles-programme` is not yet in
+  `greengate.conf`, and that waits for the person's `greengate trust`.
 - Held, with reasons: `status` stays "approved" (approved 2026-11-26), since
   t34 to t37 are open. The `pause` in the front matter names f210, which is
   closed now; nothing here clears it.
 - The person's steps:
-  - Check that main's CI is green after 87bccd2f2 (main's runs for 0050e6174
-    were still in progress when this handoff was written).
-  - Re-arm t34 to t37 with `relais programme rearm`.
+  - Check that main's CI is green after 87bccd2f2 and b8ff39003 (main's runs
+    for 0050e6174 were still in progress when this handoff was written).
+  - Re-arm t34 to t36 with `relais programme rearm`.
+  - Run `greengate trust` for t37's `child-cycles-programme` gate, then let its
+    Resolution land.
   - Decide whether the front-matter `pause` (f210) still holds or is cleared.
-  - After t37's wiring lands, run `greengate trust`.
-- Next, in order: [t34](t34-chart-tool-rename-window.md), with t35 to t37
-  ready beside it; then chart the next file splits
+- Next, in order: [t34](t34-chart-tool-rename-window.md), with t35 and t36
+  ready beside it, and t37 once its gate is trusted; then chart the next file splits
   from a fresh count of production files over 700 non-blank lines (45 on
   2026-12-11, before t31; `cli/mod.rs` at 1438 is the largest free to
   split).
