@@ -66,15 +66,16 @@ use self::programme::{
     notify_command as programme_notify_command, reap_command as programme_reap_command,
     rearm_command as programme_rearm_command, reclaim_command as programme_reclaim_command,
     relaunch_command as programme_relaunch_command, release_command as programme_release_command,
-    session_command as programme_session_command, show_command as programme_show_command,
-    tick_command as programme_tick_command, unbump_command as programme_unbump_command,
-    wait_command as programme_wait_command, watch_command as programme_watch_command, AskedFor,
-    BumpArgs as ProgrammeBumpArgs, Caller as ProgrammeNotifyCaller,
-    DriveArgs as ProgrammeDriveArgs, Fetch, Format, GraphArgs as ProgrammeGraphArgs,
-    LaunchArgs as ProgrammeLaunchArgs, LaunchesArgs as ProgrammeLaunchesArgs, Listing,
-    NotifyArgs as ProgrammeNotifyArgs, ReapArgs as ProgrammeReapArgs,
-    RearmArgs as ProgrammeRearmArgs, ReclaimArgs as ProgrammeReclaimArgs,
-    RelaunchArgs as ProgrammeRelaunchArgs, TickArgs as ProgrammeTickArgs,
+    replay_command as programme_replay_command, session_command as programme_session_command,
+    show_command as programme_show_command, tick_command as programme_tick_command,
+    unbump_command as programme_unbump_command, wait_command as programme_wait_command,
+    watch_command as programme_watch_command, AskedFor, BumpArgs as ProgrammeBumpArgs,
+    Caller as ProgrammeNotifyCaller, DriveArgs as ProgrammeDriveArgs, Fetch, Format,
+    GraphArgs as ProgrammeGraphArgs, LaunchArgs as ProgrammeLaunchArgs,
+    LaunchesArgs as ProgrammeLaunchesArgs, Listing, NotifyArgs as ProgrammeNotifyArgs,
+    ReapArgs as ProgrammeReapArgs, RearmArgs as ProgrammeRearmArgs,
+    ReclaimArgs as ProgrammeReclaimArgs, RelaunchArgs as ProgrammeRelaunchArgs,
+    ReplayArgs as ProgrammeReplayArgs, TickArgs as ProgrammeTickArgs,
     WatchArgs as ProgrammeWatchArgs,
 };
 use self::protocol::{announce_unstarted, open_protocol};
@@ -1105,6 +1106,26 @@ pub(crate) enum ProgrammeCommand {
         /// Print what would be re-armed; write nothing
         #[arg(long)]
         dry_run: bool,
+        /// Machine-readable output
+        #[arg(long)]
+        json: bool,
+    },
+    /// Print the `Done` fold brief a drive would build from a recorded ticket
+    /// session answer (its result file), exactly as the drive builds it.
+    /// Read-only: it runs no model and writes nothing.
+    Replay {
+        /// The programme the answer belongs to
+        #[arg(value_parser = programme_slug)]
+        slug: String,
+        /// The result file (`~/.local/state/relais/launches/<session>.json`)
+        #[arg(long)]
+        result: PathBuf,
+        /// The ticket (default: the `<session>.launch.json` beside the result)
+        #[arg(long)]
+        ticket: Option<String>,
+        /// The programme's directory (default docs/programmes/<slug>)
+        #[arg(long)]
+        dir: Option<PathBuf>,
         /// Machine-readable output
         #[arg(long)]
         json: bool,
@@ -2645,6 +2666,19 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 dir: dir.as_deref(),
                 root: root.as_deref(),
                 effects: greenlift_programme::programme::Effects::from_dry_run(dry_run),
+                format: Format::from_json_flag(json),
+            }),
+            ProgrammeCommand::Replay {
+                slug,
+                result,
+                ticket,
+                dir,
+                json,
+            } => programme_replay_command(&ProgrammeReplayArgs {
+                slug: &slug,
+                dir: dir.as_deref(),
+                result: &result,
+                ticket: ticket.as_deref(),
                 format: Format::from_json_flag(json),
             }),
             ProgrammeCommand::Reclaim {

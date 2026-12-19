@@ -1,5 +1,5 @@
 ---
-status: open
+status: done
 branch: prog/follow-ups/f215-replay-a-recorded-answer-through-the-fold-brief
 repos: [relais]
 adrs: []
@@ -15,11 +15,9 @@ to the map, `events.jsonl`, `events.json` or any repository.
 
 ## Decision
 - Default: print the brief only. No model runs.
-- `--ask`: run the fold model (`RELAIS_DRIVE_SMALL_MODEL`, or `--model`) once
-  with `claude -p --permission-mode plan`, the brief followed by a replay
-  notice (edit nothing, open no PR, answer with the `left:` line and the
-  ticket ids it would file), and print its text answer. The real brief tells
-  the model to merge a PR, so it is never run unguarded.
+- No `--ask`: the real brief tells the model to merge a PR, so a model run of it
+  cannot be write-free. The brief is printed; a person may hand it to a model
+  under plan mode by hand.
 - Input: a result file (Claude `-p` JSON with `result`); the ticket comes
   from `--ticket` or the `<session>.launch.json` beside the file. Detail is
   the answer's `DONE`/`HELD` line.
