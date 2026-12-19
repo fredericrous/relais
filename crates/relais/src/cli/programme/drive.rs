@@ -3330,30 +3330,7 @@ fn sweep_hourly(state_dir: &Path, root: Option<&Path>, cadence: Cadence) {
             effects: Effects::Write,
             format: Format::Text,
         });
-        // The launchd job sends stdout to /dev/null: the report goes to
-        // `<state>/orchestrator/reap.log` instead (t49).
-        let now = chrono::Utc::now();
-        let logged = match reaped {
-            Ok((outcome, all)) => {
-                let exit = crate::cli::outcome::exit_code(&outcome);
-                if exit != 0 {
-                    eprintln!("relais: reap --all ended with exit {exit}");
-                }
-                super::reap::append_log(state_dir, now, exit, &all)
-            }
-            Err(error) => {
-                eprintln!("relais: reap --all failed: {error}");
-                super::reap::append_failure(state_dir, now, &error)
-            }
-        };
-        if let Err(error) = logged {
-            eprintln!(
-                "relais: cannot append to {}: {error}",
-                greenlift_programme::programme::orchestrator::dir(state_dir)
-                    .join("reap.log")
-                    .display()
-            );
-        }
+        super::reap::log_reap(state_dir, chrono::Utc::now(), &reaped);
     }
     let Some(script) = sweep_spawn::script() else {
         eprintln!("relais: sweep not started: HOME is not set; set RELAIS_SWEEP_SCRIPT");
