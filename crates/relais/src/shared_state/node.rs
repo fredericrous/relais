@@ -933,6 +933,85 @@ mod daily_spent_tests {
     }
 
     #[test]
+    fn two_nodes_with_their_own_ledgers_share_one_day_for_the_cap() {
+        let dir = greenlift_core::test_support::temp_dir("daily-spent-two-nodes");
+        let laptop = Ledger::open(&dir.join("laptop.db")).expect("ledger");
+        let actor = Ledger::open(&dir.join("actor.db")).expect("ledger");
+        let state = FakeState::new();
+        let day = "2026-01-01T00:00:00+00:00";
+        // Each node books its own settle to the one primary; neither ledger
+        // holds the other's rows, and the actor's is deleted at the end.
+        book_unmanaged_spend(
+            &state,
+            &Principal::node("laptop"),
+            "d-laptop",
+            MicroUsd::from_micros(300),
+        )
+        .expect("laptop booked");
+        book_unmanaged_spend(
+            &state,
+            &Principal::node("actor-1"),
+            "d-actor",
+            MicroUsd::from_micros(450),
+        )
+        .expect("actor booked");
+        for (ledger, run, id, cost) in [
+            (&laptop, "r-laptop", "e-laptop", 300),
+            (&actor, "r-actor", "e-actor", 450),
+        ] {
+            ledger
+                .insert_run(
+                    &RunId::from_stored(run),
+                    "/elsewhere",
+                    None,
+                    &greenlift_core::ids::TaskId::from_stored(run),
+                    "rk",
+                )
+                .expect("run");
+            ledger
+                .record_usage(&greenlift_ledger::UsageEvent {
+                    event_id: id.into(),
+                    run_id: RunId::from_stored(run),
+                    attempt_id: None,
+                    parent_event_id: None,
+                    model: Some("sonnet".into()),
+                    input_tokens: None,
+                    output_tokens: None,
+                    cache_read_tokens: None,
+                    cache_write_tokens: None,
+                    cost: Some(MicroUsd::from_micros(cost)),
+                    cost_kind: greenlift_core::money::CostKind::ApiSpend,
+                    completeness: greenlift_core::money::CostCompleteness::Actual,
+                    inclusive: false,
+                    at: "2026-01-01T08:00:00+00:00".into(),
+                    phase: None,
+                    duration_ms: None,
+                    requested_model: None,
+                    requested_effort: None,
+                    harness: None,
+                })
+                .expect("usage");
+        }
+        assert_eq!(
+            actor.spend_since(day).expect("actor sum"),
+            MicroUsd::from_micros(450)
+        );
+        drop(actor);
+        std::fs::remove_file(dir.join("actor.db")).expect("the actor goes");
+        assert_eq!(
+            daily_spent(&state, &laptop, day).expect("read"),
+            MicroUsd::from_micros(750),
+            "the laptop's cap sees the actor's spend with the actor gone"
+        );
+        assert_eq!(
+            daily_spent(&crate::shared_state::LocalState::new(), &laptop, day).expect("read"),
+            MicroUsd::from_micros(300),
+            "a ledger alone sees only its own node's spend"
+        );
+        std::fs::remove_dir_all(&dir).ok(); // best-effort temp cleanup
+    }
+
+    #[test]
     fn a_failing_primary_and_a_held_seat_are_errors_the_caller_reports() {
         let state = FakeState::new();
         state.set_degraded(Some("network down"));
