@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/t49-tick-writes-reap-report-to-log
 repos: [relais]
 ticket: relais:fleet-orchestrator/t49-tick-writes-reap-report-to-log
@@ -38,6 +38,16 @@ No change to `relais programme reap` output or to the plist.
 ## Verification
 
 Unit tests in `reap.rs` (`cargo test -p relais log_tests`): two appends of a kept worktree with its gate give both under their own header and no ANSI escape; a log of 256 KiB rotates whole to `reap.log.1` and `reap.log` holds only the new report; an empty clean pass writes no file and a failure writes one line; a state directory that cannot be created returns an error. The tick's call is checked end to end: one tick against a temp state directory holding a kept worktree; `<state>/orchestrator/reap.log` then holds an RFC 3339 header with the exit status, and `tail -n 50` shows the kept worktree and its gate.
+
+## Outcome
+
+Observed: `cargo test -p relais --bin relais log_tests` passes 6 tests: two appends each get a header and the kept worktree with its gate (no ANSI); a 256 KiB log moves whole to `reap.log.1`; an empty clean pass writes nothing and a failure writes one line; an exit-1 pass logs `(exit 1)`; an uncreatable state dir returns an error; a rotation fault still appends. The tick's step is now `log_reap`, tested directly with `Ok` and `Err` results. A live launchd tick was not run.
+
+## Implementation review
+
+- implementation-review: approve-with-changes; blocking holds-until marker added, `CliOutcome` passed, header-count assert; fixed.
+- backend: approve-with-changes; tick step extracted to tested `log_reap`, rename fault non-fatal; fixed.
+- lang:rust: approve-with-changes; NotFound tolerated, `log_path` shared, `render_text` private; fixed.
 
 ## Code review
 
