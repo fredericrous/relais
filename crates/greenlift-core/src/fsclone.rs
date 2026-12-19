@@ -207,15 +207,22 @@ fn relocate_links(
     Ok(moved)
 }
 
-/// Link relocation needs unix symlinks; elsewhere the clone is unavailable.
+/// Link relocation needs unix symlinks: a link into `from_root` makes the
+/// clone unavailable, and a tree without one clones as before.
 #[cfg(not(unix))]
 fn relocate_links(
-    _from_root: &Path,
+    from_root: &Path,
     _to_root: &Path,
-    _dir: &Path,
-    _links: &[PathBuf],
+    dir: &Path,
+    links: &[PathBuf],
 ) -> io::Result<u64> {
-    Err(io::Error::from(io::ErrorKind::Unsupported))
+    for link in links {
+        let target = fs::read_link(dir.join(link))?;
+        if target.strip_prefix(from_root).is_ok() {
+            return Err(io::Error::from(io::ErrorKind::Unsupported));
+        }
+    }
+    Ok(0)
 }
 
 fn classify(e: io::Error, from: &Path, to: &Path) -> CloneError {
