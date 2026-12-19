@@ -5,11 +5,15 @@
 //!
 //! Exit codes: 0 filed; 1 the forge refused the reservation; 2 usage; 8 the
 //! map is proposed, abandoned or done; 23 the forge cannot be reached and
-//! nothing was written.
+//! nothing was written; 130 or 143 a signal arrived (the reserved ticket file
+//! is still written, and stderr names the pair and the path).
 
 use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
 
 use greenlift_core::git::git_command;
+use greenlift_core::procs::interrupt;
 use greenlift_programme::programme::ids::{self, Failure, Request};
 use greenlift_programme::programme::model::MapStatus;
 use greenlift_programme::programme::parse::parse_map;
@@ -137,6 +141,53 @@ pub(crate) fn inbox_command(
     )
 }
 
+/// Defers SIGINT and SIGTERM so a reservation, once pushed, is carried to
+/// its end instead of being left behind by a dying process.
+pub(super) fn defer_signals(operation: &'static str) -> Result<(), CliError> {
+    interrupt::defer().map_err(|cause| CliError::Operational {
+        operation,
+        cause: Box::new(cause),
+    })
+}
+
+/// The test seam `RELAIS_TEST_INTERRUPT_AFTER_RESERVE` (`INT` or `TERM`):
+/// signals this process right after the reservation, and waits until the
+/// deferred handler has recorded it.
+pub(super) fn raise_test_interrupt() {
+    let Ok(signal) = std::env::var("RELAIS_TEST_INTERRUPT_AFTER_RESERVE") else {
+        return;
+    };
+    let sent = Command::new("kill")
+        .arg(format!("-{signal}"))
+        .arg(std::process::id().to_string())
+        .status()
+        .is_ok_and(|status| status.success());
+    if !sent {
+        eprintln!("relais: the test interrupt could not be sent");
+        return;
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while interrupt::pending().is_none() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// The outcome of a signal that arrived, with its message: what is reserved
+/// (`Some((pair, path))`) or that nothing is. `None` when no signal came.
+pub(super) fn interrupted(reserved: Option<(&str, &Path)>) -> Option<CliOutcome> {
+    let outcome = match interrupt::pending()? {
+        interrupt::Interrupt::Int => CliOutcome::Sigint,
+        interrupt::Interrupt::Term => CliOutcome::Sigterm,
+    };
+    match reserved {
+        Some((pair, path)) => {
+            eprintln!("relais: interrupted; reserved {pair}: {}", path.display());
+        }
+        None => eprintln!("relais: interrupted; nothing was reserved"),
+    }
+    Some(outcome)
+}
+
 fn summary(verb: &str, slug: &str, tries: u32, outcome: &str) {
     eprintln!("{verb} slug={slug} tries={tries} outcome={outcome}");
 }
@@ -155,6 +206,17 @@ fn checked_name_slug(args: &NewTicketArgs<'_>) -> Result<String, CliError> {
             args.mode
         )));
     }
+    if args.name.chars().any(char::is_control) {
+        return Err(usage("--name must not contain a control character"));
+    }
+    if let Some(due) = args.due {
+        let real = due.len() == 10 && chrono::NaiveDate::parse_from_str(due, "%Y-%m-%d").is_ok();
+        if !real {
+            return Err(usage(format!(
+                "--due `{due}` is not a real date: use YYYY-MM-DD"
+            )));
+        }
+    }
     let slug = name_slug(args.name);
     if slug.is_empty() {
         return Err(usage("--name needs at least one letter or digit"));
@@ -163,7 +225,7 @@ fn checked_name_slug(args: &NewTicketArgs<'_>) -> Result<String, CliError> {
 }
 
 /// `Some(NeedsDecision)` when the map takes no new work.
-fn closed_map(slug: &str, map_path: &Path) -> Result<Option<CliOutcome>, CliError> {
+fn closed_map(slug: &str, name: &str, map_path: &Path) -> Result<Option<CliOutcome>, CliError> {
     let map_text = std::fs::read_to_string(map_path).map_err(|cause| CliError::Read {
         what: "the programme map",
         path: map_path.to_path_buf(),
@@ -172,13 +234,30 @@ fn closed_map(slug: &str, map_path: &Path) -> Result<Option<CliOutcome>, CliErro
     let (map, _) = parse_map(&map_text);
     match map.status() {
         Some(status @ (MapStatus::Proposed | MapStatus::Abandoned | MapStatus::Done)) => {
+            let quoted = name
+                .replace('\\', "\\\\")
+                .replace('"', "\\\"")
+                .replace('$', "\\$")
+                .replace('`', "\\`");
             eprintln!(
-                "{slug} is {}: file new work in the follow-ups map",
+                "{slug} is {}: file new work in the follow-ups map: relais programme new-ticket follow-ups --name \"{quoted}\"",
                 status.as_str()
             );
             Ok(Some(CliOutcome::NeedsDecision))
         }
         Some(MapStatus::Approved | MapStatus::Standing) | None => Ok(None),
+    }
+}
+
+/// What the person does next after a refusal or an exhausted draw: the inbox
+/// command when the verb has one, then `advice` when there is some.
+fn print_next_step(remote: &str, inbox: Option<&str>, written: &str, advice: &str) {
+    match inbox {
+        Some(inbox) => eprintln!("no id was reserved and {written}; to file it later, paste:\n{inbox}"),
+        None => eprintln!("no id was reserved and nothing was changed; retry when {remote} accepts the reservation"),
+    }
+    if !advice.is_empty() {
+        eprintln!("{advice}");
     }
 }
 
@@ -195,11 +274,18 @@ pub(super) fn failed(
     match failure {
         Failure::Refused { tries, reason } => {
             eprintln!("relais: the forge refused the id reservation: {reason}");
+            print_next_step(remote, inbox, "nothing was written", "");
             summary(verb, slug, tries, "refused");
             Ok(CliOutcome::OperationalFailure)
         }
         Failure::Exhausted { tries } => {
             eprintln!("relais: every one of {tries} drawn ids was already taken");
+            print_next_step(
+                remote,
+                inbox,
+                "nothing was written",
+                "retry; if it repeats, report it",
+            );
             summary(verb, slug, tries, "refused");
             Ok(CliOutcome::OperationalFailure)
         }
@@ -232,7 +318,7 @@ pub(crate) fn new_ticket_command(args: &NewTicketArgs<'_>) -> Result<CliOutcome,
     let repo = rev_parse_path(&base, "--show-toplevel")?;
     let common_dir = rev_parse_path(&base, "--git-common-dir")?;
     let programme_dir = repo.join("docs").join("programmes").join(args.slug);
-    if let Some(outcome) = closed_map(args.slug, &programme_dir.join("map.md"))? {
+    if let Some(outcome) = closed_map(args.slug, args.name.trim(), &programme_dir.join("map.md"))? {
         return Ok(outcome);
     }
     let existing = greenlift_programme::programme::load::branch_ticket_ids(&repo, args.slug)
@@ -260,6 +346,10 @@ pub(crate) fn new_ticket_command(args: &NewTicketArgs<'_>) -> Result<CliOutcome,
         session: &session,
         date: &date,
     };
+    defer_signals("programme new-ticket: handling signals")?;
+    if let Some(outcome) = interrupted(None) {
+        return Ok(outcome);
+    }
     let reserved = match ids::reserve(
         &request,
         &mut ids::generator(seed.as_deref()),
@@ -267,10 +357,14 @@ pub(crate) fn new_ticket_command(args: &NewTicketArgs<'_>) -> Result<CliOutcome,
     ) {
         Ok(reserved) => reserved,
         Err(failure) => {
+            if let Some(outcome) = interrupted(None) {
+                return Ok(outcome);
+            }
             let inbox = inbox_command(&common_dir, &date, &session, args.slug, args.name.trim());
             return failed(failure, "new-ticket", &remote, Some(&inbox), args.slug);
         }
     };
+    raise_test_interrupt();
     let path = programme_dir.join(format!("{}-{name_slug}.md", reserved.pair));
     let text = ticket_text(
         &NewTicketArgs {
@@ -279,10 +373,20 @@ pub(crate) fn new_ticket_command(args: &NewTicketArgs<'_>) -> Result<CliOutcome,
         },
         &repository_name(&common_dir),
     );
-    greenlift_core::fsutil::write_atomic(&path, &text).map_err(|cause| CliError::Operational {
-        operation: "programme new-ticket (the id is reserved; write the file by hand)",
-        cause: Box::new(cause),
-    })?;
+    if let Err(cause) = greenlift_core::fsutil::write_atomic(&path, &text) {
+        eprintln!(
+            "relais: reserved {}, but could not write {}; write the ticket there by hand",
+            reserved.pair,
+            path.display()
+        );
+        return Err(CliError::Operational {
+            operation: "programme new-ticket: writing the ticket",
+            cause: Box::new(cause),
+        });
+    }
+    if let Some(outcome) = interrupted(Some((&reserved.pair, &path))) {
+        return Ok(outcome);
+    }
     summary("new-ticket", args.slug, reserved.tries, "ok");
     print_stdout(&format!("{}\t{}\n", reserved.pair, path.display()))?;
     Ok(CliOutcome::Accepted)

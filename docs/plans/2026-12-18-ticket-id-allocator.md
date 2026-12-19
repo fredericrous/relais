@@ -249,7 +249,7 @@ rename-ticket, ids and forge-unreachable. The exact files are named in Phase 1 a
 
 ## Phases
 
-- [ ] Phase 0: probe. Also run the same create-only push twice against a Forgejo remote behind mTLS (homelab); if it fails, scope the filing text to GitHub repos. In the task worktree, run the create-only push of a throwaway
+- [x] Phase 0: probe. Also run the same create-only push twice against a Forgejo remote behind mTLS (homelab); if it fails, scope the filing text to GitHub repos. In the task worktree, run the create-only push of a throwaway
   `refs/programmes/ids/_probe/<random>` to origin twice. The first must be `*` (new) and the second
   a lease reject. Leave the `_probe` ref in place (the one exception to "never deleted"; a delete may be refused). Confirm that greengate's pre-push neither runs the gate
   suite on a push without a branch nor refuses it. If it refuses, stop and file a greengate
@@ -344,6 +344,13 @@ The follow-up ticket decides which to rename and which to close.
 - Renaming or closing the colliding open PRs (a follow-up ticket does it).
 - The CI check in repositories other than relais, and greenbelay's hint text.
 - Changing legacy numbered tickets already on main.
+
+## Probe record (Phase 0, 2026-12-19)
+
+- GitHub (relais origin): create-only push of `refs/programmes/ids/_probe/bb5de940` returned `[new reference]`; a second push with a distinct nonce commit returned `[rejected] (stale info)`.
+- Forgejo (homelab, mTLS): the same sequence returned `[new reference]`, then `[rejected] (stale info)`. The first attempt was stopped by `pre-push-pull-rebase`, which fast-forwarded the homelab checkout; the retry succeeded.
+- greengate 6.22.0 (#769 reservation push gates) accepted the ref-only pushes.
+- The `_probe` refs stay in place by design.
 
 ## Decision log
 

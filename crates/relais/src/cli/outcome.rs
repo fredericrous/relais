@@ -37,7 +37,7 @@
 //! | 3, 10, 11, 75 | `WaitUnknown`, `WaitBad`, `WaitBlocked`, `WaitPending` | a wait verb's own codes (ADR-0114): `programme wait` ends 3 for a ticket with no launch record, 10 for a HELD report, 11 for a session that ended with no report or whose launch stayed unreadable after one read, 75 when the cap ended the wait with the session still running (the last stderr line is then `rerun: <command>`) |
 //! | 23 | `ForgeUnreachable` | `programme new-ticket`: the forge holding the id reservations cannot be reached; no id was reserved and nothing was written, and stderr gives a command that queues the ticket in the inbox |
 //! | 24 | `NoSuchTicket` | a programme verb was given a ticket id (a full stem or a bare word pair) that names no ticket, or more than one, in the map; stderr says how to list them |
-//! | 130 | `Sigint` | `programme drive`, `tick` and `programme wait`: `SIGINT` arrived; the step under way finished, claims with no session were released and nothing new started |
+//! | 130 | `Sigint` | `programme drive`, `tick` and `programme wait`: `SIGINT` arrived; the step under way finished, claims with no session were released and nothing new started; `programme new-ticket` and `rename-ticket`: the signal arrived while an id was reserved, the file work finished, and stderr prints `relais: interrupted; reserved <pair>: <path>` (`nothing was reserved` when it came before the push) |
 //! | 143 | `Sigterm` | the same for `SIGTERM` |
 //!
 //! `learn cycle` also ends 0 where it did nothing wrong and nothing was

@@ -771,7 +771,7 @@ fn two_pr_trees_reusing_one_pair_are_told_apart_by_their_stems() {
             ],
         );
         let programme = tree.join("docs/programmes/demo");
-        let _ = std::fs::remove_file(programme.join(format!("{stem}.md")));
+        std::fs::remove_file(programme.join(format!("{stem}.md"))).expect("remove the base ticket");
         std::fs::write(programme.join(format!("{name}.md")), TICKET).expect("ticket");
         let out = common::relais(BIN)
             .env("RELAIS_STATE_DIR", world.root.join("state"))
@@ -786,6 +786,29 @@ fn two_pr_trees_reusing_one_pair_are_told_apart_by_their_stems() {
         let reported = stderr.contains(&format!("id {pair} was never allocated for {pair}-copied"));
         assert_eq!(reported, branch == "tree-b", "{branch}: {stderr}");
     }
+    // The first PR's ticket is now on the comparison ref; the second PR,
+    // still reusing the pair under another stem, is told apart all the same.
+    world.push_main();
+    let programme = world.root.join("tree-b/docs/programmes/demo");
+    let out = common::relais(BIN)
+        .env("RELAIS_STATE_DIR", world.root.join("state"))
+        .env("GIT_CONFIG_GLOBAL", world.root.join("gitconfig"))
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .args([
+            "programme",
+            "check",
+            "--no-fetch",
+            "--with-ref",
+            "origin/main",
+        ])
+        .arg(&programme)
+        .output()
+        .expect("check runs");
+    let stderr = text(&out.stderr);
+    assert!(
+        stderr.contains(&format!("id {pair} was never allocated for {pair}-copied")),
+        "{stderr}"
+    );
 }
 
 #[test]
@@ -809,4 +832,98 @@ fn check_with_a_ref_reports_added_numbered_and_unlisted_stems_and_not_legacy_one
         "{stderr}"
     );
     assert!(!stderr.contains("f9-legacy.md:1:"), "{stderr}");
+}
+
+#[test]
+fn a_due_that_is_not_a_real_date_and_a_name_with_a_control_character_exit_2() {
+    let world = World::new("validate", MAP);
+    for due in ["2026-02-30", "2026-1-5", "tomorrow", "2026-13-01"] {
+        let out = world.new_ticket("5", &["--name", "Dated", "--due", due]);
+        assert_eq!(out.status.code(), Some(2), "{due}: {}", text(&out.stderr));
+    }
+    for name in ["Two\nlines", "Tab\there", "Bell\u{7}"] {
+        let out = world.new_ticket("5", &["--name", name]);
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "{name:?}: {}",
+            text(&out.stderr)
+        );
+    }
+    assert!(world.reserved_refs().is_empty());
+    assert!(world.tickets().is_empty());
+}
+
+#[test]
+fn a_signal_after_the_reservation_still_writes_the_ticket_and_exits_130_or_143() {
+    for (signal, code) in [("INT", 130), ("TERM", 143)] {
+        let world = World::new(&format!("signal-{signal}"), MAP);
+        let out = world.new_ticket_with(
+            "9",
+            &["--name", "Interrupted"],
+            &[("RELAIS_TEST_INTERRUPT_AFTER_RESERVE", signal)],
+        );
+        assert_eq!(out.status.code(), Some(code), "{}", text(&out.stderr));
+        let tickets = world.tickets();
+        assert_eq!(tickets.len(), 1, "{tickets:?}");
+        let refs = world.reserved_refs();
+        assert_eq!(refs.len(), 1, "{refs:?}");
+        let pair = refs[0].rsplit('/').next().expect("pair");
+        let stderr = text(&out.stderr);
+        assert!(
+            stderr.contains(&format!("relais: interrupted; reserved {pair}: ")),
+            "{stderr}"
+        );
+        assert!(stderr.contains(&tickets[0]), "{stderr}");
+    }
+}
+
+#[test]
+fn a_closed_map_names_the_follow_ups_command_with_the_name() {
+    let map = MAP.replace("\"approved\"", "\"done\"");
+    let world = World::new("closed-hint", &map);
+    let out = world.new_ticket("3", &["--name", "Late work"]);
+    assert_eq!(out.status.code(), Some(8));
+    assert!(
+        text(&out.stderr).contains("relais programme new-ticket follow-ups --name \"Late work\""),
+        "{}",
+        text(&out.stderr)
+    );
+}
+
+#[test]
+fn claim_release_and_rename_ticket_each_exit_24_for_an_unknown_pair() {
+    let world = World::new("unknown-24", MAP);
+    let dir = world.repo();
+    let dir = dir.to_str().expect("utf8");
+    let drive = [("RELAIS_DRIVE_PASS", "1")];
+    for args in [
+        vec![
+            "claim",
+            "demo",
+            "bold-otter",
+            "--dir",
+            dir,
+            "--session",
+            "s1",
+        ],
+        vec![
+            "release",
+            "demo",
+            "bold-otter",
+            "--dir",
+            dir,
+            "--session",
+            "s1",
+        ],
+        vec!["rename-ticket", "demo", "bold-otter", "--dir", dir],
+    ] {
+        let out = world.relais(&args, &drive);
+        assert_eq!(
+            out.status.code(),
+            Some(24),
+            "{args:?}: {}",
+            text(&out.stderr)
+        );
+    }
 }

@@ -18,7 +18,10 @@ use greenlift_programme::programme::rename::{
 };
 use greenlift_programme::programme::words::word_pair;
 
-use super::new_ticket::{failed, name_slug, remote_name, repository_name, rev_parse_path, usage};
+use super::new_ticket::{
+    defer_signals, failed, interrupted, name_slug, raise_test_interrupt, remote_name,
+    repository_name, rev_parse_path, usage,
+};
 use super::{print_stdout, CliError, CliOutcome};
 
 /// What `rename-ticket` was asked for.
@@ -252,23 +255,43 @@ pub(crate) fn rename_ticket_command(args: &RenameTicketArgs<'_>) -> Result<CliOu
         session: &session,
         date: &date,
     };
+    defer_signals("programme rename-ticket: handling signals")?;
+    if let Some(outcome) = interrupted(None) {
+        return Ok(outcome);
+    }
     let reserved = match ids::reserve(
         &request,
         &mut ids::generator(seed.as_deref()),
         &mut ids::generator(None),
     ) {
         Ok(reserved) => reserved,
-        Err(failure) => return failed(failure, "rename-ticket", &remote, None, args.slug),
+        Err(failure) => {
+            if let Some(outcome) = interrupted(None) {
+                return Ok(outcome);
+            }
+            return failed(failure, "rename-ticket", &remote, None, args.slug);
+        }
     };
+    raise_test_interrupt();
     let new = format!("{}-{name_slug}", reserved.pair);
     let new_path = programme_dir.join(format!("{new}.md"));
-    move_file(&repo, &old_path, &new_path)?;
-    if let Some(name) = &new_name {
-        retitle(&new_path, name)?;
-    }
-    rewrite_references(&programme_dir, &old, &new)?;
     let repo_name = repository_name(&common_dir);
-    rewrite_plans(&repo, &repo_name, args.slug, &old, &new)?;
+    let rewritten = move_file(&repo, &old_path, &new_path)
+        .and_then(|()| match &new_name {
+            Some(name) => retitle(&new_path, name),
+            None => Ok(()),
+        })
+        .and_then(|()| rewrite_references(&programme_dir, &old, &new))
+        .and_then(|()| rewrite_plans(&repo, &repo_name, args.slug, &old, &new));
+    if let Err(error) = rewritten {
+        eprintln!(
+            "relais: the rename stopped after reserving {new}: old stem {old}, new reserved stem {new}; finish the rename by hand"
+        );
+        return Err(error);
+    }
+    if let Some(outcome) = interrupted(Some((&reserved.pair, &new_path))) {
+        return Ok(outcome);
+    }
     if !branch_refs(&repo, args.slug, &old).is_empty() {
         eprintln!("{}", migration_recipe(args.slug, &old, &new, &remote));
     }

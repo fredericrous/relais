@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use greenlift_core::git::git_command;
@@ -129,9 +130,19 @@ pub fn classify(stdout: &str, stderr: &str, reference: &str, exited_ok: bool) ->
         // No status line: git never reached the remote, or a local
         // pre-push hook refused before it did. Only a connection failure
         // sends the follow-up to the inbox; a refusal is the person's.
+        None if names_an_http_refusal(stderr) => Push::Refused(first_line(stderr)),
         None if names_a_connection_failure(stderr) => Push::Unreachable(first_line(stderr)),
         None => Push::Refused(first_line(stderr)),
     }
+}
+
+/// Whether git's stderr says the forge answered with an HTTP 4xx: git words
+/// that as `unable to access ...: The requested URL returned error: 403`,
+/// which is a refusal, not a connection failure.
+fn names_an_http_refusal(stderr: &str) -> bool {
+    stderr
+        .to_ascii_lowercase()
+        .contains("the requested url returned error: 4")
 }
 
 /// Whether git's stderr (read under `LC_ALL=C`) says the remote could not
@@ -302,7 +313,7 @@ pub fn reserve(
         });
         let commit = commit_record(request.repo, &tree, &message)?;
         let reference = ref_name(request.slug, &pair);
-        match push_create(request.repo, request.remote, &commit, &reference) {
+        match push_create(request.repo, request.remote, &commit, &reference)? {
             Push::Created => return Ok(Reserved { pair, tries }),
             Push::Taken => {}
             Push::Refused(reason) => return Err(Failure::Refused { tries, reason }),
@@ -368,14 +379,56 @@ fn ssh_command(ambient: Option<&str>) -> String {
     command
 }
 
-fn read_all<R: Read + Send + 'static>(pipe: Option<R>) -> std::thread::JoinHandle<String> {
+/// Reads `pipe` to its end on a thread and sends what came of it, so the
+/// caller can stop waiting at its deadline when a grandchild (ssh) keeps the
+/// pipe open. A thread that panics drops its sender, which the receiver sees.
+fn read_all<R: Read + Send + 'static>(pipe: Option<R>) -> Receiver<Result<String, String>> {
+    let (sender, receiver) = mpsc::channel();
     std::thread::spawn(move || {
         let mut bytes = Vec::new();
-        if let Some(mut pipe) = pipe {
-            let _ = pipe.read_to_end(&mut bytes);
+        let read = match pipe {
+            Some(mut pipe) => pipe
+                .read_to_end(&mut bytes)
+                .map(|_| String::from_utf8_lossy(&bytes).into_owned())
+                .map_err(|error| format!("reading git output failed: {error}")),
+            None => Ok(String::new()),
+        };
+        // The receiver is gone only when the caller already gave up at its deadline.
+        sender.send(read).ok();
+    });
+    receiver
+}
+
+/// The text a reader thread delivered, waiting no later than `deadline`.
+fn collect(
+    receiver: &Receiver<Result<String, String>>,
+    deadline: Instant,
+) -> Result<String, RunError> {
+    match receiver.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+        Ok(read) => read.map_err(RunError::Io),
+        Err(RecvTimeoutError::Timeout) => Err(RunError::Io(
+            "git output was still open at the deadline".to_string(),
+        )),
+        Err(RecvTimeoutError::Disconnected) => Err(RunError::Io(
+            "the thread reading git output panicked".to_string(),
+        )),
+    }
+}
+
+/// Why a bounded git process gave no answer.
+enum RunError {
+    /// git could not be started: a local failure, the forge was never asked.
+    Spawn(String),
+    /// git started, but its output or its end could not be had.
+    Io(String),
+}
+
+impl RunError {
+    fn into_text(self) -> String {
+        match self {
+            Self::Spawn(text) | Self::Io(text) => text,
         }
-        String::from_utf8_lossy(&bytes).into_owned()
-    })
+    }
 }
 
 /// What a bounded git process printed.
@@ -403,10 +456,10 @@ fn network_git(repo: &Path, args: &[&str]) -> Command {
 
 /// Runs `command` for at most [`PUSH_DEADLINE`]. `Err` is why it could not
 /// run or be waited for, `Ok(None)` that it timed out and was killed.
-fn run_bounded(mut command: Command) -> Result<Option<Finished>, String> {
+fn run_bounded(mut command: Command) -> Result<Option<Finished>, RunError> {
     let mut child = command
         .spawn()
-        .map_err(|error| format!("cannot run git: {error}"))?;
+        .map_err(|error| RunError::Spawn(format!("cannot run git: {error}")))?;
     let out = read_all(child.stdout.take());
     let err = read_all(child.stderr.take());
     let deadline = Instant::now() + PUSH_DEADLINE;
@@ -414,31 +467,44 @@ fn run_bounded(mut command: Command) -> Result<Option<Finished>, String> {
         match child.try_wait() {
             Ok(Some(status)) => break Some(status),
             Ok(None) if Instant::now() >= deadline => {
-                let _ = child.kill();
-                let _ = child.wait();
+                child.kill().ok(); // it may have exited since try_wait; wait below reports the real state
+                child
+                    .wait()
+                    .map_err(|error| RunError::Io(format!("waiting for git failed: {error}")))?;
                 break None;
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(20)),
-            Err(error) => return Err(format!("waiting for git failed: {error}")),
+            Err(error) => {
+                return Err(RunError::Io(format!("waiting for git failed: {error}")));
+            }
         }
     };
-    let stdout = out.join().unwrap_or_default();
-    let stderr = err.join().unwrap_or_default();
-    Ok(status.map(|status| Finished {
+    let Some(status) = status else {
+        return Ok(None);
+    };
+    let stdout = collect(&out, deadline)?;
+    let stderr = collect(&err, deadline)?;
+    Ok(Some(Finished {
         success: status.success(),
         stdout,
         stderr,
     }))
 }
 
-fn push_create(repo: &Path, remote: &str, commit: &str, reference: &str) -> Push {
+fn push_create(repo: &Path, remote: &str, commit: &str, reference: &str) -> Result<Push, Failure> {
     let lease = format!("--force-with-lease={reference}:");
     let refspec = format!("{commit}:{reference}");
     let command = network_git(repo, &["push", "--porcelain", &lease, remote, &refspec]);
     match run_bounded(command) {
-        Err(cause) => Push::Unreachable(cause),
-        Ok(None) => Push::Unreachable("git push timed out".to_string()),
-        Ok(Some(done)) => classify(&done.stdout, &done.stderr, reference, done.success),
+        Err(RunError::Spawn(cause)) => Err(local(cause)),
+        Err(RunError::Io(cause)) => Ok(Push::Unreachable(cause)),
+        Ok(None) => Ok(Push::Unreachable("git push timed out".to_string())),
+        Ok(Some(done)) => Ok(classify(
+            &done.stdout,
+            &done.stderr,
+            reference,
+            done.success,
+        )),
     }
 }
 
@@ -448,7 +514,7 @@ fn push_create(repo: &Path, remote: &str, commit: &str, reference: &str) -> Push
 pub fn fetch_reservations(repo: &Path, remote: &str, slug: &str) -> Result<(), String> {
     let refspec = format!("+{REF_PREFIX}/{slug}/*:{REF_PREFIX}/{slug}/*");
     let command = network_git(repo, &["fetch", "--quiet", remote, &refspec]);
-    match run_bounded(command)? {
+    match run_bounded(command).map_err(RunError::into_text)? {
         None => Err("git fetch timed out".to_string()),
         Some(done) if done.success => Ok(()),
         Some(done) => Err(first_line(&done.stderr)),
@@ -458,7 +524,7 @@ pub fn fetch_reservations(repo: &Path, remote: &str, slug: &str) -> Result<(), S
 /// Fetches `remote`'s branches into its remote-tracking refs.
 pub fn fetch_branches(repo: &Path, remote: &str) -> Result<(), String> {
     let command = network_git(repo, &["fetch", "--quiet", remote]);
-    match run_bounded(command)? {
+    match run_bounded(command).map_err(RunError::into_text)? {
         None => Err("git fetch timed out".to_string()),
         Some(done) if done.success => Ok(()),
         Some(done) => Err(first_line(&done.stderr)),
@@ -623,6 +689,15 @@ mod tests {
         assert_eq!(
             classify("", "\nfatal: unable to access remote\n", REF, false),
             Push::Unreachable("fatal: unable to access remote".into())
+        );
+    }
+
+    #[test]
+    fn an_http_4xx_from_the_forge_is_refused_not_unreachable() {
+        let stderr = "fatal: unable to access 'https://forge/x.git/': The requested URL returned error: 403\n";
+        assert_eq!(
+            classify("", stderr, REF, false),
+            Push::Refused(stderr.trim().into())
         );
     }
 

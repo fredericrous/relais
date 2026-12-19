@@ -38,8 +38,9 @@ fn tsv_row(held: &Reservation, state: &str) -> String {
         .join("\t")
 }
 
-fn unreadable(remote: &str, cause: &str) -> CliOutcome {
+fn unreadable(remote: &str, slug: &str, cause: &str) -> CliOutcome {
     eprintln!("relais: cannot read the id refs of {remote}: {cause}");
+    eprintln!("check the connection to {remote}, then rerun: relais programme ids {slug}");
     CliOutcome::ForgeUnreachable
 }
 
@@ -51,10 +52,10 @@ pub(crate) fn ids_command(args: &IdsArgs<'_>) -> Result<CliOutcome, CliError> {
     let repo = rev_parse_path(&base, "--show-toplevel")?;
     let remote = remote_name(args.remote, std::env::var("RELAIS_REMOTE").ok());
     if let Err(cause) = ids::fetch_reservations(&repo, &remote, args.slug) {
-        return Ok(unreadable(&remote, &cause));
+        return Ok(unreadable(&remote, args.slug, &cause));
     }
     if let Err(cause) = ids::fetch_branches(&repo, &remote) {
-        return Ok(unreadable(&remote, &cause));
+        return Ok(unreadable(&remote, args.slug, &cause));
     }
     let held = ids::read_reservations(&repo, args.slug).map_err(|cause| CliError::Operational {
         operation: "programme ids: reading the id refs",
