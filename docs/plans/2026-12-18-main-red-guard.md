@@ -428,4 +428,13 @@ follow-up ticket, filed in Phase 5.
   maps (no cache yet), nothing on done or proposed maps (fixed during the
   check: they showed `main: unread` too).
 
+## Implementation review
+
+- Verdict: approve-with-changes after round 2 (implementation-review on Opus; backend, lang:rust approve, unix on Sonnet).
+- Round 1 fixed: red since survives an unknown read, gh killed on interrupt, stale and failed repair markers, enums for flags.
+- Round 2 fixed by hand: exhaustive `EventKind` matches, `red_key` rename, next-id installs the deferred signal handler, a comment placement.
+- CI on the PR found two misses, both fixed: the `ci_gh` shim tests were not gated to unix (windows build), and the next-id test found the runner's own `gh`.
+- Deliberate, filed as tickets: typed `CiError` across `CiSource` (f261, also covers caching an interrupted read); feature-map entries (f262).
+- Tests were written with their code by relais workers, not watched failing first; counts are in Results above.
+
 <!-- panel: repos=relais adds=contract reviewers=architect,backend,lang:rust,po,tui,unix body-sha=923e4a2693db -->
