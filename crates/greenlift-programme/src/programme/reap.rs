@@ -23,6 +23,7 @@ use serde_json::json;
 use super::Effects;
 
 pub mod give_back;
+pub mod lossless;
 pub mod push;
 
 /// What a probe printed, or why it could not run.
@@ -57,8 +58,8 @@ impl Runner for Real {
     }
 }
 
-const FETCH_WALL: Duration = Duration::from_secs(60);
-const PROBE_WALL: Duration = Duration::from_secs(20);
+pub(crate) const FETCH_WALL: Duration = Duration::from_secs(60);
+pub(crate) const PROBE_WALL: Duration = Duration::from_secs(20);
 /// `git worktree remove` has no timeout in sweep.py: a killed git half
 /// deletes the tree. An hour stands for "none" here.
 const REMOVE_WALL: Duration = Duration::from_secs(3600);
@@ -241,7 +242,7 @@ pub(crate) fn canonical(path: &Path) -> PathBuf {
     real(path)
 }
 
-fn real(path: &Path) -> PathBuf {
+pub(crate) fn real(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
@@ -266,14 +267,14 @@ fn real_through_ancestor(path: &Path) -> PathBuf {
     }
 }
 
-fn now_secs() -> f64 {
+pub(crate) fn now_secs() -> f64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0.0, |elapsed| elapsed.as_secs_f64())
 }
 
 /// One O_APPEND write of one line, as sweep.py's `_append_line`.
-fn append(file: &Path, record: &serde_json::Value) -> std::io::Result<()> {
+pub(crate) fn append(file: &Path, record: &serde_json::Value) -> std::io::Result<()> {
     use std::io::Write;
     if let Some(parent) = file.parent() {
         std::fs::create_dir_all(parent)?;
@@ -319,7 +320,12 @@ pub(crate) fn inside(table: &[(u32, PathBuf)], path: &Path) -> Option<u32> {
         .map(|(pid, _)| *pid)
 }
 
-fn git(runner: &dyn Runner, dir: &Path, args: &[&str], wall: Duration) -> Result<Out, String> {
+pub(crate) fn git(
+    runner: &dyn Runner,
+    dir: &Path,
+    args: &[&str],
+    wall: Duration,
+) -> Result<Out, String> {
     runner
         .run("git", args, dir, wall)
         .map_err(|e| format!("git {}: {e}", args.first().copied().unwrap_or("")))
@@ -348,7 +354,12 @@ fn local_gates(runner: &dyn Runner, wt: &Worktree, table: &[(u32, PathBuf)]) -> 
         Ok(out) => return unknown(format!("git status exit {}", out.code)),
         Err(e) => return unknown(e),
     };
-    let changes = status.lines().count();
+    // Untracked generated agent files are not work (as sweep.py's droppable
+    // dirt): `?? AGENTS.md` and `?? CLAUDE.md` at the root.
+    let changes = status
+        .lines()
+        .filter(|line| !matches!(*line, "?? AGENTS.md" | "?? CLAUDE.md"))
+        .count();
     if changes > 0 {
         return Gate::Keep(format!("dirty: {changes} change(s)"));
     }
@@ -411,7 +422,7 @@ fn content_gate(runner: &dyn Runner, wt: &Worktree, base: &str) -> Gate {
     }
 }
 
-fn owns_toplevel(runner: &dyn Runner, wt: &Worktree) -> bool {
+pub(crate) fn owns_toplevel(runner: &dyn Runner, wt: &Worktree) -> bool {
     wt.path.join(".git").is_file()
         && git(
             runner,
@@ -567,6 +578,33 @@ fn footprint(branch: &str, verdict: &Verdict) -> Option<super::worktree_budget::
     }
 }
 
+/// The gates every removal pass shares: not locked, not prunable, not opted
+/// out, its own top level, a clean tree, no process inside. `Some` keeps it.
+pub(crate) fn common_gates(
+    runner: &dyn Runner,
+    wt: &Worktree,
+    table: &[(u32, PathBuf)],
+) -> Option<Verdict> {
+    let kept = |gate: Gate| match gate {
+        Gate::Pass => None,
+        Gate::Keep(why) => Some(Verdict::Kept(why)),
+        Gate::Unknown(why) => Some(Verdict::Unknown(why)),
+    };
+    if wt.locked {
+        return Some(Verdict::Kept("locked".into()));
+    }
+    if wt.prunable || !wt.path.exists() {
+        return Some(Verdict::Kept("prunable".into()));
+    }
+    if wt.path.join(".no-sweep").exists() {
+        return Some(Verdict::Kept("opted out (.no-sweep)".into()));
+    }
+    if !owns_toplevel(runner, wt) {
+        return Some(Verdict::Kept("not its own top level".into()));
+    }
+    kept(local_gates(runner, wt, table))
+}
+
 fn decide(
     request: &Request<'_>,
     runner: &dyn Runner,
@@ -580,19 +618,7 @@ fn decide(
         Gate::Keep(why) => Some(Verdict::Kept(why)),
         Gate::Unknown(why) => Some(Verdict::Unknown(why)),
     };
-    if wt.locked {
-        return Verdict::Kept("locked".into());
-    }
-    if wt.prunable || !wt.path.exists() {
-        return Verdict::Kept("prunable".into());
-    }
-    if wt.path.join(".no-sweep").exists() {
-        return Verdict::Kept("opted out (.no-sweep)".into());
-    }
-    if !owns_toplevel(runner, wt) {
-        return Verdict::Kept("not its own top level".into());
-    }
-    if let Some(verdict) = kept(local_gates(runner, wt, table)) {
+    if let Some(verdict) = common_gates(runner, wt, table) {
         return verdict;
     }
     if let Some(verdict) = kept(content_gate(runner, wt, base)) {
@@ -617,7 +643,30 @@ fn decide(
     remove(request, runner, wt, bytes)
 }
 
+/// Who a removal is recorded for in `removed.jsonl`.
+pub(crate) struct Removal<'a> {
+    pub repo_dir: &'a Path,
+    pub sweep_dir: &'a Path,
+    pub slug: &'a str,
+    pub by: &'a str,
+}
+
 fn remove(request: &Request<'_>, runner: &dyn Runner, wt: &Worktree, bytes: u64) -> Verdict {
+    let who = Removal {
+        repo_dir: request.repo_dir,
+        sweep_dir: request.sweep_dir,
+        slug: request.slug,
+        by: "relais",
+    };
+    remove_recorded(&who, runner, wt, bytes)
+}
+
+pub(crate) fn remove_recorded(
+    request: &Removal<'_>,
+    runner: &dyn Runner,
+    wt: &Worktree,
+    bytes: u64,
+) -> Verdict {
     let path = real(&wt.path);
     let primary = real(request.repo_dir);
     let head = git(runner, &wt.path, &["rev-parse", "HEAD"], PROBE_WALL)
@@ -632,7 +681,7 @@ fn remove(request: &Request<'_>, runner: &dyn Runner, wt: &Worktree, bytes: u64)
     // sweep.py's order: removed.jsonl, then removing.jsonl, then git.
     let removed = json!({
         "path": path, "primary": primary, "time": now_secs(),
-        "branch": wt.branch, "ticket": ticket, "programme": request.slug, "by": "relais",
+        "branch": wt.branch, "ticket": ticket, "programme": request.slug, "by": request.by,
     });
     if append(&request.sweep_dir.join("removed.jsonl"), &removed).is_err() {
         return Verdict::Failed("could not record the removal in removed.jsonl".into());
