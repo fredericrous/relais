@@ -22,6 +22,8 @@ pub(crate) struct GhCiSource {
     pub program: PathBuf,
     /// How long one `gh` child may run before it is killed.
     pub timeout: Duration,
+    /// Polled while a child runs; true kills the child.
+    pub interrupted: fn() -> bool,
 }
 
 impl Default for GhCiSource {
@@ -29,8 +31,14 @@ impl Default for GhCiSource {
         GhCiSource {
             program: PathBuf::from("gh"),
             timeout: DEFAULT_TIMEOUT,
+            interrupted: process_interrupted,
         }
     }
+}
+
+/// Whether the process was asked to stop (SIGINT or SIGTERM).
+pub(crate) fn process_interrupted() -> bool {
+    greenlift_core::procs::interrupt::pending().is_some()
 }
 
 #[derive(Deserialize)]
@@ -47,12 +55,11 @@ struct PrDocument {
     files: Vec<PrFile>,
 }
 
-fn drain(mut pipe: impl Read + Send + 'static) -> thread::JoinHandle<Vec<u8>> {
+fn drain(mut pipe: impl Read + Send + 'static) -> thread::JoinHandle<std::io::Result<Vec<u8>>> {
     thread::spawn(move || {
         let mut bytes = Vec::new();
-        // A pipe that errors mid-read yields what arrived; the exit status judges the run.
-        let _ = pipe.read_to_end(&mut bytes);
-        bytes
+        pipe.read_to_end(&mut bytes)?;
+        Ok(bytes)
     })
 }
 
@@ -65,7 +72,15 @@ impl GhCiSource {
     /// [`Self::run`] with `cwd` as the child's working directory, which `gh`
     /// reads the repository from when it is not told one.
     fn run_in(&self, cwd: Option<&Path>, args: &[&str]) -> Result<String, String> {
-        run_timed(&self.program, "gh", cwd, args, self.timeout).map_err(add_auth_hint)
+        run_timed(
+            &self.program,
+            "gh",
+            cwd,
+            args,
+            self.timeout,
+            &self.interrupted,
+        )
+        .map_err(add_auth_hint)
     }
 }
 
@@ -83,13 +98,16 @@ fn add_auth_hint(mut message: String) -> String {
 
 /// Run `program <args>` (named `label` in messages) with stdin from
 /// /dev/null, and kill it once `timeout` passes: `Command::output` cannot
-/// time out. Returns its stdout, or why it failed with its stderr folded in.
+/// time out. `interrupted` is polled with the child's exit; when it answers
+/// true the child is killed and the call fails with `interrupted`. Returns
+/// its stdout, or why it failed with its stderr folded in.
 pub(crate) fn run_timed(
     program: &Path,
     label: &str,
     cwd: Option<&Path>,
     args: &[&str],
     timeout: Duration,
+    interrupted: &dyn Fn() -> bool,
 ) -> Result<String, String> {
     let mut command = Command::new(program);
     if let Some(cwd) = cwd {
@@ -117,11 +135,15 @@ pub(crate) fn run_timed(
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
+            Ok(None) if interrupted() => {
+                let _ = child.kill(); // already exited between the poll and the kill is fine
+                let _ = child.wait(); // reaping only; the call fails as interrupted either way
+                return Err(format!("{label} {} interrupted", args.join(" ")));
+            }
             Ok(None) if started.elapsed() >= timeout => {
-                // Already exited between the poll and the kill is fine.
-                let _ = child.kill();
-                let _ = child.wait();
-                // The readers are left to end when a grandchild closes the pipes.
+                let _ = child.kill(); // already exited between the poll and the kill is fine
+                let _ = child.wait(); // reaping only; the call fails as timed out either way
+                                      // The readers are left to end when a grandchild closes the pipes.
                 return Err(format!(
                     "{label} {} timed out after {}s",
                     args.join(" "),
@@ -130,24 +152,32 @@ pub(crate) fn run_timed(
             }
             Ok(None) => thread::sleep(POLL),
             Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
+                let _ = child.kill(); // the wait already failed; the call fails with that error
+                let _ = child.wait(); // reaping only; the call fails with the wait error
                 return Err(format!("{label} could not be waited on: {error}"));
             }
         }
     };
-    let collect = |handle: Option<thread::JoinHandle<Vec<u8>>>| {
-        handle
-            .and_then(|handle| handle.join().ok())
-            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-            .unwrap_or_default()
+    let collect = |handle: Option<thread::JoinHandle<std::io::Result<Vec<u8>>>>| {
+        let Some(handle) = handle else {
+            return Ok(String::new());
+        };
+        match handle.join() {
+            Ok(Ok(bytes)) => Ok(String::from_utf8_lossy(&bytes).into_owned()),
+            Ok(Err(error)) => Err(format!("its output could not be read: {error}")),
+            Err(_) => Err("its output reader panicked".to_string()),
+        }
     };
     let out = collect(stdout);
     let err = collect(stderr);
+    let command = args.join(" ");
     if status.success() {
-        return Ok(out);
+        return out.map_err(|reason| format!("{label} {command}: {reason}"));
     }
-    Err(format!("{label} {} failed: {}", args.join(" "), err.trim()))
+    match err {
+        Ok(text) => Err(format!("{label} {command} failed: {}", text.trim())),
+        Err(reason) => Err(format!("{label} {command} failed; {reason}")),
+    }
 }
 
 impl CiSource for GhCiSource {
@@ -285,7 +315,11 @@ mod tests {
     }
 
     fn source(program: PathBuf, timeout: Duration) -> GhCiSource {
-        GhCiSource { program, timeout }
+        GhCiSource {
+            program,
+            timeout,
+            interrupted: || false,
+        }
     }
 
     #[test]
@@ -296,6 +330,34 @@ mod tests {
         let error = gh.completed_runs(&repo()).unwrap_err();
         assert!(started.elapsed() < Duration::from_secs(3), "{error}");
         assert!(error.contains("timed out"), "{error}");
+    }
+
+    #[test]
+    fn an_interrupt_kills_the_child_at_the_next_poll() {
+        let dir = scratch("interrupt");
+        let program = shim(&dir, "exec sleep 5");
+        let polls = std::cell::Cell::new(0);
+        let check = || {
+            polls.set(polls.get() + 1);
+            polls.get() > 1
+        };
+        let started = Instant::now();
+        let error =
+            run_timed(&program, "gh", None, &[], Duration::from_secs(30), &check).unwrap_err();
+        assert!(started.elapsed() < Duration::from_secs(2), "{error}");
+        assert!(error.contains("interrupted"), "{error}");
+    }
+
+    #[test]
+    fn a_reader_error_is_returned_not_turned_into_empty_output() {
+        struct Broken;
+        impl Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("pipe broke"))
+            }
+        }
+        let error = drain(Broken).join().unwrap().unwrap_err();
+        assert!(error.to_string().contains("pipe broke"), "{error}");
     }
 
     #[test]

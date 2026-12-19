@@ -1088,9 +1088,10 @@ pub fn short_sha(sha: &str) -> String {
     sha.chars().take(9).collect()
 }
 
-/// The event key of the `n`th repair run for `repo`'s red since `since`.
-pub fn main_red_key(repo: &str, since: &str, n: usize) -> String {
-    format!("{}{n}", main_red_prefix(repo, since))
+/// The event key of the repair run for `repo`'s red since `since` that
+/// follows `ended_before` earlier runs.
+pub fn main_red_key(repo: &str, since: &str, ended_before: usize) -> String {
+    format!("{}{ended_before}", main_red_prefix(repo, since))
 }
 
 /// What every `main_red` key of one red (`repo`, `since`) starts with.

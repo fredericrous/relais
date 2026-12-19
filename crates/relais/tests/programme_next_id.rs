@@ -140,8 +140,24 @@ fn gh_absent_exits_3_with_nothing_on_stdout() {
     assert_eq!(text(&out.stdout), "");
     assert_eq!(
         text(&out.stderr),
-        "next-id: gh cannot list PRs (gh not installed); run gh auth status, then retry\n"
+        "next-id: cannot answer (gh not installed); run gh auth status, then retry\n"
     );
+}
+
+#[test]
+fn a_failed_fetch_exits_3_without_the_gh_hint() {
+    let world = World::new("nofetch", Some("[]"));
+    let origin = world.clone.parent().expect("root").join("origin.git");
+    std::fs::rename(&origin, origin.with_extension("moved")).expect("move origin");
+    let out = world.next_id(&world.follow_ups());
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "");
+    let stderr = text(&out.stderr);
+    assert!(
+        stderr.starts_with("next-id: cannot answer (git fetch origin failed"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("gh auth status"), "{stderr}");
 }
 
 #[test]

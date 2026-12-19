@@ -66,6 +66,33 @@ pub fn guard_setting(env: &dyn Fn(&str) -> Option<String>, machine: Option<bool>
 /// How many earlier runs a failure streak is walked back through.
 const STREAK_WALK_BACK: usize = 10;
 
+/// How far a run, job or step has got; every state the guard does not tell
+/// apart is `Other`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunStatus {
+    Completed,
+    InProgress,
+    Queued,
+    #[serde(other)]
+    Other,
+}
+
+/// How a completed run, job or step ended; every ending the guard does not
+/// tell apart is `Other`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Conclusion {
+    Success,
+    Failure,
+    Cancelled,
+    Skipped,
+    Neutral,
+    TimedOut,
+    #[serde(other)]
+    Other,
+}
+
 /// One workflow run from `actions/runs` (`workflow_runs` array).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct WorkflowRun {
@@ -74,25 +101,25 @@ pub struct WorkflowRun {
     pub name: String,
     pub head_sha: String,
     pub run_attempt: u32,
-    pub status: String,
-    pub conclusion: Option<String>,
+    pub status: RunStatus,
+    pub conclusion: Option<Conclusion>,
     pub created_at: String,
 }
 
 /// One step of a job.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Step {
-    pub status: String,
+    pub status: RunStatus,
     #[serde(default)]
-    pub conclusion: Option<String>,
+    pub conclusion: Option<Conclusion>,
 }
 
 /// One job from `runs/<id>/jobs` (`jobs` array).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Job {
     pub name: String,
-    pub status: String,
-    pub conclusion: Option<String>,
+    pub status: RunStatus,
+    pub conclusion: Option<Conclusion>,
     pub run_attempt: u32,
     #[serde(default)]
     pub steps: Vec<Step>,
@@ -102,8 +129,11 @@ impl Job {
     /// Failed means conclusion `failure` with at least one step that ran to
     /// completion; a cancelled, skipped or never-started job is not a failure.
     pub fn failed(&self) -> bool {
-        self.conclusion.as_deref() == Some("failure")
-            && self.steps.iter().any(|step| step.status == "completed")
+        self.conclusion == Some(Conclusion::Failure)
+            && self
+                .steps
+                .iter()
+                .any(|step| step.status == RunStatus::Completed)
     }
 }
 
@@ -209,7 +239,10 @@ fn failed_in(run: &RunJobs, name: &str) -> bool {
 /// A job that failed in the newest run only is suspect.
 pub fn judge(runs: &[RunJobs]) -> Verdict {
     let mut workflows: BTreeMap<&str, Vec<&RunJobs>> = BTreeMap::new();
-    for run in runs.iter().filter(|run| run.run.status == "completed") {
+    for run in runs
+        .iter()
+        .filter(|run| run.run.status == RunStatus::Completed)
+    {
         workflows.entry(&run.run.name).or_default().push(run);
     }
     if workflows.is_empty() {
@@ -294,7 +327,7 @@ pub fn repo_key(repo: &RepoRef) -> String {
     format!("{}__{}", safe(&repo.owner), safe(&repo.name))
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 enum CachedVerdict {
     Green,
@@ -340,10 +373,54 @@ impl From<CachedVerdict> for Verdict {
     }
 }
 
+/// The last red verdict's streak start and jobs, carried through `Unknown`
+/// reads so an outage does not forget when the red began.
+#[derive(Clone, Serialize, Deserialize)]
+struct LastRed {
+    since: String,
+    jobs: Vec<String>,
+}
+
 #[derive(Serialize, Deserialize)]
 struct CacheFile {
     read_at_secs: u64,
     verdict: CachedVerdict,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_red: Option<LastRed>,
+}
+
+impl CacheFile {
+    /// The red this file remembers: its own verdict when red, what it carried
+    /// when `Unknown`, nothing after green or suspect.
+    fn remembered_red(&self) -> Option<LastRed> {
+        match &self.verdict {
+            CachedVerdict::Red { since, jobs } => Some(LastRed {
+                since: since.clone(),
+                jobs: jobs.clone(),
+            }),
+            CachedVerdict::Unknown { .. } => self.last_red.clone(),
+            CachedVerdict::Green | CachedVerdict::Suspect { .. } => None,
+        }
+    }
+}
+
+/// Whether a read may create or change files under the cache directory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CacheWrites {
+    ReadOnly,
+    Write,
+}
+
+/// Says once per process that a cache file could not be written; later
+/// failures only cost a re-fetch and stay quiet.
+fn warn_cache_unwritable(path: &Path, error: &std::io::Error) {
+    static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        eprintln!(
+            "relais: main CI cache {} is not writable ({error}); reads will not be cached",
+            path.display()
+        );
+    }
 }
 
 fn epoch_secs(time: SystemTime) -> u64 {
@@ -351,17 +428,16 @@ fn epoch_secs(time: SystemTime) -> u64 {
         .map_or(0, |elapsed| elapsed.as_secs())
 }
 
-fn read_cache(path: &Path) -> Option<(u64, Verdict)> {
+fn read_cache(path: &Path) -> Option<CacheFile> {
     let text = std::fs::read_to_string(path).ok()?;
-    let file: CacheFile = serde_json::from_str(&text).ok()?;
-    Some((file.read_at_secs, file.verdict.into()))
+    serde_json::from_str(&text).ok()
 }
 
 /// What `repo`'s cache file under `cache_dir` last recorded, whatever its
 /// age; `None` when there is no readable file. Never touches the network or
 /// the directory.
 pub fn cached_verdict(cache_dir: &Path, repo: &RepoRef) -> Option<Verdict> {
-    read_cache(&cache_dir.join(format!("{}.json", repo_key(repo)))).map(|(_, verdict)| verdict)
+    read_cache(&cache_dir.join(format!("{}.json", repo_key(repo)))).map(|file| file.verdict.into())
 }
 
 /// Write `text` to `path` through a temp file in the same directory and a rename.
@@ -371,8 +447,7 @@ fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
     let temp = PathBuf::from(temp);
     std::fs::write(&temp, text)?;
     std::fs::rename(&temp, path).inspect_err(|_| {
-        // The temp file is ours; if its removal fails too, the next refresh sweeps it.
-        let _ = std::fs::remove_file(&temp);
+        let _ = std::fs::remove_file(&temp); // ours; if this fails too, the next refresh sweeps it
     })
 }
 
@@ -392,20 +467,19 @@ fn remove_stale_temps(dir: &Path, now: SystemTime) {
             .and_then(|modified| now.duration_since(modified).ok())
             .is_some_and(|age| age > STALE_TEMP);
         if old {
-            // A temp file another refresh just renamed away is already gone.
-            let _ = std::fs::remove_file(&path);
+            let _ = std::fs::remove_file(&path); // another refresh may have just renamed it away
         }
     }
 }
 
 /// Jobs of one completed run: from `<cache_dir>/jobs/<id>.json` when there,
-/// else from the source, and stored there when `write`.
+/// else from the source, and stored there when `writes` is `Write`.
 fn jobs_of(
     source: &dyn CiSource,
     repo: &RepoRef,
     run_id: u64,
     cache_dir: &Path,
-    write: bool,
+    writes: CacheWrites,
 ) -> Result<Vec<Job>, String> {
     let path = cache_dir.join("jobs").join(format!("{run_id}.json"));
     if let Some(jobs) = std::fs::read_to_string(&path)
@@ -415,15 +489,16 @@ fn jobs_of(
         return Ok(jobs);
     }
     let jobs = source.jobs(repo, run_id)?;
-    if write {
-        // A cache that cannot be written only costs a later re-fetch.
+    if writes == CacheWrites::Write {
         let stored = serde_json::to_string(&jobs)
             .map_err(std::io::Error::other)
             .and_then(|text| {
                 std::fs::create_dir_all(cache_dir.join("jobs"))?;
                 write_atomic(&path, &text)
             });
-        drop(stored);
+        if let Err(error) = stored {
+            warn_cache_unwritable(&path, &error);
+        }
     }
     Ok(jobs)
 }
@@ -440,11 +515,14 @@ fn fetch_verdict(
     source: &dyn CiSource,
     repo: &RepoRef,
     cache_dir: &Path,
-    write: bool,
+    writes: CacheWrites,
 ) -> Result<Verdict, String> {
     let runs = source.completed_runs(repo)?;
     let mut workflows: BTreeMap<String, Vec<WorkflowRun>> = BTreeMap::new();
-    for run in runs.into_iter().filter(|run| run.status == "completed") {
+    for run in runs
+        .into_iter()
+        .filter(|run| run.status == RunStatus::Completed)
+    {
         workflows.entry(run.name.clone()).or_default().push(run);
     }
     let mut judged: Vec<RunJobs> = Vec::new();
@@ -452,7 +530,7 @@ fn fetch_verdict(
         group.sort_by(|a, b| b.created_at.cmp(&a.created_at));
         let mut taken: Vec<RunJobs> = Vec::new();
         for run in group.iter().take(JUDGED_RUNS) {
-            let jobs = jobs_of(source, repo, run.id, cache_dir, write)?;
+            let jobs = jobs_of(source, repo, run.id, cache_dir, writes)?;
             taken.push(RunJobs {
                 run: run.clone(),
                 jobs,
@@ -460,7 +538,7 @@ fn fetch_verdict(
         }
         if newest_red(&taken[0], taken.get(1)) {
             for run in group.iter().skip(JUDGED_RUNS).take(STREAK_WALK_BACK) {
-                let jobs = jobs_of(source, repo, run.id, cache_dir, write)?;
+                let jobs = jobs_of(source, repo, run.id, cache_dir, writes)?;
                 taken.push(RunJobs {
                     run: run.clone(),
                     jobs,
@@ -475,56 +553,51 @@ fn fetch_verdict(
 /// Main's verdict for `repo`, from `<cache_dir>/<repo_key>.json` while it is
 /// younger than [`CACHE_TTL`], else read through `source` and cached. Any
 /// source failure is `Unknown`, which is cached for the TTL like any verdict.
-/// With `write == false` nothing under `cache_dir` is created or changed.
+/// With [`CacheWrites::ReadOnly`] nothing under `cache_dir` is created or
+/// changed. The last red's `since` and jobs survive `Unknown` reads and are
+/// forgotten on green or suspect.
 pub fn read_verdict(
     source: &dyn CiSource,
     repo: &RepoRef,
     cache_dir: &Path,
     now: SystemTime,
-    write: bool,
+    writes: CacheWrites,
 ) -> Verdict {
     let cache_path = cache_dir.join(format!("{}.json", repo_key(repo)));
     let previous = read_cache(&cache_path);
-    if let Some((read_at, verdict)) = &previous {
+    if let Some(file) = &previous {
         let now_secs = epoch_secs(now);
-        if *read_at <= now_secs && now_secs - *read_at < CACHE_TTL.as_secs() {
-            return verdict.clone();
+        if file.read_at_secs <= now_secs && now_secs - file.read_at_secs < CACHE_TTL.as_secs() {
+            return file.verdict.clone().into();
         }
     }
-    if write {
+    if writes == CacheWrites::Write {
         remove_stale_temps(cache_dir, now);
         remove_stale_temps(&cache_dir.join("jobs"), now);
     }
     let mut verdict =
-        fetch_verdict(source, repo, cache_dir, write).unwrap_or_else(Verdict::Unknown);
-    if let (
-        Verdict::Red { since, jobs },
-        Some((
-            _,
-            Verdict::Red {
-                since: kept,
-                jobs: before,
-            },
-        )),
-    ) = (&mut verdict, &previous)
-    {
-        if jobs.iter().any(|name| before.contains(name)) {
-            since.clone_from(kept);
+        fetch_verdict(source, repo, cache_dir, writes).unwrap_or_else(Verdict::Unknown);
+    let remembered = previous.as_ref().and_then(CacheFile::remembered_red);
+    if let (Verdict::Red { since, jobs }, Some(last)) = (&mut verdict, &remembered) {
+        if jobs.iter().any(|name| last.jobs.contains(name)) {
+            since.clone_from(&last.since);
         }
     }
-    if write {
+    if writes == CacheWrites::Write {
         let file = CacheFile {
             read_at_secs: epoch_secs(now),
             verdict: CachedVerdict::from(&verdict),
+            last_red: remembered.filter(|_| matches!(verdict, Verdict::Unknown(_))),
         };
-        // An unwritable cache only means the next read asks the source again.
         let stored = serde_json::to_string(&file)
             .map_err(std::io::Error::other)
             .and_then(|text| {
                 std::fs::create_dir_all(cache_dir)?;
                 write_atomic(&cache_path, &text)
             });
-        drop(stored);
+        if let Err(error) = stored {
+            warn_cache_unwritable(&cache_path, &error);
+        }
     }
     verdict
 }
@@ -537,27 +610,27 @@ mod tests {
     const PREVIOUS: &str = include_str!("../../tests/fixtures/main_ci/jobs-50043086753.json");
     const CANCELLED: &str = include_str!("../../tests/fixtures/main_ci/jobs-50294031023.json");
 
-    fn run(id: u64, sha: &str, created: &str, attempt: u32, status: &str) -> WorkflowRun {
+    fn run(id: u64, sha: &str, created: &str, attempt: u32, status: RunStatus) -> WorkflowRun {
         WorkflowRun {
             id,
             name: "CI".into(),
             head_sha: sha.into(),
             run_attempt: attempt,
-            status: status.into(),
+            status,
             conclusion: None,
             created_at: created.into(),
         }
     }
 
-    fn job(name: &str, conclusion: Option<&str>, steps: usize) -> Job {
+    fn job(name: &str, conclusion: Option<Conclusion>, steps: usize) -> Job {
         Job {
             name: name.into(),
-            status: "completed".into(),
-            conclusion: conclusion.map(String::from),
+            status: RunStatus::Completed,
+            conclusion,
             run_attempt: 1,
             steps: (0..steps)
                 .map(|_| Step {
-                    status: "completed".into(),
+                    status: RunStatus::Completed,
                     conclusion: None,
                 })
                 .collect(),
@@ -565,11 +638,11 @@ mod tests {
     }
 
     fn failing(name: &str) -> Vec<Job> {
-        vec![job(name, Some("failure"), 3)]
+        vec![job(name, Some(Conclusion::Failure), 3)]
     }
 
     fn passing(name: &str) -> Vec<Job> {
-        vec![job(name, Some("success"), 3)]
+        vec![job(name, Some(Conclusion::Success), 3)]
     }
 
     fn entry(run: WorkflowRun, jobs: Vec<Job>) -> RunJobs {
@@ -585,11 +658,11 @@ mod tests {
         assert!(previous_jobs.iter().any(|j| j.name == name && j.failed()));
         let runs = [
             entry(
-                run(2, "bbb", "2026-12-17T10:00:00Z", 1, "completed"),
+                run(2, "bbb", "2026-12-17T10:00:00Z", 1, RunStatus::Completed),
                 newest_jobs,
             ),
             entry(
-                run(1, "aaa", "2026-12-17T09:00:00Z", 1, "completed"),
+                run(1, "aaa", "2026-12-17T09:00:00Z", 1, RunStatus::Completed),
                 previous_jobs,
             ),
         ];
@@ -605,10 +678,10 @@ mod tests {
     fn cancelled_only_run_is_green() {
         let jobs = parse_jobs(CANCELLED).unwrap();
         assert!(jobs.iter().any(|j| j.name == "test (macos-latest)"
-            && j.conclusion.as_deref() == Some("cancelled")
+            && j.conclusion == Some(Conclusion::Cancelled)
             && j.steps.is_empty()));
         let runs = [entry(
-            run(1, "a", "2026-12-18T10:00:00Z", 1, "completed"),
+            run(1, "a", "2026-12-18T10:00:00Z", 1, RunStatus::Completed),
             jobs,
         )];
         assert_eq!(judge(&runs), Verdict::Green);
@@ -618,11 +691,11 @@ mod tests {
     fn single_failure_is_suspect() {
         let runs = [
             entry(
-                run(2, "bbb", "2026-12-17T10:00:00Z", 1, "completed"),
+                run(2, "bbb", "2026-12-17T10:00:00Z", 1, RunStatus::Completed),
                 failing("t"),
             ),
             entry(
-                run(1, "aaa", "2026-12-17T09:00:00Z", 1, "completed"),
+                run(1, "aaa", "2026-12-17T09:00:00Z", 1, RunStatus::Completed),
                 passing("t"),
             ),
         ];
@@ -642,7 +715,7 @@ mod tests {
         let mut rerun = failing("t");
         rerun[0].run_attempt = 2;
         let runs = [entry(
-            run(2, "bbb", "2026-12-17T10:00:00Z", 2, "completed"),
+            run(2, "bbb", "2026-12-17T10:00:00Z", 2, RunStatus::Completed),
             rerun,
         )];
         assert_eq!(
@@ -657,7 +730,7 @@ mod tests {
     #[test]
     fn job_left_at_attempt_one_in_a_rerun_run_is_suspect() {
         let runs = [entry(
-            run(2, "bbb", "2026-12-17T10:00:00Z", 2, "completed"),
+            run(2, "bbb", "2026-12-17T10:00:00Z", 2, RunStatus::Completed),
             failing("t"),
         )];
         assert!(matches!(judge(&runs), Verdict::Suspect { .. }));
@@ -667,11 +740,11 @@ mod tests {
     fn in_progress_run_is_ignored() {
         let runs = [
             entry(
-                run(3, "ccc", "2026-12-17T11:00:00Z", 1, "in_progress"),
+                run(3, "ccc", "2026-12-17T11:00:00Z", 1, RunStatus::InProgress),
                 failing("t"),
             ),
             entry(
-                run(2, "bbb", "2026-12-17T10:00:00Z", 1, "completed"),
+                run(2, "bbb", "2026-12-17T10:00:00Z", 1, RunStatus::Completed),
                 passing("t"),
             ),
         ];
@@ -690,19 +763,19 @@ mod tests {
     fn streak_start_walks_back_through_unbroken_failures() {
         let runs = [
             entry(
-                run(4, "d", "2026-12-17T13:00:00Z", 1, "completed"),
+                run(4, "d", "2026-12-17T13:00:00Z", 1, RunStatus::Completed),
                 failing("t"),
             ),
             entry(
-                run(3, "c", "2026-12-17T12:00:00Z", 1, "completed"),
+                run(3, "c", "2026-12-17T12:00:00Z", 1, RunStatus::Completed),
                 failing("t"),
             ),
             entry(
-                run(2, "b", "2026-12-17T11:00:00Z", 1, "completed"),
+                run(2, "b", "2026-12-17T11:00:00Z", 1, RunStatus::Completed),
                 failing("t"),
             ),
             entry(
-                run(1, "a", "2026-12-17T10:00:00Z", 1, "completed"),
+                run(1, "a", "2026-12-17T10:00:00Z", 1, RunStatus::Completed),
                 passing("t"),
             ),
         ];
@@ -726,14 +799,14 @@ mod tests {
         let json = r#"{"jobs":[{"name":"j","status":"queued","conclusion":null,"run_attempt":1,"steps":[]}]}"#;
         let jobs = parse_jobs(json).unwrap();
         assert!(!jobs[0].failed());
-        assert!(!job("j", Some("failure"), 0).failed());
-        assert!(!job("j", Some("timed_out"), 2).failed());
+        assert!(!job("j", Some(Conclusion::Failure), 0).failed());
+        assert!(!job("j", Some(Conclusion::TimedOut), 2).failed());
     }
 
-    fn env_of(value: Option<&'static str>) -> impl Fn(&str) -> Option<String> {
+    fn env_of(guard_env: Option<&'static str>) -> impl Fn(&str) -> Option<String> {
         move |name| {
             assert_eq!(name, GUARD_ENV);
-            value.map(str::to_string)
+            guard_env.map(str::to_string)
         }
     }
 
@@ -859,7 +932,7 @@ mod tests {
                     &format!("sha{n}"),
                     &format!("2026-12-17T{n:02}:00:00Z"),
                     1,
-                    "completed",
+                    RunStatus::Completed,
                 )
             })
             .collect();
@@ -892,17 +965,17 @@ mod tests {
         let dir = scratch("fresh");
         let source = history(3, &[]);
         assert_eq!(
-            read_verdict(&source, &repo(), &dir, at(0), true),
+            read_verdict(&source, &repo(), &dir, at(0), CacheWrites::Write),
             Verdict::Green
         );
         let calls = source.calls();
         assert!(calls > 0);
         assert_eq!(
-            read_verdict(&source, &repo(), &dir, at(299), true),
+            read_verdict(&source, &repo(), &dir, at(299), CacheWrites::Write),
             Verdict::Green
         );
         assert_eq!(source.calls(), calls);
-        read_verdict(&source, &repo(), &dir, at(300), true);
+        read_verdict(&source, &repo(), &dir, at(300), CacheWrites::Write);
         assert!(source.calls() > calls);
     }
 
@@ -910,7 +983,7 @@ mod tests {
     fn only_the_newest_two_runs_are_read_when_green() {
         let dir = scratch("two");
         let source = history(5, &[]);
-        read_verdict(&source, &repo(), &dir, at(0), true);
+        read_verdict(&source, &repo(), &dir, at(0), CacheWrites::Write);
         let mut read = source.job_calls.borrow().clone();
         read.sort();
         assert_eq!(read, vec![4, 5]);
@@ -921,7 +994,7 @@ mod tests {
         let dir = scratch("walk");
         let all: Vec<u64> = (1..=20).collect();
         let source = history(20, &all);
-        let verdict = read_verdict(&source, &repo(), &dir, at(0), true);
+        let verdict = read_verdict(&source, &repo(), &dir, at(0), CacheWrites::Write);
         assert_eq!(source.job_calls.borrow().len(), 12);
         assert!(matches!(verdict, Verdict::Red { .. }));
     }
@@ -930,9 +1003,9 @@ mod tests {
     fn completed_run_jobs_are_never_refetched() {
         let dir = scratch("jobs");
         let source = history(3, &[]);
-        read_verdict(&source, &repo(), &dir, at(0), true);
+        read_verdict(&source, &repo(), &dir, at(0), CacheWrites::Write);
         assert!(dir.join("jobs/3.json").is_file());
-        read_verdict(&source, &repo(), &dir, at(1000), true);
+        read_verdict(&source, &repo(), &dir, at(1000), CacheWrites::Write);
         let read = source.job_calls.borrow().clone();
         assert_eq!(read.len(), 2, "{read:?}");
     }
@@ -941,7 +1014,7 @@ mod tests {
     fn red_since_is_kept_across_refreshes() {
         let dir = scratch("since");
         let source = history(4, &[3, 4]);
-        let first = read_verdict(&source, &repo(), &dir, at(0), true);
+        let first = read_verdict(&source, &repo(), &dir, at(0), CacheWrites::Write);
         let red = |since: &str| Verdict::Red {
             since: since.into(),
             jobs: vec!["t".into()],
@@ -955,18 +1028,78 @@ mod tests {
             .as_mut()
             .unwrap()
             .retain(|r| r.id != 2 && r.id != 1);
-        let second = read_verdict(&grown, &repo(), &dir, at(400), true);
+        let second = read_verdict(&grown, &repo(), &dir, at(400), CacheWrites::Write);
         assert_eq!(second, red("sha3"));
+    }
+
+    #[test]
+    fn red_since_survives_an_unknown_read_past_the_walk_back() {
+        let dir = scratch("unknown-since");
+        let all = |count: u64| (1..=count).collect::<Vec<u64>>();
+        let first = read_verdict(
+            &history(15, &all(15)),
+            &repo(),
+            &dir,
+            at(0),
+            CacheWrites::Write,
+        );
+        let red = |since: &str| Verdict::Red {
+            since: since.into(),
+            jobs: vec!["t".into()],
+        };
+        assert_eq!(first, red("sha5"));
+        let mut outage = history(0, &[]);
+        outage.runs = Err("gh timed out".into());
+        let unknown = read_verdict(&outage, &repo(), &dir, at(400), CacheWrites::Write);
+        assert!(matches!(unknown, Verdict::Unknown(_)));
+        // Five more runs: the walk-back alone would now stop at sha10.
+        let later = read_verdict(
+            &history(20, &all(20)),
+            &repo(),
+            &dir,
+            at(800),
+            CacheWrites::Write,
+        );
+        assert_eq!(later, red("sha5"));
+    }
+
+    #[test]
+    fn red_since_is_forgotten_after_green() {
+        let dir = scratch("green-since");
+        let all = |count: u64| (1..=count).collect::<Vec<u64>>();
+        read_verdict(
+            &history(15, &all(15)),
+            &repo(),
+            &dir,
+            at(0),
+            CacheWrites::Write,
+        );
+        let green = read_verdict(&history(3, &[]), &repo(), &dir, at(400), CacheWrites::Write);
+        assert_eq!(green, Verdict::Green);
+        let later = read_verdict(
+            &history(20, &all(20)),
+            &repo(),
+            &dir,
+            at(800),
+            CacheWrites::Write,
+        );
+        assert_eq!(
+            later,
+            Verdict::Red {
+                since: "sha10".into(),
+                jobs: vec!["t".into()]
+            }
+        );
     }
 
     #[test]
     fn dry_run_creates_and_changes_nothing() {
         let dir = scratch("dry");
         let source = history(3, &[]);
-        read_verdict(&source, &repo(), &dir, at(0), false);
+        read_verdict(&source, &repo(), &dir, at(0), CacheWrites::ReadOnly);
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
         let before = source.calls();
-        read_verdict(&source, &repo(), &dir, at(1), false);
+        read_verdict(&source, &repo(), &dir, at(1), CacheWrites::ReadOnly);
         assert!(source.calls() > before, "nothing is cached on a dry run");
     }
 
@@ -981,7 +1114,13 @@ mod tests {
         file.set_modified(SystemTime::now() - Duration::from_secs(7200))
             .unwrap();
         drop(file);
-        read_verdict(&history(1, &[]), &repo(), &dir, SystemTime::now(), true);
+        read_verdict(
+            &history(1, &[]),
+            &repo(),
+            &dir,
+            SystemTime::now(),
+            CacheWrites::Write,
+        );
         assert!(!old.exists());
         assert!(young.exists());
     }
@@ -991,16 +1130,16 @@ mod tests {
         let dir = scratch("unknown");
         let mut source = history(0, &[]);
         source.runs = Err("gh not installed".into());
-        let verdict = read_verdict(&source, &repo(), &dir, at(0), true);
+        let verdict = read_verdict(&source, &repo(), &dir, at(0), CacheWrites::Write);
         assert_eq!(verdict, Verdict::Unknown("gh not installed".into()));
         let calls = source.calls();
-        read_verdict(&source, &repo(), &dir, at(10), true);
+        read_verdict(&source, &repo(), &dir, at(10), CacheWrites::Write);
         assert_eq!(source.calls(), calls);
 
         let empty = history(0, &[]);
         let dir = scratch("empty");
         assert!(matches!(
-            read_verdict(&empty, &repo(), &dir, at(0), true),
+            read_verdict(&empty, &repo(), &dir, at(0), CacheWrites::Write),
             Verdict::Unknown(_)
         ));
     }

@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use super::ci_gh::{run_timed, GhCiSource};
+use super::ci_gh::{process_interrupted, run_timed, GhCiSource};
 use super::{print_stdout, CliError, CliOutcome};
 
 /// A ticket id split into its letters, its number and its digit width.
@@ -65,11 +65,29 @@ fn usage(detail: impl Into<String>) -> CliError {
 const GIT_TIMEOUT: Duration = Duration::from_secs(60);
 
 fn git_output(dir: &Path, args: &[&str]) -> Result<String, String> {
-    run_timed(Path::new("git"), "git", Some(dir), args, GIT_TIMEOUT)
+    run_timed(
+        Path::new("git"),
+        "git",
+        Some(dir),
+        args,
+        GIT_TIMEOUT,
+        &process_interrupted,
+    )
 }
 
-fn cannot_answer(reason: &str) -> Result<CliOutcome, CliError> {
-    eprintln!("next-id: gh cannot list PRs ({reason}); run gh auth status, then retry");
+/// Which tool failed, and so which fix the message may suggest.
+enum Blocker {
+    Gh,
+    Git,
+}
+
+fn cannot_answer(blocker: Blocker, reason: &str) -> Result<CliOutcome, CliError> {
+    match blocker {
+        Blocker::Gh => {
+            eprintln!("next-id: cannot answer ({reason}); run gh auth status, then retry");
+        }
+        Blocker::Git => eprintln!("next-id: cannot answer ({reason})"),
+    }
     Ok(CliOutcome::Blocked)
 }
 
@@ -99,7 +117,7 @@ fn next_id_with(dir: &Path, gh: &GhCiSource) -> Result<CliOutcome, CliError> {
             .trim(),
     );
     if let Err(reason) = git_output(&top, &["fetch", "-q", "origin"]) {
-        return cannot_answer(&format!("git fetch origin failed: {reason}"));
+        return cannot_answer(Blocker::Git, &format!("git fetch origin failed: {reason}"));
     }
     let branch = git_output(
         &top,
@@ -116,11 +134,13 @@ fn next_id_with(dir: &Path, gh: &GhCiSource) -> Result<CliOutcome, CliError> {
     }
     let tree = match git_output(&top, &listing) {
         Ok(tree) => tree,
-        Err(reason) => return cannot_answer(&format!("git ls-tree failed: {reason}")),
+        Err(reason) => {
+            return cannot_answer(Blocker::Git, &format!("git ls-tree failed: {reason}"))
+        }
     };
     let pr_files = match gh.open_pr_files(&top) {
         Ok(files) => files,
-        Err(reason) => return cannot_answer(&reason),
+        Err(reason) => return cannot_answer(Blocker::Gh, &reason),
     };
     let stems: Vec<String> = tree
         .lines()

@@ -271,10 +271,22 @@ fn run_seen(entry: &Entry, runs_dir: &Path) -> RunSeen {
     }
 }
 
+/// The pass's interrupt check, as a function the `gh` reader can hold.
+fn interrupt_pending() -> bool {
+    interrupt::pending().is_some()
+}
+
+/// Whether the main-red guard lifted a held wait.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WaitLift {
+    Lifted,
+    Standing,
+}
+
 /// The `waits` count of an event's next run: a rerun counts toward
 /// `WAIT_RERUNS_MAX`, unless the main-red guard lifted the wait.
-fn next_waits(waits: u32, decision: Decision, lifted_by_guard: bool) -> u32 {
-    waits + u32::from(decision == Decision::Rerun && !lifted_by_guard)
+fn next_waits(waits: u32, decision: Decision, lift: WaitLift) -> u32 {
+    waits + u32::from(decision == Decision::Rerun && lift == WaitLift::Standing)
 }
 
 /// The final answer of a finished event run, if it gave one.
@@ -764,7 +776,7 @@ fn pass(
         map: budget::Resolved::of(None, Some((&loaded.map.overrides, &map_file(slug)))),
         relaunch: Vec::new(),
     };
-    let interrupted = || interrupt::pending().is_some();
+    let interrupted = interrupt_pending;
     let (probe, floor) = disk;
     let disk_low = greenlift_programme::programme::disk_floor::check(
         probe,
@@ -2178,8 +2190,12 @@ impl Pass<'_> {
         let (attempts, earlier, network_retries) = next_attempt(previous.as_ref(), decision, cost);
         // A rerun the guard lifted is no backoff rerun: it never counts.
         let waits = previous.as_ref().map_or(0, |entry| {
-            let lifted = matches!(self.main_red_wait(entry), Some(main_red::RedState::Clear));
-            next_waits(entry.waits, decision, lifted)
+            let lift = if matches!(self.main_red_wait(entry), Some(main_red::RedState::Clear)) {
+                WaitLift::Lifted
+            } else {
+                WaitLift::Standing
+            };
+            next_waits(entry.waits, decision, lift)
         });
         let red_note = match event.kind {
             EventKind::Held | EventKind::Ended => self.main_red_note(event.ticket.as_deref()),
@@ -2803,7 +2819,7 @@ pub(crate) fn drive_command(args: &DriveArgs<'_>) -> Result<CliOutcome, CliError
         args,
         &SelfExec,
         (&greenlift_core::disk::StatvfsProbe, floor),
-        &GhMainCi::in_state(&state_dir),
+        &GhMainCi::in_state(&state_dir, interrupt_pending),
     )
 }
 
@@ -3098,7 +3114,7 @@ pub(crate) fn tick_command(args: &TickArgs<'_>) -> Result<CliOutcome, CliError> 
         },
         &SelfExec,
         (&greenlift_core::disk::StatvfsProbe, floor),
-        &GhMainCi::in_state(&state_dir),
+        &GhMainCi::in_state(&state_dir, interrupt_pending),
     );
     if !args.dry_run && interrupt::pending().is_none() {
         let cadence = if low.is_some() {

@@ -18,7 +18,7 @@ use greenlift_programme::programme::drive::{
 use greenlift_programme::programme::launch::{self as session, record};
 use greenlift_programme::programme::load::{origin_project_mode, ProjectMode};
 use greenlift_programme::programme::main_ci::{
-    guard_setting, read_verdict, repo_key, GuardSource, Verdict,
+    guard_setting, read_verdict, repo_key, CacheWrites, GuardSource, Verdict,
 };
 use serde_json::{json, Value};
 
@@ -26,14 +26,17 @@ use super::super::ci_gh::{repo_ref_for, GhCiSource};
 use super::{alive, pass_log, run_seen, Pass};
 use greenlift_programme::programme::main_ci::CiSource;
 
+/// A queued marker whose event is not in the store after this long is lost.
+const STALE_QUEUED_SECS: i64 = 60 * 60;
+
 /// A red held longer than this is said to be stuck, once.
 const STUCK_SECS: i64 = 6 * 60 * 60;
 
 /// Where the pass reads main's CI and where it finds a repair already made.
 pub(crate) trait MainCi {
     /// Main's verdict for the repository checked out at `repo_dir`. With
-    /// `write == false` nothing is written anywhere.
-    fn verdict(&self, repo_dir: &Path, write: bool) -> Verdict;
+    /// [`CacheWrites::ReadOnly`] nothing is written anywhere.
+    fn verdict(&self, repo_dir: &Path, writes: CacheWrites) -> Verdict;
 
     /// An open ticket in that repository's `docs/programmes/follow-ups/` on
     /// `origin/<default>` whose text names a red job and the `since` sha9,
@@ -65,9 +68,13 @@ pub(crate) struct GhMainCi {
 }
 
 impl GhMainCi {
-    pub(crate) fn in_state(state_dir: &Path) -> Self {
+    /// `interrupted` is polled while a `gh` child runs; true kills the child.
+    pub(crate) fn in_state(state_dir: &Path, interrupted: fn() -> bool) -> Self {
         Self {
-            source: GhCiSource::default(),
+            source: GhCiSource {
+                interrupted,
+                ..GhCiSource::default()
+            },
             cache_dir: state_dir.join("orchestrator").join("main-ci"),
         }
     }
@@ -121,7 +128,7 @@ fn open_follow_up(dir: &Path, branch: &str, since9: &str, jobs: &[String]) -> Op
 }
 
 impl MainCi for GhMainCi {
-    fn verdict(&self, repo_dir: &Path, write: bool) -> Verdict {
+    fn verdict(&self, repo_dir: &Path, writes: CacheWrites) -> Verdict {
         match repo_ref_for(repo_dir) {
             Err(reason) => Verdict::Unknown(reason),
             Ok(repo) => read_verdict(
@@ -129,7 +136,7 @@ impl MainCi for GhMainCi {
                 &repo,
                 &self.cache_dir,
                 SystemTime::now(),
-                write,
+                writes,
             ),
         }
     }
@@ -306,8 +313,7 @@ fn claim_exclusively(path: &Path, text: &str) -> std::io::Result<bool> {
     let temp = parent.join(format!(".{name}.{}.claim", std::process::id()));
     std::fs::write(&temp, text)?;
     let linked = std::fs::hard_link(&temp, path);
-    // The temp file is only the staging name; the link is the claim.
-    let _ = std::fs::remove_file(&temp);
+    let _ = std::fs::remove_file(&temp); // only the staging name; the link is the claim
     match linked {
         Ok(()) => Ok(true),
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
@@ -315,15 +321,11 @@ fn claim_exclusively(path: &Path, text: &str) -> std::io::Result<bool> {
     }
 }
 
-/// The marker as it parses; an empty or unparsable one reads as absent, and
-/// is removed when `clean` so it can be claimed.
-fn read_filed(path: &Path, clean: bool) -> Option<Filed> {
-    let text = std::fs::read_to_string(path).ok()?;
-    let parsed = Filed::parse(&text);
-    if parsed.is_none() && clean {
-        let _ = std::fs::remove_file(path);
-    }
-    parsed
+/// What reading a `.filed` marker does with one that does not parse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Unparsable {
+    Keep,
+    Remove,
 }
 
 /// How a repair event's run stands.
@@ -360,6 +362,31 @@ fn read_lines(path: &Path) -> Vec<String> {
 }
 
 impl Pass<'_> {
+    /// The marker as it parses; an empty or unparsable one reads as absent,
+    /// and is removed under [`Unparsable::Remove`] so it can be claimed. A
+    /// failed removal is said, never dropped.
+    fn read_filed(&self, path: &Path, unparsable: Unparsable) -> Option<Filed> {
+        let text = std::fs::read_to_string(path).ok()?;
+        let parsed = Filed::parse(&text);
+        if parsed.is_none() && unparsable == Unparsable::Remove {
+            if let Err(error) = std::fs::remove_file(path) {
+                if error.kind() != std::io::ErrorKind::NotFound {
+                    self.announce(&format!("could not remove {}: {error}", path.display()));
+                }
+            }
+        }
+        parsed
+    }
+
+    /// Whether a read may touch the cache: not on a dry run.
+    fn cache_writes(&self) -> CacheWrites {
+        if self.dry_run {
+            CacheWrites::ReadOnly
+        } else {
+            CacheWrites::Write
+        }
+    }
+
     fn guard_dir(&self) -> PathBuf {
         self.state_dir.join("orchestrator").join("main-ci")
     }
@@ -489,7 +516,7 @@ impl Pass<'_> {
         let mut red: BTreeSet<String> = BTreeSet::new();
         for repo in &repos {
             let dir = guard.root.join(repo);
-            let verdict = guard.ci.verdict(&dir, !self.dry_run);
+            let verdict = guard.ci.verdict(&dir, self.cache_writes());
             guard
                 .reads
                 .borrow_mut()
@@ -544,7 +571,9 @@ impl Pass<'_> {
         if let Some(read) = guard.reads.borrow().get(repo) {
             return Some(read.clone());
         }
-        let verdict = guard.ci.verdict(&guard.root.join(repo), !self.dry_run);
+        let verdict = guard
+            .ci
+            .verdict(&guard.root.join(repo), self.cache_writes());
         guard
             .reads
             .borrow_mut()
@@ -604,7 +633,7 @@ impl Pass<'_> {
                         jobs,
                     })
                 }
-                _ => None,
+                Verdict::Green | Verdict::Suspect { .. } | Verdict::Unknown(_) => None,
             })
             .collect();
         if reds.is_empty() {
@@ -733,7 +762,12 @@ impl Pass<'_> {
     /// event answered `DONE` becomes `filed` or `reused`. A dry run changes
     /// nothing.
     fn current_marker(&self, path: &Path, since9: &str) -> Option<Filed> {
-        let found = read_filed(path, !self.dry_run)?;
+        let unparsable = if self.dry_run {
+            Unparsable::Keep
+        } else {
+            Unparsable::Remove
+        };
+        let found = self.read_filed(path, unparsable)?;
         let drop_it = |this: &Self| {
             if !this.dry_run {
                 if let Err(error) = std::fs::remove_file(path) {
@@ -781,8 +815,32 @@ impl Pass<'_> {
                 }
                 Some(settled)
             }
-            Some(Outcome::Running) | None => Some(found),
+            Some(Outcome::Running) => Some(found),
+            None if self.marker_is_stale(path) => {
+                if !self.dry_run {
+                    self.announce(&format!(
+                        "dropped {}: its queued repair event is not in the store",
+                        path.display()
+                    ));
+                }
+                drop_it(self);
+                None
+            }
+            None => Some(found),
         }
+    }
+
+    /// Whether the marker file was written more than [`STALE_QUEUED_SECS`]
+    /// before this pass: a queued event that never reached the store by then
+    /// is lost, and its marker would hold the red unclaimed for good.
+    fn marker_is_stale(&self, path: &Path) -> bool {
+        std::fs::metadata(path)
+            .and_then(|meta| meta.modified())
+            .ok()
+            .and_then(|modified| modified.duration_since(SystemTime::UNIX_EPOCH).ok())
+            .is_some_and(|written| {
+                i64::try_from(written.as_secs()).is_ok_and(|at| self.now - at > STALE_QUEUED_SECS)
+            })
     }
 
     /// One repair per red: reuse what exists, else claim the repo marker and
@@ -840,14 +898,17 @@ impl Pass<'_> {
                 }
                 claim.said()
             }
-            Ok(false) => read_filed(&path, false).map_or_else(|| claim.said(), |won| won.said()),
+            Ok(false) => self
+                .read_filed(&path, Unparsable::Keep)
+                .map_or_else(|| claim.said(), |won| won.said()),
             Err(error) => {
-                eprintln!(
-                    "relais: {}: could not write {}: {error}",
-                    self.slug,
-                    path.display()
+                self.announce(&format!("could not write {}: {error}", path.display()));
+                self.append_guard_event(
+                    "main_red_repair_failed",
+                    repo,
+                    json!({"since": since9, "error": error.to_string()}),
                 );
-                claim.said()
+                format!("not filed ({error})")
             }
         }
     }
@@ -856,7 +917,9 @@ impl Pass<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cli::programme::drive::{PassBudget, PassDisk, Ran, Relais, Report};
+    use crate::cli::programme::drive::{
+        next_waits, PassBudget, PassDisk, Ran, Relais, Report, WaitLift,
+    };
     use greenlift_programme::programme::drive::Store;
     use greenlift_programme::programme::model::MapStatus;
     use std::cell::{Cell, RefCell};
@@ -875,7 +938,7 @@ mod tests {
     struct FakeCi {
         verdicts: RefCell<BTreeMap<String, Verdict>>,
         repair: RefCell<Option<String>>,
-        reads: RefCell<Vec<(String, bool)>>,
+        reads: RefCell<Vec<(String, CacheWrites)>>,
         repair_asks: Cell<usize>,
     }
 
@@ -895,9 +958,9 @@ mod tests {
     }
 
     impl MainCi for FakeCi {
-        fn verdict(&self, repo_dir: &Path, write: bool) -> Verdict {
+        fn verdict(&self, repo_dir: &Path, writes: CacheWrites) -> Verdict {
             let name = repo_dir.file_name().unwrap().to_string_lossy().into_owned();
-            self.reads.borrow_mut().push((name.clone(), write));
+            self.reads.borrow_mut().push((name.clone(), writes));
             self.verdicts
                 .borrow()
                 .get(&name)
@@ -1410,7 +1473,7 @@ mod tests {
         );
         assert_eq!(
             harness.ci.reads.borrow().as_slice(),
-            [("alpha".to_string(), false)]
+            [("alpha".to_string(), CacheWrites::ReadOnly)]
         );
         let entries: Vec<_> = std::fs::read_dir(harness.state()).unwrap().collect();
         assert!(entries.is_empty(), "{entries:?}");
@@ -1427,93 +1490,154 @@ mod tests {
         assert!(harness.filed().unwrap().starts_with("queued 012345678"));
     }
 
-    /// A pass over the tickets of `tickets()` with one finished event entry
-    /// for t1 answering `answer`, started at 0; the decision at `now`.
-    fn decision_on(
-        harness: &mut Harness,
-        answer: &str,
-        waits: u32,
-        now: i64,
-        guard_on: bool,
-    ) -> (crate::cli::programme::drive::Decision, u32) {
-        let runs = harness.own().join("runs");
-        std::fs::create_dir_all(&runs).unwrap();
-        let body =
-            json!({"type": "result", "is_error": false, "session_id": "r1", "result": answer});
-        std::fs::write(record::result_path(&runs, "r1"), body.to_string()).unwrap();
-        let mut entry = Entry::pending("r1".into(), EventKind::Ended, Some("t1".into()), 0);
-        entry.state = RunState::Started;
-        entry.waits = waits;
-        harness.events.events.insert("k".into(), entry);
-        let env_value = if guard_on { None } else { Some("off") };
-        let env = move |name: &str| {
-            (name == "RELAIS_MAIN_RED_GUARD")
-                .then(|| env_value.map(str::to_string))
-                .flatten()
-        };
-        let relais = FakeRelais(RefCell::new(Vec::new()));
-        let interrupted = || false;
-        let mut report = Report::default();
-        let gate = greenlift_programme::programme::gitgate::Gate::new(1);
-        let state = harness.state();
-        let guard = Guard {
-            ci: &harness.ci,
-            env: &env,
-            machine: None,
-            root: state.join("repos"),
-            tickets: tickets(),
-            reads: RefCell::new(BTreeMap::new()),
-        };
-        let pass = Pass {
-            gate: &gate,
-            repo: "alpha".to_string(),
-            slug: "p",
-            dry_run: false,
-            relais: &relais,
-            interrupted: &interrupted,
-            state_dir: state.clone(),
-            own_dir: state.join("own"),
-            store_path: state.join("own/events.json"),
-            events: harness.events.clone(),
-            pass_session: "pass".to_string(),
-            dir_arg: "d".to_string(),
-            now,
-            open: BTreeSet::new(),
-            titles: BTreeMap::new(),
-            closed: BTreeSet::new(),
-            status: Some(MapStatus::Approved),
-            anchored: false,
-            running: BTreeSet::new(),
-            evented: BTreeSet::new(),
-            listed: BTreeSet::new(),
-            parked: Vec::new(),
-            pending: Vec::new(),
-            ready: Vec::new(),
-            unlaunched: BTreeSet::new(),
-            over: Vec::new(),
-            done: BTreeSet::new(),
-            launched: 0,
-            disk_low: None,
-            disk: PassDisk::default(),
-            ended: Vec::new(),
-            budget: PassBudget::default(),
-            main_red: Some(guard),
-            report: &mut report,
-        };
-        let decision = pass.decide("k");
-        let waits = crate::cli::programme::drive::next_waits(
-            waits,
-            decision,
-            pass.main_red_state(Some("t1")) == RedState::Clear,
+    #[test]
+    fn a_queued_marker_older_than_an_hour_with_no_event_is_claimed_again() {
+        let mut harness = Harness::new("mr-stale", red(&[JOB]));
+        let path = harness.state().join("orchestrator/main-ci/alpha.filed");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, format!("queued 012345678 {}\n", red_key(0))).unwrap();
+        let written = 1_800_000_000;
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(written))
+            .unwrap();
+        drop(file);
+        let fresh = harness.pass(&["t1"], false, written as i64 + 60);
+        assert!(
+            fresh.pending.is_empty(),
+            "a young marker still holds the red"
         );
-        (decision, waits)
+        let stale = harness.pass(&["t1"], false, written as i64 + 2 * 3600);
+        assert_eq!(stale.pending.len(), 1);
+        assert_eq!(stale.pending[0].kind, EventKind::MainRed);
+        assert!(
+            harness.pass_log().contains("dropped"),
+            "{}",
+            harness.pass_log()
+        );
+    }
+
+    #[test]
+    fn an_unwritable_marker_directory_queues_nothing_and_says_not_filed() {
+        let mut harness = Harness::new("mr-unwritable", red(&[JOB]));
+        let blocker = harness.state().join("orchestrator/main-ci");
+        std::fs::create_dir_all(blocker.parent().unwrap()).unwrap();
+        std::fs::write(&blocker, "a file where the directory belongs").unwrap();
+        let done = harness.pass(&["t1"], false, 0);
+        assert!(done.pending.is_empty(), "{:?}", done.pending);
+        assert!(
+            done.summary.contains("repair not filed ("),
+            "{}",
+            done.summary
+        );
+        assert!(!done.summary.contains("queued"), "{}", done.summary);
+        assert!(harness.pass_log().contains("could not write"));
+        assert_eq!(harness.kinds("main_red_repair_failed"), 1);
+    }
+
+    /// Whether the harness sets `RELAIS_MAIN_RED_GUARD`.
+    #[derive(Clone, Copy)]
+    enum GuardEnv {
+        Unset,
+        Off,
+    }
+
+    impl Harness {
+        /// A pass over the tickets of `tickets()` with one finished event entry
+        /// for t1 answering `answer`, started at 0; the decision at `now`.
+        fn decision_on(
+            &mut self,
+            answer: &str,
+            waits: u32,
+            now: i64,
+            guard: GuardEnv,
+        ) -> (crate::cli::programme::drive::Decision, u32) {
+            let runs = self.own().join("runs");
+            std::fs::create_dir_all(&runs).unwrap();
+            let body =
+                json!({"type": "result", "is_error": false, "session_id": "r1", "result": answer});
+            std::fs::write(record::result_path(&runs, "r1"), body.to_string()).unwrap();
+            let mut entry = Entry::pending("r1".into(), EventKind::Ended, Some("t1".into()), 0);
+            entry.state = RunState::Started;
+            entry.waits = waits;
+            self.events.events.insert("k".into(), entry);
+            let env_value = match guard {
+                GuardEnv::Unset => None,
+                GuardEnv::Off => Some("off"),
+            };
+            let env = move |name: &str| {
+                (name == "RELAIS_MAIN_RED_GUARD")
+                    .then(|| env_value.map(str::to_string))
+                    .flatten()
+            };
+            let relais = FakeRelais(RefCell::new(Vec::new()));
+            let interrupted = || false;
+            let mut report = Report::default();
+            let gate = greenlift_programme::programme::gitgate::Gate::new(1);
+            let state = self.state();
+            let guard = Guard {
+                ci: &self.ci,
+                env: &env,
+                machine: None,
+                root: state.join("repos"),
+                tickets: tickets(),
+                reads: RefCell::new(BTreeMap::new()),
+            };
+            let pass = Pass {
+                gate: &gate,
+                repo: "alpha".to_string(),
+                slug: "p",
+                dry_run: false,
+                relais: &relais,
+                interrupted: &interrupted,
+                state_dir: state.clone(),
+                own_dir: state.join("own"),
+                store_path: state.join("own/events.json"),
+                events: self.events.clone(),
+                pass_session: "pass".to_string(),
+                dir_arg: "d".to_string(),
+                now,
+                open: BTreeSet::new(),
+                titles: BTreeMap::new(),
+                closed: BTreeSet::new(),
+                status: Some(MapStatus::Approved),
+                anchored: false,
+                running: BTreeSet::new(),
+                evented: BTreeSet::new(),
+                listed: BTreeSet::new(),
+                parked: Vec::new(),
+                pending: Vec::new(),
+                ready: Vec::new(),
+                unlaunched: BTreeSet::new(),
+                over: Vec::new(),
+                done: BTreeSet::new(),
+                launched: 0,
+                disk_low: None,
+                disk: PassDisk::default(),
+                ended: Vec::new(),
+                budget: PassBudget::default(),
+                main_red: Some(guard),
+                report: &mut report,
+            };
+            let decision = pass.decide("k");
+            let waits = next_waits(
+                waits,
+                decision,
+                if pass.main_red_state(Some("t1")) == RedState::Clear {
+                    WaitLift::Lifted
+                } else {
+                    WaitLift::Standing
+                },
+            );
+            (decision, waits)
+        }
     }
 
     #[test]
     fn a_main_red_wait_is_not_due_while_red_however_old() {
         use crate::cli::programme::drive::Decision;
         let mut harness = Harness::new("mr-wait-red", red(&[JOB]));
-        let (decision, _) = decision_on(&mut harness, "HELD wait: main red", 0, 100 * 86400, true);
+        let (decision, _) =
+            harness.decision_on("HELD wait: main red", 0, 100 * 86400, GuardEnv::Unset);
         assert_eq!(decision, Decision::Skip);
     }
 
@@ -1522,7 +1646,8 @@ mod tests {
         use crate::cli::programme::drive::Decision;
         for verdict in [Verdict::Green, Verdict::Suspect { jobs: Vec::new() }] {
             let mut harness = Harness::new("mr-wait-green", verdict);
-            let (decision, waits) = decision_on(&mut harness, "HELD wait: main red", 2, 10, true);
+            let (decision, waits) =
+                harness.decision_on("HELD wait: main red", 2, 10, GuardEnv::Unset);
             assert_eq!(decision, Decision::Rerun);
             assert_eq!(waits, 2, "the lifted rerun is not counted");
         }
@@ -1532,17 +1657,20 @@ mod tests {
     fn an_unread_main_or_a_guard_off_falls_back_to_the_backoff() {
         use crate::cli::programme::drive::Decision;
         let mut harness = Harness::new("mr-wait-unknown", Verdict::Unknown("gh".into()));
-        let early = decision_on(&mut harness, "HELD wait: main red", 0, 10, true);
+        let early = harness.decision_on("HELD wait: main red", 0, 10, GuardEnv::Unset);
         assert_eq!(early.0, Decision::Skip);
-        let (decision, waits) = decision_on(&mut harness, "HELD wait: main red", 0, 3600, true);
+        let (decision, waits) =
+            harness.decision_on("HELD wait: main red", 0, 3600, GuardEnv::Unset);
         assert_eq!((decision, waits), (Decision::Rerun, 1));
         let mut off = Harness::new("mr-wait-off", Verdict::Green);
         assert_eq!(
-            decision_on(&mut off, "HELD wait: main red", 0, 10, false).0,
+            off.decision_on("HELD wait: main red", 0, 10, GuardEnv::Off)
+                .0,
             Decision::Skip
         );
         assert_eq!(
-            decision_on(&mut off, "HELD wait: main red", 0, 3600, false).0,
+            off.decision_on("HELD wait: main red", 0, 3600, GuardEnv::Off)
+                .0,
             Decision::Rerun
         );
     }
@@ -1551,7 +1679,7 @@ mod tests {
     fn another_wait_keeps_the_backoff_even_on_green() {
         use crate::cli::programme::drive::Decision;
         let mut harness = Harness::new("mr-wait-other", Verdict::Green);
-        let (decision, _) = decision_on(&mut harness, "HELD wait: CI pending", 0, 10, true);
+        let (decision, _) = harness.decision_on("HELD wait: CI pending", 0, 10, GuardEnv::Unset);
         assert_eq!(decision, Decision::Skip);
     }
 
