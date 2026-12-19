@@ -15,6 +15,8 @@ pub(super) const IDLE_FOLLOW: Duration = Duration::from_secs(30);
 /// A change in the worked tickets does not move a view the person touched
 /// this recently.
 pub(super) const KEY_QUIET: Duration = Duration::from_secs(10);
+/// How long a footer notice stays after a key that could not act.
+pub(super) const NOTICE_FOR: Duration = Duration::from_secs(2);
 
 /// What a key asks of the loop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,6 +36,8 @@ pub(super) struct View {
     help: bool,
     /// Whether far closed tickets share one row per depth.
     fold: Folding,
+    /// Why the last key did nothing, and when the notice ends.
+    notice: Option<(&'static str, Duration)>,
 }
 
 impl Default for View {
@@ -43,6 +47,7 @@ impl Default for View {
             last_key: None,
             help: false,
             fold: Folding::On,
+            notice: None,
         }
     }
 }
@@ -60,8 +65,21 @@ impl View {
         self.fold
     }
 
-    /// One key at `now`, over the window last drawn.
-    pub(super) fn press(&mut self, key: Key, now: Duration, window: Option<Window>) -> Step {
+    /// The footer notice a key that could not act left, while it lasts.
+    pub(super) fn notice(&self) -> Option<&'static str> {
+        self.notice.map(|(text, _)| text)
+    }
+
+    /// One key at `now`, over the window last drawn; `worked` says whether a
+    /// ticket is worked, for `f`.
+    pub(super) fn press(
+        &mut self,
+        key: Key,
+        now: Duration,
+        window: Option<Window>,
+        worked: bool,
+    ) -> Step {
+        self.notice = None;
         match key {
             Key::Quit => return Step::Quit,
             Key::Interrupt => return Step::Interrupt,
@@ -78,9 +96,17 @@ impl View {
         self.last_key = Some(now);
         match key {
             Key::Help => self.help = !self.help,
-            Key::Follow => self.free = None,
+            Key::Follow => {
+                self.free = None;
+                if !worked {
+                    self.notice = Some(("no worked ticket to follow", now + NOTICE_FOR));
+                }
+            }
             Key::Left | Key::Right | Key::Home | Key::End => {
                 if let Some(window) = window {
+                    if window.last_left() == 0 {
+                        self.notice = Some(("all columns fit", now + NOTICE_FOR));
+                    }
                     let base = self.free.unwrap_or(window.left);
                     let target = match key {
                         Key::Left => base.saturating_sub(1),
@@ -105,14 +131,19 @@ impl View {
     /// Time passing: a free view that saw no key for [`IDLE_FOLLOW`] follows
     /// again. Returns whether the view changed.
     pub(super) fn tick(&mut self, now: Duration) -> bool {
+        let mut changed = false;
+        if self.notice.is_some_and(|(_, until)| now >= until) {
+            self.notice = None;
+            changed = true;
+        }
         let idle = self
             .last_key
             .is_none_or(|key| now.saturating_sub(key) >= IDLE_FOLLOW);
         if self.free.is_some() && idle {
             self.free = None;
-            return true;
+            changed = true;
         }
-        false
+        changed
     }
 
     /// The set of worked tickets changed: follow again, unless a key came
@@ -240,6 +271,16 @@ pub(super) fn failure_screen(cause: &str, width: usize, height: usize) -> Vec<Ve
         .collect()
 }
 
+/// Puts `text` on the screen's last row: the rows are padded to `height`
+/// first, so a short frame or the key list keeps all its own lines.
+pub(super) fn put_notice(rows: &mut Vec<Vec<Cell>>, text: &str, width: usize, height: usize) {
+    if height == 0 {
+        return;
+    }
+    rows.resize(height, Vec::new());
+    rows[height - 1] = plain_row(text, width, Style::Bold);
+}
+
 /// A one-line header over the last good frame: the first line of `message`.
 pub(super) fn failure_header(message: &str, width: usize) -> Vec<Cell> {
     let first = message.lines().next().unwrap_or_default();
@@ -289,24 +330,27 @@ mod tests {
     fn an_arrow_key_pauses_following_and_f_resumes_it() {
         let mut view = View::default();
         assert_eq!(view.free_left(), None);
-        assert_eq!(view.press(Key::Right, secs(1), window()), Step::Redraw);
+        assert_eq!(
+            view.press(Key::Right, secs(1), window(), true),
+            Step::Redraw
+        );
         assert_eq!(view.free_left(), Some(3));
-        view.press(Key::Right, secs(2), window());
+        view.press(Key::Right, secs(2), window(), true);
         assert_eq!(view.free_left(), Some(3), "clamped to the last window");
-        view.press(Key::Left, secs(3), window());
+        view.press(Key::Left, secs(3), window(), true);
         assert_eq!(view.free_left(), Some(2));
-        view.press(Key::Home, secs(4), window());
+        view.press(Key::Home, secs(4), window(), true);
         assert_eq!(view.free_left(), Some(0));
-        view.press(Key::End, secs(5), window());
+        view.press(Key::End, secs(5), window(), true);
         assert_eq!(view.free_left(), Some(3));
-        view.press(Key::Follow, secs(6), window());
+        view.press(Key::Follow, secs(6), window(), true);
         assert_eq!(view.free_left(), None);
     }
 
     #[test]
     fn thirty_seconds_without_a_key_resume_following() {
         let mut view = View::default();
-        view.press(Key::Left, secs(100), window());
+        view.press(Key::Left, secs(100), window(), true);
         assert!(!view.tick(secs(129)));
         assert!(view.free_left().is_some());
         assert!(view.tick(secs(130)));
@@ -317,7 +361,7 @@ mod tests {
     #[test]
     fn a_change_in_the_worked_tickets_follows_except_within_ten_seconds_of_a_key() {
         let mut view = View::default();
-        view.press(Key::Left, secs(100), window());
+        view.press(Key::Left, secs(100), window(), true);
         assert!(!view.worked_changed(secs(105)));
         assert!(view.free_left().is_some());
         assert!(view.worked_changed(secs(112)));
@@ -337,9 +381,9 @@ mod tests {
     fn the_question_mark_toggles_the_key_list() {
         let mut view = View::default();
         assert!(!view.help());
-        view.press(Key::Help, secs(1), window());
+        view.press(Key::Help, secs(1), window(), true);
         assert!(view.help());
-        view.press(Key::Help, secs(2), window());
+        view.press(Key::Help, secs(2), window(), true);
         assert!(!view.help());
         let lines = overlay(60, 10, GlyphSet::Unicode);
         let text: Vec<String> = lines
@@ -364,13 +408,16 @@ mod tests {
     fn c_toggles_fold_and_leaves_free_and_last_key_alone() {
         let mut view = View::default();
         assert_eq!(view.fold(), Folding::On, "folded by default");
-        view.press(Key::Right, secs(1), window());
+        view.press(Key::Right, secs(1), window(), true);
         let before = view.clone();
-        assert_eq!(view.press(Key::Fold, secs(50), window()), Step::Redraw);
+        assert_eq!(
+            view.press(Key::Fold, secs(50), window(), true),
+            Step::Redraw
+        );
         assert_eq!(view.fold(), Folding::Off);
         assert_eq!(view.free, before.free);
         assert_eq!(view.last_key, before.last_key);
-        view.press(Key::Fold, secs(60), window());
+        view.press(Key::Fold, secs(60), window(), true);
         assert_eq!(view, before);
     }
 
@@ -379,10 +426,48 @@ mod tests {
         let mut view = View::default();
         assert_eq!(parse_keys(b"q"), [Key::Quit]);
         assert_eq!(parse_keys(&[0x03]), [Key::Interrupt]);
-        assert_eq!(view.press(Key::Quit, secs(1), window()), Step::Quit);
+        assert_eq!(view.press(Key::Quit, secs(1), window(), true), Step::Quit);
         assert_eq!(
-            view.press(Key::Interrupt, secs(1), window()),
+            view.press(Key::Interrupt, secs(1), window(), true),
             Step::Interrupt
         );
+    }
+
+    #[test]
+    fn a_key_that_cannot_act_shows_a_notice_for_two_seconds() {
+        let fits = Some(Window {
+            left: 0,
+            columns: 3,
+            visible: 3,
+        });
+        let mut view = View::default();
+        view.press(Key::Right, secs(1), fits, true);
+        assert_eq!(view.notice(), Some("all columns fit"));
+        assert!(!view.tick(secs(2)));
+        assert_eq!(view.notice(), Some("all columns fit"));
+        assert!(view.tick(secs(3)), "the notice ends: redraw");
+        assert_eq!(view.notice(), None);
+        view.press(Key::Home, secs(4), window(), true);
+        assert_eq!(view.notice(), None, "a key that acts says nothing");
+    }
+
+    #[test]
+    fn f_with_no_worked_ticket_shows_a_notice() {
+        let mut view = View::default();
+        view.press(Key::Follow, secs(1), window(), false);
+        assert_eq!(view.notice(), Some("no worked ticket to follow"));
+        view.press(Key::Follow, secs(2), window(), true);
+        assert_eq!(view.notice(), None);
+    }
+
+    #[test]
+    fn the_notice_takes_the_screens_last_row_and_no_other() {
+        let mut rows = overlay(40, 8, GlyphSet::Unicode);
+        let kept = rows.clone();
+        put_notice(&mut rows, "all columns fit", 40, 12);
+        assert_eq!(rows.len(), 12);
+        assert_eq!(rows[..8], kept[..], "the key list keeps its lines");
+        let last: String = rows[11].iter().map(|cell| cell.ch).collect();
+        assert_eq!(last, "all columns fit");
     }
 }

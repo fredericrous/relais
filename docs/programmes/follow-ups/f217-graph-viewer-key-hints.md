@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -25,3 +25,7 @@ such a key ("all columns fit", "no worked ticket to follow")?
 A key that cannot act shows a notice in the footer for about two seconds, with a
 unit test per case (all columns fit, no worked ticket), or a reason the silence
 is right.
+
+## Resolution
+
+gist: the graph viewer shows a 2-second footer notice when a key cannot act ("all columns fit", "no worked ticket to follow"); `View` carries the notice and `press` takes whether a ticket is worked, with a unit test per case and one for the expiry. The slots viewer's notice is its own `LiveContext` field; the two share the idea, not the code.
