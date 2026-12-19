@@ -1,5 +1,5 @@
 ---
-status: open
+status: done
 branch: prog/relais-modularise/t37-programme-children-cycles
 repos: [relais]
 ticket: relais:relais-modularise/t37-programme-children-cycles
@@ -51,6 +51,18 @@ Base tree: the script lists the cycles and exits non-zero. Head tree: it prints
 `CYCLES: none`; the other `check-child-cycles.py` targets of `make lint` still
 do; `cargo test -p greenlift-programme` and `cargo clippy -p greenlift-programme
 --all-targets -- -D warnings` pass.
+
+Observed on the tree rebased onto origin/main (2026-12-19):
+
+- `origin/main`, the script on `crates/greenlift-programme/src/programme`: exit 2, reporting the glob import ``owner_record.rs: `use super::*;` ``.
+- Head: exit 0, prints `CYCLES: none`.
+- `cargo clippy -p greenlift-programme --all-targets -- -D warnings`: exit 0.
+- `cargo test -p greenlift-programme`: 512 passed, 0 failed.
+- The other `check-child-cycles.py` targets of `make lint` were not rerun here.
+
+## Deferred
+
+The `greengate.conf` line of the Goal and Phase 2 is not in this branch: it waits for the person's `greengate trust` and rides the ticket Resolution (Step 5).
 
 ## Code review
 
