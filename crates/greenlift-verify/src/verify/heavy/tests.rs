@@ -2256,7 +2256,12 @@ mod host_slots {
     #[test]
     fn a_line_that_cannot_be_made_again_ends_the_wait_with_its_own_cause() {
         let dir = temp_dir("slots-unmakeable");
-        let slots_dir = slot_dir("unmakeable");
+        let parent = slot_dir("unmakeable");
+        let slots_dir = parent.join("line");
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&slots_dir)
+            .expect("line dir");
         let _held = other_holder(&slots_dir, "xcodebuild");
         let gate = Recording::new(gate_with(1));
         register(&gate.inner, "run-u");
@@ -2271,11 +2276,12 @@ mod host_slots {
             &dir,
             greenlift_core::protocol::Wire::to(std::io::sink()),
         );
-        let gone = slots_dir.clone();
+        let (gone, locked) = (slots_dir.clone(), parent.clone());
         with_slots.sleeper = Advancing::then(&clock, move |number| {
             if number == 1 {
                 std::fs::remove_dir_all(&gone).ok(); // best-effort: breaks the queue
-                std::fs::write(&gone, b"").ok(); // best-effort: it cannot be made again
+                                                     // best-effort: with its parent read-only the line cannot be made again
+                std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o500)).ok();
             }
         });
         let stop = with_slots
@@ -2290,7 +2296,13 @@ mod host_slots {
             "{stop:?}"
         );
         let written = std::fs::read_to_string(dir.join("events.jsonl")).expect("events");
+        assert!(
+            written.contains("admission_queue_rejoin_failed"),
+            "{written}"
+        );
         assert!(written.contains("admission_queue_unreadable"), "{written}");
+        std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o700)).ok(); // best-effort
+        std::fs::remove_dir_all(&parent).ok(); // best-effort: a scratch dir
     }
 
     /// A cancel during a host-slot wait ends it from relais's side of the
