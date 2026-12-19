@@ -45,7 +45,7 @@ Observed 2026-12-19, tree after commit 236ed5e93:
 
 ## Code review
 
-- relais: backend, lang:rust (left out: unix, tui, architect: no flag, screen or contract changes; the cfg gates only remove unix-only items from the Windows build)
+- relais: none — the backend and lang:rust profiles reviewed this change in four rounds (findings fixed or carried); the last tree differs only by CI wording and this section (left out: unix, tui, architect: no flag, screen or contract changes; the cfg gates only remove unix-only items from the Windows build)
 
 ## Phases
 
