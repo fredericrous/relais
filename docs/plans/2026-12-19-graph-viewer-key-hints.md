@@ -22,7 +22,15 @@ instead of staying silent.
 
 ## Verification
 
-`cargo test -p relais --lib programme::graph`: passes, with
-`a_key_that_cannot_act_shows_a_notice_for_two_seconds`,
-`f_with_no_worked_ticket_shows_a_notice` and
-`the_notice_takes_the_screens_last_row_and_no_other` among them.
+`cargo test -p relais --bins programme::graph` passes. Observed per test:
+- `a_key_that_cannot_act_shows_a_notice_for_two_seconds`: `Right` with
+  `last_left() == 0` sets "all columns fit"; still shown at 2 s, gone at 3 s
+  with `tick` true; `Home` on a scrollable window leaves none.
+- `f_with_no_worked_ticket_shows_a_notice`: `f` with no worked ticket sets
+  "no worked ticket to follow"; `f` with one clears it.
+- `the_notice_takes_the_screens_last_row_and_no_other`: on a 12-row screen
+  the notice is row 11 and the key list's 8 rows are unchanged.
+- `a_notice_shows_on_the_failure_screen_too` (tty.rs, through `compose`): the
+  notice is the last row when nothing loaded.
+
+`compose` wraps the screen drawn, so the failure screens carry the notice too.
