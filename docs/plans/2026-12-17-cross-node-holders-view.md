@@ -65,7 +65,7 @@ An operator or agent debugging a stuck ticket runs `relais programme holders` an
 - The CLI builds a fresh `LocalState`, so its own list is empty; the claim files are its real local content. `shared_state::node::local_holds(store, now)` reads this node's programme claim files (the `greenlift_programme` claim record: holder, claimed-at, last refresh; `node` is this node's id).
 - Merge: key (kind, resource, holder); the `holds()` row wins and the claim file fills only `None` fields; one line per resource.
 - CLI `relais programme holders [--json]`: tab-separated rows `kind key holder node epoch acquired renewed expires`, sorted by (kind, key), no colour, `-` for unknown, times RFC3339 UTC, a header only on a terminal, `no holds` when empty. It fetches nothing, writes nothing, prompts nothing. A half-written claim file is skipped with a stderr warning. A closed pipe exits quietly.
-- A partial view (`complete` false, refused or unreachable primary, an-t10) exits 0, with `relais: warning: local only: the primary was not asked (<not supported|unreachable|reason>)` on stderr. `--json` prints `{"holds":[…],"complete":bool}`. A failure exits with the `programme status` exit table (usage 2), prints `relais: <what>` and `next: <command>` on stderr and, under `--json`, one `{"error","exit"}` object on stdout whose `exit` equals the status (an-t32). `docs/shared-state.md` states this.
+- A partial view (`complete` false, refused or unreachable primary, an-t10) exits 0, with a cause-specific `relais: warning: local only: …` line and a `next:` line on stderr. `--json` prints `{"holds":[…],"complete":bool,"partial":null|{"kind","detail"},"skipped":[…]}`. A failure exits with the `programme status` exit table (usage 2), prints `relais: <what>` and `next: <command>` on stderr and, under `--json`, one `{"error","exit"}` object on stdout whose `exit` equals the status (an-t32). `docs/shared-state.md` states this.
 
 ## Phases
 
@@ -88,7 +88,7 @@ Round 1 and round 2: all six seats approve-with-changes; every round-1 finding w
 - `Hold::new`/`Holds::new` constructors (with `with_*` setters) because of `#[non_exhaustive]`; `kind` is a `HoldKind` enum, serde `snake_case`.
 - Output via `writeln!` on locked stdout; `BrokenPipe` exits 0 quietly, text and `--json`.
 - A `source` column (`primary` or `claim-file`); claim-file rows carry no expiry and may be stale (docs). The CLI passes the system clock as `now`, tests a fixed one. Times are unix seconds in `--json` (null when unknown), RFC3339 UTC in text, formatted with a crate already in Cargo.toml.
-- JSON object also carries `"partial"` (null, "not supported", "unreachable" or the reason); warning gets a `next:` line; control characters in fields are escaped; rows are not wrapped.
+- JSON object also carries `"partial"` (null or `{"kind": not_supported|local_only|unreachable|refused|failed, "detail"}`, as built) and `"skipped"`; warning gets a `next:` line; control characters in fields are escaped; rows are not wrapped.
 - Phase 2 can ship alone; before the fabric bump the view shows this node's claims only and says so.
 
 <!-- panel: repos=relais adds=contract reviewers=backend,lang:rust,unix,tui,po,architect body-sha=52abcf3476c9 -->

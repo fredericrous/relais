@@ -860,18 +860,22 @@ pub fn local_holds(store: &Store, now: i64) -> Result<LocalHolds, ClaimError> {
         .map_or_else(|| "local".to_string(), |principal| principal.id);
     let mut holds = Vec::new();
     let mut unreadable = Vec::new();
+    let ended: BTreeSet<String> = store.ended_sessions()?.into_iter().collect();
     for key in store.programmes()? {
         let records = match store.records(&key) {
             Ok(records) => records,
-            Err(_) => {
-                unreadable.push(format!("{}/{}", key.repo_key, key.slug));
+            Err(ClaimError::Io { cause, .. }) if cause.kind() == std::io::ErrorKind::NotFound => {
+                continue;
+            }
+            Err(e) => {
+                unreadable.push(format!("{}/{} ({e})", key.repo_key, key.slug));
                 continue;
             }
         };
         for (id, record) in records {
             let live = held(&record, now);
             match record {
-                ClaimRecord::Parsed(claim) if live && store.ended_at(&claim.session).is_some() => {}
+                ClaimRecord::Parsed(claim) if live && ended.contains(&claim.session) => {}
                 ClaimRecord::Parsed(claim) if live => {
                     holds.push(
                         Hold::new(

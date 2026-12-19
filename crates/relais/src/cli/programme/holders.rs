@@ -185,13 +185,7 @@ pub(crate) fn merge(answer: Result<Holds, SharedStateError>, claims: Vec<Hold>) 
             }),
         }
     }
-    rows.sort_by(|a, b| {
-        (a.hold.kind, key(&a.hold.resource), a.source_rank()).cmp(&(
-            b.hold.kind,
-            key(&b.hold.resource),
-            b.source_rank(),
-        ))
-    });
+    rows.sort_by_cached_key(|row| (row.hold.kind, key(&row.hold.resource), row.source_rank()));
     View {
         rows,
         complete,
@@ -346,7 +340,7 @@ fn gather(format: Format) -> Result<CliOutcome, CliError> {
     })?;
     for name in &local.unreadable {
         eprintln!(
-            "relais: warning: skipped the unreadable claim file {}",
+            "relais: warning: skipped an unreadable claim file or programme directory: {}",
             escaped(name)
         );
     }

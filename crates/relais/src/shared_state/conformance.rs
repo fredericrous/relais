@@ -141,6 +141,9 @@ fn holder(fixture: &Fixture, who: &str) -> Principal {
 pub fn holds_lists_live_seats_and_tickets(state: &dyn SharedState, fixture: &Fixture) {
     use super::types::HoldKind;
     use super::{Selection, TicketAnswer};
+    if listed_or_unsupported(state).is_none() {
+        return;
+    }
     let me = holder(fixture, "a");
     let dispatch = format!("{}-d", fixture.name);
     let seat = state.acquire_seat(&me, &dispatch).expect("acquire");
@@ -149,9 +152,7 @@ pub fn holds_lists_live_seats_and_tickets(state: &dyn SharedState, fixture: &Fix
         TicketAnswer::Granted(lease) => lease,
         _ => state.grant_ticket(&request).expect("grant"),
     };
-    let Some(listed) = listed_or_unsupported(state) else {
-        return;
-    };
+    let listed = state.holds().expect("holds");
     assert_eq!(
         listed.complete,
         state.selection() == Selection::External,
@@ -178,9 +179,9 @@ pub fn holds_lists_live_seats_and_tickets(state: &dyn SharedState, fixture: &Fix
 }
 
 /// The implementation's list, or `None` when it keeps the default
-/// [`super::HOLDS_UNSUPPORTED`] refusal: an implementation that does not
-/// list holds yet (relais-fabric before it implements the method) still
-/// conforms.
+/// [`super::HOLDS_UNSUPPORTED`] refusal: relais-fabric before it implements
+/// the method still conforms. The in-tree local and fake implementations
+/// are held to listing by `in_tree_implementations_list_holds` below.
 fn listed_or_unsupported(state: &dyn SharedState) -> Option<super::types::Holds> {
     match state.holds() {
         Ok(listed) => Some(listed),
@@ -204,6 +205,9 @@ pub fn a_primary_lists_intents_and_drops_expired(
     advance: &dyn Fn(i64),
 ) {
     use super::types::{HoldKind, ResourceId};
+    if listed_or_unsupported(state).is_none() {
+        return;
+    }
     let me = holder(fixture, "a");
     let intent_id = format!("{}-intent", fixture.name);
     let run = RunId::from_stored(format!("run-{}", fixture.name));
@@ -211,9 +215,7 @@ pub fn a_primary_lists_intents_and_drops_expired(
     let seat = state
         .acquire_seat(&me, &format!("{}-d", fixture.name))
         .expect("acquire");
-    let Some(listed) = listed_or_unsupported(state) else {
-        return;
-    };
+    let listed = state.holds().expect("holds");
     let intent =
         find_in(&listed, &ResourceId::Intent(intent_id.clone())).expect("the intent is listed");
     assert_eq!(intent.kind, HoldKind::Intent);
@@ -999,6 +1001,15 @@ mod tests {
             }
             other => panic!("expected the unsupported refusal, got {other:?}"),
         }
+    }
+
+    /// The early return on `HOLDS_UNSUPPORTED` above is for an external
+    /// implementation that has not implemented `holds()` yet; the in-tree
+    /// ones must list, or the holds cases would pass without listing.
+    #[test]
+    fn in_tree_implementations_list_holds() {
+        assert!(super::super::LocalState::new().holds().is_ok());
+        assert!(super::super::fake::FakeState::new().holds().is_ok());
     }
 
     #[test]
