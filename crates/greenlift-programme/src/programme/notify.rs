@@ -502,16 +502,16 @@ const DIGEST_LINE_MAX: usize = 80;
 /// The page of a `ticket_held` line: its own reason (a dirty worktree) or the
 /// model run's.
 fn held_page(event: &Value, day: &str) -> Option<(String, String)> {
-    let f = |name: &str| event.get(name).and_then(Value::as_str).map(clean);
-    let programme = f("programme")?;
-    let ticket = f("ticket")?;
-    let title = f("title").unwrap_or_else(|| ticket.clone());
-    let reason = f("reason");
+    let event_field = |name: &str| event.get(name).and_then(Value::as_str).map(clean);
+    let programme = event_field("programme")?;
+    let ticket = event_field("ticket")?;
+    let title = event_field("title").unwrap_or_else(|| ticket.clone());
+    let reason = event_field("reason");
     let why = reason
         .clone()
         .unwrap_or_else(|| "Its model run could not settle it.".into());
     let mut text = format!("HELD {programme}/{ticket} - {title}\n{why}");
-    if let Some(event) = f("event") {
+    if let Some(event) = event_field("event") {
         text.push_str(&format!("\nclaude --resume {event}"));
     }
     // A hold with its own reason (a dirty worktree) is not the day's
