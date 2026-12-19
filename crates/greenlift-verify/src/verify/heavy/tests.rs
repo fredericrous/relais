@@ -2113,6 +2113,10 @@ mod host_slots {
             None,
             "the run is not blocked after the grant"
         );
+        assert!(
+            with_slots.budgets.total_remaining() >= Duration::from_secs(594),
+            "past the admission budget the wait extended the total, it did not use it"
+        );
         drop(lease);
         std::fs::remove_dir_all(&slots_dir).ok(); // best-effort: a scratch dir
     }

@@ -1811,7 +1811,7 @@ mod slots {
                         what: "admission_overrun".into(),
                         reason: format!(
                             "queued {} s past `admission_wait_seconds` while the host slot \
-                             line moved; charged to the total only",
+                             line moved; the total was extended by it",
                             over.as_secs()
                         ),
                     });
