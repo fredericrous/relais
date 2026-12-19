@@ -350,6 +350,8 @@ The follow-up ticket decides which to rename and which to close.
 - 2026-12-18, Phase 0: greenbelay's push guard refuses a session `git push` to a ref that is neither a branch nor a tag (`greenbelay-guard/src/push_target.rs:300-308`), so the probe could not run; nothing was pushed. The person chose:
   - the namespace is `refs/programmes/ids/<slug>/<pair>`, not `refs/relais/ids/`: it names the concept and survives the relais → greenlift rename. The decisions ADR records this as an exception to ADR-0076's tool-named rule. Every `refs/relais/ids` the review saw now reads `refs/programmes/ids`;
   - greenbelay first: one greenbelay PR and release, in which a push whose every destination is under `refs/programmes/ids/` and whose source is a parentless empty-tree commit is judged a reservation and needs no implementation review. The relais code and its tests (local bare repos) go ahead meanwhile. The live probe, the skills PR and the enforcement PR wait for that release. greengate's pre-push behaviour on such a push is checked in the same probe.
+- 2026-12-19, Phase 0: greenbelay 6.34.0 (#560, #562) passes a reservation push; the probe on GitHub was then refused by greengate's pre-push ("2 push gates have not run on 15de5467": pre-push-audit-rust, pre-push-greenspotter-cli-probe). The plan said file a ticket and hold; the person chose **greengate first** instead: pre-push drops reservation refs (parentless empty tree under `refs/programmes/ids/`) before judging, then a greengate release, then the probe again.
+- 2026-12-19: the planned `programme-ticket-ids` feature file is folded into `features/work-programme-tickets.md`, which already owns the programme code directories (a separate feature's `code:` overlapped them).
 
 ## Code review
 
