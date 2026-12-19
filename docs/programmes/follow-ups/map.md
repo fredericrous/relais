@@ -364,6 +364,13 @@ ticket here until it is resolved or moved into a programme of its own.
   the leftovers rule's live check stopped at the brief. The brief assembly shared
   with the drive is filed as f264; the scenario, end-to-end test and
   `recorded_left` as f265.
+- [f217](f217-graph-viewer-key-hints.md) (2026-12-19, closed, #1217): the graph
+  viewer shows a 2-second footer notice when a key cannot act ("all columns fit",
+  "no worked ticket to follow"), with a unit test per case and one for the expiry.
+  The slots viewer keeps its own notice field: the idea is shared, the code is
+  not. Filed from its answer: a real-terminal check as f274, a retroactive
+  plan-review panel on the key-hints plan as f275, and one notice mechanism for
+  both viewers as f276.
 
 ## Handoff
 
