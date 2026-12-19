@@ -39,28 +39,46 @@ fn ticket_beside(result: &Path) -> Result<Option<String>, CliError> {
     };
     let value: serde_json::Value = serde_json::from_slice(&bytes)
         .map_err(|error| usage(format!("{} is not JSON: {error}", record.display())))?;
-    Ok(value
+    value
         .get("ticket")
         .and_then(|t| t.as_str())
-        .map(str::to_string))
+        .map(|ticket| Some(ticket.to_string()))
+        .ok_or_else(|| usage(format!("{} names no ticket", record.display())))
+}
+
+/// The answer and `DONE` line of a result a drive would fold: a clean result
+/// of session `session` that ends in a `DONE` report. Anything else (an error
+/// result, another session's, a `HELD` or no report) is refused, as the drive
+/// builds no `Done` event from it.
+fn done_answer(bytes: &[u8], session: &str, path: &Path) -> Result<(String, String), CliError> {
+    let read = launch::read_result(bytes, session);
+    if let Some(problem) = &read.problem {
+        return Err(usage(format!("{}: {problem}", path.display())));
+    }
+    match (read.result, read.report) {
+        (Some(answer), Some(report)) if report.kind == launch::ReportKind::Done => {
+            Ok((answer, report.text))
+        }
+        (_, Some(report)) => Err(usage(format!(
+            "{}: the session reported `{}`; the drive folds only a DONE",
+            path.display(),
+            report.text
+        ))),
+        _ => Err(usage(format!("{}: no DONE line", path.display()))),
+    }
 }
 
 /// What a replayed answer is: the session's recorded report and text.
-pub(super) struct Recorded<'a> {
-    pub(super) session: &'a str,
-    pub(super) ticket: &'a str,
-    pub(super) report: &'a str,
-    pub(super) answer: &'a str,
-    pub(super) result_path: &'a Path,
+struct Recorded<'a> {
+    session: &'a str,
+    ticket: &'a str,
+    report: &'a str,
+    answer: &'a str,
+    result_path: &'a Path,
 }
 
 /// The `Done` brief of a recorded answer, built by the drive's own builder.
-pub(super) fn replay_brief(
-    repo_dir: &Path,
-    slug: &str,
-    recorded: &Recorded<'_>,
-    anchored: bool,
-) -> String {
+fn replay_brief(repo_dir: &Path, slug: &str, recorded: &Recorded<'_>, anchored: bool) -> String {
     let event = Event {
         key: recorded.session.to_string(),
         kind: EventKind::Done,
@@ -97,25 +115,21 @@ pub(crate) fn replay_command(args: &ReplayArgs<'_>) -> Result<CliOutcome, CliErr
         .result
         .file_stem()
         .and_then(|stem| stem.to_str())
-        .unwrap_or_default();
-    let read = launch::read_result(&bytes, session);
-    let Some(answer) = read.result.as_deref() else {
-        return Err(usage(format!(
-            "{} holds no answer: {}",
-            args.result.display(),
-            read.problem.unwrap_or_default()
-        )));
-    };
+        .ok_or_else(|| usage(format!("{} has no usable file name", args.result.display())))?;
+    let (answer, report) = done_answer(&bytes, session, args.result)?;
+    let answer = answer.as_str();
     let ticket = match args.ticket {
         Some(ticket) => ticket.to_string(),
         None => ticket_beside(args.result)?.ok_or_else(|| {
             usage("name the ticket with --ticket (no launch record beside the result)".into())
         })?,
     };
-    let report = read
-        .report
-        .as_ref()
-        .map_or_else(String::new, |line| line.text.clone());
+    if !programme.tickets.contains_key(&ticket) {
+        return Err(usage(format!(
+            "the map of {} lists no ticket {ticket}",
+            args.slug
+        )));
+    }
     let brief = replay_brief(
         &programme.repo_dir,
         args.slug,
@@ -163,6 +177,28 @@ pub(crate) fn replay_command(args: &ReplayArgs<'_>) -> Result<CliOutcome, CliErr
 mod tests {
     use super::*;
     use greenlift_programme::programme::leftovers::LEFTOVERS_RULE;
+
+    fn result(session: &str, is_error: bool, text: &str) -> Vec<u8> {
+        serde_json::json!({"type": "result", "is_error": is_error, "session_id": session, "result": text})
+            .to_string()
+            .into_bytes()
+    }
+
+    #[test]
+    fn only_a_clean_done_result_of_the_named_session_is_replayed() {
+        let path = Path::new("/x/s1.json");
+        let ok = done_answer(&result("s1", false, "text\nDONE 7"), "s1", path).unwrap();
+        assert_eq!(ok, ("text\nDONE 7".to_string(), "DONE 7".to_string()));
+        for (bytes, why) in [
+            (result("s1", true, "DONE 7"), "error result"),
+            (result("s2", false, "DONE 7"), "another session"),
+            (result("s1", false, "HELD no sudo"), "held"),
+            (result("s1", false, "no report"), "no report"),
+            (b"not json".to_vec(), "no json"),
+        ] {
+            assert!(done_answer(&bytes, "s1", path).is_err(), "{why}");
+        }
+    }
 
     #[test]
     fn a_leftover_before_the_cutoff_gets_the_full_source_and_the_leftovers_rule() {
