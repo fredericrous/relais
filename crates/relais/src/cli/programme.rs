@@ -952,7 +952,8 @@ fn ref_tag(source: &Source) -> String {
 }
 
 // holds-until: 2027-03-01 — the programme command surface is split into a module per command once the fleet-orchestrator tickets settle
-/// One `list` row: map path, destination, counts, source, status, pause.
+/// One `list` row: map path, destination, counts, source, status, pause,
+/// and main's CI for a map the tick drives.
 type ListRow = (
     PathBuf,
     String,
@@ -960,7 +961,7 @@ type ListRow = (
     String,
     &'static str,
     Option<greenlift_programme::programme::pause::Held>,
-    list::MainCiView,
+    Option<list::MainCiView>,
 );
 
 // holds-until: 2027-03-01 — `list` is split into its read, its rows and its print once the fleet-orchestrator tickets settle
@@ -1045,7 +1046,15 @@ pub(crate) fn list_command(
                     found.source.label().to_string(),
                     programme.map.status_label(),
                     programme.paused(gate, today),
-                    list::main_ci_view(gate, &state_dir, found),
+                    // Only a map the tick drives is guarded: the rest say nothing.
+                    matches!(
+                        programme.map.status(),
+                        Some(
+                            greenlift_programme::programme::model::MapStatus::Approved
+                                | greenlift_programme::programme::model::MapStatus::Standing
+                        )
+                    )
+                    .then(|| list::main_ci_view(gate, &state_dir, found)),
                 ));
             }
             Err(error) => {
@@ -1075,7 +1084,7 @@ pub(crate) fn list_command(
                             "until": held.until,
                             "unreadable": held.unreadable,
                         })),
-                        "main_ci": main_ci.json(),
+                        "main_ci": main_ci.as_ref().map(list::MainCiView::json),
                     })
                 })
                 .collect();
@@ -1088,7 +1097,9 @@ pub(crate) fn list_command(
                 let pause = paused
                     .as_ref()
                     .map_or_else(String::new, |held| format!("\tpaused: {}", held.line()));
-                let main_ci = main_ci.suffix();
+                let main_ci = main_ci
+                    .as_ref()
+                    .map_or_else(String::new, list::MainCiView::suffix);
                 format!(
                     "{}\t{destination}\topen {} frontier {} closed {}\t{source}\t{status}{pause}{main_ci}\n",
                     path.display(),

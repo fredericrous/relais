@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: feat/main-red-guard
 repos: [relais]
 adrs: []
@@ -397,5 +397,31 @@ follow-up ticket, filed in Phase 5.
   `f224`, or higher if an open PR holds f224.
 - Piloted: `RELAIS_MAIN_RED_GUARD=off` with the red shim → launches are listed
   and `main-red guard off (env)` is said once.
+
+### Results (2026-12-19, worktree binary)
+
+- Tests: `cargo test -p greenlift-programme` and `cargo test -p relais --bin
+  relais` pass (main_ci 13, main_red 19 among them); `--test it programme`
+  and `--test programme_next_id` pass; workspace clippy `-D warnings` clean.
+- Red shim (input: runs 50051335996 and 50043086753, windows failed on both;
+  50151965297's previous run failed another job, so it was not used) →
+  expected all ready tickets held → actual: stderr
+  `relais: follow-ups: relais: main red since b78884687: test (windows-latest)`,
+  `would file repair ticket for relais`, `pass: 0 launched, 3 events, 0 held;
+  held back 34 for main red: f215-…, …`, exit 0, 4 `gh` calls, no
+  `main-ci/` cache written. The `idle:` form did not show because 3 done
+  events were pending, so the partial form applied.
+- Green shim (50294031023, macOS cancelled with 0 steps) → `would launch
+  f215…`, `would launch f216…` (capacity 2).
+- Live read-only dry run against GitHub (main green, 3 runs `success`) →
+  the same two `would launch` lines.
+- `RELAIS_MAIN_RED_GUARD=off` with the red shim → `main-red guard off (env)`
+  and both launches.
+- `relais programme next-id --dir docs/programmes/follow-ups` → `f256`
+  (highest on main f255; no open PR adds a higher follow-ups id), used to
+  number the follow-ups f256 to f260.
+- `relais programme list` → `main: unread` on the 34 approved or standing
+  maps (no cache yet), nothing on done or proposed maps (fixed during the
+  check: they showed `main: unread` too).
 
 <!-- panel: repos=relais adds=contract reviewers=architect,backend,lang:rust,po,tui,unix body-sha=923e4a2693db -->
