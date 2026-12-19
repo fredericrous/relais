@@ -13,9 +13,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use super::types::{
-    DecisionGrant, IntentAnswer, LeaseToken, Mode, Pointer, Principal, PrincipalKind,
-    PublishReceipt, PublishRow, Reservation, ResourceId, SettingsEdit, SettingsWhen, SettingsWrite,
-    Settlement, Slice, Swap, TicketAnswer, TicketRequest,
+    DecisionGrant, Hold, HoldKind, Holds, IntentAnswer, LeaseToken, Mode, Pointer, Principal,
+    PrincipalKind, PublishReceipt, PublishRow, Reservation, ResourceId, SettingsEdit, SettingsWhen,
+    SettingsWrite, Settlement, Slice, Swap, TicketAnswer, TicketRequest,
 };
 use super::{Selection, SharedState, SharedStateError};
 use greenlift_core::ids::RunId;
@@ -367,5 +367,25 @@ impl SharedState for LocalState {
 
     fn mode(&self) -> Mode {
         Mode::Online
+    }
+
+    fn holds(&self) -> Result<Holds, SharedStateError> {
+        let table = self.epochs();
+        let mut holds = Vec::new();
+        for (resource, (epoch, holder)) in table.iter() {
+            let Some(holder) = holder else { continue };
+            let (kind, node) = match resource {
+                ResourceId::Seat { node, .. } => (HoldKind::Seat, Some(node.clone())),
+                ResourceId::Ticket { .. } => (HoldKind::Ticket, None),
+                ResourceId::Intent(_) => continue,
+            };
+            let mut hold = Hold::new(kind, resource.clone(), holder.clone()).with_epoch(*epoch);
+            if let Some(node) = node {
+                hold = hold.with_node(node);
+            }
+            holds.push(hold);
+        }
+        holds.sort_by_key(|hold| hold.resource.to_string());
+        Ok(Holds::new(holds, false))
     }
 }

@@ -14,9 +14,9 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use super::types::{
-    DecisionGrant, IntentAnswer, LeaseToken, Mode, Pointer, Principal, PublishReceipt, PublishRow,
-    Reservation, ResourceId, SettingsEdit, SettingsWhen, SettingsWrite, Settlement, Slice, Swap,
-    TicketAnswer, TicketRequest, DECISION_GRANT_TTL_SECS,
+    DecisionGrant, Hold, HoldKind, Holds, IntentAnswer, LeaseToken, Mode, Pointer, Principal,
+    PublishReceipt, PublishRow, Reservation, ResourceId, SettingsEdit, SettingsWhen, SettingsWrite,
+    Settlement, Slice, Swap, TicketAnswer, TicketRequest, DECISION_GRANT_TTL_SECS,
 };
 use super::{Selection, SharedState, SharedStateError};
 use greenlift_core::ids::RunId;
@@ -640,6 +640,41 @@ impl SharedState for FakeState {
             },
             None => Mode::Online,
         }
+    }
+
+    fn holds(&self) -> Result<Holds, SharedStateError> {
+        self.online()?;
+        let now = self.now();
+        let inner = self.lock();
+        let mut holds = Vec::new();
+        for (resource, row) in &inner.rows {
+            let Some(holder) = &row.holder else { continue };
+            if row.expires_at <= now {
+                continue;
+            }
+            let kind = match resource {
+                ResourceId::Seat { .. } => HoldKind::Seat,
+                ResourceId::Ticket { .. } => HoldKind::Ticket,
+                ResourceId::Intent(_) => HoldKind::Intent,
+            };
+            let mut hold = Hold::new(kind, resource.clone(), holder.clone())
+                .with_epoch(row.epoch)
+                .with_acquired_at(row.claimed_at)
+                .with_expires_at(row.expires_at);
+            if let ResourceId::Seat { node, .. } = resource {
+                hold = hold.with_node(node.clone());
+            }
+            holds.push(hold);
+        }
+        for (intent_id, run) in &inner.intents {
+            holds.push(Hold::new(
+                HoldKind::Intent,
+                ResourceId::Intent(intent_id.clone()),
+                Principal::task(run.to_string()),
+            ));
+        }
+        holds.sort_by_key(|hold| hold.resource.to_string());
+        Ok(Holds::new(holds, true))
     }
 }
 
