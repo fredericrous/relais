@@ -25,12 +25,24 @@ fn usage(detail: String) -> CliError {
     CliError::Usage { detail }
 }
 
-/// The ticket the launch record beside `result` names.
-fn ticket_beside(result: &Path) -> Option<String> {
-    let stem = result.file_stem()?.to_str()?;
+/// The ticket the launch record beside `result` names; `None` when there is
+/// no record, an error when one exists and cannot be read.
+fn ticket_beside(result: &Path) -> Result<Option<String>, CliError> {
+    let Some(stem) = result.file_stem().and_then(|stem| stem.to_str()) else {
+        return Ok(None);
+    };
     let record = result.with_file_name(format!("{stem}.launch.json"));
-    let value: serde_json::Value = serde_json::from_slice(&std::fs::read(record).ok()?).ok()?;
-    value.get("ticket")?.as_str().map(str::to_string)
+    let bytes = match std::fs::read(&record) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(usage(format!("cannot read {}: {error}", record.display()))),
+    };
+    let value: serde_json::Value = serde_json::from_slice(&bytes)
+        .map_err(|error| usage(format!("{} is not JSON: {error}", record.display())))?;
+    Ok(value
+        .get("ticket")
+        .and_then(|t| t.as_str())
+        .map(str::to_string))
 }
 
 /// What a replayed answer is: the session's recorded report and text.
@@ -94,13 +106,12 @@ pub(crate) fn replay_command(args: &ReplayArgs<'_>) -> Result<CliOutcome, CliErr
             read.problem.unwrap_or_default()
         )));
     };
-    let ticket = args
-        .ticket
-        .map(str::to_string)
-        .or_else(|| ticket_beside(args.result))
-        .ok_or_else(|| {
+    let ticket = match args.ticket {
+        Some(ticket) => ticket.to_string(),
+        None => ticket_beside(args.result)?.ok_or_else(|| {
             usage("name the ticket with --ticket (no launch record beside the result)".into())
-        })?;
+        })?,
+    };
     let report = read
         .report
         .as_ref()
@@ -117,9 +128,19 @@ pub(crate) fn replay_command(args: &ReplayArgs<'_>) -> Result<CliOutcome, CliErr
         },
         programme.map.goal_anchor.is_some(),
     );
+    let ids = |ids: &[String]| {
+        if ids.is_empty() {
+            "-".to_string()
+        } else {
+            ids.join(", ")
+        }
+    };
     let left = match drive::parse_left(answer) {
-        Some(Left::Clear) => "none".to_string(),
-        Some(other) => format!("{other:?}"),
+        Some(Left::Clear) => "left: none".to_string(),
+        Some(Left::Filed { filed, hitl }) => {
+            format!("left: filed {} ; hitl {}", ids(&filed), ids(&hitl))
+        }
+        Some(Left::Unread) => "left: unread".to_string(),
         None => "(the recorded answer has no left: line)".to_string(),
     };
     match args.format {
@@ -141,6 +162,7 @@ pub(crate) fn replay_command(args: &ReplayArgs<'_>) -> Result<CliOutcome, CliErr
 #[cfg(test)]
 mod tests {
     use super::*;
+    use greenlift_programme::programme::leftovers::LEFTOVERS_RULE;
 
     #[test]
     fn a_leftover_before_the_cutoff_gets_the_full_source_and_the_leftovers_rule() {
@@ -162,7 +184,11 @@ mod tests {
         );
         assert!(drive::answer_truncated(&answer));
         assert!(brief.contains("/state/launches/s1.json"), "{brief}");
-        assert!(brief.contains("`left: unread`"), "{brief}");
+        assert!(
+            brief.contains("Read the complete answer in `/state/launches/s1.json`"),
+            "{brief}"
+        );
+        assert!(brief.contains(LEFTOVERS_RULE), "{brief}");
         assert!(brief.contains("Event: done."), "{brief}");
         assert!(
             !brief.contains("run bootstrap on nas"),

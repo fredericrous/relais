@@ -27,9 +27,10 @@ to the map, `events.jsonl`, `events.json` or any repository.
    `replay_brief` over `drive::brief`; wire `Replay` in `cli/mod.rs`.
 2. Tests: an answer with a leftover before the 6,000-character cutoff yields
    a brief that names the full result file and the leftovers rule; the
-   command writes no file.
-3. First run on homelab t65's answer; record `left:` and ticket ids in the
-   ticket's Resolution, closing the leftovers rule's live check.
+   command has no write path: it reads the map and the result file only.
+3. First run on homelab t65's answer, recorded in the ticket's Resolution. The
+   fold's own `left:` and filed ids need a model run, which this command
+   does not make, so the live check stops at the brief.
 
 ## Code review
 architect
