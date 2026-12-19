@@ -100,9 +100,16 @@ pub enum Push {
     Unreachable(String),
 }
 
-/// Reads `git push --porcelain` output for `reference`. `exited_ok` is
-/// git's own exit status; the output is read under `LC_ALL=C`.
-pub fn classify(stdout: &str, stderr: &str, reference: &str, exited_ok: bool) -> Push {
+/// git's own exit status for the push.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Exit {
+    Ok,
+    Failed,
+}
+
+/// Reads `git push --porcelain` output for `reference`; the output is read
+/// under `LC_ALL=C`.
+pub fn classify(stdout: &str, stderr: &str, reference: &str, exit: Exit) -> Push {
     let status = stdout.lines().find_map(|line| {
         let (flag, rest) = line.split_once('\t')?;
         let (refs, summary) = rest.split_once('\t').unwrap_or((rest, ""));
@@ -126,7 +133,9 @@ pub fn classify(stdout: &str, stderr: &str, reference: &str, exited_ok: bool) ->
             }
         }
         Some((_, summary)) => Push::Refused(summary.trim().to_string()),
-        None if exited_ok => Push::Refused("git reported no status for the reservation".into()),
+        None if exit == Exit::Ok => {
+            Push::Refused("git reported no status for the reservation".into())
+        }
         // No status line: git never reached the remote, or a local
         // pre-push hook refused before it did. Only a connection failure
         // sends the follow-up to the inbox; a refusal is the person's.
@@ -248,8 +257,15 @@ impl IdState {
 
 /// The state of a reservation `age_days` old (`None` when its date does not
 /// read), whose stem is `on_main` or on `branch`.
-pub fn id_state(age_days: Option<i64>, on_main: bool, branch: Option<&str>) -> IdState {
-    if on_main {
+/// Whether a reserved stem is on the default branch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Landed {
+    Yes,
+    No,
+}
+
+pub fn id_state(age_days: Option<i64>, landed: Landed, branch: Option<&str>) -> IdState {
+    if landed == Landed::Yes {
         IdState::OnMain
     } else if let Some(branch) = branch {
         IdState::OnBranch(branch.to_string())
@@ -503,7 +519,7 @@ fn push_create(repo: &Path, remote: &str, commit: &str, reference: &str) -> Resu
             &done.stdout,
             &done.stderr,
             reference,
-            done.success,
+            if done.success { Exit::Ok } else { Exit::Failed },
         )),
     }
 }
@@ -656,7 +672,7 @@ mod tests {
     #[test]
     fn a_created_ref_is_a_reservation() {
         let out = line("*", "[new reference]");
-        assert_eq!(classify(&out, "", REF, true), Push::Created);
+        assert_eq!(classify(&out, "", REF, Exit::Ok), Push::Created);
     }
 
     #[test]
@@ -668,7 +684,7 @@ mod tests {
             "[remote rejected] (cannot lock ref 'x': reference already exists)",
         ] {
             assert_eq!(
-                classify(&line("!", reason), "", REF, false),
+                classify(&line("!", reason), "", REF, Exit::Failed),
                 Push::Taken,
                 "{reason}"
             );
@@ -679,7 +695,7 @@ mod tests {
     fn another_reject_is_refused_without_a_redraw() {
         let out = line("!", "[remote rejected] (pre-receive hook declined)");
         assert_eq!(
-            classify(&out, "", REF, false),
+            classify(&out, "", REF, Exit::Failed),
             Push::Refused("[remote rejected] (pre-receive hook declined)".into())
         );
     }
@@ -687,7 +703,7 @@ mod tests {
     #[test]
     fn no_status_line_and_a_failed_git_is_an_unreachable_forge() {
         assert_eq!(
-            classify("", "\nfatal: unable to access remote\n", REF, false),
+            classify("", "\nfatal: unable to access remote\n", REF, Exit::Failed),
             Push::Unreachable("fatal: unable to access remote".into())
         );
     }
@@ -696,7 +712,7 @@ mod tests {
     fn an_http_4xx_from_the_forge_is_refused_not_unreachable() {
         let stderr = "fatal: unable to access 'https://forge/x.git/': The requested URL returned error: 403\n";
         assert_eq!(
-            classify("", stderr, REF, false),
+            classify("", stderr, REF, Exit::Failed),
             Push::Refused(stderr.trim().into())
         );
     }
@@ -705,7 +721,7 @@ mod tests {
     fn a_local_hook_refusal_with_no_status_line_is_refused_not_unreachable() {
         let stderr = "push refused: gates failed\nerror: failed to push some refs to 'origin'\n";
         assert_eq!(
-            classify("", stderr, REF, false),
+            classify("", stderr, REF, Exit::Failed),
             Push::Refused("push refused: gates failed".into())
         );
     }
@@ -778,10 +794,13 @@ mod tests {
 
     #[test]
     fn a_state_is_main_then_branch_then_age() {
-        assert_eq!(id_state(Some(30), true, Some("b")), IdState::OnMain);
-        assert_eq!(id_state(Some(30), false, Some("b")).label(), "on branch b");
-        assert_eq!(id_state(Some(6), false, None), IdState::Reserved);
-        assert_eq!(id_state(Some(7), false, None), IdState::Expired);
-        assert_eq!(id_state(None, false, None), IdState::Reserved);
+        assert_eq!(id_state(Some(30), Landed::Yes, Some("b")), IdState::OnMain);
+        assert_eq!(
+            id_state(Some(30), Landed::No, Some("b")).label(),
+            "on branch b"
+        );
+        assert_eq!(id_state(Some(6), Landed::No, None), IdState::Reserved);
+        assert_eq!(id_state(Some(7), Landed::No, None), IdState::Expired);
+        assert_eq!(id_state(None, Landed::No, None), IdState::Reserved);
     }
 }

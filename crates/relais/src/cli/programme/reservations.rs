@@ -10,7 +10,7 @@ use std::io::IsTerminal;
 use std::path::Path;
 
 use chrono::NaiveDate;
-use greenlift_programme::programme::ids::{self, id_state, Reservation};
+use greenlift_programme::programme::ids::{self, id_state, Landed, Reservation};
 use serde_json::{json, Value};
 
 use super::new_ticket::{remote_name, rev_parse_path};
@@ -71,9 +71,14 @@ pub(crate) fn ids_command(args: &IdsArgs<'_>) -> Result<CliOutcome, CliError> {
             } else {
                 ids::branch_holding(&repo, &remote, args.slug, &reservation.stem)
             };
+            let landed = if on_main.contains(&reservation.stem) {
+                Landed::Yes
+            } else {
+                Landed::No
+            };
             let state = id_state(
                 age_days(&reservation.date, today),
-                on_main.contains(&reservation.stem),
+                landed,
                 branch.as_deref(),
             );
             (reservation, state.label())

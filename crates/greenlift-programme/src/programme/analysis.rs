@@ -363,20 +363,27 @@ pub struct IdAllocation {
     pub unverified: bool,
 }
 
+/// Whether the reservation refs were fetched before the check.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fetch {
+    Done,
+    NotDone,
+}
+
 /// Checks each ticket of the directory against the reservation refs of
 /// `slug`. A word-id ticket needs a reservation recording its own stem. With
 /// `added` (the tickets this branch added since its merge-base), every added
 /// ticket needs one: a numbered id or a stem of unknown words has none, and
-/// is reported. `refs_fetched` says whether `reservations` was read after a
-/// fetch; with no reservation and no fetch, word ids stay unverified.
+/// is reported. `fetch` says whether `reservations` was read after a fetch;
+/// with no reservation and no fetch, word ids stay unverified.
 pub fn id_allocation(
     slug: &str,
     own: &BTreeSet<String>,
     added: Option<&BTreeSet<String>>,
     reservations: &[Reservation],
-    refs_fetched: bool,
+    fetch: Fetch,
 ) -> IdAllocation {
-    let refs_known = refs_fetched || !reservations.is_empty();
+    let refs_known = fetch == Fetch::Done || !reservations.is_empty();
     let mut found = IdAllocation::default();
     let mut report = |stem: &str, message: String| {
         found.problems.push(Problem {
@@ -1173,7 +1180,7 @@ mod tests {
     fn a_word_id_needs_a_reservation_that_records_its_own_stem() {
         let held = [reservation("amber-otter", "amber-otter-a")];
         let own = stems(&["amber-otter-a", "amber-otter-b", "bold-fox-c"]);
-        let found = id_allocation("demo", &own, None, &held, true);
+        let found = id_allocation("demo", &own, None, &held, Fetch::Done);
         let messages: Vec<&str> = found.problems.iter().map(|p| p.message.as_str()).collect();
         assert_eq!(messages.len(), 2, "{messages:?}");
         assert!(messages[0].starts_with("id amber-otter was never allocated for amber-otter-b"));
@@ -1185,7 +1192,7 @@ mod tests {
     #[test]
     fn word_ids_are_unverified_when_no_refs_were_read() {
         let own = stems(&["amber-otter-a", "f1-old"]);
-        let found = id_allocation("demo", &own, None, &[], false);
+        let found = id_allocation("demo", &own, None, &[], Fetch::NotDone);
         assert!(found.problems.is_empty());
         assert!(found.unverified);
     }
@@ -1194,7 +1201,7 @@ mod tests {
     fn an_added_numbered_or_unknown_stem_is_reported_but_a_legacy_one_is_not() {
         let own = stems(&["f9-old", "f10-new", "custom-ticket"]);
         let added = stems(&["f10-new", "custom-ticket"]);
-        let found = id_allocation("demo", &own, Some(&added), &[], true);
+        let found = id_allocation("demo", &own, Some(&added), &[], Fetch::Done);
         let messages: Vec<&str> = found.problems.iter().map(|p| p.message.as_str()).collect();
         assert_eq!(messages.len(), 2, "{messages:?}");
         assert!(messages

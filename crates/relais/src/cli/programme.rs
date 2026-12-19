@@ -719,7 +719,11 @@ fn id_allocation_warnings(
         &own,
         added.as_ref(),
         &reservations,
-        fetched,
+        if fetched {
+            analysis::Fetch::Done
+        } else {
+            analysis::Fetch::NotDone
+        },
     ))
 }
 

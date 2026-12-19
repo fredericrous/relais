@@ -160,7 +160,8 @@ ref, and the old ref stays as an expired tombstone. No force push exists anywher
    - It writes `docs/programmes/<slug>/<id>-<name-slug>.md`, with the front matter, the `# `
      name and an empty `## Question` for the caller to fill.
    - It writes the file by temp file plus rename right after the push. On SIGINT or SIGTERM
-     it exits 6 and prints the reserved id on stderr, so no reservation is silent.
+     it finishes the file, then exits 130 or 143 (`Sigint`, `Sigterm`) and prints
+     `relais: interrupted; reserved <pair>: <path>` on stderr, so no reservation is silent.
    - Its stdout carries only `<id>\t<path>`. Redraw notices and diagnostics go to stderr,
      ending with one line `new-ticket slug=<slug> tries=<n> outcome=<ok|refused|unreachable>`
      (this is where the exit-23 rate is counted).
@@ -254,7 +255,7 @@ rename-ticket, ids and forge-unreachable. The exact files are named in Phase 1 a
   a lease reject. Leave the `_probe` ref in place (the one exception to "never deleted"; a delete may be refused). Confirm that greengate's pre-push neither runs the gate
   suite on a push without a branch nor refuses it. If it refuses, stop and file a greengate
   ticket (a push carrying only `refs/relais/` refs skips the gates), and hold this plan.
-- [ ] Phase 1: failing tests first (`crates/relais/tests/it/programme_ids.rs`, bare-repo
+- [x] Phase 1: failing tests first (`crates/relais/tests/it/programme_ids.rs`, bare-repo
   origin; the draw is seeded through an env seam such as `RELAIS_ID_SEED`, and randomness comes from a crate already in `Cargo.lock`):
   - a ref-only push from a session worktree passes the real greengate pre-push hook;
   - a hand-renamed ticket file whose stem differs from its ref's stem is reported;
@@ -271,9 +272,9 @@ rename-ticket, ids and forge-unreachable. The exact files are named in Phase 1 a
   - a numbered ticket added after the merge-base is reported;
   - `claim follow-ups amber-otter` resolves to the stem, and an unknown pair exits 2;
   - a legacy `f###-…` stem is never classed as a word id.
-- [ ] Phase 2: `words.rs`, `ids.rs` (draw, create, list, expiry), the id resolver in `load.rs`,
+- [x] Phase 2: `words.rs`, `ids.rs` (draw, create, list, expiry), the id resolver in `load.rs`,
   and the verbs in `crates/relais/src/cli/programme.rs` / `cli/mod.rs` / `cli/outcome.rs`.
-- [ ] Phase 3: `analysis.rs` check rules, `load.rs` ref reading and fetch,
+- [x] Phase 3: `analysis.rs` check rules, `load.rs` ref reading and fetch,
   and the `--with-ref` flag, which ships report-only (warning). `scripts/check-programmes.sh` and the `.github/workflows/ci.yaml` job change only in Phase 4 PR 4.
 - [ ] Phase 4: text and cutover, in four PRs that land in this order.
   1. (merged: decisions #935, ADR-0116, 2026-12-18) decisions: the ADR amending `work.programme-map` (and the stale layout-rule text). Then
@@ -354,6 +355,7 @@ The follow-up ticket decides which to rename and which to close.
 
 ## Decision log
 
+- 2026-12-19, implementation review: the signal exit codes are 130 and 143 (`Sigint`, `Sigterm`), not 6 (Interrupted). The file still gets written after a signal, so the reserved id is never silent. Behaviour 1 is amended to match. Phase 1, 2 and 3 are ticked; Phase 4 and 5 stay open.
 - 2026-12-18, Phase 0: greenbelay's push guard refuses a session `git push` to a ref that is neither a branch nor a tag (`greenbelay-guard/src/push_target.rs:300-308`), so the probe could not run; nothing was pushed. The person chose:
   - the namespace is `refs/programmes/ids/<slug>/<pair>`, not `refs/relais/ids/`: it names the concept and survives the relais → greenlift rename. The decisions ADR records this as an exception to ADR-0076's tool-named rule. Every `refs/relais/ids` the review saw now reads `refs/programmes/ids`;
   - greenbelay first: one greenbelay PR and release, in which a push whose every destination is under `refs/programmes/ids/` and whose source is a parentless empty-tree commit is judged a reservation and needs no implementation review. The relais code and its tests (local bare repos) go ahead meanwhile. The live probe, the skills PR and the enforcement PR wait for that release. greengate's pre-push behaviour on such a push is checked in the same probe.

@@ -244,9 +244,12 @@ fn the_same_seed_never_hands_out_an_id_whose_ref_exists() {
 fn two_concurrent_runs_with_one_seed_get_different_ids() {
     let world = World::new("race", MAP);
     let (first, second) = std::thread::scope(|scope| {
-        let a = scope.spawn(|| world.new_ticket("11", &["--name", "Alpha"]));
-        let b = scope.spawn(|| world.new_ticket("11", &["--name", "Beta"]));
-        (a.join().expect("a"), b.join().expect("b"))
+        let alpha_run = scope.spawn(|| world.new_ticket("11", &["--name", "Alpha"]));
+        let beta_run = scope.spawn(|| world.new_ticket("11", &["--name", "Beta"]));
+        (
+            alpha_run.join().expect("alpha"),
+            beta_run.join().expect("beta"),
+        )
     });
     assert_eq!(first.status.code(), Some(0), "{}", text(&first.stderr));
     assert_eq!(second.status.code(), Some(0), "{}", text(&second.stderr));

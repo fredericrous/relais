@@ -4,6 +4,7 @@ code:
   - crates/greenlift-programme/src/programme/
   - crates/relais/src/cli/programme.rs
   - crates/relais/src/cli/programme/
+  - crates/relais/src/cli/outcome.rs
   - crates/relais/src/cli/orchestrator.rs
   - crates/relais/src/cli/orchestrator/
   - crates/relais/src/hook/resume.rs
