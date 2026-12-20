@@ -105,6 +105,9 @@ pub enum Verdict {
     Removed(u64),
     Would(u64),
     Kept(String),
+    /// An ended ticket's worktree holds this many edits that are not junk
+    /// (f209): kept, and the drive holds and pages the ticket.
+    Dirty(usize),
     /// A probe could not answer: kept, and the pass exits 1.
     Unknown(String),
     /// The removal itself failed: kept, and the pass exits 1.
@@ -137,6 +140,9 @@ impl Entry {
             Verdict::Kept(why) | Verdict::Failed(why) => {
                 format!("kept {}: {why}", self.branch)
             }
+            Verdict::Dirty(files) => {
+                format!("HELD dirty worktree {}: {files} files", self.path.display())
+            }
             Verdict::Unknown(why) => format!("kept {}: UNKNOWN: {why}", self.branch),
             Verdict::Deferred => format!("kept {}: deferred to the next pass", self.branch),
         };
@@ -150,6 +156,7 @@ impl Entry {
             Verdict::Kept(reason) => ("kept", None, Some(reason.clone())),
             Verdict::Unknown(reason) => ("unknown", None, Some(reason.clone())),
             Verdict::Failed(reason) => ("failed", None, Some(reason.clone())),
+            Verdict::Dirty(files) => ("dirty", None, Some(format!("{files} files"))),
             Verdict::Deferred => ("deferred", None, None),
         };
         json!({"branch": self.branch, "path": self.path, "result": outcome, "bytes": bytes, "reason": why})
@@ -174,9 +181,11 @@ impl Reaped {
             .iter()
             .map(|entry| match entry.verdict {
                 Verdict::Removed(size) | Verdict::Would(size) => size,
-                Verdict::Kept(_) | Verdict::Unknown(_) | Verdict::Failed(_) | Verdict::Deferred => {
-                    0
-                }
+                Verdict::Kept(_)
+                | Verdict::Dirty(_)
+                | Verdict::Unknown(_)
+                | Verdict::Failed(_)
+                | Verdict::Deferred => 0,
             })
             .sum()
     }
@@ -342,24 +351,60 @@ fn unknown(why: String) -> Gate {
     Gate::Unknown(why)
 }
 
-/// The local gates that are re-run right before a removal.
-fn local_gates(runner: &dyn Runner, wt: &Worktree, table: &[(u32, PathBuf)]) -> Gate {
-    let status = match git(
+/// The generated agent files at the root: the only untracked dirt the plain
+/// reap and give-back passes ignore, since they never delete it.
+fn generated_path(rel: &str) -> bool {
+    matches!(rel, "AGENTS.md" | "CLAUDE.md")
+}
+
+/// Untracked generated files and caches are not work: the root `AGENTS.md` /
+/// `CLAUDE.md`, a `.venv` or `__pycache__` directory and a watchman cookie
+/// (f209). The path is a `git status --porcelain` untracked line's.
+pub(crate) fn junk_path(rel: &str) -> bool {
+    generated_path(rel)
+        || rel.split('/').any(|part| {
+            matches!(part, ".venv" | "__pycache__") || part.starts_with(".watchman-cookie-")
+        })
+}
+
+/// How many `git status` lines of the worktree are not junk (f209), or why
+/// the probe could not answer.
+pub(crate) fn work_lines(
+    runner: &dyn Runner,
+    wt: &Worktree,
+    leave_out: fn(&str) -> bool,
+) -> Result<usize, String> {
+    let out = git(
         runner,
         &wt.path,
         &["status", "--porcelain", "--untracked-files=all"],
         PROBE_WALL,
-    ) {
-        Ok(out) if out.code == 0 => out.stdout,
-        Ok(out) => return unknown(format!("git status exit {}", out.code)),
-        Err(e) => return unknown(e),
-    };
-    // Untracked generated agent files are not work (as sweep.py's droppable
-    // dirt): `?? AGENTS.md` and `?? CLAUDE.md` at the root.
-    let changes = status
+    )?;
+    if out.code != 0 {
+        return Err(format!("git status exit {}", out.code));
+    }
+    Ok(out
+        .stdout
         .lines()
-        .filter(|line| !matches!(*line, "?? AGENTS.md" | "?? CLAUDE.md"))
-        .count();
+        .filter(|line| !line.strip_prefix("?? ").is_some_and(leave_out))
+        .count())
+}
+
+/// The local gates that are re-run right before a removal.
+fn local_gates(runner: &dyn Runner, wt: &Worktree, table: &[(u32, PathBuf)]) -> Gate {
+    local_gates_skipping(runner, wt, table, generated_path)
+}
+
+fn local_gates_skipping(
+    runner: &dyn Runner,
+    wt: &Worktree,
+    table: &[(u32, PathBuf)],
+    leave_out: fn(&str) -> bool,
+) -> Gate {
+    let changes = match work_lines(runner, wt, leave_out) {
+        Ok(changes) => changes,
+        Err(why) => return unknown(why),
+    };
     if changes > 0 {
         return Gate::Keep(format!("dirty: {changes} change(s)"));
     }
@@ -572,6 +617,7 @@ fn footprint(branch: &str, verdict: &Verdict) -> Option<super::worktree_budget::
         }),
         Verdict::Would(_)
         | Verdict::Kept(_)
+        | Verdict::Dirty(_)
         | Verdict::Unknown(_)
         | Verdict::Failed(_)
         | Verdict::Deferred => None,
@@ -584,6 +630,17 @@ pub(crate) fn common_gates(
     runner: &dyn Runner,
     wt: &Worktree,
     table: &[(u32, PathBuf)],
+) -> Option<Verdict> {
+    common_gates_skipping(runner, wt, table, generated_path)
+}
+
+/// [`common_gates`] with the untracked paths `leave_out` names left out of the
+/// dirt; the caller deletes them before the removal.
+pub(crate) fn common_gates_skipping(
+    runner: &dyn Runner,
+    wt: &Worktree,
+    table: &[(u32, PathBuf)],
+    leave_out: fn(&str) -> bool,
 ) -> Option<Verdict> {
     let kept = |gate: Gate| match gate {
         Gate::Pass => None,
@@ -602,7 +659,7 @@ pub(crate) fn common_gates(
     if !owns_toplevel(runner, wt) {
         return Some(Verdict::Kept("not its own top level".into()));
     }
-    kept(local_gates(runner, wt, table))
+    kept(local_gates_skipping(runner, wt, table, leave_out))
 }
 
 fn decide(
@@ -1221,7 +1278,7 @@ mod tests {
     #[test]
     fn a_line_written_here_loads_in_sweep_py() {
         let Some(script) = super::super::sweep_spawn::script() else {
-            eprintln!("skipped: HOME is not set");
+            eprintln!("not run: HOME is not set");
             return;
         };
         if !script.is_file()
@@ -1230,7 +1287,7 @@ mod tests {
                 .output()
                 .is_err()
         {
-            eprintln!("skipped: python3 or {} is absent", script.display());
+            eprintln!("not run: python3 or {} is absent", script.display());
             return;
         }
         let fixture = world("sweeppy");

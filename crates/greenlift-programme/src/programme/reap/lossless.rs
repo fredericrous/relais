@@ -22,8 +22,9 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use super::{
-    busy_pids, common_gates, git, now_secs, parse_worktrees, remove_recorded, Entry, Reaped,
-    Removal, Runner, Verdict, Worktree, FETCH_WALL, MAX_REMOVALS, PROBE_WALL,
+    busy_pids, common_gates_skipping, git, junk_path, now_secs, parse_worktrees, remove_recorded,
+    work_lines, Entry, Reaped, Removal, Runner, Verdict, Worktree, FETCH_WALL, MAX_REMOVALS,
+    PROBE_WALL,
 };
 use crate::programme::Effects;
 
@@ -330,8 +331,9 @@ fn copy_into(partial: &Path, wt: &Worktree, files: &[(PathBuf, u64, f64)]) -> Re
     Ok(())
 }
 
-/// Deletes the untracked generated `AGENTS.md` / `CLAUDE.md` at the root:
-/// the gates ignore them, and `git worktree remove` refuses them.
+/// Deletes the untracked junk (generated `AGENTS.md` / `CLAUDE.md`, `.venv`,
+/// `__pycache__`, watchman cookies; f209): the gates ignore it, and
+/// `git worktree remove` refuses it.
 fn drop_generated(runner: &dyn Runner, wt: &Worktree) {
     let Ok(out) = git(
         runner,
@@ -341,10 +343,28 @@ fn drop_generated(runner: &dyn Runner, wt: &Worktree) {
     ) else {
         return;
     };
-    for line in out.stdout.lines() {
-        if let Some(name @ ("AGENTS.md" | "CLAUDE.md")) = line.strip_prefix("?? ") {
-            let _ = std::fs::remove_file(wt.path.join(name)); // a refusal surfaces at the removal
+    for rel in out
+        .stdout
+        .lines()
+        .filter_map(|line| line.strip_prefix("?? "))
+    {
+        if !junk_path(rel) {
+            continue;
         }
+        // The outermost junk directory goes whole, else the file.
+        let mut root = PathBuf::new();
+        for part in rel.split('/') {
+            root.push(part);
+            if junk_path(&root.to_string_lossy()) {
+                break;
+            }
+        }
+        let target = wt.path.join(&root);
+        let _ = if target.is_dir() {
+            std::fs::remove_dir_all(&target)
+        } else {
+            std::fs::remove_file(&target)
+        }; // a refusal surfaces at the removal
     }
 }
 
@@ -385,7 +405,7 @@ fn cheap_recheck(
         Ok(fresh) => fresh,
         Err(why) => return Some(Verdict::Unknown(why)),
     };
-    if let Some(verdict) = common_gates(runner, wt, &fresh) {
+    if let Some(verdict) = common_gates_skipping(runner, wt, &fresh, junk_path) {
         return Some(verdict);
     }
     if !over {
@@ -455,11 +475,19 @@ fn decide(
     table: &[(u32, PathBuf)],
     removals: usize,
 ) -> Verdict {
-    if let Some(verdict) = common_gates(runner, wt, table) {
+    let id = branch.rsplit('/').next().unwrap_or_default();
+    // An ended ticket's edits are not lost to a sweep: the pass holds it (f209).
+    if request.ended.contains(id) && !wt.locked && wt.path.exists() {
+        match work_lines(runner, wt, junk_path) {
+            Ok(0) => {}
+            Ok(files) => return Verdict::Dirty(files),
+            Err(why) => return Verdict::Unknown(why),
+        }
+    }
+    if let Some(verdict) = common_gates_skipping(runner, wt, table, junk_path) {
         return verdict;
     }
     let fold = request.events_idle && is_fold(request.slug, branch);
-    let id = branch.rsplit('/').next().unwrap_or_default();
     if fold {
         // The ticket a fold belongs to must not run or hold a claim.
         let ticket = id.rsplit_once("-fold").map_or(id, |(ticket, _)| ticket);

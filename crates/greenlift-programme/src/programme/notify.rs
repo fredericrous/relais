@@ -181,17 +181,7 @@ pub fn page_of(event: &Value, now: DateTime<Utc>) -> Option<Page> {
     let day = at.format("%Y-%m-%d").to_string();
     let field = |name: &str| event.get(name).and_then(Value::as_str).map(clean);
     let (identity, text) = match kind {
-        "ticket_held" => {
-            let programme = field("programme")?;
-            let ticket = field("ticket")?;
-            let title = field("title").unwrap_or_else(|| ticket.clone());
-            let mut text =
-                format!("HELD {programme}/{ticket} - {title}\nIts model run could not settle it.");
-            if let Some(event) = field("event") {
-                text.push_str(&format!("\nclaude --resume {event}"));
-            }
-            (format!("ticket_held {programme}/{ticket} {day}"), text)
-        }
+        "ticket_held" => held_page(event, &day)?,
         // A fold judged a ticket to contradict the map's goal anchor (f116).
         "drift_contradicts" => drift_page(event, &day)?,
         "session_given_up" => {
@@ -509,6 +499,30 @@ const PAGE_LINE_MAX: usize = 160;
 /// A drift line in the digest.
 const DIGEST_LINE_MAX: usize = 80;
 
+/// The page of a `ticket_held` line: its own reason (a dirty worktree) or the
+/// model run's.
+fn held_page(event: &Value, day: &str) -> Option<(String, String)> {
+    let event_field = |name: &str| event.get(name).and_then(Value::as_str).map(clean);
+    let programme = event_field("programme")?;
+    let ticket = event_field("ticket")?;
+    let title = event_field("title").unwrap_or_else(|| ticket.clone());
+    let reason = event_field("reason");
+    let why = reason
+        .clone()
+        .unwrap_or_else(|| "Its model run could not settle it.".into());
+    let mut text = format!("HELD {programme}/{ticket} - {title}\n{why}");
+    if let Some(event) = event_field("event") {
+        text.push_str(&format!("\nclaude --resume {event}"));
+    }
+    // A hold with its own reason (a dirty worktree) is not the day's
+    // model-run hold: it keeps its own page.
+    let identity = match reason {
+        Some(reason) => format!("ticket_held {programme}/{ticket} {day} {reason}"),
+        None => format!("ticket_held {programme}/{ticket} {day}"),
+    };
+    Some((identity, text))
+}
+
 /// The page of a `drift_contradicts` line (f116): the map paused, or held
 /// with no pause, and the decision that lifts it.
 fn drift_page(event: &Value, day: &str) -> Option<(String, String)> {
@@ -686,6 +700,22 @@ add a pause to docs/programmes/p/map.md, then remove it\nclaude --resume r1"
         assert_eq!(
             page.text,
             "HELD p/t1 - A title\nIts model run could not settle it.\nclaude --resume s-1"
+        );
+    }
+
+    #[test]
+    fn a_dirty_worktree_hold_pages_its_reason_apart_from_the_model_run_hold() {
+        let plain = held("2026-12-08T10:00:00+00:00", "t1", "s-1");
+        let mut dirty = held("2026-12-08T11:00:00+00:00", "t1", "s-1");
+        dirty["reason"] = json!("HELD dirty worktree /w: 2 files");
+        let (plain, dirty) = (
+            page_of(&plain, now()).expect("plain"),
+            page_of(&dirty, now()).expect("dirty"),
+        );
+        assert_ne!(plain.identity, dirty.identity);
+        assert_eq!(
+            dirty.text,
+            "HELD p/t1 - A title\nHELD dirty worktree /w: 2 files\nclaude --resume s-1"
         );
     }
 
