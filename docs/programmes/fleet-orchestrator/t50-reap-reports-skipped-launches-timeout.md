@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -19,3 +19,14 @@ Filed from [t44](t44-first-real-reap-run-frees.md)'s Resolution. `reap --all` sk
 ## Answer looks like
 
 A merged change with a test, and a Resolution stating what the report or log now shows.
+
+## Resolution
+
+Decided by [PR #1241](https://github.com/fredericrous/relais/pull/1241) (merged as `58027369`), plan `docs/plans/2026-12-20-reap-reports-skipped-launches-timeout.md`.
+
+- A map whose `launches` probe times out or fails is no longer skipped silently. Each of its closed tickets' worktrees is listed as `kept <branch>: launches timed out` (or `launches probe failed` for another failure) on stdout, in the usual kept-line format.
+- The stderr line for that map says why (`launches <slug> timed out: <stderr>`). A failed worktree listing says the list is incomplete. The exit status stays a failure, and nothing is removed for a map whose probe failed.
+- Tested: the probe endings (`read_launches`), the skipped-map entries and lines with a fake git runner (`skipped_map`), and `kept_unprobed` on a real fixture. Not tested: the `reap_with` loop, dry-run versus real-run equality, and a live timed-out run.
+- Filed follow-ups, not in this ticket: the `owned_by` selection is copied in `give_back.rs` and `lossless.rs`; a fake-probe end-to-end test of the reap report and `reap.log`.
+
+gist: a timed-out or failed launches probe keeps the map's closed worktrees with its gate, instead of skipping them.
