@@ -1903,6 +1903,10 @@ mod tests {
             },
         );
         assert!(folded.contains("follow-up: tidy"));
+    }
+
+    #[test]
+    fn a_fold_brief_runs_the_map_merge_driver_install() {
         let done = Event {
             key: "s2".into(),
             kind: EventKind::Done,

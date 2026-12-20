@@ -326,8 +326,7 @@ branch.
   - The `.gitattributes` line in relais.
   - A release note fragment (`amont changelog new`).
 - [x] **Phase 4: the other repositories.** Done 2026-12-20; record under Phase 4 record below.
-  - Files: `crates/relais/src/cli/install.rs`,
-    `claude-plugin/skills/programme/SKILL.md`, and the fold brief in
+  - Files: `claude-plugin/skills/programme/SKILL.md`, and the fold brief in
     `crates/greenlift-programme/src/programme/drive.rs`.
   - The programme charting skill and fold instructions invoke
     `relais install --git --write` in the map's repository before committing
@@ -489,6 +488,8 @@ Say a number to reopen.
 - **Built:** step 6 of `claude-plugin/skills/programme/SKILL.md` and the `Done` fold brief in `drive.rs` tell the session to run `relais install --git --write` in the map's repository before committing a map change, and to include any `.gitattributes` change in that commit. A `drive.rs` test asserts the fold brief names the command. No Rust map writer exists, so the two instructions are the whole authoring path (Decided 3). By hand, as two prose edits and one assertion, no relais run.
 - **Adoption, scratch repository without attributes:** `relais install --git --write` wrote the three keys and added the line (exit 0); a second run printed "already current" twice and left one line; with `docs/programmes/*/map.md merge=text` present, `--write` left that line as it was.
 - **Replays in a throwaway clone of greenrack**, the line on the target side as it will be on main, driver installed by `install --git --write`: `f40-r1` (`0af238a1` onto `05159bbe`) rebased with no stop and the map equals `f40-r1/expected.md`; `f421-r1` (`97afe428` onto `05159bbe`) completed and the map equals `37c8dc8f`'s; `f421-r2` (`37c8dc8f` onto `3adfdf7c`) completed. A first attempt put the line only on the replayed side, so the target tree had no attributes and the rebase stopped on a text conflict: the line must be on the target branch, which greenrack's PR does.
-- **Greenrack:** one PR adds `.gitattributes` with the line (greenrack has none).
+- **Greenrack:** [greenharness/greenrack#406](https://github.com/greenharness/greenrack/pull/406) adds `.gitattributes` with the line (greenrack has none); it is open and carries `merge-after:` the relais release, so both land in the same release.
+- **Not exercised:** a full chart or fold session in a repository without attributes. The two instructions are prose; the command they name was run directly (above), which is what each pass executes. `install.rs` needed no change. `make plugin`: `claude plugin validate` passes; of the plugin tests, the first run had 7 and 3 failures and the rerun 4 and 2, every one `timed out after 5000 ms` at load 200 to 300 in suites this change does not touch (642 of 644 pass), so CI is the proof.
 - **Open after release:** the measures under After release.
+- **Implementation review, round 1:** implementation-review approve-with-changes on tree `46e14076df1c`, 4 findings, all fixed: the record names greenrack#406 and what was not exercised; `install.rs` dropped from the Phase 4 Files list; the fold-brief assertion has its own test (`a_fold_brief_runs_the_map_merge_driver_install`); the drift line is a rule in `features/work-programme-tickets.md`.
 
