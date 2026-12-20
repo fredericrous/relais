@@ -49,13 +49,27 @@ ADR-0092's "starting a programme is the person's call".
   `relais programme watch --all --end-dead --resume` every 60 s. It frees
   the claims of dead sessions and resumes a dead driver. It sees only
   sessions that hold a claim. It is the tick this map grows.
-- A pause today is prose at the top of a map's `## Handoff
+- A pause today is prose at the top of a map's `## Handoff` (the relais
+  and decisions follow-ups drives are paused until homelab
+  agents-many-nodes an-t41 closes). No tool reads it, so the tick cannot
+  start a drive before [t13](t13-pause-key-and-resolver.md) lands.
+- Load: on 2026-12-05 the laptop ran 14 claude processes at load 56 to
+  332. `greengate slots` is the one capacity figure; no second load rule.
+- Open follow-ups that sit in this space and stay where they are:
+  follow-ups f68 (a failed resume is logged, SIGTERM'd drivers) and f69
+  (launch status in the pane).
 
-2026-12-19, drained: nothing runs and nothing is ready. Open: t19, t47, t49,
-t50, t51, t56 to t60. Closed since the last handoff: t52, t53, t54, t61 (and
-t55). `relais programme launches` shows the ticket sessions' last outcomes.
+## Handoff
 
-Closed: t01 to t10, t13, t16, t21, t23, t26 to t46, t48, t52 to t55, t61.
+2026-12-20: t49 closed (the tick appends reap's report to
+`<state>/orchestrator/reap.log`, 256 KiB plus `reap.log.1`); t62 filed to
+read that log after a live tick. Open: t19, t47, t50, t51, t56 to t60, t62.
+
+2026-12-19, drained: nothing runs and nothing is ready. Closed since the
+previous handoff: t52, t53, t54, t61 (and t55). `relais programme launches`
+shows the ticket sessions' last outcomes.
+
+Closed: t01 to t10, t13, t16, t21, t23, t26 to t46, t48, t49, t52 to t55, t61.
 Dropped (not reused): t11, t12, t14, t15, t17, t18, t20, t22, t24, t25. Once
 installed, the tick drives every approved or standing, unpaused programme;
 a model runs only per event (t27).
@@ -68,16 +82,18 @@ Held, with reasons:
   and the installed relais is 0.114.0, which holds both. Its last session
   held on "installed relais is 0.112.0", a stale hold; the next session
   updates that line first.
-- [t49](t49-tick-writes-reap-report-to-log.md),
-  [t50](t50-reap-reports-skipped-launches-timeout.md),
+- [t50](t50-reap-reports-skipped-launches-timeout.md),
   [t51](t51-frontier-no-fetch-hangs-agents-many-nodes.md),
   [t56](t56-cluster-seats-in-capacity.md),
   [t60](t60-pass-loads-the-map-once.md): afk, no blocker open, yet not
-  ready. Cause found: each one's last session (49 c35e8e46, 50 1b908071,
-  51 b318f27c, 56 56427bce, 60 d0aaf979) ended with no DONE or HELD line,
-  the result an error, so the drive treats them as failed attempts. Read
-  one session's transcript (`claude --resume <id>`) for the error, then
-  relaunch; if all five share it, it is one defect to file in follow-ups.
+  ready. Cause found: each one's last session (50 1b908071, 51 b318f27c,
+  56 56427bce, 60 d0aaf979) ended with no DONE or HELD line, the result an
+  error, so the drive treats them as failed attempts. Read one session's
+  transcript (`claude --resume <id>`) for the error, then relaunch; if all
+  four share it, it is one defect to file in follow-ups. (t49 had the same
+  error on c35e8e46 and closed on a relaunch.)
+- [t62](t62-reap-log-read-after-live-tick.md): afk, waits until an
+  installed relais holds PR #1240 and the hourly reap has run.
 - [t57](t57-relais-runs-inside-an-actor.md): hitl. The actor image's relais
   grant (rebuild with `origin` set) needs the person's recorded yes.
 - [t58](t58-drive-launches-into-the-cluster.md) waits on t56 and homelab
@@ -91,11 +107,11 @@ Steps only the person can run:
 - Create the Discord `sessions` webhook, write its URL to
   `~/.config/relais/discord-sessions-webhook` (mode 600), relaunch t19.
 - Give or refuse t57's actor-image grant, then relaunch t57.
-- Look at the five errored sessions above and clear the failed attempts so
+- Look at the four errored sessions above and clear the failed attempts so
   the drive relaunches them.
 
-The programme stays `approved`, not `done`, until t19, t47, t49, t50, t51
-and t56 to t60 close.
+The programme stays `approved`, not `done`, until t19, t47, t50, t51,
+t56 to t60 and t62 close.
 
 Spend: the daily ceiling was lifted by the person on 2026-12-08 and
 2026-12-09; t28 and t34 replace it with a graded budget once installed.
