@@ -10,7 +10,13 @@ use greenlift_programme::programme::load::{self, Found};
 use greenlift_programme::programme::main_ci::{cached_verdict, Verdict};
 use serde_json::{json, Value};
 
+use crate::cli::outcome::{CliError, CliOutcome};
+use greenlift_programme::programme::analysis::{self, Counts};
+use std::path::PathBuf;
+
+use super::check::{default_root, fetch_all, par_map, OutOfFiles};
 use super::ci_gh::repo_ref_for;
+use super::{now_unix, print_stdout, programme_error, view_store, Fetch, Format};
 
 /// What the cache says about one programme's repository.
 #[derive(Debug, PartialEq, Eq)]
@@ -95,6 +101,168 @@ fn is_stuck(gate: &Gate, state_dir: &Path, found: &Found, since9: &str) -> bool 
     };
     let wanted = format!("{} {since9}", name.to_string_lossy());
     std::fs::read_to_string(marker).is_ok_and(|text| text.lines().any(|line| line.trim() == wanted))
+}
+
+/// One `list` row: map path, destination, counts, source, status, pause,
+/// and main's CI for a map the tick drives.
+type ListRow = (
+    PathBuf,
+    String,
+    Counts,
+    String,
+    &'static str,
+    Option<greenlift_programme::programme::pause::Held>,
+    Option<MainCiView>,
+);
+
+// holds-until: 2027-03-01 — `list` is split into its read, its rows and its print once the fleet-orchestrator tickets settle
+pub(crate) fn list_command(
+    root: Option<&Path>,
+    format: Format,
+    fetch: Fetch,
+) -> Result<CliOutcome, CliError> {
+    let gate = &greenlift_programme::programme::gitgate::Gate::for_open_files();
+    let root = match root {
+        Some(root) => root.to_path_buf(),
+        None => default_root(gate)?,
+    };
+    // A repository that holds no programme anywhere, as of its last fetch,
+    // is neither fetched nor read: most repositories under a root have none.
+    let all = load::repositories(&root).map_err(programme_error)?;
+    let holds = par_map(&all, |repo| load::may_hold_programmes(gate, repo));
+    let repos: Vec<PathBuf> = all
+        .into_iter()
+        .zip(holds)
+        .filter_map(|(repo, holds)| holds.then_some(repo))
+        .collect();
+    match fetch {
+        Fetch::Origin => fetch_all(gate, &repos),
+        Fetch::LastFetch => {}
+    }
+    let mut rows: Vec<ListRow> = Vec::new();
+    let mut outcome = CliOutcome::Accepted;
+    let mut found_all = Vec::new();
+    let mut out_of_files = OutOfFiles::default();
+    for (repo, found) in repos
+        .iter()
+        .zip(par_map(&repos, |repo| load::programmes_of(gate, repo)))
+    {
+        match found {
+            Ok(listed) => {
+                for note in &listed.notes {
+                    eprintln!("relais: {note}");
+                }
+                // A programme that could not be selected fails the listing's
+                // status as the whole repository used to, but not its rows.
+                if !listed.unreadable.is_empty() || !listed.out_of_files.is_empty() {
+                    outcome = CliOutcome::OperationalFailure;
+                }
+                out_of_files.extend(&listed.out_of_files);
+                found_all.extend(listed.found);
+            }
+            Err(error) => {
+                if !out_of_files.took(&error, repo) {
+                    eprintln!("relais: {}: {error}", repo.display());
+                }
+                outcome = CliOutcome::OperationalFailure;
+            }
+        }
+    }
+    let store = view_store();
+    let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
+    let now = now_unix();
+    let today = chrono::Local::now().date_naive();
+    let loaded_all = par_map(&found_all, |found| {
+        found.load(gate).and_then(|programme| {
+            programme
+                .standings(gate, store.as_ref(), now)
+                .map(|s| (programme, s))
+        })
+    });
+    for (found, loaded) in found_all.iter().zip(loaded_all) {
+        let dir = found.dir();
+        match loaded {
+            Ok((programme, standings)) => {
+                let destination = programme
+                    .map
+                    .destination
+                    .lines()
+                    .next()
+                    .unwrap_or_default()
+                    .to_string();
+                rows.push((
+                    dir.join(greenlift_programme::programme::model::MAP_FILE),
+                    destination,
+                    analysis::counts(&standings),
+                    found.source.label().to_string(),
+                    programme.map.status_label(),
+                    programme.paused(gate, today),
+                    // Only a map the tick drives is guarded: the rest say nothing.
+                    matches!(
+                        programme.map.status(),
+                        Some(
+                            greenlift_programme::programme::model::MapStatus::Approved
+                                | greenlift_programme::programme::model::MapStatus::Standing
+                        )
+                    )
+                    .then(|| main_ci_view(gate, &state_dir, found)),
+                ));
+            }
+            Err(error) => {
+                if !out_of_files.took(&error, &dir) {
+                    eprintln!("relais: {}: {error}", dir.display());
+                }
+                outcome = CliOutcome::OperationalFailure;
+            }
+        }
+    }
+    out_of_files.report();
+    let out = match format {
+        Format::Json => {
+            let items: Vec<Value> = rows
+                .iter()
+                .map(|(path, destination, counts, source, status, paused, main_ci)| {
+                    json!({
+                        "path": path.display().to_string(),
+                        "destination": destination,
+                        "open": counts.open,
+                        "frontier": counts.frontier,
+                        "closed": counts.closed,
+                        "source": source,
+                        "status": status,
+                        "paused": paused.as_ref().map(|held| json!({
+                            "reason": held.reason,
+                            "until": held.until,
+                            "unreadable": held.unreadable,
+                        })),
+                        "main_ci": main_ci.as_ref().map(MainCiView::json),
+                    })
+                })
+                .collect();
+            format!("{}\n", Value::Array(items))
+        }
+        Format::Text => rows
+            .iter()
+            .map(|(path, destination, counts, source, status, paused, main_ci)| {
+                // A paused programme adds a sixth field: its reason and `until`.
+                let pause = paused
+                    .as_ref()
+                    .map_or_else(String::new, |held| format!("\tpaused: {}", held.line()));
+                let main_ci = main_ci
+                    .as_ref()
+                    .map_or_else(String::new, MainCiView::suffix);
+                format!(
+                    "{}\t{destination}\topen {} frontier {} closed {}\t{source}\t{status}{pause}{main_ci}\n",
+                    path.display(),
+                    counts.open,
+                    counts.frontier,
+                    counts.closed
+                )
+            })
+            .collect(),
+    };
+    print_stdout(&out)?;
+    Ok(outcome)
 }
 
 #[cfg(test)]
