@@ -3323,21 +3323,14 @@ fn sweep_hourly(state_dir: &Path, root: Option<&Path>, cadence: Cadence) {
     }
     // A sweep that still runs keeps every worktree anyway: skip the reap.
     if !sweep_spawn::alive(state_dir) {
-        let reaped = super::reap::reap_with(&super::reap::ReapArgs {
+        let reaped = super::reap::reap_collect(&super::reap::ReapArgs {
             slug: None,
             dir: None,
             root,
             effects: Effects::Write,
             format: Format::Text,
         });
-        match reaped {
-            Ok(CliOutcome::Accepted) => {}
-            Ok(other) => eprintln!(
-                "relais: reap --all ended with exit {}",
-                crate::cli::outcome::exit_code(&other)
-            ),
-            Err(error) => eprintln!("relais: reap --all failed: {error}"),
-        }
+        super::reap::log_reap(state_dir, chrono::Utc::now(), &reaped);
     }
     let Some(script) = sweep_spawn::script() else {
         eprintln!("relais: sweep not started: HOME is not set; set RELAIS_SWEEP_SCRIPT");

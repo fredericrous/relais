@@ -102,6 +102,14 @@ pub(crate) fn reap_command(args: &ReapArgs<'_>) -> Result<CliOutcome, CliError> 
 /// The reap itself, for the subcommand and the tick (which tolerates a bad
 /// floor: it must keep guarding the disk).
 pub(super) fn reap_with(args: &ReapArgs<'_>) -> Result<CliOutcome, CliError> {
+    let (outcome, all) = reap_collect(args)?;
+    print_report(&all, args.format)?;
+    Ok(outcome)
+}
+
+/// The reap without printing: its outcome and what it did, for a caller that
+/// sends the report elsewhere (the tick's `reap.log`).
+pub(super) fn reap_collect(args: &ReapArgs<'_>) -> Result<(CliOutcome, Reaped), CliError> {
     let gate = &greenlift_programme::programme::gitgate::Gate::for_open_files();
     let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
     let mut maps: Vec<(String, PathBuf)> = Vec::new();
@@ -181,12 +189,93 @@ pub(super) fn reap_with(args: &ReapArgs<'_>) -> Result<CliOutcome, CliError> {
         }
         all.entries.extend(one.entries);
     }
-    print_report(&all, args.format)?;
-    Ok(if failed || all.troubled() {
+    let outcome = if failed || all.troubled() {
         CliOutcome::OperationalFailure
     } else {
         CliOutcome::Accepted
-    })
+    };
+    Ok((outcome, all))
+}
+
+/// The log is cut at this size: the whole file moves to `reap.log.1`.
+const LOG_LIMIT: u64 = 256 * 1024;
+
+/// The text report of a reap: one block per worktree, then the summary.
+fn render_text(all: &Reaped) -> String {
+    let mut out = String::new();
+    for entry in &all.entries {
+        for line in entry.lines() {
+            out.push_str(&line);
+            out.push('\n');
+        }
+    }
+    out.push_str(&all.summary());
+    out.push('\n');
+    out
+}
+
+/// The tick's reap log: `<state>/orchestrator/reap.log`.
+pub(super) fn log_path(state_dir: &Path) -> PathBuf {
+    greenlift_programme::programme::orchestrator::dir(state_dir).join("reap.log")
+}
+
+/// t49: the tick's step after a reap. Its stdout is /dev/null under launchd,
+/// so the report goes to [`log_path`], headed by its time and exit status.
+/// An empty clean pass appends nothing; a reap that failed appends one line.
+/// A failed append is one stderr line naming the path, never a tick failure.
+pub(super) fn log_reap(
+    state_dir: &Path,
+    now: chrono::DateTime<chrono::Utc>,
+    reaped: &Result<(CliOutcome, Reaped), CliError>,
+) {
+    let stamp = now.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let record = match reaped {
+        Ok((outcome, all)) => {
+            let exit = crate::cli::outcome::exit_code(outcome);
+            if exit != 0 {
+                eprintln!("relais: reap --all ended with exit {exit}");
+            }
+            if all.entries.is_empty() && matches!(outcome, CliOutcome::Accepted) {
+                return;
+            }
+            format!("== {stamp} reap --all (exit {exit})\n{}", render_text(all))
+        }
+        Err(error) => {
+            eprintln!("relais: reap --all failed: {error}");
+            format!("== {stamp} reap --all failed: {error}\n")
+        }
+    };
+    if let Err(error) = append_record(state_dir, &record) {
+        eprintln!(
+            "relais: reap.log write or rotation failed at {}: {error}",
+            log_path(state_dir).display()
+        );
+    }
+}
+
+/// Appends `record` in one write, so two writers do not interleave. Once the
+/// log holds [`LOG_LIMIT`] bytes it first moves to `reap.log.1`; a rotation
+/// that fails is reported after the append, which still happens.
+fn append_record(state_dir: &Path, record: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    greenlift_programme::programme::orchestrator::ensure_dir(state_dir)?;
+    let log = log_path(state_dir);
+    // holds-until: the tick is the only writer (once an hour) - take a lock
+    // around the rotation and the append when a second writer is added.
+    let rotated = if std::fs::metadata(&log).is_ok_and(|meta| meta.len() >= LOG_LIMIT) {
+        match std::fs::rename(&log, log.with_file_name("reap.log.1")) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        }
+    } else {
+        Ok(())
+    };
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log)?
+        .write_all(record.as_bytes())?;
+    rotated
 }
 
 /// f200: a removed worktree's size is the repository's footprint.
@@ -231,17 +320,132 @@ fn print_report(all: &Reaped, format: Format) -> Result<(), CliError> {
             ))?;
         }
         Format::Text => {
-            let mut out = String::new();
-            for entry in &all.entries {
-                for line in entry.lines() {
-                    out.push_str(&line);
-                    out.push('\n');
-                }
-            }
-            out.push_str(&all.summary());
-            out.push('\n');
+            let out = render_text(all);
             print_stdout(&out)?;
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod log_tests {
+    use super::*;
+    use greenlift_programme::programme::reap::{Entry, Verdict};
+
+    fn scratch(name: &str) -> PathBuf {
+        let path =
+            std::env::temp_dir().join(format!("relais-reap-log-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path); // a fresh scratch: absence is fine
+        std::fs::create_dir_all(&path).expect("scratch");
+        path
+    }
+
+    fn report(why: &str) -> Reaped {
+        let mut all = Reaped::default();
+        all.entries.push(Entry {
+            branch: "prog/x/t01".into(),
+            path: PathBuf::from("/w/t01"),
+            verdict: Verdict::Kept(why.into()),
+        });
+        all
+    }
+
+    #[test]
+    fn the_log_names_a_kept_worktree_and_its_gate() {
+        let dir = scratch("names");
+        let now = chrono::DateTime::parse_from_rfc3339("2026-12-19T10:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        log_reap(
+            &dir,
+            now,
+            &Ok((CliOutcome::Accepted, report("not on origin/main"))),
+        );
+        log_reap(&dir, now, &Ok((CliOutcome::Accepted, report("dirty"))));
+        let text = std::fs::read_to_string(log_path(&dir)).unwrap();
+        assert_eq!(
+            text.matches("== 2026-12-19T10:00:00Z reap --all (exit 0)")
+                .count(),
+            2,
+            "each append has its own header"
+        );
+        assert!(!text.contains('\u{1b}'), "the log holds no ANSI escape");
+        assert!(text.contains("kept prog/x/t01: not on origin/main"));
+        assert!(text.contains("kept prog/x/t01: dirty"));
+        assert!(text.contains("reap: 0 removed"));
+    }
+
+    #[test]
+    fn a_full_log_rotates_to_one_older_file() {
+        let dir = scratch("rotate");
+        let orch = greenlift_programme::programme::orchestrator::ensure_dir(&dir).unwrap();
+        std::fs::write(orch.join("reap.log"), vec![b'#'; LOG_LIMIT as usize]).unwrap();
+        log_reap(
+            &dir,
+            chrono::Utc::now(),
+            &Ok((CliOutcome::Accepted, report("dirty"))),
+        );
+        let fresh = std::fs::read_to_string(orch.join("reap.log")).unwrap();
+        assert!(fresh.starts_with("== "), "a new log starts after the cut");
+        let old = std::fs::read(orch.join("reap.log.1")).unwrap();
+        assert_eq!(
+            old,
+            vec![b'#'; LOG_LIMIT as usize],
+            "the old bytes moved whole"
+        );
+        assert!(
+            !fresh.contains('#'),
+            "the new log holds only the new report"
+        );
+    }
+
+    #[test]
+    fn an_empty_clean_pass_appends_nothing_and_a_failure_is_one_line() {
+        let dir = scratch("empty");
+        let now = chrono::Utc::now();
+        log_reap(&dir, now, &Ok((CliOutcome::Accepted, Reaped::default())));
+        assert!(!log_path(&dir).exists());
+        let failed = Err(CliError::Usage {
+            detail: "no root".into(),
+        });
+        log_reap(&dir, now, &failed);
+        let text = std::fs::read_to_string(log_path(&dir)).unwrap();
+        assert!(text.contains("reap --all failed: "), "{text}");
+        assert!(text.contains("no root"), "{text}");
+    }
+
+    #[test]
+    fn a_troubled_pass_logs_its_exit_status() {
+        let dir = scratch("troubled");
+        let troubled_pass = Ok((CliOutcome::OperationalFailure, report("UNKNOWN probe")));
+        log_reap(&dir, chrono::Utc::now(), &troubled_pass);
+        let text = std::fs::read_to_string(log_path(&dir)).unwrap();
+        assert!(text.contains("reap --all (exit 1)"), "{text}");
+    }
+
+    #[test]
+    fn an_unwritable_state_dir_is_an_error_not_a_panic() {
+        let dir = scratch("unwritable");
+        std::fs::write(
+            dir.join("orchestrator"),
+            b"a file where the directory belongs",
+        )
+        .unwrap();
+        assert!(append_record(&dir, "x\n").is_err());
+    }
+
+    #[test]
+    fn a_failed_rotation_still_appends() {
+        let dir = scratch("norotate");
+        let orch = greenlift_programme::programme::orchestrator::ensure_dir(&dir).unwrap();
+        std::fs::write(orch.join("reap.log"), vec![b'#'; LOG_LIMIT as usize]).unwrap();
+        std::fs::create_dir(orch.join("reap.log.1")).unwrap();
+        std::fs::write(orch.join("reap.log.1").join("keep"), b"x").unwrap();
+        assert!(
+            append_record(&dir, "new\n").is_err(),
+            "the rotation fault is reported"
+        );
+        let text = std::fs::read_to_string(orch.join("reap.log")).unwrap();
+        assert!(text.ends_with("new\n"), "the record was appended anyway");
+    }
 }
