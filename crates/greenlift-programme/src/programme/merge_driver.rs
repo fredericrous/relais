@@ -75,8 +75,9 @@ pub fn config_keys(relais: &Path) -> [(&'static str, String); 3] {
 pub enum Attribute {
     /// The line selecting the driver.
     Driver,
-    /// A different `merge=` value for the maps: an explicit choice (the
-    /// `merge=text` opt-out above all) that install and self-healing keep.
+    /// Another setting of `merge` for the maps, as written (`merge=text`,
+    /// `-merge`): an explicit choice (the `merge=text` opt-out above all)
+    /// that install and self-healing keep.
     OptOut(String),
     /// No line about the maps' merge.
     Absent,
@@ -94,7 +95,7 @@ pub fn attribute_of(attributes: &str) -> Attribute {
             if let Some(value) = word.strip_prefix("merge=") {
                 found = match value {
                     "programme-map" => Attribute::Driver,
-                    other => Attribute::OptOut(other.to_string()),
+                    other => Attribute::OptOut(format!("merge={other}")),
                 };
             } else if matches!(word, "merge" | "-merge" | "!merge") {
                 // Set, unset and unspecified are choices too: a later driver
@@ -393,11 +394,12 @@ pub fn add_attribute_line(root: &Path) -> std::io::Result<bool> {
             let written = std::fs::write(&temp, text)
                 .and_then(|()| match std::fs::metadata(&path) {
                     Ok(meta) => std::fs::set_permissions(&temp, meta.permissions()),
-                    Err(_) => Ok(()),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                    Err(error) => Err(error),
                 })
                 .and_then(|()| std::fs::rename(&temp, &path));
             if written.is_err() {
-                let _ = std::fs::remove_file(&temp);
+                let _ = std::fs::remove_file(&temp); // best-effort cleanup; the write error is returned below
             }
             written?;
             Ok(true)
@@ -435,7 +437,7 @@ mod tests {
         );
         assert_eq!(
             attribute_of("docs/programmes/*/map.md merge=programme-map\ndocs/programmes/*/map.md merge=text\n"),
-            Attribute::OptOut("text".into())
+            Attribute::OptOut("merge=text".into())
         );
         assert_eq!(
             attribute_of("docs/programmes/*/map.md -diff\n"),

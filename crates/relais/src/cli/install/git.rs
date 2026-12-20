@@ -56,7 +56,7 @@ pub(crate) fn install_git_command(mode: Mode) -> Result<CliOutcome, CliError> {
                 }
                 driver::Attribute::OptOut(value) => {
                     out_line!(
-                        ".gitattributes: the maps have merge={value}, an explicit choice; left as it is"
+                        ".gitattributes: the maps have {value}, an explicit choice; left as it is"
                     );
                 }
             }

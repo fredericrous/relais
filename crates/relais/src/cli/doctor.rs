@@ -204,7 +204,7 @@ pub(crate) fn merge_driver_finding() -> Option<doctor::Finding> {
     let attribute_note = match attribute {
         driver::Attribute::Driver => String::new(),
         driver::Attribute::OptOut(ref value) => {
-            format!("; .gitattributes gives the maps merge={value} (an explicit choice, kept)")
+            format!("; .gitattributes gives the maps {value} (an explicit choice, kept)")
         }
         driver::Attribute::Absent => {
             format!("; .gitattributes lacks `{}`", driver::ATTRIBUTES_LINE)
