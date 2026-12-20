@@ -5,7 +5,7 @@ use super::CapacityAnswer;
 use greenlift_programme::programme::budget;
 use greenlift_programme::programme::bumps::Bumps;
 use greenlift_programme::programme::claim;
-use greenlift_programme::programme::drive::{self};
+use greenlift_programme::programme::drive;
 use greenlift_programme::programme::load::{self};
 use greenlift_programme::programme::model::MapStatus;
 use std::io::Write;
@@ -278,5 +278,15 @@ pub(super) fn programme_root(
     match std::env::var_os("RELAIS_PROGRAMME_ROOT").filter(|root| !root.is_empty()) {
         Some(root) => Ok(PathBuf::from(root)),
         None => default_root(gate),
+    }
+}
+
+/// The suffix of a failed spawn's warning: a full disk is named, since the
+/// attempt is kept (t43).
+pub(super) fn spawn_failure_cause(error: &std::io::Error) -> &'static str {
+    if drive::run_disk_full(Some(error.to_string().as_bytes()), None) {
+        " (disk_low: the attempt is kept)"
+    } else {
+        ""
     }
 }

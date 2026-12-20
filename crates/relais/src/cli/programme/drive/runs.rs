@@ -1,10 +1,10 @@
 //! The pass starts one model run for an event, and settles the runs.
 
 use super::super::CliError;
+use super::eligible::spawn_failure_cause;
 use super::eligible::{io_error, pass_log};
 use super::main_red;
 use super::pass::{next_attempt, RetryCost};
-use super::tick::spawn_failure_cause;
 use super::{alive, event_grant, hold_class_of, next_waits, retained, Pass, WaitLift};
 use greenlift_programme::programme::budget;
 use greenlift_programme::programme::drive::{

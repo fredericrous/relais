@@ -17,13 +17,13 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 /// The wait contract's default cap, in seconds (ADR-0114 section 1).
-pub(crate) const WAIT_DEFAULT_SECS: u64 = 540;
+pub(super) const WAIT_DEFAULT_SECS: u64 = 540;
 // The largest cap, 570 s, is the `--wait` range in `cli/mod.rs`: 570 s plus
 // the caller's 30 s margin is the Bash tool's 600 s maximum.
 
 /// The command that waits again, for the `rerun:` line (ADR-0114 section 3):
 /// the verb, the target, `--dir` when given, `--wait` when not the default.
-pub(crate) fn rerun_command(slug: &str, id: &str, dir: Option<&Path>, cap_secs: u64) -> String {
+pub(super) fn rerun_command(slug: &str, id: &str, dir: Option<&Path>, cap_secs: u64) -> String {
     use greenlift_programme::programme::watch::roots::shell_quote;
     let mut line = format!(
         "relais programme wait {} {}",

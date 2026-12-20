@@ -485,13 +485,3 @@ fn signal_outcome(signal: Interrupt) -> CliOutcome {
         Interrupt::Term => CliOutcome::Sigterm,
     }
 }
-
-/// The suffix of a failed spawn's warning: a full disk is named, since the
-/// attempt is kept (t43).
-pub(super) fn spawn_failure_cause(error: &std::io::Error) -> &'static str {
-    if drive::run_disk_full(Some(error.to_string().as_bytes()), None) {
-        " (disk_low: the attempt is kept)"
-    } else {
-        ""
-    }
-}

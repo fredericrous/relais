@@ -539,11 +539,12 @@ impl PassBudget {
 
 #[cfg(test)]
 mod tests {
+    use super::eligible::spawn_failure_cause;
     use super::eligible::{capacity_line, io_error, order_rows, EligibleRow, Target};
     use super::pass::{
         next_attempt, parkable_ids, parked_heads, read_drift_while_paused, skip_reason, RetryCost,
     };
-    use super::tick::{drive_targets, failure_text, pass_fetch, spawn_failure_cause, Driven};
+    use super::tick::{drive_targets, failure_text, pass_fetch, Driven};
     #[test]
     fn a_ticket_event_grants_that_ticket_and_a_map_event_none() {
         assert_eq!(event_grant("p", Some("t1")).as_deref(), Some("p/t1"));
