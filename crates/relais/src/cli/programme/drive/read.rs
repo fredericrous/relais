@@ -1,0 +1,269 @@
+//! The pass reads the launches and the frontier, and journals bumps.
+
+use super::super::CliError;
+use super::eligible::parse_due;
+use super::main_red;
+use super::{
+    alive, ended_at, finished_answer, hold_class_of, run_seen, EndedSession, FrontierRow, Pass,
+};
+use greenlift_programme::programme::bumps::Bumps;
+use greenlift_programme::programme::drive::{
+    self, Decision, Entry, EventKind, LaunchRow, RunSeen, RunState,
+};
+
+impl Pass<'_> {
+    /// What the launches are now: release what ended, make its events.
+    pub(super) fn read_launches(&mut self) -> Result<(), CliError> {
+        let rows: Vec<LaunchRow> = self.ask(
+            &["programme", "launches"],
+            &[
+                self.slug,
+                "--dir",
+                &self.dir_arg,
+                "--json",
+                "--no-fetch",
+                "--driver",
+                &self.pass_session,
+            ],
+        )?;
+        for row in &rows {
+            self.listed.insert(row.session.clone());
+            if !row.over() {
+                self.running.insert(row.ticket.clone());
+                continue;
+            }
+            if self.events.events.contains_key(&row.session) {
+                self.evented.insert(row.ticket.clone());
+            }
+            if row.claim_held && !self.dry_run {
+                self.release(&row.ticket, &row.session);
+            }
+            self.over.push((
+                row.session.clone(),
+                row.ticket.clone(),
+                row.launched_at.unwrap_or(self.now),
+            ));
+            if self.open.contains(&row.ticket) {
+                let ended_at = ended_at(&self.state_dir, &row.session)
+                    .unwrap_or_else(|| row.launched_at.unwrap_or(self.now));
+                self.ended.push(EndedSession {
+                    ticket: row.ticket.clone(),
+                    session: row.session.clone(),
+                    at: ended_at,
+                });
+            }
+            if self.held_on_budget(row) {
+                continue;
+            }
+            if let Some(event) = row.event(self.open.contains(&row.ticket)) {
+                if event.kind == EventKind::Done {
+                    self.done.insert(row.session.clone());
+                }
+                // An event whose run was started needs nothing more, and
+                // must not keep the map from reading as drained.
+                if self.decide(&event.key) == Decision::Skip {
+                    self.say_given_up(&event.key);
+                } else {
+                    self.evented.insert(row.ticket.clone());
+                    self.pending.push(event);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// An open ticket parked in flight with nobody on it becomes one `ended`
+    /// event per branch head (t46). Left out: a ticket with a session at
+    /// work or a live claim (`running`), a launch whose event was made or is
+    /// pending (`evented`), and a budget hold that starts again today. The
+    /// head's key stays listed while the branch stands there, so its entry
+    /// outlives the week and the same head never makes a second event.
+    pub(super) fn read_stranded(&mut self) {
+        let parked = std::mem::take(&mut self.parked);
+        let before = self.pending.len();
+        for head in &parked {
+            let key = drive::stranded_key(&head.ticket, &head.tip);
+            self.listed.insert(key.clone());
+            if self.running.contains(&head.ticket)
+                || self.evented.contains(&head.ticket)
+                || self.budget.relaunch.contains(&head.ticket)
+            {
+                continue;
+            }
+            let launched = self
+                .over
+                .iter()
+                .filter(|(_, ticket, _)| *ticket == head.ticket)
+                .map(|(_, _, at)| *at)
+                .max();
+            let Some(event) = drive::stranded_event(head, launched, self.now) else {
+                continue;
+            };
+            // Whatever the answer, the ticket is the event's, not the frontier's.
+            self.evented.insert(head.ticket.clone());
+            if self.decide(&event.key) == Decision::Skip {
+                self.say_given_up(&event.key);
+            } else {
+                self.pending.push(event);
+            }
+        }
+        let made = self.pending.len() - before;
+        if made > 0 {
+            self.report
+                .say(format!("stranded: {made} ticket(s) -> events"));
+        }
+    }
+
+    /// What to do with the event of `key`, given the store and the runs.
+    pub(super) fn decide(&self, key: &str) -> Decision {
+        let runs_dir = self.own_dir.join("runs");
+        let entry = self.events.events.get(key);
+        let decision = drive::decide(entry, &|entry| run_seen(entry, &runs_dir));
+        match entry {
+            Some(entry)
+                if decision == Decision::Skip && run_seen(entry, &runs_dir) == RunSeen::Fine =>
+            {
+                match self.main_red_wait(entry) {
+                    Some(main_red::RedState::Clear) => Decision::Rerun,
+                    Some(main_red::RedState::Red) => Decision::Skip,
+                    Some(main_red::RedState::Unread) | None
+                        if drive::wait_due(entry, hold_class_of(entry, &runs_dir), self.now) =>
+                    {
+                        Decision::Rerun
+                    }
+                    Some(main_red::RedState::Unread) | None => decision,
+                }
+            }
+            _ => decision,
+        }
+    }
+
+    /// How the ticket's repositories read, when the entry's answer is
+    /// `HELD wait: main red`; `None` for any other answer.
+    pub(super) fn main_red_wait(&self, entry: &Entry) -> Option<main_red::RedState> {
+        let answer = finished_answer(entry, &self.own_dir.join("runs"))?;
+        drive::waits_on_main_red(&answer).then(|| self.main_red_state(entry.ticket.as_deref()))
+    }
+
+    /// The ready tickets: not due later, not running, not left to an
+    /// event. A ticket whose newest launch has an event is left to that
+    /// event's run, which relaunches, closes or holds it: the pass never
+    /// starts what it just saw end. A held ticket starts again when someone
+    /// launches it by hand (a newer launch), or once its record is pruned.
+    pub(super) fn read_frontier(&mut self) -> Result<(), CliError> {
+        let rows: Vec<FrontierRow> = self.ask(
+            &["programme", "frontier"],
+            &[&self.dir_arg, "--json", "--no-fetch"],
+        )?;
+        let today = chrono::Local::now().date_naive();
+        // A run still at work (a relaunch it makes, say) also holds its ticket.
+        let runs_dir = self.own_dir.join("runs");
+        let under_way: Vec<String> = self
+            .events
+            .events
+            .values()
+            .filter(|entry| entry.state == RunState::Pending || alive(entry))
+            .filter(|entry| run_seen(entry, &runs_dir) != RunSeen::NeverRan)
+            .filter_map(|entry| entry.ticket.clone())
+            .collect();
+        self.evented.extend(under_way);
+        for id in std::mem::take(&mut self.budget.relaunch) {
+            if !self.evented.contains(&id) && !self.running.contains(&id) {
+                self.ready.push(id);
+            }
+        }
+        let queued = self.queued_ids();
+        for row in rows {
+            let due_later = match row.due.as_deref().map(parse_due) {
+                Some(Ok(due)) => due > today,
+                Some(Err(text)) => {
+                    self.warn(format!("{}: unreadable due date {text:?}", row.id));
+                    continue;
+                }
+                None => false,
+            };
+            if due_later
+                || self.evented.contains(&row.id)
+                || self.running.contains(&row.id)
+                || self.ready.contains(&row.id)
+            {
+                continue;
+            }
+            self.ready.push(row.id);
+        }
+        // The bumped ready tickets first, in queue order; the rest keep theirs.
+        let ready = std::mem::take(&mut self.ready);
+        let (mut first, rest): (Vec<String>, Vec<String>) =
+            ready.into_iter().partition(|id| queued.contains(id));
+        first.sort_by_key(|id| queued.iter().position(|queued_id| queued_id == id));
+        first.extend(rest);
+        self.ready = first;
+        Ok(())
+    }
+
+    pub(super) fn queue_key(&self, id: &str) -> String {
+        format!("{}:{}/{id}", self.repo, self.slug)
+    }
+
+    /// This map's bump queue, oldest first. An entry whose ticket is no
+    /// longer open (closed, out of scope or gone) is dropped here and
+    /// journalled; a dry run only skips it. A queue that cannot be read is
+    /// said once and reads as empty.
+    pub(super) fn queued_ids(&mut self) -> Vec<String> {
+        let bumps = Bumps::in_state_dir(&self.state_dir);
+        let keys = match bumps.for_map(&self.repo, self.slug) {
+            Ok(keys) => keys,
+            Err(error) => {
+                self.warn(format!("bump queue unread: {error}"));
+                return Vec::new();
+            }
+        };
+        for path in bumps.unreadable() {
+            self.warn(format!(
+                "{}: unreadable bump entry, skipped",
+                path.display()
+            ));
+        }
+        let mut live = Vec::new();
+        for key in keys {
+            if self.open.contains(&key.id) {
+                live.push(key.id);
+            } else if !self.dry_run {
+                match bumps.remove(&key) {
+                    Ok(Some(entry)) => self.journal_bump(
+                        "ticket_unbumped",
+                        &entry.ticket,
+                        &[("by", "drive".into()), ("why", "closed".into())],
+                    ),
+                    Ok(None) => {}
+                    Err(error) => self.warn(format!("could not drop {key}: {error}")),
+                }
+            }
+        }
+        live
+    }
+
+    /// One `events.jsonl` line about a bump.
+    pub(super) fn journal_bump(
+        &mut self,
+        kind: &str,
+        ticket: &str,
+        more: &[(&str, serde_json::Value)],
+    ) {
+        let mut line = serde_json::json!({
+            "at": greenlift_programme::programme::orchestrator::now_rfc3339(),
+            "kind": kind,
+            "ticket": ticket,
+        });
+        if let Some(object) = line.as_object_mut() {
+            for (field, content) in more {
+                object.insert((*field).to_string(), content.clone());
+            }
+        }
+        if let Err(error) =
+            greenlift_programme::programme::orchestrator::append_json(&self.state_dir, &line)
+        {
+            self.warn(format!("could not record {kind}: {error}"));
+        }
+    }
+}
