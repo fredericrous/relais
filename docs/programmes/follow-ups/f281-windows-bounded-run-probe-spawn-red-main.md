@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 repairs_main = true
@@ -32,3 +32,14 @@ Why does the probe spawn fail on Windows, and what turns it green?
 A PR that makes the test pass on `windows-latest` (the job's `conclusion` read
 from the run, not from `--exit-status`), with the cause named, or a rerun
 showing it is a flake, filed as its own ticket.
+
+## Resolution
+
+2026-12-20, by hand (a code read, no relais run): **not a flake; the test is
+Unix-only.** It spawns `Path::new("/bin/sh")`, which does not exist on Windows,
+so the spawn fails there every time. Main read green on some heads (d92f41287,
+12969431a) only because the `greenlift-programme` reap test failed first, and
+`cargo test` stops at the first failing test binary, so the `relais` crate's
+tests never ran. The test now carries `#[cfg(unix)]`, as the shell it runs
+does; `run_bounded` itself is platform-neutral and stays covered on Windows by
+the timeout test above it.
