@@ -42,6 +42,19 @@ pub(super) fn claim_io(error: claim::ClaimError) -> CliError {
     }
 }
 
+/// The self-healing write of the merge driver's config, run before a claim
+/// or a launch: silent when nothing changed, one stderr line when it wrote
+/// or could not. It never changes the caller's exit code.
+pub(super) fn heal_merge_driver(dir: &Path) {
+    let Ok(relais) = std::env::current_exe() else {
+        return;
+    };
+    let outcome = greenlift_programme::programme::merge_driver::heal(dir, &relais);
+    if let Some(line) = greenlift_programme::programme::merge_driver::heal_line(&outcome) {
+        eprintln!("{line}");
+    }
+}
+
 /// A claim failure as the command's outcome: a lock that stayed held is
 /// exit 1 with the retry command on stderr; anything else is an error.
 pub(super) fn claim_outcome(error: claim::ClaimError, retry: &str) -> Result<CliOutcome, CliError> {

@@ -313,7 +313,7 @@ branch.
   - An integration test drives a real `git rebase` in a scratch repository
     with the configured command, for a merged case, a refused case and a
     missing binary.
-- [ ] **Phase 3: the install.**
+- [x] **Phase 3: the install.** Done 2026-12-20; record under Phase 3 record below.
   - Files: `crates/relais/src/cli/install.rs`,
     `crates/greenlift-programme/src/programme/claim.rs`,
     `crates/greenlift-programme/src/programme/drive.rs`,
@@ -469,3 +469,8 @@ Say a number to reopen.
 - **Run:** relais run-6630cd2d7c94b-31d6 wrote the candidate; both verifications ended `budget_exhausted` queued behind host slots, so the candidate patch was applied by hand and the checks above run directly.
 - **Implementation review, round 1:** implementation-review, lang:rust and unix approve-with-changes. Fixed: exit 70 is a `CliOutcome::DriverFailed` in the one exit table (README and module table too), no `process::exit`; the stream readers return their `io::Result` and a lost thread is an error; `drain` is generic; weak names renamed; the refusal's last line names rebase, merge and cherry-pick; the hold seam is compiled in debug builds only; `%L` is clamped to 1000; a leftover temp file after a signal is documented in the module header.
 - **Kept, `deliberate`:** `String` errors (lang:rust#1) stay, as in Phase 1: reasons are printed and journalled as written and nothing branches on them. `Option` arguments (lang:rust#5) stay: they mirror git's optional positionals and are defaulted once in `run`. A feature delta for `work-programme-tickets` (the review's drift line) is Phase 3's, with the install.
+
+### Phase 3 record (2026-12-20)
+
+- **Built:** `programme/merge_driver.rs` in `greenlift-programme` holds the pure text calculations (driver command, attribute reading and adding, driver state, git version) and the git shell (read, write with `config.lock` retry, heal). `relais install --git [--write]` (`cli/install/git.rs`), the heal in `programme claim` and before each ticket launch of the drive pass, the `merge_driver` doctor finding and the `programme check` note use it. The heal runs from the CLI commands, which is where `claim` and the pass live.
+- **Checks:** `cargo test -p relais --test programme_merge_install` 9 of 9 (preview, write, idempotence, stale rewrite, `merge=text` opt-out, path with a space, 20 parallel claims, doctor words, check note); `cargo test -p greenlift-programme --lib merge_driver`; fmt and clippy clean. The release note is `changes/programme-map-merge-driver.md`; `features/work-programme-tickets.md` carries the Phase 2 and 3 deltas.

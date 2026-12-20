@@ -1,3 +1,7 @@
 # The Claude Code plugin is embedded in the binary byte for byte (build.rs)
 # and read by Claude Code on every platform: it keeps LF on every checkout.
 claude-plugin/** text eol=lf
+
+# Programme maps merge entry by entry through `relais programme merge-map`;
+# `relais install --git --write` configures the driver in a clone.
+docs/programmes/*/map.md merge=programme-map

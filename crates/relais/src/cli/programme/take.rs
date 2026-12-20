@@ -8,8 +8,8 @@ use std::path::Path;
 
 use super::claim_cli::{
     claim_io, claim_outcome, claim_refusal_line, claim_store, claim_target, dir_argument,
-    paused_line, refresh_session_best_effort, refuse_tick_driven, shell_quote, tick_driven,
-    writing_session, Loaded,
+    heal_merge_driver, paused_line, refresh_session_best_effort, refuse_tick_driven, shell_quote,
+    tick_driven, writing_session, Loaded,
 };
 use super::now_unix;
 
@@ -33,6 +33,7 @@ pub(crate) fn claim_command(
         paused,
         source,
     } = claim_target(gate, slug, dir, &store, now)?;
+    heal_merge_driver(&programme_dir);
     if let Some(refusal) = map.claim_refusal() {
         eprintln!(
             "{}",

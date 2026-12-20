@@ -166,6 +166,78 @@ pub(crate) fn holdouts_finding(state: Option<&dyn SharedState>) -> Option<doctor
     })
 }
 
+/// The `merge_driver` finding for the current repository: the programme-map
+/// driver as a word (present, stale with the other path, missing), the
+/// scope of the config that supplies it, whether git takes `%S %X %Y`, and
+/// the exact fix command. Nothing outside a git repository, or in one with
+/// no programme maps and no attributes line.
+pub(crate) fn merge_driver_finding() -> Option<doctor::Finding> {
+    use greenlift_programme::programme::merge_driver as driver;
+    let cwd = std::env::current_dir().ok()?;
+    let root = driver::work_tree_root(&cwd)?;
+    let attribute = driver::attribute_in(&root);
+    if attribute == driver::Attribute::Absent && !root.join("docs/programmes").is_dir() {
+        return None;
+    }
+    let relais = std::env::current_exe().ok()?;
+    let expected = driver::driver_command(&relais);
+    let found = driver::configured(&root, driver::DRIVER_KEY);
+    let state = driver::driver_state(found.as_ref().map(|c| c.value.as_str()), &expected);
+    let scope = found
+        .as_ref()
+        .map_or(String::new(), |c| format!(" (from the {} config)", c.scope));
+    let git_version = std::process::Command::new("git")
+        .arg("--version")
+        .output()
+        .ok()
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+        .unwrap_or_default();
+    let labels = if driver::git_supports_labels(&git_version) {
+        String::new()
+    } else {
+        format!(
+            "; git is too old for %S %X %Y (needs {}.{} or newer): {git_version}",
+            driver::LABELS_MIN_GIT.0,
+            driver::LABELS_MIN_GIT.1
+        )
+    };
+    let attribute_note = match attribute {
+        driver::Attribute::Driver => String::new(),
+        driver::Attribute::OptOut(ref value) => {
+            format!("; .gitattributes gives the maps merge={value} (an explicit choice, kept)")
+        }
+        driver::Attribute::Absent => {
+            format!("; .gitattributes lacks `{}`", driver::ATTRIBUTES_LINE)
+        }
+    };
+    let (level, word) = match &state {
+        driver::DriverState::Present if labels.is_empty() => {
+            (doctor::Level::Ok, "present".to_string())
+        }
+        driver::DriverState::Present => (doctor::Level::Warn, "present".to_string()),
+        driver::DriverState::Stale(other) => (
+            doctor::Level::Warn,
+            format!("stale (runs {})", driver::command_program(other)),
+        ),
+        driver::DriverState::Missing => (doctor::Level::Warn, "missing".to_string()),
+    };
+    let fix = match (&state, &attribute) {
+        (
+            driver::DriverState::Present,
+            driver::Attribute::Driver | driver::Attribute::OptOut(_),
+        ) => String::new(),
+        _ => format!("; fix: {}", driver::FIX_COMMAND),
+    };
+    Some(doctor::Finding {
+        component: "merge_driver",
+        level,
+        detail: format!(
+            "merge_driver: {word}{scope}; this binary is {}{attribute_note}{labels}{fix}",
+            relais.display()
+        ),
+    })
+}
+
 /// The `purge` finding: whether the automatic prune keeps up (ended runs
 /// past the prune age plus three days are the symptom, and so is a stamp
 /// that is missing or stale while old runs wait), with the stamp's age, the
@@ -289,6 +361,7 @@ pub(crate) fn doctor_command(json: bool) -> Result<CliOutcome, CliError> {
     report.findings.extend(loop_threshold_finding());
     report.findings.extend(holdouts_finding(shared.as_deref()));
     report.findings.extend(purge_finding());
+    report.findings.extend(merge_driver_finding());
     report.findings.extend(backups_finding());
     if let Ok(machine_toml) = greenlift_core::paths::machine_settings_path() {
         report.findings.extend(doctor::shared_state_finding(
