@@ -804,6 +804,7 @@ mod tests {
 
     /// What `amont list --json` says of [`AMONT_CONF`], with a builtin and
     /// a machine override that must change nothing.
+    #[cfg(unix)]
     const LISTING: &str = r#"{"format":"amont-list-v1","checks":[
         {"id":"pre-commit-ban-terms","short_name":"ban-terms","stage":"pre-commit","source":"builtin","declared_severity":"block","effective_severity":"block"},
         {"id":"pre-push-lint","short_name":"lint","stage":"pre-push","source":"declared","declared_severity":"warn","effective_severity":"block"},
@@ -812,15 +813,18 @@ mod tests {
     /// The same repository in a clone that has not trusted its `amont.conf`:
     /// every declared check reads `warn`, and only `manifest_severity` keeps
     /// the line's word.
+    #[cfg(unix)]
     const UNTRUSTED_LISTING: &str = r#"{"format":"amont-list-v1","checks":[
         {"id":"pre-push-lint","short_name":"lint","stage":"pre-push","source":"declared","declared_severity":"warn","manifest_severity":"warn","status":"unusable"},
         {"id":"pre-commit-cargo-test","short_name":"cargo-test","stage":"pre-commit","source":"declared","declared_severity":"warn","manifest_severity":"block","status":"unusable"}]}"#;
 
     /// An amont before 1.58, which has no `manifest_severity`.
+    #[cfg(unix)]
     const OLD_LISTING: &str = r#"{"format":"amont-list-v1","checks":[
         {"id":"pre-push-lint","short_name":"lint","stage":"pre-push","source":"declared","declared_severity":"warn"},
         {"id":"pre-commit-cargo-test","short_name":"cargo-test","stage":"pre-commit","source":"declared","declared_severity":"block"}]}"#;
 
+    #[cfg(unix)]
     fn the_cargo_test_gate() -> Vec<Skipped> {
         vec![Skipped {
             what: "amont.conf: pre-commit cargo-test".into(),

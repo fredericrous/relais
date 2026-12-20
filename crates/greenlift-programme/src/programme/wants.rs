@@ -24,6 +24,7 @@ const STALE_TEMPORARY_SECS: i64 = 3600;
 
 const WANTS_DIR: &str = "programme-wants";
 const RECORD_SUFFIX: &str = ".json";
+#[cfg(unix)]
 const DIR_MODE: u32 = 0o700;
 
 /// The record's format. A later version must stay readable by this one:

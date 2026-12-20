@@ -11,11 +11,16 @@
 //! A leaf module: it knows no run state, only what an event says.
 
 use std::fs::{File, OpenOptions};
-use std::io::{self, BufRead, Read, Write};
+#[cfg(unix)]
+use std::io::BufRead;
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+#[cfg(unix)]
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(unix)]
+use std::time::Instant;
 
 use serde::Serialize;
 
@@ -35,13 +40,16 @@ pub const OUTPUT_MERGE: Duration = Duration::from_millis(100);
 pub const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(60);
 
 /// The most text one `stderr` event carries; a longer line is cut.
+#[cfg(unix)]
 const STDERR_TEXT_BYTES: usize = 4 * 1024;
 
 /// The longest stretch read from the pipe as one line, so a stream with no
 /// newline in it cannot grow a buffer without limit.
+#[cfg(unix)]
 const STDERR_LINE_BYTES: u64 = 64 * 1024;
 
 /// How long [`Channel::close`] waits for the mirror to drain the pipe.
+#[cfg(unix)]
 const DRAIN_WAIT: Duration = Duration::from_secs(2);
 
 /// What kind of agent a dispatch is.
@@ -885,6 +893,7 @@ pub fn latest_run(artifacts: &Path) -> Option<String> {
 }
 
 /// A line the pipe carried, as the text of a `stderr` event.
+#[cfg(unix)]
 fn stderr_text(raw: &[u8]) -> String {
     let line = String::from_utf8_lossy(raw);
     let line = line.trim_end_matches(['\n', '\r']);
@@ -897,6 +906,7 @@ fn stderr_text(raw: &[u8]) -> String {
 
 /// Copy the pipe to the real stderr, line by line, and into the run's
 /// events once there is one.
+#[cfg(unix)]
 fn mirror(pipe: File, mut stderr: File) {
     let mut pipe = io::BufReader::new(pipe);
     let mut raw = Vec::new();
@@ -1411,6 +1421,7 @@ mod tests {
         assert!(events.is_silent());
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_stderr_line_is_trimmed_and_bounded() {
         assert_eq!(stderr_text(b"boom\r\n"), "boom");

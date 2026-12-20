@@ -2282,6 +2282,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     fn journal_entry_of(thread: usize, i: usize) -> serde_json::Value {
         serde_json::json!({"thread": thread, "i": i})
     }

@@ -5,7 +5,7 @@
 # shim, which reads the pin.
 CARGO := $(shell command -v rustup >/dev/null 2>&1 && test -x "$(HOME)/.cargo/bin/cargo" && echo "$(HOME)/.cargo/bin/cargo" || echo cargo)
 
-.PHONY: all check lint lint-tools test build fmt toolchain msrv audit plugin
+.PHONY: all check lint lint-windows lint-tools test build fmt toolchain msrv audit plugin
 
 all: check
 
@@ -46,6 +46,13 @@ lint-tools:
 	check greenspotter "$(GREENSPOTTER_VERSION)" "$(GREENSPOTTER_INSTALL)"; \
 	check ast-grep "$(AST_GREP_VERSION)" "$(AST_GREP_INSTALL)"; \
 	exit $$rc
+
+# Dead code and unused imports that only the Windows build sees. Needs
+# `rustup target add x86_64-pc-windows-gnu` and a mingw-w64 gcc for bundled
+# SQLite; CI's lint job runs the same cargo line. `make lint` and `make check`
+# do not run it.
+lint-windows:
+	$(CARGO) clippy --workspace --all-targets --target x86_64-pc-windows-gnu -- -D warnings
 
 lint: lint-tools
 	$(CARGO) fmt --all --check

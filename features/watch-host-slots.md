@@ -1,0 +1,33 @@
+---
+id: watch-host-slots
+code:
+  - crates/relais/src/cli/host_slots.rs
+  - crates/relais/src/cli/slots/
+  - crates/relais/src/cli/tui/
+  - crates/relais/src/cli/stdout.rs
+  - crates/relais/src/cli/outcome.rs
+  - crates/relais/tests/slots_once.rs
+---
+# Watch the host's slots
+
+## Scenarios
+
+### cli:relais slots
+
+**Trigger.** A person asks who holds the host's slots and what waits behind them.
+**Outcome.** One block per slot pool shows the holders with their age and the waiting jobs in order, live on a terminal and as one plain frame otherwise.
+
+## Rules
+
+- The viewer only reads: it writes nothing to the slot directory and never waits for the admission lock.
+- A failed read keeps the last frame marked stale; with no usable first read `--once` exits 1 with the cause, never a frame that reads "no holders".
+- A frame is never told by colour alone, and `NO_COLOR` removes colour, bold and dim.
+- Exit status: 0, 1 on a runtime failure, 2 on usage, 128 plus the signal number on a signal; a closed output pipe ends quietly.
+
+## Notes
+
+The full-screen shell in `cli/tui/` is shared with `relais programme graph`, which keeps its output unchanged.
+
+After, per Scenario (the source of `depends_on`):
+
+- `cli:relais slots`: -

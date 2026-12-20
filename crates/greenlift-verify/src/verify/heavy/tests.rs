@@ -21,6 +21,7 @@ impl ManualClock {
     /// slot line must stall on it needs this, because the slot directory's
     /// admission stamp is real wall time, and a clock at 1 000 000 ms would
     /// count every admission as just now.
+    #[cfg(unix)]
     fn at_wall_now() -> Arc<Self> {
         let now = i64::try_from(greenharness_slots::now_ms()).expect("the wall clock fits");
         Arc::new(Self(AtomicI64::new(now)))
@@ -272,6 +273,7 @@ impl Recording {
         }
     }
 
+    #[cfg(unix)]
     fn beating(inner: LocalGate, beat: Beat) -> Self {
         Self {
             beat: Some(beat),
@@ -285,6 +287,7 @@ impl Recording {
         gate
     }
 
+    #[cfg(unix)]
     fn refusing_bind(inner: LocalGate) -> Self {
         Self {
             refuse_bind: true,

@@ -519,19 +519,23 @@ mod tests {
     use super::connection::{MAX_NATIVE_REQUEST_BYTES, MAX_REQUEST_BYTES};
     use super::dispatch::handle;
     use super::election::elect;
+    #[cfg(unix)]
     use super::loops::{group_tick, GroupStore};
     use super::remote_gate::RemoteGate;
     use super::wire::{CoordinatorError, Request, Response};
     use crate::ipc::{Listener, Stream};
     use crate::shared_state::{Principal, SharedState};
 
+    #[cfg(unix)]
+    use greenlift_admission::admission::BindOutcome;
     use greenlift_admission::admission::{
-        AdmissionState, AgentSettleOutcome, BindNativeOutcome, BindOutcome, ClaimOutcome, Decision,
+        AdmissionState, AgentSettleOutcome, BindNativeOutcome, ClaimOutcome, Decision,
         DispatchRequest, DispatchSource, Enforcement, Gate, NativeAsk, NativeProgress,
         OrphanRegistration, OrphanReport, Provenance, RegisterOutcome, ResourceClass,
         RunRegistration, StopNativeOutcome, WorktreeOutcome, WriteLeaseOutcome,
     };
     use greenlift_core::ids::{DispatchId, Pid, RunId};
+    #[cfg(unix)]
     use greenlift_core::procs::alive as process_alive;
     use greenlift_core::procs::LockFile;
     use greenlift_ledger::Ledger;
@@ -708,6 +712,7 @@ mod tests {
         reaper.join().expect("reaper").expect("waited");
     }
 
+    #[cfg(unix)]
     pub(super) fn one_token_state(run: &str) -> Mutex<AdmissionState> {
         let state = Mutex::new(AdmissionState::new(ConcurrencyLimits {
             max_heavy_commands: Some(1),
@@ -720,6 +725,7 @@ mod tests {
     /// Seats the heavy local class holds right now: the observable of a
     /// lease that has not been given back, now that the class has no count
     /// cap to queue behind.
+    #[cfg(unix)]
     pub(super) fn heavy_seats(state: &Mutex<AdmissionState>) -> u32 {
         lock_state(state)
             .status(Instant::now())
@@ -729,6 +735,7 @@ mod tests {
             .unwrap_or(0)
     }
 
+    #[cfg(unix)]
     pub(super) fn heavy_request(id: &str, run: &str) -> DispatchRequest {
         DispatchRequest {
             disk: None,
