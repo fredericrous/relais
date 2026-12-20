@@ -291,7 +291,8 @@ branch.
 
 ## Phases
 
-- [ ] **Phase 1: the merge as a library.**
+- [x] **Phase 1: the merge as a library.** Done 2026-12-20; record under
+  Phase 1 record below.
   - A pure `map_merge::merge(base, a, b) -> Merged | Refused(reasons)` in
     `greenlift-programme` (`programme/map_merge.rs`), with the shared
     section and fence cutter.
@@ -370,6 +371,22 @@ Plus synthetic cases for rows 2–5, 7, 8, 10–13, 15 and 16. Done when:
   `git rebase 05159bbe` completes with no stop, and the map equals
   `f40-r1/expected.md`.
 
+### Phase 1 record (2026-12-20)
+
+- **Checks:** `cargo test -p greenlift-programme` gave 572 unit tests passed, then 26 of 26 in `tests/map_merge.rs`. `cargo clippy -p greenlift-programme --all-targets -- -D warnings` is clean, and so is `cargo fmt --check`. `f133-r1`, `f421-r1` and `f40-r1` equal `expected.md` byte for byte, and `f421-union` is refused.
+- **Corpus, counted first:** 48 maps at `origin/main` in 16 repositories (47 when charted; one map is new since). Maps already repeating `## Handoff`: **0**.
+- **Grammar census:** run with `MAP_MERGE_CORPUS=<dir> cargo test -p greenlift-programme --lib corpus::census -- --ignored` (the ignored test `map_merge::corpus::census`). It read 993 Decisions entries and 357 Handoff entries. Direction was newest-first in 10 Handoffs, oldest-first in 6, unknown in 2 and undecided (fewer than two dates) in 19. No entry is keyed or dated against the grammar above. Each flagged entry was read; none of them changes a merge outcome:
+  - 23 Handoff paragraphs open with a word and carry a date later (`Drained 2026-12-16: …`, `Earlier Handoff, 2026-12-19 …`). They are undated by the grammar, so an addition beside them refuses (`has no date; order unknown`).
+  - 17 Handoff paragraphs hold a column-0 date below their first line: the glued one-line entries of decisions follow-ups and the wrapped continuations. Each is one entry, dated by its first line. A side that edits inside such a block edits the whole entry.
+  - Five Decisions notes take their key from a ticket they mention, not their own: four in relais-modularise (`t02`, `t08` twice, `t33`) and one in homelab agents-many-nodes (`an-t77`). The keys repeat in order of appearance, and a key repeated or added twice refuses. So these merge correctly or refuse; they are never matched to the wrong entry.
+  - Three indented paragraphs after a blank line inside a bullet (blue-factory, sre-agent cve-lane) become stray entries keyed by their text. They keep their place and text.
+- **Historical merges:** replayed every merge commit that touched a map: 90 in 10 maps, with the parents as A and B and their merge-base as the base. Results against the committed merge: 34 equal, 25 refused, 31 different. Of the 31:
+  - 15 differ only by a blank line: a dated line glued to a paragraph became its own paragraph (row 9, Decided 7).
+  - 8 differ only by order: 5 are Handoff entries of the same date with the two additions swapped (row 6's tie rule), and 3 are Decisions runs where the person put B's run before A's (row 1 puts A's first).
+  - 8 differ in content: in 7 the person edited the text during the resolution (5 renumbered a ticket id that both sides had filed in Handoff prose, which `programme check --with-ref` catches as a duplicate id; 2 reworded lines). In 1 (decisions follow-ups `dc11c27e3`) the person's result holds the f60 entry twice and the driver's holds it once.
+- **One rule fixed by the replay:** on a date tie, a new entry beside an entry the other side rewrote went below the rewrite, because the row 6 tie rule (B above A) was meant for two additions. A new entry now goes to the newer end of the log: above in newest-first, below in oldest-first. Test `row_9_a_new_entry_tied_with_a_rewrite_goes_to_the_newer_end` (red before the fix, green after). The replay moved from 31 to 34 equal.
+- **Built by** relais run `run-663047222a168-125e`, which ran out of its time budget in verification. Its candidate was applied by hand, then checked and corrected as above.
+
 ## After release
 
 - Measure from the `map_merge` journal over 14 days: merged, refused and
@@ -417,13 +434,10 @@ Say a number to reopen.
 
 ## Not verified yet
 
-- Rows 1 and 6 match the person's resolutions byte for byte only in a
-  Python replay of these rules. No driver has been written or run.
 - `merge.programme-map.recursive = text` (the criss-cross case) was not
   probed. Of the wrapper line, only the missing-binary path was probed.
-- The entry grammar was not run over the 47 maps; only an awk census
-  was. That includes the adjacent dated lines and the wrapped dates it
-  claims to handle.
+- Rebases leave no merge commit, so the historical replay covers only the
+  90 merge commits that touched a map, not the rebases that stopped.
 - The self-healing config write from `claim` and the drive pass was not
   probed, including parallel launches racing on `.git/config.lock`.
 
