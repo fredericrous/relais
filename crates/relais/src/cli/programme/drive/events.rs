@@ -7,7 +7,7 @@ use greenlift_programme::programme::budget;
 use greenlift_programme::programme::drive::{self, Decision, Entry, Event, EventKind, RunSeen};
 use greenlift_programme::programme::launch::record;
 use greenlift_programme::programme::launch::{self as session, ClaudeCode};
-use greenlift_programme::programme::load::{self};
+use greenlift_programme::programme::load;
 use serde_json::json;
 use std::path::Path;
 

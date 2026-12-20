@@ -11,7 +11,7 @@ use super::{interrupt_pending, DriveArgs, GhMainCi, MainCi, Relais, Report, Self
 use greenlift_core::procs::interrupt::{self, Interrupt};
 use greenlift_programme::programme::drive::{self, EventKind};
 use greenlift_programme::programme::heartbeat;
-use greenlift_programme::programme::load::{self};
+use greenlift_programme::programme::load;
 use greenlift_programme::programme::sweep_spawn::Cadence;
 use greenlift_programme::programme::Effects;
 use serde_json::{json, Value};

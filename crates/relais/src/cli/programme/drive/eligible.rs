@@ -6,7 +6,7 @@ use greenlift_programme::programme::budget;
 use greenlift_programme::programme::bumps::Bumps;
 use greenlift_programme::programme::claim;
 use greenlift_programme::programme::drive;
-use greenlift_programme::programme::load::{self};
+use greenlift_programme::programme::load;
 use greenlift_programme::programme::model::MapStatus;
 use std::io::Write;
 use std::path::{Path, PathBuf};

@@ -6,7 +6,7 @@ use super::{
     NotifyArgs, Posted, Poster, Ran, Stopped, Webhook,
 };
 use chrono::NaiveDate;
-use greenlift_core::procs::interrupt::{self};
+use greenlift_core::procs::interrupt;
 use greenlift_core::procs::LockFile;
 use greenlift_programme::programme::notify::{self as rules, DaySpend, State};
 use greenlift_programme::programme::orchestrator;

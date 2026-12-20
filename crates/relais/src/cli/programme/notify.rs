@@ -12,7 +12,7 @@ use std::process::{Command, Stdio};
 
 use chrono::{DateTime, Local, NaiveDate, Timelike, Utc};
 use greenlift_core::procs::interrupt::{self, Interrupt};
-use greenlift_programme::programme::notify::{self as rules};
+use greenlift_programme::programme::notify as rules;
 use greenlift_programme::programme::orchestrator;
 use serde_json::Value;
 

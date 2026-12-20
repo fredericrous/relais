@@ -2,8 +2,8 @@
 
 use super::super::{print_stdout, CliError, CliOutcome, Format};
 use super::warn_no_live_heartbeat;
+use greenlift_programme::programme::launch as session;
 use greenlift_programme::programme::launch::record::{self, Heartbeat, LaunchRecord};
-use greenlift_programme::programme::launch::{self as session};
 use greenlift_programme::programme::watch::transcript_last_tool;
 use serde_json::json;
 use std::path::{Path, PathBuf};

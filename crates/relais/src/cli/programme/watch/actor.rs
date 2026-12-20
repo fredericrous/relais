@@ -9,8 +9,8 @@ use greenlift_core::procs::LockFile;
 use greenlift_programme::programme::claim;
 use greenlift_programme::programme::launch::{Resume, Resumer};
 use greenlift_programme::programme::load;
+use greenlift_programme::programme::watch;
 use greenlift_programme::programme::watch::resume::{self as rules, Action, Decision};
-use greenlift_programme::programme::watch::{self};
 use std::path::{Path, PathBuf};
 
 /// What a tick acts with.

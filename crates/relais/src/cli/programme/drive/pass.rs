@@ -13,7 +13,7 @@ use super::{
 use greenlift_core::procs::LockFile;
 use greenlift_programme::programme::budget;
 use greenlift_programme::programme::drive::{self, Decision, Entry, PastRun, Store};
-use greenlift_programme::programme::launch::{self as session};
+use greenlift_programme::programme::launch as session;
 use greenlift_programme::programme::load::{RefHead, Source};
 use greenlift_programme::programme::model::{MapDoc, MapStatus, Status};
 use serde_json::json;

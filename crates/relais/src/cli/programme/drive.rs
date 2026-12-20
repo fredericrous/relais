@@ -20,8 +20,8 @@ use greenlift_programme::programme::budget;
 use greenlift_programme::programme::drive::{
     self, Decision, Entry, Event, EventKind, HoldClass, RunSeen, RunState, Store,
 };
+use greenlift_programme::programme::launch as session;
 use greenlift_programme::programme::launch::record;
-use greenlift_programme::programme::launch::{self as session};
 use greenlift_programme::programme::load::RefHead;
 use greenlift_programme::programme::model::MapStatus;
 use greenlift_programme::programme::reap::give_back;
@@ -30,7 +30,7 @@ use serde::Deserialize;
 mod main_red;
 use super::{Fetch, Format};
 use eligible::pass_log;
-use greenlift_core::procs::interrupt::{self};
+use greenlift_core::procs::interrupt;
 pub(crate) use main_red::{GhMainCi, MainCi};
 pub(crate) use tick::{drive_command, driving, tick_command, TickArgs};
 
@@ -576,7 +576,7 @@ mod tests {
     use greenlift_programme::programme::load::{RefHead, Source};
     use greenlift_programme::programme::model::MapStatus;
     use greenlift_programme::programme::model::Ticket;
-    use greenlift_programme::programme::reap::{self};
+    use greenlift_programme::programme::reap;
 
     use greenlift_programme::programme::worktree_budget;
 
