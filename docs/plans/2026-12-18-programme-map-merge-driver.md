@@ -1,5 +1,5 @@
 ---
-status: open
+status: done
 branch: prog/follow-ups/map-merge-driver
 repos: [relais]
 adrs: []
@@ -325,7 +325,7 @@ branch.
   - 20 parallel `claim` runs on one clone: all exit 0, one value written.
   - The `.gitattributes` line in relais.
   - A release note fragment (`amont changelog new`).
-- [ ] **Phase 4: the other repositories.**
+- [x] **Phase 4: the other repositories.** Done 2026-12-20; record under Phase 4 record below.
   - Files: `crates/relais/src/cli/install.rs`,
     `claude-plugin/skills/programme/SKILL.md`, and the fold brief in
     `crates/greenlift-programme/src/programme/drive.rs`.
@@ -483,3 +483,12 @@ Say a number to reopen.
 - **Delta round:** lang:rust and unix approve; implementation-review approve-with-changes, applied: the `remove_file` discard states its reason, a metadata error other than not-found is passed on, and an opt-out is shown as written (`-merge`, not `merge=-merge`). The temp name `.gitattributes.relais-tmp` stays fixed (optional, both reviewers): a rename within one directory, and both runs would write the same text. Drift: `set-up-relais` gains no delta here, `install --git` is owned by `work-programme-tickets`.
 - **Confirming Delta:** implementation-review approve on tree `4a00252ec322`; all three round-1 delta findings resolved. Checks on the final code: `cargo test -p relais --test programme_merge_install` and `programme_cli` pass, `cargo test -p greenlift-programme --lib merge_driver` passes, clippy and fmt clean; the full workspace run's one failure (`ipc::tests::a_missing_endpoint…`, a socket test under load 30+) passes alone and is untouched by this change.
 - **Run:** relais run-66311a2e22b0c-30ac wrote the candidate after a scope widening; both verifications ended `budget_exhausted` behind host slots, so the patch was applied by hand and the checks run directly. Phase 4 remains: the plan stays `open`.
+
+### Phase 4 record (2026-12-20)
+
+- **Built:** step 6 of `claude-plugin/skills/programme/SKILL.md` and the `Done` fold brief in `drive.rs` tell the session to run `relais install --git --write` in the map's repository before committing a map change, and to include any `.gitattributes` change in that commit. A `drive.rs` test asserts the fold brief names the command. No Rust map writer exists, so the two instructions are the whole authoring path (Decided 3). By hand, as two prose edits and one assertion, no relais run.
+- **Adoption, scratch repository without attributes:** `relais install --git --write` wrote the three keys and added the line (exit 0); a second run printed "already current" twice and left one line; with `docs/programmes/*/map.md merge=text` present, `--write` left that line as it was.
+- **Replays in a throwaway clone of greenrack**, the line on the target side as it will be on main, driver installed by `install --git --write`: `f40-r1` (`0af238a1` onto `05159bbe`) rebased with no stop and the map equals `f40-r1/expected.md`; `f421-r1` (`97afe428` onto `05159bbe`) completed and the map equals `37c8dc8f`'s; `f421-r2` (`37c8dc8f` onto `3adfdf7c`) completed. A first attempt put the line only on the replayed side, so the target tree had no attributes and the rebase stopped on a text conflict: the line must be on the target branch, which greenrack's PR does.
+- **Greenrack:** one PR adds `.gitattributes` with the line (greenrack has none).
+- **Open after release:** the measures under After release.
+
