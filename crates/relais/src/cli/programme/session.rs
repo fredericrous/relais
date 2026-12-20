@@ -272,7 +272,7 @@ fn json_line<T: Serialize>(answer: &T) -> Result<String, CliError> {
         })
 }
 
-// holds-until: 2027-03-01 — the programme command surface is split into a module per command once the fleet-orchestrator tickets settle
+// holds-until: 2027-03-01 — this function is split into its read and its report once the fleet-orchestrator tickets settle
 /// `relais programme session`: which programme ticket `session` holds by
 /// claim, with the programme's tickets, for the plugin's pane. Read-only:
 /// no claim is swept, refreshed or written.

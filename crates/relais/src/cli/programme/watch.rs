@@ -269,7 +269,7 @@ enum Scope {
     All,
 }
 
-// holds-until: 2027-03-01 — the programme command surface is split into a module per command once the fleet-orchestrator tickets settle
+// holds-until: 2027-03-01 — this function is split into its read and its report once the fleet-orchestrator tickets settle
 pub(crate) fn watch_command(args: &WatchArgs<'_>) -> Result<CliOutcome, CliError> {
     let gate = &greenlift_programme::programme::gitgate::Gate::for_open_files();
     let store = claim_store()?;

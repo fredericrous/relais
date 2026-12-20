@@ -103,7 +103,7 @@ fn is_stuck(gate: &Gate, state_dir: &Path, found: &Found, since9: &str) -> bool 
     std::fs::read_to_string(marker).is_ok_and(|text| text.lines().any(|line| line.trim() == wanted))
 }
 
-// holds-until: 2027-03-01 — the programme command surface is split into a module per command once the fleet-orchestrator tickets settle
+// holds-until: 2027-03-01 — this function is split into its read and its report once the fleet-orchestrator tickets settle
 /// One `list` row: map path, destination, counts, source, status, pause,
 /// and main's CI for a map the tick drives.
 type ListRow = (

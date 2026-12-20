@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use super::{print_stdout, programme_error, Fetch, Format};
 
-// holds-until: 2027-03-01 — the programme command surface is split into a module per command once the fleet-orchestrator tickets settle
+// holds-until: 2027-03-01 — this function is split into its read and its report once the fleet-orchestrator tickets settle
 pub(crate) fn check_command(
     dir: &Path,
     format: Format,

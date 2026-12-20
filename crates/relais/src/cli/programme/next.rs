@@ -13,7 +13,7 @@ use super::claim_cli::{
 };
 use super::{now_unix, print_stdout, programme_error, Format};
 
-// holds-until: 2027-03-01 — the programme command surface is split into a module per command once the fleet-orchestrator tickets settle
+// holds-until: 2027-03-01 — this function is split into its read and its report once the fleet-orchestrator tickets settle
 pub(crate) fn next_command(
     from: Option<&str>,
     root: Option<&Path>,

@@ -259,7 +259,7 @@ pub(crate) fn frontier_command(
     Ok(CliOutcome::Accepted)
 }
 
-// holds-until: 2027-03-01 — the programme command surface is split into a module per command once the fleet-orchestrator tickets settle
+// holds-until: 2027-03-01 — this function is split into its read and its report once the fleet-orchestrator tickets settle
 pub(crate) fn show_command(
     dir: &Path,
     format: Format,
