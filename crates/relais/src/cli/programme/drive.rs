@@ -1,4 +1,3 @@
-// holds-until: 2027-03-01 — the growth is t27's new module (2026-12-08); it splits with the programme command surface once the fleet-orchestrator tickets settle
 //! `relais programme drive` and `relais programme tick` (fleet-orchestrator
 //! t27): the programme skill's drive loop, run by relais itself.
 //!

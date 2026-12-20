@@ -1,6 +1,7 @@
 //! The panes `launch` and `watch` open to show a session.
 
 use super::super::now_unix;
+use super::super::shell_quote;
 use super::{queue_launch, queue_or_note, Target};
 use greenlift_programme::programme::launch::Launch;
 use std::path::Path;
@@ -48,9 +49,9 @@ pub(super) fn open_viewer_with(
     let command = |exe: &str| {
         format!(
             "{} programme follow {} --cwd {}",
-            super::super::shell_quote(exe),
-            super::super::shell_quote(viewed.session),
-            super::super::shell_quote(&viewed.cwd.to_string_lossy())
+            shell_quote(exe),
+            shell_quote(viewed.session),
+            shell_quote(&viewed.cwd.to_string_lossy())
         )
     };
     let map = |exe: &str| {
@@ -61,8 +62,8 @@ pub(super) fn open_viewer_with(
             .join(viewed.slug);
         format!(
             "{} programme graph {}",
-            super::super::shell_quote(exe),
-            super::super::shell_quote(&dir.to_string_lossy())
+            shell_quote(exe),
+            shell_quote(&dir.to_string_lossy())
         )
     };
     let Some(state) = launches.parent() else {
@@ -124,7 +125,7 @@ pub(super) fn resumed_label(role: ResumedRole, session: &str) -> String {
     format!("{} {short}", role.as_str())
 }
 
-pub(in crate::cli::programme) fn open_resumed_viewer_with(
+pub(super) fn open_resumed_viewer_with(
     cli: Option<greenlift_programme::programme::herdr::Cli>,
     view: &ResumedView<'_>,
     watch_dir: &Path,
@@ -133,12 +134,12 @@ pub(in crate::cli::programme) fn open_resumed_viewer_with(
     let command = |exe: &str| {
         format!(
             "{} programme follow {} --cwd {} --exit-file {} --pid {} --label {}",
-            super::super::shell_quote(exe),
-            super::super::shell_quote(view.session),
-            super::super::shell_quote(&view.cwd.to_string_lossy()),
-            super::super::shell_quote(&view.exit_file.to_string_lossy()),
+            shell_quote(exe),
+            shell_quote(view.session),
+            shell_quote(&view.cwd.to_string_lossy()),
+            shell_quote(&view.exit_file.to_string_lossy()),
             view.pid,
-            super::super::shell_quote(&label)
+            shell_quote(&label)
         )
     };
     open_pane_for(

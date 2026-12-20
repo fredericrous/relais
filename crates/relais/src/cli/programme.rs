@@ -1,4 +1,3 @@
-// holds-until: 2027-03-01 — the programme command surface is split into a module per command once the fleet-orchestrator tickets settle
 //! `relais programme list|frontier|show|check` (SPEC §31): queries over
 //! programme maps. They open no ledger, no coordinator and no machine
 //! config, and never write a map; the one thing they write is the

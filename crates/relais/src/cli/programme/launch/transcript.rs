@@ -56,7 +56,7 @@ pub(super) struct Pulse {
 }
 
 impl Pulse {
-    pub(in crate::cli::programme) fn new(record: LaunchRecord) -> Self {
+    pub(super) fn new(record: LaunchRecord) -> Self {
         let transcript = Transcript::new(&record.session);
         Self {
             record,
@@ -65,7 +65,7 @@ impl Pulse {
         }
     }
 
-    pub(in crate::cli::programme) fn beat(&mut self, launches: &Path) -> Option<Heartbeat> {
+    pub(super) fn beat(&mut self, launches: &Path) -> Option<Heartbeat> {
         let heartbeat = self.transcript.last_tool();
         if heartbeat.is_some() && heartbeat != self.record.heartbeat {
             self.record.heartbeat = heartbeat.clone();
@@ -74,7 +74,7 @@ impl Pulse {
         heartbeat
     }
 
-    pub(in crate::cli::programme) fn write(&mut self, launches: &Path) {
+    pub(super) fn write(&mut self, launches: &Path) {
         if let Err(error) = record::write(launches, &self.record) {
             if self.warnings == 0 {
                 self.warnings += 1;
