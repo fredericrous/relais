@@ -1888,8 +1888,15 @@ mod host_slots {
         let waiting_in_queue = Arc::new(Mutex::new(None));
         let (answer, queued) = (Arc::clone(&second_answer), Arc::clone(&waiting_in_queue));
         let (other, queue_dir) = (Arc::clone(&gate), slots_dir.clone());
+        // The total no longer ends a moving wait (ADR-0015, amended
+        // 2026-12-19): the test ends the first run's wait itself.
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stopper = Arc::clone(&stop);
         let observe = Advancing::then(&clock, {
             move |number| {
+                if number > 1 {
+                    stopper.store(true, Ordering::SeqCst);
+                }
                 if number == 1 {
                     *answer.lock().expect("answer") =
                         Some(other.admit(&heavy_request("b-heavy", "run-b", 1)));
@@ -1907,7 +1914,10 @@ mod host_slots {
         });
         first.sleeper = observe;
         let dir = temp_dir("one-queue");
-        let stopped = first.admit(&ask(&BTreeMap::new(), 1));
+        let env = BTreeMap::new();
+        let mut request = ask(&env, 1);
+        request.cancel = Some(&stop);
+        let stopped = first.admit(&request);
         assert!(stopped.is_err(), "the slot was never free");
         assert!(
             matches!(
