@@ -1266,13 +1266,16 @@ mod tests {
             "launches timed out",
         )
         .expect("the worktree list runs");
+        // `git worktree list` and the fixture spell the path differently on
+        // Windows (`\\?\` verbatim, backslashes), so compare canonical paths.
+        let [entry] = entries.as_slice() else {
+            panic!("one kept entry, got {entries:?}");
+        };
+        assert_eq!(entry.branch, "prog/p/t1");
+        assert_eq!(entry.verdict, Verdict::Kept("launches timed out".into()));
         assert_eq!(
-            entries,
-            vec![Entry {
-                branch: "prog/p/t1".into(),
-                path: closed_path.clone(),
-                verdict: Verdict::Kept("launches timed out".into()),
-            }],
+            canonical(&entry.path),
+            canonical(&closed_path),
             "the open ticket t2 at {} is not reapable",
             open_path.display()
         );
