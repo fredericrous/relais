@@ -469,7 +469,7 @@ fn a_map_added_on_both_sides_is_refused() {
 
 #[test]
 fn a_section_past_the_entry_limit_is_refused() {
-    let many: Vec<String> = (0..5001).map(|n| format!("- [t](f{n}-t.md): x.")).collect();
+    let many: Vec<String> = (0..2001).map(|n| format!("- [t](f{n}-t.md): x.")).collect();
     let refs: Vec<&str> = many.iter().map(String::as_str).collect();
     let base = map(&refs, &[]);
     let mut a_refs = refs.clone();
@@ -478,7 +478,30 @@ fn a_section_past_the_entry_limit_is_refused() {
     b_refs.push(D2);
     let reasons = refused(&base, &map(&a_refs, &[]), &map(&b_refs, &[]));
     assert!(
-        has_reason(&reasons, "entries, more than the 5000"),
+        has_reason(&reasons, "entries, more than the 2000"),
         "{reasons:?}"
     );
+}
+
+/// One side's new entry beside the other side's rewrite, at the end of a
+/// log of unknown direction, reads as oldest-first and merges (row 9).
+#[test]
+fn row_9_a_new_entry_beside_a_rewrite_at_the_end_of_an_unknown_log_merges() {
+    let mixed = ["2026-12-09 nine.", "2026-12-08 eight.", "2026-12-10 ten."];
+    let base = map(&[], &mixed);
+    let a = map(
+        &[],
+        &[mixed[0], mixed[1], "2026-12-10 ten.\n2026-12-11 new."],
+    );
+    let b = map(&[], &[mixed[0], mixed[1], "2026-12-10 ten, edited."]);
+    let want = map(
+        &[],
+        &[
+            mixed[0],
+            mixed[1],
+            "2026-12-10 ten, edited.",
+            "2026-12-11 new.",
+        ],
+    );
+    assert_eq!(merged(&base, &a, &b), want);
 }

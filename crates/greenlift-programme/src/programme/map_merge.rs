@@ -18,7 +18,7 @@ const DECISIONS_SECTION: &str = "Decisions so far";
 /// More entries than this in one section are refused: the entry matcher
 /// keeps a table of `base × side` cells, and a merge driver runs on every
 /// rebase step.
-const MAX_ENTRIES: usize = 5000;
+const MAX_ENTRIES: usize = 2000;
 
 /// What a merge came to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -244,7 +244,7 @@ enum Kind {
 }
 
 /// What identifies an entry across versions.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum Key {
     /// The stem of a decision bullet's first `](<stem>.md)` link.
     Link(String),
@@ -386,12 +386,11 @@ fn parse_body(text: &str, kind: Kind) -> Body {
         })
         .collect();
     if kind == Kind::Decisions {
-        for at in 0..entries.len() {
-            let earlier = entries[..at]
-                .iter()
-                .filter(|e| e.token.key == entries[at].token.key)
-                .count();
-            entries[at].token.occurrence = earlier;
+        let mut seen: std::collections::HashMap<Key, usize> = std::collections::HashMap::new();
+        for entry in &mut entries {
+            let count = seen.entry(entry.token.key.clone()).or_insert(0);
+            entry.token.occurrence = *count;
+            *count += 1;
         }
     }
     Body {
@@ -647,10 +646,13 @@ impl Context<'_> {
         // where the corpus shows it: a newest-first log, or a log of
         // unknown direction at its start (rows 6 and 8). An oldest-first
         // log, or the end of an unknown one (row 7, row 8's other half),
-        // has no corpus merge and is refused.
+        // has no corpus merge and is refused. New entries on one side
+        // beside the other side's rewrite (row 9) are placed by date in any
+        // known direction, and at either end of an unknown log.
         let both_added = a_new.is_none();
         let direction = match self.direction {
             Direction::Unknown if at == 0 => Direction::Newest,
+            Direction::Unknown if at == self.base.len() && !both_added => Direction::Oldest,
             Direction::Unknown => return Err("handoff order unknown".to_string()),
             Direction::Oldest if both_added => {
                 return Err(
@@ -963,6 +965,13 @@ mod corpus {
         out
     }
 
+    fn shares_text(a_hunk: &Hunk, b_hunk: &Hunk) -> bool {
+        a_hunk
+            .repl
+            .iter()
+            .any(|entry| b_hunk.repl.iter().any(|other| other.text == entry.text))
+    }
+
     /// The table rows a section changed on both sides took.
     fn rows_of(kind: Kind, base: &str, a: &str, b: &str) -> Vec<&'static str> {
         let (base, a, b) = (
@@ -996,9 +1005,14 @@ mod corpus {
             {
                 let both_add = a_hunk.is_insert() && b_hunk.is_insert();
                 let row = match (kind, both_add) {
-                    (Kind::Decisions, true) if a_hunk.same_as(b_hunk) => "row2",
+                    (Kind::Decisions, true)
+                        if a_hunk.same_as(b_hunk) || shares_text(a_hunk, b_hunk) =>
+                    {
+                        "row2"
+                    }
                     (Kind::Decisions, true) => "row1",
                     (Kind::Decisions, false) => "row4/5-boundary",
+                    (Kind::Handoff, true) if shares_text(a_hunk, b_hunk) => "row2",
                     (Kind::Handoff, true) => match context.direction {
                         Direction::Newest => "row6",
                         Direction::Oldest => "row7",
