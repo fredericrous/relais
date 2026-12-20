@@ -96,6 +96,10 @@ pub fn attribute_of(attributes: &str) -> Attribute {
                     "programme-map" => Attribute::Driver,
                     other => Attribute::OptOut(other.to_string()),
                 };
+            } else if matches!(word, "merge" | "-merge" | "!merge") {
+                // Set, unset and unspecified are choices too: a later driver
+                // line must not override them.
+                found = Attribute::OptOut(word.to_string());
             }
         }
     }
@@ -383,7 +387,19 @@ pub fn add_attribute_line(root: &Path) -> std::io::Result<bool> {
     };
     match with_attribute_line(&existing) {
         Some(text) => {
-            std::fs::write(&path, text)?;
+            // Temp file then rename, so an interrupt never leaves a truncated
+            // tracked file; the original's permissions are kept.
+            let temp = root.join(".gitattributes.relais-tmp");
+            let written = std::fs::write(&temp, text)
+                .and_then(|()| match std::fs::metadata(&path) {
+                    Ok(meta) => std::fs::set_permissions(&temp, meta.permissions()),
+                    Err(_) => Ok(()),
+                })
+                .and_then(|()| std::fs::rename(&temp, &path));
+            if written.is_err() {
+                let _ = std::fs::remove_file(&temp);
+            }
+            written?;
             Ok(true)
         }
         None => Ok(false),
@@ -425,6 +441,15 @@ mod tests {
             attribute_of("docs/programmes/*/map.md -diff\n"),
             Attribute::Absent
         );
+    }
+
+    #[test]
+    fn the_set_unset_and_unspecified_forms_are_opt_outs_the_install_keeps() {
+        for word in ["merge", "-merge", "!merge"] {
+            let line = format!("docs/programmes/*/map.md {word}\n");
+            assert_eq!(attribute_of(&line), Attribute::OptOut(word.into()));
+            assert_eq!(with_attribute_line(&line), None, "{word}");
+        }
     }
 
     #[test]

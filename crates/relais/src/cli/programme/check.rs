@@ -121,7 +121,10 @@ pub(crate) fn check_command(
 /// exit code is the caller's.
 fn note_missing_attributes(checkout: &Path) {
     use greenlift_programme::programme::merge_driver as driver;
-    let root = driver::work_tree_root(checkout).unwrap_or_else(|| checkout.to_path_buf());
+    // Outside a git work tree a rebase cannot happen: no note.
+    let Some(root) = driver::work_tree_root(checkout) else {
+        return;
+    };
     if driver::attribute_in(&root) == driver::Attribute::Absent {
         eprintln!(
             "relais: note: {} has no `{}` line in .gitattributes, so a rebase conflict on a map is not merged by the programme-map driver; run: {}",

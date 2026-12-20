@@ -211,7 +211,9 @@ pub(crate) fn merge_driver_finding() -> Option<doctor::Finding> {
         }
     };
     let (level, word) = match &state {
-        driver::DriverState::Present if labels.is_empty() => {
+        driver::DriverState::Present
+            if labels.is_empty() && attribute != driver::Attribute::Absent =>
+        {
             (doctor::Level::Ok, "present".to_string())
         }
         driver::DriverState::Present => (doctor::Level::Warn, "present".to_string()),
@@ -226,7 +228,9 @@ pub(crate) fn merge_driver_finding() -> Option<doctor::Finding> {
             driver::DriverState::Present,
             driver::Attribute::Driver | driver::Attribute::OptOut(_),
         ) => String::new(),
-        _ => format!("; fix: {}", driver::FIX_COMMAND),
+        (driver::DriverState::Present, driver::Attribute::Absent)
+        | (driver::DriverState::Stale(_), _)
+        | (driver::DriverState::Missing, _) => format!("; fix: {}", driver::FIX_COMMAND),
     };
     Some(doctor::Finding {
         component: "merge_driver",

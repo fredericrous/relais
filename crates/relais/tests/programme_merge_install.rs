@@ -44,13 +44,13 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).trim_end().to_string()
 }
 
-struct Clone {
+struct Scratch {
     _scratch: TempDir,
     repo: PathBuf,
     state: PathBuf,
 }
 
-impl Clone {
+impl Scratch {
     fn new(tag: &str, attributes: Option<&str>, tickets: usize) -> Self {
         let scratch = short_temp_dir(&format!("minst-{tag}"));
         let root = scratch.to_path_buf();
@@ -126,7 +126,7 @@ fn stderr(out: &Output) -> String {
 
 #[test]
 fn the_preview_prints_the_commands_and_the_line_and_writes_nothing() {
-    let clone = Clone::new("preview", None, 0);
+    let clone = Scratch::new("preview", None, 0);
     let out = clone.relais(&["install", "--git"]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     let text = stdout(&out);
@@ -145,7 +145,7 @@ fn the_preview_prints_the_commands_and_the_line_and_writes_nothing() {
 
 #[test]
 fn write_sets_the_keys_and_the_line_and_a_second_run_changes_nothing() {
-    let clone = Clone::new("write", Some("*.rs text\n"), 0);
+    let clone = Scratch::new("write", Some("*.rs text\n"), 0);
     let first = clone.relais(&["install", "--git", "--write"]);
     assert_eq!(first.status.code(), Some(0), "{}", stderr(&first));
     let driver = clone.driver().expect("driver key");
@@ -169,7 +169,7 @@ fn write_sets_the_keys_and_the_line_and_a_second_run_changes_nothing() {
 #[test]
 fn write_rewrites_a_stale_driver_and_keeps_a_text_opt_out() {
     let optout = "docs/programmes/*/map.md merge=text\n";
-    let clone = Clone::new("stale", Some(optout), 0);
+    let clone = Scratch::new("stale", Some(optout), 0);
     git(
         &clone.repo,
         &["config", "merge.programme-map.driver", "/old/relais x"],
@@ -186,7 +186,7 @@ fn write_rewrites_a_stale_driver_and_keeps_a_text_opt_out() {
 
 #[test]
 fn an_install_path_with_a_space_is_quoted_and_a_second_run_is_idempotent() {
-    let clone = Clone::new("space", None, 0);
+    let clone = Scratch::new("space", None, 0);
     let bin_dir = clone._scratch.to_path_buf().join("with space");
     std::fs::create_dir_all(&bin_dir).unwrap();
     let binary = bin_dir.join("relais");
@@ -209,7 +209,7 @@ fn an_install_path_with_a_space_is_quoted_and_a_second_run_is_idempotent() {
 
 #[test]
 fn twenty_parallel_claims_exit_zero_and_write_one_value() {
-    let clone = Clone::new("race", Some(&format!("{LINE}\n")), 20);
+    let clone = Scratch::new("race", Some(&format!("{LINE}\n")), 20);
     let children: Vec<_> = (1..=20)
         .map(|n| {
             let ticket = format!("t{n}");
@@ -251,7 +251,7 @@ fn twenty_parallel_claims_exit_zero_and_write_one_value() {
 
 #[test]
 fn a_claim_without_the_attributes_line_leaves_the_config_alone() {
-    let clone = Clone::new("noline", None, 1);
+    let clone = Scratch::new("noline", None, 1);
     let out = clone.relais(&[
         "programme",
         "claim",
@@ -268,7 +268,7 @@ fn a_claim_without_the_attributes_line_leaves_the_config_alone() {
 
 #[test]
 fn a_claim_is_silent_when_the_driver_is_current() {
-    let clone = Clone::new("silent", Some(&format!("{LINE}\n")), 2);
+    let clone = Scratch::new("silent", Some(&format!("{LINE}\n")), 2);
     clone.relais(&["install", "--git", "--write"]);
     let out = clone.relais(&[
         "programme",
@@ -290,8 +290,8 @@ fn a_claim_is_silent_when_the_driver_is_current() {
 
 #[test]
 fn doctor_reports_missing_stale_and_present_with_the_fix() {
-    let clone = Clone::new("doctor", Some(&format!("{LINE}\n")), 0);
-    let line = |clone: &Clone| {
+    let clone = Scratch::new("doctor", Some(&format!("{LINE}\n")), 0);
+    let line = |clone: &Scratch| {
         let out = clone.relais(&["doctor"]);
         stdout(&out)
             .lines()
@@ -330,23 +330,13 @@ fn doctor_reports_missing_stale_and_present_with_the_fix() {
 
 #[test]
 fn check_notes_a_missing_line_once_on_stderr_and_not_for_an_opt_out() {
-    let programme = |clone: &Clone, extra: &[&str]| {
-        let mut args = vec![
-            "programme",
-            "check",
-            clone
-                .repo
-                .join("docs/programmes/demo")
-                .to_str()
-                .unwrap()
-                .to_string()
-                .leak() as &str,
-            "--no-fetch",
-        ];
+    let programme = |clone: &Scratch, extra: &[&str]| {
+        let dir = clone.repo.join("docs/programmes/demo");
+        let mut args = vec!["programme", "check", dir.to_str().unwrap(), "--no-fetch"];
         args.extend_from_slice(extra);
         clone.relais(&args)
     };
-    let bare = Clone::new("note", None, 0);
+    let bare = Scratch::new("note", None, 0);
     let out = programme(&bare, &[]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     assert_eq!(
@@ -360,12 +350,12 @@ fn check_notes_a_missing_line_once_on_stderr_and_not_for_an_opt_out() {
     assert!(!stdout(&json).contains("install --git"));
     assert!(serde_json::from_str::<serde_json::Value>(&stdout(&json)).is_ok());
 
-    let optout = Clone::new(
+    let optout = Scratch::new(
         "note-text",
         Some("docs/programmes/*/map.md merge=text\n"),
         0,
     );
     assert!(!stderr(&programme(&optout, &[])).contains("install --git"));
-    let adopted = Clone::new("note-on", Some(&format!("{LINE}\n")), 0);
+    let adopted = Scratch::new("note-on", Some(&format!("{LINE}\n")), 0);
     assert!(!stderr(&programme(&adopted, &[])).contains("install --git"));
 }
