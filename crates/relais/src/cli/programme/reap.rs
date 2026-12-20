@@ -89,6 +89,29 @@ impl ProbeFailure {
     }
 }
 
+/// What a map whose launches probe gave no answer reports (t50): each closed
+/// ticket's worktree kept with the probe's gate, and the stderr lines that say
+/// why. Removes nothing. A listing that fails says the list is incomplete.
+fn skipped_map(
+    runner: &dyn reap::Runner,
+    repo_dir: &Path,
+    slug: &str,
+    closed: &BTreeSet<String>,
+    probe: &ProbeFailure,
+) -> (Vec<reap::Entry>, Vec<String>) {
+    let mut lines = vec![format!("relais: reap {slug}: {}", probe.line(slug))];
+    let kept = match reap::kept_unprobed(runner, repo_dir, slug, closed, probe.gate()) {
+        Ok(kept) => kept,
+        Err(cause) => {
+            lines.push(format!(
+                "relais: reap {slug}: could not list its worktrees to report them: {cause}"
+            ));
+            Vec::new()
+        }
+    };
+    (kept, lines)
+}
+
 /// The tickets with a session at work, from how `programme launches --json`
 /// ended. Pure, so each ending is testable without a process.
 fn read_launches(
@@ -206,13 +229,12 @@ pub(super) fn reap_collect(args: &ReapArgs<'_>) -> Result<(CliOutcome, Reaped), 
         let at_work = match running(&slug, &dir) {
             Ok(rows) => rows,
             Err(probe) => {
-                // t50: a map the probe could not read is still reported, each
-                // closed worktree kept with its gate, never silently skipped.
-                eprintln!("relais: reap {slug}: {}", probe.line(&slug));
-                match reap::kept_unprobed(&programme.repo_dir, &slug, &closed, probe.gate()) {
-                    Ok(kept) => all.entries.extend(kept),
-                    Err(cause) => eprintln!("relais: reap {slug}: {cause}"),
+                let (kept, lines) =
+                    skipped_map(&reap::Real, &programme.repo_dir, &slug, &closed, &probe);
+                for line in lines {
+                    eprintln!("{line}");
                 }
+                all.entries.extend(kept);
                 failed = true;
                 continue;
             }
@@ -497,9 +519,98 @@ mod log_tests {
 }
 
 mod tests {
-    use greenlift_core::procs::Ended;
+    use std::collections::BTreeSet;
+    use std::path::Path;
+    use std::time::Duration;
 
-    use super::{read_launches, ProbeFailure};
+    use greenlift_core::procs::Ended;
+    use greenlift_programme::programme::reap::{Entry, Out, Runner, Verdict};
+
+    use super::{read_launches, skipped_map, ProbeFailure};
+
+    /// Answers every `git` call with one fixed result: an exit code and its
+    /// stdout, or a spawn failure.
+    struct Git(Result<(i32, String), String>);
+
+    impl Runner for Git {
+        fn run(
+            &self,
+            _program: &str,
+            _args: &[&str],
+            _cwd: &Path,
+            _wall: Duration,
+        ) -> Result<Out, String> {
+            self.0.clone().map(|(code, stdout)| Out {
+                code,
+                stdout,
+                stderr: String::new(),
+            })
+        }
+    }
+
+    fn listing(stdout: &str) -> Git {
+        Git(Ok((0, stdout.to_string())))
+    }
+
+    const WORKTREES: &str = "worktree /tmp/main\nHEAD aaa\nbranch refs/heads/main\n\n\
+        worktree /tmp/wt1\nHEAD aaa\nbranch refs/heads/prog/p/t1\n\n\
+        worktree /tmp/wt2\nHEAD aaa\nbranch refs/heads/prog/p/t2\n\n";
+
+    fn closed(ids: &[&str]) -> BTreeSet<String> {
+        ids.iter().map(|id| id.to_string()).collect()
+    }
+
+    #[test]
+    fn a_timed_out_map_keeps_its_closed_worktrees_and_says_why() {
+        let (kept, lines) = skipped_map(
+            &listing(WORKTREES),
+            Path::new("/tmp/main"),
+            "p",
+            &closed(&["t1"]),
+            &ProbeFailure::TimedOut(String::new()),
+        );
+        assert_eq!(
+            kept,
+            vec![Entry {
+                branch: "prog/p/t1".into(),
+                path: "/tmp/wt1".into(),
+                verdict: Verdict::Kept("launches timed out".into()),
+            }]
+        );
+        assert_eq!(lines, vec!["relais: reap p: launches p timed out"]);
+    }
+
+    #[test]
+    fn a_failed_listing_says_the_list_is_incomplete() {
+        let runner = Git(Err("git worktree list: killed".into()));
+        let (kept, lines) = skipped_map(
+            &runner,
+            Path::new("/tmp/main"),
+            "p",
+            &closed(&["t1"]),
+            &ProbeFailure::TimedOut(String::new()),
+        );
+        assert!(kept.is_empty());
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(
+            lines[1].contains("could not list its worktrees") && lines[1].contains("killed"),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_non_zero_listing_is_reported_with_its_exit() {
+        let runner = Git(Ok((128, String::new())));
+        let (kept, lines) = skipped_map(
+            &runner,
+            Path::new("/tmp/main"),
+            "p",
+            &closed(&["t1"]),
+            &ProbeFailure::Failed(super::io_error("launches p exit 1")),
+        );
+        assert!(kept.is_empty());
+        assert!(lines[1].contains("git worktree list exit 128"), "{lines:?}");
+    }
 
     #[test]
     fn a_timeout_is_the_timed_out_gate_with_its_stderr_tail() {

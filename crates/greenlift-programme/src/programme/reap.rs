@@ -528,13 +528,14 @@ fn owned_by(listed: &[Worktree], slug: &str, closed: &BTreeSet<String>) -> Vec<(
 /// worktree is kept with the gate `why` (`launches timed out`), so the
 /// report shows what was skipped instead of `0 kept`. Removes nothing.
 pub fn kept_unprobed(
+    runner: &dyn Runner,
     repo_dir: &Path,
     slug: &str,
     closed: &BTreeSet<String>,
     why: &str,
 ) -> Result<Vec<Entry>, String> {
     let out = git(
-        &Real,
+        runner,
         repo_dir,
         &["worktree", "list", "--porcelain"],
         PROBE_WALL,
@@ -1257,8 +1258,14 @@ mod tests {
         let fixture = world("unprobed");
         let closed_path = fixture.worktree("t1");
         let open_path = fixture.worktree("t2");
-        let entries = kept_unprobed(&fixture.clone, "p", &ids(&["t1"]), "launches timed out")
-            .expect("the worktree list runs");
+        let entries = kept_unprobed(
+            &Real,
+            &fixture.clone,
+            "p",
+            &ids(&["t1"]),
+            "launches timed out",
+        )
+        .expect("the worktree list runs");
         assert_eq!(
             entries,
             vec![Entry {
