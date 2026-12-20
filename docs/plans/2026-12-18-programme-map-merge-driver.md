@@ -359,7 +359,7 @@ record. Phase 1 moves them to
 | `f421-r2` | greenrack | `05159bbe` | `3adfdf7c` | `37c8dc8f` | `git merge-file` result (clean) | 14 |
 | `f421-union` | greenrack | `f421-r1/base.md` (as both O and B) | `f421-union/union.md` | `f421-r1/base.md` | text merge is clean; the driver must refuse (two `## Handoff`), exit 1, with a whole-file diff3 conflict preserving A, O and B; journal result `refused` | 13 |
 
-Plus synthetic cases for rows 2–5, 7, 8, 10–13, 15 and 16. Done when:
+Plus synthetic cases for rows 2–5, 7, 8, 10–13 and 15 (row 16 in Phase 2). Done when:
 
 - `cargo test -p greenlift-programme map_merge` passes.
 - A repository whose `.gitattributes` has `docs/programmes/*/map.md merge=text`: `relais install --git --write`, chart, fold, claim and drive, each run twice, leave that line unchanged, and `programme check` prints no missing-line note.
@@ -384,14 +384,15 @@ Plus synthetic cases for rows 2–5, 7, 8, 10–13, 15 and 16. Done when:
   - 15 differ only by a blank line: a dated line glued to a paragraph became its own paragraph (row 9, Decided 7).
   - 8 differ only by order: 5 are Handoff entries of the same date with the two additions swapped (row 6's tie rule), and 3 are Decisions runs where the person put B's run before A's (row 1 puts A's first).
   - 8 differ in content: in 7 the person edited the text during the resolution (5 renumbered a ticket id that both sides had filed in Handoff prose, which `programme check --with-ref` catches as a duplicate id; 2 reworded lines). In 1 (decisions follow-ups `dc11c27e3`) the person's result holds the f60 entry twice and the driver's holds it once.
-- **Rows with a corpus case** (the census names the row each merged section took): row 1 in 10 replayed merges plus `f133-r1` and `f421-r1`; row 4 in 8; row 6 in `f421-r1`; row 8 (start of the log) in 8; row 9 in 8 plus `f40-r1`. 15 merges changed no section on both sides. Rows 2 (beyond two identical runs), 7 and row 8's end have none, so they refuse, as the gate says; the table above says so. The other rows refuse by definition. Rows 14 and 16 are the CLI's (text merge first, exit codes) and are tested in Phase 2 with `f133-r2` and `f421-r2`.
+- **Rows with a corpus case** (the census names the row each merged section took, on the code at the review round 2 head; the counts above are from that run): row 1 in 10 replayed merges plus `f133-r1` and `f421-r1`; row 4 in 8; row 6 in `f421-r1`; row 8 (start of the log) in 8; row 9 in 8 plus `f40-r1`. 15 merges changed no section on both sides. Rows 2 (beyond two identical runs), 7 and row 8's end have none, so they refuse, as the gate says; the table above says so. The other rows refuse by definition. Rows 14 and 16 are the CLI's (text merge first, exit codes) and are tested in Phase 2 with `f133-r2` and `f421-r2`.
 - **One rule fixed by the replay:** on a date tie, a new entry beside an entry the other side rewrote went below the rewrite, because the row 6 tie rule (B above A) was meant for two additions. A new entry now goes to the newer end of the log: above in newest-first, below in oldest-first. Test `row_9_a_new_entry_tied_with_a_rewrite_goes_to_the_newer_end` (red before the fix, green after). The replay moved from 31 to 34 equal.
 - **Implementation review, round 1:** approve-with-changes from implementation-review, lang:rust and unix. Applied:
   - An entry both sides added beside a rewrite is refused, never kept twice (`row_9_an_entry_both_sides_added_beside_a_rewrite_is_refused`).
   - Entry identity is a `Key` enum (`Link` or `Text`) with an occurrence number. `parse_body` numbers the occurrences, replacing the out-parameter. The hunks are named `a_hunk` and `b_hunk`. The census returns its text. Matches list every variant.
-  - The final newline is merged three ways, not added. A map with no common ancestor is refused. A section of more than 5,000 entries is refused. Tests cover each.
+  - The final newline is merged three ways, not added. A map with no common ancestor is refused. A section of more than 2,000 entries is refused (the largest in the corpus has 191). Tests cover each.
   - The `sections` module is `pub(crate)`. A test pins that a run indented four columns is not a fence.
   - The `work-programme-tickets` feature gains the repeated-`## Handoff` rule.
+- **Review round 2:** lang:rust and unix approve; implementation-review approve-with-changes. Applied: a lone new entry beside a rewrite at the end of a log of unknown direction merges as oldest-first again (only both-added entries refuse there), tested; occurrences are counted with a map; the entry limit is 2,000; the census labels any both-added entry with shared text as row 2 and still finds none. `dc11c27e3` is a row 4 merge (one side edits, the other adds), which is why the driver keeps f60 once.
 - **Kept, with a reason:**
   - Refusal reasons stay text (lang:rust#3). They are printed and journaled as written, and nothing branches on them; the doc comment says so.
   - The blank-line pick around entries stays (lang:rust#2). `parse_body` puts only blank lines there, so no text is dropped; it is renamed `pick_blank`.
