@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 branch: prog/fleet-orchestrator/t51-frontier-no-fetch-hangs-agents-many-nodes
 repos: [relais]
 ticket: relais:fleet-orchestrator/t51-frontier-no-fetch-hangs-agents-many-nodes
@@ -129,6 +129,14 @@ the frontier subprocess. The last two are follow-ups.
 ## Code review
 
 - relais: backend, lang:rust, unix, architect (tui left out: no new output format)
+
+## Implementation review
+
+- implementation-review: approve on the final tree; fixed: a real `Pass` in the frontier, demand and two-map tests.
+- backend, lang:rust: approve; fixed: `RunError` as Display, the stderr tail keeps its end, a cut pipe is named, a `holds-until:` on the cancel flag.
+- unix: approve; its Ctrl-C finding was deliberate: `pass_command` already ran probes in their own group, unchanged.
+- architect: approve; deliberate: the shared module for `run_bounded` waits for relais-modularise t36 (Resolution follow-up).
+- Verification: 50 drive tests pass, clippy clean; frontier from homelab 18 s (under 300 s), recorded in the Resolution.
 
 ## Full reviews (reference)
 
