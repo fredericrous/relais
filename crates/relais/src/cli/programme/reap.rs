@@ -396,9 +396,14 @@ fn print_report(all: &Reaped, format: Format) -> Result<(), CliError> {
 }
 
 #[cfg(test)]
-mod log_tests {
+mod tests {
     use super::*;
-    use greenlift_programme::programme::reap::{Entry, Verdict};
+    use std::collections::BTreeSet;
+    use std::path::Path;
+    use std::time::Duration;
+
+    use greenlift_core::procs::Ended;
+    use greenlift_programme::programme::reap::{Entry, Out, Runner, Verdict};
 
     fn scratch(name: &str) -> PathBuf {
         let path =
@@ -516,15 +521,6 @@ mod log_tests {
         let text = std::fs::read_to_string(orch.join("reap.log")).unwrap();
         assert!(text.ends_with("new\n"), "the record was appended anyway");
     }
-}
-
-mod tests {
-    use std::collections::BTreeSet;
-    use std::path::Path;
-    use std::time::Duration;
-
-    use greenlift_core::procs::Ended;
-    use greenlift_programme::programme::reap::{Entry, Out, Runner, Verdict};
 
     use super::{read_launches, skipped_map, ProbeFailure};
 
