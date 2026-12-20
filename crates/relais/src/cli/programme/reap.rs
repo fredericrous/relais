@@ -64,31 +64,71 @@ fn io_error(cause: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> CliEr
     }
 }
 
+/// Why the launches probe gave no answer. Its kept entries carry the gate.
+enum ProbeFailure {
+    /// The probe ran out of wall time; its stderr tail is kept for the line.
+    TimedOut(String),
+    Failed(CliError),
+}
+
+impl ProbeFailure {
+    fn gate(&self) -> &'static str {
+        match self {
+            Self::TimedOut(_) => "launches timed out",
+            Self::Failed(_) => "launches probe failed",
+        }
+    }
+
+    /// The stderr line the reap prints for this map.
+    fn line(&self, slug: &str) -> String {
+        match self {
+            Self::TimedOut(stderr) if stderr.is_empty() => format!("launches {slug} timed out"),
+            Self::TimedOut(stderr) => format!("launches {slug} timed out: {stderr}"),
+            Self::Failed(error) => error.to_string(),
+        }
+    }
+}
+
+/// The tickets with a session at work, from how `programme launches --json`
+/// ended. Pure, so each ending is testable without a process.
+fn read_launches(
+    slug: &str,
+    ended: greenlift_core::procs::Ended,
+    stdout: &str,
+    stderr: &str,
+) -> Result<BTreeSet<String>, ProbeFailure> {
+    if ended == greenlift_core::procs::Ended::TimedOut {
+        return Err(ProbeFailure::TimedOut(stderr.trim().to_string()));
+    }
+    if !ended.succeeded() {
+        return Err(ProbeFailure::Failed(io_error(format!(
+            "launches {slug} {}: {}",
+            ended.describe(),
+            stderr.trim()
+        ))));
+    }
+    let rows: Vec<greenlift_programme::programme::drive::LaunchRow> =
+        serde_json::from_str(stdout).map_err(|e| ProbeFailure::Failed(io_error(e)))?;
+    Ok(rows
+        .into_iter()
+        .filter(|row| !row.over())
+        .map(|row| row.ticket)
+        .collect())
+}
+
 /// Tickets with a session at work, from `programme launches --json`, run as
 /// this binary does for the drive's pass.
-fn running(slug: &str, dir: &Path) -> Result<BTreeSet<String>, CliError> {
-    let mut command = std::process::Command::new(std::env::current_exe().map_err(io_error)?);
+fn running(slug: &str, dir: &Path) -> Result<BTreeSet<String>, ProbeFailure> {
+    let exe = std::env::current_exe().map_err(|e| ProbeFailure::Failed(io_error(e)))?;
+    let mut command = std::process::Command::new(exe);
     command
         .args(["programme", "launches", slug, "--dir"])
         .arg(dir)
         .args(["--json", "--no-fetch"])
         .stdin(std::process::Stdio::null());
     let ended = greenlift_core::procs::run_with_timeout(command, LAUNCHES_WALL, None, None)
-        .map_err(|cause| io_error(format!("{cause:?}")))?;
-    if !ended.ended.succeeded() {
-        return Err(io_error(format!(
-            "launches {slug} {}: {}",
-            ended.ended.describe(),
-            ended.stderr.trim()
-        )));
-    }
-    let rows: Vec<greenlift_programme::programme::drive::LaunchRow> =
-        serde_json::from_str(&ended.stdout).map_err(io_error)?;
-    Ok(rows
-        .into_iter()
-        .filter(|row| !row.over())
-        .map(|row| row.ticket)
-        .collect())
+        .map_err(|cause| ProbeFailure::Failed(io_error(format!("{cause:?}"))))?;
+    read_launches(slug, ended.ended, &ended.stdout, &ended.stderr)
 }
 
 /// The `reap` subcommand: a bad `RELAIS_DISK_FLOOR_GIB` is a usage error.
@@ -165,8 +205,14 @@ pub(super) fn reap_collect(args: &ReapArgs<'_>) -> Result<(CliOutcome, Reaped), 
         }
         let at_work = match running(&slug, &dir) {
             Ok(rows) => rows,
-            Err(error) => {
-                eprintln!("relais: reap {slug}: {error}");
+            Err(probe) => {
+                // t50: a map the probe could not read is still reported, each
+                // closed worktree kept with its gate, never silently skipped.
+                eprintln!("relais: reap {slug}: {}", probe.line(&slug));
+                match reap::kept_unprobed(&programme.repo_dir, &slug, &closed, probe.gate()) {
+                    Ok(kept) => all.entries.extend(kept),
+                    Err(cause) => eprintln!("relais: reap {slug}: {cause}"),
+                }
                 failed = true;
                 continue;
             }
@@ -447,5 +493,46 @@ mod log_tests {
         );
         let text = std::fs::read_to_string(orch.join("reap.log")).unwrap();
         assert!(text.ends_with("new\n"), "the record was appended anyway");
+    }
+}
+
+mod tests {
+    use greenlift_core::procs::Ended;
+
+    use super::{read_launches, ProbeFailure};
+
+    #[test]
+    fn a_timeout_is_the_timed_out_gate_with_its_stderr_tail() {
+        let failure = read_launches("p", Ended::TimedOut, "", " slow \n").unwrap_err();
+        assert_eq!(failure.gate(), "launches timed out");
+        assert_eq!(failure.line("p"), "launches p timed out: slow");
+    }
+
+    #[test]
+    fn a_timeout_without_stderr_has_no_trailing_colon() {
+        let failure = read_launches("p", Ended::TimedOut, "", "").unwrap_err();
+        assert_eq!(failure.line("p"), "launches p timed out");
+    }
+
+    #[test]
+    fn a_non_zero_exit_is_the_probe_failed_gate_not_a_timeout() {
+        let failure = read_launches("p", Ended::Exited(1), "", "boom").unwrap_err();
+        assert!(matches!(failure, ProbeFailure::Failed(_)));
+        assert_eq!(failure.gate(), "launches probe failed");
+        assert!(failure.line("p").contains("boom"));
+    }
+
+    #[test]
+    fn an_unparsable_answer_is_the_probe_failed_gate() {
+        let failure = read_launches("p", Ended::Exited(0), "not json", "").unwrap_err();
+        assert_eq!(failure.gate(), "launches probe failed");
+    }
+
+    #[test]
+    fn an_empty_answer_is_no_ticket_at_work() {
+        let Ok(at_work) = read_launches("p", Ended::Exited(0), "[]", "") else {
+            panic!("an empty answer must read as no ticket at work");
+        };
+        assert!(at_work.is_empty());
     }
 }
