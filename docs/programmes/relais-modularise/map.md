@@ -115,6 +115,15 @@ met: the build time after a one-line edit, and the size of the largest file.
   greenspotter's `size` check with `holds-until:` waivers. No relais-only
   700-line check is added; 700 stays this programme's own target, checked
   by each split ticket.
+- cli/programme split (t36, PR #1253, 2026-12-20): every production file
+  under `cli/programme` is at most 700 non-blank lines (`launch.rs` exactly
+  700), by move-only cuts into 23 new children with visibility widened only
+  as far as sibling calls need; help and runtime output byte-identical. Filed
+  from its answer: lint findings on the moved code (follow-ups
+  [f289](../follow-ups/f289-lint-moved-programme-code.md)) and the stale
+  detached live checkout (follow-ups
+  [f291](../follow-ups/f291-live-checkout-detached-behind-main.md))
+  ([t36](t36-split-cli-programme-files.md)).
 
 ## Handoff
 
@@ -122,6 +131,8 @@ met: the build time after a one-line edit, and the size of the largest file.
 are t34 to t37; each launched session on 2026-12-17 ended with an error and no
 DONE or HELD line, so none did any work.
 
+- Since this handoff (fold, 2026-12-20): t36 closed by PR #1253, so the t36
+  entries below (open, re-arm, next) no longer apply.
 - Done since the last handoff: t38 closed: PR #1128 (clap mirror in the CLI)
   merged on 2026-12-19, so `greenlift-programme` no longer depends on `clap`.
   Its Windows failure came from `reclaim.rs` on main, fixed by 87bccd2f2
@@ -163,10 +174,9 @@ DONE or HELD line, so none did any work.
 - File splits past t26 and t27: 45 files were over 700 production lines
   (2026-12-11). t31 (the seats split, `coordinator/seats.rs`, 909, filed from
   t23) has since split it, so it is no longer one of them. Chart
-  the rest a few at a time, from a fresh count. The `programme` and
-  `cli/programme` files are charted:
-  [t35](t35-split-programme-crate-files.md) and
-  [t36](t36-split-cli-programme-files.md).
+  the rest a few at a time, from a fresh count. The `programme` crate files
+  are charted ([t35](t35-split-programme-crate-files.md)); `cli/programme`
+  is done ([t36](t36-split-cli-programme-files.md)).
 
 ## Out of scope
 
