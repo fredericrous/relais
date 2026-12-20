@@ -1,0 +1,18 @@
+greengate-provenance-v1
+commit f55f7815a2b5dfd28b35f928c05fd1c59e9563f1
+tree 261d1a5f9f86180e656915c481a05a851e80f3e4
+canon be38df4c223f630cb44a40dda7aa1cc195338d1f
+patch c23c44d071a03fa93a10f13eec61a2d2cb9224f0
+plan docs/plans/2026-12-18-programme-map-merge-driver.md 095e061ba6e2b87ac26749ab8843400415f356624e1e4ef5de5c216ecfeece81
+review reviewed aa2f67ea27f599c5edd9fd9c4ec3d4601335b26c2e036330103e49af6b6bf623
+code-review lang:rust reviewed aa2f67ea27f599c5edd9fd9c4ec3d4601335b26c2e036330103e49af6b6bf623
+code-review unix reviewed aa2f67ea27f599c5edd9fd9c4ec3d4601335b26c2e036330103e49af6b6bf623
+preview not-required
+producer greenbelay 6.35.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAIYr7QU774SyI3qX8ZP1aDH+VbobtX7SmPCBmHYlyh+
+coKOx59tUw7+PJ4YZzdiDab8WMIzNUDwMGrjpCmzwyDw==
+-----END SSH SIGNATURE-----
