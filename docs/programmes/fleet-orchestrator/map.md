@@ -63,13 +63,17 @@ ADR-0092's "starting a programme is the person's call".
 
 2026-12-20: t49 closed (the tick appends reap's report to
 `<state>/orchestrator/reap.log`, 256 KiB plus `reap.log.1`); t62 filed to
-read that log after a live tick. Open: t19, t47, t50, t51, t56 to t60, t62.
+read that log after a live tick. t50 closed (PR #1241, merged as 58027369).
+Filed from t50: t63 (one owner of the `prog/<slug>/` selection), t64 (an
+end-to-end reap test with a fake probe), t65 (cap the probe stderr tail; the
+plan's candidate-set wording), t66 (main's Windows check and the cli-probe
+gate for #1241 and #1248). Open: t19, t47, t51, t56 to t60, t62 to t66.
 
 2026-12-19, drained: nothing runs and nothing is ready. Closed since the
 previous handoff: t52, t53, t54, t61 (and t55). `relais programme launches`
 shows the ticket sessions' last outcomes.
 
-Closed: t01 to t10, t13, t16, t21, t23, t26 to t46, t48, t49, t52 to t55, t61.
+Closed: t01 to t10, t13, t16, t21, t23, t26 to t46, t48, t49, t50, t52 to t55, t61.
 Dropped (not reused): t11, t12, t14, t15, t17, t18, t20, t22, t24, t25. Once
 installed, the tick drives every approved or standing, unpaused programme;
 a model runs only per event (t27).
@@ -82,16 +86,15 @@ Held, with reasons:
   and the installed relais is 0.114.0, which holds both. Its last session
   held on "installed relais is 0.112.0", a stale hold; the next session
   updates that line first.
-- [t50](t50-reap-reports-skipped-launches-timeout.md),
-  [t51](t51-frontier-no-fetch-hangs-agents-many-nodes.md),
+- [t51](t51-frontier-no-fetch-hangs-agents-many-nodes.md),
   [t56](t56-cluster-seats-in-capacity.md),
   [t60](t60-pass-loads-the-map-once.md): afk, no blocker open, yet not
-  ready. Cause found: each one's last session (50 1b908071, 51 b318f27c,
-  56 56427bce, 60 d0aaf979) ended with no DONE or HELD line, the result an
-  error, so the drive treats them as failed attempts. Read one session's
-  transcript (`claude --resume <id>`) for the error, then relaunch; if all
-  four share it, it is one defect to file in follow-ups. (t49 had the same
-  error on c35e8e46 and closed on a relaunch.)
+  ready. Cause found: each one's last session (51 b318f27c, 56 56427bce,
+  60 d0aaf979) ended with no DONE or HELD line, the result an error, so the
+  drive treats them as failed attempts. Read one session's transcript
+  (`claude --resume <id>`) for the error, then relaunch; if all three share
+  it, it is one defect to file in follow-ups. (t49 had the same error on
+  c35e8e46 and closed on a relaunch; t50 had it on 1b908071 and closed too.)
 - [t62](t62-reap-log-read-after-live-tick.md): afk, waits until an
   installed relais holds PR #1240 and the hourly reap has run.
 - [t57](t57-relais-runs-inside-an-actor.md): hitl. The actor image's relais
@@ -107,11 +110,11 @@ Steps only the person can run:
 - Create the Discord `sessions` webhook, write its URL to
   `~/.config/relais/discord-sessions-webhook` (mode 600), relaunch t19.
 - Give or refuse t57's actor-image grant, then relaunch t57.
-- Look at the four errored sessions above and clear the failed attempts so
+- Look at the three errored sessions above and clear the failed attempts so
   the drive relaunches them.
 
-The programme stays `approved`, not `done`, until t19, t47, t50, t51,
-t56 to t60 and t62 close.
+The programme stays `approved`, not `done`, until t19, t47, t51, t56 to
+t60, t62 and t63 to t66 close.
 
 Spend: the daily ceiling was lifted by the person on 2026-12-08 and
 2026-12-09; t28 and t34 replace it with a graded budget once installed.
