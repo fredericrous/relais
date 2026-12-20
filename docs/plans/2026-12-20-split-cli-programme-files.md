@@ -95,7 +95,7 @@ production lines and the verification below passes. Before committing, the phase
 - [x] Phase 3 — `drive/main_red.rs`: move the `impl Pass` for the guard to `drive/main_red/guard.rs`: `crates/relais/src/cli/programme/drive/main_red.rs`, `crates/relais/src/cli/programme/drive/main_red/guard.rs`
 - [x] Phase 4 — `launch.rs`: move transcript, pulse and print_end to `launch/transcript.rs`, and the viewers to `launch/viewer.rs`: `crates/relais/src/cli/programme/launch.rs`, `crates/relais/src/cli/programme/launch/transcript.rs`, `crates/relais/src/cli/programme/launch/viewer.rs`
 - [x] Phase 5 — `launches.rs`: move wait_command, Waiter and WaitStop to `launches/wait.rs`: `crates/relais/src/cli/programme/launches.rs`, `crates/relais/src/cli/programme/launches/wait.rs`
-- [x] Phase 6 — `notify.rs`: (Curl stayed in `notify.rs`; see the Decision log) Notifier to `notify/notifier.rs`, the state files and digest gather to `notify/state.rs`: `crates/relais/src/cli/programme/notify.rs`, `crates/relais/src/cli/programme/notify/curl.rs`, `crates/relais/src/cli/programme/notify/notifier.rs`, `crates/relais/src/cli/programme/notify/state.rs`
+- [x] Phase 6 — `notify.rs`: (Curl stayed in `notify.rs`; see the Decision log) Notifier to `notify/notifier.rs`, the state files and digest gather to `notify/state.rs`: `crates/relais/src/cli/programme/notify.rs`, `crates/relais/src/cli/programme/notify/notifier.rs`, `crates/relais/src/cli/programme/notify/state.rs`
 - [x] Phase 7 — `watch.rs`: move Actor and its impl to `watch/actor.rs`: `crates/relais/src/cli/programme/watch.rs`, `crates/relais/src/cli/programme/watch/actor.rs`
 - [x] Phase 8 — `watch/roots.rs`: move resume, spawn, show and the candidates to `watch/roots/resume.rs`, start_runs and start_one to `watch/roots/runs.rs`: `crates/relais/src/cli/programme/watch/roots.rs`, `crates/relais/src/cli/programme/watch/roots/resume.rs`, `crates/relais/src/cli/programme/watch/roots/runs.rs`
 - [x] Phase 9 — Resolution: the ticket's Resolution lists every new file with its production line count: `docs/programmes/relais-modularise/t36-split-cli-programme-files.md`
@@ -133,11 +133,20 @@ Per phase, and again at the end:
 
 - 2026-12-20 — implementation: Phase 2 added `drive/pass.rs` (the pass entry and its helpers) and `drive/runs.rs` (event-run starts) because `drive/events.rs` alone would have been 703 lines.
 - 2026-12-20 — implementation: Phase 6 left `Curl` in `notify.rs` (405 lines after the cut), so `notify/curl.rs` was not made.
+- 2026-12-20 — implementation review: the `pub(in crate::cli::programme)` items of `launch/transcript.rs` and `launch/viewer.rs`, and the `pub(in crate::cli::programme::drive)` guard methods, are deliberate: `launches`, `watch/actor.rs`, `watch/roots/resume.rs`, `drive/read.rs` and `drive/steps.rs` are sibling modules that `pub(super)` cannot reach. The reworded `holds-until` markers (`check.rs`, `next.rs`, `render.rs`, `session.rs`, `take.rs`, `watch.rs`) each name the one split they wait for, which is done; their wording follows the remaining code, not the old file-level ceiling.
 - 2026-12-20 — implementation: Phases 1 and 2 landed as one commit each, not one per child module; the later phases follow the plan. `check-move-only.py` reads phases 1-2 as not move-only because their children add `use` lines and widen visibility; the file-level `holds-until` notes of `programme.rs` and `drive.rs` were dropped, the split they waited for being done.
 
 ## Outcome
 
 Phases 1-9 landed as nine phase commits plus fix commits on one PR; every production file under `cli/programme` is at most 700 non-blank lines (launch.rs exactly 700). Two extra `drive` children (`pass.rs`, `runs.rs`) were needed. `Curl` stayed in `notify.rs` (405 lines), so `notify/curl.rs` was not cut. Observed: help of every `programme` subcommand and the runtime output of `list --json`, `check` on a bad ticket and `next` with nothing to do are byte-identical between a build of origin/main and this branch (stdout, stderr, exit code). Observed too: the sorted test list (4533 tests) of the merge base and of this branch differs in 5 module paths only (five tests now under `cli::programme::render::tests`). Move-only evidence is `scripts/check-move-only.py` (phases 3-8 pass; 1-2 add `use` lines and widen visibility). Decision log: `drive/pass.rs` and `drive/runs.rs` were added to Phase 2, and `notify/curl.rs` dropped from Phase 6 (see above). See the ticket Resolution.
+
+Checks on the final tree, rebased onto origin/main (45eedd6cc adds the unix-only gate on the bounded-run test, which failed on Windows before the rebase): `cargo fmt --all -- --check` exit 0; `scripts/check-child-cycles.py crates/relais/src/cli` exit 0; the non-blank count before each file's trailing `#[cfg(test)]` is at most 700 for every file under `cli/programme`. The test run for `cli::programme` and the clippy run are recorded in the ticket Resolution with their exit codes.
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes. Fixed: unrecorded fmt, cycle and size checks (Outcome); Phase 6 `curl.rs` path struck. Deliberate: widened visibility, reworded deferral markers, `use`/`mod` order in `drive.rs`. 116,616 tokens, 435 s.
+- code-review-backend (sonnet): approve-with-changes. Deliberate: widened visibility (sibling callers named in the Decision log), reworded markers. 63,505 tokens, 80 s.
+- code-review-language (sonnet): approve. Deliberate: `use` and `mod` lines interleaved in `drive.rs` kept as moved; visibility as above. 43,624 tokens, 45 s.
 
 ## Full reviews (reference)
 
