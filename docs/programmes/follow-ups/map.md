@@ -379,6 +379,14 @@ ticket here until it is resolved or moved into a programme of its own.
   gates hold, and each removal appends `worktree_removed` to `events.jsonl`. Filed
   from its answer: `docs/fold-*` and squash-merged folds as f277, three missing
   tests as f278, `remove_lossless` at 101 lines as f279.
+- [f209](f209-dirty-worktree-at-end-is-held.md) (2026-12-20, closed, #1234): a
+  worktree whose session ended holding only junk (`__pycache__`, `.venv`, watchman
+  cookies, an untracked `AGENTS.md`) is cleaned and handed to f207's removal; one
+  with any other edit is kept and held as `HELD dirty worktree <path>: <n> files`,
+  and the drive appends `ticket_held` to `events.jsonl` once per session so the
+  notifier pages once, apart from the day's model-run hold. Filed from its answer:
+  a drive-level test of the `dirty-held` marker as f281, the `field` closure
+  rename in `drift_page` as f282.
 
 ## Handoff
 
