@@ -48,7 +48,7 @@ impl Transcript {
 
 /// The waiting launch's beat: reads the heartbeat and rewrites the record
 /// with it, pid and start token kept. A failed write warns once.
-pub(in crate::cli::programme) struct Pulse {
+pub(super) struct Pulse {
     record: LaunchRecord,
     pub(super) transcript: Transcript,
     /// The failed-write warnings printed: at most one.
@@ -108,7 +108,7 @@ pub(in crate::cli::programme) struct WaitStats {
 
 /// A `programme wait`'s verdict on an ended session, as the contract's
 /// exits: a HELD report is bad (10), a session with no report is blocked (11).
-pub(in crate::cli::programme) fn wait_outcome(ending: &session::SessionResult) -> CliOutcome {
+pub(super) fn wait_outcome(ending: &session::SessionResult) -> CliOutcome {
     match &ending.report {
         Some(report) if report.kind == session::ReportKind::Held => CliOutcome::WaitBad,
         Some(_) => CliOutcome::Accepted,

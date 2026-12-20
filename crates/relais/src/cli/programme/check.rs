@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use super::{print_stdout, programme_error, Fetch, Format};
 
+// holds-until: 2027-03-01 — the programme command surface is split into a module per command once the fleet-orchestrator tickets settle
 pub(crate) fn check_command(
     dir: &Path,
     format: Format,
@@ -299,5 +300,3 @@ fn ref_tag(source: &Source) -> String {
         Source::Ref(rev) => format!("({rev}) "),
     }
 }
-
-// holds-until: 2027-03-01 — the programme command surface is split into a module per command once the fleet-orchestrator tickets settle

@@ -479,8 +479,6 @@ fn fit_line(head: &str, text: &str) -> String {
     format!("{kept}...")
 }
 
-// holds-until: 2027-03-01 — the programme command surface is split into a module per command once the fleet-orchestrator tickets settle
-
 #[cfg(test)]
 mod tests {
     use chrono::NaiveDate;

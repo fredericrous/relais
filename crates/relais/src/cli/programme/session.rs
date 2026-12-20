@@ -429,5 +429,3 @@ pub(crate) fn release_command(
         }
     }
 }
-
-// holds-until: 2027-03-01 — the programme command surface is split into a module per command once the fleet-orchestrator tickets settle

@@ -6,7 +6,7 @@ use greenlift_programme::programme::launch::Launch;
 use std::path::Path;
 
 /// The session whose viewer pane is opened.
-pub(in crate::cli::programme) struct Viewed<'a> {
+pub(super) struct Viewed<'a> {
     pub(super) repo: &'a str,
     pub(super) slug: &'a str,
     pub(super) ticket: &'a str,
@@ -32,7 +32,7 @@ impl<'a> Viewed<'a> {
 /// Puts the session's viewer pane in herdr (fleet-orchestrator t35). herdr
 /// is never on the launch's path: a failure is one line in the watch log,
 /// once per tick, and the launch goes on.
-pub(in crate::cli::programme) fn open_viewer(viewed: &Viewed<'_>, launches: &Path) {
+pub(super) fn open_viewer(viewed: &Viewed<'_>, launches: &Path) {
     open_viewer_with(
         greenlift_programme::programme::herdr::Cli::from_environment(),
         viewed,
@@ -40,7 +40,7 @@ pub(in crate::cli::programme) fn open_viewer(viewed: &Viewed<'_>, launches: &Pat
     );
 }
 
-pub(in crate::cli::programme) fn open_viewer_with(
+pub(super) fn open_viewer_with(
     cli: Option<greenlift_programme::programme::herdr::Cli>,
     viewed: &Viewed<'_>,
     launches: &Path,
@@ -81,7 +81,7 @@ pub(in crate::cli::programme) fn open_viewer_with(
 
 /// The tab of the sessions the watcher resumes: global, since a driver
 /// spans programmes (fleet-orchestrator t40).
-pub(in crate::cli::programme) const RESUMED_TAB: &str = "sessions";
+pub(super) const RESUMED_TAB: &str = "sessions";
 
 /// What kind of session the watcher resumed.
 #[derive(Clone, Copy)]
@@ -119,7 +119,7 @@ pub(in crate::cli::programme) fn open_resumed_viewer(view: &ResumedView<'_>, wat
 }
 
 /// `driver abcd1234`: the role and the session's first eight characters.
-pub(in crate::cli::programme) fn resumed_label(role: ResumedRole, session: &str) -> String {
+pub(super) fn resumed_label(role: ResumedRole, session: &str) -> String {
     let short: String = session.chars().take(8).collect();
     format!("{} {short}", role.as_str())
 }

@@ -13,6 +13,7 @@ use super::claim_cli::{
 };
 use super::now_unix;
 
+// holds-until: 2027-03-01 — the programme command surface is split into a module per command once the fleet-orchestrator tickets settle
 pub(crate) fn claim_command(
     slug: &str,
     id: &str,

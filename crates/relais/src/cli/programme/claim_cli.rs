@@ -374,5 +374,3 @@ pub(super) fn claim_target_read(
         source: found.source,
     })
 }
-
-// holds-until: 2027-03-01 — the programme command surface is split into a module per command once the fleet-orchestrator tickets settle
