@@ -131,6 +131,8 @@ met: the build time after a one-line edit, and the size of the largest file.
 are t34 to t37; each launched session on 2026-12-17 ended with an error and no
 DONE or HELD line, so none did any work.
 
+- Since this handoff (fold, 2026-12-20): t36 closed by PR #1253, so the t36
+  entries below (open, re-arm, next) no longer apply.
 - Done since the last handoff: t38 closed: PR #1128 (clap mirror in the CLI)
   merged on 2026-12-19, so `greenlift-programme` no longer depends on `clap`.
   Its Windows failure came from `reclaim.rs` on main, fixed by 87bccd2f2
