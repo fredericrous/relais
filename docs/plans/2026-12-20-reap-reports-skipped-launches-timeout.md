@@ -97,6 +97,7 @@ dry/real equality are untested.
 ## Implementation review
 - Round 1 (tree `01ee3c40d5dc`): implementation-review (opus) approve-with-changes; backend, rust and unix (sonnet) approve-with-changes. The blocking runner finding is fixed; the reap_with test gap is fixed with `skipped_map` tests.
 - Delta (tree `998430a762882418360591008c5b4bb64a64bf4a5bb86fd8a691acfcddfea362`): backend, rust and unix approve; implementation-review approve-with-changes on plan text only, fixed in this commit.
+- Rebase onto origin/main (two main commits to reap.rs: hold an ended dirty worktree; widen junk for lossless only), tree `b0e84ee05a3c`: implementation-review (opus) approve, no findings; backend approve (low: a doc comment that the kept report is a snapshot); rust approve-with-changes (low: `owned_by` is a third copy of the `prog/<slug>/` selection in give_back.rs and lossless.rs, a follow-up); unix approve-with-changes, which read the main checkout by mistake, so its "not in the tree" finding does not apply, and its exit-path question is covered by the unchanged `failed` branch.
 - Kept deliberately: the unbounded timeout stderr (the old code was the same); the `String` error of the existing `Runner` trait; the empty-string tail of `TimedOut`, read only for display.
 
 <!-- panel: repos=relais adds=lang:rust reviewers=backend,language,tui,unix,codex body-sha=2786b3bae9e4 -->
