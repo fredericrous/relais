@@ -5729,6 +5729,9 @@ mod tests {
         );
     }
 
+    // `/bin/sh` exists only on Unix: on Windows the spawn fails with
+    // "The system cannot find the path specified".
+    #[cfg(unix)]
     #[test]
     fn a_bounded_run_keeps_the_exit_code_the_output_and_the_pass_proof() {
         let command = pass_command(
