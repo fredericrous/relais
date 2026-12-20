@@ -313,11 +313,13 @@ branch.
   - An integration test drives a real `git rebase` in a scratch repository
     with the configured command, for a merged case, a refused case and a
     missing binary.
-- [ ] **Phase 3: the install.**
-  - Files: `crates/relais/src/cli/install.rs`,
-    `crates/greenlift-programme/src/programme/claim.rs`,
-    `crates/greenlift-programme/src/programme/drive.rs`,
-    `crates/relais/src/cli/doctor.rs`, `.gitattributes`.
+- [x] **Phase 3: the install.** Done 2026-12-20; record under Phase 3 record below.
+  - Files: `crates/relais/src/cli/install.rs` and `install/git.rs`,
+    `crates/greenlift-programme/src/programme/merge_driver.rs` (the pure and
+    git-shell parts), `crates/relais/src/cli/programme/claim_cli.rs`,
+    `drive/start.rs` and `take.rs` (where `claim` and the pass run, not the
+    library `claim.rs` and `drive.rs`), `crates/relais/src/cli/doctor.rs`,
+    `programme/check.rs`, `.gitattributes`.
   - `relais install --git [--write]`, the self-healing write in `claim` and
     the drive pass, the `doctor` line and the `programme check` note.
   - 20 parallel `claim` runs on one clone: all exit 0, one value written.
@@ -451,8 +453,10 @@ Say a number to reopen.
   probed. Of the wrapper line, only the missing-binary path was probed.
 - Rebases leave no merge commit, so the historical replay covers only the
   90 merge commits that touched a map, not the rebases that stopped.
-- The self-healing config write from `claim` and the drive pass was not
-  probed, including parallel launches racing on `.git/config.lock`.
+- The self-healing write from `claim` is tested, including 20 parallel
+  claims racing on `.git/config.lock` (Phase 3). The drive pass's call before
+  a ticket launch (`drive/start.rs`) is the same function and has no test of
+  its own.
 
 ## Full reviews (reference)
 
@@ -469,3 +473,13 @@ Say a number to reopen.
 - **Run:** relais run-6630cd2d7c94b-31d6 wrote the candidate; both verifications ended `budget_exhausted` queued behind host slots, so the candidate patch was applied by hand and the checks above run directly.
 - **Implementation review, round 1:** implementation-review, lang:rust and unix approve-with-changes. Fixed: exit 70 is a `CliOutcome::DriverFailed` in the one exit table (README and module table too), no `process::exit`; the stream readers return their `io::Result` and a lost thread is an error; `drain` is generic; weak names renamed; the refusal's last line names rebase, merge and cherry-pick; the hold seam is compiled in debug builds only; `%L` is clamped to 1000; a leftover temp file after a signal is documented in the module header.
 - **Kept, `deliberate`:** `String` errors (lang:rust#1) stay, as in Phase 1: reasons are printed and journalled as written and nothing branches on them. `Option` arguments (lang:rust#5) stay: they mirror git's optional positionals and are defaulted once in `run`. A feature delta for `work-programme-tickets` (the review's drift line) is Phase 3's, with the install.
+
+### Phase 3 record (2026-12-20)
+
+- **Built:** `programme/merge_driver.rs` in `greenlift-programme` holds the pure text calculations (driver command, attribute reading and adding, driver state, git version) and the git shell (read, write with `config.lock` retry, heal). `relais install --git [--write]` (`cli/install/git.rs`), the heal in `programme claim` and before each ticket launch of the drive pass, the `merge_driver` doctor finding and the `programme check` note use it. The heal runs from the CLI commands, which is where `claim` and the pass live.
+- **Checks:** `cargo test -p relais --test programme_merge_install` 9 of 9 (preview, write, idempotence, stale rewrite, `merge=text` opt-out, path with a space, 20 parallel claims, doctor words, check note); `cargo test -p greenlift-programme --lib merge_driver`; fmt and clippy clean. The release note is `changes/programme-map-merge-driver.md`; `features/work-programme-tickets.md` carries the Phase 2 and 3 deltas.
+- **Implementation review, round 1:** implementation-review, lang:rust and unix approve-with-changes. Fixed: a failed `current_exe` warns with the fix command; the doctor fix match lists its arms, and a present driver with no attributes line is a `Warn`; `merge`, `-merge` and `!merge` are opt-outs the install keeps (tested); `.gitattributes` is written by temp file and rename; `programme check` notes nothing outside a git work tree; the test struct is `Scratch`; the plan's Files list and "Not verified yet" match the code.
+- **Kept, `deliberate`:** heal rewrites a key whose path differs (unix#5): the plan says a stale path is rewritten and doctor shows the other. Attributes are read from the root `.gitattributes` only (unix#4): the plan's install writes there and reads there. `GitFailure` stays a string-detail struct (lang:rust#2, #3), `Option` from `work_tree_root`, and `git` run directly in doctor (lang:rust#4): reasons are printed as written and nothing branches on them, as in Phases 1 and 2. `eprintln!` stays (lang:rust#6). `install --git` outside a repository stays a usage error (unix#2). `git config` retries on any failure (lang:rust#7): at most about 280 ms, and the second read tells a lost race from a real failure.
+- **Delta round:** lang:rust and unix approve; implementation-review approve-with-changes, applied: the `remove_file` discard states its reason, a metadata error other than not-found is passed on, and an opt-out is shown as written (`-merge`, not `merge=-merge`). The temp name `.gitattributes.relais-tmp` stays fixed (optional, both reviewers): a rename within one directory, and both runs would write the same text. Drift: `set-up-relais` gains no delta here, `install --git` is owned by `work-programme-tickets`.
+- **Confirming Delta:** implementation-review approve on tree `4a00252ec322`; all three round-1 delta findings resolved. Checks on the final code: `cargo test -p relais --test programme_merge_install` and `programme_cli` pass, `cargo test -p greenlift-programme --lib merge_driver` passes, clippy and fmt clean; the full workspace run's one failure (`ipc::tests::a_missing_endpoint…`, a socket test under load 30+) passes alone and is untouched by this change.
+- **Run:** relais run-66311a2e22b0c-30ac wrote the candidate after a scope widening; both verifications ended `budget_exhausted` behind host slots, so the patch was applied by hand and the checks run directly. Phase 4 remains: the plan stays `open`.

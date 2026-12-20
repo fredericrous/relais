@@ -23,6 +23,7 @@ pub mod leftovers;
 pub mod load;
 pub mod main_ci;
 pub mod map_merge;
+pub mod merge_driver;
 pub mod model;
 pub mod notify;
 pub mod orchestrator;

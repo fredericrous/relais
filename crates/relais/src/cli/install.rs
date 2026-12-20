@@ -1,5 +1,7 @@
 //! `relais install` and `relais uninstall`: what they plan, apply and print.
 
+mod git;
+
 use super::ctx::hook_admission_settings_from;
 use super::ctx::open_ledger;
 use super::ctx::out_line;
@@ -480,6 +482,7 @@ pub(crate) fn print_unrenderable(verb: &str, reason: &str, paste_block: &str) ->
 /// own flags (the watcher's job is always the user's).
 pub(crate) struct InstallArgs {
     pub(crate) claude: bool,
+    pub(crate) git: bool,
     pub(crate) watcher: bool,
     pub(crate) write: bool,
     pub(crate) user: bool,
@@ -498,12 +501,15 @@ impl InstallArgs {
 /// `relais install` with its targets: the Claude integration, the watcher's
 /// job, or both.
 pub(crate) fn install_targets(args: &InstallArgs) -> Result<CliOutcome, CliError> {
-    if !args.claude && !args.watcher {
+    if !args.claude && !args.watcher && !args.git {
         return Err(CliError::Usage {
-            detail: "install: name what to install (--claude, --watcher)".into(),
+            detail: "install: name what to install (--claude, --watcher, --git)".into(),
         });
     }
     let mut outcome = CliOutcome::Accepted;
+    if args.git {
+        outcome = worse_outcome(outcome, git::install_git_command(args.mode())?);
+    }
     if args.claude {
         outcome = worse_outcome(
             outcome,

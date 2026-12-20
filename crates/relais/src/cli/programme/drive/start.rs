@@ -243,6 +243,7 @@ impl Pass<'_> {
     }
 
     fn start_one(&mut self, id: &str) -> Result<(), CliError> {
+        super::super::claim_cli::heal_merge_driver(std::path::Path::new(&self.dir_arg));
         let claimed = self.run(
             &["programme", "claim"],
             &[

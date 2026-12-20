@@ -426,6 +426,10 @@ pub(crate) enum Command {
         /// Install the relais Claude Code plugin (the run tools, the pane, the `/relais` skill and the agents it dispatches) and the advisory agents and skills
         #[arg(long = "claude")]
         claude: bool,
+        /// Install the programme-map merge driver in this clone's git config
+        /// and its line in the work tree's .gitattributes; preview-first
+        #[arg(long)]
+        git: bool,
         /// Install the launchd job (macOS) that runs `relais programme
         /// watch --all --end-dead --resume` every 60 s: it frees dead ticket
         /// sessions' claims and resumes a dead driver
@@ -2459,12 +2463,14 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
         }),
         Command::Install {
             claude,
+            git,
             watcher,
             hooks,
             write,
             user,
         } => install_targets(&InstallArgs {
             claude,
+            git,
             watcher,
             write,
             user,
@@ -2478,6 +2484,7 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
             user,
         } => uninstall_targets(&InstallArgs {
             claude,
+            git: false,
             watcher,
             write,
             user,

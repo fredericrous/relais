@@ -42,6 +42,26 @@ pub(super) fn claim_io(error: claim::ClaimError) -> CliError {
     }
 }
 
+/// The self-healing write of the merge driver's config, run before a claim
+/// or a launch: silent when nothing changed, one stderr line when it wrote
+/// or could not. It never changes the caller's exit code.
+pub(super) fn heal_merge_driver(dir: &Path) {
+    let relais = match std::env::current_exe() {
+        Ok(path) => path,
+        Err(error) => {
+            eprintln!(
+                "relais: warning: could not locate this binary to set the programme-map merge driver ({error}); run: {}",
+                greenlift_programme::programme::merge_driver::FIX_COMMAND
+            );
+            return;
+        }
+    };
+    let outcome = greenlift_programme::programme::merge_driver::heal(dir, &relais);
+    if let Some(line) = greenlift_programme::programme::merge_driver::heal_line(&outcome) {
+        eprintln!("{line}");
+    }
+}
+
 /// A claim failure as the command's outcome: a lock that stayed held is
 /// exit 1 with the retry command on stderr; anything else is an error.
 pub(super) fn claim_outcome(error: claim::ClaimError, retry: &str) -> Result<CliOutcome, CliError> {

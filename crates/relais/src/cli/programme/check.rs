@@ -85,6 +85,7 @@ pub(crate) fn check_command(
             warning.message
         );
     }
+    note_missing_attributes(&found.checkout);
     if format == Format::Json {
         let rows = |found: &[greenlift_programme::programme::model::Problem]| -> Vec<Value> {
             found
@@ -112,6 +113,26 @@ pub(crate) fn check_command(
     } else {
         CliOutcome::InvalidInput
     })
+}
+
+/// The stderr note, once per run, for a repository whose maps have no
+/// `merge=` line in `.gitattributes`. An explicit other `merge=` value (the
+/// `merge=text` opt-out) is a choice and gets no note. Not a problem: the
+/// exit code is the caller's.
+fn note_missing_attributes(checkout: &Path) {
+    use greenlift_programme::programme::merge_driver as driver;
+    // Outside a git work tree a rebase cannot happen: no note.
+    let Some(root) = driver::work_tree_root(checkout) else {
+        return;
+    };
+    if driver::attribute_in(&root) == driver::Attribute::Absent {
+        eprintln!(
+            "relais: note: {} has no `{}` line in .gitattributes, so a rebase conflict on a map is not merged by the programme-map driver; run: {}",
+            root.display(),
+            driver::ATTRIBUTES_LINE,
+            driver::FIX_COMMAND
+        );
+    }
 }
 
 /// The directory `list` searches when `--root` is not given: the parent of
