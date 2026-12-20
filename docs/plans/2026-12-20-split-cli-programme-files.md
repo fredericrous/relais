@@ -135,6 +135,7 @@ Per phase, and again at the end:
 - 2026-12-20 — implementation: Phase 6 left `Curl` in `notify.rs` (405 lines after the cut), so `notify/curl.rs` was not made.
 - 2026-12-20 — implementation review: the `pub(in crate::cli::programme)` items of `launch/transcript.rs` and `launch/viewer.rs`, and the `pub(in crate::cli::programme::drive)` guard methods, are deliberate: `launches`, `watch/actor.rs`, `watch/roots/resume.rs`, `drive/read.rs` and `drive/steps.rs` are sibling modules that `pub(super)` cannot reach. The reworded `holds-until` markers (`check.rs`, `next.rs`, `render.rs`, `session.rs`, `take.rs`, `watch.rs`) each name the one split they wait for, which is done; their wording follows the remaining code, not the old file-level ceiling.
 - 2026-12-20 — implementation: Phases 1 and 2 landed as one commit each, not one per child module; the later phases follow the plan. `check-move-only.py` reads phases 1-2 as not move-only because their children add `use` lines and widen visibility; the file-level `holds-until` notes of `programme.rs` and `drive.rs` were dropped, the split they waited for being done.
+- 2026-12-20 — fold of t36: the body no longer matches the panel's `body-sha` (`f1b7a6a22456`); branch commits before the Outcome edits changed the reviewed body (phase checkboxes, the Phase 1-2 and Phase 6 deviations, recorded above). Accepted unreviewed, no re-review: the plan is `done`, its PR #1253 merged, and the changes record what landed rather than new work. decided-by: agent (ADR-0080).
 
 ## Outcome
 

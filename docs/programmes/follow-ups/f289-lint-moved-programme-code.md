@@ -14,9 +14,15 @@ final answer (PR #1253). The split moved code unchanged from `origin/main`,
 and a lint pass over the moved files finds:
 
 - `&mut` output parameters in `drive/eligible.rs`, `drive/pass.rs`,
-  `drive/tick.rs` and `watch/roots/runs.rs`;
-- the name `value` in `drive/tick.rs`;
+  `drive/tick.rs`, `drive/steps.rs` and `watch/roots/runs.rs`;
+- the name `value` in `drive/tick.rs`, and the `let value` placeholders and
+  `par_map` names in `watch/roots.rs`;
+- the `partial: bool` parameter in `next.rs`;
 - `let _ = queued()` in `launch/viewer.rs`.
+
+t36's implementation review counted 40 candidate lines and ruled each one
+unchanged from main (the fold of t36 added the `drive/steps.rs`, `next.rs` and
+`watch/roots.rs` items).
 
 Can each be fixed without changing behaviour?
 
