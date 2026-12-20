@@ -1,0 +1,18 @@
+greengate-provenance-v1
+commit adddecdba77e62fbd06a3ae5adf505d580cb9855
+tree 5063b2627a39fb04b879483ea152e5d797b787cb
+canon 95ebeae5f5baae3d12861eaf7644a0ff5a7bebc2
+patch 8e8280a869cec4f1a4cc4455f12ad72e0c5ebf3a
+plan docs/plans/2026-12-20-tick-writes-reap-report-to-log.md 1ff423d76abdc9889e42482a98eaf21a4483c39e3875f6fd46dd0d80c18a104a
+review reviewed c292547ed58b42a35d7a3efaca67c3bc894a29e261df5b30b02c0a9b2bba7d39
+code-review backend reviewed c292547ed58b42a35d7a3efaca67c3bc894a29e261df5b30b02c0a9b2bba7d39
+code-review lang:rust reviewed c292547ed58b42a35d7a3efaca67c3bc894a29e261df5b30b02c0a9b2bba7d39
+preview not-required
+producer greenbelay 6.35.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAkXhyMHqJcOW19EtrqhvmcGrfS2i680oFdt3ozD1QJB
+XsA40Nd6fZnWITiPVKIe2jZpNPc8a/deRb4Nu/0kPrBw==
+-----END SSH SIGNATURE-----
