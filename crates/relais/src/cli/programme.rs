@@ -21,6 +21,7 @@ mod holders;
 mod launch;
 mod launches;
 mod list;
+mod merge_map;
 mod next_id;
 mod notify;
 mod reap;
@@ -35,6 +36,7 @@ pub(crate) use follow::{close_pane_command, follow_command, follow_resumed_comma
 pub(crate) use graph::{graph_command, GraphArgs};
 pub(crate) use holders::holders_command;
 pub(crate) use launch::{launch_command, LaunchArgs};
+pub(crate) use merge_map::{merge_map_command, MergeMapArgs};
 pub(crate) use next_id::next_id_command;
 pub(crate) use notify::{notify_command, Caller, NotifyArgs};
 pub(crate) use reap::{reap_command, ReapArgs};
