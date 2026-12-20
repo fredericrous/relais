@@ -93,5 +93,7 @@ No change to the stall rule or the coordinator queue. No cap on the overrun is a
 - implementation-review (opus): approve-with-changes, then approve on the delta; the Some(Total) test, decision-text test, field comment and tick-lateness doc were fixed.
 - code-review backend: approve-with-changes, then approve; decision-text test added; showing the extension in the `budget_exhausted (total)` detail is a filed follow-up (deliberate: out of the ticket's scope).
 - code-review lang:rust: approve; assertion message now states its arithmetic.
+- code-review lang:rust (rebased tree): approve-with-changes; `overrun_reason` visibility and a repeated `as_secs()`, and a doc-comment paragraph break: deliberate: style, no behaviour change, no further round.
+- code-review backend (rebased tree): approve; `budgets.rs` has no owning feature: filed as a follow-up.
 
 <!-- panel: repos=relais adds= reviewers=architect,backend,lang:rust,po,tui,unix body-sha=222b49802db6 -->
