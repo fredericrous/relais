@@ -133,7 +133,7 @@ Per phase, and again at the end:
 
 ## Outcome
 
-Phases 1-9 landed as nine commits on one PR; every production file under `cli/programme` is at most 700 non-blank lines (launch.rs exactly 700). Two extra `drive` children (`pass.rs`, `runs.rs`) were needed. See the ticket Resolution.
+Phases 1-9 landed as nine commits on one PR; every production file under `cli/programme` is at most 700 non-blank lines (launch.rs exactly 700). Two extra `drive` children (`pass.rs`, `runs.rs`) were needed. `Curl` stayed in `notify.rs` (405 lines), so `notify/curl.rs` was not cut. Not run: the baseline byte diff of help and runtime output and the sorted `-- --list` diff (no origin/main binary was built); help rests on no clap definition living under `cli/programme`, and test names were compared by source. Move-only evidence is `scripts/check-move-only.py` (phases 3-8 pass; 1-2 add `use` lines and widen visibility). See the ticket Resolution.
 
 ## Full reviews (reference)
 
