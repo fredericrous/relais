@@ -1,0 +1,18 @@
+greengate-provenance-v1
+commit 1e20eee0fe8b6d8d545f0c7c23b54dac901fc12e
+tree 6a1c99efa7c9ef59a764a666d4721c025e8ea159
+canon 4db2000d8fddbd2e60d0efc6fc81345ab68b56b6
+patch 575afd06e6ef6f1b6bbc66bfd429279135d9d089
+plan docs/plans/2026-12-19-host-slot-overrun-outside-total.md 944313cb87bd9d2d4a3a032b66dd992a1c4adc8bb988a2c3cd2b24d67095493a
+review by-patch d9db8472069dee04cfc3e2ca5c3b350eb03845de2a0173943be5eca2a0f131bb
+code-review backend by-patch d9db8472069dee04cfc3e2ca5c3b350eb03845de2a0173943be5eca2a0f131bb
+code-review lang:rust by-patch d9db8472069dee04cfc3e2ca5c3b350eb03845de2a0173943be5eca2a0f131bb
+preview not-required
+producer greenbelay 6.35.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAs+Iu2+ffOGz+8arNEW4ltF4SbvmLGJFQ+GXyxQP6CQ
+Xejtv1EIjbb3llb/O5Uk76LIZiwcqLfHlo7gLNKLnrDA==
+-----END SSH SIGNATURE-----
