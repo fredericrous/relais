@@ -52,16 +52,7 @@ pub fn merge(base: &[u8], a: &[u8], b: &[u8]) -> MapMerge {
         return refuse("line endings differ");
     }
     let eol = if crlf(a) { "\r\n" } else { "\n" };
-    // Whether the result ends with a line terminator, merged three ways
-    // like any other change: the side that changed it wins.
-    let final_eol = {
-        let ends = |text: &str| text.ends_with('\n');
-        if ends(a) == ends(base) {
-            ends(b)
-        } else {
-            ends(a)
-        }
-    };
+    let final_eol = final_eol(base, a, b);
     let (base, a, b) = (ended(base, eol), ended(a, eol), ended(b, eol));
     let (base_cut, a_cut, b_cut) = (cut(&base), cut(&a), cut(&b));
     let mut repeated = Vec::new();
@@ -165,6 +156,17 @@ pub(crate) fn heading_guard(text: &str) -> Vec<String> {
         furthest = furthest.max(position);
     }
     reasons
+}
+
+/// Whether the result ends with a line terminator, merged three ways like
+/// any other change: the side that changed it wins.
+fn final_eol(base: &str, a: &str, b: &str) -> bool {
+    let ends = |text: &str| text.ends_with('\n');
+    if ends(a) == ends(base) {
+        ends(b)
+    } else {
+        ends(a)
+    }
 }
 
 fn refuse(reason: &str) -> MapMerge {
