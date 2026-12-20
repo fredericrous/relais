@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use greenlift_programme::programme::budget;
 use greenlift_programme::programme::bumps::{Bumps, TicketRef};
@@ -129,6 +130,80 @@ struct CapacityAnswer {
 /// binary; a test stands a fake in.
 pub(crate) trait Relais {
     fn run(&self, args: &[String]) -> std::io::Result<Ran>;
+
+    /// One of the pass's read probes, ended at `wall` (t51): a probe that
+    /// hangs fails its map's pass instead of holding the whole tick. A probe
+    /// that reaches its wall is an `ErrorKind::TimedOut` error, which
+    /// `Pass::ask` names; a fake answers as `run` does.
+    fn probe(&self, args: &[String], _wall: Duration) -> std::io::Result<Ran> {
+        self.run(args)
+    }
+}
+
+/// How long one read probe of a pass (`launches`, `frontier`, `capacity`)
+/// may run. agents-many-nodes' frontier takes 18 s at a load average of 840
+/// (2026-12-20); on 0.112.0 it ran over 75 minutes and held the tick (t51).
+/// Longer than reap's `LAUNCHES_WALL` (120 s): that probe is one of many
+/// across every map of a reap, this one gates a whole map's pass.
+const PROBE_WALL: Duration = Duration::from_secs(300);
+
+/// Runs `command` to its end or to `wall`, whichever comes first; the
+/// child's process group is killed at the wall (and after a normal exit,
+/// harmless here: no probe leaves a child behind; a survivor holding a pipe
+/// adds at most the 5 s drain grace). A timeout is an
+/// `ErrorKind::TimedOut` error that carries the stderr the child wrote
+/// before the kill, on one line.
+fn run_bounded(command: Command, wall: Duration) -> std::io::Result<Ran> {
+    use greenlift_core::procs::{run_with_timeout, Ended};
+    // holds-until: `interrupt` exposes its flag as an `AtomicBool` to pass
+    // as `cancel`; until then a signalled pass waits out its probe, at most
+    // the wall. As before: `pass_command`'s own group never got the
+    // terminal's SIGINT, and `output()` waited without any bound.
+    let end = run_with_timeout(command, wall, None, None)
+        .map_err(|error| std::io::Error::other(format!("probe {error}")))?;
+    let code = match end.ended {
+        Ended::Exited(code) => code,
+        Ended::Signalled => -1,
+        Ended::TimedOut => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                timed_out_text(wall, &end.stderr),
+            ));
+        }
+        // No cancel flag is passed, so this end does not occur today.
+        Ended::Cancelled => return Err(std::io::Error::other("probe cancelled")),
+    };
+    // A pipe cut short is said beside the stderr, so an unreadable answer
+    // names its cause.
+    let mut stderr = end.stderr;
+    if let greenlift_core::procs::Captured::Partial { detail } = end.captured {
+        stderr.push_str(&format!("\nrelais: output cut short: {detail}\n"));
+    }
+    Ok(Ran {
+        code,
+        stdout: end.stdout,
+        stderr,
+    })
+}
+
+/// `timed out after <n> s`, then the last three lines of `stderr` joined
+/// with ` | ` and cut to their last 200 characters, so the `drive failed:`
+/// line it ends up in stays one line.
+fn timed_out_text(wall: Duration, stderr: &str) -> String {
+    let lines: Vec<&str> = stderr
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    let tail = lines[lines.len().saturating_sub(3)..].join(" | ");
+    let skip = tail.chars().count().saturating_sub(200);
+    let tail: String = tail.chars().skip(skip).collect();
+    let secs = wall.as_secs();
+    if tail.is_empty() {
+        format!("timed out after {secs} s")
+    } else {
+        format!("timed out after {secs} s ({tail})")
+    }
 }
 
 /// One of the pass's own relais commands. It carries the pass's proof of
@@ -161,6 +236,10 @@ impl Relais for SelfExec {
             stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
             stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
         })
+    }
+
+    fn probe(&self, args: &[String], wall: Duration) -> std::io::Result<Ran> {
+        run_bounded(pass_command(&std::env::current_exe()?, args), wall)
     }
 }
 
@@ -1363,8 +1442,17 @@ impl Pass<'_> {
         parts: &[&str],
         tail: &[&str],
     ) -> Result<T, CliError> {
-        let ran = self.run(parts, tail)?;
         let what = parts.last().copied().unwrap_or("command");
+        let ran = match self.relais.probe(&command(parts, tail), PROBE_WALL) {
+            Ok(ran) => ran,
+            Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
+                return Err(io_error(format!(
+                    "programme {what}: {error}; time it by hand: relais {}",
+                    command(parts, tail).join(" ")
+                )));
+            }
+            Err(error) => return Err(io_error(error)),
+        };
         if ran.code != 0 {
             let line = ran.stderr.lines().next().unwrap_or("no message");
             return Err(io_error(format!(
@@ -1793,10 +1881,15 @@ impl Pass<'_> {
     /// Records the map's remaining unclaimed ready count as demand.
     fn record_demand(&mut self, left: usize) {
         let left = left.to_string();
-        let ran = self.relais.run(&command(
-            &["programme", "capacity"],
-            &["--dir", &self.dir_arg, "--ready", &left, "--json"],
-        ));
+        // A probe too: its want record is written to a temporary file and
+        // renamed, so a kill at the wall leaves no half record.
+        let ran = self.relais.probe(
+            &command(
+                &["programme", "capacity"],
+                &["--dir", &self.dir_arg, "--ready", &left, "--json"],
+            ),
+            PROBE_WALL,
+        );
         if !matches!(&ran, Ok(ran) if ran.code == 0) {
             self.warn(format!("demand not recorded: {}", first_line(&ran)));
         }
@@ -3087,7 +3180,6 @@ pub(crate) fn drive_with(
         skipped,
     } = targets(gate, args)?;
     interrupt::defer().map_err(io_error)?;
-    let many = args.slug.is_none();
     let mut failed: Vec<String> = Vec::new();
     for problem in problems {
         eprintln!("relais: cannot drive {problem}");
@@ -3103,57 +3195,85 @@ pub(crate) fn drive_with(
         );
         failed.push(format!("{} skipped for too many open files", skipped.len()));
     }
-    let mut objects: Vec<Value> = Vec::new();
-    let mut out = String::new();
-    for target in &targets {
+    let mut driven = Driven {
+        objects: Vec::new(),
+        out: String::new(),
+        failed,
+    };
+    drive_targets(&targets, args, &mut driven, &mut |target, report| {
+        let pass_args = DriveArgs {
+            fetch: pass_fetch(args.slug, args.fetch),
+            ..*args
+        };
+        pass(
+            gate,
+            &target.slug,
+            &target.dir,
+            &pass_args,
+            (relais, ci),
+            disk,
+            report,
+        )
+    });
+    finish(args, driven.objects, &driven.out, &driven.failed)
+}
+
+/// What the passes of one drive left: the JSON objects, the text, and the
+/// labels of the maps that failed.
+struct Driven {
+    objects: Vec<Value>,
+    out: String,
+    failed: Vec<String>,
+}
+
+/// One pass per target, in order. A pass that fails (a probe that timed
+/// out at its wall included, t51) is said on stderr and in pass.log and
+/// counted failed, and the next target runs: one map never holds the rest.
+fn drive_targets(
+    targets: &[Target],
+    args: &DriveArgs<'_>,
+    driven: &mut Driven,
+    run_pass: &mut dyn FnMut(&Target, &mut Report) -> Result<(), CliError>,
+) {
+    let many = args.slug.is_none();
+    for target in targets {
         if interrupt::pending().is_some() {
             break;
         }
         let (slug, label) = (&target.slug, &target.label);
         let mut report = Report::default();
-        let pass_args = DriveArgs {
-            fetch: pass_fetch(args.slug, args.fetch),
-            ..*args
-        };
-        let failure = pass(
-            gate,
-            slug,
-            &target.dir,
-            &pass_args,
-            (relais, ci),
-            disk,
-            &mut report,
-        )
-        .err();
+        let failure = run_pass(target, &mut report).err();
         let prefix = if many {
             format!("{label}: ")
         } else {
             String::new()
         };
         for line in &report.lines {
-            out.push_str(&format!("{prefix}{line}\n"));
+            driven.out.push_str(&format!("{prefix}{line}\n"));
         }
         match &failure {
             None => {
-                out.push_str(&format!("{prefix}{}\n", report.summary()));
+                driven
+                    .out
+                    .push_str(&format!("{prefix}{}\n", report.summary()));
                 // A hand pass says why it skipped; the tick, every minute,
                 // leaves routine skips to stdout and pass.log.
                 if let (Some(reason), Format::Text, false) = (&report.skipped, args.format, many) {
                     eprintln!("skipped: {reason}");
                 }
                 if report.failures > 0 {
-                    failed.push(label.clone());
+                    driven.failed.push(label.clone());
                 }
             }
             Some(error) => {
-                failed.push(label.clone());
-                eprintln!("{prefix}drive failed: {error}\nnext: relais programme drive {slug}");
+                driven.failed.push(label.clone());
+                eprintln!("{}", failure_text(&prefix, error, slug));
             }
         }
         if !args.dry_run {
             log_pass(&report, failure.as_ref(), &prefix);
         }
-        objects.push(json!({
+        driven.objects.push(json!({
             "programme": label,
             "result": match (&failure, &report.skipped) {
                 (Some(_), _) => "failed",
@@ -3167,7 +3287,11 @@ pub(crate) fn drive_with(
             "lines": report.lines,
         }));
     }
-    finish(args, objects, &out, &failed)
+}
+
+/// The stderr lines of a failed pass.
+fn failure_text(prefix: &str, error: &CliError, slug: &str) -> String {
+    format!("{prefix}drive failed: {error}\nnext: relais programme drive {slug}")
 }
 
 /// The end of a drive: what the passes printed, then the interrupt notice or
@@ -3704,10 +3828,32 @@ mod tests {
 
     /// `start_ready`'s result and the `pass.log` text, against `relais`.
     fn pass_log_with(relais: &dyn Relais, mode: PassMode) -> (Result<(), CliError>, String) {
-        let interrupted = || false;
-        let mut report = Report::default();
-        let gate = greenlift_programme::programme::gitgate::Gate::new(1);
         let own_dir = greenlift_core::test_support::short_temp_dir("f109-pass-log");
+        let mut report = Report::default();
+        let result = on_pass(
+            relais,
+            mode,
+            (own_dir.to_path_buf(), PathBuf::new()),
+            &mut report,
+            |pass: &mut Pass<'_>| pass.start_ready(),
+        );
+        (
+            result,
+            std::fs::read_to_string(own_dir.join("pass.log")).unwrap_or_default(),
+        )
+    }
+
+    /// Runs `step` on a pass over two ready tickets against `relais`, with
+    /// `own_dir` and `state_dir` as given.
+    fn on_pass(
+        relais: &dyn Relais,
+        mode: PassMode,
+        (own_dir, state_dir): (PathBuf, PathBuf),
+        report: &mut Report,
+        step: impl FnOnce(&mut Pass<'_>) -> Result<(), CliError>,
+    ) -> Result<(), CliError> {
+        let interrupted = || false;
+        let gate = greenlift_programme::programme::gitgate::Gate::new(1);
         let mut pass = Pass {
             gate: &gate,
             repo: "alpha".to_string(),
@@ -3715,8 +3861,8 @@ mod tests {
             dry_run: mode == PassMode::DryRun,
             relais,
             interrupted: &interrupted,
-            state_dir: PathBuf::new(),
-            own_dir: own_dir.to_path_buf(),
+            state_dir,
+            own_dir,
             store_path: PathBuf::new(),
             events: Store::default(),
             pass_session: "pass".to_string(),
@@ -3742,13 +3888,9 @@ mod tests {
             ended: Vec::new(),
             budget: PassBudget::default(),
             main_red: None,
-            report: &mut report,
+            report,
         };
-        let result = pass.start_ready();
-        (
-            result,
-            std::fs::read_to_string(own_dir.join("pass.log")).unwrap_or_default(),
-        )
+        step(&mut pass)
     }
 
     /// A relais whose `claim` cannot run: the capacity answer still comes.
@@ -5568,6 +5710,223 @@ mod tests {
                 "overdue-approved",
                 "plain-approved"
             ]
+        );
+    }
+
+    // t51: the pass's read probes end at their wall.
+
+    #[test]
+    fn a_bounded_run_ends_a_hung_child_at_its_wall() {
+        let mut command = Command::new("sleep");
+        command.arg("600");
+        let Err(error) = run_bounded(command, Duration::from_secs(1)) else {
+            panic!("a hung child is ended at its wall");
+        };
+        assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+        assert!(
+            error.to_string().starts_with("timed out after 1 s"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_bounded_run_keeps_the_exit_code_the_output_and_the_pass_proof() {
+        let command = pass_command(
+            Path::new("/bin/sh"),
+            &[
+                "-c".to_string(),
+                "printf %s \"$RELAIS_DRIVE_PASS\"; exit 3".to_string(),
+            ],
+        );
+        let ran = run_bounded(command, Duration::from_secs(60)).expect("runs");
+        assert_eq!(ran.code, 3);
+        assert_eq!(ran.stdout, "1");
+    }
+
+    #[test]
+    fn a_timeout_names_the_last_stderr_lines_on_one_line() {
+        let wall = Duration::from_secs(300);
+        assert_eq!(timed_out_text(wall, ""), "timed out after 300 s");
+        assert_eq!(
+            timed_out_text(wall, "a\nb\n\nc\nd\n"),
+            "timed out after 300 s (b | c | d)"
+        );
+        let long = "x".repeat(500);
+        let text = timed_out_text(wall, &long);
+        assert!(!text.contains('\n'));
+        assert_eq!(text.len(), "timed out after 300 s ()".len() + 200);
+    }
+
+    /// Answers like `Recording`, except that the probe named `what` times
+    /// out; every command is recorded by name.
+    struct TimesOut {
+        what: &'static str,
+        calls: RefCell<Vec<String>>,
+    }
+
+    impl Relais for TimesOut {
+        fn run(&self, args: &[String]) -> std::io::Result<Ran> {
+            let name = args.get(1).cloned().unwrap_or_default();
+            self.calls.borrow_mut().push(name.clone());
+            let stdout = match name.as_str() {
+                "capacity" => r#"{"free":5}"#,
+                "launches" | "frontier" => "[]",
+                _ => "",
+            };
+            Ok(Ran {
+                code: 0,
+                stdout: stdout.to_string(),
+                stderr: String::new(),
+            })
+        }
+
+        fn probe(&self, args: &[String], wall: Duration) -> std::io::Result<Ran> {
+            if args.get(1).map(String::as_str) == Some(self.what) {
+                self.calls
+                    .borrow_mut()
+                    .push(format!("{} (timed out)", self.what));
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    timed_out_text(wall, "still reading"),
+                ));
+            }
+            self.run(args)
+        }
+    }
+
+    #[test]
+    fn a_timed_out_probe_fails_the_pass_naming_it_and_starts_nothing() {
+        let relais = TimesOut {
+            what: "capacity",
+            calls: RefCell::new(Vec::new()),
+        };
+        let (result, _) = pass_log_with(&relais, PassMode::Live);
+        let error = result.expect_err("the pass fails").to_string();
+        assert!(
+            error.contains(
+                "programme capacity: timed out after 300 s (still reading); \
+                 time it by hand: relais programme capacity --dir d --json --ready 2"
+            ),
+            "{error}"
+        );
+        assert_eq!(*relais.calls.borrow(), ["capacity (timed out)"]);
+    }
+
+    #[test]
+    fn a_timed_out_frontier_fails_the_pass_with_the_command_to_time() {
+        let relais = TimesOut {
+            what: "frontier",
+            calls: RefCell::new(Vec::new()),
+        };
+        let state = greenlift_core::test_support::short_temp_dir("t51-frontier");
+        let mut report = Report::default();
+        let error = on_pass(
+            &relais,
+            PassMode::Live,
+            (state.join("own"), state.to_path_buf()),
+            &mut report,
+            |pass: &mut Pass<'_>| pass.read_frontier(),
+        )
+        .expect_err("the pass fails")
+        .to_string();
+        assert_eq!(
+            error,
+            "programme drive: programme frontier: timed out after 300 s (still reading); \
+             time it by hand: relais programme frontier d --json --no-fetch"
+        );
+    }
+
+    #[test]
+    fn a_timed_out_demand_record_only_warns() {
+        let relais = TimesOut {
+            what: "capacity",
+            calls: RefCell::new(Vec::new()),
+        };
+        let state = greenlift_core::test_support::short_temp_dir("t51-demand");
+        let mut report = Report::default();
+        on_pass(
+            &relais,
+            PassMode::Live,
+            (state.join("own"), state.to_path_buf()),
+            &mut report,
+            |pass: &mut Pass<'_>| {
+                pass.record_demand(1);
+                Ok(())
+            },
+        )
+        .expect("a demand record that timed out is no failure of the pass");
+        assert_eq!(report.failures, 1);
+        assert_eq!(
+            report.lines,
+            ["demand not recorded: timed out after 300 s (still reading)"]
+        );
+    }
+
+    #[test]
+    fn a_map_whose_frontier_times_out_fails_and_the_next_map_still_runs() {
+        let scratch = greenlift_core::test_support::short_temp_dir("t51-two-maps");
+        let targets: Vec<Target> = ["a", "b"]
+            .iter()
+            .map(|slug| Target {
+                label: format!("repo/{slug}"),
+                slug: slug.to_string(),
+                dir: PathBuf::from(slug),
+            })
+            .collect();
+        let args = DriveArgs {
+            slug: None,
+            root: None,
+            dir: None,
+            fetch: Fetch::LastFetch,
+            dry_run: false,
+            format: Format::Text,
+        };
+        let mut driven = Driven {
+            objects: Vec::new(),
+            out: String::new(),
+            failed: Vec::new(),
+        };
+        let hangs = TimesOut {
+            what: "frontier",
+            calls: RefCell::new(Vec::new()),
+        };
+        let answers = TimesOut {
+            what: "none",
+            calls: RefCell::new(Vec::new()),
+        };
+        let mut ran = Vec::new();
+        drive_targets(&targets, &args, &mut driven, &mut |target, report| {
+            ran.push(target.slug.clone());
+            let own = scratch.join(&target.slug);
+            report.own_dir = Some(own.clone());
+            let relais: &dyn Relais = if target.slug == "a" { &hangs } else { &answers };
+            on_pass(
+                relais,
+                PassMode::Live,
+                (own, scratch.to_path_buf()),
+                report,
+                |pass: &mut Pass<'_>| pass.read_frontier(),
+            )
+        });
+        assert_eq!(ran, ["a", "b"]);
+        assert_eq!(driven.failed, ["repo/a"]);
+        let results: Vec<&str> = driven
+            .objects
+            .iter()
+            .map(|object| object["result"].as_str().expect("result"))
+            .collect();
+        assert_eq!(results, ["failed", "pass"]);
+        assert!(driven.out.starts_with("repo/b: "), "{}", driven.out);
+        let log = std::fs::read_to_string(scratch.join("a").join("pass.log")).expect("pass.log");
+        assert!(
+            log.contains("failed: programme drive: programme frontier: timed out after 300 s"),
+            "{log}"
+        );
+        let error = io_error("programme frontier: timed out after 300 s");
+        assert_eq!(
+            failure_text("repo/a: ", &error, "a"),
+            "repo/a: drive failed: programme drive: programme frontier: timed out after 300 s\n\
+             next: relais programme drive a"
         );
     }
 }
