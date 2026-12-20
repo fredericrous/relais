@@ -5,6 +5,7 @@
 //! acceptance (SPEC §1). Nothing in this crate equates a check pass with
 //! semantic correctness, or a worker's completion message with acceptance.
 
+pub mod actor_denials;
 pub mod adapter;
 pub mod context;
 pub mod coordinator;

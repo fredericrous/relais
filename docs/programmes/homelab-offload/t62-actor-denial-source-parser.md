@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -32,3 +32,11 @@ A parser with a test over the three lines quoted in t51 (two verified, one
 without an upstream), a test that `via_upstream` 403 lines are not counted,
 and a test that a read failure or a log starting after the run's start gives
 Unknown.
+
+## Resolution
+
+gist: `relais::actor_denials::read` parses the gateway log for one actor's SAN: verified for `chain":"denied"` and upstream-less 403 lines (and t46's `code=403` form), a suspected NXDOMAIN count from the actor's output, never Complete, Unknown when the read fails, the log starts after the run, or the SAN has no line despite an allowed call.
+
+The module is pure (log text in, `ActorDenials` out), so the coordinator's later `kubectl logs` read (t51 follow-up 2, the Role) only has to feed it. Tests cover the three t51 lines, `via_upstream` 403s not counted, a read failure and a late log start giving Unknown, plus SAN and run-window filtering. It defines its own `Coverage` (Incomplete | Unknown) because the old sandbox's `Coverage` no longer exists in the tree; merging it with a future report type is for whoever builds the report.
+
+decided-by: agent (ADR-0080); reopen: set status = "open" in docs/programmes/homelab-offload/t62-actor-denial-source-parser.md
