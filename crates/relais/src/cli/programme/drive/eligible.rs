@@ -1,0 +1,282 @@
+//! Map order and the eligible tickets of a pass.
+
+use super::super::{default_root, now_unix, programme_error, CliError};
+use super::CapacityAnswer;
+use greenlift_programme::programme::budget;
+use greenlift_programme::programme::bumps::Bumps;
+use greenlift_programme::programme::claim;
+use greenlift_programme::programme::drive::{self};
+use greenlift_programme::programme::load::{self};
+use greenlift_programme::programme::model::MapStatus;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+pub(super) fn map_file(slug: &str) -> String {
+    format!("docs/programmes/{slug}/map.md")
+}
+
+/// Each open ticket's budget overrides: its own keys, else its map's.
+pub(super) fn ticket_overrides(
+    slug: &str,
+    loaded: &load::Programme,
+    open: &std::collections::BTreeMap<String, String>,
+) -> std::collections::BTreeMap<String, budget::Resolved> {
+    let map = map_file(slug);
+    loaded
+        .tickets
+        .iter()
+        .filter(|(id, _)| open.contains_key(*id))
+        .map(|(id, ticket)| {
+            let file = format!("docs/programmes/{slug}/{id}.md");
+            let resolved = budget::Resolved::of(
+                Some((&ticket.overrides, &file)),
+                Some((&loaded.map.overrides, &map)),
+            );
+            (id.clone(), resolved)
+        })
+        .collect()
+}
+
+/// A frontier `due` date.
+pub(super) fn parse_due(text: &str) -> Result<chrono::NaiveDate, &str> {
+    chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d").map_err(|_| text)
+}
+
+pub(super) fn model_error(error: drive::ModelError) -> CliError {
+    CliError::Usage {
+        detail: error.to_string(),
+    }
+}
+
+pub(super) fn io_error(cause: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> CliError {
+    CliError::Operational {
+        operation: "programme drive",
+        cause: cause.into(),
+    }
+}
+
+/// The `capacity` line of `pass.log`: what the pass was answered for its
+/// ready tickets and how many it launched.
+pub(super) fn capacity_line(
+    ready: usize,
+    answer: &CapacityAnswer,
+    launched: usize,
+    budget: Option<usize>,
+) -> String {
+    let mut line = format!(
+        "capacity ready={ready} free={} demand={} cushion={} launched={launched}",
+        answer.free, answer.demand, answer.cushion
+    );
+    if !answer.yielded_to.is_empty() {
+        line.push_str(&format!(" yielded={}", answer.yielded_to.join(",")));
+    }
+    match budget {
+        Some(allowed) => line.push_str(&format!(" budget={allowed}")),
+        None => line.push_str(" budget=off"),
+    }
+    line
+}
+
+/// One timestamped line of a programme's `pass.log`.
+pub(super) fn pass_log(own_dir: &Path, text: &str) -> std::io::Result<()> {
+    std::fs::create_dir_all(own_dir)?;
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(own_dir.join("pass.log"))?;
+    writeln!(
+        file,
+        "{} {text}",
+        greenlift_programme::programme::orchestrator::now_rfc3339()
+    )
+}
+
+/// One map a `drive` call runs.
+pub(super) struct Target {
+    /// `<repo>/<slug>`, which tells two repositories' slugs apart.
+    pub(super) label: String,
+    pub(super) slug: String,
+    pub(super) dir: PathBuf,
+}
+
+/// Whether a map has an overdue ready ticket, and the arrival of its oldest
+/// ready bumped one (f205). Standings that cannot be read order it last.
+fn map_order(
+    gate: &greenlift_programme::programme::gitgate::Gate,
+    programme: &greenlift_programme::programme::load::Programme,
+    store: &claim::Store,
+    (repo_name, slug): (&str, &str),
+    queue: &[greenlift_programme::programme::bumps::Entry],
+    (now, today): (i64, chrono::NaiveDate),
+) -> (bool, Option<u64>) {
+    match programme.standings(gate, Some(store), now) {
+        Ok(standings) => {
+            let ready = |id: &str| {
+                standings
+                    .get(id)
+                    .is_some_and(greenlift_programme::programme::frontier::is_ready)
+            };
+            // A bump never starts a ticket before its due date.
+            let startable = |id: &str| {
+                ready(id)
+                    && programme
+                        .tickets
+                        .get(id)
+                        .is_some_and(|ticket| ticket.due.is_none_or(|due| due <= today))
+            };
+            let overdue = programme
+                .tickets
+                .values()
+                .any(|ticket| ready(&ticket.id) && ticket.due.is_some_and(|due| due <= today));
+            let bumped_at = queue
+                .iter()
+                .filter(|entry| {
+                    entry.key().is_some_and(|key| {
+                        key.repo == repo_name && key.slug == slug && startable(&key.id)
+                    })
+                })
+                .map(|entry| entry.at_ms)
+                .min();
+            (overdue, bumped_at)
+        }
+        Err(error) => {
+            eprintln!("relais: {slug}: standings unread, ordered as not overdue: {error}");
+            (false, None)
+        }
+    }
+}
+
+/// The eligible maps under `root`, in t04's order after f205's: a map with a
+/// ready bumped ticket first (the oldest bump first), then an overdue ready ticket
+/// first, approved before standing, then the programme idle longest. A
+/// repository or map that cannot be read is named in the returned
+/// problems, never dropped without a word.
+pub(super) fn eligible(
+    gate: &greenlift_programme::programme::gitgate::Gate,
+    root: &Path,
+    state_dir: &Path,
+) -> Result<Eligible, CliError> {
+    let mut found = Vec::new();
+    let mut problems = Vec::new();
+    let mut skipped = Vec::new();
+    for repo in load::repositories_with_programmes(root).map_err(programme_error)? {
+        match load::programmes_of(gate, &repo) {
+            Ok(listed) => {
+                if !listed.unreadable.is_empty() {
+                    problems.extend(
+                        listed
+                            .notes
+                            .iter()
+                            .map(|note| format!("{}: {note}", repo.display())),
+                    );
+                }
+                // Skipped for lack of file descriptors: no note says so;
+                // the caller prints one summary for them all.
+                skipped.extend(listed.out_of_files);
+                found.extend(listed.found);
+            }
+            Err(error) => problems.push(format!("{}: {error}", repo.display())),
+        }
+    }
+    let store = claim::Store::in_state_dir(state_dir);
+    let now = now_unix();
+    let today = chrono::Local::now().date_naive();
+    // The bump queue is read once per tick; one that cannot be read orders nothing.
+    let queue = Bumps::in_state_dir(state_dir)
+        .list()
+        .unwrap_or_else(|error| {
+            eprintln!("relais: bump queue unread, no map ordered first: {error}");
+            Vec::new()
+        });
+    let mut rows: Vec<EligibleRow> = Vec::new();
+    for one in found {
+        let programme = match one.load(gate) {
+            Ok(programme) => programme,
+            Err(error) => {
+                problems.push(format!("{}: {error}", one.dir().display()));
+                continue;
+            }
+        };
+        let Some(status) = programme.map.status() else {
+            continue;
+        };
+        if !matches!(status, MapStatus::Approved | MapStatus::Standing) {
+            continue;
+        }
+        let repo_name = one.repo.file_name().map_or_else(
+            || one.repo.display().to_string(),
+            |name| name.to_string_lossy().into_owned(),
+        );
+        let (overdue, bumped_at) = map_order(
+            gate,
+            &programme,
+            &store,
+            (&repo_name, &one.slug),
+            &queue,
+            (now, today),
+        );
+        let log = drive::programme_dir(state_dir, &claim::repo_key(&one.repo), &one.slug)
+            .join("pass.log");
+        let idle = std::fs::metadata(log)
+            .and_then(|meta| meta.modified())
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .and_then(|since| i64::try_from(since.as_secs()).ok())
+            .unwrap_or(0);
+        rows.push((
+            bumped_at.map_or((true, 0), |at| (false, at)),
+            !overdue,
+            !matches!(status, MapStatus::Approved),
+            idle,
+            Target {
+                label: format!("{repo_name}/{}", one.slug),
+                slug: one.slug.clone(),
+                dir: one.dir(),
+            },
+        ));
+    }
+    order_rows(&mut rows);
+    Ok(Eligible {
+        targets: rows.into_iter().map(|row| row.4).collect(),
+        problems,
+        skipped,
+    })
+}
+
+/// Orders the eligible maps: a ready bumped ticket first (the oldest bump
+/// first), then an overdue ready ticket, approved before standing, then the
+/// programme idle longest.
+pub(super) fn order_rows(rows: &mut [EligibleRow]) {
+    rows.sort_by(|left, right| {
+        (left.0, left.1, left.2, left.3, &left.4.label).cmp(&(
+            right.0,
+            right.1,
+            right.2,
+            right.3,
+            &right.4.label,
+        ))
+    });
+}
+
+/// One eligible map with its sort key: not bumped (and the arrival of its
+/// oldest ready bumped ticket), not overdue, not approved, idle seconds.
+pub(super) type EligibleRow = ((bool, u64), bool, bool, i64, Target);
+
+/// The maps a `drive` call runs, the problems met finding them, and the
+/// directories skipped for lack of file descriptors.
+#[derive(Default)]
+pub(super) struct Eligible {
+    pub(super) targets: Vec<Target>,
+    pub(super) problems: Vec<String>,
+    pub(super) skipped: Vec<PathBuf>,
+}
+
+/// The root `drive --all` reads: `RELAIS_PROGRAMME_ROOT`, else the default.
+pub(super) fn programme_root(
+    gate: &greenlift_programme::programme::gitgate::Gate,
+) -> Result<PathBuf, CliError> {
+    match std::env::var_os("RELAIS_PROGRAMME_ROOT").filter(|root| !root.is_empty()) {
+        Some(root) => Ok(PathBuf::from(root)),
+        None => default_root(gate),
+    }
+}

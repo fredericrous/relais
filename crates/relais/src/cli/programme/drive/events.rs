@@ -1,0 +1,374 @@
+//! The pass starts a fresh model run for each event, and settles it.
+
+use super::super::CliError;
+use super::eligible::model_error;
+use super::{run_seen, EnvCause, Pass};
+use greenlift_programme::programme::budget;
+use greenlift_programme::programme::drive::{self, Decision, Entry, Event, EventKind, RunSeen};
+use greenlift_programme::programme::launch::record;
+use greenlift_programme::programme::launch::{self as session, ClaudeCode};
+use greenlift_programme::programme::load::{self};
+use serde_json::json;
+use std::path::Path;
+
+impl Pass<'_> {
+    /// How many pending `ended` and `held` events this pass will leave
+    /// without a model run: over the judgement cap, or in network or disk
+    /// backoff. A ticket half done is finished before a new one starts, so
+    /// a pass with any starts no ready ticket. It changes nothing.
+    pub(super) fn events_waiting_for_a_run(&self) -> usize {
+        let mut events: Vec<&Event> = self
+            .pending
+            .iter()
+            .filter(|event| matches!(event.kind, EventKind::Ended | EventKind::Held))
+            .collect();
+        events.sort_by_key(|event| event.kind.priority());
+        let in_day = drive::runs_in_day(&self.events.events, self.now, EventKind::Ended);
+        let mut started = 0usize;
+        // Runs the day count gains: a free network or disk retry gains none,
+        // as `start_run` keeps its dead run out of the count.
+        let mut added = 0usize;
+        let mut waiting = 0usize;
+        for event in events {
+            let decision = self.decide(&event.key);
+            if decision == Decision::Skip {
+                continue;
+            }
+            let previous = self.events.events.get(&event.key);
+            let env_cause =
+                decision == Decision::Retry && self.last_run_cause(&event.key).is_some();
+            let backing_off = env_cause
+                && previous
+                    .is_some_and(|entry| self.now - entry.started_at < drive::NETWORK_BACKOFF_SECS);
+            if backing_off
+                || started >= event.kind.runs_per_pass()
+                || in_day + added >= event.kind.runs_per_day()
+            {
+                waiting += 1;
+                continue;
+            }
+            started += 1;
+            let free = env_cause
+                && previous.is_some_and(|entry| entry.network_retries < drive::NETWORK_RETRIES_MAX);
+            if !free {
+                added += 1;
+            }
+        }
+        waiting
+    }
+
+    /// Whether the over-the-cap line of `key` is new today. Said keys are
+    /// kept in `capped.txt` of the programme's own drive directory, one
+    /// `<key> <day>` per line, and the days gone by are dropped.
+    fn cap_line_is_new(&self, key: &str) -> bool {
+        let day = (self.now / 86_400).to_string();
+        let path = self.own_dir.join("capped.txt");
+        let before = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(error) => {
+                eprintln!("relais: could not read {}: {error}", path.display());
+                String::new()
+            }
+        };
+        let mut kept: Vec<&str> = before
+            .lines()
+            .filter(|line| line.rsplit_once(' ').is_some_and(|(_, said)| said == day))
+            .collect();
+        let line = format!("{key} {day}");
+        if kept.contains(&line.as_str()) {
+            return false;
+        }
+        if self.dry_run {
+            return true;
+        }
+        kept.push(&line);
+        let written = std::fs::create_dir_all(&self.own_dir)
+            .and_then(|()| greenlift_core::fsutil::write_atomic(&path, &kept.join("\n")));
+        if let Err(error) = written {
+            eprintln!("relais: could not write {}: {error}", path.display());
+        }
+        true
+    }
+
+    /// One model run per event, in the order ended, held, drained, relay and
+    /// waiting, then done. A kind's runs are at most its `runs_per_pass` and
+    /// `runs_per_day`: `done` runs have their own allowance.
+    pub(super) fn run_events(&mut self, repo_dir: &Path) -> Result<(), CliError> {
+        let env = |name: &str| std::env::var(name).ok();
+        let launcher = ClaudeCode::from_environment();
+        let mut started_judgement = 0usize;
+        let mut started_done = 0usize;
+        let mut events = std::mem::take(&mut self.pending);
+        events.sort_by_key(|event| event.kind.priority());
+        for event in events {
+            if (self.interrupted)() {
+                break;
+            }
+            // The drained event is made after the launches' were filtered.
+            let decision = self.decide(&event.key);
+            if decision == Decision::Skip {
+                self.say_given_up(&event.key);
+                continue;
+            }
+            if decision == Decision::Retry && self.network_backoff(&event.key) {
+                continue;
+            }
+            let started_now = if event.kind.small() {
+                started_done
+            } else {
+                started_judgement
+            };
+            if started_now >= event.kind.runs_per_pass()
+                || drive::runs_in_day(&self.events.events, self.now, event.kind)
+                    >= event.kind.runs_per_day()
+            {
+                if self.cap_line_is_new(&event.key) {
+                    self.report.say(format!(
+                        "event {} {}: over the run cap",
+                        event.kind.word(),
+                        event.key
+                    ));
+                }
+                continue;
+            }
+            let mut model = drive::model_for(event.kind, &env).map_err(model_error)?;
+            if !event.kind.small() {
+                let (moved, held_by) = budget::moved_model(
+                    self.budget.step,
+                    &model,
+                    self.budget.of(event.ticket.as_deref()),
+                );
+                if let Some(file) = held_by {
+                    self.say_skipped(event.ticket.as_deref(), &file, &moved);
+                }
+                model = moved;
+            }
+            self.report.events += 1;
+            if self.dry_run {
+                self.report.say(format!(
+                    "would run {} {} on {model}",
+                    event.kind.word(),
+                    event.key
+                ));
+                // A dry run counts what it would start, so it says what a
+                // real pass does.
+                if event.kind.small() {
+                    started_done += 1;
+                } else {
+                    started_judgement += 1;
+                }
+                continue;
+            }
+            if decision == Decision::Retry {
+                self.report.say(format!(
+                    "event {} {}: the last run failed, starting another",
+                    event.kind.word(),
+                    event.key
+                ));
+            }
+            if decision == Decision::Rerun {
+                self.report.say(format!(
+                    "event {} {}: HELD wait, running it again",
+                    event.kind.word(),
+                    event.key
+                ));
+            }
+            if self.start_run(&launcher, &event, decision, &model, repo_dir)? {
+                if event.kind.small() {
+                    started_done += 1;
+                } else {
+                    started_judgement += 1;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the last run of `key` failed on a dead network (no API turn
+    /// was taken). Such a run is not an attempt; it is retried after
+    /// [`drive::NETWORK_BACKOFF_SECS`], so one outage does not spend every
+    /// event's runs in a few minutes.
+    fn last_run_network_down(&self, key: &str) -> bool {
+        let Some(entry) = self.events.events.get(key) else {
+            return false;
+        };
+        let result = std::fs::read(record::result_path(
+            &self.own_dir.join("runs"),
+            &entry.session,
+        ));
+        drive::run_network_down(result.ok().as_deref())
+    }
+
+    /// Whether the last run of `key` died of a full disk (t43): the
+    /// environment's failure like a dead network, so no attempt is spent.
+    fn last_run_disk_full(&self, key: &str) -> bool {
+        let Some(entry) = self.events.events.get(key) else {
+            return false;
+        };
+        let runs = self.own_dir.join("runs");
+        let result = std::fs::read(record::result_path(&runs, &entry.session)).ok();
+        let err = std::fs::read(record::err_path(&runs, &entry.session)).ok();
+        drive::run_disk_full(result.as_deref(), err.as_deref())
+    }
+
+    /// The environment cause of the last run of `key`, if it was one.
+    pub(super) fn last_run_cause(&self, key: &str) -> Option<EnvCause> {
+        if self.last_run_network_down(key) {
+            Some(EnvCause::Network)
+        } else if self.last_run_disk_full(key) {
+            Some(EnvCause::Disk)
+        } else {
+            None
+        }
+    }
+
+    /// Holds a retry back while the network is down or the disk is full. The
+    /// first held event of a UTC day is written to the pass log and the
+    /// budget events, once; the rest wait silently.
+    fn network_backoff(&mut self, key: &str) -> bool {
+        let Some(cause) = self.last_run_cause(key) else {
+            return false;
+        };
+        let Some(started_at) = self.events.events.get(key).map(|entry| entry.started_at) else {
+            return false;
+        };
+        if self.now - started_at >= drive::NETWORK_BACKOFF_SECS {
+            return false;
+        }
+        if self.dry_run {
+            return true;
+        }
+        let day = self.budget.day.clone();
+        if self
+            .events
+            .budget
+            .first_today(&day, cause.kind(), self.slug)
+        {
+            let mut line = json!({
+                "at": greenlift_programme::programme::orchestrator::now_rfc3339(),
+                "kind": cause.kind(),
+                "source": "drive",
+                "programme": self.slug,
+                "reason": cause.reason(),
+            });
+            if let Some(class) = cause.cause() {
+                line["cause"] = json!(class);
+            }
+            self.append_budget(line);
+            if let Err(error) = self.events.write(&self.store_path) {
+                self.warn(format!("could not write events.json: {error}"));
+            }
+            self.report.say(format!(
+                "{}; retrying each after {} s, attempts kept",
+                cause.said(),
+                drive::NETWORK_BACKOFF_SECS
+            ));
+        }
+        true
+    }
+
+    /// Says once that an event's runs all failed: nothing starts it again.
+    pub(super) fn say_given_up(&mut self, key: &str) {
+        if self.dry_run {
+            return;
+        }
+        let runs_dir = self.own_dir.join("runs");
+        let Some(entry) = self.events.events.get_mut(key) else {
+            return;
+        };
+        if entry.failed_said || run_seen(entry, &runs_dir) != RunSeen::Failed {
+            return;
+        }
+        let session = entry.session.clone();
+        let attempts = entry.attempts;
+        let ticket = entry.ticket.clone();
+        // The pager's line first, then `failed_said`: a failed append is
+        // tried again next pass (an outbox, as `ticket_held`).
+        let line = json!({
+            "at": greenlift_programme::programme::orchestrator::now_rfc3339(),
+            "kind": "session_given_up",
+            "source": "drive",
+            "programme": self.slug,
+            "ticket": ticket,
+            "title": ticket.as_ref().and_then(|id| self.titles.get(id)),
+            "session": session,
+            "reason": format!("{attempts} event runs failed"),
+        });
+        if let Err(error) =
+            greenlift_programme::programme::orchestrator::append_json(&self.state_dir, &line)
+        {
+            self.warn(format!("could not append session_given_up: {error}"));
+            return;
+        }
+        if let Some(entry) = self.events.events.get_mut(key) {
+            entry.failed_said = true;
+        }
+        if let Err(error) = self.events.write(&self.store_path) {
+            self.warn(format!("could not write events.json: {error}"));
+        }
+        self.warn(format!(
+            "event {key}: {attempts} runs failed, the last {session}; nothing starts it again"
+        ));
+    }
+
+    /// The final answer of the ticket session whose launch made `event`.
+    pub(super) fn answer_of(&mut self, event: &Event) -> Option<String> {
+        event.ticket.as_ref()?;
+        let launches = record::launches_dir(&self.state_dir);
+        match record::read_result_file(&launches, &event.key) {
+            Ok(bytes) => bytes.and_then(|bytes| session::read_result(&bytes, &event.key).result),
+            Err(error) => {
+                self.warn(format!(
+                    "could not read the answer of {}: {error}",
+                    event.key
+                ));
+                None
+            }
+        }
+    }
+
+    /// The ticket key a held event's run is told to relaunch, when its reason
+    /// names a preview and its branch carries no plan naming the ticket. A
+    /// branch that cannot be read is warned about once and judged as reported.
+    pub(super) fn preview_without_plan(
+        &mut self,
+        event: &Event,
+        repo_dir: &Path,
+    ) -> Option<String> {
+        let id = event.ticket.as_deref()?;
+        let key =
+            greenlift_programme::programme::plan_holder::ticket_key(&self.repo, self.slug, id);
+        let (gate, slug) = (self.gate, self.slug);
+        let read = || load::branch_plan(gate, repo_dir, slug, id, &key);
+        match drive::preview_without_plan(event, &key, read, &self.events.events) {
+            Ok(chosen) => chosen,
+            Err(error) => {
+                let text = error.to_string();
+                let line = text.lines().next().unwrap_or_default();
+                self.warn(format!(
+                    "could not read the plans of prog/{slug}/{id}: {line}; the hold is judged as reported"
+                ));
+                None
+            }
+        }
+    }
+
+    /// Says, once its run started, that a held event was not held.
+    /// `previous` is the entry this run replaced: marked, the run is a retry.
+    pub(super) fn say_relaunch_asked(
+        &mut self,
+        event: &Event,
+        key: Option<&str>,
+        previous: Option<&Entry>,
+    ) {
+        let (Some(key), Some(id)) = (key, &event.ticket) else {
+            return;
+        };
+        let retry = previous.is_some_and(|entry| entry.preview_relaunch);
+        self.report.say(format!(
+            "event held {id}: preview with no plan naming {key}, relaunch asked; no hold recorded{}",
+            if retry { " (a retry of the same event)" } else { "" }
+        ));
+    }
+}
