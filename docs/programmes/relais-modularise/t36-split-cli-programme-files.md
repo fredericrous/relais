@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = ["t33-crate-programme"]
 repos = ["relais"]
 +++
@@ -19,3 +19,38 @@ repos = ["relais"]
 ## Answer looks like
 
 Every production file under `cli/programme` is at most 700 non-blank lines, the CLI help output is byte-identical, `cargo test --workspace` passes, and the Resolution lists the new files.
+
+## Resolution
+
+gist: every production file under `cli/programme` is now at most 700 non-blank lines, by move-only splits with no behaviour change.
+
+The baseline was re-measured on origin/main (`programme.rs` 2364, `drive.rs` 3237, `drive/main_red.rs` 861, `launch.rs` 1118, `launches.rs` 844, `notify.rs` 884, `watch.rs` 897, `watch/roots.rs` 863). One commit per phase on one PR. Parents after the split: `programme.rs` 194, `drive.rs` 494, `drive/main_red.rs` 326, `launch.rs` 700, `launches.rs` 392, `notify.rs` 405, `watch.rs` 549, `watch/roots.rs` 407.
+
+New files, with their production non-blank lines (`programme/list.rs` already existed and took the list command):
+
+- `programme/check.rs`: 286
+- `programme/claim_cli.rs`: 354
+- `programme/drive/eligible.rs`: 267
+- `programme/drive/events.rs`: 362
+- `programme/drive/main_red/guard.rs`: 553
+- `programme/drive/pass.rs`: 418
+- `programme/drive/read.rs`: 260
+- `programme/drive/runs.rs`: 380
+- `programme/drive/start.rs`: 331
+- `programme/drive/steps.rs`: 536
+- `programme/drive/tick.rs`: 479
+- `programme/launch/transcript.rs`: 198
+- `programme/launch/viewer.rs`: 237
+- `programme/launches/wait.rs`: 466
+- `programme/next.rs`: 259
+- `programme/notify/notifier.rs`: 326
+- `programme/notify/state.rs`: 178
+- `programme/render.rs`: 463
+- `programme/session.rs`: 407
+- `programme/take.rs`: 337
+- `programme/watch/actor.rs`: 360
+- `programme/watch/roots/resume.rs`: 282
+- `programme/watch/roots/runs.rs`: 193
+
+Deviations from the plan: `drive` got two more children than planned (`pass.rs` for the pass entry and its helpers, `runs.rs` for the event-run starts), because `events.rs` alone would have been 703 lines; `launch/` and `watch/` follow the plan's cut. Visibility moved only as far as the new sibling calls need (`pub(super)`, and `pub(in crate::cli::programme::drive)` for the guard methods the pass reads). `cargo test --workspace`, clippy with `-D warnings`, `scripts/check-child-cycles.py` and `scripts/check-module-cycles.py` pass; the `#[test]` function names are unchanged (371 before and after), and no clap definition lives under `cli/programme`, so the help output is untouched.
+

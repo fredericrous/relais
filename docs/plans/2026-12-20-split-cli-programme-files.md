@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/relais-modularise/t36-split-cli-programme-files
 repos: [relais]
 adrs: [ADR-0089]
@@ -133,7 +133,7 @@ Per phase, and again at the end:
 
 ## Outcome
 
-Filled when the plan closes.
+Phases 1-9 landed as nine commits on one PR; every production file under `cli/programme` is at most 700 non-blank lines (launch.rs exactly 700). Two extra `drive` children (`pass.rs`, `runs.rs`) were needed. See the ticket Resolution.
 
 ## Full reviews (reference)
 
