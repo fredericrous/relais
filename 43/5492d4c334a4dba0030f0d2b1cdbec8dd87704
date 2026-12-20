@@ -1,0 +1,16 @@
+greengate-provenance-v1
+commit 435492d4c334a4dba0030f0d2b1cdbec8dd87704
+tree 73b0d10b4033c9beb0a4db43bba1430d08cb2740
+canon 4709c440a48193646575ef0f69ebfce8a305afc5
+patch ef34fd4df98630fdf0dd3eea8df77bdfa89e0cf8
+plan docs/plans/2026-12-20-actor-denial-source-parser.md 81740603c20a502f7fa297aaea7c750875863b87ed7a7fc55a2d9408b981b39e
+review reviewed 9872f280bd670cef668767d7bb951b85facd71e429784ef7c4f687ec4ee0422f
+preview not-required
+producer greenbelay 6.35.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAYKCHMxR/CpHrr6KOJ3eCxAMa5KTRUqi+QPyPJu7rSh
+f0aqYKa7sgGi3dvlXQrGKnrZLpMcFsxUOEEuibaJ/VCg==
+-----END SSH SIGNATURE-----
