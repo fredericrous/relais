@@ -35,6 +35,7 @@
 //! | 21 | `StorageFull` | relais's own storage is full and the run could not be recorded; `relais resume <run>` reconciles |
 //! | 22 | `Parked` | `programme next`: no ticket is eligible (in the `--from` programme, when given; exit 2 is kept only when `--from` names a map with invalid front matter; another invalid map is reported on stderr and marks the ready-elsewhere list partial); stdout says `parked: next due <date>` or `parked: nothing due` (`parked: paused` when `--from` names a paused programme), then any `ready elsewhere: <repo>:<slug> (<n> ready)` lines |
 //! | 3, 10, 11, 75 | `WaitUnknown`, `WaitBad`, `WaitBlocked`, `WaitPending` | a wait verb's own codes (ADR-0114): `relais wait run` ends 3 for a run not on record, 10 for failed, budget_exhausted or cancelled, 11 for needs_review, needs_decision, blocked, interrupted or five failed reads after one worked, 75 at the cap with the run still going; `programme wait` ends 3 for a ticket with no launch record, 10 for a HELD report, 11 for a session that ended with no report or whose launch stayed unreadable after one read, 75 when the cap ended the wait with the session still running (the last stderr line is then `rerun: <command>`) |
+//! | 70 | `DriverFailed` | `programme merge-map`: the git merge driver failed (an unreadable input, a failed `git merge-file`, a failed write); `%A` is untouched and the configured command falls back to git's text merge. Exit 1 there is a refusal, with conflict markers in `%A` |
 //! | 130 | `Sigint` | `programme drive`, `tick`, `programme wait` and `wait run`: `SIGINT` arrived; the step under way finished, claims with no session were released and nothing new started |
 //! | 143 | `Sigterm` | the same for `SIGTERM` |
 //!
@@ -124,6 +125,11 @@ pub(crate) enum CliOutcome {
     WaitBlocked,
     /// A wait verb: still pending at the cap (ADR-0114 exit 75).
     WaitPending,
+    /// `programme merge-map`: the driver itself failed (an unreadable input,
+    /// a failed `git merge-file`, a failed write) and left `%A` untouched. The
+    /// git wrapper reads any exit other than 0 and 1 as this (sysexits'
+    /// `EX_SOFTWARE`).
+    DriverFailed,
     /// `programme drive`: stopped by `SIGINT` after finishing its step.
     Sigint,
     /// The same for `SIGTERM`.
@@ -166,6 +172,7 @@ pub(crate) const fn exit_code(outcome: &CliOutcome) -> i32 {
         CliOutcome::WaitBad => 10,
         CliOutcome::WaitBlocked => 11,
         CliOutcome::WaitPending => 75,
+        CliOutcome::DriverFailed => 70,
         CliOutcome::Sigint => 130,
         CliOutcome::Sigterm => 143,
         #[cfg(unix)]
@@ -361,12 +368,13 @@ mod tests {
         CliOutcome::TrainingLeaseHeld,
         CliOutcome::StorageFull,
         CliOutcome::Parked,
+        CliOutcome::DriverFailed,
     ];
 
     #[test]
     fn the_exit_code_table_is_total_and_injective() {
         let mut seen: Vec<i32> = ALL.iter().map(exit_code).collect();
-        assert_eq!(seen.len(), 23, "every documented outcome is listed");
+        assert_eq!(seen.len(), 24, "every documented outcome is listed");
         seen.sort_unstable();
         seen.dedup();
         assert_eq!(

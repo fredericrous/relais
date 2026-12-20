@@ -146,7 +146,7 @@ fn a_clean_text_merge_the_map_rules_reject_is_a_whole_file_conflict() {
     assert!(stderr.contains("refused:"), "{stderr}");
     assert!(
         stderr.trim_end().ends_with(&format!(
-            "resolve the markers in {MAP_PATH}, then: git add {MAP_PATH} && git rebase --continue"
+            "resolve the markers in {MAP_PATH}, then: git add {MAP_PATH} && git rebase --continue (or git merge --continue, git cherry-pick --continue)"
         )),
         "{stderr}"
     );

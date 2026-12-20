@@ -620,7 +620,9 @@ pub(crate) enum ProgrammeCommand {
     /// `## Decisions so far` and `## Handoff` entry by entry, or refuses
     /// with conflict markers written to `<A>`. Exit codes: 0 merged (`<A>`
     /// holds the result); 1 refused (`<A>` holds the markers, one reason per
-    /// stderr line); 70 an internal error, with `<A>` untouched.
+    /// stderr line); 70 an internal error, with `<A>` untouched. Any other exit
+    /// means the driver failed: the configured git command then runs git's
+    /// text merge.
     MergeMap {
         /// Common ancestor (`%O`)
         #[arg(value_name = "O")]

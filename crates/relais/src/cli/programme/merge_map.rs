@@ -7,6 +7,10 @@
 //! Exit contract: 0 merged (`%A` holds the result), 1 refused (`%A` holds
 //! the markers, written last through a temp file and a rename), 70 any
 //! internal error (`%A` untouched).
+//!
+//! A signal between the temp file's creation and the rename leaves a
+//! `<A>.relais-merge-<pid>` file beside the map and `%A` intact; the next
+//! `git status` shows it.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -18,15 +22,18 @@ use serde_json::json;
 
 use super::{CliError, CliOutcome};
 
-/// The exit status of an internal error: sysexits' `EX_SOFTWARE`.
-const EXIT_INTERNAL: i32 = 70;
 /// At most this many refusal reasons are printed before `+N more`.
 const MAX_REASON_LINES: usize = 5;
+/// A larger `%L` is clamped: git never passes one, and a marker line this
+/// long is already unreadable.
+const MAX_MARKER_SIZE: usize = 1000;
 /// How long `git merge-file` may run.
 const GIT_TIMEOUT: Duration = Duration::from_secs(30);
 /// Set to a number of seconds to hold the driver after the journal write
 /// (test seam: a kill in that window must leave `%A` untouched). Capped.
+#[cfg(debug_assertions)]
 const HOLD_ENV: &str = "RELAIS_MERGE_MAP_HOLD_AFTER_JOURNAL_SECS";
+#[cfg(debug_assertions)]
 const HOLD_CAP_SECS: u64 = 120;
 
 pub(crate) struct MergeMapArgs<'a> {
@@ -187,7 +194,7 @@ fn refusal_lines(path: &str, reasons: &[String]) -> Vec<String> {
         lines.push(format!("+{} more", reasons.len() - MAX_REASON_LINES));
     }
     lines.push(format!(
-        "resolve the markers in {path}, then: git add {path} && git rebase --continue"
+        "resolve the markers in {path}, then: git add {path} && git rebase --continue (or git merge --continue, git cherry-pick --continue)"
     ));
     lines
 }
@@ -217,27 +224,19 @@ fn text_merge(args: &MergeMapArgs<'_>, markers: &Markers) -> Result<TextMerge, S
     let mut child = command
         .spawn()
         .map_err(|error| format!("git merge-file could not start: {error}"))?;
-    let drain = |stream: Option<Box<dyn Read + Send>>| {
+    fn drain<R: Read + Send + 'static>(
+        stream: Option<R>,
+    ) -> std::thread::JoinHandle<std::io::Result<Vec<u8>>> {
         std::thread::spawn(move || {
             let mut bytes = Vec::new();
             if let Some(mut stream) = stream {
-                let _ = stream.read_to_end(&mut bytes); // a short read surfaces as a bad exit
+                stream.read_to_end(&mut bytes)?;
             }
-            bytes
+            Ok(bytes)
         })
-    };
-    let stdout = drain(
-        child
-            .stdout
-            .take()
-            .map(|s| Box::new(s) as Box<dyn Read + Send>),
-    );
-    let stderr = drain(
-        child
-            .stderr
-            .take()
-            .map(|s| Box::new(s) as Box<dyn Read + Send>),
-    );
+    }
+    let stdout = drain(child.stdout.take());
+    let stderr = drain(child.stderr.take());
     let started = Instant::now();
     let status = loop {
         match child.try_wait() {
@@ -254,8 +253,14 @@ fn text_merge(args: &MergeMapArgs<'_>, markers: &Markers) -> Result<TextMerge, S
             Err(error) => return Err(format!("git merge-file could not be waited for: {error}")),
         }
     };
-    let out = stdout.join().unwrap_or_default();
-    let err = stderr.join().unwrap_or_default();
+    let collected = |name: &str, handle: std::thread::JoinHandle<std::io::Result<Vec<u8>>>| {
+        handle
+            .join()
+            .map_err(|_| format!("git merge-file {name} reader panicked"))?
+            .map_err(|error| format!("git merge-file {name} could not be read: {error}"))
+    };
+    let out = collected("stdout", stdout)?;
+    let err = collected("stderr", stderr)?;
     match status.code() {
         Some(0) => Ok(TextMerge::Clean(out)),
         Some(count) if (1..=127).contains(&count) => Ok(TextMerge::Conflicted(out)),
@@ -287,7 +292,9 @@ fn journal(path: &str, decision: &Decision) {
     }
 }
 
-/// Hold for `HOLD_ENV` seconds, capped; a test kills the driver here.
+/// Hold for `HOLD_ENV` seconds, capped; a test kills the driver here. Debug
+/// builds only: the integration test runs the debug binary.
+#[cfg(debug_assertions)]
 fn hold_for_test() {
     let seconds = std::env::var(HOLD_ENV)
         .ok()
@@ -299,12 +306,16 @@ fn hold_for_test() {
     }
 }
 
+/// Release builds carry no test seam.
+#[cfg(not(debug_assertions))]
+fn hold_for_test() {}
+
 /// Replace `target` with `bytes`: temp file beside it, then rename.
 fn write_atomically(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut name = target.file_name().unwrap_or_default().to_os_string();
     name.push(format!(".relais-merge-{}", std::process::id()));
     let temp: PathBuf = target.with_file_name(name);
-    let result = (|| {
+    let written = (|| {
         let mut file = std::fs::File::create(&temp)?;
         file.write_all(bytes)?;
         file.sync_all()?;
@@ -313,10 +324,10 @@ fn write_atomically(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
         }
         std::fs::rename(&temp, target)
     })();
-    if result.is_err() {
+    if written.is_err() {
         let _ = std::fs::remove_file(&temp); // the write already failed; the temp is litter
     }
-    result
+    written
 }
 
 fn read(path: &Path) -> Result<Vec<u8>, String> {
@@ -330,7 +341,7 @@ fn run(args: &MergeMapArgs<'_>) -> Result<Decision, String> {
         theirs: read(args.theirs)?,
     };
     let markers = Markers {
-        size: args.marker_size.unwrap_or(7).max(1),
+        size: args.marker_size.unwrap_or(7).clamp(1, MAX_MARKER_SIZE),
         ours: args.ours_label.unwrap_or("ours").to_string(),
         base: args.base_label.unwrap_or("base").to_string(),
         theirs: args.theirs_label.unwrap_or("theirs").to_string(),
@@ -355,10 +366,10 @@ pub(crate) fn merge_map_command(args: &MergeMapArgs<'_>) -> Result<CliOutcome, C
         Ok(Decision::Text(_) | Decision::Merged(_)) => Ok(CliOutcome::Accepted),
         Err(error) => {
             // Not an `Err` return: the table maps every `CliError` to a
-            // code other than 70, and 70 is what the git wrapper and the
-            // plan's exit contract name for "driver failed, %A untouched".
+            // code other than 70, and `DriverFailed` is the plan's "driver
+            // failed, %A untouched".
             eprintln!("relais programme merge-map: {error}");
-            std::process::exit(EXIT_INTERNAL);
+            Ok(CliOutcome::DriverFailed)
         }
     }
 }
@@ -418,18 +429,22 @@ mod tests {
         assert_eq!(lines[5], "+3 more");
         assert_eq!(
             lines[6],
-            "resolve the markers in m.md, then: git add m.md && git rebase --continue"
+            "resolve the markers in m.md, then: git add m.md && git rebase --continue (or git merge --continue, git cherry-pick --continue)"
         );
     }
 
     #[test]
-    fn a_clean_text_merge_that_is_not_utf8_is_refused_with_all_inputs() {
-        let v = Versions {
+    fn a_clean_text_merge_that_is_not_utf8_is_refused() {
+        let invalid_utf8 = Versions {
             base: b"o\n".to_vec(),
             ours: b"\xff\n".to_vec(),
             theirs: b"o\n".to_vec(),
         };
-        let decision = decide(&v, TextMerge::Clean(b"\xff\n".to_vec()), &markers());
+        let decision = decide(
+            &invalid_utf8,
+            TextMerge::Clean(b"\xff\n".to_vec()),
+            &markers(),
+        );
         assert!(matches!(decision, Decision::Refused { .. }));
     }
 }
