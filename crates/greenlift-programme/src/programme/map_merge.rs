@@ -15,12 +15,19 @@ use super::sections::{cut, Section, SectionId, HANDOFF_SECTION};
 /// The title of the section whose entries are keyed by ticket id.
 const DECISIONS_SECTION: &str = "Decisions so far";
 
+/// More entries than this in one section are refused: the entry matcher
+/// keeps a table of `base × side` cells, and a merge driver runs on every
+/// rebase step.
+const MAX_ENTRIES: usize = 5000;
+
 /// What a merge came to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MapMerge {
     /// The merged text.
     Merged(String),
-    /// One reason per line the person has to resolve by hand.
+    /// One reason per line the person has to resolve by hand. The reasons
+    /// are text on purpose: the driver prints them and the `map_merge`
+    /// journal records them as written, and nothing branches on them.
     Refused(Vec<String>),
 }
 
@@ -34,11 +41,27 @@ pub fn merge(base: &[u8], a: &[u8], b: &[u8]) -> MapMerge {
     ) else {
         return refuse("not UTF-8");
     };
+    if base.is_empty() {
+        return refuse("no common ancestor: the map was added on both sides");
+    }
+    // A file with any CRLF line counts as CRLF. Entry text is copied byte
+    // for byte, so a file mixing both keeps each line's own ending; only
+    // the separators the merge writes itself use `eol`.
     let crlf = |text: &str| text.contains("\r\n");
     if crlf(base) != crlf(a) || crlf(a) != crlf(b) {
         return refuse("line endings differ");
     }
     let eol = if crlf(a) { "\r\n" } else { "\n" };
+    // Whether the result ends with a line terminator, merged three ways
+    // like any other change: the side that changed it wins.
+    let final_eol = {
+        let ends = |text: &str| text.ends_with('\n');
+        if ends(a) == ends(base) {
+            ends(b)
+        } else {
+            ends(a)
+        }
+    };
     let (base, a, b) = (ended(base, eol), ended(a, eol), ended(b, eol));
     let (base_cut, a_cut, b_cut) = (cut(&base), cut(&a), cut(&b));
     let mut repeated = Vec::new();
@@ -112,12 +135,17 @@ pub fn merge(base: &[u8], a: &[u8], b: &[u8]) -> MapMerge {
             "the merge has {problems} map problems, more than either side ({worse})"
         ));
     }
+    if !final_eol {
+        if let Some(stripped) = merged.strip_suffix(eol) {
+            merged.truncate(stripped.len());
+        }
+    }
     MapMerge::Merged(merged)
 }
 
 /// The heading rules of step 0: no `## ` heading twice, and the headings
 /// of `MAP_SECTION_ORDER` in order. Applies whatever the inputs were.
-pub fn heading_guard(text: &str) -> Vec<String> {
+pub(crate) fn heading_guard(text: &str) -> Vec<String> {
     let sections = cut(text);
     let mut reasons: Vec<String> = repeated_titles(&sections)
         .into_iter()
@@ -191,13 +219,16 @@ fn merge_section(
     let kind = match id {
         SectionId::Heading(title) if title == DECISIONS_SECTION => Some(Kind::Decisions),
         SectionId::Heading(title) if title == HANDOFF_SECTION => Some(Kind::Handoff),
-        _ => None,
+        SectionId::Heading(_) | SectionId::FrontMatter | SectionId::Preamble => None,
     };
     match (kind, base, a, b) {
         (Some(kind), Some(base), Some(a), Some(b)) => {
             merge_entries_of(kind, &base, &a, &b, eol).map(Some)
         }
-        _ => Err(vec![format!(
+        (None, _, _, _)
+        | (Some(_), None, _, _)
+        | (Some(_), Some(_), None, _)
+        | (Some(_), Some(_), Some(_), None) => Err(vec![format!(
             "section {} changed on both sides",
             id.label()
         )]),
@@ -210,13 +241,29 @@ enum Kind {
     Handoff,
 }
 
+/// What identifies an entry across versions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Key {
+    /// The stem of a decision bullet's first `](<stem>.md)` link.
+    Link(String),
+    /// The exact text of an entry with no link.
+    Text(String),
+}
+
+/// An entry's key and how many entries before it in its version share
+/// that key, so repeated keys match in order of appearance.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Token {
+    key: Key,
+    occurrence: usize,
+}
+
 /// A decision bullet with its continuation lines, a handoff paragraph, or
 /// one stray line.
 #[derive(Debug, Clone)]
 struct Entry {
-    /// What two versions of the entry share: its key and occurrence, or
-    /// its exact text.
-    token: String,
+    /// What two versions of the entry share.
+    token: Token,
     /// How a reason names the entry.
     label: String,
     /// Its lines, no blank line among them.
@@ -264,7 +311,10 @@ fn link_stem(text: &str) -> Option<&str> {
 fn handoff_entry(text: String, sep: Option<String>) -> Entry {
     let date = leading_date(&text);
     Entry {
-        token: format!("text:{text}"),
+        token: Token {
+            key: Key::Text(text.clone()),
+            occurrence: 0,
+        },
         label: date.clone().unwrap_or_else(|| first_words(&text)),
         text,
         sep,
@@ -272,16 +322,15 @@ fn handoff_entry(text: String, sep: Option<String>) -> Entry {
     }
 }
 
-fn decision_entry(text: String, sep: Option<String>, occurrences: &mut Vec<String>) -> Entry {
+/// A decision entry; its occurrence is numbered by `parse_body`.
+fn decision_entry(text: String, sep: Option<String>) -> Entry {
     let bulleted = text.starts_with("- ") || text.starts_with("* ");
     let (key, label) = match bulleted.then(|| link_stem(&text)).flatten() {
-        Some(stem) => (format!("link:{stem}"), stem.to_string()),
-        None => (format!("text:{text}"), first_words(&text)),
+        Some(stem) => (Key::Link(stem.to_string()), stem.to_string()),
+        None => (Key::Text(text.clone()), first_words(&text)),
     };
-    let seen = occurrences.iter().filter(|k| **k == key).count();
-    occurrences.push(key.clone());
     Entry {
-        token: format!("{key}#{seen}"),
+        token: Token { key, occurrence: 0 },
         label,
         text,
         sep,
@@ -327,14 +376,22 @@ fn parse_body(text: &str, kind: Kind) -> Body {
     if groups.is_empty() {
         lead = std::mem::take(&mut pending);
     }
-    let mut occurrences = Vec::new();
-    let entries = groups
+    let mut entries: Vec<Entry> = groups
         .into_iter()
         .map(|(text, sep)| match kind {
             Kind::Handoff => handoff_entry(text, sep),
-            Kind::Decisions => decision_entry(text, sep, &mut occurrences),
+            Kind::Decisions => decision_entry(text, sep),
         })
         .collect();
+    if kind == Kind::Decisions {
+        for at in 0..entries.len() {
+            let earlier = entries[..at]
+                .iter()
+                .filter(|e| e.token.key == entries[at].token.key)
+                .count();
+            entries[at].token.occurrence = earlier;
+        }
+    }
     Body {
         heading,
         lead,
@@ -411,10 +468,10 @@ fn direction(base: &[Entry], a: &[Entry], b: &[Entry]) -> Direction {
 
 /// The pairs of entries two lists share, in order, by token.
 fn shared(base: &[Entry], side: &[Entry]) -> Vec<(usize, usize)> {
-    let (n, m) = (base.len(), side.len());
-    let mut longest = vec![vec![0u32; m + 1]; n + 1];
-    for i in (0..n).rev() {
-        for j in (0..m).rev() {
+    let (base_len, side_len) = (base.len(), side.len());
+    let mut longest = vec![vec![0u32; side_len + 1]; base_len + 1];
+    for i in (0..base_len).rev() {
+        for j in (0..side_len).rev() {
             longest[i][j] = if base[i].token == side[j].token {
                 longest[i + 1][j + 1] + 1
             } else {
@@ -424,7 +481,7 @@ fn shared(base: &[Entry], side: &[Entry]) -> Vec<(usize, usize)> {
     }
     let (mut i, mut j) = (0, 0);
     let mut pairs = Vec::new();
-    while i < n && j < m {
+    while i < base_len && j < side_len {
         if base[i].token == side[j].token {
             pairs.push((i, j));
             i += 1;
@@ -491,23 +548,26 @@ struct Context<'a> {
 }
 
 impl Context<'_> {
-    fn interact(&self, x: &Hunk, y: &Hunk) -> bool {
-        let overlap = x.start < y.end && y.start < x.end;
-        let same_gap = x.is_insert() && y.is_insert() && x.start == y.start;
+    fn interact(&self, a_hunk: &Hunk, b_hunk: &Hunk) -> bool {
+        let overlap = a_hunk.start < b_hunk.end && b_hunk.start < a_hunk.end;
+        let same_gap = a_hunk.is_insert() && b_hunk.is_insert() && a_hunk.start == b_hunk.start;
         let boundary = |ins: &Hunk, rep: &Hunk| {
             ins.is_insert() && !rep.is_insert() && (ins.start == rep.start || ins.start == rep.end)
         };
-        overlap || same_gap || boundary(x, y) || boundary(y, x)
+        overlap || same_gap || boundary(a_hunk, b_hunk) || boundary(b_hunk, a_hunk)
     }
 
-    fn conflict(&self, x: &Hunk, y: &Hunk) -> String {
-        let at = x.start.max(y.start).min(self.base.len().saturating_sub(1));
+    fn conflict(&self, a_hunk: &Hunk, b_hunk: &Hunk) -> String {
+        let at = a_hunk
+            .start
+            .max(b_hunk.start)
+            .min(self.base.len().saturating_sub(1));
         let label = self.base.get(at).map_or("", |e| e.label.as_str());
         match self.kind {
             Kind::Decisions => format!("entry {label} changed on both sides"),
             Kind::Handoff => {
                 let all = |h: &Hunk| h.start == 0 && h.end == self.base.len();
-                if self.base.len() >= 2 && all(x) && all(y) {
+                if self.base.len() >= 2 && all(a_hunk) && all(b_hunk) {
                     "both sides replaced the handoff".to_string()
                 } else {
                     format!("handoff entry {label} changed on both sides")
@@ -517,38 +577,49 @@ impl Context<'_> {
     }
 
     /// The hunk both sides make together, or the reason they cannot.
-    fn resolve(&self, x: &Hunk, y: &Hunk) -> Result<Hunk, String> {
-        if x.same_as(y) {
-            return Ok(x.clone());
+    fn resolve(&self, a_hunk: &Hunk, b_hunk: &Hunk) -> Result<Hunk, String> {
+        if a_hunk.same_as(b_hunk) {
+            return Ok(a_hunk.clone());
         }
-        let overlap = x.start < y.end && y.start < x.end;
+        let overlap = a_hunk.start < b_hunk.end && b_hunk.start < a_hunk.end;
         if overlap {
-            return Err(self.conflict(x, y));
+            return Err(self.conflict(a_hunk, b_hunk));
         }
-        let start = x.start.min(y.start);
-        let end = x.end.max(y.end);
-        let a_first = if x.is_insert() && y.is_insert() {
+        let start = a_hunk.start.min(b_hunk.start);
+        let end = a_hunk.end.max(b_hunk.end);
+        let a_first = if a_hunk.is_insert() && b_hunk.is_insert() {
             true
-        } else if x.is_insert() {
-            x.start == y.start
+        } else if a_hunk.is_insert() {
+            a_hunk.start == b_hunk.start
         } else {
-            y.start != x.start
+            b_hunk.start != a_hunk.start
         };
-        let both_inserts = x.is_insert() && y.is_insert();
-        let mut b_run: Vec<Entry> = y.repl.clone();
-        if both_inserts {
-            b_run.retain(|e| !x.repl.iter().any(|a| a.text == e.text));
+        // An entry both sides wrote, beside other changes (row 2 beyond
+        // two identical runs, which `same_as` took above): no corpus merge
+        // shows one, so it is refused rather than kept once or twice.
+        let both_wrote = b_hunk
+            .repl
+            .iter()
+            .find(|entry| a_hunk.repl.iter().any(|other| other.text == entry.text));
+        if let Some(entry) = both_wrote {
+            return Err(format!("entry {} added on both sides", entry.label));
         }
+        let b_run: Vec<Entry> = b_hunk.repl.clone();
         let repl = match self.kind {
-            Kind::Decisions if a_first => [x.repl.clone(), b_run].concat(),
-            Kind::Decisions => [b_run, x.repl.clone()].concat(),
+            Kind::Decisions if a_first => [a_hunk.repl.clone(), b_run].concat(),
+            Kind::Decisions => [b_run, a_hunk.repl.clone()].concat(),
             Kind::Handoff => {
-                let at = if x.is_insert() { x.start } else { y.start };
+                let at = if a_hunk.is_insert() {
+                    a_hunk.start
+                } else {
+                    b_hunk.start
+                };
                 // Which run is new entries, when only one is: on a date
                 // tie it goes to the newer end of the log, above or below
                 // the entries the other side rewrote.
-                let a_new = (x.is_insert() != y.is_insert()).then_some(x.is_insert());
-                self.by_date(&x.repl, &b_run, at, a_new)?
+                let a_new =
+                    (a_hunk.is_insert() != b_hunk.is_insert()).then_some(a_hunk.is_insert());
+                self.by_date(&a_hunk.repl, &b_run, at, a_new)?
             }
         };
         Ok(Hunk { start, end, repl })
@@ -570,11 +641,23 @@ impl Context<'_> {
                 undated.label
             ));
         }
+        // Entries both sides added at one place (a_new is None) merge only
+        // where the corpus shows it: a newest-first log, or a log of
+        // unknown direction at its start (rows 6 and 8). An oldest-first
+        // log, or the end of an unknown one (row 7, row 8's other half),
+        // has no corpus merge and is refused.
+        let both_added = a_new.is_none();
         let direction = match self.direction {
             Direction::Unknown if at == 0 => Direction::Newest,
-            Direction::Unknown if at == self.base.len() => Direction::Oldest,
             Direction::Unknown => return Err("handoff order unknown".to_string()),
-            known => known,
+            Direction::Oldest if both_added => {
+                return Err(
+                    "handoff entries added at one place on both sides of an oldest-first log"
+                        .to_string(),
+                )
+            }
+            Direction::Newest => Direction::Newest,
+            Direction::Oldest => Direction::Oldest,
         };
         let (mut i, mut j) = (0, 0);
         let mut out = Vec::new();
@@ -608,11 +691,12 @@ impl Context<'_> {
 /// different text.
 fn keys_added_twice(a: &[Hunk], b: &[Hunk]) -> Vec<String> {
     let mut reasons = Vec::new();
-    for x in a.iter().filter(|h| h.is_insert()) {
-        for y in b.iter().filter(|h| h.is_insert()) {
-            for ex in &x.repl {
-                for ey in &y.repl {
-                    if ex.token.starts_with("link:") && ex.token == ey.token && ex.text != ey.text {
+    for a_hunk in a.iter().filter(|h| h.is_insert()) {
+        for b_hunk in b.iter().filter(|h| h.is_insert()) {
+            for ex in &a_hunk.repl {
+                for ey in &b_hunk.repl {
+                    let linked = matches!(ex.token.key, Key::Link(_));
+                    if linked && ex.token == ey.token && ex.text != ey.text {
                         reasons.push(format!(
                             "key {} added twice with different text; renumber one (programme check --with-ref)",
                             ex.label
@@ -630,7 +714,7 @@ fn keys_added_twice(a: &[Hunk], b: &[Hunk]) -> Vec<String> {
 fn repeated_keys(entries: &[Entry]) -> Vec<String> {
     let mut reasons: Vec<String> = Vec::new();
     for (at, entry) in entries.iter().enumerate() {
-        let twice = entry.token.starts_with("link:")
+        let twice = matches!(entry.token.key, Key::Link(_))
             && entries[..at].iter().any(|e| e.token == entry.token);
         if twice {
             reasons.push(format!(
@@ -670,10 +754,10 @@ fn merge_entry_lists(
     let (mut i, mut j) = (0, 0);
     while i < ha.len() || j < hb.len() {
         let merged = match (ha.get(i), hb.get(j)) {
-            (Some(x), Some(y)) if context.interact(x, y) => {
+            (Some(a_hunk), Some(b_hunk)) if context.interact(a_hunk, b_hunk) => {
                 i += 1;
                 j += 1;
-                match context.resolve(x, y) {
+                match context.resolve(a_hunk, b_hunk) {
                     Ok(hunk) => hunk,
                     Err(reason) => {
                         reasons.push(reason);
@@ -681,17 +765,19 @@ fn merge_entry_lists(
                     }
                 }
             }
-            (Some(x), Some(y)) if (x.start, x.end) > (y.start, y.end) => {
+            (Some(a_hunk), Some(b_hunk))
+                if (a_hunk.start, a_hunk.end) > (b_hunk.start, b_hunk.end) =>
+            {
                 j += 1;
-                y.clone()
+                b_hunk.clone()
             }
-            (Some(x), _) => {
+            (Some(a_hunk), _) => {
                 i += 1;
-                x.clone()
+                a_hunk.clone()
             }
-            (None, Some(y)) => {
+            (None, Some(b_hunk)) => {
                 j += 1;
-                y.clone()
+                b_hunk.clone()
             }
             (None, None) => break,
         };
@@ -716,9 +802,12 @@ fn merge_entry_lists(
     }
 }
 
-/// A three-way pick for text that is not an entry: what changed, else `a`.
-fn pick(base: &str, a: &str, b: &str) -> String {
-    if a == base { b } else { a }.to_string()
+/// A three-way pick of the blank lines before the first entry or after
+/// the last: `parse_body` puts nothing else there, so taking `a` when both
+/// sides changed them differently drops no text.
+fn pick_blank(base: &str, a: &str, b: &str) -> String {
+    let picked = if a == base { b } else { a };
+    picked.to_owned()
 }
 
 fn render(entries: &[Entry], fallback: &str) -> String {
@@ -744,12 +833,31 @@ fn merge_entries_of(
         parse_body(a, kind),
         parse_body(b, kind),
     );
+    let largest = base.entries.len().max(a.entries.len()).max(b.entries.len());
+    if largest > MAX_ENTRIES {
+        return Err(vec![format!(
+            "section {} has {largest} entries, more than the {MAX_ENTRIES} the merge reads",
+            a.heading.trim()
+        )]);
+    }
+    let Body {
+        heading,
+        lead: a_lead,
+        entries: a_entries,
+        trail: a_trail,
+    } = a;
+    let Body {
+        lead: b_lead,
+        entries: b_entries,
+        trail: b_trail,
+        ..
+    } = b;
     let (a_entries, b_entries) = match kind {
         Kind::Handoff => (
-            split_glued(&base.entries, a.entries.clone()),
-            split_glued(&base.entries, b.entries.clone()),
+            split_glued(&base.entries, a_entries),
+            split_glued(&base.entries, b_entries),
         ),
-        Kind::Decisions => (a.entries.clone(), b.entries.clone()),
+        Kind::Decisions => (a_entries, b_entries),
     };
     let entries = merge_entry_lists(kind, &base.entries, &a_entries, &b_entries)?;
     let fallback = match kind {
@@ -757,21 +865,23 @@ fn merge_entries_of(
         Kind::Decisions => "",
     };
     Ok([
-        a.heading.clone(),
-        pick(&base.lead, &a.lead, &b.lead),
+        heading,
+        pick_blank(&base.lead, &a_lead, &b_lead),
         render(&entries, fallback),
-        pick(&base.trail, &a.trail, &b.trail),
+        pick_blank(&base.trail, &a_trail, &b_trail),
     ]
     .concat())
 }
 
 /// The Phase 1 exit gate, run by hand: the entry grammar over a corpus of
-/// maps and the merge over historical merge triples. `MAP_MERGE_CORPUS`
-/// names a directory with `maps/*.md` and `merges/<case>/{base,a,b,result}.md`.
+/// maps, and the merge over historical merge triples with the table row
+/// each merged section took. `MAP_MERGE_CORPUS` names a directory holding
+/// `maps/*.md` and `merges/<case>/{base,a,b,result}.md`; the report is
+/// written to `census.txt` there, and each merge that differs from its
+/// result leaves `driver.md` beside it.
 #[cfg(test)]
 mod corpus {
     use super::*;
-    use std::fmt::Write as _;
     use std::path::Path;
 
     fn first_line(text: &str) -> &str {
@@ -779,68 +889,173 @@ mod corpus {
         line.get(..line.len().min(90)).unwrap_or(line)
     }
 
-    fn census_of(text: &str, out: &mut String) {
+    fn entry_flags(kind: Kind, entry: &Entry) -> Vec<&'static str> {
+        let mut flags = Vec::new();
+        match kind {
+            Kind::Decisions => {
+                let bulleted = entry.text.starts_with("- ") || entry.text.starts_with("* ");
+                if !bulleted {
+                    flags.push("STRAY");
+                } else if matches!(entry.token.key, Key::Text(_)) {
+                    flags.push("NOLINK");
+                }
+                if entry.text.matches(".md)").count() > 1 {
+                    flags.push("MULTI");
+                }
+                if entry.token.occurrence > 0 {
+                    flags.push("REPEAT");
+                }
+            }
+            Kind::Handoff => {
+                if entry.date.is_none() && first_line(&entry.text).contains("202") {
+                    flags.push("UNDATED-HAS-DATE");
+                }
+                if entry
+                    .text
+                    .lines()
+                    .skip(1)
+                    .any(|l| leading_date(l).is_some())
+                {
+                    flags.push("INNER-DATE");
+                }
+            }
+        }
+        flags
+    }
+
+    fn kind_of(id: &SectionId) -> Option<Kind> {
+        match id {
+            SectionId::Heading(title) if title == DECISIONS_SECTION => Some(Kind::Decisions),
+            SectionId::Heading(title) if title == HANDOFF_SECTION => Some(Kind::Handoff),
+            SectionId::Heading(_) | SectionId::FrontMatter | SectionId::Preamble => None,
+        }
+    }
+
+    fn census_of(text: &str) -> String {
         let sections = cut(text);
+        let mut out = String::new();
         for title in repeated_titles(&sections) {
-            let _ = writeln!(out, "  REPEATED ## {title}");
+            out.push_str(&format!("  REPEATED ## {title}\n"));
         }
         for section in &sections {
-            let kind = match &section.id {
-                SectionId::Heading(t) if t == DECISIONS_SECTION => Kind::Decisions,
-                SectionId::Heading(t) if t == HANDOFF_SECTION => Kind::Handoff,
-                _ => continue,
+            let Some(kind) = kind_of(&section.id) else {
+                continue;
             };
             let body = parse_body(&section.lines.concat(), kind);
             if kind == Kind::Handoff {
                 let direction = direction_of(&dates(&body.entries));
-                let _ = writeln!(out, "  HANDOFF direction {direction:?}");
+                out.push_str(&format!("  HANDOFF direction {direction:?}\n"));
             }
             for entry in &body.entries {
-                let mut flags = Vec::new();
-                match kind {
-                    Kind::Decisions => {
-                        let bulleted = entry.text.starts_with("- ") || entry.text.starts_with("* ");
-                        if !bulleted {
-                            flags.push("STRAY");
-                        } else if entry.token.starts_with("text:") {
-                            flags.push("NOLINK");
-                        }
-                        if entry.text.matches(".md)").count() > 1 {
-                            flags.push("MULTI");
-                        }
-                        if entry.token.ends_with("#1") || entry.token.contains("#2") {
-                            flags.push("REPEAT");
-                        }
-                    }
-                    Kind::Handoff => {
-                        if entry.date.is_none() && first_line(&entry.text).contains("202") {
-                            flags.push("UNDATED-HAS-DATE");
-                        }
-                        let inner = entry
-                            .text
-                            .lines()
-                            .skip(1)
-                            .filter(|l| leading_date(l).is_some())
-                            .count();
-                        if inner > 0 {
-                            flags.push("INNER-DATE");
-                        }
-                    }
-                }
-                let what = match kind {
-                    Kind::Decisions => entry.label.clone(),
-                    Kind::Handoff => entry.date.clone().unwrap_or_else(|| "-".into()),
+                let (tag, what) = match kind {
+                    Kind::Decisions => ("D", entry.label.clone()),
+                    Kind::Handoff => ("H", entry.date.clone().unwrap_or_else(|| "-".into())),
                 };
-                let _ = writeln!(
-                    out,
-                    "  {} {:<24} {:<20} | {}",
-                    if kind == Kind::Decisions { "D" } else { "H" },
-                    what,
-                    flags.join(","),
+                out.push_str(&format!(
+                    "  {tag} {what:<24} {:<20} | {}\n",
+                    entry_flags(kind, entry).join(","),
                     first_line(&entry.text)
-                );
+                ));
             }
         }
+        out
+    }
+
+    /// The table rows a section changed on both sides took.
+    fn rows_of(kind: Kind, base: &str, a: &str, b: &str) -> Vec<&'static str> {
+        let (base, a, b) = (
+            parse_body(base, kind),
+            parse_body(a, kind),
+            parse_body(b, kind),
+        );
+        let (a_entries, b_entries) = match kind {
+            Kind::Handoff => (
+                split_glued(&base.entries, a.entries),
+                split_glued(&base.entries, b.entries),
+            ),
+            Kind::Decisions => (a.entries, b.entries),
+        };
+        let (a_hunks, b_hunks) = (
+            hunks(&base.entries, &a_entries),
+            hunks(&base.entries, &b_entries),
+        );
+        let context = Context {
+            kind,
+            base: &base.entries,
+            direction: direction(&base.entries, &a_entries, &b_entries),
+        };
+        let edits = |side: &[Hunk]| side.iter().any(|h| !h.is_insert());
+        let adds = |side: &[Hunk]| side.iter().any(Hunk::is_insert);
+        let mut rows = Vec::new();
+        for a_hunk in &a_hunks {
+            for b_hunk in b_hunks
+                .iter()
+                .filter(|b_hunk| context.interact(a_hunk, b_hunk))
+            {
+                let both_add = a_hunk.is_insert() && b_hunk.is_insert();
+                let row = match (kind, both_add) {
+                    (Kind::Decisions, true) if a_hunk.same_as(b_hunk) => "row2",
+                    (Kind::Decisions, true) => "row1",
+                    (Kind::Decisions, false) => "row4/5-boundary",
+                    (Kind::Handoff, true) => match context.direction {
+                        Direction::Newest => "row6",
+                        Direction::Oldest => "row7",
+                        Direction::Unknown => "row8",
+                    },
+                    (Kind::Handoff, false) => "row9",
+                };
+                rows.push(row);
+            }
+        }
+        if kind == Kind::Decisions
+            && ((edits(&a_hunks) && adds(&b_hunks)) || (edits(&b_hunks) && adds(&a_hunks)))
+        {
+            rows.push("row4");
+        }
+        if rows.is_empty() {
+            rows.push(match kind {
+                Kind::Decisions => "decisions-apart",
+                Kind::Handoff => "handoff-apart",
+            });
+        }
+        rows
+    }
+
+    fn rows_of_case(base: &str, a: &str, b: &str) -> Vec<&'static str> {
+        let (base_cut, a_cut, b_cut) = (cut(base), cut(a), cut(b));
+        let text_of = |sections: &[Section<'_>], id: &SectionId| {
+            sections
+                .iter()
+                .find(|s| &s.id == id)
+                .map(|s| s.lines.concat())
+        };
+        let mut rows = Vec::new();
+        for section in &base_cut {
+            let Some(kind) = kind_of(&section.id) else {
+                continue;
+            };
+            let versions = (
+                text_of(&base_cut, &section.id),
+                text_of(&a_cut, &section.id),
+                text_of(&b_cut, &section.id),
+            );
+            if let (Some(base), Some(a), Some(b)) = versions {
+                if a != base && b != base && a != b {
+                    rows.extend(rows_of(kind, &base, &a, &b));
+                }
+            }
+        }
+        rows
+    }
+
+    fn sorted_paths(dir: &Path) -> Vec<std::path::PathBuf> {
+        let mut paths: Vec<_> = std::fs::read_dir(dir)
+            .expect("corpus directory")
+            .flatten()
+            .map(|e| e.path())
+            .collect();
+        paths.sort();
+        paths
     }
 
     #[test]
@@ -849,42 +1064,39 @@ mod corpus {
         let root = std::env::var("MAP_MERGE_CORPUS").expect("MAP_MERGE_CORPUS");
         let root = Path::new(&root);
         let mut out = String::new();
-        let mut maps: Vec<_> = std::fs::read_dir(root.join("maps"))
-            .unwrap()
-            .flatten()
-            .map(|e| e.path())
-            .collect();
-        maps.sort();
-        for path in maps {
-            let text = std::fs::read_to_string(&path).unwrap();
-            let _ = writeln!(out, "MAP {}", path.file_name().unwrap().to_string_lossy());
-            census_of(&text, &mut out);
+        for path in sorted_paths(&root.join("maps")) {
+            let text = std::fs::read_to_string(&path).expect("map");
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            out.push_str(&format!("MAP {name}\n{}", census_of(&text)));
         }
-        let mut cases: Vec<_> = std::fs::read_dir(root.join("merges"))
-            .unwrap()
-            .flatten()
-            .map(|e| e.path())
-            .collect();
-        cases.sort();
-        for case in cases {
-            let read = |n: &str| std::fs::read(case.join(n)).unwrap();
-            let result = read("result.md");
-            let verdict = match merge(&read("base.md"), &read("a.md"), &read("b.md")) {
-                MapMerge::Merged(text) if text.as_bytes() == result.as_slice() => {
-                    "AGREE".to_string()
-                }
+        for case in sorted_paths(&root.join("merges")) {
+            let read = |name: &str| std::fs::read(case.join(name)).expect("merge input");
+            let (base, a, b, result) = (
+                read("base.md"),
+                read("a.md"),
+                read("b.md"),
+                read("result.md"),
+            );
+            let verdict = match merge(&base, &a, &b) {
                 MapMerge::Merged(text) => {
-                    std::fs::write(case.join("driver.md"), text).unwrap();
-                    "DIFF".to_string()
+                    let rows = rows_of_case(
+                        &String::from_utf8_lossy(&base),
+                        &String::from_utf8_lossy(&a),
+                        &String::from_utf8_lossy(&b),
+                    )
+                    .join(",");
+                    if text.as_bytes() == result.as_slice() {
+                        format!("AGREE {rows}")
+                    } else {
+                        std::fs::write(case.join("driver.md"), text).expect("driver.md");
+                        format!("DIFF {rows}")
+                    }
                 }
                 MapMerge::Refused(reasons) => format!("REFUSED {}", reasons.join(" / ")),
             };
-            let _ = writeln!(
-                out,
-                "MERGE {} {verdict}",
-                case.file_name().unwrap().to_string_lossy()
-            );
+            let name = case.file_name().unwrap_or_default().to_string_lossy();
+            out.push_str(&format!("MERGE {name} {verdict}\n"));
         }
-        std::fs::write(root.join("census.txt"), out).unwrap();
+        std::fs::write(root.join("census.txt"), out).expect("census.txt");
     }
 }

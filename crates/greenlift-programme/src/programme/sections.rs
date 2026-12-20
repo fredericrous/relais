@@ -151,4 +151,13 @@ mod tests {
         let kept: Vec<usize> = prose_lines(&lines, 0).into_iter().map(|(i, _)| i).collect();
         assert_eq!(kept, vec![4]);
     }
+
+    /// A run indented four columns is indented code, not a fence: the old
+    /// `prose_lines` toggled on it at any indent, and hid the heading.
+    #[test]
+    fn a_run_indented_four_columns_is_not_a_fence() {
+        let lines = ["    ```", "## x", "    ```", "## y"];
+        let kept: Vec<usize> = prose_lines(&lines, 0).into_iter().map(|(i, _)| i).collect();
+        assert_eq!(kept, vec![0, 1, 2, 3]);
+    }
 }

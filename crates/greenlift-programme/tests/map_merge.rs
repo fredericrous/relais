@@ -75,12 +75,51 @@ fn row_1_f421_both_sides_append_decisions() {
 }
 
 #[test]
-fn row_2_the_same_added_entry_is_kept_once() {
+fn row_2_the_same_added_run_is_kept_once() {
     let base = map(&[D1], &[]);
     let side = map(&[D1, D2], &[]);
-    let b = map(&[D1, D2, D3], &[]);
     assert_eq!(merged(&base, &side, &side), side);
-    assert_eq!(merged(&base, &side, &b), b);
+}
+
+/// Row 2 beyond two identical runs has no corpus merge, so it refuses.
+#[test]
+fn row_2_an_entry_added_on_both_sides_beside_others_is_refused() {
+    let base = map(&[D1], &[]);
+    let a = map(&[D1, D2], &[]);
+    let b = map(&[D1, D2, D3], &[]);
+    let reasons = refused(&base, &a, &b);
+    assert!(
+        has_reason(&reasons, "entry f2-two added on both sides"),
+        "{reasons:?}"
+    );
+}
+
+/// The implementation review's case: A adds `X` above `P0`, B adds the
+/// same `X` and rewrites `P0`. Refused, never `X` kept twice.
+#[test]
+fn row_9_an_entry_both_sides_added_beside_a_rewrite_is_refused() {
+    let base = map(&[], &newest_log());
+    let x = "2026-12-11 x.";
+    let a = map(
+        &[],
+        &[
+            x,
+            "2026-12-10 ten.",
+            "2026-12-09 nine.",
+            "2026-12-08 eight.",
+        ],
+    );
+    let b = map(
+        &[],
+        &[
+            x,
+            "2026-12-10 ten, edited.",
+            "2026-12-09 nine.",
+            "2026-12-08 eight.",
+        ],
+    );
+    let reasons = refused(&base, &a, &b);
+    assert!(has_reason(&reasons, "added on both sides"), "{reasons:?}");
 }
 
 #[test]
@@ -175,30 +214,27 @@ fn row_6_a_tie_puts_b_above_a() {
 }
 
 #[test]
-fn row_7_an_oldest_first_log_puts_a_above_b_on_a_tie() {
+fn row_7_entries_added_at_one_place_of_an_oldest_first_log_are_refused() {
     let log = ["2026-12-08 eight.", "2026-12-09 nine.", "2026-12-10 ten."];
     let base = map(&[], &log);
     let a = map(&[], &[log[0], log[1], log[2], "2026-12-11 a."]);
     let b = map(&[], &[log[0], log[1], log[2], "2026-12-11 b."]);
-    let want = map(
-        &[],
-        &[log[0], log[1], log[2], "2026-12-11 a.", "2026-12-11 b."],
-    );
-    assert_eq!(merged(&base, &a, &b), want);
+    let reasons = refused(&base, &a, &b);
+    assert!(has_reason(&reasons, "oldest-first log"), "{reasons:?}");
 }
 
 #[test]
-fn row_7_added_entries_are_placed_by_date() {
+fn row_7_entries_added_at_different_places_still_merge() {
     let log = ["2026-12-08 eight.", "2026-12-10 ten."];
     let base = map(&[], &log);
     let a = map(&[], &[log[0], log[1], "2026-12-12 a."]);
-    let b = map(&[], &[log[0], log[1], "2026-12-11 b."]);
-    let want = map(&[], &[log[0], log[1], "2026-12-11 b.", "2026-12-12 a."]);
+    let b = map(&[], &[log[0], "2026-12-09 b.", log[1]]);
+    let want = map(&[], &[log[0], "2026-12-09 b.", log[1], "2026-12-12 a."]);
     assert_eq!(merged(&base, &a, &b), want);
 }
 
 #[test]
-fn row_8_an_unknown_direction_merges_only_at_the_start_or_the_end() {
+fn row_8_an_unknown_direction_merges_only_at_the_start() {
     let mixed = ["2026-12-09 nine.", "2026-12-08 eight.", "2026-12-10 ten."];
     let base = map(&[], &mixed);
     let at = |extra: &str, place: usize| {
@@ -220,20 +256,10 @@ fn row_8_an_unknown_direction_merges_only_at_the_start_or_the_end() {
             ]
         )
     );
-    let end = merged(&base, &at("2026-12-11 a.", 3), &at("2026-12-11 b.", 3));
-    assert_eq!(
-        end,
-        map(
-            &[],
-            &[
-                mixed[0],
-                mixed[1],
-                mixed[2],
-                "2026-12-11 a.",
-                "2026-12-11 b."
-            ]
-        )
-    );
+    // The end of an unknown log would read as oldest-first, which has no
+    // corpus merge (row 7): refused.
+    let end = refused(&base, &at("2026-12-11 a.", 3), &at("2026-12-11 b.", 3));
+    assert!(has_reason(&end, "handoff order unknown"), "{end:?}");
     let reasons = refused(&base, &at("2026-12-11 a.", 1), &at("2026-12-11 b.", 1));
     assert!(has_reason(&reasons, "handoff order unknown"));
 }
@@ -420,4 +446,39 @@ fn a_side_that_changed_nothing_leaves_the_other_untouched() {
     let a = map(&[D1, D2, D4], &newest_log());
     assert_eq!(merged(&base, &a, &base), a);
     assert_eq!(merged(&base, &base, &a), a);
+}
+
+#[test]
+fn a_side_that_drops_the_final_newline_keeps_it_dropped() {
+    let base = map(&[D1], &[]);
+    let a = base.trim_end_matches('\n').to_string();
+    let b = map(&[D1], &["2026-12-11 b."]);
+    let out = merged(&base, &a, &b);
+    assert!(!out.ends_with('\n'), "{out:?}");
+    assert!(out.contains("2026-12-11 b."));
+    let none = |text: &str| text.trim_end_matches('\n').to_string();
+    assert!(!merged(&none(&base), &none(&a), &none(&b)).ends_with('\n'));
+    assert!(merged(&base, &base, &b).ends_with('\n'));
+}
+
+#[test]
+fn a_map_added_on_both_sides_is_refused() {
+    let reasons = refused("", &map(&[D1], &[]), &map(&[D2], &[]));
+    assert!(has_reason(&reasons, "no common ancestor"), "{reasons:?}");
+}
+
+#[test]
+fn a_section_past_the_entry_limit_is_refused() {
+    let many: Vec<String> = (0..5001).map(|n| format!("- [t](f{n}-t.md): x.")).collect();
+    let refs: Vec<&str> = many.iter().map(String::as_str).collect();
+    let base = map(&refs, &[]);
+    let mut a_refs = refs.clone();
+    a_refs.push(D1);
+    let mut b_refs = refs.clone();
+    b_refs.push(D2);
+    let reasons = refused(&base, &map(&a_refs, &[]), &map(&b_refs, &[]));
+    assert!(
+        has_reason(&reasons, "entries, more than the 5000"),
+        "{reasons:?}"
+    );
 }
