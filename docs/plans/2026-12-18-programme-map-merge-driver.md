@@ -1,5 +1,5 @@
 ---
-status: open
+status: done
 branch: prog/follow-ups/map-merge-driver
 repos: [relais]
 adrs: []
@@ -325,9 +325,8 @@ branch.
   - 20 parallel `claim` runs on one clone: all exit 0, one value written.
   - The `.gitattributes` line in relais.
   - A release note fragment (`amont changelog new`).
-- [ ] **Phase 4: the other repositories.**
-  - Files: `crates/relais/src/cli/install.rs`,
-    `claude-plugin/skills/programme/SKILL.md`, and the fold brief in
+- [x] **Phase 4: the other repositories.** Done 2026-12-20; record under Phase 4 record below.
+  - Files: `claude-plugin/skills/programme/SKILL.md`, and the fold brief in
     `crates/greenlift-programme/src/programme/drive.rs`.
   - The programme charting skill and fold instructions invoke
     `relais install --git --write` in the map's repository before committing
@@ -483,3 +482,15 @@ Say a number to reopen.
 - **Delta round:** lang:rust and unix approve; implementation-review approve-with-changes, applied: the `remove_file` discard states its reason, a metadata error other than not-found is passed on, and an opt-out is shown as written (`-merge`, not `merge=-merge`). The temp name `.gitattributes.relais-tmp` stays fixed (optional, both reviewers): a rename within one directory, and both runs would write the same text. Drift: `set-up-relais` gains no delta here, `install --git` is owned by `work-programme-tickets`.
 - **Confirming Delta:** implementation-review approve on tree `4a00252ec322`; all three round-1 delta findings resolved. Checks on the final code: `cargo test -p relais --test programme_merge_install` and `programme_cli` pass, `cargo test -p greenlift-programme --lib merge_driver` passes, clippy and fmt clean; the full workspace run's one failure (`ipc::tests::a_missing_endpoint…`, a socket test under load 30+) passes alone and is untouched by this change.
 - **Run:** relais run-66311a2e22b0c-30ac wrote the candidate after a scope widening; both verifications ended `budget_exhausted` behind host slots, so the patch was applied by hand and the checks run directly. Phase 4 remains: the plan stays `open`.
+
+### Phase 4 record (2026-12-20)
+
+- **Built:** step 6 of `claude-plugin/skills/programme/SKILL.md` and the `Done` fold brief in `drive.rs` tell the session to run `relais install --git --write` in the map's repository before committing a map change, and to include any `.gitattributes` change in that commit. A `drive.rs` test asserts the fold brief names the command. No Rust map writer exists, so the two instructions are the whole authoring path (Decided 3). By hand, as two prose edits and one assertion, no relais run.
+- **Adoption, scratch repository without attributes:** `relais install --git --write` wrote the three keys and added the line (exit 0); a second run printed "already current" twice and left one line; with `docs/programmes/*/map.md merge=text` present, `--write` left that line as it was.
+- **Replays in a throwaway clone of greenrack**, the line on the target side as it will be on main, driver installed by `install --git --write`: `f40-r1` (`0af238a1` onto `05159bbe`) rebased with no stop and the map equals `f40-r1/expected.md`; `f421-r1` (`97afe428` onto `05159bbe`) completed and the map equals `37c8dc8f`'s; `f421-r2` (`37c8dc8f` onto `3adfdf7c`) completed. A first attempt put the line only on the replayed side, so the target tree had no attributes and the rebase stopped on a text conflict: the line must be on the target branch, which greenrack's PR does.
+- **Greenrack:** [greenharness/greenrack#406](https://github.com/greenharness/greenrack/pull/406) adds `.gitattributes` with the line (greenrack has none); it is open and carries `merge-after:` the relais release, so both land in the same release.
+- **Not exercised:** a full chart or fold session in a repository without attributes. The two instructions are prose; the command they name was run directly (above), which is what each pass executes. `install.rs` needed no change. `make plugin`: `claude plugin validate` passes; the plugin tests ran in two `make plugin`/script invocations, each retrying once: the four passes failed 7, 3, 4 and 2 tests, every one `timed out after 5000 ms` at load 200 to 300 in suites this change does not touch; the last pass had 642 of 644 passing, so CI is the proof.
+- **Open after release:** the measures under After release.
+- **Implementation review, round 1:** implementation-review approve-with-changes on tree `46e14076df1c`, 4 findings, all fixed: the record names greenrack#406 and what was not exercised; `install.rs` dropped from the Phase 4 Files list; the fold-brief assertion has its own test (`a_fold_brief_runs_the_map_merge_driver_install`); the drift line is a rule in `features/work-programme-tickets.md`.
+- **Delta and profiles:** implementation-review Delta resolved all four round-1 findings and raised one wording finding on the plugin-test counts (fixed in the record); lang:rust and unix approve. `deliberate:` the order of the install before the commit is not asserted by the test (lang:rust, optional: the brief is prose for a model and only a piloted fold shows behaviour); no "if it exits non-zero, commit nothing else" clause (unix, optional: the driver works without the line, a failed write warns with the fix command, and `programme check` notes the gap). Still open for the person: a chart or fold session in a repository without attributes was not piloted, and CI's plugin suite decides the five timed-out plugin tests.
+

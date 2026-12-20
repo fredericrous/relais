@@ -1254,7 +1254,8 @@ fold), else `HELD person: <why>`. Then, from its final answer below and its Reso
 (file / decide / hold, over the whole answer and the Resolution, including implementation-review findings \
 the session left unfixed), remove from `## Not yet specified` what the answer made precise, and mark out of scope what \
 is now past the Destination. Make those edits in one PR and merge it on green; `relais programme check` \
-must exit 0. When nothing needs folding, change nothing.{drift}",
+must exit 0. Before you commit a map change, run `relais install --git --write` in the repository and \
+include any `.gitattributes` change in that commit. When nothing needs folding, change nothing.{drift}",
             event.detail,
             drift = if anchored { DRIFT_BRIEF } else { "" },
         ),
@@ -1902,6 +1903,25 @@ mod tests {
             },
         );
         assert!(folded.contains("follow-up: tidy"));
+    }
+
+    #[test]
+    fn a_fold_brief_runs_the_map_merge_driver_install() {
+        let done = Event {
+            key: "s2".into(),
+            kind: EventKind::Done,
+            ticket: Some("t3".into()),
+            detail: "DONE none".into(),
+        };
+        let fold = brief(
+            &done,
+            Path::new("/r"),
+            "prog",
+            "docs/programmes/prog/t3.md",
+            "sess",
+            &Said::default(),
+        );
+        assert!(fold.contains("relais install --git --write"));
     }
 
     #[test]

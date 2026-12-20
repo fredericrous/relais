@@ -212,7 +212,13 @@ Resolution.
    `awaiting approval: set status = "approved" and approved = "YYYY-MM-DD" in <path>`.
    Done when the map's status is approved, abandoned or deleted, or the
    awaiting line is printed.
-6. **Commit** through the `worktree-task` skill. Charting resolves nothing
+6. **Commit** through the `worktree-task` skill. Before it, run
+   `relais install --git --write` in the map's repository: it sets the
+   clone's `programme-map` merge driver and adds the line
+   `docs/programmes/*/map.md merge=programme-map` to `.gitattributes`
+   (an existing `merge=text` line is an opt-out and is left as it is).
+   Include any `.gitattributes` change in the same commit; run it again
+   and it changes nothing. Charting resolves nothing
    but research. The drive starts only once that commit is on origin/main.
 
 ## Resume a programme
