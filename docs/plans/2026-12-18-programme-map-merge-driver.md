@@ -302,7 +302,7 @@ branch.
     over their historical merges, with zero mis-keyed or mis-dated entries;
     the count of maps already repeating `## Handoff` is recorded first. A
     row with no corpus case ships as refuse.
-- [ ] **Phase 2: the CLI.**
+- [x] **Phase 2: the CLI.** Done 2026-12-20; record under Phase 2 record below.
   - Files: `crates/relais/src/cli/programme.rs` and
     `crates/relais/src/cli/programme/`.
   - `relais programme merge-map <O> <A> <B> <P> [<L> <S> <X> <Y>]`. It runs
@@ -462,3 +462,8 @@ Say a number to reopen.
 - Carried into implementation: row 11 in the After-release rule; the `programme check` note must skip an explicit `merge=text` opt-out; the refusal's next line names rebase, merge or cherry-pick; Decided 3 says 14 repositories; the stale "Not verified yet" line on the claim race.
 
 <!-- panel: repos=relais adds=contract reviewers=backend,lang:rust,architect,po,tui,unix,codex body-sha=24ffea9c5793 -->
+
+### Phase 2 record (2026-12-20)
+
+- **Checks:** `cargo test -p relais --test programme_merge_map` 9 of 9 (clean text merge as git made it; f133-r1 and f421-r1 to the person's resolutions; f421-union refused with a whole-file diff3 conflict; kill after the journal write leaves `%A` untouched; unreadable input exits 70; `--help` names exit codes 0, 1 and 70; real `git rebase` merged, refused and missing-binary cases, install path with a space). `cargo test -p greenlift-programme map_merge`, clippy `-D warnings` and `cargo fmt --check` clean.
+- **Run:** relais run-6630cd2d7c94b-31d6 wrote the candidate; both verifications ended `budget_exhausted` queued behind host slots, so the candidate patch was applied by hand and the checks above run directly.

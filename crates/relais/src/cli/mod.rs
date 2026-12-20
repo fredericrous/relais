@@ -64,21 +64,21 @@ use self::programme::{
     frontier_command as programme_frontier_command, graph_command as programme_graph_command,
     holders_command as programme_holders_command, launch_command as programme_launch_command,
     launches_command as programme_launches_command, list_command as programme_list_command,
-    next_command as programme_next_command, next_id_command as programme_next_id_command,
-    notify_command as programme_notify_command, reap_command as programme_reap_command,
-    rearm_command as programme_rearm_command, reclaim_command as programme_reclaim_command,
-    relaunch_command as programme_relaunch_command, release_command as programme_release_command,
-    replay_command as programme_replay_command, session_command as programme_session_command,
-    show_command as programme_show_command, tick_command as programme_tick_command,
-    unbump_command as programme_unbump_command, wait_command as programme_wait_command,
-    watch_command as programme_watch_command, AskedFor, BumpArgs as ProgrammeBumpArgs,
-    Caller as ProgrammeNotifyCaller, DriveArgs as ProgrammeDriveArgs, Fetch, Format,
-    GraphArgs as ProgrammeGraphArgs, LaunchArgs as ProgrammeLaunchArgs,
-    LaunchesArgs as ProgrammeLaunchesArgs, Listing, NotifyArgs as ProgrammeNotifyArgs,
-    ReapArgs as ProgrammeReapArgs, RearmArgs as ProgrammeRearmArgs,
-    ReclaimArgs as ProgrammeReclaimArgs, RelaunchArgs as ProgrammeRelaunchArgs,
-    ReplayArgs as ProgrammeReplayArgs, TickArgs as ProgrammeTickArgs,
-    WatchArgs as ProgrammeWatchArgs,
+    merge_map_command as programme_merge_map_command, next_command as programme_next_command,
+    next_id_command as programme_next_id_command, notify_command as programme_notify_command,
+    reap_command as programme_reap_command, rearm_command as programme_rearm_command,
+    reclaim_command as programme_reclaim_command, relaunch_command as programme_relaunch_command,
+    release_command as programme_release_command, replay_command as programme_replay_command,
+    session_command as programme_session_command, show_command as programme_show_command,
+    tick_command as programme_tick_command, unbump_command as programme_unbump_command,
+    wait_command as programme_wait_command, watch_command as programme_watch_command, AskedFor,
+    BumpArgs as ProgrammeBumpArgs, Caller as ProgrammeNotifyCaller,
+    DriveArgs as ProgrammeDriveArgs, Fetch, Format, GraphArgs as ProgrammeGraphArgs,
+    LaunchArgs as ProgrammeLaunchArgs, LaunchesArgs as ProgrammeLaunchesArgs, Listing,
+    MergeMapArgs, NotifyArgs as ProgrammeNotifyArgs, ReapArgs as ProgrammeReapArgs,
+    RearmArgs as ProgrammeRearmArgs, ReclaimArgs as ProgrammeReclaimArgs,
+    RelaunchArgs as ProgrammeRelaunchArgs, ReplayArgs as ProgrammeReplayArgs,
+    TickArgs as ProgrammeTickArgs, WatchArgs as ProgrammeWatchArgs,
 };
 use self::protocol::{announce_unstarted, open_protocol};
 use self::recipe::{
@@ -611,6 +611,41 @@ pub(crate) enum ProgrammeCommand {
         /// Read origin as of the last fetch instead of fetching it first
         #[arg(long)]
         no_fetch: bool,
+    },
+    /// Git merge driver for programme maps
+    ///
+    /// `relais programme merge-map <O> <A> <B> <P> [<L> <S> <X> <Y>]`, as git
+    /// passes `%O %A %B %P %L %S %X %Y`. Runs git's text merge first and
+    /// keeps a clean result that passes the map checks; otherwise merges
+    /// `## Decisions so far` and `## Handoff` entry by entry, or refuses
+    /// with conflict markers written to `<A>`. Exit codes: 0 merged (`<A>`
+    /// holds the result); 1 refused (`<A>` holds the markers, one reason per
+    /// stderr line); 70 an internal error, with `<A>` untouched.
+    MergeMap {
+        /// Common ancestor (`%O`)
+        #[arg(value_name = "O")]
+        base: PathBuf,
+        /// Current version, rewritten with the result (`%A`)
+        #[arg(value_name = "A")]
+        ours: PathBuf,
+        /// Other branch's version (`%B`)
+        #[arg(value_name = "B")]
+        theirs: PathBuf,
+        /// Path of the merged file in the repository (`%P`)
+        #[arg(value_name = "P")]
+        path: String,
+        /// Conflict marker size (`%L`)
+        #[arg(value_name = "L")]
+        marker_size: Option<usize>,
+        /// Label of the ancestor (`%S`)
+        #[arg(value_name = "S", allow_hyphen_values = true)]
+        base_label: Option<String>,
+        /// Label of the current version (`%X`)
+        #[arg(value_name = "X", allow_hyphen_values = true)]
+        ours_label: Option<String>,
+        /// Label of the other version (`%Y`)
+        #[arg(value_name = "Y", allow_hyphen_values = true)]
+        theirs_label: Option<String>,
     },
     /// The next free ticket id of a map directory
     ///
@@ -2498,6 +2533,25 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 Format::from_json_flag(json),
                 Fetch::from_no_fetch_flag(no_fetch),
             ),
+            ProgrammeCommand::MergeMap {
+                base,
+                ours,
+                theirs,
+                path,
+                marker_size,
+                base_label,
+                ours_label,
+                theirs_label,
+            } => programme_merge_map_command(&MergeMapArgs {
+                base: &base,
+                ours: &ours,
+                theirs: &theirs,
+                path: &path,
+                marker_size,
+                base_label: base_label.as_deref(),
+                ours_label: ours_label.as_deref(),
+                theirs_label: theirs_label.as_deref(),
+            }),
             ProgrammeCommand::NextId { dir } => programme_next_id_command(&dir),
             ProgrammeCommand::Frontier {
                 dir,

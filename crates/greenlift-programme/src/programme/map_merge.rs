@@ -134,6 +134,24 @@ pub fn merge(base: &[u8], a: &[u8], b: &[u8]) -> MapMerge {
     MapMerge::Merged(merged)
 }
 
+/// Why a text-merge result that git reported clean must still not be
+/// written: the heading guard of step 0, or more `parse_map` problems than
+/// the worse of the two sides. Empty when the text may stand.
+pub fn clean_text_objections(merged: &str, a: &str, b: &str) -> Vec<String> {
+    let guard = heading_guard(merged);
+    if !guard.is_empty() {
+        return guard;
+    }
+    let problems = parse_map(merged).1.len();
+    let worse = parse_map(a).1.len().max(parse_map(b).1.len());
+    if problems > worse {
+        return vec![format!(
+            "the merge has {problems} map problems, more than either side ({worse})"
+        )];
+    }
+    Vec::new()
+}
+
 /// The heading rules of step 0: no `## ` heading twice, and the headings
 /// of `MAP_SECTION_ORDER` in order. Applies whatever the inputs were.
 pub(crate) fn heading_guard(text: &str) -> Vec<String> {
