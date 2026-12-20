@@ -340,7 +340,7 @@ branch.
 
 The fixtures are already extracted, with `git show` from the shas below
 (path `docs/programmes/follow-ups/map.md` in each repository), into
-[`2026-12-18-programme-map-merge-driver.fixtures/`](2026-12-18-programme-map-merge-driver.fixtures/).
+[`crates/greenlift-programme/tests/fixtures/map_merge/`](../../crates/greenlift-programme/tests/fixtures/map_merge/).
 Each case has `base.md`, `a.md`, `b.md` and `expected.md`; `f40-r1` also
 has `person.md`, and `f421-union` has `union.md`. Most of these shas sit
 only in reflogs or in branches that will be deleted, so the copies are the

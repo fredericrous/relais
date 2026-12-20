@@ -8,6 +8,7 @@ use super::model::{
     AnchorItem, AnchorKind, MapDoc, MapMetadata, MapStatus, Mode, Pause, Problem, Status, Ticket,
     TicketType, Until, GOAL_ANCHOR, MAP_FILE, MAP_SECTIONS, MAP_SECTION_ORDER,
 };
+use super::sections::{heading_title, prose_lines, HANDOFF_SECTION};
 
 const FENCE_OF_FRONTMATTER: &str = "+++";
 
@@ -17,21 +18,6 @@ fn problem(file: &str, line: usize, message: impl Into<String>) -> Problem {
         line,
         message: message.into(),
     }
-}
-
-/// The lines outside fenced code blocks, with their 0-based index.
-fn prose_lines<'a>(lines: &[&'a str], from: usize) -> Vec<(usize, &'a str)> {
-    let mut fenced = false;
-    let mut kept = Vec::new();
-    for (index, raw) in lines.iter().enumerate().skip(from) {
-        let trimmed = raw.trim_start();
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            fenced = !fenced;
-        } else if !fenced {
-            kept.push((index, *raw));
-        }
-    }
-    kept
 }
 
 /// Whether one word of a ticket names a temporary directory a reboot can
@@ -683,10 +669,7 @@ pub fn parse_map(text: &str) -> (MapDoc, Vec<Problem>) {
     } = parse_map_front_matter(&lines);
     let headings: Vec<(usize, String)> = prose_lines(&lines, 0)
         .into_iter()
-        .filter_map(|(index, l)| {
-            l.strip_prefix("## ")
-                .map(|title| (index, title.trim().to_string()))
-        })
+        .filter_map(|(index, l)| heading_title(l).map(|title| (index, title.to_string())))
         .collect();
     let section_text = |title: &str| -> String {
         headings
@@ -729,6 +712,17 @@ pub fn parse_map(text: &str) -> (MapDoc, Vec<Problem>) {
             )),
             _ => furthest = Some(position),
         }
+    }
+    for (index, _) in headings
+        .iter()
+        .filter(|(_, title)| title == HANDOFF_SECTION)
+        .skip(1)
+    {
+        problems.push(problem(
+            MAP_FILE,
+            index + 1,
+            format!("section `## {HANDOFF_SECTION}` appears twice"),
+        ));
     }
     for section in MAP_SECTIONS {
         if !headings.iter().any(|(_, title)| title == section) {
@@ -985,6 +979,17 @@ mod tests {
         let (ticket, problems) = parse_ticket("B", "+++\nstatus = \n+++\n");
         assert!(ticket.is_none());
         assert_eq!(problems[0].line, 2);
+    }
+
+    #[test]
+    fn a_repeated_handoff_section_is_a_problem() {
+        let map = "## Destination\n\nd\n\n## Notes\n\nn\n\n## Decisions so far\n\n## Handoff\n\nx\n\n## Handoff\n\ny\n\n## Not yet specified\n\n## Out of scope\n";
+        let (_, problems) = parse_map(map);
+        assert!(problems
+            .iter()
+            .any(|p| p.message == "section `## Handoff` appears twice" && p.line == 15));
+        let once = map.replacen("## Handoff\n\ny\n\n", "", 1);
+        assert!(parse_map(&once).1.is_empty());
     }
 
     #[test]
