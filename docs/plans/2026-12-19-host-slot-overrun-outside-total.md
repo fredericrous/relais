@@ -78,6 +78,8 @@ Count `budget_exhausted (total)` endings that follow an `admission_overrun` deci
 
 Observed: `cargo test -p greenlift-policy` passes, including `a_moving_host_slot_wait_outlives_the_admission_budget_without_exhausting_it` (250.001 s), `a_moving_wait_past_the_admission_budget_leaves_the_total_flat` and `the_total_ends_a_host_slot_wait_only_inside_the_admission_budget` (Some(Total) past total + overrun); `cargo test -p greenlift-verify --lib` for `a_moving_line_outlives_the_admission_budget_and_the_grant_is_not_blocked` and `the_overrun_decision_says_the_total_was_extended` passes. The full verify suite was cut short by host-slot queueing on a busy host (load 350); CI runs it.
 
+CI then hung 30 min in `two_heavy_runs_with_slots_on_wait_in_one_greengate_queue`, which relied on the total ending its wait; it now ends the wait with a cancel from the sleeper. Observed: `cargo test -p greenlift-verify --lib` passes (38 s).
+
 ## Non-goals
 
 No change to the stall rule or the coordinator queue. No cap on the overrun is added: while a line moves the total is no longer a hard wall-clock cap.
