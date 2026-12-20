@@ -64,31 +64,94 @@ fn io_error(cause: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> CliEr
     }
 }
 
+/// Why the launches probe gave no answer. Its kept entries carry the gate.
+enum ProbeFailure {
+    /// The probe ran out of wall time; its stderr tail is kept for the line.
+    TimedOut(String),
+    Failed(CliError),
+}
+
+impl ProbeFailure {
+    fn gate(&self) -> &'static str {
+        match self {
+            Self::TimedOut(_) => "launches timed out",
+            Self::Failed(_) => "launches probe failed",
+        }
+    }
+
+    /// The stderr line the reap prints for this map.
+    fn line(&self, slug: &str) -> String {
+        match self {
+            Self::TimedOut(stderr) if stderr.is_empty() => format!("launches {slug} timed out"),
+            Self::TimedOut(stderr) => format!("launches {slug} timed out: {stderr}"),
+            Self::Failed(error) => error.to_string(),
+        }
+    }
+}
+
+/// What a map whose launches probe gave no answer reports (t50): each closed
+/// ticket's worktree kept with the probe's gate, and the stderr lines that say
+/// why. Removes nothing. A listing that fails says the list is incomplete.
+fn skipped_map(
+    runner: &dyn reap::Runner,
+    repo_dir: &Path,
+    slug: &str,
+    closed: &BTreeSet<String>,
+    probe: &ProbeFailure,
+) -> (Vec<reap::Entry>, Vec<String>) {
+    let mut lines = vec![format!("relais: reap {slug}: {}", probe.line(slug))];
+    let kept = match reap::kept_unprobed(runner, repo_dir, slug, closed, probe.gate()) {
+        Ok(kept) => kept,
+        Err(cause) => {
+            lines.push(format!(
+                "relais: reap {slug}: could not list its worktrees to report them: {cause}"
+            ));
+            Vec::new()
+        }
+    };
+    (kept, lines)
+}
+
+/// The tickets with a session at work, from how `programme launches --json`
+/// ended. Pure, so each ending is testable without a process.
+fn read_launches(
+    slug: &str,
+    ended: greenlift_core::procs::Ended,
+    stdout: &str,
+    stderr: &str,
+) -> Result<BTreeSet<String>, ProbeFailure> {
+    if ended == greenlift_core::procs::Ended::TimedOut {
+        return Err(ProbeFailure::TimedOut(stderr.trim().to_string()));
+    }
+    if !ended.succeeded() {
+        return Err(ProbeFailure::Failed(io_error(format!(
+            "launches {slug} {}: {}",
+            ended.describe(),
+            stderr.trim()
+        ))));
+    }
+    let rows: Vec<greenlift_programme::programme::drive::LaunchRow> =
+        serde_json::from_str(stdout).map_err(|e| ProbeFailure::Failed(io_error(e)))?;
+    Ok(rows
+        .into_iter()
+        .filter(|row| !row.over())
+        .map(|row| row.ticket)
+        .collect())
+}
+
 /// Tickets with a session at work, from `programme launches --json`, run as
 /// this binary does for the drive's pass.
-fn running(slug: &str, dir: &Path) -> Result<BTreeSet<String>, CliError> {
-    let mut command = std::process::Command::new(std::env::current_exe().map_err(io_error)?);
+fn running(slug: &str, dir: &Path) -> Result<BTreeSet<String>, ProbeFailure> {
+    let exe = std::env::current_exe().map_err(|e| ProbeFailure::Failed(io_error(e)))?;
+    let mut command = std::process::Command::new(exe);
     command
         .args(["programme", "launches", slug, "--dir"])
         .arg(dir)
         .args(["--json", "--no-fetch"])
         .stdin(std::process::Stdio::null());
     let ended = greenlift_core::procs::run_with_timeout(command, LAUNCHES_WALL, None, None)
-        .map_err(|cause| io_error(format!("{cause:?}")))?;
-    if !ended.ended.succeeded() {
-        return Err(io_error(format!(
-            "launches {slug} {}: {}",
-            ended.ended.describe(),
-            ended.stderr.trim()
-        )));
-    }
-    let rows: Vec<greenlift_programme::programme::drive::LaunchRow> =
-        serde_json::from_str(&ended.stdout).map_err(io_error)?;
-    Ok(rows
-        .into_iter()
-        .filter(|row| !row.over())
-        .map(|row| row.ticket)
-        .collect())
+        .map_err(|cause| ProbeFailure::Failed(io_error(format!("{cause:?}"))))?;
+    read_launches(slug, ended.ended, &ended.stdout, &ended.stderr)
 }
 
 /// The `reap` subcommand: a bad `RELAIS_DISK_FLOOR_GIB` is a usage error.
@@ -165,8 +228,13 @@ pub(super) fn reap_collect(args: &ReapArgs<'_>) -> Result<(CliOutcome, Reaped), 
         }
         let at_work = match running(&slug, &dir) {
             Ok(rows) => rows,
-            Err(error) => {
-                eprintln!("relais: reap {slug}: {error}");
+            Err(probe) => {
+                let (kept, lines) =
+                    skipped_map(&reap::Real, &programme.repo_dir, &slug, &closed, &probe);
+                for line in lines {
+                    eprintln!("{line}");
+                }
+                all.entries.extend(kept);
                 failed = true;
                 continue;
             }
@@ -328,9 +396,14 @@ fn print_report(all: &Reaped, format: Format) -> Result<(), CliError> {
 }
 
 #[cfg(test)]
-mod log_tests {
+mod tests {
     use super::*;
-    use greenlift_programme::programme::reap::{Entry, Verdict};
+    use std::collections::BTreeSet;
+    use std::path::Path;
+    use std::time::Duration;
+
+    use greenlift_core::procs::Ended;
+    use greenlift_programme::programme::reap::{Entry, Out, Runner, Verdict};
 
     fn scratch(name: &str) -> PathBuf {
         let path =
@@ -447,5 +520,126 @@ mod log_tests {
         );
         let text = std::fs::read_to_string(orch.join("reap.log")).unwrap();
         assert!(text.ends_with("new\n"), "the record was appended anyway");
+    }
+
+    use super::{read_launches, skipped_map, ProbeFailure};
+
+    /// Answers every `git` call with one fixed result: an exit code and its
+    /// stdout, or a spawn failure.
+    struct Git(Result<(i32, String), String>);
+
+    impl Runner for Git {
+        fn run(
+            &self,
+            _program: &str,
+            _args: &[&str],
+            _cwd: &Path,
+            _wall: Duration,
+        ) -> Result<Out, String> {
+            self.0.clone().map(|(code, stdout)| Out {
+                code,
+                stdout,
+                stderr: String::new(),
+            })
+        }
+    }
+
+    fn listing(stdout: &str) -> Git {
+        Git(Ok((0, stdout.to_string())))
+    }
+
+    const WORKTREES: &str = "worktree /tmp/main\nHEAD aaa\nbranch refs/heads/main\n\n\
+        worktree /tmp/wt1\nHEAD aaa\nbranch refs/heads/prog/p/t1\n\n\
+        worktree /tmp/wt2\nHEAD aaa\nbranch refs/heads/prog/p/t2\n\n";
+
+    fn closed(ids: &[&str]) -> BTreeSet<String> {
+        ids.iter().map(|id| id.to_string()).collect()
+    }
+
+    #[test]
+    fn a_timed_out_map_keeps_its_closed_worktrees_and_says_why() {
+        let (kept, lines) = skipped_map(
+            &listing(WORKTREES),
+            Path::new("/tmp/main"),
+            "p",
+            &closed(&["t1"]),
+            &ProbeFailure::TimedOut(String::new()),
+        );
+        assert_eq!(
+            kept,
+            vec![Entry {
+                branch: "prog/p/t1".into(),
+                path: "/tmp/wt1".into(),
+                verdict: Verdict::Kept("launches timed out".into()),
+            }]
+        );
+        assert_eq!(lines, vec!["relais: reap p: launches p timed out"]);
+    }
+
+    #[test]
+    fn a_failed_listing_says_the_list_is_incomplete() {
+        let runner = Git(Err("git worktree list: killed".into()));
+        let (kept, lines) = skipped_map(
+            &runner,
+            Path::new("/tmp/main"),
+            "p",
+            &closed(&["t1"]),
+            &ProbeFailure::TimedOut(String::new()),
+        );
+        assert!(kept.is_empty());
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(
+            lines[1].contains("could not list its worktrees") && lines[1].contains("killed"),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_non_zero_listing_is_reported_with_its_exit() {
+        let runner = Git(Ok((128, String::new())));
+        let (kept, lines) = skipped_map(
+            &runner,
+            Path::new("/tmp/main"),
+            "p",
+            &closed(&["t1"]),
+            &ProbeFailure::Failed(super::io_error("launches p exit 1")),
+        );
+        assert!(kept.is_empty());
+        assert!(lines[1].contains("git worktree list exit 128"), "{lines:?}");
+    }
+
+    #[test]
+    fn a_timeout_is_the_timed_out_gate_with_its_stderr_tail() {
+        let failure = read_launches("p", Ended::TimedOut, "", " slow \n").unwrap_err();
+        assert_eq!(failure.gate(), "launches timed out");
+        assert_eq!(failure.line("p"), "launches p timed out: slow");
+    }
+
+    #[test]
+    fn a_timeout_without_stderr_has_no_trailing_colon() {
+        let failure = read_launches("p", Ended::TimedOut, "", "").unwrap_err();
+        assert_eq!(failure.line("p"), "launches p timed out");
+    }
+
+    #[test]
+    fn a_non_zero_exit_is_the_probe_failed_gate_not_a_timeout() {
+        let failure = read_launches("p", Ended::Exited(1), "", "boom").unwrap_err();
+        assert!(matches!(failure, ProbeFailure::Failed(_)));
+        assert_eq!(failure.gate(), "launches probe failed");
+        assert!(failure.line("p").contains("boom"));
+    }
+
+    #[test]
+    fn an_unparsable_answer_is_the_probe_failed_gate() {
+        let failure = read_launches("p", Ended::Exited(0), "not json", "").unwrap_err();
+        assert_eq!(failure.gate(), "launches probe failed");
+    }
+
+    #[test]
+    fn an_empty_answer_is_no_ticket_at_work() {
+        let Ok(at_work) = read_launches("p", Ended::Exited(0), "[]", "") else {
+            panic!("an empty answer must read as no ticket at work");
+        };
+        assert!(at_work.is_empty());
     }
 }

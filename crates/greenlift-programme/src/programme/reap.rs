@@ -505,6 +505,55 @@ fn kept_all(mine: &[(String, Worktree)], verdict: fn(String) -> Verdict, why: &s
         .collect()
 }
 
+/// The worktrees of `slug`'s closed tickets, each with its branch name.
+fn owned_by(listed: &[Worktree], slug: &str, closed: &BTreeSet<String>) -> Vec<(String, Worktree)> {
+    let prefix = format!("refs/heads/prog/{slug}/");
+    listed
+        .iter()
+        .skip(1)
+        .filter_map(|wt| {
+            let branch = wt.branch.as_ref()?;
+            let id = branch.strip_prefix(&prefix)?;
+            closed.contains(id).then(|| {
+                (
+                    branch.trim_start_matches("refs/heads/").to_string(),
+                    wt.clone(),
+                )
+            })
+        })
+        .collect()
+}
+
+/// For a map whose launches probe failed (t50): every closed ticket's
+/// worktree is kept with the gate `why` (`launches timed out`), so the
+/// report shows what was skipped instead of `0 kept`. Removes nothing.
+pub fn kept_unprobed(
+    runner: &dyn Runner,
+    repo_dir: &Path,
+    slug: &str,
+    closed: &BTreeSet<String>,
+    why: &str,
+) -> Result<Vec<Entry>, String> {
+    let out = git(
+        runner,
+        repo_dir,
+        &["worktree", "list", "--porcelain"],
+        PROBE_WALL,
+    )?;
+    if out.code != 0 {
+        return Err(format!("git worktree list exit {}", out.code));
+    }
+    let listed = parse_worktrees(&out.stdout);
+    Ok(owned_by(&listed, slug, closed)
+        .into_iter()
+        .map(|(branch, wt)| Entry {
+            branch,
+            path: wt.path,
+            verdict: Verdict::Kept(why.to_string()),
+        })
+        .collect())
+}
+
 /// Removes the closed tickets' worktrees that pass every gate.
 pub fn reap(request: &Request<'_>, runner: &dyn Runner) -> Reaped {
     let mut reaped = Reaped::default();
@@ -524,20 +573,7 @@ pub fn reap(request: &Request<'_>, runner: &dyn Runner) -> Reaped {
             return reaped;
         }
     };
-    let prefix = format!("refs/heads/prog/{}/", request.slug);
-    let mut mine: Vec<(String, Worktree)> = Vec::new();
-    for wt in listed.iter().skip(1) {
-        let Some(branch) = &wt.branch else { continue };
-        let Some(id) = branch.strip_prefix(&prefix) else {
-            continue;
-        };
-        if request.reapable.contains(id) {
-            mine.push((
-                branch.trim_start_matches("refs/heads/").to_string(),
-                wt.clone(),
-            ));
-        }
-    }
+    let mine = owned_by(&listed, request.slug, request.reapable);
     if mine.is_empty() {
         return reaped;
     }
@@ -1215,6 +1251,33 @@ mod tests {
             .filter(|e| e.verdict == Verdict::Deferred)
             .count();
         assert_eq!((removed, deferred), (2, 1));
+    }
+
+    #[test]
+    fn a_skipped_map_keeps_each_closed_worktree_with_its_gate() {
+        let fixture = world("unprobed");
+        let closed_path = fixture.worktree("t1");
+        let open_path = fixture.worktree("t2");
+        let entries = kept_unprobed(
+            &Real,
+            &fixture.clone,
+            "p",
+            &ids(&["t1"]),
+            "launches timed out",
+        )
+        .expect("the worktree list runs");
+        assert_eq!(
+            entries,
+            vec![Entry {
+                branch: "prog/p/t1".into(),
+                path: closed_path.clone(),
+                verdict: Verdict::Kept("launches timed out".into()),
+            }],
+            "the open ticket t2 at {} is not reapable",
+            open_path.display()
+        );
+        assert!(closed_path.exists());
+        assert!(fixture.log("removed.jsonl").is_empty());
     }
 
     /// Answers the first lsof call with none and every later one with a failure.
