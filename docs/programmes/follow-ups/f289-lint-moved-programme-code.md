@@ -1,0 +1,39 @@
++++
+type = "task"
+mode = "afk"
+status = "open"
+blocked_by = []
+repos = ["relais"]
++++
+# Fix the lint findings on code t36 moved unchanged
+
+## Question
+
+Filed from [t36](../relais-modularise/t36-split-cli-programme-files.md)'s
+final answer (PR #1253). The split moved code unchanged from `origin/main`,
+and a lint pass over the moved files finds:
+
+- `&mut` output parameters in `drive/eligible.rs`, `drive/pass.rs`,
+  `drive/tick.rs` and `watch/roots/runs.rs`;
+- the name `value` in `drive/tick.rs`;
+- `let _ = queued()` in `launch/viewer.rs`.
+
+Can each be fixed without changing behaviour?
+
+## Look at
+
+- The files above under `crates/relais/src/cli/programme/`, once t36 has landed.
+
+## Answer looks like
+
+A PR returns values in place of the `&mut` output parameters, renames `value`,
+and handles the result of `queued()` in place of discarding it. `make lint`
+and the programme tests stay green.
+
+## Not yet specified
+
+None.
+
+## Out of scope
+
+- Any move or split of these files (t36).
