@@ -182,13 +182,13 @@ branch.
 | # | Shape (where seen) | Result |
 |---|---|---|
 | 1 | A and B each append different Decisions entries at the same gap (relais f133 r1: main adds f142…f160, branch adds f133; greenrack f421: main f411, branch f421) | Merged. A's run, then B's run, each in its own order. Matches `341db2783` and `37c8dc8f` byte for byte. |
-| 2 | A and B add Decisions entries with the same key and the same text | Merged, kept once. |
+| 2 | A and B add Decisions entries with the same key and the same text | Two identical runs at one place: merged, kept once (git's own clean case). Anything else: refused, `entry <key> added on both sides` (Phase 1 gate: no corpus case). |
 | 3 | A and B add Decisions entries with the same key and different text (an id taken twice) | Refused: `key <id> added twice with different text; renumber one (programme check --with-ref)`. |
 | 4 | One side edits a Decisions entry; the other side leaves it alone and adds entries | Merged: the edit, plus the additions. |
 | 5 | Both sides edit the same Decisions entry differently, or one edits it and the other deletes it | Refused: `entry <key> changed on both sides`. |
 | 6 | A and B each add new Handoff entries at the same gap in a newest-first log (greenrack f421: two `2026-12-17` paragraphs at the top) | Merged, newest first. On a date tie, B goes above A. Matches `37c8dc8f`. |
-| 7 | Same as 6 in an oldest-first log (greengate follow-ups) | Merged, oldest first. On a date tie, A goes above B. |
-| 8 | Same as 6 in a log of unknown direction | Merged only when the gap is the start of the section (read as newest-first) or the end (read as oldest-first). Otherwise refused: `handoff order unknown`. |
+| 7 | Same as 6 in an oldest-first log (greengate follow-ups) | Refused (Phase 1 gate: no corpus case). Entries added at different places still merge. |
+| 8 | Same as 6 in a log of unknown direction | Merged only when the gap is the start of the section (read as newest-first). Otherwise refused: `handoff order unknown`; the end, read as oldest-first, has no corpus case (Phase 1 gate). |
 | 9 | One side rewrites a Handoff paragraph `P`; the other adds a dated line directly above `P`, with no blank line (greenrack f40: main rewrites `P` into four paragraphs, the branch adds `2026-12-14, filed f40 …` above it) | Merged. The rewrite is taken, and `X` becomes its own paragraph, placed by date in the log's direction: here after the `2026-12-15` paragraph, at the end. The `filed f35 …` text appears once, where the person's `2d224150` has it twice. |
 | 10 | Both sides edit the same Handoff paragraph differently, or one deletes it and the other edits it | Refused: `handoff entry <date or first words> changed on both sides`. |
 | 11 | Both sides replace the whole Handoff (relais's replace convention): each deletes the base paragraphs and writes its own | Refused in v1: `both sides replaced the handoff`. Revisited once the journal shows how often it happens. |
@@ -373,7 +373,7 @@ Plus synthetic cases for rows 2–5, 7, 8, 10–13, 15 and 16. Done when:
 
 ### Phase 1 record (2026-12-20)
 
-- **Checks:** `cargo test -p greenlift-programme` gave 572 unit tests passed, then 26 of 26 in `tests/map_merge.rs`. `cargo clippy -p greenlift-programme --all-targets -- -D warnings` is clean, and so is `cargo fmt --check`. `f133-r1`, `f421-r1` and `f40-r1` equal `expected.md` byte for byte, and `f421-union` is refused.
+- **Checks:** `cargo test -p greenlift-programme` gave 573 unit tests passed (1 ignored, the census), then 31 of 31 in `tests/map_merge.rs`, after the review round. `cargo clippy -p greenlift-programme --all-targets -- -D warnings` is clean, and so is `cargo fmt --check`. `f133-r1`, `f421-r1` and `f40-r1` equal `expected.md` byte for byte, and `f421-union` is refused.
 - **Corpus, counted first:** 48 maps at `origin/main` in 16 repositories (47 when charted; one map is new since). Maps already repeating `## Handoff`: **0**.
 - **Grammar census:** run with `MAP_MERGE_CORPUS=<dir> cargo test -p greenlift-programme --lib corpus::census -- --ignored` (the ignored test `map_merge::corpus::census`). It read 993 Decisions entries and 357 Handoff entries. Direction was newest-first in 10 Handoffs, oldest-first in 6, unknown in 2 and undecided (fewer than two dates) in 19. No entry is keyed or dated against the grammar above. Each flagged entry was read; none of them changes a merge outcome:
   - 23 Handoff paragraphs open with a word and carry a date later (`Drained 2026-12-16: …`, `Earlier Handoff, 2026-12-19 …`). They are undated by the grammar, so an addition beside them refuses (`has no date; order unknown`).
@@ -384,7 +384,18 @@ Plus synthetic cases for rows 2–5, 7, 8, 10–13, 15 and 16. Done when:
   - 15 differ only by a blank line: a dated line glued to a paragraph became its own paragraph (row 9, Decided 7).
   - 8 differ only by order: 5 are Handoff entries of the same date with the two additions swapped (row 6's tie rule), and 3 are Decisions runs where the person put B's run before A's (row 1 puts A's first).
   - 8 differ in content: in 7 the person edited the text during the resolution (5 renumbered a ticket id that both sides had filed in Handoff prose, which `programme check --with-ref` catches as a duplicate id; 2 reworded lines). In 1 (decisions follow-ups `dc11c27e3`) the person's result holds the f60 entry twice and the driver's holds it once.
+- **Rows with a corpus case** (the census names the row each merged section took): row 1 in 10 replayed merges plus `f133-r1` and `f421-r1`; row 4 in 8; row 6 in `f421-r1`; row 8 (start of the log) in 8; row 9 in 8 plus `f40-r1`. 15 merges changed no section on both sides. Rows 2 (beyond two identical runs), 7 and row 8's end have none, so they refuse, as the gate says; the table above says so. The other rows refuse by definition. Rows 14 and 16 are the CLI's (text merge first, exit codes) and are tested in Phase 2 with `f133-r2` and `f421-r2`.
 - **One rule fixed by the replay:** on a date tie, a new entry beside an entry the other side rewrote went below the rewrite, because the row 6 tie rule (B above A) was meant for two additions. A new entry now goes to the newer end of the log: above in newest-first, below in oldest-first. Test `row_9_a_new_entry_tied_with_a_rewrite_goes_to_the_newer_end` (red before the fix, green after). The replay moved from 31 to 34 equal.
+- **Implementation review, round 1:** approve-with-changes from implementation-review, lang:rust and unix. Applied:
+  - An entry both sides added beside a rewrite is refused, never kept twice (`row_9_an_entry_both_sides_added_beside_a_rewrite_is_refused`).
+  - Entry identity is a `Key` enum (`Link` or `Text`) with an occurrence number. `parse_body` numbers the occurrences, replacing the out-parameter. The hunks are named `a_hunk` and `b_hunk`. The census returns its text. Matches list every variant.
+  - The final newline is merged three ways, not added. A map with no common ancestor is refused. A section of more than 5,000 entries is refused. Tests cover each.
+  - The `sections` module is `pub(crate)`. A test pins that a run indented four columns is not a fence.
+  - The `work-programme-tickets` feature gains the repeated-`## Handoff` rule.
+- **Kept, with a reason:**
+  - Refusal reasons stay text (lang:rust#3). They are printed and journaled as written, and nothing branches on them; the doc comment says so.
+  - The blank-line pick around entries stays (lang:rust#2). `parse_body` puts only blank lines there, so no text is dropped; it is renamed `pick_blank`.
+  - Phase 2 writes the diff3 markers with `%L` and the file's line endings (unix#5).
 - **Built by** relais run `run-663047222a168-125e`, which ran out of its time budget in verification. Its candidate was applied by hand, then checked and corrected as above.
 
 ## After release
