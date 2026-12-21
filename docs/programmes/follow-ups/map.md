@@ -477,6 +477,8 @@ continued on the existing `prog/` branches.
     and remove it without `--force`.
 - Your steps: none.
 
+2026-12-21: filed f293 (lift the `held:` line on f292, now that blue-factory t98 closed as option A, `afk`). Nothing in Not yet specified or Out of scope changed.
+
 ## Not yet specified
 
 None.
