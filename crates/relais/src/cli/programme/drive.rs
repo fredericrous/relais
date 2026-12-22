@@ -3206,4 +3206,62 @@ mod tests {
         assert!(pass.pending.is_empty(), "no stranded event");
         assert_eq!(pass.ready, ["t1"]);
     }
+
+    #[test]
+    fn a_closed_tickets_release_is_dropped_and_written_by_settle() {
+        let mut store = Store::default();
+        store.release("t1", 1);
+        store.release("t2", 1);
+        let temp = greenlift_core::test_support::short_temp_dir("release-closed");
+        let state = temp.to_path_buf();
+        let store_path = state.join("events.json");
+        store.write(&store_path).expect("seed");
+        let relais = Recording {
+            launches: "[]".to_string(),
+            calls: RefCell::new(Vec::new()),
+        };
+        let interrupted = || false;
+        let mut report = Report::default();
+        let gate = greenlift_programme::programme::gitgate::Gate::new(1);
+        let mut pass = Pass {
+            gate: &gate,
+            repo: "alpha".to_string(),
+            slug: "p",
+            dry_run: false,
+            relais: &relais,
+            interrupted: &interrupted,
+            state_dir: state.clone(),
+            own_dir: state.join("own"),
+            store_path: store_path.clone(),
+            events: store,
+            pass_session: "pass".to_string(),
+            dir_arg: "d".to_string(),
+            now: 1_000,
+            open: ["t2"].map(str::to_string).into(),
+            closed: ["t1"].map(str::to_string).into(),
+            titles: BTreeMap::new(),
+            status: Some(MapStatus::Approved),
+            anchored: false,
+            running: BTreeSet::new(),
+            evented: BTreeSet::new(),
+            listed: BTreeSet::new(),
+            parked: Vec::new(),
+            pending: Vec::new(),
+            ready: Vec::new(),
+            unlaunched: BTreeSet::new(),
+            over: Vec::new(),
+            done: BTreeSet::new(),
+            launched: 0,
+            disk_low: None,
+            disk: PassDisk::default(),
+            ended: Vec::new(),
+            budget: PassBudget::default(),
+            main_red: None,
+            report: &mut report,
+        };
+        pass.settle().expect("settle");
+        let back = Store::read(&store_path).expect("read back");
+        assert!(!back.released.contains_key("t1"), "closed: dropped");
+        assert!(back.released.contains_key("t2"), "open: kept");
+    }
 }
