@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f358-relais-pause-launch-resolve-repos-by-directory
 repos: [relais]
 adrs: []
@@ -103,6 +103,29 @@ Each reader gets a test on a renamed checkout `new-name` (origin
 `cargo test -p greenlift-programme -p relais programme`, `cargo test -p relais
 --test programme_claims` (unfiltered: its test names lack `programme`),
 `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check`.
+
+Observed on tree `0328d7806694` (the tests drive `new-name` with origin
+`old-name.git`, then add a second claimant):
+
+| reader | actual, renamed | actual, twin |
+|---|---|---|
+| matcher | `Some("new-name")`; an `old-name` directory then gives `Some("old-name")` | `None` |
+| `pause` | closed `old-name:prog/t1` lifts; missing `t9` says `in `new-name`, ...` | held, "nor the origin of exactly one"; same for a plain directory inside a repository |
+| board ask | `board --repo alpha --repo new-name --ticket alpha:p/t1 --json` | `--repo old-name` |
+| guard tickets | `["new-name"]` | `["old-name"]` |
+| `frontier` text and `--json` | `new-name` | `old-name` |
+| `repos_of` dedup | `["new-name"]` | `["old-name", "new-name"]` |
+
+`cargo test -p greenlift-programme -p relais programme`, `programme_claims`
+(46 tests), clippy `--all-targets -D warnings` and `cargo fmt --check` passed.
+`check` keeps its existing CLI test, which passed.
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes, then Delta approve-with-changes; fragment and results fixed; 113k+74k, 96 s.
+- deliberate: wording, after the Delta: the f359 comment has no `holds-until:` marker; it names the ticket.
+- backend (sonnet): approve-with-changes, then approve; `show --json` wording fixed; 100k, 317 s.
+- lang:rust (sonnet): approve-with-changes, then approve; doc comment and `to_str` fixed; 82k, 117 s.
 
 ## Non-goals
 
