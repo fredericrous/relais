@@ -172,51 +172,6 @@ jobs:
           path: ${{ steps.archive.outputs.asset }}
           if-no-files-found: error
 
-  # The blocking twin of ci.yaml's advisory audit — same parsing, opposite
-  # stakes. On a PR an advisory is information; on a TAG it is about to be
-  # compiled into six binaries and served to installers, so:
-  #
-  #   - a VULNERABILITY fails the release (the advisory ids decide, exactly
-  #     as in ci.yaml — the exit code alone conflates findings with fetch
-  #     failures);
-  #   - warning-class advisories (unmaintained/unsound) stay named
-  #     annotations: the tree carries two today in the fleet's TUI stack,
-  #     and a gate nothing can pass is a gate people learn to delete;
-  #   - a fetch failure ALSO fails, unlike ci.yaml: "could not check" is not
-  #     "clean", and an unchecked tree does not ship. On a PR you retry
-  #     tomorrow; a release published today is immutable today.
-  # The suite, on the TAGGED commit. CI runs on pushes to main and on pull
-  # requests, and on neither of those events does it see a tag — so until
-  # this job existed, nothing between "the tag was pushed" and "binaries
-  # were published" ever ran `cargo test` against the bytes being shipped
-  # (C13). A tag on an unmerged or amended commit published untested code.
-  #
-  # One leg, ubuntu, mirroring ci.yaml's `test` job command for command.
-  # The other platforms are not rerun here: `platforms` waits for main's CI
-  # to have tested this exact commit on all three, since a pull request
-  # tests only macOS (ADR-0041). Here it is the last gate before something
-  # immutable.
-  test:
-    name: the suite passes on the tagged commit
-    needs: guard
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: cargo-test-release-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
-      # The scenarios commit in a temporary repository; git wants an
-      # identity. Hooks are disabled per fixture, not here.
-      - run: |
-          git config --global user.email "ci@relais.invalid"
-          git config --global user.name "relais ci"
-      - run: cargo test
-
   # Every platform tested this exact commit on main. A pull request tests
   # macOS, relais's primary platform; Ubuntu and Windows wait for the push
   # to main (ci.yaml, `plan`; decisions ADR-0041, `ci.platform-schedule`).
@@ -278,6 +233,19 @@ jobs:
           fi
           exit 1
 
+  # The blocking twin of ci.yaml's advisory audit — same parsing, opposite
+  # stakes. On a PR an advisory is information; on a TAG it is about to be
+  # compiled into six binaries and served to installers, so:
+  #
+  #   - a VULNERABILITY fails the release (the advisory ids decide, exactly
+  #     as in ci.yaml — the exit code alone conflates findings with fetch
+  #     failures);
+  #   - warning-class advisories (unmaintained/unsound) stay named
+  #     annotations: the tree carries two today in the fleet's TUI stack,
+  #     and a gate nothing can pass is a gate people learn to delete;
+  #   - a fetch failure ALSO fails, unlike ci.yaml: "could not check" is not
+  #     "clean", and an unchecked tree does not ship. On a PR you retry
+  #     tomorrow; a release published today is immutable today.
   audit:
     name: no known vulnerabilities ship
     needs: guard
@@ -340,8 +308,9 @@ jobs:
 
   publish:
     name: publish the release
-    # `test` as well as `build`: compiling is not passing.
-    needs: [guard, test, platforms, build, audit]
+    # `platforms` as well as `build`: compiling is not passing. It reads main's
+    # verdict on this commit; no suite runs again here (ADR-0041).
+    needs: [guard, platforms, build, audit]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
