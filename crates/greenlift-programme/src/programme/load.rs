@@ -1611,7 +1611,7 @@ fn read_origins(gate: &Gate, root: &Path) -> Result<Origins, ProgrammeError> {
     }
     checkouts.sort();
     origins.unread.sort();
-    // holds-until: 2027-03-01 — reads stay serial (5.5 s for 78 checkouts on a
+    // holds-until: 2027-03-01 — reads stay serial (about 5 s for 78 checkouts on a
     // loaded host, only when a name has no directory) until one is timed on an
     // idle host.
     for checkout in checkouts {
