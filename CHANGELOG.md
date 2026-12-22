@@ -8,6 +8,14 @@ missing here.
 
 ## Unreleased
 
+## v0.117.0
+
+`relais programme check` asks git for the `origin` of a checkout it matches by name, so an `include`, an `insteadOf` rewrite or an uppercase `URL` key no longer hides a renamed checkout, and it names a checkout whose origin it could not read (follow-ups f359).
+
+`relais programme rearm <slug> --held --ticket <id>` releases a ticket whose newest launch ended held or with no report, on a map the tick drives, where `claim`, `launch` and `relaunch` all exit 8, paused or not. The release is recorded in the programme's `events.json` under the drive lock; the launches that ended before it no longer pin the ticket to their events, so the next pass starts it (from the frontier, or on its `prog/` branch when one is parked there) once no judgement run of it is at work, and that launch clears the release. A `DONE` row's fold is never released. Only a ticket a held or ended event names can be released (else exit 2, listing the ones that can); a second release prints `already released`; a busy lock exits 1 with a retry hint that keeps `--held --ticket`. `--json` adds `"released": [{"ticket", "state"}]` (`next_pass`, `after_run`, `already`). `drive --dry-run` says `released <id>: would launch`, `: waits on a judgement run` or `: not startable`. The tick-driven refusal of a hand `claim` or `launch` now names this command when it applies.
+
+New programme tickets get a two-word id that cannot collide. `relais programme new-ticket <slug> --name <name>` reserves a word pair such as `amber-otter` as the forge ref `refs/programmes/ids/<slug>/<pair>` and writes `<pair>-<name-slug>.md`; exit 23 means the forge cannot be reached and nothing was written, so the line goes back to the inbox. `relais programme rename-ticket` gives a ticket a fresh id, `relais programme ids <slug>` lists the reservations, and every ticket verb accepts the bare pair (exit 24 when it names no ticket). `relais programme check` reports ids never allocated, numbered tickets added after the allocator and unfetched refs, as warnings for now. The programme skill and the fold brief tell sessions to file with `new-ticket`.
+
 ## v0.116.0
 
 `relais programme holders [--json]` is a read-only view of what is held. It merges the selected shared state's own list (`SharedState::holds`) with this node's programme claim files, one row per (kind, resource): the primary's row wins and the claim file fills only the fields it left empty; a differing holder keeps both rows and warns `conflict` on stderr. Until relais-fabric implements the list the view is this node's claims only and says so: a `relais: warning: local only: …` line and a `next:` line on stderr, exit 0. `--json` prints `{"holds", "complete", "partial", "skipped"}`, `partial` being null or `{"kind", "detail"}`, with unix-second times; a failure exits with the usual table and, under `--json`, prints one `{"error", "exit"}` object.
