@@ -270,26 +270,27 @@ impl Programme {
     }
 
     /// The checkout directories a ticket touches. A written name resolves as
-    /// `resolve_names` reads it, and keeps its text when nothing does (or git
-    /// could not be run), so that the refusals still name it. A directory
-    /// appears once. The first call reads the checkouts under `root`; later
-    /// calls reuse that answer.
-    pub fn repos_of(&self, ticket: &Ticket) -> Vec<String> {
+    /// `resolve_names` reads it, and keeps its text when nothing does, so that
+    /// the refusals still name it. A directory appears once. The first call
+    /// reads the checkouts under `root`; later calls reuse that answer. A git
+    /// that could not be run is an error, never the written name.
+    pub fn repos_of(&self, gate: &Gate, ticket: &Ticket) -> Result<Vec<String>, ProgrammeError> {
         let Some(written) = &ticket.repos else {
-            return vec![self.default_repo()];
+            return Ok(vec![self.default_repo()]);
         };
-        let resolved = self.checkouts(&Gate::new(1)).ok();
+        let resolved = self.checkouts(gate)?;
         let mut repos: Vec<String> = Vec::new();
         for name in written {
             let dir = resolved
-                .and_then(|r| r.dirs.get(name))
+                .dirs
+                .get(name)
                 .and_then(Option::as_ref)
                 .unwrap_or(name);
             if !repos.contains(dir) {
                 repos.push(dir.clone());
             }
         }
-        repos
+        Ok(repos)
     }
 
     /// Each distinct name once. A failure is not kept: a later call reads
@@ -1610,6 +1611,9 @@ fn read_origins(gate: &Gate, root: &Path) -> Result<Origins, ProgrammeError> {
     }
     checkouts.sort();
     origins.unread.sort();
+    // holds-until: 2027-03-01 — reads stay serial (5.5 s for 78 checkouts on a
+    // loaded host, only when a name has no directory) until one is timed on an
+    // idle host.
     for checkout in checkouts {
         let output = run_git_ended(gate, &checkout, || {
             let mut command = greenlift_core::git::git_command(&checkout);
@@ -1621,8 +1625,16 @@ fn read_origins(gate: &Gate, root: &Path) -> Result<Origins, ProgrammeError> {
         match output.ended {
             Ended::Exited(0) => {
                 let dir = checkout.file_name().and_then(|n| n.to_str());
-                if let (Some(dir), Some(name)) = (dir, origin_name(&output.stdout)) {
-                    origins.found.push((dir.to_string(), name.to_string()));
+                match (dir, origin_name(&output.stdout)) {
+                    (Some(dir), Some(name)) => {
+                        origins.found.push((dir.to_string(), name.to_string()));
+                    }
+                    (None, Some(_)) => origins.unread.push(format!(
+                        "could not name {}: its directory is not UTF-8; a renamed checkout \
+                         there is not matched",
+                        checkout.display()
+                    )),
+                    (_, None) => {}
                 }
             }
             // No remote of that name.
@@ -2619,6 +2631,12 @@ mod tests {
                 .any(|m| m.starts_with("could not read the origin of")),
             "{found:?}"
         );
+        let ghost = programme("ghost");
+        let failed = out_of_files(|| ghost.repos_of(&gate, &ghost.tickets["t01"]));
+        assert!(
+            matches!(&failed, Err(error) if error.is_out_of_files()),
+            "the written name is never handed out as a directory: {failed:?}"
+        );
         let failed = out_of_files(|| programme("ghost").problems(&gate));
         assert!(
             matches!(&failed, Err(error) if error.is_out_of_files()),
@@ -2661,7 +2679,9 @@ mod tests {
                         .to_string(),
                 )],
             );
-            programme.repos_of(&programme.tickets["t1"])
+            programme
+                .repos_of(&Gate::new(2), &programme.tickets["t1"])
+                .expect("repos")
         };
         assert_eq!(repos(), ["old-name", "new-name"]);
         git(

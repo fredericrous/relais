@@ -79,6 +79,10 @@ decided-by: agent (ADR-0080)
   when a name stays unresolved becomes one `map.md:1` problem per checkout:
   `could not read the origin of <path>: <git's first fatal:/error: line, else its first>; a renamed checkout there is not matched; to see why, run: git --git-dir=<path>/.git remote get-url origin`
   (the path shell-quoted when it needs it).
+- After relais#1273: `repos_of` takes the gate and returns a `Result`, so
+  `frontier`, the claim and the main-red guard fail rather than use an old name
+  as a directory; `crates/greenlift-programme/src/programme/pause.rs` holds on an
+  unsure match; `docs/SPEC.md` and `features/work-programme-tickets.md` say so.
 - `crates/relais/src/cli/programme/check.rs`: pass the gate; map the error
   through `programme_error`.
 - `crates/greenlift-core/src/git.rs`: `git_command` also removes
@@ -94,30 +98,30 @@ decided-by: agent (ADR-0080)
 
 ## Verification
 
-Observed 2026-12-22 on macOS, the built `relais` debug binary and `cargo test`.
+Observed 2026-12-22 on macOS on the final tree (rebuilt on relais#1273), the
+built `relais` debug binary and `cargo test`.
 
 | Input | Expected | Actual |
 |---|---|---|
-| `greenlift-programme` tests | pass | pass (whole crate on `1803c6f48`; `programme::load` on `b1c90e1d9`) |
-| `relais --test it programme_cli` | pass | pass on `b1c90e1d9` |
-| `an_ambient_git_environment` with `GIT_COMMON_DIR` listed | pass | pass on `1803c6f48` (its crate unchanged since) |
-| clippy `-D warnings`, touched crates | clean | clean on `b1c90e1d9` |
-| scratch root, `insteadOf` origin, renamed name | exit 0 | exit 0 |
-| same beside a broken config | exit 0, no origin line | exit 0 |
-| unresolved name beside a broken config | exit 2, checkout named | exit 2, `map.md:1: could not read the origin of …/broken: fatal: bad config line 8 in file .git/config; …` |
-| 78 real checkouts linked in a scratch root, unresolved name, 3 runs | under 2 s | **5.5 to 5.9 s**, 0.6 s with every name resolved; load average about 280 |
+| `cargo test -p greenlift-programme` | pass | pass |
+| `cargo test -p relais --bin relais cli::programme` | pass | pass |
+| `cargo test -p relais --test it programme_cli`, `--test programme_claims` | pass | pass, pass |
+| clippy `-D warnings`: greenlift-programme, greenlift-core, relais | clean | clean |
+| `an_ambient_git_environment` with `GIT_COMMON_DIR` listed | pass | pass (before the rebuild; that file is unchanged) |
+| scratch root, `insteadOf` origin, renamed name, `check` | exit 0 | exit 0 |
+| same, `frontier` repos column | `new-name` | `new-name` |
+| same beside a broken config, `check` | exit 0 | exit 0 |
+| `pause` until a ticket in `old-name`, broken config present | held, says why | `demo is paused: … matches `new-name` by origin, but could not read the origin of …/broken: fatal: bad config line 8 …` |
+| unresolved name beside a broken config | exit 2, checkout named | `map.md:1: could not read the origin of …`, then the ticket line, `2 problems` |
+| 78 real checkouts linked in a scratch root, unresolved name, 3 runs | under 2 s | **5.0 to 5.4 s**, 0.6 to 0.7 s with every name resolved; load average 44 to 103 |
 
-The 2 s expectation is not met on this loaded host: reads stay serial, and a
-timing on an idle host is a leftover for the programme fold to file.
-
-Rebuilt on relais#1273 (`416139f35`): `greenlift-programme`, `programme_cli`
-and `programme_claims` pass. The scratch-root and timing rows above were run on
-the tree before the rebuild; the reader is the same code.
+The 2 s expectation is not met: reads stay serial (`holds-until` on the loop),
+and a timing on an idle host is a leftover for the programme fold to file.
 
 ## Non-goals
 
-- Other readers of `repos` (pause, launch): ticket f358. It edits the same
-  matcher; the second to merge rebases, leaving no `.git/config` text parser.
+- Which readers resolve a written name (frontier, claim, guard, pause): ticket
+  f358's, merged first. This ticket only changes how the origin is read.
 - An alias list.
 
 ## Code review
