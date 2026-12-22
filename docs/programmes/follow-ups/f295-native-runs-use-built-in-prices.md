@@ -32,9 +32,9 @@ platform.claude.com/docs/en/about-claude/pricing on 2026-12-22:
 | `claude-sonnet-5-6` | $2 | $10 | $0.10 | $2.50 | $4 | none |
 | `claude-opus-5-6` | $4 | $20 | $0.20 | $5 | $8 | $8 / $40 |
 
-It also holds homelab follow-up t183; once the fallback is released and
-installed, relaunch both t177 and t183. On 2026-12-22 `relais doctor` also
-reported `claude-fable-5-2` as unpriced, which holds neither.
+It also holds homelab follow-ups t183 and t189; once the fallback is released
+and installed, relaunch t177, t183 and t189. On 2026-12-22 `relais doctor` also
+reported `claude-fable-5-2` as unpriced, which holds none of them.
 
 ## Look at
 
