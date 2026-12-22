@@ -254,6 +254,14 @@ impl Pass<'_> {
             eprintln!("relais: {}: {line}", self.slug);
             self.report.say(line);
         }
+        // A closed ticket's release is dropped whether or not a launch
+        // record lists it (f280).
+        let released_before = self.events.released.len();
+        let closed = &self.closed;
+        self.events
+            .released
+            .retain(|ticket, _| !closed.contains(ticket));
+        let changed = changed || self.events.released.len() != released_before;
         let before = self.events.events.len();
         let listed = &self.listed;
         self.events

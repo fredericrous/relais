@@ -1157,6 +1157,12 @@ pub(crate) enum ProgrammeCommand {
     /// does (a busy one is skipped and exits 1). Prints what it re-armed.
     /// `--from` and `--to` (RFC 3339) narrow by when the event's last run
     /// started; `--ticket` by ticket.
+    ///
+    /// `--held --ticket <id>` releases a held ticket instead, on a map the
+    /// tick drives: the launches that ended before the release no longer
+    /// keep it from the frontier, so the next drive pass starts it (on its
+    /// branch when one exists). It re-arms no given-up event. Exit 2 when no
+    /// event names the ticket, listing the ones that do.
     Rearm {
         /// The programme's slug (or `--all`)
         #[arg(required_unless_present = "all", value_parser = programme_slug)]
@@ -1173,6 +1179,14 @@ pub(crate) enum ProgrammeCommand {
         /// Only the events of this ticket
         #[arg(long)]
         ticket: Option<String>,
+        /// Release a held ticket (needs `--ticket`); does not re-arm given-up events
+        #[arg(
+            long,
+            requires = "ticket",
+            requires = "slug",
+            conflicts_with_all = ["all", "from", "to"]
+        )]
+        held: bool,
         /// Print what would be re-armed; write nothing
         #[arg(long)]
         dry_run: bool,
@@ -2770,6 +2784,7 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 from,
                 to,
                 ticket,
+                held,
                 dry_run,
                 json,
             } => programme_rearm_command(&ProgrammeRearmArgs {
@@ -2777,6 +2792,7 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 from: from.as_deref(),
                 to: to.as_deref(),
                 ticket: ticket.as_deref(),
+                held,
                 dry_run,
                 format: Format::from_json_flag(json),
             }),

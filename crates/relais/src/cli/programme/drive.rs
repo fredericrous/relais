@@ -303,7 +303,7 @@ fn dir_text(dir: &Path) -> String {
 }
 
 /// Whether an event run's process still lives.
-fn alive(entry: &Entry) -> bool {
+pub(super) fn alive(entry: &Entry) -> bool {
     entry
         .pid
         .is_some_and(|pid| greenlift_core::procs::same_process(pid, entry.process_start.as_deref()))
@@ -323,7 +323,7 @@ fn event_run_busy(entry: &Entry, runs_dir: &Path) -> bool {
 }
 
 /// What is known of an event run, from its process and its files.
-fn run_seen(entry: &Entry, runs_dir: &Path) -> RunSeen {
+pub(super) fn run_seen(entry: &Entry, runs_dir: &Path) -> RunSeen {
     if alive(entry) {
         return RunSeen::Fine;
     }
@@ -2958,5 +2958,252 @@ mod tests {
             "repo/a: drive failed: programme drive: programme frontier: timed out after 300 s\n\
              next: relais programme drive a"
         );
+    }
+
+    /// Like [`Recording`], with a frontier answer and the exit of `launch`.
+    struct ReleaseSeam {
+        launches: String,
+        frontier: String,
+        launch_code: i32,
+        calls: RefCell<Vec<Vec<String>>>,
+    }
+
+    impl Relais for ReleaseSeam {
+        fn run(&self, args: &[String]) -> std::io::Result<Ran> {
+            let name = args.get(1).cloned().unwrap_or_default();
+            let (code, stdout) = match name.as_str() {
+                "capacity" => (0, r#"{"free":5}"#.to_string()),
+                "launches" => (0, self.launches.clone()),
+                "frontier" => (0, self.frontier.clone()),
+                "launch" => (self.launch_code, "started sx".to_string()),
+                _ => (0, String::new()),
+            };
+            self.calls.borrow_mut().push(args.to_vec());
+            Ok(Ran {
+                code,
+                stdout,
+                stderr: String::new(),
+            })
+        }
+    }
+
+    /// What a release pass left: its calls, store, pending event kinds and
+    /// report lines.
+    struct Released {
+        calls: Vec<Vec<String>>,
+        store: Store,
+        on_disk: Store,
+        pending: Vec<EventKind>,
+        lines: Vec<String>,
+    }
+
+    /// A pass at second 1 000 over `launches`, the frontier listing t1, with
+    /// `store`, whose `launch` exits `launch_code`.
+    fn release_pass(
+        name: &str,
+        launches: &str,
+        store: Store,
+        launch_code: i32,
+        dry_run: bool,
+    ) -> Released {
+        let temp = greenlift_core::test_support::short_temp_dir(name);
+        let state = temp.to_path_buf();
+        let relais = ReleaseSeam {
+            launches: launches.to_string(),
+            frontier: r#"[{"id":"t1"}]"#.to_string(),
+            launch_code,
+            calls: RefCell::new(Vec::new()),
+        };
+        let interrupted = || false;
+        let mut report = Report::default();
+        let gate = greenlift_programme::programme::gitgate::Gate::new(1);
+        let store_path = state.join("events.json");
+        let mut pass = Pass {
+            gate: &gate,
+            repo: "alpha".to_string(),
+            slug: "p",
+            dry_run,
+            relais: &relais,
+            interrupted: &interrupted,
+            state_dir: state.clone(),
+            own_dir: state.join("own"),
+            store_path: store_path.clone(),
+            events: store,
+            pass_session: "pass".to_string(),
+            dir_arg: "d".to_string(),
+            now: 1_000,
+            open: ["t1"].map(str::to_string).into(),
+            closed: BTreeSet::new(),
+            titles: BTreeMap::new(),
+            status: Some(MapStatus::Approved),
+            anchored: false,
+            running: BTreeSet::new(),
+            evented: BTreeSet::new(),
+            listed: BTreeSet::new(),
+            parked: Vec::new(),
+            pending: Vec::new(),
+            ready: Vec::new(),
+            unlaunched: BTreeSet::new(),
+            over: Vec::new(),
+            done: BTreeSet::new(),
+            launched: 0,
+            disk_low: None,
+            disk: PassDisk::default(),
+            ended: Vec::new(),
+            budget: PassBudget::default(),
+            main_red: None,
+            report: &mut report,
+        };
+        pass.read_launches().expect("launches");
+        pass.read_frontier().expect("frontier");
+        pass.start_ready().expect("the pass runs");
+        let pending = pass.pending.iter().map(|event| event.kind).collect();
+        let lines = pass.report.lines.clone();
+        let store = pass.events.clone();
+        Released {
+            calls: relais.calls.into_inner(),
+            on_disk: Store::read(&store_path).expect("store"),
+            store,
+            pending,
+            lines,
+        }
+    }
+
+    /// A store whose held event of t1 (session s1) was judged and given up.
+    fn judged_hold() -> Store {
+        let mut held = entry(drive::MAX_ATTEMPTS, 0);
+        held.kind = EventKind::Held;
+        held.ticket = Some("t1".into());
+        let mut store = Store::default();
+        store.events.insert("s1".into(), held);
+        store
+    }
+
+    const HELD_S1: &str = r#"[{"ticket":"t1","session":"s1","state":"held","launched_at":100,"report":{"text":"HELD needs the person"}}]"#;
+
+    #[test]
+    fn a_held_ticket_stays_out_until_released_then_starts_and_the_release_clears() {
+        let pinned = release_pass("release-pinned", HELD_S1, judged_hold(), 0, false);
+        assert!(
+            launch_tail(&pinned.calls, "t1").is_empty(),
+            "{:?}",
+            pinned.calls
+        );
+        let mut store = judged_hold();
+        assert!(store.release("t1", 500));
+        let freed = release_pass("release-freed", HELD_S1, store, 0, false);
+        assert!(
+            !launch_tail(&freed.calls, "t1").is_empty(),
+            "{:?}",
+            freed.calls
+        );
+        assert!(freed.pending.is_empty(), "no event for the released launch");
+        assert!(freed.store.released.is_empty());
+        assert!(freed.on_disk.released.is_empty(), "the clear is written");
+        assert!(freed
+            .lines
+            .iter()
+            .any(|line| line == "released t1: launched"));
+    }
+
+    #[test]
+    fn a_failed_launch_keeps_the_release_for_the_next_pass() {
+        let mut store = judged_hold();
+        store.release("t1", 500);
+        let failed = release_pass("release-failed", HELD_S1, store, 1, false);
+        assert!(failed.store.released.contains_key("t1"));
+    }
+
+    #[test]
+    fn a_launch_at_or_after_the_release_clears_it_on_the_next_pass() {
+        for (state, at) in [("running", 500), ("ended", 700)] {
+            let mut store = judged_hold();
+            store.release("t1", 500);
+            let rows = format!(
+                r#"[{{"ticket":"t1","session":"s2","state":"{state}","launched_at":{at}}}]"#
+            );
+            let seen = release_pass(&format!("release-later-{state}"), &rows, store, 0, false);
+            assert!(seen.store.released.is_empty(), "{state}");
+            assert!(seen.on_disk.released.is_empty(), "{state}: written");
+        }
+    }
+
+    #[test]
+    fn a_done_row_of_a_released_ticket_still_makes_its_fold() {
+        let mut store = judged_hold();
+        store.release("t1", 500);
+        let rows = r#"[{"ticket":"t1","session":"s3","state":"done","launched_at":100,"report":{"text":"DONE 7"}}]"#;
+        let seen = release_pass("release-done", rows, store, 0, false);
+        assert_eq!(seen.pending, [EventKind::Done]);
+    }
+
+    #[test]
+    fn a_dry_run_says_a_released_ticket_would_launch_and_writes_nothing() {
+        let mut store = judged_hold();
+        store.release("t1", 500);
+        let seen = release_pass("release-dry", HELD_S1, store, 0, true);
+        assert!(
+            seen.lines
+                .iter()
+                .any(|line| line == "released t1: would launch"),
+            "{:?}",
+            seen.lines
+        );
+        assert!(launch_tail(&seen.calls, "t1").is_empty());
+        assert!(seen.store.released.contains_key("t1"));
+    }
+
+    #[test]
+    fn a_released_ticket_parked_on_its_branch_joins_ready() {
+        let mut store = Store::default();
+        store.release("t1", 1);
+        let temp = greenlift_core::test_support::short_temp_dir("release-parked");
+        let state = temp.to_path_buf();
+        let relais = Recording {
+            launches: "[]".to_string(),
+            calls: RefCell::new(Vec::new()),
+        };
+        let interrupted = || false;
+        let mut report = Report::default();
+        let gate = greenlift_programme::programme::gitgate::Gate::new(1);
+        let mut pass = Pass {
+            gate: &gate,
+            repo: "alpha".to_string(),
+            slug: "p",
+            dry_run: false,
+            relais: &relais,
+            interrupted: &interrupted,
+            state_dir: state.clone(),
+            own_dir: state.join("own"),
+            store_path: state.join("events.json"),
+            events: store,
+            pass_session: "pass".to_string(),
+            dir_arg: "d".to_string(),
+            now: 10 * 86_400,
+            open: ["t1"].map(str::to_string).into(),
+            closed: BTreeSet::new(),
+            titles: BTreeMap::new(),
+            status: Some(MapStatus::Approved),
+            anchored: false,
+            running: BTreeSet::new(),
+            evented: BTreeSet::new(),
+            listed: BTreeSet::new(),
+            parked: vec![parked("t1", "aaa", false, 5 * 86_400)],
+            pending: Vec::new(),
+            ready: Vec::new(),
+            unlaunched: BTreeSet::new(),
+            over: Vec::new(),
+            done: BTreeSet::new(),
+            launched: 0,
+            disk_low: None,
+            disk: PassDisk::default(),
+            ended: Vec::new(),
+            budget: PassBudget::default(),
+            main_red: None,
+            report: &mut report,
+        };
+        pass.read_stranded();
+        assert!(pass.pending.is_empty(), "no stranded event");
+        assert_eq!(pass.ready, ["t1"]);
     }
 }

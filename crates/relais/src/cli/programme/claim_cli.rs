@@ -183,13 +183,36 @@ pub(super) fn tick_driven(map: &MapDoc) -> bool {
 }
 
 /// The refusal of a hand `claim` or `launch` on a map the tick drives: the
-/// tick is the one driver, nothing was claimed or started, and the way to
-/// drive by hand.
-pub(super) fn refuse_tick_driven(slug: &str, repo: &str, id: &str) -> CliOutcome {
+/// tick is the one driver, nothing was claimed or started, and the way on:
+/// a ticket a held or ended launch pins is released with `rearm --held`
+/// (f280), else the map is paused to drive by hand.
+pub(super) fn refuse_tick_driven(
+    slug: &str,
+    state: &claim::ProgrammeState,
+    id: &str,
+) -> CliOutcome {
+    let repo = &state.repo;
     eprintln!("relais: refused: {repo} {slug} {id}: {slug} is driven by the tick");
     eprintln!("nothing claimed, nothing started");
+    if let Some(name) = held_in_store(slug, state, id) {
+        eprintln!("next: relais programme rearm {name} --held --ticket {id}");
+    }
     eprintln!("next: set `pause` in map.md to drive by hand");
     CliOutcome::NeedsDecision
+}
+
+/// The drive store's full name (what `rearm` takes, unique where a slug is
+/// not) when it holds a `Held` or `Ended` event for `id`; a store that
+/// cannot be read holds nothing.
+fn held_in_store(slug: &str, state: &claim::ProgrammeState, id: &str) -> Option<String> {
+    use greenlift_programme::programme::drive;
+    let state_dir = greenlift_core::paths::state_dir().ok()?;
+    let dir = drive::programme_dir(&state_dir, &state.key.repo_key, slug);
+    let store = drive::Store::read(&dir.join("events.json")).ok()?;
+    if !store.holds_ticket(id) {
+        return None;
+    }
+    Some(dir.file_name()?.to_string_lossy().into_owned())
 }
 
 /// Why a paused programme starts nothing: its reason and `until`.

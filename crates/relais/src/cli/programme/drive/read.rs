@@ -26,17 +26,35 @@ impl Pass<'_> {
                 &self.pass_session,
             ],
         )?;
+        let mut cleared = false;
         for row in &rows {
             self.listed.insert(row.session.clone());
+            // A launch at or after a release is the ticket's next start: the
+            // release has done its work (f280). Every recorded launch carries
+            // its time; only an unrecorded live claim has none.
+            let after_release = self
+                .events
+                .released
+                .get(&row.ticket)
+                .is_some_and(|released| row.launched_at.is_some_and(|at| at >= *released));
+            if after_release {
+                self.events.released.remove(&row.ticket);
+                cleared = true;
+            }
+            // Only a held or ended launch is released: a `Done` row's fold runs.
+            let covered = matches!(row.state, drive::RowState::Held | drive::RowState::Ended)
+                && self.events.covers(&row.ticket, row.launched_at);
             if !row.over() {
                 self.running.insert(row.ticket.clone());
                 continue;
             }
-            if self.events.events.contains_key(&row.session) {
-                self.evented.insert(row.ticket.clone());
-            }
             if row.claim_held && !self.dry_run {
                 self.release(&row.ticket, &row.session);
+            }
+            // Released by the person: this launch no longer pins its ticket
+            // to its event, so the frontier offers it again.
+            if !covered && self.events.events.contains_key(&row.session) {
+                self.evented.insert(row.ticket.clone());
             }
             self.over.push((
                 row.session.clone(),
@@ -51,6 +69,9 @@ impl Pass<'_> {
                     session: row.session.clone(),
                     at: ended_at,
                 });
+            }
+            if covered {
+                continue;
             }
             if self.held_on_budget(row) {
                 continue;
@@ -67,6 +88,11 @@ impl Pass<'_> {
                     self.evented.insert(row.ticket.clone());
                     self.pending.push(event);
                 }
+            }
+        }
+        if cleared && !self.dry_run {
+            if let Err(error) = self.events.write(&self.store_path) {
+                self.warn(format!("could not write events.json: {error}"));
             }
         }
         Ok(())
@@ -88,6 +114,15 @@ impl Pass<'_> {
                 || self.evented.contains(&head.ticket)
                 || self.budget.relaunch.contains(&head.ticket)
             {
+                continue;
+            }
+            // Released by the person (f280): the frontier never lists a ticket
+            // parked on its branch, so it joins `ready`, as a budget relaunch
+            // does, and its launch resumes the branch.
+            if self.events.released.contains_key(&head.ticket) {
+                if !self.ready.contains(&head.ticket) {
+                    self.ready.push(head.ticket.clone());
+                }
                 continue;
             }
             let launched = self
@@ -167,6 +202,23 @@ impl Pass<'_> {
             .filter_map(|entry| entry.ticket.clone())
             .collect();
         self.evented.extend(under_way);
+        // A released ticket `read_stranded` put in `ready` waits for a run
+        // still at work on it, like any other ticket.
+        let evented = &self.evented;
+        self.ready.retain(|id| !evented.contains(id));
+        if self.dry_run {
+            let waiting: Vec<String> = self
+                .events
+                .released
+                .keys()
+                .filter(|ticket| self.evented.contains(*ticket))
+                .cloned()
+                .collect();
+            for ticket in waiting {
+                self.report
+                    .say(format!("released {ticket}: waits on a judgement run"));
+            }
+        }
         for id in std::mem::take(&mut self.budget.relaunch) {
             if !self.evented.contains(&id) && !self.running.contains(&id) {
                 self.ready.push(id);
@@ -198,6 +250,24 @@ impl Pass<'_> {
         first.sort_by_key(|id| queued.iter().position(|queued_id| queued_id == id));
         first.extend(rest);
         self.ready = first;
+        if self.dry_run {
+            let stuck: Vec<String> = self
+                .events
+                .released
+                .keys()
+                .filter(|ticket| {
+                    !self.ready.contains(*ticket)
+                        && !self.running.contains(*ticket)
+                        && !self.evented.contains(*ticket)
+                })
+                .cloned()
+                .collect();
+            for ticket in stuck {
+                self.report.say(format!("released {ticket}: not startable"));
+                self.report
+                    .say("  blocked, closed, or held in its Handoff".to_string());
+            }
+        }
         Ok(())
     }
 

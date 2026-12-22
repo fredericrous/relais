@@ -1105,6 +1105,90 @@ fn store_of(state_dir: &Path) -> Value {
 }
 
 #[test]
+fn a_held_ticket_is_released_by_rearm_held_and_its_refusals_name_the_way() {
+    let world = World::new("rearm-held");
+    assert!(world.drive(&[]).status.success());
+    world.wait_for_results(3);
+    let (t1, state_dir) = t1_launch(&world);
+    edit_store(&world, |store| {
+        store["events"][&t1] = serde_json::json!({
+            "session": "00000000-0000-4000-8000-0000000000ef", "state": "started",
+            "kind": "held", "ticket": "t1", "started_at": 1000, "pid": null,
+            "process_start": null, "attempts": 3, "failed_said": true, "emitted": true
+        });
+    });
+    // --held needs --ticket, and refuses --all.
+    let bare = world.run(&["rearm", "p", "--held"]);
+    assert_eq!(bare.status.code(), Some(2), "{}", text(&bare.stderr));
+    let all = world.run(&["rearm", "--all", "--held", "--ticket", "t1"]);
+    assert_eq!(all.status.code(), Some(2), "{}", text(&all.stderr));
+    // A ticket no held or ended event names: exit 2, stderr only, naming t1.
+    let unknown = world.run(&["rearm", "p", "--held", "--ticket", "t9"]);
+    assert_eq!(unknown.status.code(), Some(2), "{}", text(&unknown.stderr));
+    assert!(
+        text(&unknown.stdout).is_empty(),
+        "{}",
+        text(&unknown.stdout)
+    );
+    let err = text(&unknown.stderr);
+    assert!(err.contains("no held or ended event for t9"), "{err}");
+    assert!(err.lines().any(|line| line == "t1"), "{err}");
+    assert!(
+        err.contains("next: relais programme rearm p --held --ticket t1"),
+        "{err}"
+    );
+    // A dry run writes nothing.
+    let before = std::fs::read_to_string(state_dir.join("events.json")).expect("store");
+    let dry = world.run(&["rearm", "p", "--held", "--ticket", "t1", "--dry-run"]);
+    assert!(dry.status.success(), "{}", text(&dry.stderr));
+    assert!(
+        text(&dry.stdout).contains("would release t1"),
+        "{}",
+        text(&dry.stdout)
+    );
+    assert_eq!(
+        std::fs::read_to_string(state_dir.join("events.json")).expect("store"),
+        before
+    );
+    // A busy lock: exit 1, and the retry keeps --held --ticket.
+    let lock = std::fs::read_dir(world.state.join("drive"))
+        .expect("drive dir")
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.extension().is_some_and(|x| x == "lock"))
+        .expect("a lock file");
+    {
+        let _held = greenlift_core::procs::LockFile::try_acquire_private(&lock)
+            .expect("lock io")
+            .expect("free");
+        let busy = world.run(&["rearm", "p", "--held", "--ticket", "t1"]);
+        assert_eq!(busy.status.code(), Some(1), "{}", text(&busy.stderr));
+        assert!(
+            text(&busy.stderr).contains("retry: relais programme rearm p --held --ticket t1"),
+            "{}",
+            text(&busy.stderr)
+        );
+    }
+    // The release is written; a second one changes nothing.
+    let done = world.run(&["rearm", "p", "--held", "--ticket", "t1", "--json"]);
+    assert!(done.status.success(), "{}", text(&done.stderr));
+    let env: Value = serde_json::from_str(&text(&done.stdout)).expect("one json envelope");
+    assert_eq!(env["programmes"][0]["released"][0]["ticket"], "t1", "{env}");
+    assert_eq!(
+        env["programmes"][0]["released"][0]["state"], "next_pass",
+        "{env}"
+    );
+    assert!(store_of(&state_dir)["released"]["t1"].is_i64());
+    let again = world.run(&["rearm", "p", "--held", "--ticket", "t1"]);
+    assert!(again.status.success(), "{}", text(&again.stderr));
+    assert!(
+        text(&again.stdout).contains("already released t1"),
+        "{}",
+        text(&again.stdout)
+    );
+}
+
+#[test]
 fn a_given_up_event_is_rearmed_by_the_command_and_handled_on_the_next_pass() {
     let world = World::new("rearm");
     assert!(world.drive(&[]).status.success());
