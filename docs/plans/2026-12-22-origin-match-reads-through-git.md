@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f359-relais-repos-origin-read-is-literal
 repos: [relais]
 adrs: []
@@ -24,7 +24,7 @@ plan-id: p-01MAF3AX5XH3VEZWWJW1YZSTZJ
  each checkout directly under the root
    git --git-dir=<checkout>/.git remote get-url origin
         |                  |                     |
-   exit 0: URL      exit 2: no origin     anything else
+   exit 0: URL      exit 2: no origin     other exit
    last segment     not a claimant        read error, kept
         |                                        |
         v                                        v
@@ -33,7 +33,8 @@ plan-id: p-01MAF3AX5XH3VEZWWJW1YZSTZJ
 ```
 
 The picture shows that only git's answer decides a claim, and a failed read is
-reported instead of being counted as no claim.
+reported instead of being counted as no claim. A git that does not exit (spawn
+failure, timeout, signal) ends the check with an error.
 
 ## Goal
 
@@ -59,6 +60,11 @@ decided-by: agent (ADR-0080)
 - A match found beside an unreadable checkout stands: one broken clone must not
   break every rename.
 - Ambiguous test: assert the whole stderr, remedy included.
+- After relais#1273 (ticket f358) merged first: the reader sits inside its
+  shape (`resolve_names`, `checkout_named`). `check`, `repos_of` and the guard
+  keep a unique match beside an unread checkout; a `pause` refuses it and stays
+  held, since lifting on the wrong checkout is not undone (decided-by: agent
+  (ADR-0080), raised by the f358 session).
 
 ## Phases
 
@@ -71,7 +77,8 @@ decided-by: agent (ADR-0080)
   failure, `OutOfFiles`, a timeout, a signal or an unlistable root is the error,
   as for other git reads. A git that exits other than 0 or 2 is kept, and only
   when a name stays unresolved becomes one `map.md:1` problem per checkout:
-  `could not read the origin of <path>: <git's first fatal:/error: line, else its first>; a renamed checkout there is not matched; to see why, run: git --git-dir='<path>/.git' remote get-url origin`.
+  `could not read the origin of <path>: <git's first fatal:/error: line, else its first>; a renamed checkout there is not matched; to see why, run: git --git-dir=<path>/.git remote get-url origin`
+  (the path shell-quoted when it needs it).
 - `crates/relais/src/cli/programme/check.rs`: pass the gate; map the error
   through `programme_error`.
 - `crates/greenlift-core/src/git.rs`: `git_command` also removes
@@ -87,10 +94,25 @@ decided-by: agent (ADR-0080)
 
 ## Verification
 
-- `cargo test -p greenlift-programme` and `cargo test -p relais --test it programme_cli`: pass.
-- The built `relais programme check` on a scratch root: a renamed checkout with
-  an `insteadOf` origin exits 0; a broken config beside an unresolved name exits
-  2 and names it. On the real root, one renamed name is timed.
+Observed 2026-12-22 on macOS, the built `relais` debug binary and `cargo test`.
+
+| Input | Expected | Actual |
+|---|---|---|
+| `greenlift-programme` tests | pass | pass (whole crate on `1803c6f48`; `programme::load` on `b1c90e1d9`) |
+| `relais --test it programme_cli` | pass | pass on `b1c90e1d9` |
+| `an_ambient_git_environment` with `GIT_COMMON_DIR` listed | pass | pass on `1803c6f48` (its crate unchanged since) |
+| clippy `-D warnings`, touched crates | clean | clean on `b1c90e1d9` |
+| scratch root, `insteadOf` origin, renamed name | exit 0 | exit 0 |
+| same beside a broken config | exit 0, no origin line | exit 0 |
+| unresolved name beside a broken config | exit 2, checkout named | exit 2, `map.md:1: could not read the origin of …/broken: fatal: bad config line 8 in file .git/config; …` |
+| 78 real checkouts linked in a scratch root, unresolved name, 3 runs | under 2 s | **5.5 to 5.9 s**, 0.6 s with every name resolved; load average about 280 |
+
+The 2 s expectation is not met on this loaded host: reads stay serial, and a
+timing on an idle host is a leftover for the programme fold to file.
+
+Rebuilt on relais#1273 (`416139f35`): `greenlift-programme`, `programme_cli`
+and `programme_claims` pass. The scratch-root and timing rows above were run on
+the tree before the rebuild; the reader is the same code.
 
 ## Non-goals
 
@@ -101,6 +123,13 @@ decided-by: agent (ADR-0080)
 ## Code review
 
 - relais: backend, lang:rust, unix (tui left out: the existing problem format, no new layout)
+
+## Implementation review
+
+approve-with-changes, Delta: blocking (no recorded results) resolved; plan-only notes fixed. opus; 99k/48 s, 52k/41 s.
+backend approve (2 tests, 1 comment fixed); sonnet; 67k/69 s, 29k/18 s.
+lang:rust approve (`shell_quote` reused); deliberate: `unread` stays strings, only ever printed; 66k/78 s, 23k/17 s.
+unix approve; no findings; sonnet; 75k/245 s.
 
 ## Full reviews (reference)
 
