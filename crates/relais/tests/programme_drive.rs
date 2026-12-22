@@ -1204,9 +1204,9 @@ fn held_t1(tag: &str) -> (World, String, PathBuf) {
     world.wait_for_results(3);
     let (t1, state_dir) = t1_launch(&world);
     // t1 reported `DONE`: make its report a hold.
-    let result = world.state.join("launches").join(format!("{t1}.json"));
-    let said = std::fs::read_to_string(&result).expect("result");
-    std::fs::write(&result, said.replace("DONE 11", "HELD needs a look")).expect("result");
+    let result_file = world.state.join("launches").join(format!("{t1}.json"));
+    let said = std::fs::read_to_string(&result_file).expect("result");
+    std::fs::write(&result_file, said.replace("DONE 11", "HELD needs a look")).expect("result");
     let runs = state_dir.join("runs");
     std::fs::create_dir_all(&runs).expect("runs dir");
     std::fs::write(runs.join(format!("{JUDGED}.exit")), "0\n").expect("exit");
@@ -1271,7 +1271,8 @@ fn a_held_event_is_judged_again_once_by_the_pass_after_rearm_rerun() {
     let dir = world.map_dir();
     let mut broken = world.command(&["drive", "p", "--dir", dir.to_str().expect("utf8")]);
     broken.env("PATH", "/usr/bin:/bin");
-    broken.output().expect("runs");
+    let failed = text(&broken.output().expect("runs").stdout);
+    assert!(failed.contains("failed event"), "{failed}");
     assert_eq!(store_of(&state_dir)["events"][&t1]["rerun"], true);
     // The next pass runs the same event again, once, with a fresh entry.
     let mut pass = world.command(&["drive", "p", "--dir", dir.to_str().expect("utf8")]);
@@ -1407,6 +1408,29 @@ fn a_mark_whose_event_no_pass_makes_is_dropped_and_said() {
     let gone = &store_of(&state_dir)["events"]["gone"];
     assert_eq!(gone["session"], JUDGED, "{gone}");
     assert!(gone.get("rerun").is_none(), "{gone}");
+}
+
+#[test]
+fn rearm_rerun_takes_a_ticket_by_its_word_pair_alone() {
+    let world = World::new("rerun-pair");
+    let stem = "calm-otter-read-the-lake";
+    std::fs::write(
+        world.map_dir().join(format!("{stem}.md")),
+        ticket("open", "", "Read the lake"),
+    )
+    .expect("ticket");
+    git(&world.repo(), &["add", "."]);
+    git(&world.repo(), &["commit", "-q", "-m", "pair"]);
+    git(&world.repo(), &["push", "-q", "origin", "main"]);
+    // No event names it yet: the refusal shows the pair was resolved.
+    let out = world.run(&["rearm", "p", "--rerun", "--ticket", "calm-otter"]);
+    let err = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{err}");
+    assert!(err.contains(&format!("no event for {stem} in p")), "{err}");
+    assert!(
+        err.contains("next: relais programme drive p --dry-run"),
+        "{err}"
+    );
 }
 
 #[test]

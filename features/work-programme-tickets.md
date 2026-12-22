@@ -232,6 +232,8 @@ code:
 - `rearm` skips a programme whose drive lock is busy and does the others.
 - `rearm` refuses a slug that names no programme, or more than one.
 - A ticket released with `rearm --held` is started by the next pass that finds no judgement run of it at work, from the frontier or on its parked branch, at most once per release: the launches that ended before the release no longer keep it out, a `DONE` launch is still folded, the release is cleared once a launch of the ticket started (a failed launch keeps it), and a closed ticket's release is dropped.
+- A held event re-armed with `rearm --rerun` gets one more judgement run from the next pass with a free run, and is held again if that run ends held; a mark whose event is no longer listed, or whose ticket is not open, is dropped and the pass says so.
+- A `relaunch` that claimed its ticket and could not launch it gives that claim back and prints `launch_failed`; the event run that asked ends `HELD wait` and is run again by the tick.
 - A background session with no ticket that died mid-turn is resumed at once, after 1 minute and after 5 minutes, then given up once with a command to resume it by hand.
 - A resume that exits non-zero is logged as failed once, by a later tick, with the command to resume it by hand; a driver closed by SIGTERM or SIGHUP is not resumed.
 - A session attached to a terminal is never resumed or restarted by the tick; it is only listed.

@@ -12,8 +12,6 @@ use greenlift_programme::programme::drive::{
     self, Decision, Entry, EventKind, LaunchRow, RunSeen, RunState,
 };
 
-use std::collections::BTreeSet;
-
 impl Pass<'_> {
     /// What the launches are now: release what ended, make its events.
     pub(super) fn read_launches(&mut self) -> Result<(), CliError> {
@@ -152,18 +150,25 @@ impl Pass<'_> {
         }
     }
 
-    /// Drops a `rearm --rerun` mark whose key made no event this pass (a
-    /// newer launch, a moved branch tip): it could never fire (f221). It
+    /// Drops a `rearm --rerun` mark that can never fire (f221): its key is
+    /// no longer listed (a newer launch, a moved branch tip), or its ticket
+    /// is not open. A listed key with no event this pass (a budget hold, a
+    /// session at work, a branch listing that failed) keeps its mark. It
     /// writes the store itself, since `settle` does not see a cleared mark.
     pub(super) fn drop_idle_reruns(&mut self) {
-        let made: BTreeSet<&String> = self.pending.iter().map(|event| &event.key).collect();
         let runs_dir = self.own_dir.join("runs");
         let idle: Vec<String> = self
             .events
             .events
             .iter()
             .filter(|(key, entry)| {
-                entry.rerun && !made.contains(key) && !event_run_busy(entry, &runs_dir)
+                let open = entry
+                    .ticket
+                    .as_ref()
+                    .is_some_and(|ticket| self.open.contains(ticket));
+                entry.rerun
+                    && !(open && self.listed.contains(*key))
+                    && !event_run_busy(entry, &runs_dir)
             })
             .map(|(key, _)| key.clone())
             .collect();

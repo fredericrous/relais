@@ -436,6 +436,11 @@ fn rerun_command(args: &RearmArgs<'_>) -> Result<CliOutcome, CliError> {
     let now = now_unix();
     let loaded = claim_target(gate, slug, args.dir, &claims, now)?;
     let state = &loaded.state;
+    let ticket = match super::resolve_in_state(state, slug, ticket) {
+        Ok(stem) => stem,
+        Err(outcome) => return Ok(outcome),
+    };
+    let ticket = ticket.as_str();
     let again = |ticket: &str| {
         format!(
             "relais programme rearm {slug} --rerun --ticket {ticket}{}",
@@ -500,7 +505,7 @@ fn rerun_command(args: &RearmArgs<'_>) -> Result<CliOutcome, CliError> {
     let found = match store.rerun(ticket) {
         Ok(found) => found,
         Err(refusal) => {
-            refuse_rerun(&store, slug, ticket, refusal, &again);
+            refuse_rerun(args, &store, ticket, refusal, &again);
             return Ok(CliOutcome::InvalidInput);
         }
     };
@@ -546,12 +551,13 @@ fn report_rerun(
 
 /// Says why `--rerun` marks nothing, and what to run instead.
 fn refuse_rerun(
+    args: &RearmArgs<'_>,
     store: &Store,
-    slug: &str,
     ticket: &str,
     refusal: RerunRefusal,
     again: &dyn Fn(&str) -> String,
 ) {
+    let slug = args.slug.unwrap_or_default();
     let why = match refusal {
         RerunRefusal::NoEvent => format!("no event for {ticket} in {slug}"),
         RerunRefusal::NotHeld => format!("the newest event of {ticket} is not held"),
@@ -570,6 +576,9 @@ fn refuse_rerun(
     }
     match held.first() {
         Some(first) => eprintln!("next: {}", again(first)),
-        None => eprintln!("next: relais programme drive {slug} --dry-run"),
+        None => eprintln!(
+            "next: relais programme drive {slug}{} --dry-run",
+            dir_argument(args.dir)
+        ),
     }
 }

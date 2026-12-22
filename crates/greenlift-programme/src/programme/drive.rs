@@ -832,13 +832,12 @@ impl Store {
     /// judgement run by the next pass (f221).
     pub fn rerun(&mut self, ticket: &str) -> Result<Rerun, RerunRefusal> {
         let key = self.held_event(ticket)?.to_string();
-        match self.events.get_mut(&key) {
-            Some(entry) if !entry.rerun => {
-                entry.rerun = true;
-                Ok(Rerun::Marked(key))
-            }
-            Some(_) | None => Ok(Rerun::Already(key)),
+        let entry = self.events.get_mut(&key).ok_or(RerunRefusal::NoEvent)?;
+        if entry.rerun {
+            return Ok(Rerun::Already(key));
         }
+        entry.rerun = true;
+        Ok(Rerun::Marked(key))
     }
 
     /// The tickets `rearm --rerun` can mark, sorted.

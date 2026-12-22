@@ -3008,6 +3008,43 @@ mod tests {
         DryRun,
     }
 
+    /// f221: the marks a pass keeps once its reads are done, by key.
+    #[test]
+    fn a_mark_is_dropped_only_when_its_key_is_unlisted_or_its_ticket_closed() {
+        let temp = greenlift_core::test_support::short_temp_dir("rerun-drop");
+        let state = temp.to_path_buf();
+        let mut store = Store::default();
+        for (key, ticket) in [
+            ("listed", "t1"),
+            ("moved", "t1"),
+            ("closed", "t9"),
+            ("unread", "t1"),
+        ] {
+            let mut entry = Entry::pending(key.into(), EventKind::Held, Some(ticket.into()), 1);
+            entry.state = RunState::Started;
+            entry.emitted = true;
+            entry.rerun = true;
+            store.events.insert(key.into(), entry);
+        }
+        let relais = ReleaseSeam::new("[]", 0);
+        let interrupted = || false;
+        let mut report = Report::default();
+        let gate = greenlift_programme::programme::gitgate::Gate::new(1);
+        let mut pass = release_test_pass(&gate, &relais, &interrupted, &mut report, &state, store);
+        // `unread` stands for a stranded key kept by a failed branch listing;
+        // none of the four made an event this pass.
+        pass.listed = ["listed", "closed", "unread"].map(str::to_string).into();
+        pass.drop_idle_reruns();
+        let kept: Vec<String> = Store::read(&state.join("events.json"))
+            .expect("store")
+            .events
+            .into_iter()
+            .filter(|(_, entry)| entry.rerun)
+            .map(|(key, _)| key)
+            .collect();
+        assert_eq!(kept, ["listed", "unread"]);
+    }
+
     /// A pass at second 1 000 over `state`, with `store`, t1 open and the
     /// rest empty; a test sets the fields it needs.
     fn release_test_pass<'a>(

@@ -441,6 +441,22 @@ fn a_stopped_orchestrator_is_said_as_launch_failed_and_leaves_no_claim() {
 }
 
 #[test]
+fn a_launch_that_errors_after_the_claim_is_said_as_launch_failed_too() {
+    let world = World::new("relaunch-error");
+    // The launch record cannot be written, which a launch elsewhere needs:
+    // `launch` returns an error, not an outcome.
+    let launches = world.state.join("launches");
+    std::fs::write(&launches, "not a directory").expect("launches");
+    let out = world.relaunch("t2", DRIVER);
+    assert!(
+        text(&out.stderr).contains("the record was not written"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert_launch_failed(&world, &out, 1);
+}
+
+#[test]
 fn a_failed_launch_keeps_the_claim_the_session_already_held() {
     let world = World::new("relaunch-own-claim");
     world.claim("t2", DRIVER);

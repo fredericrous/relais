@@ -876,6 +876,9 @@ pub(crate) enum ProgrammeCommand {
     /// `RELAIS_SESSION_ID`, else `CLAUDE_CODE_SESSION_ID`. The pause, the
     /// tick-driven refusal (exit 8; `RELAIS_DRIVE_PASS=1` in a drive pass, or `RELAIS_DRIVE_GRANT=<slug>/<id>` on an event run) and
     /// the kill switch are those of `claim` and `launch`. Prints `started <id>`.
+    /// When the claim succeeded and the launch did not, the claim is given
+    /// back and the JSON line says `launch_failed`; the exit code and the
+    /// reason on stderr are the launch's own.
     Relaunch {
         /// The programme's slug (or a path ending docs/programmes/<slug>)
         #[arg(value_parser = programme_slug)]
