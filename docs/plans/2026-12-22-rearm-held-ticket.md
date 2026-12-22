@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f280-relaunch-held-ticket-on-tick-map
 repos: [relais]
 adrs: []
@@ -71,11 +71,11 @@ exists). The first launch after the release clears it.
   recorded launch carries its time (only an unrecorded live claim has none,
   and it counts as running). A refused claim or a failed launch keeps the
   release, so the next pass tries again. The pass
-  says `released <ticket>: launching` when it starts it, and `drive
+  says `released <ticket>: launched` once it starts it, and `drive
   --dry-run` says `released <ticket>: would launch` (or `: waits on a
   judgement run` while one is alive).
-- `crates/relais/src/cli/programme/drive/read.rs` `read_stranded`: a released ticket parked on its `prog/` branch (which the frontier never lists) makes no stranded event and joins `ready` directly, as a budget relaunch does, so its launch resumes the branch; running, a live claim or a judgement run under way still keep it out. A released ticket that is neither on the frontier nor parked (blocked, closed, or a `held:` line in its ticket's Handoff) does not start, and `drive --dry-run` says `released <ticket>: not startable (blocked, closed, or held in its Handoff)`.
-- `crates/relais/src/cli/programme/drive/read.rs` `read_frontier`: unchanged. A judgement run still alive or pending for
+- `crates/relais/src/cli/programme/drive/read.rs` `read_stranded`: a released ticket parked on its `prog/` branch (which the frontier never lists) makes no stranded event and joins `ready` directly, as a budget relaunch does, so its launch resumes the branch; running, a live claim or a judgement run under way still keep it out. A released ticket that is neither on the frontier nor parked (blocked, closed, or a `held:` line in its ticket's Handoff) does not start, and `drive --dry-run` says `released <ticket>: not startable`, then `  blocked, closed, or held in its Handoff` on its own line.
+- `crates/relais/src/cli/programme/drive/read.rs` `read_frontier`: a ticket in `evented` leaves `ready`. A judgement run still alive or pending for
   the ticket keeps it `evented` through `under_way`, so a release never
   starts a second session beside a running one.
 - `crates/relais/src/cli/programme/drive/runs.rs` `settle`: every release of a closed ticket is dropped, whether or not a launch record lists it, before the store is written, and the drop counts as a change, so it persists.
@@ -113,7 +113,8 @@ exists). The first launch after the release clears it.
   empty map is not serialised.
 - Pass tests (the drive tests' `Recording` seam): a held ticket with a
   finished event entry is not ready; released, it is ready, the pass
-  launches it and clears the release even when the new row has no time; a
+  launches it and clears the release, and a launch at or after the release
+  clears it on the next pass; a
   ticket with a judgement run alive stays out; a released ticket parked on
   its branch joins `ready` and makes no stranded event; a `Done` row of a
   released ticket still makes its fold event; a failed launch keeps the
@@ -129,6 +130,17 @@ exists). The first launch after the release clears it.
   agents-many-nodes --held --ticket an-t225-actor-fork-sync-before-pr` with
   the built binary, then `relais programme drive agents-many-nodes
   --dry-run` prints `released an-t225-actor-fork-sync-before-pr: would launch`.
+
+## Outcome
+
+- Tests: greenlift-programme 591, relais lib 207, programme_drive 69 passed, 0 failed; clippy `-D warnings` and `cargo fmt --check` clean; round-1 fixes: 9 pass release tests, 3 rearm CLI tests, 4 store tests passed.
+- Pilot (state copy, debug binary): `rearm agents-many-nodes --held --ticket an-t225-actor-fork-sync-before-pr` → `released …; the next drive pass starts it`; `drive --dry-run` → `released an-t225-actor-fork-sync-before-pr: would launch`, `pass: 1 launched`. As expected.
+
+## Implementation review
+
+- Round 1: implementation-review, backend and lang:rust approve-with-changes; unix approve. Fixed: `RunMode` for the test flag, judgement-run and after_run tests, `one_store` slice match, store read error printed, one test `Pass` builder.
+- Delta: backend and lang:rust approve; implementation-review approve-with-changes, its remaining points being the plan wording fixed in this commit.
+- Carried: a live pass prints nothing while a released ticket waits on a judgement run (only `--dry-run` says so).
 
 ## Non-goals
 
