@@ -504,27 +504,34 @@ fn rerun_command(args: &RearmArgs<'_>) -> Result<CliOutcome, CliError> {
             return Ok(CliOutcome::InvalidInput);
         }
     };
-    let (key, line) = match &found {
+    if matches!(found, Rerun::Marked(_)) && !args.dry_run {
+        store.write(&path).map_err(io_error)?;
+    }
+    report_rerun(args, &name, ticket, &found)?;
+    Ok(CliOutcome::Accepted)
+}
+
+/// Prints what `--rerun` did, or would do in a dry run.
+fn report_rerun(
+    args: &RearmArgs<'_>,
+    name: &str,
+    ticket: &str,
+    found: &Rerun,
+) -> Result<(), CliError> {
+    let (key, line) = match found {
         Rerun::Already(key) => (None, format!("already re-armed {key} ({ticket})")),
         Rerun::Marked(key) if args.dry_run => (Some(key), format!("would re-arm {key} ({ticket})")),
-        Rerun::Marked(key) => {
-            store.write(&path).map_err(io_error)?;
-            (
-                Some(key),
-                format!(
-                    "re-armed {key} ({ticket}); the next drive pass with a free run judges it again"
-                ),
-            )
-        }
+        Rerun::Marked(key) => (
+            Some(key),
+            format!(
+                "re-armed {key} ({ticket}); the next drive pass with a free run judges it again"
+            ),
+        ),
     };
     match args.format {
         Format::Json => {
-            print_rerun(
-                args.dry_run,
-                &name,
-                key.map(|key| (key.as_str(), ticket)),
-                &[],
-            )?;
+            let rearmed = key.map(|key| (key.as_str(), ticket));
+            print_rerun(args.dry_run, name, rearmed, &[])
         }
         Format::Text => {
             print_stdout(&format!("{name}: {line}\n"))?;
@@ -532,9 +539,9 @@ fn rerun_command(args: &RearmArgs<'_>) -> Result<CliOutcome, CliError> {
                 eprintln!("run without --dry-run to apply");
                 eprintln!("a dry run takes no lock: it may be stale while a drive pass runs");
             }
+            Ok(())
         }
     }
-    Ok(CliOutcome::Accepted)
 }
 
 /// Says why `--rerun` marks nothing, and what to run instead.
