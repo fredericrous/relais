@@ -13,8 +13,9 @@ use super::{
 use greenlift_core::procs::LockFile;
 use greenlift_programme::programme::budget;
 use greenlift_programme::programme::drive::{self, Decision, Entry, PastRun, Store};
+use greenlift_programme::programme::gitgate::Gate;
 use greenlift_programme::programme::launch as session;
-use greenlift_programme::programme::load::{Programme, RefHead, Source};
+use greenlift_programme::programme::load::{Programme, ProgrammeError, RefHead, Source};
 use greenlift_programme::programme::model::{MapDoc, MapStatus, Status};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
@@ -377,7 +378,7 @@ pub(super) fn pass(
             .ok()
             .and_then(|machine| machine.drive.main_red_guard),
         root: loaded.root.clone(),
-        tickets: guard_tickets(&loaded),
+        tickets: guard_tickets(gate, &loaded).map_err(programme_error)?,
         reads: std::cell::RefCell::new(BTreeMap::new()),
     };
     let mut pass = Pass {
@@ -422,18 +423,21 @@ pub(super) fn pass(
 }
 
 /// Each ticket as the main-red guard sees it.
-fn guard_tickets(loaded: &Programme) -> BTreeMap<String, main_red::GuardTicket> {
+fn guard_tickets(
+    gate: &Gate,
+    loaded: &Programme,
+) -> Result<BTreeMap<String, main_red::GuardTicket>, ProgrammeError> {
     loaded
         .tickets
         .iter()
         .map(|(id, ticket)| {
-            (
+            Ok((
                 id.clone(),
                 main_red::GuardTicket {
-                    repos: loaded.repos_of(ticket),
+                    repos: loaded.repos_of(gate, ticket)?,
                     repairs_main: ticket.repairs_main,
                 },
-            )
+            ))
         })
         .collect()
 }
@@ -441,7 +445,6 @@ fn guard_tickets(loaded: &Programme) -> BTreeMap<String, main_red::GuardTicket> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use greenlift_programme::programme::gitgate::Gate;
 
     #[test]
     fn the_guard_reads_a_renamed_checkout_by_its_directory() {
@@ -471,7 +474,9 @@ mod tests {
         .expect("ticket");
         let repos = || {
             let loaded = Programme::load(&Gate::new(2), &dir).expect("loads");
-            guard_tickets(&loaded)["t1"].repos.clone()
+            guard_tickets(&Gate::new(2), &loaded).expect("guard")["t1"]
+                .repos
+                .clone()
         };
         assert_eq!(repos(), ["new-name"]);
         git(

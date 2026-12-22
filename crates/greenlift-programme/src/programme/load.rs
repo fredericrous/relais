@@ -13,6 +13,7 @@ use std::time::Duration;
 use greenlift_core::procs::{Ended, ProcessEnd, RunError};
 
 use super::gitgate::Gate;
+use super::merge_driver::shell_quote;
 
 use super::analysis;
 use super::claim;
@@ -100,9 +101,9 @@ pub struct Programme {
     /// text this load already holds, so no caller reads the map again.
     pub handoff: bool,
     file_problems: Vec<Problem>,
-    /// Each distinct `repos` name the tickets write, and the checkout it
-    /// resolves to; filled on first use, see `Programme::checkouts`.
-    checkouts: OnceLock<BTreeMap<String, Option<String>>>,
+    /// What each distinct `repos` name the tickets write resolves to; filled
+    /// on first use, see `Programme::checkouts`.
+    checkouts: OnceLock<NameResolution>,
 }
 
 impl Programme {
@@ -269,45 +270,63 @@ impl Programme {
     }
 
     /// The checkout directories a ticket touches. A written name resolves as
-    /// `checkout_named` reads it, and keeps its text when nothing does, so
-    /// that the refusals still name it. A directory appears once. The first
-    /// call reads the checkouts under `root`; later calls reuse that answer.
-    pub fn repos_of(&self, ticket: &Ticket) -> Vec<String> {
+    /// `resolve_names` reads it, and keeps its text when nothing does, so that
+    /// the refusals still name it. A directory appears once. The first call
+    /// reads the checkouts under `root`; later calls reuse that answer. A git
+    /// that could not be run is an error, never the written name.
+    pub fn repos_of(&self, gate: &Gate, ticket: &Ticket) -> Result<Vec<String>, ProgrammeError> {
         let Some(written) = &ticket.repos else {
-            return vec![self.default_repo()];
+            return Ok(vec![self.default_repo()]);
         };
-        let checkouts = self.checkouts();
+        let resolved = self.checkouts(gate)?;
         let mut repos: Vec<String> = Vec::new();
         for name in written {
-            let dir = checkouts.get(name).and_then(Option::as_ref).unwrap_or(name);
+            let dir = resolved
+                .dirs
+                .get(name)
+                .and_then(Option::as_ref)
+                .unwrap_or(name);
             if !repos.contains(dir) {
                 repos.push(dir.clone());
             }
         }
-        repos
+        Ok(repos)
     }
 
-    /// Each distinct name once: an unresolved one reads every checkout.
-    fn checkouts(&self) -> &BTreeMap<String, Option<String>> {
-        self.checkouts.get_or_init(|| {
-            self.tickets
-                .values()
-                .flat_map(|t| t.repos.iter().flatten())
-                .collect::<BTreeSet<&String>>()
-                .into_iter()
-                .map(|name| (name.clone(), checkout_named(&self.root, name)))
-                .collect()
-        })
+    /// Each distinct name once. A failure is not kept: a later call reads
+    /// again.
+    fn checkouts(&self, gate: &Gate) -> Result<&NameResolution, ProgrammeError> {
+        if let Some(resolved) = self.checkouts.get() {
+            return Ok(resolved);
+        }
+        let names = self
+            .tickets
+            .values()
+            .flat_map(|t| t.repos.iter().flatten())
+            .map(String::as_str)
+            .collect();
+        let resolved = resolve_names(gate, &self.root, &names)?;
+        Ok(self.checkouts.get_or_init(|| resolved))
     }
 
-    /// Every problem, the map's first, then by file and line.
-    pub fn problems(&self) -> Vec<Problem> {
-        let existing_repos: BTreeSet<String> = self
-            .checkouts()
+    /// Every problem, the map's first, then by file and line. A `repos` name
+    /// with no checkout of that name is looked up among the checkouts'
+    /// origins, which is the one time this runs git.
+    pub fn problems(&self, gate: &Gate) -> Result<Vec<Problem>, ProgrammeError> {
+        let resolved = self.checkouts(gate)?;
+        let existing_repos: BTreeSet<String> = resolved
+            .dirs
             .iter()
             .filter(|(_, dir)| dir.is_some())
             .map(|(name, _)| name.clone())
             .collect();
+        // A checkout that could not be read is reported whenever some name
+        // stays unresolved.
+        let unread = if resolved.dirs.values().any(Option::is_none) {
+            resolved.unread.clone()
+        } else {
+            Vec::new()
+        };
         let mut problems = self.file_problems.clone();
         problems.extend(analysis::check(
             &self.tickets,
@@ -315,10 +334,15 @@ impl Programme {
             &self.map,
             &existing_repos,
         ));
+        problems.extend(unread.into_iter().map(|message| Problem {
+            file: MAP_FILE.to_string(),
+            line: 1,
+            message,
+        }));
         problems.sort_by(|a, b| {
             (a.file != MAP_FILE, &a.file, a.line).cmp(&(b.file != MAP_FILE, &b.file, b.line))
         });
-        problems
+        Ok(problems)
     }
 
     /// Where each ticket stands, reading the branches from git and the
@@ -1539,52 +1563,165 @@ fn origin_name(url: &str) -> Option<&str> {
     url.rsplit(['/', ':']).next().filter(|n| !n.is_empty())
 }
 
-/// The directory directly under `root` that the repository name `name`
-/// means, the one rule for every reader of a written name: the directory of
-/// that name when it is a checkout, else the only checkout whose `origin` has
-/// that repository name (a renamed checkout directory). Reads `.git/config`
-/// only.
-pub(super) fn checkout_named(root: &Path, name: &str) -> Option<String> {
-    let mut components = Path::new(name).components();
-    if !matches!(
-        (components.next(), components.next()),
-        (Some(std::path::Component::Normal(_)), None)
-    ) {
-        return None;
+/// The `origin` of each main checkout directly under a root, and why any of
+/// them could not be read.
+struct Origins {
+    /// Each checkout's directory and the repository name of its origin.
+    found: Vec<(String, String)>,
+    /// One message per checkout that could not be read.
+    unread: Vec<String>,
+}
+
+impl Origins {
+    /// The directory of the only checkout whose origin is named `name`: two
+    /// claimants resolve nothing.
+    fn only_dir(&self, name: &str) -> Option<&str> {
+        let mut matching = self.found.iter().filter(|(_, origin)| origin == name);
+        match (matching.next(), matching.next()) {
+            (Some((dir, _)), None) => Some(dir),
+            _ => None,
+        }
     }
-    if root.join(name).is_dir() && root.join(name).join(".git").exists() {
-        return Some(name.to_string());
+}
+
+/// Asks git for each checkout's `origin`, so that `include`, `insteadOf` and
+/// the case of a key mean what they mean to git. A git that does not run to
+/// an exit is an error; one that exits with a failure is kept in `unread`.
+fn read_origins(gate: &Gate, root: &Path) -> Result<Origins, ProgrammeError> {
+    let mut origins = Origins {
+        found: Vec::new(),
+        unread: Vec::new(),
+    };
+    let mut checkouts = Vec::new();
+    for entry in std::fs::read_dir(root).map_err(read_error(root))? {
+        let path = entry.map_err(read_error(root))?.path();
+        match std::fs::metadata(path.join(".git")) {
+            Ok(git_dir) if git_dir.is_dir() => checkouts.push(path),
+            Ok(_) => {}
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) => {}
+            Err(error) => origins.unread.push(format!(
+                "could not inspect {}: {error}; a renamed checkout there is not matched",
+                path.join(".git").display()
+            )),
+        }
     }
-    // A root or config that cannot be read counts as no match; naming the
-    // read error is f359's.
-    let repos = repositories(root).ok()?;
-    let mut matching = repos.iter().filter(|repo| {
-        std::fs::read_to_string(repo.join(".git").join("config"))
-            .ok()
-            .and_then(|config| {
-                let mut in_origin = false;
-                for line in config.lines() {
-                    let line = line.trim();
-                    if line.starts_with('[') {
-                        in_origin = line.replace(' ', "") == "[remote\"origin\"]";
-                    } else if in_origin {
-                        if let Some(url) = line
-                            .strip_prefix("url")
-                            .and_then(|r| r.trim_start().strip_prefix('='))
-                        {
-                            return Some(origin_name(url) == Some(name));
-                        }
+    checkouts.sort();
+    origins.unread.sort();
+    // holds-until: 2027-03-01 — reads stay serial (about 5 s for 78 checkouts on a
+    // loaded host, only when a name has no directory) until one is timed on an
+    // idle host.
+    for checkout in checkouts {
+        let output = run_git_ended(gate, &checkout, || {
+            let mut command = greenlift_core::git::git_command(&checkout);
+            // The git dir is named so that a damaged `.git` never answers
+            // with the origin of a repository around it.
+            command.args(["--git-dir=.git", "remote", "get-url", "origin"]);
+            greenlift_core::procs::run_with_timeout(command, GIT_TIMEOUT, None, None)
+        })?;
+        match output.ended {
+            Ended::Exited(0) => {
+                let dir = checkout.file_name().and_then(|n| n.to_str());
+                match (dir, origin_name(&output.stdout)) {
+                    (Some(dir), Some(name)) => {
+                        origins.found.push((dir.to_string(), name.to_string()));
                     }
+                    (None, Some(_)) => origins.unread.push(format!(
+                        "could not name {}: its directory is not UTF-8; a renamed checkout \
+                         there is not matched",
+                        checkout.display()
+                    )),
+                    (_, None) => {}
                 }
-                None
-            })
-            .unwrap_or(false)
-    });
-    let only = matching.next()?;
-    if matching.next().is_some() {
-        return None;
+            }
+            // No remote of that name.
+            Ended::Exited(2) => {}
+            Ended::Exited(_) => {
+                let why = telling_line(&output.stderr).unwrap_or_else(|| output.ended.describe());
+                let git_dir = shell_quote(&checkout.join(".git").display().to_string());
+                origins.unread.push(format!(
+                    "could not read the origin of {}: {why}; a renamed checkout there is not \
+                     matched; to see why, run: git --git-dir={git_dir} remote get-url origin",
+                    checkout.display()
+                ));
+            }
+            Ended::TimedOut | Ended::Cancelled | Ended::Signalled => {
+                return Err(git_failed(&checkout, &output));
+            }
+        }
     }
-    only.file_name()?.to_str().map(str::to_owned)
+    Ok(origins)
+}
+
+/// What written repository names resolve to under a root.
+#[derive(Debug)]
+struct NameResolution {
+    /// Each single-component name and its checkout directory, if it has one.
+    dirs: BTreeMap<String, Option<String>>,
+    /// Why some checkouts could not be read; empty when no name needed an
+    /// origin.
+    unread: Vec<String>,
+}
+
+/// The one rule for every reader of a written name: the directory of that
+/// name when it is a checkout, else the only checkout whose `origin` has that
+/// repository name (a renamed checkout directory). A name that is not one
+/// path component is never resolved.
+fn resolve_names(
+    gate: &Gate,
+    root: &Path,
+    names: &BTreeSet<&str>,
+) -> Result<NameResolution, ProgrammeError> {
+    let mut dirs = BTreeMap::new();
+    let mut origins = None;
+    for &name in names {
+        let mut components = Path::new(name).components();
+        if !matches!(
+            (components.next(), components.next()),
+            (Some(std::path::Component::Normal(_)), None)
+        ) {
+            continue;
+        }
+        let dir = if root.join(name).is_dir() && root.join(name).join(".git").exists() {
+            Some(name.to_string())
+        } else {
+            let read = match origins.take() {
+                Some(read) => read,
+                None => read_origins(gate, root)?,
+            };
+            origins.insert(read).only_dir(name).map(str::to_owned)
+        };
+        dirs.insert(name.to_string(), dir);
+    }
+    let unread = origins.map(|o| o.unread).unwrap_or_default();
+    Ok(NameResolution { dirs, unread })
+}
+
+/// The directory `name` means, for a caller that must not guess: a match by
+/// origin is refused while any checkout is unread, since that one may claim
+/// the name too. The error says why.
+pub(super) fn checkout_named(gate: &Gate, root: &Path, name: &str) -> Result<String, String> {
+    let names = BTreeSet::from([name]);
+    let resolved = resolve_names(gate, root, &names).map_err(|error| error.to_string())?;
+    let unread = resolved.unread.first();
+    match resolved.dirs.get(name).and_then(Option::as_ref) {
+        Some(dir) => match unread {
+            Some(why) if dir != name => {
+                Err(format!("`{name}` matches `{dir}` by origin, but {why}"))
+            }
+            _ => Ok(dir.clone()),
+        },
+        None => {
+            let why = unread.map(|why| format!("; {why}")).unwrap_or_default();
+            Err(format!(
+                "`{name}` is neither a checkout under {} nor the origin of exactly one{why}",
+                root.display()
+            ))
+        }
+    }
 }
 
 /// The repositories directly under `root`, sorted: main checkouts only (a
@@ -1983,7 +2120,7 @@ pub fn has_origin(gate: &Gate, repo: &Path) -> bool {
 
 /// The line of git's stderr that says why: the first `fatal:` or `error:`
 /// line, else the first non-empty one (a `warning:` often comes first).
-fn telling_line(stderr: &str) -> String {
+fn telling_line(stderr: &str) -> Option<String> {
     let lines: Vec<&str> = stderr
         .lines()
         .map(str::trim)
@@ -1993,7 +2130,7 @@ fn telling_line(stderr: &str) -> String {
         .iter()
         .find(|l| l.starts_with("fatal:") || l.starts_with("error:"))
         .or_else(|| lines.first())
-        .map_or_else(|| "git fetch failed".to_string(), ToString::to_string)
+        .map(ToString::to_string)
 }
 
 /// `git fetch --prune -q origin` in `repo`, bounded by `backstop`
@@ -2092,7 +2229,9 @@ fn fetch_process(repo: &Path, backstop: Duration) -> Result<(), FetchFailureKind
         return Ok(());
     }
     let text = reader.join().unwrap_or_default();
-    Err(FetchFailureKind::Git(telling_line(&text)))
+    Err(FetchFailureKind::Git(
+        telling_line(&text).unwrap_or_else(|| "git fetch failed".to_string()),
+    ))
 }
 
 /// The `*.lock` files under the repository's common git directory: its
@@ -2294,6 +2433,32 @@ mod tests {
         scratch
     }
 
+    /// A repository at `root/name` whose origin is `url`, or with none.
+    fn checkout_at(root: &Path, name: &str, url: Option<&str>) -> PathBuf {
+        let checkout = root.join(name);
+        std::fs::create_dir_all(&checkout).expect("dir");
+        git(&checkout, &["init", "-q"]);
+        if let Some(url) = url {
+            git(&checkout, &["remote", "add", "origin", url]);
+        }
+        checkout
+    }
+
+    /// Appends `text` to the config of the checkout.
+    fn append_config(checkout: &Path, text: &str) {
+        let config = checkout.join(".git/config");
+        let was = std::fs::read_to_string(&config).expect("config");
+        std::fs::write(config, format!("{was}{text}")).expect("config");
+    }
+
+    fn origins_of(root: &Path) -> Origins {
+        read_origins(&Gate::new(2), root).expect("origins")
+    }
+
+    fn named(root: &Path, name: &str) -> Option<String> {
+        checkout_named(&Gate::new(2), root, name).ok()
+    }
+
     #[test]
     fn a_renamed_checkout_answers_to_the_name_of_its_origin() {
         let root = greenlift_core::test_support::short_temp_dir("renamed-origin");
@@ -2304,16 +2469,10 @@ mod tests {
             &checkout,
             &["remote", "add", "origin", "git@host:owner/old-name.git"],
         );
-        assert_eq!(
-            checkout_named(&root, "old-name").as_deref(),
-            Some("new-name")
-        );
-        assert_eq!(
-            checkout_named(&root, "new-name").as_deref(),
-            Some("new-name")
-        );
-        assert_eq!(checkout_named(&root, "a/new-name"), None);
-        assert_eq!(checkout_named(&root, "other"), None);
+        assert_eq!(named(&root, "old-name").as_deref(), Some("new-name"));
+        assert_eq!(named(&root, "new-name").as_deref(), Some("new-name"));
+        assert_eq!(named(&root, "a/new-name"), None);
+        assert_eq!(named(&root, "other"), None);
         let twin = root.join("twin");
         std::fs::create_dir(&twin).expect("dir");
         git(&twin, &["init", "-q"]);
@@ -2322,7 +2481,7 @@ mod tests {
             &["remote", "add", "origin", "https://host/owner/old-name"],
         );
         assert_eq!(
-            checkout_named(&root, "old-name"),
+            named(&root, "old-name"),
             None,
             "two checkouts claim the name: ambiguous, so unresolved"
         );
@@ -2330,11 +2489,175 @@ mod tests {
         std::fs::create_dir(&exact).expect("dir");
         git(&exact, &["init", "-q"]);
         assert_eq!(
-            checkout_named(&root, "old-name").as_deref(),
+            named(&root, "old-name").as_deref(),
             Some("old-name"),
             "the directory of that name wins over any origin"
         );
         assert_eq!(origin_name("https://h/o/x.git/"), Some("x"));
+    }
+
+    #[test]
+    fn the_origin_is_the_one_git_reports() {
+        let root = greenlift_core::test_support::short_temp_dir("origin-as-git");
+        let included = checkout_at(&root, "included", None);
+        std::fs::write(
+            included.join(".git/extra"),
+            "[remote \"origin\"]\n\turl = git@host:owner/from-include.git\n",
+        )
+        .expect("extra");
+        append_config(&included, "[include]\n\tpath = extra\n");
+        let rewritten = checkout_at(&root, "rewritten", Some("short"));
+        append_config(
+            &rewritten,
+            "[url \"https://host/owner/from-instead-of.git\"]\n\tinsteadOf = short\n",
+        );
+        let upper = checkout_at(&root, "upper", None);
+        append_config(
+            &upper,
+            "[remote \"origin\"]\n\tURL = git@host:owner/from-upper.git\n",
+        );
+        let origins = origins_of(&root);
+        for name in ["from-include", "from-instead-of", "from-upper"] {
+            assert!(
+                origins.only_dir(name).is_some(),
+                "{name}: {:?}",
+                origins.found
+            );
+        }
+        assert!(origins.unread.is_empty(), "{:?}", origins.unread);
+    }
+
+    #[test]
+    fn a_broken_checkout_is_named_and_a_match_beside_it_stands() {
+        let root = greenlift_core::test_support::short_temp_dir("origin-broken");
+        checkout_at(&root, "good", Some("git@host:owner/old-name.git"));
+        let broken = checkout_at(&root, "broken", None);
+        append_config(&broken, "[oops\n");
+        let origins = origins_of(&root);
+        assert!(origins.only_dir("old-name").is_some());
+        assert_eq!(origins.unread.len(), 1, "{:?}", origins.unread);
+        let expected = format!(
+            "could not read the origin of {}: fatal: bad config line ",
+            broken.display()
+        );
+        assert!(
+            origins.unread[0].starts_with(&expected),
+            "{:?}",
+            origins.unread
+        );
+    }
+
+    /// A `.git` that cannot be stat'ed is a checkout not read, not none.
+    #[cfg(unix)]
+    #[test]
+    fn a_git_dir_that_cannot_be_inspected_is_named() {
+        let root = greenlift_core::test_support::short_temp_dir("origin-inspect");
+        let looped = root.join("looped");
+        std::fs::create_dir_all(&looped).expect("dir");
+        std::os::unix::fs::symlink(".git", looped.join(".git")).expect("symlink");
+        let origins = origins_of(&root);
+        assert_eq!(origins.unread.len(), 1, "{:?}", origins.unread);
+        let expected = format!("could not inspect {}: ", looped.join(".git").display());
+        assert!(
+            origins.unread[0].starts_with(&expected),
+            "{:?}",
+            origins.unread
+        );
+    }
+
+    /// Without the named git dir, git would walk up and answer with the
+    /// surrounding repository's origin.
+    #[test]
+    fn a_damaged_git_dir_never_borrows_the_origin_around_it() {
+        let outer = greenlift_core::test_support::short_temp_dir("origin-walk");
+        git(&outer, &["init", "-q"]);
+        git(
+            &outer,
+            &["remote", "add", "origin", "git@host:owner/old-name.git"],
+        );
+        std::fs::create_dir_all(outer.join("root/damaged/.git")).expect("dirs");
+        let origins = origins_of(&outer.join("root"));
+        assert!(origins.only_dir("old-name").is_none());
+        assert_eq!(origins.unread.len(), 1, "{:?}", origins.unread);
+    }
+
+    #[test]
+    fn problems_look_up_origins_only_for_a_name_without_a_checkout() {
+        let root = greenlift_core::test_support::short_temp_dir("origin-problems");
+        // An ordinary directory holds the old name: the origin still answers.
+        std::fs::create_dir_all(root.join("old-name")).expect("dir");
+        checkout_at(&root, "new-name", Some("git@host:owner/old-name.git"));
+        let broken = checkout_at(&root, "broken", None);
+        append_config(&broken, "[oops\n");
+        let programme = |repo: &str| {
+            let text = format!(
+                "+++\ntype = \"task\"\nmode = \"afk\"\nstatus = \"open\"\nblocked_by = []\n\
+                 repos = [\"{repo}\"]\n+++\n# T\n\n## Question\n\nq\n"
+            );
+            let ticket = parse_ticket("t01", &text).0.expect("ticket");
+            Programme {
+                dir: root.join("alpha/docs/programmes/p"),
+                slug: "p".into(),
+                repo_dir: root.join("alpha"),
+                root: root.to_path_buf(),
+                map: MapDoc::default(),
+                tickets: BTreeMap::from([("t01".to_string(), ticket)]),
+                unreadable: BTreeSet::new(),
+                handoff: false,
+                file_problems: Vec::new(),
+                checkouts: OnceLock::new(),
+            }
+        };
+        let gate = Gate::new(2);
+        let lines = |repo: &str| {
+            programme(repo)
+                .problems(&gate)
+                .expect("problems")
+                .into_iter()
+                .map(|p| p.message)
+                .collect::<Vec<_>>()
+        };
+        // A name with its own checkout starts no git at all.
+        assert!(out_of_files(|| programme("new-name").problems(&gate)).is_ok());
+        let found = lines("old-name");
+        assert!(
+            !found.iter().any(|m| m.contains("origin")),
+            "resolved, so the broken checkout is not reported: {found:?}"
+        );
+        let found = lines("ghost");
+        assert!(
+            found
+                .iter()
+                .any(|m| m.starts_with("could not read the origin of")),
+            "{found:?}"
+        );
+        let ghost = programme("ghost");
+        let failed = out_of_files(|| ghost.repos_of(&gate, &ghost.tickets["t01"]));
+        assert!(
+            matches!(&failed, Err(error) if error.is_out_of_files()),
+            "the written name is never handed out as a directory: {failed:?}"
+        );
+        let failed = out_of_files(|| programme("ghost").problems(&gate));
+        assert!(
+            matches!(&failed, Err(error) if error.is_out_of_files()),
+            "{failed:?}"
+        );
+    }
+
+    /// A match by origin beside an unread checkout is not certain enough for
+    /// a caller that must not guess.
+    #[test]
+    fn checkout_named_refuses_an_origin_match_beside_an_unread_checkout() {
+        let root = greenlift_core::test_support::short_temp_dir("named-unread");
+        checkout_at(&root, "new-name", Some("git@host:owner/old-name.git"));
+        let broken = checkout_at(&root, "broken", None);
+        append_config(&broken, "[oops\n");
+        assert_eq!(named(&root, "new-name").as_deref(), Some("new-name"));
+        let why = checkout_named(&Gate::new(2), &root, "old-name").expect_err("unsure");
+        assert!(
+            why.starts_with("`old-name` matches `new-name` by origin, but could not read"),
+            "{why}"
+        );
     }
 
     #[test]
@@ -2356,7 +2679,9 @@ mod tests {
                         .to_string(),
                 )],
             );
-            programme.repos_of(&programme.tickets["t1"])
+            programme
+                .repos_of(&Gate::new(2), &programme.tickets["t1"])
+                .expect("repos")
         };
         assert_eq!(repos(), ["old-name", "new-name"]);
         git(
@@ -2779,14 +3104,14 @@ mod tests {
     #[test]
     fn the_telling_line_is_the_fatal_one() {
         assert_eq!(
-            telling_line("warning: redirecting\nfatal: repository not found\n"),
-            "fatal: repository not found"
+            telling_line("warning: redirecting\nfatal: repository not found\n").as_deref(),
+            Some("fatal: repository not found")
         );
         assert_eq!(
-            telling_line("\n  remote: Not found.\n"),
-            "remote: Not found."
+            telling_line("\n  remote: Not found.\n").as_deref(),
+            Some("remote: Not found.")
         );
-        assert_eq!(telling_line(""), "git fetch failed");
+        assert_eq!(telling_line(""), None);
     }
 
     #[test]

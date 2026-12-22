@@ -480,7 +480,48 @@ fn check_follows_a_renamed_checkout_by_its_origin() {
     );
     let out = world.programme(&["check"]);
     assert_eq!(out.status.code(), Some(2));
-    assert!(text(&out.stderr).contains("repos names `old-name`, which is not a git repository under the root (nor the origin of exactly one); after a checkout rename"));
+    assert_eq!(
+        text(&out.stderr),
+        format!(
+            "{}:6: repos names `old-name`, which is not a git repository under the root \
+             (nor the origin of exactly one); after a checkout rename, run one repos-only \
+             sweep of docs/programmes to the checkout's directory name\n1 problems\n",
+            world.dir().join("D.md").display()
+        )
+    );
+}
+
+#[test]
+fn check_names_a_checkout_whose_origin_cannot_be_read() {
+    let world = World::new("broken-origin");
+    let config = world.root.join("other/.git/config");
+    let was = std::fs::read_to_string(&config).expect("config");
+    std::fs::write(&config, format!("{was}[oops\n")).expect("config");
+    world.write(
+        "D.md",
+        &ticket("open", "[]", Some("[\"ghost\"]"), "Name of D", None),
+    );
+    let out = world.programme(&["check"]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+    let stderr = text(&out.stderr);
+    let first = stderr.lines().next().expect("a line");
+    let expected = format!(
+        "{}:1: could not read the origin of {}: fatal: bad config line ",
+        world.dir().join("map.md").display(),
+        // The root is named by its real path: macOS `/tmp` is a link.
+        world
+            .root
+            .canonicalize()
+            .expect("root")
+            .join("other")
+            .display()
+    );
+    assert!(first.starts_with(&expected), "{stderr}");
+    assert!(
+        first.contains("; to see why, run: git --git-dir="),
+        "{stderr}"
+    );
+    assert!(first.ends_with("remote get-url origin"), "{stderr}");
 }
 
 #[test]

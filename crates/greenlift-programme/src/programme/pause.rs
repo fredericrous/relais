@@ -59,11 +59,9 @@ pub fn held(
             let path = format!("docs/programmes/{slug}/{id}.md");
             // Never hand git an unresolved directory: it would search the
             // ancestors and could read another repository's ticket.
-            let Some(dir) = checkout_named(root, repo) else {
-                return Some(held(Some(format!(
-                    "`{repo}` is neither a checkout under {} nor the origin of exactly one",
-                    root.display()
-                ))));
+            let dir = match checkout_named(gate, root, repo) {
+                Ok(dir) => dir,
+                Err(why) => return Some(held(Some(why))),
             };
             let looked = if dir == *repo {
                 String::new()

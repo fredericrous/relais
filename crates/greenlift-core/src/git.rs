@@ -8,11 +8,12 @@ use std::process::Command;
 
 /// Every git process relais spawns, with the ambient repository
 /// environment removed. `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`,
-/// `GIT_OBJECT_DIRECTORY` and `GIT_ALTERNATE_OBJECT_DIRECTORIES` override
-/// `current_dir`: inherited from a hook, a rebase or a parent `git` they
-/// silently point the snapshot, the scope check or the worktree at
-/// another repository's objects — the run would then verify one tree and
-/// record another. Relais always means the directory it names.
+/// `GIT_COMMON_DIR`, `GIT_OBJECT_DIRECTORY` and
+/// `GIT_ALTERNATE_OBJECT_DIRECTORIES` override `current_dir`: inherited
+/// from a hook, a rebase or a parent `git` they silently point the
+/// snapshot, the scope check or the worktree at another repository's
+/// objects — the run would then verify one tree and record another. Relais
+/// always means the directory it names.
 ///
 /// `GIT_OPTIONAL_LOCKS=0` applies to every relais git child, not only the
 /// hook's: a read-only command such as `git status` never needs the
@@ -26,6 +27,7 @@ pub fn git_command(dir: &Path) -> Command {
         "GIT_DIR",
         "GIT_WORK_TREE",
         "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
         "GIT_OBJECT_DIRECTORY",
         "GIT_ALTERNATE_OBJECT_DIRECTORIES",
     ] {

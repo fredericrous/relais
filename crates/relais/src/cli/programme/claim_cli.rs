@@ -301,13 +301,14 @@ pub(super) fn programme_state(
         .values()
         .filter(|ticket| ticket.status == Status::Open)
         .map(|ticket| {
-            let mut repos = programme.repos_of(ticket);
+            let mut repos = programme.repos_of(gate, ticket)?;
             repos.push(programme.default_repo());
             repos.sort();
             repos.dedup();
-            (ticket.id.clone(), repos)
+            Ok((ticket.id.clone(), repos))
         })
-        .collect();
+        .collect::<Result<_, greenlift_programme::programme::load::ProgrammeError>>()
+        .map_err(programme_error)?;
     let state = claim::ProgrammeState {
         repo: dir_name(&programme.repo_dir),
         repo_path: programme.repo_dir.display().to_string(),
