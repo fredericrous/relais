@@ -1,6 +1,6 @@
 +++
 type = "task"
-mode = "afk"
+mode = "hitl"
 status = "open"
 blocked_by = []
 repos = ["relais"]

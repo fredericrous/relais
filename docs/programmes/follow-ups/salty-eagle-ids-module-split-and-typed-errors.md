@@ -9,7 +9,7 @@ repos = ["relais"]
 
 ## Question
 
-Review leftovers from the allocator's code review (rust, architect): split `crates/greenlift-programme/src/programme/ids.rs` into a pure part (draw, classify, state) and a git/process part; give the verbs a shared `IdContext`; replace stringly errors with an `IdsError` enum; add `TicketKind` and `Mode` enums for `--type`/`--mode`, and `Display` for `IdState`. The three `.ok()` calls in `ids.rs` (around lines 590, 634, 649) either get a reason or become errors.
+Review leftovers from the allocator's code review (rust, architect): split `crates/greenlift-programme/src/programme/ids.rs` into a pure part (draw, classify, state) and a git/process part; give the verbs a shared `IdContext`; replace stringly errors with an `IdsError` enum; add `TicketKind` and `Mode` enums for `--type`/`--mode`, and `Display` for `IdState`. The three `.ok()` calls in `ids.rs` (around lines 590, 634, 649) either get a reason or become errors. Decide too whether `RELAIS_TEST_INTERRUPT_AFTER_RESERVE` and `RELAIS_ID_SEED` belong behind a test-only seam rather than in the release binary.
 
 ## Look at
 
