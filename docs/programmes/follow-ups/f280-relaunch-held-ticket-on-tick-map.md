@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -32,3 +32,17 @@ start a ticket again once its held reason is gone from main.
 A merged change where, on a tick-driven map, a ticket whose held line was
 rewritten on main (or that a documented command re-arms) starts on the next
 drive pass, with a test; and the skill text matches the command.
+
+## Resolution
+
+gist: `relais programme rearm <slug> --held --ticket <id>` releases a held or ended ticket; the next drive pass starts it.
+
+The release is a `released` entry in the drive store (`events.json`). It
+covers the launches that started before it: their held or ended rows no
+longer pin the ticket. A parked ticket joins `ready` directly. A judgement
+run still under way keeps the ticket out until that run ends. The pass
+clears the release once a launch has started, and `settle` drops the
+release of a closed ticket. A hand `claim` or `launch` on a tick-driven map
+now names this command in its `next:` line. Inferring a release from ticket
+edits on main was rejected: the hold's own fold edits the ticket too. Plan:
+`docs/plans/2026-12-22-rearm-held-ticket.md`.

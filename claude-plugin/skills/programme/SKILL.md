@@ -299,11 +299,16 @@ One pass, under the programme's drive lock (a busy lock skips the pass):
   runs a pass and 60 a day per programme (`done` runs have their own 6 a pass
   and 200 a day), and their cost counts toward the spend ceiling. A run that fails is retried up to 3 times, then reported;
   each run works in its own worktree;
-- a ticket held by its run stays held until someone launches it by hand
-  (`relais programme relaunch <slug> <id>`, which claims it and launches it
-  detached; it never steals, and prints JSON facts when a live session holds
-  the ticket or it is not open). On a paused map it exits 8 and starts
-  nothing; relaunch again once the pause lifts. A ticket still held after its
+- a ticket whose newest launch ended held (or with no report) stays out of
+  the frontier until it is released. On a map the tick drives, release it
+  with `relais programme rearm <slug> --held --ticket <id>`: the launches
+  that ended before the release stop pinning it, and the next pass starts it
+  (on its `prog/` branch when one exists) once no judgement run of it is at
+  work; that launch clears the release. A hand `claim`, `launch` or
+  `relaunch` there exits 8 and names this command. On a hand-driven map (no
+  front matter), `relais programme relaunch <slug> <id>` claims it and
+  launches it detached; it never steals, and prints JSON facts when a live
+  session holds the ticket or it is not open. A ticket still held after its
   run is appended as `ticket_held` to
   `<state>/orchestrator/events.jsonl`, the file the notifier reads to page
   the person;

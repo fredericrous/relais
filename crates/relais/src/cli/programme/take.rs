@@ -69,7 +69,7 @@ pub(crate) fn claim_command(
         && !greenlift_programme::programme::drive::permitted(slug, id)
         && !holds_live_work_claim(&store, &state, id, &session, now)?
     {
-        return Ok(refuse_tick_driven(slug, &state.repo, id));
+        return Ok(refuse_tick_driven(slug, &state, id));
     }
     let repo = &state.repo;
     if !state.open.contains_key(id) {

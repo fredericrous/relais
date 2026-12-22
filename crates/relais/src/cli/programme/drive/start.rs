@@ -124,6 +124,9 @@ impl Pass<'_> {
                 break;
             }
             if self.dry_run {
+                if self.events.released.contains_key(id) {
+                    self.report.say(format!("released {id}: would launch"));
+                }
                 self.report.say(format!("would launch {id}"));
                 self.report.launched += 1;
             } else {
@@ -299,6 +302,7 @@ impl Pass<'_> {
                     self.warn(format!("could not write pass.log: {error}"));
                 }
                 self.report.say(line);
+                self.consume_release(id);
             }
             _ => {
                 // A claim whose launch failed to start is released at once.
@@ -307,6 +311,19 @@ impl Pass<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Removes the release of `id` once its launch started (f280). A write
+    /// that fails is healed by the next pass, which reads the new launch row
+    /// at or after the release; a launch that never started keeps it.
+    fn consume_release(&mut self, id: &str) {
+        if self.events.released.remove(id).is_none() {
+            return;
+        }
+        self.report.say(format!("released {id}: launched"));
+        if let Err(error) = self.events.write(&self.store_path) {
+            self.warn(format!("could not clear the release of {id}: {error}"));
+        }
     }
 
     /// Drained: nothing runs, nothing is ready, nothing is evented.

@@ -22,6 +22,8 @@ pub(crate) struct RearmArgs<'a> {
     pub(crate) from: Option<&'a str>,
     pub(crate) to: Option<&'a str>,
     pub(crate) ticket: Option<&'a str>,
+    /// Release the held `ticket` instead of re-arming given-up events (f280).
+    pub(crate) held: bool,
     pub(crate) dry_run: bool,
     pub(crate) format: Format,
 }
@@ -100,6 +102,9 @@ fn clean(text: &str) -> String {
 }
 
 pub(crate) fn rearm_command(args: &RearmArgs<'_>) -> Result<CliOutcome, CliError> {
+    if args.held {
+        return release_command(args);
+    }
     let filter = RearmFilter {
         from: instant("from", args.from)?,
         to: instant("to", args.to)?,
@@ -114,21 +119,7 @@ pub(crate) fn rearm_command(args: &RearmArgs<'_>) -> Result<CliOutcome, CliError
     let drive_dir = drive::dir(&state_dir);
     let found = stores(&drive_dir, args.slug)?;
     if let Some(slug) = args.slug {
-        match found.len() {
-            1 => {}
-            0 => {
-                return Err(usage(format!(
-                    "no programme {slug:?} has drive state; try: relais programme rearm --all --dry-run"
-                )))
-            }
-            _ => {
-                let names: Vec<&str> = found.iter().map(|(name, _)| name.as_str()).collect();
-                return Err(usage(format!(
-                    "slug {slug:?} names several programmes: {}; name one in full, or use --all --dry-run",
-                    names.join(", ")
-                )));
-            }
-        }
+        one_store(slug, &found)?;
     }
     let mut lines = String::new();
     let mut objects: Vec<Value> = Vec::new();
@@ -258,4 +249,145 @@ fn rearm_one(
         Mode::Apply | Mode::Preview => {}
     }
     Ok(Some(done))
+}
+
+/// The one store `slug` names, or the usage error that says why not.
+fn one_store<'a>(
+    slug: &str,
+    found: &'a [(String, std::path::PathBuf)],
+) -> Result<&'a (String, std::path::PathBuf), CliError> {
+    match found {
+        [one] => Ok(one),
+        [] => Err(usage(format!(
+            "no programme {slug:?} has drive state; try: relais programme rearm --all --dry-run"
+        ))),
+        _ => {
+            let names: Vec<&str> = found.iter().map(|(name, _)| name.as_str()).collect();
+            Err(usage(format!(
+                "slug {slug:?} names several programmes: {}; name one in full, or use --all --dry-run",
+                names.join(", ")
+            )))
+        }
+    }
+}
+
+/// Where a release leaves its ticket, as `--json` spells it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Released {
+    /// The next drive pass starts it.
+    NextPass,
+    /// A judgement run of the ticket is still under way; the ticket starts
+    /// after it ends.
+    AfterRun,
+    /// It was already released; nothing was written.
+    Already,
+}
+
+impl Released {
+    fn key(self) -> &'static str {
+        match self {
+            Self::NextPass => "next_pass",
+            Self::AfterRun => "after_run",
+            Self::Already => "already",
+        }
+    }
+}
+
+/// Whether a judgement run of `ticket` is still under way, as a pass reads it
+/// (`read_frontier`'s `under_way`): pending or alive, and seen to run.
+fn run_under_way(store: &Store, ticket: &str, runs_dir: &Path) -> bool {
+    store.events.values().any(|entry| {
+        entry.ticket.as_deref() == Some(ticket)
+            && (entry.state == drive::RunState::Pending || super::drive::alive(entry))
+            && super::drive::run_seen(entry, runs_dir) != drive::RunSeen::NeverRan
+    })
+}
+
+/// `rearm <slug> --held --ticket <id>`: records the release under the drive
+/// lock (f280). Refusals go to stderr only; the result line to stdout.
+fn release_command(args: &RearmArgs<'_>) -> Result<CliOutcome, CliError> {
+    let (Some(slug), Some(ticket)) = (args.slug, args.ticket) else {
+        return Err(usage("--held needs a programme and --ticket".to_string()));
+    };
+    let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
+    let drive_dir = drive::dir(&state_dir);
+    let found = stores(&drive_dir, Some(slug))?;
+    let (name, dir) = one_store(slug, &found)?;
+    let _lock = if args.dry_run {
+        None
+    } else {
+        let lock_path = drive_dir.join(format!("{name}.lock"));
+        let Some(lock) = LockFile::try_acquire_private(&lock_path).map_err(io_error)? else {
+            eprintln!("relais: {name}: busy: a pass holds its drive lock; retry: relais programme rearm {slug} --held --ticket {ticket}");
+            if args.format == Format::Json {
+                let envelope = json!({
+                    "dry_run": false,
+                    "programmes": [],
+                    "skipped": [{"programme": name, "reason": "busy"}],
+                });
+                print_stdout(&format!("{envelope}\n"))?;
+            }
+            return Ok(CliOutcome::OperationalFailure);
+        };
+        Some(lock)
+    };
+    let path = dir.join("events.json");
+    let mut store = Store::read(&path).map_err(io_error)?;
+    if !store.holds_ticket(ticket) {
+        eprintln!("relais: refused: no held or ended event for {ticket} in {slug}");
+        eprintln!("nothing released");
+        let known = store.held_tickets();
+        for id in &known {
+            eprintln!("{id}");
+        }
+        if let Some(first) = known.first() {
+            eprintln!("next: relais programme rearm {slug} --held --ticket {first}");
+        }
+        return Ok(CliOutcome::InvalidInput);
+    }
+    let state = if store.released.contains_key(ticket) {
+        Released::Already
+    } else if run_under_way(&store, ticket, &dir.join("runs")) {
+        Released::AfterRun
+    } else {
+        Released::NextPass
+    };
+    if state != Released::Already && !args.dry_run {
+        store.release(ticket, chrono::Utc::now().timestamp());
+        store.write(&path).map_err(io_error)?;
+    }
+    let line = match (state, args.dry_run) {
+        (Released::Already, _) => format!("{name}: already released {ticket}"),
+        (_, true) => format!("{name}: would release {ticket}"),
+        (Released::NextPass, false) => {
+            format!("{name}: released {ticket}; the next drive pass starts it")
+        }
+        (Released::AfterRun, false) => format!(
+            "{name}: released {ticket}; a judgement run is still under way, it starts after that run ends"
+        ),
+    };
+    match args.format {
+        Format::Json => {
+            let envelope = json!({
+                "dry_run": args.dry_run,
+                "programmes": [{
+                    "programme": name,
+                    "rearmed": [],
+                    "released": [{"ticket": ticket, "state": state.key()}],
+                }],
+                "skipped": [],
+            });
+            print_stdout(&format!("{envelope}\n"))?;
+        }
+        Format::Text => {
+            print_stdout(&format!("{line}\n"))?;
+            if args.dry_run && state != Released::Already {
+                eprintln!("would release 1 ticket; run without --dry-run to apply");
+                eprintln!("a dry run takes no lock: the list may be stale while a drive pass runs");
+            } else if state != Released::Already {
+                eprintln!("released 1 ticket; the next drive pass starts it once no run holds it");
+            }
+        }
+    }
+    Ok(CliOutcome::Accepted)
 }

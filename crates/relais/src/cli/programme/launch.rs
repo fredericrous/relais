@@ -252,7 +252,7 @@ pub(crate) fn launch_command(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliErr
         return Ok(refuse_paused(&store, &state, slug, id, &driver, &held, now));
     }
     if super::tick_driven(&map) && !greenlift_programme::programme::drive::permitted(slug, id) {
-        return Ok(super::refuse_tick_driven(slug, &state.repo, id));
+        return Ok(super::refuse_tick_driven(slug, &state, id));
     }
     let programme = resolve_dir(gate, &programme_dir, Fetch::LastFetch)?
         .load(gate)
