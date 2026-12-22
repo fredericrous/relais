@@ -7,7 +7,7 @@ use std::path::Path;
 
 use chrono::NaiveDate;
 
-use super::load::{read_at_origin, Programme};
+use super::load::{checkout_named, read_at_origin, Programme};
 use super::model::{Pause, Status, Until};
 use super::parse::parse_ticket;
 
@@ -57,12 +57,25 @@ pub fn held(
         Until::Date(day) => (today < *day).then(|| held(None)),
         Until::Ticket { repo, slug, id } => {
             let path = format!("docs/programmes/{slug}/{id}.md");
-            match read_at_origin(gate, &root.join(repo), &path) {
-                Err(why) => Some(held(Some(why))),
+            // Never hand git an unresolved directory: it would search the
+            // ancestors and could read another repository's ticket.
+            let Some(dir) = checkout_named(root, repo) else {
+                return Some(held(Some(format!(
+                    "`{repo}` is neither a checkout under {} nor the origin of exactly one",
+                    root.display()
+                ))));
+            };
+            let looked = if dir == *repo {
+                String::new()
+            } else {
+                format!("in `{dir}`, ")
+            };
+            match read_at_origin(gate, &root.join(&dir), &path) {
+                Err(why) => Some(held(Some(format!("{looked}{why}")))),
                 Ok(text) => match parse_ticket(id, &text).0 {
                     Some(ticket) if ticket.status == Status::Closed => None,
                     Some(_) => Some(held(None)),
-                    None => Some(held(Some(format!("{path} does not parse")))),
+                    None => Some(held(Some(format!("{looked}{path} does not parse")))),
                 },
             }
         }
@@ -175,6 +188,52 @@ mod tests {
             ),
             None
         );
+    }
+
+    fn held_on(root: &Path, until: &str) -> Option<Held> {
+        held(
+            &super::super::gitgate::Gate::new(4),
+            &pause(until),
+            root,
+            day("2026-12-06"),
+        )
+    }
+
+    #[test]
+    fn a_renamed_checkout_answers_an_until_ticket_and_a_twin_keeps_the_pause() {
+        let temp = greenlift_core::test_support::short_temp_dir("pause-renamed");
+        repo_with_ticket(&temp, "new-name", "closed");
+        git(
+            &temp.join("new-name"),
+            &["remote", "add", "origin", "git@host:owner/old-name.git"],
+        );
+        assert_eq!(held_on(&temp, "old-name:prog/t1"), None);
+        let absent = held_on(&temp, "old-name:prog/t9").unwrap();
+        assert!(absent.unreadable.unwrap().starts_with("in `new-name`, "));
+
+        repo_with_ticket(&temp, "twin", "closed");
+        git(
+            &temp.join("twin"),
+            &["remote", "add", "origin", "https://host/owner/old-name"],
+        );
+        let ambiguous = held_on(&temp, "old-name:prog/t1").unwrap();
+        assert!(ambiguous
+            .unreadable
+            .unwrap()
+            .contains("nor the origin of exactly one"));
+    }
+
+    #[test]
+    fn an_unresolved_directory_inside_a_repository_never_reads_it() {
+        let temp = greenlift_core::test_support::short_temp_dir("pause-ancestor");
+        repo_with_ticket(&temp, "outer", "closed");
+        let root = temp.join("outer");
+        std::fs::create_dir(root.join("old-name")).unwrap();
+        let held = held_on(&root, "old-name:prog/t1").unwrap();
+        assert!(held
+            .unreadable
+            .unwrap()
+            .contains("nor the origin of exactly one"));
     }
 
     #[test]

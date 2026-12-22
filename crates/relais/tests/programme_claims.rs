@@ -1870,3 +1870,68 @@ fn claim_and_launch_help_name_the_drive_pass_variable_and_refusal() {
         }
     }
 }
+
+/// Ticket t1 writes `old-name`; the checkout is `new-name` now.
+fn renamed_world(tag: &str) -> World {
+    let world = one_ticket_world(tag);
+    let ticket = world.root.join("alpha/docs/programmes/p/t1.md");
+    let body = std::fs::read_to_string(&ticket).expect("ticket");
+    std::fs::write(
+        &ticket,
+        body.replace(
+            "blocked_by = []\n",
+            "blocked_by = []\nrepos = [\"old-name\"]\n",
+        ),
+    )
+    .expect("repos");
+    let renamed = world.root.join("new-name");
+    std::fs::create_dir(&renamed).expect("dir");
+    git(&renamed, &["init", "-q"]);
+    git(
+        &renamed,
+        &["remote", "add", "origin", "git@host:owner/old-name.git"],
+    );
+    world
+}
+
+#[test]
+fn a_renamed_checkout_is_named_by_its_directory_to_the_board_and_the_frontier() {
+    let world = renamed_world("renamed");
+    let fake = world.fake_board("[]");
+    let dir = world.root.join("alpha/docs/programmes/p");
+    let dir = dir.to_str().expect("utf8");
+    let listed = |expected: &str| {
+        let out = world.run(&["frontier", dir, "--no-fetch"]);
+        let stdout = text(&out.stdout);
+        let row = stdout
+            .lines()
+            .find(|line| line.starts_with("t1\t"))
+            .expect("t1 row");
+        assert_eq!(row.split('\t').nth(2), Some(expected), "{row}");
+        let out = world.run(&["frontier", dir, "--no-fetch", "--json"]);
+        let rows: serde_json::Value = serde_json::from_slice(&out.stdout).expect("json");
+        assert_eq!(rows[0]["repos"], serde_json::json!([expected]));
+    };
+    let asked = |session: &str, expected: &str| {
+        let out = world
+            .claim_command(Some(&fake), "p", "t1", session)
+            .output()
+            .expect("relais runs");
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+        let call = format!("board --repo alpha --repo {expected} --ticket alpha:p/t1 --json");
+        assert_eq!(fake.calls().last(), Some(&call));
+    };
+    listed("new-name");
+    asked("me", "new-name");
+
+    let twin = world.root.join("twin");
+    std::fs::create_dir(&twin).expect("dir");
+    git(&twin, &["init", "-q"]);
+    git(
+        &twin,
+        &["remote", "add", "origin", "https://host/owner/old-name"],
+    );
+    std::fs::remove_dir_all(&world.state).expect("drop the first claim");
+    listed("old-name");
+    asked("other", "old-name");
+}
