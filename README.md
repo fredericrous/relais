@@ -47,7 +47,7 @@ and stay unix-only;
 the msrv build on Ubuntu, against the `rust-version` it reads from
 `Cargo.toml`; and `make audit` on Ubuntu, also weekly on a schedule and
 deliberately non-blocking. The release workflow's own audit job *does*
-block. It does not run the suite again: it publishes only once main's CI
+block. The release does not run the suite again: it publishes only once main's CI
 passed and signed the tagged commit on all three platforms.
 
 A green check on a PR means what a green `make check` means on the

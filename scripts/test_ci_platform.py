@@ -323,6 +323,20 @@ class ReleasePlatforms(unittest.TestCase):
         self.assertEqual(guard.returncode, 0, guard.stderr)
         self.assertIn("head_sha=abc123&event=push&branch=main", calls)
 
+    def test_the_release_publishes_on_mains_proof_and_runs_no_suite(self):
+        """The guard is the only test gate before `publish`: the workflow must
+        wire it in, ask it for signatures, and run no suite of its own."""
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(root, ".github/workflows/release.yaml")) as handle:
+            code = [line for line in handle.read().splitlines()
+                    if not line.lstrip().startswith("#")]
+        publish = code[code.index("  publish:"):]
+        needs = next(line for line in publish if line.startswith("    needs:"))
+        self.assertIn("platforms", needs)
+        self.assertTrue(any("ATTEST_CHECK=1 ./scripts/ci-release-platforms.sh" in line
+                            for line in code))
+        self.assertEqual([line for line in code if "cargo test" in line], [])
+
 
 if __name__ == "__main__":
     unittest.main()
