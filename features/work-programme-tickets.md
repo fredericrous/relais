@@ -165,6 +165,7 @@ code:
 - The holders view writes nothing and lists only live holds: a released or expired hold, and a claim of a session with an `ended/` tombstone, is absent.
 - Only open tickets whose blockers are closed, and that no branch or claim holds, are on the frontier.
 - A ticket a session claims is not offered to another session while the claim holds; a claim lapses unless refreshed.
+- A written repository name (a ticket's `repos`, a pause's `until`) means the checkout directory of that name, else the only checkout whose `origin` has it (a renamed checkout); `frontier` prints that directory, and a pause whose name means no checkout stays held.
 - Releasing a claim deletes it, and only the session that holds it can release it.
 - A cleared session's claims are handed off or dropped, never left held.
 - A claim of the calling session's own is also recorded in greenbelay's owner store when greenbelay is installed; nothing greenbelay answers changes the claim's exit status.
