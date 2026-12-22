@@ -814,33 +814,7 @@ pub(crate) enum ProgrammeCommand {
     /// `<pair>`, a tab and the path. Exit 1: the forge refused; 8: the map is
     /// proposed, abandoned or done; 23: the forge cannot be reached (nothing
     /// written; stderr gives a command that queues the ticket in the inbox).
-    NewTicket {
-        /// The programme's slug (or a path ending docs/programmes/<slug>)
-        #[arg(value_parser = programme_slug)]
-        slug: String,
-        /// The ticket's name: its `# ` heading and the end of its file name
-        #[arg(long)]
-        name: String,
-        /// research, prototype, grilling or task
-        #[arg(long = "type", default_value = "task")]
-        kind: String,
-        /// afk or hitl
-        #[arg(long, default_value = "afk")]
-        mode: String,
-        /// YYYY-MM-DD, for a task that waits for a date
-        #[arg(long)]
-        due: Option<String>,
-        /// A ticket id this one waits for (repeatable)
-        #[arg(long = "blocked-by")]
-        blocked_by: Vec<String>,
-        /// A directory inside the map's repository (default: the current one)
-        #[arg(long)]
-        dir: Option<PathBuf>,
-        /// The git remote that holds the id reservations (default:
-        /// `RELAIS_REMOTE`, then `origin`)
-        #[arg(long)]
-        remote: Option<String>,
-    },
+    NewTicket(NewTicketCli),
     /// Give a ticket a fresh reserved id and move its file
     ///
     /// `<ticket>` is a full stem or a bare word pair. Reserves a new pair as
@@ -852,47 +826,14 @@ pub(crate) enum ProgrammeCommand {
     /// move its work to a new branch and a replacement pull request; remote
     /// branches and pull requests are never changed. Exit 0; 1 the forge
     /// refused; 24 no such ticket; 23 the forge cannot be reached.
-    RenameTicket {
-        /// The programme's slug (or a path ending docs/programmes/<slug>)
-        #[arg(value_parser = programme_slug)]
-        slug: String,
-        /// The ticket: its full stem or its bare `<adjective>-<noun>`
-        ticket: String,
-        /// The ticket's new name (default: keep the name in its file name)
-        #[arg(long)]
-        name: Option<String>,
-        /// A directory inside the map's repository (default: the current one)
-        #[arg(long)]
-        dir: Option<PathBuf>,
-        /// The git remote that holds the id reservations (default:
-        /// `RELAIS_REMOTE`, then `origin`)
-        #[arg(long)]
-        remote: Option<String>,
-    },
+    RenameTicket(RenameTicketCli),
     /// The ids the forge holds for a programme, read-only
     ///
     /// One tab-separated line per reserved id: pair, stem, date, session and
     /// a state: `on main`, `on branch <b>`, `reserved`, or `expired` (7 days
     /// old, on no branch; the id is still never handed out again). A header
     /// line only on a terminal. Exit 23 when the remote cannot be read.
-    Ids {
-        /// The programme's slug (or a path ending docs/programmes/<slug>)
-        #[arg(value_parser = programme_slug)]
-        slug: String,
-        /// A directory inside the map's repository (default: the current one)
-        #[arg(long)]
-        dir: Option<PathBuf>,
-        /// The git remote that holds the id reservations (default:
-        /// `RELAIS_REMOTE`, then `origin`)
-        #[arg(long)]
-        remote: Option<String>,
-        /// Machine-readable output: one JSON array of records
-        #[arg(long)]
-        json: bool,
-        /// End each record with NUL instead of a newline
-        #[arg(short = 'z', long = "null")]
-        null: bool,
-    },
+    Ids(IdsCli),
     /// Take a ticket for this session as `work`; exit 3 when another live
     /// session holds it as `work`
     ///
@@ -1445,6 +1386,78 @@ pub(crate) enum ProgrammeCommand {
         #[arg(long)]
         json: bool,
     },
+}
+
+/// `programme new-ticket`: its own `Args` so its fields are built in their own
+/// function, not in the one frame that builds every `programme` verb.
+#[derive(Debug, clap::Args)]
+pub(crate) struct NewTicketCli {
+    /// The programme's slug (or a path ending docs/programmes/<slug>)
+    #[arg(value_parser = programme_slug)]
+    slug: String,
+    /// The ticket's name: its `# ` heading and the end of its file name
+    #[arg(long)]
+    name: String,
+    /// research, prototype, grilling or task
+    #[arg(long = "type", default_value = "task")]
+    kind: String,
+    /// afk or hitl
+    #[arg(long, default_value = "afk")]
+    mode: String,
+    /// YYYY-MM-DD, for a task that waits for a date
+    #[arg(long)]
+    due: Option<String>,
+    /// A ticket id this one waits for (repeatable)
+    #[arg(long = "blocked-by")]
+    blocked_by: Vec<String>,
+    /// A directory inside the map's repository (default: the current one)
+    #[arg(long)]
+    dir: Option<PathBuf>,
+    /// The git remote that holds the id reservations (default:
+    /// `RELAIS_REMOTE`, then `origin`)
+    #[arg(long)]
+    remote: Option<String>,
+}
+
+/// `programme rename-ticket`, as [`NewTicketCli`].
+#[derive(Debug, clap::Args)]
+pub(crate) struct RenameTicketCli {
+    /// The programme's slug (or a path ending docs/programmes/<slug>)
+    #[arg(value_parser = programme_slug)]
+    slug: String,
+    /// The ticket: its full stem or its bare `<adjective>-<noun>`
+    ticket: String,
+    /// The ticket's new name (default: keep the name in its file name)
+    #[arg(long)]
+    name: Option<String>,
+    /// A directory inside the map's repository (default: the current one)
+    #[arg(long)]
+    dir: Option<PathBuf>,
+    /// The git remote that holds the id reservations (default:
+    /// `RELAIS_REMOTE`, then `origin`)
+    #[arg(long)]
+    remote: Option<String>,
+}
+
+/// `programme ids`, as [`NewTicketCli`].
+#[derive(Debug, clap::Args)]
+pub(crate) struct IdsCli {
+    /// The programme's slug (or a path ending docs/programmes/<slug>)
+    #[arg(value_parser = programme_slug)]
+    slug: String,
+    /// A directory inside the map's repository (default: the current one)
+    #[arg(long)]
+    dir: Option<PathBuf>,
+    /// The git remote that holds the id reservations (default:
+    /// `RELAIS_REMOTE`, then `origin`)
+    #[arg(long)]
+    remote: Option<String>,
+    /// Machine-readable output: one JSON array of records
+    #[arg(long)]
+    json: bool,
+    /// End each record with NUL instead of a newline
+    #[arg(short = 'z', long = "null")]
+    null: bool,
 }
 
 #[derive(Subcommand)]
@@ -2718,7 +2731,7 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 Fetch::from_no_fetch_flag(no_fetch),
                 with_ref.as_deref(),
             ),
-            ProgrammeCommand::NewTicket {
+            ProgrammeCommand::NewTicket(NewTicketCli {
                 slug,
                 name,
                 kind,
@@ -2727,7 +2740,7 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 blocked_by,
                 dir,
                 remote,
-            } => programme_new_ticket_command(&ProgrammeNewTicketArgs {
+            }) => programme_new_ticket_command(&ProgrammeNewTicketArgs {
                 slug: &slug,
                 name: &name,
                 kind: &kind,
@@ -2737,26 +2750,26 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 dir: dir.as_deref(),
                 remote: remote.as_deref(),
             }),
-            ProgrammeCommand::RenameTicket {
+            ProgrammeCommand::RenameTicket(RenameTicketCli {
                 slug,
                 ticket,
                 name,
                 dir,
                 remote,
-            } => programme_rename_ticket_command(&ProgrammeRenameTicketArgs {
+            }) => programme_rename_ticket_command(&ProgrammeRenameTicketArgs {
                 slug: &slug,
                 ticket: &ticket,
                 name: name.as_deref(),
                 dir: dir.as_deref(),
                 remote: remote.as_deref(),
             }),
-            ProgrammeCommand::Ids {
+            ProgrammeCommand::Ids(IdsCli {
                 slug,
                 dir,
                 remote,
                 json,
                 null,
-            } => programme_ids_command(&ProgrammeIdsArgs {
+            }) => programme_ids_command(&ProgrammeIdsArgs {
                 slug: &slug,
                 dir: dir.as_deref(),
                 remote: remote.as_deref(),
@@ -3062,7 +3075,7 @@ mod tests {
         assert!(parse(&["--exit-file", "f", "--label", "x", "--pid", "5"]).is_ok());
     }
 
-    /// Every `slug` argument under `programme` carries the parser (a ninth
+    /// Every `slug` argument under `programme` carries the parser (a new
     /// site without it fails here).
     #[test]
     fn every_programme_slug_argument_reduces_a_path() {
@@ -3073,6 +3086,13 @@ mod tests {
         for sub in programme.get_subcommands() {
             for _ in sub.get_arguments().filter(|a| a.get_id() == "slug") {
                 seen += 1;
+                // A required option (`new-ticket --name`) gets a value too.
+                let required: Vec<String> = sub
+                    .get_opts()
+                    .filter(|option| option.is_required_set())
+                    .filter_map(|option| option.get_long())
+                    .map(|long| format!("--{long}"))
+                    .collect();
                 let mut argv = vec!["relais", "programme", sub.get_name()];
                 for positional in sub.get_positionals() {
                     argv.push(if positional.get_id() == "slug" {
@@ -3080,6 +3100,9 @@ mod tests {
                     } else {
                         "v"
                     });
+                }
+                for flag in &required {
+                    argv.extend([flag.as_str(), "v"]);
                 }
                 let matches = root
                     .clone()
@@ -3095,7 +3118,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(seen, 11);
+        assert_eq!(seen, 14);
     }
 
     #[test]

@@ -422,8 +422,12 @@ mod tests {
             command.contains("'2026-12-18 01234567 new-ticket follow-ups: it'\\''s'"),
             "{command}"
         );
+        // `join` writes the platform's separator, so build the path as the code does.
+        let inbox = Path::new("/r/relais/.git")
+            .join("greenharness")
+            .join("inbox.md");
         assert!(
-            command.ends_with(">> '/r/relais/.git/greenharness/inbox.md'"),
+            command.ends_with(&format!(">> '{}'", inbox.display())),
             "{command}"
         );
     }
