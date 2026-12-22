@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f342-relais-reuse-and-release-guard
 repos: [relais, decisions]
 adrs: [ADR-0041, ADR-0110, ADR-0111]
@@ -116,13 +116,13 @@ Ubuntu job of about 7 minutes per release.
   `publish.needs` ("`test` as well as `build`") to name `platforms`: `.github/workflows/release.yaml`,
   `scripts/test_ci_platform.py` (a test holds that wiring, from review),
   `README.md`
-- [ ] Phase 2 — after the merge and main's `sign`, a dry run of the release
+- [x] Phase 2 — after the merge and main's `sign`, a dry run of the release
   on `main`, whose head sha is recorded and contains the merge, logs
   `passed test on macOS, Ubuntu and Windows on main` in `platforms` (a
   dry-run warning is a failed check, even though the job is green) and
   `publish` reaches its checksums:
   `.github/workflows/release.yaml` (read, not edited)
-- [ ] Phase 3 — in decisions, close f342 and record Phase 4's outcome:
+- [x] Phase 3 — in decisions, close f342 and record Phase 4's outcome:
   `docs/programmes/follow-ups/f342-relais-reuse-and-release-guard.md` (its
   Resolution says why "a main push reuses a named pull-request leg" is
   ruled out; no map edit, a ticket writes only its own file),
@@ -140,6 +140,11 @@ Phase 2's dry run runs after the merge and is reported in f342: its
 `platforms` log must say the head sha `passed test on macOS, Ubuntu and
 Windows on main` with no dry-run warning, and `publish` must reach its
 checksums.
+
+Observed 2026-12-22, run 51004548787 on head `7c307c7f` (the merge):
+`passed test on macOS, Ubuntu and Windows on main`, no dry-run warning, no
+suite job, six targets checksummed, nothing published. f342 is closed in
+decisions#1097.
 
 ## Rollback
 
