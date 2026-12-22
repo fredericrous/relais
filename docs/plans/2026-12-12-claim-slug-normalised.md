@@ -11,7 +11,7 @@ plan-id: p-01M9KTY3A0CEX8DBY2G576VQ99
 
 👉 **Decide:** none — approve if reducing a path to its slug at the clap parser is right.
 📍 relais · 1 phase · 1 PR · next: Phase 1 (code written; verify, review, push). Panel: backend, rust, tui, unix (sonnet).
-**Changed by review:** a clap-tree test for all eight slug sites; foreign-path message and reduced-slug output stated; help text names the path form.
+**Changed by review:** a clap-tree test for every slug site (eight at #867); foreign-path message and reduced-slug output stated; help text names the path form.
 **Verdicts:** 4 approve-with-changes; edge-case list from unix carried into the unit test.
 
 ## Goal
@@ -33,14 +33,14 @@ all see the reduced slug, so one ticket has one claim key.
   `rearm` (optional); `programme_from` on `next --from <repo>:<slug>`, which
   reduces the slug half as `programme_slug` does and refuses text without a
   `<repo>:<slug>` shape (exit 2).
-- Tests: unit test of the parser (`a/docs/programmes/p` reduces; `docs/programmes/..`, `docs/programmes//x`, `docs/programmes/x/y`, `docs/programmes/x/map.md`, `a//b` and `/` are refused); `next_from_reduces_the_slug_half` (`alpha:docs/programmes/p/` → `alpha:p`, `alpha:p` unchanged, `alpha:a/b` and `alpha` refused); a clap-tree test that every `slug` positional under `programme` (all eight) reduces `docs/programmes/x` to `x` and that `--all` still parses without a slug; `programme_claims.rs`: a path (relative,
+- Tests: unit test of the parser (`a/docs/programmes/p` reduces; `docs/programmes/..`, `docs/programmes//x`, `docs/programmes/x/y`, `docs/programmes/x/map.md`, `a//b` and `/` are refused); `next_from_reduces_the_slug_half` (`alpha:docs/programmes/p/` → `alpha:p`, `alpha:p` unchanged, `alpha:a/b` and `alpha` refused); a clap-tree test that every `slug` positional under `programme` (eight when #867 landed, 11 now with `relaunch`, `replay` and `reap`) reduces `docs/programmes/x` to `x` (`--all` without a slug is covered by the drive and watch tests, `programme_drive.rs`, `programme_watch.rs`); `programme_claims.rs`: a path (relative,
   trailing slash, absolute) and the slug refresh one claim, another session by
   path is refused (exit 3), no second claim file, a foreign path exits 2.
 
 ## Verification
 
-`cargo test -p relais programme_claims` and the cli unit test; `cargo clippy`. Observable checks (input → expected): `claim docs/programmes/x t08` → claim key `x`, exit 0; `claim /abs/docs/programmes/x/ t08` → key `x`; `claim x t08` from a second session after the path claim → exit 3, one claim file; `claim a/b t08`, `claim ..`, `claim ''` → exit 2, no file written; `next --from alpha:docs/programmes/p/` → the same as `--from alpha:p`; `next --from alpha:a/b` → exit 2.
-The claim output (text and `--json`) names the reduced slug. The `--help` text of each slug argument mentions the path form and wraps at 80 columns.
+`cargo test -p relais --test programme_claims` and the cli unit test; `cargo clippy`. Observable checks (input → expected): `claim docs/programmes/x t08` → claim key `x`, exit 0; `claim /abs/docs/programmes/x/ t08` → key `x`; `claim x t08` from a second session after the path claim → exit 3, one claim file; `claim a/b t08`, `claim ..`, `claim ''` → exit 2, no file written; `next --from alpha:docs/programmes/p/` → the same as `--from alpha:p`; `next --from alpha:a/b` → exit 2.
+The claim output names the reduced slug. The `--help` text of `claim`, `relaunch`, `launch`, `launches`, `wait` and `release` mentions the path form and wraps at 80 columns; the optional slug of `watch`, `drive`, `rearm`, `replay` and `reap` does not.
 Fog: an already-written path-keyed claim file is left to expire; none is
 migrated.
 
