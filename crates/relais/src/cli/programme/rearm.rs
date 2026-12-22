@@ -252,10 +252,13 @@ fn rearm_one(
 }
 
 /// The one store `slug` names, or the usage error that says why not.
-fn one_store(slug: &str, found: &[(String, std::path::PathBuf)]) -> Result<(), CliError> {
-    match found.len() {
-        1 => Ok(()),
-        0 => Err(usage(format!(
+fn one_store<'a>(
+    slug: &str,
+    found: &'a [(String, std::path::PathBuf)],
+) -> Result<&'a (String, std::path::PathBuf), CliError> {
+    match found {
+        [one] => Ok(one),
+        [] => Err(usage(format!(
             "no programme {slug:?} has drive state; try: relais programme rearm --all --dry-run"
         ))),
         _ => {
@@ -309,8 +312,7 @@ fn release_command(args: &RearmArgs<'_>) -> Result<CliOutcome, CliError> {
     let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
     let drive_dir = drive::dir(&state_dir);
     let found = stores(&drive_dir, Some(slug))?;
-    one_store(slug, &found)?;
-    let (name, dir) = &found[0];
+    let (name, dir) = one_store(slug, &found)?;
     let _lock = if args.dry_run {
         None
     } else {
@@ -379,7 +381,7 @@ fn release_command(args: &RearmArgs<'_>) -> Result<CliOutcome, CliError> {
         }
         Format::Text => {
             print_stdout(&format!("{line}\n"))?;
-            if args.dry_run {
+            if args.dry_run && state != Released::Already {
                 eprintln!("would release 1 ticket; run without --dry-run to apply");
                 eprintln!("a dry run takes no lock: the list may be stale while a drive pass runs");
             } else if state != Released::Already {

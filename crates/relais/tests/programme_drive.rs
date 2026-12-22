@@ -1189,6 +1189,31 @@ fn a_held_ticket_is_released_by_rearm_held_and_its_refusals_name_the_way() {
 }
 
 #[test]
+fn a_release_while_a_judgement_run_is_under_way_says_it_starts_after_that_run() {
+    let world = World::new("rearm-held-run");
+    assert!(world.drive(&[]).status.success());
+    world.wait_for_results(3);
+    let (t1, state_dir) = t1_launch(&world);
+    let run = "00000000-0000-4000-8000-0000000000f0";
+    let runs = state_dir.join("runs");
+    std::fs::create_dir_all(&runs).expect("runs dir");
+    std::fs::write(runs.join(format!("{run}.exit")), "0\n").expect("exit");
+    edit_store(&world, |store| {
+        store["events"][&t1] = serde_json::json!({
+            "session": run, "state": "pending", "kind": "held", "ticket": "t1",
+            "started_at": 1000, "pid": null, "process_start": null
+        });
+    });
+    let out = world.run(&["rearm", "p", "--held", "--ticket", "t1", "--json"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let env: Value = serde_json::from_str(&text(&out.stdout)).expect("one json envelope");
+    assert_eq!(
+        env["programmes"][0]["released"][0]["state"], "after_run",
+        "{env}"
+    );
+}
+
+#[test]
 fn a_given_up_event_is_rearmed_by_the_command_and_handled_on_the_next_pass() {
     let world = World::new("rearm");
     assert!(world.drive(&[]).status.success());

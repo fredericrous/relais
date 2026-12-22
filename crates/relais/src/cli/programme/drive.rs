@@ -2968,6 +2968,19 @@ mod tests {
         calls: RefCell<Vec<Vec<String>>>,
     }
 
+    impl ReleaseSeam {
+        /// Answers `launches`, a frontier listing t1, and `launch` with
+        /// exit `launch_code`.
+        fn new(launches: &str, launch_code: i32) -> Self {
+            Self {
+                launches: launches.to_string(),
+                frontier: r#"[{"id":"t1"}]"#.to_string(),
+                launch_code,
+                calls: RefCell::new(Vec::new()),
+            }
+        }
+    }
+
     impl Relais for ReleaseSeam {
         fn run(&self, args: &[String]) -> std::io::Result<Ran> {
             let name = args.get(1).cloned().unwrap_or_default();
@@ -2987,47 +3000,33 @@ mod tests {
         }
     }
 
-    /// What a release pass left: its calls, store, pending event kinds and
-    /// report lines.
-    struct Released {
-        calls: Vec<Vec<String>>,
-        store: Store,
-        on_disk: Store,
-        pending: Vec<EventKind>,
-        lines: Vec<String>,
+    /// Whether a release test's pass writes (a live pass) or only says.
+    #[derive(Clone, Copy)]
+    enum RunMode {
+        Live,
+        DryRun,
     }
 
-    /// A pass at second 1 000 over `launches`, the frontier listing t1, with
-    /// `store`, whose `launch` exits `launch_code`.
-    fn release_pass(
-        name: &str,
-        launches: &str,
+    /// A pass at second 1 000 over `state`, with `store`, t1 open and the
+    /// rest empty; a test sets the fields it needs.
+    fn release_test_pass<'a>(
+        gate: &'a greenlift_programme::programme::gitgate::Gate,
+        relais: &'a dyn Relais,
+        interrupted: &'a dyn Fn() -> bool,
+        report: &'a mut Report,
+        state: &Path,
         store: Store,
-        launch_code: i32,
-        dry_run: bool,
-    ) -> Released {
-        let temp = greenlift_core::test_support::short_temp_dir(name);
-        let state = temp.to_path_buf();
-        let relais = ReleaseSeam {
-            launches: launches.to_string(),
-            frontier: r#"[{"id":"t1"}]"#.to_string(),
-            launch_code,
-            calls: RefCell::new(Vec::new()),
-        };
-        let interrupted = || false;
-        let mut report = Report::default();
-        let gate = greenlift_programme::programme::gitgate::Gate::new(1);
-        let store_path = state.join("events.json");
-        let mut pass = Pass {
-            gate: &gate,
+    ) -> Pass<'a> {
+        Pass {
+            gate,
             repo: "alpha".to_string(),
             slug: "p",
-            dry_run,
-            relais: &relais,
-            interrupted: &interrupted,
-            state_dir: state.clone(),
+            dry_run: false,
+            relais,
+            interrupted,
+            state_dir: state.to_path_buf(),
             own_dir: state.join("own"),
-            store_path: store_path.clone(),
+            store_path: state.join("events.json"),
             events: store,
             pass_session: "pass".to_string(),
             dir_arg: "d".to_string(),
@@ -3052,9 +3051,45 @@ mod tests {
             ended: Vec::new(),
             budget: PassBudget::default(),
             main_red: None,
-            report: &mut report,
-        };
+            report,
+        }
+    }
+
+    /// What a release pass left: its calls, store, pending event kinds and
+    /// report lines.
+    struct Released {
+        calls: Vec<Vec<String>>,
+        store: Store,
+        on_disk: Store,
+        pending: Vec<EventKind>,
+        lines: Vec<String>,
+    }
+
+    /// A whole pass (launches, stranded `parked`, frontier, starts) over
+    /// `launches` with `store`, whose `launch` exits `launch_code`; `prepare`
+    /// may seed the state directory first.
+    fn release_pass(
+        name: &str,
+        launches: &str,
+        store: Store,
+        launch_code: i32,
+        mode: RunMode,
+        parked_heads: Vec<RefHead>,
+        prepare: &dyn Fn(&Path),
+    ) -> Released {
+        let temp = greenlift_core::test_support::short_temp_dir(name);
+        let state = temp.to_path_buf();
+        prepare(&state);
+        let relais = ReleaseSeam::new(launches, launch_code);
+        let interrupted = || false;
+        let mut report = Report::default();
+        let gate = greenlift_programme::programme::gitgate::Gate::new(1);
+        let mut pass = release_test_pass(&gate, &relais, &interrupted, &mut report, &state, store);
+        pass.dry_run = matches!(mode, RunMode::DryRun);
+        pass.now = 10 * 86_400;
+        pass.parked = parked_heads;
         pass.read_launches().expect("launches");
+        pass.read_stranded();
         pass.read_frontier().expect("frontier");
         pass.start_ready().expect("the pass runs");
         let pending = pass.pending.iter().map(|event| event.kind).collect();
@@ -3062,11 +3097,30 @@ mod tests {
         let store = pass.events.clone();
         Released {
             calls: relais.calls.into_inner(),
-            on_disk: Store::read(&store_path).expect("store"),
+            on_disk: Store::read(&state.join("events.json")).expect("store"),
             store,
             pending,
             lines,
         }
+    }
+
+    /// [`release_pass`] with nothing parked and nothing seeded.
+    fn plain_release_pass(
+        name: &str,
+        launches: &str,
+        store: Store,
+        launch_code: i32,
+        mode: RunMode,
+    ) -> Released {
+        release_pass(
+            name,
+            launches,
+            store,
+            launch_code,
+            mode,
+            Vec::new(),
+            &|_| {},
+        )
     }
 
     /// A store whose held event of t1 (session s1) was judged and given up.
@@ -3079,19 +3133,24 @@ mod tests {
         store
     }
 
+    /// [`judged_hold`] released at second 500.
+    fn released_hold() -> Store {
+        let mut store = judged_hold();
+        assert!(store.release("t1", 500));
+        store
+    }
+
     const HELD_S1: &str = r#"[{"ticket":"t1","session":"s1","state":"held","launched_at":100,"report":{"text":"HELD needs the person"}}]"#;
 
     #[test]
     fn a_held_ticket_stays_out_until_released_then_starts_and_the_release_clears() {
-        let pinned = release_pass("release-pinned", HELD_S1, judged_hold(), 0, false);
+        let pinned = plain_release_pass("release-pinned", HELD_S1, judged_hold(), 0, RunMode::Live);
         assert!(
             launch_tail(&pinned.calls, "t1").is_empty(),
             "{:?}",
             pinned.calls
         );
-        let mut store = judged_hold();
-        assert!(store.release("t1", 500));
-        let freed = release_pass("release-freed", HELD_S1, store, 0, false);
+        let freed = plain_release_pass("release-freed", HELD_S1, released_hold(), 0, RunMode::Live);
         assert!(
             !launch_tail(&freed.calls, "t1").is_empty(),
             "{:?}",
@@ -3108,21 +3167,24 @@ mod tests {
 
     #[test]
     fn a_failed_launch_keeps_the_release_for_the_next_pass() {
-        let mut store = judged_hold();
-        store.release("t1", 500);
-        let failed = release_pass("release-failed", HELD_S1, store, 1, false);
+        let failed =
+            plain_release_pass("release-failed", HELD_S1, released_hold(), 1, RunMode::Live);
         assert!(failed.store.released.contains_key("t1"));
     }
 
     #[test]
     fn a_launch_at_or_after_the_release_clears_it_on_the_next_pass() {
         for (state, at) in [("running", 500), ("ended", 700)] {
-            let mut store = judged_hold();
-            store.release("t1", 500);
             let rows = format!(
                 r#"[{{"ticket":"t1","session":"s2","state":"{state}","launched_at":{at}}}]"#
             );
-            let seen = release_pass(&format!("release-later-{state}"), &rows, store, 0, false);
+            let seen = plain_release_pass(
+                &format!("release-later-{state}"),
+                &rows,
+                released_hold(),
+                0,
+                RunMode::Live,
+            );
             assert!(seen.store.released.is_empty(), "{state}");
             assert!(seen.on_disk.released.is_empty(), "{state}: written");
         }
@@ -3130,18 +3192,14 @@ mod tests {
 
     #[test]
     fn a_done_row_of_a_released_ticket_still_makes_its_fold() {
-        let mut store = judged_hold();
-        store.release("t1", 500);
         let rows = r#"[{"ticket":"t1","session":"s3","state":"done","launched_at":100,"report":{"text":"DONE 7"}}]"#;
-        let seen = release_pass("release-done", rows, store, 0, false);
+        let seen = plain_release_pass("release-done", rows, released_hold(), 0, RunMode::Live);
         assert_eq!(seen.pending, [EventKind::Done]);
     }
 
     #[test]
     fn a_dry_run_says_a_released_ticket_would_launch_and_writes_nothing() {
-        let mut store = judged_hold();
-        store.release("t1", 500);
-        let seen = release_pass("release-dry", HELD_S1, store, 0, true);
+        let seen = plain_release_pass("release-dry", HELD_S1, released_hold(), 0, RunMode::DryRun);
         assert!(
             seen.lines
                 .iter()
@@ -3153,58 +3211,80 @@ mod tests {
         assert!(seen.store.released.contains_key("t1"));
     }
 
+    /// [`released_hold`] with a judgement run of t1 recorded and seen to run
+    /// (its exit file is on disk), so the pass reads it as under way.
+    fn released_with_run_under_way() -> (Store, impl Fn(&Path)) {
+        let mut store = released_hold();
+        let mut run = Entry::pending("r1".into(), EventKind::Held, Some("t1".into()), 900);
+        run.state = RunState::Pending;
+        store.events.insert("held:t1:r1".into(), run);
+        let seed = |state: &Path| {
+            let runs = state.join("own").join("runs");
+            std::fs::create_dir_all(&runs).expect("runs dir");
+            std::fs::write(runs.join("r1.exit"), "0\n").expect("exit file");
+        };
+        (store, seed)
+    }
+
     #[test]
-    fn a_released_ticket_parked_on_its_branch_joins_ready() {
-        let mut store = Store::default();
-        store.release("t1", 1);
-        let temp = greenlift_core::test_support::short_temp_dir("release-parked");
-        let state = temp.to_path_buf();
-        let relais = Recording {
-            launches: "[]".to_string(),
-            calls: RefCell::new(Vec::new()),
-        };
-        let interrupted = || false;
-        let mut report = Report::default();
-        let gate = greenlift_programme::programme::gitgate::Gate::new(1);
-        let mut pass = Pass {
-            gate: &gate,
-            repo: "alpha".to_string(),
-            slug: "p",
-            dry_run: false,
-            relais: &relais,
-            interrupted: &interrupted,
-            state_dir: state.clone(),
-            own_dir: state.join("own"),
-            store_path: state.join("events.json"),
-            events: store,
-            pass_session: "pass".to_string(),
-            dir_arg: "d".to_string(),
-            now: 10 * 86_400,
-            open: ["t1"].map(str::to_string).into(),
-            closed: BTreeSet::new(),
-            titles: BTreeMap::new(),
-            status: Some(MapStatus::Approved),
-            anchored: false,
-            running: BTreeSet::new(),
-            evented: BTreeSet::new(),
-            listed: BTreeSet::new(),
-            parked: vec![parked("t1", "aaa", false, 5 * 86_400)],
-            pending: Vec::new(),
-            ready: Vec::new(),
-            unlaunched: BTreeSet::new(),
-            over: Vec::new(),
-            done: BTreeSet::new(),
-            launched: 0,
-            disk_low: None,
-            disk: PassDisk::default(),
-            ended: Vec::new(),
-            budget: PassBudget::default(),
-            main_red: None,
-            report: &mut report,
-        };
-        pass.read_stranded();
-        assert!(pass.pending.is_empty(), "no stranded event");
-        assert_eq!(pass.ready, ["t1"]);
+    fn a_released_ticket_waits_while_a_judgement_run_is_under_way() {
+        for (mode, name) in [
+            (RunMode::Live, "release-busy"),
+            (RunMode::DryRun, "release-busy-dry"),
+        ] {
+            let (store, seed) = released_with_run_under_way();
+            let seen = release_pass(name, HELD_S1, store, 0, mode, Vec::new(), &seed);
+            assert!(
+                launch_tail(&seen.calls, "t1").is_empty(),
+                "{name}: {:?}",
+                seen.calls
+            );
+            assert!(seen.store.released.contains_key("t1"), "{name}");
+            if matches!(mode, RunMode::DryRun) {
+                assert!(
+                    seen.lines
+                        .iter()
+                        .any(|line| line == "released t1: waits on a judgement run"),
+                    "{:?}",
+                    seen.lines
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_released_ticket_parked_on_its_branch_joins_ready_unless_a_run_is_under_way() {
+        let parked_t1 = || vec![parked("t1", "aaa", false, 5 * 86_400)];
+        let free = release_pass(
+            "release-parked",
+            "[]",
+            released_hold(),
+            0,
+            RunMode::Live,
+            parked_t1(),
+            &|_| {},
+        );
+        assert!(free.pending.is_empty(), "no stranded event");
+        assert!(
+            !launch_tail(&free.calls, "t1").is_empty(),
+            "{:?}",
+            free.calls
+        );
+        let (store, seed) = released_with_run_under_way();
+        let busy = release_pass(
+            "release-parked-busy",
+            "[]",
+            store,
+            0,
+            RunMode::Live,
+            parked_t1(),
+            &seed,
+        );
+        assert!(
+            launch_tail(&busy.calls, "t1").is_empty(),
+            "{:?}",
+            busy.calls
+        );
     }
 
     #[test]
@@ -3214,53 +3294,16 @@ mod tests {
         store.release("t2", 1);
         let temp = greenlift_core::test_support::short_temp_dir("release-closed");
         let state = temp.to_path_buf();
-        let store_path = state.join("events.json");
-        store.write(&store_path).expect("seed");
-        let relais = Recording {
-            launches: "[]".to_string(),
-            calls: RefCell::new(Vec::new()),
-        };
+        store.write(&state.join("events.json")).expect("seed");
+        let relais = ReleaseSeam::new("[]", 0);
         let interrupted = || false;
         let mut report = Report::default();
         let gate = greenlift_programme::programme::gitgate::Gate::new(1);
-        let mut pass = Pass {
-            gate: &gate,
-            repo: "alpha".to_string(),
-            slug: "p",
-            dry_run: false,
-            relais: &relais,
-            interrupted: &interrupted,
-            state_dir: state.clone(),
-            own_dir: state.join("own"),
-            store_path: store_path.clone(),
-            events: store,
-            pass_session: "pass".to_string(),
-            dir_arg: "d".to_string(),
-            now: 1_000,
-            open: ["t2"].map(str::to_string).into(),
-            closed: ["t1"].map(str::to_string).into(),
-            titles: BTreeMap::new(),
-            status: Some(MapStatus::Approved),
-            anchored: false,
-            running: BTreeSet::new(),
-            evented: BTreeSet::new(),
-            listed: BTreeSet::new(),
-            parked: Vec::new(),
-            pending: Vec::new(),
-            ready: Vec::new(),
-            unlaunched: BTreeSet::new(),
-            over: Vec::new(),
-            done: BTreeSet::new(),
-            launched: 0,
-            disk_low: None,
-            disk: PassDisk::default(),
-            ended: Vec::new(),
-            budget: PassBudget::default(),
-            main_red: None,
-            report: &mut report,
-        };
+        let mut pass = release_test_pass(&gate, &relais, &interrupted, &mut report, &state, store);
+        pass.open = ["t2"].map(str::to_string).into();
+        pass.closed = ["t1"].map(str::to_string).into();
         pass.settle().expect("settle");
-        let back = Store::read(&store_path).expect("read back");
+        let back = Store::read(&state.join("events.json")).expect("read back");
         assert!(!back.released.contains_key("t1"), "closed: dropped");
         assert!(back.released.contains_key("t2"), "open: kept");
     }

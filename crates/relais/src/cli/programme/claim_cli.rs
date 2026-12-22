@@ -202,13 +202,20 @@ pub(super) fn refuse_tick_driven(
 }
 
 /// The drive store's full name (what `rearm` takes, unique where a slug is
-/// not) when it holds a `Held` or `Ended` event for `id`; a store that
-/// cannot be read holds nothing.
+/// not) when it holds a `Held` or `Ended` event for `id`. A store that
+/// cannot be read holds nothing, and says why on stderr.
 fn held_in_store(slug: &str, state: &claim::ProgrammeState, id: &str) -> Option<String> {
     use greenlift_programme::programme::drive;
     let state_dir = greenlift_core::paths::state_dir().ok()?;
     let dir = drive::programme_dir(&state_dir, &state.key.repo_key, slug);
-    let store = drive::Store::read(&dir.join("events.json")).ok()?;
+    let path = dir.join("events.json");
+    let store = match drive::Store::read(&path) {
+        Ok(store) => store,
+        Err(error) => {
+            eprintln!("relais: could not read {}: {error}", path.display());
+            return None;
+        }
+    };
     if !store.holds_ticket(id) {
         return None;
     }
