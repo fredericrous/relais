@@ -388,6 +388,11 @@ ticket here until it is resolved or moved into a programme of its own.
   a drive-level test of the once-per-session marker as f285, the `field` closure
   in `drift_page` as f286, fold-run worktrees not held on dirt as f287.
 - [f132](f132-rerun-ticket-wait-measure-from-pass-log.md) (2026-12-21, closed, #1265): over 6.9 days of capacity lines (654 passes, 377 launches), the ticket wait is median 1.05 h, p90 3.94 h, with no baseline; spawn time is near zero. ADR-0017 stays. The second trigger was read off passes (38% at `free=0`), not hours. Filed from its answer: the yielded and free-zero hours as f294.
+- 2026-12-22, filed from homelab t177 (held on `native_unpriced`): native runs
+  ignore the built-in prices, and the 5.6 models have none
+  ([f295](f295-native-runs-use-built-in-prices.md)); the machine config entries
+  that unblock it now, a person's step
+  ([f296](f296-price-claude-5-6-models.md)).
 
 ## Handoff
 
