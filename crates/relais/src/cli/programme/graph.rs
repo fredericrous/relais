@@ -14,9 +14,9 @@ use greenlift_programme::programme::launch::record;
 
 #[cfg(unix)]
 use crate::cli::tui::shell::Exit;
-use crate::cli::tui::{
-    dimension, glyph_set, interactive_terminal, measured_terminal_size, Palette,
-};
+#[cfg(unix)]
+use crate::cli::tui::Palette;
+use crate::cli::tui::{dimension, glyph_set, interactive_terminal, measured_terminal_size};
 
 use super::{
     now_unix, print_stdout, programme_error, resolve_dir, view_store, CliError, CliOutcome, Fetch,

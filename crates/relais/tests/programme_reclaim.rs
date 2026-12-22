@@ -3,6 +3,7 @@
 use std::process::Command;
 
 use greenlift_core::test_support::short_temp_dir;
+#[cfg(unix)]
 use serde_json::Value;
 
 const BIN: &str = env!("CARGO_BIN_EXE_relais");

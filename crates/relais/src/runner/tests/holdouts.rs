@@ -96,15 +96,15 @@ fn store_with_links(
         std::fs::write(&file, content).expect("write");
         git(&store, &["add", path]);
     }
+    #[cfg(unix)]
     for (path, target) in links {
         let link = store.join(path);
         std::fs::create_dir_all(link.parent().expect("parent")).expect("dirs");
-        #[cfg(unix)]
         std::os::unix::fs::symlink(target, &link).expect("symlink");
-        #[cfg(not(unix))]
-        panic!("symlink fixtures need unix: {target}");
         git(&store, &["add", path]);
     }
+    #[cfg(not(unix))]
+    assert!(links.is_empty(), "symlink fixtures need unix");
     git(
         &store,
         &[

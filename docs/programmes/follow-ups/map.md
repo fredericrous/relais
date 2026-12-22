@@ -364,6 +364,35 @@ ticket here until it is resolved or moved into a programme of its own.
   the leftovers rule's live check stopped at the brief. The brief assembly shared
   with the drive is filed as f264; the scenario, end-to-end test and
   `recorded_left` as f265.
+- [f217](f217-graph-viewer-key-hints.md) (2026-12-19, closed, #1217): the graph
+  viewer shows a 2-second footer notice when a key cannot act ("all columns fit",
+  "no worked ticket to follow"), with a unit test per case and one for the expiry.
+  The slots viewer keeps its own notice field: the idea is shared, the code is
+  not. Filed from its answer: a real-terminal check as f274, a retroactive
+  plan-review panel on the key-hints plan as f275, and one notice mechanism for
+  both viewers as f276.
+- [f207](f207-drive-removes-ended-worktrees.md) (2026-12-19, closed, #1225): the
+  drive pass removes an ended ticket launch's worktree (`DONE`, `HELD`, no
+  report) in the pass that reads its end, with the transcript and HEAD-age waits
+  waived, and a fold run's worktree (`prog/<slug>/<id>-fold[-<n>]`) once no event
+  run is busy and the fold's ticket is neither running nor claimed; the other f206
+  gates hold, and each removal appends `worktree_removed` to `events.jsonl`. Filed
+  from its answer: `docs/fold-*` and squash-merged folds as f277, three missing
+  tests as f278, `remove_lossless` at 101 lines as f279.
+- [f209](f209-dirty-worktree-at-end-is-held.md) (2026-12-20, closed, #1234): an
+  ended launch's worktree holding only junk (root `AGENTS.md`/`CLAUDE.md`,
+  `.venv`, `__pycache__`, `.watchman-cookie-*`) is cleaned and handed to f207's
+  removal; one with real edits is kept and held as `HELD dirty worktree <path>:
+  <n> files`, with `ticket_held` appended once per session so the notifier pages
+  once, on a page key apart from the day's model-run hold. Filed from its answer:
+  a drive-level test of the once-per-session marker as f285, the `field` closure
+  in `drift_page` as f286, fold-run worktrees not held on dirt as f287.
+- [f132](f132-rerun-ticket-wait-measure-from-pass-log.md) (2026-12-21, closed, #1265): over 6.9 days of capacity lines (654 passes, 377 launches), the ticket wait is median 1.05 h, p90 3.94 h, with no baseline; spawn time is near zero. ADR-0017 stays. The second trigger was read off passes (38% at `free=0`), not hours. Filed from its answer: the yielded and free-zero hours as f294.
+- 2026-12-22, filed from homelab t177 (held on `native_unpriced`): native runs
+  ignore the built-in prices, and the 5.6 models have none
+  ([f295](f295-native-runs-use-built-in-prices.md)); the machine config entries
+  that unblock it now, a person's step
+  ([f296](f296-price-claude-5-6-models.md)).
 
 ## Handoff
 
@@ -453,6 +482,8 @@ continued on the existing `prog/` branches.
     (`git worktree add --detach`) with the test files copied in. Restore it
     and remove it without `--force`.
 - Your steps: none.
+
+2026-12-21: filed f293 (lift the `held:` line on f292, now that blue-factory t98 closed as option A, `afk`). Nothing in Not yet specified or Out of scope changed.
 
 ## Not yet specified
 

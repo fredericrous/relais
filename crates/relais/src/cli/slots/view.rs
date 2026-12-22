@@ -77,6 +77,7 @@ impl Unrecorded {
 /// only what the marks mean.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Surface {
+    #[cfg(any(unix, test))]
     Live,
     Once,
 }
@@ -287,8 +288,11 @@ fn header(context: &Context<'_>, width: usize) -> Vec<Cell> {
 /// Narrower than this the live footer keeps the keys and drops the legend.
 /// Below the legend's own width the keys-only footer is shown, so a cut
 /// never takes `? help` and `q quit` (the legend is ASCII, `len` is its width).
+#[cfg(any(unix, test))]
 const NARROW_FOOTER: usize = LIVE_LEGEND.len();
+#[cfg(any(unix, test))]
 const KEYS_ONLY: &str = "? help  q quit";
+#[cfg(any(unix, test))]
 const LIVE_LEGEND: &str = "[#] held  [ ] free  #n waiting  #- gone  ? help  q quit";
 const ONCE_LEGEND: &str = "[#] held  [ ] free  #n waiting  #- gone";
 
@@ -297,7 +301,9 @@ fn footer(context: &Context<'_>, width: usize) -> Vec<Cell> {
         return line(notice, Style::Bold, width);
     }
     let text = match context.surface {
+        #[cfg(any(unix, test))]
         Surface::Live if width < NARROW_FOOTER => KEYS_ONLY,
+        #[cfg(any(unix, test))]
         Surface::Live => LIVE_LEGEND,
         Surface::Once => ONCE_LEGEND,
     };
@@ -332,6 +338,7 @@ pub(crate) fn frame(
         let more = body.len() - shown;
         body.truncate(shown);
         let hint = match context.surface {
+            #[cfg(any(unix, test))]
             Surface::Live => "enlarge the pane",
             Surface::Once => "--height to see all",
         };
@@ -356,6 +363,7 @@ pub(crate) fn wrapped(text: &str, width: usize, height: usize) -> Vec<Vec<Cell>>
 }
 
 /// The key list that covers the screen while `?` is open.
+#[cfg(unix)]
 pub(crate) fn overlay(size: (usize, usize)) -> Vec<Vec<Cell>> {
     let (width, height) = size;
     let text = [

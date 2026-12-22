@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = ["f206-lossless-worktree-removal-rule"]
 repos = ["relais"]
 +++
@@ -44,3 +44,38 @@ branch is pushed and clean?
 - The pass's output and `events.jsonl` say what it removed.
 
 ## Resolution
+
+gist: the pass removes an ended launch's worktree in the pass that reads its end, and a fold run's worktree once no event run lives, both under the f206 gates.
+
+decided-by: agent (ADR-0080); reopen: set status = "open" in docs/programmes/follow-ups/f207-drive-removes-ended-worktrees.md
+
+When each kind goes:
+
+- **Ticket launch end** (`DONE`, `HELD`, no report): in the same pass. The
+  transcript and HEAD-age gates are waived for a ticket the pass read as ended
+  (its own session wrote them); clean, no process inside, not locked, and HEAD
+  on `origin/<its own branch>` after the fetch still hold. A worktree with a
+  process inside is kept and logged.
+- **Event run end**: the programme's fold worktrees
+  (`prog/<slug>/<id>-fold`, `-fold-<n>`) are candidates once no event run of
+  the programme has a live process, with the same gates, the idle guards
+  waived, and the pushed gate also met by HEAD on `origin/<base>`.
+- **Fold PR merge**: covered by the last point: a merged fold branch pruned
+  from origin has HEAD on base, so the next pass removes it.
+
+Each removal appends `worktree_removed` (`programme`, `branch`, `path`, `at`)
+to `orchestrator/events.jsonl`; the pass output lists it as before.
+
+Tests (`reap/lossless/tests.rs`): an ended ticket with a fresh HEAD is removed
+while the same ticket not ended is kept; an ended one with a process inside or
+an unpushed commit is kept; a pushed fold worktree is kept while an event run
+lives and removed after; an unpushed fold worktree is kept.
+
+Follow-ups for the fold:
+- `docs/fold-*` branches carry no programme slug, so they stay for the hourly
+  sweep: widen the candidate list.
+- a test for the fold merged to base with its remote branch pruned (the code
+  path exists, `on_base`); a squash-merged fold is not on base by sha and stays
+  for the hourly sweep.
+- a drive-level test that the pass appends `worktree_removed`, and one for a
+  `Pending` event run counting as busy (`event_run_busy`).

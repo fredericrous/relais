@@ -47,8 +47,8 @@ and stay unix-only;
 the msrv build on Ubuntu, against the `rust-version` it reads from
 `Cargo.toml`; and `make audit` on Ubuntu, also weekly on a schedule and
 deliberately non-blocking. The release workflow's own audit job *does*
-block, and runs `cargo test` on the tagged commit before publishing
-anything.
+block. The release does not run the suite again: it publishes only once main's CI
+passed and signed the tagged commit on all three platforms.
 
 A green check on a PR means what a green `make check` means on the
 workstation. Locally, `msrv` fails rather than skipping when the pinned
@@ -85,6 +85,8 @@ split wherever a caller has to act differently.
 | 19 | `init --detect` found no verification command and none was typed; nothing was written |
 | 20 | `learn cycle`: another cycle holds the Training lease (its pid and start time are named); nothing was queued and no row was written |
 | 21 | relais's own storage is full and the run could not be recorded (one stderr line names the volume); `relais resume <run>` reconciles from the last durable ledger state |
+| 70 | `relais programme merge-map` only: the git merge driver failed (an unreadable input, a failed `git merge-file`, a failed write); `%A` is untouched and the configured git command falls back to git's text merge. Exit 1 there is a refusal, with conflict markers in `%A` |
+| 75 | `relais wait run` only (ADR-0114): the run is still running at the cap; the last stderr line is `rerun: <command>`. The same command also ends 0 accepted, 10 failed, budget_exhausted or cancelled, 11 needs_review, needs_decision, blocked, interrupted or unreadable, 3 no such run, 130 and 143 on a signal |
 
 `relais programme wait <slug> <id> [--wait SECONDS]` has its own codes (ADR-0114, the wait contract): 0 DONE, 10 HELD, 11 the session ended with no report or its launch became unreadable after a first read, 75 still running at the cap (`--wait`, default 540, at most 570; `rerun: <command>` is the last stderr line), 3 no launch record, 1 launch unreadable, 2 usage, 130 and 143 stopped by a signal (the session keeps running).
 

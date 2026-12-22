@@ -32,6 +32,7 @@ pub(crate) mod status;
 pub(crate) mod stdout;
 pub(crate) mod trust;
 pub(crate) mod tui;
+pub(crate) mod wait;
 
 use std::path::PathBuf;
 
@@ -61,8 +62,9 @@ use self::programme::{
     drive_command as programme_drive_command, follow_command as programme_follow_command,
     follow_resumed_command as programme_follow_resumed_command,
     frontier_command as programme_frontier_command, graph_command as programme_graph_command,
-    ids_command as programme_ids_command, launch_command as programme_launch_command,
-    launches_command as programme_launches_command, list_command as programme_list_command,
+    holders_command as programme_holders_command, ids_command as programme_ids_command,
+    launch_command as programme_launch_command, launches_command as programme_launches_command,
+    list_command as programme_list_command, merge_map_command as programme_merge_map_command,
     new_ticket_command as programme_new_ticket_command, next_command as programme_next_command,
     next_id_command as programme_next_id_command, notify_command as programme_notify_command,
     reap_command as programme_reap_command, rearm_command as programme_rearm_command,
@@ -76,7 +78,7 @@ use self::programme::{
     Caller as ProgrammeNotifyCaller, DriveArgs as ProgrammeDriveArgs, Fetch, Format,
     GraphArgs as ProgrammeGraphArgs, IdsArgs as ProgrammeIdsArgs,
     LaunchArgs as ProgrammeLaunchArgs, LaunchesArgs as ProgrammeLaunchesArgs, Listing,
-    NewTicketArgs as ProgrammeNewTicketArgs, NotifyArgs as ProgrammeNotifyArgs,
+    MergeMapArgs, NewTicketArgs as ProgrammeNewTicketArgs, NotifyArgs as ProgrammeNotifyArgs,
     ReapArgs as ProgrammeReapArgs, RearmArgs as ProgrammeRearmArgs,
     ReclaimArgs as ProgrammeReclaimArgs, RelaunchArgs as ProgrammeRelaunchArgs,
     RenameTicketArgs as ProgrammeRenameTicketArgs, ReplayArgs as ProgrammeReplayArgs,
@@ -235,6 +237,13 @@ pub(crate) enum Command {
     Status { run_id: Option<String> },
     /// Explain one run: route reasons, transitions, costs, decisions
     Explain { run_id: String },
+    /// Wait for something relais owns, under the shared wait contract
+    /// (ADR-0114): ends by itself at its cap and prints the command to run
+    /// again
+    Wait {
+        #[command(subcommand)]
+        cmd: WaitCommand,
+    },
     /// Reconcile interrupted state; never blindly repeats the last
     /// command (SPEC §3). With --retire, also retire the worktree of a
     /// terminal run (SPEC §8): everything tracked that no candidate holds
@@ -421,6 +430,10 @@ pub(crate) enum Command {
         /// Install the relais Claude Code plugin (the run tools, the pane, the `/relais` skill and the agents it dispatches) and the advisory agents and skills
         #[arg(long = "claude")]
         claude: bool,
+        /// Install the programme-map merge driver in this clone's git config
+        /// and its line in the work tree's .gitattributes; preview-first
+        #[arg(long)]
+        git: bool,
         /// Install the launchd job (macOS) that runs `relais programme
         /// watch --all --end-dead --resume` every 60 s: it frees dead ticket
         /// sessions' claims and resumes a dead driver
@@ -606,6 +619,43 @@ pub(crate) enum ProgrammeCommand {
         /// Read origin as of the last fetch instead of fetching it first
         #[arg(long)]
         no_fetch: bool,
+    },
+    /// Git merge driver for programme maps
+    ///
+    /// `relais programme merge-map <O> <A> <B> <P> [<L> <S> <X> <Y>]`, as git
+    /// passes `%O %A %B %P %L %S %X %Y`. Runs git's text merge first and
+    /// keeps a clean result that passes the map checks; otherwise merges
+    /// `## Decisions so far` and `## Handoff` entry by entry, or refuses
+    /// with conflict markers written to `<A>`. Exit codes: 0 merged (`<A>`
+    /// holds the result); 1 refused (`<A>` holds the markers, one reason per
+    /// stderr line); 70 an internal error, with `<A>` untouched. Any other exit
+    /// means the driver failed: the configured git command then runs git's
+    /// text merge.
+    MergeMap {
+        /// Common ancestor (`%O`)
+        #[arg(value_name = "O")]
+        base: PathBuf,
+        /// Current version, rewritten with the result (`%A`)
+        #[arg(value_name = "A")]
+        ours: PathBuf,
+        /// Other branch's version (`%B`)
+        #[arg(value_name = "B")]
+        theirs: PathBuf,
+        /// Path of the merged file in the repository (`%P`)
+        #[arg(value_name = "P")]
+        path: String,
+        /// Conflict marker size (`%L`)
+        #[arg(value_name = "L")]
+        marker_size: Option<usize>,
+        /// Label of the ancestor (`%S`)
+        #[arg(value_name = "S", allow_hyphen_values = true)]
+        base_label: Option<String>,
+        /// Label of the current version (`%X`)
+        #[arg(value_name = "X", allow_hyphen_values = true)]
+        ours_label: Option<String>,
+        /// Label of the other version (`%Y`)
+        #[arg(value_name = "Y", allow_hyphen_values = true)]
+        theirs_label: Option<String>,
     },
     /// The next free ticket id of a map directory
     ///
@@ -1318,6 +1368,16 @@ pub(crate) enum ProgrammeCommand {
         #[arg(long)]
         quiet: bool,
     },
+    /// Read-only: what is held, merged from the selected shared state's own
+    /// list and this node's claim files. A partial view exits 0 and says so
+    /// on stderr. `--json` prints `{"holds", "complete", "partial",
+    /// "skipped"}`; a failure prints `{"error", "exit"}` and exits with the
+    /// same status.
+    Holders {
+        /// Machine-readable output
+        #[arg(long)]
+        json: bool,
+    },
     /// Delete this session's claim on a ticket
     Release {
         /// The programme's slug (or a path ending docs/programmes/<slug>)
@@ -1423,6 +1483,27 @@ pub(crate) enum EvidenceCommand {
         /// it
         #[arg(long = "criterion")]
         criterion: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum WaitCommand {
+    /// Wait for a run to end. Exits 0 accepted, 10 failed, budget_exhausted
+    /// or cancelled, 11 needs_review, needs_decision, blocked or
+    /// interrupted (read the state), 75 still running at the cap (run the
+    /// last `rerun:` line on stderr again), 3 no such run, 1 the ledger
+    /// cannot be read, 2 usage
+    Run {
+        run_id: String,
+        /// Seconds to wait before giving up with 75; 0 reads once; at most
+        /// 570 (the Bash tool ends a call at 600 s: set its timeout to the
+        /// cap plus 30 s)
+        #[arg(long = "wait", value_name = "SECONDS", default_value_t = wait::DEFAULT_CAP_S)]
+        wait: u64,
+        /// One JSON object on stdout: verb, target, state, exit, elapsed_s,
+        /// cap_s, polls, detail, and rerun when pending or stopped
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -2331,6 +2412,9 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
         }
         Command::Status { run_id } => status_command(run_id.as_deref()),
         Command::Explain { run_id } => explain_command(&run_id),
+        Command::Wait {
+            cmd: WaitCommand::Run { run_id, wait, json },
+        } => wait::run_command(&run_id, wait, json),
         Command::Resume {
             run_id,
             retire,
@@ -2470,12 +2554,14 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
         }),
         Command::Install {
             claude,
+            git,
             watcher,
             hooks,
             write,
             user,
         } => install_targets(&InstallArgs {
             claude,
+            git,
             watcher,
             write,
             user,
@@ -2489,6 +2575,7 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
             user,
         } => uninstall_targets(&InstallArgs {
             claude,
+            git: false,
             watcher,
             write,
             user,
@@ -2546,6 +2633,25 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 Format::from_json_flag(json),
                 Fetch::from_no_fetch_flag(no_fetch),
             ),
+            ProgrammeCommand::MergeMap {
+                base,
+                ours,
+                theirs,
+                path,
+                marker_size,
+                base_label,
+                ours_label,
+                theirs_label,
+            } => programme_merge_map_command(&MergeMapArgs {
+                base: &base,
+                ours: &ours,
+                theirs: &theirs,
+                path: &path,
+                marker_size,
+                base_label: base_label.as_deref(),
+                ours_label: ours_label.as_deref(),
+                theirs_label: theirs_label.as_deref(),
+            }),
             ProgrammeCommand::NextId { dir } => programme_next_id_command(&dir),
             ProgrammeCommand::Frontier {
                 dir,
@@ -2865,6 +2971,9 @@ pub(crate) fn dispatch(command: Command) -> Result<CliOutcome, CliError> {
                 quiet,
                 caller: ProgrammeNotifyCaller::Command,
             }),
+            ProgrammeCommand::Holders { json } => {
+                programme_holders_command(Format::from_json_flag(json))
+            }
             ProgrammeCommand::Release {
                 slug,
                 id,

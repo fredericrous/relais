@@ -1,0 +1,390 @@
+//! `relais programme check`, and the fetch and root helpers the read-only commands share.
+
+use crate::cli::outcome::{CliError, CliOutcome};
+use greenlift_programme::programme::analysis;
+use greenlift_programme::programme::ids;
+use greenlift_programme::programme::load::{self, main_checkout, Found, ProgrammeError, Source};
+use serde_json::{json, Value};
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+use super::{print_stdout, programme_error, Fetch, Format};
+
+/// The id checks of `check`: each word-id ticket against its reservation
+/// ref, and with `with_ref` each ticket the branch added against the ref it
+/// was reserved under. Fetches the slug's refs first unless `fetch` says
+/// not to; a fetch that fails leaves them unverified.
+fn id_allocation_warnings(
+    gate: &greenlift_programme::programme::gitgate::Gate,
+    dir: &Path,
+    fetch: Fetch,
+    with_ref: Option<&str>,
+) -> Result<analysis::IdAllocation, CliError> {
+    let located = load::locate(gate, dir).map_err(programme_error)?;
+    let own = load::branch_ticket_ids(&located.checkout, &located.slug).map_err(programme_error)?;
+    let remote = "origin";
+    let fetched = match fetch {
+        Fetch::Origin if ids::remote_exists(&located.checkout, remote) => {
+            match ids::fetch_reservations(&located.checkout, remote, &located.slug) {
+                Ok(()) => analysis::Fetch::Done,
+                Err(cause) => {
+                    eprintln!("relais: warning: cannot fetch the id refs of {remote}: {cause}");
+                    analysis::Fetch::NotDone
+                }
+            }
+        }
+        Fetch::Origin | Fetch::LastFetch => analysis::Fetch::NotDone,
+    };
+    let reservations =
+        ids::read_reservations(&located.checkout, &located.slug).map_err(|cause| {
+            CliError::Operational {
+                operation: "programme check: reading the id refs",
+                cause: cause.into(),
+            }
+        })?;
+    let added = match with_ref {
+        Some(rev) => {
+            let base = load::merge_base(gate, &located.checkout, rev).map_err(programme_error)?;
+            let on_base = load::ticket_stems_at(gate, &located.checkout, &located.slug, &base)
+                .map_err(programme_error)?;
+            let on_ref = load::ticket_stems_at(gate, &located.checkout, &located.slug, rev)
+                .map_err(programme_error)?;
+            Some(
+                own.iter()
+                    .filter(|stem| !on_base.contains(*stem) && !on_ref.contains(*stem))
+                    .cloned()
+                    .collect::<BTreeSet<String>>(),
+            )
+        }
+        None => None,
+    };
+    Ok(analysis::id_allocation(
+        &located.slug,
+        &own,
+        added.as_ref(),
+        &reservations,
+        fetched,
+    ))
+}
+
+// holds-until: 2027-03-01 — this function is split into its read and its report once the fleet-orchestrator tickets settle
+pub(crate) fn check_command(
+    dir: &Path,
+    format: Format,
+    fetch: Fetch,
+    with_ref: Option<&str>,
+) -> Result<CliOutcome, CliError> {
+    let gate = &greenlift_programme::programme::gitgate::Gate::for_open_files();
+    if let Some(rev) = with_ref {
+        if rev.is_empty() || rev.starts_with('-') {
+            return Err(CliError::Usage {
+                detail: format!(
+                    "--with-ref `{rev}`: a ref is not empty and does not start with `-`"
+                ),
+            });
+        }
+    }
+    let found = resolve_dir(gate, dir, fetch)?;
+    let programme = found.load(gate).map_err(programme_error)?;
+    let tag = ref_tag(&found.source);
+    let mut problems = programme.problems();
+    let duplicates = match with_ref {
+        // The programme may be read from origin (the branch's work on it
+        // being older), so the branch's own tickets come from the named
+        // checkout's files, and git runs there, never in `dir`, which may
+        // be absent on disk.
+        Some(rev) => {
+            let located = load::locate(gate, dir).map_err(programme_error)?;
+            let own = load::branch_ticket_ids(&located.checkout, &located.slug)
+                .map_err(programme_error)?;
+            let from_ref =
+                load::added_since_merge_base(gate, &located.checkout, &located.slug, rev)
+                    .map_err(programme_error)?;
+            analysis::duplicate_ids(&own, Some((&from_ref, rev)), dir)
+        }
+        None => {
+            let own: BTreeSet<String> = programme
+                .tickets
+                .keys()
+                .chain(&programme.unreadable)
+                .cloned()
+                .collect();
+            analysis::duplicate_ids(&own, None, dir)
+        }
+    };
+    // Under `--with-ref` the duplicates name the checkout's files, not the
+    // ref's, so they carry no `(<ref>) ` tag.
+    let duplicate_tag = match with_ref {
+        Some(_) => "",
+        None => tag.as_str(),
+    };
+    let print = |found: &[greenlift_programme::programme::model::Problem], tag: &str| {
+        for problem in found {
+            eprintln!(
+                "{}:{}: {tag}{}",
+                dir.join(&problem.file).display(),
+                problem.line,
+                problem.message
+            );
+        }
+    };
+    print(&problems, &tag);
+    print(&duplicates, duplicate_tag);
+    problems.extend(duplicates);
+    if !problems.is_empty() {
+        eprintln!("{} problems", problems.len());
+    }
+    let mut warnings = analysis::warnings(&programme.map, &programme.tickets);
+    // Report-only until the CI job turns the id checks on: they print as
+    // warnings and leave the exit code alone.
+    let allocation = id_allocation_warnings(gate, dir, fetch, with_ref)?;
+    if allocation.unverified {
+        eprintln!(
+            "unverified: id refs not fetched; run git fetch origin '+refs/programmes/ids/*:refs/programmes/ids/*'"
+        );
+    }
+    warnings.extend(allocation.problems);
+    for warning in &warnings {
+        eprintln!(
+            "{}:{}: {tag}warning: {}",
+            dir.join(&warning.file).display(),
+            warning.line,
+            warning.message
+        );
+    }
+    note_missing_attributes(&found.checkout);
+    if format == Format::Json {
+        let rows = |found: &[greenlift_programme::programme::model::Problem]| -> Vec<Value> {
+            found
+                .iter()
+                .map(|p| {
+                    json!({
+                        "path": dir.join(&p.file).display().to_string(),
+                        "line": p.line,
+                        "message": p.message,
+                    })
+                })
+                .collect()
+        };
+        print_stdout(&format!(
+            "{}\n",
+            json!({
+                "problems": rows(&problems),
+                "warnings": rows(&warnings),
+                "source": found.source.label(),
+            })
+        ))?;
+    }
+    Ok(if problems.is_empty() {
+        CliOutcome::Accepted
+    } else {
+        CliOutcome::InvalidInput
+    })
+}
+
+/// The stderr note, once per run, for a repository whose maps have no
+/// `merge=` line in `.gitattributes`. An explicit other `merge=` value (the
+/// `merge=text` opt-out) is a choice and gets no note. Not a problem: the
+/// exit code is the caller's.
+fn note_missing_attributes(checkout: &Path) {
+    use greenlift_programme::programme::merge_driver as driver;
+    // Outside a git work tree a rebase cannot happen: no note.
+    let Some(root) = driver::work_tree_root(checkout) else {
+        return;
+    };
+    if driver::attribute_in(&root) == driver::Attribute::Absent {
+        eprintln!(
+            "relais: note: {} has no `{}` line in .gitattributes, so a rebase conflict on a map is not merged by the programme-map driver; run: {}",
+            root.display(),
+            driver::ATTRIBUTES_LINE,
+            driver::FIX_COMMAND
+        );
+    }
+}
+
+/// The directory `list` searches when `--root` is not given: the parent of
+/// the current repository's main checkout, else the working directory itself.
+pub(crate) fn default_root(
+    gate: &greenlift_programme::programme::gitgate::Gate,
+) -> Result<PathBuf, CliError> {
+    let cwd = std::env::current_dir().map_err(CliError::Cwd)?;
+    Ok(main_checkout(gate, &cwd)
+        .ok()
+        .and_then(|repo| repo.parent().map(Path::to_path_buf))
+        .unwrap_or(cwd))
+}
+
+/// The directories a scan skipped because git ran out of file descriptors,
+/// even alone after the git gate drained: said in one summary on stderr,
+/// not one line each.
+#[derive(Default)]
+pub(super) struct OutOfFiles(Vec<PathBuf>);
+
+impl OutOfFiles {
+    /// Keeps `dir` when `error` is git out of file descriptors; `false`
+    /// for any other error, which the caller reports as before.
+    pub(super) fn took(&mut self, error: &ProgrammeError, dir: &Path) -> bool {
+        let took = error.is_out_of_files();
+        if took {
+            self.0.push(dir.to_path_buf());
+        }
+        took
+    }
+
+    /// [`OutOfFiles::took`] for a load that failed as a [`CliError`]: its
+    /// operational cause is the programme error.
+    pub(super) fn took_cli(&mut self, error: &CliError, dir: &Path) -> bool {
+        match error {
+            CliError::Operational { cause, .. } => cause
+                .downcast_ref::<ProgrammeError>()
+                .is_some_and(|error| self.took(error, dir)),
+            CliError::Home(_)
+            | CliError::Cwd(_)
+            | CliError::Locate(_)
+            | CliError::Read { .. }
+            | CliError::Invalid { .. }
+            | CliError::Usage { .. }
+            | CliError::NoDataset { .. }
+            | CliError::Amend(_)
+            | CliError::AppendPolicy { .. }
+            | CliError::SharedStateAbsent { .. } => false,
+        }
+    }
+
+    pub(super) fn extend(&mut self, dirs: &[PathBuf]) {
+        self.0.extend_from_slice(dirs);
+    }
+
+    fn any(&self) -> bool {
+        !self.0.is_empty()
+    }
+
+    /// The summary, once, when anything was skipped.
+    pub(super) fn report(&self) {
+        if self.any() {
+            eprint!(
+                "{}",
+                greenlift_programme::programme::gitgate::skipped_summary(
+                    &self.0,
+                    greenlift_programme::programme::gitgate::soft_limit()
+                )
+            );
+        }
+    }
+}
+
+/// How many repositories `list` fetches at once.
+const FETCH_PARALLEL: usize = 8;
+
+/// Whether stderr is a terminal: progress lines go only there.
+pub(super) fn stderr_is_terminal() -> bool {
+    use std::io::IsTerminal;
+    std::io::stderr().is_terminal()
+}
+
+/// `f` over `items` on up to [`FETCH_PARALLEL`] threads, the results in
+/// the items' order. Every git call costs a process, so the repositories
+/// under a root are read side by side, as they are fetched.
+pub(super) fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let results: std::sync::Mutex<Vec<(usize, R)>> = std::sync::Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for _ in 0..FETCH_PARALLEL.min(items.len()) {
+            scope.spawn(|| loop {
+                let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(item) = items.get(index) else {
+                    break;
+                };
+                let mapped = f(item);
+                results
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push((index, mapped));
+            });
+        }
+    });
+    let mut results = results
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    results.sort_by_key(|(index, _)| *index);
+    results.into_iter().map(|(_, result)| result).collect()
+}
+
+/// Fetches origin in each of `repos` that has one, up to
+/// [`FETCH_PARALLEL`] at once, and names each failure on stderr, in
+/// repository order, before anything else is printed (SPEC §31). A
+/// failure leaves the last fetch to be read and never changes the exit code.
+pub(super) fn fetch_all(gate: &greenlift_programme::programme::gitgate::Gate, repos: &[PathBuf]) {
+    let with_origin: Vec<&PathBuf> = repos.iter().filter(|r| load::has_origin(gate, r)).collect();
+    if with_origin.is_empty() {
+        return;
+    }
+    if stderr_is_terminal() {
+        let what = match with_origin.as_slice() {
+            [one] => one.file_name().map_or_else(
+                || one.display().to_string(),
+                |n| n.to_string_lossy().into_owned(),
+            ),
+            many => format!("{} repositories", many.len()),
+        };
+        eprintln!("relais: fetching {what} (--no-fetch skips)");
+    }
+    let failures: Vec<(usize, load::FetchFailure)> = par_map(&with_origin, |repo| {
+        load::fetch_origin(gate, repo, load::FETCH_BACKSTOP)
+    })
+    .into_iter()
+    .enumerate()
+    .filter_map(|(index, fetched)| fetched.err().map(|failure| (index, failure)))
+    .collect();
+    let mut out_of_files = 0;
+    for (index, failure) in &failures {
+        if failure.is_out_of_files() {
+            out_of_files += 1;
+            continue;
+        }
+        eprintln!(
+            "relais: {}: fetch failed ({failure}); reading the last fetch",
+            with_origin[*index].display()
+        );
+    }
+    // Out of file descriptors is one cause for them all: one line.
+    if out_of_files > 0 {
+        eprintln!(
+            "relais: {out_of_files} of {} fetches failed: too many open files \
+             (raise ulimit -n); reading the last fetch",
+            with_origin.len()
+        );
+    }
+    if !failures.is_empty() {
+        eprintln!("relais: run with --no-fetch to skip fetching");
+    }
+}
+
+/// Locates `dir`, fetches its repository unless told not to, resolves
+/// where to read it from (SPEC §31) and names on stderr what the
+/// resolution set aside or skipped.
+pub(super) fn resolve_dir(
+    gate: &greenlift_programme::programme::gitgate::Gate,
+    dir: &Path,
+    fetch: Fetch,
+) -> Result<Found, CliError> {
+    let located = load::locate(gate, dir).map_err(programme_error)?;
+    match fetch {
+        Fetch::Origin => fetch_all(gate, std::slice::from_ref(&located.repo)),
+        Fetch::LastFetch => {}
+    }
+    let resolved = load::resolve(gate, &located).map_err(programme_error)?;
+    for note in &resolved.notes {
+        eprintln!("relais: {note}");
+    }
+    Ok(resolved.found)
+}
+
+/// `(<ref>) ` before a message whose line numbers are the ref's, not the
+/// files on disk; nothing when the files were read.
+fn ref_tag(source: &Source) -> String {
+    match source {
+        Source::WorkingTree => String::new(),
+        Source::Ref(rev) => format!("({rev}) "),
+    }
+}

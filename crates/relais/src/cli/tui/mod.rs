@@ -9,4 +9,5 @@ pub(crate) mod rows;
 pub(crate) mod shell;
 
 pub(crate) use env::{dimension, glyph_set, interactive_terminal, measured_terminal_size};
+#[cfg(unix)]
 pub(crate) use rows::{Key, Palette};

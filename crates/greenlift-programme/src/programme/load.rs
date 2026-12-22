@@ -17,6 +17,7 @@ use super::analysis;
 use super::claim;
 use super::model::{MapDoc, Problem, Status, Ticket, MAP_FILE};
 use super::parse::{parse_map, parse_ticket};
+use super::sections::prose_lines;
 
 /// Why a programme could not be read at all.
 #[derive(Debug)]
@@ -2172,26 +2173,10 @@ fn lock_files(gate: &Gate, repo: &Path) -> Vec<PathBuf> {
 
 /// Whether a map has a `## Handoff` heading outside a fenced code block.
 pub fn has_handoff(map_text: &str) -> bool {
-    let mut fence: Option<(char, usize)> = None;
-    for line in map_text.lines() {
-        let trimmed = line.trim_start();
-        let marker = trimmed.chars().next().filter(|c| *c == '`' || *c == '~');
-        if let Some(marker) = marker {
-            let run = trimmed.chars().take_while(|c| *c == marker).count();
-            if run >= 3 && line.len() - trimmed.len() <= 3 {
-                match fence {
-                    None => fence = Some((marker, run)),
-                    Some((open, width)) if open == marker && run >= width => fence = None,
-                    Some(_) => {}
-                }
-                continue;
-            }
-        }
-        if fence.is_none() && line.trim_end() == "## Handoff" {
-            return true;
-        }
-    }
-    false
+    let lines: Vec<&str> = map_text.lines().collect();
+    prose_lines(&lines, 0)
+        .into_iter()
+        .any(|(_, line)| line.trim_end() == "## Handoff")
 }
 
 #[cfg(test)]

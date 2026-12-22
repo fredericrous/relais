@@ -64,31 +64,94 @@ fn io_error(cause: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> CliEr
     }
 }
 
+/// Why the launches probe gave no answer. Its kept entries carry the gate.
+enum ProbeFailure {
+    /// The probe ran out of wall time; its stderr tail is kept for the line.
+    TimedOut(String),
+    Failed(CliError),
+}
+
+impl ProbeFailure {
+    fn gate(&self) -> &'static str {
+        match self {
+            Self::TimedOut(_) => "launches timed out",
+            Self::Failed(_) => "launches probe failed",
+        }
+    }
+
+    /// The stderr line the reap prints for this map.
+    fn line(&self, slug: &str) -> String {
+        match self {
+            Self::TimedOut(stderr) if stderr.is_empty() => format!("launches {slug} timed out"),
+            Self::TimedOut(stderr) => format!("launches {slug} timed out: {stderr}"),
+            Self::Failed(error) => error.to_string(),
+        }
+    }
+}
+
+/// What a map whose launches probe gave no answer reports (t50): each closed
+/// ticket's worktree kept with the probe's gate, and the stderr lines that say
+/// why. Removes nothing. A listing that fails says the list is incomplete.
+fn skipped_map(
+    runner: &dyn reap::Runner,
+    repo_dir: &Path,
+    slug: &str,
+    closed: &BTreeSet<String>,
+    probe: &ProbeFailure,
+) -> (Vec<reap::Entry>, Vec<String>) {
+    let mut lines = vec![format!("relais: reap {slug}: {}", probe.line(slug))];
+    let kept = match reap::kept_unprobed(runner, repo_dir, slug, closed, probe.gate()) {
+        Ok(kept) => kept,
+        Err(cause) => {
+            lines.push(format!(
+                "relais: reap {slug}: could not list its worktrees to report them: {cause}"
+            ));
+            Vec::new()
+        }
+    };
+    (kept, lines)
+}
+
+/// The tickets with a session at work, from how `programme launches --json`
+/// ended. Pure, so each ending is testable without a process.
+fn read_launches(
+    slug: &str,
+    ended: greenlift_core::procs::Ended,
+    stdout: &str,
+    stderr: &str,
+) -> Result<BTreeSet<String>, ProbeFailure> {
+    if ended == greenlift_core::procs::Ended::TimedOut {
+        return Err(ProbeFailure::TimedOut(stderr.trim().to_string()));
+    }
+    if !ended.succeeded() {
+        return Err(ProbeFailure::Failed(io_error(format!(
+            "launches {slug} {}: {}",
+            ended.describe(),
+            stderr.trim()
+        ))));
+    }
+    let rows: Vec<greenlift_programme::programme::drive::LaunchRow> =
+        serde_json::from_str(stdout).map_err(|e| ProbeFailure::Failed(io_error(e)))?;
+    Ok(rows
+        .into_iter()
+        .filter(|row| !row.over())
+        .map(|row| row.ticket)
+        .collect())
+}
+
 /// Tickets with a session at work, from `programme launches --json`, run as
 /// this binary does for the drive's pass.
-fn running(slug: &str, dir: &Path) -> Result<BTreeSet<String>, CliError> {
-    let mut command = std::process::Command::new(std::env::current_exe().map_err(io_error)?);
+fn running(slug: &str, dir: &Path) -> Result<BTreeSet<String>, ProbeFailure> {
+    let exe = std::env::current_exe().map_err(|e| ProbeFailure::Failed(io_error(e)))?;
+    let mut command = std::process::Command::new(exe);
     command
         .args(["programme", "launches", slug, "--dir"])
         .arg(dir)
         .args(["--json", "--no-fetch"])
         .stdin(std::process::Stdio::null());
     let ended = greenlift_core::procs::run_with_timeout(command, LAUNCHES_WALL, None, None)
-        .map_err(|cause| io_error(format!("{cause:?}")))?;
-    if !ended.ended.succeeded() {
-        return Err(io_error(format!(
-            "launches {slug} {}: {}",
-            ended.ended.describe(),
-            ended.stderr.trim()
-        )));
-    }
-    let rows: Vec<greenlift_programme::programme::drive::LaunchRow> =
-        serde_json::from_str(&ended.stdout).map_err(io_error)?;
-    Ok(rows
-        .into_iter()
-        .filter(|row| !row.over())
-        .map(|row| row.ticket)
-        .collect())
+        .map_err(|cause| ProbeFailure::Failed(io_error(format!("{cause:?}"))))?;
+    read_launches(slug, ended.ended, &ended.stdout, &ended.stderr)
 }
 
 /// The `reap` subcommand: a bad `RELAIS_DISK_FLOOR_GIB` is a usage error.
@@ -102,6 +165,14 @@ pub(crate) fn reap_command(args: &ReapArgs<'_>) -> Result<CliOutcome, CliError> 
 /// The reap itself, for the subcommand and the tick (which tolerates a bad
 /// floor: it must keep guarding the disk).
 pub(super) fn reap_with(args: &ReapArgs<'_>) -> Result<CliOutcome, CliError> {
+    let (outcome, all) = reap_collect(args)?;
+    print_report(&all, args.format)?;
+    Ok(outcome)
+}
+
+/// The reap without printing: its outcome and what it did, for a caller that
+/// sends the report elsewhere (the tick's `reap.log`).
+pub(super) fn reap_collect(args: &ReapArgs<'_>) -> Result<(CliOutcome, Reaped), CliError> {
     let gate = &greenlift_programme::programme::gitgate::Gate::for_open_files();
     let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
     let mut maps: Vec<(String, PathBuf)> = Vec::new();
@@ -157,8 +228,13 @@ pub(super) fn reap_with(args: &ReapArgs<'_>) -> Result<CliOutcome, CliError> {
         }
         let at_work = match running(&slug, &dir) {
             Ok(rows) => rows,
-            Err(error) => {
-                eprintln!("relais: reap {slug}: {error}");
+            Err(probe) => {
+                let (kept, lines) =
+                    skipped_map(&reap::Real, &programme.repo_dir, &slug, &closed, &probe);
+                for line in lines {
+                    eprintln!("{line}");
+                }
+                all.entries.extend(kept);
                 failed = true;
                 continue;
             }
@@ -181,12 +257,93 @@ pub(super) fn reap_with(args: &ReapArgs<'_>) -> Result<CliOutcome, CliError> {
         }
         all.entries.extend(one.entries);
     }
-    print_report(&all, args.format)?;
-    Ok(if failed || all.troubled() {
+    let outcome = if failed || all.troubled() {
         CliOutcome::OperationalFailure
     } else {
         CliOutcome::Accepted
-    })
+    };
+    Ok((outcome, all))
+}
+
+/// The log is cut at this size: the whole file moves to `reap.log.1`.
+const LOG_LIMIT: u64 = 256 * 1024;
+
+/// The text report of a reap: one block per worktree, then the summary.
+fn render_text(all: &Reaped) -> String {
+    let mut out = String::new();
+    for entry in &all.entries {
+        for line in entry.lines() {
+            out.push_str(&line);
+            out.push('\n');
+        }
+    }
+    out.push_str(&all.summary());
+    out.push('\n');
+    out
+}
+
+/// The tick's reap log: `<state>/orchestrator/reap.log`.
+pub(super) fn log_path(state_dir: &Path) -> PathBuf {
+    greenlift_programme::programme::orchestrator::dir(state_dir).join("reap.log")
+}
+
+/// t49: the tick's step after a reap. Its stdout is /dev/null under launchd,
+/// so the report goes to [`log_path`], headed by its time and exit status.
+/// An empty clean pass appends nothing; a reap that failed appends one line.
+/// A failed append is one stderr line naming the path, never a tick failure.
+pub(super) fn log_reap(
+    state_dir: &Path,
+    now: chrono::DateTime<chrono::Utc>,
+    reaped: &Result<(CliOutcome, Reaped), CliError>,
+) {
+    let stamp = now.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let record = match reaped {
+        Ok((outcome, all)) => {
+            let exit = crate::cli::outcome::exit_code(outcome);
+            if exit != 0 {
+                eprintln!("relais: reap --all ended with exit {exit}");
+            }
+            if all.entries.is_empty() && matches!(outcome, CliOutcome::Accepted) {
+                return;
+            }
+            format!("== {stamp} reap --all (exit {exit})\n{}", render_text(all))
+        }
+        Err(error) => {
+            eprintln!("relais: reap --all failed: {error}");
+            format!("== {stamp} reap --all failed: {error}\n")
+        }
+    };
+    if let Err(error) = append_record(state_dir, &record) {
+        eprintln!(
+            "relais: reap.log write or rotation failed at {}: {error}",
+            log_path(state_dir).display()
+        );
+    }
+}
+
+/// Appends `record` in one write, so two writers do not interleave. Once the
+/// log holds [`LOG_LIMIT`] bytes it first moves to `reap.log.1`; a rotation
+/// that fails is reported after the append, which still happens.
+fn append_record(state_dir: &Path, record: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    greenlift_programme::programme::orchestrator::ensure_dir(state_dir)?;
+    let log = log_path(state_dir);
+    // holds-until: the tick is the only writer (once an hour) - take a lock
+    // around the rotation and the append when a second writer is added.
+    let rotated = if std::fs::metadata(&log).is_ok_and(|meta| meta.len() >= LOG_LIMIT) {
+        match std::fs::rename(&log, log.with_file_name("reap.log.1")) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        }
+    } else {
+        Ok(())
+    };
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log)?
+        .write_all(record.as_bytes())?;
+    rotated
 }
 
 /// f200: a removed worktree's size is the repository's footprint.
@@ -231,17 +388,258 @@ fn print_report(all: &Reaped, format: Format) -> Result<(), CliError> {
             ))?;
         }
         Format::Text => {
-            let mut out = String::new();
-            for entry in &all.entries {
-                for line in entry.lines() {
-                    out.push_str(&line);
-                    out.push('\n');
-                }
-            }
-            out.push_str(&all.summary());
-            out.push('\n');
+            let out = render_text(all);
             print_stdout(&out)?;
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+    use std::path::Path;
+    use std::time::Duration;
+
+    use greenlift_core::procs::Ended;
+    use greenlift_programme::programme::reap::{Entry, Out, Runner, Verdict};
+
+    fn scratch(name: &str) -> PathBuf {
+        let path =
+            std::env::temp_dir().join(format!("relais-reap-log-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path); // a fresh scratch: absence is fine
+        std::fs::create_dir_all(&path).expect("scratch");
+        path
+    }
+
+    fn report(why: &str) -> Reaped {
+        let mut all = Reaped::default();
+        all.entries.push(Entry {
+            branch: "prog/x/t01".into(),
+            path: PathBuf::from("/w/t01"),
+            verdict: Verdict::Kept(why.into()),
+        });
+        all
+    }
+
+    #[test]
+    fn the_log_names_a_kept_worktree_and_its_gate() {
+        let dir = scratch("names");
+        let now = chrono::DateTime::parse_from_rfc3339("2026-12-19T10:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        log_reap(
+            &dir,
+            now,
+            &Ok((CliOutcome::Accepted, report("not on origin/main"))),
+        );
+        log_reap(&dir, now, &Ok((CliOutcome::Accepted, report("dirty"))));
+        let text = std::fs::read_to_string(log_path(&dir)).unwrap();
+        assert_eq!(
+            text.matches("== 2026-12-19T10:00:00Z reap --all (exit 0)")
+                .count(),
+            2,
+            "each append has its own header"
+        );
+        assert!(!text.contains('\u{1b}'), "the log holds no ANSI escape");
+        assert!(text.contains("kept prog/x/t01: not on origin/main"));
+        assert!(text.contains("kept prog/x/t01: dirty"));
+        assert!(text.contains("reap: 0 removed"));
+    }
+
+    #[test]
+    fn a_full_log_rotates_to_one_older_file() {
+        let dir = scratch("rotate");
+        let orch = greenlift_programme::programme::orchestrator::ensure_dir(&dir).unwrap();
+        std::fs::write(orch.join("reap.log"), vec![b'#'; LOG_LIMIT as usize]).unwrap();
+        log_reap(
+            &dir,
+            chrono::Utc::now(),
+            &Ok((CliOutcome::Accepted, report("dirty"))),
+        );
+        let fresh = std::fs::read_to_string(orch.join("reap.log")).unwrap();
+        assert!(fresh.starts_with("== "), "a new log starts after the cut");
+        let old = std::fs::read(orch.join("reap.log.1")).unwrap();
+        assert_eq!(
+            old,
+            vec![b'#'; LOG_LIMIT as usize],
+            "the old bytes moved whole"
+        );
+        assert!(
+            !fresh.contains('#'),
+            "the new log holds only the new report"
+        );
+    }
+
+    #[test]
+    fn an_empty_clean_pass_appends_nothing_and_a_failure_is_one_line() {
+        let dir = scratch("empty");
+        let now = chrono::Utc::now();
+        log_reap(&dir, now, &Ok((CliOutcome::Accepted, Reaped::default())));
+        assert!(!log_path(&dir).exists());
+        let failed = Err(CliError::Usage {
+            detail: "no root".into(),
+        });
+        log_reap(&dir, now, &failed);
+        let text = std::fs::read_to_string(log_path(&dir)).unwrap();
+        assert!(text.contains("reap --all failed: "), "{text}");
+        assert!(text.contains("no root"), "{text}");
+    }
+
+    #[test]
+    fn a_troubled_pass_logs_its_exit_status() {
+        let dir = scratch("troubled");
+        let troubled_pass = Ok((CliOutcome::OperationalFailure, report("UNKNOWN probe")));
+        log_reap(&dir, chrono::Utc::now(), &troubled_pass);
+        let text = std::fs::read_to_string(log_path(&dir)).unwrap();
+        assert!(text.contains("reap --all (exit 1)"), "{text}");
+    }
+
+    #[test]
+    fn an_unwritable_state_dir_is_an_error_not_a_panic() {
+        let dir = scratch("unwritable");
+        std::fs::write(
+            dir.join("orchestrator"),
+            b"a file where the directory belongs",
+        )
+        .unwrap();
+        assert!(append_record(&dir, "x\n").is_err());
+    }
+
+    #[test]
+    fn a_failed_rotation_still_appends() {
+        let dir = scratch("norotate");
+        let orch = greenlift_programme::programme::orchestrator::ensure_dir(&dir).unwrap();
+        std::fs::write(orch.join("reap.log"), vec![b'#'; LOG_LIMIT as usize]).unwrap();
+        std::fs::create_dir(orch.join("reap.log.1")).unwrap();
+        std::fs::write(orch.join("reap.log.1").join("keep"), b"x").unwrap();
+        assert!(
+            append_record(&dir, "new\n").is_err(),
+            "the rotation fault is reported"
+        );
+        let text = std::fs::read_to_string(orch.join("reap.log")).unwrap();
+        assert!(text.ends_with("new\n"), "the record was appended anyway");
+    }
+
+    use super::{read_launches, skipped_map, ProbeFailure};
+
+    /// Answers every `git` call with one fixed result: an exit code and its
+    /// stdout, or a spawn failure.
+    struct Git(Result<(i32, String), String>);
+
+    impl Runner for Git {
+        fn run(
+            &self,
+            _program: &str,
+            _args: &[&str],
+            _cwd: &Path,
+            _wall: Duration,
+        ) -> Result<Out, String> {
+            self.0.clone().map(|(code, stdout)| Out {
+                code,
+                stdout,
+                stderr: String::new(),
+            })
+        }
+    }
+
+    fn listing(stdout: &str) -> Git {
+        Git(Ok((0, stdout.to_string())))
+    }
+
+    const WORKTREES: &str = "worktree /tmp/main\nHEAD aaa\nbranch refs/heads/main\n\n\
+        worktree /tmp/wt1\nHEAD aaa\nbranch refs/heads/prog/p/t1\n\n\
+        worktree /tmp/wt2\nHEAD aaa\nbranch refs/heads/prog/p/t2\n\n";
+
+    fn closed(ids: &[&str]) -> BTreeSet<String> {
+        ids.iter().map(|id| id.to_string()).collect()
+    }
+
+    #[test]
+    fn a_timed_out_map_keeps_its_closed_worktrees_and_says_why() {
+        let (kept, lines) = skipped_map(
+            &listing(WORKTREES),
+            Path::new("/tmp/main"),
+            "p",
+            &closed(&["t1"]),
+            &ProbeFailure::TimedOut(String::new()),
+        );
+        assert_eq!(
+            kept,
+            vec![Entry {
+                branch: "prog/p/t1".into(),
+                path: "/tmp/wt1".into(),
+                verdict: Verdict::Kept("launches timed out".into()),
+            }]
+        );
+        assert_eq!(lines, vec!["relais: reap p: launches p timed out"]);
+    }
+
+    #[test]
+    fn a_failed_listing_says_the_list_is_incomplete() {
+        let runner = Git(Err("git worktree list: killed".into()));
+        let (kept, lines) = skipped_map(
+            &runner,
+            Path::new("/tmp/main"),
+            "p",
+            &closed(&["t1"]),
+            &ProbeFailure::TimedOut(String::new()),
+        );
+        assert!(kept.is_empty());
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(
+            lines[1].contains("could not list its worktrees") && lines[1].contains("killed"),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_non_zero_listing_is_reported_with_its_exit() {
+        let runner = Git(Ok((128, String::new())));
+        let (kept, lines) = skipped_map(
+            &runner,
+            Path::new("/tmp/main"),
+            "p",
+            &closed(&["t1"]),
+            &ProbeFailure::Failed(super::io_error("launches p exit 1")),
+        );
+        assert!(kept.is_empty());
+        assert!(lines[1].contains("git worktree list exit 128"), "{lines:?}");
+    }
+
+    #[test]
+    fn a_timeout_is_the_timed_out_gate_with_its_stderr_tail() {
+        let failure = read_launches("p", Ended::TimedOut, "", " slow \n").unwrap_err();
+        assert_eq!(failure.gate(), "launches timed out");
+        assert_eq!(failure.line("p"), "launches p timed out: slow");
+    }
+
+    #[test]
+    fn a_timeout_without_stderr_has_no_trailing_colon() {
+        let failure = read_launches("p", Ended::TimedOut, "", "").unwrap_err();
+        assert_eq!(failure.line("p"), "launches p timed out");
+    }
+
+    #[test]
+    fn a_non_zero_exit_is_the_probe_failed_gate_not_a_timeout() {
+        let failure = read_launches("p", Ended::Exited(1), "", "boom").unwrap_err();
+        assert!(matches!(failure, ProbeFailure::Failed(_)));
+        assert_eq!(failure.gate(), "launches probe failed");
+        assert!(failure.line("p").contains("boom"));
+    }
+
+    #[test]
+    fn an_unparsable_answer_is_the_probe_failed_gate() {
+        let failure = read_launches("p", Ended::Exited(0), "not json", "").unwrap_err();
+        assert_eq!(failure.gate(), "launches probe failed");
+    }
+
+    #[test]
+    fn an_empty_answer_is_no_ticket_at_work() {
+        let Ok(at_work) = read_launches("p", Ended::Exited(0), "[]", "") else {
+            panic!("an empty answer must read as no ticket at work");
+        };
+        assert!(at_work.is_empty());
+    }
 }

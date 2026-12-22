@@ -43,9 +43,9 @@ pub use greenlift_policy::policy::SharedStateSelection as Selection;
 pub use local::LocalState;
 pub use node::{TicketClaim, TicketGrant};
 pub use types::{
-    DecisionGrant, IntentAnswer, LeaseToken, Mode, Pointer, Principal, PrincipalKind,
-    PublishReceipt, PublishRow, Reservation, ResourceId, SettingsEdit, SettingsWhen, SettingsWrite,
-    Settlement, Slice, Swap, TicketAnswer, TicketRequest, DECISION_GRANT_TTL_SECS,
+    DecisionGrant, Hold, HoldKind, Holds, IntentAnswer, LeaseToken, Mode, Pointer, Principal,
+    PrincipalKind, PublishReceipt, PublishRow, Reservation, ResourceId, SettingsEdit, SettingsWhen,
+    SettingsWrite, Settlement, Slice, Swap, TicketAnswer, TicketRequest, DECISION_GRANT_TTL_SECS,
 };
 
 use greenlift_core::ids::RunId;
@@ -58,6 +58,10 @@ use greenlift_policy::policy::MachineSettings;
 /// (`docs/shared-state.md`, Where to look).
 pub(crate) const PRIMARY_UNREAD: &str =
     "`relais counter` shows this node's side; no relais command reads the primary itself";
+
+/// The reason `SharedState::holds` refuses by default; a caller tells
+/// "this implementation cannot list holds" from any other refusal by it.
+pub const HOLDS_UNSUPPORTED: &str = "listing holds is not supported by this shared state";
 
 /// The bounds of a [`SharedState::spent_between`] read as a range of unix seconds:
 /// `Refused` for a malformed bound or `from > to`, so every implementation
@@ -248,6 +252,15 @@ pub trait SharedState: Send + Sync {
 
     /// Whether the node talks to its primary.
     fn mode(&self) -> Mode;
+
+    /// The live holds (seats, tickets and, where kept, intents), read-only.
+    /// Released or expired holds are absent. The default refuses with
+    /// [`HOLDS_UNSUPPORTED`].
+    fn holds(&self) -> Result<Holds, SharedStateError> {
+        Err(SharedStateError::Refused {
+            reason: HOLDS_UNSUPPORTED.into(),
+        })
+    }
 }
 
 /// Builds the closed client. A private build passes one to

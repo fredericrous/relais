@@ -8,9 +8,41 @@ missing here.
 
 ## Unreleased
 
+## v0.115.0
+
 An event run the tick starts for a ticket can now relaunch that ticket: `relais programme claim` and `launch` accept the run's `RELAIS_DRIVE_GRANT=<slug>/<id>` on a map the tick drives, for that one ticket. A ticket session never inherits it, and the pause and live-claim refusals still apply.
 
 The tick's free-space floor now defaults to 15 GiB, down from 20 GiB: on a 466 GB disk the 20 GiB floor kept every programme idle at 19–20 GiB free. `RELAIS_DISK_FLOOR_GIB` still overrides it.
+
+A hand `relais programme claim` or `launch` on an `approved` or `standing` map now exits 8 and starts nothing, because the tick drives those maps (`relais: refused: ... is driven by the tick`). To drive one by hand, run `relais programme drive <slug>`, which takes the same lock as the tick. Setting `pause` in the map's `map.md` stops the tick, but a paused map also refuses a hand `claim` of a new ticket, so `pause` alone does not open a hand claim. A ticket session refreshing its own live claim is not refused.
+
+The programme drive sorts every leftover itself: ticket sessions do the steps their plan names and report the rest under `leftovers:`, folds file, decide or hold it as hitl tickets and end with a `left:` line, and a fold without one is recorded as `left_missing`.
+
+`relais programme relaunch <slug> <id> [--dir <d>] [--session <id>]` claims a held ticket for the calling session and launches it detached, in one command. It never steals: when the ticket is not open, or another live session holds it, nothing starts and the facts print as one JSON line (exit 3). The `HELD` event brief and the programme skill name it instead of the claim-then-launch pair.
+
+Each session state line now carries the session's name, and `relais find-session <name> [--json]` finds a session by it, an ended one included (tab-separated name, session id, state and, for an ended session, its end time; exit 10 on no match). A session that ended before this release carries no name and is not found.
+
+`relais programme graph` names each ticket by its numbered segment, so ids that share a prefix (`an-t71-…`) show as `t71` instead of `an` on every node and every `◂` mark. A node with more than two undrawn blockers names two and counts the rest (`◂t110,t111+4`), which leaves room for its name.
+
+New `relais slots`: a read-only viewer of the host slot holders and the queue behind them, one block per pool (a bar of boxes, a line per holder with its age, the waiting jobs numbered). On a terminal at both ends it runs full-screen and refreshes every second (`?` lists the keys, `q` quits); otherwise, or with `--once`, it prints one plain frame. The terminal shell of `relais programme graph` is now shared (`cli/tui`), and its output is unchanged.
+
+`relais programme graph` draws the live part of a big programme at a glance. In the full-screen viewer, closed tickets two or more hops from any open ticket fold into one row per column (`✓31 t06‥t133`, the first and last id, not a range) and are drawn fainter; `c` unfolds and folds them back. The line under the graph now counts what each side hides by state (`‹ 12 cols ●1 ◆3 ◐2 ✓74`, ASCII `<< >>`), and a minimap row brackets the window among all columns. `--once` still prints every ticket.
+
+The tick now keeps `relais slots` open in herdr's `orchestrator` space, tab `slots`: it makes the space, tab and pane when they are missing and starts the viewer in the pane, never touching a tab or pane of that space it did not make. A closed viewer is made again on the next tick; one that exits before the next tick is made again at most once per 5 ticks. `RELAIS_HERDR=off` turns it off, and the tick's herdr cleanup now leaves the `orchestrator` space alone.
+
+The built-in price list prices `claude-fable-5-2` ($8 input, $40 output, $0.20 cache read, $10 and $16 cache writes per million tokens; fast mode $16 / $80), so `relais report` no longer leaves its spend out of the session-routing and orchestration figures as an unpriced model. The list's version label becomes `relais built-in 2026-12-18`; a `machine.toml` entry for the model still wins.
+
+`relais programme wait` keeps the wait contract (ADR-0114). It gives up after `--wait SECONDS` (default 540, at most 570) instead of 8 hours, and then exits 75 with `rerun: relais programme wait <slug> <id> ...` as the last stderr line; SIGINT and SIGTERM print the same line and exit 130 and 143, and the session keeps running. Exits change: HELD is 10 (was 0), a session that ended with no report is 11 (was 4), no launch record is 3 (was 10). **Breaking for scripts:** `--json` now prints the contract's object (`verb`, `target`, `state`, `exit`, `elapsed_s`, `cap_s`, `polls`, `detail`, `rerun`); `exit` is the verb's exit, and the old keys (`ticket`, `session`, `report`, `result`, and the session's status as `session_exit`) moved under `detail`. It still polls every 200 ms, a stated exception since it reads a local file. The ticket-session brief now says `Bash timeout set to 600000 ms`.
+
+`relais doctor` has a `tick` line: it warns, with the age and the restart command, when no tick has run for 5 minutes while a map is being driven. `relais programme tick` now touches its heartbeat when it starts and when it returns, so a hung or killed tick reads stale.
+
+The typed rollback note now says how many of its counted runs were budget
+stops the arm caused, so a recipe that fails its checks reads apart from one
+that runs out of budget.
+
+The programme drive no longer launches tickets onto a red main. Before it starts a ticket, a pass reads the last completed CI runs on the default branch of each repository the ticket touches, through `gh`, and judges each job rather than the run's conclusion. A job is red when it failed on two consecutive runs or on a re-run attempt. A cancelled, skipped or never-started job (the macOS runner that is never acquired) does not count. While main is red, the pass starts only tickets marked `repairs_main = true`. It says `main red since <sha9>: <jobs>` once per change, files one repair ticket, reusing an open ticket or PR that already names the job, and lifts by itself on green. Events held with `HELD wait: main red` run again on the first green pass. CI that cannot be read fails open with one warning. `RELAIS_MAIN_RED_GUARD=off`, or `[drive] main_red_guard = false` in `machine.toml`, turns the guard off. An older relais rejects a `machine.toml` that holds `[drive]`, so upgrade before adding it. The new `relais programme next-id --dir <map dir>` prints the next free ticket id, counted over main and the ticket files of open PRs, and `relais programme list` shows main's red state from the cache.
+
+`relais wait run <id> [--wait SECONDS] [--json]` waits for a relais run under the shared wait contract (ADR-0114): it reads the run's state on a 5 s to 30 s jittered schedule and ends by itself at the cap (default 540 s, at most 570). Exits: 0 accepted or accepted_by_person; 10 failed, budget_exhausted or cancelled; 11 needs_review, needs_decision, blocked or interrupted (the state says which; a person or `relais resume` acts), or five failed reads in a row after one worked; 75 still running at the cap, with `rerun: <command>` as the last stderr line; 3 no such run; 1 the ledger was never readable; 2 usage; 130 and 143 on SIGINT and SIGTERM, which stop the waiting and never the run. Replaces `relais status <id>` in a sleep loop. `programme wait` keeps its name: it waits on a launch session, not a run.
 
 ## v0.114.0
 

@@ -139,7 +139,7 @@ struct Spent {
     work_started: Option<Mark>,
     admission_waited: i64,
     /// Host-slot wait past `admission_wait`, while the line moved (ADR-0015):
-    /// inside the total, outside `admission_waited`, so it never exhausts.
+    /// outside `admission_waited`, so it never exhausts; it extends the total.
     admission_overrun: i64,
     disk_waited: i64,
     /// Waits charged since `work_started`: excluded from the work budget.
@@ -318,7 +318,7 @@ impl Budgets {
 
     /// Start timing a host-slot wait whose end is a stalled line, not the
     /// spent admission budget (ADR-0015): time past `admission_wait` is the
-    /// overrun, charged to the total only.
+    /// overrun, which extends the total.
     pub fn moving_wait(&self) -> Wait {
         Wait {
             budgets: self.clone(),
@@ -328,17 +328,22 @@ impl Budgets {
         }
     }
 
-    /// Host-slot wait past `admission_wait`, charged to the total only.
+    /// Host-slot wait past `admission_wait`; it extends the total.
     pub fn overrun(&self) -> Duration {
         from_millis(self.lock().admission_overrun)
     }
 
-    /// What remains of the total.
+    /// What remains of the total. A host-slot wait past `admission_wait`
+    /// while its line moves (the overrun) extends the total instead of
+    /// using it (ADR-0015, amended 2026-12-19).
+    /// The overrun is accrued at each tick of the wait and on drop, so a read
+    /// between ticks sees it at most one poll late (too small, never too large).
     pub fn total_remaining(&self) -> Duration {
         let now = self.now();
         let spent = self.lock();
         self.limits
             .total
+            .saturating_add(from_millis(spent.admission_overrun))
             .saturating_sub(from_millis(now - spent.run_started))
     }
 
@@ -1140,19 +1145,69 @@ mod tests {
         assert!(budgets.overrun() >= Duration::from_secs(30));
         assert_eq!(
             budgets.total_remaining(),
-            Duration::from_secs(220),
-            "the overrun is inside the total"
+            Duration::from_millis(250_001),
+            "the overrun extends the total: 300 + 30.001 - 80"
         );
         assert_eq!(budgets.work_remaining(), Duration::from_secs(100));
     }
 
     #[test]
-    fn the_total_still_ends_a_moving_host_slot_wait() {
+    fn a_moving_wait_past_the_admission_budget_leaves_the_total_flat() {
+        let clock = ManualClock::new();
+        let budgets = Budgets::start(clock.clone(), limits(100, 50, 50, 300));
+        budgets.begin_work();
+        let mut wait = budgets.moving_wait();
+        clock.advance(60);
+        assert_eq!(wait.tick(), None);
+        let flat = budgets.total_remaining();
+        assert_eq!(flat, Duration::from_millis(250_001), "300 + 10.001 - 60");
+        clock.advance(3600);
+        assert_eq!(wait.tick(), None, "a moving line of any length goes on");
+        assert_eq!(budgets.total_remaining(), flat);
+        assert_eq!(budgets.exhausted(), None);
+        drop(wait);
+        assert_eq!(budgets.work_remaining(), Duration::from_secs(100));
+        clock.advance(10);
+        assert_eq!(
+            budgets.total_remaining(),
+            Duration::from_millis(240_001),
+            "work after the wait draws on the extended total"
+        );
+    }
+
+    #[test]
+    fn the_total_ends_a_host_slot_wait_only_inside_the_admission_budget() {
+        let clock = ManualClock::new();
+        // A total smaller than the admission budget is spent before any
+        // overrun accrues, so it still ends the wait.
+        let budgets = Budgets::start(clock.clone(), limits(100, 50, 50, 40));
+        let mut wait = budgets.moving_wait();
+        clock.advance(41);
+        assert_eq!(wait.tick(), Some(Exhausted::Total));
+        drop(wait);
+
+        // Past the admission budget the overrun extends the total: elapsed
+        // time beyond `total` is no longer an exhaustion while the line moves.
         let clock = ManualClock::new();
         let budgets = Budgets::start(clock.clone(), limits(100, 50, 50, 120));
         let mut wait = budgets.moving_wait();
         clock.advance(121);
-        assert_eq!(wait.tick(), Some(Exhausted::Total));
+        assert_eq!(wait.tick(), None, "elapsed past the total, line moving");
+        assert_eq!(budgets.exhausted(), None);
+        clock.advance(500);
+        assert_eq!(wait.tick(), None);
+        assert_eq!(
+            budgets.total_remaining(),
+            Duration::from_millis(70_001),
+            "total - admission_wait + 1 ms, however long the wait"
+        );
+        drop(wait);
+        clock.advance(71);
+        assert_eq!(
+            budgets.exhausted(),
+            Some(Exhausted::Total),
+            "past total + overrun the total is spent"
+        );
     }
 
     #[test]

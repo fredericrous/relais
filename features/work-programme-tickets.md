@@ -81,6 +81,11 @@ code:
 **Trigger.** A driver waits for a session another driver started on a ticket.
 **Outcome.** The session's report line is printed when it ends, and a claim it still holds is released.
 
+### cli:relais programme holders
+
+**Trigger.** A person or agent asks who holds what: which session or node holds each seat, ticket or intent, at which epoch, renewed when.
+**Outcome.** The shared state's own list and this node's claim files are merged into one row per hold, with its source; when the shared state cannot give the whole list the view says it is local only and why, and still exits 0.
+
 ### cli:relais programme watch
 
 **Trigger.** A driver asks which sessions holding a programme's claims are alive, silent, dead or ended.
@@ -183,6 +188,7 @@ code:
 
 ## Rules
 
+- The holders view writes nothing and lists only live holds: a released or expired hold, and a claim of a session with an `ended/` tombstone, is absent.
 - Only open tickets whose blockers are closed, and that no branch or claim holds, are on the frontier.
 - A ticket a session claims is not offered to another session while the claim holds; a claim lapses unless refreshed.
 - Releasing a claim deletes it, and only the session that holds it can release it.
@@ -196,6 +202,12 @@ code:
 - A launch on a paused map starts nothing and releases only the driver's own claim on the ticket.
 - A dead session's claims are freed only on request, as its SessionEnd would.
 - The check lists every problem in a map and its tickets, each with its file.
+- The check reports a map whose `## Handoff` section appears twice (the damage a `merge=union` rebase leaves), on the second heading's line.
+- `relais programme merge-map <O> <A> <B> <P> [<L> <S> <X> <Y>]` is the merge driver for `docs/programmes/*/map.md`: it runs `git merge-file` first and keeps git's clean result, merges `## Decisions so far` and `## Handoff` entry by entry where git would stop, refuses (exit 1, markers in `%A`, one reason per line on stderr) any shape it cannot decide, including a section of more than 2,000 entries, and exits 70 on an internal error leaving `%A` untouched; each run appends a `map_merge` line to the events journal.
+- `relais install --git` prints the three `merge.programme-map.*` keys as `git config` commands and the `docs/programmes/*/map.md merge=programme-map` line, and ends with `re-run with --write to apply`; `--write` sets the keys in the clone's common config (rewriting a stale value) and adds the line to the work tree's `.gitattributes`, keeping unrelated content and an explicit opt-out (`merge=text`, `merge`, `-merge` or `!merge`).
+- `relais programme claim` and the drive pass, before launching a ticket, write a missing or stale driver key (config only) when `.gitattributes` names `merge=programme-map`: silent when current, one stderr line when written, three retries with backoff on `config.lock` and then a warning naming `relais install --git --write`; the exit code never changes.
+- Charting a programme (the `programme` skill's commit step) and the drive's fold brief run `relais install --git --write` in the map's repository before a map change is committed, and include any `.gitattributes` change in that commit; a repository adopts the driver the next time its maps are charted or folded.
+- `relais doctor` reports the driver as present, stale (with the other path) or missing, with the config scope that supplies it, whether git supports `%S %X %Y`, and the fix command; `relais programme check` notes once on stderr a repository whose maps lack the attributes line, never for an explicit `merge=text` opt-out, with the exit code unchanged.
 - The check warns, and its exit code is unchanged, when an open dated ticket's `## Look at` names a path under `/tmp` and holds no filled `Before-count:` line.
 - The check refuses a `model_floor` other than haiku, sonnet or opus, and a `budget_downshift` other than never, on the line that sets it.
 - A map may name its goals, non-goals and stop conditions by id in an optional `## Goal anchor`; the check reports an item without an id, a repeated id and an anchor with no goal, each on its line, and a map without the anchor checks as before.
@@ -231,6 +243,7 @@ code:
 - A closed ticket's `prog/<slug>/<id>` worktree is removed only when its tree is clean, its HEAD (or its squash-merged content) is on `origin/<base>`, no process has its working directory inside it and the fetch answered; a probe that cannot answer keeps it, and `--force` is never used.
 - Below the free-space floor (`RELAIS_DISK_FLOOR_GIB`, 15 GiB by default) a drive pass claims and launches nothing and runs no event model run, the tick resumes no session, and one `disk_low` page goes out per episode.
 - About once an hour (every 10 minutes while the disk is low) the tick reaps every programme's closed tickets and starts the worktree sweep detached, once at a time.
+- The tick's reap report goes to `<state>/orchestrator/reap.log`, headed by its time and exit status: each kept worktree with its reason, or a line for a reap that failed. An empty clean pass writes nothing; at 256 KiB the log moves to `reap.log.1`.
 - A drive pass starts at most `(free - floor) / footprint - in_flight` tickets of one repository. The footprint is the largest of the last 5 measured ticket worktrees of that repository; a measure under a quarter of the largest one of the last 30 days (a session that ended before its install) is not kept. `in_flight` counts its running launches across every map. With no footprint recorded, the budget is off.
 - A pass that the worktree budget caps publishes only the demand it can run to `relais programme capacity`. It says `worktree budget: …` with its numbers. It appends one `worktree_budget` event per episode.
 - A ticket worktree is measured once, when its session ends, and again at its reap. A worktree whose dependencies were given back, and not reinstalled since, is never measured as a footprint.
@@ -259,6 +272,7 @@ After, per Scenario (the source of `depends_on`):
 - `cli:relais programme launch`: -
 - `cli:relais programme launches`: -
 - `cli:relais programme wait`: -
+- `cli:relais programme holders`: -
 - `cli:relais programme watch`: -
 - `cli:relais programme capacity`: -
 - `cli:relais programme drive`: -

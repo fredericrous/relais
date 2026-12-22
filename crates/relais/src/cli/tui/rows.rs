@@ -1,8 +1,10 @@
 //! Rows of cells as terminal bytes, and the keys read from a terminal: the
 //! pure parts every full-screen viewer shares. No terminal is touched here.
 
+#[cfg(any(unix, test))]
 use greenlift_programme::programme::render::{Cell, Style};
 
+#[cfg(any(unix, test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Key {
     Left,
@@ -19,6 +21,7 @@ pub(crate) enum Key {
 
 /// The keys in a chunk of input bytes. Unknown bytes and a lone escape are
 /// skipped; a sequence cut by the end of the chunk is dropped.
+#[cfg(any(unix, test))]
 pub(crate) fn parse_keys(bytes: &[u8]) -> Vec<Key> {
     let mut keys = Vec::new();
     let mut at = 0;
@@ -68,6 +71,7 @@ pub(crate) fn parse_keys(bytes: &[u8]) -> Vec<Key> {
 /// Whether the viewer may colour what it draws. `Mono` drops colour but keeps
 /// bold and dim (what `programme graph` draws under `NO_COLOR`); `Unstyled`
 /// sends no escape at all (what `relais slots` draws under `NO_COLOR`).
+#[cfg(any(unix, test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Palette {
     Colour,
@@ -75,6 +79,7 @@ pub(crate) enum Palette {
     Unstyled,
 }
 
+#[cfg(any(unix, test))]
 fn sgr(style: Style, palette: Palette) -> &'static str {
     if palette == Palette::Unstyled {
         return "";
@@ -92,6 +97,7 @@ fn sgr(style: Style, palette: Palette) -> &'static str {
 }
 
 /// One row as text with SGR escapes, trailing plain blanks dropped.
+#[cfg(any(unix, test))]
 pub(crate) fn render_row(row: &[Cell], palette: Palette) -> String {
     let end = row
         .iter()
@@ -132,6 +138,7 @@ pub(crate) fn render_row(row: &[Cell], palette: Palette) -> String {
 /// cleared before it is written, never after: a row as wide as the pane
 /// leaves the cursor on its last cell, and a clear to the end of the line
 /// from there erases that cell.
+#[cfg(any(unix, test))]
 pub(crate) fn diff(previous: &[String], next: &[String]) -> String {
     let mut out = String::new();
     for row in 0..previous.len().max(next.len()) {

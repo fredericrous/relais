@@ -1,1 +1,0 @@
-The programme drive sorts every leftover itself: ticket sessions do the steps their plan names and report the rest under `leftovers:`, folds file, decide or hold it as hitl tickets and end with a `left:` line, and a fold without one is recorded as `left_missing`.

@@ -74,8 +74,26 @@ impl Problem {
     }
 }
 
-/// What the screen shows, as rows of cells, and the window it drew.
+/// What the screen shows, as rows of cells, and the window it drew; a notice
+/// the last key left takes the last row, whichever screen is drawn.
 fn compose(
+    loaded: Option<&Loaded>,
+    problem: Option<&Problem>,
+    view: &View,
+    size: (usize, usize),
+    glyphs: GlyphSet,
+) -> (Vec<Vec<graph::Cell>>, Option<Window>) {
+    let (mut rows, window) = compose_screen(loaded, problem, view, size, glyphs);
+    if let Some(notice) = view.notice() {
+        // A one-row screen keeps a load failure's header over the notice.
+        if size.1 >= 2 || problem.is_none() {
+            view::put_notice(&mut rows, notice, size.0, size.1);
+        }
+    }
+    (rows, window)
+}
+
+fn compose_screen(
     loaded: Option<&Loaded>,
     problem: Option<&Problem>,
     view: &View,
@@ -195,7 +213,12 @@ impl<'a> Viewer<'a> {
             KeyRead::Ended(exit) => return Some(exit),
             KeyRead::Keys(typed) => {
                 for key in typed.keys {
-                    match self.view.press(key, self.started.elapsed(), self.window) {
+                    match self.view.press(
+                        key,
+                        self.started.elapsed(),
+                        self.window,
+                        !self.worked.is_empty(),
+                    ) {
                         Step::Quit => return Some(Exit::Done),
                         Step::Interrupt => return Some(Exit::Signal(terminal::SIGINT)),
                         Step::Redraw => self.dirty = true,
@@ -386,4 +409,20 @@ pub(super) fn run(
         }
     }
     Ok(exit)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cli::tui::Key;
+
+    #[test]
+    fn a_notice_shows_on_the_failure_screen_too() {
+        let mut view = View::default();
+        view.press(Key::Follow, Duration::from_secs(1), None, false);
+        let (rows, _) = compose(None, None, &view, (40, 6), GlyphSet::Unicode);
+        assert_eq!(rows.len(), 6);
+        let last: String = rows[5].iter().map(|cell| cell.ch).collect();
+        assert_eq!(last, "no worked ticket to follow");
+    }
 }

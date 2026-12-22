@@ -99,8 +99,8 @@ production.
 - [Which denial signals a pod produces, and how they map onto the old denial report](t10-pod-denial-signals.md): Hubble DROPPED flows per run-labelled pod under default-deny egress are the one verified (network) signal; Tetragon is suspected context; no seccomp audit or gVisor; no bwrap in the pod.
 - [What capacity relais gets on the cluster without starving the services or Forgejo runners](t05-cluster-capacity.md): almost none outside wk-3 until wk-4 returns; the binding limit is OSD disk I/O; a `relais` namespace with a 4 CPU / 8Gi / 8-pod quota, `relais-batch` priority -500 non-preempting, emptyDir scratch.
 - [How a worktree gets into a pod and a patch comes back](t04-worktree-transport.md): a git bundle of an immutable snapshot commit plus a manifest; the result is rebound by sha and digest; Forgejo push optional, rsync rejected.
-- [What launches a worker in a pod](t02-remote-launcher.md): the first remote worker runs on the cluster as a native subagent of a headless Claude Code session with the relais plugin in an Agent Substrate actor, started by agents-many-nodes' `RELAIS_LAUNCHER` (an-t42); relais builds no pod `Backend`, so every dispatch stays native and t01 needs no amendment; t04 and t18 have no user on this path until a run is dispatched across hosts. Open: [t45](t45-caps-on-the-atespace.md), [t46](t46-sandbox-floor-on-gvisor.md). Closed: [t47](t47-actor-image-hook-and-run-wait.md) (the actor image enforces spawns with relais's PreToolUse hook and waits for a run in a Stop hook; the hold shown only on stubs, open: [t50](t50-actor-hold-shown-on-long-run.md)). *(decided-by agent, ADR-0080, reopenable.)*
-- [The t09 floor and t10 denial signals in a gVisor actor](t46-sandbox-floor-on-gvisor.md): measured live 2026-12-19. PSA restricted, non-root and dropped caps are not held as settings (the worker pod is privileged, the actor is uid 0 in gVisor's sandbox); no token, secrets or hostPath is held in the actor, and world, vault and the apiserver are denied by a per-actor egress allowlist stronger than t09's. Hubble sees only `worker -> atenet-egress` and no drop, so t10's signal does not read per actor; the per-actor signal is the `atenet-egress` log (403 with the actor's SAN), and a denied name is NXDOMAIN with no log line. Open: [t51](t51-actor-denials-from-gateway-log.md) (the gateway log as t10's actor source), and t11 restates the actor floor. *(decided-by agent, ADR-0080, reopenable.)*
+- [What launches a worker in a pod](t02-remote-launcher.md): the first remote worker runs on the cluster as a native subagent of a headless Claude Code session with the relais plugin in an Agent Substrate actor, started by agents-many-nodes' `RELAIS_LAUNCHER` (an-t42); relais builds no pod `Backend`, so every dispatch stays native and t01 needs no amendment; t04 and t18 have no user on this path until a run is dispatched across hosts. Open: [t45](t45-caps-on-the-atespace.md), [t46](t46-sandbox-floor-on-gvisor.md). Closed: [t47](t47-actor-image-hook-and-run-wait.md) (the actor image enforces spawns with relais's PreToolUse hook and waits for a run in a Stop hook; the hold shown on a 6 m 47 s run in [t50](t50-actor-hold-shown-on-long-run.md), closed: the session outlived its turn by about 6 m 51 s with nothing waking it; the hook's own log was not captured). *(decided-by agent, ADR-0080, reopenable.)*
+- [The t09 floor and t10 denial signals in a gVisor actor](t46-sandbox-floor-on-gvisor.md): measured live 2026-12-19. PSA restricted, non-root and dropped caps are not held as settings (the worker pod is privileged, the actor is uid 0 in gVisor's sandbox); no token, secrets or hostPath is held in the actor, and world, vault and the apiserver are denied by a per-actor egress allowlist stronger than t09's. Hubble sees only `worker -> atenet-egress` and no drop, so t10's signal does not read per actor; the per-actor signal is the `atenet-egress` log, where a denial is a JSON line (a `chain":"denied"` clienthello, or a `status":403` with no upstream), not a `code=403` line, and a denied name is NXDOMAIN with no log line. Closed: [t51](t51-actor-denials-from-gateway-log.md) (the gateway log as t10's actor source: denials verified, names suspected, never Complete; read by one `kubectl logs` call under a Role not yet applied), [t62](t62-actor-denial-source-parser.md) (`relais::actor_denials::read`, a pure parser of the gateway log for one actor's SAN, with t51's Unknown conditions; no consumer until t63). Open: [t63](t63-coordinator-reads-gateway-log.md), [t64](t64-probe-denied-name-and-wide-rule.md), [t65](t65-actor-denials-typed-and-loud.md), [t66](t66-actor-denials-feature-file.md); and t11 restates the actor floor. *(decided-by agent, ADR-0080, reopenable.)*
 - [A relais run's grant survives adding `origin` in an actor](t43-actor-grant-keyed-on-origin.md): relais keeps keying on `origin`, since a grant that survived adding `origin` would let any later `git remote add origin <url>` inherit a review made for a directory; the grant is baked with `origin` set instead (an image change, filed in the homelab follow-ups, t139). *(decided-by agent, ADR-0080, reopenable.)*
 - [How an actor's usage survives the actor](t44-actor-usage-out-of-actor.md): per-node ledgers stay and an actor's spend reaches the laptop through the shared counter (`shared_state = "external"`), which `daily_spent` reads on every node; no rows are pushed, and the actor's per-run rows die with it. Open: [t48](t48-actor-image-shared-state-primary.md) (a primary in the actor image), [t49](t49-orchestrator-ceiling-counts-actor-sessions.md) (the orchestrator ceiling counts actor sessions). *(decided-by agent, ADR-0080, reopenable.)*
 - [How remote capacity becomes a slot kind](t07-slot-model.md): *(superseded by t21, now closed: verification now runs through `amont run --stamp`; t14's result contract feeds t22)* a `ClusterJob` class in a `Cluster` cap group (`CapGroup::Remote` renamed `ModelApi`), counted by one Kubernetes Lease per slot, about 60 s TTL renewed by the coordinator, reaped on expiry; amont-slots stays host-only.
@@ -119,34 +119,43 @@ the ones with no open blocker):
   `RELAIS_LAUNCHER_RESUME`). They assumed the laptop is the controller. The programme agents-many-nodes (homelab
   repository) decides where sessions and the coordinator live; revisit these
   against it before working them.
+- [t63](t63-coordinator-reads-gateway-log.md) (homelab): the coordinator's grant to read the gateway log, the Role as drafted or a narrower path, once t02 names the identity.
+- [t64](t64-probe-denied-name-and-wide-rule.md) (homelab): a throwaway actor probes a denied name, a non-HTTP port and a wide rule, to close t51's and t46's gap.
+- [t65](t65-actor-denials-typed-and-loud.md) (relais): t62's unfixed review findings: count skipped lines, keep verified under Unknown, typed reasons and a three-state time, two tests.
+- [t66](t66-actor-denials-feature-file.md) (relais): a `features/` file mapping `actor_denials.rs`.
 
 ## Handoff
 
-2026-12-11, drive stopped (nothing running). The person's choice of
-2026-12-10 (relais follow-ups f63, option b) is done: t31 to t39 closed,
-and relais's `cargo test` runs on the cluster with CI's Linux leg skipping
-on its signature (t34, #841). On the way: t36 (gate pod DNS) and t37 (wk-3
-preemption).
+2026-12-19, drained (nothing runs, nothing is ready). Two tickets stay
+open, so the programme stays `approved`.
 
-- Next:
-  - 2026-12-17: t24 closed (a pod with the `relais` key reaches Claude,
-    Codex and Qwen through the proxy; ledger rows from a pod and a live 429
-    stay unproven). With it every blocker of t02 is closed, so t02 is ready.
-    agents-many-nodes has since decided where sessions run: an-t42 (closed
-    2026-12-08) launches a ticket session into an Agent Substrate actor
-    through `RELAIS_LAUNCHER`, so t02 is about relais worker runs in a pod
-    only. Revisit t02, t11, t16 and t17 against that before working them.
-  - The tick starting ticket sessions in actors is charted in
-    fleet-orchestrator (t55 to t58), not here.
-  - Unobserved: t37's `ci-heavy` change has not yet been seen through a
-    heavy-runner burst with a `gate-batch` pod on wk-3 (no `Preempted`
-    event on a gate pod is the check).
+- Done: t02 (worker runs in an actor), t24, t45, t46, t47, t49, t50 and t51
+  closed, as did t16 and t17. relais's `cargo test` runs on the cluster and
+  CI's Linux leg skips on its signature (t34, t31 to t39, since 2026-12-11).
+  Placement thresholds (t41) kept 0.75, 0.5 and 60 s.
+- Held:
+  - [t48](t48-actor-image-shared-state-primary.md): relais-fabric's primary has
+    no spend counter (`daily_spent` and `spent_between` answer `None`), so an
+    actor's settle cannot be read back. Needs the spend slice in
+    relais-fabric, an-t152's agent grants and `relais-private` (an-t138) in
+    the actor image. Retry once the spend slice lands.
+  - [t11](t11-auto-adjust-loop.md): a person-led grilling (`mode = "hitl"`),
+    so no tick runs it. All its blockers (t02, t09, t10, t51) are closed.
+- The person's steps:
+  1. Run t11 with them: the adapting loop, its rollback and evidence
+     threshold, restating the actor floor from t46.
+  2. Answer the open question under Out of scope (does the `node` place of t08
+     cover remote worker runs, or is that agents-many-nodes').
+  3. Watch for the relais-fabric spend slice; then reopen t48.
+- Unobserved: t37's `ci-heavy` change has not been seen through a heavy-runner
+  burst with a `gate-batch` pod on wk-3 (no `Preempted` event on a gate pod is
+  the check). Also `atenet-router` has been unready since 2026-12-16 (t45).
 - Lessons:
   - A held ticket's report is in the launch record's `result`
-    (`~/.local/state/relais/launches/<session>.json`). The ticket's
-    Handoff section can be stale from an earlier hold.
-  - A full disk ends a ticket session silently: its launch record is
-    empty. Check `df -h /` before a Rust-heavy drive.
+    (`~/.local/state/relais/launches/<session>.json`). The ticket's Handoff
+    section can be stale from an earlier hold.
+  - A full disk ends a ticket session silently: its launch record is empty.
+    Check `df -h /` before a Rust-heavy drive.
 
 ## Out of scope
 

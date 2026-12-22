@@ -23,6 +23,7 @@ use serde_json::json;
 use super::Effects;
 
 pub mod give_back;
+pub mod lossless;
 pub mod push;
 
 /// What a probe printed, or why it could not run.
@@ -57,8 +58,8 @@ impl Runner for Real {
     }
 }
 
-const FETCH_WALL: Duration = Duration::from_secs(60);
-const PROBE_WALL: Duration = Duration::from_secs(20);
+pub(crate) const FETCH_WALL: Duration = Duration::from_secs(60);
+pub(crate) const PROBE_WALL: Duration = Duration::from_secs(20);
 /// `git worktree remove` has no timeout in sweep.py: a killed git half
 /// deletes the tree. An hour stands for "none" here.
 const REMOVE_WALL: Duration = Duration::from_secs(3600);
@@ -104,6 +105,9 @@ pub enum Verdict {
     Removed(u64),
     Would(u64),
     Kept(String),
+    /// An ended ticket's worktree holds this many edits that are not junk
+    /// (f209): kept, and the drive holds and pages the ticket.
+    Dirty(usize),
     /// A probe could not answer: kept, and the pass exits 1.
     Unknown(String),
     /// The removal itself failed: kept, and the pass exits 1.
@@ -136,6 +140,9 @@ impl Entry {
             Verdict::Kept(why) | Verdict::Failed(why) => {
                 format!("kept {}: {why}", self.branch)
             }
+            Verdict::Dirty(files) => {
+                format!("HELD dirty worktree {}: {files} files", self.path.display())
+            }
             Verdict::Unknown(why) => format!("kept {}: UNKNOWN: {why}", self.branch),
             Verdict::Deferred => format!("kept {}: deferred to the next pass", self.branch),
         };
@@ -149,6 +156,7 @@ impl Entry {
             Verdict::Kept(reason) => ("kept", None, Some(reason.clone())),
             Verdict::Unknown(reason) => ("unknown", None, Some(reason.clone())),
             Verdict::Failed(reason) => ("failed", None, Some(reason.clone())),
+            Verdict::Dirty(files) => ("dirty", None, Some(format!("{files} files"))),
             Verdict::Deferred => ("deferred", None, None),
         };
         json!({"branch": self.branch, "path": self.path, "result": outcome, "bytes": bytes, "reason": why})
@@ -173,9 +181,11 @@ impl Reaped {
             .iter()
             .map(|entry| match entry.verdict {
                 Verdict::Removed(size) | Verdict::Would(size) => size,
-                Verdict::Kept(_) | Verdict::Unknown(_) | Verdict::Failed(_) | Verdict::Deferred => {
-                    0
-                }
+                Verdict::Kept(_)
+                | Verdict::Dirty(_)
+                | Verdict::Unknown(_)
+                | Verdict::Failed(_)
+                | Verdict::Deferred => 0,
             })
             .sum()
     }
@@ -241,7 +251,7 @@ pub(crate) fn canonical(path: &Path) -> PathBuf {
     real(path)
 }
 
-fn real(path: &Path) -> PathBuf {
+pub(crate) fn real(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
@@ -266,14 +276,14 @@ fn real_through_ancestor(path: &Path) -> PathBuf {
     }
 }
 
-fn now_secs() -> f64 {
+pub(crate) fn now_secs() -> f64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0.0, |elapsed| elapsed.as_secs_f64())
 }
 
 /// One O_APPEND write of one line, as sweep.py's `_append_line`.
-fn append(file: &Path, record: &serde_json::Value) -> std::io::Result<()> {
+pub(crate) fn append(file: &Path, record: &serde_json::Value) -> std::io::Result<()> {
     use std::io::Write;
     if let Some(parent) = file.parent() {
         std::fs::create_dir_all(parent)?;
@@ -319,7 +329,12 @@ pub(crate) fn inside(table: &[(u32, PathBuf)], path: &Path) -> Option<u32> {
         .map(|(pid, _)| *pid)
 }
 
-fn git(runner: &dyn Runner, dir: &Path, args: &[&str], wall: Duration) -> Result<Out, String> {
+pub(crate) fn git(
+    runner: &dyn Runner,
+    dir: &Path,
+    args: &[&str],
+    wall: Duration,
+) -> Result<Out, String> {
     runner
         .run("git", args, dir, wall)
         .map_err(|e| format!("git {}: {e}", args.first().copied().unwrap_or("")))
@@ -336,19 +351,60 @@ fn unknown(why: String) -> Gate {
     Gate::Unknown(why)
 }
 
-/// The local gates that are re-run right before a removal.
-fn local_gates(runner: &dyn Runner, wt: &Worktree, table: &[(u32, PathBuf)]) -> Gate {
-    let status = match git(
+/// The generated agent files at the root: the only untracked dirt the plain
+/// reap and give-back passes ignore, since they never delete it.
+fn generated_path(rel: &str) -> bool {
+    matches!(rel, "AGENTS.md" | "CLAUDE.md")
+}
+
+/// Untracked generated files and caches are not work: the root `AGENTS.md` /
+/// `CLAUDE.md`, a `.venv` or `__pycache__` directory and a watchman cookie
+/// (f209). The path is a `git status --porcelain` untracked line's.
+pub(crate) fn junk_path(rel: &str) -> bool {
+    generated_path(rel)
+        || rel.split('/').any(|part| {
+            matches!(part, ".venv" | "__pycache__") || part.starts_with(".watchman-cookie-")
+        })
+}
+
+/// How many `git status` lines of the worktree are not junk (f209), or why
+/// the probe could not answer.
+pub(crate) fn work_lines(
+    runner: &dyn Runner,
+    wt: &Worktree,
+    leave_out: fn(&str) -> bool,
+) -> Result<usize, String> {
+    let out = git(
         runner,
         &wt.path,
         &["status", "--porcelain", "--untracked-files=all"],
         PROBE_WALL,
-    ) {
-        Ok(out) if out.code == 0 => out.stdout,
-        Ok(out) => return unknown(format!("git status exit {}", out.code)),
-        Err(e) => return unknown(e),
+    )?;
+    if out.code != 0 {
+        return Err(format!("git status exit {}", out.code));
+    }
+    Ok(out
+        .stdout
+        .lines()
+        .filter(|line| !line.strip_prefix("?? ").is_some_and(leave_out))
+        .count())
+}
+
+/// The local gates that are re-run right before a removal.
+fn local_gates(runner: &dyn Runner, wt: &Worktree, table: &[(u32, PathBuf)]) -> Gate {
+    local_gates_skipping(runner, wt, table, generated_path)
+}
+
+fn local_gates_skipping(
+    runner: &dyn Runner,
+    wt: &Worktree,
+    table: &[(u32, PathBuf)],
+    leave_out: fn(&str) -> bool,
+) -> Gate {
+    let changes = match work_lines(runner, wt, leave_out) {
+        Ok(changes) => changes,
+        Err(why) => return unknown(why),
     };
-    let changes = status.lines().count();
     if changes > 0 {
         return Gate::Keep(format!("dirty: {changes} change(s)"));
     }
@@ -411,7 +467,7 @@ fn content_gate(runner: &dyn Runner, wt: &Worktree, base: &str) -> Gate {
     }
 }
 
-fn owns_toplevel(runner: &dyn Runner, wt: &Worktree) -> bool {
+pub(crate) fn owns_toplevel(runner: &dyn Runner, wt: &Worktree) -> bool {
     wt.path.join(".git").is_file()
         && git(
             runner,
@@ -449,6 +505,55 @@ fn kept_all(mine: &[(String, Worktree)], verdict: fn(String) -> Verdict, why: &s
         .collect()
 }
 
+/// The worktrees of `slug`'s closed tickets, each with its branch name.
+fn owned_by(listed: &[Worktree], slug: &str, closed: &BTreeSet<String>) -> Vec<(String, Worktree)> {
+    let prefix = format!("refs/heads/prog/{slug}/");
+    listed
+        .iter()
+        .skip(1)
+        .filter_map(|wt| {
+            let branch = wt.branch.as_ref()?;
+            let id = branch.strip_prefix(&prefix)?;
+            closed.contains(id).then(|| {
+                (
+                    branch.trim_start_matches("refs/heads/").to_string(),
+                    wt.clone(),
+                )
+            })
+        })
+        .collect()
+}
+
+/// For a map whose launches probe failed (t50): every closed ticket's
+/// worktree is kept with the gate `why` (`launches timed out`), so the
+/// report shows what was skipped instead of `0 kept`. Removes nothing.
+pub fn kept_unprobed(
+    runner: &dyn Runner,
+    repo_dir: &Path,
+    slug: &str,
+    closed: &BTreeSet<String>,
+    why: &str,
+) -> Result<Vec<Entry>, String> {
+    let out = git(
+        runner,
+        repo_dir,
+        &["worktree", "list", "--porcelain"],
+        PROBE_WALL,
+    )?;
+    if out.code != 0 {
+        return Err(format!("git worktree list exit {}", out.code));
+    }
+    let listed = parse_worktrees(&out.stdout);
+    Ok(owned_by(&listed, slug, closed)
+        .into_iter()
+        .map(|(branch, wt)| Entry {
+            branch,
+            path: wt.path,
+            verdict: Verdict::Kept(why.to_string()),
+        })
+        .collect())
+}
+
 /// Removes the closed tickets' worktrees that pass every gate.
 pub fn reap(request: &Request<'_>, runner: &dyn Runner) -> Reaped {
     let mut reaped = Reaped::default();
@@ -468,20 +573,7 @@ pub fn reap(request: &Request<'_>, runner: &dyn Runner) -> Reaped {
             return reaped;
         }
     };
-    let prefix = format!("refs/heads/prog/{}/", request.slug);
-    let mut mine: Vec<(String, Worktree)> = Vec::new();
-    for wt in listed.iter().skip(1) {
-        let Some(branch) = &wt.branch else { continue };
-        let Some(id) = branch.strip_prefix(&prefix) else {
-            continue;
-        };
-        if request.reapable.contains(id) {
-            mine.push((
-                branch.trim_start_matches("refs/heads/").to_string(),
-                wt.clone(),
-            ));
-        }
-    }
+    let mine = owned_by(&listed, request.slug, request.reapable);
     if mine.is_empty() {
         return reaped;
     }
@@ -561,10 +653,49 @@ fn footprint(branch: &str, verdict: &Verdict) -> Option<super::worktree_budget::
         }),
         Verdict::Would(_)
         | Verdict::Kept(_)
+        | Verdict::Dirty(_)
         | Verdict::Unknown(_)
         | Verdict::Failed(_)
         | Verdict::Deferred => None,
     }
+}
+
+/// The gates every removal pass shares: not locked, not prunable, not opted
+/// out, its own top level, a clean tree, no process inside. `Some` keeps it.
+pub(crate) fn common_gates(
+    runner: &dyn Runner,
+    wt: &Worktree,
+    table: &[(u32, PathBuf)],
+) -> Option<Verdict> {
+    common_gates_skipping(runner, wt, table, generated_path)
+}
+
+/// [`common_gates`] with the untracked paths `leave_out` names left out of the
+/// dirt; the caller deletes them before the removal.
+pub(crate) fn common_gates_skipping(
+    runner: &dyn Runner,
+    wt: &Worktree,
+    table: &[(u32, PathBuf)],
+    leave_out: fn(&str) -> bool,
+) -> Option<Verdict> {
+    let kept = |gate: Gate| match gate {
+        Gate::Pass => None,
+        Gate::Keep(why) => Some(Verdict::Kept(why)),
+        Gate::Unknown(why) => Some(Verdict::Unknown(why)),
+    };
+    if wt.locked {
+        return Some(Verdict::Kept("locked".into()));
+    }
+    if wt.prunable || !wt.path.exists() {
+        return Some(Verdict::Kept("prunable".into()));
+    }
+    if wt.path.join(".no-sweep").exists() {
+        return Some(Verdict::Kept("opted out (.no-sweep)".into()));
+    }
+    if !owns_toplevel(runner, wt) {
+        return Some(Verdict::Kept("not its own top level".into()));
+    }
+    kept(local_gates_skipping(runner, wt, table, leave_out))
 }
 
 fn decide(
@@ -580,19 +711,7 @@ fn decide(
         Gate::Keep(why) => Some(Verdict::Kept(why)),
         Gate::Unknown(why) => Some(Verdict::Unknown(why)),
     };
-    if wt.locked {
-        return Verdict::Kept("locked".into());
-    }
-    if wt.prunable || !wt.path.exists() {
-        return Verdict::Kept("prunable".into());
-    }
-    if wt.path.join(".no-sweep").exists() {
-        return Verdict::Kept("opted out (.no-sweep)".into());
-    }
-    if !owns_toplevel(runner, wt) {
-        return Verdict::Kept("not its own top level".into());
-    }
-    if let Some(verdict) = kept(local_gates(runner, wt, table)) {
+    if let Some(verdict) = common_gates(runner, wt, table) {
         return verdict;
     }
     if let Some(verdict) = kept(content_gate(runner, wt, base)) {
@@ -617,7 +736,30 @@ fn decide(
     remove(request, runner, wt, bytes)
 }
 
+/// Who a removal is recorded for in `removed.jsonl`.
+pub(crate) struct Removal<'a> {
+    pub repo_dir: &'a Path,
+    pub sweep_dir: &'a Path,
+    pub slug: &'a str,
+    pub by: &'a str,
+}
+
 fn remove(request: &Request<'_>, runner: &dyn Runner, wt: &Worktree, bytes: u64) -> Verdict {
+    let who = Removal {
+        repo_dir: request.repo_dir,
+        sweep_dir: request.sweep_dir,
+        slug: request.slug,
+        by: "relais",
+    };
+    remove_recorded(&who, runner, wt, bytes)
+}
+
+pub(crate) fn remove_recorded(
+    request: &Removal<'_>,
+    runner: &dyn Runner,
+    wt: &Worktree,
+    bytes: u64,
+) -> Verdict {
     let path = real(&wt.path);
     let primary = real(request.repo_dir);
     let head = git(runner, &wt.path, &["rev-parse", "HEAD"], PROBE_WALL)
@@ -632,7 +774,7 @@ fn remove(request: &Request<'_>, runner: &dyn Runner, wt: &Worktree, bytes: u64)
     // sweep.py's order: removed.jsonl, then removing.jsonl, then git.
     let removed = json!({
         "path": path, "primary": primary, "time": now_secs(),
-        "branch": wt.branch, "ticket": ticket, "programme": request.slug, "by": "relais",
+        "branch": wt.branch, "ticket": ticket, "programme": request.slug, "by": request.by,
     });
     if append(&request.sweep_dir.join("removed.jsonl"), &removed).is_err() {
         return Verdict::Failed("could not record the removal in removed.jsonl".into());
@@ -1111,6 +1253,36 @@ mod tests {
         assert_eq!((removed, deferred), (2, 1));
     }
 
+    #[test]
+    fn a_skipped_map_keeps_each_closed_worktree_with_its_gate() {
+        let fixture = world("unprobed");
+        let closed_path = fixture.worktree("t1");
+        let open_path = fixture.worktree("t2");
+        let entries = kept_unprobed(
+            &Real,
+            &fixture.clone,
+            "p",
+            &ids(&["t1"]),
+            "launches timed out",
+        )
+        .expect("the worktree list runs");
+        // `git worktree list` and the fixture spell the path differently on
+        // Windows (`\\?\` verbatim, backslashes), so compare canonical paths.
+        let [entry] = entries.as_slice() else {
+            panic!("one kept entry, got {entries:?}");
+        };
+        assert_eq!(entry.branch, "prog/p/t1");
+        assert_eq!(entry.verdict, Verdict::Kept("launches timed out".into()));
+        assert_eq!(
+            canonical(&entry.path),
+            canonical(&closed_path),
+            "the open ticket t2 at {} is not reapable",
+            open_path.display()
+        );
+        assert!(closed_path.exists());
+        assert!(fixture.log("removed.jsonl").is_empty());
+    }
+
     /// Answers the first lsof call with none and every later one with a failure.
     struct LsofFailsSecond {
         calls: std::cell::Cell<u32>,
@@ -1172,7 +1344,7 @@ mod tests {
     #[test]
     fn a_line_written_here_loads_in_sweep_py() {
         let Some(script) = super::super::sweep_spawn::script() else {
-            eprintln!("skipped: HOME is not set");
+            eprintln!("not run: HOME is not set");
             return;
         };
         if !script.is_file()
@@ -1181,7 +1353,7 @@ mod tests {
                 .output()
                 .is_err()
         {
-            eprintln!("skipped: python3 or {} is absent", script.display());
+            eprintln!("not run: python3 or {} is absent", script.display());
             return;
         }
         let fixture = world("sweeppy");

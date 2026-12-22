@@ -101,6 +101,13 @@ impl World {
                 &["commit", "-q", "--allow-empty", "-m", "init"],
             );
         }
+        // The attributes line keeps `programme check` free of its missing-line
+        // note, so these tests can assert an empty stderr.
+        std::fs::write(
+            root.join("alpha/.gitattributes"),
+            "docs/programmes/*/map.md merge=programme-map\n",
+        )
+        .expect("attributes");
         let world = Self {
             _scratch: scratch,
             root,

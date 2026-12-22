@@ -94,6 +94,7 @@ impl World {
         )
     }
 
+    #[cfg(unix)]
     fn journal_path(&self) -> PathBuf {
         self.state.join("hook_journal.jsonl")
     }

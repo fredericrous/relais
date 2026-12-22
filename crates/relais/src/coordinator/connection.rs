@@ -347,6 +347,7 @@ mod tests {
     use crate::coordinator::tests::*;
     use crate::coordinator::Client;
     use crate::ipc::Listener;
+    #[cfg(unix)]
     use greenlift_ledger::Ledger;
 
     #[test]

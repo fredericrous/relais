@@ -1,7 +1,6 @@
 +++
 status = "approved"
 approved = "2026-11-26"
-pause = { reason = "t34, t35 and t36 ended on a network error and their event runs cannot relaunch them (follow-ups f210); held until f210 lands", until = "relais:follow-ups/f210-event-run-cannot-relaunch" }
 +++
 # relais becomes a workspace of smaller crates, then is renamed once
 
@@ -115,40 +114,43 @@ met: the build time after a one-line edit, and the size of the largest file.
   greenspotter's `size` check with `holds-until:` waivers. No relais-only
   700-line check is added; 700 stays this programme's own target, checked
   by each split ticket.
+- cli/programme split (t36, PR #1253, 2026-12-20): every production file
+  under `cli/programme` is at most 700 non-blank lines (`launch.rs` exactly
+  700), by move-only cuts into 23 new children with visibility widened only
+  as far as sibling calls need; help and runtime output byte-identical. Filed
+  from its answer: lint findings on the moved code (follow-ups
+  [f289](../follow-ups/f289-lint-moved-programme-code.md)) and the stale
+  detached live checkout (follow-ups
+  [f291](../follow-ups/f291-live-checkout-detached-behind-main.md))
+  ([t36](t36-split-cli-programme-files.md)).
 
 ## Handoff
 
-2026-12-19, drained: nothing runs and nothing is ready. The four open tickets
-are t34 to t37; each launched session on 2026-12-17 ended with an error and no
-DONE or HELD line, so none did any work.
+2026-12-20, drained: nothing runs and nothing is ready.
 
-- Done since the last handoff: t38 closed: PR #1128 (clap mirror in the CLI)
-  merged on 2026-12-19, so `greenlift-programme` no longer depends on `clap`.
-  Its Windows failure came from `reclaim.rs` on main, fixed by 87bccd2f2
-  (`fix(programme): reclaim builds off unix`). t37's code landed in #1139
-  (b8ff39003, the four cycles broken and the gate script wired into the
-  Makefile and CI); its plan is `done`.
-- Open, not ready: [t34](t34-chart-tool-rename-window.md) (chart the tool
-  rename window), [t35](t35-split-programme-crate-files.md) and
-  [t36](t36-split-cli-programme-files.md) (files over 700 lines). All are
-  blocked by t33, which is closed. [t37](t37-programme-children-cycles.md)
-  stays open until its Resolution: `child-cycles-programme` is not yet in
-  `greengate.conf`, and that waits for the person's `greengate trust`.
-- Held, with reasons: `status` stays "approved" (approved 2026-11-26), since
-  t34 to t37 are open. The `pause` in the front matter names f210, which is
-  closed now; nothing here clears it.
-- The person's steps:
-  - Check that main's CI is green after 87bccd2f2 and b8ff39003 (main's runs
-    for 0050e6174 were still in progress when this handoff was written).
-  - Re-arm t34 to t36 with `relais programme rearm`.
-  - Run `greengate trust` for t37's `child-cycles-programme` gate, then let its
-    Resolution land.
-  - Decide whether the front-matter `pause` (f210) still holds or is cleared.
-- Next, in order: [t34](t34-chart-tool-rename-window.md), with t35 and t36
-  ready beside it, and t37 once its gate is trusted; then chart the next file splits
-  from a fresh count of production files over 700 non-blank lines (45 on
-  2026-12-11, before t31; `cli/mod.rs` at 1438 is the largest free to
-  split).
+- Done: t33 (crate `greenlift-programme`), t36 (cli/programme split, PR #1253),
+  t38 (clap mirror, PR #1128). t37's code landed in #1139 (four cycles broken;
+  the check runs in the Makefile and CI).
+- Held, with reasons:
+  - [t37](t37-programme-children-cycles.md) stays open: its
+    `child-cycles-programme` line is not in `greengate.conf`, which waits on
+    `greengate trust`. That step is the filed hitl ticket
+    [t39](t39-trust-child-cycles-programme-gate.md), with the exact line and
+    commands.
+  - [t34](t34-chart-tool-rename-window.md) and
+    [t35](t35-split-programme-crate-files.md) are open and afk. Their earlier
+    launches (2026-12-17) ended on a network error before any work; the front
+    matter `pause` named f210, which is closed, so the pause is cleared
+    (decided-by: agent, ADR-0080). The drive relaunches them.
+  - `status` stays "approved" (approved 2026-11-26) while t34, t35, t37 and t39
+    are open.
+- Next, in order: t34, with t35 beside it; then chart the next file splits from
+  a fresh count of production files over 700 non-blank lines (45 on
+  2026-12-11, before t31; `cli/mod.rs` at 1438 is the largest free to split).
+- Filed from t36: lint findings on the moved code (follow-ups
+  [f289](../follow-ups/f289-lint-moved-programme-code.md)) and the stale
+  detached live checkout (follow-ups
+  [f291](../follow-ups/f291-live-checkout-detached-behind-main.md)).
 - Decided by the person, 2026-12-10: test time is not a target of this
   programme.
 - Lessons: a slot-quiet host is not a quiet host; read the load, not only the
@@ -163,10 +165,9 @@ DONE or HELD line, so none did any work.
 - File splits past t26 and t27: 45 files were over 700 production lines
   (2026-12-11). t31 (the seats split, `coordinator/seats.rs`, 909, filed from
   t23) has since split it, so it is no longer one of them. Chart
-  the rest a few at a time, from a fresh count. The `programme` and
-  `cli/programme` files are charted:
-  [t35](t35-split-programme-crate-files.md) and
-  [t36](t36-split-cli-programme-files.md).
+  the rest a few at a time, from a fresh count. The `programme` crate files
+  are charted ([t35](t35-split-programme-crate-files.md)); `cli/programme`
+  is done ([t36](t36-split-cli-programme-files.md)).
 
 ## Out of scope
 

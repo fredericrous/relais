@@ -494,7 +494,10 @@ impl Store {
         }
     }
 
-    fn ended_sessions(&self) -> Result<Vec<String>, ClaimError> {
+    /// The sessions with an `ended/<session>` tombstone, by file presence
+    /// (an empty or unreadable tombstone counts), as [`Store::claims_of`]
+    /// reads them.
+    pub fn ended_sessions(&self) -> Result<Vec<String>, ClaimError> {
         let dir = self.ended_dir();
         let entries = match std::fs::read_dir(&dir) {
             Ok(entries) => entries,

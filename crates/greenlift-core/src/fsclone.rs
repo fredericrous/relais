@@ -187,6 +187,7 @@ pub fn clone_tree(
 /// Point each of `links` (paths under `dir`, found by the survey) at the
 /// same place under `to_root` instead of `from_root`. Only the link inodes
 /// are rewritten.
+#[cfg(unix)]
 fn relocate_links(
     from_root: &Path,
     to_root: &Path,
@@ -199,14 +200,29 @@ fn relocate_links(
         let target = fs::read_link(&path)?;
         if let Ok(rest) = target.strip_prefix(from_root) {
             fs::remove_file(&path)?;
-            #[cfg(unix)]
             std::os::unix::fs::symlink(to_root.join(rest), &path)?;
-            #[cfg(not(unix))]
-            return Err(io::Error::from(io::ErrorKind::Unsupported));
             moved += 1;
         }
     }
     Ok(moved)
+}
+
+/// Link relocation needs unix symlinks: a link into `from_root` makes the
+/// clone unavailable, and a tree without one clones as before.
+#[cfg(not(unix))]
+fn relocate_links(
+    from_root: &Path,
+    _to_root: &Path,
+    dir: &Path,
+    links: &[PathBuf],
+) -> io::Result<u64> {
+    for link in links {
+        let target = fs::read_link(dir.join(link))?;
+        if target.strip_prefix(from_root).is_ok() {
+            return Err(io::Error::from(io::ErrorKind::Unsupported));
+        }
+    }
+    Ok(0)
 }
 
 fn classify(e: io::Error, from: &Path, to: &Path) -> CloneError {

@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -31,3 +31,11 @@ without three things. Which of them is worth doing now, and in what order?
 
 Each of the three either done with a test or check, or dropped with a reason. The
 Phase 2 `orchestrator` herdr space stays in the plan, not here.
+
+## Resolution
+
+gist: `--json` dropped, the slots viewer has a feature file, and the workspace lints clean on the Windows target with a CI step.
+
+1. `relais slots --json`: dropped. It was a Non-goal for lack of a consumer and none has appeared; `relais programme capacity --json` answers the machine's question (free slots), and a public frame is a schema to keep. It reopens when a script needs the holders or the queue.
+2. Feature file: done. `features/watch-host-slots.md` maps `host_slots.rs`, `slots/`, `tui/`, `stdout.rs` and `outcome.rs` to one scenario, `cli:relais slots`.
+3. Windows dead code: done. The run reported about 40 items across six crates, not four; each is gated `#[cfg(unix)]`, or `#[cfg(any(unix, test))]` where tests use it everywhere, with no `allow`. `make lint-windows` runs the check and CI's lint job runs it on Linux (mingw for bundled SQLite). Plan: `docs/plans/2026-12-19-slots-viewer-later-work.md`.

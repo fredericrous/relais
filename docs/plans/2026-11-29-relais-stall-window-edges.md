@@ -1,7 +1,7 @@
 ---
 status: active
 branch: fix/hsa-t36
-repos: [relais, amont]
+repos: [relais, greengate]
 adrs: [ADR-0015]
 plan-id: p-01M8JC3QX6SD7N2AYEB5QETSE5
 ---

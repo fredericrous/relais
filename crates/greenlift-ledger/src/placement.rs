@@ -124,6 +124,25 @@ impl std::str::FromStr for ReasonCode {
     }
 }
 
+/// Whether the previous placement decision left the laptop; `Left` keeps a
+/// run away until the load falls below [`RETURN_BELOW`] (hysteresis).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreviousPlace {
+    /// The previous decision stayed on the laptop.
+    Stayed,
+    /// The previous decision left the laptop.
+    Left,
+}
+
+/// A gate's `onBusy` policy when the lane quota is full.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OnBusy {
+    /// Any `onBusy` policy other than `defer`: the gate waits on the cluster.
+    Wait,
+    /// The gate defers to CI when the lane quota is full.
+    Defer,
+}
+
 /// One run's place and why.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Placement {
@@ -161,14 +180,18 @@ impl Placement {
     }
 
     /// The place a worker run takes today (t08 item 2: none leave until t02
-    /// lands). `away` says the previous decision left the laptop. `None`
+    /// lands). `previous` says whether the previous decision left the laptop. `None`
     /// when `ncpu` is 0 or `load5` is not a usable figure.
-    pub fn decide(load5: f64, ncpu: usize, away: bool) -> Option<Self> {
+    pub fn decide(load5: f64, ncpu: usize, previous: PreviousPlace) -> Option<Self> {
         if ncpu == 0 || !load5.is_finite() || load5 < 0.0 {
             return None;
         }
         let ratio = load5 / ncpu as f64;
-        let over = ratio >= LEAVE_AT || (away && ratio >= RETURN_BELOW);
+        let held_away = match previous {
+            PreviousPlace::Left => ratio >= RETURN_BELOW,
+            PreviousPlace::Stayed => false,
+        };
+        let over = ratio >= LEAVE_AT || held_away;
         let limit = LEAVE_AT * ncpu as f64;
         Some(if over {
             Self {
@@ -192,21 +215,20 @@ impl Placement {
     /// An `x86_64-linux` gate waiting for the lane (t40's decision): the
     /// laptop cannot run it, so it never prints `laptop`. It waits on the
     /// cluster, and defers to CI only when the gate's `onBusy` is `defer`.
-    pub fn linux_gate_waiting(on_busy_defer: bool) -> Self {
-        if on_busy_defer {
-            Self {
+    pub fn linux_gate_waiting(on_busy: OnBusy) -> Self {
+        match on_busy {
+            OnBusy::Defer => Self {
                 place: Place::Deferred,
                 name: None,
                 reason: ReasonCode::DeferredToCi,
                 detail: "x86_64-linux gate, lane quota full, CI runs it".into(),
-            }
-        } else {
-            Self {
+            },
+            OnBusy::Wait => Self {
                 place: Place::Cluster,
                 name: None,
                 reason: ReasonCode::ClusterUnavailable,
                 detail: "lane quota full, waiting".into(),
-            }
+            },
         }
     }
 }
@@ -275,14 +297,14 @@ mod tests {
     use super::*;
     use greenlift_core::ids::{RunId, TaskId};
 
-    fn decide(load5: f64, ncpu: usize, away: bool) -> Placement {
-        Placement::decide(load5, ncpu, away).expect("a usable load")
+    fn decide(load5: f64, ncpu: usize, previous: PreviousPlace) -> Placement {
+        Placement::decide(load5, ncpu, previous).expect("a usable load")
     }
 
     #[test]
     fn t08_examples_print_as_decided() {
         assert_eq!(
-            decide(3.1, 12, false).line(),
+            decide(3.1, 12, PreviousPlace::Stayed).line(),
             "place laptop  reason below-threshold: load5 3.1 of 12 CPUs (limit 9.0)"
         );
         let cluster = Placement {
@@ -296,31 +318,49 @@ mod tests {
             "place cluster wk-3  reason load-over-threshold: load5 14.2 >= 9.0 (12 CPUs)"
         );
         assert_eq!(
-            Placement::linux_gate_waiting(false).line(),
+            Placement::linux_gate_waiting(OnBusy::Wait).line(),
             "place cluster  reason cluster-unavailable: lane quota full, waiting"
         );
         assert_eq!(
-            Placement::linux_gate_waiting(true).line(),
+            Placement::linux_gate_waiting(OnBusy::Defer).line(),
             "place deferred  reason deferred-to-ci: x86_64-linux gate, lane quota full, CI runs it"
         );
     }
 
     #[test]
     fn the_threshold_and_its_hysteresis_band() {
-        assert_eq!(decide(6.5, 12, true).reason, ReasonCode::NotOptedIn);
-        assert_eq!(decide(5.9, 12, true).reason, ReasonCode::BelowThreshold);
-        assert_eq!(decide(6.0, 12, true).reason, ReasonCode::NotOptedIn);
-        assert_eq!(decide(6.0, 12, false).reason, ReasonCode::BelowThreshold);
-        assert_eq!(decide(9.0, 12, false).reason, ReasonCode::NotOptedIn);
-        assert_eq!(decide(8.9, 12, false).reason, ReasonCode::BelowThreshold);
-        assert_eq!(decide(9.0, 12, true).place, Place::Laptop);
+        assert_eq!(
+            decide(6.5, 12, PreviousPlace::Left).reason,
+            ReasonCode::NotOptedIn
+        );
+        assert_eq!(
+            decide(5.9, 12, PreviousPlace::Left).reason,
+            ReasonCode::BelowThreshold
+        );
+        assert_eq!(
+            decide(6.0, 12, PreviousPlace::Left).reason,
+            ReasonCode::NotOptedIn
+        );
+        assert_eq!(
+            decide(6.0, 12, PreviousPlace::Stayed).reason,
+            ReasonCode::BelowThreshold
+        );
+        assert_eq!(
+            decide(9.0, 12, PreviousPlace::Stayed).reason,
+            ReasonCode::NotOptedIn
+        );
+        assert_eq!(
+            decide(8.9, 12, PreviousPlace::Stayed).reason,
+            ReasonCode::BelowThreshold
+        );
+        assert_eq!(decide(9.0, 12, PreviousPlace::Left).place, Place::Laptop);
     }
 
     #[test]
     fn an_unusable_input_decides_nothing() {
-        assert!(Placement::decide(1.0, 0, false).is_none());
-        assert!(Placement::decide(f64::NAN, 4, false).is_none());
-        assert!(Placement::decide(-1.0, 4, false).is_none());
+        assert!(Placement::decide(1.0, 0, PreviousPlace::Stayed).is_none());
+        assert!(Placement::decide(f64::NAN, 4, PreviousPlace::Stayed).is_none());
+        assert!(Placement::decide(-1.0, 4, PreviousPlace::Stayed).is_none());
     }
 
     #[test]
@@ -366,10 +406,10 @@ mod tests {
             .insert_run(&run, "/repo", None, &TaskId::from_stored("task-p"), "rk")
             .expect("run");
         assert_eq!(ledger.run_placement(&run).expect("read"), None);
-        let first = Placement::linux_gate_waiting(false);
+        let first = Placement::linux_gate_waiting(OnBusy::Wait);
         ledger.record_placement(&run, &first).expect("record");
         assert_eq!(ledger.run_placement(&run).expect("read"), Some(first));
-        let second = decide(3.0, 12, false);
+        let second = decide(3.0, 12, PreviousPlace::Stayed);
         ledger.record_placement(&run, &second).expect("again");
         assert_eq!(ledger.run_placement(&run).expect("read"), Some(second));
     }

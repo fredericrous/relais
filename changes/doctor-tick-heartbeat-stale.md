@@ -1,1 +1,0 @@
-`relais doctor` has a `tick` line: it warns, with the age and the restart command, when no tick has run for 5 minutes while a map is being driven. `relais programme tick` now touches its heartbeat when it starts and when it returns, so a hung or killed tick reads stale.

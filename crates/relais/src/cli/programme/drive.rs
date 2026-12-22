@@ -1,4 +1,3 @@
-// holds-until: 2027-03-01 — the growth is t27's new module (2026-12-08); it splits with the programme command surface once the fleet-orchestrator tickets settle
 //! `relais programme drive` and `relais programme tick` (fleet-orchestrator
 //! t27): the programme skill's drive loop, run by relais itself.
 //!
@@ -12,38 +11,36 @@
 //! decisions live in [`greenlift_programme::programme::drive`].
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use greenlift_programme::programme::budget;
-use greenlift_programme::programme::bumps::{Bumps, TicketRef};
-use greenlift_programme::programme::claim;
 use greenlift_programme::programme::drive::{
-    self, Decision, Entry, Event, EventKind, HoldClass, LaunchRow, PastRun, RunSeen, RunState,
-    Store,
+    self, Decision, Entry, Event, EventKind, HoldClass, RunSeen, RunState, Store,
 };
-use greenlift_programme::programme::heartbeat;
+use greenlift_programme::programme::launch as session;
 use greenlift_programme::programme::launch::record;
-use greenlift_programme::programme::launch::{self as session, ClaudeCode, Launch, Launcher};
-use greenlift_programme::programme::load::{self, RefHead, Source};
-use greenlift_programme::programme::model::{MapDoc, MapStatus, Status};
-use greenlift_programme::programme::reap::{self, give_back, push};
-use greenlift_programme::programme::sweep_spawn::Cadence;
-use greenlift_programme::programme::worktree_budget;
-use greenlift_programme::programme::Effects;
+use greenlift_programme::programme::load::RefHead;
+use greenlift_programme::programme::model::MapStatus;
+use greenlift_programme::programme::reap::give_back;
 use serde::Deserialize;
-use serde_json::{json, Value};
 
-use super::drift;
 mod main_red;
-use super::{
-    claim_target_read, default_root, fetch_all, now_unix, print_stdout, programme_error,
-    resolve_dir, CliError, CliOutcome, Fetch, Format, Loaded,
-};
-use greenlift_core::procs::interrupt::{self, Interrupt};
-use greenlift_core::procs::LockFile;
+use super::{Fetch, Format};
+use eligible::pass_log;
+use greenlift_core::procs::interrupt;
 pub(crate) use main_red::{GhMainCi, MainCi};
+pub(crate) use tick::{drive_command, driving, tick_command, TickArgs};
+
+mod eligible;
+mod events;
+mod pass;
+mod read;
+mod runs;
+mod start;
+mod steps;
+mod tick;
 
 /// What `drive` was asked for.
 #[derive(Clone, Copy)]
@@ -129,6 +126,80 @@ struct CapacityAnswer {
 /// binary; a test stands a fake in.
 pub(crate) trait Relais {
     fn run(&self, args: &[String]) -> std::io::Result<Ran>;
+
+    /// One of the pass's read probes, ended at `wall` (t51): a probe that
+    /// hangs fails its map's pass instead of holding the whole tick. A probe
+    /// that reaches its wall is an `ErrorKind::TimedOut` error, which
+    /// `Pass::ask` names; a fake answers as `run` does.
+    fn probe(&self, args: &[String], _wall: Duration) -> std::io::Result<Ran> {
+        self.run(args)
+    }
+}
+
+/// How long one read probe of a pass (`launches`, `frontier`, `capacity`)
+/// may run. agents-many-nodes' frontier takes 18 s at a load average of 840
+/// (2026-12-20); on 0.112.0 it ran over 75 minutes and held the tick (t51).
+/// Longer than reap's `LAUNCHES_WALL` (120 s): that probe is one of many
+/// across every map of a reap, this one gates a whole map's pass.
+const PROBE_WALL: Duration = Duration::from_secs(300);
+
+/// Runs `command` to its end or to `wall`, whichever comes first; the
+/// child's process group is killed at the wall (and after a normal exit,
+/// harmless here: no probe leaves a child behind; a survivor holding a pipe
+/// adds at most the 5 s drain grace). A timeout is an
+/// `ErrorKind::TimedOut` error that carries the stderr the child wrote
+/// before the kill, on one line.
+fn run_bounded(command: Command, wall: Duration) -> std::io::Result<Ran> {
+    use greenlift_core::procs::{run_with_timeout, Ended};
+    // holds-until: `interrupt` exposes its flag as an `AtomicBool` to pass
+    // as `cancel`; until then a signalled pass waits out its probe, at most
+    // the wall. As before: `pass_command`'s own group never got the
+    // terminal's SIGINT, and `output()` waited without any bound.
+    let end = run_with_timeout(command, wall, None, None)
+        .map_err(|error| std::io::Error::other(format!("probe {error}")))?;
+    let code = match end.ended {
+        Ended::Exited(code) => code,
+        Ended::Signalled => -1,
+        Ended::TimedOut => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                timed_out_text(wall, &end.stderr),
+            ));
+        }
+        // No cancel flag is passed, so this end does not occur today.
+        Ended::Cancelled => return Err(std::io::Error::other("probe cancelled")),
+    };
+    // A pipe cut short is said beside the stderr, so an unreadable answer
+    // names its cause.
+    let mut stderr = end.stderr;
+    if let greenlift_core::procs::Captured::Partial { detail } = end.captured {
+        stderr.push_str(&format!("\nrelais: output cut short: {detail}\n"));
+    }
+    Ok(Ran {
+        code,
+        stdout: end.stdout,
+        stderr,
+    })
+}
+
+/// `timed out after <n> s`, then the last three lines of `stderr` joined
+/// with ` | ` and cut to their last 200 characters, so the `drive failed:`
+/// line it ends up in stays one line.
+fn timed_out_text(wall: Duration, stderr: &str) -> String {
+    let lines: Vec<&str> = stderr
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    let tail = lines[lines.len().saturating_sub(3)..].join(" | ");
+    let skip = tail.chars().count().saturating_sub(200);
+    let tail: String = tail.chars().skip(skip).collect();
+    let secs = wall.as_secs();
+    if tail.is_empty() {
+        format!("timed out after {secs} s")
+    } else {
+        format!("timed out after {secs} s ({tail})")
+    }
 }
 
 /// One of the pass's own relais commands. It carries the pass's proof of
@@ -161,6 +232,10 @@ impl Relais for SelfExec {
             stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
             stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
         })
+    }
+
+    fn probe(&self, args: &[String], wall: Duration) -> std::io::Result<Ran> {
+        run_bounded(pass_command(&std::env::current_exe()?, args), wall)
     }
 }
 
@@ -232,6 +307,19 @@ fn alive(entry: &Entry) -> bool {
     entry
         .pid
         .is_some_and(|pid| greenlift_core::procs::same_process(pid, entry.process_start.as_deref()))
+}
+
+/// Whether an event run may still be working: its process lives, or it has no
+/// end on disk and its id is in a process's argv (its pid may be unwritten),
+/// or it was recorded but not yet seen to spawn.
+fn event_run_busy(entry: &Entry, runs_dir: &Path) -> bool {
+    if alive(entry) {
+        return true;
+    }
+    let ended = record::read_exit(&record::exit_path(runs_dir, &entry.session)).is_some()
+        || std::fs::read(record::result_path(runs_dir, &entry.session))
+            .is_ok_and(|bytes| !bytes.is_empty());
+    !ended && (entry.state == RunState::Pending || record::session_in_argv(&entry.session))
 }
 
 /// What is known of an event run, from its process and its files.
@@ -448,2810 +536,14 @@ impl PassBudget {
     }
 }
 
-fn command(parts: &[&str], tail: &[&str]) -> Vec<String> {
-    parts
-        .iter()
-        .chain(tail)
-        .map(|part| (*part).to_string())
-        .collect()
-}
-
-/// Whether a retry of a dead-network run is free or counts as an attempt.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum RetryCost {
-    Free,
-    Counted,
-}
-
-/// The attempt count, earlier runs and free network retries a run of the
-/// event's key starts with, given the last run recorded for it.
-fn next_attempt(
-    previous: Option<&Entry>,
-    decision: Decision,
-    cost: RetryCost,
-) -> (u32, Vec<PastRun>, u32) {
-    match (previous, decision) {
-        (None, _) => (1, Vec::new(), 0),
-        (Some(entry), Decision::Retry) => {
-            let mut earlier = entry.earlier.clone();
-            earlier.push(PastRun {
-                session: entry.session.clone(),
-                started_at: entry.started_at,
-                network: cost == RetryCost::Free,
-            });
-            if cost == RetryCost::Free {
-                (entry.attempts, earlier, entry.network_retries + 1)
-            } else {
-                (entry.attempts + 1, earlier, entry.network_retries)
-            }
-        }
-        (Some(entry), Decision::Rerun) => {
-            let mut earlier = entry.earlier.clone();
-            earlier.push(PastRun {
-                session: entry.session.clone(),
-                started_at: entry.started_at,
-                network: false,
-            });
-            (1, earlier, 0)
-        }
-        (Some(entry), Decision::Run | Decision::Skip) => {
-            (entry.attempts, entry.earlier.clone(), entry.network_retries)
-        }
-    }
-}
-
-/// What a command that did not exit 0 said first.
-fn first_line(ran: &std::io::Result<Ran>) -> String {
-    match ran {
-        Ok(ran) => ran.stderr.lines().next().map_or_else(
-            || format!("exit {} with no message", ran.code),
-            str::to_string,
-        ),
-        Err(error) => error.to_string(),
-    }
-}
-
-/// Why a pass starts nothing on this map, in the order the checks run: not
-/// approved or standing, paused, or local work in the checkout.
-fn skip_reason(
-    map: &MapDoc,
-    paused: Option<&greenlift_programme::programme::pause::Held>,
-    source: &Source,
-    slug: &str,
-) -> Option<String> {
-    if !matches!(
-        map.status(),
-        Some(MapStatus::Approved | MapStatus::Standing)
-    ) {
-        return Some(format!(
-            "map is {} (the tick drives approved or standing maps; a hand drive runs the rest)",
-            map.status_label()
-        ));
-    }
-    if let Some(held) = paused {
-        return Some(format!("paused: {}", held.line()));
-    }
-    if matches!(source, Source::WorkingTree) {
-        return Some(format!(
-            "local programme work in the checkout of {slug}: land or push it"
-        ));
-    }
-    None
-}
-
-/// A map holding more than twice its `charter_tickets` ticket files.
-struct Tripwire {
-    tickets: usize,
-    charter: u32,
-}
-
-impl Tripwire {
-    /// `None` when the map has no charter or is within it. The count takes
-    /// every ticket file, closed ones included.
-    fn of(map: &MapDoc, tickets: usize) -> Option<Self> {
-        let charter = map.charter_tickets?;
-        let count = u64::try_from(tickets).unwrap_or(u64::MAX);
-        (count > 2 * u64::from(charter)).then_some(Self { tickets, charter })
-    }
-
-    fn line(&self) -> String {
-        format!(
-            "scope tripwire: {} tickets > 2 x charter_tickets {}; raise it or pause",
-            self.tickets, self.charter
-        )
-    }
-}
-
-/// Appends `scope_tripwire` to `events.jsonl` once per `(tickets,
-/// charter_tickets)` pair, or drops the marker when the map is back under
-/// its charter. The event goes first, then the marker (temp file and
-/// rename): a crash between them repeats one event and loses none, and an
-/// unreadable marker counts as unseen.
-fn note_tripwire(
-    state_dir: &Path,
-    own_dir: &Path,
-    slug: &str,
-    tripwire: Option<&Tripwire>,
-) -> std::io::Result<()> {
-    let marker = own_dir.join("scope_tripwire");
-    let Some(Tripwire { tickets, charter }) = tripwire else {
-        return match std::fs::remove_file(&marker) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
-            _ => Ok(()),
-        };
-    };
-    let key = format!("{tickets} {charter}");
-    if std::fs::read_to_string(&marker).is_ok_and(|seen| seen.trim() == key) {
-        return Ok(());
-    }
-    let line = json!({
-        "at": greenlift_programme::programme::orchestrator::now_rfc3339(),
-        "kind": "scope_tripwire",
-        "programme": slug,
-        "tickets": tickets,
-        "charter_tickets": charter,
-    });
-    greenlift_programme::programme::orchestrator::append_json(state_dir, &line)?;
-    std::fs::create_dir_all(own_dir)?;
-    let temp = own_dir.join("scope_tripwire.tmp");
-    std::fs::write(&temp, format!("{key}\n"))?;
-    std::fs::rename(&temp, &marker)
-}
-
-/// The drift read of a pass skipped for a pause, under the pass's lock; a
-/// busy lock leaves it to the next pass.
-fn read_drift_while_paused(
-    state_dir: &Path,
-    repo_key: &str,
-    slug: &str,
-    doc: &MapDoc,
-    held: &greenlift_programme::programme::pause::Held,
-) {
-    let map = drift::MapState {
-        slug,
-        anchored: doc.goal_anchor.is_some(),
-        until: Some(&held.until),
-    };
-    let say = |what: &str, path: &Path, error: std::io::Error| {
-        eprintln!(
-            "relais: {slug}: could not {what} {}: {error}",
-            path.display()
-        );
-    };
-    let own_dir = drive::programme_dir(state_dir, repo_key, slug);
-    // A map never driven has no state yet, so no fold answer to read.
-    if !own_dir.exists() {
-        return;
-    }
-    let lock_path = drive::lock_path(state_dir, repo_key, slug);
-    // A busy lock is another pass, which reads the answers itself.
-    let _lock = match LockFile::try_acquire_private(&lock_path) {
-        Ok(Some(lock)) => lock,
-        Ok(None) => return,
-        Err(error) => return say("lock", &lock_path, error),
-    };
-    let store_path = own_dir.join("events.json");
-    let mut store = match Store::read(&store_path) {
-        Ok(store) => store,
-        Err(error) => return say("read", &store_path, error),
-    };
-    let read = drift::read(
-        &mut store,
-        &own_dir.join("runs"),
-        map,
-        &alive,
-        &drift::Events(state_dir),
-    );
-    for line in read.lines.iter().chain(&read.warnings) {
-        eprintln!("relais: {slug}: {line}");
-    }
-    if read.changed {
-        if let Err(error) = store.write(&store_path) {
-            say("write", &store_path, error);
-        }
-    }
-}
-
-/// The branch heads of the open tickets with no `held:` Handoff (f106): the
-/// ones that may be stranded (t46).
-fn parked_heads(
-    heads: Vec<RefHead>,
-    tickets: &BTreeMap<String, greenlift_programme::programme::model::Ticket>,
-) -> Vec<RefHead> {
-    heads
-        .into_iter()
-        .filter(|head| tickets.get(&head.ticket).is_some_and(parkable))
-        .collect()
-}
-
-/// Whether a ticket may be stranded: open, with no `held:` Handoff.
-fn parkable(ticket: &greenlift_programme::programme::model::Ticket) -> bool {
-    ticket.status == Status::Open && ticket.handoff_held.is_none()
-}
-
-/// The ids whose branches the pass judges (t53): only a parkable ticket's.
-fn parkable_ids(
-    tickets: &BTreeMap<String, greenlift_programme::programme::model::Ticket>,
-) -> BTreeSet<String> {
-    tickets
-        .iter()
-        .filter(|(_, ticket)| parkable(ticket))
-        .map(|(id, _)| id.clone())
-        .collect()
-}
-
-/// The heads that may be stranded (t46), and the stranded keys on record that
-/// a failed branch listing must not let `settle` prune: the next good pass
-/// would make a second event for the same head. A listing that fails parks
-/// nothing and says so on stderr; the pass goes on.
-fn read_parked(
-    gate: &greenlift_programme::programme::gitgate::Gate,
-    slug: &str,
-    loaded: &greenlift_programme::programme::load::Programme,
-    events: &Store,
-) -> (Vec<RefHead>, BTreeSet<String>) {
-    match loaded.branch_heads(gate, &parkable_ids(&loaded.tickets)) {
-        Ok(heads) => (parked_heads(heads, &loaded.tickets), BTreeSet::new()),
-        Err(error) => {
-            eprintln!("relais: {slug}: could not read the branches: {error}; stranded tickets skipped this pass");
-            let kept = events
-                .events
-                .keys()
-                .filter(|key| key.starts_with(drive::STRANDED_PREFIX))
-                .cloned()
-                .collect();
-            (Vec::new(), kept)
-        }
-    }
-}
-
-/// One programme, one pass: the gate, then the steps in order. `report`
-/// holds what the pass did even when it ends in an error.
-// holds-until: 2027-03-01 — the pass setup splits from its steps once the fleet-orchestrator tickets settle
-fn pass(
-    gate: &greenlift_programme::programme::gitgate::Gate,
-    slug: &str,
-    dir: &Path,
-    args: &DriveArgs<'_>,
-    (relais, ci): (&dyn Relais, &dyn MainCi),
-    disk: (&dyn greenlift_core::disk::DiskProbe, u64),
-    report: &mut Report,
-) -> Result<(), CliError> {
-    let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
-    if let Some(stop) = greenlift_programme::programme::orchestrator::stopped(&state_dir) {
-        report.skipped = Some(format!(
-            "stopped ({}): run 'relais orchestrator start' to lift",
-            stop.source.word()
-        ));
-        return Ok(());
-    }
-    let store = super::claim_store()?;
-    let now = now_unix();
-    let Loaded {
-        state,
-        dir: programme_dir,
-        map,
-        paused,
-        source,
-        ..
-    } = claim_target_read(gate, slug, Some(dir), &store, now, args.fetch)?;
-    let status = map.status();
-    if let Some(reason) = skip_reason(&map, paused.as_ref(), &source, slug) {
-        // A pause still reads fold answers: the fold's merge paused it (f116).
-        if let (Some(held), false) = (paused.as_ref(), args.dry_run) {
-            read_drift_while_paused(&state_dir, &state.key.repo_key, slug, &map, held);
-        }
-        report.skipped = Some(reason);
-        return Ok(());
-    }
-    let lock_path = drive::lock_path(&state_dir, &state.key.repo_key, slug);
-    if let Some(parent) = lock_path.parent() {
-        std::fs::create_dir_all(parent).map_err(io_error)?;
-    }
-    let Some(_lock) = LockFile::try_acquire_private(&lock_path).map_err(io_error)? else {
-        report.skipped = Some(format!("busy: another pass holds {}", lock_path.display()));
-        return Ok(());
-    };
-    let own_dir = drive::programme_dir(&state_dir, &state.key.repo_key, slug);
-    report.own_dir = Some(own_dir.clone());
-    let store_path = own_dir.join("events.json");
-    let events = Store::read(&store_path).map_err(io_error)?;
-    let loaded = resolve_dir(gate, &programme_dir, Fetch::LastFetch)?
-        .load(gate)
-        .map_err(programme_error)?;
-    let repo_dir = loaded.repo_dir.clone();
-    let tripwire = Tripwire::of(&loaded.map, loaded.tickets.len());
-    report.tripwire = tripwire.as_ref().map(Tripwire::line);
-    if !args.dry_run {
-        if let Err(error) = note_tripwire(&state_dir, &own_dir, slug, tripwire.as_ref()) {
-            report.failures += 1;
-            eprintln!("relais: {slug}: could not record scope_tripwire: {error}");
-        }
-    }
-    let day = greenlift_programme::programme::orchestrator::today();
-    let pass_budget = PassBudget {
-        step: budget::current_step(&state_dir, &day, chrono::Utc::now()),
-        day,
-        tickets: ticket_overrides(slug, &loaded, &state.open),
-        map: budget::Resolved::of(None, Some((&loaded.map.overrides, &map_file(slug)))),
-        relaunch: Vec::new(),
-    };
-    let interrupted = interrupt_pending;
-    let (probe, floor) = disk;
-    let disk_low = greenlift_programme::programme::disk_floor::check(
-        probe,
-        &[state_dir.clone(), repo_dir.clone()],
-        floor,
-    );
-    let free = greenlift_programme::programme::disk_floor::tightest(
-        probe,
-        &[state_dir.clone(), repo_dir.clone()],
-    )
-    .map(|(_, free)| free);
-    let pass_disk = PassDisk {
-        repo_key: Some(state.key.repo_key.clone()),
-        repo_dir: repo_dir.clone(),
-        free,
-        floor,
-    };
-    let (parked, kept_stranded) = read_parked(gate, slug, &loaded, &events);
-    let env = |name: &str| std::env::var(name).ok();
-    let guard = main_red::Guard {
-        ci,
-        env: &env,
-        // An unreadable machine.toml leaves the guard to its default; every
-        // command that needs the file reports it.
-        machine: super::super::ctx::load_machine()
-            .ok()
-            .and_then(|machine| machine.drive.main_red_guard),
-        root: loaded.root.clone(),
-        tickets: loaded
-            .tickets
-            .iter()
-            .map(|(id, ticket)| {
-                (
-                    id.clone(),
-                    main_red::GuardTicket {
-                        repos: loaded.repos_of(ticket),
-                        repairs_main: ticket.repairs_main,
-                    },
-                )
-            })
-            .collect(),
-        reads: std::cell::RefCell::new(BTreeMap::new()),
-    };
-    let mut pass = Pass {
-        gate,
-        repo: state.repo.clone(),
-        slug,
-        dry_run: args.dry_run,
-        relais,
-        interrupted: &interrupted,
-        state_dir,
-        own_dir,
-        store_path,
-        events,
-        pass_session: session::new_session_id().map_err(io_error)?,
-        dir_arg: dir_text(&programme_dir),
-        now,
-        open: state.open.keys().cloned().collect(),
-        titles: state.open.clone(),
-        closed: state.closed.iter().cloned().collect(),
-        status,
-        anchored: loaded.map.goal_anchor.is_some(),
-        running: BTreeSet::new(),
-        evented: BTreeSet::new(),
-        listed: kept_stranded,
-        parked,
-        pending: Vec::new(),
-        ready: Vec::new(),
-        unlaunched: BTreeSet::new(),
-        over: Vec::new(),
-        done: BTreeSet::new(),
-        launched: 0,
-        disk_low,
-        disk: pass_disk,
-        ended: Vec::new(),
-        budget: pass_budget,
-        main_red: Some(guard),
-        report,
-    };
-    let ended = pass.steps(&repo_dir);
-    pass.release_unlaunched();
-    ended
-}
-
-impl Pass<'_> {
-    fn steps(&mut self, repo_dir: &Path) -> Result<(), CliError> {
-        self.promote_executed()?;
-        self.read_drift()?;
-        self.read_launches()?;
-        self.push_ended_branches();
-        self.read_stranded();
-        self.reap_closed(repo_dir);
-        self.measure_and_give_back(repo_dir);
-        if let Some(low) = self.disk_low.clone() {
-            // Under the floor the pass starts nothing and runs no event
-            // model run; its events stay for when space is back.
-            let line = low.line();
-            eprintln!("relais: {}: {line}", self.slug);
-            self.report.skipped = Some(line);
-            return Ok(());
-        }
-        self.read_frontier()?;
-        self.guard_main_red();
-        let waiting = self.events_waiting_for_a_run();
-        let drift_held = drift::holding(&self.events);
-        if !drift_held.is_empty() {
-            for line in drift::held_lines(self.slug, &drift_held) {
-                if !self.dry_run {
-                    eprintln!("relais: {}: {line}", self.slug);
-                }
-                self.report.say(line);
-            }
-        } else if let Some(line) = &self.report.tripwire {
-            eprintln!("relais: {}: {line}", self.slug);
-        } else if waiting == 0 {
-            self.start_ready()?;
-        } else if !self.ready.is_empty() {
-            self.report.say(format!(
-                "held back launches: {waiting} ended/held ticket(s) wait for their event run"
-            ));
-        }
-        self.add_drained();
-        self.run_events(repo_dir)?;
-        self.settle()
-    }
-
-    /// Reads each ended fold run's drift line once (f116). A live pass runs
-    /// only on an unpaused map, so a `contradicts` read here holds the drive.
-    fn read_drift(&mut self) -> Result<(), CliError> {
-        if self.dry_run {
-            return Ok(());
-        }
-        let map = drift::MapState {
-            slug: self.slug,
-            anchored: self.anchored,
-            until: None,
-        };
-        let read = drift::read(
-            &mut self.events,
-            &self.own_dir.join("runs"),
-            map,
-            &alive,
-            &drift::Events(&self.state_dir),
-        );
-        for line in &read.lines {
-            eprintln!("relais: {}: {line}", self.slug);
-            self.report.say(line.clone());
-        }
-        for warning in read.warnings {
-            self.warn(warning);
-        }
-        if read.changed {
-            self.events.write(&self.store_path).map_err(io_error)?;
-        }
-        Ok(())
-    }
-
-    /// A `pending` key whose run did execute and has ended (the pass died, or
-    /// its write failed, after the spawn) is marked started, so it is judged,
-    /// held and swept like any started run. Only an end on disk promotes: a
-    /// run still working has no pid here, so a started key would read as
-    /// ended and get its ticket held, and a failed process listing would
-    /// turn a never-spawned key into a phantom run.
-    fn promote_executed(&mut self) -> Result<(), CliError> {
-        if self.dry_run {
-            return Ok(());
-        }
-        let runs_dir = self.own_dir.join("runs");
-        let mut promoted = false;
-        for entry in self.events.events.values_mut() {
-            if entry.state == RunState::Pending && run_ended(&runs_dir, &entry.session) {
-                entry.state = RunState::Started;
-                promoted = true;
-            }
-        }
-        if promoted {
-            self.events.write(&self.store_path).map_err(io_error)?;
-        }
-        Ok(())
-    }
-
-    /// Removes the worktrees of closed tickets with no session at work (t42).
-    fn reap_closed(&mut self, repo_dir: &Path) {
-        let reapable: BTreeSet<String> = self.closed.difference(&self.running).cloned().collect();
-        if reapable.is_empty() {
-            return;
-        }
-        if !self.dry_run {
-            let markers = self.push_markers();
-            for id in &reapable {
-                push::clear_marker(&markers, self.slug, id);
-            }
-        }
-        let effects = Effects::from_dry_run(self.dry_run);
-        let reaped = super::reap::reap_step(
-            repo_dir,
-            self.slug,
-            &reapable,
-            effects,
-            &self.state_dir,
-            self.interrupted,
-        );
-        if let Some(note) = &reaped.note {
-            self.warn(format!("reap: {note}"));
-        }
-        for entry in &reaped.entries {
-            for line in entry.lines() {
-                self.report.say(line);
-            }
-        }
-        if !reaped.entries.is_empty() {
-            let summary = reaped.summary();
-            self.report.say(summary);
-        }
-        if reaped.troubled() {
-            self.report.failures += 1;
-        }
-        self.record_footprints(&reaped.measures);
-    }
-
-    fn run(&self, parts: &[&str], tail: &[&str]) -> Result<Ran, CliError> {
-        self.relais.run(&command(parts, tail)).map_err(io_error)
-    }
-
-    /// Records measured worktree sizes as the repository's footprint (f200);
-    /// a dry run records nothing.
-    fn record_footprints(&mut self, measures: &[worktree_budget::NewMeasure]) {
-        if self.dry_run || measures.is_empty() {
-            return;
-        }
-        let Some(repo_key) = self.disk.repo_key.as_deref() else {
-            return;
-        };
-        if let Err(error) = worktree_budget::record(&self.state_dir, repo_key, measures, self.now) {
-            self.warn(format!("could not record the worktree footprint: {error}"));
-        }
-    }
-
-    /// f200: measures the worktree of each ticket whose session ended, once
-    /// per session (so the first held tickets of a repository set its
-    /// footprint), then gives back the dependency directories of the tickets
-    /// whose session ended [`give_back::AFTER_SECS`] ago. Runs under the disk
-    /// floor too: it is what frees the disk.
-    fn measure_and_give_back(&mut self, repo_dir: &Path) {
-        let Some(repo_key) = self.disk.repo_key.clone() else {
-            return;
-        };
-        if self.ended.is_empty() {
-            return;
-        }
-        // A store that cannot be read would read every session as unseen and
-        // walk each worktree on every pass: measure nothing until it can.
-        let store = match worktree_budget::Footprints::read_checked(&self.state_dir) {
-            Ok(store) => Some(store),
-            Err(error) => {
-                self.warn(format!(
-                    "worktree budget: {}: {error}; measuring nothing",
-                    worktree_budget::path(&self.state_dir).display()
-                ));
-                None
-            }
-        };
-        let unseen: BTreeMap<String, String> = self
-            .ended
-            .iter()
-            .filter(|one| {
-                let source = worktree_budget::MeasureSource::Session(one.session.clone());
-                store
-                    .as_ref()
-                    .is_some_and(|store| !store.seen(&repo_key, &source.key()))
-            })
-            .map(|one| (one.ticket.clone(), one.session.clone()))
-            .collect();
-        if !unseen.is_empty() && !self.dry_run {
-            let ids: BTreeSet<String> = unseen.keys().cloned().collect();
-            match give_back::measure(&reap::Real, repo_dir, self.slug, &ids) {
-                Ok(sizes) => {
-                    let measures: Vec<worktree_budget::NewMeasure> = sizes
-                        .into_iter()
-                        .filter_map(|(id, bytes)| {
-                            let session = unseen.get(&id)?.clone();
-                            Some(worktree_budget::NewMeasure {
-                                source: worktree_budget::MeasureSource::Session(session),
-                                bytes,
-                            })
-                        })
-                        .collect();
-                    self.record_footprints(&measures);
-                }
-                Err(error) => self.warn(format!(
-                    "could not measure the ended tickets' worktrees: {error}"
-                )),
-            }
-        }
-        let candidates = give_back_candidates(&self.ended, &self.running, self.now);
-        if candidates.is_empty() {
-            return;
-        }
-        let effects = Effects::from_dry_run(self.dry_run);
-        let lock_dir = greenlift_programme::programme::orchestrator::dir(&self.state_dir);
-        let done = give_back::give_back(
-            &give_back::Request {
-                repo_dir,
-                slug: self.slug,
-                candidates: &candidates,
-                effects,
-                interrupted: self.interrupted,
-                lock_dir: &lock_dir,
-                sweep_running: greenlift_programme::programme::sweep_spawn::alive(&self.state_dir),
-            },
-            &reap::Real,
-        );
-        if let Some(note) = &done.note {
-            if note.starts_with("UNKNOWN") {
-                self.warn(format!("give back: {note}"));
-            } else {
-                self.report.say(note.clone());
-            }
-        }
-        for entry in &done.entries {
-            if let Some(line) = entry.line(effects) {
-                self.report.say(line);
-            }
-        }
-        if done.troubled() {
-            self.report.failures += 1;
-        }
-        self.record_footprints(&done.measures);
-    }
-
-    fn push_markers(&self) -> PathBuf {
-        greenlift_programme::programme::orchestrator::dir(&self.state_dir).join("push-failed")
-    }
-
-    /// f208: a session that ended with no report cannot push for itself, so
-    /// the pass pushes the branch of each open ticket whose launch ended and
-    /// that has no session at work, before anything else reads the map. One
-    /// attempt a pass bounds the gate time; a ticket the marker holds back,
-    /// or with nothing to push, does not count against it.
-    fn push_ended_branches(&mut self) {
-        self.push_ended_with(&reap::Real, push::WALL);
-    }
-
-    fn push_ended_with(&mut self, runner: &dyn reap::Runner, wall: std::time::Duration) {
-        if self.dry_run {
-            return;
-        }
-        let tickets: BTreeSet<String> = self
-            .ended
-            .iter()
-            .map(|one| one.ticket.clone())
-            .filter(|ticket| !self.running.contains(ticket))
-            .collect();
-        let markers = self.push_markers();
-        for ticket in tickets {
-            if (self.interrupted)() {
-                return;
-            }
-            let pushed = push::push_ended(
-                runner,
-                &self.disk.repo_dir,
-                self.slug,
-                &ticket,
-                &markers,
-                self.now,
-                wall,
-            );
-            let at = greenlift_programme::programme::orchestrator::now_rfc3339();
-            let (line, say) = match pushed {
-                push::Pushed::Nothing => continue,
-                push::Pushed::Pushed { head } => {
-                    let short: String = head.chars().take(7).collect();
-                    (
-                        json!({"at": at, "kind": "pushed", "programme": self.slug,
-                            "ticket": ticket, "head": head}),
-                        format!("pushed {ticket} {short}"),
-                    )
-                }
-                push::Pushed::Failed { head, reason } => {
-                    let said = format!(
-                        "held, push failed: {ticket}: {}",
-                        push::first_line(&reason, 100)
-                    );
-                    eprintln!("relais: {}: {said}", self.slug);
-                    (
-                        json!({"at": at, "kind": "push_failed", "programme": self.slug,
-                            "ticket": ticket, "head": head, "reason": reason}),
-                        said,
-                    )
-                }
-            };
-            if let Err(error) =
-                greenlift_programme::programme::orchestrator::append_json(&self.state_dir, &line)
-            {
-                self.warn(format!("could not append the push event: {error}"));
-            }
-            self.report.say(say);
-            return;
-        }
-    }
-
-    /// A step that failed without ending the pass: said on stdout with the
-    /// pass's other lines, and on stderr.
-    fn warn(&mut self, line: String) {
-        eprintln!("relais: {}: {line}", self.slug);
-        self.report.failures += 1;
-        self.report.say(line);
-    }
-
-    /// Runs one of relais's own read commands and parses its JSON stdout; a
-    /// non-zero exit or an unreadable answer is an error, never an empty list.
-    fn ask<T: serde::de::DeserializeOwned>(
-        &self,
-        parts: &[&str],
-        tail: &[&str],
-    ) -> Result<T, CliError> {
-        let ran = self.run(parts, tail)?;
-        let what = parts.last().copied().unwrap_or("command");
-        if ran.code != 0 {
-            let line = ran.stderr.lines().next().unwrap_or("no message");
-            return Err(io_error(format!(
-                "programme {what} exited {}: {line}",
-                ran.code
-            )));
-        }
-        serde_json::from_str(ran.stdout.trim())
-            .map_err(|error| io_error(format!("programme {what}: unreadable answer: {error}")))
-    }
-
-    /// Releases every claim this pass took that no session holds now. A claim
-    /// the launch already released is left as it is.
-    fn release_unlaunched(&mut self) {
-        for id in std::mem::take(&mut self.unlaunched) {
-            let session_id = self.pass_session.clone();
-            self.release(&id, &session_id);
-        }
-    }
-
-    fn release(&mut self, id: &str, session_id: &str) {
-        let ran = self.relais.run(&command(
-            &["programme", "release"],
-            &[
-                self.slug,
-                id,
-                "--dir",
-                &self.dir_arg,
-                "--session",
-                session_id,
-            ],
-        ));
-        if !matches!(&ran, Ok(ran) if ran.code == 0) {
-            self.warn(format!("could not release {id}: {}", first_line(&ran)));
-        }
-    }
-
-    /// What the launches are now: release what ended, make its events.
-    fn read_launches(&mut self) -> Result<(), CliError> {
-        let rows: Vec<LaunchRow> = self.ask(
-            &["programme", "launches"],
-            &[
-                self.slug,
-                "--dir",
-                &self.dir_arg,
-                "--json",
-                "--no-fetch",
-                "--driver",
-                &self.pass_session,
-            ],
-        )?;
-        for row in &rows {
-            self.listed.insert(row.session.clone());
-            if !row.over() {
-                self.running.insert(row.ticket.clone());
-                continue;
-            }
-            if self.events.events.contains_key(&row.session) {
-                self.evented.insert(row.ticket.clone());
-            }
-            if row.claim_held && !self.dry_run {
-                self.release(&row.ticket, &row.session);
-            }
-            self.over.push((
-                row.session.clone(),
-                row.ticket.clone(),
-                row.launched_at.unwrap_or(self.now),
-            ));
-            if self.open.contains(&row.ticket) {
-                let ended_at = ended_at(&self.state_dir, &row.session)
-                    .unwrap_or_else(|| row.launched_at.unwrap_or(self.now));
-                self.ended.push(EndedSession {
-                    ticket: row.ticket.clone(),
-                    session: row.session.clone(),
-                    at: ended_at,
-                });
-            }
-            if self.held_on_budget(row) {
-                continue;
-            }
-            if let Some(event) = row.event(self.open.contains(&row.ticket)) {
-                if event.kind == EventKind::Done {
-                    self.done.insert(row.session.clone());
-                }
-                // An event whose run was started needs nothing more, and
-                // must not keep the map from reading as drained.
-                if self.decide(&event.key) == Decision::Skip {
-                    self.say_given_up(&event.key);
-                } else {
-                    self.evented.insert(row.ticket.clone());
-                    self.pending.push(event);
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// An open ticket parked in flight with nobody on it becomes one `ended`
-    /// event per branch head (t46). Left out: a ticket with a session at
-    /// work or a live claim (`running`), a launch whose event was made or is
-    /// pending (`evented`), and a budget hold that starts again today. The
-    /// head's key stays listed while the branch stands there, so its entry
-    /// outlives the week and the same head never makes a second event.
-    fn read_stranded(&mut self) {
-        let parked = std::mem::take(&mut self.parked);
-        let before = self.pending.len();
-        for head in &parked {
-            let key = drive::stranded_key(&head.ticket, &head.tip);
-            self.listed.insert(key.clone());
-            if self.running.contains(&head.ticket)
-                || self.evented.contains(&head.ticket)
-                || self.budget.relaunch.contains(&head.ticket)
-            {
-                continue;
-            }
-            let launched = self
-                .over
-                .iter()
-                .filter(|(_, ticket, _)| *ticket == head.ticket)
-                .map(|(_, _, at)| *at)
-                .max();
-            let Some(event) = drive::stranded_event(head, launched, self.now) else {
-                continue;
-            };
-            // Whatever the answer, the ticket is the event's, not the frontier's.
-            self.evented.insert(head.ticket.clone());
-            if self.decide(&event.key) == Decision::Skip {
-                self.say_given_up(&event.key);
-            } else {
-                self.pending.push(event);
-            }
-        }
-        let made = self.pending.len() - before;
-        if made > 0 {
-            self.report
-                .say(format!("stranded: {made} ticket(s) -> events"));
-        }
-    }
-
-    /// What to do with the event of `key`, given the store and the runs.
-    fn decide(&self, key: &str) -> Decision {
-        let runs_dir = self.own_dir.join("runs");
-        let entry = self.events.events.get(key);
-        let decision = drive::decide(entry, &|entry| run_seen(entry, &runs_dir));
-        match entry {
-            Some(entry)
-                if decision == Decision::Skip && run_seen(entry, &runs_dir) == RunSeen::Fine =>
-            {
-                match self.main_red_wait(entry) {
-                    Some(main_red::RedState::Clear) => Decision::Rerun,
-                    Some(main_red::RedState::Red) => Decision::Skip,
-                    Some(main_red::RedState::Unread) | None
-                        if drive::wait_due(entry, hold_class_of(entry, &runs_dir), self.now) =>
-                    {
-                        Decision::Rerun
-                    }
-                    Some(main_red::RedState::Unread) | None => decision,
-                }
-            }
-            _ => decision,
-        }
-    }
-
-    /// How the ticket's repositories read, when the entry's answer is
-    /// `HELD wait: main red`; `None` for any other answer.
-    fn main_red_wait(&self, entry: &Entry) -> Option<main_red::RedState> {
-        let answer = finished_answer(entry, &self.own_dir.join("runs"))?;
-        drive::waits_on_main_red(&answer).then(|| self.main_red_state(entry.ticket.as_deref()))
-    }
-
-    /// The ready tickets: not due later, not running, not left to an
-    /// event. A ticket whose newest launch has an event is left to that
-    /// event's run, which relaunches, closes or holds it: the pass never
-    /// starts what it just saw end. A held ticket starts again when someone
-    /// launches it by hand (a newer launch), or once its record is pruned.
-    fn read_frontier(&mut self) -> Result<(), CliError> {
-        let rows: Vec<FrontierRow> = self.ask(
-            &["programme", "frontier"],
-            &[&self.dir_arg, "--json", "--no-fetch"],
-        )?;
-        let today = chrono::Local::now().date_naive();
-        // A run still at work (a relaunch it makes, say) also holds its ticket.
-        let runs_dir = self.own_dir.join("runs");
-        let under_way: Vec<String> = self
-            .events
-            .events
-            .values()
-            .filter(|entry| entry.state == RunState::Pending || alive(entry))
-            .filter(|entry| run_seen(entry, &runs_dir) != RunSeen::NeverRan)
-            .filter_map(|entry| entry.ticket.clone())
-            .collect();
-        self.evented.extend(under_way);
-        for id in std::mem::take(&mut self.budget.relaunch) {
-            if !self.evented.contains(&id) && !self.running.contains(&id) {
-                self.ready.push(id);
-            }
-        }
-        let queued = self.queued_ids();
-        for row in rows {
-            let due_later = match row.due.as_deref().map(parse_due) {
-                Some(Ok(due)) => due > today,
-                Some(Err(text)) => {
-                    self.warn(format!("{}: unreadable due date {text:?}", row.id));
-                    continue;
-                }
-                None => false,
-            };
-            if due_later
-                || self.evented.contains(&row.id)
-                || self.running.contains(&row.id)
-                || self.ready.contains(&row.id)
-            {
-                continue;
-            }
-            self.ready.push(row.id);
-        }
-        // The bumped ready tickets first, in queue order; the rest keep theirs.
-        let ready = std::mem::take(&mut self.ready);
-        let (mut first, rest): (Vec<String>, Vec<String>) =
-            ready.into_iter().partition(|id| queued.contains(id));
-        first.sort_by_key(|id| queued.iter().position(|queued_id| queued_id == id));
-        first.extend(rest);
-        self.ready = first;
-        Ok(())
-    }
-
-    fn queue_key(&self, id: &str) -> String {
-        format!("{}:{}/{id}", self.repo, self.slug)
-    }
-
-    /// This map's bump queue, oldest first. An entry whose ticket is no
-    /// longer open (closed, out of scope or gone) is dropped here and
-    /// journalled; a dry run only skips it. A queue that cannot be read is
-    /// said once and reads as empty.
-    fn queued_ids(&mut self) -> Vec<String> {
-        let bumps = Bumps::in_state_dir(&self.state_dir);
-        let keys = match bumps.for_map(&self.repo, self.slug) {
-            Ok(keys) => keys,
-            Err(error) => {
-                self.warn(format!("bump queue unread: {error}"));
-                return Vec::new();
-            }
-        };
-        for path in bumps.unreadable() {
-            self.warn(format!(
-                "{}: unreadable bump entry, skipped",
-                path.display()
-            ));
-        }
-        let mut live = Vec::new();
-        for key in keys {
-            if self.open.contains(&key.id) {
-                live.push(key.id);
-            } else if !self.dry_run {
-                match bumps.remove(&key) {
-                    Ok(Some(entry)) => self.journal_bump(
-                        "ticket_unbumped",
-                        &entry.ticket,
-                        &[("by", "drive".into()), ("why", "closed".into())],
-                    ),
-                    Ok(None) => {}
-                    Err(error) => self.warn(format!("could not drop {key}: {error}")),
-                }
-            }
-        }
-        live
-    }
-
-    /// One `events.jsonl` line about a bump.
-    fn journal_bump(&mut self, kind: &str, ticket: &str, more: &[(&str, serde_json::Value)]) {
-        let mut line = serde_json::json!({
-            "at": greenlift_programme::programme::orchestrator::now_rfc3339(),
-            "kind": kind,
-            "ticket": ticket,
-        });
-        if let Some(object) = line.as_object_mut() {
-            for (field, content) in more {
-                object.insert((*field).to_string(), content.clone());
-            }
-        }
-        if let Err(error) =
-            greenlift_programme::programme::orchestrator::append_json(&self.state_dir, &line)
-        {
-            self.warn(format!("could not record {kind}: {error}"));
-        }
-    }
-
-    /// The bump phase (f205): the queued ready tickets start first, at the
-    /// slots `capacity --bumped` frees, never over the worktree budget.
-    fn start_bumped(&mut self) -> Result<(), CliError> {
-        let queued = self.queued_ids();
-        let bumped: Vec<String> = self
-            .ready
-            .iter()
-            .filter(|id| queued.contains(id))
-            .cloned()
-            .collect();
-        if bumped.is_empty() || (self.interrupted)() {
-            return Ok(());
-        }
-        let budget = self.worktree_budget();
-        let admissible = budget
-            .as_ref()
-            .map_or(bumped.len(), |budget| budget.allowed.min(bumped.len()));
-        let answer: CapacityAnswer = self.ask(
-            &["programme", "capacity"],
-            &["--dir", &self.dir_arg, "--json", "--bumped"],
-        )?;
-        let take = answer.free.min(admissible);
-        for id in bumped.iter().take(take) {
-            if (self.interrupted)() {
-                break;
-            }
-            let key = self.queue_key(id);
-            if self.dry_run {
-                self.report.say(format!("would launch {id} (bumped)"));
-                self.report.launched += 1;
-                self.ready.retain(|ready| ready != id);
-                continue;
-            }
-            self.report.say(format!("starting bumped {key}"));
-            let before = self.launched;
-            self.start_one(id)?;
-            if self.launched > before {
-                self.settle_bump(id, answer.free, take);
-            } else {
-                self.journal_bump(
-                    "ticket_bump_failed",
-                    &key,
-                    &[("reason", "claim or launch did not start it".into())],
-                );
-            }
-            // Started or failed, it was tried: the normal phase does not retry it.
-            self.ready.retain(|ready| ready != id);
-        }
-        Ok(())
-    }
-
-    /// A launched ticket that was queued leaves the queue and its launch is
-    /// journalled with who bumped it and why. Any other ticket is a no-op.
-    fn settle_bump(&mut self, id: &str, free: usize, take: usize) {
-        let key = self.queue_key(id);
-        let Ok(ticket) = TicketRef::parse(&key) else {
-            return;
-        };
-        let removed = Bumps::in_state_dir(&self.state_dir).remove(&ticket);
-        match removed {
-            Ok(None) => {}
-            Err(error) => self.warn(format!(
-                "could not remove {key} from the bump queue: {error}"
-            )),
-            Ok(Some(entry)) => self.journal_bump(
-                "ticket_bump_launched",
-                &key,
-                &[
-                    ("by", entry.by.into()),
-                    ("why", entry.why.into()),
-                    ("free", free.into()),
-                    ("take", take.into()),
-                ],
-            ),
-        }
-    }
-
-    /// Capacity, then claim and start each ticket it allows.
-    fn start_ready(&mut self) -> Result<(), CliError> {
-        if self.ready.is_empty() || (self.interrupted)() {
-            return Ok(());
-        }
-        self.start_bumped()?;
-        if self.ready.is_empty() {
-            // Only bumped tickets were ready: what is unclaimed is nothing.
-            if self.launched > 0 && !self.dry_run {
-                self.record_demand(0);
-            }
-            return Ok(());
-        }
-        let normal_from = self.launched;
-        let budget = self.worktree_budget();
-        // A map the budget holds back publishes only the demand it can run,
-        // so standing maps do not yield slots to it (ADR-0017).
-        let admissible = budget.as_ref().map_or(self.ready.len(), |budget| {
-            budget.allowed.min(self.ready.len())
-        });
-        let count = admissible.to_string();
-        let mut tail = vec!["--dir", &self.dir_arg, "--json"];
-        if !self.dry_run {
-            tail.extend(["--ready", &count]);
-        }
-        let answer: CapacityAnswer = self.ask(&["programme", "capacity"], &tail)?;
-        let take = answer.free.min(admissible);
-        self.note_budget(budget.as_ref(), take, answer.free);
-        let launched_before = self.launched;
-        let mut failure = None;
-        for id in self.ready.clone().iter().take(take) {
-            if (self.interrupted)() {
-                break;
-            }
-            if self.dry_run {
-                self.report.say(format!("would launch {id}"));
-                self.report.launched += 1;
-            } else {
-                let before = self.launched;
-                if let Err(error) = self.start_one(id) {
-                    failure = Some(error);
-                    break;
-                }
-                if self.launched > before {
-                    self.settle_bump(id, answer.free, take);
-                }
-            }
-        }
-        if !self.dry_run {
-            self.log_capacity(&answer, launched_before, budget.as_ref().map(|b| b.allowed));
-        }
-        if let Some(error) = failure {
-            return Err(error);
-        }
-        if self.launched > 0 {
-            // What is still unclaimed stops counting the launched as demand.
-            self.record_demand(admissible.saturating_sub(self.launched - normal_from));
-        }
-        Ok(())
-    }
-
-    /// Records the map's remaining unclaimed ready count as demand.
-    fn record_demand(&mut self, left: usize) {
-        let left = left.to_string();
-        let ran = self.relais.run(&command(
-            &["programme", "capacity"],
-            &["--dir", &self.dir_arg, "--ready", &left, "--json"],
-        ));
-        if !matches!(&ran, Ok(ran) if ran.code == 0) {
-            self.warn(format!("demand not recorded: {}", first_line(&ran)));
-        }
-    }
-
-    /// The pass's capacity answer, one `pass.log` line (f109), so the wait of
-    /// ready tickets can be counted later: `capacity ready=R free=F demand=D
-    /// cushion=C launched=L`, and ` yielded=<slugs>` when a standing map
-    /// left slots to ticket maps.
-    fn log_capacity(
-        &mut self,
-        answer: &CapacityAnswer,
-        launched_before: usize,
-        budget: Option<usize>,
-    ) {
-        let line = capacity_line(
-            self.ready.len(),
-            answer,
-            self.launched.saturating_sub(launched_before),
-            budget,
-        );
-        if let Err(error) = pass_log(&self.own_dir, &line) {
-            self.warn(format!("could not write pass.log: {error}"));
-        }
-    }
-
-    /// The repository's worktree budget for this pass (f200), `None` when it
-    /// is off: no footprint recorded, free space unread, or the running
-    /// launches unreadable (said once).
-    fn worktree_budget(&mut self) -> Option<worktree_budget::Budget> {
-        let repo_key = self.disk.repo_key.clone()?;
-        let free = self.disk.free?;
-        let footprint = worktree_budget::Footprints::read(&self.state_dir).footprint(&repo_key)?;
-        let launches = record::launches_dir(&self.state_dir);
-        let in_flight = match worktree_budget::in_flight(&launches, &repo_key, self.now) {
-            Ok(count) => count,
-            Err(error) => {
-                self.warn(format!(
-                    "worktree budget off: {}: {error}",
-                    launches.display()
-                ));
-                return None;
-            }
-        };
-        worktree_budget::Budget::of(
-            &self.repo,
-            &repo_key,
-            free,
-            self.disk.floor,
-            Some(footprint),
-            in_flight,
-        )
-    }
-
-    /// Says a pass the budget caps, and pages it once per episode: capped is
-    /// the budget starting fewer than the ready tickets the host would take.
-    fn note_budget(&mut self, budget: Option<&worktree_budget::Budget>, take: usize, host: usize) {
-        let ready = self.ready.len();
-        let capped = budget.filter(|budget| budget.allowed < ready.min(host));
-        if let Some(budget) = capped {
-            let line = budget.line(take, ready);
-            if !self.dry_run {
-                eprintln!("relais: {}: {line}", self.slug);
-                if let Err(error) = pass_log(&self.own_dir, &line) {
-                    self.warn(format!("could not write pass.log: {error}"));
-                }
-            }
-            self.report.say(line);
-        }
-        if self.dry_run {
-            return;
-        }
-        let event = capped.map(|budget| budget.event(self.slug, ready));
-        if let Err(error) =
-            worktree_budget::note_episode(&self.state_dir, &self.own_dir, event.as_ref())
-        {
-            self.warn(format!("could not record worktree_budget: {error}"));
-        }
-    }
-
-    fn start_one(&mut self, id: &str) -> Result<(), CliError> {
-        let claimed = self.run(
-            &["programme", "claim"],
-            &[
-                self.slug,
-                id,
-                "--dir",
-                &self.dir_arg,
-                "--session",
-                &self.pass_session,
-            ],
-        )?;
-        if claimed.code != 0 {
-            let reason = claimed.stderr.lines().next().unwrap_or("not claimed");
-            self.report.say(format!("skipped {id}: {reason}"));
-            return Ok(());
-        }
-        self.unlaunched.insert(id.to_string());
-        self.report.say(format!("claimed {id}"));
-        if (self.interrupted)() {
-            return Ok(());
-        }
-        let choice = budget::ticket_launch(self.budget.step, self.budget.of(Some(id)));
-        if let Some(file) = &choice.skipped_by {
-            self.say_skipped(Some(id), file, choice.model.unwrap_or_default());
-        }
-        let mut tail = vec![
-            self.slug,
-            id,
-            "--dir",
-            &self.dir_arg,
-            "--driver",
-            &self.pass_session,
-            "--detach",
-        ];
-        if let Some(model) = choice.model {
-            tail.extend(["--model", model]);
-        }
-        if let Some(cap) = choice.cap {
-            tail.extend(["--budget-cap", cap]);
-        }
-        let started = self.relais.run(&command(&["programme", "launch"], &tail));
-        match &started {
-            Ok(ran) if ran.code == 0 => {
-                self.unlaunched.remove(id);
-                self.launched += 1;
-                self.report.launched += 1;
-                let line = format!(
-                    "launched {id} {}",
-                    ran.stdout.trim().trim_start_matches("started ")
-                );
-                // The digest counts the day's `launched` lines of pass.log.
-                if let Err(error) = pass_log(&self.own_dir, &line) {
-                    self.warn(format!("could not write pass.log: {error}"));
-                }
-                self.report.say(line);
-            }
-            _ => {
-                // A claim whose launch failed to start is released at once.
-                self.warn(format!("failed {id}: {}", first_line(&started)));
-                self.release_unlaunched();
-            }
-        }
-        Ok(())
-    }
-
-    /// Drained: nothing runs, nothing is ready, nothing is evented.
-    fn add_drained(&mut self) {
-        let evented = self
-            .events
-            .events
-            .values()
-            .any(|entry| entry.ticket.is_some() && alive(entry));
-        let drained = self.running.is_empty()
-            && self.ready.is_empty()
-            && self.pending.is_empty()
-            && !evented
-            && self.launched == 0
-            && self.report.main_red.held_back.is_empty()
-            && matches!(self.status, Some(MapStatus::Approved));
-        if !drained {
-            return;
-        }
-        let detail = if self.open.is_empty() {
-            "every ticket is closed or out of scope".to_string()
-        } else {
-            let open = self.open.iter().cloned().collect::<Vec<_>>().join(", ");
-            format!("open and not ready: {open}")
-        };
-        self.pending.push(Event {
-            key: drive::drained_key(&self.open, &self.closed),
-            kind: EventKind::Drained,
-            ticket: None,
-            detail,
-        });
-    }
-
-    /// How many pending `ended` and `held` events this pass will leave
-    /// without a model run: over the judgement cap, or in network or disk
-    /// backoff. A ticket half done is finished before a new one starts, so
-    /// a pass with any starts no ready ticket. It changes nothing.
-    fn events_waiting_for_a_run(&self) -> usize {
-        let mut events: Vec<&Event> = self
-            .pending
-            .iter()
-            .filter(|event| matches!(event.kind, EventKind::Ended | EventKind::Held))
-            .collect();
-        events.sort_by_key(|event| event.kind.priority());
-        let in_day = drive::runs_in_day(&self.events.events, self.now, EventKind::Ended);
-        let mut started = 0usize;
-        // Runs the day count gains: a free network or disk retry gains none,
-        // as `start_run` keeps its dead run out of the count.
-        let mut added = 0usize;
-        let mut waiting = 0usize;
-        for event in events {
-            let decision = self.decide(&event.key);
-            if decision == Decision::Skip {
-                continue;
-            }
-            let previous = self.events.events.get(&event.key);
-            let env_cause =
-                decision == Decision::Retry && self.last_run_cause(&event.key).is_some();
-            let backing_off = env_cause
-                && previous
-                    .is_some_and(|entry| self.now - entry.started_at < drive::NETWORK_BACKOFF_SECS);
-            if backing_off
-                || started >= event.kind.runs_per_pass()
-                || in_day + added >= event.kind.runs_per_day()
-            {
-                waiting += 1;
-                continue;
-            }
-            started += 1;
-            let free = env_cause
-                && previous.is_some_and(|entry| entry.network_retries < drive::NETWORK_RETRIES_MAX);
-            if !free {
-                added += 1;
-            }
-        }
-        waiting
-    }
-
-    /// Whether the over-the-cap line of `key` is new today. Said keys are
-    /// kept in `capped.txt` of the programme's own drive directory, one
-    /// `<key> <day>` per line, and the days gone by are dropped.
-    fn cap_line_is_new(&self, key: &str) -> bool {
-        let day = (self.now / 86_400).to_string();
-        let path = self.own_dir.join("capped.txt");
-        let before = match std::fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-            Err(error) => {
-                eprintln!("relais: could not read {}: {error}", path.display());
-                String::new()
-            }
-        };
-        let mut kept: Vec<&str> = before
-            .lines()
-            .filter(|line| line.rsplit_once(' ').is_some_and(|(_, said)| said == day))
-            .collect();
-        let line = format!("{key} {day}");
-        if kept.contains(&line.as_str()) {
-            return false;
-        }
-        if self.dry_run {
-            return true;
-        }
-        kept.push(&line);
-        let written = std::fs::create_dir_all(&self.own_dir)
-            .and_then(|()| greenlift_core::fsutil::write_atomic(&path, &kept.join("\n")));
-        if let Err(error) = written {
-            eprintln!("relais: could not write {}: {error}", path.display());
-        }
-        true
-    }
-
-    /// One model run per event, in the order ended, held, drained, relay and
-    /// waiting, then done. A kind's runs are at most its `runs_per_pass` and
-    /// `runs_per_day`: `done` runs have their own allowance.
-    fn run_events(&mut self, repo_dir: &Path) -> Result<(), CliError> {
-        let env = |name: &str| std::env::var(name).ok();
-        let launcher = ClaudeCode::from_environment();
-        let mut started_judgement = 0usize;
-        let mut started_done = 0usize;
-        let mut events = std::mem::take(&mut self.pending);
-        events.sort_by_key(|event| event.kind.priority());
-        for event in events {
-            if (self.interrupted)() {
-                break;
-            }
-            // The drained event is made after the launches' were filtered.
-            let decision = self.decide(&event.key);
-            if decision == Decision::Skip {
-                self.say_given_up(&event.key);
-                continue;
-            }
-            if decision == Decision::Retry && self.network_backoff(&event.key) {
-                continue;
-            }
-            let started_now = if event.kind.small() {
-                started_done
-            } else {
-                started_judgement
-            };
-            if started_now >= event.kind.runs_per_pass()
-                || drive::runs_in_day(&self.events.events, self.now, event.kind)
-                    >= event.kind.runs_per_day()
-            {
-                if self.cap_line_is_new(&event.key) {
-                    self.report.say(format!(
-                        "event {} {}: over the run cap",
-                        event.kind.word(),
-                        event.key
-                    ));
-                }
-                continue;
-            }
-            let mut model = drive::model_for(event.kind, &env).map_err(model_error)?;
-            if !event.kind.small() {
-                let (moved, held_by) = budget::moved_model(
-                    self.budget.step,
-                    &model,
-                    self.budget.of(event.ticket.as_deref()),
-                );
-                if let Some(file) = held_by {
-                    self.say_skipped(event.ticket.as_deref(), &file, &moved);
-                }
-                model = moved;
-            }
-            self.report.events += 1;
-            if self.dry_run {
-                self.report.say(format!(
-                    "would run {} {} on {model}",
-                    event.kind.word(),
-                    event.key
-                ));
-                // A dry run counts what it would start, so it says what a
-                // real pass does.
-                if event.kind.small() {
-                    started_done += 1;
-                } else {
-                    started_judgement += 1;
-                }
-                continue;
-            }
-            if decision == Decision::Retry {
-                self.report.say(format!(
-                    "event {} {}: the last run failed, starting another",
-                    event.kind.word(),
-                    event.key
-                ));
-            }
-            if decision == Decision::Rerun {
-                self.report.say(format!(
-                    "event {} {}: HELD wait, running it again",
-                    event.kind.word(),
-                    event.key
-                ));
-            }
-            if self.start_run(&launcher, &event, decision, &model, repo_dir)? {
-                if event.kind.small() {
-                    started_done += 1;
-                } else {
-                    started_judgement += 1;
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// Whether the last run of `key` failed on a dead network (no API turn
-    /// was taken). Such a run is not an attempt; it is retried after
-    /// [`drive::NETWORK_BACKOFF_SECS`], so one outage does not spend every
-    /// event's runs in a few minutes.
-    fn last_run_network_down(&self, key: &str) -> bool {
-        let Some(entry) = self.events.events.get(key) else {
-            return false;
-        };
-        let result = std::fs::read(record::result_path(
-            &self.own_dir.join("runs"),
-            &entry.session,
-        ));
-        drive::run_network_down(result.ok().as_deref())
-    }
-
-    /// Whether the last run of `key` died of a full disk (t43): the
-    /// environment's failure like a dead network, so no attempt is spent.
-    fn last_run_disk_full(&self, key: &str) -> bool {
-        let Some(entry) = self.events.events.get(key) else {
-            return false;
-        };
-        let runs = self.own_dir.join("runs");
-        let result = std::fs::read(record::result_path(&runs, &entry.session)).ok();
-        let err = std::fs::read(record::err_path(&runs, &entry.session)).ok();
-        drive::run_disk_full(result.as_deref(), err.as_deref())
-    }
-
-    /// The environment cause of the last run of `key`, if it was one.
-    fn last_run_cause(&self, key: &str) -> Option<EnvCause> {
-        if self.last_run_network_down(key) {
-            Some(EnvCause::Network)
-        } else if self.last_run_disk_full(key) {
-            Some(EnvCause::Disk)
-        } else {
-            None
-        }
-    }
-
-    /// Holds a retry back while the network is down or the disk is full. The
-    /// first held event of a UTC day is written to the pass log and the
-    /// budget events, once; the rest wait silently.
-    fn network_backoff(&mut self, key: &str) -> bool {
-        let Some(cause) = self.last_run_cause(key) else {
-            return false;
-        };
-        let Some(started_at) = self.events.events.get(key).map(|entry| entry.started_at) else {
-            return false;
-        };
-        if self.now - started_at >= drive::NETWORK_BACKOFF_SECS {
-            return false;
-        }
-        if self.dry_run {
-            return true;
-        }
-        let day = self.budget.day.clone();
-        if self
-            .events
-            .budget
-            .first_today(&day, cause.kind(), self.slug)
-        {
-            let mut line = json!({
-                "at": greenlift_programme::programme::orchestrator::now_rfc3339(),
-                "kind": cause.kind(),
-                "source": "drive",
-                "programme": self.slug,
-                "reason": cause.reason(),
-            });
-            if let Some(class) = cause.cause() {
-                line["cause"] = json!(class);
-            }
-            self.append_budget(line);
-            if let Err(error) = self.events.write(&self.store_path) {
-                self.warn(format!("could not write events.json: {error}"));
-            }
-            self.report.say(format!(
-                "{}; retrying each after {} s, attempts kept",
-                cause.said(),
-                drive::NETWORK_BACKOFF_SECS
-            ));
-        }
-        true
-    }
-
-    /// Says once that an event's runs all failed: nothing starts it again.
-    fn say_given_up(&mut self, key: &str) {
-        if self.dry_run {
-            return;
-        }
-        let runs_dir = self.own_dir.join("runs");
-        let Some(entry) = self.events.events.get_mut(key) else {
-            return;
-        };
-        if entry.failed_said || run_seen(entry, &runs_dir) != RunSeen::Failed {
-            return;
-        }
-        let session = entry.session.clone();
-        let attempts = entry.attempts;
-        let ticket = entry.ticket.clone();
-        // The pager's line first, then `failed_said`: a failed append is
-        // tried again next pass (an outbox, as `ticket_held`).
-        let line = json!({
-            "at": greenlift_programme::programme::orchestrator::now_rfc3339(),
-            "kind": "session_given_up",
-            "source": "drive",
-            "programme": self.slug,
-            "ticket": ticket,
-            "title": ticket.as_ref().and_then(|id| self.titles.get(id)),
-            "session": session,
-            "reason": format!("{attempts} event runs failed"),
-        });
-        if let Err(error) =
-            greenlift_programme::programme::orchestrator::append_json(&self.state_dir, &line)
-        {
-            self.warn(format!("could not append session_given_up: {error}"));
-            return;
-        }
-        if let Some(entry) = self.events.events.get_mut(key) {
-            entry.failed_said = true;
-        }
-        if let Err(error) = self.events.write(&self.store_path) {
-            self.warn(format!("could not write events.json: {error}"));
-        }
-        self.warn(format!(
-            "event {key}: {attempts} runs failed, the last {session}; nothing starts it again"
-        ));
-    }
-
-    /// The final answer of the ticket session whose launch made `event`.
-    fn answer_of(&mut self, event: &Event) -> Option<String> {
-        event.ticket.as_ref()?;
-        let launches = record::launches_dir(&self.state_dir);
-        match record::read_result_file(&launches, &event.key) {
-            Ok(bytes) => bytes.and_then(|bytes| session::read_result(&bytes, &event.key).result),
-            Err(error) => {
-                self.warn(format!(
-                    "could not read the answer of {}: {error}",
-                    event.key
-                ));
-                None
-            }
-        }
-    }
-
-    /// The ticket key a held event's run is told to relaunch, when its reason
-    /// names a preview and its branch carries no plan naming the ticket. A
-    /// branch that cannot be read is warned about once and judged as reported.
-    fn preview_without_plan(&mut self, event: &Event, repo_dir: &Path) -> Option<String> {
-        let id = event.ticket.as_deref()?;
-        let key =
-            greenlift_programme::programme::plan_holder::ticket_key(&self.repo, self.slug, id);
-        let (gate, slug) = (self.gate, self.slug);
-        let read = || load::branch_plan(gate, repo_dir, slug, id, &key);
-        match drive::preview_without_plan(event, &key, read, &self.events.events) {
-            Ok(chosen) => chosen,
-            Err(error) => {
-                let text = error.to_string();
-                let line = text.lines().next().unwrap_or_default();
-                self.warn(format!(
-                    "could not read the plans of prog/{slug}/{id}: {line}; the hold is judged as reported"
-                ));
-                None
-            }
-        }
-    }
-
-    /// Says, once its run started, that a held event was not held.
-    /// `previous` is the entry this run replaced: marked, the run is a retry.
-    fn say_relaunch_asked(&mut self, event: &Event, key: Option<&str>, previous: Option<&Entry>) {
-        let (Some(key), Some(id)) = (key, &event.ticket) else {
-            return;
-        };
-        let retry = previous.is_some_and(|entry| entry.preview_relaunch);
-        self.report.say(format!(
-            "event held {id}: preview with no plan naming {key}, relaunch asked; no hold recorded{}",
-            if retry { " (a retry of the same event)" } else { "" }
-        ));
-    }
-
-    /// Writes the event's key, then spawns the run; a failed spawn puts the
-    /// key back as it was, so the next tick retries with the same count.
-    fn start_run(
-        &mut self,
-        launcher: &dyn Launcher,
-        event: &Event,
-        decision: Decision,
-        model: &str,
-        repo_dir: &Path,
-    ) -> Result<bool, CliError> {
-        let answer = self.answer_of(event);
-        let answer_file = record::result_path(&record::launches_dir(&self.state_dir), &event.key);
-        let slug = self.slug;
-        let preview_key = self.preview_without_plan(event, repo_dir);
-        let run_session = session::new_session_id().map_err(io_error)?;
-        let runs_dir = self.own_dir.join("runs");
-        std::fs::create_dir_all(&runs_dir).map_err(io_error)?;
-        // A retry (the last run executed and failed) counts one more attempt
-        // and keeps that run's session; a key that never ran keeps its count.
-        let previous = self.events.events.get(&event.key).cloned();
-        let network_down = decision == Decision::Retry && self.last_run_cause(&event.key).is_some();
-        // A dead-network run is free for NETWORK_RETRIES_MAX runs in a row,
-        // so a permanent fault that reads like one still ends.
-        let free = network_down
-            && previous
-                .as_ref()
-                .is_some_and(|entry| entry.network_retries < drive::NETWORK_RETRIES_MAX);
-        let cost = if free {
-            RetryCost::Free
-        } else {
-            RetryCost::Counted
-        };
-        let (attempts, earlier, network_retries) = next_attempt(previous.as_ref(), decision, cost);
-        // A rerun the guard lifted is no backoff rerun: it never counts.
-        let waits = previous.as_ref().map_or(0, |entry| {
-            let lift = if matches!(self.main_red_wait(entry), Some(main_red::RedState::Clear)) {
-                WaitLift::Lifted
-            } else {
-                WaitLift::Standing
-            };
-            next_waits(entry.waits, decision, lift)
-        });
-        let red_note = match event.kind {
-            EventKind::Held | EventKind::Ended => self.main_red_note(event.ticket.as_deref()),
-            EventKind::Done
-            | EventKind::Drained
-            | EventKind::Relay
-            | EventKind::Waiting
-            | EventKind::MainRed => None,
-        };
-        self.events.events.insert(
-            event.key.clone(),
-            Entry {
-                attempts,
-                earlier,
-                network_retries,
-                waits,
-                preview_relaunch: preview_key.is_some(),
-                left_checked: event.kind == EventKind::Done,
-                ..Entry::pending(
-                    run_session.clone(),
-                    event.kind,
-                    event.ticket.clone(),
-                    self.now,
-                )
-            },
-        );
-        self.events.write(&self.store_path).map_err(io_error)?;
-        let ticket_file = event.ticket.as_ref().map_or_else(
-            || format!("docs/programmes/{slug}/map.md"),
-            |id| format!("docs/programmes/{slug}/{id}.md"),
-        );
-        let launch = Launch {
-            session: run_session.clone(),
-            driver: self.pass_session.clone(),
-            name: format!("{slug}/{}", event.kind.word()),
-            cwd: repo_dir.to_path_buf(),
-            brief: drive::brief_with_main_red(
-                event,
-                repo_dir,
-                slug,
-                &ticket_file,
-                &run_session,
-                &drive::Said {
-                    answer: answer.as_deref(),
-                    answer_path: answer.as_ref().map(|_| answer_file.as_path()),
-                    truncated: answer.as_deref().is_some_and(drive::answer_truncated),
-                    preview_without_plan: preview_key.as_deref(),
-                    anchored: self.anchored,
-                },
-                red_note.as_ref(),
-            ),
-            model: Some(model.to_string()),
-            budget_cap: None,
-            permission_mode: "bypassPermissions".to_string(),
-            result_file: record::result_path(&runs_dir, &run_session),
-            grant: event_grant(slug, event.ticket.as_deref()),
-        };
-        match launcher.start(&launch) {
-            Ok(running_run) => {
-                if let Some(entry) = self.events.events.get_mut(&event.key) {
-                    entry.state = RunState::Started;
-                    entry.pid = running_run.pid();
-                    entry.process_start = entry.pid.and_then(greenlift_core::procs::start_time);
-                }
-                self.events.write(&self.store_path).map_err(io_error)?;
-                self.log_done(event);
-                self.say_relaunch_asked(event, preview_key.as_deref(), previous.as_ref());
-                self.report.say(format!(
-                    "event {} {} -> {model} {run_session}",
-                    event.kind.word(),
-                    event.ticket.as_deref().unwrap_or(slug)
-                ));
-                Ok(true)
-            }
-            Err(error) => self.start_failed(event, previous, &error),
-        }
-    }
-
-    /// A spawn that failed puts the event's key back as it was, then warns.
-    fn start_failed(
-        &mut self,
-        event: &Event,
-        previous: Option<Entry>,
-        error: &std::io::Error,
-    ) -> Result<bool, CliError> {
-        match previous {
-            Some(entry) => self.events.events.insert(event.key.clone(), entry),
-            None => self.events.events.remove(&event.key),
-        };
-        self.events.write(&self.store_path).map_err(io_error)?;
-        let cause = spawn_failure_cause(error);
-        self.warn(format!("failed event {}: {error}{cause}", event.key));
-        Ok(false)
-    }
-
-    /// The digest counts the day's `done` lines of pass.log as closures: a
-    /// DONE report's run folds the ticket's closure into the map.
-    fn log_done(&mut self, event: &Event) {
-        let (EventKind::Done, Some(ticket)) = (event.kind, &event.ticket) else {
-            return;
-        };
-        if let Err(error) = pass_log(&self.own_dir, &format!("done {ticket}")) {
-            self.warn(format!("could not write pass.log: {error}"));
-        }
-    }
-
-    /// A ticket still held after its run is recorded once, a stale run
-    /// once, and old finished entries leave the store.
-    fn settle(&mut self) -> Result<(), CliError> {
-        if self.dry_run {
-            return Ok(());
-        }
-        let now = self.now;
-        let ready: BTreeSet<&String> = self.ready.iter().collect();
-        let mut changed = false;
-        let mut warnings = Vec::new();
-        let mut unpushed = Vec::new();
-        let runs_dir = self.own_dir.join("runs");
-        let red_waits: BTreeSet<String> = self
-            .events
-            .events
-            .iter()
-            .filter(|(_, entry)| self.main_red_wait(entry) == Some(main_red::RedState::Red))
-            .map(|(key, _)| key.clone())
-            .collect();
-        for (key, entry) in &mut self.events.events {
-            if alive(entry) {
-                if now - entry.started_at > drive::STALE_SECS && !entry.stale_said {
-                    let line = format!("stale run {} for event {key}", entry.session);
-                    match pass_log(&self.own_dir, &line) {
-                        Ok(()) => {
-                            entry.stale_said = true;
-                            changed = true;
-                        }
-                        Err(error) => warnings.push(format!("could not write pass.log: {error}")),
-                    }
-                }
-                continue;
-            }
-            let Some(ticket) = entry.ticket.clone() else {
-                continue;
-            };
-            // A `HELD wait` with re-runs left is not paged: the tick runs it
-            // again (t45).
-            let waiting = drive::wait_pending(entry, hold_class_of(entry, &runs_dir))
-                || red_waits.contains(key);
-            let held = entry.state == RunState::Started
-                && !entry.emitted
-                && !waiting
-                && self.open.contains(&ticket)
-                && !self.running.contains(&ticket)
-                && !ready.contains(&ticket);
-            if held {
-                // f200: whether the held work is on origin, or only in its
-                // worktree (a lower bound: the ref is as last fetched).
-                let pushed =
-                    give_back::pushed(&reap::Real, &self.disk.repo_dir, self.slug, &ticket);
-                let line = json!({
-                    "at": greenlift_programme::programme::orchestrator::now_rfc3339(),
-                    "kind": "ticket_held",
-                    "programme": self.slug,
-                    "ticket": ticket,
-                    "title": self.titles.get(&ticket),
-                    "event": key,
-                    "pushed": pushed.as_ref().map(|(on_origin, _)| *on_origin),
-                });
-                if let Some((false, worktree)) = &pushed {
-                    unpushed.push(format!(
-                        "held, unpushed: {ticket}; run 'git -C {} push origin prog/{}/{ticket}'",
-                        worktree.display(),
-                        self.slug
-                    ));
-                }
-                match greenlift_programme::programme::orchestrator::append_json(
-                    &self.state_dir,
-                    &line,
-                ) {
-                    Ok(()) => {
-                        entry.emitted = true;
-                        changed = true;
-                        self.report.held += 1;
-                        self.report.say(format!("held {ticket}"));
-                    }
-                    // Not emitted: the next pass appends it again.
-                    Err(error) => warnings.push(format!("could not append ticket_held: {error}")),
-                }
-            }
-        }
-        for warning in warnings {
-            self.warn(warning);
-        }
-        for line in unpushed {
-            eprintln!("relais: {}: {line}", self.slug);
-            self.report.say(line);
-        }
-        let before = self.events.events.len();
-        let listed = &self.listed;
-        self.events
-            .events
-            .retain(|key, entry| retained(key, entry, listed, now));
-        if changed || self.events.events.len() != before {
-            self.events.write(&self.store_path).map_err(io_error)?;
-        }
-        self.forget_closed();
-        Ok(())
-    }
-
-    /// A launch that reported `HELD budget` while its ticket is open: the
-    /// ticket waits for a later UTC day than the one the hold was first seen
-    /// on, then starts again once on its branch; a second budget hold in a
-    /// row is an ordinary `held` event. True when the row is dealt with.
-    fn held_on_budget(&mut self, row: &LaunchRow) -> bool {
-        let report = row.report.as_ref().map(|report| report.text.as_str());
-        let held = row.state == drive::RowState::Held
-            && self.open.contains(&row.ticket)
-            && report.is_some_and(budget::held_on_budget);
-        if !held {
-            return false;
-        }
-        let (step, mark) = drive::budget_hold(
-            self.events.budget.held.get(&row.ticket),
-            &row.session,
-            &self.budget.day,
-        );
-        let changed = self.events.budget.held.get(&row.ticket) != mark.as_ref();
-        match mark {
-            Some(mark) => self.events.budget.held.insert(row.ticket.clone(), mark),
-            None => self.events.budget.held.remove(&row.ticket),
-        };
-        let dealt = match step {
-            drive::HoldStep::Wait { first } => {
-                self.evented.insert(row.ticket.clone());
-                if first {
-                    self.append_budget(json!({
-                        "at": greenlift_programme::programme::orchestrator::now_rfc3339(),
-                        "kind": "budget_held",
-                        "slug": self.slug,
-                        "ticket": row.ticket,
-                        "session": row.session,
-                        "message": format!("{} held on the budget; starts again after 00:00 UTC", row.ticket),
-                    }));
-                    self.report.say(format!(
-                        "held {} on the budget until a later UTC day",
-                        row.ticket
-                    ));
-                }
-                true
-            }
-            drive::HoldStep::Relaunch => {
-                self.budget.relaunch.push(row.ticket.clone());
-                true
-            }
-            drive::HoldStep::Judge => false,
-        };
-        if changed && !self.dry_run {
-            if let Err(error) = self.events.write(&self.store_path) {
-                self.warn(format!("could not write events.json: {error}"));
-            }
-        }
-        dealt
-    }
-
-    /// Logs once per ticket a day that an override held a downshift back.
-    fn say_skipped(&mut self, ticket: Option<&str>, file: &str, model: &str) {
-        let subject = ticket.unwrap_or(self.slug).to_string();
-        if self.dry_run
-            || !self.events.budget.first_today(
-                &self.budget.day,
-                "budget_downshift_skipped",
-                &subject,
-            )
-        {
-            return;
-        }
-        // The line first, then the memo: a crash between them repeats the
-        // line and never loses it.
-        self.append_budget(json!({
-            "at": greenlift_programme::programme::orchestrator::now_rfc3339(),
-            "kind": "budget_downshift_skipped",
-            "slug": self.slug,
-            "ticket": subject,
-            "step": self.budget.step.word(),
-            "held_by": file,
-            "model": model,
-        }));
-        if let Err(error) = self.events.write(&self.store_path) {
-            self.warn(format!("could not write events.json: {error}"));
-        }
-        self.report
-            .say(format!("{subject}: budget downshift held back by {file}"));
-    }
-
-    fn append_budget(&mut self, line: Value) {
-        if self.dry_run {
-            return;
-        }
-        if let Err(error) =
-            greenlift_programme::programme::orchestrator::append_json(&self.state_dir, &line)
-        {
-            self.warn(format!("could not append a budget event: {error}"));
-        }
-    }
-
-    /// Deletes the launch records of closed tickets once they are older than
-    /// the spend ceiling reads and nothing is left to read from them: a
-    /// `DONE` whose run has not started keeps its record for the next pass.
-    fn forget_closed(&mut self) {
-        let launches = record::launches_dir(&self.state_dir);
-        for (session_id, ticket, launched_at) in std::mem::take(&mut self.over) {
-            let unfolded = self.done.contains(&session_id)
-                && self
-                    .events
-                    .events
-                    .get(&session_id)
-                    .is_none_or(|entry| entry.state != RunState::Started);
-            let counted = self.now - launched_at < drive::CLOSED_KEEP_SECS;
-            if self.closed.contains(&ticket) {
-                self.events.budget.held.remove(&ticket);
-            }
-            if !self.closed.contains(&ticket) || unfolded || counted {
-                continue;
-            }
-            if let Err(error) = record::remove(&launches, &session_id) {
-                self.warn(format!("could not remove the launch {session_id}: {error}"));
-            }
-        }
-    }
-}
-
-fn map_file(slug: &str) -> String {
-    format!("docs/programmes/{slug}/map.md")
-}
-
-/// Each open ticket's budget overrides: its own keys, else its map's.
-fn ticket_overrides(
-    slug: &str,
-    loaded: &load::Programme,
-    open: &std::collections::BTreeMap<String, String>,
-) -> std::collections::BTreeMap<String, budget::Resolved> {
-    let map = map_file(slug);
-    loaded
-        .tickets
-        .iter()
-        .filter(|(id, _)| open.contains_key(*id))
-        .map(|(id, ticket)| {
-            let file = format!("docs/programmes/{slug}/{id}.md");
-            let resolved = budget::Resolved::of(
-                Some((&ticket.overrides, &file)),
-                Some((&loaded.map.overrides, &map)),
-            );
-            (id.clone(), resolved)
-        })
-        .collect()
-}
-
-/// A frontier `due` date.
-fn parse_due(text: &str) -> Result<chrono::NaiveDate, &str> {
-    chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d").map_err(|_| text)
-}
-
-fn model_error(error: drive::ModelError) -> CliError {
-    CliError::Usage {
-        detail: error.to_string(),
-    }
-}
-
-fn io_error(cause: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> CliError {
-    CliError::Operational {
-        operation: "programme drive",
-        cause: cause.into(),
-    }
-}
-
-/// The `capacity` line of `pass.log`: what the pass was answered for its
-/// ready tickets and how many it launched.
-fn capacity_line(
-    ready: usize,
-    answer: &CapacityAnswer,
-    launched: usize,
-    budget: Option<usize>,
-) -> String {
-    let mut line = format!(
-        "capacity ready={ready} free={} demand={} cushion={} launched={launched}",
-        answer.free, answer.demand, answer.cushion
-    );
-    if !answer.yielded_to.is_empty() {
-        line.push_str(&format!(" yielded={}", answer.yielded_to.join(",")));
-    }
-    match budget {
-        Some(allowed) => line.push_str(&format!(" budget={allowed}")),
-        None => line.push_str(" budget=off"),
-    }
-    line
-}
-
-/// One timestamped line of a programme's `pass.log`.
-fn pass_log(own_dir: &Path, text: &str) -> std::io::Result<()> {
-    std::fs::create_dir_all(own_dir)?;
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(own_dir.join("pass.log"))?;
-    writeln!(
-        file,
-        "{} {text}",
-        greenlift_programme::programme::orchestrator::now_rfc3339()
-    )
-}
-
-/// One map a `drive` call runs.
-struct Target {
-    /// `<repo>/<slug>`, which tells two repositories' slugs apart.
-    label: String,
-    slug: String,
-    dir: PathBuf,
-}
-
-/// Whether a map has an overdue ready ticket, and the arrival of its oldest
-/// ready bumped one (f205). Standings that cannot be read order it last.
-fn map_order(
-    gate: &greenlift_programme::programme::gitgate::Gate,
-    programme: &greenlift_programme::programme::load::Programme,
-    store: &claim::Store,
-    (repo_name, slug): (&str, &str),
-    queue: &[greenlift_programme::programme::bumps::Entry],
-    (now, today): (i64, chrono::NaiveDate),
-) -> (bool, Option<u64>) {
-    match programme.standings(gate, Some(store), now) {
-        Ok(standings) => {
-            let ready = |id: &str| {
-                standings
-                    .get(id)
-                    .is_some_and(greenlift_programme::programme::frontier::is_ready)
-            };
-            // A bump never starts a ticket before its due date.
-            let startable = |id: &str| {
-                ready(id)
-                    && programme
-                        .tickets
-                        .get(id)
-                        .is_some_and(|ticket| ticket.due.is_none_or(|due| due <= today))
-            };
-            let overdue = programme
-                .tickets
-                .values()
-                .any(|ticket| ready(&ticket.id) && ticket.due.is_some_and(|due| due <= today));
-            let bumped_at = queue
-                .iter()
-                .filter(|entry| {
-                    entry.key().is_some_and(|key| {
-                        key.repo == repo_name && key.slug == slug && startable(&key.id)
-                    })
-                })
-                .map(|entry| entry.at_ms)
-                .min();
-            (overdue, bumped_at)
-        }
-        Err(error) => {
-            eprintln!("relais: {slug}: standings unread, ordered as not overdue: {error}");
-            (false, None)
-        }
-    }
-}
-
-/// The eligible maps under `root`, in t04's order after f205's: a map with a
-/// ready bumped ticket first (the oldest bump first), then an overdue ready ticket
-/// first, approved before standing, then the programme idle longest. A
-/// repository or map that cannot be read is named in the returned
-/// problems, never dropped without a word.
-fn eligible(
-    gate: &greenlift_programme::programme::gitgate::Gate,
-    root: &Path,
-    state_dir: &Path,
-) -> Result<Eligible, CliError> {
-    let mut found = Vec::new();
-    let mut problems = Vec::new();
-    let mut skipped = Vec::new();
-    for repo in load::repositories_with_programmes(root).map_err(programme_error)? {
-        match load::programmes_of(gate, &repo) {
-            Ok(listed) => {
-                if !listed.unreadable.is_empty() {
-                    problems.extend(
-                        listed
-                            .notes
-                            .iter()
-                            .map(|note| format!("{}: {note}", repo.display())),
-                    );
-                }
-                // Skipped for lack of file descriptors: no note says so;
-                // the caller prints one summary for them all.
-                skipped.extend(listed.out_of_files);
-                found.extend(listed.found);
-            }
-            Err(error) => problems.push(format!("{}: {error}", repo.display())),
-        }
-    }
-    let store = claim::Store::in_state_dir(state_dir);
-    let now = now_unix();
-    let today = chrono::Local::now().date_naive();
-    // The bump queue is read once per tick; one that cannot be read orders nothing.
-    let queue = Bumps::in_state_dir(state_dir)
-        .list()
-        .unwrap_or_else(|error| {
-            eprintln!("relais: bump queue unread, no map ordered first: {error}");
-            Vec::new()
-        });
-    let mut rows: Vec<EligibleRow> = Vec::new();
-    for one in found {
-        let programme = match one.load(gate) {
-            Ok(programme) => programme,
-            Err(error) => {
-                problems.push(format!("{}: {error}", one.dir().display()));
-                continue;
-            }
-        };
-        let Some(status) = programme.map.status() else {
-            continue;
-        };
-        if !matches!(status, MapStatus::Approved | MapStatus::Standing) {
-            continue;
-        }
-        let repo_name = one.repo.file_name().map_or_else(
-            || one.repo.display().to_string(),
-            |name| name.to_string_lossy().into_owned(),
-        );
-        let (overdue, bumped_at) = map_order(
-            gate,
-            &programme,
-            &store,
-            (&repo_name, &one.slug),
-            &queue,
-            (now, today),
-        );
-        let log = drive::programme_dir(state_dir, &claim::repo_key(&one.repo), &one.slug)
-            .join("pass.log");
-        let idle = std::fs::metadata(log)
-            .and_then(|meta| meta.modified())
-            .ok()
-            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-            .and_then(|since| i64::try_from(since.as_secs()).ok())
-            .unwrap_or(0);
-        rows.push((
-            bumped_at.map_or((true, 0), |at| (false, at)),
-            !overdue,
-            !matches!(status, MapStatus::Approved),
-            idle,
-            Target {
-                label: format!("{repo_name}/{}", one.slug),
-                slug: one.slug.clone(),
-                dir: one.dir(),
-            },
-        ));
-    }
-    order_rows(&mut rows);
-    Ok(Eligible {
-        targets: rows.into_iter().map(|row| row.4).collect(),
-        problems,
-        skipped,
-    })
-}
-
-/// Orders the eligible maps: a ready bumped ticket first (the oldest bump
-/// first), then an overdue ready ticket, approved before standing, then the
-/// programme idle longest.
-fn order_rows(rows: &mut [EligibleRow]) {
-    rows.sort_by(|left, right| {
-        (left.0, left.1, left.2, left.3, &left.4.label).cmp(&(
-            right.0,
-            right.1,
-            right.2,
-            right.3,
-            &right.4.label,
-        ))
-    });
-}
-
-/// One eligible map with its sort key: not bumped (and the arrival of its
-/// oldest ready bumped ticket), not overdue, not approved, idle seconds.
-type EligibleRow = ((bool, u64), bool, bool, i64, Target);
-
-/// The maps a `drive` call runs, the problems met finding them, and the
-/// directories skipped for lack of file descriptors.
-#[derive(Default)]
-struct Eligible {
-    targets: Vec<Target>,
-    problems: Vec<String>,
-    skipped: Vec<PathBuf>,
-}
-
-/// The root `drive --all` reads: `RELAIS_PROGRAMME_ROOT`, else the default.
-fn programme_root(
-    gate: &greenlift_programme::programme::gitgate::Gate,
-) -> Result<PathBuf, CliError> {
-    match std::env::var_os("RELAIS_PROGRAMME_ROOT").filter(|root| !root.is_empty()) {
-        Some(root) => Ok(PathBuf::from(root)),
-        None => default_root(gate),
-    }
-}
-
-/// Whether the tick has a map to drive: any eligible map under the root
-/// `drive --all` reads. A state directory, root or map that cannot be read is
-/// `Unknown`, with the reason.
-pub(crate) fn driving() -> relais::doctor::Driving {
-    use relais::doctor::Driving;
-    let state_dir = match greenlift_core::paths::state_dir() {
-        Ok(state_dir) => state_dir,
-        Err(error) => return Driving::Unknown(error.to_string()),
-    };
-    let gate = greenlift_programme::programme::gitgate::Gate::for_open_files();
-    match programme_root(&gate).and_then(|root| eligible(&gate, &root, &state_dir)) {
-        Ok(found) if found.targets.is_empty() => Driving::No,
-        Ok(_) => Driving::Yes,
-        Err(error) => Driving::Unknown(error.to_string()),
-    }
-}
-
-pub(crate) fn drive_command(args: &DriveArgs<'_>) -> Result<CliOutcome, CliError> {
-    let floor =
-        greenlift_programme::programme::disk_floor::floor_bytes(&|name| std::env::var(name).ok())
-            .map_err(|error| CliError::Usage {
-            detail: error.to_string(),
-        })?;
-    let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
-    drive_with(
-        args,
-        &SelfExec,
-        (&greenlift_core::disk::StatvfsProbe, floor),
-        &GhMainCi::in_state(&state_dir, interrupt_pending),
-    )
-}
-
-/// The maps a `drive` call runs: the one named, else every eligible one,
-/// with the problems met while finding them.
-fn targets(
-    gate: &greenlift_programme::programme::gitgate::Gate,
-    args: &DriveArgs<'_>,
-) -> Result<Eligible, CliError> {
-    let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
-    Ok(match args.slug {
-        Some(slug) => {
-            let dir = args.dir.map_or_else(
-                || PathBuf::from(format!("docs/programmes/{slug}")),
-                Path::to_path_buf,
-            );
-            let target = Target {
-                label: slug.to_string(),
-                slug: slug.to_string(),
-                dir,
-            };
-            Eligible {
-                targets: vec![target],
-                ..Eligible::default()
-            }
-        }
-        None => {
-            let root = match args.root {
-                Some(root) => root.to_path_buf(),
-                None => programme_root(gate)?,
-            };
-            // One fetch per repository for the whole round, before the maps
-            // are read and ordered; every pass then reads that fetch (t52).
-            if args.fetch == Fetch::Origin {
-                let mut repos =
-                    load::repositories_with_programmes(&root).map_err(programme_error)?;
-                repos.sort();
-                repos.dedup();
-                fetch_all(gate, &repos);
-            }
-            eligible(gate, &root, &state_dir)?
-        }
-    })
-}
-
-/// The fetch each pass of a drive makes: a drive over every map fetched its
-/// repositories once up front ([`targets`]), so its passes read that fetch; a
-/// drive of one named map fetches in its own pass.
-fn pass_fetch(named: Option<&str>, requested: Fetch) -> Fetch {
-    match named {
-        None => Fetch::LastFetch,
-        Some(_) => requested,
-    }
-}
-
-/// The `pass.log` line of one map's pass.
-fn log_pass(report: &Report, failure: Option<&CliError>, prefix: &str) {
-    let Some(own) = &report.own_dir else {
-        return;
-    };
-    let counts = format!(
-        "launched={} events={} held={} failed={}",
-        report.launched, report.events, report.held, report.failures
-    );
-    let line = match (failure, &report.skipped) {
-        (Some(error), _) => format!("failed: {error} {counts}"),
-        (None, Some(reason)) => format!("skipped: {reason} {counts}"),
-        (None, None) => format!("pass {counts}"),
-    };
-    if let Err(error) = pass_log(own, &line) {
-        eprintln!("{prefix}could not write pass.log: {error}");
-    }
-}
-
-pub(crate) fn drive_with(
-    args: &DriveArgs<'_>,
-    relais: &dyn Relais,
-    disk: (&dyn greenlift_core::disk::DiskProbe, u64),
-    ci: &dyn MainCi,
-) -> Result<CliOutcome, CliError> {
-    // Models are validated before anything starts, so a typo never shows up
-    // as a failed detached run nobody reads: a usage error, exit 2.
-    let env = |name: &str| std::env::var(name).ok();
-    for kind in [EventKind::Done, EventKind::Held] {
-        drive::model_for(kind, &env).map_err(model_error)?;
-    }
-    let gate = &greenlift_programme::programme::gitgate::Gate::for_open_files();
-    let Eligible {
-        targets,
-        problems,
-        skipped,
-    } = targets(gate, args)?;
-    interrupt::defer().map_err(io_error)?;
-    let many = args.slug.is_none();
-    let mut failed: Vec<String> = Vec::new();
-    for problem in problems {
-        eprintln!("relais: cannot drive {problem}");
-        failed.push(problem);
-    }
-    if !skipped.is_empty() {
-        eprint!(
-            "{}",
-            greenlift_programme::programme::gitgate::skipped_summary(
-                &skipped,
-                greenlift_programme::programme::gitgate::soft_limit()
-            )
-        );
-        failed.push(format!("{} skipped for too many open files", skipped.len()));
-    }
-    let mut objects: Vec<Value> = Vec::new();
-    let mut out = String::new();
-    for target in &targets {
-        if interrupt::pending().is_some() {
-            break;
-        }
-        let (slug, label) = (&target.slug, &target.label);
-        let mut report = Report::default();
-        let pass_args = DriveArgs {
-            fetch: pass_fetch(args.slug, args.fetch),
-            ..*args
-        };
-        let failure = pass(
-            gate,
-            slug,
-            &target.dir,
-            &pass_args,
-            (relais, ci),
-            disk,
-            &mut report,
-        )
-        .err();
-        let prefix = if many {
-            format!("{label}: ")
-        } else {
-            String::new()
-        };
-        for line in &report.lines {
-            out.push_str(&format!("{prefix}{line}\n"));
-        }
-        match &failure {
-            None => {
-                out.push_str(&format!("{prefix}{}\n", report.summary()));
-                // A hand pass says why it skipped; the tick, every minute,
-                // leaves routine skips to stdout and pass.log.
-                if let (Some(reason), Format::Text, false) = (&report.skipped, args.format, many) {
-                    eprintln!("skipped: {reason}");
-                }
-                if report.failures > 0 {
-                    failed.push(label.clone());
-                }
-            }
-            Some(error) => {
-                failed.push(label.clone());
-                eprintln!("{prefix}drive failed: {error}\nnext: relais programme drive {slug}");
-            }
-        }
-        if !args.dry_run {
-            log_pass(&report, failure.as_ref(), &prefix);
-        }
-        objects.push(json!({
-            "programme": label,
-            "result": match (&failure, &report.skipped) {
-                (Some(_), _) => "failed",
-                (None, Some(_)) => "skipped",
-                (None, None) => "pass",
-            },
-            "reason": report.skipped,
-            "launched": report.launched,
-            "events": report.events,
-            "held": report.held,
-            "lines": report.lines,
-        }));
-    }
-    finish(args, objects, &out, &failed)
-}
-
-/// The end of a drive: what the passes printed, then the interrupt notice or
-/// the failed summary, and the outcome they decide.
-fn finish(
-    args: &DriveArgs<'_>,
-    objects: Vec<Value>,
-    out: &str,
-    failed: &[String],
-) -> Result<CliOutcome, CliError> {
-    match args.format {
-        Format::Json => {
-            let value = if args.slug.is_none() {
-                Value::Array(objects)
-            } else {
-                objects.into_iter().next().unwrap_or(Value::Null)
-            };
-            print_stdout(&format!("{value}\n"))?;
-        }
-        Format::Text => print_stdout(out)?,
-    }
-    if let Some(signal) = interrupt::pending() {
-        eprintln!("relais: interrupted; nothing new was started");
-        return Ok(signal_outcome(signal));
-    }
-    if failed.is_empty() {
-        Ok(CliOutcome::Accepted)
-    } else {
-        eprintln!("drive failed for: {}", failed.join(", "));
-        Ok(CliOutcome::OperationalFailure)
-    }
-}
-
-/// `relais programme tick`: `watch --all --end-dead --resume`, then `drive
-/// --all`, even when the watch failed, then `notify` whatever both ended
-/// with (also under the stop file: that is when a page matters). The
-/// launchd job runs it.
-pub(crate) struct TickArgs<'a> {
-    pub(crate) root: Option<&'a Path>,
-    pub(crate) dry_run: bool,
-    pub(crate) quiet: bool,
-}
-
-pub(crate) fn tick_command(args: &TickArgs<'_>) -> Result<CliOutcome, CliError> {
-    // Deferred before the watch, which ends and resumes sessions: a stop
-    // lets the step under way finish.
-    interrupt::defer().map_err(io_error)?;
-    let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
-    // The heartbeat `relais doctor` reads: touched now and when the pass
-    // returns, whatever its result; a hang, a kill or a panic leaves it stale.
-    let watch_dir = greenlift_programme::programme::watch::resume::watch_dir(&state_dir);
-    let _beat = (!args.dry_run).then(|| {
-        heartbeat::touch(&watch_dir);
-        heartbeat::Guard::new(&watch_dir)
-    });
-    let floor = greenlift_programme::programme::disk_floor::floor_or_default();
-    let effects = Effects::from_dry_run(args.dry_run);
-    let mut watched_paths = vec![state_dir.clone()];
-    watched_paths.extend(
-        args.root
-            .map(Path::to_path_buf)
-            .or_else(|| std::env::var_os("RELAIS_PROGRAMME_ROOT").map(PathBuf::from))
-            .or_else(|| std::env::var_os("HOME").map(PathBuf::from)),
-    );
-    // Under the floor, free regenerable space first: the page below opens
-    // only if free space is still short afterwards.
-    if !args.dry_run
-        && greenlift_programme::programme::disk_floor::check(
-            &greenlift_core::disk::StatvfsProbe,
-            &watched_paths,
-            floor,
-        )
-        .is_some()
-    {
-        super::reclaim::reclaim_for_tick(args.root, floor);
-    }
-    // The page is once per episode (the episode file); the line is the
-    // pass's own, so a dry run prints it from the drive below.
-    let low = greenlift_programme::programme::disk_floor::tick(
-        &state_dir,
-        &greenlift_core::disk::StatvfsProbe,
-        &watched_paths,
-        floor,
-        effects,
-    );
-    let watched = if args.dry_run {
-        eprintln!("relais: --dry-run: the watch is skipped (it ends and resumes sessions)");
-        Ok(CliOutcome::Accepted)
-    } else {
-        super::watch_command(&super::WatchArgs {
-            slug: None,
-            dir: None,
-            end_dead: true,
-            // Under the floor a dead session's claim is freed but nothing
-            // is resumed.
-            resume: low.is_none(),
-            format: Format::Text,
-        })
-    };
-    if let Some(signal) = interrupt::pending() {
-        if let Err(error) = &watched {
-            eprintln!("watch failed: {error}");
-        }
-        eprintln!("relais: interrupted after the watch; the drive did not run");
-        return Ok(signal_outcome(signal));
-    }
-    // The tick tolerates a bad floor variable (`floor_or_default` said so):
-    // it must keep guarding the disk, so it does not go through the strict
-    // `drive_command`.
-    let driven = drive_with(
-        &DriveArgs {
-            slug: None,
-            root: args.root,
-            dir: None,
-            fetch: Fetch::Origin,
-            dry_run: args.dry_run,
-            format: Format::Text,
-        },
-        &SelfExec,
-        (&greenlift_core::disk::StatvfsProbe, floor),
-        &GhMainCi::in_state(&state_dir, interrupt_pending),
-    );
-    if !args.dry_run && interrupt::pending().is_none() {
-        let cadence = if low.is_some() {
-            Cadence::DiskLow
-        } else {
-            Cadence::Hourly
-        };
-        sweep_hourly(&state_dir, args.root, cadence);
-    }
-    let notified = notify(args);
-    if let Some(signal) = interrupt::pending() {
-        eprintln!("relais: interrupted; the tick stopped after its step");
-        return Ok(signal_outcome(signal));
-    }
-    let ticked = tick_outcome(watched, driven);
-    // A notify failure (a failed post, a refused webhook file) is the
-    // tick's exit 1 only when watch and drive both did their part.
-    match (ticked, notified) {
-        (Ok(CliOutcome::Accepted), false) => Ok(CliOutcome::OperationalFailure),
-        (ticked, _) => ticked,
-    }
-}
-
-/// About once an hour (every 10 minutes while the disk is low): claim the
-/// due time, reap every map's closed tickets, then start the hand sweep
-/// detached for what that misses. A missing script is one stderr line,
-/// never a tick failure.
-fn sweep_hourly(state_dir: &Path, root: Option<&Path>, cadence: Cadence) {
-    use greenlift_programme::programme::sweep_spawn::{self, Started};
-    if !sweep_spawn::claim_due(state_dir, now_unix(), cadence) {
-        return;
-    }
-    // A sweep that still runs keeps every worktree anyway: skip the reap.
-    if !sweep_spawn::alive(state_dir) {
-        let reaped = super::reap::reap_with(&super::reap::ReapArgs {
-            slug: None,
-            dir: None,
-            root,
-            effects: Effects::Write,
-            format: Format::Text,
-        });
-        match reaped {
-            Ok(CliOutcome::Accepted) => {}
-            Ok(other) => eprintln!(
-                "relais: reap --all ended with exit {}",
-                crate::cli::outcome::exit_code(&other)
-            ),
-            Err(error) => eprintln!("relais: reap --all failed: {error}"),
-        }
-    }
-    let Some(script) = sweep_spawn::script() else {
-        eprintln!("relais: sweep not started: HOME is not set; set RELAIS_SWEEP_SCRIPT");
-        return;
-    };
-    match sweep_spawn::start(state_dir, &script, "python3") {
-        Started::Skipped(why) => eprintln!("relais: sweep not started: {why}"),
-        Started::Spawned(pid) => eprintln!(
-            "relais: sweep started (pid {pid}); see sweep.log in the orchestrator directory"
-        ),
-        Started::Running => {}
-    }
-}
-
-/// Runs notify after the drive; false when it failed. Skipped by
-/// `--dry-run`, which writes nothing.
-fn notify(args: &TickArgs<'_>) -> bool {
-    if args.dry_run {
-        return true;
-    }
-    match super::notify_command(&super::NotifyArgs {
-        dry_run: false,
-        digest: None,
-        quiet: args.quiet,
-        caller: super::Caller::Tick,
-    }) {
-        Ok(CliOutcome::Accepted) => true,
-        Ok(_) => false,
-        Err(error) => {
-            eprintln!("notify failed: {error}");
-            false
-        }
-    }
-}
-
-fn tick_outcome(
-    watched: Result<CliOutcome, CliError>,
-    driven: Result<CliOutcome, CliError>,
-) -> Result<CliOutcome, CliError> {
-    match (watched, driven) {
-        (Ok(CliOutcome::Accepted), Ok(CliOutcome::Accepted)) => Ok(CliOutcome::Accepted),
-        (Ok(CliOutcome::Accepted), Ok(drive)) => Ok(drive),
-        (watch, Ok(drive)) => {
-            match &watch {
-                Err(error) => eprintln!("watch failed: {error}"),
-                Ok(outcome) => eprintln!(
-                    "watch ended with exit {}",
-                    crate::cli::outcome::exit_code(outcome)
-                ),
-            }
-            Ok(if drive == CliOutcome::Accepted {
-                CliOutcome::OperationalFailure
-            } else {
-                drive
-            })
-        }
-        (watch, Err(error)) => {
-            if let Err(first) = watch {
-                eprintln!("watch failed: {first}");
-            }
-            Err(error)
-        }
-    }
-}
-
-fn signal_outcome(signal: Interrupt) -> CliOutcome {
-    match signal {
-        Interrupt::Int => CliOutcome::Sigint,
-        Interrupt::Term => CliOutcome::Sigterm,
-    }
-}
-
-/// The suffix of a failed spawn's warning: a full disk is named, since the
-/// attempt is kept (t43).
-fn spawn_failure_cause(error: &std::io::Error) -> &'static str {
-    if drive::run_disk_full(Some(error.to_string().as_bytes()), None) {
-        " (disk_low: the attempt is kept)"
-    } else {
-        ""
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use super::eligible::spawn_failure_cause;
+    use super::eligible::{capacity_line, io_error, order_rows, EligibleRow, Target};
+    use super::pass::{
+        next_attempt, parkable_ids, parked_heads, read_drift_while_paused, skip_reason, RetryCost,
+    };
+    use super::tick::{drive_targets, failure_text, pass_fetch, Driven};
     #[test]
     fn a_ticket_event_grants_that_ticket_and_a_map_event_none() {
         assert_eq!(event_grant("p", Some("t1")).as_deref(), Some("p/t1"));
@@ -3269,8 +561,30 @@ mod tests {
     }
 
     use super::*;
+    use crate::cli::outcome::CliError;
+
+    use greenlift_programme::programme::budget;
+    use greenlift_programme::programme::bumps::{Bumps, TicketRef};
+
+    use greenlift_programme::programme::drive::{
+        self, Decision, Entry, Event, EventKind, RunState, Store,
+    };
+
+    use greenlift_programme::programme::launch::record;
+    use greenlift_programme::programme::launch::{self as session, Launch, Launcher};
+    use greenlift_programme::programme::load::{RefHead, Source};
+    use greenlift_programme::programme::model::MapStatus;
     use greenlift_programme::programme::model::Ticket;
+    use greenlift_programme::programme::reap;
+
+    use greenlift_programme::programme::worktree_budget;
+
+    use serde_json::{json, Value};
     use std::cell::{Cell, RefCell};
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+    use std::time::Duration;
 
     #[test]
     fn pass_fetch_reads_the_last_fetch_unless_a_map_is_named() {
@@ -3541,10 +855,32 @@ mod tests {
 
     /// `start_ready`'s result and the `pass.log` text, against `relais`.
     fn pass_log_with(relais: &dyn Relais, mode: PassMode) -> (Result<(), CliError>, String) {
-        let interrupted = || false;
-        let mut report = Report::default();
-        let gate = greenlift_programme::programme::gitgate::Gate::new(1);
         let own_dir = greenlift_core::test_support::short_temp_dir("f109-pass-log");
+        let mut report = Report::default();
+        let result = on_pass(
+            relais,
+            mode,
+            (own_dir.to_path_buf(), PathBuf::new()),
+            &mut report,
+            |pass: &mut Pass<'_>| pass.start_ready(),
+        );
+        (
+            result,
+            std::fs::read_to_string(own_dir.join("pass.log")).unwrap_or_default(),
+        )
+    }
+
+    /// Runs `step` on a pass over two ready tickets against `relais`, with
+    /// `own_dir` and `state_dir` as given.
+    fn on_pass(
+        relais: &dyn Relais,
+        mode: PassMode,
+        (own_dir, state_dir): (PathBuf, PathBuf),
+        report: &mut Report,
+        step: impl FnOnce(&mut Pass<'_>) -> Result<(), CliError>,
+    ) -> Result<(), CliError> {
+        let interrupted = || false;
+        let gate = greenlift_programme::programme::gitgate::Gate::new(1);
         let mut pass = Pass {
             gate: &gate,
             repo: "alpha".to_string(),
@@ -3552,8 +888,8 @@ mod tests {
             dry_run: mode == PassMode::DryRun,
             relais,
             interrupted: &interrupted,
-            state_dir: PathBuf::new(),
-            own_dir: own_dir.to_path_buf(),
+            state_dir,
+            own_dir,
             store_path: PathBuf::new(),
             events: Store::default(),
             pass_session: "pass".to_string(),
@@ -3579,13 +915,9 @@ mod tests {
             ended: Vec::new(),
             budget: PassBudget::default(),
             main_red: None,
-            report: &mut report,
+            report,
         };
-        let result = pass.start_ready();
-        (
-            result,
-            std::fs::read_to_string(own_dir.join("pass.log")).unwrap_or_default(),
-        )
+        step(&mut pass)
     }
 
     /// A relais whose `claim` cannot run: the capacity answer still comes.
@@ -5405,6 +2737,226 @@ mod tests {
                 "overdue-approved",
                 "plain-approved"
             ]
+        );
+    }
+
+    // t51: the pass's read probes end at their wall.
+
+    #[test]
+    fn a_bounded_run_ends_a_hung_child_at_its_wall() {
+        let mut command = Command::new("sleep");
+        command.arg("600");
+        let Err(error) = run_bounded(command, Duration::from_secs(1)) else {
+            panic!("a hung child is ended at its wall");
+        };
+        assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+        assert!(
+            error.to_string().starts_with("timed out after 1 s"),
+            "{error}"
+        );
+    }
+
+    // `/bin/sh` exists only on Unix: on Windows the spawn fails with
+    // "The system cannot find the path specified".
+    #[cfg(unix)]
+    #[test]
+    fn a_bounded_run_keeps_the_exit_code_the_output_and_the_pass_proof() {
+        let command = pass_command(
+            Path::new("/bin/sh"),
+            &[
+                "-c".to_string(),
+                "printf %s \"$RELAIS_DRIVE_PASS\"; exit 3".to_string(),
+            ],
+        );
+        let ran = run_bounded(command, Duration::from_secs(60)).expect("runs");
+        assert_eq!(ran.code, 3);
+        assert_eq!(ran.stdout, "1");
+    }
+
+    #[test]
+    fn a_timeout_names_the_last_stderr_lines_on_one_line() {
+        let wall = Duration::from_secs(300);
+        assert_eq!(timed_out_text(wall, ""), "timed out after 300 s");
+        assert_eq!(
+            timed_out_text(wall, "a\nb\n\nc\nd\n"),
+            "timed out after 300 s (b | c | d)"
+        );
+        let long = "x".repeat(500);
+        let text = timed_out_text(wall, &long);
+        assert!(!text.contains('\n'));
+        assert_eq!(text.len(), "timed out after 300 s ()".len() + 200);
+    }
+
+    /// Answers like `Recording`, except that the probe named `what` times
+    /// out; every command is recorded by name.
+    struct TimesOut {
+        what: &'static str,
+        calls: RefCell<Vec<String>>,
+    }
+
+    impl Relais for TimesOut {
+        fn run(&self, args: &[String]) -> std::io::Result<Ran> {
+            let name = args.get(1).cloned().unwrap_or_default();
+            self.calls.borrow_mut().push(name.clone());
+            let stdout = match name.as_str() {
+                "capacity" => r#"{"free":5}"#,
+                "launches" | "frontier" => "[]",
+                _ => "",
+            };
+            Ok(Ran {
+                code: 0,
+                stdout: stdout.to_string(),
+                stderr: String::new(),
+            })
+        }
+
+        fn probe(&self, args: &[String], wall: Duration) -> std::io::Result<Ran> {
+            if args.get(1).map(String::as_str) == Some(self.what) {
+                self.calls
+                    .borrow_mut()
+                    .push(format!("{} (timed out)", self.what));
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    timed_out_text(wall, "still reading"),
+                ));
+            }
+            self.run(args)
+        }
+    }
+
+    #[test]
+    fn a_timed_out_probe_fails_the_pass_naming_it_and_starts_nothing() {
+        let relais = TimesOut {
+            what: "capacity",
+            calls: RefCell::new(Vec::new()),
+        };
+        let (result, _) = pass_log_with(&relais, PassMode::Live);
+        let error = result.expect_err("the pass fails").to_string();
+        assert!(
+            error.contains(
+                "programme capacity: timed out after 300 s (still reading); \
+                 time it by hand: relais programme capacity --dir d --json --ready 2"
+            ),
+            "{error}"
+        );
+        assert_eq!(*relais.calls.borrow(), ["capacity (timed out)"]);
+    }
+
+    #[test]
+    fn a_timed_out_frontier_fails_the_pass_with_the_command_to_time() {
+        let relais = TimesOut {
+            what: "frontier",
+            calls: RefCell::new(Vec::new()),
+        };
+        let state = greenlift_core::test_support::short_temp_dir("t51-frontier");
+        let mut report = Report::default();
+        let error = on_pass(
+            &relais,
+            PassMode::Live,
+            (state.join("own"), state.to_path_buf()),
+            &mut report,
+            |pass: &mut Pass<'_>| pass.read_frontier(),
+        )
+        .expect_err("the pass fails")
+        .to_string();
+        assert_eq!(
+            error,
+            "programme drive: programme frontier: timed out after 300 s (still reading); \
+             time it by hand: relais programme frontier d --json --no-fetch"
+        );
+    }
+
+    #[test]
+    fn a_timed_out_demand_record_only_warns() {
+        let relais = TimesOut {
+            what: "capacity",
+            calls: RefCell::new(Vec::new()),
+        };
+        let state = greenlift_core::test_support::short_temp_dir("t51-demand");
+        let mut report = Report::default();
+        on_pass(
+            &relais,
+            PassMode::Live,
+            (state.join("own"), state.to_path_buf()),
+            &mut report,
+            |pass: &mut Pass<'_>| {
+                pass.record_demand(1);
+                Ok(())
+            },
+        )
+        .expect("a demand record that timed out is no failure of the pass");
+        assert_eq!(report.failures, 1);
+        assert_eq!(
+            report.lines,
+            ["demand not recorded: timed out after 300 s (still reading)"]
+        );
+    }
+
+    #[test]
+    fn a_map_whose_frontier_times_out_fails_and_the_next_map_still_runs() {
+        let scratch = greenlift_core::test_support::short_temp_dir("t51-two-maps");
+        let targets: Vec<Target> = ["a", "b"]
+            .iter()
+            .map(|slug| Target {
+                label: format!("repo/{slug}"),
+                slug: slug.to_string(),
+                dir: PathBuf::from(slug),
+            })
+            .collect();
+        let args = DriveArgs {
+            slug: None,
+            root: None,
+            dir: None,
+            fetch: Fetch::LastFetch,
+            dry_run: false,
+            format: Format::Text,
+        };
+        let mut driven = Driven {
+            objects: Vec::new(),
+            out: String::new(),
+            failed: Vec::new(),
+        };
+        let hangs = TimesOut {
+            what: "frontier",
+            calls: RefCell::new(Vec::new()),
+        };
+        let answers = TimesOut {
+            what: "none",
+            calls: RefCell::new(Vec::new()),
+        };
+        let mut ran = Vec::new();
+        drive_targets(&targets, &args, &mut driven, &mut |target, report| {
+            ran.push(target.slug.clone());
+            let own = scratch.join(&target.slug);
+            report.own_dir = Some(own.clone());
+            let relais: &dyn Relais = if target.slug == "a" { &hangs } else { &answers };
+            on_pass(
+                relais,
+                PassMode::Live,
+                (own, scratch.to_path_buf()),
+                report,
+                |pass: &mut Pass<'_>| pass.read_frontier(),
+            )
+        });
+        assert_eq!(ran, ["a", "b"]);
+        assert_eq!(driven.failed, ["repo/a"]);
+        let results: Vec<&str> = driven
+            .objects
+            .iter()
+            .map(|object| object["result"].as_str().expect("result"))
+            .collect();
+        assert_eq!(results, ["failed", "pass"]);
+        assert!(driven.out.starts_with("repo/b: "), "{}", driven.out);
+        let log = std::fs::read_to_string(scratch.join("a").join("pass.log")).expect("pass.log");
+        assert!(
+            log.contains("failed: programme drive: programme frontier: timed out after 300 s"),
+            "{log}"
+        );
+        let error = io_error("programme frontier: timed out after 300 s");
+        assert_eq!(
+            failure_text("repo/a: ", &error, "a"),
+            "repo/a: drive failed: programme drive: programme frontier: timed out after 300 s\n\
+             next: relais programme drive a"
         );
     }
 }

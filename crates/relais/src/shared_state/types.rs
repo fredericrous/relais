@@ -9,10 +9,12 @@ use greenlift_policy::policy::{
     AutoPromote, AutoPromoteOff, RoutingEnvelope, RoutingOff, TrustGrant,
 };
 use greenlift_programme::programme::claim::Contest;
+use serde::Serialize;
 
 /// What kind of caller a [`Principal`] is (an-t12): the person's own
 /// machine, a long-lived node with its own certificate, or one task's pod.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PrincipalKind {
     Operator,
     Node,
@@ -22,7 +24,7 @@ pub enum PrincipalKind {
 /// Who holds a lease or a claim (an-t11's `holder`, an-t12's principal).
 /// Distinct from [`greenlift_programme::programme::claim::Holder`], which is how a claim
 /// file reads back.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub struct Principal {
     pub kind: PrincipalKind,
     pub id: String,
@@ -52,7 +54,8 @@ impl Principal {
 }
 
 /// One held thing, named the way the primary keys its row.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ResourceId {
     /// A coordinator seat for one dispatch on one node.
     Seat { node: String, dispatch: String },
@@ -276,4 +279,107 @@ pub struct SettingsWrite {
     pub written: bool,
     /// An `off` edit removed a grant or an envelope that was there.
     pub removed: bool,
+}
+
+/// What kind of thing a [`Hold`] is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HoldKind {
+    Seat,
+    Ticket,
+    Intent,
+}
+
+/// One live hold, as a read-only view lists it. A field is `None` where
+/// the implementation cannot say (a claim file has no epoch). Times are
+/// unix seconds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
+pub struct Hold {
+    pub kind: HoldKind,
+    pub resource: ResourceId,
+    pub holder: Principal,
+    pub node: Option<String>,
+    pub epoch: Option<u64>,
+    pub acquired_at: Option<i64>,
+    pub renewed_at: Option<i64>,
+    pub expires_at: Option<i64>,
+}
+
+impl ResourceId {
+    /// The kind of hold this resource is: the variant decides it.
+    pub fn kind(&self) -> HoldKind {
+        match self {
+            ResourceId::Seat { .. } => HoldKind::Seat,
+            ResourceId::Ticket { .. } => HoldKind::Ticket,
+            ResourceId::Intent(_) => HoldKind::Intent,
+        }
+    }
+}
+
+impl Hold {
+    /// A hold on `resource`; its `kind` is derived from the resource, so the
+    /// two never disagree.
+    pub fn new(resource: ResourceId, holder: Principal) -> Self {
+        Self {
+            kind: resource.kind(),
+            resource,
+            holder,
+            node: None,
+            epoch: None,
+            acquired_at: None,
+            renewed_at: None,
+            expires_at: None,
+        }
+    }
+
+    pub fn with_node(mut self, node: impl Into<String>) -> Self {
+        self.node = Some(node.into());
+        self
+    }
+
+    pub fn with_epoch(mut self, epoch: u64) -> Self {
+        self.epoch = Some(epoch);
+        self
+    }
+
+    pub fn with_acquired_at(mut self, at: i64) -> Self {
+        self.acquired_at = Some(at);
+        self
+    }
+
+    pub fn with_renewed_at(mut self, at: i64) -> Self {
+        self.renewed_at = Some(at);
+        self
+    }
+
+    pub fn with_expires_at(mut self, at: i64) -> Self {
+        self.expires_at = Some(at);
+        self
+    }
+}
+
+/// The live holds an implementation lists. `complete` is whether it
+/// answers for every node (`false` for a node's own view).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
+pub struct Holds {
+    pub holds: Vec<Hold>,
+    pub complete: bool,
+}
+
+impl Holds {
+    pub fn new(holds: Vec<Hold>, complete: bool) -> Self {
+        Self { holds, complete }
+    }
+
+    pub fn with_holds(mut self, holds: Vec<Hold>) -> Self {
+        self.holds = holds;
+        self
+    }
+
+    pub fn with_complete(mut self, complete: bool) -> Self {
+        self.complete = complete;
+        self
+    }
 }
