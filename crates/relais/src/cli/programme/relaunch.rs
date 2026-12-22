@@ -35,6 +35,11 @@ pub(crate) fn relaunch_command(args: &RelaunchArgs<'_>) -> Result<CliOutcome, Cl
     let now = now_unix();
     let loaded = claim_target(gate, slug, args.dir, &store, now)?;
     let state = &loaded.state;
+    let id = match super::resolve_in_state(state, slug, id) {
+        Ok(stem) => stem,
+        Err(outcome) => return Ok(outcome),
+    };
+    let id = id.as_str();
     if !state.open.contains_key(id) {
         return stop(&json!({
             "repo": state.repo, "slug": slug, "ticket": id,

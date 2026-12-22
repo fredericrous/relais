@@ -436,17 +436,8 @@ pub fn branch_ticket_ids(checkout: &Path, slug: &str) -> Result<BTreeSet<String>
     Ok(ids)
 }
 
-/// The ticket ids (stems of the `.md` files directly in
-/// `docs/programmes/<slug>`, `map.md` aside) that `rev` added since the
-/// merge-base of `HEAD` and `rev`, git being run in `checkout`. Renames
-/// are not followed: a file renamed on `rev` is an addition under its new
-/// name.
-pub fn added_since_merge_base(
-    gate: &Gate,
-    checkout: &Path,
-    slug: &str,
-    rev: &str,
-) -> Result<BTreeSet<String>, ProgrammeError> {
+/// The merge-base of `HEAD` and `rev` in `checkout`, as a commit id.
+pub fn merge_base(gate: &Gate, checkout: &Path, rev: &str) -> Result<String, ProgrammeError> {
     // git's own words first (a timeout reads as one), then the likely cause.
     let base = git_stdout(
         gate,
@@ -463,7 +454,90 @@ pub fn added_since_merge_base(
         },
         other => other,
     })?;
-    let base = base.trim();
+    Ok(base.trim().to_string())
+}
+
+/// The ticket ids (stems of the `.md` files directly in
+/// `docs/programmes/<slug>`, `map.md` aside) that the tree of `rev` holds.
+pub fn ticket_stems_at(
+    gate: &Gate,
+    checkout: &Path,
+    slug: &str,
+    rev: &str,
+) -> Result<BTreeSet<String>, ProgrammeError> {
+    let relative = format!("docs/programmes/{slug}/");
+    let names = git_stdout(
+        gate,
+        checkout,
+        &[
+            "ls-tree",
+            "--name-only",
+            "-z",
+            "--full-name",
+            "--end-of-options",
+            rev,
+            &relative,
+        ],
+    )?;
+    Ok(names
+        .split('\0')
+        .filter_map(|path| path.strip_prefix(relative.as_str()))
+        .filter(|name| !name.contains('/') && *name != MAP_FILE)
+        .filter_map(|name| name.strip_suffix(".md"))
+        .map(str::to_string)
+        .collect())
+}
+
+/// Why a bare word pair names no single ticket.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unresolved {
+    /// No ticket stem is the pair or starts with `<pair>-`.
+    NoMatch,
+    /// Several do (only a hand-made file makes that); each stem, sorted.
+    Ambiguous(Vec<String>),
+}
+
+/// The one resolver every programme verb that takes a ticket id uses. A bare
+/// `<adjective>-<noun>` pair maps to the one stem equal to it or starting
+/// with `<pair>-`; anything else, a full stem included, is returned
+/// unchanged for the caller's own lookup to judge.
+pub fn resolve_ticket<'a>(
+    given: &str,
+    stems: impl IntoIterator<Item = &'a str>,
+) -> Result<String, Unresolved> {
+    let is_bare_pair = super::words::word_pair(given)
+        .is_some_and(|(adjective, noun)| given.len() == adjective.len() + 1 + noun.len());
+    if !is_bare_pair {
+        return Ok(given.to_string());
+    }
+    let prefix = format!("{given}-");
+    let mut matches: Vec<String> = stems
+        .into_iter()
+        .filter(|stem| *stem == given || stem.starts_with(&prefix))
+        .map(str::to_string)
+        .collect();
+    matches.sort();
+    matches.dedup();
+    match matches.len() {
+        0 => Err(Unresolved::NoMatch),
+        1 => Ok(matches.remove(0)),
+        _ => Err(Unresolved::Ambiguous(matches)),
+    }
+}
+
+/// The ticket ids (stems of the `.md` files directly in
+/// `docs/programmes/<slug>`, `map.md` aside) that `rev` added since the
+/// merge-base of `HEAD` and `rev`, git being run in `checkout`. Renames
+/// are not followed: a file renamed on `rev` is an addition under its new
+/// name.
+pub fn added_since_merge_base(
+    gate: &Gate,
+    checkout: &Path,
+    slug: &str,
+    rev: &str,
+) -> Result<BTreeSet<String>, ProgrammeError> {
+    let base = merge_base(gate, checkout, rev)?;
+    let base = base.as_str();
     let relative = format!("docs/programmes/{slug}/");
     let names = git_stdout(
         gate,
@@ -2296,6 +2370,44 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_bare_pair_resolves_to_the_one_stem_it_starts_and_a_full_stem_is_kept() {
+        let stems = ["amber-otter-fix-it", "bold-fox-x", "f1-old"];
+        assert_eq!(
+            resolve_ticket("amber-otter", stems),
+            Ok("amber-otter-fix-it".to_string())
+        );
+        assert_eq!(
+            resolve_ticket("amber-otter-fix-it", stems),
+            Ok("amber-otter-fix-it".to_string())
+        );
+        assert_eq!(resolve_ticket("f1-old", stems), Ok("f1-old".to_string()));
+        assert_eq!(resolve_ticket("t9", stems), Ok("t9".to_string()));
+        assert_eq!(
+            resolve_ticket("bold-otter", stems),
+            Err(Unresolved::NoMatch)
+        );
+    }
+
+    #[test]
+    fn a_pair_that_starts_several_stems_lists_them_sorted() {
+        assert_eq!(
+            resolve_ticket(
+                "amber-otter",
+                ["amber-otter-b", "amber-otter", "amber-otter-a"]
+            ),
+            Err(Unresolved::Ambiguous(vec![
+                "amber-otter".to_string(),
+                "amber-otter-a".to_string(),
+                "amber-otter-b".to_string(),
+            ]))
+        );
+        assert_eq!(
+            resolve_ticket("amber-otter", ["amber-otterly-x"]),
+            Err(Unresolved::NoMatch)
+        );
+    }
 
     fn ref_head(ticket: &str, tip: &str, committed_unix: i64, merged: bool) -> RefHead {
         RefHead {

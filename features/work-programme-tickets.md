@@ -4,6 +4,7 @@ code:
   - crates/greenlift-programme/src/programme/
   - crates/relais/src/cli/programme.rs
   - crates/relais/src/cli/programme/
+  - crates/relais/src/cli/outcome.rs
   - crates/relais/src/cli/orchestrator.rs
   - crates/relais/src/cli/orchestrator/
   - crates/relais/src/hook/resume.rs
@@ -160,6 +161,31 @@ code:
 **Trigger.** Claude Code draws the pane and the programme window is drawn in it.
 **Outcome.** The programme window is drawn in the pane.
 
+### cli:relais programme new-ticket
+
+**Trigger.** A session files a ticket in a programme map.
+**Outcome.** A word-pair id is reserved on the forge, the ticket file is written, and its id and path are printed.
+
+### cli:relais programme rename-ticket
+
+**Trigger.** A session renumbers a ticket whose id collides or was never allocated.
+**Outcome.** The ticket gets a fresh reserved id, its file moves, and every `blocked_by`, map mention and plan `ticket:` key naming it is rewritten.
+
+### cli:relais programme ids
+
+**Trigger.** A person lists the ids reserved for a programme.
+**Outcome.** Each reserved id is listed with its stem, date, session and state.
+
+### bare-pair-resolved
+
+**Trigger.** A person names a ticket by its two words alone in a ticket command.
+**Outcome.** The command acts on the one ticket whose stem starts with those words.
+
+### forge-unreachable
+
+**Trigger.** A session files a ticket while the forge cannot be reached.
+**Outcome.** Nothing is written, no id is printed, and the command to put the line in the inbox is shown.
+
 ## Rules
 
 - The holders view writes nothing and lists only live holds: a released or expired hold, and a claim of a session with an `ended/` tombstone, is absent.
@@ -193,6 +219,7 @@ code:
 - A ticket session's plan copies the goals its ticket serves and its `invariant`, and its plan and implementation reviews judge each step against them.
 - A session started empty is told the ready tickets.
 - A programme map that does not follow the layout is reported, never silently read.
+- The check reports a word-pair id that was never allocated (no reservation ref, or a ref recording another stem), a numbered ticket added after the allocator, and refs that were not fetched (`unverified`); until enforcement is turned on these are warnings and leave the exit code alone.
 - A drive pass starts nothing while the orchestrator is stopped, the map is not approved or standing, or its pause holds; a pass already running on the programme is not doubled.
 - A drive pass gives each new session report one model run, a small model for a closure and a larger one for a hold, an end with no report or a drained map; judgement runs (every kind but a closure) at most 3 a pass and 60 a programme in 24 hours, closure runs at most 6 a pass and 200 in 24 hours, each counted over its own kind, and an event whose run fails is started at most 3 times in all.
 - A drive pass runs a programme's events in the order ended, held, drained, relay and waiting, then closure; while an ended or held event is left without a run (over its cap, or in network or disk backoff), the pass launches no new ticket of that programme and says so once when a ticket was ready.
@@ -226,6 +253,11 @@ code:
 - A held ticket gives back its ignored `node_modules`, `target` and `.venv` directories a day after its session ended, and keeps its worktree. This happens only when its tree is clean, no process is inside it, and its HEAD equals `origin/prog/<slug>/<id>`. A symlinked or tracked directory is kept.
 - A ticket session pushes its branch before it reports `HELD`. `ticket_held` records whether the branch was on origin, and an unpushed hold prints the push command.
 
+- A ticket id is handed out only once its create-only reservation ref `refs/programmes/ids/<slug>/<pair>` was accepted by the forge; a taken pair is redrawn, any other refusal exits 1 without a redraw.
+- A reservation ref is never deleted, so an id is never handed out again, also after it expires.
+- A forge that cannot be reached makes `new-ticket` exit 23 and write nothing; it never falls back to an unproven id.
+- A bare pair that names no ticket, or several, exits 24 and lists what it found.
+- A rename never re-points an existing ref and never changes a remote branch or pull request.
 ## Notes
 
 Query programme maps, claim and release their tickets for a session, hand off after a clear, and show the session its programme. The tick drives the same lifecycle unattended (drive, watch, notify), under the orchestrator's switch and daily budget.
@@ -258,6 +290,11 @@ After, per Scenario (the source of `depends_on`):
 - `plugin:classic.SessionStart`: -
 - `plugin:tool.call Bash|edit tools`: -
 - `plugin:ui.render Pane`: -
+- `cli:relais programme new-ticket`: -
+- `cli:relais programme rename-ticket`: -
+- `cli:relais programme ids`: -
+- `bare-pair-resolved`: -
+- `forge-unreachable`: -
 - The graph keeps the leftmost ticket with a live session in view, and every other one that fits beside it.
 - The graph counts, by state, the tickets in the columns hidden on each side, and a minimap row brackets the window among all columns.
 - A herdr programme tab shows the programme's graph while it has a live session, and closes it with the tab.

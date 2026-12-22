@@ -2,12 +2,70 @@
 
 use crate::cli::outcome::{CliError, CliOutcome};
 use greenlift_programme::programme::analysis;
+use greenlift_programme::programme::ids;
 use greenlift_programme::programme::load::{self, main_checkout, Found, ProgrammeError, Source};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use super::{print_stdout, programme_error, Fetch, Format};
+
+/// The id checks of `check`: each word-id ticket against its reservation
+/// ref, and with `with_ref` each ticket the branch added against the ref it
+/// was reserved under. Fetches the slug's refs first unless `fetch` says
+/// not to; a fetch that fails leaves them unverified.
+fn id_allocation_warnings(
+    gate: &greenlift_programme::programme::gitgate::Gate,
+    dir: &Path,
+    fetch: Fetch,
+    with_ref: Option<&str>,
+) -> Result<analysis::IdAllocation, CliError> {
+    let located = load::locate(gate, dir).map_err(programme_error)?;
+    let own = load::branch_ticket_ids(&located.checkout, &located.slug).map_err(programme_error)?;
+    let remote = "origin";
+    let fetched = match fetch {
+        Fetch::Origin if ids::remote_exists(&located.checkout, remote) => {
+            match ids::fetch_reservations(&located.checkout, remote, &located.slug) {
+                Ok(()) => analysis::Fetch::Done,
+                Err(cause) => {
+                    eprintln!("relais: warning: cannot fetch the id refs of {remote}: {cause}");
+                    analysis::Fetch::NotDone
+                }
+            }
+        }
+        Fetch::Origin | Fetch::LastFetch => analysis::Fetch::NotDone,
+    };
+    let reservations =
+        ids::read_reservations(&located.checkout, &located.slug).map_err(|cause| {
+            CliError::Operational {
+                operation: "programme check: reading the id refs",
+                cause: cause.into(),
+            }
+        })?;
+    let added = match with_ref {
+        Some(rev) => {
+            let base = load::merge_base(gate, &located.checkout, rev).map_err(programme_error)?;
+            let on_base = load::ticket_stems_at(gate, &located.checkout, &located.slug, &base)
+                .map_err(programme_error)?;
+            let on_ref = load::ticket_stems_at(gate, &located.checkout, &located.slug, rev)
+                .map_err(programme_error)?;
+            Some(
+                own.iter()
+                    .filter(|stem| !on_base.contains(*stem) && !on_ref.contains(*stem))
+                    .cloned()
+                    .collect::<BTreeSet<String>>(),
+            )
+        }
+        None => None,
+    };
+    Ok(analysis::id_allocation(
+        &located.slug,
+        &own,
+        added.as_ref(),
+        &reservations,
+        fetched,
+    ))
+}
 
 // holds-until: 2027-03-01 — this function is split into its read and its report once the fleet-orchestrator tickets settle
 pub(crate) fn check_command(
@@ -76,7 +134,16 @@ pub(crate) fn check_command(
     if !problems.is_empty() {
         eprintln!("{} problems", problems.len());
     }
-    let warnings = analysis::warnings(&programme.map, &programme.tickets);
+    let mut warnings = analysis::warnings(&programme.map, &programme.tickets);
+    // Report-only until the CI job turns the id checks on: they print as
+    // warnings and leave the exit code alone.
+    let allocation = id_allocation_warnings(gate, dir, fetch, with_ref)?;
+    if allocation.unverified {
+        eprintln!(
+            "unverified: id refs not fetched; run git fetch origin '+refs/programmes/ids/*:refs/programmes/ids/*'"
+        );
+    }
+    warnings.extend(allocation.problems);
     for warning in &warnings {
         eprintln!(
             "{}:{}: {tag}warning: {}",

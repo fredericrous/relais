@@ -231,6 +231,11 @@ pub(crate) fn launch_command(args: &LaunchArgs<'_>) -> Result<CliOutcome, CliErr
         map,
         ..
     } = claim_target(gate, slug, dir, &store, now)?;
+    let id = match super::resolve_in_state(&state, slug, id) {
+        Ok(stem) => stem,
+        Err(outcome) => return Ok(outcome),
+    };
+    let id = id.as_str();
     if !state.open.contains_key(id) {
         return Err(CliError::Usage {
             detail: format!(

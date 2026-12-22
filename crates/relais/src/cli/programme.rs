@@ -6,7 +6,7 @@
 //! branch names git lists in the map's repository.
 
 use greenlift_programme::programme::claim;
-use greenlift_programme::programme::load::ProgrammeError;
+use greenlift_programme::programme::load::{self, ProgrammeError};
 
 use super::outcome::{CliError, CliOutcome};
 
@@ -22,13 +22,16 @@ mod launch;
 mod launches;
 mod list;
 mod merge_map;
+mod new_ticket;
 mod next_id;
 mod notify;
 mod reap;
 mod rearm;
 mod reclaim;
 mod relaunch;
+mod rename_ticket;
 mod replay;
+mod reservations;
 pub(crate) use bump::{bump_command, bumps_command, unbump_command, BumpArgs};
 pub(crate) use capacity::{capacity_command, AskedFor};
 pub(crate) use drive::{drive_command, driving, tick_command, DriveArgs, TickArgs};
@@ -37,13 +40,16 @@ pub(crate) use graph::{graph_command, GraphArgs};
 pub(crate) use holders::holders_command;
 pub(crate) use launch::{launch_command, LaunchArgs};
 pub(crate) use merge_map::{merge_map_command, MergeMapArgs};
+pub(crate) use new_ticket::{new_ticket_command, NewTicketArgs};
 pub(crate) use next_id::next_id_command;
 pub(crate) use notify::{notify_command, Caller, NotifyArgs};
 pub(crate) use reap::{reap_command, ReapArgs};
 pub(crate) use rearm::{rearm_command, RearmArgs};
 pub(crate) use reclaim::{reclaim_command, ReclaimArgs};
 pub(crate) use relaunch::{relaunch_command, RelaunchArgs};
+pub(crate) use rename_ticket::{rename_ticket_command, RenameTicketArgs};
 pub(crate) use replay::{replay_command, ReplayArgs};
+pub(crate) use reservations::{ids_command, IdsArgs};
 mod check;
 mod claim_cli;
 mod next;
@@ -117,6 +123,51 @@ impl Listing {
             Self::ReadyOnly
         }
     }
+}
+
+/// What a verb says when a bare word pair names no single ticket.
+pub(crate) fn unresolved_message(slug: &str, pair: &str, unresolved: &load::Unresolved) -> String {
+    match unresolved {
+        load::Unresolved::NoMatch => {
+            format!("no ticket {pair} in {slug}; list them with: relais programme ids {slug}")
+        }
+        load::Unresolved::Ambiguous(stems) => format!(
+            "{pair} names {} tickets in {slug}; use one full stem:\n{}",
+            stems.len(),
+            stems.join("\n")
+        ),
+    }
+}
+
+/// `id` as a ticket stem of the map: a full stem unchanged, a bare word pair
+/// resolved to the one ticket it starts. A pair that names none, or several,
+/// is reported on stderr and ends the verb with [`CliOutcome::NoSuchTicket`].
+pub(crate) fn resolve_ticket_id<'a>(
+    slug: &str,
+    id: &str,
+    stems: impl IntoIterator<Item = &'a str>,
+) -> Result<String, CliOutcome> {
+    load::resolve_ticket(id, stems).map_err(|unresolved| {
+        eprintln!("relais: {}", unresolved_message(slug, id, &unresolved));
+        CliOutcome::NoSuchTicket
+    })
+}
+
+/// [`resolve_ticket_id`] against every ticket of `state`, open or closed.
+pub(crate) fn resolve_in_state(
+    state: &claim::ProgrammeState,
+    slug: &str,
+    id: &str,
+) -> Result<String, CliOutcome> {
+    resolve_ticket_id(
+        slug,
+        id,
+        state
+            .open
+            .keys()
+            .map(String::as_str)
+            .chain(state.closed.iter().map(String::as_str)),
+    )
 }
 
 fn programme_error(error: ProgrammeError) -> CliError {

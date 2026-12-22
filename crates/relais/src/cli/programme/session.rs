@@ -391,6 +391,11 @@ pub(crate) fn release_command(
     let store = claim_store()?;
     let now = now_unix();
     let Loaded { state, .. } = claim_target(gate, slug, dir, &store, now)?;
+    let id = match super::resolve_in_state(&state, slug, id) {
+        Ok(stem) => stem,
+        Err(outcome) => return Ok(outcome),
+    };
+    let id = id.as_str();
     let repo = &state.repo;
     let retry = format!("relais programme release {slug} {id}{}", dir_argument(dir));
     let released = store

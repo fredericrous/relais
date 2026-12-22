@@ -6,9 +6,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use super::claim::rules::Hold;
+use super::ids::Reservation;
 use super::model::{
     AnchorItem, AnchorKind, MapDoc, MapMetadata, MapStatus, Mode, Problem, Status, Ticket, MAP_FILE,
 };
+use super::words::word_pair;
 
 /// Where a ticket stands against the others and the branches.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -350,6 +352,90 @@ fn id_prefix(id: &str) -> Option<(&str, &str)> {
     }
     let after = &rest[digits_len..];
     (after.is_empty() || after.starts_with('-')).then(|| (&id[..letters_end], &rest[..digits_len]))
+}
+
+/// What [`id_allocation`] found.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct IdAllocation {
+    /// Tickets whose id the forge never held for them.
+    pub problems: Vec<Problem>,
+    /// A word-id ticket could not be judged: its refs were not fetched.
+    pub unverified: bool,
+}
+
+/// Whether the reservation refs were fetched before the check.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fetch {
+    Done,
+    NotDone,
+}
+
+/// Checks each ticket of the directory against the reservation refs of
+/// `slug`. A word-id ticket needs a reservation recording its own stem. With
+/// `added` (the tickets this branch added since its merge-base), every added
+/// ticket needs one: a numbered id or a stem of unknown words has none, and
+/// is reported. `fetch` says whether `reservations` was read after a fetch;
+/// with no reservation and no fetch, word ids stay unverified.
+pub fn id_allocation(
+    slug: &str,
+    own: &BTreeSet<String>,
+    added: Option<&BTreeSet<String>>,
+    reservations: &[Reservation],
+    fetch: Fetch,
+) -> IdAllocation {
+    let refs_known = fetch == Fetch::Done || !reservations.is_empty();
+    let mut found = IdAllocation::default();
+    let mut report = |stem: &str, message: String| {
+        found.problems.push(Problem {
+            file: format!("{stem}.md"),
+            line: 1,
+            message,
+        });
+    };
+    let mut unverified = false;
+    for stem in own {
+        let is_added = added.is_some_and(|added| added.contains(stem));
+        if let Some((adjective, noun)) = word_pair(stem) {
+            if !refs_known {
+                unverified = true;
+                continue;
+            }
+            let pair = format!("{adjective}-{noun}");
+            match reservations.iter().find(|held| held.pair == pair) {
+                None => report(
+                    stem,
+                    format!(
+                        "id {pair} was never allocated: no reservation under refs/programmes/ids/{slug}/{pair}; file tickets with relais programme new-ticket {slug} --name \"...\""
+                    ),
+                ),
+                Some(held) if held.stem != *stem => report(
+                    stem,
+                    format!(
+                        "id {pair} was never allocated for {stem}: its reservation records {}; rename it with relais programme rename-ticket {slug} {stem}",
+                        held.stem
+                    ),
+                ),
+                Some(_) => {}
+            }
+        } else if is_added {
+            match id_prefix(stem) {
+                Some((letters, digits)) => report(
+                    stem,
+                    format!(
+                        "numbered id {letters}{digits} added after the allocator; rename it with relais programme rename-ticket {slug} {stem}"
+                    ),
+                ),
+                None => report(
+                    stem,
+                    format!(
+                        "id {stem} was never allocated: it is neither a numbered id nor a listed word pair; rename it with relais programme rename-ticket {slug} {stem}"
+                    ),
+                ),
+            }
+        }
+    }
+    found.unverified = unverified;
+    found
 }
 
 /// Where a ticket id checked by [`duplicate_ids`] comes from.
@@ -1074,5 +1160,63 @@ mod tests {
             messages,
             ["open ticket serves no goal: add serves = [\"G1\"]"]
         );
+    }
+
+    fn reservation(pair: &str, stem: &str) -> Reservation {
+        Reservation {
+            pair: pair.into(),
+            stem: stem.into(),
+            name: String::new(),
+            session: String::new(),
+            date: String::new(),
+        }
+    }
+
+    fn stems(items: &[&str]) -> BTreeSet<String> {
+        items.iter().map(|stem| (*stem).to_string()).collect()
+    }
+
+    #[test]
+    fn a_word_id_needs_a_reservation_that_records_its_own_stem() {
+        let held = [reservation("amber-otter", "amber-otter-a")];
+        let own = stems(&["amber-otter-a", "amber-otter-b", "bold-fox-c"]);
+        let found = id_allocation("demo", &own, None, &held, Fetch::Done);
+        let messages: Vec<&str> = found
+            .problems
+            .iter()
+            .map(|problem| problem.message.as_str())
+            .collect();
+        assert_eq!(messages.len(), 2, "{messages:?}");
+        assert!(messages[0].starts_with("id amber-otter was never allocated for amber-otter-b"));
+        assert!(messages[0].contains("records amber-otter-a"));
+        assert!(messages[1].starts_with("id bold-fox was never allocated"));
+        assert!(!found.unverified);
+    }
+
+    #[test]
+    fn word_ids_are_unverified_when_no_refs_were_read() {
+        let own = stems(&["amber-otter-a", "f1-old"]);
+        let found = id_allocation("demo", &own, None, &[], Fetch::NotDone);
+        assert!(found.problems.is_empty());
+        assert!(found.unverified);
+    }
+
+    #[test]
+    fn an_added_numbered_or_unknown_stem_is_reported_but_a_legacy_one_is_not() {
+        let own = stems(&["f9-old", "f10-new", "custom-ticket"]);
+        let added = stems(&["f10-new", "custom-ticket"]);
+        let found = id_allocation("demo", &own, Some(&added), &[], Fetch::Done);
+        let messages: Vec<&str> = found
+            .problems
+            .iter()
+            .map(|problem| problem.message.as_str())
+            .collect();
+        assert_eq!(messages.len(), 2, "{messages:?}");
+        assert!(messages
+            .iter()
+            .any(|m| m.starts_with("numbered id f10 added after the allocator")));
+        assert!(messages
+            .iter()
+            .any(|m| m.starts_with("id custom-ticket was never allocated")));
     }
 }

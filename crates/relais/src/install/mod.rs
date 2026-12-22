@@ -1559,7 +1559,7 @@ mod tests {
             "`drift_contradicts`",
             "`RELAIS_MAIN_RED_GUARD=off`",
             "`repairs_main = true`",
-            "relais programme next-id --dir <map dir>",
+            "relais programme new-ticket follow-ups --name \"<name>\"",
             "relais orchestrator stop",
             "Never enter plan mode while a drive runs",
             // The ticket protocol is the brief every launch builds.

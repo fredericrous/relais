@@ -33,6 +33,11 @@ pub(crate) fn claim_command(
         paused,
         source,
     } = claim_target(gate, slug, dir, &store, now)?;
+    let id = match super::resolve_in_state(&state, slug, id) {
+        Ok(stem) => stem,
+        Err(outcome) => return Ok(outcome),
+    };
+    let id = id.as_str();
     heal_merge_driver(&programme_dir);
     if let Some(refusal) = map.claim_refusal() {
         eprintln!(

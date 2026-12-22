@@ -387,6 +387,11 @@ pub(crate) fn wait_command(
     let store = claim_store()?;
     let started_at = now_unix();
     let Loaded { state, .. } = claim_target(gate, slug, dir, &store, started_at)?;
+    let id = match crate::cli::programme::resolve_in_state(&state, slug, id) {
+        Ok(stem) => stem,
+        Err(outcome) => return Ok(outcome),
+    };
+    let id = id.as_str();
     let state_dir = greenlift_core::paths::state_dir().map_err(CliError::Home)?;
     let launches = record::launches_dir(&state_dir);
     let newest = newest_record(&launches, &state.key, &state.slug, id)?;

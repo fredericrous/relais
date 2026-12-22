@@ -1201,9 +1201,10 @@ fn main_red_task(detail: &str) -> String {
 docs/programmes/follow-ups/ on origin's default branch, and an open PR (`gh pr list --state open`), whose \
 text names a red job and the since sha above; when you find one, change nothing and end with \
 `DONE reused <ref>` (the ticket id or `#<PR>`). \
-2. Otherwise take the id from `relais programme next-id --dir <that checkout>/docs/programmes/follow-ups`; \
-when it exits 3, change nothing and end with `HELD wait: next-id`. \
-3. Write a `task`/`afk` ticket with that id in a worktree of your own, `repairs_main = true` in its frontmatter, \
+2. Otherwise, in a worktree of your own, file it with `relais programme new-ticket follow-ups --name \"<name>\" \
+--type task --mode afk`, which reserves the id and prints the ticket's path; when it exits 23 or 1, change \
+nothing and end with `HELD wait: new-ticket`. \
+3. In the file it printed, set `repairs_main = true` in its frontmatter, \
 `repos = [<repo>]`, the red job names, the since sha and the failing run's URL in its body, and the sections \
 `## Look at` and `## Answer looks like`. \
 4. Land it as a docs-only PR and merge it on green; end with `DONE <ticket id>`."
@@ -1430,7 +1431,7 @@ mod tests {
         assert_eq!((reused.reused, reused.reference.as_str()), (true, "#12"));
         let bare = repair_answer("DONE").unwrap();
         assert_eq!(bare.reference, "none");
-        assert_eq!(repair_answer("HELD wait: next-id"), None);
+        assert_eq!(repair_answer("HELD wait: new-ticket"), None);
         assert_eq!(repair_answer("DONEZO f1"), None);
     }
 
@@ -1553,8 +1554,8 @@ mod tests {
             "since 012345678",
             "test (windows-latest)",
             "`DONE reused <ref>`",
-            "relais programme next-id --dir",
-            "HELD wait: next-id",
+            "relais programme new-ticket follow-ups",
+            "HELD wait: new-ticket",
             "repairs_main = true",
             "## Look at",
             "## Answer looks like",
