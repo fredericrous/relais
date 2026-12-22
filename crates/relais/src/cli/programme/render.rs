@@ -7,7 +7,7 @@ use greenlift_programme::programme::claim;
 use greenlift_programme::programme::frontier::{
     due_mark, format_age, is_overdue, is_ready, order_frontier,
 };
-use greenlift_programme::programme::load::{Programme, Source};
+use greenlift_programme::programme::load::{Programme, ProgrammeError, Source};
 use greenlift_programme::programme::model::{Status, Ticket};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -108,7 +108,7 @@ pub(super) fn frontier_row(
 }
 
 fn ticket_json(
-    programme: &Programme,
+    repos: Vec<String>,
     ticket: &Ticket,
     tip: Option<&Tip<'_>>,
     today: NaiveDate,
@@ -117,7 +117,7 @@ fn ticket_json(
         "id": ticket.id,
         "type": ticket.kind.as_str(),
         "mode": ticket.mode.as_str(),
-        "repos": programme.repos_of(ticket),
+        "repos": repos,
         "name": ticket.name,
         "branch": tip.and_then(|t| match t.holder {
             Holder::Branch { branch, .. } => Some(branch.as_str()),
@@ -147,19 +147,21 @@ fn counts_json(counts: &Counts) -> Value {
 
 /// The `--json` rows of `frontier`, a queued ticket marked `bumped` (f205).
 fn frontier_rows(
+    gate: &greenlift_programme::programme::gitgate::Gate,
     programme: &Programme,
     shown: &[(&Ticket, Option<Tip<'_>>)],
     bumped: &BTreeSet<String>,
     today: NaiveDate,
-) -> Vec<Value> {
+) -> Result<Vec<Value>, ProgrammeError> {
     shown
         .iter()
         .map(|(ticket, tip)| {
-            let mut row = ticket_json(programme, ticket, tip.as_ref(), today);
+            let repos = programme.repos_of(gate, ticket)?;
+            let mut row = ticket_json(repos, ticket, tip.as_ref(), today);
             if let (true, Some(row)) = (bumped.contains(&ticket.id), row.as_object_mut()) {
                 row.insert("bumped".to_string(), Value::Bool(true));
             }
-            row
+            Ok(row)
         })
         .collect()
 }
@@ -225,7 +227,8 @@ pub(crate) fn frontier_command(
     let bumped = super::bump::queued_ids(&found.repo, &programme.slug);
     let out = match format {
         Format::Json => {
-            let rows = frontier_rows(&programme, &shown, &bumped, today);
+            let rows =
+                frontier_rows(gate, &programme, &shown, &bumped, today).map_err(programme_error)?;
             format!("{}\n", Value::Array(rows))
         }
         Format::Text => {
@@ -237,7 +240,10 @@ pub(crate) fn frontier_command(
                     ticket.id,
                     ticket.kind.as_str(),
                     ticket.mode.as_str(),
-                    programme.repos_of(ticket).join(",")
+                    programme
+                        .repos_of(gate, ticket)
+                        .map_err(programme_error)?
+                        .join(",")
                 );
                 // Under --all every line has five fields: a ready ticket's
                 // fifth is empty, so `cut` and `awk` see one shape.

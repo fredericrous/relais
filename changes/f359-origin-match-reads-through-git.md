@@ -1,0 +1,1 @@
+`relais programme check` asks git for the `origin` of a checkout it matches by name, so an `include`, an `insteadOf` rewrite or an uppercase `URL` key no longer hides a renamed checkout, and it names a checkout whose origin it could not read (follow-ups f359).

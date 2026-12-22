@@ -87,7 +87,7 @@ pub(crate) fn check_command(
     let found = resolve_dir(gate, dir, fetch)?;
     let programme = found.load(gate).map_err(programme_error)?;
     let tag = ref_tag(&found.source);
-    let mut problems = programme.problems();
+    let mut problems = programme.problems(gate).map_err(programme_error)?;
     let duplicates = match with_ref {
         // The programme may be read from origin (the branch's work on it
         // being older), so the branch's own tickets come from the named
