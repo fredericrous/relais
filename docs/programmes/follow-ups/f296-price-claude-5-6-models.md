@@ -12,7 +12,7 @@ repos = ["relais"]
 relais's machine config on this Mac (the per-user file the `native_unpriced`
 refusal names, described under `[pricing]` in `docs/INTEGRATIONS.md`) has no
 `[[pricing.models]]` entry for `claude-sonnet-5-6`, so a native run that routes
-to `sonnet` is refused. It holds homelab follow-up t177. The file also holds
+to `sonnet` is refused. It holds homelab follow-ups t177 and t183. The file also holds
 the trust grants, so agents are refused any access to it and the person edits
 it. [f295](f295-native-runs-use-built-in-prices.md) can remove the need once
 its fallback is released and installed; if that comes first, close this ticket.
@@ -54,12 +54,13 @@ be refused the same way when it resolves to that model.
 
    Rates: platform.claude.com/docs/en/about-claude/pricing, read 2026-12-22.
 2. Check: `relais doctor` prints no `! pricing` line for either model.
-3. Relaunch the held ticket, from the homelab checkout:
+3. Relaunch the held tickets, from the homelab checkout:
 
    ```sh
    relais programme relaunch follow-ups t177-preview-operator-size-waivers
+   relais programme relaunch follow-ups t183-pkg-publish-vault-roles-and-tag-protection
    ```
 
 ## Answer looks like
 
-`relais doctor` names neither model as unpriced, and t177 is relaunched.
+`relais doctor` names neither model as unpriced, and t177 and t183 are relaunched.
