@@ -14,7 +14,7 @@ use greenlift_core::procs::LockFile;
 use greenlift_programme::programme::budget;
 use greenlift_programme::programme::drive::{self, Decision, Entry, PastRun, Store};
 use greenlift_programme::programme::launch as session;
-use greenlift_programme::programme::load::{RefHead, Source};
+use greenlift_programme::programme::load::{Programme, RefHead, Source};
 use greenlift_programme::programme::model::{MapDoc, MapStatus, Status};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
@@ -377,19 +377,7 @@ pub(super) fn pass(
             .ok()
             .and_then(|machine| machine.drive.main_red_guard),
         root: loaded.root.clone(),
-        tickets: loaded
-            .tickets
-            .iter()
-            .map(|(id, ticket)| {
-                (
-                    id.clone(),
-                    main_red::GuardTicket {
-                        repos: loaded.repos_of(ticket),
-                        repairs_main: ticket.repairs_main,
-                    },
-                )
-            })
-            .collect(),
+        tickets: guard_tickets(&loaded),
         reads: std::cell::RefCell::new(BTreeMap::new()),
     };
     let mut pass = Pass {
@@ -431,4 +419,65 @@ pub(super) fn pass(
     let ended = pass.steps(&repo_dir);
     pass.release_unlaunched();
     ended
+}
+
+/// Each ticket as the main-red guard sees it.
+fn guard_tickets(loaded: &Programme) -> BTreeMap<String, main_red::GuardTicket> {
+    loaded
+        .tickets
+        .iter()
+        .map(|(id, ticket)| {
+            (
+                id.clone(),
+                main_red::GuardTicket {
+                    repos: loaded.repos_of(ticket),
+                    repairs_main: ticket.repairs_main,
+                },
+            )
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use greenlift_programme::programme::gitgate::Gate;
+
+    #[test]
+    fn the_guard_reads_a_renamed_checkout_by_its_directory() {
+        let root = greenlift_core::test_support::short_temp_dir("guard-renamed");
+        let git = |dir: &Path, args: &[&str]| {
+            let out = greenlift_core::git::git_command(dir)
+                .args(args)
+                .output()
+                .expect("git runs");
+            assert!(out.status.success(), "git {args:?}");
+        };
+        for (name, origin) in [("alpha", None), ("new-name", Some("h:o/old-name.git"))] {
+            std::fs::create_dir(root.join(name)).expect("dir");
+            git(&root.join(name), &["init", "-q"]);
+            if let Some(url) = origin {
+                git(&root.join(name), &["remote", "add", "origin", url]);
+            }
+        }
+        let dir = root.join("alpha/docs/programmes/p");
+        std::fs::create_dir_all(&dir).expect("programme");
+        std::fs::write(dir.join("map.md"), "## Destination\n\nx\n").expect("map");
+        std::fs::write(
+            dir.join("t1.md"),
+            "+++\ntype = \"task\"\nmode = \"afk\"\nstatus = \"open\"\n\
+             repos = [\"old-name\"]\n+++\n# T\n",
+        )
+        .expect("ticket");
+        let repos = || {
+            let loaded = Programme::load(&Gate::new(2), &dir).expect("loads");
+            guard_tickets(&loaded)["t1"].repos.clone()
+        };
+        assert_eq!(repos(), ["new-name"]);
+        git(
+            &root.join("alpha"),
+            &["remote", "add", "origin", "h:p/old-name"],
+        );
+        assert_eq!(repos(), ["old-name"], "two claimants: the name stays");
+    }
 }

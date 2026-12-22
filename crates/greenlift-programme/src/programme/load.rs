@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use std::time::Duration;
 
@@ -99,6 +100,9 @@ pub struct Programme {
     /// text this load already holds, so no caller reads the map again.
     pub handoff: bool,
     file_problems: Vec<Problem>,
+    /// Each distinct `repos` name the tickets write, and the checkout it
+    /// resolves to; filled on first use, see `Programme::checkouts`.
+    checkouts: OnceLock<BTreeMap<String, Option<String>>>,
 }
 
 impl Programme {
@@ -251,6 +255,7 @@ impl Programme {
             unreadable,
             handoff,
             file_problems,
+            checkouts: OnceLock::new(),
         }
     }
 
@@ -263,34 +268,44 @@ impl Programme {
             .unwrap_or_default()
     }
 
+    /// The checkout directories a ticket touches. A written name resolves as
+    /// `checkout_named` reads it, and keeps its text when nothing does, so
+    /// that the refusals still name it. A directory appears once.
     pub fn repos_of(&self, ticket: &Ticket) -> Vec<String> {
-        ticket
-            .repos
-            .clone()
-            .unwrap_or_else(|| vec![self.default_repo()])
+        let Some(written) = &ticket.repos else {
+            return vec![self.default_repo()];
+        };
+        let checkouts = self.checkouts();
+        let mut repos: Vec<String> = Vec::new();
+        for name in written {
+            let dir = checkouts.get(name).and_then(Option::as_ref).unwrap_or(name);
+            if !repos.contains(dir) {
+                repos.push(dir.clone());
+            }
+        }
+        repos
+    }
+
+    /// Each distinct name once: an unresolved one reads every checkout.
+    fn checkouts(&self) -> &BTreeMap<String, Option<String>> {
+        self.checkouts.get_or_init(|| {
+            self.tickets
+                .values()
+                .flat_map(|t| t.repos.iter().flatten())
+                .collect::<BTreeSet<&String>>()
+                .into_iter()
+                .map(|name| (name.clone(), checkout_named(&self.root, name)))
+                .collect()
+        })
     }
 
     /// Every problem, the map's first, then by file and line.
     pub fn problems(&self) -> Vec<Problem> {
-        let root = &self.root;
-        let named: BTreeSet<&String> = self
-            .tickets
-            .values()
-            .flat_map(|t| t.repos.iter().flatten())
-            .collect();
-        let existing_repos: BTreeSet<String> = named
-            .into_iter()
-            .filter(|name| {
-                let single = Path::new(name.as_str()).components().count() == 1
-                    && matches!(
-                        Path::new(name.as_str()).components().next(),
-                        Some(std::path::Component::Normal(_))
-                    );
-                single
-                    && ((root.join(name).join(".git").exists() && root.join(name).is_dir())
-                        || checkout_with_origin_named(root, name))
-            })
-            .cloned()
+        let existing_repos: BTreeSet<String> = self
+            .checkouts()
+            .iter()
+            .filter(|(_, dir)| dir.is_some())
+            .map(|(name, _)| name.clone())
             .collect();
         let mut problems = self.file_problems.clone();
         problems.extend(analysis::check(
@@ -1523,39 +1538,52 @@ fn origin_name(url: &str) -> Option<&str> {
     url.rsplit(['/', ':']).next().filter(|n| !n.is_empty())
 }
 
-/// Whether exactly one checkout directly under `root` has an `origin` whose
-/// repository name is `name`: a renamed checkout directory still resolves
-/// the name its tickets were written with. Reads `.git/config` only.
-fn checkout_with_origin_named(root: &Path, name: &str) -> bool {
+/// The directory directly under `root` that the repository name `name`
+/// means, the one rule for every reader of a written name: the directory of
+/// that name when it is a checkout, else the only checkout whose `origin` has
+/// that repository name (a renamed checkout directory). Reads `.git/config`
+/// only.
+pub(super) fn checkout_named(root: &Path, name: &str) -> Option<String> {
+    let mut components = Path::new(name).components();
+    if !matches!(
+        (components.next(), components.next()),
+        (Some(std::path::Component::Normal(_)), None)
+    ) {
+        return None;
+    }
+    if root.join(name).is_dir() && root.join(name).join(".git").exists() {
+        return Some(name.to_string());
+    }
     let Ok(repos) = repositories(root) else {
-        return false;
+        return None;
     };
-    let matching = repos
-        .iter()
-        .filter(|repo| {
-            std::fs::read_to_string(repo.join(".git").join("config"))
-                .ok()
-                .and_then(|config| {
-                    let mut in_origin = false;
-                    for line in config.lines() {
-                        let line = line.trim();
-                        if line.starts_with('[') {
-                            in_origin = line.replace(' ', "") == "[remote\"origin\"]";
-                        } else if in_origin {
-                            if let Some(url) = line
-                                .strip_prefix("url")
-                                .and_then(|r| r.trim_start().strip_prefix('='))
-                            {
-                                return Some(origin_name(url) == Some(name));
-                            }
+    let mut matching = repos.iter().filter(|repo| {
+        std::fs::read_to_string(repo.join(".git").join("config"))
+            .ok()
+            .and_then(|config| {
+                let mut in_origin = false;
+                for line in config.lines() {
+                    let line = line.trim();
+                    if line.starts_with('[') {
+                        in_origin = line.replace(' ', "") == "[remote\"origin\"]";
+                    } else if in_origin {
+                        if let Some(url) = line
+                            .strip_prefix("url")
+                            .and_then(|r| r.trim_start().strip_prefix('='))
+                        {
+                            return Some(origin_name(url) == Some(name));
                         }
                     }
-                    None
-                })
-                .unwrap_or(false)
-        })
-        .count();
-    matching == 1
+                }
+                None
+            })
+            .unwrap_or(false)
+    });
+    let only = matching.next()?;
+    if matching.next().is_some() {
+        return None;
+    }
+    Some(only.file_name()?.to_string_lossy().into_owned())
 }
 
 /// The repositories directly under `root`, sorted: main checkouts only (a
@@ -2222,6 +2250,7 @@ mod tests {
             unreadable: BTreeSet::new(),
             handoff: false,
             file_problems: Vec::new(),
+            checkouts: OnceLock::new(),
         };
         let gate = Gate::new(4);
         let open: BTreeSet<String> = ["work".to_string()].into();
@@ -2274,8 +2303,16 @@ mod tests {
             &checkout,
             &["remote", "add", "origin", "git@host:owner/old-name.git"],
         );
-        assert!(checkout_with_origin_named(&root, "old-name"));
-        assert!(!checkout_with_origin_named(&root, "other"));
+        assert_eq!(
+            checkout_named(&root, "old-name").as_deref(),
+            Some("new-name")
+        );
+        assert_eq!(
+            checkout_named(&root, "new-name").as_deref(),
+            Some("new-name")
+        );
+        assert_eq!(checkout_named(&root, "a/new-name"), None);
+        assert_eq!(checkout_named(&root, "other"), None);
         let twin = root.join("twin");
         std::fs::create_dir(&twin).expect("dir");
         git(&twin, &["init", "-q"]);
@@ -2283,11 +2320,41 @@ mod tests {
             &twin,
             &["remote", "add", "origin", "https://host/owner/old-name"],
         );
-        assert!(
-            !checkout_with_origin_named(&root, "old-name"),
+        assert_eq!(
+            checkout_named(&root, "old-name"),
+            None,
             "two checkouts claim the name: ambiguous, so unresolved"
         );
         assert_eq!(origin_name("https://h/o/x.git/"), Some("x"));
+    }
+
+    #[test]
+    fn repos_of_names_each_checkout_directory_once() {
+        let root = greenlift_core::test_support::short_temp_dir("repos-of");
+        let checkout = root.join("new-name");
+        std::fs::create_dir(&checkout).expect("dir");
+        git(&checkout, &["init", "-q"]);
+        let repos = || {
+            let programme = Programme::assemble(
+                checkout.join("docs/programmes/p"),
+                "p".to_string(),
+                checkout.clone(),
+                "",
+                vec![(
+                    "t1".to_string(),
+                    "+++\ntype = \"task\"\nmode = \"afk\"\nstatus = \"open\"\n\
+                     repos = [\"old-name\", \"new-name\"]\n+++\n# T\n"
+                        .to_string(),
+                )],
+            );
+            programme.repos_of(&programme.tickets["t1"])
+        };
+        assert_eq!(repos(), ["old-name", "new-name"]);
+        git(
+            &checkout,
+            &["remote", "add", "origin", "git@host:owner/old-name.git"],
+        );
+        assert_eq!(repos(), ["new-name"]);
     }
 
     #[cfg(unix)]
