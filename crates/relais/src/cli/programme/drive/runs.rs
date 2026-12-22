@@ -254,6 +254,7 @@ impl Pass<'_> {
             eprintln!("relais: {}: {line}", self.slug);
             self.report.say(line);
         }
+        let changed = self.drop_closed_releases() || changed;
         let before = self.events.events.len();
         let listed = &self.listed;
         self.events
@@ -264,6 +265,17 @@ impl Pass<'_> {
         }
         self.forget_closed();
         Ok(())
+    }
+
+    /// Drops the release of every closed ticket, whether or not a launch
+    /// record lists it (f280); true when one was dropped.
+    fn drop_closed_releases(&mut self) -> bool {
+        let before = self.events.released.len();
+        let closed = &self.closed;
+        self.events
+            .released
+            .retain(|ticket, _| !closed.contains(ticket));
+        self.events.released.len() != before
     }
 
     /// A launch that reported `HELD budget` while its ticket is open: the

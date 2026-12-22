@@ -103,7 +103,7 @@ code:
 ### cli:relais programme rearm
 
 **Trigger.** A person asks for a programme's given-up drive events, or every programme's with `--all`, to be started again, optionally narrowed with `--from`, `--to` or `--ticket`, or only listed with `--dry-run`.
-**Outcome.** Each given-up event in range goes back to pending with its attempts and free runs reset, under the programme's drive lock, and is printed; the next pass handles it like a new event.
+**Outcome.** Each given-up event in range goes back to pending with its attempts and free runs reset, under the programme's drive lock, and is printed; the next pass handles it like a new event. With `--held --ticket <id>` the person instead releases a ticket a held or ended event names: the release is recorded under the drive lock and the next pass starts the ticket once no judgement run of it is at work.
 
 ### cli:relais programme tick
 
@@ -196,7 +196,7 @@ code:
 - A drive pass starts nothing while the orchestrator is stopped, the map is not approved or standing, or its pause holds; a pass already running on the programme is not doubled.
 - A drive pass gives each new session report one model run, a small model for a closure and a larger one for a hold, an end with no report or a drained map; judgement runs (every kind but a closure) at most 3 a pass and 60 a programme in 24 hours, closure runs at most 6 a pass and 200 in 24 hours, each counted over its own kind, and an event whose run fails is started at most 3 times in all.
 - A drive pass runs a programme's events in the order ended, held, drained, relay and waiting, then closure; while an ended or held event is left without a run (over its cap, or in network or disk backoff), the pass launches no new ticket of that programme and says so once when a ticket was ready.
-- A drive pass turns an open ticket whose `prog/<slug>/<id>` branch has had no commit or launch for over 24 hours, with no live claim, no session, no event of its own launch and no `held:` Handoff, into one `ended` event per branch head (`stranded:<id>:<head>`), briefed to close it when the branch is already merged into the default branch; the same head never makes a second event, and the frontier does not relaunch the ticket.
+- A drive pass turns an open ticket whose `prog/<slug>/<id>` branch has had no commit or launch for over 24 hours, with no live claim, no session, no event of its own launch and no `held:` Handoff, into one `ended` event per branch head (`stranded:<id>:<head>`), briefed to close it when the branch is already merged into the default branch; the same head never makes a second event, and the frontier does not relaunch the ticket unless the person released it.
 - A drive pass says an event's `over the run cap` line once per event and day, not on every pass.
 - A drive tells the event run of a `HELD` whose reason names a preview to relaunch the ticket, not hold it, once per ticket, when the ticket's branch exists and no plan on it names the ticket (a preview is never a hold reason, ADR-0098), unless the report shows a secret, `sudo` or a physical step; a retry of the same event keeps that, while a preview `HELD` whose branch has a plan naming the ticket, or whose branch cannot be read, gets the ordinary held-event run as before, and so does a later preview `HELD` of the same ticket.
 - A launch brief for a ticket whose branch exists and carries no plan naming the ticket tells the session, when the ticket changes code or config, to add the plan as the next commit before any push and then land, and that a push-preview refusal is never a hold reason (ADR-0098); a brief for a branch that has such a plan, or none yet, does not say it.
@@ -204,6 +204,7 @@ code:
 - A drive run that fails with a connection error (`ECONNREFUSED`, `ENOTFOUND`, `EAI_AGAIN`, `ENETUNREACH`, `EHOSTUNREACH`, "Connection refused") spends no attempt and no part of the daily cap, and is retried after 600 s; each event has 24 such free runs, after which a failure counts as an attempt, until `rearm` resets them. A programme's first one of a UTC day writes a `network_down` line, which the notifier pages.
 - `rearm` skips a programme whose drive lock is busy and does the others.
 - `rearm` refuses a slug that names no programme, or more than one.
+- A ticket released with `rearm --held` is started by the next pass that finds no judgement run of it at work, from the frontier or on its parked branch, at most once per release: the launches that ended before the release no longer keep it out, a `DONE` launch is still folded, the release is cleared once a launch of the ticket started (a failed launch keeps it), and a closed ticket's release is dropped.
 - A background session with no ticket that died mid-turn is resumed at once, after 1 minute and after 5 minutes, then given up once with a command to resume it by hand.
 - A resume that exits non-zero is logged as failed once, by a later tick, with the command to resume it by hand; a driver closed by SIGTERM or SIGHUP is not resumed.
 - A session attached to a terminal is never resumed or restarted by the tick; it is only listed.

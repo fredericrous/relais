@@ -673,6 +673,12 @@ pub struct Store {
     /// What the budget brownout (t28) remembers between passes.
     #[serde(default, skip_serializing_if = "BudgetMemo::is_empty")]
     pub budget: BudgetMemo,
+    /// Tickets the person released with `rearm --held` (f280), each with
+    /// the Unix second of the release: the launches that started before it
+    /// no longer pin the ticket to their events. The pass that launches the
+    /// ticket removes it. An older relais that rewrites the store drops it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub released: BTreeMap<String, i64>,
 }
 
 /// The budget's memory in a programme's store.
@@ -753,6 +759,49 @@ pub fn budget_hold(
 }
 
 impl Store {
+    /// Records that the person released `ticket` at `now`; false when it
+    /// was already released (the earlier release stands).
+    pub fn release(&mut self, ticket: &str, now: i64) -> bool {
+        if self.released.contains_key(ticket) {
+            return false;
+        }
+        self.released.insert(ticket.to_string(), now);
+        true
+    }
+
+    /// Whether a release of `ticket` covers a launch started at
+    /// `launched_at`: it started strictly before the release. A launch with
+    /// no time is an old record, so it is covered.
+    pub fn covers(&self, ticket: &str, launched_at: Option<i64>) -> bool {
+        self.released
+            .get(ticket)
+            .is_some_and(|released| launched_at.is_none_or(|at| at < *released))
+    }
+
+    /// Whether a `Held` or `Ended` event entry names `ticket` (stranded
+    /// entries included): the tickets `rearm --held` may release. A `Done`
+    /// entry's fold is never released.
+    pub fn holds_ticket(&self, ticket: &str) -> bool {
+        self.held_entries()
+            .any(|entry| entry.ticket.as_deref() == Some(ticket))
+    }
+
+    /// The tickets a `Held` or `Ended` event entry names, sorted and
+    /// deduplicated.
+    pub fn held_tickets(&self) -> Vec<String> {
+        let tickets: BTreeSet<String> = self
+            .held_entries()
+            .filter_map(|entry| entry.ticket.clone())
+            .collect();
+        tickets.into_iter().collect()
+    }
+
+    fn held_entries(&self) -> impl Iterator<Item = &Entry> {
+        self.events
+            .values()
+            .filter(|entry| matches!(entry.kind, EventKind::Held | EventKind::Ended))
+    }
+
     /// Puts each given-up entry that `filter` selects back to pending with its
     /// attempts reset, and returns `(key, ticket)` of each. The entry keeps its
     /// last session, which the next pass reads as a failed run and replaces.
@@ -2341,5 +2390,56 @@ mod tests {
             ..RearmFilter::default()
         };
         assert!(store.rearm(&late).is_empty());
+    }
+
+    #[test]
+    fn a_release_covers_only_the_launches_that_started_before_it() {
+        let mut store = Store::default();
+        assert!(!store.covers("t1", Some(1)), "no release covers nothing");
+        assert!(store.release("t1", 500));
+        assert!(
+            !store.release("t1", 900),
+            "a second release keeps the first"
+        );
+        assert_eq!(store.released["t1"], 500);
+        assert!(store.covers("t1", Some(499)));
+        assert!(
+            !store.covers("t1", Some(500)),
+            "a launch in the release second is after it"
+        );
+        assert!(!store.covers("t1", Some(501)));
+        assert!(store.covers("t1", None), "an untimed record is old");
+        assert!(!store.covers("t2", Some(1)));
+    }
+
+    #[test]
+    fn only_held_or_ended_entries_can_be_released() {
+        let mut store = Store::default();
+        for (key, kind, ticket) in [
+            ("a", EventKind::Held, "t1"),
+            ("b", EventKind::Ended, "t2"),
+            ("c", EventKind::Done, "t3"),
+        ] {
+            store.events.insert(
+                key.into(),
+                Entry::pending(key.into(), kind, Some(ticket.into()), 1),
+            );
+        }
+        assert!(store.holds_ticket("t1") && store.holds_ticket("t2"));
+        assert!(!store.holds_ticket("t3"), "a fold is never released");
+        assert_eq!(store.held_tickets(), ["t1", "t2"]);
+    }
+
+    #[test]
+    fn a_store_without_releases_reads_and_writes_as_before() {
+        let store: Store = serde_json::from_str(r#"{"events":{}}"#).expect("an older store reads");
+        assert!(store.released.is_empty());
+        let text = serde_json::to_string(&store).expect("serialise");
+        assert!(!text.contains("released"), "{text}");
+        let mut released = store.clone();
+        released.release("t1", 5);
+        let text = serde_json::to_string(&released).expect("serialise");
+        let back: Store = serde_json::from_str(&text).expect("read back");
+        assert_eq!(back.released["t1"], 5);
     }
 }
