@@ -12,7 +12,8 @@ repos = ["relais"]
 relais's machine config on this Mac (the per-user file the `native_unpriced`
 refusal names, described under `[pricing]` in `docs/INTEGRATIONS.md`) has no
 `[[pricing.models]]` entry for `claude-sonnet-5-6`, so a native run that routes
-to `sonnet` is refused. It holds homelab follow-ups t177, t183 and t189. The file
+to `sonnet` is refused. It holds homelab follow-ups t177, t183 and t189, and
+greengate follow-up f90. The file
 also holds the trust grants, so agents are refused any access to it and the person edits
 it. [f295](f295-native-runs-use-built-in-prices.md) can remove the need once
 its fallback is released and installed; if that comes first, close this ticket.
@@ -62,7 +63,13 @@ be refused the same way when it resolves to that model.
    relais programme relaunch follow-ups t189-ghcr-auth-failure-fatal-with-verify-key
    ```
 
+   Then, from the greengate checkout:
+
+   ```sh
+   relais programme relaunch follow-ups f90-ship-reads-branch-protection-contexts
+   ```
+
 ## Answer looks like
 
-`relais doctor` names neither model as unpriced, and t177, t183 and t189
-are relaunched.
+`relais doctor` names neither model as unpriced, and t177, t183, t189
+and greengate f90 are relaunched.
