@@ -79,12 +79,11 @@ required the signed attestation (`ATTEST_CHECK=1`) and blocked since
 2026-11-01 (f3091f17b, relais#374).
 
 Across the 68 release runs since 2026-11-10, the guard passed while the
-suite failed twice: v0.106.0 (run 47963976528) and v0.111.0 (run
-49063059216), attempt 1 of each. Each
-was one flaky test, attempt 2 passed on the same commit, and both are fixed
-(`a_driver_clears_with_three_running_and_the_next_one_adopts_them`;
-`a_release_maps_exits_and_words_its_warnings_on_one_line`, 4ce285101). The
-suite job never caught a defect the guard let through.
+suite failed twice, both on attempt 1, and attempt 2 passed on the same
+commit and shipped it. v0.111.0 (run 49063059216) was a flaky test helper
+(ETXTBSY, 4ce285101). v0.106.0 (run 47963976528) exposed a real
+intermittent race in `programme wait` (follow-up f71, fixed). So the second
+run can surface an intermittent fault; it did not stop one from shipping.
 
 ADR-0040 does not apply: no test is deleted, only a second execution of the
 suite.
@@ -112,9 +111,10 @@ Ubuntu job of about 7 minutes per release.
 
 ## Phases
 
-- [ ] Phase 1 — delete the `test` job, drop it from `publish.needs`, keep the
+- [x] Phase 1 — delete the `test` job, drop it from `publish.needs`, keep the
   audit job's comment with `audit`, and rewrite the comment above
   `publish.needs` ("`test` as well as `build`") to name `platforms`: `.github/workflows/release.yaml`,
+  `scripts/test_ci_platform.py` (a test holds that wiring, from review),
   `README.md`
 - [ ] Phase 2 — after the merge and main's `sign`, a dry run of the release
   on `main`, whose head sha is recorded and contains the merge, logs
@@ -130,12 +130,16 @@ Ubuntu job of about 7 minutes per release.
 
 ## Verification
 
-| Input | Expected |
-|---|---|
-| `actionlint .github/workflows/release.yaml` | no new finding |
-| `python3 scripts/test_ci_platform.py` (all three legs green, `x86_64-windows` unsigned, `ATTEST_CHECK=1`) | the guard exits non-zero naming `x86_64-windows pre-push-cargo-test (attested)`; the script passes |
-| `grep -n 'needs:' .github/workflows/release.yaml` | no `test`; `publish` reads `needs: [guard, platforms, build, audit]` |
-| dry run of `release.yaml` dispatched on `main`, head sha containing the merge | the `platforms` log says that sha `passed test on macOS, Ubuntu and Windows on main`, with no dry-run warning; no suite job; `publish` prints checksums; nothing published |
+| Input | Expected | Actual |
+|---|---|---|
+| `actionlint .github/workflows/release.yaml` | no new finding | SC2035 and SC2129 only, both on the base file too |
+| `python3 scripts/test_ci_platform.py` | passes; an unsigned `x86_64-windows` leg is refused by name | 24 tests OK; with `platforms` removed from `publish.needs` the new test fails |
+| `grep -n 'needs:' release.yaml` | no `test` | `publish`: `[guard, platforms, build, audit]` |
+
+Phase 2's dry run runs after the merge and is reported in f342: its
+`platforms` log must say the head sha `passed test on macOS, Ubuntu and
+Windows on main` with no dry-run warning, and `publish` must reach its
+checksums.
 
 ## Rollback
 
@@ -148,5 +152,13 @@ is written that a revert would lose.
 
 - 2026-12-22 — reuse ruled out by mode, version route by the fragments,
   the old job removed in one PR: decided-by: agent (ADR-0080).
+- 2026-12-22 — the decisions pack refresh (`.adr/packs/decisions.pack`,
+  `HEADS.md`) rides this branch (`guidance.generated-block-rides-the-change`).
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes, then delta the same; plan record, Phase 1 tick, pack line fixed; 105k+41k, 70 s.
+- code-review backend (sonnet): approve-with-changes, then approve; wiring test added, README reworded; 75k+27k, 137 s.
+- code-review platform (sonnet): approve, no findings; 72k, 86 s.
 
 <!-- panel: repos=relais,decisions reviewers=backend,platform,codex body-sha=a500a0c6ea1a -->
