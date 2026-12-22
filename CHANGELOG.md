@@ -8,6 +8,22 @@ missing here.
 
 ## Unreleased
 
+## v0.116.0
+
+`relais programme holders [--json]` is a read-only view of what is held. It merges the selected shared state's own list (`SharedState::holds`) with this node's programme claim files, one row per (kind, resource): the primary's row wins and the claim file fills only the fields it left empty; a differing holder keeps both rows and warns `conflict` on stderr. Until relais-fabric implements the list the view is this node's claims only and says so: a `relais: warning: local only: …` line and a `next:` line on stderr, exit 0. `--json` prints `{"holds", "complete", "partial", "skipped"}`, `partial` being null or `{"kind", "detail"}`, with unix-second times; a failure exits with the usual table and, under `--json`, prints one `{"error", "exit"}` object.
+
+Internal: the workspace lints clean on the Windows target (`make lint-windows`), and CI's lint job runs it on Linux, so dead code that only a Windows build reports no longer lands.
+
+A host-slot wait that outlives `admission_wait_seconds` while its line still moves no longer uses up the run's `total_seconds`: the time past the admission budget extends the total, so a long queue behind other runs no longer ends a run `budget_exhausted (total)` while its checks are still running. A line that stops moving still ends `blocked (admission_wait_exhausted)`. ADR-0015 is amended.
+
+A rebase that conflicts on a programme `map.md` is now merged entry by entry by a git merge driver, `relais programme merge-map`, instead of stopping. It acts only where git's own text merge would stop and refuses (exit 1, with markers) any shape it cannot decide; a section of more than 2,000 entries is refused. `relais install --git` prints the three `merge.programme-map.*` config commands and the `docs/programmes/*/map.md merge=programme-map` attributes line, and `--write` applies them to the clone's config and the work tree's `.gitattributes`, keeping an explicit `merge=text` opt-out. `relais programme claim` and the drive pass rewrite a missing or stale driver key (config only) when `.gitattributes` selects the driver, `relais doctor` reports the driver as present, stale or missing with its fix command, and `relais programme check` notes on stderr a repository whose maps have no attributes line.
+
+The charting skill and the drive's fold brief now run `relais install --git --write` before committing a map change, so a repository adopts the driver the next time its maps are charted or folded.
+
+The release no longer runs the test suite a second time on the tag: it publishes on the passing, signed run main already made for that commit.
+
+After a checkout rename, `claim`, the main-red guard and a map's `pause` find the repository by its origin name, as `check` does; `frontier` (text and `--json`) prints the checkout's directory name while the ticket files keep the written one.
+
 ## v0.115.0
 
 An event run the tick starts for a ticket can now relaunch that ticket: `relais programme claim` and `launch` accept the run's `RELAIS_DRIVE_GRANT=<slug>/<id>` on a map the tick drives, for that one ticket. A ticket session never inherits it, and the pause and live-claim refusals still apply.
