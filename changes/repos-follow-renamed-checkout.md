@@ -1,1 +1,1 @@
-After a checkout rename, `claim`, the main-red guard and a map's `pause` find the repository by its origin name, as `check` does; `frontier` and `show --json` print the checkout's directory name while the ticket files keep the written one.
+After a checkout rename, `claim`, the main-red guard and a map's `pause` find the repository by its origin name, as `check` does; `frontier` (text and `--json`) prints the checkout's directory name while the ticket files keep the written one.

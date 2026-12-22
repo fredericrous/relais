@@ -270,7 +270,8 @@ impl Programme {
 
     /// The checkout directories a ticket touches. A written name resolves as
     /// `checkout_named` reads it, and keeps its text when nothing does, so
-    /// that the refusals still name it. A directory appears once.
+    /// that the refusals still name it. A directory appears once. The first
+    /// call reads the checkouts under `root`; later calls reuse that answer.
     pub fn repos_of(&self, ticket: &Ticket) -> Vec<String> {
         let Some(written) = &ticket.repos else {
             return vec![self.default_repo()];
@@ -1554,9 +1555,9 @@ pub(super) fn checkout_named(root: &Path, name: &str) -> Option<String> {
     if root.join(name).is_dir() && root.join(name).join(".git").exists() {
         return Some(name.to_string());
     }
-    let Ok(repos) = repositories(root) else {
-        return None;
-    };
+    // A root or config that cannot be read counts as no match; naming the
+    // read error is f359's.
+    let repos = repositories(root).ok()?;
     let mut matching = repos.iter().filter(|repo| {
         std::fs::read_to_string(repo.join(".git").join("config"))
             .ok()
@@ -1583,7 +1584,7 @@ pub(super) fn checkout_named(root: &Path, name: &str) -> Option<String> {
     if matching.next().is_some() {
         return None;
     }
-    Some(only.file_name()?.to_string_lossy().into_owned())
+    only.file_name()?.to_str().map(str::to_owned)
 }
 
 /// The repositories directly under `root`, sorted: main checkouts only (a
@@ -2324,6 +2325,14 @@ mod tests {
             checkout_named(&root, "old-name"),
             None,
             "two checkouts claim the name: ambiguous, so unresolved"
+        );
+        let exact = root.join("old-name");
+        std::fs::create_dir(&exact).expect("dir");
+        git(&exact, &["init", "-q"]);
+        assert_eq!(
+            checkout_named(&root, "old-name").as_deref(),
+            Some("old-name"),
+            "the directory of that name wins over any origin"
         );
         assert_eq!(origin_name("https://h/o/x.git/"), Some("x"));
     }

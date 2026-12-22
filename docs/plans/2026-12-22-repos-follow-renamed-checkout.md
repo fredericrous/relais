@@ -26,7 +26,7 @@ ticket repos = ["old-name"]     pause until = "old-name:slug/id"
                 2. one origin named it         -> that directory
                 3. otherwise                   -> name kept
           |            |               |              |
-     check   claim board   main-red guard   pause     show/frontier
+     check   claim board   main-red guard   pause     frontier
              --repo <dir>  <root>/<dir>    <root>/<dir>  print <dir>
 ```
 
@@ -45,7 +45,7 @@ stays green while they find no repository. They use the same rule.
 | `check` (`Programme::problems`) | matcher | same rule, through `checkout_named` |
 | `claim` / `launch` board ask (`greenbelay board --repo`) | written name | `repos_of` |
 | main-red guard (`<root>/<name>`) | written name | `repos_of` |
-| `show` / `frontier` output | written name | `repos_of`: prints the directory |
+| `frontier` output (text, `--json`) | written name | `repos_of`: prints the directory |
 | map `pause` `until = "<repo>:…"` | `<root>/<name>` | `checkout_named` |
 
 `launch` itself reads a ticket's `repos` only through the claim it makes, so
@@ -80,7 +80,7 @@ it has no lookup of its own.
   into a small function so a test can read it.
 - Tests in those files, `crates/relais/tests/programme_claims.rs` and
   `crates/relais/tests/it/programme_cli.rs`; a fragment under `changes/` that
-  says `show` and `frontier` now print the checkout's directory name while the
+  says `frontier` now prints the checkout's directory name while the
   ticket files keep the written one.
 - `docs/SPEC.md`: the same about printed `repos`, and the `check` sentence on
   `repos` entries gains the renamed-checkout rule.
@@ -96,7 +96,7 @@ Each reader gets a test on a renamed checkout `new-name` (origin
 | `pause` | a closed `until` ticket lifts the pause | held, `unreadable` set |
 | board ask | `--repo new-name` | `--repo old-name` |
 | guard tickets | `repos == ["new-name"]` | `["old-name"]` |
-| `show` JSON | `new-name` | `old-name` |
+| `frontier --json` | `new-name` | `old-name` |
 | `frontier` text, third tab field | `new-name` | `old-name` |
 | `check` | existing CLI test, unchanged | existing |
 
