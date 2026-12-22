@@ -1,0 +1,20 @@
++++
+type = "task"
+mode = "afk"
+status = "open"
+blocked_by = []
+repos = ["relais"]
++++
+# ids module split and typed errors
+
+## Question
+
+Review leftovers from the allocator's code review (rust, architect): split `crates/greenlift-programme/src/programme/ids.rs` into a pure part (draw, classify, state) and a git/process part; give the verbs a shared `IdContext`; replace stringly errors with an `IdsError` enum; add `TicketKind` and `Mode` enums for `--type`/`--mode`, and `Display` for `IdState`. The three `.ok()` calls in `ids.rs` (around lines 590, 634, 649) either get a reason or become errors.
+
+## Look at
+
+`crates/greenlift-programme/src/programme/ids.rs`, `crates/relais/src/cli/programme/{new_ticket,rename_ticket,reservations}.rs`
+
+## Answer looks like
+
+A refactor PR with no behaviour change; the `.ok()` calls justified or gone

@@ -285,7 +285,7 @@ rename-ticket, ids and forge-unreachable. The exact files are named in Phase 1 a
      verb and after the Forgejo probe in Phase 0 passes.
   4. relais: the enforcement PR (`scripts/check-programmes.sh`), once the release, the plugin
      refresh and PR 3 are live. This work ends with it merged.
-- [ ] Phase 5: file these follow-ups with the new verb, as tickets under `docs/programmes/follow-ups/` in relais unless named (CI one touches `scripts/check-programmes.sh` and `.github/workflows/ci.yaml` in each repository; greenbelay's under its own `docs/programmes/follow-ups/`):
+- [x] Phase 5: file these follow-ups with the new verb, as tickets under `docs/programmes/follow-ups/` in relais unless named (CI one touches `scripts/check-programmes.sh` and `.github/workflows/ci.yaml` in each repository; greenbelay's under its own `docs/programmes/follow-ups/`):
   - rename or close every open PR that adds a numbered ticket (the list below, plus #1043 and
     #948);
   - the CI check in the other repositories that hold maps (and Forgejo support, if the
@@ -356,6 +356,9 @@ The follow-up ticket decides which to rename and which to close.
 ## Decision log
 
 - 2026-12-19, implementation review: the signal exit codes are 130 and 143 (`Sigint`, `Sigterm`), not 6 (Interrupted). The file still gets written after a signal, so the reserved id is never silent. Behaviour 1 is amended to match. Phase 1, 2 and 3 are ticked; Phase 4 and 5 stay open.
+- 2026-12-22, Phase 4 PR 2: #1227 merged as 609c27f (main had moved by docs-only #1277/#1279; the person chose to merge without a fourth re-merge round). It ships in v0.117.0, cut by another session (#1280, rebased onto 609c27f to include it).
+- 2026-12-22, live check: `relais programme new-ticket follow-ups` (built from 609c27f) reserved nine follow-ups on origin, each `tries=1 outcome=ok`: shaggy-wigwam, rapid-fudge, linen-willow, beige-pear, murky-guava, shy-orchid, salty-eagle, crafty-crown, blue-thorn.
+- 2026-12-22, Phase 5: those nine are the relais follow-ups; greenbelay's `WHERE_TO_FILE` ticket is pliant-crow in greenbelay's follow-ups. Phase 5 is done; Phase 4 PR 3 (skills) and PR 4 (enforcement) remain.
 - 2026-12-18, Phase 0: greenbelay's push guard refuses a session `git push` to a ref that is neither a branch nor a tag (`greenbelay-guard/src/push_target.rs:300-308`), so the probe could not run; nothing was pushed. The person chose:
   - the namespace is `refs/programmes/ids/<slug>/<pair>`, not `refs/relais/ids/`: it names the concept and survives the relais → greenlift rename. The decisions ADR records this as an exception to ADR-0076's tool-named rule. Every `refs/relais/ids` the review saw now reads `refs/programmes/ids`;
   - greenbelay first: one greenbelay PR and release, in which a push whose every destination is under `refs/programmes/ids/` and whose source is a parentless empty-tree commit is judged a reservation and needs no implementation review. The relais code and its tests (local bare repos) go ahead meanwhile. The live probe, the skills PR and the enforcement PR wait for that release. greengate's pre-push behaviour on such a push is checked in the same probe.
