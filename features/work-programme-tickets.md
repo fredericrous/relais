@@ -104,7 +104,7 @@ code:
 ### cli:relais programme rearm
 
 **Trigger.** A person asks for a programme's given-up drive events, or every programme's with `--all`, to be started again, optionally narrowed with `--from`, `--to` or `--ticket`, or only listed with `--dry-run`.
-**Outcome.** Each given-up event in range goes back to pending with its attempts and free runs reset, under the programme's drive lock, and is printed; the next pass handles it like a new event. With `--held --ticket <id>` the person instead releases a ticket a held or ended event names: the release is recorded under the drive lock and the next pass starts the ticket once no judgement run of it is at work.
+**Outcome.** Each given-up event in range goes back to pending with its attempts and free runs reset, under the programme's drive lock, and is printed; the next pass handles it like a new event. With `--held --ticket <id>` the person instead releases a ticket a held or ended event names: the release is recorded under the drive lock and the next pass starts the ticket once no judgement run of it is at work. With `--rerun --ticket <id>` the person instead has a held event judged again: the event is marked under the drive lock and the next pass with a free run starts one more model run for it; a paused map, a live claim and an event that is not held are refused.
 
 ### cli:relais programme tick
 

@@ -3,6 +3,7 @@
 use crate::cli::outcome::{CliError, CliOutcome};
 use greenlift_programme::programme::analysis::{Holder, Standing};
 use greenlift_programme::programme::claim;
+use greenlift_programme::programme::drive;
 use greenlift_programme::programme::frontier::order_frontier;
 use greenlift_programme::programme::load::{main_checkout, Found, Source};
 use greenlift_programme::programme::model::{ClaimRefusal, MapDoc, MapMetadata, Ticket};
@@ -190,22 +191,33 @@ pub(super) fn refuse_tick_driven(
     slug: &str,
     state: &claim::ProgrammeState,
     id: &str,
+    dir: Option<&Path>,
 ) -> CliOutcome {
     let repo = &state.repo;
     eprintln!("relais: refused: {repo} {slug} {id}: {slug} is driven by the tick");
     eprintln!("nothing claimed, nothing started");
-    if let Some(name) = held_in_store(slug, state, id) {
+    if let Some((name, store)) = held_in_store(slug, state, id) {
         eprintln!("next: relais programme rearm {name} --held --ticket {id}");
+        if store.held_event(id).is_ok() {
+            eprintln!("or, to judge it again instead of starting it:");
+            eprintln!(
+                "next: relais programme rearm {slug} --rerun --ticket {id}{}",
+                dir_argument(dir)
+            );
+        }
     }
     eprintln!("next: set `pause` in map.md to drive by hand");
     CliOutcome::NeedsDecision
 }
 
 /// The drive store's full name (what `rearm` takes, unique where a slug is
-/// not) when it holds a `Held` or `Ended` event for `id`. A store that
-/// cannot be read holds nothing, and says why on stderr.
-fn held_in_store(slug: &str, state: &claim::ProgrammeState, id: &str) -> Option<String> {
-    use greenlift_programme::programme::drive;
+/// not) and the store, when it holds a `Held` or `Ended` event for `id`. A
+/// store that cannot be read holds nothing, and says why on stderr.
+fn held_in_store(
+    slug: &str,
+    state: &claim::ProgrammeState,
+    id: &str,
+) -> Option<(String, drive::Store)> {
     let state_dir = greenlift_core::paths::state_dir().ok()?;
     let dir = drive::programme_dir(&state_dir, &state.key.repo_key, slug);
     let path = dir.join("events.json");
@@ -219,7 +231,8 @@ fn held_in_store(slug: &str, state: &claim::ProgrammeState, id: &str) -> Option<
     if !store.holds_ticket(id) {
         return None;
     }
-    Some(dir.file_name()?.to_string_lossy().into_owned())
+    let name = dir.file_name()?.to_string_lossy().into_owned();
+    Some((name, store))
 }
 
 /// Why a paused programme starts nothing: its reason and `until`.

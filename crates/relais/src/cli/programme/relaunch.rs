@@ -8,6 +8,7 @@ use std::path::Path;
 use greenlift_programme::programme::claim;
 use serde_json::json;
 
+use super::launch::release_claim;
 use super::{
     claim_command, claim_store, claim_target, launch_command, now_unix, print_stdout,
     writing_session, CliError, CliOutcome, Format, LaunchArgs,
@@ -48,6 +49,8 @@ pub(crate) fn relaunch_command(args: &RelaunchArgs<'_>) -> Result<CliOutcome, Cl
         }));
     }
     let holds = store.holds(&state.key, now).map_err(super::claim_io)?;
+    // Past the refusal below, a hold on the ticket is this session's own.
+    let held_before = holds.contains_key(id);
     if let Some(hold) = holds.get(id) {
         let own = matches!(
             &hold.holder,
@@ -71,7 +74,7 @@ pub(crate) fn relaunch_command(args: &RelaunchArgs<'_>) -> Result<CliOutcome, Cl
     if !matches!(claimed, CliOutcome::Accepted) {
         return Ok(claimed);
     }
-    launch_command(&LaunchArgs {
+    let launched = launch_command(&LaunchArgs {
         slug,
         id,
         dir: args.dir,
@@ -82,5 +85,23 @@ pub(crate) fn relaunch_command(args: &RelaunchArgs<'_>) -> Result<CliOutcome, Cl
         actor: false,
         detach: true,
         format: Format::Text,
-    })
+    });
+    if !matches!(launched, Ok(CliOutcome::Accepted)) {
+        // A detached launch that is not accepted started no session. The
+        // claim this command took goes back, so the retry, a new session, is
+        // not refused as `claimed` (f221).
+        if !held_before {
+            release_claim(&store, &state.key, id, &session, now_unix());
+        }
+        let facts = json!({
+            "repo": state.repo, "slug": slug, "ticket": id,
+            "stopped": "launch_failed",
+        });
+        // The launch's own outcome is the answer: a failed write of this
+        // line must not replace it.
+        if let Err(error) = print_stdout(&format!("{facts}\n")) {
+            eprintln!("relais: warning: could not print the launch failure: {error}");
+        }
+    }
+    launched
 }

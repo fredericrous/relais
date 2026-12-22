@@ -48,6 +48,10 @@ case "$brief" in
       printf '{"type":"result","is_error":true,"session_id":"%s","result":"rate limited"}\n' "$sid"
       exit 1
     fi
+    if [ -n "$FAKE_HELD_RUNS" ]; then
+      printf '{"type":"result","is_error":false,"session_id":"%s","result":"read\\nHELD person: a secret"}\n' "$sid"
+      exit 0
+    fi
     printf '{"type":"result","is_error":false,"session_id":"%s","result":"done\\nDONE none"}\n' "$sid"
     ;;
   *"Do ticket t1 "*) printf '{"type":"result","is_error":false,"session_id":"%s","result":"finished\\nDONE 11"}\n' "$sid" ;;
@@ -1186,6 +1190,223 @@ fn a_held_ticket_is_released_by_rearm_held_and_its_refusals_name_the_way() {
         "{}",
         text(&again.stdout)
     );
+}
+
+/// The session of the judgement run the store below says already ended.
+const JUDGED: &str = "00000000-0000-4000-8000-0000000000f1";
+
+/// A world after one pass: t1's launch is over, and its event was judged
+/// `HELD person` and paged, so no pass runs it again. The key and the
+/// programme's state directory.
+fn held_t1(tag: &str) -> (World, String, PathBuf) {
+    let world = World::new(tag);
+    assert!(world.drive(&[]).status.success());
+    world.wait_for_results(3);
+    let (t1, state_dir) = t1_launch(&world);
+    // t1 reported `DONE`: make its report a hold.
+    let result = world.state.join("launches").join(format!("{t1}.json"));
+    let said = std::fs::read_to_string(&result).expect("result");
+    std::fs::write(&result, said.replace("DONE 11", "HELD needs a look")).expect("result");
+    let runs = state_dir.join("runs");
+    std::fs::create_dir_all(&runs).expect("runs dir");
+    std::fs::write(runs.join(format!("{JUDGED}.exit")), "0\n").expect("exit");
+    std::fs::write(
+        runs.join(format!("{JUDGED}.json")),
+        format!(
+            r#"{{"type":"result","is_error":false,"session_id":"{JUDGED}","result":"HELD person: x"}}"#
+        ),
+    )
+    .expect("result");
+    edit_store(&world, |store| {
+        store["events"][&t1] = serde_json::json!({
+            "session": JUDGED, "state": "started", "kind": "held", "ticket": "t1",
+            "started_at": 1000, "pid": null, "process_start": null,
+            "emitted": true, "waits": 4
+        });
+    });
+    // One more pass gives back the claims of the ended launches.
+    assert!(world.drive(&[]).status.success());
+    (world, t1, state_dir)
+}
+
+fn rerun_t1(world: &World, extra: &[&str]) -> Output {
+    let mut args = vec!["rearm", "p", "--rerun", "--ticket", "t1"];
+    args.extend_from_slice(extra);
+    world.run(&args)
+}
+
+#[test]
+fn a_held_event_is_judged_again_once_by_the_pass_after_rearm_rerun() {
+    let (world, t1, state_dir) = held_t1("rerun");
+    // Held for good: the last pass left it alone.
+    assert_eq!(store_of(&state_dir)["events"][&t1]["session"], JUDGED);
+    let before = std::fs::read_to_string(state_dir.join("events.json")).expect("store");
+    let dry = rerun_t1(&world, &["--dry-run"]);
+    assert!(dry.status.success(), "{}", text(&dry.stderr));
+    let said = text(&dry.stdout);
+    assert!(said.contains(&format!("would re-arm {t1} (t1)")), "{said}");
+    assert_eq!(
+        std::fs::read_to_string(state_dir.join("events.json")).expect("store"),
+        before
+    );
+    let done = rerun_t1(&world, &["--json"]);
+    assert!(done.status.success(), "{}", text(&done.stderr));
+    let env: Value = serde_json::from_str(&text(&done.stdout)).expect("one json envelope");
+    assert_eq!(env["programmes"][0]["rearmed"][0]["event"], t1, "{env}");
+    assert_eq!(env["programmes"][0]["rearmed"][0]["ticket"], "t1", "{env}");
+    let again = rerun_t1(&world, &[]);
+    assert!(again.status.success(), "{}", text(&again.stderr));
+    let said = text(&again.stdout);
+    assert!(
+        said.contains(&format!("already re-armed {t1} (t1)")),
+        "{said}"
+    );
+    let preview = text(&world.drive(&["--dry-run"]).stdout);
+    assert!(
+        preview.contains(&format!("would run held {t1}")),
+        "{preview}"
+    );
+    assert!(preview.contains("(re-armed)"), "{preview}");
+    // A spawn that fails keeps the mark.
+    let dir = world.map_dir();
+    let mut broken = world.command(&["drive", "p", "--dir", dir.to_str().expect("utf8")]);
+    broken.env("PATH", "/usr/bin:/bin");
+    broken.output().expect("runs");
+    assert_eq!(store_of(&state_dir)["events"][&t1]["rerun"], true);
+    // The next pass runs the same event again, once, with a fresh entry.
+    let mut pass = world.command(&["drive", "p", "--dir", dir.to_str().expect("utf8")]);
+    pass.env("FAKE_HELD_RUNS", "1");
+    let out = pass.output().expect("runs");
+    let said = text(&out.stdout);
+    assert!(
+        said.contains(&format!("event held {t1}: re-armed, running it again")),
+        "{said}"
+    );
+    let entry = store_of(&state_dir)["events"][&t1].clone();
+    let session = entry["session"].as_str().expect("session").to_string();
+    assert_ne!(session, JUDGED, "{entry}");
+    assert_eq!(entry["earlier"][0]["session"], JUDGED, "{entry}");
+    assert_eq!(entry["waits"], 0, "{entry}");
+    assert!(entry.get("rerun").is_none(), "{entry}");
+    let exit = state_dir.join("runs").join(format!("{session}.exit"));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !std::fs::metadata(&exit).is_ok_and(|meta| meta.len() > 0) {
+        assert!(Instant::now() < deadline, "the rerun did not end");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // Still held after it: paged again, and not run a third time.
+    let paged = || {
+        std::fs::read_to_string(world.state.join("orchestrator/events.jsonl"))
+            .unwrap_or_default()
+            .lines()
+            .filter(|line| line.contains("\"ticket_held\"") && line.contains(&t1))
+            .count()
+    };
+    let pages = paged();
+    assert!(world.drive(&[]).status.success());
+    let entry = store_of(&state_dir)["events"][&t1].clone();
+    assert_eq!(entry["session"], session.as_str(), "{entry}");
+    assert_eq!(entry["emitted"], true, "{entry}");
+    assert_eq!(pages, 0, "the page waits for the run to end");
+    assert_eq!(paged(), 1);
+}
+
+#[test]
+fn rearm_rerun_refuses_a_live_claim_a_pause_and_an_event_that_is_not_held() {
+    let (world, t1, state_dir) = held_t1("rerun-refused");
+    let path = state_dir.join("events.json");
+    let read = || std::fs::read_to_string(&path).expect("store");
+    let before = read();
+    let refused = |out: &Output, code: i32, why: &str, next: &str| {
+        let err = text(&out.stderr);
+        assert_eq!(out.status.code(), Some(code), "{err}");
+        assert!(text(&out.stdout).is_empty(), "{}", text(&out.stdout));
+        assert!(err.contains(why), "{err}");
+        assert!(err.contains("nothing re-armed"), "{err}");
+        assert!(err.contains(next), "{err}");
+    };
+    let command = "relais programme rearm p --rerun --ticket t1";
+    // An unknown ticket, and one whose newest event is not held.
+    let unknown = world.run(&["rearm", "p", "--rerun", "--ticket", "t9"]);
+    refused(&unknown, 2, "no open ticket", "next: relais programme show");
+    let none = world.run(&["rearm", "p", "--rerun", "--ticket", "t4"]);
+    refused(&none, 2, "no event for t4", &format!("next: {command}"));
+    edit_store(&world, |store| {
+        store["events"][&t1]["emitted"] = false.into()
+    });
+    let waiting = read();
+    refused(&rerun_t1(&world, &[]), 2, "is not held", "next: ");
+    assert_eq!(read(), waiting);
+    std::fs::write(&path, &before).expect("store");
+    // A hand claim on the tick's map names the command.
+    let claim = world.run(&["claim", "p", "t1", "--session", "sess-hand"]);
+    assert_eq!(claim.status.code(), Some(8), "{}", text(&claim.stderr));
+    assert!(
+        text(&claim.stderr).contains(&format!("next: {command}\n")),
+        "{}",
+        text(&claim.stderr)
+    );
+    // A busy lock.
+    let lock = state_dir.with_extension("lock");
+    assert!(lock.is_file(), "{}", lock.display());
+    {
+        let _held = greenlift_core::procs::LockFile::try_acquire_private(&lock)
+            .expect("lock io")
+            .expect("free");
+        let busy = rerun_t1(&world, &[]);
+        assert_eq!(busy.status.code(), Some(1), "{}", text(&busy.stderr));
+        assert!(
+            text(&busy.stderr).contains(&format!("retry: {command}")),
+            "{}",
+            text(&busy.stderr)
+        );
+    }
+    // A live claim.
+    let mut hold = world.command(&["claim", "p", "t1", "--session", "sess-live"]);
+    hold.env("RELAIS_DRIVE_PASS", "1");
+    let taken = hold.output().expect("runs");
+    assert!(taken.status.success(), "{}", text(&taken.stderr));
+    let once = format!("next: once that claim ends, {command}");
+    refused(&rerun_t1(&world, &[]), 3, "is held by", &once);
+    let freed = world.run(&["release", "p", "t1", "--session", "sess-live"]);
+    assert!(freed.status.success(), "{}", text(&freed.stderr));
+    // A paused map.
+    let map = world.map_dir().join("map.md");
+    let now = std::fs::read_to_string(&map).expect("map");
+    std::fs::write(
+        &map,
+        now.replace(
+            "approved = \"2026-12-06\"\n",
+            "approved = \"2026-12-06\"\npause = { reason = \"wait\", until = \"2099-01-01\" }\n",
+        ),
+    )
+    .expect("pause");
+    git(&world.repo(), &["commit", "-q", "-am", "pause"]);
+    git(&world.repo(), &["push", "-q", "origin", "main"]);
+    let once = format!("next: once the pause lifts, {command}");
+    refused(&rerun_t1(&world, &[]), 8, "p is paused", &once);
+    assert_eq!(read(), before);
+}
+
+#[test]
+fn a_mark_whose_event_no_pass_makes_is_dropped_and_said() {
+    let (world, _, state_dir) = held_t1("rerun-idle");
+    edit_store(&world, |store| {
+        store["events"]["gone"] = serde_json::json!({
+            "session": JUDGED, "state": "started", "kind": "held", "ticket": "t2",
+            "started_at": chrono::Utc::now().timestamp(), "pid": null,
+            "process_start": null, "emitted": true, "rerun": true
+        });
+    });
+    let said = "re-armed gone: no event to run, mark dropped";
+    let dry = text(&world.drive(&["--dry-run"]).stdout);
+    assert!(dry.contains(said), "{dry}");
+    assert_eq!(store_of(&state_dir)["events"]["gone"]["rerun"], true);
+    let out = text(&world.drive(&[]).stdout);
+    assert!(out.contains(said), "{out}");
+    let gone = &store_of(&state_dir)["events"]["gone"];
+    assert_eq!(gone["session"], JUDGED, "{gone}");
+    assert!(gone.get("rerun").is_none(), "{gone}");
 }
 
 #[test]

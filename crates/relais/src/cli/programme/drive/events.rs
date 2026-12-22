@@ -145,11 +145,17 @@ impl Pass<'_> {
                 model = moved;
             }
             self.report.events += 1;
+            let rearmed = self
+                .events
+                .events
+                .get(&event.key)
+                .is_some_and(|entry| entry.rerun);
             if self.dry_run {
                 self.report.say(format!(
-                    "would run {} {} on {model}",
+                    "would run {} {} on {model}{}",
                     event.kind.word(),
-                    event.key
+                    event.key,
+                    if rearmed { " (re-armed)" } else { "" }
                 ));
                 // A dry run counts what it would start, so it says what a
                 // real pass does.
@@ -169,9 +175,10 @@ impl Pass<'_> {
             }
             if decision == Decision::Rerun {
                 self.report.say(format!(
-                    "event {} {}: HELD wait, running it again",
+                    "event {} {}: {}, running it again",
                     event.kind.word(),
-                    event.key
+                    event.key,
+                    if rearmed { "re-armed" } else { "HELD wait" }
                 ));
             }
             if self.start_run(&launcher, &event, decision, &model, repo_dir)? {

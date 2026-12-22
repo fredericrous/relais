@@ -647,6 +647,7 @@ mod tests {
             drift_hold: false,
             left_checked: false,
             waits: 0,
+            rerun: false,
         }
     }
 
