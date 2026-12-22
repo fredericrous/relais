@@ -130,10 +130,10 @@ and a timing on an idle host is a leftover for the programme fold to file.
 
 ## Implementation review
 
-approve-with-changes, Delta: blocking (no recorded results) resolved; plan-only notes fixed. opus; 99k/48 s, 52k/41 s.
-backend approve (2 tests, 1 comment fixed); sonnet; 67k/69 s, 29k/18 s.
-lang:rust approve (`shell_quote` reused); deliberate: `unread` stays strings, only ever printed; 66k/78 s, 23k/17 s.
-unix approve; no findings; sonnet; 75k/245 s.
+Before #1273: implementation approve-with-changes, backend, lang:rust, unix approve.
+Rebuilt, round 1: all approve-with-changes; `repos_of` swallowed errors and unmarked serial scan fixed. opus 148k/228 s; sonnet profiles 71-90k.
+Deltas: backend, lang:rust, unix approve; implementation approve-with-changes, wording only. opus 81k/59 s, confirming 57k/49 s.
+deliberate: SPEC exit-1 clause also reads as covering `pause` (wording, after the Delta; a leftover). `checkout_named` keeps `String` errors, only printed.
 
 ## Full reviews (reference)
 
