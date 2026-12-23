@@ -21,6 +21,9 @@ code:
 
 - The viewer only reads: it writes nothing to the slot directory and never waits for the admission lock.
 - A failed read keeps the last frame marked stale; with no usable first read `--once` exits 1 with the cause, never a frame that reads "no holders".
+- While a slot is free, the page says why it is shut (load or ramp) when it is; the reason survives a screen too short for the queue.
+- The page counts the cargo commands running outside the slots, and leaves the count out, never zero, when it cannot tell.
+- A holder's age counts from its grant; time spent queued is said apart.
 - A frame is never told by colour alone, and `NO_COLOR` removes colour, bold and dim.
 - Exit status: 0, 1 on a runtime failure, 2 on usage, 128 plus the signal number on a signal; a closed output pipe ends quietly.
 

@@ -8,6 +8,12 @@ missing here.
 
 ## Unreleased
 
+## v0.119.0
+
+relais keeps only the repositories in use on disk. When free space is under the floor, the tick can now also remove the build output of an idle checkout, then the whole checkout, least recently used first, until the target is reached. `relais programme reclaim` does the same by hand, and removes a whole checkout only with `--yes`. A checkout goes only when it has been idle for 24 hours, origin has all its commits, and it holds no uncommitted, unpushed or stashed work, no ignored file that cannot be rebuilt (such as `.env`), no linked worktree, no local config or hook a clone would lack, and no programme with work left; anything that cannot be checked keeps it. `--dry-run` names each one with `would free` or `kept: <reason>`. A removed repository is cloned back before a ticket that needs it starts, when its origin moves, or when one of its tickets comes due; a clone that fails holds only the tickets that need it, and one that fails for an hour pages. `relais programme repos` lists the repositories with their origin and `relais programme repos clone <name>` brings one back by hand. `list` and `next` say on stderr which programmes are in a removed repository.
+
+`relais slots` now says how many slots are running (`1 of 3 running`), why a free slot is shut (load test or ramp), and how many cargo commands run outside the slots. A holder's age counts from its grant, with `waited` for the time queued before it, and the legend reads `[#] busy`.
+
 ## v0.118.0
 
 `relais programme rearm <slug> --rerun --ticket <id>` has a held drive event judged again. An event run that ended `HELD person` was final; the command marks the ticket's newest held event in `events.json` under the drive lock, and the next pass with a free run starts one more judgement run, which relaunches, closes or holds the ticket (`rearm --held` starts the ticket with no judgement). It reads the map, found from the current directory or `--dir`, and writes nothing when it refuses: exit 8 on a paused map, 3 when a live session holds the ticket, 2 when the ticket is not open or its newest event is not held. A second call prints `already re-armed`; a mark whose event no pass makes any more is dropped, and the pass says so. When `relais programme relaunch` claims a ticket but cannot launch it, it now gives that claim back and prints `"stopped": "launch_failed"` on stdout, and the event run ends `HELD wait: launch failed`, so the tick tries again instead of paging.
