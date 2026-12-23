@@ -19,4 +19,4 @@ relais `.github/workflows/ci.yaml` `programmes` job and `scripts/check-programme
 
 ## Answer looks like
 
-One PR per repository adding the job, or a reason that repository is left out
+A list of the map-holding repositories, and one ticket filed with `relais programme new-ticket` in each repository's own follow-ups map (that repository's CI job is its work), or a reason that repository is left out. This ticket's own work stays in relais

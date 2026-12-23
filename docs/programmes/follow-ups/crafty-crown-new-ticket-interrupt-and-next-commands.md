@@ -17,4 +17,4 @@ unix/tui review leftovers: Ctrl-C during the reservation push should be acknowle
 
 ## Answer looks like
 
-Interrupt acknowledged within 1 s; every error line ends with a command
+Interrupt acknowledged within 1 s; every error line ends with a command Cleanup after the first Ctrl-C is bounded, a second Ctrl-C skips the rest of it, and the exit status is 130, asserted by a test. A test per error asserts that the last stderr line starts with `relais programme`.

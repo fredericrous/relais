@@ -20,4 +20,4 @@ Two gaps seen while filing the allocator's own follow-ups (2026-12-22):
 
 ## Answer looks like
 
-A filed afk ticket passes `relais programme check` with no warning once its sections are filled; the no-ticket message names the ref it read.
+A filed afk ticket passes `relais programme check` with no warning once its sections are filled; the no-ticket message names the ref it read. The message ends with the next step ("read from origin/main; if the ticket is only on a branch, merge it or run git fetch origin"). Exit 24 stays as it is.

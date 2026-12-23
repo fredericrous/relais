@@ -17,4 +17,4 @@ repos = ["relais"]
 
 ## Answer looks like
 
-Errors reported with exit codes, rewritten paths listed, a test interrupting mid-rename
+Errors reported with exit codes, rewritten paths listed, a test interrupting mid-rename Name the mechanism: stage every rewrite and rename it in, or keep a journal. A second run after an interrupt completes or does nothing. An interrupt exits 130 and leaves the tree whole or fully rewritten; the rewritten-path list goes to stderr, stdout stays clean; each error names the command that resumes or undoes the rename.

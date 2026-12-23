@@ -21,4 +21,4 @@ Done when no open PR adds a numbered ticket.
 
 ## Answer looks like
 
-A table PR → renamed (new PR number) or closed (ticket already on main as <stem>); no open PR adds a numbered ticket
+A table PR → renamed (new PR number) or closed (ticket already on main as <stem>); no open PR adds a numbered ticket A PR is closed only when its ticket's stem (or its Question) is already on main; a live PR gets its replacement PR opened before the old one is closed.

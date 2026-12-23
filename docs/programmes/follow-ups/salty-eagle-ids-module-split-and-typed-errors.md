@@ -17,4 +17,4 @@ Review leftovers from the allocator's code review (rust, architect): split `crat
 
 ## Answer looks like
 
-A refactor PR with no behaviour change; the `.ok()` calls justified or gone
+A refactor PR with no behaviour change; the `.ok()` calls justified or gone The test env seams are decided too. Dependency direction: the pure draw, classify and state code lives in `greenlift-programme` with no git or process imports; the git and process part is the outer layer behind a trait the pure part owns, and `IdsError` and `IdContext` are defined on the pure side.
