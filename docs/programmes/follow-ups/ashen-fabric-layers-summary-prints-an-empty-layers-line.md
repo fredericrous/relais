@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenspotter"]
 +++
@@ -22,3 +22,13 @@ The line is omitted or says there are no layers, with a test.
 ## Done when
 
 - The output for a contract without layers has no empty `layers` line.
+
+## Resolution
+
+gist: greenspotter omits the empty `layers` line and heading for a contract without layers (greenspotter#113)
+
+Merged as greenspotter#113 (merge `580bd3c`). `layers summary` omits the `layers` line and
+`layers explain` omits the `layers, inner first` heading when the contract declares no layers,
+with tests in `tests/layers.rs`. Output for a contract with layers is unchanged. The change is
+on greenspotter's main under `## Unreleased`: an installed greenspotter shows it after its next
+release.
