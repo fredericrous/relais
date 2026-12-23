@@ -7,8 +7,10 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-/// How long one scan may take before `ps` is killed.
-const SCAN_DEADLINE: Duration = Duration::from_secs(1);
+/// How long one scan may take before `ps` is killed: twice the slowest listing
+/// measured at load 540 (1.95 s), since a loaded host is when the count
+/// matters, and under the live viewer's 5 s between scans.
+const SCAN_DEADLINE: Duration = Duration::from_secs(4);
 const WAIT_STEP: Duration = Duration::from_millis(10);
 
 /// One row of the process table.
@@ -21,7 +23,7 @@ pub(crate) struct Process {
 
 /// The rows of `ps -Ao pid=,ppid=,comm=`: two numbers, and the rest of the
 /// line is the command, spaces included. A line of another shape is skipped.
-fn parse(text: &str) -> Vec<Process> {
+pub(super) fn parse(text: &str) -> Vec<Process> {
     text.lines()
         .filter_map(|line| {
             let (pid, rest) = line.trim_start().split_once(char::is_whitespace)?;

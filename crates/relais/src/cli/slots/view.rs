@@ -295,7 +295,7 @@ fn bar(held: usize, cap: u32, width: usize) -> Vec<Cell> {
 fn title(pool: &PoolView, context: &Context<'_>) -> String {
     match pool.unrecorded {
         Unrecorded::Unknown => format!(
-            "{}  cap {}{}state unknown (read incomplete)",
+            "{}  cap {}{}state unknown",
             pool.name,
             pool.cap,
             separator(context.glyphs)
@@ -319,7 +319,10 @@ fn reason(pool: &PoolView) -> Option<(String, Style)> {
     }
     Some(match pool.admission {
         Admission::Open => (format!("  {free} free"), Style::Plain),
-        Admission::Ramp { secs } => (format!("  {free} free, ramp {secs}s"), Style::Plain),
+        Admission::Ramp { secs } => (
+            format!("  {free} free, ramp: last start {secs}s ago"),
+            Style::Plain,
+        ),
         Admission::Shut { load, limit } => (
             format!("  {free} free, shut: load {load:.0} >= {limit}"),
             Style::Yellow,
@@ -390,7 +393,7 @@ fn pool_lines(pool: &PoolView, context: &Context<'_>, width: usize) -> Vec<Vec<C
     }
     if unrecorded > 0 {
         rows.push(line(
-            &format!("  {unrecorded} held with no record"),
+            &format!("  {unrecorded} busy, details unknown"),
             Style::Dim,
             width,
         ));
@@ -401,7 +404,12 @@ fn pool_lines(pool: &PoolView, context: &Context<'_>, width: usize) -> Vec<Vec<C
             .iter()
             .filter(|job| matches!(job.place, Place::Waiting(_)))
             .count();
-        rows.push(line(&format!("waiting ({waiting})"), Style::Bold, width));
+        let label = if waiting == 0 {
+            "queue (none waiting)".to_string()
+        } else {
+            format!("waiting ({waiting})")
+        };
+        rows.push(line(&label, Style::Bold, width));
     }
     for job in &pool.queue {
         rows.push(queued_row(job, context, width));
@@ -788,7 +796,7 @@ mod tests {
         pool.unrecorded = Unrecorded::Counted(1);
         let lines = shown(&[pool], (80, 24));
         assert!(lines.contains(&"[#] [ ]".to_string()));
-        assert!(lines.contains(&"  1 held with no record".to_string()));
+        assert!(lines.contains(&"  1 busy, details unknown".to_string()));
     }
 
     #[test]
@@ -797,10 +805,7 @@ mod tests {
         pool.unrecorded = Unrecorded::Unknown;
         let lines = shown(&[pool], (80, 24));
         assert!(lines.contains(&"[#] [ ]".to_string()), "{lines:?}");
-        assert_eq!(
-            lines[1],
-            "host slots  cap 2 - state unknown (read incomplete)"
-        );
+        assert_eq!(lines[1], "host slots  cap 2 - state unknown");
         assert_eq!(lines[2], "[#] [ ]", "no reason row above the bar");
     }
 
@@ -835,7 +840,10 @@ mod tests {
         );
 
         shut.admission = Admission::Ramp { secs: 12 };
-        assert_eq!(shown(&[shut.clone()], (80, 24))[2], "  2 free, ramp 12s");
+        assert_eq!(
+            shown(&[shut.clone()], (80, 24))[2],
+            "  2 free, ramp: last start 12s ago"
+        );
         shut.admission = Admission::Open;
         assert_eq!(shown(&[shut], (80, 24))[2], "  2 free");
     }
@@ -929,6 +937,33 @@ mod tests {
         assert_eq!(
             narrow.last().map(String::as_str),
             Some("[#] busy  [ ] free  #n waiting  #- gone")
+        );
+    }
+
+    #[test]
+    fn a_queue_of_gone_jobs_only_says_none_is_waiting() {
+        let mut gone = waiting(0, "r", 1);
+        gone.place = Place::Gone;
+        let lines = shown(&[pool(1, vec![], vec![gone])], (80, 24));
+        assert!(
+            lines.contains(&"queue (none waiting)".to_string()),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn the_ramp_and_unknown_rows_fit_forty_columns() {
+        let mut ramp = pool(3, vec![holder("r", "c", 1)], vec![]);
+        ramp.admission = Admission::Ramp { secs: 59 };
+        assert_eq!(
+            shown(&[ramp], (40, 24))[2],
+            "  2 free, ramp: last start 59s ago"
+        );
+        let mut unknown = pool(3, vec![], vec![]);
+        unknown.unrecorded = Unrecorded::Unknown;
+        assert_eq!(
+            shown(&[unknown], (40, 24))[1],
+            "host slots  cap 3 - state unknown"
         );
     }
 

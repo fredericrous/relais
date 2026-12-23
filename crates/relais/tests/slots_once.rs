@@ -136,6 +136,37 @@ fn once_draws_the_holder_and_the_queued_job() {
 }
 
 #[test]
+fn once_counts_the_cargo_commands_outside_the_slots() {
+    use std::os::unix::fs::PermissionsExt;
+    let world = World::new();
+    let _busy = world.busy();
+    let bin = world.root.join("bin");
+    std::fs::create_dir_all(&bin).expect("bin dir");
+    let ps = bin.join("ps");
+    std::fs::write(&ps, "#!/bin/sh\necho ' 10 1 /x/bin/cargo'\n").expect("fake ps");
+    std::fs::set_permissions(&ps, std::fs::Permissions::from_mode(0o755)).expect("executable");
+    // A loaded host can hold even this `ps` past the scan's deadline, which
+    // rightly leaves the row out: ask again.
+    let mut frame = String::new();
+    for _ in 0..10 {
+        let out = world
+            .command()
+            .env("PATH", &bin)
+            .stdin(Stdio::null())
+            .output()
+            .expect("relais runs");
+        frame = text(&out.stdout);
+        if frame.contains("outside slots") {
+            break;
+        }
+    }
+    assert!(
+        frame.contains("  outside slots: 1 cargo command\n"),
+        "{frame}"
+    );
+}
+
+#[test]
 fn a_reader_that_stops_after_one_line_leaves_exit_zero_and_no_panic() {
     let world = World::new();
     let _busy = world.busy();

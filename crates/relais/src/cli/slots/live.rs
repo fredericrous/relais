@@ -172,8 +172,14 @@ impl Viewer<'_> {
                 size.1,
             );
         };
+        // A stale read's holders say nothing about a fresh process table.
+        let table = self
+            .outside
+            .table
+            .as_deref()
+            .filter(|_| self.failure.is_none());
         let context = Context {
-            outside: outside_count(self.outside.table.as_deref(), &good.pools),
+            outside: outside_count(table, &good.pools),
             home: self.home.as_deref(),
             now_ms: now_ms(),
             updated: &good.updated,
@@ -384,6 +390,33 @@ mod tests {
         assert!(!plain.contains('\u{1b}'), "{plain:?}");
     }
 
+    #[test]
+    fn the_live_frame_counts_outside_cargo_and_drops_the_row_while_stale() {
+        let reads = std::cell::Cell::new(0);
+        let source = || {
+            reads.set(reads.get() + 1);
+            match reads.get() {
+                1 => Ok(vec![pool("host slots")]),
+                _ => Err(SlotsReadError::Status {
+                    dir: "/slots".into(),
+                    source: std::io::Error::other("gone"),
+                }),
+            }
+        };
+        let mut viewer = viewer(&source);
+        viewer.outside.table = Some(outside::parse("9 1 cargo\n"));
+        let shown = |viewer: &Viewer<'_>| {
+            viewer.rows((80, 24)).iter().any(|row| {
+                let text: String = row.iter().map(|cell| cell.ch).collect();
+                text.contains("outside slots: 1 cargo command")
+            })
+        };
+        viewer.read();
+        assert!(shown(&viewer));
+        viewer.read();
+        assert!(!shown(&viewer));
+    }
+
     /// Refresh at `now` until the scan in flight has ended.
     fn settle(outside: &mut Outside, now: Instant) {
         while outside.pending.is_some() {
@@ -419,8 +452,7 @@ mod tests {
         let blocked = std::sync::Mutex::new(blocked);
         let mut viewer = viewer(&no_pools);
         viewer.outside = Outside::new(Arc::new(move || {
-            // Returns once the test drops its end.
-            let _ = blocked.lock().map(|end| end.recv());
+            let _ = blocked.lock().map(|end| end.recv()); // the error is the release: the test dropped its end
             None
         }));
         let start = Instant::now();

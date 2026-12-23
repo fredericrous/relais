@@ -102,6 +102,8 @@ fn pool_sources() -> Result<Vec<PoolSource>, NoSlots> {
 }
 
 /// One `holders/slot-N.who` record, as far as this viewer reads it.
+/// holds-until: greenharness-slots leaves 6.13 or makes its record reader
+/// public; recheck the record format on a bump.
 struct Record {
     pid: u32,
     started_ms: u128,
@@ -116,9 +118,9 @@ struct Record {
 }
 
 fn parse_record(text: &str, written_ms: Option<u128>) -> Option<Record> {
-    let value: serde_json::Value = serde_json::from_str(text).ok()?;
-    let field = |name: &str| value.get(name).and_then(serde_json::Value::as_str);
-    let number = |name: &str| value.get(name).and_then(serde_json::Value::as_u64);
+    let record_json: serde_json::Value = serde_json::from_str(text).ok()?;
+    let field = |name: &str| record_json.get(name).and_then(serde_json::Value::as_str);
+    let number = |name: &str| record_json.get(name).and_then(serde_json::Value::as_u64);
     Some(Record {
         pid: u32::try_from(number("pid")?).ok()?,
         started_ms: u128::from(number("started_ms")?),
@@ -207,6 +209,8 @@ struct Reading {
 /// What `Waiter::poll_with` would make of a head job that fits: fixed sizing
 /// and an empty pool never shut, then the load test, then the ramp. An
 /// unreadable load shuts nothing.
+/// holds-until: greenharness-slots leaves 6.13; recheck against
+/// `Waiter::poll_with` on a bump.
 fn admission(reading: &Reading) -> Admission {
     if matches!(reading.sizing, Sizing::Fixed(_)) || reading.held == 0 {
         return Admission::Open;
@@ -236,6 +240,15 @@ fn admitted_at(dir: &Path) -> u128 {
 /// waiting jobs (no lock). The holder records and the admission reading are
 /// read beside them, not in one snapshot: the next read corrects a skew.
 fn read_pool(source: &PoolSource) -> Result<PoolView, SlotsReadError> {
+    read_pool_at(source, greenharness_slots::load1(), now_ms())
+}
+
+/// [`read_pool`] against a given load and clock.
+fn read_pool_at(
+    source: &PoolSource,
+    load1: Option<f64>,
+    now_ms: u128,
+) -> Result<PoolView, SlotsReadError> {
     let status = greenharness_slots::status_in_on(&source.dir, source.sizing, source.machine)
         .map_err(|error| SlotsReadError::Status {
             dir: source.dir.clone(),
@@ -283,11 +296,11 @@ fn read_pool(source: &PoolSource) -> Result<PoolView, SlotsReadError> {
     pool.admission = admission(&Reading {
         sizing: source.sizing,
         held: pool.held(),
-        load1: greenharness_slots::load1(),
+        load1,
         cores: source.machine.cores,
         holder_jobs: recorded_jobs.saturating_add(missing.saturating_mul(unrecorded_slots)),
         admitted_ms: admitted_at(&source.dir),
-        now_ms: now_ms(),
+        now_ms,
     });
     Ok(pool)
 }
@@ -506,8 +519,20 @@ mod tests {
         assert_eq!((views[0].weight, views[0].granted_ms, jobs), (1, None, 2));
     }
 
-    fn scratch_waiter(dir: &Path, weight: u32) -> greenharness_slots::Waiter {
+    #[cfg(unix)]
+    fn scratch_source(scratch: &Path) -> PoolSource {
+        PoolSource {
+            name: "host slots".to_string(),
+            dir: scratch.join("slots"),
+            sizing: Sizing::Auto,
+            machine: Machine { cores: 18 },
+        }
+    }
+
+    #[cfg(unix)]
+    fn scratch_waiter(dir: &Path, weight: u32, jobs: Option<u32>) -> greenharness_slots::Waiter {
         let holder = Holder {
+            jobs,
             pid: std::process::id(),
             command: "c".to_string(),
             started_ms: greenharness_slots::now_ms(),
@@ -537,32 +562,56 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[test]
-    fn unrecorded_slots_add_jobs_and_count_as_held_as_the_crate_decides() {
-        let scratch = greenlift_core::test_support::short_temp_dir("slots-admit");
-        let source = PoolSource {
-            name: "host slots".to_string(),
-            dir: scratch.to_path_buf().join("slots"),
-            sizing: Sizing::Auto,
-            machine: Machine { cores: 18 },
-        };
-        let mut first = scratch_waiter(&source.dir, 1);
-        let _lease = once_unlocked(|| match first.poll().expect("poll") {
+    fn granted(mut waiter: greenharness_slots::Waiter) -> greenharness_slots::Lease {
+        once_unlocked(|| match waiter.poll().expect("poll") {
             greenharness_slots::Poll::Granted(lease) => Some(lease),
             greenharness_slots::Poll::Waiting(queue) => {
                 assert_eq!(queue.reason, None, "an empty pool admits");
                 None
             }
-        });
-        std::fs::remove_file(source.dir.join("holders").join("slot-0.who")).expect("record");
-        let pool = once_unlocked(|| {
-            let pool = read_pool(&source).expect("read");
+        })
+    }
+
+    /// The pool at `load1`, two minutes on, so the ramp is over.
+    #[cfg(unix)]
+    fn read_after_the_ramp(source: &PoolSource, load1: f64) -> PoolView {
+        once_unlocked(|| {
+            let pool = read_pool_at(source, Some(load1), now_ms() + 120_000).expect("read");
             (pool.unrecorded != Unrecorded::Unknown).then_some(pool)
-        });
-        assert_eq!((pool.held(), pool.holders.len()), (1, 0));
-        let missing = greenharness_slots::parallelism(1, 18, pool.cap);
+        })
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_real_weight_two_lease_is_read_as_two_slots_and_its_own_jobs() {
+        let scratch = greenlift_core::test_support::short_temp_dir("slots-weight");
+        let source = scratch_source(&scratch);
+        let _lease = granted(scratch_waiter(&source.dir, 2, Some(7)));
+        let pool = read_after_the_ramp(&source, 490.0);
+        assert_eq!((pool.held(), pool.holders.len()), (2, 1));
+        assert!(pool.holders[0].granted_ms.is_some());
+        assert_eq!(
+            pool.admission,
+            Admission::Shut {
+                load: 490.0,
+                limit: greenharness_slots::load_limit(18, 7)
+            }
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unrecorded_slots_add_jobs_and_count_as_held_as_the_crate_decides() {
+        let scratch = greenlift_core::test_support::short_temp_dir("slots-admit");
+        let source = scratch_source(&scratch);
+        let _lease = granted(scratch_waiter(&source.dir, 1, None));
+        std::fs::remove_file(source.dir.join("holders").join("slot-0.who")).expect("record");
+        let cap = Sizing::Auto.cap_for(18);
+        let missing = greenharness_slots::parallelism(1, 18, cap);
         let limit = greenharness_slots::load_limit(18, missing);
-        let mut second = scratch_waiter(&source.dir, 1);
+        let pool = read_after_the_ramp(&source, f64::from(limit));
+        assert_eq!((pool.held(), pool.holders.len()), (1, 0));
+        let mut second = scratch_waiter(&source.dir, 1, None);
         let probe = greenharness_slots::Probe {
             load1: Some(f64::from(limit)),
             cores: 18,
@@ -580,16 +629,17 @@ mod tests {
             ),
             "{reason:?}"
         );
-        let ours = admission(&Reading {
-            sizing: Sizing::Auto,
-            held: pool.held(),
-            load1: probe.load1,
-            cores: 18,
-            holder_jobs: missing,
-            admitted_ms: admitted_at(&source.dir),
-            now_ms: probe.now_ms,
-        });
-        assert!(matches!(ours, Admission::Shut { limit: ours, .. } if ours == limit));
+        assert_eq!(
+            pool.admission,
+            Admission::Shut {
+                load: f64::from(limit),
+                limit
+            }
+        );
+        assert_eq!(
+            read_after_the_ramp(&source, f64::from(limit) - 0.1).admission,
+            Admission::Open
+        );
     }
 
     #[test]
