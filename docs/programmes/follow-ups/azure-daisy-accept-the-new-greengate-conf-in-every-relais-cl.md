@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -25,3 +25,22 @@ as not reached.
 
 Each clone on this host reports trusted, and the clones on other hosts are named
 as not reached.
+
+## Resolution
+
+gist: the one relais clone on this host already trusts origin/main's `greengate.conf`; no clone on another host was reached.
+
+Checked on 2026-12-24, with origin/main at c3a3145bb.
+
+- **Clones on this host.** A search of every `.git` directory under `~/Developer`
+  for a `relais` remote found one clone, `~/Developer/Perso/relais`. Its
+  linked worktrees share its git config, where the trust is recorded.
+- **Trusted.** In a worktree at origin/main, `greengate.conf` is blob
+  `02e034a4`, the same as `origin/main:greengate.conf`, and
+  `greengate trust --show` reports `trusted here` (exit 0). `greengate trust`
+  had nothing left to accept and was not run.
+- **Main checkout.** It is detached behind origin/main, so its own
+  `greengate.conf` (blob `ca99bd63`) is older than origin/main's. That blob is
+  in the clone's `greengate.trusted` list too. The checkout was left as it was.
+- **Other hosts.** Not reached. No clone on another host is on record in this
+  ticket or in f192, and none was probed.
