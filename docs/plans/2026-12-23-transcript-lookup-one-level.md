@@ -58,7 +58,7 @@ it looks up, so a round is not spent listing `subagents/` directories.
   `import_session` per measured session): a lookup is now about 60 stats.
 
 ## Phases
-- [ ] Phase 1 — one-level lookup and index, with a test each, and the doc
+- [x] Phase 1 — one-level lookup and index, with a test each, and the doc
   comments of `find_transcript`, `transcript_at` and `Transcripts` no longer
   saying the tree is walked:
   `crates/greenlift-core/src/paths.rs`,
@@ -71,6 +71,8 @@ it looks up, so a round is not spent listing `subagents/` directories.
   `docs/programmes/fleet-orchestrator/t72-transcript-lookup-reads-one-level.md`
 
 ## Decision log
+- 2026-12-23 — the release-build timing of Phase 1 is measured on the released
+  binary in Phase 2: a local release build did not get a host slot in hours.
 - 2026-12-23 — deeper `.jsonl` files are not looked for (see Behaviour).
 
 ## Verification
@@ -92,6 +94,13 @@ it looks up, so a round is not spent listing `subagents/` directories.
   that ended 02:00:08 on 2026-12-23 took 70 min (load about 100); the round
   started 02:01:08 wrote `spend.json` at 02:24:56 and had no pass line at
   02:32.
+
+## Observed (Phase 1, 2026-12-23)
+- `cargo test --lib -- paths:: programme::host`: 9 + 9 passed, load about 300.
+- With the old walk put back in `find_transcript`:
+  `a_transcript_below_a_slug_is_not_found` FAILED (8 passed, 1 failed); green
+  again with the change.
+- clippy was deferred to CI by the busy host.
 
 ## Full reviews (reference)
 - backend r1 approve-with-changes (36.8k, 41 s): deeper files, symlinks, thresholds, UUID test, stale comments, caption (rejected).
