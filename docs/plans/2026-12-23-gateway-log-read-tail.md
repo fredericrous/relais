@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/fleet-orchestrator/lithe-statue-gateway-log-read-command-tail
 repos: [relais]
 adrs: []
@@ -52,7 +52,7 @@ the ticket `good-moon-coordinator-reads-gateway-log`). No map edit.
   file may still have lost lines to a rotation.
 
 ## Phases
-- [ ] Phase 1 — correct t51 (command, Loki bullet, follow-up 2) and state the
+- [x] Phase 1 — correct t51 (command, Loki bullet, follow-up 2) and state the
   flag in the parser's module doc:
   `docs/programmes/homelab-offload/t51-actor-denials-from-gateway-log.md`,
   `crates/relais/src/actor_denials.rs`,
@@ -73,6 +73,21 @@ the ticket `good-moon-coordinator-reads-gateway-log`). No map edit.
   summary paragraph, because the open branch of
   `azure-shore-actor-denials-typed-and-loud` rewrites the lines below it and
   `read`'s doc.
+
+## Verification results
+| Check | Observed (2026-12-23) |
+| --- | --- |
+| `kubectl logs --help` | `--tail` is -1 with no selector, "otherwise 10, if a selector is provided" |
+| live gateway, since 2026-12-21, one pod | exit 0 each: 10 lines by default, 2158 with `--tail=-1`, none starting `{` or `[egress]` with `--prefix` added |
+| selector matching no pod | exit 0, empty stdout, "No resources found" on stderr |
+| grep `app=atenet-egress` in t51 | one command, it carries `--tail=-1` |
+| `cargo test -p relais --lib actor_denials` | exit 0; `cargo doc -p relais --no-deps` exit 0 after the review fixes |
+| `relais programme check`, both programmes | exit 0 |
+
+## Implementation review
+- implementation-review (opus): approve-with-changes; contradiction, wording, lost-lines line fixed; 92k/139 s, then 30k, 24k.
+- backend (sonnet): approve; restart, empty selector fixed; deliberate: good-moon, t64 (other tickets), empty selector not repeated in t51.
+- lang:rust (sonnet): approve; `read` link fixed; 44k/15 s, Delta 18k/11 s.
 
 ## Full reviews (reference)
 - backend: round 1 approve-with-changes (prefixed lines dropped, expected results, overclaim, follow-up 2), 31k, 28 s; round 2 approve.
