@@ -393,6 +393,9 @@ pub fn id_allocation(
         });
     };
     let mut unverified = false;
+    // scripts/check-programmes.sh (the CI gate) greps "was never allocated"
+    // and "added after the allocator" out of these messages; a test there
+    // pins them.
     for stem in own {
         let is_added = added.is_some_and(|added| added.contains(stem));
         if let Some((adjective, noun)) = word_pair(stem) {
@@ -405,7 +408,7 @@ pub fn id_allocation(
                 None => report(
                     stem,
                     format!(
-                        "id {pair} was never allocated: no reservation under refs/programmes/ids/{slug}/{pair}; file tickets with relais programme new-ticket {slug} --name \"...\""
+                        "id {pair} was never allocated: no reservation under refs/programmes/ids/{slug}/{pair}; rename it with relais programme rename-ticket {slug} {stem}"
                     ),
                 ),
                 Some(held) if held.stem != *stem => report(
@@ -539,6 +542,7 @@ pub fn duplicate_ids(
                 Some(next) => format!("; renumber to {letters}{next}"),
                 None => String::new(),
             };
+            // scripts/check-programmes.sh greps "is also used by".
             problems.push(Problem {
                 file: format!("{id}.md"),
                 line: 1,

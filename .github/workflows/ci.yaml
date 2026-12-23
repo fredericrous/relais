@@ -264,7 +264,8 @@ jobs:
   # Ticket ids of the programme maps (ADR-0116). Every ticket a branch adds
   # must carry an id `relais programme new-ticket` reserved: a ref under
   # refs/programmes/ids/<slug>/<pair> that records the file's stem. One ref
-  # names one stem, so two PRs that each pass cannot merge into a duplicate.
+  # names one stem, so two PRs that each pass cannot merge into a duplicate,
+  # as long as every merge waits for this job (linen-willow: make it required).
   # Full history for the merge-base with origin/main; the id refs fetched
   # explicitly, since checkout fetches only branches and tags.
   programmes:

@@ -930,3 +930,93 @@ fn claim_release_and_rename_ticket_each_exit_24_for_an_unknown_pair() {
         );
     }
 }
+
+/// `scripts/check-programmes.sh`, the CI gate, run on a world: it greps the
+/// check's warning text, so this pins the messages it depends on.
+fn gate(world: &World) -> Output {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/check-programmes.sh");
+    let scripts = world.repo().join("scripts");
+    std::fs::create_dir_all(&scripts).expect("scripts dir");
+    let copy = scripts.join("check-programmes.sh");
+    std::fs::copy(&script, &copy).expect("copy the gate");
+    let mut command = std::process::Command::new("bash");
+    for (key, _) in std::env::vars_os() {
+        if key.to_string_lossy().starts_with("RELAIS_") {
+            command.env_remove(&key);
+        }
+    }
+    command
+        .env("RELAIS_HERDR", "off")
+        .env("RELAIS_STATE_DIR", world.root.join("state"))
+        .env("RELAIS_SESSION_ID", "test-session")
+        .env("GIT_CONFIG_GLOBAL", world.root.join("gitconfig"))
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .arg(&copy)
+        .arg(BIN)
+        .arg("origin/main")
+        .output()
+        .expect("the gate runs")
+}
+
+#[test]
+fn the_ci_gate_exits_2_on_unallocated_ids_0_when_clean_and_23_without_the_refs() {
+    let world = World::new("gate", MAP);
+    world.write_ticket("f9-legacy");
+    world.commit_all("legacy");
+    world.push_main();
+    git(&world.repo(), &["checkout", "-q", "-b", "feature"]);
+    let made = world.new_ticket("91", &["--name", "Reserved"]);
+    assert_eq!(made.status.code(), Some(0), "{}", text(&made.stderr));
+    let stem = stem_of(&made);
+    git(
+        &world.repo(),
+        &[
+            "fetch",
+            "-q",
+            "origin",
+            "+refs/programmes/ids/*:refs/programmes/ids/*",
+        ],
+    );
+    world.write_ticket("f10-new");
+    world.write_ticket("custom-ticket");
+
+    let out = gate(&world);
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{stderr}");
+    assert!(
+        stderr.contains("numbered id f10 added after the allocator"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("id custom-ticket was never allocated"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains(&format!("{stem}.md:1:")), "{stderr}");
+    assert!(!stderr.contains("f9-legacy.md:1:"), "{stderr}");
+
+    let dir = world.programme_dir();
+    std::fs::remove_file(dir.join("f10-new.md")).expect("remove");
+    std::fs::remove_file(dir.join("custom-ticket.md")).expect("remove");
+    let out = gate(&world);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+
+    for name in git(
+        &world.repo(),
+        &[
+            "for-each-ref",
+            "--format=%(refname)",
+            "refs/programmes/ids/",
+        ],
+    )
+    .lines()
+    {
+        git(&world.repo(), &["update-ref", "-d", name]);
+    }
+    let out = gate(&world);
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(23), "{stderr}");
+    assert!(
+        stderr.contains("unverified: id refs not fetched"),
+        "{stderr}"
+    );
+}

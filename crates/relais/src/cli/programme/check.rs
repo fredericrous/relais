@@ -139,6 +139,7 @@ pub(crate) fn check_command(
     // alone. scripts/check-programmes.sh (the `programmes` CI job) is the gate.
     let allocation = id_allocation_warnings(gate, dir, fetch, with_ref)?;
     if allocation.unverified {
+        // scripts/check-programmes.sh greps this line: keep its wording.
         eprintln!(
             "unverified: id refs not fetched; run git fetch origin '+refs/programmes/ids/*:refs/programmes/ids/*'"
         );
