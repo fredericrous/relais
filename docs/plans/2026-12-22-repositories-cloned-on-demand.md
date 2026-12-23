@@ -318,5 +318,5 @@ its old HEAD an ancestor of the new one. The removal ran from the binary built a
 
 Not obtained: a later ticket of a cloned-back repository running (no programme
 names either repository) and the `disk_low` count over three days after the
-install; both go to a follow-up. Also seen: an untracked `AGENTS.md` keeps 13
+install; both go to a follow-up that the ticket's report hands to the fold. Also seen: an untracked `AGENTS.md` keeps 13
 checkouts, and `go clean -cache` (10.9 GiB) is skipped while any `go` runs.
