@@ -22,6 +22,7 @@ This repository's slice of the canonical plan in decisions: Phase 1.
 | the first of those runs, stopped with a kill after 2 h in its fourth integration binary | 0 entries | 0 entries |
 | the second run: the integration tests from that binary on, one test failing | red, 0 entries | exit 101, 0 entries |
 | the third run: the documentation tests | 0 entries | exit 0, 0 entries |
+| new names with this suite's prefixes in `/tmp` and the per-user temp directory during these runs | none from these runs | 79 names, all carrying the process ids of other test runs on this machine: 0 from these runs |
 | that failing test, `bounded_change_end_to_end_with_receipt_status_explain_report_and_feedback` | same as `origin/main` | red at the same line (`release_scenarios.rs:922`) in the `origin/main` run, both under a load above 300 |
 | `the_tmp_source_lists_only_aged_plain_entries_without_git`, peak size on disk | under 1 MiB (it wrote about 300 MB) | 340 KiB, passed |
 
@@ -30,7 +31,7 @@ whose script and test are the same.
 
 ## Implementation review
 
-Round 1, on commit `736a1bd08`; the rebase after it left the patch unchanged.
+Round 1, on commit `736a1bd08`:
 
 - implementation-review (opus): approve, no finding.
 - lang:rust (sonnet): approve-with-changes, 1 low. The contract test uses fixed
@@ -40,3 +41,8 @@ Round 1, on commit `736a1bd08`; the rebase after it left the patch unchanged.
   `/tmp` when the caller's `TMPDIR` is 20 to 32 bytes long, because the runner
   adds 13. deliberate: `/tmp` is what it already used for a long `TMPDIR`, and
   the directory is still removed on drop.
+
+Delta after the rebase, which left the patch unchanged: implementation-review
+(opus) approve-with-changes, 1 low, fixed: the count of new names outside the
+runner's directory is now recorded above. lang:rust and unix (sonnet) approve,
+both round 1 findings accepted as deliberate.
