@@ -73,6 +73,14 @@ actor.
 
 ## Handoff
 
+2026-12-23: t62 closed (PR #1283): on relais 0.116.0 the tick's hourly reap
+writes `reap.log` with its header and each kept worktree's gate; t44's three
+worktrees were already gone (swept 2026-12-16). Filed from its answer: t73
+(a pass survives a worktree removed mid-pass); in relais follow-ups f301
+(remove the 0.115.0 keg); in skills follow-ups t33 (the sweep removes a
+live, claimed, commitless worktree); in greenspotter follow-ups f10 (the
+cli-probe 600 s build deadline on a loaded host).
+
 2026-12-23: the person added the laptop-closed goal to the Destination (two
 peer ticks, homelab and laptop, no leader) and wound down homelab-offload;
 its seven open tickets moved here (see Not yet specified). Next for that goal:
@@ -91,7 +99,7 @@ gate for #1241 and #1248). Open: t19, t47, t51, t56 to t60, t62 to t66.
 previous handoff: t52, t53, t54, t61 (and t55). `relais programme launches`
 shows the ticket sessions' last outcomes.
 
-Closed: t01 to t10, t13, t16, t21, t23, t26 to t46, t48, t49, t50, t52 to t55, t61.
+Closed: t01 to t10, t13, t16, t21, t23, t26 to t46, t48, t49, t50, t52 to t55, t61, t62.
 Dropped (not reused): t11, t12, t14, t15, t17, t18, t20, t22, t24, t25. Once
 installed, the tick drives every approved or standing, unpaused programme;
 a model runs only per event (t27).
@@ -113,8 +121,6 @@ Held, with reasons:
   (`claude --resume <id>`) for the error, then relaunch; if all three share
   it, it is one defect to file in follow-ups. (t49 had the same error on
   c35e8e46 and closed on a relaunch; t50 had it on 1b908071 and closed too.)
-- [t62](t62-reap-log-read-after-live-tick.md): afk, waits until an
-  installed relais holds PR #1240 and the hourly reap has run.
 - [t57](t57-relais-runs-inside-an-actor.md): hitl. The actor image's relais
   grant (rebuild with `origin` set) needs the person's recorded yes.
 - [t58](t58-drive-launches-into-the-cluster.md) waits on t56 and homelab
@@ -132,7 +138,7 @@ Steps only the person can run:
   the drive relaunches them.
 
 The programme stays `approved`, not `done`, until t19, t47, t51, t56 to
-t60, t62 and t63 to t66 close.
+t60, t63 to t66 and t68 to t73 close.
 
 Spend: the daily ceiling was lifted by the person on 2026-12-08 and
 2026-12-09; t28 and t34 replace it with a graded budget once installed.
