@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "hitl"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -27,3 +27,9 @@ pre-commit  child-cycles-programme  crates/greenlift-programme/src/programme/**/
 Commands: `greengate trust` in the worktree, then commit and push the branch.
 
 Filed by the drained-event fold of relais-modularise, 2026-12-20; t37 closes when this lands.
+
+## Resolution
+
+gist: `child-cycles-programme` added to `greengate.conf` after `child-cycles-doctor` and trusted; the checker reports `CYCLES: none` on `crates/greenlift-programme/src/programme`.
+
+AGENTS.md is unchanged by this line. t37 closes when this lands.
