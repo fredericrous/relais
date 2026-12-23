@@ -56,7 +56,7 @@ concluded `success`.
 
 ## Phases
 
-- [ ] Phase 1 — raise the check and drop the warn-until comment:
+- [x] Phase 1 — raise the check and drop the warn-until comment:
   `greengate.conf`; regenerate `AGENTS.md` and `CLAUDE.md` with
   `greengate agents-md` if they change.
   The edit changes the manifest's bytes, so it needs `greengate trust` here
@@ -79,6 +79,15 @@ concluded `success`.
 
 - 2026-12-23 — a host with no greengate hook does not count as lagging,
   because the check cannot run there to fail.
+- 2026-12-23 — `greengate agents-md` left no diff.
+
+## Outcome
+
+- `greengate trust` accepted the new manifest; `greengate list` reports
+  `changelog` `block`, `runs`.
+- `amont changelog check` on the branch: exit 0.
+- Throwaway branch with a line under `## Unreleased`: `greengate rehearse
+  --wait` exit 1, `pre-push-changelog` failed. Branch deleted, nothing pushed.
 
 ## Full reviews (reference)
 
