@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = ["t35-split-programme-crate-files", "t37-programme-children-cycles"]
 repos = ["grh", "skills", "chezmoi", "homelab"]
 +++
@@ -18,3 +18,19 @@ Make grh, the skills, the chezmoi tools, the worktree sweep and homelab's launch
 ## Answer looks like
 
 - Each consumer released or applied, with both spellings checked; relais itself unchanged.
+
+## Resolution
+
+gist: grh, the skills' sweep and retro, the chezmoi sweep and homelab's launchers now read both `relais` and `greenlift`; relais is unchanged.
+
+Plan: `docs/plans/2026-12-23-outside-tools-read-both-names.md`. One pull request
+per repository, branch `prog/relais-modularise/patchy-bridge-outside-tools-read-both-names`:
+
+- grh: `foreign_markers` holds `greenlift:begin` beside `relais:begin`; the e2e script sets and excludes both state directories.
+- skills: the worktree sweep holds a run under either state directory (each tool's env var, else its default) and asks `greenlift` else `relais` for holders; retro-weekly runs `greenlift` else `relais`; the content check lists `greenlift:begin`.
+- chezmoi: the sweep template likewise; the run-fork hook matcher accepts `mcp__(relais|greenlift)__run`; `greenlift.toml` is ignored like `relais.toml`. The `relais hook` command lines stay for the machine cut.
+- homelab: the ticket launcher takes `GREENLIFT_BIN`, else `greenlift`, else `relais`; the handoff script reads both ledgers.
+
+Names these tools read that are not changed here: the retro skill's `relais:`
+cause query (reads `~/.local/state/relais` only, in relais), the Dockerfile
+pin and the `relais-actor-*` names (tickets E and G).
