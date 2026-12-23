@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["relais"]
 +++
@@ -40,3 +40,34 @@ A merged and released change with a test that a lookup does not open
 `<session>/subagents`, a decision on the few deeper files, and a Resolution
 with the time from the tick's start to its first pass line, and one round's
 length, before and after on this Mac with the load stated.
+
+## Resolution
+gist: a transcript lookup reads `<slug>/<id>.jsonl` and no longer walks `subagents/`; an absent id went from 32 s to 0.06 s (v0.118.0).
+
+`find_transcript` lists `~/.claude/projects` once and asks each slug;
+`Transcripts::index` lists each slug and nothing below (PR #1300, released as
+v0.118.0 by #1304). Every caller of the two, the spend reading included, gets
+this; no new index was added.
+
+Deeper files (decided-by: agent, ADR-0080): not looked for. No uuid-named
+`.jsonl` sat below a slug on 2026-12-23 (4,692 main transcripts); the 3 deeper
+files counted here were workflow `journal.jsonl` files under `subagents/`.
+
+Measured on this Mac, 2026-12-23, before (0.117.x) and after (0.118.0):
+
+| | before | after |
+|---|---|---|
+| `usage import --session <absent id>` | 31.96 s, 12.78 s (load 83-149) | 0.07, 0.06, 0.05 s (load 70) |
+| tick start to the spend written | 23.8 min (load about 100) | 26 s (load 31), 112 s (load 535) |
+| tick start to the first pass line | over 31 min, none printed yet (load about 100) | not captured, see below |
+| one round | 70 min (load about 100), 55 and 76 min | 28 min (load 31-500), 70 min (load 535-940) |
+
+The pane's lines carry no time and the first pass line was missed. The nearest
+record is the first drive event in `events.jsonl`: 89 s and 163 s after the
+start of the two rounds above. The orchestrator was stopped by the person at
+14:59, so no further round could be timed.
+
+A round is still long. The lookup no longer accounts for it: the spend is
+written within two minutes. What the rest of a round is spent on was not
+profiled; [t60](t60-pass-loads-the-map-once.md) is one known cost.
+
