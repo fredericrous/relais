@@ -61,19 +61,28 @@ ADR-0092's "starting a programme is the person's call".
 
 ## Handoff
 
+2026-12-23: t62 closed (PR #1283): on relais 0.116.0 the hourly reap wrote
+`reap.log` with its header and each kept worktree's gate. t44's three
+worktrees were removed by hand on 2026-12-16, so no gate kept them.
+Filed from t62's leftovers: silky-lotus (a drive pass fails when a worktree
+it reads is removed mid-pass) in this map; leafy-tundra (worktree-sweep
+removes a live ticket's new worktree) and close-bishop (remove the 0.115.0
+keg) in relais follow-ups. The cli-probe 600 s build limit is greenspotter's
+lofty-river, already open.
+
 2026-12-20: t49 closed (the tick appends reap's report to
 `<state>/orchestrator/reap.log`, 256 KiB plus `reap.log.1`); t62 filed to
 read that log after a live tick. t50 closed (PR #1241, merged as 58027369).
 Filed from t50: t63 (one owner of the `prog/<slug>/` selection), t64 (an
 end-to-end reap test with a fake probe), t65 (cap the probe stderr tail; the
 plan's candidate-set wording), t66 (main's Windows check and the cli-probe
-gate for #1241 and #1248). Open: t19, t47, t51, t56 to t60, t62 to t66.
+gate for #1241 and #1248). Open: t19, t47, t51, t56 to t60, t63 to t66, silky-lotus.
 
 2026-12-19, drained: nothing runs and nothing is ready. Closed since the
 previous handoff: t52, t53, t54, t61 (and t55). `relais programme launches`
 shows the ticket sessions' last outcomes.
 
-Closed: t01 to t10, t13, t16, t21, t23, t26 to t46, t48, t49, t50, t52 to t55, t61.
+Closed: t01 to t10, t13, t16, t21, t23, t26 to t46, t48, t49, t50, t52 to t55, t61, t62.
 Dropped (not reused): t11, t12, t14, t15, t17, t18, t20, t22, t24, t25. Once
 installed, the tick drives every approved or standing, unpaused programme;
 a model runs only per event (t27).
@@ -95,8 +104,6 @@ Held, with reasons:
   (`claude --resume <id>`) for the error, then relaunch; if all three share
   it, it is one defect to file in follow-ups. (t49 had the same error on
   c35e8e46 and closed on a relaunch; t50 had it on 1b908071 and closed too.)
-- [t62](t62-reap-log-read-after-live-tick.md): afk, waits until an
-  installed relais holds PR #1240 and the hourly reap has run.
 - [t57](t57-relais-runs-inside-an-actor.md): hitl. The actor image's relais
   grant (rebuild with `origin` set) needs the person's recorded yes.
 - [t58](t58-drive-launches-into-the-cluster.md) waits on t56 and homelab
@@ -114,7 +121,7 @@ Steps only the person can run:
   the drive relaunches them.
 
 The programme stays `approved`, not `done`, until t19, t47, t51, t56 to
-t60, t62 and t63 to t66 close.
+t60, t63 to t66 and silky-lotus close.
 
 Spend: the daily ceiling was lifted by the person on 2026-12-08 and
 2026-12-09; t28 and t34 replace it with a graded budget once installed.
