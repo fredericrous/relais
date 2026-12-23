@@ -9,7 +9,7 @@ use serde_json::json;
 use std::path::{Path, PathBuf};
 
 /// The session's last tool call, read for a wait (follow-ups f69): the
-/// transcript is looked up until found, then kept, so a beat walks the
+/// transcript is looked up until found, then kept, so a beat reads the
 /// projects directory only while the session has none yet.
 pub(in crate::cli::programme) struct Transcript {
     session: String,

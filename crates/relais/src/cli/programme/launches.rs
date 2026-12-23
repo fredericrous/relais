@@ -87,7 +87,7 @@ fn observe(
 }
 
 /// Gives each running launch its heartbeat: read live from its transcript
-/// (one walk of the projects directory, only when a launch runs), else the
+/// (one index of the projects directory, only when a launch runs), else the
 /// record's. An actor's session has no transcript here: its record's only.
 fn with_heartbeats(seen: &mut [Seen]) {
     let local_running = |one: &Seen| one.state == LaunchState::Running && !one.record.actor;
